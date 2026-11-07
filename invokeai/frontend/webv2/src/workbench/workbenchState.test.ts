@@ -4091,6 +4091,8 @@ describe('workbench backend connection recovery', () => {
         deletedVideoNames: [deletedVideo.name],
         failedImageNames: [failedImage.name],
         failedVideoNames: [failedVideo.name],
+        protectedImageNames: [],
+        protectedVideoNames: [],
       },
       type: 'reconcileDeletedGalleryBoard',
     });

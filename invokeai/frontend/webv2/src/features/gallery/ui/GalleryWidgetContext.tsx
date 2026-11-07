@@ -22,7 +22,8 @@ export interface GalleryActions {
   clearSelection: () => void;
   /** In the project, or the Library for null; resolves `true` once the board exists and is selected. */
   createBoard: (boardName: string, projectId: string | null) => Promise<boolean>;
-  deleteBoard: (boardId: string, includeImages: boolean) => Promise<void>;
+  /** `keepStarred` deletes the board's media except its starred items, which move to Uncategorized. */
+  deleteBoard: (boardId: string, includeImages: boolean, keepStarred?: boolean) => Promise<void>;
   downloadBoard: (boardId: string) => Promise<void>;
   getBoardMediaUsage: (boardId: string, signal: AbortSignal) => Promise<GalleryMediaUsageReport>;
   exportProject: (projectId: string, projectName: string) => void;

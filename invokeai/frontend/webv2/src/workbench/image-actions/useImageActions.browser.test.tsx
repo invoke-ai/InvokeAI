@@ -7,6 +7,7 @@ import type * as QueueUtilityModule from '@features/queue/utility';
 import type { InvocationTemplatesSnapshot } from '@features/workflow/contracts';
 import type * as WorkflowReact from '@features/workflow/react';
 import type { CreateCanvasFromImagesResult } from '@workbench/canvas-operations/api';
+import type { ImageDeletionConfirmation } from '@workbench/settings/contracts';
 import type * as SettingsStoreModule from '@workbench/settings/store';
 
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
@@ -88,7 +89,7 @@ const mocks = vi.hoisted(() => ({
   checkGalleryMediaUsage: vi.fn(),
   setStarred: vi.fn(),
 }));
-const preferences = vi.hoisted(() => ({ confirmImageDeletion: false }));
+const preferences = vi.hoisted(() => ({ confirmImageDeletion: 'never' as ImageDeletionConfirmation }));
 
 vi.mock('@features/gallery', () => ({
   GALLERY_REQUEST_MAX_NAMES: 1000,
@@ -204,7 +205,7 @@ vi.mock('@workbench/useOpenWorkbenchWidget', () => ({
 
 vi.mock('@workbench/settings/store', async (importOriginal) => ({
   ...(await importOriginal<typeof SettingsStoreModule>()),
-  useWorkbenchPreferenceSelector: (selector: (value: typeof preferences) => boolean) => selector(preferences),
+  useWorkbenchPreferenceSelector: <T,>(selector: (value: typeof preferences) => T) => selector(preferences),
 }));
 
 vi.mock('@platform/browser/downloadBlob', () => ({
@@ -389,7 +390,7 @@ const usageReport = (overrides: Partial<GalleryMediaUsageReport> = {}): GalleryM
 
 beforeEach(() => {
   vi.clearAllMocks();
-  preferences.confirmImageDeletion = false;
+  preferences.confirmImageDeletion = 'never';
   mocks.confirmStillMissing.mockResolvedValue('missing');
   mocks.isMissing.mockReturnValue(false);
   mocks.resolveMediaUsage.mockResolvedValue(usageReport());
@@ -955,7 +956,7 @@ describe('mixed item mutation outcomes', () => {
     const result = { affectedBoardIds: ['none'], failed: [], succeeded: refs };
     let executeDeletion: (() => Promise<void>) | null = null;
     const captured: { checkUsage?: (signal: AbortSignal) => Promise<GalleryMediaUsageReport> } = {};
-    preferences.confirmImageDeletion = true;
+    preferences.confirmImageDeletion = 'always';
     mocks.requestDeletionConfirmation.mockImplementation((_itemRefs, execute, options) => {
       executeDeletion = execute;
       captured.checkUsage = options.checkUsage;
@@ -979,6 +980,7 @@ describe('mixed item mutation outcomes', () => {
       canSkipFutureConfirmations: true,
       checkUsage: expect.any(Function),
       returnFocus,
+      starredCount: 0,
     });
     expect(mocks.resolveMediaUsage).not.toHaveBeenCalled();
     expect(captured.checkUsage).toBeDefined();
@@ -987,7 +989,7 @@ describe('mixed item mutation outcomes', () => {
     await act(async () => {
       await executeDeletion?.();
     });
-    expect(mocks.itemDelete).toHaveBeenCalledWith(refs, expect.any(AbortSignal));
+    expect(mocks.itemDelete).toHaveBeenCalledWith(refs, expect.any(AbortSignal), { deleteStarred: true });
   });
 
   it('deletes one visible item without asking once the check finds nothing using it', async () => {
@@ -1004,7 +1006,7 @@ describe('mixed item mutation outcomes', () => {
       serverTimeoutMs: 3000,
     });
     expect(mocks.requestDeletionConfirmation).not.toHaveBeenCalled();
-    expect(mocks.itemDelete).toHaveBeenCalledWith(refs, expect.any(AbortSignal));
+    expect(mocks.itemDelete).toHaveBeenCalledWith(refs, expect.any(AbortSignal), { deleteStarred: true });
   });
 
   it.each([
@@ -1034,6 +1036,7 @@ describe('mixed item mutation outcomes', () => {
       canSkipFutureConfirmations: true,
       checkUsage: expect.any(Function),
       returnFocus: undefined,
+      starredCount: 0,
       usage,
     });
     expect(mocks.itemDelete).not.toHaveBeenCalled();
@@ -1041,7 +1044,7 @@ describe('mixed item mutation outcomes', () => {
     await act(async () => {
       await executeDeletion?.();
     });
-    expect(mocks.itemDelete).toHaveBeenCalledWith(refs, expect.any(AbortSignal));
+    expect(mocks.itemDelete).toHaveBeenCalledWith(refs, expect.any(AbortSignal), { deleteStarred: true });
   });
 
   it('blocks the silent deletion of an item a project in this tab uses but has not saved yet', async () => {
@@ -1111,6 +1114,7 @@ describe('mixed item mutation outcomes', () => {
       canSkipFutureConfirmations: true,
       checkUsage: expect.any(Function),
       returnFocus: undefined,
+      starredCount: 0,
     });
   });
 
@@ -1206,6 +1210,7 @@ describe('mixed item mutation outcomes', () => {
       canSkipFutureConfirmations: false,
       checkUsage: expect.any(Function),
       returnFocus: undefined,
+      starredCount: 0,
     });
     expect(mocks.itemDelete).not.toHaveBeenCalled();
   });
@@ -1229,6 +1234,7 @@ describe('mixed item mutation outcomes', () => {
         canSkipFutureConfirmations: false,
         checkUsage: expect.any(Function),
         returnFocus: undefined,
+        starredCount: 0,
       });
       expect(mocks.resolveMediaUsage).not.toHaveBeenCalled();
       expect(mocks.itemDelete).not.toHaveBeenCalled();
@@ -1285,7 +1291,7 @@ describe('mixed item mutation outcomes', () => {
           ['gone.png', 3000],
           ['also-gone.png', 3000],
         ]);
-        expect(mocks.itemDelete).toHaveBeenCalledWith(batch, expect.any(AbortSignal));
+        expect(mocks.itemDelete).toHaveBeenCalledWith(batch, expect.any(AbortSignal), { deleteStarred: true });
       });
 
       it('deletes nothing, says why and restores focus when one of them is back', async () => {
@@ -1391,7 +1397,7 @@ describe('mixed item mutation outcomes', () => {
       await act(async () => {
         await confirmDeletion?.();
       });
-      expect(mocks.itemDelete).toHaveBeenCalledWith(refs, expect.any(AbortSignal));
+      expect(mocks.itemDelete).toHaveBeenCalledWith(refs, expect.any(AbortSignal), { deleteStarred: true });
       closeDialog();
       await deletion;
     });
@@ -1836,5 +1842,68 @@ describe('mixed item downloads', () => {
       secondVideo.fullUrl,
       `save:${secondVideo.name}`,
     ]);
+  });
+});
+
+describe('starred media under Only for starred media', () => {
+  const plain = { kind: 'image' as const, name: 'plain.png' };
+  const starred = { kind: 'image' as const, name: 'starred.png' };
+
+  beforeEach(async () => {
+    preferences.confirmImageDeletion = 'starred';
+    mocks.getItemStarred.mockReturnValue(new Map([['image:starred.png', true]]));
+    await act(() => {
+      root?.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <Probe ref={actionsRef} />
+        </QueryClientProvider>
+      );
+    });
+  });
+
+  it('deletes a plain item without asking, and has the backend keep a star the listing does not show', async () => {
+    mocks.itemDelete.mockResolvedValue({ affectedBoardIds: ['none'], failed: [], succeeded: [plain] });
+
+    await act(async () => {
+      await getItemActions().deleteItems([plain]);
+    });
+
+    expect(mocks.requestDeletionConfirmation).not.toHaveBeenCalled();
+    expect(mocks.itemDelete).toHaveBeenCalledWith([plain], expect.any(AbortSignal), { deleteStarred: false });
+  });
+
+  it('asks before deleting a starred item, says it is starred, and deletes it once confirmed', async () => {
+    mocks.itemDelete.mockResolvedValue({ affectedBoardIds: ['none'], failed: [], succeeded: [starred] });
+
+    await act(async () => {
+      await getItemActions().deleteItems([starred]);
+    });
+
+    expect(mocks.requestDeletionConfirmation).toHaveBeenCalledWith(
+      [starred],
+      expect.any(Function),
+      expect.objectContaining({ starredCount: 1 })
+    );
+    expect(mocks.itemDelete).toHaveBeenCalledWith([starred], expect.any(AbortSignal), { deleteStarred: true });
+  });
+
+  it('restores an item the backend kept as starred and says so rather than reporting a failure', async () => {
+    mocks.itemDelete.mockResolvedValue({
+      affectedBoardIds: [],
+      failed: [plain],
+      starredSkipped: [plain],
+      succeeded: [],
+    });
+
+    await act(async () => {
+      await getItemActions().deleteItems([plain]);
+    });
+
+    expect(mocks.patchGalleryItemCaches.mock.results[0]?.value).toHaveBeenCalledOnce();
+    expect(mocks.reportError).not.toHaveBeenCalled();
+    expect(mocks.notificationsAdd).toHaveBeenCalledWith({
+      kind: 'info',
+      title: 'widgets.gallery.itemActions.delete.starredOnly',
+    });
   });
 });
