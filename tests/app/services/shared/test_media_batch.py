@@ -453,6 +453,76 @@ class TestDeleteMany:
         assert lock.free_after_each_release == [True, True]
 
 
+def _star_before(media: Media, monkeypatch: pytest.MonkeyPatch, method: str, name: str) -> None:
+    """Stars ``name`` when ``method`` of the file store runs: after the service read the record, before the delete."""
+    real = getattr(media.files, method)
+
+    def starring(*args: object, **kwargs: object) -> object:
+        media.service.set_starred([name], True)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(media.files, method, starring)
+
+
+class TestDeleteKeepingStarred:
+    def test_starred_names_keep_record_and_files_and_the_rest_are_deleted(self, media: Media, board_id: str):
+        media.seed("starred", board_id)
+        media.seed("plain", None)
+        media.service.set_starred(["starred"], True)
+        deleted = _record_deletions(media)
+
+        outcome = media.service.delete_many(["starred", "plain"], delete_starred=False)
+
+        assert outcome == MediaBatchOutcome(
+            done=["plain"], vanished=[], failed=[], affected_boards=["none"], starred_skipped=["starred"]
+        )
+        assert _intact(media, "starred") and _gone(media, "plain")
+        assert deleted == ["plain"]
+        assert media.journals() == []
+
+    def test_a_star_that_lands_after_the_read_still_keeps_the_name(self, media: Media, monkeypatch: pytest.MonkeyPatch):
+        media.seed("late", None)
+        media.seed("plain", None)
+        _star_before(media, monkeypatch, "begin_delete", "late")
+        deleted = _record_deletions(media)
+
+        outcome = media.service.delete_many(["late", "plain"], delete_starred=False)
+
+        assert (outcome.done, outcome.starred_skipped) == (["plain"], ["late"])
+        assert _intact(media, "late") and _gone(media, "plain")
+        assert deleted == ["plain"]
+        assert media.journals() == []
+
+    def test_starred_names_are_deleted_by_default(self, media: Media):
+        media.seed("starred", None)
+        media.service.set_starred(["starred"], True)
+
+        outcome = media.service.delete_many(["starred"])
+
+        assert (outcome.done, outcome.starred_skipped) == (["starred"], [])
+        assert _gone(media, "starred")
+
+    def test_a_single_delete_keeps_a_starred_name(self, media: Media):
+        media.seed("starred", None)
+        media.service.set_starred(["starred"], True)
+
+        assert media.service.delete("starred", delete_starred=False) is False
+        assert _intact(media, "starred")
+
+    def test_a_single_delete_keeps_a_name_starred_after_the_read(self, media: Media, monkeypatch: pytest.MonkeyPatch):
+        media.seed("late", None)
+        # Images journal before the record delete; videos stage their files aside and must put them back.
+        _star_before(
+            media, monkeypatch, "begin_delete" if isinstance(media.service, ImageService) else "stage_delete", "late"
+        )
+        deleted = _record_deletions(media)
+
+        assert media.service.delete("late", delete_starred=False) is False
+        assert _intact(media, "late")
+        assert deleted == []
+        assert media.journals() == []
+
+
 class _ProbedLock:
     """A real reentrant lock that, whenever its owner fully releases it, records whether another thread can take it."""
 

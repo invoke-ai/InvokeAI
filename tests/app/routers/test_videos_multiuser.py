@@ -512,6 +512,27 @@ def test_star_unstar_acts_only_on_authorized_videos_and_maps_the_outcome(
     }
 
 
+def test_delete_list_can_keep_starred_videos(client: TestClient, mock_invoker: Invoker, user1_token: str):
+    user1 = mock_invoker.services.users.get_by_email("user1@test.com")
+    assert user1 is not None
+    _setup_mixed_ownership_batch(mock_invoker, user1.user_id)
+    mock_invoker.services.videos.delete_many.return_value = MediaBatchOutcome(
+        done=["mine_plain.mp4"], vanished=[], failed=[], affected_boards=["none"], starred_skipped=["mine_starred.mp4"]
+    )
+
+    response = client.post(
+        "/api/v1/videos/delete",
+        json={"video_names": ["mine_plain.mp4", "mine_starred.mp4"], "delete_starred": False},
+        headers={"Authorization": f"Bearer {user1_token}"},
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    mock_invoker.services.videos.delete_many.assert_called_once_with(
+        ["mine_plain.mp4", "mine_starred.mp4"], delete_starred=False
+    )
+    assert response.json()["starred_skipped"] == ["mine_starred.mp4"]
+
+
 @pytest.mark.parametrize("route", ["list", "uncategorized"])
 def test_delete_acts_only_on_authorized_videos_and_maps_the_outcome(
     client: TestClient, mock_invoker: Invoker, user1_token: str, route: str
@@ -546,12 +567,13 @@ def test_delete_acts_only_on_authorized_videos_and_maps_the_outcome(
 
     assert response.status_code == status.HTTP_200_OK
     mock_invoker.services.videos.delete_many.assert_called_once_with(
-        ["mine_ok.mp4", "mine_broken.mp4", "mine_vanished.mp4"]
+        ["mine_ok.mp4", "mine_broken.mp4", "mine_vanished.mp4"], delete_starred=True
     )
     assert response.json() == {
         "deleted_videos": ["mine_ok.mp4"],
         "failed_videos": ["mine_broken.mp4", "mine_undecided.mp4"],
         "affected_boards": ["none"],
+        "starred_skipped": [],
     }
 
 

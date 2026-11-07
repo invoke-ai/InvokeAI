@@ -49,6 +49,14 @@ class DeleteBoardResult(BaseModel):
         default_factory=list,
         description="The names of videos that could not be deleted and became uncategorized.",
     )
+    starred_images_skipped: list[str] = Field(
+        default_factory=list,
+        description="The names of starred images that were protected and became uncategorized.",
+    )
+    starred_videos_skipped: list[str] = Field(
+        default_factory=list,
+        description="The names of starred videos that were protected and became uncategorized.",
+    )
 
 
 @boards_router.post(
@@ -164,6 +172,7 @@ def delete_board(
     include_images: Optional[bool] = Query(
         description="Permanently delete all images and videos on the board", default=False
     ),
+    delete_starred: bool = Query(default=True, description="Whether to allow deletion of starred media"),
 ) -> DeleteBoardResult:
     """Deletes a board: its owner's, or an admin's, to do"""
     access = _assert_board_changes(board_id, current_user, [BoardAction.Delete])
@@ -212,9 +221,13 @@ def delete_board(
         if include_images is True:
             # Media that could not be deleted keeps its record, already uncategorized now the board is gone, and is
             # reported as failed by the service rather than reconstructed from a second listing that races.
-            images = ApiDependencies.invoker.services.images.delete_many(board_image_names)
+            images = ApiDependencies.invoker.services.images.delete_many(
+                board_image_names, delete_starred=delete_starred
+            )
             deleted_images = images.done
-            videos = ApiDependencies.invoker.services.videos.delete_many(board_video_names)
+            videos = ApiDependencies.invoker.services.videos.delete_many(
+                board_video_names, delete_starred=delete_starred
+            )
             deleted_videos = videos.done
             return DeleteBoardResult(
                 board_id=board_id,
@@ -224,6 +237,8 @@ def delete_board(
                 deleted_videos=deleted_videos,
                 failed_images=images.failed,
                 failed_videos=videos.failed,
+                starred_images_skipped=images.starred_skipped,
+                starred_videos_skipped=videos.starred_skipped,
             )
 
         return DeleteBoardResult(

@@ -758,7 +758,36 @@ def test_delete_board_with_include_images_cascades_videos(client: TestClient, mo
     body = response.json()
     assert body["board_id"] == board_id
     assert set(body["deleted_videos"]) == {"video_a.mp4", "video_b.mp4"}
-    mock_invoker.services.videos.delete_many.assert_called_once_with(["video_a.mp4", "video_b.mp4"])
+    mock_invoker.services.videos.delete_many.assert_called_once_with(
+        ["video_a.mp4", "video_b.mp4"], delete_starred=True
+    )
+
+
+def test_delete_board_can_keep_starred_media(client: TestClient, mock_invoker: Invoker, user1_token: str):
+    create = client.post(
+        "/api/v1/boards/?board_name=Starred+Board",
+        headers={"Authorization": f"Bearer {user1_token}"},
+    )
+    board_id = create.json()["board_id"]
+    mock_invoker.services.images.delete_many.return_value = MediaBatchOutcome(
+        done=["plain.png"], vanished=[], failed=[], affected_boards=[], starred_skipped=["starred.png"]
+    )
+    mock_invoker.services.videos.delete_many.return_value = MediaBatchOutcome(
+        done=[], vanished=[], failed=[], affected_boards=[], starred_skipped=["starred.mp4"]
+    )
+
+    response = client.delete(
+        f"/api/v1/boards/{board_id}",
+        params={"include_images": "true", "delete_starred": "false"},
+        headers={"Authorization": f"Bearer {user1_token}"},
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert mock_invoker.services.images.delete_many.call_args.kwargs == {"delete_starred": False}
+    assert mock_invoker.services.videos.delete_many.call_args.kwargs == {"delete_starred": False}
+    body = response.json()
+    assert (body["deleted_images"], body["starred_images_skipped"]) == (["plain.png"], ["starred.png"])
+    assert (body["deleted_videos"], body["starred_videos_skipped"]) == ([], ["starred.mp4"])
 
 
 def test_delete_board_with_partial_video_file_delete_failure_reports_only_actual_deletes(
@@ -936,8 +965,8 @@ def test_an_admin_deleting_their_own_board_with_its_media_deletes_only_their_own
     videos_call = mock_invoker.services.board_video_records.get_all_board_video_names_for_board.call_args
     assert images_call.kwargs.get("user_id") == admin.user_id
     assert videos_call.kwargs.get("user_id") == admin.user_id
-    mock_invoker.services.images.delete_many.assert_called_once_with(["mine.png"])
-    mock_invoker.services.videos.delete_many.assert_called_once_with(["mine.mp4"])
+    mock_invoker.services.images.delete_many.assert_called_once_with(["mine.png"], delete_starred=True)
+    mock_invoker.services.videos.delete_many.assert_called_once_with(["mine.mp4"], delete_starred=True)
     body = response.json()
     assert (body["deleted_images"], body["failed_images"]) == (["mine.png"], [])
     assert (body["deleted_videos"], body["failed_videos"]) == (["mine.mp4"], [])
@@ -1122,7 +1151,7 @@ def test_a_member_board_deletes_like_any_other(
 
     assert response.status_code == status.HTTP_200_OK
     if include_images:
-        mock_invoker.services.images.delete_many.assert_called_once_with(["member.png"])
+        mock_invoker.services.images.delete_many.assert_called_once_with(["member.png"], delete_starred=True)
         assert response.json()["deleted_images"] == ["member.png"]
     else:
         mock_invoker.services.images.delete_many.assert_not_called()
