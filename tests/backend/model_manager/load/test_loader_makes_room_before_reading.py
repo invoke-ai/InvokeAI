@@ -65,8 +65,8 @@ def test_room_for_the_file_is_made_before_the_first_tensor_is_read(
     log = record_reads(monkeypatch)
     real_make_room = cache.make_room
 
-    def make_room(bytes_needed: int):
-        result = real_make_room(bytes_needed)
+    def make_room(bytes_needed: int, *, host_bytes_needed: int | None = None):
+        result = real_make_room(bytes_needed, host_bytes_needed=host_bytes_needed)
         # One ordered list with the reads: what was asked for, and whether the cached model was evicted by then.
         log.events.append(("make_room", f"{bytes_needed} evicted={not _is_cached(cache, 'evictable')}"))
         return result
