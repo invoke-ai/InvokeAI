@@ -877,7 +877,7 @@ class TestWanDenoiseRefImage:
         with pytest.raises(ValueError, match="needs a Reference Image"):
             inv._run_diffusion(ctx)
 
-        # Conditioning loads first thing after the variant resolves; the experts load lazily much later.
+        # The check must run before any conditioning loads; the experts load lazily much later.
         ctx.conditioning.load.assert_not_called()
         assert transformer.calls == []
 
