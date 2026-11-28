@@ -866,7 +866,7 @@ class TestWanDenoiseRefImage:
             assert h_shape == (1, 36, 1, 8, 8), f"expected 36-channel input, got {h_shape}"
 
     @pytest.mark.parametrize("node", ["image", "video"])
-    def test_i2v_without_ref_image_raises_before_transformer(self, node: str, fake_model_root: Path) -> None:
+    def test_i2v_without_ref_image_raises_before_any_work(self, node: str, fake_model_root: Path) -> None:
         """I2V_A14B with no ref_image must fail with an actionable message, not a 16-vs-36 channel error."""
         transformer = _ZeroTransformer()
         ctx = self._build_ctx_with_condition(
@@ -877,8 +877,9 @@ class TestWanDenoiseRefImage:
         with pytest.raises(ValueError, match="needs a Reference Image"):
             inv._run_diffusion(ctx)
 
+        # Conditioning loads first thing after the variant resolves; the experts load lazily much later.
+        ctx.conditioning.load.assert_not_called()
         assert transformer.calls == []
-        ctx.models.load.assert_not_called()
 
     def test_variant_gate_rejects_ref_image_on_t2v(self, fake_model_root: Path) -> None:
         """T2V_A14B + ref_image must raise — fast-fail before doing any work."""

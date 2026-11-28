@@ -287,6 +287,15 @@ describe('architecture policy, read from the backend capability table', () => {
       expect(pickFallbackGenerateModel([unconditional, gone])).toBe(gone);
       expect(pickFallbackGenerateModel([unconditional])).toBeUndefined();
     });
+
+    it('starts a fresh project on a model that runs without a reference frame when one is present', () => {
+      const i2v = createModel('wan', { key: 'i2v', variant: 'i2v_a14b' });
+      const t2v = createModel('wan', { key: 't2v', variant: 't2v_a14b' });
+
+      expect(pickFallbackGenerateModel([i2v, t2v])).toBe(t2v);
+      // Only I2V installed: still pick it, and its readiness issue explains why it cannot run.
+      expect(pickFallbackGenerateModel([i2v])).toBe(i2v);
+    });
   });
 });
 
@@ -1461,7 +1470,8 @@ describe('Krea-2, Ideogram 4 and Wan policies', () => {
     const t2v = createModel('wan', { format: 'diffusers', variant: 't2v_a14b' });
 
     expect(getGenerationValidationReasons(i2v, createSettings(i2v))).toEqual([
-      'Wan 2.2 I2V models need a reference frame. Pick a T2V or TI2V model, or use the Video tab.',
+      'Wan 2.2 I2V models need a reference frame. Pick a T2V or TI2V model, or use the Video panel or the ' +
+        'Image to Image - Wan 2.2 workflow.',
     ]);
     expect(getGenerationValidationReasons(t2v, createSettings(t2v))).toEqual([]);
   });

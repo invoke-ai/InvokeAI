@@ -41,6 +41,7 @@ from invokeai.app.invocations.wan.wan_denoise import (
     _get_wan_transformer_working_mem_bytes,
     _resolve_variant,
     _validate_ref_condition_shape,
+    _validate_ref_image_present,
     _validate_spatial_dimensions,
 )
 from invokeai.app.services.shared.invocation_context import InvocationContext
@@ -210,10 +211,7 @@ class WanVideoDenoiseInvocation(BaseInvocation, WithMetadata):
 
         variant = _resolve_variant(context, self.transformer)
         _validate_spatial_dimensions(variant, self.width, self.height)
-        if variant == WanVariantType.I2V_A14B and self.ref_image is None:
-            # The I2V transformer's patch embedding takes 36 channels (16 noise + 20 reference
-            # condition); without a reference it would fail mid-denoise with a raw shape error.
-            raise ValueError("The Wan 2.2 I2V model needs a Reference Image. Connect one, or pick a T2V model.")
+        _validate_ref_image_present(variant, self.ref_image)
         spatial_scale = get_spatial_scale_factor(variant)
 
         # Reuse the image denoise's scheduler construction so we pick up whatever
