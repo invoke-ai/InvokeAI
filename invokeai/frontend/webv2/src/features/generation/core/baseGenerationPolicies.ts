@@ -497,10 +497,10 @@ export const isSupportedGenerateModel = <T extends { base: string; type: string 
   (model.type === 'main' && isSupportedGenerateBase(model.base)) ||
   (model.type === 'external_image_generator' && model.base === 'external');
 
-/** Unconditional Ideogram branches stay resolvable but unselectable; Wan's other expert can span the schedule. */
 /** Wan I2V-A14B denoises only from a reference frame, which Generate has no input for. */
 const needsReferenceFrame = (model: ModelConfig): boolean => model.base === 'wan' && model.variant === 'i2v_a14b';
 
+/** Unconditional Ideogram branches stay resolvable but unselectable; Wan's other expert can span the schedule. */
 export const isGenerateModelSelectable = <T extends ModelConfig>(model: T): model is T & GenerateModelConfig =>
   isSupportedGenerateModel(model) && !isIdeogram4UnconditionalBranch(model);
 
