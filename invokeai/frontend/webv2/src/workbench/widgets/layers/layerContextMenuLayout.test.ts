@@ -84,6 +84,7 @@ describe('getLayerContextMenuLayout', () => {
       {
         id: 'primary',
         items: [
+          'open-properties',
           'transform',
           'rename',
           'fit-to-bbox',
@@ -124,11 +125,12 @@ describe('getLayerContextMenuLayout', () => {
 
   it('keeps the primary section lean now the panes own the per-type additions', () => {
     const inpaint = createInpaintMaskLayer('Mask', 'mask');
-    const regional = createRegionalGuidanceLayer('Region', 0, 'region');
+    const regional = createRegionalGuidanceLayer('Region', undefined, 'region');
 
     expect(summarize(inpaint)[1]).toEqual({
       id: 'primary',
       items: [
+        'open-properties',
         'transform',
         'rename',
         'fit-to-bbox',
@@ -142,6 +144,7 @@ describe('getLayerContextMenuLayout', () => {
     expect(summarize(regional)[1]).toEqual({
       id: 'primary',
       items: [
+        'open-properties',
         'transform',
         'rename',
         'fit-to-bbox',
@@ -162,6 +165,7 @@ describe('getLayerContextMenuLayout', () => {
     expect(summarize(control)[1]).toEqual({
       id: 'primary',
       items: [
+        'open-properties',
         'transform',
         'rename',
         'fit-to-bbox',
