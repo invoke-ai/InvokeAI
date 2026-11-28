@@ -5,13 +5,14 @@ from logging import Logger
 from pathlib import Path
 from unittest.mock import MagicMock
 
-from sqlalchemy import delete, inspect
+from sqlalchemy import delete, insert, inspect
 
 from invokeai.app.services.config.config_default import DefaultInvokeAIAppConfig
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.schema.migrator import applied_migrations
+from invokeai.app.services.shared.database.schema.workflows import workflow_library
 from invokeai.app.services.shared.sqlite_migrator.migration_loader import MigrationBuildContext, build_migrations
-from invokeai.app.services.shared.sqlite_migrator.sqlite_migrator_common import MigrationBase
+from invokeai.app.services.shared.sqlite_migrator.sqlite_migrator_common import MigrationBase, MigrationSet
 from invokeai.app.services.shared.sqlite_migrator.sqlite_migrator_impl import Migrator
 from tests.fixtures.database import migrate_to_newest
 
@@ -83,20 +84,47 @@ def test_existing_names_get_their_folded_keys(tmp_path: Path) -> None:
     db.dispose()
 
 
-def test_running_again_changes_nothing(database: Database, tmp_path: Path) -> None:
-    """On MySQL and MariaDB a migration that failed after its DDL runs again on columns it already added."""
+def test_the_backfill_fills_rows_without_keys_and_running_again_changes_nothing(
+    database: Database, tmp_path: Path
+) -> None:
+    """On every backend, the path an upgrading deployment takes: rows that have no keys get them, and a migration
+    that failed after its DDL runs again on columns it already added."""
     with database.begin(write=True) as conn:
         conn.exec_driver_sql(
             "INSERT INTO fonts (id, scope, source, filename, source_path, family, label, style, weight, content_hash, "
             "byte_size, created_at, updated_at) VALUES ('f1', 'shared', 'directory', 'f.ttf', 'f.ttf', 'ÅLAND', "
             f"'Bold', 'normal', 400, '{'a' * 64}', 1, '2026-11-23 00:00:00.000', '2026-11-23 00:00:00.000')"
         )
+        for index, name in enumerate(WORKFLOW_NAMES):
+            document = {"name": name, "description": "", "meta": {"category": "user", "version": "3.0.0"}}
+            conn.execute(insert(workflow_library).values(workflow_id=f"w{index}", workflow=json.dumps(document)))
         conn.execute(delete(applied_migrations).where(applied_migrations.c.migration_id == MIGRATION_ID))
-        conn.exec_driver_sql("UPDATE fonts SET family_key = NULL")
+        conn.exec_driver_sql("UPDATE fonts SET family_key = NULL, label_key = NULL")
+        conn.exec_driver_sql("UPDATE workflow_library SET name_key = NULL")
 
     migrate_to_newest(database, tmp_path)
     first = _keys(database)
     migrate_to_newest(database, tmp_path)
 
     assert first[1] == [("f1", "åland", "bold")]
+    assert first[0] == [("ÅLAND Trip", "åland trip"), ("zebra", "zebra"), ("Ångström", "ångström")]
     assert _keys(database) == first
+
+
+def test_the_migration_runs_after_the_ones_it_relies_on(tmp_path: Path) -> None:
+    """A dependency names one migration, so the plan is what shows the others come first: the fonts, the end of
+    the triggers (the backfill would bump every `updated_at` with them) and the workflow revision (`name_key` is
+    the last column)."""
+    config = DefaultInvokeAIAppConfig(use_memory_db=True, node_cache_size=0)
+    config._root = tmp_path
+    migrations = build_migrations(
+        MigrationBuildContext(app_config=config, logger=Logger("test"), image_files=MagicMock())
+    )
+    migration_set = MigrationSet()
+    for migration in migrations:
+        migration_set.register(migration)
+
+    order = [migration.id for migration in migration_set.get_migration_plan(set())]
+
+    for required in ("2026_09_07_add_fonts", "2026_10_07_drop_sqlite_triggers", "2026_09_26_add_workflow_revision"):
+        assert order.index(required) < order.index(MIGRATION_ID)

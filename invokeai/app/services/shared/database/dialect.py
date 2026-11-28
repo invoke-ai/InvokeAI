@@ -3,10 +3,9 @@
 import functools
 import json
 import re
-import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy import (
     Boolean,
@@ -25,6 +24,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.compiler import SQLCompiler
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.functions import FunctionElement
+from sqlalchemy.sql.visitors import InternalTraversal
 from sqlalchemy.types import TypeDecorator
 
 from invokeai.app.services.shared.database.engines import (
@@ -207,7 +207,8 @@ def fold_case(text: str) -> str:
     A server's LOWER() is not this function: it keeps some characters `fold_case` folds (MariaDB keeps `ẞ`), folds
     some it keeps (`İ`), and its tables are of another Unicode version (MariaDB's differ from Python's much more than
     MySQL's: about 740 code points against about 130 below 0x20000, measured). So a server is never given a pattern
-    folded here (see `LikePattern.unfolded`); only SQLite matches by `fold_case`.
+    folded here (see `LikePattern`); only SQLite searches by `fold_case`: exactly for a text with a non-ASCII
+    character, and for an ASCII text but for the KELVIN SIGN in a value.
     """
     if text.isascii():
         # The same, without a call per character: the sorts of whole lists fold every name they hold.
@@ -222,99 +223,51 @@ _CASED_CODE_POINTS = 0x20000
 
 @functools.cache
 def _preimages() -> dict[str, tuple[str, ...]]:
-    # The characters that fold to another one, grouped by it, minus the canonical singletons (KELVIN SIGN and
-    # the like: `normalize("NFC", x) != x`). A scan of the cased planes, made on first need and kept.
+    # The characters `fold_case` maps to another one, grouped by it: every one, the canonical singletons too (the
+    # KELVIN SIGN folds to `k`). A scan of the cased planes, made on first need and kept.
     preimages: dict[str, list[str]] = {}
     for code_point in range(_CASED_CODE_POINTS):
         if 0xD800 <= code_point <= 0xDFFF:
             continue
         character = chr(code_point)
         folded = character.lower()
-        if len(folded) == 1 and folded != character and unicodedata.normalize("NFC", character) == character:
+        if len(folded) == 1 and folded != character:
             preimages.setdefault(folded, []).append(character)
     return {folded: tuple(characters) for folded, characters in preimages.items()}
 
 
-def case_variants(folded: str) -> tuple[str, ...]:
-    """The characters other than `folded` that fold to it and that NFC text can hold, by code point."""
-    return _preimages().get(folded, ())
-
-
-# The most replacement pairs a pattern has. Each is one `replace()` pass over every row SQLite reads, so a text of
-# many letters would take seconds per scan (measured: 7 pairs 0.5 s, 30 pairs 2.45 s over 20 000 rows of 4 KB); the
-# letters beyond them match any character on SQLite.
-MAX_PAIRS = 8
-
-
 @dataclass(frozen=True, slots=True)
 class LikePattern:
-    """What a `CaseInsensitiveLike` is matched with.
+    """What a `CaseInsensitiveLike` is matched with: `value`, the one parameter to bind, and `glob`, which of the two
+    statement shapes it needs (the statement is built with `CaseInsensitiveLike(column, name, pattern.glob)`).
 
-    On SQLite: `pattern`, the LIKE pattern of the folded text, and `pairs`, the characters SQLite's own LIKE does not
-    already treat as equal to the ones they fold to, each as (character in the stored value, character it is
-    replaced with before the match). SQLite's LIKE ignores the case of ASCII letters only, so `Å` is no `å` to it;
-    the statement replaces `Å` in the stored value with `å` first, which is the same as folding the stored value.
-    ASCII texts have no pairs. The pairs are:
-    - every character of NFC text that folds to a letter of the text (`Å` for `å`); not the characters of NFC-unstable
-      folds (the Kelvin, Ångström and Ohm signs, Greek capitals with oxia), which NFC text never holds, so a plain
-      letter does not find them;
-    - a character of the text itself that is one of those, so that a text holding it finds it as typed.
+    On SQLite, a text of ASCII letters (and of characters with no case) is a LIKE pattern of the text in lowercase:
+    SQLite's LIKE ignores the case of ASCII letters, and that is all the text needs. It costs what the plain LIKE
+    did. One exception: a value that holds the KELVIN SIGN (which `fold_case` folds to `k`) is not found by a text
+    with a `k`.
 
-    Each pair is one `replace()` pass over every row, so there are at most `MAX_PAIRS`, the first characters of the
-    text first. A letter left without its pair matches any one character in `pattern` (`_`): SQLite returns a
-    superset of the values, never fewer.
+    Any other text is a GLOB pattern with a character class for each letter that has other cases, holding every
+    character `fold_case` maps to it: `å` becomes a class of `å`, `Å` and the ANGSTROM SIGN, and the `k` of a text
+    with other letters one of `k`, `K` and the KELVIN SIGN (GLOB is case sensitive, so the capitals of ASCII letters
+    are in it). It matches exactly the values whose `fold_case` holds the `fold_case` of the text: no value more,
+    none fewer, and no normalization of the text is needed. SQLite has no escape character for GLOB, so `*`, `?` and
+    `[` are written as classes of their own.
 
-    On a server: `unfolded`, the LIKE pattern of the text as given, which the statement lowers itself. A server's
+    On a server, `value` is the LIKE pattern of the text as given, which the statement lowers itself. A server's
     LOWER() keeps some characters `fold_case` folds (MariaDB keeps `ẞ`) and folds some it keeps (`İ`), so a pattern
     folded in Python could miss the very value it was taken from there. (MySQL 8.4 lowers `ẞ` to `ß`.)
     """
 
-    pattern: str
-    unfolded: str
-    pairs: tuple[tuple[str, str], ...]
-
-    @property
-    def slots(self) -> int:
-        """The number of replacements a statement carries for this pattern: the pairs rounded up to 0, 1, 2, 4 or
-        8, so that statements share shapes."""
-        return 0 if not self.pairs else 1 << (len(self.pairs) - 1).bit_length()
-
-    def parameters(self, name: str, slots: int) -> dict[str, Optional[str]]:
-        """The bound values of `CaseInsensitiveLike(column, name, slots)`: `slots` (at least `self.slots`)
-        replacements, the spare ones `'' -> ''`, which change nothing."""
-        return like_parameters(name, self, slots)
-
-
-def like_parameters(name: str, pattern: Optional[LikePattern], slots: int) -> dict[str, Optional[str]]:
-    """The bound values of `CaseInsensitiveLike(column, name, slots)` for `pattern`, or for None, which matches
-    nothing."""
-    pairs = pattern.pairs if pattern is not None else ()
-    parameters: dict[str, Optional[str]] = {
-        name: pattern.pattern if pattern is not None else None,
-        f"{name}_unfolded": pattern.unfolded if pattern is not None else None,
-    }
-    for index in range(slots):
-        replaced, replacement = pairs[index] if index < len(pairs) else ("", "")
-        parameters[f"{name}_from_{index}"] = replaced
-        parameters[f"{name}_to_{index}"] = replacement
-    return parameters
-
-
-def like_slots(*patterns: Optional[LikePattern]) -> int:
-    """The replacement slots of a statement that matches all of `patterns`."""
-    return max((pattern.slots for pattern in patterns if pattern is not None), default=0)
+    value: str
+    glob: bool
 
 
 class CaseInsensitiveLike(FunctionElement[bool]):
-    """`expression LIKE pattern`, ignoring case, with backslash as the escape character in the pattern (see
-    `like_prefix`). `name` is the bound parameter of the pattern and `slots` the replacements of the statement's
-    shape (`LikePattern.slots`); bind them with `LikePattern.parameters(name, slots)`.
+    """`expression` matches the pattern `name`, ignoring case; see `LikePattern`. `glob` is the pattern's, and part
+    of the statement's shape: bind `pattern.value` to `name`.
 
-    SQLite matches the pattern folded by `fold_case`. Its LIKE ignores the case of ASCII letters only, so it first
-    replaces the other characters that fold to a character of the pattern in `expression`, one `replace()` pass over
-    each row per slot, at most `MAX_PAIRS`; beyond them it over-matches (`LikePattern`). (Lowering on SQLite would
-    cost as much as the scan it filters; a text of ASCII letters has no slots and costs what the plain LIKE did.) A
-    server compares `lower(expression)` with `lower(pattern as given)`, and ignores the replacement parameters.
+    On SQLite, `expression LIKE pattern ESCAPE '\\'` or, for a GLOB pattern, `expression GLOB pattern`. On a server,
+    `lower(expression) LIKE lower(pattern) ESCAPE '\\'`, with backslash escaping `%` and `_` in the pattern.
     """
 
     inherit_cache = True
@@ -323,15 +276,14 @@ class CaseInsensitiveLike(FunctionElement[bool]):
     # A condition as it stands: otherwise a WHERE clause compares it with 1, which keeps SQLite from turning a
     # LIKE on an index with its collation into a range of that index.
     _is_implicitly_boolean = True
+    _traverse_internals = [
+        *FunctionElement._traverse_internals,
+        ("glob", InternalTraversal.dp_boolean),
+    ]
 
-    def __init__(self, expression: ColumnElement[str], name: str, slots: int) -> None:
-        super().__init__(
-            expression,
-            bindparam(name),
-            bindparam(f"{name}_unfolded"),
-            *(bindparam(f"{name}_from_{index}") for index in range(slots)),
-            *(bindparam(f"{name}_to_{index}") for index in range(slots)),
-        )
+    def __init__(self, expression: ColumnElement[str], name: str, glob: bool) -> None:
+        super().__init__(expression, bindparam(name))
+        self.glob = glob
 
 
 class ContainsText(FunctionElement[bool]):
@@ -364,64 +316,63 @@ def _escape_like(text: str) -> str:
     return escaped.replace("%", _LIKE_ESCAPE + "%").replace("_", _LIKE_ESCAPE + "_")
 
 
-def _like_pattern(text: str, prefix: str, suffix: str) -> LikePattern:
-    if text.isascii():
-        # No character that NFC text holds folds to an ASCII one but the ASCII capitals, which LIKE folds itself.
-        return LikePattern(prefix + _escape_like(text.lower()) + suffix, prefix + _escape_like(text) + suffix, ())
-    folded = fold_case(text)
-    # The characters, by the folded character, that SQLite's LIKE does not equate with it: those of NFC text that
-    # fold to it, and the ones typed in the text that NFC-unstable folds make (the Kelvin sign).
-    needed: dict[str, list[str]] = {}
-    for character in dict.fromkeys(folded):
-        variants = [variant for variant in case_variants(character) if not variant.isascii()]
-        if variants:
-            needed[character] = variants
-    for typed in dict.fromkeys(text):
-        target = fold_case(typed)
-        if target != typed and not typed.isascii() and typed not in case_variants(target):
-            needed.setdefault(target, []).append(typed)
-    pairs: list[tuple[str, str]] = []
-    uncovered: set[str] = set()
-    for character in dict.fromkeys(folded):
-        variants = needed.get(character, [])
-        if len(pairs) + len(variants) <= MAX_PAIRS:
-            pairs.extend((variant, character) for variant in variants)
-        else:
-            uncovered.add(character)
-    # A character without its pair matches any one character, so that no value is missed.
-    matching = "".join("_" if character in uncovered else _escape_like(character) for character in folded)
-    return LikePattern(prefix + matching + suffix, prefix + _escape_like(text) + suffix, tuple(pairs))
+def _glob_character(character: str) -> str:
+    """The GLOB pattern of one folded character: a class of every character that folds to it, else the character
+    (`*`, `?` and `[` as a class of their own, the only ones GLOB reads as more than themselves outside a class).
+
+    No character that folds to another holds `]`, `^` or `-`, which a class reads specially (`test_dialect` checks it).
+    """
+    variants = _preimages().get(character)
+    if variants:
+        return "[" + character + "".join(variants) + "]"
+    return f"[{character}]" if character in "*?[" else character
 
 
-def like_prefix(prefix: str) -> LikePattern:
+def _like_pattern(text: str, dialect_name: str, prefix: str, suffix: str, *, glob: bool) -> LikePattern:
+    if dialect_name != "sqlite":
+        return LikePattern(prefix + _escape_like(text) + suffix, glob=False)
+    if not glob:
+        return LikePattern(prefix + _escape_like(text.lower()) + suffix, glob=False)
+    classes = "".join(_glob_character(character) for character in fold_case(text))
+    return LikePattern(("*" if prefix else "") + classes + ("*" if suffix else ""), glob=True)
+
+
+def _needs_glob(dialect_name: str, texts: Iterable[str]) -> bool:
+    return dialect_name == "sqlite" and not all(text.isascii() for text in texts)
+
+
+def like_prefix(prefix: str, dialect_name: str) -> LikePattern:
     """The `CaseInsensitiveLike` pattern of the values that start with `prefix`; `%`, `_` and `\\` in it match
     only themselves."""
-    return _like_pattern(prefix, "", "%")
+    return _like_pattern(prefix, dialect_name, "", "%", glob=_needs_glob(dialect_name, (prefix,)))
 
 
-def like_contains(text: str) -> LikePattern:
+def like_contains(text: str, dialect_name: str) -> LikePattern:
     """The `CaseInsensitiveLike` pattern of the values that contain `text`; `%`, `_` and `\\` in it match only
     themselves."""
-    return _like_pattern(text, "%", "%")
+    return _like_pattern(text, dialect_name, "%", "%", glob=_needs_glob(dialect_name, (text,)))
+
+
+def like_contains_any(texts: Sequence[str], dialect_name: str) -> list[LikePattern]:
+    """The `like_contains` patterns of `texts`, all of one shape (`glob`): the statement that matches them has one,
+    and a statement for each combination would be many. On SQLite one text with a non-ASCII character makes them
+    all GLOB patterns."""
+    glob = _needs_glob(dialect_name, texts)
+    return [_like_pattern(text, dialect_name, "%", "%", glob=glob) for text in texts]
 
 
 @compiles(CaseInsensitiveLike, "sqlite")
 def _compile_case_insensitive_like_sqlite(element: CaseInsensitiveLike, compiler: SQLCompiler, **kw: Any) -> str:
-    # The unfolded pattern is a server's; left out, it is no parameter of the statement here.
-    expression, pattern, _unfolded, *rest = element.clauses
-    expression, pattern = compiler.process(expression, **kw), compiler.process(pattern, **kw)
-    replacements = [compiler.process(clause, **kw) for clause in rest]
-    half = len(replacements) // 2
-    for replaced, replacement in zip(replacements[:half], replacements[half:], strict=False):
-        expression = f"replace({expression}, {replaced}, {replacement})"
+    expression, pattern = (compiler.process(clause, **kw) for clause in element.clauses)
+    if element.glob:
+        return f"{expression} GLOB {pattern}"
     return f"{expression} LIKE {pattern} ESCAPE {_literal(compiler, _LIKE_ESCAPE)}"
 
 
 @compiles(CaseInsensitiveLike)
 def _compile_case_insensitive_like(element: CaseInsensitiveLike, compiler: SQLCompiler, **kw: Any) -> str:
-    expression, _folded, unfolded, *_ = element.clauses
-    expression, unfolded = compiler.process(expression, **kw), compiler.process(unfolded, **kw)
-    return f"lower({expression}) LIKE lower({unfolded}) ESCAPE {_literal(compiler, _LIKE_ESCAPE)}"
+    expression, pattern = (compiler.process(clause, **kw) for clause in element.clauses)
+    return f"lower({expression}) LIKE lower({pattern}) ESCAPE {_literal(compiler, _LIKE_ESCAPE)}"
 
 
 # The longest string a bound set holds on a server: media names are at most 255 characters.

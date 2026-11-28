@@ -12,7 +12,7 @@ import pytest
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib.tables.TupleVariation import TupleVariation
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from invokeai.app.services.fonts import fonts_default
 from invokeai.app.services.fonts.fonts_common import (
@@ -545,6 +545,14 @@ def test_the_keys_of_a_font_are_its_folded_family_and_label_after_each_write(dat
             columns = (fonts_table.c.family, fonts_table.c.label, fonts_table.c.family_key, fonts_table.c.label_key)
             return [tuple(row) for row in conn.execute(select(*columns).order_by(fonts_table.c.id)).all()]
 
+    def forget_directory_keys() -> None:
+        # A write that forgets the keys keeps the stale ones, which is right unless the name changed: it starts
+        # from a row that has none.
+        with database.begin(write=True) as conn:
+            conn.execute(
+                update(fonts_table).where(fonts_table.c.id == "font_dir").values(family_key=None, label_key=None)
+            )
+
     _catalog_upload(database, "font_a", "ÅLAND Sans", owner_id=None, label="Ångström Bold", digit="a")
     directory = DirectoryFont(
         id="font_dir",
@@ -561,6 +569,7 @@ def test_the_keys_of_a_font_are_its_folded_family_and_label_after_each_write(dat
     )
     database.queries.fonts.replace_directory_fonts([directory], frozenset({"font_dir"}))
     assert keys()[1][2:] == ("åland serif", "regular")
+    forget_directory_keys()
 
     database.queries.fonts.replace_directory_fonts(
         [directory._replace(family="Ångström Serif", label="ÅLAND")], frozenset({"font_dir"})

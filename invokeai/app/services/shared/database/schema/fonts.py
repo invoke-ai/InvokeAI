@@ -36,8 +36,8 @@ fonts = table(
     # Set by the font service; no trigger ever maintained it.
     inserted_at("updated_at"),
     # `fold_case(family)` and `fold_case(label)`, which the listing sorts by: every writer of a font sets them
-    # (`queries/fonts.py`). Nullable only because the migration that added them could not make a column NOT NULL on
-    # SQLite. Last, where a migration adds them.
+    # (`queries/fonts.py`). Nullable, because a NOT NULL column would mean rebuilding the table on SQLite; a test checks
+    # that no write path leaves one NULL. Last, where a migration adds them.
     Column("family_key", LongText()),
     Column("label_key", LongText()),
     CheckConstraint("scope IN ('private', 'shared')", name="scope"),

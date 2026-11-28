@@ -8,7 +8,6 @@ from sqlalchemy import Connection, Insert, Select, bindparam, delete, select
 
 from invokeai.app.services.shared.database.dialect import (
     CaseInsensitiveLike,
-    like_parameters,
     like_prefix,
     upsert,
 )
@@ -30,12 +29,12 @@ _DELETE_KEYS = delete(client_state).where(
 
 # Case-insensitive, as SQLite's LIKE always matched these prefixes. Most recently written first.
 @functools.cache
-def _keys_with_prefix(slots: int) -> Select[Any]:
+def _keys_with_prefix(glob: bool) -> Select[Any]:
     return (
         select(client_state.c.key)
         .where(
             client_state.c.user_id == bindparam("user_id"),
-            CaseInsensitiveLike(client_state.c.key, "pattern", slots),
+            CaseInsensitiveLike(client_state.c.key, "pattern", glob),
         )
         .order_by(client_state.c.updated_at.desc())
     )
@@ -54,9 +53,9 @@ class ClientStateQueries(QueryModule):
     @read
     def keys_with_prefix(self, conn: Connection, user_id: str, prefix: str) -> list[str]:
         """The account's keys that start with `prefix`, ignoring case; `%` and `_` in it match only themselves."""
-        pattern = like_prefix(prefix)
-        parameters = {"user_id": user_id, **like_parameters("pattern", pattern, pattern.slots)}
-        return list(conn.execute(_keys_with_prefix(pattern.slots), parameters).scalars().all())
+        pattern = like_prefix(prefix, conn.dialect.name)
+        parameters = {"user_id": user_id, "pattern": pattern.value}
+        return list(conn.execute(_keys_with_prefix(pattern.glob), parameters).scalars().all())
 
     @write
     def set(self, conn: Connection, user_id: str, key: str, value: str) -> None:

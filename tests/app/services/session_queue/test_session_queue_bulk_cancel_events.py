@@ -148,6 +148,26 @@ def test_cancel_all_except_current_scoped_to_origin_prefix_leaves_other_origins(
     assert _status_of(session_queue, unscoped) == "pending"
 
 
+@pytest.mark.parametrize("cancel", ["cancel_all_except_current", "cancel_by_queue_id"])
+def test_a_scoped_cancel_with_a_non_ascii_prefix_cancels_only_the_origins_that_start_with_it(
+    session_queue: SessionQueue, cancel: str
+) -> None:
+    """The prefix `проект-альфа-бета:` is a plain, case-insensitive prefix: an origin that differs in one letter
+    (`в` for `б`) belongs to another project and stays pending."""
+    scoped = _insert_queue_item(session_queue, "default", "user_a", origin="проект-альфа-бета:1")
+    scoped_capitals = _insert_queue_item(session_queue, "default", "user_b", origin="ПРОЕКТ-АЛЬФА-БЕТА:2")
+    neighbour = _insert_queue_item(session_queue, "default", "user_a", origin="проект-альфа-вета:1")
+    shorter = _insert_queue_item(session_queue, "default", "user_a", origin="проект-альфа-бет")
+
+    result = getattr(session_queue, cancel)("default", origin_prefix="проект-альфа-бета:")
+
+    assert result.canceled == 2
+    assert _status_of(session_queue, scoped) == "canceled"
+    assert _status_of(session_queue, scoped_capitals) == "canceled"
+    assert _status_of(session_queue, neighbour) == "pending"
+    assert _status_of(session_queue, shorter) == "pending"
+
+
 def test_cancel_by_queue_id_scoped_to_origin_prefix_and_user(
     session_queue: SessionQueue, mock_invoker: Invoker
 ) -> None:

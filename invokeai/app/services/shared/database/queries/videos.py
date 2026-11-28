@@ -26,11 +26,10 @@ from invokeai.app.services.image_records.image_records_common import ImageCatego
 from invokeai.app.services.shared.database.dialect import (
     CaseInsensitiveLike,
     JsonString,
+    LikePattern,
     fixed_limit,
     insert_ignore,
     like_contains,
-    like_parameters,
-    like_slots,
 )
 from invokeai.app.services.shared.database.queries.base import IN_CHUNK, QueryModule, mapped, read, write
 from invokeai.app.services.shared.database.schema.boards import board_videos
@@ -136,8 +135,8 @@ class _Shape(NamedTuple):
     board: str
     # Whether the listing is limited to what one account may see; else everything, as for an administrator.
     scoped: bool
-    # The replacement slots of the search pattern (`LikePattern.slots`); None without a search.
-    search: Optional[int]
+    # Whether the search pattern is a GLOB one (`LikePattern.glob`); None without a search.
+    search: Optional[bool]
 
 
 def _shape(
@@ -146,7 +145,7 @@ def _shape(
     categories: Optional[Sequence[ImageCategory]],
     is_intermediate: Optional[bool],
     board_id: Optional[str],
-    search_term: Optional[str],
+    pattern: Optional[LikePattern],
     user_id: Optional[str],
     is_admin: bool,
 ) -> _Shape:
@@ -156,7 +155,7 @@ def _shape(
         intermediate=is_intermediate is not None,
         board="any" if board_id is None else "none" if board_id == "none" else "one",
         scoped=user_id is not None and not is_admin,
-        search=like_contains(search_term).slots if search_term else None,
+        search=pattern.glob if pattern is not None else None,
     )
 
 
@@ -165,15 +164,14 @@ def _parameters(
     video_origin: Optional[ResourceOrigin],
     is_intermediate: Optional[bool],
     board_id: Optional[str],
-    search_term: Optional[str],
+    pattern: Optional[LikePattern],
     user_id: Optional[str],
 ) -> dict[str, Any]:
-    pattern = like_contains(search_term) if search_term else None
     return {
         "video_origin": video_origin.value if video_origin is not None else None,
         "is_intermediate": is_intermediate,
         "board_id": board_id,
-        **like_parameters("pattern", pattern, like_slots(pattern)),
+        "pattern": pattern.value if pattern is not None else None,
         "user_id": user_id,
     }
 
@@ -317,12 +315,13 @@ class VideoQueries(QueryModule):
         is_admin: bool,
     ) -> tuple[Sequence[Row[Any]], int]:
         """A page of the records that match, and how many match in all."""
+        pattern = like_contains(search_term, conn.dialect.name) if search_term else None
         shape = _shape(
             video_origin=video_origin,
             categories=categories,
             is_intermediate=is_intermediate,
             board_id=board_id,
-            search_term=search_term,
+            pattern=pattern,
             user_id=user_id,
             is_admin=is_admin,
         )
@@ -330,7 +329,7 @@ class VideoQueries(QueryModule):
             video_origin=video_origin,
             is_intermediate=is_intermediate,
             board_id=board_id,
-            search_term=search_term,
+            pattern=pattern,
             user_id=user_id,
         )
         rows = conn.execute(
@@ -355,12 +354,13 @@ class VideoQueries(QueryModule):
     ) -> tuple[list[str], int]:
         """The names of the videos that match, in order, and how many of them are starred (with `starred_first`;
         else 0)."""
+        pattern = like_contains(search_term, conn.dialect.name) if search_term else None
         shape = _shape(
             video_origin=video_origin,
             categories=categories,
             is_intermediate=is_intermediate,
             board_id=board_id,
-            search_term=search_term,
+            pattern=pattern,
             user_id=user_id,
             is_admin=is_admin,
         )
@@ -368,7 +368,7 @@ class VideoQueries(QueryModule):
             video_origin=video_origin,
             is_intermediate=is_intermediate,
             board_id=board_id,
-            search_term=search_term,
+            pattern=pattern,
             user_id=user_id,
         )
         starred = conn.execute(_starred_count(shape), parameters).scalar_one() if starred_first else 0

@@ -54,13 +54,31 @@ VIDEOS = 2_000
 # The catalog of fonts and the queue's items that a search, or a prefix of the origin, reads.
 FONTS = 2_000
 QUEUE_ITEMS = 5_000
-# Searches. On SQLite each letter beyond ASCII costs a `replace()` pass over every row: ASCII text needs none, `å`
-# one pair, and eight Greek letters with one capital each the most a pattern has (8). None of the terms occurs in the
-# seeded text, so each scans every row. (Spelled with escapes so that the file is read the same wherever it is checked
-# out.)
+# Searches. A text of ASCII letters is SQLite's plain LIKE; any other text is a GLOB pattern with a class per letter.
+# Half of the images and videos have Latin prompts and half Cyrillic ones, so that a Cyrillic search reads Cyrillic text
+# (each letter of it is two bytes). Most terms occur in no row, so each scans every row; the frequent one occurs in
+# every Cyrillic row, where a scan stops at the first hit. (Spelled with escapes so that the file is read the same
+# wherever it is checked out.)
 SEARCH_PLAIN = "landscape neon"
+# One cased letter beyond ASCII, and three.
 SEARCH_NON_ASCII = "\u00e5land"
-SEARCH_GREEK = "\u03b1\u03b2\u03b3\u03b4\u03b5\u03b6\u03b7\u03bb"
+SEARCH_LATIN_THREE = "cr\u00e8me br\u00fbl\u00e9e"
+# Two words of Cyrillic ("a beautiful girl").
+SEARCH_CYRILLIC = "\u043a\u0440\u0430\u0441\u0438\u0432\u0430\u044f \u0434\u0435\u0432\u0443\u0448\u043a\u0430"
+# "portrait", a word of the Cyrillic prompts.
+SEARCH_CYRILLIC_FREQUENT = "\u043f\u043e\u0440\u0442\u0440\u0435\u0442"
+# "portrait landscape cinematic volumetric light detailed film grain neon", in Russian.
+CYRILLIC_WORDS = [
+    "\u043f\u043e\u0440\u0442\u0440\u0435\u0442",
+    "\u043f\u0435\u0439\u0437\u0430\u0436",
+    "\u043a\u0438\u043d\u0435\u043c\u0430\u0442\u043e\u0433\u0440\u0430\u0444\u0438\u0447\u043d\u044b\u0439",
+    "\u043e\u0431\u044a\u0451\u043c\u043d\u044b\u0439",
+    "\u0441\u0432\u0435\u0442",
+    "\u0434\u0435\u0442\u0430\u043b\u0438\u0437\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u044b\u0439",
+    "\u043f\u043b\u0451\u043d\u043a\u0430",
+    "\u0437\u0435\u0440\u043d\u043e",
+    "\u043d\u0435\u043e\u043d",
+]
 WORKFLOW_TAGS = ["sdxl", "flux", "upscale", "inpaint", "video", "portrait", "landscape", "controlnet"]
 
 
@@ -127,8 +145,12 @@ class Services:
         self.style_preset_records.start(invoker)
 
 
-def _metadata(rng: random.Random) -> str:
-    words = ["portrait", "landscape", "cinematic", "volumetric", "light", "detailed", "film", "grain", "neon"]
+def _metadata(rng: random.Random, cyrillic: bool = False) -> str:
+    words = (
+        CYRILLIC_WORDS
+        if cyrillic
+        else ["portrait", "landscape", "cinematic", "volumetric", "light", "detailed", "film", "grain", "neon"]
+    )
     prompt = " ".join(rng.choice(words) for _ in range(250))
     return json.dumps(
         {
@@ -249,7 +271,7 @@ def _seed(services: Services, images: int, boards: int, rng: random.Random) -> l
             has_workflow=False,
             is_intermediate=i % 20 == 0,
             starred=i % 50 == 0,
-            metadata=_metadata(rng),
+            metadata=_metadata(rng, cyrillic=i % 2 == 1),
             user_id="system",
         )
         names.append(name)
@@ -269,7 +291,9 @@ def _seed(services: Services, images: int, boards: int, rng: random.Random) -> l
             is_intermediate=i % 20 == 0,
             starred=i % 50 == 0,
             # Every row's listing reads the media origin out of its metadata.
-            metadata=json.dumps({"media_origin": "audio_upload"}) if i % 10 == 0 else _metadata(rng),
+            metadata=json.dumps({"media_origin": "audio_upload"})
+            if i % 10 == 0
+            else _metadata(rng, cyrillic=i % 2 == 1),
             user_id="system",
         )
         if i % 2 == 0:
@@ -497,9 +521,21 @@ def _operations(
             ),
             10,
         ),
-        "image_records.get_many(search, Greek, 8 pairs)": (
+        "image_records.get_many(search, Latin, 3 letters)": (
             lambda: services.image_records.get_many(
-                limit=100, search_term=SEARCH_GREEK, user_id="system", is_admin=True
+                limit=100, search_term=SEARCH_LATIN_THREE, user_id="system", is_admin=True
+            ),
+            10,
+        ),
+        "image_records.get_many(search, Cyrillic, two words)": (
+            lambda: services.image_records.get_many(
+                limit=100, search_term=SEARCH_CYRILLIC, user_id="system", is_admin=True
+            ),
+            10,
+        ),
+        "image_records.get_many(search, Cyrillic, frequent)": (
+            lambda: services.image_records.get_many(
+                limit=100, search_term=SEARCH_CYRILLIC_FREQUENT, user_id="system", is_admin=True
             ),
             10,
         ),
@@ -509,6 +545,10 @@ def _operations(
         ),
         "gallery.get_item_names(search, non-ASCII)": (
             lambda: services.gallery.get_item_names(search_term=SEARCH_NON_ASCII, user_id="system", is_admin=True),
+            10,
+        ),
+        "gallery.get_item_names(search, Cyrillic, two words)": (
+            lambda: services.gallery.get_item_names(search_term=SEARCH_CYRILLIC, user_id="system", is_admin=True),
             10,
         ),
         "fonts.page(search, ASCII)": (

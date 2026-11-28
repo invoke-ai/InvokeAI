@@ -4,8 +4,13 @@ SQLite sorted names ignoring the case of ASCII letters only (`COLLATE NOCASE`), 
 letter (`lower()`), so a list sorted differently per backend. Every backend now sorts by a stored key, written by
 whoever writes the name: `fold_case(name)` (`workflow_library.name_key`, `fonts.family_key`, `fonts.label_key`).
 
-The keys are nullable, because SQLite cannot add a NOT NULL column without a default, and are filled here from the
-names the rows hold. Running again fills in the same keys. On SQLite the font catalog's listing index leads with the
+The keys are nullable (a NOT NULL column would mean rebuilding both tables on SQLite, with their generated columns and
+indexes), and are filled here from the names the rows hold. Running again fills in the same keys.
+
+It runs after `2026_10_07_drop_sqlite_triggers` (with triggers the backfill would bump every workflow's `updated_at`)
+and, through it, after `2026_09_26_add_workflow_revision`, so that `name_key` is the last column, as the schema
+declares it. The fonts table (`2026_09_07_add_fonts`) is on another branch of the graph: a dependency names one
+migration, and the migration test checks that the plan runs it first. On SQLite the font catalog's listing index leads with the
 family key instead of the family under NOCASE.
 """
 
@@ -73,6 +78,6 @@ def _add_case_folded_name_keys(context: PortableMigrationContext) -> None:
 def build_migration() -> PortableMigration:
     return PortableMigration(
         id="2026_11_23_add_case_folded_name_keys",
-        depends_on="2026_09_07_add_fonts",
+        depends_on="2026_10_07_drop_sqlite_triggers",
         callback=_add_case_folded_name_keys,
     )

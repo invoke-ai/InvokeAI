@@ -46,6 +46,18 @@ def _set(database: Database, workflow_id: str, **values: Any) -> None:
         conn.execute(update(workflow_library).where(workflow_library.c.workflow_id == workflow_id).values(**values))
 
 
+def _set_all(database: Database, **values: Any) -> None:
+    with database.begin(write=True) as conn:
+        conn.execute(update(workflow_library).values(**values))
+
+
+def _name_key(database: Database, workflow_id: str) -> Optional[str]:
+    with database.begin(write=False) as conn:
+        return conn.execute(
+            select(workflow_library.c.name_key).where(workflow_library.c.workflow_id == workflow_id)
+        ).scalar_one()
+
+
 def _names(
     records: WorkflowRecordsStorage,
     *,
@@ -97,17 +109,37 @@ def test_a_search_and_a_tag_filter_ignore_the_case_of_letters_beyond_ascii(
     }
 
 
-def test_a_search_text_of_many_letters_with_capitals_matches_like_a_short_one(
+def test_a_long_non_latin_search_text_matches_exactly_the_workflows_that_hold_it(
     workflow_records: WorkflowRecordsStorage,
 ) -> None:
-    # More capitals than a statement has replacement slots: it is built for the call alone.
-    letters = "абвгдежзийклмнопрстуфхцчшщъыьэюяё"
-    workflow_records.create(_workflow(f"{letters.upper()} flow", tags=letters.upper()), user_id=USER)
+    # Two words of Cyrillic, with capitals: every letter counts, none matches "any character".
+    workflow_records.create(_workflow("Красивая Девушка", tags="Красивая Девушка"), user_id=USER)
+    workflow_records.create(_workflow("Красивая девочка", tags="Красивая девочка"), user_id=USER)
     workflow_records.create(_workflow("Other"), user_id=USER)
 
-    assert _names(workflow_records, query=letters) == [f"{letters.upper()} flow"]
-    assert _names(workflow_records, tags=[letters]) == [f"{letters.upper()} flow"]
-    assert workflow_records.counts_by_tag([letters], categories=[WorkflowCategory.User]) == {letters: 1}
+    assert _names(workflow_records, query="красивая девушка") == ["Красивая Девушка"]
+    assert _names(workflow_records, tags=["КРАСИВАЯ ДЕВУШКА"]) == ["Красивая Девушка"]
+    assert workflow_records.counts_by_tag(
+        ["красивая девушка", "красивая девочка"], categories=[WorkflowCategory.User]
+    ) == {
+        "красивая девушка": 1,
+        "красивая девочка": 1,
+    }
+
+
+def test_tags_of_ascii_and_of_other_letters_filter_and_count_together(
+    workflow_records: WorkflowRecordsStorage,
+) -> None:
+    workflow_records.create(_workflow("A", tags="Alpha"), user_id=USER)
+    workflow_records.create(_workflow("B", tags="Åland"), user_id=USER)
+    workflow_records.create(_workflow("C", tags="gamma"), user_id=USER)
+
+    assert _names(workflow_records, tags=["ALPHA", "åland"]) == ["A", "B"]
+    assert workflow_records.counts_by_tag(["ALPHA", "åland", "delta"], categories=[WorkflowCategory.User]) == {
+        "ALPHA": 1,
+        "åland": 1,
+        "delta": 0,
+    }
 
 
 def test_search_texts_and_tags_match_wildcard_characters_only_as_themselves(
@@ -222,16 +254,23 @@ def test_the_name_key_of_every_workflow_is_the_folded_name_after_each_write(
     def key_matches_name() -> None:
         with database.begin(write=False) as conn:
             rows = conn.execute(select(workflow_library.c.name, workflow_library.c.name_key)).all()
-        # The bundled workflows (stored when the service started) and the ones below.
-        assert rows and all(key == fold_case(name) for name, key in rows)
+        # The bundled workflows (stored when the service started) and the ones below. No key is NULL.
+        assert rows and all(key is not None and key == fold_case(name) for name, key in rows)
+
+    def forget_keys() -> None:
+        # A write that forgets the key keeps the stale one, which is right unless the name changed: so each write
+        # starts from rows with no key, as a row a migration missed would be.
+        _set_all(database, name_key=None)
 
     key_matches_name()
     created = workflow_records.create(_workflow("ÅLAND Trip"), user_id=USER)
     key_matches_name()
+    forget_keys()
     workflow_records.update(created.workflow.model_copy(update={"name": "Ångström"}))
-    key_matches_name()
+    assert _name_key(database, created.workflow_id) == "ångström"
+    forget_keys()
     workflow_records.update_is_public(created.workflow_id, True, user_id=USER)
-    key_matches_name()
+    assert _name_key(database, created.workflow_id) == "ångström"
     # A bundled workflow whose stored copy differs from the shipped one is written again by the sync.
     with database.begin(write=False) as conn:
         bundled_id = conn.execute(
@@ -245,12 +284,7 @@ def test_the_name_key_of_every_workflow_is_the_folded_name_after_each_write(
             .values(workflow=stale.model_dump_json(), name_key="stale")
         )
     workflow_records._sync_default_workflows()
-    key_matches_name()
-    with database.begin(write=False) as conn:
-        key = conn.execute(
-            select(workflow_library.c.name_key).where(workflow_library.c.workflow_id == created.workflow_id)
-        ).scalar_one()
-    assert key == "ångström"
+    assert _name_key(database, bundled_id) == fold_case(workflow_records.get(bundled_id).workflow.name)
 
 
 @pytest.mark.parametrize("direction", [SQLiteDirection.Ascending, SQLiteDirection.Descending])

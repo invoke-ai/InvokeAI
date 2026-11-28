@@ -1,5 +1,6 @@
 """Constructs of `dialect.py` beyond what the query modules exercise on every backend."""
 
+import random
 import sys
 
 import pytest
@@ -8,16 +9,15 @@ from sqlalchemy.dialects import mysql, postgresql, sqlite
 
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.dialect import (
-    MAX_PAIRS,
     CaseInsensitiveLike,
     InBoundSet,
     LikePattern,
     bound_set,
-    case_variants,
     fixed_limit,
     fold_case,
     insert_ignore,
     like_contains,
+    like_contains_any,
     like_prefix,
     upsert,
 )
@@ -73,29 +73,11 @@ def test_an_upsert_refuses_a_table_without_a_primary_key() -> None:
 @pytest.mark.parametrize("dialect", [sqlite.dialect(), mysql.dialect()])
 def test_a_case_insensitive_like_is_a_condition_as_it_stands(dialect: object) -> None:
     # Compared with 1, a LIKE keeps SQLite from searching an index with its collation by range.
-    statement = select(client_state.c.key).where(CaseInsensitiveLike(client_state.c.key, "pattern", 2))
+    statement = select(client_state.c.key).where(CaseInsensitiveLike(client_state.c.key, "pattern", False))
 
     sql = str(statement.compile(dialect=dialect))  # type: ignore[arg-type]
 
     assert "LIKE" in sql and not sql.rstrip().endswith(("= 1", "= true"))
-
-
-def test_a_case_insensitive_like_replaces_on_sqlite_and_lowers_on_a_server() -> None:
-    statement = select(client_state.c.key).where(CaseInsensitiveLike(client_state.c.key, "pattern", 2))
-
-    on_sqlite = statement.compile(dialect=sqlite.dialect())
-    on_server = statement.compile(dialect=mysql.dialect())
-
-    assert 'replace(replace(client_state."key", ?, ?), ?, ?) LIKE ?' in str(on_sqlite)
-    assert set(on_sqlite.params) == {"pattern", "pattern_from_0", "pattern_to_0", "pattern_from_1", "pattern_to_1"}
-    assert "lower(client_state.`key`) LIKE lower(%s)" in str(on_server)
-    assert set(on_server.params) == {"pattern_unfolded"}
-
-
-def test_a_case_insensitive_like_without_slots_is_the_plain_like() -> None:
-    statement = select(client_state.c.key).where(CaseInsensitiveLike(client_state.c.key, "pattern", 0))
-
-    assert "replace" not in str(statement.compile(dialect=sqlite.dialect()))
 
 
 def test_fold_case_lowers_each_character_on_its_own() -> None:
@@ -108,55 +90,10 @@ def test_fold_case_lowers_each_character_on_its_own() -> None:
     assert fold_case("Hello, World_1%") == "hello, world_1%"
 
 
-def test_a_pattern_replaces_the_characters_sqlite_does_not_fold() -> None:
-    pattern = like_contains("Åland")
-
-    assert pattern.pattern == "%åland%"
-    # The letters of ASCII are folded by SQLite's LIKE itself, so `A` and `L` need none.
-    # The ANGSTROM SIGN is no NFC text, so it is no pair.
-    assert pattern.pairs == (("\u00c5", "å"),)
-    assert pattern.slots == 1
-    assert pattern.parameters("p", 4) == {
-        "p": "%åland%",
-        "p_unfolded": "%Åland%",
-        "p_from_0": "\u00c5",
-        "p_to_0": "å",
-        "p_from_1": "",
-        "p_to_1": "",
-        "p_from_2": "",
-        "p_to_2": "",
-        "p_from_3": "",
-        "p_to_3": "",
-    }
-
-
-def test_a_pattern_of_ascii_letters_has_no_replacements() -> None:
-    assert like_contains("abc").pairs == ()
-    assert like_contains("abc").slots == 0
-    assert like_prefix("Abc_1").pattern == "abc\\_1%"
-    assert like_contains("kit").pairs == ()
-    # What lets an ASCII text skip the search for pairs: only ASCII capitals fold to an ASCII character.
-    assert all(variant.isascii() for code in range(128) for variant in case_variants(chr(code)))
-
-
-def test_the_characters_that_fold_to_a_letter_are_the_nfc_ones_of_one_character() -> None:
-    # Not the KELVIN SIGN (canonically `K`), nor `İ`, whose lowercase has two characters.
-    assert case_variants("k") == ("K",)
-    assert case_variants("i") == ("I",)
-    assert case_variants("å") == ("\u00c5",)
-    assert case_variants("ω") == ("\u03a9",)
-
-
 def test_no_character_beyond_the_scanned_planes_has_a_lowercase() -> None:
-    # `case_variants` scans code points below 0x20000: a new Unicode version with cased letters above fails here.
+    # The pattern of a text with other letters scans code points below 0x20000: a new Unicode version with cased
+    # letters above fails here.
     assert [hex(x) for x in range(0x20000, sys.maxunicode + 1) if chr(x).lower() != chr(x)] == []
-
-
-@pytest.mark.parametrize(("pairs", "slots"), [(0, 0), (1, 1), (2, 2), (3, 4), (4, 4), (5, 8), (8, 8)])
-def test_slots_round_the_pairs_up_to_a_few_statement_shapes(pairs: int, slots: int) -> None:
-    pattern = LikePattern("%", "%", tuple((str(i), "x") for i in range(pairs)))
-
-    assert pattern.slots == slots
 
 
 _STORED = [
@@ -170,82 +107,17 @@ _STORED = [
     "ab",
     "İstanbul",
     "STRAẞE",
-    "\u212bngstrom",  # ANGSTROM SIGN
+    "Ångstrom",  # ANGSTROM SIGN
+    "Kelvin",
+    "Kelvin",  # KELVIN SIGN
+    "x*y",
+    "x?y",
+    "[å]",
+    "xyz",
 ]
 
 
-def _names_like(database: Database, pattern: LikePattern) -> set[str]:
-    slots = pattern.slots
-    statement = select(images.c.image_name).where(CaseInsensitiveLike(images.c.image_name, "pattern", slots))
-    with database.begin(write=False) as conn:
-        return set(conn.execute(statement, pattern.parameters("pattern", slots)).scalars())
-
-
-@pytest.fixture
-def stored_names(database: Database) -> Database:
-    with database.begin(write=True) as conn:
-        conn.execute(
-            insert(images),
-            [
-                {"image_name": name, "image_origin": "internal", "image_category": "general", "width": 1, "height": 1}
-                for name in _STORED
-            ],
-        )
-    return database
-
-
-@pytest.mark.parametrize("term", ["åland", "ÅLAND", "Åland"])
-def test_a_contains_pattern_finds_the_text_whatever_the_case_of_either_side(stored_names: Database, term: str) -> None:
-    assert _names_like(stored_names, like_contains(term)) == {"Åland", "xxåLAND"}
-
-
-def test_a_prefix_pattern_finds_only_the_values_that_start_with_the_text(stored_names: Database) -> None:
-    assert _names_like(stored_names, like_prefix("ÅLAND")) == {"Åland"}
-    assert _names_like(stored_names, like_prefix("aland")) == {"Aland", "aland"}
-
-
-def test_a_value_whose_lowercase_is_longer_finds_itself(stored_names: Database) -> None:
-    # `fold_case` keeps `İ`; a server's LOWER() may fold it, on the stored value and the pattern alike.
-    assert _names_like(stored_names, like_contains("İstanbul")) == {"İstanbul"}
-
-
-def test_a_value_a_server_does_not_lower_finds_itself(stored_names: Database) -> None:
-    # `fold_case` folds `ẞ` to `ß`; MariaDB's LOWER() keeps it (MySQL 8.4's lowers it to `ß`).
-    assert _names_like(stored_names, like_contains("STRAẞE")) == {"STRAẞE"}
-
-
-@pytest.mark.parametrize(("term", "found"), [("%", "50%"), ("_", "a_b"), ("\\", "a\\b")])
-def test_the_characters_of_a_like_pattern_match_only_themselves(stored_names: Database, term: str, found: str) -> None:
-    assert _names_like(stored_names, like_contains(term)) == {found}
-
-
-def test_a_text_typed_with_a_character_nfc_text_never_holds_finds_it(stored_names: Database) -> None:
-    # The ANGSTROM SIGN folds to `å` only canonically, so a plain `Å` does not find it on SQLite; typed, it does.
-    assert _names_like(stored_names, like_contains("\u212bngstrom")) == {"\u212bngstrom"}
-
-
-def test_the_typed_characters_nfc_text_never_holds_are_pairs_of_their_own() -> None:
-    assert like_contains("\u212bngstrom").pairs == (("\u00c5", "å"), ("\u212b", "å"))
-    assert like_contains("\u212ait").pairs == (("\u212a", "k"),)
-    assert like_contains("Ångstrom").pairs == (("\u00c5", "å"),)
-    assert like_contains("kit").pairs == ()
-
-
-def test_a_pattern_has_at_most_the_pairs_a_scan_of_rows_can_afford() -> None:
-    letters = "абвгдежзийклмнопрстуфхцчшщъыьэюяё"
-    pattern = like_contains(letters.upper())
-
-    assert len(pattern.pairs) == pattern.slots == MAX_PAIRS
-    # The first letters have their pair, the others match any one character on SQLite.
-    assert pattern.pairs[0] == ("А", "а")
-    assert pattern.pattern == "%" + letters[:MAX_PAIRS] + "_" * (len(letters) - MAX_PAIRS) + "%"
-    assert pattern.unfolded == f"%{letters.upper()}%"
-
-
-def test_a_text_of_many_foldable_letters_finds_its_value_on_every_backend(database: Database) -> None:
-    letters = "абвгдежзийклмнопрстуфхцчшщъыьэюяё"
-    differing = letters.upper()[:-1] + "Ж"  # differs in a letter SQLite has no pair for
-    names = [f"x-{letters.upper()}-x", letters, differing, letters[:-1], "other"]
+def _store(database: Database, names: list[str]) -> None:
     with database.begin(write=True) as conn:
         conn.execute(
             insert(images),
@@ -255,12 +127,143 @@ def test_a_text_of_many_foldable_letters_finds_its_value_on_every_backend(databa
             ],
         )
 
-    found = _names_like(database, like_contains(letters.upper()))
 
-    assert {names[0], names[1]} <= found
-    assert names[3] not in found and names[4] not in found
-    # SQLite over-matches on the letters beyond the pairs; a server compares them all.
-    assert (differing in found) == (database.dialect_name == "sqlite")
+def _names_like(database: Database, pattern: LikePattern) -> set[str]:
+    statement = select(images.c.image_name).where(CaseInsensitiveLike(images.c.image_name, "pattern", pattern.glob))
+    with database.begin(write=False) as conn:
+        return set(conn.execute(statement, {"pattern": pattern.value}).scalars())
+
+
+@pytest.fixture
+def stored_names(database: Database) -> Database:
+    _store(database, _STORED)
+    return database
+
+
+@pytest.mark.parametrize("term", ["åland", "ÅLAND", "Åland"])
+def test_a_contains_pattern_finds_the_text_whatever_the_case_of_either_side(stored_names: Database, term: str) -> None:
+    assert _names_like(stored_names, like_contains(term, stored_names.dialect_name)) == {"Åland", "xxåLAND"}
+
+
+def test_a_prefix_pattern_finds_only_the_values_that_start_with_the_text(stored_names: Database) -> None:
+    dialect = stored_names.dialect_name
+
+    assert _names_like(stored_names, like_prefix("ÅLAND", dialect)) == {"Åland"}
+    assert _names_like(stored_names, like_prefix("aland", dialect)) == {"Aland", "aland"}
+
+
+def test_a_value_whose_lowercase_is_longer_finds_itself(stored_names: Database) -> None:
+    # `fold_case` keeps `İ`; a server's LOWER() may fold it, on the stored value and the pattern alike.
+    assert _names_like(stored_names, like_contains("İstanbul", stored_names.dialect_name)) == {"İstanbul"}
+
+
+def test_a_value_a_server_does_not_lower_finds_itself(stored_names: Database) -> None:
+    # `fold_case` folds `ẞ` to `ß`; MariaDB's LOWER() keeps it (MySQL 8.4's lowers it to `ß`).
+    assert _names_like(stored_names, like_contains("STRAẞE", stored_names.dialect_name)) == {"STRAẞE"}
+
+
+@pytest.mark.parametrize(
+    ("term", "found"),
+    [("%", {"50%"}), ("_", {"a_b"}), ("\\", {"a\\b"}), ("*", {"x*y"}), ("?", {"x?y"}), ("[", {"[å]"})],
+)
+def test_the_characters_of_a_pattern_match_only_themselves(stored_names: Database, term: str, found: set[str]) -> None:
+    assert _names_like(stored_names, like_contains(term, stored_names.dialect_name)) == found
+
+
+@pytest.mark.parametrize("term", ["å]", "[Å", "[å]", "å*", "x*", "x?", "[x"])
+def test_the_characters_glob_reads_specially_match_only_themselves_beside_other_letters(
+    stored_names: Database, term: str
+) -> None:
+    # On SQLite a text with a letter beyond ASCII is a GLOB pattern, where `*`, `?` and `[` mean more: `x?` must not
+    # find `xyz`, `[å` no `å` alone.
+    expected = {name for name in _STORED if fold_case(term) in fold_case(name)}
+
+    assert _names_like(stored_names, like_contains(term, stored_names.dialect_name)) == expected
+
+
+@pytest.mark.sqlite_only
+def test_a_text_with_other_letters_finds_every_character_that_folds_to_its_letters_on_sqlite(
+    stored_names: Database,
+) -> None:
+    # GLOB is case sensitive, so the class of a letter holds its capital and the signs that only canonically equal it.
+    assert _names_like(stored_names, like_contains("Ångstrom", "sqlite")) == {"Ångstrom"}
+    assert _names_like(stored_names, like_contains("Ångstrom", "sqlite")) == {"Ångstrom"}
+    assert _names_like(stored_names, like_contains("Kelvin", "sqlite")) == {"Kelvin", "Kelvin"}
+    assert _names_like(stored_names, like_contains("ελvin", "sqlite")) == set()
+
+
+@pytest.mark.sqlite_only
+def test_a_text_of_ascii_letters_does_not_find_the_kelvin_sign_on_sqlite(stored_names: Database) -> None:
+    # The one miss left, and the price of the plain LIKE for a text of ASCII letters: SQLite's LIKE equates `k`
+    # with `K` only.
+    assert _names_like(stored_names, like_contains("kelvin", "sqlite")) == {"Kelvin"}
+
+
+def test_the_pattern_of_a_text_of_ascii_letters_is_a_like_pattern_on_sqlite() -> None:
+    assert like_prefix("Abc_1", "sqlite") == LikePattern("abc\\_1%", glob=False)
+    assert like_contains("kit", "sqlite") == LikePattern("%kit%", glob=False)
+    assert like_contains("åland", "sqlite").glob is True
+    # A server lowers the text itself, as typed; it never takes a GLOB pattern.
+    assert like_contains("Åland", "mysql") == LikePattern("%Åland%", glob=False)
+
+
+def test_the_patterns_of_a_list_of_texts_are_all_of_one_shape() -> None:
+    assert {pattern.glob for pattern in like_contains_any(["alpha", "åland", "beta"], "sqlite")} == {True}
+    assert {pattern.glob for pattern in like_contains_any(["alpha", "beta"], "sqlite")} == {False}
+    assert {pattern.glob for pattern in like_contains_any(["alpha", "åland"], "mysql")} == {False}
+
+
+@pytest.mark.sqlite_only
+def test_a_like_and_a_glob_pattern_on_one_column_are_separate_statements(stored_names: Database) -> None:
+    # The two statements differ only in the kind of pattern: the one built second must not run as the first.
+    assert _names_like(stored_names, like_contains("aland", "sqlite")) == {"Aland", "aland"}
+    assert _names_like(stored_names, like_contains("åland", "sqlite")) == {"Åland", "xxåLAND"}
+    assert _names_like(stored_names, like_contains("aland", "sqlite")) == {"Aland", "aland"}
+
+
+@pytest.mark.sqlite_only
+def test_one_character_finds_exactly_the_characters_that_fold_to_it_on_sqlite(database: Database) -> None:
+    # Every character with a lowercase, and the lowercase: a text of any one of them finds the characters whose
+    # `fold_case` holds it, not one more or fewer. (`k` is the exception that a text of ASCII letters is.)
+    characters = {chr(c) for c in range(0x20000) if not 0xD800 <= c <= 0xDFFF and chr(c).lower() != chr(c)}
+    characters |= {lowered for character in characters if len(lowered := character.lower()) == 1}
+    _store(database, sorted(characters))
+
+    for term in sorted({fold_case(character) for character in characters}):
+        expected = {character for character in characters if term in fold_case(character)}
+        if term == "k":
+            expected.discard("K")
+        assert _names_like(database, like_contains(term, "sqlite")) == expected, term
+        assert _names_like(database, like_prefix(term, "sqlite")) == expected, term
+
+
+_ALPHABET = "aAbBkKKÅåÅеЕбБσΣςΩωΩİißẞ*?[]^-%_\\ x1"
+
+
+@pytest.mark.sqlite_only
+def test_texts_find_exactly_the_values_that_hold_them_after_folding_on_sqlite(database: Database) -> None:
+    generator = random.Random(9975)
+    values = sorted({"".join(generator.choices(_ALPHABET, k=generator.randint(1, 9))) for _ in range(500)})
+    _store(database, values)
+    terms = [generator.choice(values)[generator.randint(0, 2) :][: generator.randint(1, 5)] for _ in range(300)]
+    terms += ["".join(generator.choices(_ALPHABET, k=generator.randint(1, 3))) for _ in range(200)]
+
+    for term in filter(None, terms):
+        # A text of ASCII letters is a LIKE pattern, which does not fold the KELVIN SIGN of a value.
+        seen = [(value, fold_case(value.replace("K", "#") if term.isascii() else value)) for value in values]
+        wanted = fold_case(term)
+        assert _names_like(database, like_contains(term, "sqlite")) == {v for v, f in seen if wanted in f}, term
+        assert _names_like(database, like_prefix(term, "sqlite")) == {v for v, f in seen if f.startswith(wanted)}, term
+
+
+def test_a_text_of_many_letters_finds_exactly_its_values_on_every_backend(database: Database) -> None:
+    letters = "абвгдежзийклмнопрстуфхцчшщъыьэюяё"
+    differing = letters.upper()[:-1] + "Ж"
+    names = [f"x-{letters.upper()}-x", letters, differing, letters[:-1], "other"]
+    _store(database, names)
+
+    assert _names_like(database, like_contains(letters.upper(), database.dialect_name)) == set(names[:2])
+    assert _names_like(database, like_prefix(letters, database.dialect_name)) == {names[1]}
 
 
 @pytest.mark.parametrize("dialect", [sqlite.dialect(), mysql.dialect()])
