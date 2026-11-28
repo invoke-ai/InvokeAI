@@ -109,9 +109,8 @@ jobs:
             # A per-test timeout turns a hang into a failure with a traceback, so pytest still reaches its summary
             # inside the job timeout.
             pytest-args: '--timeout=600 -o tmp_path_retention_policy=failed'
-            # The latest PR run reached only 73% before the 75-minute job limit. Keep two workers
-            # for ffmpeg headroom and allow 120 minutes for the full suite to report its result.
-            timeout-minutes: 120
+            # The latest PR pytest step took 60 minutes; keep two workers for ffmpeg headroom and allow 75 minutes.
+            timeout-minutes: 75
     name: 'py${{ matrix.python-version }}: ${{ matrix.platform }}'
     runs-on: ${{ matrix.os }}
     # Per platform: expected run time is 8-14 min on linux and macos. See the matrix for windows.

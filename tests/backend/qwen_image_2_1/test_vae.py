@@ -339,7 +339,7 @@ def test_the_default_tile_is_the_largest_whose_working_memory_fits_half_the_devi
 
 def test_an_integrated_cuda_default_tile_uses_current_host_headroom(monkeypatch: pytest.MonkeyPatch) -> None:
     _pin(monkeypatch, "cudnn")
-    monkeypatch.setattr(vae_module, "device_is_integrated", lambda _device: True)
+    monkeypatch.setattr(vae_module, "device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(
         vae_module.TorchDevice, "memory_available_to_process", classmethod(lambda _cls, _device: 20 * GIB)
     )

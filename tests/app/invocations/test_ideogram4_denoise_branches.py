@@ -450,7 +450,7 @@ def _drive(
     monkeypatch.setattr(torch.cuda, "mem_get_info", lambda _device: (free, total_vram))
     monkeypatch.setattr(torch.version, "hip", None)
     monkeypatch.setattr(
-        "invokeai.app.invocations.ideogram4.ideogram4_denoise.device_is_integrated",
+        "invokeai.app.invocations.ideogram4.ideogram4_denoise.device_is_integrated_cuda",
         lambda _device: integrated_cuda,
     )
     if integrated_cuda:

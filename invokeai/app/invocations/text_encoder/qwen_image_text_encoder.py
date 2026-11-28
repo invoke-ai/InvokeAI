@@ -23,7 +23,7 @@ from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.model_manager.load.model_cache.model_cache import (
     MB,
     MODEL_LOAD_LOCK,
-    integrated_cuda_admission_lock,
+    cuda_device_allocation_lock,
 )
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     AUTOCAST_MODULE_TYPE_MAPPING,
@@ -45,7 +45,7 @@ from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     QwenImageConditioningInfo,
 )
-from invokeai.backend.util.devices import TorchDevice, device_is_integrated
+from invokeai.backend.util.devices import TorchDevice, device_is_integrated_cuda
 
 # Prompt templates and drop indices for the two Qwen Image model modes.
 # These are taken directly from the diffusers pipelines.
@@ -535,7 +535,7 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
         # Three steps, each under the lock its kind of work requires (see MODEL_LOAD_LOCK), so that the process-global
         # lock is held no longer than necessary - while a writer holds it, or waits for it, every VRAM move on every
         # worker stalls, and every reader delays every cold model construction. `make_room_in_vram` takes the model
-        # read lock itself; integrated-CUDA admission is acquired only after the model lock for construction.
+        # read lock itself; CUDA device-allocation admission is acquired only after the model lock for construction.
         # 1. the offload is a VRAM move like any other (`load_state_dict(assign=True)` -> `register_parameter`), so it
         #    takes the read lock inside `make_room_in_vram`, before its cache lock, per the lock-ordering
         #    contract;
@@ -549,7 +549,7 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
         #    `setattr` -> `register_parameter`) on the meta device, and its own `torch.set_default_dtype` would change
         #    what a concurrent move allocates. TestTransformersLoadPathAssumptions pins both facts against the
         #    installed transformers.
-        integrated_cuda = device.type == "cuda" and torch.version.hip is None and device_is_integrated(device) is True
+        integrated_cuda = device_is_integrated_cuda(device)
         vram_available: int | None = None
         state_dict: dict[str, torch.Tensor] | None = None
         text_encoder: torch.nn.Module | None = None
@@ -586,7 +586,7 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
                     )
 
             with MODEL_LOAD_LOCK.write_lock():
-                with integrated_cuda_admission_lock(device):
+                with cuda_device_allocation_lock(device):
                     if integrated_cuda and quantized_bytes > 0:
                         vram_available = context.models.make_room_in_vram_with_write_lock(quantized_bytes)
                         if vram_available < quantized_bytes:
@@ -616,7 +616,7 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
                     device,
                     cached_weights=None,
                     force_sidecar_patching=True,
-                    exclusive_model_load_lock=True,
+                    exclusive_model_load_lock=integrated_cuda,
                 )
         except BaseException as exc:
             # A failed load (an OOM is the expected way) leaves the partially built model referenced only by the

@@ -31,7 +31,7 @@ def _default_to_discrete_cuda(monkeypatch: pytest.MonkeyPatch):
     original_memory_available = TorchDevice.memory_available_to_process
     original_has_dedicated_vram = model_cache_module.device_has_dedicated_vram
 
-    monkeypatch.setattr(model_cache_module, "_is_integrated_cuda", lambda _device: False)
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
 
     def has_dedicated_vram(device: torch.device) -> bool:
         return True if torch.device(device).type == "cuda" else original_has_dedicated_vram(device)
@@ -85,7 +85,7 @@ def test_integrated_cuda_cache_cap_is_clamped_by_host_headroom(monkeypatch: pyte
     try:
         cache._execution_device = torch.device("cuda")
         cache._max_vram_cache_size_gb = 100.0
-        monkeypatch.setattr(model_cache_module, "_is_integrated_cuda", lambda _device: True)
+        monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
         monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 80 * GB)
         monkeypatch.setattr(TorchDevice, "memory_available_to_process", classmethod(lambda _cls, _device: 80 * GB))
         monkeypatch.setattr(cache, "_get_vram_in_use", lambda: 10 * GB)
@@ -109,7 +109,7 @@ def test_integrated_cuda_vram_admission_credits_reusable_allocator_blocks(monkey
     )
     try:
         cache._execution_device = torch.device("cuda")
-        monkeypatch.setattr(model_cache_module, "_is_integrated_cuda", lambda _device: True)
+        monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
         monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 15 * GB)
         monkeypatch.setattr(TorchDevice, "memory_available_to_process", classmethod(lambda _cls, _device: 15 * GB))
         monkeypatch.setattr(cache, "_get_vram_in_use", lambda: 10 * GB)
@@ -143,7 +143,7 @@ def test_integrated_cuda_physical_and_cache_availability_share_host_headroom(
     )
     try:
         cache._execution_device = torch.device("cuda")
-        monkeypatch.setattr(model_cache_module, "_is_integrated_cuda", lambda _device: True)
+        monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
         monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: False)
         monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 13 * GB)
         monkeypatch.setattr(TorchDevice, "memory_available_to_process", classmethod(lambda _cls, _device: 13 * GB))
@@ -163,7 +163,7 @@ def test_integrated_cuda_reserve_decision_uses_host_headroom(monkeypatch: pytest
     cache = _calibrating_cache("cuda", None)
     calls: list[bool] = []
     try:
-        monkeypatch.setattr(model_cache_module, "_is_integrated_cuda", lambda _device: True)
+        monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
         monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: False)
         monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 13 * GB)
         monkeypatch.setattr(TorchDevice, "memory_available_to_process", classmethod(lambda _cls, _device: 13 * GB))
@@ -183,7 +183,7 @@ def test_integrated_cuda_reserve_decision_uses_host_headroom(monkeypatch: pytest
 def test_integrated_cuda_calibration_matches_cache_identity(monkeypatch: pytest.MonkeyPatch):
     cache = _calibrating_cache("cuda", 8.0)
     try:
-        monkeypatch.setattr(model_cache_module, "_is_integrated_cuda", lambda _device: True)
+        monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
         monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: False)
         monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 13 * GB)
         monkeypatch.setattr(TorchDevice, "memory_available_to_process", classmethod(lambda _cls, _device: 13 * GB))

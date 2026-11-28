@@ -12,7 +12,7 @@ from diffusers.models.autoencoders.autoencoder_tiny import AutoencoderTiny
 from invokeai.app.invocations.constants import LATENT_SCALE_FACTOR
 from invokeai.backend.util import wddm
 from invokeai.backend.util.attention import sdpa_score_matrix_bytes
-from invokeai.backend.util.devices import TorchDevice, device_is_integrated
+from invokeai.backend.util.devices import TorchDevice, device_is_integrated_cuda
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.vae_tiling_scope import diffusers_tile, scoped_vae_tile
 from invokeai.backend.working_memory.estimate import FeatureValue, WorkingMemoryEstimate, WorkingMemoryTerm
@@ -59,7 +59,7 @@ def should_pretile_vae_decode(
     page, and the end-of-session paging warning is what surfaces it.
     """
     if device.type == "cuda":
-        if torch.version.hip is None and device_is_integrated(device) is True:
+        if device_is_integrated_cuda(device):
             total_bytes = TorchDevice.memory_available_to_process(device) - torch.cuda.memory_allocated(device)
         else:
             total_bytes = torch.cuda.get_device_properties(device).total_memory

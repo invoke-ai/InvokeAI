@@ -68,6 +68,7 @@ _GATED_DELTANET_MODEL_TYPES = frozenset({"qwen3_5", "qwen3_5_text", "qwen3_5_moe
 # only at `<|endoftext|>`, while the chat template ends the assistant's turn with `<|im_end|>`. Such a folder takes the
 # end-of-turn and padding ids of the vendored generation config, written for this tokenizer.
 _QWEN3_5_MODEL_TYPES = frozenset({"qwen3_5", "qwen3_5_text"})
+_QWEN3_5_TOKENIZER_MODEL_TYPES = _QWEN3_5_MODEL_TYPES | frozenset({"qwen3_5_moe", "qwen3_5_moe_text"})
 
 # Widened on load although the int8 build stores it quantized. The LM head is 248320 x 4096: as an
 # `Int8ConvrotLinear` it would materialize two bf16 copies on every forward -- 3.8 GiB, more than the default working
@@ -82,7 +83,7 @@ def _tokenizer_runtime_overhead(model_path: Path) -> int:
         model_type = None
     return (
         QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES
-        if model_type in _QWEN3_5_MODEL_TYPES
+        if model_type in _QWEN3_5_TOKENIZER_MODEL_TYPES
         else TOKENIZER_RUNTIME_OVERHEAD_BYTES
     )
 
@@ -100,7 +101,7 @@ class _TextLLMLoader(ModelLoader):
 
     def _get_host_bytes_needed(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    ) -> int | None:
         if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
             return calc_tokenizer_size_by_fs(
                 model_path,
@@ -179,7 +180,7 @@ class TextLLMCheckpointLoader(_TextLLMLoader):
 
     def _get_host_bytes_needed(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    ) -> int | None:
         if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
             from invokeai.backend.qwen3_5.qwen3_5_encoder import _TOKENIZER_DIR
 

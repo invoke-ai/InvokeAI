@@ -179,7 +179,7 @@ def test_lock_paced_yields_global_lock_to_waiting_writer():
 
 def test_integrated_cuda_paced_passes_acquire_admission_after_model_read(monkeypatch: pytest.MonkeyPatch):
     """Each transfer pass takes the model read lock before integrated-CUDA admission, including continuations."""
-    monkeypatch.setattr(model_cache_module, "_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
     admission = threading.RLock()
     admission_readers: list[int] = []
 
@@ -284,7 +284,7 @@ def _multi_pass_stream(device: torch.device) -> tuple[LoadedModelWithoutConfig, 
 
 def test_integrated_cuda_paced_streams_serialize_across_passes(monkeypatch: pytest.MonkeyPatch):
     """Integrated CUDA streams hold admission across every paced pass."""
-    monkeypatch.setattr(model_cache_module, "_is_integrated_cuda", lambda device: device.index == 0)
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda device: device.index == 0)
     first_pass_started = threading.Event()
     second_admission_attempted = threading.Event()
     allow_first_stream = threading.Event()
@@ -346,7 +346,7 @@ def test_integrated_cuda_paced_streams_serialize_across_passes(monkeypatch: pyte
 
 def test_discrete_cuda_paced_stream_can_enter_while_another_stream_is_paced(monkeypatch: pytest.MonkeyPatch):
     """Discrete CUDA keeps the existing cross-device concurrency."""
-    monkeypatch.setattr(model_cache_module, "_is_integrated_cuda", lambda device: device.index == 0)
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda device: device.index == 0)
     first_pass_started = threading.Event()
     allow_first_stream = threading.Event()
     second_stream_entered = threading.Event()

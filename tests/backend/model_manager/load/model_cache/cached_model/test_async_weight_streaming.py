@@ -158,7 +158,7 @@ def streaming(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(weight_streaming, "_streamers", {})
     monkeypatch.setattr(weight_streaming, "_logged", set())
     monkeypatch.setattr(weight_streaming, "_runtime", None)
-    monkeypatch.setattr(model_cache_module, "_is_integrated_cuda", lambda _device: False)
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
     monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: True)
     set_async_weight_streaming_enabled(True)
     state = _Streaming(registry, holders)

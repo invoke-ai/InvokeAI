@@ -36,7 +36,7 @@ from invokeai.backend.quantization.dequantizing_linear import peak_dequant_trans
 from invokeai.backend.quantization.fp8_rowwise import Fp8Linear
 from invokeai.backend.stable_diffusion.diffusers_pipeline import PipelineIntermediateState
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import Ideogram4ConditioningInfo
-from invokeai.backend.util.devices import TorchDevice, device_is_integrated
+from invokeai.backend.util.devices import TorchDevice, device_is_integrated_cuda
 from invokeai.backend.util.fp8 import FP8_STORAGE_DTYPES, get_model_compute_dtype
 
 # Named sampler presets bundle step count, guidance schedule (with polish tail), and the
@@ -419,7 +419,7 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
         second_reservation = reservation
         if target is not None:
             device = unconditional_info.compute_device
-            if torch.version.hip is None and device_is_integrated(device) is True:
+            if device_is_integrated_cuda(device):
                 free_bytes = TorchDevice.memory_available_to_process(device) - torch.cuda.memory_allocated(device)
             else:
                 free_bytes, _total = torch.cuda.mem_get_info(device)
@@ -580,7 +580,7 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
         # would clear the gate at low resolutions while the cache reserved more and the pair still
         # took everything.
         effective_reservation = max(reservation, int(context.config.get().device_working_mem_gb * 2**30))
-        if torch.version.hip is None and device_is_integrated(device) is True:
+        if device_is_integrated_cuda(device):
             free_headroom = TorchDevice.memory_available_to_process(device) - torch.cuda.memory_allocated(device)
             room = free_headroom - IDEOGRAM4_LEAVE_FREE_FOR_THE_SYSTEM_BYTES - effective_reservation
         else:

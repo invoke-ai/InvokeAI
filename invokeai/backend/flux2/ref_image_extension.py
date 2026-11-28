@@ -23,7 +23,7 @@ from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.backend.flux2.latent_norm import bn_normalize
 from invokeai.backend.flux2.sampling_utils import pack_flux2
 from invokeai.backend.model_manager.load.load_base import LoadedModel
-from invokeai.backend.util.devices import TorchDevice, device_is_integrated
+from invokeai.backend.util.devices import TorchDevice, device_is_integrated_cuda
 from invokeai.backend.util.vae_working_memory import (
     estimate_vae_working_memory_flux2,
     flux2_vae_attention_materializes,
@@ -89,7 +89,7 @@ def reference_encode_tile_size(
     if tiling == "always" or flux2_vae_attention_materializes(image_tensor, vae, device):
         return REF_ENCODE_TILE_SIZE
     if device.type == "cuda":
-        if torch.version.hip is None and device_is_integrated(device) is True:
+        if device_is_integrated_cuda(device):
             total_memory = TorchDevice.memory_available_to_process(device) - torch.cuda.memory_allocated(device)
         else:
             total_memory = torch.cuda.get_device_properties(device).total_memory

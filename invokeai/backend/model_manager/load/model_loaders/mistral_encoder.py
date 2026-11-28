@@ -1174,7 +1174,7 @@ class MistralEncoderDiffusersLoader(ModelLoader):
 
     def _get_host_bytes_needed(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    ) -> int | None:
         if submodel_type is SubModelType.Tokenizer:
             return _mistral_tokenizer_host_bytes_needed(model_path)
         return super()._get_host_bytes_needed(config, model_path, submodel_type)
@@ -1255,7 +1255,7 @@ class MistralEncoderCheckpointLoader(ModelLoader):
 
     def _get_host_bytes_needed(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    ) -> int | None:
         if submodel_type is SubModelType.Tokenizer:
             return _mistral_tokenizer_host_bytes_needed(model_path)
         return super()._get_host_bytes_needed(config, model_path, submodel_type)
@@ -1524,7 +1524,7 @@ class MistralEncoderGGUFLoader(ModelLoader):
 
     def _get_host_bytes_needed(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    ) -> int | None:
         if submodel_type is SubModelType.Tokenizer:
             return _mistral_tokenizer_host_bytes_needed(model_path)
         return super()._get_host_bytes_needed(config, model_path, submodel_type)

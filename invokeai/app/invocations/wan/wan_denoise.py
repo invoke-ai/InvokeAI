@@ -58,7 +58,7 @@ from invokeai.backend.quantization.dequantizing_linear import peak_dequant_trans
 from invokeai.backend.rectified_flow.rectified_flow_inpaint_extension import RectifiedFlowInpaintExtension
 from invokeai.backend.stable_diffusion.diffusers_pipeline import PipelineIntermediateState
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import WanConditioningInfo
-from invokeai.backend.util.devices import TorchDevice, device_is_integrated
+from invokeai.backend.util.devices import TorchDevice, device_is_integrated_cuda
 from invokeai.backend.util.fp8 import peak_fp8_cast_transient_bytes
 from invokeai.backend.util.sage_attention import sage_attention_scope
 from invokeai.backend.wan.memory_optimization import wan_memory_optimization
@@ -77,7 +77,7 @@ def _get_wan_transformer_working_mem_bytes(device: torch.device, *, enabled: boo
     if not enabled or device.type != "cuda":
         return None
 
-    if torch.version.hip is None and device_is_integrated(device) is True:
+    if device_is_integrated_cuda(device):
         total_vram = TorchDevice.memory_available_to_process(device) - torch.cuda.memory_allocated(device)
     else:
         total_vram = torch.cuda.get_device_properties(device).total_memory

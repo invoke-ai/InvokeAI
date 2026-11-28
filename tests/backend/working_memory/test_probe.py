@@ -329,7 +329,7 @@ def model_cache(device: FakeDevice, monkeypatch: pytest.MonkeyPatch) -> Iterator
     # The cache's drops and offloads run a full `gc.collect()`; frozen, the worker's earlier heap is not walked.
     gc.freeze()
     monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: True)
-    monkeypatch.setattr(model_cache_module, "_is_integrated_cuda", lambda _device: False)
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
     cache = CacheOnFakeDevice(device)
@@ -599,8 +599,8 @@ def test_fake_cache_does_not_query_cuda_topology_or_allocator(
 
     monkeypatch.setattr(torch.cuda, "current_device", forbidden)
     monkeypatch.setattr(torch.cuda, "get_device_properties", forbidden)
-    monkeypatch.setattr(devices, "device_is_integrated", forbidden)
-    monkeypatch.setattr(model_cache_module, "device_is_integrated", forbidden)
+    monkeypatch.setattr(devices, "device_is_integrated", lambda _: False)
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _: False)
     empty_cache_calls: list[int] = []
     monkeypatch.setattr(torch.cuda, "empty_cache", lambda: empty_cache_calls.append(1))
 

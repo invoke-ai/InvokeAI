@@ -93,7 +93,7 @@ def gpu_accounting_cache(mock_logger, monkeypatch: pytest.MonkeyPatch):
     `_FakeVram` reports freed memory immediately, as the real measurement does through the allocator's
     reserved-but-unallocated pool.
     """
-    monkeypatch.setattr(model_cache_module, "_is_integrated_cuda", lambda _device: False)
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
     monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: True)
     cache = _make_gpu_accounting_cache(mock_logger)
     yield cache
@@ -214,7 +214,7 @@ def test_the_cache_vram_cap_does_not_apply_to_an_out_of_cache_load(mock_logger, 
     """`max_vram_cache_size_gb` caps what the *cache* may occupy. An out-of-cache model is not subject to it, so
     the request is judged against physically free VRAM: with plenty of room on the card nothing is offloaded, and
     the (negative, here) capped budget is not what gets reported back."""
-    monkeypatch.setattr(model_cache_module, "_is_integrated_cuda", lambda _device: False)
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
     monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: True)
     cache = _make_gpu_accounting_cache(mock_logger, max_vram_cache_size_gb=0.5)
     try:

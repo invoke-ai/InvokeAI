@@ -174,6 +174,21 @@ def test_qwen3_5_checkpoint_sizes_tokenizer_and_processor_assets(tmp_path: Path)
     )
 
 
+@pytest.mark.parametrize("model_type", ["qwen3_5_moe", "qwen3_5_moe_text"])
+def test_qwen3_5_moe_tokenizer_uses_large_runtime_allowance(tmp_path: Path, model_type: str):
+    from invokeai.backend.model_manager.load.model_loaders.text_llm import TextLLMModelLoader
+
+    (tmp_path / "config.json").write_text(json.dumps({"model_type": model_type}))
+    (tmp_path / "tokenizer.json").write_bytes(b"tokenizer asset")
+    loader = _loader(TextLLMModelLoader)
+    expected = len(b"tokenizer asset") + QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES
+
+    host_bytes_needed = loader._get_host_bytes_needed(SimpleNamespace(), tmp_path, SubModelType.Tokenizer)
+
+    assert host_bytes_needed == expected
+    assert host_bytes_needed > 213 * 2**20
+
+
 def test_qwen3_5_tokenizer_construction_allowance_covers_compressed_and_uncompressed_assets(tmp_path: Path):
     from transformers import AutoTokenizer
 
@@ -261,6 +276,7 @@ def test_qwen3_5_encoder_cached_tokenizer_has_no_second_cold_charge(monkeypatch:
 def test_bundled_qwen3_tokenizer_fits_bounded_host_admission(monkeypatch: pytest.MonkeyPatch):
     tokenizer_bytes = calc_tokenizer_size_by_fs(_TOKENIZER_DIR, include_runtime_overhead=True)
     monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: tokenizer_bytes)
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
     cache = ModelCache(
         execution_device_working_mem_gb=1.0,
         enable_partial_loading=False,
@@ -270,6 +286,8 @@ def test_bundled_qwen3_tokenizer_fits_bounded_host_admission(monkeypatch: pytest
         logger=logging.getLogger("test-tokenizer-size-admission"),
         shared_cpu_weights=SharedCpuWeightsStore(),
     )
+    cache._execution_device = torch.device("cuda")
+    monkeypatch.setattr(cache, "_release_allocator_blocks_for_reserve", lambda *_args, **_kwargs: False)
     try:
         result = cache.make_room(tokenizer_bytes)
         assert result.ram_headroom_satisfied
@@ -386,7 +404,6 @@ def test_mistral_checkpoint_without_embedded_tokenizer_admits_hf_fallback_before
     from safetensors.torch import save_file
 
     from invokeai.backend.model_manager.configs.mistral_encoder import MistralEncoder_Checkpoint_Config
-    from invokeai.backend.model_manager.load import load_default
     from invokeai.backend.model_manager.load.model_loaders import mistral_encoder
     from invokeai.backend.model_manager.taxonomy import MistralVariantType
 
@@ -400,7 +417,6 @@ def test_mistral_checkpoint_without_embedded_tokenizer_admits_hf_fallback_before
     loader._logger = MagicMock()
     loader.config_check = None
     loader._get_model_path = lambda model_config: Path(model_config.path)
-    monkeypatch.setattr(load_default, "_is_integrated_cuda", lambda _device: True)
     hf_fallback_parser = MagicMock(return_value=object())
     monkeypatch.setattr(mistral_encoder, "_load_tokenizer_from_hf", hf_fallback_parser)
 
@@ -441,7 +457,6 @@ def test_mistral_diffusers_without_local_vocabulary_admits_hf_fallback_before_pa
     from safetensors.torch import save_file
 
     from invokeai.backend.model_manager.configs.mistral_encoder import MistralEncoder_Diffusers_Config
-    from invokeai.backend.model_manager.load import load_default
     from invokeai.backend.model_manager.load.model_loaders import mistral_encoder
     from invokeai.backend.model_manager.load.model_loaders.mistral_encoder import MistralEncoderDiffusersLoader
     from invokeai.backend.model_manager.taxonomy import MistralVariantType
@@ -459,7 +474,6 @@ def test_mistral_diffusers_without_local_vocabulary_admits_hf_fallback_before_pa
     loader._logger = MagicMock()
     loader.config_check = None
     loader._get_model_path = lambda model_config: Path(model_config.path)
-    monkeypatch.setattr(load_default, "_is_integrated_cuda", lambda _device: True)
     hf_fallback_parser = MagicMock(return_value=object())
     monkeypatch.setattr(mistral_encoder, "_load_tokenizer_from_hf", hf_fallback_parser)
 
@@ -552,6 +566,7 @@ def test_bundled_t5_tokenizer_sizes_its_assets(loader_cls: type, submodel_type: 
 def test_bundled_t5_tokenizer_size_reaches_ram_admission(monkeypatch: pytest.MonkeyPatch):
     size = calc_tokenizer_size_by_fs(_T5_TOKENIZER_DIR)
     monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: size)
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
     cache = ModelCache(
         execution_device_working_mem_gb=1.0,
         enable_partial_loading=False,
@@ -561,6 +576,8 @@ def test_bundled_t5_tokenizer_size_reaches_ram_admission(monkeypatch: pytest.Mon
         logger=logging.getLogger("test-t5-tokenizer-size-admission"),
         shared_cpu_weights=SharedCpuWeightsStore(),
     )
+    cache._execution_device = torch.device("cuda")
+    monkeypatch.setattr(cache, "_release_allocator_blocks_for_reserve", lambda *_args, **_kwargs: False)
     try:
         assert cache.make_room(size).ram_headroom_satisfied
         assert not cache.make_room(size + 1).ram_headroom_satisfied

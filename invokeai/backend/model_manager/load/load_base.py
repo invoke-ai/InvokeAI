@@ -14,7 +14,6 @@ import torch
 
 from invokeai.app.services.config import InvokeAIAppConfig
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
-from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
 from invokeai.backend.model_manager.load.model_cache.cache_record import CacheRecord
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
@@ -24,10 +23,11 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import (
     VRAM_MOVE_PASS_BYTES,
     FirstUseClaim,
     ModelCache,
-    integrated_cuda_admission_lock,
+    cuda_device_allocation_lock,
 )
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import weight_streaming
 from invokeai.backend.model_manager.taxonomy import AnyModel, SubModelType
+from invokeai.backend.util.devices import device_is_integrated_cuda
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.working_memory import probe
 from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate
@@ -173,7 +173,7 @@ class LoadedModelWithoutConfig:
         """
         stream_started_at = time.time()
         with MODEL_LOAD_LOCK.read_lock():
-            with integrated_cuda_admission_lock(self.compute_device):
+            with cuda_device_allocation_lock(self.compute_device):
                 settled = self._cache.lock(self._cache_record, working_mem_bytes, max_move_bytes=VRAM_MOVE_PASS_BYTES)
         # Termination backstop: pathological interleavings (another thread's budget disagreeing
         # with ours can unload what a pass just loaded) could in principle re-truncate forever.
@@ -183,7 +183,7 @@ class LoadedModelWithoutConfig:
         while not settled:
             remaining_capped_passes -= 1
             with MODEL_LOAD_LOCK.read_lock():
-                with integrated_cuda_admission_lock(self.compute_device):
+                with cuda_device_allocation_lock(self.compute_device):
                     settled = self._cache.continue_lock(
                         self._cache_record,
                         working_mem_bytes,
@@ -220,7 +220,7 @@ class LoadedModelWithoutConfig:
                 # The global load lock before admission and the cache's own lock: a move to RAM loads state dicts,
                 # which must not overlap a model construction.
                 with MODEL_LOAD_LOCK.read_lock():
-                    with integrated_cuda_admission_lock(self.compute_device):
+                    with cuda_device_allocation_lock(self.compute_device):
                         self._cache.offload_unlocked_models_from_vram(keep_cache_keys=(self._cache_record.key,))
             self._lock_paced(working_mem_bytes)
             locked = True
@@ -361,7 +361,7 @@ class LoadedModelWithoutConfig:
         # also called directly (outside __enter__/model_on_device) by some text-encoder invocations,
         # so the guard lives here rather than only at the call sites.
         with MODEL_LOAD_LOCK.read_lock():
-            with integrated_cuda_admission_lock(self.compute_device):
+            with cuda_device_allocation_lock(self.compute_device):
                 return cached_model.repair_required_tensors_on_compute_device()
 
     def unload_from_vram(self, vram_bytes_to_free: int, keep_required_weights_in_vram: bool = False) -> int:
@@ -372,7 +372,7 @@ class LoadedModelWithoutConfig:
         Full-load-only entries ignore the requested byte count and unload all weights.
         """
         with MODEL_LOAD_LOCK.read_lock():
-            with integrated_cuda_admission_lock(self.compute_device):
+            with cuda_device_allocation_lock(self.compute_device):
                 freed = self._cache.unload_model_from_vram(
                     self._cache_record,
                     vram_bytes_to_free,
@@ -387,7 +387,7 @@ class LoadedModelWithoutConfig:
         node that holds a second model of the same size at the same time: prefer this to sizing an `unload_from_vram`
         request from `resident_weight_bytes`, which does not know that reserve."""
         with MODEL_LOAD_LOCK.read_lock():
-            with integrated_cuda_admission_lock(self.compute_device):
+            with cuda_device_allocation_lock(self.compute_device):
                 freed = self._cache.hold_model_residency(self._cache_record, max_resident_bytes)
         self._pin_streamed_weights_of_a_trimmed_lock(freed)
         return freed
@@ -398,9 +398,9 @@ class LoadedModelWithoutConfig:
             self._pin_streamed_weights(cached_model)
 
     def _pin_streamed_weights(self, cached_model: CachedModelWithPartialLoad) -> None:
-        """Pin slowly without stalling dedicated-device loads; integrated CUDA excludes cold construction."""
-        if model_cache_module._is_integrated_cuda(self.compute_device):
-            with MODEL_LOAD_LOCK.read_lock(), integrated_cuda_admission_lock(self.compute_device):
+        """Pin without global locks except on integrated CUDA, where model-load precedes admission."""
+        if device_is_integrated_cuda(self.compute_device):
+            with MODEL_LOAD_LOCK.read_lock(), cuda_device_allocation_lock(self.compute_device):
                 cached_model.pin_streamed_weights()
         else:
             cached_model.pin_streamed_weights()

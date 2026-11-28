@@ -513,8 +513,8 @@ class TestQuantizedEncoderLoad:
             return MagicMock()
 
         with (
-            patch.object(qwen_image_text_encoder_module, "device_is_integrated", return_value=True),
-            patch.object(qwen_image_text_encoder_module, "integrated_cuda_admission_lock", admission_guard),
+            patch.object(qwen_image_text_encoder_module, "device_is_integrated_cuda", return_value=True),
+            patch.object(qwen_image_text_encoder_module, "cuda_device_allocation_lock", admission_guard),
             patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained", side_effect=fake_from_pretrained),
             patch.object(TorchDevice, "choose_torch_device", return_value=device),
         ):
@@ -562,7 +562,7 @@ class TestQuantizedEncoderLoad:
         context.models.make_room_in_vram_with_write_lock.side_effect = make_room_with_write_lock
 
         with (
-            patch.object(qwen_image_text_encoder_module, "device_is_integrated", return_value=True),
+            patch.object(qwen_image_text_encoder_module, "device_is_integrated_cuda", return_value=True),
             patch(
                 "invokeai.app.invocations.text_encoder.qwen_image_text_encoder._read_checkpoint", side_effect=fake_read
             ),
@@ -581,7 +581,7 @@ class TestQuantizedEncoderLoad:
         context, _ = self._make_context(tmp_path, events, vram_available=1000 * MB)
 
         with (
-            patch.object(qwen_image_text_encoder_module, "device_is_integrated", return_value=False),
+            patch.object(qwen_image_text_encoder_module, "device_is_integrated_cuda", return_value=False),
             patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained", return_value=MagicMock()),
             patch.object(TorchDevice, "choose_torch_device", return_value=torch.device("cuda:0")),
         ):
@@ -608,7 +608,7 @@ class TestQuantizedEncoderLoad:
             return MagicMock()
 
         with (
-            patch.object(qwen_image_text_encoder_module, "device_is_integrated", return_value=True),
+            patch.object(qwen_image_text_encoder_module, "device_is_integrated_cuda", return_value=True),
             patch.object(qwen_image_text_encoder_module, "_read_checkpoint", side_effect=fake_read),
             patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained", side_effect=fake_from_pretrained),
             patch.object(TorchDevice, "choose_torch_device", return_value=device),
@@ -653,7 +653,7 @@ class TestQuantizedEncoderLoad:
             return {}
 
         with (
-            patch.object(qwen_image_text_encoder_module, "device_is_integrated", return_value=True),
+            patch.object(qwen_image_text_encoder_module, "device_is_integrated_cuda", return_value=True),
             patch.object(qwen_image_text_encoder_module, "_read_checkpoint", side_effect=fake_read),
             patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained") as from_pretrained,
             patch.object(TorchDevice, "choose_torch_device", return_value=device),
@@ -735,9 +735,9 @@ class TestQuantizedEncoderLoad:
                 patch.object(models, "get_absolute_path", return_value=model_root),
                 patch.object(cache, "_get_physical_vram_available", side_effect=physical_available),
                 patch.object(cache, "_offload_unlocked_models", side_effect=offload_unlocked),
-                patch.object(qwen_image_text_encoder_module, "device_is_integrated", return_value=True),
+                patch.object(qwen_image_text_encoder_module, "device_is_integrated_cuda", return_value=True),
                 patch(
-                    "invokeai.backend.model_manager.load.model_cache.model_cache.device_is_integrated",
+                    "invokeai.backend.model_manager.load.model_cache.model_cache.device_is_integrated_cuda",
                     return_value=True,
                 ),
                 patch.object(qwen_image_text_encoder_module, "_read_checkpoint", side_effect=read_checkpoint),
@@ -829,9 +829,9 @@ class TestQuantizedEncoderLoad:
                 patch.object(models, "get_absolute_path", return_value=model_root),
                 patch.object(cache, "_get_physical_vram_available", side_effect=physical_available),
                 patch.object(cache, "_offload_unlocked_models", side_effect=offload_unlocked),
-                patch.object(qwen_image_text_encoder_module, "device_is_integrated", return_value=True),
+                patch.object(qwen_image_text_encoder_module, "device_is_integrated_cuda", return_value=True),
                 patch(
-                    "invokeai.backend.model_manager.load.model_cache.model_cache.device_is_integrated",
+                    "invokeai.backend.model_manager.load.model_cache.model_cache.device_is_integrated_cuda",
                     return_value=True,
                 ),
                 patch.object(qwen_image_text_encoder_module, "_read_checkpoint", return_value={}),
@@ -915,7 +915,7 @@ class TestQuantizedEncoderLoad:
             alive_at_empty_cache.append(partial_ref[0]() is not None)
 
         with (
-            patch.object(qwen_image_text_encoder_module, "device_is_integrated", return_value=False),
+            patch.object(qwen_image_text_encoder_module, "device_is_integrated_cuda", return_value=False),
             patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained", side_effect=fake_from_pretrained),
             patch.object(TorchDevice, "choose_torch_device", return_value=torch.device("cuda:0")),
             patch.object(TorchDevice, "empty_cache", side_effect=empty_cache),

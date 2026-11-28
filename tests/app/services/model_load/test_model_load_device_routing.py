@@ -2,6 +2,7 @@
 
 import threading
 from collections.abc import Iterator
+from unittest.mock import MagicMock
 
 import pytest
 import torch
@@ -94,3 +95,51 @@ def test_unknown_device_falls_back_to_default():
     t.join()
 
     assert results["cache"] is cache0
+
+
+@pytest.mark.parametrize(
+    ("device", "integrated_cuda", "refuses"),
+    [("cuda:0", True, True), ("cuda:0", False, False), ("cpu", False, False), ("mps", False, False)],
+)
+def test_path_load_uses_integrated_cuda_host_admission_only(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, device: str, integrated_cuda: bool, refuses: bool
+) -> None:
+    from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+    from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+
+    checkpoint = tmp_path / "weights.safetensors"
+    checkpoint.write_bytes(b"weights" * 1024)
+    cache = ModelCache(
+        execution_device_working_mem_gb=1,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        max_ram_cache_size_gb=64,
+        execution_device="cpu",
+        storage_device="cpu",
+        shared_cpu_weights=None,
+        logger=MagicMock(),
+    )
+    cache._logger.logger.getEffectiveLevel.return_value = 20
+    cache.put("idle", torch.nn.Linear(1, 1))
+    cache._execution_device = torch.device(device)
+    cache._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
+    host_available = MagicMock(return_value=0)
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
+    monkeypatch.setattr(model_cache_module, "_host_memory_available", host_available)
+    service = ModelLoadService(app_config=InvokeAIAppConfig(), ram_cache=cache)
+    loader = MagicMock(return_value=torch.nn.Linear(1, 1))
+
+    try:
+        if refuses:
+            with pytest.raises(MemoryError, match="host memory"):
+                service.load_model_from_path(checkpoint, loader=loader)
+            loader.assert_not_called()
+        else:
+            loaded = service.load_model_from_path(checkpoint, loader=loader)
+            loader.assert_called_once_with(checkpoint)
+            assert "idle" in cache._cached_models
+            if loaded._first_use_claim is not None:
+                loaded._first_use_claim.release()
+            host_available.assert_not_called()
+    finally:
+        cache.shutdown()

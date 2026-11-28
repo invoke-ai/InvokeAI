@@ -19,6 +19,7 @@ from invokeai.backend.util.devices import (
     choose_torch_device,
     device_has_dedicated_vram,
     device_is_integrated,
+    device_is_integrated_cuda,
     torch_dtype,
 )
 
@@ -1337,6 +1338,24 @@ def test_auto_keeps_cuda_devices_whose_properties_do_not_say():
 def test_device_is_integrated_is_unknown_when_the_properties_cannot_be_read():
     with patch("invokeai.backend.util.devices.torch.cuda.get_device_properties", side_effect=RuntimeError("no GPU")):
         assert device_is_integrated(torch.device("cuda", 0)) is None
+
+
+@pytest.mark.parametrize(
+    ("device_name", "integrated", "hip", "expected"),
+    [
+        ("cuda:0", True, None, True),
+        ("cuda:0", False, None, False),
+        ("cuda:0", None, None, False),
+        ("cuda:0", True, "7.15", False),
+        ("cpu", True, None, False),
+        ("mps", True, None, False),
+    ],
+    ids=["integrated-cuda", "dedicated-cuda", "unknown-cuda", "rocm", "cpu", "mps"],
+)
+def test_device_is_integrated_cuda(device_name, integrated, hip, expected, monkeypatch):
+    monkeypatch.setattr(torch.version, "hip", hip)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _: SimpleNamespace(is_integrated=integrated))
+    assert device_is_integrated_cuda(torch.device(device_name)) is expected
 
 
 @pytest.mark.parametrize(

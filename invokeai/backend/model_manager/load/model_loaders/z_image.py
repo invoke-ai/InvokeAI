@@ -1086,7 +1086,7 @@ class Qwen3EncoderCheckpointLoader(ModelLoader):
             return _qwen3_tokenizer_size(cold_peak=False)
         return super().get_size_fs(config, model_path, submodel_type)
 
-    def _get_host_bytes_needed(self, config, model_path, submodel_type=None) -> int:
+    def _get_host_bytes_needed(self, config, model_path, submodel_type=None) -> int | None:
         return (
             _qwen3_tokenizer_size(cold_peak=True)
             if submodel_type is SubModelType.Tokenizer
@@ -1424,7 +1424,7 @@ class Qwen3EncoderGGUFLoader(ModelLoader):
             return _qwen3_tokenizer_size(cold_peak=False)
         return super().get_size_fs(config, model_path, submodel_type)
 
-    def _get_host_bytes_needed(self, config, model_path, submodel_type=None) -> int:
+    def _get_host_bytes_needed(self, config, model_path, submodel_type=None) -> int | None:
         return (
             _qwen3_tokenizer_size(cold_peak=True)
             if submodel_type is SubModelType.Tokenizer
@@ -1658,7 +1658,7 @@ class Qwen3EncoderSDNQLoader(ModelLoader):
             return _qwen3_tokenizer_size(cold_peak=False)
         return super().get_size_fs(config, model_path, submodel_type)
 
-    def _get_host_bytes_needed(self, config, model_path, submodel_type=None) -> int:
+    def _get_host_bytes_needed(self, config, model_path, submodel_type=None) -> int | None:
         return (
             _qwen3_tokenizer_size(cold_peak=True)
             if submodel_type is SubModelType.Tokenizer

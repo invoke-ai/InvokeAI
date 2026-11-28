@@ -26,7 +26,7 @@ from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_o
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
-from invokeai.backend.model_manager.load.model_cache.model_cache import GB, ModelCache, integrated_cuda_admission_lock
+from invokeai.backend.model_manager.load.model_cache.model_cache import GB, ModelCache, cuda_device_allocation_lock
 from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import weight_streaming
@@ -87,7 +87,9 @@ def _patch_integrated(is_integrated: bool | None):
 def _patch_integrated_cuda():
     with (
         patch("invokeai.backend.util.devices.device_is_integrated", return_value=True),
-        patch("invokeai.backend.model_manager.load.model_cache.model_cache.device_is_integrated", return_value=True),
+        patch(
+            "invokeai.backend.model_manager.load.model_cache.model_cache.device_is_integrated_cuda", return_value=True
+        ),
         patch("torch.version.hip", None),
         patch.object(torch.cuda, "get_device_properties", return_value=SimpleNamespace(total_memory=8 * 2**30)),
         patch.object(TorchDevice, "cuda_mem_get_info", classmethod(lambda cls, device: (7 * 2**30, 8 * 2**30))),
@@ -388,7 +390,9 @@ def test_native_integrated_cuda_ram_capacity_uses_cuda_allocation_total(mock_log
     """Spark's CUDA total includes the shared allocation pool; the device property can expose only the carveout."""
     with (
         patch("invokeai.backend.util.devices.device_is_integrated", return_value=True),
-        patch("invokeai.backend.model_manager.load.model_cache.model_cache.device_is_integrated", return_value=True),
+        patch(
+            "invokeai.backend.model_manager.load.model_cache.model_cache.device_is_integrated_cuda", return_value=True
+        ),
         patch("torch.version.hip", None),
         patch.object(torch.cuda, "get_device_properties", return_value=SimpleNamespace(total_memory=8 * GB)),
         patch.object(TorchDevice, "cuda_mem_get_info", classmethod(lambda cls, device: (20 * GB, 24 * GB))),
@@ -1346,7 +1350,7 @@ def test_integrated_cuda_public_offload_waits_for_admission(mock_logger: MagicMo
     entered = threading.Event()
     finished = threading.Event()
     try:
-        with _patch_integrated_cuda(), integrated_cuda_admission_lock(torch.device("cuda:0")):
+        with _patch_integrated_cuda(), cuda_device_allocation_lock(torch.device("cuda:0")):
             cache._offload_entries_from_vram = MagicMock(side_effect=lambda _select: entered.set())  # type: ignore[method-assign]
             thread = threading.Thread(target=lambda: (cache.offload_models_from_vram_except(set()), finished.set()))
             thread.start()
@@ -1356,6 +1360,32 @@ def test_integrated_cuda_public_offload_waits_for_admission(mock_logger: MagicMo
         thread.join(timeout=2)
     finally:
         cache.shutdown()
+
+
+@pytest.mark.parametrize("integrated_cuda", [False, True], ids=["dedicated", "integrated"])
+def test_cuda_device_allocation_lock_scope_matches_memory_topology(monkeypatch, integrated_cuda: bool):
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
+    acquired = threading.Event()
+    release = threading.Event()
+
+    def acquire_second_device() -> None:
+        with cuda_device_allocation_lock(torch.device("cuda:1")):
+            acquired.set()
+            release.wait(timeout=5)
+
+    second_device_thread = threading.Thread(target=acquire_second_device)
+    try:
+        with cuda_device_allocation_lock(torch.device("cuda:0")):
+            second_device_thread.start()
+            assert acquired.wait(timeout=0.5) is (not integrated_cuda)
+        release.set()
+        second_device_thread.join(timeout=5)
+    finally:
+        release.set()
+        if second_device_thread.ident is not None:
+            second_device_thread.join(timeout=5)
+    assert not second_device_thread.is_alive()
+    assert acquired.is_set()
 
 
 def test_integrated_cuda_pressure_preserves_locked_and_first_use_entries(mock_logger: MagicMock):
@@ -1513,7 +1543,7 @@ def test_discrete_cuda_pressure_moves_model_to_ram(mock_logger: MagicMock):
         with (
             patch("invokeai.backend.util.devices.device_is_integrated", return_value=False),
             patch(
-                "invokeai.backend.model_manager.load.model_cache.model_cache.device_is_integrated",
+                "invokeai.backend.model_manager.load.model_cache.model_cache.device_is_integrated_cuda",
                 return_value=False,
             ),
             patch("torch.version.hip", None),

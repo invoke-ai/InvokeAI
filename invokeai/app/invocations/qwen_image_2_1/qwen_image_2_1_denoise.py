@@ -46,7 +46,7 @@ from invokeai.backend.rectified_flow.rectified_flow_inpaint_extension import Rec
 from invokeai.backend.stable_diffusion.diffusers_pipeline import PipelineIntermediateState
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import QwenImage21ConditioningInfo
 from invokeai.backend.util.attention import sdpa_score_matrix_bytes
-from invokeai.backend.util.devices import TorchDevice, device_has_dedicated_vram, device_is_integrated
+from invokeai.backend.util.devices import TorchDevice, device_has_dedicated_vram, device_is_integrated_cuda
 from invokeai.backend.util.logging import InvokeAILogger
 
 LATENT_CHANNELS = 64
@@ -153,7 +153,7 @@ def prefix_cache_fits(cache_bytes: int, device: torch.device) -> bool:
     CPU and MPS are not limited here. Integrated CUDA uses host headroom; integrated XPU and cards with unknown size
     retain their existing behavior.
     """
-    if device.type == "cuda" and torch.version.hip is None and device_is_integrated(device) is True:
+    if device_is_integrated_cuda(device):
         available = TorchDevice.memory_available_to_process(device) - torch.cuda.memory_allocated(device)
         return cache_bytes <= available // 2
     if not device_has_dedicated_vram(device):

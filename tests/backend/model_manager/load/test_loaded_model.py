@@ -5,8 +5,8 @@ from unittest.mock import patch
 import pytest
 import torch
 
+from invokeai.backend.model_manager.load import load_base as load_base_module
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
-from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
 from invokeai.backend.model_manager.load.model_cache.cache_record import CacheRecord
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_only_full_load import (
     CachedModelOnlyFullLoad,
@@ -145,7 +145,7 @@ def test_supports_partial_loading_reflects_cached_model_type():
 
 
 def test_dedicated_device_pin_does_not_wait_for_cold_load_writer(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(model_cache_module, "_is_integrated_cuda", lambda _device: False)
+    monkeypatch.setattr(load_base_module, "device_is_integrated_cuda", lambda _device: False)
     writer_holding = threading.Event()
     release_writer = threading.Event()
 
@@ -188,7 +188,7 @@ def test_dedicated_device_pin_does_not_wait_for_cold_load_writer(monkeypatch: py
 
 
 def test_integrated_device_pin_waits_for_cold_load_writer(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(model_cache_module, "_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(load_base_module, "device_is_integrated_cuda", lambda _device: True)
     cached_model = CachedModelWithPartialLoad(
         model=torch.nn.Linear(4, 4), compute_device=torch.device("cuda"), keep_ram_copy=False
     )
@@ -221,6 +221,7 @@ def test_integrated_device_pin_waits_for_cold_load_writer(monkeypatch: pytest.Mo
         pin_thread.start()
         try:
             assert read_lock_entered.wait(timeout=5), "integrated pin did not take the model-load read lock"
+            assert not pin_started.is_set(), "integrated pin started before the cold-load writer released its lock"
         finally:
             release_writer.set()
             pin_thread.join(timeout=5)

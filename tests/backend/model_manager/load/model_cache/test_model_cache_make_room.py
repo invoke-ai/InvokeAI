@@ -31,6 +31,11 @@ def _make_cache() -> ModelCache:
     )
 
 
+def _assume_integrated_cuda(cache: ModelCache, monkeypatch: pytest.MonkeyPatch) -> None:
+    cache._execution_device = CUDA0
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+
+
 def test_held_record_survives_sibling_admissions_until_it_locks():
     """Multi-model invocations load their whole set before locking any of it: an earlier
     sibling's wrapper must survive later puts (whose sweep clears the unowned admission grace)
@@ -70,11 +75,35 @@ def test_make_room_reports_what_it_cleared():
     assert result.bytes_freed == size
 
 
+@pytest.mark.parametrize("device", ["cpu", "cuda:0", "mps"])
+def test_make_room_does_not_use_live_host_headroom_on_non_integrated_devices(
+    device: str, monkeypatch: pytest.MonkeyPatch
+):
+    cache = _make_cache()
+    try:
+        cache._ram_cache_size_bytes = 64 * GB
+        cache.put("idle", DummyModule())
+        cache._execution_device = torch.device(device)
+        host_available = MagicMock(return_value=0)
+        monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
+        monkeypatch.setattr(model_cache_module, "_host_memory_available", host_available)
+
+        result = cache.make_room(1, host_bytes_needed=2 * GB)
+
+        assert result.ram_headroom_satisfied
+        assert result.models_cleared == 0
+        assert "idle" in cache._cached_models
+        host_available.assert_not_called()
+    finally:
+        cache.shutdown()
+
+
 def test_make_room_does_not_infer_host_headroom_from_idle_eviction(monkeypatch: pytest.MonkeyPatch):
     cache = _make_cache()
     try:
         cache._ram_cache_size_bytes = 64 * GB
         cache.put("idle", DummyModule())
+        _assume_integrated_cuda(cache, monkeypatch)
         entry = cache._cached_models["idle"]
         entry.cached_model.total_bytes = lambda: 20 * GB  # type: ignore[method-assign]
         monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 12 * GB)
@@ -91,6 +120,7 @@ def test_make_room_does_not_infer_host_headroom_from_idle_eviction(monkeypatch: 
 def test_make_room_allows_target_larger_than_cache_cap_when_host_fits(monkeypatch: pytest.MonkeyPatch):
     cache = _make_cache()
     try:
+        _assume_integrated_cuda(cache, monkeypatch)
         cache._ram_cache_size_bytes = 4 * GB
         monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 32 * GB)
 
@@ -104,6 +134,8 @@ def test_make_room_allows_target_larger_than_cache_cap_when_host_fits(monkeypatc
 def test_make_room_separates_cache_capacity_from_additional_host_bytes(monkeypatch: pytest.MonkeyPatch):
     cache = _make_cache()
     try:
+        _assume_integrated_cuda(cache, monkeypatch)
+        monkeypatch.setattr(cache, "_release_allocator_blocks_for_reserve", lambda *_args, **_kwargs: False)
         cache._ram_cache_size_bytes = 4 * GB
         monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 2 * GB)
 
@@ -122,6 +154,8 @@ def test_make_room_separates_cache_capacity_from_additional_host_bytes(monkeypat
 def test_make_room_accounts_for_pending_weight_pin_reservation(fake_streaming, monkeypatch: pytest.MonkeyPatch):
     registry, _ = fake_streaming
     cache = _make_cache()
+    _assume_integrated_cuda(cache, monkeypatch)
+    monkeypatch.setattr(cache, "_release_allocator_blocks_for_reserve", lambda *_args, **_kwargs: None)
     storage = torch.empty(1 * 2**20, dtype=torch.uint8).untyped_storage()
     entered, proceed = threading.Event(), threading.Event()
     monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 2 * GB)
@@ -152,6 +186,8 @@ def test_make_room_samples_host_headroom_atomically_with_pin_reservation(
 ):
     registry, _ = fake_streaming
     cache = _make_cache()
+    _assume_integrated_cuda(cache, monkeypatch)
+    monkeypatch.setattr(cache, "_release_allocator_blocks_for_reserve", lambda *_args, **_kwargs: None)
     storage = torch.empty(1 * 2**20, dtype=torch.uint8).untyped_storage()
     fault_entered, fault_proceed, update_done = threading.Event(), threading.Event(), threading.Event()
     monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: 2 * GB)
@@ -197,7 +233,7 @@ def test_make_room_retries_host_admission_after_releasing_allocator_blocks(monke
     cache = _make_cache()
     try:
         cache._execution_device = torch.device("cuda")
-        monkeypatch.setattr(model_cache_module, "device_is_integrated", lambda _device: True)
+        monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
         host_available = [0]
         monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: host_available[0])
         monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 2 * GB)
@@ -222,7 +258,7 @@ def test_make_room_still_refuses_when_releasing_allocator_blocks_is_insufficient
     cache = _make_cache()
     try:
         cache._execution_device = torch.device("cuda")
-        monkeypatch.setattr(model_cache_module, "device_is_integrated", lambda _device: True)
+        monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
         monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 0)
         monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 2 * GB)
         monkeypatch.setattr(TorchDevice, "cuda_mem_get_info", classmethod(lambda _cls, _device: (8 * GB, 16 * GB)))
@@ -261,9 +297,11 @@ def test_make_room_refuses_when_locked_models_leave_host_headroom_short(
 ):
     cache = _make_cache()
     try:
+        _assume_integrated_cuda(cache, monkeypatch)
         cache.put("live", DummyModule())
         record = cache.get("live")
-        cache.lock(record, None)
+        record.lock()
+        monkeypatch.setattr(cache, "_release_allocator_blocks_for_reserve", lambda *_args, **_kwargs: False)
         monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 12 * GB)
 
         result = cache.make_room(25 * GB)
@@ -271,7 +309,7 @@ def test_make_room_refuses_when_locked_models_leave_host_headroom_short(
         assert not result.ram_headroom_satisfied
         assert "live" in cache._cached_models
     finally:
-        cache.unlock(record)
+        record.unlock()
         cache.shutdown()
 
 
@@ -281,10 +319,11 @@ def test_make_room_reports_host_headroom_when_locked_cache_capacity_is_unavailab
     cache = _make_cache()
     record = None
     try:
+        _assume_integrated_cuda(cache, monkeypatch)
         cache._ram_cache_size_bytes = 1 * GB
         cache.put("live", DummyModule())
         record = cache.get("live")
-        cache.lock(record, None)
+        record.lock()
         monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 32 * GB)
 
         result = cache.make_room(25 * GB)
@@ -297,25 +336,27 @@ def test_make_room_reports_host_headroom_when_locked_cache_capacity_is_unavailab
         cache.shutdown()
 
 
-def test_make_room_does_not_credit_dedicated_gpu_residency_as_host_ram(
-    monkeypatch: pytest.MonkeyPatch,
-):
+def test_dedicated_cuda_make_room_does_not_evict_for_host_headroom(monkeypatch: pytest.MonkeyPatch):
     cache = _make_cache()
     try:
         cache._ram_cache_size_bytes = 64 * GB
         cache.put("gpu", DummyModule())
+        cache._execution_device = CUDA0
         entry = cache._cached_models["gpu"]
         entry.cached_model.total_bytes = lambda: 20 * GB  # type: ignore[method-assign]
         entry.cached_model.cur_vram_bytes = lambda: 20 * GB  # type: ignore[method-assign]
         entry.cached_model.get_cpu_state_dict = lambda: None  # type: ignore[method-assign]
         entry.cached_model._compute_device = torch.device("cuda")
-        monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: True)
-        monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 12 * GB)
+        monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
+        host_available = MagicMock(return_value=12 * GB)
+        monkeypatch.setattr(model_cache_module, "_host_memory_available", host_available)
 
         result = cache.make_room(25 * GB)
 
-        assert not result.ram_headroom_satisfied
-        assert "gpu" not in cache._cached_models
+        assert result.ram_headroom_satisfied
+        assert result.models_cleared == 0
+        assert "gpu" in cache._cached_models
+        host_available.assert_not_called()
     finally:
         cache.shutdown()
 
@@ -327,13 +368,14 @@ def test_windows_integrated_cuda_eviction_does_not_credit_gpu_only_bytes_as_host
     try:
         cache._ram_cache_size_bytes = 64 * GB
         cache.put("gpu", DummyModule())
+        _assume_integrated_cuda(cache, monkeypatch)
         entry = cache._cached_models["gpu"]
         entry.cached_model.total_bytes = lambda: 20 * GB  # type: ignore[method-assign]
         entry.cached_model.cur_vram_bytes = lambda: 20 * GB  # type: ignore[method-assign]
         entry.cached_model.get_cpu_state_dict = lambda: None  # type: ignore[method-assign]
         entry.cached_model._compute_device = torch.device("cuda")
         monkeypatch.setattr(model_cache_module.sys, "platform", "win32")
-        monkeypatch.setattr(model_cache_module, "_is_integrated_cuda", lambda _device: True)
+        monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
         monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: False)
         monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 12 * GB)
 
@@ -380,6 +422,7 @@ def test_make_room_asks_idle_peer_cache_to_release_host_ram(monkeypatch: pytest.
         assert ref is not None
         budget._non_shared_bytes = 20 * GB
         budget._non_shared_bytes_by_cache[ref] = 20 * GB
+        _assume_integrated_cuda(owner, monkeypatch)
         monkeypatch.setattr(
             model_cache_module,
             "_host_memory_available",
@@ -407,7 +450,7 @@ def test_make_room_does_not_credit_integrated_cuda_eviction_when_host_sample_sta
         entry.cached_model.cur_vram_bytes = lambda: 20 * GB  # type: ignore[method-assign]
         entry.cached_model.get_cpu_state_dict = lambda: None  # type: ignore[method-assign]
         entry.cached_model._compute_device = torch.device("cuda")
-        monkeypatch.setattr(model_cache_module, "_is_integrated_cuda", lambda _device: True)
+        monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
         monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: False)
         monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 12 * GB)
         monkeypatch.setattr(

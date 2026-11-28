@@ -13,8 +13,8 @@ import torch
 from safetensors.torch import save_file
 
 from invokeai.backend.model_manager.configs.main import Main_Checkpoint_FLUX_Config
-from invokeai.backend.model_manager.load import load_default as load_default_module
 from invokeai.backend.model_manager.load.load_default import put_in_eval_mode, resolve_submodel_path
+from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
 from invokeai.backend.model_manager.load.model_cache.model_cache import CacheClearResult
 from invokeai.backend.model_manager.taxonomy import FluxVariantType, ModelFormat, ModelType, SubModelType
 
@@ -301,7 +301,7 @@ class TestGetSizeFs:
             path=str(checkpoint), variant=FluxVariantType.Dev, repo_variant=None
         )
 
-        assert self._loader()._get_host_bytes_needed(config, checkpoint, SubModelType.Transformer) == 0
+        assert self._loader()._get_host_bytes_needed(config, checkpoint, SubModelType.Transformer) is None
 
     def test_flux_bundle_marker_counts_scale_conversion_even_when_all_keys_are_selected(self, tmp_path: Path) -> None:
         checkpoint = tmp_path / "flux-bundle.safetensors"
@@ -351,8 +351,6 @@ class TestGetSizeFs:
         loader._get_model_path = lambda _config: checkpoint  # type: ignore[method-assign]
         loader._get_execution_device = lambda *_args: torch.device("cuda")  # type: ignore[method-assign]
         loader._load_model = MagicMock(return_value=object())  # type: ignore[method-assign]
-        monkeypatch.setattr(load_default_module, "_is_integrated_cuda", lambda _device: True)
-
         loader._load_and_cache(config, SubModelType.Transformer)
 
         selected = loader.get_size_fs(config, checkpoint, SubModelType.Transformer)
@@ -364,10 +362,8 @@ class TestGetSizeFs:
     ("device", "refuses"),
     [("cpu", False), ("cuda:1", False), ("mps", False), ("cuda:0", True)],
 )
-def test_cold_load_host_refusal_is_integrated_cuda_only(
-    tmp_path: Path, device: str, refuses: bool, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Only integrated CUDA treats live host headroom as a cold-load admission limit."""
+def test_cold_load_host_refusal_is_integrated_cuda_only(tmp_path: Path, device: str, refuses: bool) -> None:
+    """The loader delegates admission; its cache checks host headroom only for integrated CUDA."""
     from invokeai.backend.model_manager.load.load_default import ModelLoader
 
     cache = MagicMock()
@@ -375,10 +371,7 @@ def test_cold_load_host_refusal_is_integrated_cuda_only(
     cache.shared_cpu_weights = None
     cache.get_with_first_use_claim.side_effect = [IndexError, IndexError, (MagicMock(), None)]
     cache.put.return_value = MagicMock()
-    cache.make_room = MagicMock(return_value=CacheClearResult(0, 0, False, False))
-    monkeypatch.setattr(
-        load_default_module, "_is_integrated_cuda", lambda candidate: candidate == torch.device("cuda:0")
-    )
+    cache.make_room = MagicMock(return_value=CacheClearResult(0, 0, False, not refuses))
     loader = ModelLoader.__new__(ModelLoader)
     loader._torch_dtype = torch.float32
     loader._torch_device = torch.device(device)
@@ -405,4 +398,106 @@ def test_cold_load_host_refusal_is_integrated_cuda_only(
     else:
         loader._load_and_cache(config)
         loader._load_model.assert_called_once()  # type: ignore[attr-defined]
-        cache.make_room.assert_called_once_with(123)
+    cache.make_room.assert_called_once_with(123, host_bytes_needed=None)
+
+
+def test_cpu_path_load_succeeds_when_host_headroom_is_low(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from invokeai.backend.model_manager.load.load_default import ModelLoader
+    from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+
+    cache = ModelCache(
+        execution_device_working_mem_gb=1,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        max_ram_cache_size_gb=64,
+        execution_device="cpu",
+        storage_device="cpu",
+        shared_cpu_weights=None,
+        logger=MagicMock(),
+    )
+    cache._logger.logger.getEffectiveLevel.return_value = 20
+    host_available = MagicMock(return_value=0)
+    monkeypatch.setattr(model_cache_module, "_host_memory_available", host_available)
+    loader = ModelLoader.__new__(ModelLoader)
+    loader._torch_dtype = torch.float32
+    loader._torch_device = torch.device("cpu")
+    loader._ram_cache = cache
+    loader._app_config = SimpleNamespace(log_memory_usage=False)
+    loader._logger = MagicMock()
+    loader.config_check = None
+    loader._get_model_path = lambda _config: tmp_path  # type: ignore[method-assign]
+    loader.get_size_fs = lambda *_args: 123  # type: ignore[method-assign]
+    loader._get_host_bytes_needed = lambda *_args: 2 * 1024**3  # type: ignore[method-assign]
+    loader._load_model = MagicMock(return_value=torch.nn.Linear(1, 1))  # type: ignore[method-assign]
+    loader._report_inert_fp8_request = lambda *_args: None  # type: ignore[method-assign]
+    config = SimpleNamespace(
+        base="base",
+        type="type",
+        name="model",
+        key="model",
+        path=str(tmp_path),
+        repo_variant=None,
+        submodels=None,
+    )
+
+    claim = None
+    try:
+        record, claim = loader._load_and_cache(config)
+        assert record.cached_model.model is not None
+        assert claim is not None
+        host_available.assert_not_called()
+    finally:
+        if claim is not None:
+            claim.release()
+        cache.shutdown()
+
+
+def test_generic_integrated_cold_load_uses_model_size_for_host_admission(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from invokeai.backend.model_manager.load.load_default import ModelLoader
+    from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+
+    cache = ModelCache(
+        execution_device_working_mem_gb=1,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        max_ram_cache_size_gb=64,
+        execution_device="cpu",
+        storage_device="cpu",
+        shared_cpu_weights=None,
+        logger=MagicMock(),
+    )
+    cache._logger.logger.getEffectiveLevel.return_value = 20
+    cache._execution_device = torch.device("cuda:0")
+    cache._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 0)
+    loader = ModelLoader.__new__(ModelLoader)
+    loader._torch_dtype = torch.float32
+    loader._torch_device = torch.device("cuda:0")
+    loader._ram_cache = cache
+    loader._app_config = SimpleNamespace(log_memory_usage=False)
+    loader._logger = MagicMock()
+    loader.config_check = None
+    loader._get_model_path = lambda _config: tmp_path  # type: ignore[method-assign]
+    loader.get_size_fs = lambda *_args: 123  # type: ignore[method-assign]
+    loader._load_model = MagicMock(return_value=torch.nn.Linear(1, 1))  # type: ignore[method-assign]
+    loader._report_inert_fp8_request = lambda *_args: None  # type: ignore[method-assign]
+    config = SimpleNamespace(
+        base="base",
+        type="type",
+        name="model",
+        key="model",
+        path=str(tmp_path),
+        repo_variant=None,
+        submodels=None,
+        cpu_only=True,
+    )
+
+    try:
+        with pytest.raises(MemoryError, match="host memory"):
+            loader._load_and_cache(config)
+        loader._load_model.assert_not_called()  # type: ignore[attr-defined]
+    finally:
+        cache.shutdown()

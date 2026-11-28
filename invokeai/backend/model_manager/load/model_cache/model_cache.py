@@ -43,7 +43,7 @@ from invokeai.backend.util.devices import (
     TorchDevice,
     _host_memory_available,
     device_has_dedicated_vram,
-    device_is_integrated,
+    device_is_integrated_cuda,
 )
 from invokeai.backend.util.level_zero import xpu_device_is_integrated
 from invokeai.backend.util.logging import InvokeAILogger
@@ -455,13 +455,13 @@ def synchronized(method: Callable[..., Any]) -> Callable[..., Any]:
     return wrapper
 
 
-def integrated_cuda_synchronized(method: Callable[..., Any]) -> Callable[..., Any]:
-    """Acquire integrated-CUDA admission before the cache lock for transfer entry points."""
+def cuda_device_synchronized(method: Callable[..., Any]) -> Callable[..., Any]:
+    """Acquire device-allocation admission before the cache lock for transfer entry points."""
     synchronized_method = synchronized(method)
 
     @wraps(method)
     def wrapper(self, *args, **kwargs):
-        with integrated_cuda_admission_lock(self._execution_device):
+        with cuda_device_allocation_lock(self._execution_device):
             return synchronized_method(self, *args, **kwargs)
 
     return wrapper
@@ -537,22 +537,29 @@ def _is_integrated_xpu(device: torch.device) -> bool:
     return device.type == "xpu" and xpu_device_is_integrated(device) is True
 
 
-def _is_integrated_cuda(device: torch.device) -> bool:
-    """Whether ``device`` is an integrated NVIDIA CUDA device."""
-    return device.type == "cuda" and torch.version.hip is None and device_is_integrated(device) is True
-
-
 # shortcut: coordinates one process only; multi-process coordination requires a shared reservation.
 _INTEGRATED_CUDA_ADMISSION_LOCK = threading.RLock()
+_CUDA_DEVICE_ADMISSION_LOCKS: dict[int, Any] = {}
+_CUDA_DEVICE_ADMISSION_LOCKS_LOCK = threading.Lock()
 
 
 @contextmanager
-def integrated_cuda_admission_lock(device: torch.device) -> Generator[None, None, None]:
-    """Serialize integrated-CUDA transfers that allocate in shared host RAM."""
-    if _is_integrated_cuda(device):
-        with _INTEGRATED_CUDA_ADMISSION_LOCK:
-            yield
+def cuda_device_allocation_lock(device: torch.device) -> Generator[None, None, None]:
+    """Serialize CUDA/ROCm allocations per device, or across an integrated CUDA memory pool."""
+    if device.type != "cuda":
+        yield
+        return
+
+    if device_is_integrated_cuda(device):
+        lock = _INTEGRATED_CUDA_ADMISSION_LOCK
     else:
+        try:
+            device_index = device.index if device.index is not None else torch.cuda.current_device()
+        except (AssertionError, RuntimeError):
+            device_index = 0
+        with _CUDA_DEVICE_ADMISSION_LOCKS_LOCK:
+            lock = _CUDA_DEVICE_ADMISSION_LOCKS.setdefault(device_index, threading.RLock())
+    with lock:
         yield
 
 
@@ -1139,7 +1146,7 @@ class ModelCache:
         running_with_dedicated_vram = device_has_dedicated_vram(effective_execution_device)
         integrated_xpu = _is_integrated_xpu(effective_execution_device)
         supports_partial_loading = (
-            running_with_dedicated_vram or integrated_xpu or _is_integrated_cuda(effective_execution_device)
+            running_with_dedicated_vram or integrated_xpu or device_is_integrated_cuda(effective_execution_device)
         )
 
         # The model manager resolves automatic topology policy for CUDA. Integrated XPU always drops
@@ -2294,7 +2301,7 @@ class ModelCache:
                 f"Unloaded {vram_bytes_freed_from_own_model / MB:.2f}MB from the model being locked ({cache_entry.key})."
             )
 
-        if _is_integrated_cuda(cache_entry.cached_model.compute_device) and isinstance(
+        if device_is_integrated_cuda(cache_entry.cached_model.compute_device) and isinstance(
             cache_entry.cached_model, CachedModelWithPartialLoad
         ):
             required_bytes = _minimum_required_vram_bytes(cache_entry.cached_model)
@@ -2335,7 +2342,9 @@ class ModelCache:
         # We add 1 MB to the available VRAM to account for small errors in memory tracking (e.g. off-by-one). A fully
         # loaded model is much faster than a 95% loaded model.
         move_budget = (
-            vram_available if _is_integrated_cuda(cache_entry.cached_model.compute_device) else vram_available + MB
+            vram_available
+            if device_is_integrated_cuda(cache_entry.cached_model.compute_device)
+            else vram_available + MB
         )
         model_bytes_loaded, truncated = self._move_model_to_vram(cache_entry, move_budget, max_move_bytes)
         if self._cached_models.get(cache_entry.key) is not cache_entry:
@@ -2414,7 +2423,7 @@ class ModelCache:
         if self._execution_device.type != "cuda":
             return False
         reserve = self._working_mem_reserve(working_mem_bytes)
-        if _is_integrated_cuda(self._execution_device):
+        if device_is_integrated_cuda(self._execution_device):
             driver_free = TorchDevice.memory_available_to_process(self._execution_device) - self._get_vram_in_use()
         else:
             driver_free, _ = TorchDevice.cuda_mem_get_info(self._execution_device)
@@ -2473,7 +2482,7 @@ class ModelCache:
                 device = cache_entry.cached_model.compute_device
                 if (
                     hasattr(cache_entry.cached_model.model, "to")
-                    and (_is_integrated_xpu(device) or _is_integrated_cuda(device))
+                    and (_is_integrated_xpu(device) or device_is_integrated_cuda(device))
                     and model_bytes_needed > vram_available
                 ):
                     raise torch.OutOfMemoryError(
@@ -2505,7 +2514,7 @@ class ModelCache:
             if isinstance(cache_entry.cached_model, CachedModelWithPartialLoad):
                 host_bytes_available = None
                 if (
-                    _is_integrated_cuda(cache_entry.cached_model.compute_device)
+                    device_is_integrated_cuda(cache_entry.cached_model.compute_device)
                     and cache_entry.cached_model.get_cpu_state_dict() is None
                 ):
                     host_bytes_available = weight_streaming.PINNED_STORAGES.host_memory_available(
@@ -2522,7 +2531,7 @@ class ModelCache:
                 )
             elif isinstance(cache_entry.cached_model, CachedModelOnlyFullLoad):  # type: ignore
                 if (
-                    _is_integrated_cuda(cache_entry.cached_model.compute_device)
+                    device_is_integrated_cuda(cache_entry.cached_model.compute_device)
                     and cache_entry.cached_model.get_cpu_state_dict() is None
                 ):
                     resident_bytes = cache_entry.cached_model.cur_vram_bytes()
@@ -2546,7 +2555,7 @@ class ModelCache:
             self._delete_cache_entry(cache_entry)
             raise
 
-    @integrated_cuda_synchronized
+    @cuda_device_synchronized
     def unload_model_from_vram(
         self,
         cache_entry: CacheRecord,
@@ -2600,7 +2609,7 @@ class ModelCache:
         if honor_cap and self._max_vram_cache_size_gb is not None:
             vram_total_available_to_cache = int(self._max_vram_cache_size_gb * GB) - working_mem_bytes
             capped = vram_total_available_to_cache - self._get_vram_in_use() - reserve_vram_bytes
-            if _is_integrated_cuda(self._execution_device):
+            if device_is_integrated_cuda(self._execution_device):
                 physical = (
                     weight_streaming.PINNED_STORAGES.host_memory_available(_host_memory_available)
                     - self._get_vram_in_use()
@@ -2617,11 +2626,11 @@ class ModelCache:
         # have reached the OS sample yet.
         vram_available_to_process = (
             weight_streaming.PINNED_STORAGES.host_memory_available(_host_memory_available)
-            if _is_integrated_cuda(self._execution_device)
+            if device_is_integrated_cuda(self._execution_device)
             else TorchDevice.memory_available_to_process(self._execution_device)
         )
         if device_has_dedicated_vram(self._execution_device) or (
-            _is_integrated_cuda(self._execution_device) and not expandable_segments_enabled()
+            device_is_integrated_cuda(self._execution_device) and not expandable_segments_enabled()
         ):
             # Blocks the caching allocator holds but is not using are just as available to this
             # process as driver-free memory: the allocator reuses them directly, and empty_cache()
@@ -2700,7 +2709,7 @@ class ModelCache:
         """
         live = 0 if device_has_dedicated_vram(self._execution_device) else self._get_vram_in_use()
         available = TorchDevice.memory_available_to_process(self._execution_device) - live
-        if _is_integrated_cuda(self._execution_device) and not expandable_segments_enabled():
+        if device_is_integrated_cuda(self._execution_device) and not expandable_segments_enabled():
             available += self._get_reclaimable_allocator_bytes()
         if self._max_vram_cache_size_gb is not None:
             available = min(available, int(self._max_vram_cache_size_gb * GB) - live)
@@ -2762,7 +2771,7 @@ class ModelCache:
         # property query because its mem_get_info() path may not be available on all systems.
         total_vram_bytes: int | None = None
         if self._execution_device.type == "cuda":
-            integrated_cuda = _is_integrated_cuda(self._execution_device)
+            integrated_cuda = device_is_integrated_cuda(self._execution_device)
             properties = torch.cuda.get_device_properties(self._execution_device)
             if integrated_cuda:
                 _, total_vram_bytes = TorchDevice.cuda_mem_get_info(self._execution_device)
@@ -2897,7 +2906,7 @@ class ModelCache:
         empty_cache_per_offload = expandable_segments_enabled()
         vram_bytes_freed_uncounted = 0
         # TODO(ryand): Give more thought to the offloading policy used here.
-        integrated_cuda = _is_integrated_cuda(self._execution_device)
+        integrated_cuda = device_is_integrated_cuda(self._execution_device)
         models_cleared = 0
         integrated_bytes_freed = 0
         if integrated_cuda:
@@ -3070,14 +3079,15 @@ class ModelCache:
         external references to the model, there's nothing that the cache can do about it, and those models will not be
         garbage-collected.
         """
-        # This is the cold-load admission path. The model is about to be constructed on CPU, so the
-        # fixed cache cap is not enough: live host/cgroup headroom is a second, independent limit.
+        # This is the cold-load admission path. Only integrated CUDA shares its execution pool with host RAM.
         return self._make_room_internal(bytes_needed, check_host_memory=True, host_bytes_needed=host_bytes_needed)
 
     def _make_room_internal(
         self, bytes_needed: int, *, check_host_memory: bool = False, host_bytes_needed: int | None = None
     ) -> CacheClearResult:
         """Internal implementation of make_room(). Assumes the lock is already held."""
+        # Dedicated devices and CPU/MPS use the cache cap; only integrated CUDA shares host RAM with execution.
+        check_host_memory = check_host_memory and device_is_integrated_cuda(self._execution_device)
         self._logger.debug(f"Making room for {bytes_needed / MB:.2f}MB of RAM.")
         self._log_cache_state(title="Before dropping models:")
 
@@ -3170,7 +3180,7 @@ class ModelCache:
         if (
             check_host_memory
             and models_cleared == 0
-            and _is_integrated_cuda(self._execution_device)
+            and device_is_integrated_cuda(self._execution_device)
             and not has_host_headroom()
         ):
             self._release_allocator_blocks_for_reserve(None, force=True)
@@ -3420,7 +3430,7 @@ class ModelCache:
         return total_bytes
 
     def _register_loaded_model_handle(self, cache_entry: CacheRecord, handle: Any) -> bool:
-        if not _is_integrated_cuda(self._execution_device):
+        if not device_is_integrated_cuda(self._execution_device):
             return False
         cache_entry.live_handles.add(handle)
         return True
@@ -3547,7 +3557,7 @@ class ModelCache:
             TorchDevice.empty_cache()
         return len(dropped)
 
-    @integrated_cuda_synchronized
+    @cuda_device_synchronized
     def make_room_in_vram(self, vram_bytes_needed: int, working_mem_bytes: Optional[int] = None) -> int:
         """Offload unlocked models from VRAM to RAM until `vram_bytes_needed` bytes are free on the execution device.
 
@@ -3584,7 +3594,7 @@ class ModelCache:
         self._offload_unlocked_models(vram_bytes_needed, vram_available_fn=vram_available)
         return vram_available()
 
-    @integrated_cuda_synchronized
+    @cuda_device_synchronized
     def offload_model_from_vram(self, model_key: str) -> int:
         """Move a model (and its submodels) from VRAM to RAM without dropping it from the cache.
 
@@ -3600,13 +3610,13 @@ class ModelCache:
         if (
             self._execution_device.type == "cpu"
             or (self._execution_device.type == "xpu" and not device_has_dedicated_vram(self._execution_device))
-            or (_is_integrated_cuda(self._execution_device) and not self._keep_ram_copy_of_weights)
+            or (device_is_integrated_cuda(self._execution_device) and not self._keep_ram_copy_of_weights)
         ):
             return 0
         prefix = f"{model_key}:"
         return self._offload_entries_from_vram(lambda key: key == model_key or key.startswith(prefix))
 
-    @integrated_cuda_synchronized
+    @cuda_device_synchronized
     def offload_models_from_vram_except(self, keep_model_keys: Collection[str]) -> int:
         """Move every model whose key is not in `keep_model_keys` from VRAM to RAM, keeping it cached.
 
@@ -3618,17 +3628,16 @@ class ModelCache:
 
         Returns the number of VRAM bytes freed.
         """
-        if (
-            self._execution_device.type == "cpu"
-            or (self._execution_device.type == "xpu" and not device_has_dedicated_vram(self._execution_device))
-            or (_is_integrated_cuda(self._execution_device) and not self._keep_ram_copy_of_weights)
+        device = self._execution_device
+        integrated_cuda = device_is_integrated_cuda(device)
+        if (not device_has_dedicated_vram(device) and not integrated_cuda) or (
+            integrated_cuda and not self._keep_ram_copy_of_weights
         ):
-            # No-copy integrated CUDA has no duplicate device weights to release.
             return 0
         keep = set(keep_model_keys)
         return self._offload_entries_from_vram(lambda key: key.split(":", 1)[0] not in keep)
 
-    @integrated_cuda_synchronized
+    @cuda_device_synchronized
     def offload_unlocked_models_from_vram(self, keep_cache_keys: Collection[str] = ()) -> int:
         """Move every unlocked entry but those in `keep_cache_keys` from VRAM to RAM whole, keeping it cached.
 
@@ -3641,12 +3650,11 @@ class ModelCache:
 
         Returns the number of VRAM bytes freed.
         """
-        if (
-            self._execution_device.type == "cpu"
-            or (self._execution_device.type == "xpu" and not device_has_dedicated_vram(self._execution_device))
-            or (_is_integrated_cuda(self._execution_device) and not self._keep_ram_copy_of_weights)
+        device = self._execution_device
+        integrated_cuda = device_is_integrated_cuda(device)
+        if (not device_has_dedicated_vram(device) and not integrated_cuda) or (
+            integrated_cuda and not self._keep_ram_copy_of_weights
         ):
-            # No-copy integrated CUDA has no duplicate device weights to release.
             return 0
         keep = set(keep_cache_keys)
         return self._offload_entries_from_vram(lambda key: key not in keep)

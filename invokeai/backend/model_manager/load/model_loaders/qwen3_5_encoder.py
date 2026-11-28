@@ -205,7 +205,7 @@ class Qwen35EncoderCheckpointLoader(ModelLoader):
 
     def _get_host_bytes_needed(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    ) -> int | None:
         if submodel_type is SubModelType.Tokenizer:
             from invokeai.backend.qwen3_5.qwen3_5_encoder import (
                 _TOKENIZER_DIR,

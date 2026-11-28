@@ -7,7 +7,7 @@ from typing import Dict, Iterable, Iterator, Optional, Tuple
 import torch
 from transformers import CLIPTextModel
 
-from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, integrated_cuda_admission_lock
+from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, cuda_device_allocation_lock
 from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch, sub_patches
 from invokeai.backend.patches.layers.flux_control_lora_layer import FluxControlLoRALayer
 from invokeai.backend.patches.layers.fused_input_dora_layer import FusedInputDoRALayer, UnsupportedFusedInputDoRABase
@@ -39,9 +39,9 @@ class LayerPatcher:
         exclusive_model_load_lock: bool = False,
     ):
         """Apply 'smart' model patching that chooses whether to use direct patching or a sidecar wrapper for each
-        module. When ``admission_device`` is provided, patch allocations are serialized with integrated-CUDA model
-        admission after taking the model-load lock. ``exclusive_model_load_lock`` uses the write lock so device
-        allocations that must exclude concurrent cache moves can opt out of shared read semantics.
+        module. When ``admission_device`` is provided, patch allocations are serialized with model moves on that CUDA
+        device after taking the model-load lock; integrated devices also share admission across their memory pool.
+        ``exclusive_model_load_lock`` uses the write lock when the patch also requires exclusive model construction.
         """
 
         # original_weights are stored for unpatching layers that are directly patched.
@@ -81,9 +81,7 @@ class LayerPatcher:
             # patch application must exclude construction, like any VRAM load. Read semantics:
             # patching on different devices may overlap; only construction is exclusive. The lock
             # is released before the yield — patched inference must not block model loads.
-            admission = (
-                integrated_cuda_admission_lock(admission_device) if admission_device is not None else nullcontext()
-            )
+            admission = cuda_device_allocation_lock(admission_device) if admission_device is not None else nullcontext()
             model_load_lock = MODEL_LOAD_LOCK.write_lock() if exclusive_model_load_lock else MODEL_LOAD_LOCK.read_lock()
             with model_load_lock, admission:
                 for patch_spec in patches:
@@ -110,7 +108,7 @@ class LayerPatcher:
                     MODEL_LOAD_LOCK.write_lock() if exclusive_model_load_lock else MODEL_LOAD_LOCK.read_lock()
                 )
                 admission = (
-                    integrated_cuda_admission_lock(admission_device) if admission_device is not None else nullcontext()
+                    cuda_device_allocation_lock(admission_device) if admission_device is not None else nullcontext()
                 )
                 with model_load_lock, admission:
                     # Restore directly patched layers.

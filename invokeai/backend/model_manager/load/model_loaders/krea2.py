@@ -483,7 +483,7 @@ class Krea2DiffusersModel(GenericDiffusersLoader):
 
     def _get_host_bytes_needed(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    ) -> int | None:
         if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
             return calc_tokenizer_size_by_fs(model_path / SubModelType.Tokenizer.value, include_runtime_overhead=True)
         return super()._get_host_bytes_needed(config, model_path, submodel_type)
@@ -963,7 +963,7 @@ class Qwen3VLEncoderLoader(ModelLoader):
 
     def _get_host_bytes_needed(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    ) -> int | None:
         if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
             return calc_tokenizer_size_by_fs(self._component_paths(model_path)[1], include_runtime_overhead=True)
         return super()._get_host_bytes_needed(config, model_path, submodel_type)
@@ -1119,7 +1119,7 @@ class _Qwen3VLEncoderSingleFileLoader(ModelLoader, Generic[_Qwen3VLSingleFileCon
 
     def _get_host_bytes_needed(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    ) -> int | None:
         if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
             from invokeai.backend.qwen3_vl.qwen3_vl_assets import load_bundled_qwen3_vl_tokenizer
 

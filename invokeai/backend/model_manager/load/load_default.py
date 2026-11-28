@@ -24,7 +24,6 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import (
     MODEL_LOAD_LOCK,
     FirstUseClaim,
     ModelCache,
-    _is_integrated_cuda,
     get_model_cache_key,
 )
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsPin
@@ -572,13 +571,8 @@ class ModelLoader(ModelLoaderBase):
                 model_path = Path(config.path)
                 size_fs = self.get_size_fs(config, model_path, submodel_type)
                 host_bytes_needed = self._get_host_bytes_needed(config, model_path, submodel_type)
-                effective_execution_device = execution_device or self._ram_cache.execution_device
-                integrated_cuda = _is_integrated_cuda(effective_execution_device)
-                if integrated_cuda and host_bytes_needed:
-                    ram_admission = self._ram_cache.make_room(size_fs, host_bytes_needed=host_bytes_needed)
-                else:
-                    ram_admission = self._ram_cache.make_room(size_fs)
-                if integrated_cuda and getattr(ram_admission, "ram_headroom_satisfied", True) is False:
+                ram_admission = self._ram_cache.make_room(size_fs, host_bytes_needed=host_bytes_needed)
+                if getattr(ram_admission, "ram_headroom_satisfied", True) is False:
                     raise MemoryError(
                         f"Insufficient host memory to construct model '{cache_key}'; "
                         "close other applications or load a smaller model."
@@ -675,7 +669,7 @@ class ModelLoader(ModelLoaderBase):
 
     def _get_host_bytes_needed(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
+    ) -> int | None:
         """Total cold-load host peak for work done before a loader can make its normal reservation."""
         if (
             submodel_type is SubModelType.Tokenizer
@@ -691,9 +685,9 @@ class ModelLoader(ModelLoaderBase):
                 return 0
             return calc_tokenizer_size_by_fs(_TOKENIZER_DIR, include_runtime_overhead=True)
         if submodel_type is not SubModelType.Transformer or not isinstance(config, Main_Checkpoint_FLUX_Config):
-            return 0
+            return None
         if not model_path.is_file() or model_path.suffix != ".safetensors":
-            return 0
+            return None
         header = read_safetensors_header(model_path)
         from invokeai.backend.model_manager.load.model_loaders.flux import (
             _FLUX_BUNDLE_MARKER_KEY,
@@ -702,7 +696,7 @@ class ModelLoader(ModelLoaderBase):
 
         selected = _transformer_of_flux_bundle(header)
         if _FLUX_BUNDLE_MARKER_KEY not in header:
-            return 0
+            return None
         selected_source_bytes = sum(
             end - start for entry in selected.values() for start, end in [entry["data_offsets"]]
         )

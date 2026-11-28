@@ -181,6 +181,11 @@ def device_is_integrated(device: torch.device) -> Optional[bool]:
     return None if flag is None else bool(flag)
 
 
+def device_is_integrated_cuda(device: torch.device) -> bool:
+    """Return whether a CUDA device is integrated NVIDIA hardware (not ROCm)."""
+    return device.type == "cuda" and torch.version.hip is None and device_is_integrated(device) is True
+
+
 def device_has_dedicated_vram(device: torch.device) -> bool:
     """Whether to budget device memory as dedicated VRAM rather than shared system RAM.
 
@@ -189,7 +194,7 @@ def device_has_dedicated_vram(device: torch.device) -> bool:
     shares system RAM; an unknown XPU type keeps the discrete-device policy.
     """
     if device.type == "cuda":
-        return torch.version.hip is not None or device_is_integrated(device) is not True
+        return not device_is_integrated_cuda(device)
     if device.type == "xpu":
         return xpu_device_is_integrated(device) is not True
     return False
@@ -741,12 +746,12 @@ class TorchDevice:
         from it. Raises ValueError for a device that is not a GPU.
         """
         if device.type == "cuda":
-            if device_is_integrated(device) is True and torch.version.hip is None and sys.platform != "win32":
+            if device_is_integrated_cuda(device) and sys.platform != "win32":
                 return _host_memory_available() + torch.cuda.memory_allocated(device)
             free, _ = cls.cuda_mem_get_info(device)
             allocated = torch.cuda.memory_allocated(device)
             available = free + allocated
-            if device_is_integrated(device) is True and torch.version.hip is None:
+            if device_is_integrated_cuda(device):
                 commit_available = _windows_commit_available()
                 if commit_available is not None:
                     available = min(available, commit_available + allocated)

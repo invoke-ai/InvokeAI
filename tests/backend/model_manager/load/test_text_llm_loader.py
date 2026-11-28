@@ -30,7 +30,6 @@ from transformers import (
 
 from invokeai.backend.model_manager.configs.roles import view_as
 from invokeai.backend.model_manager.configs.text_llm import TextLLM_Checkpoint_Config, TextLLM_Diffusers_Config
-from invokeai.backend.model_manager.load import load_default
 from invokeai.backend.model_manager.load.model_loaders import text_llm as loader_module
 from invokeai.backend.model_manager.load.model_loaders.text_llm import (
     TextLLMCheckpointLoader,
@@ -548,6 +547,23 @@ class TestTheFolderLoader:
         expected = ([7, 8], 9) if ships_one else ([248046, 248044], 248044)
         assert (model.generation_config.eos_token_id, model.generation_config.pad_token_id) == expected
 
+    def test_qwen3_5_moe_without_generation_config_keeps_custom_end_of_turn_ids(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        folder = _tiny_qwen3_5_folder(tmp_path / "qwen3.5-moe")
+        (folder / "generation_config.json").unlink()
+        hf_config = SimpleNamespace(model_type="qwen3_5_moe", architectures=["Qwen3_5ForConditionalGeneration"])
+        model = SimpleNamespace(generation_config=SimpleNamespace(eos_token_id=[71, 72], pad_token_id=73))
+        monkeypatch.setattr(loader_module.AutoConfig, "from_pretrained", lambda *_args, **_kwargs: hf_config)
+        monkeypatch.setattr(
+            loader_module.AutoModelForImageTextToText, "from_pretrained", lambda *_args, **_kwargs: model
+        )
+
+        loaded = prepare(FOLDER_SEAM, monkeypatch).load(_folder_config(folder), None)
+
+        assert loaded.generation_config.eos_token_id == [71, 72]
+        assert loaded.generation_config.pad_token_id == 73
+
     def test_any_other_causal_lm_keeps_the_configured_dtype_and_its_own_end_of_turn(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
@@ -612,7 +628,6 @@ class TestTheFolderLoader:
         loader._ram_cache.shared_cpu_weights = None
         loader._ram_cache.make_room.return_value = SimpleNamespace(ram_headroom_satisfied=False)
         loader._ram_cache.execution_device = torch.device("cuda:0")
-        monkeypatch.setattr(load_default, "_is_integrated_cuda", lambda _device: True)
         monkeypatch.setattr(loader, "_get_model_path", lambda _config: folder)
         monkeypatch.setattr(loader, "_load_model", construct)
 

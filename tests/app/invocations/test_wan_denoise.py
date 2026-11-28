@@ -283,7 +283,7 @@ class TestWanDenoiseShapes:
 
     def test_memory_optimization_uses_current_host_headroom_on_integrated_cuda(self, monkeypatch) -> None:
         monkeypatch.setattr(torch.version, "hip", None)
-        monkeypatch.setattr("invokeai.app.invocations.wan.wan_denoise.device_is_integrated", lambda _device: True)
+        monkeypatch.setattr("invokeai.app.invocations.wan.wan_denoise.device_is_integrated_cuda", lambda _device: True)
         monkeypatch.setattr(
             "invokeai.app.invocations.wan.wan_denoise.TorchDevice.memory_available_to_process",
             classmethod(lambda _cls, _device: 28 * 2**30),

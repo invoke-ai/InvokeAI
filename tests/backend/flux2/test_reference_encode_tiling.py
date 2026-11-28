@@ -177,7 +177,7 @@ def test_an_untiled_encode_is_taken_only_where_it_fits_the_card(
 def test_an_integrated_cuda_encode_uses_current_host_headroom(vae, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(torch.version, "hip", None)
     monkeypatch.setattr(ref_image_extension, "flux2_vae_attention_materializes", lambda *_: False)
-    monkeypatch.setattr(ref_image_extension, "device_is_integrated", lambda _device: True)
+    monkeypatch.setattr(ref_image_extension, "device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(
         ref_image_extension.TorchDevice, "memory_available_to_process", classmethod(lambda _cls, _device: 18 * 2**30)
     )

@@ -25,13 +25,13 @@ from invokeai.app.services.model_records.model_records_base import (
 from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig, ModelConfigFactory
 from invokeai.backend.model_manager.configs.qwen3_5_encoder import Qwen35Encoder_Checkpoint_Config
-from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache, _is_integrated_cuda
+from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import ModelType
-from invokeai.backend.util.devices import TorchDevice, device_is_integrated
+from invokeai.backend.util.devices import TorchDevice, device_is_integrated_cuda
 from invokeai.backend.util.logging import InvokeAILogger
 
 # Default settings a user chooses, which identification cannot derive and so must not replace on re-identify. The load
@@ -45,7 +45,7 @@ def _resolve_keep_ram_copy_of_weights(configured: bool | None, device: torch.dev
     """Resolve automatic copy retention without changing explicit user choices."""
     if configured is not None:
         return configured
-    return not (device.type == "cuda" and torch.version.hip is None and device_is_integrated(device) is True)
+    return not device_is_integrated_cuda(device)
 
 
 def _calc_global_ram_budget_bytes(
@@ -55,7 +55,7 @@ def _calc_global_ram_budget_bytes(
     gb = 2**30
     if explicit_max_gb is not None:
         return int(explicit_max_gb * gb)
-    if caches and all(_is_integrated_cuda(cache.execution_device) for cache in caches):
+    if caches and all(device_is_integrated_cuda(cache.execution_device) for cache in caches):
         return max(cache.local_ram_cache_size_bytes for cache in caches)
     return min(sum(cache.local_ram_cache_size_bytes for cache in caches), system_ram_headroom_bytes)
 
@@ -244,7 +244,7 @@ class ModelManagerService(ModelManagerServiceBase):
         )
         summed_cache_bytes = sum(c.local_ram_cache_size_bytes for c in device_caches)
         if global_ram_budget_bytes < summed_cache_bytes and app_config.max_cache_ram_gb is None:
-            if device_caches and all(_is_integrated_cuda(c.execution_device) for c in device_caches):
+            if device_caches and all(device_is_integrated_cuda(c.execution_device) for c in device_caches):
                 logger.info(
                     f"Capping model cache RAM budget at {global_ram_budget_bytes / gb:.2f} GB to the shared "
                     f"integrated CUDA pool (sum of per-device capacities was {summed_cache_bytes / gb:.2f} GB)."

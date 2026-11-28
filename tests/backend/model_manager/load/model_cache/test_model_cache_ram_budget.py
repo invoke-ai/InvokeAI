@@ -2627,7 +2627,9 @@ def test_integrated_only_global_budget_does_not_sum_shared_pools():
         MagicMock(execution_device="cuda:0", local_ram_cache_size_bytes=7 * GB),
         MagicMock(execution_device="cuda:1", local_ram_cache_size_bytes=7 * GB),
     ]
-    with patch("invokeai.app.services.model_manager.model_manager_default._is_integrated_cuda", return_value=True):
+    with patch(
+        "invokeai.app.services.model_manager.model_manager_default.device_is_integrated_cuda", return_value=True
+    ):
         assert _calc_global_ram_budget_bytes(caches, None, 46 * GB) == 7 * GB
 
 
@@ -2635,7 +2637,7 @@ def test_global_budget_keeps_explicit_cap_and_mixed_devices_conservative():
     integrated = MagicMock(execution_device="cuda:0", local_ram_cache_size_bytes=7 * GB)
     dedicated = MagicMock(execution_device="cuda:1", local_ram_cache_size_bytes=20 * GB)
     with patch(
-        "invokeai.app.services.model_manager.model_manager_default._is_integrated_cuda",
+        "invokeai.app.services.model_manager.model_manager_default.device_is_integrated_cuda",
         side_effect=lambda device: device == "cuda:0",
     ):
         assert _calc_global_ram_budget_bytes([integrated, dedicated], None, 10 * GB) == 10 * GB

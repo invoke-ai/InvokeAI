@@ -45,7 +45,7 @@ def test_1024px_stays_untiled_on_an_8gb_card_and_1536px_tiles_on_16gb():
 def test_an_integrated_cuda_decode_uses_current_host_headroom(monkeypatch: pytest.MonkeyPatch) -> None:
     headroom = 8 * 2**30
     monkeypatch.setattr(torch.version, "hip", None)
-    monkeypatch.setattr("invokeai.backend.util.vae_working_memory.device_is_integrated", lambda _device: True)
+    monkeypatch.setattr("invokeai.backend.util.vae_working_memory.device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(
         "invokeai.backend.util.vae_working_memory.TorchDevice.memory_available_to_process",
         classmethod(lambda _cls, _device: 12 * 2**30),

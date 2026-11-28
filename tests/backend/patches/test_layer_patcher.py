@@ -10,7 +10,7 @@ from invokeai.backend.model_manager.load.model_cache import model_cache as model
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
-from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, integrated_cuda_admission_lock
+from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, cuda_device_allocation_lock
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
 )
@@ -725,10 +725,10 @@ def test_sidecar_transfer_holds_integrated_admission_after_the_model_read_lock(m
             errors.append(error)
 
     def allocate() -> None:
-        with integrated_cuda_admission_lock(torch.device("cuda:0")):
+        with cuda_device_allocation_lock(torch.device("cuda:0")):
             admission_acquired.set()
 
-    monkeypatch.setattr(model_cache_module, "device_is_integrated", lambda _device: True)
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
     patcher = threading.Thread(target=apply_patch)
     allocator = threading.Thread(target=allocate)
     try:
@@ -820,8 +820,15 @@ def test_exclusive_sidecar_transfer_blocks_a_concurrent_model_move():
     assert move_acquired.is_set()
 
 
-def test_sidecar_restoration_holds_model_and_integrated_admission_locks(monkeypatch):
-    """Model moves and integrated allocations must wait for sidecars to return to their cache device."""
+@pytest.mark.parametrize(
+    ("integrated_cuda", "hip"),
+    [(False, None), (True, None), (False, "6.2")],
+    ids=["dedicated", "integrated", "rocm"],
+)
+def test_sidecar_restoration_holds_model_and_device_allocation_locks(
+    monkeypatch, integrated_cuda: bool, hip: str | None
+):
+    """Model moves and allocations must wait for sidecars to return to their cache device."""
 
     class BlockingRestoreLoRA(LoRALayer):
         def __init__(self, restore_started: threading.Event, release_restore: threading.Event):
@@ -856,21 +863,22 @@ def test_sidecar_restoration_holds_model_and_integrated_admission_locks(monkeypa
                 dtype=torch.float32,
                 force_sidecar_patching=True,
                 admission_device=torch.device("cuda:0"),
-                exclusive_model_load_lock=True,
+                exclusive_model_load_lock=integrated_cuda,
             ):
                 pass
         except BaseException as error:
             errors.append(error)
 
     def move_cached_model() -> None:
-        with MODEL_LOAD_LOCK.read_lock():
+        with MODEL_LOAD_LOCK.read_lock(), cuda_device_allocation_lock(torch.device("cuda:0")):
             move_acquired.set()
 
     def allocate() -> None:
-        with integrated_cuda_admission_lock(torch.device("cuda:0")):
+        with cuda_device_allocation_lock(torch.device("cuda:0")):
             admission_acquired.set()
 
-    monkeypatch.setattr(model_cache_module, "device_is_integrated", lambda _device: True)
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
+    monkeypatch.setattr(torch.version, "hip", hip, raising=False)
     patcher = threading.Thread(target=apply_patch)
     mover = threading.Thread(target=move_cached_model)
     allocator = threading.Thread(target=allocate)
@@ -915,7 +923,7 @@ def test_sidecar_restoration_error_releases_locks_and_cache_pin(monkeypatch):
     apply_custom_layers_to_model(model)
     pin = _PinTracker()
     patch = ModelPatchRaw({"linear_layer_1": RaisingRestoreLoRA()})
-    monkeypatch.setattr(model_cache_module, "device_is_integrated", lambda _device: True)
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
 
     with pytest.raises(RuntimeError, match="restore failed"):
         with LayerPatcher.apply_smart_model_patches(
@@ -933,7 +941,7 @@ def test_sidecar_restoration_error_releases_locks_and_cache_pin(monkeypatch):
     locks_acquired = threading.Event()
 
     def acquire_locks() -> None:
-        with MODEL_LOAD_LOCK.read_lock(), integrated_cuda_admission_lock(torch.device("cuda:0")):
+        with MODEL_LOAD_LOCK.read_lock(), cuda_device_allocation_lock(torch.device("cuda:0")):
             locks_acquired.set()
 
     lock_checker = threading.Thread(target=acquire_locks, daemon=True)
