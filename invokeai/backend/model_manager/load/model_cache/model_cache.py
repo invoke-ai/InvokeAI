@@ -3071,16 +3071,34 @@ class ModelCache:
 
         self._logger.debug(log)
 
+    @staticmethod
+    def _is_evictable_by_make_room(cache_entry: CacheRecord) -> bool:
+        """Whether `make_room`'s sweep may drop this entry (guards explained at its use in the
+        eviction loop). Shared with the up-front host-admission ceiling so its estimate of what
+        eviction could free matches what eviction may free."""
+        return (
+            not cache_entry.is_locked
+            and not cache_entry.live_handles
+            and cache_entry.first_use_holds == 0
+            and not cache_entry.admission_in_flight
+        )
+
     @synchronized
-    def make_room(self, bytes_needed: int, *, host_bytes_needed: int | None = None) -> CacheClearResult:
+    def make_room(
+        self, bytes_needed: int, *, host_bytes_needed: int | None = None, force: bool = False
+    ) -> CacheClearResult:
         """Make enough room in the cache to accommodate a new model of indicated size.
 
         Note: This function deletes all of the cache's internal references to a model in order to free it. If there are
         external references to the model, there's nothing that the cache can do about it, and those models will not be
         garbage-collected.
+
+        `force=True` asks for eviction, not admission: it skips the integrated-CUDA host-admission
+        checks so a caller that means "empty the cache" (the Clear Model Cache route's 1000GB ask)
+        is not refused up front without dropping anything.
         """
         # This is the cold-load admission path. Only integrated CUDA shares its execution pool with host RAM.
-        return self._make_room_internal(bytes_needed, check_host_memory=True, host_bytes_needed=host_bytes_needed)
+        return self._make_room_internal(bytes_needed, check_host_memory=not force, host_bytes_needed=host_bytes_needed)
 
     def _make_room_internal(
         self, bytes_needed: int, *, check_host_memory: bool = False, host_bytes_needed: int | None = None
@@ -3112,6 +3130,39 @@ class ModelCache:
                 return False
             return has_host_headroom()
 
+        # Up-front host-admission ceiling: on integrated CUDA, eviction only helps admission through
+        # the same host sample, so when headroom plus everything this sweep could evict (plus the
+        # allocator blocks the no-eviction path below would return to the driver) cannot cover the
+        # host request, no eviction sequence can satisfy it. Refusing after evicting anyway would
+        # force every later load to reload the idle cache (the retry pattern the Ideogram 4 loader's
+        # comments call out to avoid), so return the refusal with the cache intact. Two skips keep
+        # existing satisfaction paths: with nothing evictable there is no cache to protect and the
+        # allocator-block retry still runs; with budget peers, their eviction releases host RAM this
+        # ceiling cannot sample, so only the peer path can prove a fit. The shared-cache cap path is
+        # deliberately untouched.
+        if check_host_memory and (self._ram_budget is None or not self._ram_budget.peer_caches(exclude=self)):
+            host_available = weight_streaming.PINNED_STORAGES.host_memory_available(_host_memory_available)
+            evictable_bytes = sum(
+                self._cached_models[key].cached_model.total_bytes()
+                for key in self._cache_stack
+                if self._is_evictable_by_make_room(self._cached_models[key])
+            )
+            if (
+                evictable_bytes > 0
+                and host_available + evictable_bytes + self._get_reclaimable_allocator_bytes() < host_bytes_needed
+            ):
+                self._logger.debug(
+                    f"Refusing {host_bytes_needed / MB:.2f}MB of host admission without evicting: "
+                    f"{host_available / MB:.2f}MB of headroom plus {evictable_bytes / MB:.2f}MB evictable "
+                    "could not cover it even with an empty cache."
+                )
+                return CacheClearResult(
+                    models_cleared=0,
+                    bytes_freed=0,
+                    vram_release_refused=False,
+                    ram_headroom_satisfied=False,
+                )
+
         ram_bytes_freed = 0
         pos = 0
         models_cleared = 0
@@ -3140,12 +3191,7 @@ class ModelCache:
             # grace deliberately does NOT shield from this path (matching its long-standing
             # semantics): its releaser is the loader's own forward progress, not a finalizer, so
             # an orphaned grace must stay reachable by the synchronous eviction paths.
-            if (
-                not cache_entry.is_locked
-                and not cache_entry.live_handles
-                and cache_entry.first_use_holds == 0
-                and not cache_entry.admission_in_flight
-            ):
+            if self._is_evictable_by_make_room(cache_entry):
                 self._logger.debug(
                     f"Dropping {model_key} from RAM cache to free {(cache_entry.cached_model.total_bytes() / MB):.2f}MB."
                 )

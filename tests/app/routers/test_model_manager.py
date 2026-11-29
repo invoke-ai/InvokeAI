@@ -286,10 +286,10 @@ def test_empty_model_cache_aggregates_per_device_results(monkeypatch: Any, clien
             self._result = CacheClearResult(
                 models_cleared=models_cleared, bytes_freed=bytes_freed, vram_release_refused=vram_release_refused
             )
-            self.requested: list[int] = []
+            self.requested: list[tuple[int, bool]] = []
 
-        def make_room(self, bytes_needed: int) -> CacheClearResult:
-            self.requested.append(bytes_needed)
+        def make_room(self, bytes_needed: int, *, force: bool = False) -> CacheClearResult:
+            self.requested.append((bytes_needed, force))
             return self._result
 
     cache_0 = _Cache(models_cleared=2, bytes_freed=100, vram_release_refused=True)
@@ -303,9 +303,11 @@ def test_empty_model_cache_aggregates_per_device_results(monkeypatch: Any, clien
 
     assert response.status_code == 200
     assert response.json() == {"models_cleared": 5, "bytes_freed": 350, "vram_release_refused": True}
-    # Both devices were actually asked to clear, not just the API thread's default cache.
-    assert len(cache_0.requested) == 1
-    assert len(cache_1.requested) == 1
+    # Both devices were actually asked to clear, not just the API thread's default cache. The clear
+    # is forced: on integrated CUDA a 1000GB ask is by definition un-admissible, and the host-admission
+    # ceiling would otherwise refuse without dropping anything (this route wants eviction, not admission).
+    assert cache_0.requested == [(1000 * 2**30, True)]
+    assert cache_1.requested == [(1000 * 2**30, True)]
 
 
 def test_empty_model_cache_clears_duplicate_cache_objects_once(monkeypatch: Any, client: TestClient) -> None:
@@ -317,7 +319,7 @@ def test_empty_model_cache_clears_duplicate_cache_objects_once(monkeypatch: Any,
         def __init__(self) -> None:
             self.calls = 0
 
-        def make_room(self, bytes_needed: int) -> CacheClearResult:
+        def make_room(self, bytes_needed: int, *, force: bool = False) -> CacheClearResult:
             self.calls += 1
             return CacheClearResult(models_cleared=2, bytes_freed=100, vram_release_refused=False)
 

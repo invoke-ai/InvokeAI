@@ -117,6 +117,72 @@ def test_make_room_does_not_infer_host_headroom_from_idle_eviction(monkeypatch: 
         cache.shutdown()
 
 
+@pytest.mark.parametrize("attach_single_cache_budget", [False, True])
+def test_make_room_refuses_an_impossible_host_request_without_emptying_the_idle_cache(
+    monkeypatch: pytest.MonkeyPatch,
+    attach_single_cache_budget: bool,
+):
+    """Integrated CUDA admission must not destroy the idle cache on the way to a refusal it
+    could never avoid: when host headroom plus every evictable entry still falls short of the
+    request, the only possible outcome is MemoryError — so return it with the cache intact.
+    A refusal that evicted first would force every later load to reload all these models
+    (the retry pattern the Ideogram 4 loader's comments call out to avoid). A budget holding
+    only this cache (production's shape on a single-device box) must refuse the same way;
+    only actual peer caches can still supply host RAM."""
+    cache = _make_cache()
+    if attach_single_cache_budget:
+        cache._ram_budget = RamBudget(max_bytes=64 * GB, shared_store=None)
+        cache._ram_budget.register_cache(cache)
+    try:
+        cache._ram_cache_size_bytes = 64 * GB
+        cache.put("idle1", DummyModule())
+        cache.put("idle2", DummyModule())
+        for key in ("idle1", "idle2"):
+            cache._cached_models[key].cached_model.total_bytes = lambda: 5 * GB  # type: ignore[method-assign]
+        _assume_integrated_cuda(cache, monkeypatch)
+        # 12GB headroom + 10GB evictable < a 25GB host request: eviction cannot satisfy admission.
+        monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 12 * GB)
+        # Hardware sample pinned to zero so the ceiling check is deterministic on any box.
+        monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
+
+        result = cache.make_room(25 * GB)
+
+        assert not result.ram_headroom_satisfied
+        assert result.models_cleared == 0
+        assert result.bytes_freed == 0
+        assert "idle1" in cache._cached_models
+        assert "idle2" in cache._cached_models
+    finally:
+        cache.shutdown()
+
+
+def test_make_room_force_bypasses_the_host_admission_ceiling_to_empty_the_cache(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The "Clear Model Cache" route empties each device cache by asking make_room for 1000GB —
+    an admission-shaped request that on integrated CUDA is by definition impossible to fit. Its
+    intent is eviction, not admission, so force=True must evict every unlocked entry even when
+    the up-front ceiling would otherwise refuse without touching the cache."""
+    cache = _make_cache()
+    try:
+        cache._ram_cache_size_bytes = 64 * GB
+        cache.put("idle1", DummyModule())
+        cache.put("idle2", DummyModule())
+        for key in ("idle1", "idle2"):
+            cache._cached_models[key].cached_model.total_bytes = lambda: 5 * GB  # type: ignore[method-assign]
+        _assume_integrated_cuda(cache, monkeypatch)
+        monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 12 * GB)
+        monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
+
+        result = cache.make_room(1000 * GB, force=True)
+
+        assert result.models_cleared == 2
+        assert "idle1" not in cache._cached_models
+        assert "idle2" not in cache._cached_models
+    finally:
+        cache.shutdown()
+
+
 def test_make_room_allows_target_larger_than_cache_cap_when_host_fits(monkeypatch: pytest.MonkeyPatch):
     cache = _make_cache()
     try:
