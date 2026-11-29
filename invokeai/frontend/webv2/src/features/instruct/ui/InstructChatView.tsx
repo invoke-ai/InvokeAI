@@ -23,6 +23,7 @@ import {
 import { getReferenceNumber } from '@features/instruct/core/references';
 import { resolveEditOutputSize } from '@features/instruct/core/size';
 import {
+  getInstructReferenceTag,
   getInstructStepBoxes,
   getInstructStepMask,
   getInstructValidationReasons,
@@ -39,6 +40,7 @@ import {
   ChevronRightIcon,
   CornerDownRightIcon,
   ExpandIcon,
+  ImageIcon,
   ImageOffIcon,
   RotateCcwIcon,
   SendHorizontalIcon,
@@ -717,9 +719,14 @@ const Composer = ({ tree }: { tree: InstructTreeView }) => {
   const canPlaceBoxes = canPaint && values.model?.base === 'flux3';
   const applyBoxes = (next: EditBox[], source: ImageWithDims) =>
     actions.patchValues({ boxes: next.length ? { boxes: next, sourceImageName: source.image_name } : null });
-  const insertTag = (id: string) => {
+  // The tags a model reads its images by (FLUX.3's `<ref_image_N>`), the source first; empty for the others.
+  const imageTags = getInstructReferenceTag(values.model, 1)
+    ? Array.from({ length: 1 + values.references.length }, (_, index) =>
+        getInstructReferenceTag(values.model, index + 1)!
+      )
+    : [];
+  const insertTag = (tag: string) => {
     const element = textareaRef.current;
-    const tag = `<${id}>`;
     const start = element?.selectionStart ?? text.length;
     const end = element?.selectionEnd ?? text.length;
     const next = text.slice(0, start) + tag + text.slice(end);
@@ -791,6 +798,25 @@ const Composer = ({ tree }: { tree: InstructTreeView }) => {
           onClose={() => setBoxesSource(null)}
         />
       ) : null}
+      {imageTags.length ? (
+        <HStack flexWrap="wrap" gap="1">
+          <Icon as={ImageIcon} boxSize="4" color="fg.muted" ms="1" />
+          {imageTags.map((tag, index) => (
+            <Button
+              key={tag}
+              aria-label={t('widgets.instruct.imageInsertTag', { number: index + 1, tag })}
+              disabled={isLocked}
+              fontFamily="mono"
+              size="xs"
+              title={t('widgets.instruct.imageN', { number: index + 1 })}
+              variant="outline"
+              onClick={() => insertTag(tag)}
+            >
+              {tag}
+            </Button>
+          ))}
+        </HStack>
+      ) : null}
       {boxes.length ? (
         <HStack bg="bg.subtle" flexWrap="wrap" gap="2" p="1" pe="2" rounded="md">
           <Icon as={SquareDashedIcon} boxSize="4" ms="1" />
@@ -804,7 +830,7 @@ const Composer = ({ tree }: { tree: InstructTreeView }) => {
                 fontFamily="mono"
                 size="xs"
                 variant="outline"
-                onClick={() => insertTag(box.id)}
+                onClick={() => insertTag(`<${box.id}>`)}
               >
                 {`<${box.id}>`}
               </Button>

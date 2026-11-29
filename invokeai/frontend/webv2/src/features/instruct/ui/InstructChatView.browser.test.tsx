@@ -756,4 +756,34 @@ describe('Edit boxes', () => {
 
     expect(adapter.patchValues).toHaveBeenCalledWith({ instruction: 'Add a hat<box_1>.' });
   });
+
+  it("offers a model's image tags, the source first, and inserts one where the cursor is", () => {
+    const tree = createTree(finished, ['root', 'a']);
+    const imageTagButtons = () => [
+      ...document.querySelectorAll<HTMLButtonElement>('button[aria-label="widgets.instruct.imageInsertTag"]'),
+    ];
+
+    // Models that name images "Image N" get no tags.
+    render({ tree });
+    expect(imageTagButtons()).toEqual([]);
+
+    render({
+      tree,
+      values: kleinValues({
+        instruction: 'Put the hat from  on the cat.',
+        references: [{ height: 64, image_name: 'hat.png', width: 64 }],
+      }),
+    });
+    expect(imageTagButtons().map((element) => element.textContent)).toEqual(['<ref_image_0>', '<ref_image_1>']);
+
+    const composer = getComposer();
+
+    act(() => {
+      composer.focus();
+      composer.setSelectionRange(17, 17);
+    });
+    act(() => imageTagButtons()[1]!.click());
+
+    expect(adapter.patchValues).toHaveBeenCalledWith({ instruction: 'Put the hat from <ref_image_1> on the cat.' });
+  });
 });

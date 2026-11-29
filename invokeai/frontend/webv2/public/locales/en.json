@@ -7162,6 +7162,7 @@
       "boxDescriptionLabel": "Description of {{id}}",
       "boxDrawTarget": "Drag over the image where {{id}} moves to.",
       "boxInsertTag": "Insert <{{id}}> into the instruction",
+      "imageInsertTag": "Insert {{tag}} (Image {{number}}) into the instruction",
       "boxRedrawTarget": "Redraw target",
       "boxRemove": "Remove {{id}}",
       "boxSetTarget": "Draw target",
