@@ -37,7 +37,7 @@ from invokeai.backend.fun_controlnet.conditioning import build_fun_control_conte
 from invokeai.backend.fun_controlnet.hooks import FunControlHooks, install_fun_control, should_apply
 from invokeai.backend.fun_controlnet.qwen_image import QwenImageFunControlBranch
 from invokeai.backend.model_manager.load.load_base import LoadedModel
-from invokeai.backend.model_manager.taxonomy import BaseModelType
+from invokeai.backend.model_manager.taxonomy import BaseModelType, QwenImageVariantType
 from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
 from invokeai.backend.patches.lora_conversions.qwen_image_lora_constants import (
     QWEN_IMAGE_EDIT_LORA_TRANSFORMER_PREFIX,
@@ -356,7 +356,10 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
             getattr(transformer_info.model, "zero_cond_t", False)
             or getattr(transformer_info.model.config, "zero_cond_t", False)
         )
-        control_info, control_model = self._load_control_model(context, has_zero_cond_t)
+        transformer_config = context.models.get_config(self.transformer.transformer)
+        is_edit = getattr(transformer_config, "variant", None) == QwenImageVariantType.Edit
+        # A record without a variant still holds the Edit layout when the transformer was built with zero_cond_t.
+        control_info, control_model = self._load_control_model(context, is_edit or has_zero_cond_t)
 
         # Load conditioning
         pos_prompt_embeds, pos_prompt_mask = self._load_text_conditioning(
@@ -398,7 +401,7 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
         # exactly matching the diffusers pipeline.
         import numpy as np
 
-        model_path = context.models.get_absolute_path(context.models.get_config(self.transformer.transformer))
+        model_path = context.models.get_absolute_path(transformer_config)
         scheduler, mu = self._schedule(model_path, self.width, self.height, patch_size, self.shift)
 
         init_sigmas = np.linspace(1.0, 1.0 / self.steps, self.steps).tolist()
@@ -464,9 +467,12 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
         # Pack latents into 2x2 patches: (B, C, H, W) -> (B, H/2*W/2, C*4)
         latents = self._pack_latents(latents, 1, out_channels, latent_height, latent_width)
 
-        # Edit models (zero_cond_t=True) expect [noisy_patches ; ref_patches] in the sequence.
-        # Txt2img models (zero_cond_t=False) only take noisy patches.
-        use_ref_latents = has_zero_cond_t
+        # Edit models (2508, 2509, 2511) take [noisy_patches ; ref_patches] in the sequence, as diffusers' Edit
+        # pipelines build it; zero_cond_t only decides how the transformer modulates the reference part, not whether
+        # there is one. Generate models only take noisy patches. A zero_cond_t transformer without a reference keeps
+        # the zeros segment so existing 2511 outputs stay as they were (ComfyUI runs the plain sequence there); an
+        # Edit model without zero_cond_t and without a reference runs the plain sequence.
+        use_ref_latents = has_zero_cond_t or (is_edit and ref_latents is not None)
 
         ref_latents_packed = None
         ref_latent_height = latent_height
@@ -517,7 +523,6 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
         noisy_seq_len = latents.shape[1]
         model_input_seq_len = noisy_seq_len + (ref_latents_packed.shape[1] if ref_latents_packed is not None else 0)
 
-        transformer_config = context.models.get_config(self.transformer.transformer)
         # The forward's activations, which the cache keeps free by offloading as much of the transformer as that
         # takes, plus the per-forward dequantization transient of an nvfp4, int8 or GGUF build, alive alongside them and
         # invisible to the estimate. All read from the unlocked model, before the lock; the transient is zero for a
@@ -698,7 +703,7 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
         return latents
 
     def _load_control_model(
-        self, context: InvocationContext, has_zero_cond_t: bool
+        self, context: InvocationContext, is_edit_transformer: bool
     ) -> tuple[LoadedModel, QwenImageControlModel] | tuple[None, None]:
         """The ControlNet in RAM, and the model it holds, ahead of the transformer's lock so the reservation can size
         what the ControlNet keeps alive."""
@@ -711,8 +716,8 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
         if self.reference_latents is not None:
             raise ValueError("Qwen Image ControlNet cannot be combined with reference latents.")
         # Both ControlNets were trained beside the generation transformer. An Edit transformer takes a
-        # [noisy ; reference] sequence and modulates the two apart (zero_cond_t), a layout neither ever saw.
-        if has_zero_cond_t:
+        # [noisy ; reference] sequence, a layout neither ever saw.
+        if is_edit_transformer:
             raise ValueError(
                 "Qwen Image ControlNet applies to the Qwen Image generation transformer, not to an Edit transformer."
             )
