@@ -1,3 +1,4 @@
+import type * as GalleryUtility from '@features/gallery/utility';
 import type { InstructNode, InstructTreeView } from '@features/instruct/core/types';
 
 /* oxlint-disable react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
@@ -22,6 +23,21 @@ import { InstructChatView } from './InstructChatView';
 import { InstructUiProvider } from './InstructUiContext';
 
 seedArchitectureCapabilities();
+
+/** Image URLs a test serves itself, by image name; every other name keeps the gallery's URL. */
+const servedImages = vi.hoisted(() => new Map<string, string>());
+
+vi.mock('@features/gallery/utility', async (importOriginal) => {
+  const actual = await importOriginal<typeof GalleryUtility>();
+
+  return {
+    ...actual,
+    galleryImageUrls: {
+      ...actual.galleryImageUrls,
+      full: (name: string) => servedImages.get(name) ?? actual.galleryImageUrls.full(name),
+    },
+  };
+});
 
 const i18n = createInstance();
 
@@ -94,6 +110,7 @@ const createAdapter = (overrides: Partial<InstructUiAdapter> = {}): InstructUiAd
   submit: vi.fn(() => Promise.resolve()),
   tree: null,
   uploadFile: vi.fn(() => Promise.resolve(null)),
+  uploadMask: vi.fn(() => Promise.resolve(null)),
   values: values(),
   ...overrides,
 });
@@ -487,5 +504,146 @@ describe('Edit empty state over an unreadable history', () => {
     expect(container.textContent).toContain('widgets.instruct.historyUnreadable');
     expect(container.querySelector('input[type="file"]')).toBeNull();
     expect(uploadFile).not.toHaveBeenCalled();
+  });
+});
+
+describe('Edit area to change', () => {
+  const finished = [node('root', null, 'root'), node('a', 'root', 's1')];
+  const MASK = { height: 64, image_name: 'mask.png', width: 64 };
+
+  const getCanvas = () => document.querySelector<HTMLCanvasElement>('[data-testid="instruct-mask-canvas"]');
+  const clickButton = async (label: string) => {
+    const button = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (candidate) => candidate.textContent === label || candidate.getAttribute('aria-label') === label
+    )!;
+
+    await act(async () => {
+      button.click();
+      await Promise.resolve();
+    });
+  };
+  const openPainter = async () => {
+    await clickButton('widgets.instruct.maskPaint');
+    await vi.waitFor(() => expect(getCanvas()).not.toBeNull());
+  };
+  /** Presses the brush at a point given in image pixels. */
+  const paintAt = (x: number, y: number) => {
+    const canvas = getCanvas()!;
+    const rect = canvas.getBoundingClientRect();
+    const init = {
+      bubbles: true,
+      button: 0,
+      clientX: rect.left + (x / canvas.width) * rect.width,
+      clientY: rect.top + (y / canvas.height) * rect.height,
+      pointerId: 1,
+    };
+
+    act(() => {
+      canvas.dispatchEvent(new PointerEvent('pointerdown', init));
+      canvas.dispatchEvent(new PointerEvent('pointerup', init));
+    });
+  };
+  /** The uploaded mask's gray value at a pixel: 0 changes, 255 keeps. */
+  const grayAt = async (blob: Blob, x: number, y: number) => {
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement('canvas');
+
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext('2d')!;
+    context.drawImage(bitmap, 0, 0);
+    const [r, g, b, a] = context.getImageData(x, y, 1, 1).data;
+
+    expect([r, a]).toEqual([g, 255]);
+    expect(b).toBe(r);
+
+    return r;
+  };
+
+  it('stores the painted area as a mask over the image the step continues from: black changes, white keeps', async () => {
+    const uploadMask = vi.fn((_blob: Blob) => Promise.resolve(MASK));
+
+    render({ tree: createTree(finished, ['root', 'a']), uploadMask });
+    await openPainter();
+    expect(getCanvas()).toMatchObject({ height: 64, width: 64 });
+    paintAt(32, 32);
+    await clickButton('widgets.instruct.maskApply');
+
+    await vi.waitFor(() =>
+      expect(adapter.patchValues).toHaveBeenCalledWith({ mask: { ...MASK, sourceImageName: 'a.png' } })
+    );
+    const blob = uploadMask.mock.calls[0]![0];
+
+    expect(await grayAt(blob, 32, 32)).toBe(0);
+    expect(await grayAt(blob, 2, 2)).toBe(255);
+    expect(getCanvas()).toBeNull();
+  });
+
+  it('inverts the painted area, and stores no mask once it is cleared', async () => {
+    const uploadMask = vi.fn((_blob: Blob) => Promise.resolve(MASK));
+
+    render({ tree: createTree(finished, ['root', 'a']), uploadMask });
+    await openPainter();
+    paintAt(32, 32);
+    await clickButton('widgets.instruct.maskInvert');
+    await clickButton('widgets.instruct.maskApply');
+    await vi.waitFor(() => expect(uploadMask).toHaveBeenCalledTimes(1));
+    const inverted = uploadMask.mock.calls[0]![0];
+
+    expect(await grayAt(inverted, 32, 32)).toBe(255);
+    expect(await grayAt(inverted, 2, 2)).toBe(0);
+
+    await openPainter();
+    paintAt(10, 10);
+    await clickButton('widgets.instruct.maskClear');
+    await clickButton('widgets.instruct.maskApply');
+
+    await vi.waitFor(() => expect(adapter.patchValues).toHaveBeenLastCalledWith({ mask: null }));
+    expect(uploadMask).toHaveBeenCalledTimes(1);
+  });
+
+  it('repaints from the stored area: what was painted before is painted again', async () => {
+    const stored = document.createElement('canvas');
+
+    stored.width = 64;
+    stored.height = 64;
+    const context = stored.getContext('2d')!;
+    context.fillStyle = 'white';
+    context.fillRect(0, 0, 64, 64);
+    context.fillStyle = 'black';
+    context.fillRect(0, 0, 32, 64);
+    servedImages.set('stored.png', stored.toDataURL('image/png'));
+    const uploadMask = vi.fn((_blob: Blob) => Promise.resolve(MASK));
+
+    render({
+      tree: createTree(finished, ['root', 'a']),
+      uploadMask,
+      values: values({ mask: { ...MASK, image_name: 'stored.png', sourceImageName: 'a.png' } }),
+    });
+    await clickButton('widgets.instruct.maskEdit');
+    const apply = () =>
+      [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+        (button) => button.textContent === 'widgets.instruct.maskApply'
+      );
+
+    // Paint and Apply wait for the stored area, which would otherwise replace them once it arrives.
+    await vi.waitFor(() => expect(apply()?.disabled).toBe(false));
+    await clickButton('widgets.instruct.maskApply');
+    await vi.waitFor(() => expect(uploadMask).toHaveBeenCalledTimes(1));
+    const blob = uploadMask.mock.calls[0]![0];
+
+    expect(await grayAt(blob, 10, 32)).toBe(0);
+    expect(await grayAt(blob, 50, 32)).toBe(255);
+  });
+
+  it('applies a painted area only while the step continues from the image it was painted over', () => {
+    const tree = createTree(finished, ['root', 'a']);
+
+    render({ tree, values: values({ mask: { ...MASK, sourceImageName: 'root.png' } }) });
+    expect(container.textContent).not.toContain('widgets.instruct.mask');
+    expect(container.textContent).not.toContain('widgets.instruct.maskEdit');
+
+    render({ tree, values: values({ mask: { ...MASK, sourceImageName: 'a.png' } }) });
+    expect(container.textContent).toContain('widgets.instruct.maskEdit');
   });
 });

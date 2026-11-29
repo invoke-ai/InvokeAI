@@ -30,6 +30,7 @@ const inputFor = (
 ): EditRecallInput =>
   ({
     kind: 'all',
+    mask: null,
     source: SOURCE,
     sourceName: 'source.png',
     values: {
@@ -78,13 +79,17 @@ describe('recallIntoEdit', () => {
   it('puts the step into the composer and keeps the source as the continue point of the history it is in', async () => {
     const { activatePreset, patchValues, target } = setup({ editTree: treeOf('source.png') });
 
-    await expect(recallIntoEdit(target, inputFor())).resolves.toBe('recalled');
+    const mask = { height: SOURCE.height, image_name: 'mask.png', width: SOURCE.width };
+
+    await expect(recallIntoEdit(target, inputFor({ mask }))).resolves.toBe('recalled');
 
     expect(takeInstructEntry('project-1')).toMatchObject({
       continueFromImage: true,
       image: SOURCE,
       values: {
         instruction: 'make the sky evening',
+        // Painted over the source, which the next step continues from.
+        mask: { ...mask, sourceImageName: 'source.png' },
         model: { key: edit.model.key },
         // The record's list is the source, then the extra references: the source is not an extra.
         references: [{ height: 64, image_name: 'extra.png', width: 64 }],

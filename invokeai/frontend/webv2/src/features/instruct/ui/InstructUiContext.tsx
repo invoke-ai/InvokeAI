@@ -29,6 +29,8 @@ export interface InstructUiActions {
   submit(): Promise<void>;
   /** Uploads a pasted or dropped file to the gallery's current board; null when it was refused. */
   uploadFile(file: File): Promise<ImageWithDims | null>;
+  /** Stores a painted mask where no gallery view lists it; null when the upload failed (reported already). */
+  uploadMask(mask: Blob): Promise<ImageWithDims | null>;
 }
 
 /** Workbench supplies this port: the edit tree, the queue and the project belong to it, and features cannot import it. */
@@ -68,6 +70,7 @@ export const InstructUiProvider = ({ adapter, children }: { adapter: InstructUiA
     startFromImage,
     submit,
     uploadFile,
+    uploadMask,
   } = adapter;
   const actions = useMemo<InstructUiActions>(
     () => ({
@@ -83,6 +86,7 @@ export const InstructUiProvider = ({ adapter, children }: { adapter: InstructUiA
       startFromImage,
       submit,
       uploadFile,
+      uploadMask,
     }),
     [
       abandonStep,
@@ -97,6 +101,7 @@ export const InstructUiProvider = ({ adapter, children }: { adapter: InstructUiA
       startFromImage,
       submit,
       uploadFile,
+      uploadMask,
     ]
   );
 

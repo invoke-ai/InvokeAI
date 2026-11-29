@@ -21,7 +21,7 @@ import {
 } from '@features/instruct/core/history';
 import { getReferenceNumber } from '@features/instruct/core/references';
 import { resolveEditOutputSize } from '@features/instruct/core/size';
-import { getInstructValidationReasons } from '@features/instruct/core/values';
+import { getInstructStepMask, getInstructValidationReasons } from '@features/instruct/core/values';
 import { useInstructActions, useInstructUi } from '@features/instruct/ui/InstructUiContext';
 import { useRegisterDraftFlusher } from '@platform/react/draftRegistry';
 import { useMountEffect } from '@platform/react/useMountEffect';
@@ -29,6 +29,7 @@ import { Button, IconButton } from '@platform/ui/Button';
 import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
 import { isModalPresent } from '@platform/ui/modalPresence';
 import {
+  BrushIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CornerDownRightIcon,
@@ -42,6 +43,7 @@ import {
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { InstructMaskDialog } from './InstructMaskDialog';
 import { useEnsureInstructCatalog, useInstructValues } from './useInstructValues';
 
 const ACCEPT_IMAGES = ['image'] as const;
@@ -549,6 +551,12 @@ const StepMessage = memo(function StepMessage({
           <Text fontSize="sm" textWrap="pretty" whiteSpace="pre-wrap">
             {first.instruction}
           </Text>
+          {first.mask ? (
+            <HStack color="fg.muted" gap="1">
+              <Icon as={BrushIcon} boxSize="3" />
+              <Text fontSize="xs">{t('widgets.instruct.maskStep')}</Text>
+            </HStack>
+          ) : null}
           {first.referenceImages.length > 0 ? (
             <HStack flexWrap="wrap" gap="1.5">
               {first.referenceImages.map((reference, index) => (
@@ -628,6 +636,9 @@ const Composer = ({ tree }: { tree: InstructTreeView }) => {
   const isTipUnavailable =
     tip.status !== 'completed' || (tip.imageName !== null && ui.missingImages.has(tip.imageName));
   const text = draft ?? values.instruction;
+  const mask = getInstructStepMask(values, tip.imageName);
+  // The image the dialog paints over, held while it is open so a tip that moves meanwhile does not take the mask.
+  const [maskSource, setMaskSource] = useState<ImageWithDims | null>(null);
 
   const commit = useCallback(() => {
     if (timer.current) {
@@ -658,12 +669,33 @@ const Composer = ({ tree }: { tree: InstructTreeView }) => {
         })
       : undefined;
   const unavailableReference = values.references.findIndex((reference) => ui.missingImages.has(reference.image_name));
+  const isMaskMissing = mask !== null && ui.missingImages.has(mask.image_name);
+  const tipImage = tip.imageName ? { height: tip.height, image_name: tip.imageName, width: tip.width } : null;
   const reasons = [
     ...(unavailableReference >= 0
       ? [t('widgets.instruct.referenceUnavailable', { number: getReferenceNumber(unavailableReference) })]
       : []),
-    ...getInstructValidationReasons({ ...values, instruction: text }, undefined, outputSize),
+    ...(isMaskMissing ? [t('widgets.instruct.maskUnavailable')] : []),
+    ...getInstructValidationReasons({ ...values, instruction: text }, undefined, outputSize, tipImage ?? undefined),
   ];
+  const canPaint = !isLocked && !isTipUnavailable && tipImage !== null;
+  const applyMask = async (blob: Blob | null, source: ImageWithDims): Promise<boolean> => {
+    if (!blob) {
+      actions.patchValues({ mask: null });
+
+      return true;
+    }
+
+    const uploaded = await actions.uploadMask(blob);
+
+    if (!uploaded) {
+      return false;
+    }
+
+    actions.patchValues({ mask: { ...uploaded, sourceImageName: source.image_name } });
+
+    return true;
+  };
   const canSend = !isLocked && !isTipUnavailable && reasons.length === 0;
   const send = () => {
     if (!canSend) {
@@ -710,6 +742,34 @@ const Composer = ({ tree }: { tree: InstructTreeView }) => {
           ) : null}
         </HStack>
       ) : null}
+      {maskSource ? (
+        <InstructMaskDialog
+          initialMaskName={getInstructStepMask(values, maskSource.image_name)?.image_name ?? null}
+          source={maskSource}
+          onApply={(blob) => applyMask(blob, maskSource)}
+          onClose={() => setMaskSource(null)}
+        />
+      ) : null}
+      {mask ? (
+        <HStack bg="bg.subtle" gap="2" p="1" pe="2" rounded="md">
+          <Icon as={BrushIcon} boxSize="4" ms="1" />
+          <Text color={isMaskMissing ? 'fg.warning' : undefined} flex="1" fontSize="xs">
+            {isMaskMissing ? t('widgets.instruct.maskUnavailable') : t('widgets.instruct.mask')}
+          </Text>
+          <Button disabled={!canPaint} size="xs" variant="ghost" onClick={() => setMaskSource(tipImage)}>
+            {t('widgets.instruct.maskEdit')}
+          </Button>
+          <IconButton
+            aria-label={t('widgets.instruct.maskRemove')}
+            size="xs"
+            tooltip={t('widgets.instruct.maskRemove')}
+            variant="ghost"
+            onClick={() => actions.patchValues({ mask: null })}
+          >
+            <XIcon />
+          </IconButton>
+        </HStack>
+      ) : null}
       {isContinuing ? (
         <HStack bg="bg.subtle" gap="2" p="1" pe="2" rounded="md">
           {tip.imageName ? (
@@ -754,6 +814,15 @@ const Composer = ({ tree }: { tree: InstructTreeView }) => {
           }}
           onKeyDown={onKeyDown}
         />
+        <IconButton
+          aria-label={t('widgets.instruct.maskPaint')}
+          disabled={!canPaint}
+          tooltip={t('widgets.instruct.maskPaint')}
+          variant={mask ? 'subtle' : 'ghost'}
+          onClick={() => setMaskSource(tipImage)}
+        >
+          <BrushIcon />
+        </IconButton>
         <IconButton
           aria-label={t('widgets.instruct.send')}
           disabled={!canSend}

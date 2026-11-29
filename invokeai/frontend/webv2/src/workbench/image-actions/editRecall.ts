@@ -22,6 +22,8 @@ export interface EditRecallInput {
   kind: 'all' | 'remix';
   /** The record as Generate recall read it: the Edit settings, the instruction and the references. */
   values: GenerateWidgetValues;
+  /** The area the step was limited to (the record's `edit_mask_image_name`) as the gallery still has it. */
+  mask: ImageWithDims | null;
   /** The image the recalled step ran from (the record's `edit_source_image_name`). */
   sourceName: string;
   /** The source as the gallery still has it; null once it was deleted or could not be looked up. */
@@ -57,7 +59,7 @@ const getSizeMode = (
 
 /** What the next Edit step takes from the record. */
 const toEditValues = (
-  { kind, sourceName, values }: EditRecallInput,
+  { kind, mask, sourceName, values }: EditRecallInput,
   model: MainModelConfig,
   sizeMode: InstructWidgetValues['sizeMode']
 ): Partial<InstructWidgetValues> => {
@@ -85,6 +87,8 @@ const toEditValues = (
   return {
     height: read.height,
     instruction: read.instruction,
+    // Painted over the source, so it applies while the next step continues from it.
+    mask: mask ? { ...mask, sourceImageName: sourceName } : null,
     model: read.model,
     references: read.references,
     ...(kind === 'remix' ? {} : { seed: read.seed, seedMode: read.seedMode }),

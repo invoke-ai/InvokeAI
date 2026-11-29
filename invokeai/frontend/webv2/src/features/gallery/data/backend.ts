@@ -1628,6 +1628,27 @@ export const uploadGalleryImage = async (
   return mapImage(uploadedImage);
 };
 
+/**
+ * Stores an image no gallery view lists (category `other`, like Canvas paint): durable, so intermediate cleanup never
+ * strands the project surface that refers to it by name.
+ */
+export const uploadUnlistedImage = async (
+  file: File,
+  options: { signal?: AbortSignal } = {}
+): Promise<GalleryImage> => {
+  const query = toSearchParams({ image_category: 'other', is_intermediate: false });
+  const body = new FormData();
+  body.append('file', file);
+
+  const uploadedImage = await apiFetchJson<BackendImageDTO>(`/api/v1/images/upload?${query}`, {
+    body,
+    method: 'POST',
+    signal: options.signal,
+  });
+
+  return mapImage(uploadedImage);
+};
+
 export const uploadGalleryVideo = async (
   file: File,
   boardId: string,

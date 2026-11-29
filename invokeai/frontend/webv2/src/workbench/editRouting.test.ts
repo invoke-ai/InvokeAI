@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import type { EditStepPlan } from './editSubmission';
 
 import { getBrowserId } from './browserId';
-import { prepareEditStep } from './editSubmission';
+import { getEditRunImageNames, prepareEditStep, resolveEditRun } from './editSubmission';
 import { settleStaleEditNodes } from './editTreeRouting';
 import { captureInvocationRuntimeInputs } from './invocationPreparation';
 import { getEditableEditTree, getEditNode, readStoredEditTree } from './projectEditTree';
@@ -251,6 +251,143 @@ describe('Edit step settings', () => {
     });
 
     expect(plan.step.settings).toMatchObject({ cfgScale: 2, steps: 7 });
+  });
+});
+
+describe('Edit step mask', () => {
+  const MASK = { height: SOURCE.height, image_name: 'mask.png', width: SOURCE.width };
+  const withMask = (state: WorkbenchState, sourceImageName: string): WorkbenchState =>
+    workbenchReducer(state, {
+      projectId: state.activeProjectId,
+      type: 'patchWidgetValues',
+      values: { mask: { ...MASK, sourceImageName } },
+      widgetId: 'instruct',
+    });
+
+  it('limits every variant of the step to the painted area, and the area goes with the step', async () => {
+    const { plan, state } = await submitStep(withMask(createEditState(2), SOURCE.imageName));
+    const tree = getTree(state);
+    const { edges } = plan.compiled.backendGraph;
+
+    expect(plan.step.variants.map((variant) => getEditNode(tree, variant.id)?.mask)).toEqual([
+      { imageName: 'mask.png' },
+      { imageName: 'mask.png' },
+    ]);
+    expect(
+      edges.some((edge) => edge.source.node_id === 'create_gradient_mask' && edge.destination.field === 'denoise_mask')
+    ).toBe(true);
+    expect(getActive(state).widgetInstances.instruct?.state.values.mask).toBeNull();
+  });
+
+  it('keeps the painted area for the next try when the step could not be queued', async () => {
+    const queued = withMask(createEditState(1), SOURCE.imageName);
+    const project = getActive(queued);
+    const plan = await prepareEditStep({ defaults: {}, models: undefined, project, runtime: { noiseDevice: 'cpu' } });
+    // A queue item already running the parent's step: the tree refuses a step under a node that is not completed.
+    const busy = {
+      ...queued,
+      projects: queued.projects.map((candidate) =>
+        candidate.id === project.id
+          ? {
+              ...candidate,
+              editTree: {
+                ...getTree(queued),
+                nodes: getTree(queued).nodes.map((node) => ({ ...node, status: 'pending' as const })),
+              },
+            }
+          : candidate
+      ),
+    };
+    const next = workbenchReducer(busy, {
+      backendSupportsCancellation: true,
+      editStep: plan,
+      projectId: project.id,
+      route: { ...project.invocation, destination: 'gallery', sourceId: 'instruct' },
+      type: 'submitResolvedInvocationSnapshot',
+    });
+
+    expect(getActive(next).queue.items).toHaveLength(0);
+    expect(getActive(next).widgetInstances.instruct?.state.values.mask).toMatchObject({ image_name: 'mask.png' });
+  });
+
+  it('ignores an area painted over another image than the one the step continues from', async () => {
+    const plan = await prepareEditStep({
+      defaults: {},
+      models: undefined,
+      project: getActive(withMask(createEditState(1), 'other.png')),
+      runtime: { noiseDevice: 'cpu' },
+    });
+
+    expect(plan.step.mask).toBeUndefined();
+    expect(plan.compiled.backendGraph.nodes.create_gradient_mask).toBeUndefined();
+  });
+
+  it('runs a step again with its own area, whatever the composer holds', async () => {
+    const state = createEditState(1);
+    const root = getTree(state).rootNodeId;
+    const plan = await prepareEditStep({
+      defaults: {},
+      models: undefined,
+      project: getActive(state),
+      run: {
+        instruction: 'again',
+        mask: { ...MASK, sourceImageName: SOURCE.imageName },
+        parentId: root,
+        references: [],
+      },
+      runtime: { noiseDevice: 'cpu' },
+    });
+
+    expect(plan.step.mask).toEqual({ imageName: 'mask.png' });
+  });
+});
+
+describe('Run again from a step', () => {
+  const tree = () => {
+    const state = createEditState(1);
+    const root = getTree(state).rootNodeId;
+    const step = {
+      ...getTree(state).nodes[0]!,
+      id: 'step',
+      instruction: 'again',
+      mask: { imageName: 'mask.png' },
+      parentId: root,
+      referenceImages: [{ imageName: 'ref.png' }],
+      stepId: 'step',
+    };
+
+    return { node: step, root, tree: { ...getTree(state), nodes: [...getTree(state).nodes, step] } };
+  };
+  const found = (...names: string[]) => names.map((imageName) => ({ height: 640, imageName, width: 480 }));
+
+  it('looks up the references, then the mask, and runs with both, the mask over the parent image', () => {
+    const { node, root, tree: edits } = tree();
+
+    expect(getEditRunImageNames(node)).toEqual(['ref.png', 'mask.png']);
+    expect(resolveEditRun(edits, node, found('ref.png', 'mask.png'))).toEqual({
+      kind: 'run',
+      run: {
+        instruction: 'again',
+        mask: { height: 640, image_name: 'mask.png', sourceImageName: SOURCE.imageName, width: 480 },
+        parentId: root,
+        // The mask is no reference: the instruction's image numbers stay those of the step.
+        references: [{ height: 640, image_name: 'ref.png', width: 480 }],
+      },
+    });
+  });
+
+  it('does not run without its mask, or once the image it was painted over is gone', () => {
+    const { node, tree: edits } = tree();
+    const parentGone = {
+      ...edits,
+      nodes: edits.nodes.map((entry) =>
+        entry.parentId === null ? { ...entry, imageName: null, status: 'deleted' as const } : entry
+      ),
+    };
+
+    expect(resolveEditRun(edits, node, found('ref.png'))).toEqual({ kind: 'maskUnavailable' });
+    expect(resolveEditRun(parentGone, node, found('ref.png', 'mask.png'))).toEqual({ kind: 'maskUnavailable' });
+    expect(resolveEditRun(edits, node, found('mask.png'))).toEqual({ index: 0, kind: 'referenceUnavailable' });
   });
 });
 

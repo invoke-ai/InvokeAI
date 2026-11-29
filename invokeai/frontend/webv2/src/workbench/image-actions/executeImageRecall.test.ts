@@ -1367,6 +1367,7 @@ describe('executeImageRecall of an Edit workspace image', () => {
     isEnabled: true,
   });
   const record = {
+    edit_mask_image_name: 'mask.png',
     edit_source_image_name: 'source.png',
     generation_mode: 'flux2_edit',
     model: { base: 'flux2', hash: 'hash', key: edit.model.key, name: edit.model.name, type: 'main' },
@@ -1403,7 +1404,7 @@ describe('executeImageRecall of an Edit workspace image', () => {
   });
 
   it.each(['all', 'remix'] as const)(
-    'hands a %s recall to Edit with the source, the instruction and the references',
+    'hands a %s recall to Edit with the source, its painted area, the instruction and the references',
     async (kind) => {
       const editRecall = vi.fn(() => Promise.resolve('recalled'));
       const { result, setSettings } = recall(kind, editRecall);
@@ -1412,6 +1413,7 @@ describe('executeImageRecall of an Edit workspace image', () => {
 
       expect(editRecall).toHaveBeenCalledExactlyOnceWith({
         kind,
+        mask: { height: 256, image_name: 'mask.png', width: 256 },
         source: { height: 256, image_name: 'source.png', width: 256 },
         sourceName: 'source.png',
         values: expect.objectContaining({

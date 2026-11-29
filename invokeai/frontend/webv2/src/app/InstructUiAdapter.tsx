@@ -1,4 +1,3 @@
-import type { ImageWithDims } from '@features/generation/contracts';
 import type { InstructUiAdapter } from '@features/instruct';
 import type { EditRun } from '@workbench/editSubmission';
 import type { WorkbenchQueueItem } from '@workbench/queueHistoryContracts';
@@ -23,7 +22,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { submitActiveInvocation } from '@workbench/activeInvocationSubmission';
 import { hasUnreadableEditHistory } from '@workbench/editEntry';
-import { toInstructTreeView } from '@workbench/editSubmission';
+import { getEditRunImageNames, resolveEditRun, toInstructTreeView } from '@workbench/editSubmission';
 import { formatHotkeyLabel } from '@workbench/hotkeys/keys';
 import { useFindGalleryItem } from '@workbench/image-actions/useFindGalleryItem';
 import { getEditableEditTree, getEditNode, listEditImageNames } from '@workbench/projectEditTree';
@@ -211,41 +210,35 @@ export const InstructUiAdapterProvider = ({ children }: { children: ReactNode })
       const editable = target ? getEditableEditTree(target.editTree) : null;
       const node = editable ? getEditNode(editable, nodeId) : undefined;
 
-      if (!node?.parentId) {
+      if (!editable || !node?.parentId) {
         return;
       }
 
-      // The step's own references; their sizes are read again.
-      let references: ImageWithDims[] = [];
+      // The step's own references and mask; their sizes are read again.
+      let resolution: ReturnType<typeof resolveEditRun>;
 
       try {
-        const found = node.referenceImages.length
-          ? await import('@features/gallery').then(({ galleryImages }) =>
-              galleryImages.resolveMany(node.referenceImages.map((reference) => reference.imageName))
-            )
+        const names = getEditRunImageNames(node);
+        const found = names.length
+          ? await import('@features/gallery').then(({ galleryImages }) => galleryImages.resolveMany(names))
           : [];
 
-        references = found.map((entry) => ({ height: entry.height, image_name: entry.imageName, width: entry.width }));
-
-        // A reference that does not resolve is never dropped: the instruction numbers the references it was written with.
-        const unavailable = node.referenceImages.findIndex(
-          (reference) => !found.some((entry) => entry.imageName === reference.imageName)
-        );
-
-        if (unavailable >= 0) {
-          reportError(t('widgets.instruct.rerunReferenceUnavailable', { number: getReferenceNumber(unavailable) }));
-
-          return;
-        }
+        resolution = resolveEditRun(editable, node, found);
       } catch {
         reportError(t('widgets.instruct.rerunFailed'));
 
         return;
       }
 
-      // The step is built from the node itself; the composer, its references and its continue point are not touched.
-      // The settings are the ones the panel holds now.
-      await submitRoute({ instruction: node.instruction, parentId: node.parentId, references });
+      if (resolution?.kind === 'referenceUnavailable') {
+        reportError(t('widgets.instruct.rerunReferenceUnavailable', { number: getReferenceNumber(resolution.index) }));
+      } else if (resolution?.kind === 'maskUnavailable') {
+        reportError(t('widgets.instruct.rerunMaskUnavailable'));
+      } else if (resolution) {
+        // The step is built from the node itself; the composer, its references and its continue point are not touched.
+        // The settings are the ones the panel holds now.
+        await submitRoute(resolution.run);
+      }
     },
     [projectId, queries, reportError, submitRoute, t]
   );
@@ -278,6 +271,26 @@ export const InstructUiAdapterProvider = ({ children }: { children: ReactNode })
     },
     [commands, getUploadBoardId, queryClient, t]
   );
+  const uploadMask = useCallback<InstructUiAdapter['uploadMask']>(
+    async (blob) => {
+      try {
+        const { galleryTransfers } = await import('@features/gallery');
+        const uploaded = await galleryTransfers.uploadUnlisted(
+          new File([blob], 'edit-mask.png', { type: 'image/png' })
+        );
+
+        return { height: uploaded.height, image_name: uploaded.imageName, width: uploaded.width };
+      } catch (error) {
+        if (error instanceof Error && error.name === 'AbortError') {
+          return null;
+        }
+        reportError(t('widgets.instruct.maskUploadFailed'));
+
+        return null;
+      }
+    },
+    [reportError, t]
+  );
   const openImage = useCallback<InstructUiAdapter['openImage']>(
     (imageName) => findInGallery({ kind: 'image', name: imageName }),
     [findInGallery]
@@ -304,12 +317,13 @@ export const InstructUiAdapterProvider = ({ children }: { children: ReactNode })
     const editable = getEditableEditTree(project.editTree);
     const names = new Set([
       ...(editable ? listEditImageNames(editable) : []),
-      // The composer's references too: one that is not available blocks the step.
+      // The composer's references and mask too: one that is not available blocks the step.
       ...values.references.map((reference) => reference.image_name),
+      ...(values.mask ? [values.mask.image_name] : []),
     ]);
 
     return [...names].join('|');
-  }, [project.editTree, values.references]);
+  }, [project.editTree, values.mask, values.references]);
 
   // Images the gallery does not return (deleted elsewhere, or not shown to this user: the lookup cannot tell) are only
   // remembered for this session. Nothing is written to the project: a hidden image is not a deleted one.
@@ -368,6 +382,7 @@ export const InstructUiAdapterProvider = ({ children }: { children: ReactNode })
       submit,
       tree,
       uploadFile,
+      uploadMask,
       values,
     }),
     [
@@ -389,6 +404,7 @@ export const InstructUiAdapterProvider = ({ children }: { children: ReactNode })
       submit,
       tree,
       uploadFile,
+      uploadMask,
       values,
     ]
   );

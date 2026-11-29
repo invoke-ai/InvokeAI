@@ -4453,6 +4453,14 @@ const submitEditStep = (
       ...(!plan.isRun && typeof values.instruction === 'string' && values.instruction.trim() === plan.instruction
         ? { instruction: '' }
         : {}),
+      // The painted area goes with the step too; one painted again meanwhile stays for the next step.
+      ...(!plan.isRun &&
+      plan.step.mask &&
+      typeof values.mask === 'object' &&
+      values.mask !== null &&
+      (values.mask as { image_name?: unknown }).image_name === plan.step.mask.imageName
+        ? { mask: null }
+        : {}),
       ...(plan.nextSeed !== null && values.seed === plan.seed ? { seed: plan.nextSeed } : {}),
     })),
   };
@@ -5716,6 +5724,7 @@ const reduceWorkbenchAction = (
                 action.editStep
                   ? withEditRun(project, {
                       instruction: action.editStep.instruction,
+                      mask: null,
                       parentId: action.editStep.parentId,
                       references: [],
                     })

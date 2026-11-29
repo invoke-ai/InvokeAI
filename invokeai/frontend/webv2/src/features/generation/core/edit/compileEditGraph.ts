@@ -3,7 +3,7 @@ import type {
   BackendInvocationContract,
   GenerationProjectSettings,
 } from '@features/generation/core/contracts';
-import type { FamilyPipelineInput } from '@features/generation/core/familyGraph';
+import type { FamilyLatentSpace, FamilyPipelineInput, GraphOutput } from '@features/generation/core/familyGraph';
 import type { CompiledGenerateGraph, ImageWithDims, MainModelConfig } from '@features/generation/core/types';
 
 import { type EditBase, getInstructionEditSupport } from '@features/generation/core/baseGenerationPolicies';
@@ -17,10 +17,18 @@ import {
   buildQwenImagePipeline,
   getFlux2PipelineMetadata,
 } from '@features/generation/core/graph';
-import { addEdge, addMetadata, addOutputPostprocessors, toGraphContract } from '@features/generation/core/graphBuilder';
+import {
+  addEdge,
+  addMetadata,
+  addNode,
+  addOutputPostprocessors,
+  toGraphContract,
+} from '@features/generation/core/graphBuilder';
+import { addGradientDenoiseMask, addMaskPasteBack } from '@features/generation/core/maskCompositing';
 
 import {
   EDIT_FAMILY_INFO,
+  EDIT_MASK_COMPOSITING,
   type EditGraphSettings,
   getEditReferenceImages,
   getEditValidationIssues,
@@ -37,6 +45,11 @@ export interface EditGraphInput {
   source: ImageWithDims;
   /** Further references in order, after the source. */
   referenceImages: readonly ImageWithDims[];
+  /**
+   * Limits the step to an area of the source: an opaque grayscale image at the source's size, white = keep, black =
+   * change. The rest of the result is the source, pasted back over the decode.
+   */
+  mask?: ImageWithDims | null;
   /** The size of the result, on the model's grid. */
   size: { width: number; height: number };
   projectSettings: GenerationProjectSettings;
@@ -49,6 +62,8 @@ interface EditFamilyInput {
   size: { width: number; height: number };
   /** The source first, then the references, as the model reads them. */
   images: readonly ImageWithDims[];
+  /** A mask limits the step (`addEditMask` adds it after the family's graph). */
+  masked: boolean;
   useCpuNoise: boolean;
 }
 
@@ -57,6 +72,9 @@ interface EditFamilyGraph {
   graph: BackendGraphContract;
   /** The decode node whose image is the result. */
   output: BackendInvocationContract;
+  /** The denoise a mask pins and the latent space the source is encoded into for it. */
+  denoise: BackendInvocationContract;
+  latents: FamilyLatentSpace;
   /** `output`, or an upstream node that passes the record on to it (Qwen-Image 2.1's denoise adds its own keys). */
   metadataNode: BackendInvocationContract;
   /** The family's keys of the metadata record. */
@@ -95,8 +113,14 @@ const EDIT_FAMILIES: Record<EditBase, EditFamily> = {
       );
 
       return {
+        denoise: pipeline.denoise,
         graph: pipeline.graph,
-        metadata: getFlux2PipelineMetadata(input.model, input.settings, pipeline),
+        latents: pipeline.latents,
+        metadata: {
+          ...getFlux2PipelineMetadata(input.model, input.settings, pipeline),
+          // With a denoise mask the FLUX.2 denoise steps manual Euler whatever scheduler it is given.
+          ...(input.masked ? { scheduler: 'euler' } : {}),
+        },
         metadataNode: pipeline.output,
         output: pipeline.output,
       };
@@ -105,7 +129,7 @@ const EDIT_FAMILIES: Record<EditBase, EditFamily> = {
   flux3: {
     build: (input) => {
       const pipeline = buildFlux3Pipeline(toPipelineInput(input));
-      const { components, graph, output, vaeModel } = pipeline;
+      const { components, denoise, graph, latents, output, vaeModel } = pipeline;
 
       addFlux3ReferenceImages(
         graph,
@@ -114,7 +138,9 @@ const EDIT_FAMILIES: Record<EditBase, EditFamily> = {
       );
 
       return {
+        denoise,
         graph,
+        latents,
         metadata: {
           // FLUX.3 offers no scheduler: its denoise node always runs the reference Euler sampler.
           scheduler: 'euler',
@@ -142,12 +168,15 @@ const EDIT_FAMILIES: Record<EditBase, EditFamily> = {
             : { quantization: settings.qwenImageEncoderQuantization }),
         },
       });
-      const { components, denoise, graph, modelLoader, negativeEncoder, output, positiveEncoder, vaeModel } = pipeline;
+      const { components, denoise, graph, latents, modelLoader, negativeEncoder, output, positiveEncoder, vaeModel } =
+        pipeline;
 
       addQwenImageEditReferences(graph, { denoise, modelLoader, negativeEncoder, positiveEncoder }, input.images);
 
       return {
+        denoise,
         graph,
+        latents,
         // Edit has no negative prompt; like diffusers' examples the negative side is a single space.
         negativePrompt: ' ',
         metadata: {
@@ -168,7 +197,7 @@ const EDIT_FAMILIES: Record<EditBase, EditFamily> = {
       const pipeline = buildQwenImage21Pipeline(toPipelineInput(input), {
         visionTower: input.settings.qwen3VLVisionTowerModel,
       });
-      const { components, conditionings, denoise, graph, modelLoader, output, vaeModel } = pipeline;
+      const { components, conditionings, denoise, graph, latents, modelLoader, output, vaeModel } = pipeline;
 
       addQwenImage21ReferenceImages(
         graph,
@@ -177,7 +206,9 @@ const EDIT_FAMILIES: Record<EditBase, EditFamily> = {
       );
 
       return {
+        denoise,
         graph,
+        latents,
         metadata: {
           qwen3_vl_encoder: components.qwen3VlEncoderModel ?? undefined,
           qwen3_vl_vision_tower: components.qwen3VlVisionTowerModel ?? undefined,
@@ -191,12 +222,75 @@ const EDIT_FAMILIES: Record<EditBase, EditFamily> = {
   },
 };
 
+/** The image at `size`, through a resize where it is another size. */
+const atSize = (
+  graph: BackendGraphContract,
+  id: string,
+  image: ImageWithDims,
+  size: { width: number; height: number }
+): GraphOutput | { image_name: string } =>
+  image.width === size.width && image.height === size.height
+    ? { image_name: image.image_name }
+    : {
+        field: 'image',
+        node: addNode(graph, {
+          height: size.height,
+          id,
+          image: { image_name: image.image_name },
+          type: 'img_resize',
+          width: size.width,
+        }),
+      };
+
+/**
+ * Limits the step to the mask: the source, at the result's size, is encoded as the denoise's start latents, the mask
+ * pins them outside the painted area while the denoise still starts from noise inside it, and the decode is pasted back
+ * over the source with a faded edge, so the kept area stays the source's pixels.
+ */
+const addEditMask = (
+  graph: BackendGraphContract,
+  { denoise, latents }: Pick<EditFamilyGraph, 'denoise' | 'latents'>,
+  { mask, size, source }: { mask: ImageWithDims; size: { width: number; height: number }; source: ImageWithDims }
+): void => {
+  const sourceAtSize = atSize(graph, 'edit_resize_source', source, size);
+  const maskAtSize = atSize(graph, 'edit_resize_mask', mask, size);
+  const encode = addNode(graph, {
+    id: 'edit_i2l',
+    ...('node' in sourceAtSize ? {} : { image: sourceAtSize }),
+    type: latents.encodeType,
+    ...(latents.fp32 === undefined ? {} : { fp32: latents.fp32 }),
+  });
+
+  if ('node' in sourceAtSize) {
+    addEdge(graph, sourceAtSize.node, sourceAtSize.field, encode, 'image');
+  }
+  addEdge(graph, latents.vae.node, latents.vae.field, encode, 'vae');
+  addEdge(graph, encode, 'latents', denoise, 'latents');
+
+  const gradientMask = addGradientDenoiseMask(graph, {
+    coherence: EDIT_MASK_COMPOSITING,
+    denoise,
+    image: sourceAtSize,
+    latents,
+    mask: maskAtSize,
+  });
+
+  addMaskPasteBack(graph, {
+    base: sourceAtSize,
+    fadeSizePx: EDIT_MASK_COMPOSITING.maskBlur,
+    isIntermediate: false,
+    mask: { field: 'expanded_mask_area', node: gradientMask },
+    outputOnlyMaskedRegions: false,
+  });
+};
+
 /**
  * The instruction-edit graph: the family's text-to-image pipeline with the source and references as the family's
  * reference conditioning, started from noise. The variants of one step are submission batches over this single graph.
  * Results are saved images (never intermediates), which the edit tree refers to by name; the board is the queue item's.
  */
 export const compileEditGraph = ({
+  mask = null,
   model,
   projectSettings,
   randDevice = projectSettings.useCpuNoise ? 'cpu' : 'cuda',
@@ -219,15 +313,16 @@ export const compileEditGraph = ({
   const { mode } = EDIT_FAMILY_INFO[model.base as EditBase];
   const settings = pickEditSettings(given);
   const images = [source, ...referenceImages];
-  const [invalid] = getEditValidationIssues({ images, model, settings, size });
+  const [invalid] = getEditValidationIssues({ images, mask, model, settings, size });
 
   if (invalid) {
     throw new Error(invalid.message);
   }
 
   const runtimeProjectSettings = { ...projectSettings, randDevice };
-  const { graph, metadata, metadataNode, negativePrompt, output } = family.build({
+  const { denoise, graph, latents, metadata, metadataNode, negativePrompt, output } = family.build({
     images,
+    masked: mask !== null,
     model,
     settings,
     size,
@@ -244,6 +339,7 @@ export const compileEditGraph = ({
     {
       ...metadata,
       edit_source_image_name: source.image_name,
+      ...(mask ? { edit_mask_image_name: mask.image_name } : {}),
       // The source first, as the model reads it. Generate recalls the run from these, exactly for the families whose
       // Generate graph reads references the way Edit does; for `qwen_image_edit` only approximately, since Generate's
       // Qwen-Edit graph uses the older single-reference layout.
@@ -253,6 +349,11 @@ export const compileEditGraph = ({
 
   if (metadataNode !== output) {
     addEdge(graph, metadataNode, 'metadata', output, 'metadata');
+  }
+
+  // After the record reaches the decode, so the composite that takes over the output takes the record with it.
+  if (mask) {
+    addEditMask(graph, { denoise, latents }, { mask, size, source });
   }
 
   addOutputPostprocessors(graph, runtimeProjectSettings, false);

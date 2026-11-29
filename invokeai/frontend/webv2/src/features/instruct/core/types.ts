@@ -4,6 +4,14 @@ import type { SeedMode } from '@platform/core/seed';
 
 export type InstructModelCatalogItem = GenerationModelCatalogItem;
 
+/**
+ * The area the next step may change, painted over the image it continues from: an opaque grayscale image at that
+ * image's size, white = keep, black = change. It applies only while the step continues from `sourceImageName`.
+ */
+export interface InstructMaskDraft extends ImageWithDims {
+  sourceImageName: string;
+}
+
 /** What the Edit widget keeps in its instance values. */
 export interface InstructWidgetValues {
   /** The edit model; null until one is installed and chosen. */
@@ -24,6 +32,7 @@ export interface InstructWidgetValues {
   height: number;
   /** The node the next step continues from; null continues from the end of the shown path. */
   continueFromNodeId: string | null;
+  mask: InstructMaskDraft | null;
 }
 
 /** The part of an edit tree node the UI reads; the workbench's node type satisfies it. */
@@ -35,6 +44,7 @@ export interface InstructNode {
   status: 'pending' | 'completed' | 'failed' | 'canceled' | 'deleted';
   instruction: string;
   referenceImages: readonly { imageName: string }[];
+  mask?: { imageName: string };
   seed: number;
   width: number;
   height: number;

@@ -14,7 +14,7 @@ import {
 } from '@features/generation/settings';
 import { isSeedMode, SEED_MAX } from '@platform/core/seed';
 
-import type { InstructModelCatalogItem, InstructWidgetValues } from './types';
+import type { InstructMaskDraft, InstructModelCatalogItem, InstructWidgetValues } from './types';
 
 import { addInstructReferences } from './references';
 
@@ -66,6 +66,14 @@ const isImageWithDims = (value: unknown): value is ImageWithDims =>
 const getBoundedInteger = (value: unknown, fallback: number, min: number, max: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : fallback;
 
+const readMaskDraft = (value: unknown): InstructMaskDraft | null =>
+  isImageWithDims(value) &&
+  isRecord(value) &&
+  typeof value.sourceImageName === 'string' &&
+  value.sourceImageName.length > 0
+    ? { height: value.height, image_name: value.image_name, sourceImageName: value.sourceImageName, width: value.width }
+    : null;
+
 export const createDefaultInstructValues = (models: readonly InstructModelCatalogItem[] = []): InstructWidgetValues => {
   const candidates = models.filter(isInstructEditModel);
   const model = candidates.find((candidate) => !candidate.is_missing) ?? candidates[0] ?? null;
@@ -75,6 +83,7 @@ export const createDefaultInstructValues = (models: readonly InstructModelCatalo
     continueFromNodeId: null,
     height: defaults?.height ?? 1024,
     instruction: '',
+    mask: null,
     model,
     references: [],
     seed: 0,
@@ -100,6 +109,7 @@ export const normalizeInstructValues = (raw: Record<string, unknown>): InstructW
       typeof raw.continueFromNodeId === 'string' && raw.continueFromNodeId ? raw.continueFromNodeId : null,
     height: getBoundedInteger(raw.height, defaults?.height ?? 1024, 64, 8192),
     instruction: typeof raw.instruction === 'string' ? raw.instruction : '',
+    mask: readMaskDraft(raw.mask),
     model,
     references: Array.isArray(raw.references) ? raw.references.filter(isImageWithDims) : [],
     seed: getBoundedInteger(raw.seed, 0, 0, SEED_MAX),
@@ -205,6 +215,13 @@ export const resolveInstructPatch = (
     : result;
 };
 
+/** The mask the next step takes: the painted one, while the step still continues from the image it was painted over. */
+export const getInstructStepMask = (
+  values: Pick<InstructWidgetValues, 'mask'>,
+  sourceImageName: string | null
+): InstructMaskDraft | null =>
+  values.mask && sourceImageName !== null && values.mask.sourceImageName === sourceImageName ? values.mask : null;
+
 /** The image the shown source stands for before the tree's tip is known: validation reads only its count and kind. */
 export const PLACEHOLDER_SOURCE: ImageWithDims = { height: 1, image_name: 'source', width: 1 };
 
@@ -216,7 +233,9 @@ export const PLACEHOLDER_SOURCE: ImageWithDims = { height: 1, image_name: 'sourc
 export const getInstructValidationReasons = (
   values: InstructWidgetValues,
   models: readonly InstructModelCatalogItem[] | undefined,
-  size?: { width: number; height: number }
+  size?: { width: number; height: number },
+  /** The image the step continues from; with it, a mask painted over it is checked against it. */
+  source?: { image_name: string; width: number; height: number }
 ): string[] => {
   const reasons: string[] = [];
   const installed = values.model ? models?.find((candidate) => candidate.key === values.model?.key) : values.model;
@@ -230,7 +249,8 @@ export const getInstructValidationReasons = (
   if (values.model && values.settings && isInstructEditModel(values.model)) {
     // Worded for this surface; one message per problem, as the Components section and Generate's panel show them.
     const messages = getEditValidationIssues({
-      images: [PLACEHOLDER_SOURCE, ...values.references],
+      images: [source ? { ...source } : PLACEHOLDER_SOURCE, ...values.references],
+      mask: source ? getInstructStepMask(values, source.image_name) : null,
       model: values.model,
       settings: { ...getDefaultGenerateSettings(values.model), ...values.settings } as EditGraphSettings,
       size,

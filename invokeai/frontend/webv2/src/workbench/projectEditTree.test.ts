@@ -39,12 +39,12 @@ const step = (stepId: string, variantIds: string[], referenceImages: string[] = 
 
 const start = () => createEditTree({ height: 1024, imageName: 'source.png', width: 768 }, AT, 'root');
 
-/** root -> {a, b} (step s1), b -> {c} (step s2), all completed, `b` shown. */
+/** root -> {a, b} (step s1), b -> {c} (step s2, limited to a painted area), all completed, `b` shown. */
 const branched = (): ProjectEditTree => {
   let tree = addEditStep(start(), 'root', step('s1', ['a', 'b']));
   tree = completeEditNode(completeEditNode(tree, 'a', 'a.png'), 'b', 'b.png');
   tree = selectEditChild(tree, 'root', 'b');
-  tree = addEditStep(tree, 'b', step('s2', ['c'], ['ref.png']));
+  tree = addEditStep(tree, 'b', { ...step('s2', ['c'], ['ref.png']), mask: { imageName: 'mask.png' } });
 
   return completeEditNode(tree, 'c', 'c.png');
 };
@@ -167,8 +167,15 @@ describe('finding images', () => {
     expect(markEditImageDeleted(tree, 'b.png')).toBe(tree);
   });
 
-  it('lists every image once: nodes and references', () => {
-    expect(listEditImageNames(branched()).sort()).toEqual(['a.png', 'b.png', 'c.png', 'ref.png', 'source.png']);
+  it('lists every image once: nodes, references and masks', () => {
+    expect(listEditImageNames(branched()).sort()).toEqual([
+      'a.png',
+      'b.png',
+      'c.png',
+      'mask.png',
+      'ref.png',
+      'source.png',
+    ]);
   });
 });
 
@@ -209,6 +216,7 @@ describe('operations never write what the reader refuses', () => {
     ],
     ['a fractional step size', () => addEditStep(start(), 'root', { ...step('s1', ['a']), height: 10.5 })],
     ['an empty reference name', () => addEditStep(start(), 'root', step('s1', ['a'], ['']))],
+    ['an empty mask name', () => addEditStep(start(), 'root', { ...step('s1', ['a']), mask: { imageName: '' } })],
     ['an empty result image name', () => completeEditNode(addEditStep(start(), 'root', step('s1', ['a'])), 'a', '')],
   ])('refuses %s', (_name, run) => {
     expect(run).toThrow(TypeError);
@@ -274,6 +282,10 @@ describe('persisted form', () => {
     ['a completed node without an image', withNodes((node) => (node.id === 'c' ? { ...node, imageName: null } : node))],
     ['a settings snapshot that is not an object', withNodes((node) => ({ ...node, settings: 'x' }))],
     ['a reference without a name', withNodes((node) => ({ ...node, referenceImages: [{ imageName: '' }] }))],
+    [
+      'a mask that is not an image reference',
+      withNodes((node) => (node.id === 'c' ? { ...node, mask: 'mask.png' } : node)),
+    ],
     ['a second root', withNodes((node) => (node.id === 'a' ? { ...node, parentId: null } : node))],
   ])('keeps a stored tree with %s exactly as stored, unavailable for editing', (_name, candidate) => {
     expect(parseEditTree(candidate)).toBeNull();

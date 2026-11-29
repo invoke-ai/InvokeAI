@@ -24,6 +24,7 @@ import {
   toGraphContract,
 } from '@features/generation/core/graphBuilder';
 import { addKrea2ConditioningEnhancers } from '@features/generation/core/krea2Conditioning';
+import { addGradientDenoiseMask, addMaskPasteBack } from '@features/generation/core/maskCompositing';
 import { getIsPidActive } from '@features/generation/core/pid';
 import { shouldUsePidDecode } from '@features/generation/core/pidGraph';
 import { getEffectivePrompts } from '@features/generation/core/promptTemplates';
@@ -529,67 +530,16 @@ const addCanvasPasteBack = (
   }
 ): void => {
   const { bbox, compositing, destination, initialImageName } = args;
-  const { graph } = family;
 
-  // The base decoder, until the composited output below takes over canvas_output from it.
-  const l2i = graph.nodes.canvas_output;
-  if (!l2i) {
-    throw new Error('Canvas generation could not find the base graph output.');
-  }
-
-  const expandMask = addNode(graph, {
-    fade_size_px: compositing.maskBlur,
-    id: 'expand_mask',
-    ...('node' in args.mask ? {} : { mask: args.mask }),
-    type: 'expand_mask_with_fade',
+  addMaskPasteBack(family.graph, {
+    base: { image_name: initialImageName },
+    fadeSizePx: compositing.maskBlur,
+    isIntermediate: destination === 'canvas',
+    mask: args.mask,
+    outputOnlyMaskedRegions: compositing.outputOnlyMaskedRegions,
+    ...(sizesMatch(bbox, args.processingSize) ? {} : { resizeGeneratedTo: bbox }),
+    ...(sizesMatch(bbox, args.maskSize) ? {} : { resizeMaskTo: bbox }),
   });
-  if ('node' in args.mask) {
-    addEdge(graph, args.mask.node, args.mask.field, expandMask, 'mask');
-  }
-
-  let generatedImageSource: BackendInvocationContract = l2i;
-  let outputMaskSource: BackendInvocationContract = expandMask;
-
-  if (!sizesMatch(bbox, args.processingSize)) {
-    generatedImageSource = addNode(graph, {
-      height: bbox.height,
-      id: 'canvas_resize_generated_to_bbox',
-      is_intermediate: true,
-      type: 'img_resize',
-      width: bbox.width,
-    });
-    addEdge(graph, l2i, 'image', generatedImageSource, 'image');
-  }
-  if (!sizesMatch(bbox, args.maskSize)) {
-    outputMaskSource = addNode(graph, {
-      height: bbox.height,
-      id: 'canvas_resize_output_mask_to_bbox',
-      is_intermediate: true,
-      type: 'img_resize',
-      width: bbox.width,
-    });
-    addEdge(graph, expandMask, 'image', outputMaskSource, 'image');
-  }
-
-  const { output } = replaceCanvasOutput(
-    graph,
-    'canvas_l2i',
-    compositing.outputOnlyMaskedRegions
-      ? {
-          invert_mask: true,
-          is_intermediate: destination === 'canvas',
-          type: 'apply_mask_to_image',
-          use_cache: false,
-        }
-      : {
-          is_intermediate: destination === 'canvas',
-          layer_base: { image_name: initialImageName },
-          type: 'invokeai_img_blend',
-          use_cache: false,
-        }
-  );
-  addEdge(graph, generatedImageSource, 'image', output, compositing.outputOnlyMaskedRegions ? 'image' : 'layer_upper');
-  addEdge(graph, outputMaskSource, 'image', output, 'mask');
 };
 
 /** Returns what the inpaint-conditioned adapters read. */
@@ -614,29 +564,13 @@ const graftMaskTail = (
   const { compositing, destination, initialImageName, latents, model, settings } = args;
   const { denoise, graph } = family;
 
-  const gradientMask = addNode(graph, {
-    coherence_mode: compositing.coherenceMode,
-    edge_radius: compositing.coherenceEdgeSize,
-    fp32: latents.fp32 ?? false,
-    id: 'create_gradient_mask',
-    ...(args.gradientImageEdge ? {} : { image: { image_name: initialImageName } }),
-    minimum_denoise: compositing.coherenceMinDenoise,
-    type: 'create_gradient_mask',
-    ...(args.gradientMaskImage ? { mask: args.gradientMaskImage } : {}),
+  const gradientMask = addGradientDenoiseMask(graph, {
+    coherence: compositing,
+    denoise,
+    image: args.gradientImageEdge ?? { image_name: initialImageName },
+    latents,
+    mask: args.gradientMaskEdge ?? (args.gradientMaskImage as { image_name: string }),
   });
-
-  if (args.gradientMaskEdge) {
-    addEdge(graph, args.gradientMaskEdge.node, args.gradientMaskEdge.field, gradientMask, 'mask');
-  }
-  if (args.gradientImageEdge) {
-    addEdge(graph, args.gradientImageEdge.node, args.gradientImageEdge.field, gradientMask, 'image');
-  }
-  addEdge(graph, latents.vae.node, latents.vae.field, gradientMask, 'vae');
-  // The optional UNet edge only applies to SD-family models (legacy `isMainModelWithoutUnet`).
-  if (latents.unet) {
-    addEdge(graph, latents.unet.node, latents.unet.field, gradientMask, 'unet');
-  }
-  addEdge(graph, gradientMask, 'denoise_mask', denoise, 'denoise_mask');
 
   const inpaint: CanvasInpaintSources = {
     image: args.adapterImageEdge ?? { image_name: initialImageName },

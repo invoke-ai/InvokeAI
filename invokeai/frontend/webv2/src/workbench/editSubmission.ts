@@ -1,9 +1,10 @@
 import type { CompiledGenerateGraph, ImageWithDims, MainModelConfig } from '@features/generation/contracts';
-import type { InstructTreeView, InstructWidgetValues } from '@features/instruct';
+import type { InstructMaskDraft, InstructTreeView, InstructWidgetValues } from '@features/instruct';
 import type { ModelConfig } from '@features/models';
 import type { InvocationRuntimeInputs } from '@workbench/invocationContracts';
 
 import {
+  getInstructStepMask,
   getInstructStepSettings,
   getInstructTip,
   getInstructValidationReasons,
@@ -14,7 +15,7 @@ import {
 import { planSeedSubmission, SEED_MAX, wrapSeed, type SeedStep, type SeedMode } from '@platform/core/seed';
 
 import type { Project } from './projectContracts';
-import type { EditStepInput, ProjectEditTree } from './projectEditTree';
+import type { EditStepInput, EditTreeNode, ProjectEditTree } from './projectEditTree';
 import type { ScopedDefaults } from './settings/contracts';
 
 import { getBrowserId } from './browserId';
@@ -32,6 +33,8 @@ import { getProjectWidgetValues } from './widgetState';
 /** A step built from a node directly (Run again), whatever the composer holds. */
 export interface EditRun {
   instruction: string;
+  /** The step's own mask, painted over the parent's image; null for a step over the whole image. */
+  mask: InstructMaskDraft | null;
   parentId: string;
   references: ImageWithDims[];
 }
@@ -50,6 +53,63 @@ export interface EditStepPlan {
   step: EditStepInput;
 }
 
+/** The images Run again looks up for a step: its references, then its mask. */
+export const getEditRunImageNames = (node: Pick<EditTreeNode, 'mask' | 'referenceImages'>): string[] => [
+  ...node.referenceImages.map((reference) => reference.imageName),
+  ...(node.mask ? [node.mask.imageName] : []),
+];
+
+export type EditRunResolution =
+  | { kind: 'run'; run: EditRun }
+  /** Index into the step's references; the step waits, since its instruction numbers them. */
+  | { index: number; kind: 'referenceUnavailable' }
+  | { kind: 'maskUnavailable' };
+
+/**
+ * Run again for a step: its own instruction, references and mask, with the sizes the gallery reports now (`found`, the
+ * lookup of `getEditRunImageNames`). A reference or mask that no longer resolves is never dropped: the step would then
+ * be another step.
+ */
+export const resolveEditRun = (
+  tree: ProjectEditTree,
+  node: EditTreeNode,
+  found: readonly { imageName: string; width: number; height: number }[]
+): EditRunResolution | null => {
+  if (node.parentId === null) {
+    return null;
+  }
+
+  const byName = new Map(found.map((entry) => [entry.imageName, entry]));
+  const unavailable = node.referenceImages.findIndex((reference) => !byName.has(reference.imageName));
+
+  if (unavailable >= 0) {
+    return { index: unavailable, kind: 'referenceUnavailable' };
+  }
+
+  const parentImageName = getEditNode(tree, node.parentId)?.imageName ?? null;
+  const maskEntry = node.mask ? byName.get(node.mask.imageName) : undefined;
+
+  if (node.mask && (!maskEntry || parentImageName === null)) {
+    return { kind: 'maskUnavailable' };
+  }
+
+  const toImage = ({ height, imageName, width }: { imageName: string; width: number; height: number }) => ({
+    height,
+    image_name: imageName,
+    width,
+  });
+
+  return {
+    kind: 'run',
+    run: {
+      instruction: node.instruction,
+      mask: maskEntry && parentImageName !== null ? { ...toImage(maskEntry), sourceImageName: parentImageName } : null,
+      parentId: node.parentId,
+      references: node.referenceImages.map((reference) => toImage(byName.get(reference.imageName)!)),
+    },
+  };
+};
+
 /** The project as a step reads it when it runs from `run` instead of the composer: a copy, never stored. */
 export const withEditRun = (project: Project, run: EditRun): Project => {
   const instance = Object.values(project.widgetInstances).find((candidate) => candidate.typeId === 'instruct');
@@ -67,6 +127,7 @@ export const withEditRun = (project: Project, run: EditRun): Project => {
                 ...instance.state.values,
                 continueFromNodeId: run.parentId,
                 instruction: run.instruction,
+                mask: run.mask,
                 references: run.references,
               },
             },
@@ -123,7 +184,12 @@ export const getEditRouteValidationReasons = (
         source: { height: root.height, width: root.width },
       })
     : undefined;
-  const reasons = getInstructValidationReasons(shown, models, size);
+  const reasons = getInstructValidationReasons(
+    shown,
+    models,
+    size,
+    tip.imageName ? { height: tip.height, image_name: tip.imageName, width: tip.width } : undefined
+  );
 
   if (tip.status === 'pending') {
     reasons.push('The previous step is still running.');
@@ -170,14 +236,19 @@ export const prepareEditStep = async ({
     throw new Error('The image to continue from is not available.');
   }
 
+  const mask = getInstructStepMask(values, parent.imageName);
   // An image that is gone or not shown to this user is refused here (the lookup cannot tell which); a lookup that fails
   // is not a refusal, since the run itself would fail on it anyway.
   const found = await import('@features/gallery')
-    .then(({ galleryImages }) => galleryImages.resolveMany([parent.imageName!]))
+    .then(({ galleryImages }) => galleryImages.resolveMany([parent.imageName!, ...(mask ? [mask.image_name] : [])]))
     .catch(() => null);
 
   if (found && !found.some((entry) => entry.imageName === parent.imageName)) {
     throw new Error('The image to continue from is not available.');
+  }
+
+  if (found && mask && !found.some((entry) => entry.imageName === mask.image_name)) {
+    throw new Error('The painted area is not available any more. Paint it again.');
   }
 
   const { compileEditGraph } = await import('@features/generation/editGraph');
@@ -191,6 +262,7 @@ export const prepareEditStep = async ({
   const projectSettings = getEffectiveProjectSettings(project.settings, defaults[PROJECT_SETTINGS_OWNER]);
   const source: ImageWithDims = { height: parent.height, image_name: parent.imageName, width: parent.width };
   const compiled = compileEditGraph({
+    mask,
     model,
     projectSettings,
     randDevice: projectSettings.useCpuNoise ? 'cpu' : runtime.noiseDevice,
@@ -224,6 +296,7 @@ export const prepareEditStep = async ({
       height: size.height,
       origin: getBrowserId(),
       instruction,
+      ...(mask ? { mask: { imageName: mask.image_name } } : {}),
       referenceImages: values.references.map((reference) => ({ imageName: reference.image_name })),
       settings: getInstructStepSettings(values),
       stepId: createEditStepId(),

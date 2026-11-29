@@ -103,6 +103,7 @@ export const toEditMessage = (message: string): string =>
  */
 export const getEditValidationIssues = ({
   images,
+  mask,
   model,
   settings,
   size,
@@ -111,6 +112,8 @@ export const getEditValidationIssues = ({
   settings: EditGraphSettings;
   /** The source first, then the references. */
   images: readonly ImageWithDims[];
+  /** The area the step may change, painted over the source. */
+  mask?: { width: number; height: number } | null;
   /** Without it the model's default size, which is on its grid. */
   size?: { width: number; height: number };
 }): GenerationIssue[] => {
@@ -119,14 +122,52 @@ export const getEditValidationIssues = ({
   }
 
   const defaults = getDefaultGenerateSettings(model);
-
-  return getGenerationValidationIssues(model, {
+  const issues = getGenerationValidationIssues(model, {
     ...defaults,
     ...pickEditSettings(settings),
     ...(size ?? { height: defaults.height, width: defaults.width }),
     referenceImages: getEditReferenceImages(model.base, images),
   }).map((issue) => ({ ...issue, message: toEditMessage(issue.message) }));
+  const source = images[0];
+
+  // The mask is scaled with the source to the result's size, so it must cover the source pixel for pixel.
+  if (mask && source && (mask.width !== source.width || mask.height !== source.height)) {
+    issues.push({
+      id: 'edit-mask-size',
+      message: 'The painted area does not match the image being edited. Paint it again.',
+      target: { section: 'model' },
+    });
+  }
+
+  // The kept area is the source scaled to the result, so another shape would stretch it. Only the grid rounding of the
+  // automatic size may change the shape: each side is off by at most one grid step.
+  if (mask && source && size) {
+    const { grid } = getGenerationDimensions(model);
+    const drift = Math.abs(size.width * source.height - size.height * source.width) / (source.width * size.height);
+
+    if (drift > grid / size.width + grid / size.height) {
+      issues.push({
+        id: 'edit-mask-aspect',
+        message:
+          'With a painted area the result keeps the shape of the image being edited. Set the output size to automatic or to the same aspect ratio.',
+        target: { section: 'dimensions' },
+      });
+    }
+  }
+
+  return issues;
 };
+
+/**
+ * How a masked step blends into the kept area: the Canvas compositing defaults (coherence band and paste-back fade),
+ * which Edit does not expose.
+ */
+export const EDIT_MASK_COMPOSITING = {
+  coherenceEdgeSize: 16,
+  coherenceMinDenoise: 0,
+  coherenceMode: 'Gaussian Blur',
+  maskBlur: 16,
+} as const;
 
 /**
  * The size an edit result takes from a source image: its aspect ratio at the model's ideal area on the model's grid,

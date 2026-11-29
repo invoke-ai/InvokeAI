@@ -176,6 +176,12 @@ Each preset also sets where **Invoke** takes its settings from and where results
 
 New projects open with Compose unless you choose a different starting point when you create them.
 
+#### Changing only part of an image in Edit
+
+By default an Edit step may change the whole image. To limit it to one area, click the brush beside **Send** in the Edit chat and paint over what should change: **Brush** paints, **Eraser** takes paint away, the slider sets the brush size, **Invert** swaps painted and unpainted, and **Clear** removes all paint. **Use this area** keeps it for the next step, shown above the instruction as **Area to change** with **Repaint** and a button to edit the whole image again. Outside the painted area the result is the image as it was, at the size of the result: scaled, when the result is larger or smaller than the image; the edge between the two is blended. So that the kept part is not stretched, a step with a painted area keeps the image's aspect ratio: with a manual output size of another shape it does not run. The model still sees the whole image and your other images, so the change fits what is around it.
+
+The area belongs to the image it was painted over: when the next step continues from another image, it is not used. It goes with the step when you send it, and **Run again**, **All settings** and **Remix image** on the result bring it back. Painted areas are stored with the project and do not appear in the gallery. Every model the Edit preset offers can take one.
+
 ### Switching presets
 
 Click a preset's tab, or press <kbd>Alt</kbd>+<kbd>1</kbd> to <kbd>Alt</kbd>+<kbd>4</kbd> for the built-in presets. Switching changes only the arrangement: every panel keeps its contents, so a half-written prompt or a scrolled gallery is exactly as you left it. A short notice confirms the switch with **Undo**, and says so when the switch changed what **Invoke** runs or where results go.

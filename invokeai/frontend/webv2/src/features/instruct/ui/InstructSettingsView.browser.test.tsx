@@ -66,6 +66,7 @@ const renderWith = (base: 'flux2' | 'qwen-image', overrides: Record<string, unkn
     submit: vi.fn(() => Promise.resolve()),
     tree: null,
     uploadFile: vi.fn(() => Promise.resolve(null)),
+    uploadMask: vi.fn(() => Promise.resolve(null)),
     values,
   };
 

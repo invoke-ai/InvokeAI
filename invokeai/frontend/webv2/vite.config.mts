@@ -240,6 +240,9 @@ const WORKBENCH_RUNTIME_SHARED_MODULES = [
   '/features/generation/core/supportedBases.ts',
   '/features/generation/core/graph.ts',
   '/features/generation/core/graphBuilder.ts',
+  // Canvas invocation and the Edit graph, both lazy, share the masked-regeneration tail; split out, each loads it as a
+  // request of its own.
+  '/features/generation/core/maskCompositing.ts',
   '/features/generation/core/krea2Conditioning.ts',
   '/features/generation/core/pidGraph.ts',
   '/features/generation/core/sdxlRefinerGraph.ts',

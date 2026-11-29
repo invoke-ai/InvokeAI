@@ -316,6 +316,12 @@ const IMAGE_RECALL_CONTRACT = {
       'single-reference layout, so it does not reproduce the Edit run.',
   },
 
+  edit_mask_image_name: {
+    consumed:
+      'With an Edit `generation_mode`, Recall All and Remix restore it as the area the next Edit step may change, while ' +
+      'that step continues from the source. Recall into Generate ignores it: Generate has no masked edit.',
+  },
+
   // Upscale.
   creativity: { ignored: UPSCALE_SETTING },
   structure: { ignored: UPSCALE_SETTING },
@@ -547,6 +553,9 @@ const editCase = ({ label, model, settings }: SettingsFixture, baseline: Generat
   const extra = { height: 256, image_name: 'edit-reference.png', width: 256 };
   const compilation = compiled(caseLabel, () =>
     compileEditGraph({
+      // Masked, so the record carries the mask key too. Not FLUX.2: a masked FLUX.2 step records the Euler it samples
+      // with, which would leave its scheduler recall untested.
+      mask: model.base === 'flux2' ? null : { ...size, image_name: 'edit-mask.png' },
       model: model as MainModelConfig,
       projectSettings: PROJECT_SETTINGS,
       referenceImages: [extra],

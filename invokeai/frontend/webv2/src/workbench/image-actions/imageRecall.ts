@@ -1403,6 +1403,10 @@ export const getEditRecallSourceName = (metadata: unknown): string | null => {
   return mode !== null && EDIT_GENERATION_MODES.has(mode) ? getString(metadata, 'edit_source_image_name') : null;
 };
 
+/** The area an Edit workspace step was limited to; null for a step over the whole image and for other records. */
+export const getEditRecallMaskName = (metadata: unknown): string | null =>
+  getEditRecallSourceName(metadata) === null ? null : getString(metadata, 'edit_mask_image_name');
+
 export const getImageRecallCapabilities = ({
   currentValues,
   image,

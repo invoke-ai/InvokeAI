@@ -31,6 +31,8 @@ export interface EditTreeNode {
   settings: Record<string, unknown>;
   /** The references beside the parent's image, in order. */
   referenceImages: EditTreeReference[];
+  /** The area of the parent's image the step was limited to (white = keep, black = change); absent for the whole image. */
+  mask?: EditTreeReference;
   seed: number;
   width: number;
   height: number;
@@ -64,6 +66,8 @@ export interface EditStepInput {
   instruction: string;
   settings: Record<string, unknown>;
   referenceImages: { imageName: string }[];
+  /** Shared by every variant of the step. */
+  mask?: { imageName: string };
   width: number;
   height: number;
   createdAt: string;
@@ -93,6 +97,9 @@ const STATUSES: ReadonlySet<unknown> = new Set<EditNodeStatus>([
   'deleted',
 ]);
 
+const isReference = (value: unknown): value is EditTreeReference =>
+  isRecord(value) && isNonEmptyString(value.imageName);
+
 const parseNode = (candidate: unknown): EditTreeNode | null => {
   if (
     !isRecord(candidate) ||
@@ -104,7 +111,8 @@ const parseNode = (candidate: unknown): EditTreeNode | null => {
     typeof candidate.instruction !== 'string' ||
     !isRecord(candidate.settings) ||
     !Array.isArray(candidate.referenceImages) ||
-    !candidate.referenceImages.every((reference) => isRecord(reference) && isNonEmptyString(reference.imageName)) ||
+    !candidate.referenceImages.every(isReference) ||
+    !(candidate.mask === undefined || isReference(candidate.mask)) ||
     typeof candidate.seed !== 'number' ||
     !Number.isSafeInteger(candidate.seed) ||
     !isPositiveInteger(candidate.width) ||
@@ -300,6 +308,7 @@ export const addEditStep = (tree: ProjectEditTree, parentId: string, step: EditS
         id,
         imageName: null,
         instruction: step.instruction,
+        ...(step.mask === undefined ? {} : { mask: step.mask }),
         parentId,
         ...(step.origin === undefined ? {} : { origin: step.origin }),
         referenceImages: step.referenceImages,
@@ -413,7 +422,7 @@ export const getEditActivePath = (tree: ProjectEditTree): EditTreeNode[] => {
 export const findEditNodeByImageName = (tree: ProjectEditTree, imageName: string): EditTreeNode | undefined =>
   tree.nodes.find((node) => node.imageName === imageName);
 
-/** Every image the tree names, nodes and references alike, each once. */
+/** Every image the tree names, nodes, references and masks alike, each once. */
 export const listEditImageNames = (tree: ProjectEditTree): string[] => {
   const names = new Set<string>();
 
@@ -423,6 +432,9 @@ export const listEditImageNames = (tree: ProjectEditTree): string[] => {
     }
     for (const reference of node.referenceImages) {
       names.add(reference.imageName);
+    }
+    if (node.mask) {
+      names.add(node.mask.imageName);
     }
   }
 

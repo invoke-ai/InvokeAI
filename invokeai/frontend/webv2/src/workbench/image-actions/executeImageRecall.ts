@@ -43,6 +43,7 @@ import type { EditRecallInput, EditRecallOutcome } from './editRecall';
 
 import {
   buildImageRecallSettings,
+  getEditRecallMaskName,
   getEditRecallSourceName,
   getImageRecallMessage,
   readMetadataReferenceImages,
@@ -409,12 +410,17 @@ export const executeImageRecall = async ({
     // Checked against the record, not the built list, so it precedes the snapshot.
     const referenceRecord = kind === 'all' || kind === 'remix' ? readMetadataReferenceImages(metadata) : null;
     const editSourceName = editRecall ? getEditRecallSourceName(metadata) : null;
+    const editMaskName = editSourceName ? getEditRecallMaskName(metadata) : null;
     let referenceAssets = new Map<string, GalleryImage>();
     let referenceLookupFailed = false;
     try {
       referenceAssets = await resolveReferenceImages(
         // The source of an Edit step is looked up with the references, so deleted and unknown are told apart.
-        [...(referenceRecord?.names ?? []), ...(recallsModel && editSourceName ? [editSourceName] : [])],
+        [
+          ...(referenceRecord?.names ?? []),
+          ...(recallsModel && editSourceName ? [editSourceName] : []),
+          ...(recallsModel && editMaskName ? [editMaskName] : []),
+        ],
         owner.signal,
         () => isAccountScopeCurrent(owner) && (!canvasTarget || Boolean(canvasTarget.getProject()))
       );
@@ -602,8 +608,10 @@ export const executeImageRecall = async ({
     // Only a record whose model resolved goes to Edit: otherwise the settings would be the Generate panel's own.
     if (editRecall && editSourceName && (kind === 'all' || kind === 'remix') && result.fields.includes('model')) {
       const source = referenceAssets.get(editSourceName);
+      const mask = editMaskName ? referenceAssets.get(editMaskName) : undefined;
       const editOutcome = await editRecall({
         kind,
+        mask: mask ? { height: mask.height, image_name: mask.imageName, width: mask.width } : null,
         source: source ? { height: source.height, image_name: source.imageName, width: source.width } : null,
         sourceName: editSourceName,
         // The Generate panel's own references are not the step's: only what the record names, and still exists.
@@ -637,6 +645,9 @@ export const executeImageRecall = async ({
                   ? 'widgets.gallery.itemActions.recall.editSourceLookupFailed'
                   : 'widgets.gallery.itemActions.recall.editSourceMissing'
               ),
+          editMaskName && !mask && !referenceLookupFailed
+            ? t('widgets.gallery.itemActions.recall.editMaskMissing')
+            : null,
           ...skipMessages.filter(
             (message) =>
               !(referenceLookupFailed && message === t('widgets.gallery.itemActions.recall.referenceImagesPartial'))

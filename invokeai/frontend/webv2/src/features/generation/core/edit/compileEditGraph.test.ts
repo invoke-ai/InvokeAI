@@ -486,6 +486,138 @@ describe('compileEditGraph for Qwen-Image-Edit', () => {
   });
 });
 
+describe('compileEditGraph with a painted area', () => {
+  const SOURCE: ImageWithDims = { height: 512, image_name: 'source.png', width: 512 };
+  const MASK: ImageWithDims = { height: 512, image_name: 'mask.png', width: 512 };
+  const FAMILIES = [
+    { base: 'flux2', encode: 'flux2_vae_encode', shape: DEV },
+    {
+      base: 'flux3',
+      encode: 'flux2_vae_encode',
+      shape: { label: 'klein', overrides: { format: 'diffusers', variant: 'flux3_klein' } },
+    },
+    {
+      base: 'qwen-image',
+      encode: 'qwen_image_i2l',
+      shape: { label: 'edit', overrides: { format: 'diffusers', variant: 'edit' } },
+    },
+    { base: 'qwen-image-2-1', encode: 'qwen_image_2_1_i2l', shape: DIFFUSERS },
+  ] as const;
+  const compileMasked = (
+    family: (typeof FAMILIES)[number],
+    size = { height: 1024, width: 1024 },
+    mask: ImageWithDims = MASK
+  ) => {
+    const { model, settings } = satisfiedSettingsFor(family.base, family.shape);
+
+    return compileEditGraph({
+      mask,
+      model,
+      projectSettings: PROJECT,
+      referenceImages: [],
+      settings,
+      size,
+      source: SOURCE,
+    }).backendGraph;
+  };
+  const from = (graph: BackendGraphContract, nodeId: string, field: string) => edgeInto(graph, nodeId, field)?.source;
+
+  it.each(FAMILIES)(
+    '$base: pins the source outside the area and pastes the result back over it, all at the result size',
+    (family) => {
+      const graph = compileMasked(family);
+      const denoiseId = graph.edges.find((edge) => edge.destination.field === 'denoise_mask')!.destination.node_id;
+      const encode = graph.nodes[from(graph, denoiseId, 'latents')!.node_id]!;
+
+      // The source and the mask reach the model at the result's size, not their own.
+      expect(graph.nodes.edit_resize_source).toMatchObject({
+        height: 1024,
+        image: { image_name: 'source.png' },
+        width: 1024,
+      });
+      expect(graph.nodes.edit_resize_mask).toMatchObject({
+        height: 1024,
+        image: { image_name: 'mask.png' },
+        width: 1024,
+      });
+      expect(encode.type).toBe(family.encode);
+      expect(from(graph, encode.id, 'image')?.node_id).toBe('edit_resize_source');
+      expect(from(graph, denoiseId, 'denoise_mask')?.node_id).toBe('create_gradient_mask');
+      // Inside the area the denoise still starts from pure noise; the source latents only pin what is kept.
+      // Unset is the denoise nodes' default, 0.
+      expect(graph.nodes[denoiseId]?.denoising_start ?? 0).toBe(0);
+      expect(graph.nodes[denoiseId]?.add_noise).not.toBe(false);
+      expect(from(graph, 'create_gradient_mask', 'mask')?.node_id).toBe('edit_resize_mask');
+      expect(from(graph, 'create_gradient_mask', 'image')?.node_id).toBe('edit_resize_source');
+      // The saved result is the composite: the decode over the source, through the faded area.
+      expect(graph.nodes.canvas_output).toMatchObject({ is_intermediate: false, type: 'invokeai_img_blend' });
+      expect(graph.nodes.canvas_l2i?.is_intermediate).toBe(true);
+      expect(from(graph, 'canvas_output', 'layer_upper')?.node_id).toBe('canvas_l2i');
+      expect(from(graph, 'canvas_output', 'layer_base')?.node_id).toBe('edit_resize_source');
+      expect(from(graph, 'canvas_output', 'mask')?.node_id).toBe('expand_mask');
+      expect(from(graph, 'expand_mask', 'mask')).toMatchObject({
+        field: 'expanded_mask_area',
+        node_id: 'create_gradient_mask',
+      });
+      expect(from(graph, 'canvas_output', 'metadata')).toBeDefined();
+      expect(coreMetadata(graph)).toMatchObject({
+        edit_mask_image_name: 'mask.png',
+        edit_source_image_name: 'source.png',
+      });
+    }
+  );
+
+  it('uses the source and the mask as they are when the result has the source size', () => {
+    const graph = compileMasked(FAMILIES[0], { height: 512, width: 512 });
+
+    expect(graph.nodes.edit_resize_source).toBeUndefined();
+    expect(graph.nodes.create_gradient_mask).toMatchObject({
+      image: { image_name: 'source.png' },
+      mask: { image_name: 'mask.png' },
+    });
+    expect(graph.nodes.canvas_output).toMatchObject({ layer_base: { image_name: 'source.png' } });
+  });
+
+  it('refuses an area not painted at the size of the image being edited', () => {
+    expect(() => compileMasked(FAMILIES[0], undefined, { ...MASK, width: 256 })).toThrow(/does not match the image/);
+  });
+
+  it('refuses a result of another shape, which would stretch the kept area, but allows the grid rounding of the fit', () => {
+    const wide = { height: 720, image_name: 'wide.png', width: 1280 };
+    const { model, settings } = satisfiedSettingsFor('flux2', DEV);
+    const compileWide = (size: { width: number; height: number }) =>
+      compileEditGraph({
+        mask: { ...wide, image_name: 'mask.png' },
+        model,
+        projectSettings: PROJECT,
+        referenceImages: [],
+        settings,
+        size,
+        source: wide,
+      });
+
+    expect(() => compileWide({ height: 1024, width: 1024 })).toThrow(/keeps the shape of the image being edited/);
+    expect(() => compileWide(fitToOptimalArea(wide, model))).not.toThrow();
+  });
+
+  it('records the Euler sampling a masked FLUX.2 step runs, whatever scheduler is chosen', () => {
+    const { model, settings } = satisfiedSettingsFor('flux2', DEV);
+    const compileWith = (mask: ImageWithDims | null) =>
+      compileEditGraph({
+        mask,
+        model,
+        projectSettings: PROJECT,
+        referenceImages: [],
+        settings: { ...settings, scheduler: 'heun' },
+        size: { height: 1024, width: 1024 },
+        source: SOURCE,
+      }).backendGraph;
+
+    expect(coreMetadata(compileWith(MASK)).scheduler).toBe('euler');
+    expect(coreMetadata(compileWith(null)).scheduler).toBe('heun');
+  });
+});
+
 describe('fitToOptimalArea', () => {
   const model = { base: 'flux2', type: 'main' as const, variant: 'dev' };
   const { grid, optimal } = getGenerationDimensions(model);
