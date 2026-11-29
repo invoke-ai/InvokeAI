@@ -32,7 +32,7 @@ from typing import Callable, Iterable, Iterator
 import psutil
 import torch
 
-from invokeai.backend.util.devices import TorchDevice, _host_memory_available
+from invokeai.backend.util.devices import TorchDevice, _host_memory_available, device_is_integrated_cuda
 from invokeai.backend.util.logging import InvokeAILogger
 
 logger = InvokeAILogger.get_logger(__name__)
@@ -429,13 +429,17 @@ class PinnedStorageRegistry:
 
     def update(self, holder: PinHolder, storages: Iterable[torch.UntypedStorage], register_new: bool = True) -> None:
         """Mark ``holder`` active and streaming exactly ``storages``, and register those it does not hold yet, as far
-        as they fit under the hard cap and current host-memory headroom. What it holds beyond them stays registered,
-        reclaimable. Never raises a driver
+        as they fit under the hard cap and, on an integrated-CUDA device, the current host-memory headroom. What it
+        holds beyond them stays registered, reclaimable. Never raises a driver
         error. Registration and the first call's self-test run on ``holder.device``.
         ``register_new=False``: the lock did not plan the VRAM for the copies that would follow, so the holder
         registers and joins nothing new; it streams only what it holds already."""
         candidates = {_storage_key(s): s for s in storages if s.nbytes() > 0}
         missing: dict[_StorageKey, torch.UntypedStorage] = {}
+        # Only integrated-CUDA devices share host RAM with the GPU: on a dedicated GPU, a registration pages locks
+        # weights already in RAM, so live host headroom decides nothing there and sampling it per storage (a cgroup
+        # file walk on Linux) is pure cost.
+        integrated = device_is_integrated_cuda(holder.device)
         with self._registering():
             self._drain_deferred_locked()
             self._set_wanted_locked(holder, set(candidates), active=True)
@@ -481,18 +485,19 @@ class PinnedStorageRegistry:
                 key = _storage_key(storage)
                 if key in ready:
                     continue
-                nbytes = storage.nbytes()
-                with self._registering():
-                    if not holder.active or key not in holder.wanted:
-                        continue
-                    # The live headroom sample already reflects completed page faults. Only pending faults need a
-                    # separate commitment; subtracting `_pinned_bytes` here would charge registered pages twice.
-                    host_room = _host_memory_available() - self._host_reserved_bytes
-                    if nbytes > host_room:
-                        self._log_headroom()
-                        continue
-                    self._host_reserved_bytes += nbytes
-                    reserved[key] = nbytes
+                if integrated:
+                    nbytes = storage.nbytes()
+                    with self._registering():
+                        if not holder.active or key not in holder.wanted:
+                            continue
+                        # The live headroom sample already reflects completed page faults. Only pending faults need a
+                        # separate commitment; subtracting `_pinned_bytes` here would charge registered pages twice.
+                        host_room = _host_memory_available() - self._host_reserved_bytes
+                        if nbytes > host_room:
+                            self._log_headroom()
+                            continue
+                        self._host_reserved_bytes += nbytes
+                        reserved[key] = nbytes
                 try:
                     _fault_in(storage)
                 except BaseException:
@@ -509,7 +514,7 @@ class PinnedStorageRegistry:
                         release_reserved(key, locked=True)
                         continue  # Released or marked idle meanwhile.
                     try:
-                        if key not in self._entries and not storage.is_pinned():
+                        if integrated and key not in self._entries and not storage.is_pinned():
                             nbytes = storage.nbytes()
                             host_room = _host_memory_available() - self._host_reserved_bytes + reserved.get(key, 0)
                             if nbytes > host_room:

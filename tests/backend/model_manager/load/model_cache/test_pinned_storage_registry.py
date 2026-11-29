@@ -619,10 +619,47 @@ def test_an_unwant_of_an_already_reclaimable_storage_counts_its_bytes_once(fake_
     registry.release(holder)
 
 
+def test_a_dedicated_cuda_holder_never_samples_host_memory(fake_streaming, monkeypatch: pytest.MonkeyPatch):
+    """Dedicated GPUs have their own VRAM; a streaming registration only pages-lock RAM that already exists, so
+    live host headroom decides nothing there. Main sampled nothing on them: the pin decision must not depend on it."""
+    registry, _ = fake_streaming
+    monkeypatch.setattr(weight_streaming, "device_is_integrated_cuda", lambda _device: False)
+    samples = 0
+
+    def sample() -> int:
+        nonlocal samples
+        samples += 1
+        return 0  # would refuse every storage if consulted
+
+    monkeypatch.setattr(weight_streaming, "_host_memory_available", sample)
+    storage = _storage()
+    holder = PinHolder(CUDA0)
+
+    registry.update(holder, [storage])
+
+    assert samples == 0, "the pin-decision path sampled host memory on a dedicated device"
+    assert registry.is_registered(storage)
+    registry.release(holder)
+
+
+def test_an_integrated_cuda_holder_still_refuses_without_host_headroom(fake_streaming, monkeypatch: pytest.MonkeyPatch):
+    registry, _ = fake_streaming
+    monkeypatch.setattr(weight_streaming, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: 0)
+    storage = _storage()
+    holder = PinHolder(CUDA0)
+
+    registry.update(holder, [storage])
+
+    assert not registry.is_registered(storage)
+    registry.release(holder)
+
+
 def test_low_live_host_headroom_leaves_storage_pageable(fake_streaming, monkeypatch: pytest.MonkeyPatch):
     registry, _ = fake_streaming
     storage = _storage()
     faulted: list[torch.UntypedStorage] = []
+    monkeypatch.setattr(weight_streaming, "device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: MB - 1)
     monkeypatch.setattr(weight_streaming, "_fault_in", faulted.append)
     holder = PinHolder(CUDA0)
@@ -638,6 +675,7 @@ def test_live_headroom_is_rechecked_before_each_storage(fake_streaming, monkeypa
     registry, _ = fake_streaming
     first, second = _storage(), _storage()
     faulted: list[torch.UntypedStorage] = []
+    monkeypatch.setattr(weight_streaming, "device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: MB)
     monkeypatch.setattr(weight_streaming, "_fault_in", faulted.append)
     holder = PinHolder(CUDA0)
@@ -655,6 +693,7 @@ def test_headroom_is_checked_again_before_registration(fake_streaming, monkeypat
     storage = _storage()
     available = iter((MB, 0))
     faulted: list[torch.UntypedStorage] = []
+    monkeypatch.setattr(weight_streaming, "device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: next(available))
     monkeypatch.setattr(weight_streaming, "_fault_in", faulted.append)
     holder = PinHolder(CUDA0)
@@ -680,6 +719,7 @@ def test_registration_headroom_is_cumulative(fake_streaming, monkeypatch: pytest
         if len(faulted) == 2:
             phase[0] = "register"
 
+    monkeypatch.setattr(weight_streaming, "device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(weight_streaming, "_host_memory_available", available)
     monkeypatch.setattr(weight_streaming, "_fault_in", fault_in)
     holder = PinHolder(CUDA0)
@@ -696,6 +736,7 @@ def test_live_headroom_is_shared_across_updates(fake_streaming, monkeypatch: pyt
     registry, _ = fake_streaming
     first, second = _storage(), _storage()
     available = iter((2 * MB, int(1.5 * MB), int(1.5 * MB)))
+    monkeypatch.setattr(weight_streaming, "device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: next(available, int(1.5 * MB)))
     first_holder, second_holder = PinHolder(CUDA0), PinHolder(CUDA0)
 
@@ -712,6 +753,7 @@ def test_pending_pin_reservation_is_visible_to_host_admission(fake_streaming, mo
     registry, _ = fake_streaming
     storage = _storage()
     entered, proceed = threading.Event(), threading.Event()
+    monkeypatch.setattr(weight_streaming, "device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: 2 * MB)
 
     def fault_in(_storage: torch.UntypedStorage) -> None:
@@ -755,6 +797,7 @@ def test_registration_headroom_failure_releases_reservation(fake_streaming, monk
             return MB
         raise RuntimeError("headroom probe failed")
 
+    monkeypatch.setattr(weight_streaming, "device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(weight_streaming, "_host_memory_available", available)
     monkeypatch.setattr(weight_streaming, "_fault_in", lambda storage: None)
     holder = PinHolder(CUDA0)
@@ -777,6 +820,7 @@ def test_second_fault_failure_releases_all_reservations_for_retry(fake_streaming
         if storage is second:
             raise RuntimeError("fault failed")
 
+    monkeypatch.setattr(weight_streaming, "device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: 2 * MB)
     monkeypatch.setattr(weight_streaming, "_fault_in", fault_in)
     holder = PinHolder(CUDA0)
@@ -800,6 +844,7 @@ def test_registration_failure_releases_other_reserved_storages(fake_streaming, m
     first, second, third = _storage(), _storage(), _storage()
     original_register = registry._register_locked
 
+    monkeypatch.setattr(weight_streaming, "device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: 3 * MB)
     monkeypatch.setattr(weight_streaming, "_fault_in", lambda storage: None)
 
@@ -839,6 +884,7 @@ def test_drain_failure_after_reservation_releases_headroom(fake_streaming, monke
         if drain_calls == 2:
             raise RuntimeError("deferred drain failed")
 
+    monkeypatch.setattr(weight_streaming, "device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: MB)
     monkeypatch.setattr(registry, "drain_deferred", drain_failure)
     monkeypatch.setattr(weight_streaming, "_fault_in", lambda storage: None)
@@ -858,6 +904,7 @@ def test_reclaimable_pins_do_not_count_as_returned_host_headroom(fake_streaming,
     idle_holder, wanted_holder = PinHolder(CUDA0), PinHolder(CUDA0)
     registry.update(idle_holder, [idle])
     registry.idle(idle_holder)
+    monkeypatch.setattr(weight_streaming, "device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: MB - 1)
 
     registry.update(wanted_holder, [wanted])

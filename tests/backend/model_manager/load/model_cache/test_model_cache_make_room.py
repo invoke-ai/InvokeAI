@@ -224,6 +224,7 @@ def test_make_room_accounts_for_pending_weight_pin_reservation(fake_streaming, m
     monkeypatch.setattr(cache, "_release_allocator_blocks_for_reserve", lambda *_args, **_kwargs: None)
     storage = torch.empty(1 * 2**20, dtype=torch.uint8).untyped_storage()
     entered, proceed = threading.Event(), threading.Event()
+    monkeypatch.setattr(weight_streaming, "device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 2 * GB)
     monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: 2 * GB)
 
@@ -256,6 +257,7 @@ def test_make_room_samples_host_headroom_atomically_with_pin_reservation(
     monkeypatch.setattr(cache, "_release_allocator_blocks_for_reserve", lambda *_args, **_kwargs: None)
     storage = torch.empty(1 * 2**20, dtype=torch.uint8).untyped_storage()
     fault_entered, fault_proceed, update_done = threading.Event(), threading.Event(), threading.Event()
+    monkeypatch.setattr(weight_streaming, "device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(weight_streaming, "_host_memory_available", lambda: 2 * GB)
 
     def fault_in(_storage: torch.UntypedStorage) -> None:
