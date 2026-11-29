@@ -21,11 +21,13 @@ from invokeai.backend.krea2 import denoise_working_memory
 from invokeai.backend.krea2.denoise_working_memory import KREA2_DENOISE_SPEC, estimate_krea2_denoise_working_memory
 from invokeai.backend.krea2.reference_edit import reference_kv_cache_bytes
 from invokeai.backend.model_manager.load.load_default import ModelLoader
+from invokeai.backend.patches.layers.dora_layer import DoRALayer
 from invokeai.backend.patches.layers.full_layer import FullLayer
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
 from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int8ConvrotLinear
+from invokeai.backend.quantization.nvfp4 import NVFP4Linear
 from invokeai.backend.util.attention import sdpa_score_matrix_bytes
 from invokeai.backend.util.fp8 import peak_fp8_cast_transient_bytes
 from invokeai.backend.working_memory import spec as spec_module
@@ -258,6 +260,31 @@ class TestEstimate:
             )
 
 
+@pytest.fixture
+def nvfp4_dora() -> tuple[NVFP4Linear, DoRALayer]:
+    layer = NVFP4Linear(
+        torch.zeros(128, 32, dtype=torch.uint8),
+        torch.ones(128, 4, dtype=torch.float8_e4m3fn),
+        torch.ones(1),
+    )
+    dora = DoRALayer(
+        up=torch.ones(128, 4, dtype=torch.bfloat16),
+        down=torch.ones(4, 64, dtype=torch.bfloat16),
+        dora_scale=torch.ones(128, 1, dtype=torch.bfloat16),
+        alpha=None,
+        bias=None,
+        magnitude_is_out_dim=True,
+    )
+    return layer, dora
+
+
+def _attention_block(projection: torch.nn.Module) -> torch.nn.Module:
+    block = torch.nn.Module()
+    block.attn = torch.nn.Module()
+    block.attn.to_q = projection
+    return block
+
+
 class TestSidecarResidual:
     """A patch that is no `LoRALayer` costs a full residual weight per forward on a sidecar-patched layer, beside the
     re-dequantized base weight; a plain LoRA layer runs as two thin matmuls and adds only its file."""
@@ -275,6 +302,53 @@ class TestSidecarResidual:
 
         assert _terms(features)["sidecar_patch_residual"] == residual
         assert not KREA2_DENOISE_SPEC.line(features).fits
+
+    @pytest.mark.parametrize(("patch_count", "expected"), [(1, 203776), (2, 236544), (3, 269312)])
+    def test_block_dora_reserves_the_aggregation_peak(self, nvfp4_dora, patch_count: int, expected: int) -> None:
+        layer, dora = nvfp4_dora
+        model = _transformer(_attention_block(layer))
+        paths = ["transformer_blocks.0.attn.to_q", "transformer_blocks_0_attn_to_q", "transformer_blocks.0.attn.to_q"]
+        features = _features(model, image=64, text=16, loras=[_patch((key, dora)) for key in paths[:patch_count]])
+
+        # For 8,192 elements, the calibrated bf16 base plus five fp32 copies take 180,224 bytes. The widened
+        # rank-4 factors add 3,072 bytes and the base output adds 20,480. Each surviving fp32 residual is 32,768.
+        assert _terms(features)["sidecar_patch_residual"] == expected
+
+    def test_block_dora_reserves_both_outputs_at_the_residual_matmul_peak(self, nvfp4_dora) -> None:
+        layer, dora = nvfp4_dora
+        features = _features(
+            _transformer(_attention_block(layer)),
+            image=640,
+            text=16,
+            loras=[_patch(("transformer_blocks.0.attn.to_q", dora))],
+        )
+
+        # At 656 rows this phase wins: a bf16 base, fp32 accumulated residual, bf16 residual cast, and two outputs.
+        assert _terms(features)["sidecar_patch_residual"] == 128 * 64 * (2 + 4 + 2) + 2 * 656 * 128 * 2
+
+    @pytest.mark.parametrize("path", ["time_mod_proj", "text_fusion.layerwise_blocks.0.attn.to_q"])
+    def test_outer_dora_keeps_its_previous_residual_estimate(self, nvfp4_dora, path: str) -> None:
+        layer, dora = nvfp4_dora
+        text_fusion = torch.nn.Module()
+        text_fusion.layerwise_blocks = torch.nn.ModuleList([_attention_block(layer)])
+        model = _transformer(**({"time_mod_proj": layer} if path == "time_mod_proj" else {"text_fusion": text_fusion}))
+        features = _features(model, image=256, text=3072, loras=[_patch((path, dora))])
+
+        # The previous rule charges the NVFP4 dequantization transient and 6 bytes per packed element.
+        assert _terms(features)["sidecar_patch_residual"] == 33792 + 128 * 32 * 6
+
+    @pytest.mark.parametrize(("hybrid", "expected"), [(False, 0), (True, 203776)])
+    def test_resident_dense_block_dora_reserves_sidecars_only_on_a_quantized_model(
+        self, nvfp4_dora, hybrid: bool, expected: int
+    ) -> None:
+        quantized, dora = nvfp4_dora
+        dense = torch.nn.Linear(64, 128, bias=False, dtype=torch.bfloat16)
+        blocks = [_attention_block(dense), _attention_block(quantized)] if hybrid else [_attention_block(dense)]
+        features = _features(
+            _transformer(*blocks), image=64, text=16, loras=[_patch(("transformer_blocks.0.attn.to_q", dora))]
+        )
+
+        assert _terms(features)["sidecar_patch_residual"] == expected
 
     def test_a_plain_lora_layer_adds_no_residual(self) -> None:
         lora = LoRALayer(

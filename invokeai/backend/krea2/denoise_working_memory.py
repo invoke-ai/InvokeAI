@@ -127,14 +127,12 @@ The analytic terms:
   peak rose ~1.6 GiB over the unstyled one, 0.5 GiB of it the cache. Not measured against the line.
 - The LoRA patches, at their files' size: a 0.03 GiB and a 0.21 GiB bf16 file of plain LoRA layers (`LoRALayer`) on the
   sidecar-patched GGUF Q4_K_M build added 0.02 and 0.22 GiB on the RTX 4090, at 1152x1536 and at 2048 px alike.
-- The sidecar residual of the other patch types (LoKr, LoHa, DoRA, full layers and the rest that are no `LoRALayer`),
-  wherever a layer is patched as a sidecar: a quantized or fp8-stored layer, or one partial loading leaves in RAM.
-  `autocast_linear_forward_sidecar_patches` hands them to `_aggregate_patch_parameters`, which per forward copies the
-  base weight to the device and dequantizes it again, and builds the full residual weight, cast to the input's dtype,
-  beside the base output. For the largest layer such a patch targets, the layer's streamed copy (unless resident), its
-  dequantization or fp8 cast transient, and its weight's elements at float32 plus the compute dtype. Derived from the
-  code path, not measured; once, since the layers run one after another. A packed nvfp4 weight counts half its logical
-  elements, so the residual reads low there; its dequantization transient covers that in practice.
+- For DoRA sidecars on the denoise blocks' linears, the reservation uses the unpacked weight dimensions and the
+  shared DoRA workspace estimate for the base and promoted weights and factors. It also accounts for live residuals
+  on the same linear and the outputs held during aggregation and the residual matmul. Other dense sidecars, including
+  DoRA on outer layers, are estimated at one float32 and one compute-dtype copy of the stored weight's shape, plus its
+  dequantization or fp8 cast transient. Outer layers have different row counts and lifetimes from denoise block
+  linears; a phase-specific DoRA estimate for them is deferred. Only the largest layer's sidecar workspace counts.
 
 Known and not priced: on a dense bf16 or fp16 build a LoRA on a resident layer is patched directly, once, before the
 loop, which takes about 8 bytes per element of the largest patched layer (~1.7 GiB for `time_mod_proj`). It never
@@ -153,10 +151,13 @@ import torch
 
 from invokeai.backend.krea2.reference_edit import reference_kv_cache_bytes
 from invokeai.backend.patches.layer_patcher import LayerPatcher
+from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch
+from invokeai.backend.patches.layers.dora_layer import DoRALayer
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.lora_conversions.krea2_lora_constants import KREA2_LORA_TRANSFORMER_PREFIX
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
-from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
+from invokeai.backend.patches.sidecar_working_memory import _weight_workspace_bytes
+from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear, peak_dequant_transient_bytes
 from invokeai.backend.util.attention import sdpa_score_matrix_bytes
 from invokeai.backend.util.calc_tensor_size import largest_module_bytes, module_bytes
 from invokeai.backend.util.fp8 import peak_fp8_cast_transient_bytes
@@ -300,32 +301,62 @@ def _peak_layer_bytes(transformer: torch.nn.Module, dtype: torch.dtype, weights_
 
 
 def _sidecar_residual_bytes(
-    transformer: torch.nn.Module, patches: Sequence[ModelPatchRaw], dtype: torch.dtype, weights_resident: bool
+    transformer: torch.nn.Module,
+    patches: Sequence[ModelPatchRaw],
+    dtype: torch.dtype,
+    weights_resident: bool,
+    block_rows: int,
+    model_has_dequantizing_linears: bool,
 ) -> int:
-    """The largest per-forward residual a patch that is no `LoRALayer` costs on a layer patched as a sidecar (see the
-    module docstring); 0 without such a patch. Layer keys are resolved as `LayerPatcher` resolves them."""
-    peak = 0
+    """The largest per-forward workspace a module's dense sidecar patches need."""
+    targets: dict[torch.nn.Module, tuple[str, list[BaseLayerPatch]]] = {}
     for patch in patches:
         flattened = not any("." in key for key in patch.layers)
         for key, layer in patch.layers.items():
             if isinstance(layer, LoRALayer) or not key.startswith(KREA2_LORA_TRANSFORMER_PREFIX):
                 continue
             try:
-                _, module = LayerPatcher._get_submodule(
+                path, module = LayerPatcher._get_submodule(
                     transformer, key[len(KREA2_LORA_TRANSFORMER_PREFIX) :], layer_key_is_flattened=flattened
                 )
             except AttributeError:
                 continue
-            weight = getattr(module, "weight", None)
-            if not isinstance(weight, torch.Tensor):
-                continue
-            transient = _transient_bytes(module, dtype)
-            if weights_resident and not transient:
-                # A resident dense layer is patched directly: its weight changes once, not per forward.
-                continue
-            streamed = 0 if weights_resident else module_bytes(module)
-            residual = math.prod(weight.shape) * (_RESIDUAL_BYTES_PER_ELEMENT + dtype.itemsize)
-            peak = max(peak, streamed + transient + residual)
+            targets.setdefault(module, (path, []))[1].append(layer)
+
+    peak = 0
+    for module, (path, layers) in targets.items():
+        weight = getattr(module, "weight", None)
+        if not isinstance(weight, torch.Tensor):
+            continue
+        transient = _transient_bytes(module, dtype)
+        linear = module if isinstance(module, (torch.nn.Linear, DequantizingLinear)) else None
+        block_dora = (
+            [layer for layer in layers if isinstance(layer, DoRALayer)]
+            if path.startswith("transformer_blocks.") and linear is not None
+            else []
+        )
+        if weights_resident and not transient and not (block_dora and model_has_dequantizing_linears):
+            # A resident dense layer changes once, before the forward, unless quantization forces sidecar patching.
+            continue
+        streamed = 0 if weights_resident else module_bytes(module)
+        residual = transient + math.prod(weight.shape) * (_RESIDUAL_BYTES_PER_ELEMENT + dtype.itemsize)
+        if block_dora and linear is not None:
+            elements = linear.out_features * linear.in_features
+            workspace, residual_itemsize = max(_weight_workspace_bytes(layer, elements, dtype) for layer in block_dora)
+            output_bytes = block_rows * linear.out_features * dtype.itemsize
+            # The running sum and the previous patch's result can both survive into the next DoRA.
+            prior_residuals = min(len(layers) - 1, 2) * elements * residual_itemsize
+            # The base output stays live through dequantization and aggregation. The residual matmul holds both
+            # outputs beside the base, the accumulated residual and its cast (an extra copy only when dtypes differ).
+            cast_itemsize = dtype.itemsize if residual_itemsize != dtype.itemsize else 0
+            matmul_weights = elements * (dtype.itemsize + residual_itemsize + cast_itemsize)
+            residual = max(
+                residual,
+                transient + output_bytes,
+                workspace + prior_residuals + output_bytes,
+                matmul_weights + 2 * output_bytes,
+            )
+        peak = max(peak, streamed + residual)
     return peak
 
 
@@ -367,6 +398,7 @@ def estimate_krea2_denoise_working_memory(
     cached_references = reference_seq_len if cache_references else 0
     step_tokens = image_seq_len + text_seq_len + joint_references
     style_tokens = image_seq_len + style_text_seq_len if style_text_seq_len else 0
+    tokens = max(step_tokens, style_tokens, cached_references)
     score_side = max(step_tokens, style_tokens)
     if cached_references:
         area = max(step_tokens * (step_tokens + cached_references), cached_references**2)
@@ -374,13 +406,14 @@ def estimate_krea2_denoise_working_memory(
     has_attention_mask = regional_mask_bytes > 0
     blocks = cast(torch.nn.ModuleList, transformer.transformer_blocks)
     patches = [patch for patch, _ in loras]
+    model_dequant_transient = peak_dequant_transient_bytes(transformer, dtype)
     features: dict[str, FeatureValue] = {
         "image_tokens": image_seq_len,
         "text_tokens": text_seq_len,
         "style_text_tokens": style_text_seq_len,
         "reference_tokens": joint_references,
         "cached_reference_tokens": cached_references,
-        "tokens": max(step_tokens, style_tokens, cached_references),
+        "tokens": tokens,
         "dtype": dtype_name,
         "has_attention_mask": has_attention_mask,
         "cfg": cfg,
@@ -396,8 +429,10 @@ def estimate_krea2_denoise_working_memory(
         "dequant_transient_bytes": peak_dequant_transient_bytes(blocks, dtype),
         "fp8_cast_transient_bytes": peak_fp8_cast_transient_bytes(blocks, dtype),
         "peak_layer_bytes": _peak_layer_bytes(transformer, dtype, weights_resident),
-        "model_dequant_transient_bytes": peak_dequant_transient_bytes(transformer, dtype),
-        "sidecar_residual_bytes": _sidecar_residual_bytes(transformer, patches, dtype, weights_resident),
+        "model_dequant_transient_bytes": model_dequant_transient,
+        "sidecar_residual_bytes": _sidecar_residual_bytes(
+            transformer, patches, dtype, weights_resident, tokens, model_dequant_transient > 0
+        ),
         "regional_mask_bytes": regional_mask_bytes,
         "reference_kv_bytes": reference_kv_cache_bytes(
             num_layers=len(blocks),
