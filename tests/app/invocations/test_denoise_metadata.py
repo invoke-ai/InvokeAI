@@ -3529,13 +3529,13 @@ def test_extract_conditioning_metadata() -> None:
     assert res_multi["negative_prompt"] == "lowres, overexposed"
     assert res_multi["negative_prompts"] == ["lowres", "overexposed"]
 
-    # 3. All masked items fallback to pos_list[0].prompt
+    # 3. All masked items fallback to joining non-empty prompts
     pos_all_masked = [
         SimpleNamespace(prompt="masked one", mask=SimpleNamespace(tensor_name="m1")),
         SimpleNamespace(prompt="masked two", mask=SimpleNamespace(tensor_name="m2")),
     ]
     res_all_masked = extract_conditioning_metadata(pos_all_masked)
-    assert res_all_masked["positive_prompt"] == "masked one"
+    assert res_all_masked["positive_prompt"] == "masked one, masked two"
     assert res_all_masked["positive_prompts"] == ["masked one", "masked two"]
 
     # 4. Standalone submodel attributes and modifier parameters
@@ -3642,7 +3642,11 @@ def test_denoise_sdxl_refiner_metadata() -> None:
             "cfg_scale": 7.5,
             "steps": 40,
             "scheduler": "euler",
+            "denoising_start": 0.0,
+            "denoising_end": 0.8,
             "positive_prompt": "majestic lion",
+            "positive_style_prompt": "cinematic, dramatic lighting",
+            "negative_style_prompt": "oversaturated, ugly",
         }
     )
 
@@ -3653,6 +3657,7 @@ def test_denoise_sdxl_refiner_metadata() -> None:
     )
     neg_cond = SimpleNamespace(
         prompt="blur",
+        style_prompt="lowres, noisy",
         aesthetic_score=2.5,
     )
 
@@ -3681,6 +3686,11 @@ def test_denoise_sdxl_refiner_metadata() -> None:
     assert md["cfg_scale"] == 7.5
     assert md["steps"] == 40
     assert md["scheduler"] == "euler"
+    assert md["denoising_start"] == 0.0
+    assert md["denoising_end"] == 0.8
+    assert md["positive_prompt"] == "majestic lion"
+    assert md["positive_style_prompt"] == "cinematic, dramatic lighting"
+    assert md["negative_style_prompt"] == "oversaturated, ugly"
     # Refiner values recorded
     assert md["refiner_model"] == refiner_model
     assert md["refiner_cfg_scale"] == 6.0
@@ -3689,6 +3699,8 @@ def test_denoise_sdxl_refiner_metadata() -> None:
     assert md["refiner_start"] == 0.7
     assert md["refiner_positive_aesthetic_score"] == 7.0
     assert md["refiner_negative_aesthetic_score"] == 2.5
+    assert md["refiner_positive_style_prompt"] == "photorealistic"
+    assert md["refiner_negative_style_prompt"] == "lowres, noisy"
 
 
 def test_denoise_ltx2_two_stage_metadata() -> None:

@@ -1003,10 +1003,20 @@ class DenoiseLatentsInvocation(BaseInvocation, WithMetadata):
             updates.pop("cfg_scale", None)
             updates.pop("steps", None)
             updates.pop("scheduler", None)
+            updates.pop("denoising_start", None)
+            updates.pop("denoising_end", None)
             if "positive_aesthetic_score" in cond_updates:
                 updates["refiner_positive_aesthetic_score"] = cond_updates.pop("positive_aesthetic_score")
             if "negative_aesthetic_score" in cond_updates:
                 updates["refiner_negative_aesthetic_score"] = cond_updates.pop("negative_aesthetic_score")
+            if "positive_style_prompt" in cond_updates:
+                updates["refiner_positive_style_prompt"] = cond_updates.pop("positive_style_prompt")
+            if "negative_style_prompt" in cond_updates:
+                updates["refiner_negative_style_prompt"] = cond_updates.pop("negative_style_prompt")
+            if "positive_prompt" in self.metadata.root:
+                cond_updates.pop("positive_prompt", None)
+            if "negative_prompt" in self.metadata.root:
+                cond_updates.pop("negative_prompt", None)
 
         if "loras" in cond_updates and "loras" in updates:
             updates["loras"] = serialize_lora_metadata(updates.get("loras"), cond_updates.get("loras"))

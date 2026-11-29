@@ -106,6 +106,8 @@ CORE_METADATA_REGISTRY: tuple[tuple[str, MetadataType | tuple[MetadataType, ...]
     ("refiner_scheduler", T.SCHEDULER),
     ("refiner_positive_aesthetic_score", T.FLOAT),
     ("refiner_negative_aesthetic_score", T.FLOAT),
+    ("refiner_positive_style_prompt", T.STRING),
+    ("refiner_negative_style_prompt", T.STRING),
     ("refiner_start", T.FLOAT),
     ("pid_mode", T.STRING),
     ("pid_steps", T.INTEGER),

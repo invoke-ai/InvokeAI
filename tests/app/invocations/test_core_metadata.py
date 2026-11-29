@@ -94,6 +94,14 @@ def test_core_metadata_custom_label_at_index_zero_across_all_literals() -> None:
         assert len(args) == len(set(args)), f"Duplicates found in literal {lit}"
 
 
+def test_refiner_style_prompt_keys_registered_as_string_labels() -> None:
+    string_labels = set(get_args(CORE_LABELS_STRING))
+    all_labels = set(get_args(CORE_LABELS))
+    for key in ("refiner_positive_style_prompt", "refiner_negative_style_prompt"):
+        assert key in string_labels
+        assert key in all_labels
+
+
 def test_core_model_labels_parity_with_model_and_vae_literals() -> None:
     model_labels = set(get_args(CORE_LABELS_MODEL)) - {CUSTOM_LABEL}
     vae_labels = set(get_args(CORE_LABELS_VAE)) - {CUSTOM_LABEL}

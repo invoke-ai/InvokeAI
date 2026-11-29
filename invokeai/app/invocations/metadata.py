@@ -769,10 +769,9 @@ def extract_conditioning_metadata(
         if len(items) == 1:
             return prompts[0]
         unmasked = [p for item in items if _get(item, "mask") is None and (p := _get(item, "prompt")) is not None]
-        if unmasked:
-            non_empty = [p for p in unmasked if isinstance(p, str) and p.strip()]
-            return ", ".join(non_empty) if non_empty else unmasked[0]
-        return prompts[0]
+        candidates = unmasked if unmasked else prompts
+        non_empty = [p for p in candidates if isinstance(p, str) and p.strip()]
+        return ", ".join(non_empty) if non_empty else candidates[0]
 
     # Single vs. Multi-Prompt: Positive & Negative
     for prefix, items in (("positive", pos_list), ("negative", neg_list)):

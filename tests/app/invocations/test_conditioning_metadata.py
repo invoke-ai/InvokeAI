@@ -1094,7 +1094,7 @@ def test_conditioning_collection_unmasked_primary_and_raw_lists() -> None:
     ]
 
 
-def test_conditioning_collection_all_masked_falls_back_to_first() -> None:
+def test_conditioning_collection_all_masked_joins_non_empty_prompts() -> None:
     mask1 = TensorField(tensor_name="m1")
     mask2 = TensorField(tensor_name="m2")
 
@@ -1103,7 +1103,7 @@ def test_conditioning_collection_all_masked_falls_back_to_first() -> None:
 
     extracted = extract_conditioning_metadata(positive_conditioning=[pos1, pos2])
 
-    assert extracted["positive_prompt"] == "upper region: aurora borealis"
+    assert extracted["positive_prompt"] == "upper region: aurora borealis, lower region: snowy cabin"
     assert extracted["positive_prompts"] == [
         "upper region: aurora borealis",
         "lower region: snowy cabin",
@@ -1357,19 +1357,25 @@ def test_sdxl_refiner_multi_pass_denoise_metadata() -> None:
             "cfg_scale": 7.5,
             "steps": 40,
             "scheduler": "euler",
+            "denoising_start": 0.0,
+            "denoising_end": 0.8,
             "positive_prompt": "an ancient Greek temple on cliff",
             "negative_prompt": "modern buildings",
+            "positive_style_prompt": "cinematic, dramatic lighting",
+            "negative_style_prompt": "oversaturated, ugly",
         }
     )
 
     refiner_pos_cond = ConditioningField(
         conditioning_name="ref_pos",
-        prompt="an ancient Greek temple on cliff",
+        prompt="refiner specific prompt override",
+        style_prompt="painterly oil style",
         aesthetic_score=7.0,
     )
     refiner_neg_cond = ConditioningField(
         conditioning_name="ref_neg",
-        prompt="modern buildings",
+        prompt="refiner negative override",
+        style_prompt="flat lighting",
         aesthetic_score=2.5,
     )
 
@@ -1392,8 +1398,12 @@ def test_sdxl_refiner_multi_pass_denoise_metadata() -> None:
     assert md["cfg_scale"] == 7.5
     assert md["steps"] == 40
     assert md["scheduler"] == "euler"
+    assert md["denoising_start"] == 0.0
+    assert md["denoising_end"] == 0.8
     assert md["positive_prompt"] == "an ancient Greek temple on cliff"
     assert md["negative_prompt"] == "modern buildings"
+    assert md["positive_style_prompt"] == "cinematic, dramatic lighting"
+    assert md["negative_style_prompt"] == "oversaturated, ugly"
 
     # Refiner pass recorded without collision
     assert md["refiner_model"] == refiner_model
@@ -1403,6 +1413,8 @@ def test_sdxl_refiner_multi_pass_denoise_metadata() -> None:
     assert md["refiner_start"] == 0.7
     assert md["refiner_positive_aesthetic_score"] == 7.0
     assert md["refiner_negative_aesthetic_score"] == 2.5
+    assert md["refiner_positive_style_prompt"] == "painterly oil style"
+    assert md["refiner_negative_style_prompt"] == "flat lighting"
 
 
 def test_ltx2_two_stage_multi_pass_metadata() -> None:
