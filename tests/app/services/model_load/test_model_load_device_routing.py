@@ -2,6 +2,7 @@
 
 import threading
 from collections.abc import Iterator
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -123,6 +124,9 @@ def test_path_load_uses_integrated_cuda_host_admission_only(
     cache.put("idle", torch.nn.Linear(1, 1))
     cache._execution_device = torch.device(device)
     cache._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
+    # Hermetic ceiling: on a worker that ran real-CUDA tests first, allocator blocks make the request
+    # plausibly satisfiable by eviction (by design) and the up-front refusal would not fire.
+    cache._get_reclaimable_allocator_bytes = lambda: 0  # type: ignore[method-assign]
     host_available = MagicMock(return_value=0)
     monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
     monkeypatch.setattr(model_cache_module, "_host_memory_available", host_available)
@@ -134,6 +138,9 @@ def test_path_load_uses_integrated_cuda_host_admission_only(
             with pytest.raises(MemoryError, match="host memory"):
                 service.load_model_from_path(checkpoint, loader=loader)
             loader.assert_not_called()
+            # The refusal is decided up front (T-02's ceiling): a load that could never fit must not
+            # have destroyed the idle cache first.
+            assert "idle" in cache._cached_models
         else:
             loaded = service.load_model_from_path(checkpoint, loader=loader)
             loader.assert_called_once_with(checkpoint)
@@ -141,5 +148,64 @@ def test_path_load_uses_integrated_cuda_host_admission_only(
             if loaded._first_use_claim is not None:
                 loaded._first_use_claim.release()
             host_available.assert_not_called()
+    finally:
+        cache.shutdown()
+
+
+def _one_mebibyte_model() -> torch.nn.Module:
+    """float32 weights only: exactly 1 MiB, so the cap arithmetic below is exact."""
+    return torch.nn.Linear(1024**2 // 4, 1, bias=False)
+
+
+@pytest.mark.parametrize("construction_fails", [False, True])
+def test_path_load_defers_cap_eviction_to_put_even_when_the_file_exceeds_the_remaining_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, construction_fails: bool
+) -> None:
+    """Admission sizes the file, but only for host headroom: on a device whose cache cap is its own
+    budget, eviction stays inside `put()`, sized by the model that was actually built. A 2 MiB file
+    that builds a 1 MiB model must not evict an idle 1 MiB model from a 4.5 MiB cap holding three -
+    and a construction that then fails must not have evicted anything either."""
+    from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+    from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+
+    mib = 1024**2
+    checkpoint = tmp_path / "weights.safetensors"
+    checkpoint.write_bytes(b"\x00" * (2 * mib))
+    cache = ModelCache(
+        execution_device_working_mem_gb=1,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        max_ram_cache_size_gb=64,
+        execution_device="cpu",
+        storage_device="cpu",
+        shared_cpu_weights=None,
+        logger=MagicMock(),
+    )
+    cache._logger.logger.getEffectiveLevel.return_value = 20
+    cache._ram_cache_size_bytes = 4 * mib + mib // 2
+    idle_keys = {"idle_a", "idle_b", "idle_c"}
+    for key in sorted(idle_keys):
+        cache.put(key, _one_mebibyte_model())
+    cache._execution_device = torch.device("cuda:1")
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
+    service = ModelLoadService(app_config=InvokeAIAppConfig(), ram_cache=cache)
+
+    def loader(path: Path) -> object:
+        # Admission has already run by the time the loader is called, so this is where a
+        # pre-construction eviction would show up.
+        assert set(cache._cached_models) == idle_keys
+        if construction_fails:
+            raise RuntimeError("construction failed")
+        return _one_mebibyte_model()
+
+    try:
+        if construction_fails:
+            with pytest.raises(RuntimeError, match="construction failed"):
+                service.load_model_from_path(checkpoint, loader=loader)
+        else:
+            loaded = service.load_model_from_path(checkpoint, loader=loader)
+            if loaded._first_use_claim is not None:
+                loaded._first_use_claim.release()
+        assert idle_keys <= set(cache._cached_models)
     finally:
         cache.shutdown()

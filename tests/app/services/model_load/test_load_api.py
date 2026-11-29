@@ -107,7 +107,8 @@ def test_load_from_path_refuses_before_loader_when_host_headroom_is_insufficient
         mock_context.models.load_local_model(model_path, loader)
 
     loader.assert_not_called()
-    make_room.assert_called_once_with(expected_size)
+    # The estimate is a host-admission request, not a cache-cap request: cap eviction stays in put().
+    make_room.assert_called_once_with(0, host_bytes_needed=expected_size)
 
 
 def test_load_from_path_cache_hit_does_not_admit(

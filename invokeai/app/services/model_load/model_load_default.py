@@ -31,6 +31,7 @@ from invokeai.backend.model_manager.load.model_util import calc_model_size_by_fs
 from invokeai.backend.model_manager.taxonomy import AnyModel, SubModelType
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
+from invokeai.backend.util.ram import require_ram_headroom
 
 
 @dataclass
@@ -411,12 +412,12 @@ class ModelLoadService(ModelLoadServiceBase):
                 )
             except IndexError:
                 pass
-            ram_admission = ram_cache.make_room(_estimate_path_size(model_path))
-            if getattr(ram_admission, "ram_headroom_satisfied", True) is False:
-                raise MemoryError(
-                    f"Insufficient host memory to construct model '{cache_key}'; "
-                    "close other applications or load a smaller model."
-                )
+            # Host admission only. The file size is a construction estimate, not a cache-cap request:
+            # sized here, a large file would evict idle models that the smaller built model never
+            # needed room for (and would still evict when construction then fails), so cap eviction
+            # stays in put(), sized by the model that was actually built.
+            path_bytes = _estimate_path_size(model_path)
+            require_ram_headroom(ram_cache.make_room(0, host_bytes_needed=path_bytes), path_bytes)
             raw_model = loader(model_path)
             # The admission claim shields the record until this retrieval's own claim takes over
             # (see ModelCache.put), so nothing can evict the model still held in raw_model here.
