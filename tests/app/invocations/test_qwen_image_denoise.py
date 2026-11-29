@@ -1,7 +1,7 @@
 """Tests for the Qwen Image denoise invocation."""
 
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,6 +11,7 @@ from diffusers.schedulers.scheduling_flow_match_euler_discrete import FlowMatchE
 
 from invokeai.app.invocations.qwen_image import qwen_image_denoise
 from invokeai.app.invocations.qwen_image.qwen_image_denoise import QwenImageDenoiseInvocation
+from invokeai.backend.model_manager.taxonomy import ModelFormat
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     QwenImageConditioningInfo,
@@ -387,3 +388,135 @@ def test_the_first_preview_is_sent_inside_the_transformer_lock(monkeypatch, tmp_
         node._run_diffusion(context)
 
     assert events == ["lock", "preview", "unlock"]
+
+
+class _GuidanceTransformer(torch.nn.Module):
+    """Stands in for `QwenImageTransformer2DModel` (the class the node checks it against is replaced by it): the
+    config the node reads, and a forward that answers the positive prompt with `cond` and the negative one with
+    `uncond`, told apart by the value the prompt embeddings are filled with."""
+
+    config = SimpleNamespace(patch_size=2, out_channels=16)
+
+    def __init__(self, cond: torch.Tensor, uncond: torch.Tensor) -> None:
+        super().__init__()
+        self.cond, self.uncond = cond, uncond
+        self.forwards = 0
+
+    def forward(self, hidden_states: torch.Tensor, encoder_hidden_states: torch.Tensor, **_kwargs):
+        self.forwards += 1
+        answer = self.cond if encoder_hidden_states[0, 0, 0] == 1 else self.uncond
+        return (answer.to(hidden_states.dtype),)
+
+
+def _guided_step(
+    monkeypatch, tmp_path: Path, cond: torch.Tensor, uncond: torch.Tensor, **fields
+) -> tuple[torch.Tensor, int]:
+    """Run one denoise step on a 64 x 64 frame (16 tokens of 64 features) and return the prediction the Euler step
+    took, and the number of transformer forwards. Half of a two-step schedule is one step (a single-step schedule has
+    no terminal shift to stretch), so the result is the initial noise plus the sigma interval times the prediction."""
+    original_set_timesteps = FlowMatchEulerDiscreteScheduler.set_timesteps
+    schedules: list[torch.Tensor] = []
+
+    def recording_set_timesteps(self, *args, **kwargs) -> None:
+        original_set_timesteps(self, *args, **kwargs)
+        schedules.append(self.sigmas.clone())
+
+    monkeypatch.setattr(FlowMatchEulerDiscreteScheduler, "set_timesteps", recording_set_timesteps)
+    monkeypatch.setattr(qwen_image_denoise.TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
+    monkeypatch.setattr(qwen_image_denoise, "QwenImageTransformer2DModel", _GuidanceTransformer)
+    transformer = _GuidanceTransformer(cond, uncond)
+    context = SimpleNamespace(
+        models=SimpleNamespace(
+            load=lambda _identifier: SimpleNamespace(
+                model=transformer, model_on_device=lambda **_kwargs: nullcontext((None, transformer))
+            ),
+            get_config=lambda _identifier: SimpleNamespace(format=ModelFormat.Checkpoint),
+            get_absolute_path=lambda _config: tmp_path / "qwen_image.safetensors",
+        ),
+        conditioning=SimpleNamespace(
+            load=lambda name: ConditioningFieldData(
+                conditionings=[
+                    QwenImageConditioningInfo(prompt_embeds=torch.full((1, 4, 8), 1.0 if name == "pos" else 2.0))
+                ]
+            )
+        ),
+        util=SimpleNamespace(sd_step_callback=lambda *_args: None),
+    )
+    node_fields = {
+        "latents": None,
+        "reference_latents": None,
+        "denoise_mask": None,
+        "denoising_start": 0.0,
+        "denoising_end": 0.5,
+        "transformer": SimpleNamespace(transformer=SimpleNamespace(), loras=[]),
+        "positive_conditioning": SimpleNamespace(conditioning_name="pos"),
+        "negative_conditioning": SimpleNamespace(conditioning_name="neg"),
+        "cfg_scale": 4.0,
+        "width": 64,
+        "height": 64,
+        "steps": 2,
+        "seed": 0,
+        "shift": None,
+    }
+    node_fields.update(fields)
+    node = QwenImageDenoiseInvocation.model_construct(**node_fields)
+    noise = node._get_noise(
+        batch_size=1,
+        num_channels_latents=16,
+        height=64,
+        width=64,
+        dtype=torch.bfloat16,
+        device=torch.device("cpu"),
+        seed=0,
+    )
+    noise = QwenImageDenoiseInvocation._pack_latents(noise, 1, 16, 8, 8).float()
+
+    result = node._run_diffusion(context)
+
+    result = QwenImageDenoiseInvocation._pack_latents(result.squeeze(2), 1, 16, 8, 8).float()
+    dt = (schedules[0][1] - schedules[0][0]).item()
+    return (result - noise) / dt, transformer.forwards
+
+
+def _cond_and_uncond() -> tuple[torch.Tensor, torch.Tensor]:
+    generator = torch.Generator().manual_seed(7)
+    # Unequal per-token magnitudes, so a rescale along the wrong axis cannot match the per-token one.
+    scales = torch.linspace(0.5, 3.0, 16).view(1, 16, 1)
+    return torch.randn(1, 16, 64, generator=generator) * scales, torch.randn(1, 16, 64, generator=generator)
+
+
+def test_cfg_normalize_rescales_each_guided_token_to_the_conditional_norm(monkeypatch, tmp_path) -> None:
+    cond, uncond = _cond_and_uncond()
+
+    prediction, _ = _guided_step(monkeypatch, tmp_path, cond, uncond, cfg_normalize=True)
+
+    guided = uncond.double() + 4.0 * (cond.double() - uncond.double())
+    expected = guided * (cond.double().norm(dim=-1, keepdim=True) / guided.norm(dim=-1, keepdim=True))
+    torch.testing.assert_close(prediction.double(), expected, rtol=5e-2, atol=0.1)
+    # Fixture sanity: the guidance inflates every token, so the rescale has something to undo.
+    assert guided.norm(dim=-1).gt(1.5 * cond.double().norm(dim=-1)).all()
+
+
+def test_cfg_is_not_rescaled_unless_cfg_normalize_is_set(monkeypatch, tmp_path) -> None:
+    cond, uncond = _cond_and_uncond()
+
+    prediction, _ = _guided_step(monkeypatch, tmp_path, cond, uncond)
+
+    expected = uncond.double() + 4.0 * (cond.double() - uncond.double())
+    torch.testing.assert_close(prediction.double(), expected, rtol=5e-2, atol=0.1)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"cfg_scale": 1.0}, {"negative_conditioning": None}],
+    ids=["scale-not-above-one", "no-negative-conditioning"],
+)
+def test_cfg_needs_a_scale_above_one_and_a_negative_prompt_with_or_without_cfg_normalize(
+    monkeypatch, tmp_path, fields
+) -> None:
+    cond, uncond = _cond_and_uncond()
+
+    prediction, forwards = _guided_step(monkeypatch, tmp_path, cond, uncond, cfg_normalize=True, **fields)
+
+    assert forwards == 1
+    torch.testing.assert_close(prediction.double(), cond.double(), rtol=5e-2, atol=0.1)

@@ -182,6 +182,7 @@ CORE_METADATA_REGISTRY: tuple[tuple[str, MetadataType | tuple[MetadataType, ...]
     ("moss_image_uncond_skip_layers", T.INTEGER),
     # Qwen Image
     ("qwen_image_2_1_prefix_kv_cache", T.BOOLEAN),
+    ("qwen_image_cfg_normalize", T.BOOLEAN),
     ("qwen_image_component_source", T.MODEL),
     ("qwen_image_quantization", T.STRING),
     ("qwen_image_qwen_vl_encoder", T.MODEL),

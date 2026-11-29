@@ -750,6 +750,10 @@ def test_ernie_ideogram4_krea2_qwen_denoise_build_metadata() -> None:
     assert len(qwen_md["controlnets"]) == 1
     assert qwen_md["seed"] == 88
     assert qwen_node.model_copy(update={"shift": None})._build_metadata().root["qwen_image_shift"] == "auto"
+    assert qwen_md["qwen_image_cfg_normalize"] is False
+    assert (
+        qwen_node.model_copy(update={"cfg_normalize": True})._build_metadata().root["qwen_image_cfg_normalize"] is True
+    )
 
     qwen21_node = QwenImage21DenoiseInvocation.model_construct(
         transformer=TransformerField(transformer=tf_id, loras=[LoRAField(lora=lora_1, weight=0.9)]),
