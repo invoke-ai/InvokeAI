@@ -505,21 +505,27 @@ export const isSupportedGenerateModel = <T extends { base: string; type: string 
   (model.type === 'main' && isSupportedGenerateBase(model.base)) ||
   (model.type === 'external_image_generator' && model.base === 'external');
 
+/** Wan I2V-A14B denoises only from a reference frame, which Generate has no input for. */
+const needsReferenceFrame = (model: ModelConfig): boolean => model.base === 'wan' && model.variant === 'i2v_a14b';
+
 /** Unconditional Ideogram branches stay resolvable but unselectable; Wan's other expert can span the schedule. */
 export const isGenerateModelSelectable = <T extends ModelConfig>(model: T): model is T & GenerateModelConfig =>
   isSupportedGenerateModel(model) && !isIdeogram4UnconditionalBranch(model);
 
 /**
  * The model a fresh project starts on, or the Generate form falls back to when none is chosen: the first one Generate
- * can select as a main model (so no standalone Ideogram 4 branch) whose files are present, else the first. Where a
- * model is stored or chosen, that one stays.
+ * can select as a main model (so no standalone Ideogram 4 branch) whose files are present, preferring one that can run
+ * without a reference frame, else the first. Where a model is stored or chosen, that one stays: an I2V model stays
+ * selectable and is blocked with a readiness issue, so a saved selection is never swapped silently.
  */
 export const pickFallbackGenerateModel = <T extends ModelConfig>(
   models: readonly T[]
 ): (T & GenerateModelConfig) | undefined => {
   const selectable = models.filter(isGenerateModelSelectable);
 
-  return selectable.find((model) => !model.is_missing) ?? selectable[0];
+  const present = selectable.filter((model) => !model.is_missing);
+
+  return present.find((model) => !needsReferenceFrame(model)) ?? present[0] ?? selectable[0];
 };
 
 export const getPromptHistoryRecallPatch = ({
@@ -3523,6 +3529,17 @@ const getModelFamilyValidationIssues = (model: MainModelConfig, settings: Genera
       createUntranslatedGenerationIssue(
         'FLUX.3 Klein samples without CFG. Set CFG Scale to 1, or use FLUX.3 Klein Base for CFG.',
         { field: 'cfgScale', section: 'render' }
+      )
+    );
+  }
+
+  // The I2V-A14B transformer needs a reference-frame condition, which the Generate graph has no input for.
+  if (needsReferenceFrame(model)) {
+    issues.push(
+      createUntranslatedGenerationIssue(
+        'Wan 2.2 I2V models need a reference frame. Pick a T2V or TI2V model, or use the Video panel or the ' +
+          'Image to Image - Wan 2.2 workflow.',
+        MODEL_TARGET
       )
     );
   }
