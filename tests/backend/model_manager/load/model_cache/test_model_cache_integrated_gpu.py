@@ -1363,6 +1363,33 @@ def test_integrated_cuda_public_offload_waits_for_admission(mock_logger: MagicMo
 
 
 @pytest.mark.parametrize("integrated_cuda", [False, True], ids=["dedicated", "integrated"])
+def test_cuda_device_allocation_lock_acquires_only_on_integrated_cuda(monkeypatch, integrated_cuda: bool):
+    """A dedicated device's VRAM is not the host pool, so the guard must yield without locking there (as main does);
+    on an integrated device the same guard still serializes against the pool-wide admission lock."""
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
+    entered = threading.Event()
+    owns_admission_lock: list[bool] = []
+
+    def guarded() -> None:
+        with cuda_device_allocation_lock(torch.device("cuda:0")):
+            owns_admission_lock.append(model_cache_module._INTEGRATED_CUDA_ADMISSION_LOCK._is_owned())
+            entered.set()
+
+    thread = threading.Thread(target=guarded)
+    try:
+        with cuda_device_allocation_lock(torch.device("cuda:0")):
+            thread.start()
+            # Dedicated: the worker enters while this thread is inside its own guard. Integrated: it waits.
+            assert entered.wait(timeout=0.5) is (not integrated_cuda)
+        thread.join(timeout=5)
+    finally:
+        if thread.ident is not None:
+            thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert owns_admission_lock == [integrated_cuda]
+
+
+@pytest.mark.parametrize("integrated_cuda", [False, True], ids=["dedicated", "integrated"])
 def test_cuda_device_allocation_lock_scope_matches_memory_topology(monkeypatch, integrated_cuda: bool):
     monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
     acquired = threading.Event()

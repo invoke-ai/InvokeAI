@@ -14,7 +14,7 @@ from invokeai.backend.architectures import LatentSpace, resolve_latent_space
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.tiny_autoencoder import named_tiny_autoencoder_space
 from invokeai.backend.model_manager.load.load_base import LoadedModel
-from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, cuda_device_allocation_lock
+from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
 from invokeai.backend.model_manager.starter_models import STARTER_MODELS, StarterModel
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
 from invokeai.backend.tiny_autoencoder.decoder import TinyAutoencoderDecoder
@@ -268,8 +268,7 @@ class TinyAutoencoderPreviews:
             return True
         ram_cache = self._services.model_manager.load.ram_cache
         with MODEL_LOAD_LOCK.read_lock():
-            with cuda_device_allocation_lock(loaded.compute_device):
-                available = ram_cache.make_room_in_vram(missing, working_mem_bytes=working_mem_bytes)
+            available = ram_cache.make_room_in_vram(missing, working_mem_bytes=working_mem_bytes)
         return available >= missing
 
     def _report_missing(self, base_model: BaseModelType, space: LatentSpace) -> None:

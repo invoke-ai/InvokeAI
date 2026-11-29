@@ -386,8 +386,9 @@ def test_the_fit_check_offloads_under_the_model_load_read_lock_and_loads_and_loc
     assert _model_load_lock_state() is None
 
 
-def test_fit_check_and_writer_use_one_lock_order(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A preview read lock must be acquired before integrated-CUDA admission, matching model construction."""
+def test_fit_check_and_writer_use_one_lock_order() -> None:
+    """A preview read lock must be acquired before integrated-CUDA admission, matching model construction.
+    The real cache method takes admission itself (via its decorator); the fake below models that inner take."""
     admission = RLock()
     timeout = 1.0
     preview_admission_acquired = Event()
@@ -409,14 +410,12 @@ def test_fit_check_and_writer_use_one_lock_order(monkeypatch: pytest.MonkeyPatch
         finally:
             admission.release()
 
-    monkeypatch.setattr(tiny_autoencoder_previews, "cuda_device_allocation_lock", bounded_admission)
-
     loaded = _LoadedModel(_decoder(), device="cuda")
     load = _Load(loaded, vram_available=loaded.weight_bytes)
 
     def make_room(_needed: int, working_mem_bytes: int | None = None) -> int:
         assert _model_load_lock_state() == "read"
-        with tiny_autoencoder_previews.cuda_device_allocation_lock(torch.device("cuda")):
+        with bounded_admission(torch.device("cuda")):
             return loaded.weight_bytes
 
     load.ram_cache.make_room_in_vram = make_room
@@ -427,7 +426,7 @@ def test_fit_check_and_writer_use_one_lock_order(monkeypatch: pytest.MonkeyPatch
             assert preview_admission_acquired.wait(timeout=timeout), "preview did not reach admission"
             with MODEL_LOAD_LOCK.write_lock():
                 qwen_write_acquired.set()
-                with tiny_autoencoder_previews.cuda_device_allocation_lock(torch.device("cuda")):
+                with bounded_admission(torch.device("cuda")):
                     pass
         except BaseException as error:
             errors.append(error)

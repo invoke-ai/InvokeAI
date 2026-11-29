@@ -217,11 +217,10 @@ class LoadedModelWithoutConfig:
             if observed:
                 probe.lock_started(self._cache, self._cache_record)
             if offload_others:
-                # The global load lock before admission and the cache's own lock: a move to RAM loads state dicts,
-                # which must not overlap a model construction.
+                # The global load lock: a move to RAM loads state dicts, which must not overlap a model
+                # construction. Device-allocation admission is taken inside the decorated cache method.
                 with MODEL_LOAD_LOCK.read_lock():
-                    with cuda_device_allocation_lock(self.compute_device):
-                        self._cache.offload_unlocked_models_from_vram(keep_cache_keys=(self._cache_record.key,))
+                    self._cache.offload_unlocked_models_from_vram(keep_cache_keys=(self._cache_record.key,))
             self._lock_paced(working_mem_bytes)
             locked = True
             self._end_first_use_window()
@@ -372,12 +371,11 @@ class LoadedModelWithoutConfig:
         Full-load-only entries ignore the requested byte count and unload all weights.
         """
         with MODEL_LOAD_LOCK.read_lock():
-            with cuda_device_allocation_lock(self.compute_device):
-                freed = self._cache.unload_model_from_vram(
-                    self._cache_record,
-                    vram_bytes_to_free,
-                    keep_required_weights_in_vram=keep_required_weights_in_vram,
-                )
+            freed = self._cache.unload_model_from_vram(
+                self._cache_record,
+                vram_bytes_to_free,
+                keep_required_weights_in_vram=keep_required_weights_in_vram,
+            )
         self._pin_streamed_weights_of_a_trimmed_lock(freed)
         return freed
 

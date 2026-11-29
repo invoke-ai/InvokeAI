@@ -539,27 +539,19 @@ def _is_integrated_xpu(device: torch.device) -> bool:
 
 # shortcut: coordinates one process only; multi-process coordination requires a shared reservation.
 _INTEGRATED_CUDA_ADMISSION_LOCK = threading.RLock()
-_CUDA_DEVICE_ADMISSION_LOCKS: dict[int, Any] = {}
-_CUDA_DEVICE_ADMISSION_LOCKS_LOCK = threading.Lock()
 
 
 @contextmanager
 def cuda_device_allocation_lock(device: torch.device) -> Generator[None, None, None]:
-    """Serialize CUDA/ROCm allocations per device, or across an integrated CUDA memory pool."""
-    if device.type != "cuda":
-        yield
-        return
+    """Serialize allocations across an integrated CUDA device's shared memory pool.
 
-    if device_is_integrated_cuda(device):
-        lock = _INTEGRATED_CUDA_ADMISSION_LOCK
+    Dedicated CUDA/ROCm devices yield without locking: their VRAM is not the host pool, the cache lock already
+    serializes the transfers that touch it, and out-of-cache allocations on them stay unserialized, as on main.
+    """
+    if device.type == "cuda" and device_is_integrated_cuda(device):
+        with _INTEGRATED_CUDA_ADMISSION_LOCK:
+            yield
     else:
-        try:
-            device_index = device.index if device.index is not None else torch.cuda.current_device()
-        except (AssertionError, RuntimeError):
-            device_index = 0
-        with _CUDA_DEVICE_ADMISSION_LOCKS_LOCK:
-            lock = _CUDA_DEVICE_ADMISSION_LOCKS.setdefault(device_index, threading.RLock())
-    with lock:
         yield
 
 
