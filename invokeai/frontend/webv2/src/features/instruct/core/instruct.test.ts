@@ -12,6 +12,7 @@ import {
   getGenerationDimensions,
   toEditMessage,
   getInstructionEditSupport,
+  isLossyModelSwitch,
 } from '@features/generation/settings';
 import architectureCapabilitiesFixture from '@features/models/core/__fixtures__/architectureCapabilities.json';
 import { setArchitectureCapabilities } from '@features/models/core/architectureCapabilities';
@@ -31,6 +32,7 @@ import {
   INSTRUCT_PIPELINE_KEYS,
   isInstructEditModel,
   normalizeInstructValues,
+  planInstructModelSwitch,
   resolveInstructPatch,
   selectInstructModel,
   syncInstructValuesWithModels,
@@ -511,6 +513,47 @@ describe('edit bases', () => {
 
 describe('switching the Edit model', () => {
   const models = (...picked: ReturnType<typeof modelOf>[]) => picked as unknown as ModelConfig[];
+
+  it('asks before a switch that removes the chosen components, and names them, as Generate does', () => {
+    const gguf = satisfiedSettingsFor('qwen-image-2-1', GGUF_SHAPE);
+    const target = satisfiedSettingsFor('flux3', {
+      label: 'klein',
+      overrides: { format: 'diffusers', variant: 'flux3_klein' },
+    });
+    const values = normalizeInstructValues({ model: gguf.model, settings: gguf.settings });
+    const plan = planInstructModelSwitch(values, target.model, models(gguf.model, target.model));
+
+    expect(plan.changes.filter((change) => change.kind === 'removed').length).toBeGreaterThan(0);
+    expect(isLossyModelSwitch(plan)).toBe(true);
+    expect(plan.values.model).toBe(target.model);
+  });
+
+  it('switches at once when nothing is removed or reset', () => {
+    const flux2 = modelOf('flux2');
+    const flux3 = modelOf('flux3');
+    const values = normalizeInstructValues({ model: flux2, settings: getDefaultGenerateSettings(flux2) });
+
+    expect(isLossyModelSwitch(planInstructModelSwitch(values, flux3, models(flux2, flux3)))).toBe(false);
+  });
+
+  it('counts the references the new model has no room for', () => {
+    const flux3 = satisfiedSettingsFor('flux3', {
+      label: 'klein',
+      overrides: { format: 'diffusers', variant: 'flux3_klein' },
+    });
+    const qwenEdit = satisfiedSettingsFor('qwen-image', {
+      label: 'edit',
+      overrides: { format: 'diffusers', variant: 'edit' },
+    });
+    const room = getInstructionEditSupport(qwenEdit.model)!.maxReferenceImages;
+    // One more than the target takes beside the source.
+    const references = Array.from({ length: room }, (_, index) => image(`ref-${index}.png`));
+    const values = normalizeInstructValues({ model: flux3.model, references, settings: flux3.settings });
+    const plan = planInstructModelSwitch(values, qwenEdit.model, models(flux3.model, qwenEdit.model));
+
+    expect(plan.changes).toContainEqual({ count: 1, kind: 'removed', subject: 'referenceImages' });
+    expect(plan.values.references).toHaveLength(room - 1);
+  });
 
   it('gives a value still at the previous default the new default, and keeps one the user changed', () => {
     const klein = satisfiedSettingsFor('flux3', {

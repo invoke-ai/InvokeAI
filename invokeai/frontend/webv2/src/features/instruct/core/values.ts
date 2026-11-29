@@ -1,6 +1,6 @@
 import type { GenerateLora, ImageWithDims, MainModelConfig } from '@features/generation/contracts';
 import type { EditGraphSettings } from '@features/generation/editGraph';
-import type { EditBox } from '@features/generation/settings';
+import type { EditBox, GenerateModelSwitchChange } from '@features/generation/settings';
 
 import {
   EDIT_FAMILY_INFO,
@@ -135,14 +135,23 @@ export const normalizeInstructValues = (raw: Record<string, unknown>): InstructW
   };
 };
 
-/** The values after choosing `model`: its defaults for the pipeline, the user's LoRAs kept where they still fit. */
-export const selectInstructModel = (
+export interface InstructModelSwitch {
+  values: InstructWidgetValues;
+  /** What the switch sets aside, removes or resets, as Generate reports a switch; references dropped included. */
+  changes: readonly GenerateModelSwitchChange[];
+}
+
+/**
+ * The values after choosing `model` and what that changes: its defaults for the pipeline, the user's LoRAs kept where
+ * they still fit.
+ */
+export const planInstructModelSwitch = (
   values: InstructWidgetValues,
   model: MainModelConfig,
   models: readonly InstructModelCatalogItem[]
-): InstructWidgetValues => {
+): InstructModelSwitch => {
   // The previous model's key makes this a switch, so the new model's default components fill empty slots as in Generate.
-  const { settings } = getGenerateModelSelectionResult({
+  const { changes, settings } = getGenerateModelSelectionResult({
     currentValues: {
       ...getDefaultGenerateSettings(model),
       ...values.settings,
@@ -164,16 +173,24 @@ export const selectInstructModel = (
     }
   }
 
+  const references = addInstructReferences([], values.references, {
+    maxReferenceImages: getInstructMaxReferenceImages(model),
+    sourceImageName: null,
+  });
+  const dropped = values.references.length - references.length;
+
   return {
-    ...values,
-    model,
-    references: addInstructReferences([], values.references, {
-      maxReferenceImages: getInstructMaxReferenceImages(model),
-      sourceImageName: null,
-    }),
-    settings: carried,
+    changes: dropped > 0 ? [...changes, { count: dropped, kind: 'removed', subject: 'referenceImages' }] : changes,
+    values: { ...values, model, references, settings: carried },
   };
 };
+
+/** The values after choosing `model`; see `planInstructModelSwitch`. */
+export const selectInstructModel = (
+  values: InstructWidgetValues,
+  model: MainModelConfig,
+  models: readonly InstructModelCatalogItem[]
+): InstructWidgetValues => planInstructModelSwitch(values, model, models).values;
 
 /**
  * Follows the installed catalog: an uninstalled or unsuitable model gives way to the first installed edit model, and

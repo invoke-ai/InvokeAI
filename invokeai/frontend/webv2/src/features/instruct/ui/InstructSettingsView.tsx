@@ -4,6 +4,7 @@ import type {
   GenerateSettings,
   GenerationModelCatalogItem,
   ImageWithDims,
+  MainModelConfig,
 } from '@features/generation/contracts';
 import type { ModelTaxonomyType } from '@features/models';
 import type { SeedInputPatch } from '@platform/ui/SeedInput';
@@ -24,6 +25,7 @@ import {
   TimestepShiftField,
   updateConcept,
 } from '@features/generation/components';
+import { describeModelSwitchChanges } from '@features/generation/react';
 import {
   type ComponentSlotPolicy,
   getComponentPolicyContext,
@@ -38,6 +40,7 @@ import {
   getSchedulerOptions,
   isLoraCompatibleWithModel,
   isLoraModelConfig,
+  isLossyModelSwitch,
   isMainModelConfig,
   getEditValidationIssues,
   toEditMessage,
@@ -58,7 +61,7 @@ import {
   PLACEHOLDER_SOURCE,
   isInstructEditModel,
   MAX_INSTRUCT_VARIANTS,
-  selectInstructModel,
+  planInstructModelSwitch,
 } from '@features/instruct/core/values';
 import { useInstructActions, useInstructUi } from '@features/instruct/ui/InstructUiContext';
 import {
@@ -71,6 +74,7 @@ import {
 import { ModelSelect } from '@features/models/react';
 import { IconButton } from '@platform/ui/Button';
 import { Combobox } from '@platform/ui/Combobox';
+import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
 import { Field } from '@platform/ui/Field';
 import { ScrubberField } from '@platform/ui/ScrubberField';
 import { ImageOffIcon, XIcon } from 'lucide-react';
@@ -100,7 +104,7 @@ const getTrimKey = (values: { model: { key: string } | null; references: readonl
   `${values.model?.key}:${values.references.map((reference) => reference.image_name).join()}`;
 
 const ModelSection = () => {
-  const { t } = useTranslation();
+  const { i18n, t } = useTranslation();
   const { patchValues } = useInstructUi();
   const { readValues } = useInstructActions();
   const values = useInstructValues();
@@ -108,18 +112,49 @@ const ModelSection = () => {
   // The extra images the last switch dropped because the new model takes fewer, as Generate says on a switch. It holds
   // until the model or the references change again, which the key tells.
   const [trimmed, setTrimmed] = useState<{ count: number; key: string } | null>(null);
-  const select = useCallback(
-    (candidate: GenerationModelCatalogItem | null) => {
-      if (isInstructEditModel(candidate)) {
-        const current = readValues();
-        const next = selectInstructModel(current, candidate, models);
+  // A switch that removes or resets something waits here for confirmation, as in Generate.
+  const [pending, setPending] = useState<MainModelConfig | null>(null);
+  const commit = useCallback(
+    (model: MainModelConfig) => {
+      const current = readValues();
+      const next = planInstructModelSwitch(current, model, models).values;
 
-        setTrimmed({ count: current.references.length - next.references.length, key: getTrimKey(next) });
-        patchValues({ model: next.model, references: next.references, settings: next.settings });
-      }
+      setTrimmed({ count: current.references.length - next.references.length, key: getTrimKey(next) });
+      patchValues({ model: next.model, references: next.references, settings: next.settings });
     },
     [models, patchValues, readValues]
   );
+  const select = useCallback(
+    (candidate: GenerationModelCatalogItem | null) => {
+      if (!isInstructEditModel(candidate)) {
+        return;
+      }
+
+      const current = readValues();
+
+      if (candidate.key === current.model?.key) {
+        return;
+      }
+
+      // A first pick has nothing to lose.
+      if (current.model && isLossyModelSwitch(planInstructModelSwitch(current, candidate, models))) {
+        setPending(candidate);
+        return;
+      }
+
+      commit(candidate);
+    },
+    [commit, models, readValues]
+  );
+  // Read when the dialog opens, against the values it would change then.
+  const pendingLines = pending
+    ? describeModelSwitchChanges(
+        planInstructModelSwitch(readValues(), pending, models),
+        t,
+        i18n.resolvedLanguage,
+        'widgets.generate.switchModelLines'
+      )
+    : [];
   const dropped = trimmed && trimmed.key === getTrimKey(values) ? trimmed.count : 0;
 
   return (
@@ -146,6 +181,30 @@ const ModelSection = () => {
             })
           : null}
       </LiveNote>
+      <ConfirmDialog
+        body={
+          <Stack gap="1.5">
+            <Text fontSize="lg">{t('widgets.generate.switchModelBody', { name: pending?.name ?? '' })}</Text>
+            <Stack as="ul" gap="1" listStyleType="disc" ps="5">
+              {pendingLines.map((line) => (
+                <Text key={line} as="li" color="fg.muted" fontSize="md">
+                  {line}
+                </Text>
+              ))}
+            </Stack>
+          </Stack>
+        }
+        confirmLabel={t('widgets.generate.switchModelConfirm')}
+        isOpen={pending !== null}
+        title={t('widgets.generate.switchModelTitle')}
+        onClose={() => setPending(null)}
+        onConfirm={() => {
+          if (pending) {
+            setPending(null);
+            commit(pending);
+          }
+        }}
+      />
     </GenerationSettingsSection>
   );
 };
