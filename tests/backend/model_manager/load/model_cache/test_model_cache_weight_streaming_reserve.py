@@ -66,9 +66,18 @@ class _FakeVram:
 
 
 @pytest.fixture
-def cache():
+def cache(monkeypatch: pytest.MonkeyPatch):
     logger = MagicMock()
     logger.getEffectiveLevel.return_value = logging.INFO
+    # The reserve arithmetic below is device-mocked, but put()'s wrapper choice and the integrated
+    # minimum-residency / move-budget branches in _load_locked_model read the machine's real device
+    # class: on an integrated CUDA box the model wraps differently and the 1MB move slack disappears,
+    # so these pinned budgets only hold on non-integrated hosts. Pin the class to dedicated (the
+    # integrated raise path is its own test in test_model_cache_integrated_gpu.py).
+    from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
+    monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: True)
     cache = ModelCache(
         execution_device_working_mem_gb=0.0,
         enable_partial_loading=True,
