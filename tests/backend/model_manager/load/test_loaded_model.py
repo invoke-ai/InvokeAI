@@ -14,7 +14,7 @@ from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_o
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
-from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
+from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, OffloadLedger
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
 )
@@ -35,8 +35,14 @@ class FakeCache:
         self.unlock_calls = 0
         self.reserved: list[int | None] = []
 
-    def lock(self, cache_record: CacheRecord, working_mem_bytes: int | None, max_move_bytes: int | None = None) -> bool:
-        del cache_record, max_move_bytes
+    def lock(
+        self,
+        cache_record: CacheRecord,
+        working_mem_bytes: int | None,
+        max_move_bytes: int | None = None,
+        offload_ledger: OffloadLedger | None = None,
+    ) -> bool:
+        del cache_record, max_move_bytes, offload_ledger
         self.lock_calls += 1
         self.reserved.append(working_mem_bytes)
         return True
@@ -155,8 +161,8 @@ def test_dedicated_device_pin_does_not_wait_for_cold_load_writer(monkeypatch: py
             release_writer.wait(timeout=10)
 
     class CacheThatStartsWriter(FakeCache):
-        def lock(self, cache_record, working_mem_bytes, max_move_bytes=None):
-            del cache_record, working_mem_bytes, max_move_bytes
+        def lock(self, cache_record, working_mem_bytes, max_move_bytes=None, offload_ledger=None):
+            del cache_record, working_mem_bytes, max_move_bytes, offload_ledger
             self.lock_calls += 1
             self.writer_thread = threading.Thread(target=writer)
             self.writer_thread.start()

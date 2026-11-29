@@ -1579,7 +1579,14 @@ def test_discrete_cuda_pressure_moves_model_to_ram(mock_logger: MagicMock):
             entry = _entry(cache, "m")
             entry.awaiting_first_use = False
             entry.cached_model._is_in_vram = True
-            entry.cached_model.full_unload_from_vram = MagicMock(return_value=1)
+
+            def unload_to_ram() -> int:
+                # A real unload clears the residency flag; `_offload_unlocked_models`' follow-up re-measure
+                # guards on it, so the stub must keep it consistent with the move it reports.
+                entry.cached_model._is_in_vram = False
+                return 1
+
+            entry.cached_model.full_unload_from_vram = MagicMock(side_effect=unload_to_ram)
             cache._offload_unlocked_models(1, vram_available_fn=lambda: 0)
         assert "m" in cache._cached_models
         entry.cached_model.full_unload_from_vram.assert_called_once()
