@@ -2,7 +2,7 @@
 import type { GalleryItem } from '@features/gallery';
 import type { ImageWithDims } from '@features/generation/contracts';
 import type { EditBox } from '@features/generation/settings';
-import type { InstructNode, InstructTreeView } from '@features/instruct/core/types';
+import type { InstructNode, InstructTreeView, InstructWidgetValues } from '@features/instruct/core/types';
 import type { KeyboardEvent, ReactNode } from 'react';
 
 import { Box, Flex, HStack, Icon, Image, Progress, SimpleGrid, Spinner, Stack, Text, Textarea } from '@chakra-ui/react';
@@ -34,6 +34,7 @@ import { useMountEffect } from '@platform/react/useMountEffect';
 import { Button, IconButton } from '@platform/ui/Button';
 import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
 import { isModalPresent } from '@platform/ui/modalPresence';
+import { Scrollable } from '@platform/ui/Scrollable';
 import {
   BrushIcon,
   ChevronLeftIcon,
@@ -65,6 +66,9 @@ const TILE_HOVER_ACTIONS = { '&:hover [data-tile-actions], &:focus-within [data-
 
 const toImage = (item: GalleryItem | null): ImageWithDims | null =>
   item?.kind === 'image' ? { height: item.height, image_name: item.name, width: item.width } : null;
+
+// The center view's switcher floats over the top, so the history starts below it.
+const HISTORY_CONTENT_PROPS = { pb: '3', pt: '14', px: '4' } as const;
 
 /** Scrolls to the end of the history when it mounts; keyed by the last step, so only a new step brings it back. */
 const scrollIntoViewOnMount = (element: HTMLElement | null) => element?.scrollIntoView?.({ block: 'end' });
@@ -698,9 +702,19 @@ const Composer = ({ tree }: { tree: InstructTreeView }) => {
     ...getInstructValidationReasons({ ...values, instruction: text }, undefined, outputSize, tipImage ?? undefined),
   ];
   const canPaint = !isLocked && !isTipUnavailable && tipImage !== null;
+  // The draft's mask, once the composer stops holding it; the adapter keeps any a step still names.
+  const replaceMask = (next: InstructWidgetValues['mask']) => {
+    const previous = actions.readValues().mask?.image_name;
+
+    actions.patchValues({ mask: next });
+
+    if (previous && previous !== next?.image_name) {
+      actions.discardMask(previous);
+    }
+  };
   const applyMask = async (blob: Blob | null, source: ImageWithDims): Promise<boolean> => {
     if (!blob) {
-      actions.patchValues({ mask: null });
+      replaceMask(null);
 
       return true;
     }
@@ -711,7 +725,7 @@ const Composer = ({ tree }: { tree: InstructTreeView }) => {
       return false;
     }
 
-    actions.patchValues({ mask: { ...uploaded, sourceImageName: source.image_name } });
+    replaceMask({ ...uploaded, sourceImageName: source.image_name });
 
     return true;
   };
@@ -864,7 +878,7 @@ const Composer = ({ tree }: { tree: InstructTreeView }) => {
             size="xs"
             tooltip={t('widgets.instruct.maskRemove')}
             variant="ghost"
-            onClick={() => actions.patchValues({ mask: null })}
+            onClick={() => replaceMask(null)}
           >
             <XIcon />
           </IconButton>
@@ -969,8 +983,13 @@ const Conversation = ({ tree }: { tree: InstructTreeView }) => {
 
   return (
     <>
-      {/* The center view's switcher floats over the top, so the history starts below it. */}
-      <Flex data-instruct-history flex="1" minH="0" overflowY="auto" pb="3" pt="14" px="4">
+      <Scrollable
+        contentProps={HISTORY_CONTENT_PROPS}
+        data-instruct-history
+        flex="1"
+        label={t('widgets.instruct.history')}
+        minH="0"
+      >
         <Stack gap="5" maxW={CHAT_MAX_WIDTH} mx="auto" w="full">
           <HStack justify="space-between">
             <Text fontSize="sm" fontWeight="600">
@@ -1017,7 +1036,7 @@ const Conversation = ({ tree }: { tree: InstructTreeView }) => {
           {/* After the end anchor, so a jump that also changes the branch end scrolls to its node last. */}
           {jump ? <ScrollToNode key={jump.token} nodeId={jump.nodeId} /> : null}
         </Stack>
-      </Flex>
+      </Scrollable>
       <Composer tree={tree} />
       {dialog}
     </>

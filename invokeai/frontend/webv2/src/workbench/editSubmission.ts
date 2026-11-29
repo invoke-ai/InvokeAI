@@ -247,6 +247,7 @@ export const prepareEditStep = async ({
 
   const mask = getInstructStepMask(values, parent.imageName);
   const boxes = getInstructStepBoxes(values, parent.imageName);
+
   // An image that is gone or not shown to this user is refused here (the lookup cannot tell which); a lookup that fails
   // is not a refusal, since the run itself would fail on it anyway.
   const found = await import('@features/gallery')

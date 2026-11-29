@@ -50,6 +50,7 @@ const renderWith = (base: 'flux2' | 'qwen-image', overrides: Record<string, unkn
     abandonStep: vi.fn(),
     canReset: false,
     cancelStep: vi.fn(),
+    discardMask: vi.fn(),
     hasUnreadableHistory: false,
     missingImages: new Set<string>(),
     openImage: vi.fn(),

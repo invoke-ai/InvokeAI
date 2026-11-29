@@ -7,6 +7,7 @@ import type {
 import type { AccountScope } from '@platform/state/accountLifecycle';
 
 import { galleryKeys } from '@features/gallery/queries';
+import { satisfiedSettingsFor } from '@features/generation/core/graphCoverage.testing';
 import { getDefaultGenerateSettings } from '@features/generation/settings';
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { queryClient } from '@platform/query/client';
@@ -501,5 +502,82 @@ describe('active invocation submission for a graph preview’s source', () => {
 
   it('starts nothing for a route that cannot run (a source the layout does not hold)', async () => {
     expect(await submitPreview(animaProject(), 'canvas')).toEqual({ prepared: [], started: 0, submitted: 0 });
+  });
+});
+
+describe('Edit mask sent from the active route', () => {
+  /** An Edit project whose draft holds a mask over its source, its route the global one the Invoke button runs. */
+  const createMaskedEditStore = () => {
+    const { model, settings } = satisfiedSettingsFor('flux2', {
+      label: 'dev',
+      overrides: { format: 'diffusers', variant: 'dev' },
+    });
+    let state = workbenchReducer(createInitialWorkbenchState(), { presetId: 'instruct', type: 'applyPreset' });
+    const source = { height: 64, imageName: 'source.png', width: 64 };
+
+    state = workbenchReducer(state, { projectId: state.activeProjectId, source, type: 'startEditTree' });
+    state = workbenchReducer(state, {
+      projectId: state.activeProjectId,
+      type: 'patchWidgetValues',
+      values: {
+        instruction: 'make it red',
+        mask: { height: 64, image_name: 'mask.png', sourceImageName: 'source.png', width: 64 },
+        model,
+        settings,
+      },
+      widgetId: 'instruct',
+    });
+
+    return createWorkbenchStore({ ...state, backendConnection: { status: 'connected' } });
+  };
+
+  it('takes the draft mask as the step’s before anything is awaited, for the Invoke button and its hotkey', async () => {
+    const store = createMaskedEditStore();
+    const projectId = store.getSnapshot().activeProject.id;
+    let finishPreparing = () => undefined as void;
+    const routes: string[] = [];
+    const submitted = vi.fn(
+      ({ route }: Parameters<ActiveInvocationSubmissionRuntime['submit']>[0]) =>
+        new Promise<void>((resolve) => {
+          routes.push(route.sourceId);
+          finishPreparing = resolve;
+        })
+    );
+    const runtime: ActiveInvocationSubmissionRuntime = {
+      assertCurrent: () => undefined,
+      capture: () => owner,
+      flushDrafts: () => undefined,
+      isCurrent: () => true,
+      loadPrepareCanvasInvocation: () => Promise.reject(new Error('Only Canvas loads the Canvas chunk')),
+      submit: submitted,
+    };
+
+    store.commands.edit.rememberUnsentMask(projectId, 'mask.png');
+    // No source given: the global route, as the top-bar button and the Invoke hotkey run it.
+    const sending = submitActiveInvocation(
+      { ...createArgs(), commands: store.commands, queries: store.queries },
+      runtime
+    );
+
+    // The step is still being prepared; the draft may let the mask go now without deleting it.
+    expect(store.queries.isUnsentEditMask(projectId, 'mask.png')).toBe(false);
+    await vi.waitFor(() => expect(submitted).toHaveBeenCalledTimes(1));
+    expect(routes).toEqual(['instruct']);
+    finishPreparing();
+    await sending;
+  });
+
+  it('forgets a project’s unsent masks when the project closes', () => {
+    const store = createMaskedEditStore();
+    const first = store.getSnapshot().activeProject.id;
+
+    store.commands.edit.rememberUnsentMask(first, 'mask.png');
+    const second = store.commands.projects.create();
+
+    store.commands.projects.switchTo(second.id);
+    expect(store.queries.isUnsentEditMask(first, 'mask.png')).toBe(true);
+    store.commands.projects.close(first);
+
+    expect(store.queries.isUnsentEditMask(first, 'mask.png')).toBe(false);
   });
 });

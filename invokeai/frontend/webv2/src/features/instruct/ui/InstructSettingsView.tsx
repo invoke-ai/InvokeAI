@@ -641,8 +641,9 @@ const OutputSection = () => {
 export const InstructSettingsView = () => {
   useEnsureInstructCatalog();
 
+  // The docked panel's body scrolls it, with the app's scrollbar.
   return (
-    <Box minH="0" overflowY="auto" w="full">
+    <Box w="full">
       <ModelSection />
       <ReferencesSection />
       <ConceptsSection />

@@ -1,4 +1,5 @@
 import type * as GalleryModule from '@features/gallery';
+import type { GalleryMediaUsageReport } from '@features/gallery/mediaUsage';
 import type { Project } from '@workbench/projectContracts';
 import type { WorkbenchInternalStore } from '@workbench/workbenchStore';
 
@@ -15,11 +16,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { InstructUiAdapterProvider } from './InstructUiAdapter';
 
-const gallery = vi.hoisted(() => ({ resolveMany: vi.fn() }));
+const gallery = vi.hoisted(() => ({ deleteImages: vi.fn(), resolveMany: vi.fn(), uploadUnlisted: vi.fn() }));
 
-vi.mock('@features/gallery', async (importOriginal) => ({
-  ...(await importOriginal<typeof GalleryModule>()),
-  galleryImages: { resolveMany: gallery.resolveMany },
+vi.mock('@features/gallery', async (importOriginal) => {
+  const original = await importOriginal<typeof GalleryModule>();
+
+  return {
+    ...original,
+    galleryImages: { resolveMany: gallery.resolveMany },
+    galleryOrganization: { ...original.galleryOrganization, deleteImages: gallery.deleteImages },
+    galleryTransfers: { ...original.galleryTransfers, uploadUnlisted: gallery.uploadUnlisted },
+  };
+});
+const usage = vi.hoisted(() => ({ resolveMediaUsage: vi.fn() }));
+
+vi.mock('@workbench/image-actions/mediaUsageReport', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  resolveMediaUsage: usage.resolveMediaUsage,
 }));
 vi.mock('@features/models', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -75,6 +88,7 @@ const buildTree = () => {
     createdAt: '2026-11-28T00:00:00.000Z',
     height: 64,
     instruction: 'x',
+    mask: { imageName: 'step-mask.png' },
     referenceImages: [{ imageName: 'private-ref.png' }],
     settings: {},
     stepId: 'step',
@@ -118,7 +132,12 @@ describe('the Edit adapter looks images up passively', () => {
     const before = JSON.stringify(store.getSnapshot().activeProject.editTree);
 
     await vi.waitFor(() =>
-      expect([...seen.current!.missingImages].sort()).toEqual(['private-ref.png', 'result.png', 'source.png'])
+      expect([...seen.current!.missingImages].sort()).toEqual([
+        'private-ref.png',
+        'result.png',
+        'source.png',
+        'step-mask.png',
+      ])
     );
     expect(JSON.stringify(store.getSnapshot().activeProject.editTree)).toBe(before);
     expect(seen.current!.tree?.nodes.every((node) => node.status !== 'deleted')).toBe(true);
@@ -145,5 +164,108 @@ describe('the Edit adapter looks images up passively', () => {
 
     expect(errors()).toContain('widgets.instruct.rerunReferenceUnavailable');
     expect(store.getSnapshot().activeProject.queue.items).toHaveLength(0);
+  });
+});
+
+describe('the Edit adapter deletes masks the composer let go', () => {
+  const report = (groups: unknown[] = []): GalleryMediaUsageReport =>
+    ({
+      checkedCount: 1,
+      groups,
+      inUseCount: groups.length,
+      onlyImages: true,
+      scope: 'items',
+      serverCheck: 'complete',
+    }) as GalleryMediaUsageReport;
+  const upload = (imageName: string) => {
+    gallery.uploadUnlisted.mockResolvedValueOnce({ height: 64, imageName, width: 64 });
+
+    return act(() => seen.current!.uploadMask(new Blob()));
+  };
+  const hold = (imageName: string | null) =>
+    act(() =>
+      seen.current!.patchValues({
+        mask: imageName ? { height: 64, image_name: imageName, sourceImageName: 'result.png', width: 64 } : null,
+      })
+    );
+  /** Lets the lazily loaded checks and the delete run. */
+  const settle = () =>
+    act(
+      () =>
+        new Promise<void>((resolve) => {
+          globalThis.setTimeout(resolve, 20);
+        })
+    );
+  const discard = async (imageName: string) => {
+    act(() => seen.current!.discardMask(imageName));
+    await settle();
+  };
+
+  beforeEach(() => {
+    gallery.resolveMany.mockResolvedValue([]);
+    gallery.deleteImages.mockReset().mockResolvedValue({ deletedImageNames: [], failedImageNames: [] });
+    usage.resolveMediaUsage.mockReset().mockResolvedValue(report());
+  });
+
+  it('deletes a mask this tab uploaded and never sent once no usage check finds it, but not one the draft holds', async () => {
+    await mount();
+    await upload('first.png');
+    await upload('second.png');
+    hold('second.png');
+
+    await discard('first.png');
+    await vi.waitFor(() => expect(gallery.deleteImages).toHaveBeenCalledWith(['first.png']));
+    // Every check but the draft says unused: the project as it is now still holds it.
+    await discard('second.png');
+    await vi.waitFor(() => expect(usage.resolveMediaUsage).toHaveBeenCalledTimes(2));
+    await settle();
+
+    expect(gallery.deleteImages.mock.calls).toEqual([[['first.png']]]);
+  });
+
+  it('keeps a mask a usage check finds elsewhere, such as in a copy of the project, or when the check fails', async () => {
+    await mount();
+    await upload('copied.png');
+    await upload('unchecked.png');
+    usage.resolveMediaUsage.mockResolvedValueOnce(report([{ surface: 'project' }]));
+
+    await discard('copied.png');
+    usage.resolveMediaUsage.mockRejectedValueOnce(new Error('offline'));
+    await discard('unchecked.png');
+    await vi.waitFor(() => expect(usage.resolveMediaUsage).toHaveBeenCalledTimes(2));
+    await settle();
+
+    expect(gallery.deleteImages).not.toHaveBeenCalled();
+  });
+
+  // Sending takes a mask off the list before anything is awaited (activeInvocationSubmission.test.ts); here the list
+  // keeps it per project, so a mask recalled into another project is never that project's to delete.
+  it('keeps a mask uploaded for another project, as when it is recalled there and let go', async () => {
+    await mount();
+    await upload('elsewhere.png');
+    let other!: Project;
+
+    act(() => {
+      other = store.commands.projects.create();
+    });
+    act(() => {
+      store.commands.projects.switchTo(other.id);
+    });
+    await settle();
+    hold('elsewhere.png');
+    hold(null);
+    await discard('elsewhere.png');
+
+    expect(usage.resolveMediaUsage).not.toHaveBeenCalled();
+    expect(gallery.deleteImages).not.toHaveBeenCalled();
+  });
+
+  it('keeps a mask this tab did not upload, such as one recalled from an image', async () => {
+    await mount();
+
+    await discard('recalled.png');
+
+    expect(usage.resolveMediaUsage).not.toHaveBeenCalled();
+    expect(gallery.deleteImages).not.toHaveBeenCalled();
   });
 });

@@ -95,6 +95,7 @@ const createAdapter = (overrides: Partial<InstructUiAdapter> = {}): InstructUiAd
   abandonStep: vi.fn(),
   canReset: false,
   cancelStep: vi.fn(),
+  discardMask: vi.fn(),
   hasUnreadableHistory: false,
   missingImages: new Set<string>(),
   openImage: vi.fn(),
@@ -270,6 +271,29 @@ describe('Edit composer', () => {
 });
 
 describe('Edit history', () => {
+  it("opens at the end of the history, in the app's scroll area", async () => {
+    const nodes = [node('root', null, 'root')];
+
+    for (let index = 1; index <= 8; index += 1) {
+      nodes.push(node(`n${index}`, index === 1 ? 'root' : `n${index - 1}`, `s${index}`));
+    }
+    // A docked center view: as tall as its region, so the history scrolls inside it.
+    container.style.cssText = 'display: flex; flex-direction: column; height: 400px;';
+    render({
+      tree: createTree(
+        nodes,
+        nodes.map((entry) => entry.id)
+      ),
+    });
+    const viewport = container.querySelector<HTMLElement>('[data-instruct-history] [data-part="viewport"]')!;
+
+    await vi.waitFor(() => {
+      expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
+      // Scrolled to the end anchor; only the history's bottom padding stays below it.
+      expect(viewport.scrollTop + viewport.clientHeight).toBeGreaterThanOrEqual(viewport.scrollHeight - 16);
+    });
+  });
+
   it('moves among the steps under one image with the switcher', () => {
     const nodes = [node('root', null, 'root'), node('a', 'root', 's1'), node('b', 'root', 's2')];
 
@@ -637,6 +661,64 @@ describe('Edit area to change', () => {
     expect(await grayAt(blob, 50, 32)).toBe(255);
   });
 
+  it('shows the brush at its real size under the pointer, and hides it when the pointer leaves', async () => {
+    render({ tree: createTree(finished, ['root', 'a']) });
+    await openPainter();
+    // Measured once the dialog has scaled in, as a user's pointer would meet it.
+    await Promise.all(document.getAnimations().map((animation) => animation.finished));
+    const canvas = getCanvas()!;
+    const rect = canvas.getBoundingClientRect();
+    const brush = () => document.querySelector<HTMLElement>('[data-testid="instruct-mask-brush"]')!;
+    const isShown = () => getComputedStyle(brush()).display !== 'none';
+
+    expect(isShown()).toBe(false);
+    act(() => {
+      canvas.dispatchEvent(
+        new PointerEvent('pointermove', { bubbles: true, clientX: rect.left + 10, clientY: rect.top + 10 })
+      );
+    });
+
+    // The default brush is a twentieth of the long side: 3 of the 64 image pixels, scaled to the screen.
+    const expected = 3 * (rect.width / 64);
+
+    expect(isShown()).toBe(true);
+    expect(brush().getBoundingClientRect().width).toBeCloseTo(expected, 0);
+    expect(brush().getBoundingClientRect().left - rect.left + expected / 2).toBeCloseTo(10, 0);
+
+    act(() => {
+      // React derives leave from `pointerout` towards an element outside.
+      canvas.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body }));
+    });
+    expect(isShown()).toBe(false);
+  });
+
+  it('lets the adapter discard the mask the composer held once it is replaced or removed', async () => {
+    const held = values({ mask: { ...MASK, image_name: 'old.png', sourceImageName: 'a.png' } });
+    const uploadMask = vi.fn((_blob: Blob) => Promise.resolve(MASK));
+
+    servedImages.set('old.png', document.createElement('canvas').toDataURL('image/png'));
+    render({ readValues: () => held, tree: createTree(finished, ['root', 'a']), uploadMask, values: held });
+    await clickButton('widgets.instruct.maskEdit');
+    const apply = () =>
+      [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+        (button) => button.textContent === 'widgets.instruct.maskApply'
+      );
+
+    await vi.waitFor(() => expect(apply()?.disabled).toBe(false));
+    paintAt(32, 32);
+    await clickButton('widgets.instruct.maskApply');
+    await vi.waitFor(() =>
+      expect(adapter.patchValues).toHaveBeenCalledWith({ mask: { ...MASK, sourceImageName: 'a.png' } })
+    );
+    expect(adapter.discardMask).toHaveBeenCalledWith('old.png');
+
+    vi.mocked(adapter.discardMask).mockClear();
+    await clickButton('widgets.instruct.maskRemove');
+
+    expect(adapter.patchValues).toHaveBeenLastCalledWith({ mask: null });
+    expect(adapter.discardMask).toHaveBeenCalledWith('old.png');
+  });
+
   it('applies a painted area only while the step continues from the image it was painted over', () => {
     const tree = createTree(finished, ['root', 'a']);
 
@@ -736,6 +818,220 @@ describe('Edit boxes', () => {
       },
     });
     expect(getSurface()).toBeNull();
+  });
+
+  const openBoxes = async (boxes: unknown[]) => {
+    render({
+      tree: createTree(finished, ['root', 'a']),
+      values: kleinValues({ boxes: { boxes, sourceImageName: 'a.png' } }),
+    });
+    await click('widgets.instruct.boxesEdit');
+    await vi.waitFor(() => expect(getSurface()).not.toBeNull());
+  };
+  /** A press and release without moving. */
+  const press = (at: [number, number]) => drag(at, at);
+  const applied = async () => {
+    await click('widgets.instruct.boxesApply');
+
+    return vi.mocked(adapter.patchValues).mock.lastCall?.[0];
+  };
+
+  it('moves the selected box by its body, resizes it by a corner and moves a move target the same way', async () => {
+    await openBoxes([
+      { action: 'change', box: [100, 100, 500, 500], description: 'a hat', id: 'box_1' },
+      { action: 'move', box: [600, 600, 700, 700], description: 'a dog', id: 'box_2', target: [800, 100, 900, 200] },
+    ]);
+
+    // A click selects; then the body moves the whole box, its size kept.
+    press([0.3, 0.3]);
+    drag([0.3, 0.3], [0.5, 0.4]);
+    // Its lower right corner resizes it.
+    drag([0.7, 0.6], [0.8, 0.8]);
+    // A move's target is selected and moved like any box.
+    press([0.15, 0.85]);
+    drag([0.15, 0.85], [0.25, 0.85]);
+
+    expect(await applied()).toEqual({
+      boxes: {
+        boxes: [
+          { action: 'change', box: [200, 300, 800, 800], description: 'a hat', id: 'box_1' },
+          {
+            action: 'move',
+            box: [600, 600, 700, 700],
+            description: 'a dog',
+            id: 'box_2',
+            target: [800, 200, 900, 300],
+          },
+        ],
+        sourceImageName: 'a.png',
+      },
+    });
+  });
+
+  it('draws a new box over one that is not selected; a click selects it and a second click lets it go', async () => {
+    // A box over the whole image, as nothing else could be drawn if pressing it always grabbed it.
+    await openBoxes([{ action: 'keep', box: [0, 0, 1000, 1000], description: 'the room', id: 'box_1' }]);
+
+    drag([0.2, 0.2], [0.4, 0.4]);
+    press([0.8, 0.8]);
+    // Selected, it would move; a second click lets it go, and the next drag draws again.
+    press([0.8, 0.8]);
+    drag([0.6, 0.6], [0.7, 0.7]);
+
+    expect(await applied()).toEqual({
+      boxes: {
+        boxes: [
+          { action: 'keep', box: [0, 0, 1000, 1000], description: 'the room', id: 'box_1' },
+          { action: 'change', box: [200, 200, 400, 400], description: '', id: 'box_2' },
+          { action: 'change', box: [600, 600, 700, 700], description: '', id: 'box_3' },
+        ],
+        sourceImageName: 'a.png',
+      },
+    });
+  });
+
+  it('grabs the selected box where boxes overlap, by its edge before its body, and the topmost one otherwise', async () => {
+    await openBoxes([
+      { action: 'change', box: [100, 100, 600, 600], description: 'a hat', id: 'box_1' },
+      { action: 'change', box: [400, 400, 900, 900], description: 'a cat', id: 'box_2' },
+    ]);
+
+    // In the overlap a click selects the box drawn last, which the drag then moves.
+    press([0.5, 0.5]);
+    drag([0.5, 0.5], [0.55, 0.5]);
+    // Once box_1 is selected, the overlap and its edge are box_1's, though box_2 lies above it.
+    press([0.2, 0.2]);
+    drag([0.5, 0.5], [0.5, 0.45]);
+    drag([0.6, 0.3], [0.7, 0.3]);
+
+    expect(await applied()).toEqual({
+      boxes: {
+        boxes: [
+          { action: 'change', box: [50, 100, 550, 700], description: 'a hat', id: 'box_1' },
+          { action: 'change', box: [400, 450, 900, 950], description: 'a cat', id: 'box_2' },
+        ],
+        sourceImageName: 'a.png',
+      },
+    });
+  });
+
+  it('turns a box over when a corner is dragged past the opposite one, and never resizes it to nothing', async () => {
+    await openBoxes([{ action: 'change', box: [100, 100, 500, 500], description: 'a hat', id: 'box_1' }]);
+
+    press([0.3, 0.3]);
+    drag([0.1, 0.1], [0.7, 0.7]);
+    // The right edge dragged onto the left one keeps one grid step.
+    drag([0.7, 0.6], [0.5, 0.6]);
+
+    expect(await applied()).toEqual({
+      boxes: {
+        boxes: [{ action: 'change', box: [500, 500, 700, 501], description: 'a hat', id: 'box_1' }],
+        sourceImageName: 'a.png',
+      },
+    });
+  });
+
+  it('nudges the selected box with the arrow keys and deletes it with Delete or Backspace', async () => {
+    const key = (init: KeyboardEventInit) =>
+      act(() =>
+        getSurface()!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }))
+      );
+
+    await openBoxes([{ action: 'change', box: [100, 100, 500, 500], description: 'a hat', id: 'box_1' }]);
+    // A press gives the surface the keys and selects the box under it, which stays where it is.
+    press([0.3, 0.3]);
+    expect(document.activeElement).toBe(getSurface());
+    key({ key: 'ArrowRight' });
+    key({ key: 'ArrowDown', shiftKey: true });
+
+    expect(await applied()).toEqual({
+      boxes: {
+        boxes: [{ action: 'change', box: [150, 105, 550, 505], description: 'a hat', id: 'box_1' }],
+        sourceImageName: 'a.png',
+      },
+    });
+
+    for (const name of ['Delete', 'Backspace']) {
+      await click('widgets.instruct.boxesEdit');
+      await vi.waitFor(() => expect(getSurface()).not.toBeNull());
+      press([0.3, 0.3]);
+      key({ key: name });
+
+      expect(await applied()).toEqual({ boxes: null });
+    }
+  });
+
+  it('puts a box back where it was when the browser takes the drag away', async () => {
+    await openBoxes([{ action: 'change', box: [100, 100, 500, 500], description: 'a hat', id: 'box_1' }]);
+    press([0.3, 0.3]);
+    const surface = getSurface()!;
+    const rect = surface.getBoundingClientRect();
+    const at = (x: number, y: number) => ({
+      bubbles: true,
+      button: 0,
+      clientX: rect.left + x * rect.width,
+      clientY: rect.top + y * rect.height,
+      pointerId: 1,
+    });
+
+    act(() => surface.dispatchEvent(new PointerEvent('pointerdown', at(0.3, 0.3))));
+    act(() => surface.dispatchEvent(new PointerEvent('pointermove', at(0.6, 0.6))));
+    act(() => surface.dispatchEvent(new PointerEvent('pointercancel', at(0.6, 0.6))));
+
+    expect(await applied()).toEqual({
+      boxes: {
+        boxes: [{ action: 'change', box: [100, 100, 500, 500], description: 'a hat', id: 'box_1' }],
+        sourceImageName: 'a.png',
+      },
+    });
+  });
+
+  it('follows only the pointer that began a drag, as a second finger or pen presses in between', async () => {
+    await openBoxes([{ action: 'change', box: [100, 100, 500, 500], description: 'a hat', id: 'box_1' }]);
+    press([0.3, 0.3]);
+    const surface = getSurface()!;
+    const rect = surface.getBoundingClientRect();
+    const at = (pointerId: number, x: number, y: number) => ({
+      bubbles: true,
+      button: 0,
+      clientX: rect.left + x * rect.width,
+      clientY: rect.top + y * rect.height,
+      pointerId,
+    });
+    const send = (type: string, pointerId: number, x: number, y: number) =>
+      act(() => surface.dispatchEvent(new PointerEvent(type, at(pointerId, x, y))));
+
+    send('pointerdown', 1, 0.3, 0.3);
+    send('pointerdown', 2, 0.9, 0.9);
+    send('pointermove', 2, 0.9, 0.1);
+    send('pointercancel', 2, 0.9, 0.1);
+    send('pointermove', 1, 0.4, 0.3);
+    send('pointerup', 2, 0.9, 0.1);
+    send('pointerup', 1, 0.4, 0.3);
+
+    expect(await applied()).toEqual({
+      boxes: {
+        boxes: [{ action: 'change', box: [100, 200, 500, 600], description: 'a hat', id: 'box_1' }],
+        sourceImageName: 'a.png',
+      },
+    });
+  });
+
+  it('keeps the box selected when its selected move target goes with a change of action', async () => {
+    await openBoxes([
+      { action: 'move', box: [100, 100, 300, 300], description: 'a dog', id: 'box_1', target: [600, 600, 800, 800] },
+    ]);
+    press([0.7, 0.7]);
+    await userEvent.click(page.getByText('Keep', { exact: true }));
+    // The target is gone; the keys act on the box itself.
+    act(() => getSurface()!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' })));
+
+    expect(await applied()).toEqual({
+      boxes: {
+        boxes: [{ action: 'keep', box: [100, 105, 300, 305], description: 'a dog', id: 'box_1' }],
+        sourceImageName: 'a.png',
+      },
+    });
   });
 
   it('inserts a box tag where the cursor is and shows the boxes only while the step continues from their image', () => {

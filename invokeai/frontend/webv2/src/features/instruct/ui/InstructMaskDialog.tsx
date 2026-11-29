@@ -117,6 +117,8 @@ export const InstructMaskDialog = ({ initialMaskName, onApply, onClose, source }
   const [isLoadingMask, setIsLoadingMask] = useState(initialMaskName !== null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastPoint = useRef<{ x: number; y: number } | null>(null);
+  // The brush's footprint under the pointer, placed directly: a render per pointer move would redraw the whole dialog.
+  const brushRef = useRef<HTMLDivElement | null>(null);
 
   // Sized once the element exists; a stored mask is drawn in when it has loaded.
   const canvasCallbackRef = useCallback<RefCallback<HTMLCanvasElement>>(
@@ -183,7 +185,31 @@ export const InstructMaskDialog = ({ initialMaskName, onApply, onClose, source }
     stroke(point, point);
   };
 
+  const trackPointer = (event: PointerEvent<HTMLCanvasElement>) => {
+    const brush = brushRef.current;
+
+    if (!brush) {
+      return;
+    }
+
+    const rect = event.currentTarget.getBoundingClientRect();
+    const size = brushSize * (rect.width / source.width);
+
+    brush.style.display = isLoadingMask ? 'none' : 'block';
+    brush.style.width = `${size}px`;
+    brush.style.height = `${size}px`;
+    brush.style.left = `${event.clientX - rect.left - size / 2}px`;
+    brush.style.top = `${event.clientY - rect.top - size / 2}px`;
+  };
+
+  const hideBrush = () => {
+    if (brushRef.current) {
+      brushRef.current.style.display = 'none';
+    }
+  };
+
   const continueStroke = (event: PointerEvent<HTMLCanvasElement>) => {
+    trackPointer(event);
     const from = lastPoint.current;
 
     if (!from) {
@@ -321,8 +347,22 @@ export const InstructMaskDialog = ({ initialMaskName, onApply, onClose, source }
                     }}
                     onPointerCancel={endStroke}
                     onPointerDown={beginStroke}
+                    onPointerLeave={hideBrush}
                     onPointerMove={continueStroke}
                     onPointerUp={endStroke}
+                  />
+                  {/* The brush's footprint at its real size; the outline pair stays visible on light and dark images. */}
+                  <Box
+                    ref={brushRef}
+                    borderColor="white"
+                    borderStyle={tool === 'eraser' ? 'dashed' : 'solid'}
+                    borderWidth="1px"
+                    boxShadow="0 0 0 1px rgba(0, 0, 0, 0.6)"
+                    data-testid="instruct-mask-brush"
+                    display="none"
+                    pointerEvents="none"
+                    position="absolute"
+                    rounded="full"
                   />
                 </Box>
                 <Text color={loadFailed ? 'fg.warning' : 'fg.muted'} fontSize="sm">

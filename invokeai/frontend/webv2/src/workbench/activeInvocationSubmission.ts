@@ -2,6 +2,7 @@ import type { ModelConfig } from '@features/models';
 import type { AccountScope } from '@platform/state/accountLifecycle';
 
 import { flushGenerateDrafts } from '@features/generation/react';
+import { normalizeInstructValues } from '@features/instruct';
 import {
   assertAccountScopeCurrent,
   captureAccountScope,
@@ -19,6 +20,7 @@ import { withEditRun } from './editSubmission';
 import { isInvocationRouteValid, resolveInvocationRoute } from './invocation';
 import { beginInvocationPreparation, endInvocationPreparation } from './invocationPreparation';
 import { submitResolvedInvocation } from './invocationSubmit';
+import { getProjectWidgetValues } from './widgetState';
 
 export interface ActiveInvocationSubmissionArgs {
   commands: WorkbenchCommands;
@@ -117,6 +119,17 @@ export const submitActiveInvocation = async (
 
   if (!preparationLease) {
     return;
+  }
+
+  // Sent now, from this snapshot: the draft's mask is this step's, even if the draft lets it go while the step is
+  // prepared (pending boards, lookups and the graph chunk are awaited before the step exists). Composer Send, the
+  // Invoke button and its hotkey all pass here; Run again takes the node's own mask, which was sent before.
+  if (route.sourceId === 'instruct' && !editRun) {
+    const { mask } = normalizeInstructValues(getProjectWidgetValues(snapshot.activeProject, 'instruct'));
+
+    if (mask) {
+      commands.edit.forgetUnsentMask(snapshot.activeProject.id, mask.image_name);
+    }
   }
 
   onStarted?.();

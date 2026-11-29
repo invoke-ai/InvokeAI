@@ -10,6 +10,11 @@ export interface InstructUiActions {
   abandonStep(stepId: string): void;
   /** Stops the run of a step still waiting or running. */
   cancelStep(stepId: string): void;
+  /**
+   * Deletes a mask the composer no longer holds, if this tab uploaded it for the project, never sent it, and no usage
+   * check finds it anywhere; anything else, and a failed check or delete, leaves it where it is.
+   */
+  discardMask(imageName: string): void;
   /** Reveals an edit result in the viewer. */
   openImage(imageName: string): void;
   patchValues(
@@ -60,6 +65,7 @@ export const InstructUiProvider = ({ adapter, children }: { adapter: InstructUiA
   const {
     abandonStep,
     cancelStep,
+    discardMask,
     openImage,
     patchValues,
     readValues,
@@ -76,6 +82,7 @@ export const InstructUiProvider = ({ adapter, children }: { adapter: InstructUiA
     () => ({
       abandonStep,
       cancelStep,
+      discardMask,
       openImage,
       patchValues,
       readValues,
@@ -91,6 +98,7 @@ export const InstructUiProvider = ({ adapter, children }: { adapter: InstructUiA
     [
       abandonStep,
       cancelStep,
+      discardMask,
       openImage,
       patchValues,
       readValues,

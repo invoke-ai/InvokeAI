@@ -19,6 +19,7 @@ import {
   getArchitectureCapabilitiesSnapshot,
   useArchitectureCapabilitiesSelector,
 } from '@features/models/architecturesStore';
+import { createLogger } from '@platform/logging/logger';
 import { useQueryClient } from '@tanstack/react-query';
 import { submitActiveInvocation } from '@workbench/activeInvocationSubmission';
 import { hasUnreadableEditHistory } from '@workbench/editEntry';
@@ -26,6 +27,7 @@ import { getEditRunImageNames, resolveEditRun, toInstructTreeView } from '@workb
 import { formatHotkeyLabel } from '@workbench/hotkeys/keys';
 import { useFindGalleryItem } from '@workbench/image-actions/useFindGalleryItem';
 import { getEditableEditTree, getEditNode, listEditImageNames } from '@workbench/projectEditTree';
+import { getProjectSyncSnapshot } from '@workbench/projects/syncStore';
 import { describeCanvasInvocationFailure } from '@workbench/widgets/canvas/invoke/canvasInvocationFailure';
 import { getProjectWidgetInstance, getProjectWidgetValues } from '@workbench/widgetState';
 import {
@@ -42,6 +44,7 @@ type StepRuns = InstructUiAdapter['stepRuns'];
 const EMPTY_RUNS: StepRuns = {};
 const EMPTY_NAMES: ReadonlySet<string> = new Set();
 const PASTE_SHORTCUT = formatHotkeyLabel('mod+v');
+const instructLogger = createLogger({ area: 'instruct', namespace: 'generation' });
 
 /** Each unfinished Edit step's run: waiting for a slot or executing. */
 const getStepRuns = (items: readonly WorkbenchQueueItem[]): StepRuns => {
@@ -178,7 +181,7 @@ export const InstructUiAdapterProvider = ({ children }: { children: ReactNode })
   );
   const submit = useCallback<InstructUiAdapter['submit']>(async () => {
     const target = queries.getProject(projectId);
-    const references = (target ? readSyncedValues(getProjectWidgetValues(target, 'instruct')) : values).references;
+    const { references } = target ? readSyncedValues(getProjectWidgetValues(target, 'instruct')) : values;
     const unavailable = references.findIndex((reference) => missingImages.has(reference.image_name));
 
     // Leaving one out would shift the numbers the instruction refers to ("Image 3"), so the step waits for the user.
@@ -279,6 +282,8 @@ export const InstructUiAdapterProvider = ({ children }: { children: ReactNode })
           new File([blob], 'edit-mask.png', { type: 'image/png' })
         );
 
+        commands.edit.rememberUnsentMask(projectId, uploaded.imageName);
+
         return { height: uploaded.height, image_name: uploaded.imageName, width: uploaded.width };
       } catch (error) {
         if (error instanceof Error && error.name === 'AbortError') {
@@ -289,7 +294,55 @@ export const InstructUiAdapterProvider = ({ children }: { children: ReactNode })
         return null;
       }
     },
-    [reportError, t]
+    [commands, projectId, reportError, t]
+  );
+  const discardMask = useCallback<InstructUiAdapter['discardMask']>(
+    (imageName) => {
+      if (!queries.isUnsentEditMask(projectId, imageName)) {
+        return;
+      }
+
+      // Asked once: a mask found in use stays, as one whose check or delete fails does.
+      commands.edit.forgetUnsentMask(projectId, imageName);
+      const refs = [{ kind: 'image', name: imageName }] as const;
+      // The checks the gallery's own deletion runs: saved documents, workflows, the queue and other accounts on the
+      // server, and every project loaded in this tab as it is now (a copy shares the mask by name).
+      const host = {
+        getLoadedProjects: () => queries.getSnapshot().projects,
+        getSyncBase: (targetProjectId: string) => getProjectSyncSnapshot().projects[targetProjectId],
+        openProjectId: projectId,
+      };
+      const warn = (message: string, details: { error?: unknown; imageNames?: string[] }) =>
+        instructLogger.warn({
+          ...(details.error === undefined ? {} : { error: details.error }),
+          ...(details.imageNames ? { context: { imageNames: details.imageNames } } : {}),
+          message,
+          name: 'instruct.mask-discard-failed',
+        });
+
+      void Promise.all([
+        import('@workbench/image-actions/mediaUsageReport'),
+        import('@features/gallery/mediaUsage'),
+        import('@features/gallery'),
+      ])
+        .then(async ([{ isUsedInLoadedProjects, resolveMediaUsage }, { isGalleryMediaUnused }, gallery]) => {
+          const report = await resolveMediaUsage({ kind: 'items', refs }, host);
+
+          // The answer can be seconds old: a use added in this tab since keeps it too.
+          if (!isGalleryMediaUnused(report) || isUsedInLoadedProjects(refs, host)) {
+            return;
+          }
+
+          const { failedImageNames } = await gallery.galleryOrganization.deleteImages([imageName]);
+
+          if (failedImageNames.length > 0) {
+            warn('A replaced Edit mask could not be deleted.', { imageNames: failedImageNames });
+          }
+        })
+        // Left on the server, unlisted: nothing the user sees depends on it.
+        .catch((error: unknown) => warn('A replaced Edit mask could not be checked or deleted.', { error }));
+    },
+    [commands, projectId, queries]
   );
   const openImage = useCallback<InstructUiAdapter['openImage']>(
     (imageName) => findInGallery({ kind: 'image', name: imageName }),
@@ -368,6 +421,7 @@ export const InstructUiAdapterProvider = ({ children }: { children: ReactNode })
       hasUnreadableHistory,
       missingImages,
       cancelStep,
+      discardMask,
       openImage,
       pasteShortcut: PASTE_SHORTCUT,
       patchValues,
@@ -391,6 +445,7 @@ export const InstructUiAdapterProvider = ({ children }: { children: ReactNode })
       hasUnreadableHistory,
       missingImages,
       cancelStep,
+      discardMask,
       openImage,
       patchValues,
       projectId,
