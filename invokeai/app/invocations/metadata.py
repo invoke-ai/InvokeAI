@@ -762,38 +762,32 @@ def extract_conditioning_metadata(
             return item.get(key)
         return getattr(item, key, None)
 
-    # Single vs. Multi-Prompt: Positive
-    if len(pos_list) == 1:
-        prompt = _get(pos_list[0], "prompt")
-        if prompt is not None:
-            updates["positive_prompt"] = prompt
-    elif len(pos_list) > 1:
-        unmasked = [item for item in pos_list if _get(item, "mask") is None and _get(item, "prompt") is not None]
+    def _select_prompt(items: Sequence[Any]) -> Optional[str]:
+        prompts = [p for item in items if (p := _get(item, "prompt")) is not None]
+        if not prompts:
+            return None
+        if len(items) == 1:
+            return prompts[0]
+        unmasked = [p for item in items if _get(item, "mask") is None and (p := _get(item, "prompt")) is not None]
         if unmasked:
-            updates["positive_prompt"] = _get(unmasked[0], "prompt")
-        elif _get(pos_list[0], "prompt") is not None:
-            updates["positive_prompt"] = _get(pos_list[0], "prompt")
+            non_empty = [p for p in unmasked if isinstance(p, str) and p.strip()]
+            return ", ".join(non_empty) if non_empty else unmasked[0]
+        return prompts[0]
 
-        pos_prompts = [_get(item, "prompt") for item in pos_list if _get(item, "prompt") is not None]
-        if pos_prompts:
-            updates["positive_prompts"] = pos_prompts
+    # Single vs. Multi-Prompt: Positive & Negative
+    for prefix, items in (("positive", pos_list), ("negative", neg_list)):
+        prompt = _select_prompt(items)
+        if prompt is not None:
+            updates[f"{prefix}_prompt"] = prompt
+        if len(items) > 1:
+            prompts = [p for item in items if (p := _get(item, "prompt")) is not None]
+            if prompts:
+                updates[f"{prefix}_prompts"] = prompts
 
-    if any(_get(item, "mask") is not None for item in pos_list) or len(pos_list) > 1:
-        regions = [{"positive_prompt": _get(item, "prompt")} for item in pos_list if _get(item, "prompt") is not None]
+    if any(_get(item, "mask") is not None for item in pos_list):
+        regions = [{"positive_prompt": p} for item in pos_list if (p := _get(item, "prompt")) is not None]
         if regions:
             updates["regions"] = regions
-
-    # Negative
-    if len(neg_list) == 1:
-        prompt = _get(neg_list[0], "prompt")
-        if prompt is not None:
-            updates["negative_prompt"] = prompt
-    elif len(neg_list) > 1:
-        if _get(neg_list[0], "prompt") is not None:
-            updates["negative_prompt"] = _get(neg_list[0], "prompt")
-        neg_prompts = [_get(item, "prompt") for item in neg_list if _get(item, "prompt") is not None]
-        if neg_prompts:
-            updates["negative_prompts"] = neg_prompts
 
     # SDXL style prompts & clip skip
     if pos_list:

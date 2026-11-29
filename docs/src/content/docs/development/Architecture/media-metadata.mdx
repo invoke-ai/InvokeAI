@@ -101,7 +101,7 @@ The current value is `CORE_METADATA_VERSION` in `invokeai/app/invocations/metada
 | Key | Type |
 |---|---|
 | `generation_mode` | string. Video values: `wan_t2v`, `wan_i2v`, `wan_interpolate`, `wan_extend_video`, `minimax_h3_t2v`, `minimax_h3_i2v`, `minimax_h3_lf2v`, `minimax_h3_flf2v`, `minimax_h3_extend_video`, `minimax_h3_ref2v`. A record is video metadata iff this is one of them. |
-| `positive_prompt`, `negative_prompt` | string; `negative_prompt` is absent for MiniMax H3, which has no CFG |
+| `positive_prompt`, `negative_prompt` | string; when multiple conditionings are collected, joins unmasked non-empty prompts with `", "` (falls back to first prompt if all are masked). `negative_prompt` is absent for MiniMax H3, which has no CFG |
 | `positive_prompts`, `negative_prompts` | `string[]`: complete list of prompts when multiple conditionings are collected, e.g. via `Collect` node |
 | `positive_style_prompt`, `negative_style_prompt` | `string`: SDXL style prompts |
 | `seed`, `steps` | integer |

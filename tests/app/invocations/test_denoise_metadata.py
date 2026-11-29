@@ -3526,7 +3526,7 @@ def test_extract_conditioning_metadata() -> None:
     assert res_multi["positive_prompts"] == ["red sports car", "lush mountain backdrop", "clear blue sky"]
     assert len(res_multi["regions"]) == 3
     assert res_multi["regions"][0]["positive_prompt"] == "red sports car"
-    assert res_multi["negative_prompt"] == "lowres"
+    assert res_multi["negative_prompt"] == "lowres, overexposed"
     assert res_multi["negative_prompts"] == ["lowres", "overexposed"]
 
     # 3. All masked items fallback to pos_list[0].prompt

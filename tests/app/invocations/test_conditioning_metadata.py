@@ -1084,7 +1084,7 @@ def test_conditioning_collection_unmasked_primary_and_raw_lists() -> None:
         "central park panorama",
         "right side: pond with koi",
     ]
-    assert extracted["negative_prompt"] == "overexposed"
+    assert extracted["negative_prompt"] == "overexposed, watermark, text"
     assert extracted["negative_prompts"] == ["overexposed", "watermark, text"]
     # v7 structured regions
     assert extracted["regions"] == [
@@ -1111,6 +1111,93 @@ def test_conditioning_collection_all_masked_falls_back_to_first() -> None:
     assert len(extracted["regions"]) == 2
 
 
+def test_conditioning_collection_unmasked_concatenates_without_regions() -> None:
+    pos1 = ConditioningField(conditioning_name="c1", prompt="a medieval castle", mask=None)
+    pos2 = ConditioningField(conditioning_name="c2", prompt="dramatic sunset", mask=None)
+    neg1 = ConditioningField(conditioning_name="n1", prompt="blurry", mask=None)
+    neg2 = ConditioningField(conditioning_name="n2", prompt="low quality", mask=None)
+
+    extracted = extract_conditioning_metadata(
+        positive_conditioning=[pos1, pos2],
+        negative_conditioning=[neg1, neg2],
+    )
+
+    assert extracted["positive_prompt"] == "a medieval castle, dramatic sunset"
+    assert extracted["negative_prompt"] == "blurry, low quality"
+    assert extracted["positive_prompts"] == ["a medieval castle", "dramatic sunset"]
+    assert extracted["negative_prompts"] == ["blurry", "low quality"]
+    assert "regions" not in extracted
+
+
+def test_conditioning_collection_mixed_unmasked_and_masked_prompts() -> None:
+    mask1 = TensorField(tensor_name="m1")
+    mask2 = TensorField(tensor_name="m2")
+
+    # 2 unmasked + 1 masked: joins only unmasked prompts and emits regions
+    two_unmasked = extract_conditioning_metadata(
+        positive_conditioning=[
+            ConditioningField(conditioning_name="c1", prompt="stormy sky", mask=None),
+            ConditioningField(conditioning_name="c2", prompt="red lighthouse", mask=mask1),
+            ConditioningField(conditioning_name="c3", prompt="crashing waves", mask=None),
+        ]
+    )
+    assert two_unmasked["positive_prompt"] == "stormy sky, crashing waves"
+    assert two_unmasked["positive_prompts"] == ["stormy sky", "red lighthouse", "crashing waves"]
+    assert two_unmasked["regions"] == [
+        {"positive_prompt": "stormy sky"},
+        {"positive_prompt": "red lighthouse"},
+        {"positive_prompt": "crashing waves"},
+    ]
+
+    # 1 unmasked + 2 masked: preserves single unmasked prompt without leaking masked ones
+    one_unmasked = extract_conditioning_metadata(
+        positive_conditioning=[
+            ConditioningField(conditioning_name="c1", prompt="left flower", mask=mask1),
+            ConditioningField(conditioning_name="c2", prompt="sunny garden", mask=None),
+            ConditioningField(conditioning_name="c3", prompt="right fountain", mask=mask2),
+        ]
+    )
+    assert one_unmasked["positive_prompt"] == "sunny garden"
+    assert one_unmasked["positive_prompts"] == ["left flower", "sunny garden", "right fountain"]
+    assert len(one_unmasked["regions"]) == 3
+
+
+def test_conditioning_collection_skips_empty_and_whitespace_unmasked_prompts() -> None:
+    extracted = extract_conditioning_metadata(
+        positive_conditioning=[
+            ConditioningField(conditioning_name="c1", prompt="", mask=None),
+            ConditioningField(conditioning_name="c2", prompt="   ", mask=None),
+            ConditioningField(conditioning_name="c3", prompt="majestic lion", mask=None),
+        ]
+    )
+
+    assert extracted["positive_prompt"] == "majestic lion"
+    assert extracted["positive_prompts"] == ["", "   ", "majestic lion"]
+    assert "regions" not in extracted
+
+    all_blank = extract_conditioning_metadata(
+        positive_conditioning=[
+            ConditioningField(conditioning_name="c1", prompt="", mask=None),
+            ConditioningField(conditioning_name="c2", prompt="   ", mask=None),
+        ]
+    )
+    assert all_blank["positive_prompt"] == ""
+    assert "regions" not in all_blank
+
+
+def test_conditioning_collection_unmasked_none_prompt_falls_back_to_masked_prompt() -> None:
+    extracted = extract_conditioning_metadata(
+        positive_conditioning=[
+            ConditioningField(conditioning_name="c1", prompt=None, mask=None),
+            ConditioningField(conditioning_name="c2", prompt="masked sky", mask=TensorField(tensor_name="m2")),
+        ]
+    )
+
+    assert extracted["positive_prompt"] == "masked sky"
+    assert extracted["positive_prompts"] == ["masked sky"]
+    assert extracted["regions"] == [{"positive_prompt": "masked sky"}]
+
+
 def test_prompts_containing_pipe_delimiter_are_not_mangled() -> None:
     pipe_prompt = "portrait of an astronaut | hyperrealistic | 35mm lens, f/1.8 | octane render"
     pos = ConditioningField(conditioning_name="c1", prompt=pipe_prompt)
@@ -1121,10 +1208,12 @@ def test_prompts_containing_pipe_delimiter_are_not_mangled() -> None:
     # In a collection
     pos2 = ConditioningField(conditioning_name="c2", prompt="background: deep space nebula | stars | dark void")
     extracted_col = extract_conditioning_metadata(positive_conditioning=[pos, pos2])
+    assert extracted_col["positive_prompt"] == (f"{pipe_prompt}, background: deep space nebula | stars | dark void")
     assert extracted_col["positive_prompts"] == [
         pipe_prompt,
         "background: deep space nebula | stars | dark void",
     ]
+    assert "regions" not in extracted_col
 
 
 # -------------------------------------------------------------------------------------------------
@@ -1538,6 +1627,7 @@ def test_build_denoise_metadata_clears_stale_prompt_collections_and_regions() ->
     }
     result_multi = build_denoise_metadata(existing, updates_with_prompts)
     assert result_multi.root["positive_prompts"] == ["new 1", "new 2"]
+    assert "regions" not in result_multi.root
 
 
 def test_unwrap_metadata_value_stage2_core_model_labels() -> None:
