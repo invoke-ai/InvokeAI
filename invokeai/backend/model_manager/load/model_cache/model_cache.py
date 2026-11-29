@@ -2610,9 +2610,13 @@ class ModelCache:
             vram_total_available_to_cache = int(self._max_vram_cache_size_gb * GB) - working_mem_bytes
             capped = vram_total_available_to_cache - self._get_vram_in_use() - reserve_vram_bytes
             if device_is_integrated_cuda(self._execution_device):
+                # Device allocations ARE host RAM on an integrated GPU, so the OS-free figure already
+                # excludes the resident weights. The `_get_vram_in_use()` subtraction above (which
+                # cancels `memory_available_to_process`'s credit for what the process holds) must not
+                # apply here — subtracting the loaded bytes twice under-reports room by everything
+                # resident and evicts, streams at minimum residency, or refuses long before memory fills.
                 physical = (
                     weight_streaming.PINNED_STORAGES.host_memory_available(_host_memory_available)
-                    - self._get_vram_in_use()
                     - working_mem_bytes
                     - reserve_vram_bytes
                 )
@@ -2646,7 +2650,11 @@ class ModelCache:
             vram_available_to_process += self._get_reclaimable_allocator_bytes()
 
         vram_total_available_to_cache = vram_available_to_process - working_mem_bytes
-        vram_cur_available_to_cache = vram_total_available_to_cache - self._get_vram_in_use()
+        # Integrated CUDA took the raw host figure above, which already excludes the process's device
+        # allocations (see the capped branch): nothing here cancels them, so skip the subtraction the
+        # other device classes use to net out `memory_available_to_process`'s credit for held bytes.
+        in_use = 0 if device_is_integrated_cuda(self._execution_device) else self._get_vram_in_use()
+        vram_cur_available_to_cache = vram_total_available_to_cache - in_use
         return vram_cur_available_to_cache - reserve_vram_bytes
 
     def _get_reclaimable_allocator_bytes(self) -> int:
