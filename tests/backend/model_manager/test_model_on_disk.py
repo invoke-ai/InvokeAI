@@ -2,7 +2,6 @@
 
 import builtins
 import json
-import sys
 from pathlib import Path
 
 import gguf
@@ -15,6 +14,7 @@ from invokeai.backend.model_manager.model_on_disk import (
     ModelOnDisk,
     read_safetensors_header,
     safetensors_meta_state_dict,
+    safetensors_payload_bytes,
 )
 from tests.backend.model_manager.load.state_dicts.utils import write_header_only_safetensors
 
@@ -114,7 +114,25 @@ def test_a_file_shorter_than_a_header_length_is_refused(tmp_path: Path) -> None:
         read_safetensors_header(path)
 
 
-def test_header_only_safetensors_has_a_complete_logical_data_section(tmp_path: Path) -> None:
+def test_identification_accepts_a_header_only_file_that_a_payload_estimate_refuses(tmp_path: Path) -> None:
+    """Offsets running past the end of the file identify fine: identification reads dtype and shape only, and
+    header-only fixtures are written that way on purpose. Only code that sizes an allocation from `data_offsets` -
+    the loaders' pre-read estimates - must refuse such a file, or a bogus header poisons the RAM reservation."""
+    header = json.dumps({"layer.weight": {"dtype": "U8", "shape": [2], "data_offsets": [0, 2]}}).encode()
+    path = tmp_path / "header_only.safetensors"
+    path.write_bytes(len(header).to_bytes(8, "little") + header)
+
+    assert safetensors_meta_state_dict(path)["layer.weight"].shape == (2,)
+
+    from invokeai.backend.model_manager.load.model_loaders.ltx2 import _safetensors_payload_size
+
+    with pytest.raises(ValueError, match="invalid data offsets"):
+        _safetensors_payload_size(path, lambda key: True)
+
+
+def test_header_only_safetensors_keeps_its_marker_blobs_within_the_file(tmp_path: Path) -> None:
+    """The `.comfy_quant` markers identification reads are written with their bytes, first in the data section, so the
+    file ends after them; every other entry's offsets run past its end and nothing but the estimate guard sees them."""
     marker = {"format": "int8_tensorwise"}
     path = write_header_only_safetensors(
         tmp_path / "header_only.safetensors", {"layer.weight": ([4], "U8")}, {"layer": marker}
@@ -123,29 +141,11 @@ def test_header_only_safetensors_has_a_complete_logical_data_section(tmp_path: P
     header = read_safetensors_header(path)
     raw = path.read_bytes()
     header_length = int.from_bytes(raw[:8], "little")
-    logical_end = max(entry["data_offsets"][1] for entry in header.values())
+    marker_start, marker_end = header["layer.comfy_quant"]["data_offsets"]
 
     assert header["layer.weight"]["shape"] == [4]
-    marker_start, marker_end = header["layer.comfy_quant"]["data_offsets"]
     assert raw[8 + header_length + marker_start : 8 + header_length + marker_end] == json.dumps(marker).encode()
-    assert path.stat().st_size >= 8 + header_length + logical_end
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows sparse-file allocation")
-def test_header_only_safetensors_is_marked_sparse(tmp_path: Path) -> None:
-    import ctypes
-    from ctypes import wintypes
-
-    path = write_header_only_safetensors(tmp_path / "sparse.safetensors", {"weight": ([16 * 1024 * 1024], "U8")})
-    get_file_attributes = ctypes.WinDLL("kernel32", use_last_error=True).GetFileAttributesW
-    get_file_attributes.argtypes = [wintypes.LPCWSTR]
-    get_file_attributes.restype = wintypes.DWORD
-    attributes = get_file_attributes(str(path))
-
-    assert path.stat().st_size >= 16 * 1024 * 1024
-    # Sparse allocation size varies by filesystem; the sparse attribute is the portable guarantee.
-    assert attributes != 0xFFFFFFFF
-    assert attributes & 0x200  # FILE_ATTRIBUTE_SPARSE_FILE
+    assert path.stat().st_size == 8 + header_length + marker_end
 
 
 def test_a_header_cannot_request_more_than_the_safetensors_limit(
@@ -198,10 +198,10 @@ def test_a_header_cannot_request_more_than_the_safetensors_limit(
     ],
     ids=["noninteger", "negative", "reversed", "payload-overrun"],
 )
-def test_invalid_tensor_offsets_are_refused(tmp_path: Path, offsets: list[object]) -> None:
+def test_invalid_tensor_offsets_are_refused_by_a_payload_estimate(tmp_path: Path, offsets: list[object]) -> None:
     header = json.dumps({"tensor": {"dtype": "U8", "shape": [1], "data_offsets": offsets}}).encode()
     path = tmp_path / "invalid_offsets.safetensors"
     path.write_bytes(len(header).to_bytes(8, "little") + header + b"\0")
 
-    with pytest.raises(ValueError, match="tensor.*offsets"):
-        read_safetensors_header(path)
+    with pytest.raises(ValueError, match="tensor entry 'tensor' has invalid data offsets"):
+        safetensors_payload_bytes(path, read_safetensors_header(path))

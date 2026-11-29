@@ -55,7 +55,7 @@ from invokeai.backend.model_manager.load.model_loaders._single_file_guards impor
     reject_float8_weights,
     reject_formats_declared_in_the_header,
 )
-from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, read_safetensors_header
+from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, read_safetensors_header, safetensors_payload_bytes
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
     BaseModelType,
@@ -187,7 +187,7 @@ def _is_bundled_component(key: str) -> bool:
 def _safetensors_payload_size(path: Path, key_filter: Callable[[str], bool]) -> int:
     """Return selected tensor payload bytes from a safetensors header without reading tensor data."""
     header = read_safetensors_header(path)
-    return sum(entry["data_offsets"][1] - entry["data_offsets"][0] for key, entry in header.items() if key_filter(key))
+    return safetensors_payload_bytes(path, {key: entry for key, entry in header.items() if key_filter(key)})
 
 
 def _diffusers_transformer_key_map(official_keys: Iterable[str]) -> dict[str, str]:

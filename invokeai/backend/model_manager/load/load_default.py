@@ -29,7 +29,7 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import (
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsPin
 from invokeai.backend.model_manager.load.model_util import calc_model_size_by_fs, calc_tokenizer_size_by_fs
 from invokeai.backend.model_manager.load.optimizations import skip_torch_weight_init
-from invokeai.backend.model_manager.model_on_disk import read_safetensors_header
+from invokeai.backend.model_manager.model_on_disk import read_safetensors_header, safetensors_payload_bytes
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
     ModelFormat,
@@ -635,7 +635,7 @@ class ModelLoader(ModelLoaderBase):
 
                 selected = _transformer_of_flux_bundle(header)
                 if _FLUX_BUNDLE_MARKER_KEY in header:
-                    return sum(end - start for entry in selected.values() for start, end in [entry["data_offsets"]])
+                    return safetensors_payload_bytes(model_path, selected)
         # Single-file Qwen2.5-VL checkpoints and GGUFs use InvokeAI's vendored tokenizer. The
         # tokenizer request never reads the model file itself, so charging it here can refuse a
         # prompt-only load despite the tokenizer having no model-file-sized allocation.
@@ -697,9 +697,7 @@ class ModelLoader(ModelLoaderBase):
         selected = _transformer_of_flux_bundle(header)
         if _FLUX_BUNDLE_MARKER_KEY not in header:
             return None
-        selected_source_bytes = sum(
-            end - start for entry in selected.values() for start, end in [entry["data_offsets"]]
-        )
+        selected_source_bytes = safetensors_payload_bytes(model_path, selected)
         converted_scale_bytes = sum(
             math.prod(entry["shape"]) * torch.bfloat16.itemsize
             for key, entry in selected.items()

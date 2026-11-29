@@ -1,5 +1,6 @@
 import json
 import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional, TypeAlias
 
@@ -62,7 +63,8 @@ def read_safetensors_header(path: Path) -> dict[str, Any]:
     Raises:
         OSError: The file could not be read.
         ValueError: The file is not safetensors: its header length, JSON or tensor entries are not a safetensors
-            header's. The one error for every way a file can fail that, so callers need not guess which.
+            header's. The one error for every way a file can fail that, so callers need not guess which. Entry
+            offsets are not checked against the file's size; see `safetensors_payload_bytes` before sizing from them.
     """
     not_safetensors = f"{path} is not a safetensors file"
     with open(path, "rb") as f:
@@ -91,16 +93,33 @@ def read_safetensors_header(path: Path) -> dict[str, Any]:
             and len(entry["data_offsets"]) == 2
         ):
             raise ValueError(f"{not_safetensors}: its header entry '{key}' is not a tensor's dtype, shape and offsets")
+    return header
+
+
+def safetensors_payload_bytes(path: Path, entries: Mapping[str, Any]) -> int:
+    """Total payload bytes of header entries from `read_safetensors_header`, checking their offsets against the file.
+
+    Identification reads only dtypes and shapes, so `read_safetensors_header` deliberately leaves offsets unchecked:
+    a header-only fixture declares data it never wrote and must still identify. Code that sizes an allocation from
+    `data_offsets` cannot afford that: an offset past the end of the file poisons the RAM estimate made before the
+    read. Those callers come through here instead, and it raises the same ValueError as a file that is not
+    safetensors.
+    """
+    with open(path, "rb") as f:
+        header_length = int.from_bytes(f.read(8), "little")
+        payload_size = os.fstat(f.fileno()).st_size - 8 - header_length
+    total = 0
+    for key, entry in entries.items():
         start, end = entry["data_offsets"]
-        payload_size = file_size - 8 - header_length
         if (
             any(not isinstance(offset, int) or isinstance(offset, bool) for offset in (start, end))
             or start < 0
             or end < start
             or end > payload_size
         ):
-            raise ValueError(f"{not_safetensors}: its tensor entry '{key}' has invalid data offsets")
-    return header
+            raise ValueError(f"{path} is not a safetensors file: its tensor entry '{key}' has invalid data offsets")
+        total += end - start
+    return total
 
 
 def safetensors_meta_state_dict(path: Path) -> StateDict:
