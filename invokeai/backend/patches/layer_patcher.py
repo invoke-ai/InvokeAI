@@ -14,6 +14,7 @@ from invokeai.backend.patches.layers.fused_input_dora_layer import FusedInputDoR
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.patches.pad_with_zeros import pad_with_zeros
 from invokeai.backend.util import InvokeAILogger
+from invokeai.backend.util.devices import device_is_integrated_cuda
 from invokeai.backend.util.fp8 import FP8_STORAGE_DTYPES
 from invokeai.backend.util.original_weights_storage import OriginalWeightsStorage
 
@@ -104,8 +105,18 @@ class LayerPatcher:
             yield
         finally:
             try:
+                # Dedicated devices share no memory pool with concurrent construction, so restore
+                # skips the write-preferring global lock here, exactly as on main; only integrated
+                # CUDA admission and explicitly exclusive callers stay gated.
+                restore_gated = exclusive_model_load_lock or (
+                    admission_device is not None and device_is_integrated_cuda(admission_device)
+                )
                 model_load_lock = (
-                    MODEL_LOAD_LOCK.write_lock() if exclusive_model_load_lock else MODEL_LOAD_LOCK.read_lock()
+                    MODEL_LOAD_LOCK.write_lock()
+                    if exclusive_model_load_lock
+                    else MODEL_LOAD_LOCK.read_lock()
+                    if restore_gated
+                    else nullcontext()
                 )
                 admission = (
                     cuda_device_allocation_lock(admission_device) if admission_device is not None else nullcontext()
