@@ -2,7 +2,7 @@ import asyncio
 import io
 import json
 import traceback
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, ClassVar, Optional
 
 from fastapi import BackgroundTasks, Body, HTTPException, Path, Query, Request, Response, UploadFile
@@ -31,7 +31,7 @@ from invokeai.app.api.routers._access import (
     item_action_for_changes,
     redact_project_ids,
 )
-from invokeai.app.api.routers._limits import MAX_COPY_BATCH_SIZE, MAX_IMAGE_BATCH_SIZE
+from invokeai.app.api.routers._limits import MAX_COPY_BATCH_SIZE, MAX_IMAGE_BATCH_SIZE, validate_upload_created_at
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.invocations.fields import MetadataField
 from invokeai.app.services.board_access.board_access_common import ItemAction
@@ -112,6 +112,14 @@ async def upload_image(
         description="The caller's project this upload originates in, if any; recorded for intermediates cleanup",
     ),
     crop_visible: Optional[bool] = Query(default=False, description="Whether to crop the image"),
+    created_at: Optional[datetime] = Query(
+        default=None,
+        description=(
+            "When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the"
+            " gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself"
+            " above newer media. Times before 1970 are refused, and so is a time on an intermediate upload."
+        ),
+    ),
     resize_to: Optional[str] = Body(
         default=None,
         description=(
@@ -130,8 +138,8 @@ async def upload_image(
     await asyncio.to_thread(_assert_board_write_access, board_id, current_user)
     await asyncio.to_thread(assert_project_owned, project_id, current_user)
 
+    validate_upload_created_at(created_at, is_intermediate)
     await asyncio.to_thread(assert_image_move_maintenance_inactive)
-
     if not file.content_type or not file.content_type.startswith("image"):
         raise HTTPException(status_code=415, detail="Not an image")
 
@@ -203,6 +211,7 @@ async def upload_image(
             is_intermediate=is_intermediate,
             user_id=current_user.user_id,
             project_id=project_id,
+            created_at=created_at,
         )
     except Exception:
         ApiDependencies.invoker.services.logger.error(traceback.format_exc())

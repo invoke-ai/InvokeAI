@@ -105,8 +105,9 @@ class VideoRecordStorageBase(ABC):
         user_id: Optional[str] = None,
         video_subfolder: str = "",
         project_id: Optional[str] = None,
+        created_at: Optional[datetime] = None,
     ) -> datetime:
-        """Saves a video record."""
+        """Saves a video record, created now unless `created_at` says when (see `backdated_timestamp_text`)."""
         pass
 
     @abstractmethod

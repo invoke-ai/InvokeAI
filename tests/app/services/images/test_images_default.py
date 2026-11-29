@@ -9,6 +9,7 @@ import errno
 import os
 import stat
 import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -38,6 +39,7 @@ from invokeai.app.services.image_records.image_records_common import (
 )
 from invokeai.app.services.image_records.image_records_default import ImageRecordStorage
 from invokeai.app.services.images.images_default import ImageService
+from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.errors import LockTimeoutError
 from invokeai.app.services.shared.database.startup import init_database
 from invokeai.app.services.shared.graph import (
@@ -94,10 +96,11 @@ def _make_record(
     )
 
 
-@pytest.fixture
-def real_image_service(tmp_path: Path) -> tuple[ImageService, ImageRecordStorage, DiskImageFileStorage]:
+def _build_real_image_service(
+    tmp_path: Path, strategy: str
+) -> tuple[ImageService, ImageRecordStorage, DiskImageFileStorage, InvokeAIAppConfig, Database]:
     logger = InvokeAILogger.get_logger()
-    config = InvokeAIAppConfig(use_memory_db=True, image_subfolder_strategy="flat")
+    config = InvokeAIAppConfig(use_memory_db=True, image_subfolder_strategy=strategy)
     config._root = tmp_path
     storage = DiskImageFileStorage(tmp_path / "images")
     invoker = MagicMock()
@@ -106,7 +109,7 @@ def real_image_service(tmp_path: Path) -> tuple[ImageService, ImageRecordStorage
     db = init_database(config=config, logger=logger, image_files=storage)
     records = ImageRecordStorage(db)
 
-    invoker.services.configuration.image_subfolder_strategy = "flat"
+    invoker.services.configuration.image_subfolder_strategy = strategy
     invoker.services.names.create_image_name.return_value = "uploaded.png"
     invoker.services.image_records = records
     invoker.services.image_files = storage
@@ -116,7 +119,45 @@ def real_image_service(tmp_path: Path) -> tuple[ImageService, ImageRecordStorage
 
     service = ImageService()
     service.start(invoker)
+    return service, records, storage, config, db
+
+
+@pytest.fixture
+def real_image_service(tmp_path: Path) -> tuple[ImageService, ImageRecordStorage, DiskImageFileStorage]:
+    service, records, storage, _config, _db = _build_real_image_service(tmp_path, "flat")
     return service, records, storage
+
+
+def test_create_records_the_stated_creation_time_and_files_under_its_date(tmp_path: Path) -> None:
+    service, records, storage, config, db = _build_real_image_service(tmp_path, "date")
+
+    with Image.new("RGB", (2, 2)) as image:
+        # 23:30 at UTC-5 is the next day in UTC: the record, the placement and the planner must agree on that day.
+        dto = service.create(
+            image,
+            ResourceOrigin.EXTERNAL,
+            ImageCategory.GENERAL,
+            created_at=datetime.fromisoformat("2020-05-06T23:30:00-05:00"),
+        )
+
+    assert records.get(dto.image_name).created_at == "2020-05-07 04:30:00.000"
+    assert records.get(dto.image_name).image_subfolder == "2020/05/07"
+    assert storage.get_path(dto.image_name, image_subfolder="2020/05/07").exists()
+    mover = ImageMoveService(db, image_files=storage, config=config, logger=InvokeAILogger.get_logger())
+    assert mover.count_images_needing_move() == 0
+
+
+def test_create_without_a_stated_creation_time_stores_now(
+    real_image_service: tuple[ImageService, ImageRecordStorage, DiskImageFileStorage],
+) -> None:
+    service, records, _storage = real_image_service
+    before = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    with Image.new("RGB", (2, 2)) as image:
+        dto = service.create(image, ResourceOrigin.EXTERNAL, ImageCategory.GENERAL)
+
+    created = datetime.fromisoformat(records.get(dto.image_name).created_at)
+    assert before - timedelta(seconds=1) <= created <= datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 @pytest.mark.parametrize(
@@ -1473,7 +1514,7 @@ class TestDeleteVersusSubfolderMove:
         # non-UTC host. The subfolder directory must exist, or the move errors in preflight
         # before it can repoint anything.
         class _StaleSubfolderStrategy:
-            def get_subfolder(self, image_name, image_category, is_intermediate):
+            def get_subfolder(self, image_name, image_category, is_intermediate, created_at=None):
                 return "old"
 
         monkeypatch.setattr(

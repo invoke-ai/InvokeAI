@@ -16,6 +16,7 @@ from invokeai.app.services.image_records.image_records_common import (
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.queries import Queries
 from invokeai.app.services.shared.database.queries.locks import DatabaseLock
+from invokeai.app.services.shared.database.types import backdated_timestamp_text
 from invokeai.app.services.shared.intermediate_delete import IntermediateDeleteGuard
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
 
@@ -153,7 +154,10 @@ class ImageRecordStorage(ImageRecordStorageBase):
         user_id: Optional[str] = None,
         image_subfolder: str = "",
         project_id: Optional[str] = None,
+        created_at: Optional[datetime] = None,
     ) -> datetime:
+        created_text = backdated_timestamp_text(created_at) if created_at is not None else None
+
         def insert(q: Queries) -> Optional[str]:
             q.images.insert(
                 image_name=image_name,
@@ -170,6 +174,7 @@ class ImageRecordStorage(ImageRecordStorageBase):
                 user_id=user_id or "system",
                 image_subfolder=image_subfolder,
                 project_id=project_id,
+                created_at=created_text,
             )
             # Read back: an image of that name that exists already keeps its row, and its time is the one returned.
             return q.images.created_at(image_name)

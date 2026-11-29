@@ -5,6 +5,8 @@ implementation silently swallowed per-file delete errors and then deleted every
 record anyway, which orphaned the file on disk while reporting success.
 """
 
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -40,6 +42,43 @@ def video_service() -> VideoService:
     invoker = MagicMock()
     svc.start(invoker)
     return svc
+
+
+class TestCreate:
+    def _create(self, video_service: VideoService, strategy: str, **kwargs):
+        invoker = video_service._VideoService__invoker  # type: ignore[attr-defined]
+        invoker.services.configuration.image_subfolder_strategy = strategy
+        invoker.services.names.create_video_name.return_value = "new.mp4"
+        video_service.get_dto = MagicMock()  # type: ignore[method-assign]
+        video_service._on_changed = MagicMock()  # type: ignore[method-assign]
+        video_service.create(
+            source_path=Path("source.mp4"),
+            width=64,
+            height=64,
+            duration=1.0,
+            fps=24.0,
+            video_origin=ResourceOrigin.EXTERNAL,
+            video_category=ImageCategory.GENERAL,
+            **kwargs,
+        )
+        return invoker.services.video_records.save.call_args.kwargs
+
+    def test_a_stated_creation_time_is_recorded_in_utc_and_files_the_video_under_its_date(
+        self, video_service: VideoService
+    ):
+        # 23:30 at UTC-5 is the next day in UTC, the day the move planner reads from the record.
+        saved = self._create(video_service, "date", created_at=datetime.fromisoformat("2020-05-06T23:30:00-05:00"))
+
+        assert saved["created_at"] == datetime(2020, 5, 7, 4, 30, tzinfo=timezone.utc)
+        assert saved["video_subfolder"] == "2020/05/07"
+
+    def test_a_future_creation_time_is_clamped_before_it_is_recorded(self, video_service: VideoService):
+        saved = self._create(video_service, "flat", created_at=datetime.now(timezone.utc) + timedelta(days=30))
+
+        assert saved["created_at"] <= datetime.now(timezone.utc)
+
+    def test_no_creation_time_is_passed_on_when_none_is_stated(self, video_service: VideoService):
+        assert self._create(video_service, "flat")["created_at"] is None
 
 
 class TestDeleteVideosOnBoardContract:

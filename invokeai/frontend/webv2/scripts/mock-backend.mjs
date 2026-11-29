@@ -496,6 +496,26 @@ const seedCollisionMedia = (state, names) => {
   }
 };
 
+/**
+ * An upload's `created_at` as the server records it: UTC ISO text (a time without a zone is UTC, the future is clamped
+ * to now), undefined when absent, null when the server would refuse it with 422 (unparseable, or before 1970).
+ */
+const uploadCreatedAt = (url) => {
+  const stated = url.searchParams.get('created_at');
+
+  if (stated === null) {
+    return undefined;
+  }
+
+  const moment = new Date(/^\d{4}-\d{2}-\d{2}T[\d:.]+$/.test(stated) ? `${stated}Z` : stated);
+
+  if (Number.isNaN(moment.getTime()) || moment.getTime() < 0) {
+    return null;
+  }
+
+  return new Date(Math.min(moment.getTime(), Date.now())).toISOString();
+};
+
 const timestamp = (state) => {
   const value = new Date(FIXED_EPOCH_MS + state.mutationClock * 1_000).toISOString();
 
@@ -1076,6 +1096,7 @@ const boardSnapshotItems = (state, boardId) => {
       .filter((image) => image.board_id === boardId && !image.is_intermediate && visible(image.image_category))
       .map((image) => ({
         category: image.image_category,
+        created_at: image.created_at,
         kind: 'image',
         name: image.image_name,
         starred: Boolean(image.starred),
@@ -1090,6 +1111,7 @@ const boardSnapshotItems = (state, boardId) => {
       )
       .map((video) => ({
         category: video.video_category,
+        created_at: video.created_at,
         kind: 'video',
         name: video.video_name,
         starred: Boolean(video.starred),
@@ -2913,9 +2935,13 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           return json(...uploadRefusal);
         }
         const now = timestamp(state);
+        const statedCreatedAt = uploadCreatedAt(url);
+        if (statedCreatedAt === null) {
+          return json(422, { detail: 'created_at is not a timestamp' });
+        }
         const image = {
           board_id: boardId && state.boards.has(boardId) ? boardId : null,
-          created_at: now,
+          created_at: statedCreatedAt ?? now,
           deleted_at: null,
           has_workflow: false,
           height: 1,
@@ -3139,9 +3165,13 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         if (uploadRefusal) {
           return json(...uploadRefusal);
         }
+        const statedCreatedAt = uploadCreatedAt(url);
+        if (statedCreatedAt === null) {
+          return json(422, { detail: 'created_at is not a timestamp' });
+        }
         const video = {
           board_id: boardId && state.boards.has(boardId) ? boardId : null,
-          created_at: timestamp(state),
+          created_at: statedCreatedAt ?? timestamp(state),
           duration: 1,
           fps: 10,
           graph: null,

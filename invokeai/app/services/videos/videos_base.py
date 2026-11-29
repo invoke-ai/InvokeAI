@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -63,6 +64,7 @@ class VideoServiceABC(ABC):
         first_frame: Optional[Image.Image] = None,
         move_source: bool = True,
         project_id: Optional[str] = None,
+        created_at: Optional[datetime] = None,
     ) -> VideoDTO:
         """Creates a video by moving the file at `source_path` into storage and recording it.
 

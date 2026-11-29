@@ -38,13 +38,14 @@ const boardItem = (overrides: Partial<InvkBoardItem> = {}): InvkBoardItem => ({
   kind: 'image',
   name: 'a.png',
   starred: false,
+  createdAt: '2026-03-04T05:06:07.123Z',
   ...overrides,
 });
 
 const inboxBoard = (items: InvkBoardItem[]) => ({ archived: false, isInbox: true, items, name: 'My project' });
 
 const boardEntry = (items: InvkBoardItem[] = [boardItem()]) =>
-  JSON.stringify({ boards: [inboxBoard(items)], version: 2 });
+  JSON.stringify({ boards: [inboxBoard(items)], version: 3 });
 
 const archiveFile = async (entries: Record<string, string | Uint8Array>): Promise<File> => {
   const blob = await writeArchive(
@@ -153,16 +154,42 @@ describe('readInvkArchive', () => {
     expect(contents.boardSnapshot?.boards[0]?.items.map((item) => item.name)).toEqual(['z.png', 'a.mp4']);
   });
 
+  it('still reads a version 2 board, whose items carry no creation time', async () => {
+    const contents = await readInvkArchive(
+      await boardArchive({
+        'board.json': JSON.stringify({
+          boards: [inboxBoard([{ category: 'general', kind: 'image', name: 'a.png', starred: false }])],
+          version: 2,
+        }),
+      })
+    );
+
+    expect(contents.boardSnapshot?.boards[0]?.items).toEqual([
+      { category: 'general', kind: 'image', name: 'a.png', starred: false },
+    ]);
+  });
+
   it('reads an empty board without inventing anything', async () => {
     const contents = await readInvkArchive(await boardArchive({ 'board.json': boardEntry([]) }));
 
-    expect(contents.boardSnapshot).toEqual({ boards: [inboxBoard([])], version: 2 });
+    expect(contents.boardSnapshot).toEqual({ boards: [inboxBoard([])], version: 3 });
   });
 
   it.each([
     ['unparseable', 'not json'],
-    ['a duplicate descriptor', JSON.stringify({ boards: [inboxBoard([boardItem(), boardItem()])], version: 2 })],
-    ['an unsafe name', JSON.stringify({ boards: [inboxBoard([boardItem({ name: '../escape.png' })])], version: 2 })],
+    ['a duplicate descriptor', JSON.stringify({ boards: [inboxBoard([boardItem(), boardItem()])], version: 3 })],
+    ['an unsafe name', JSON.stringify({ boards: [inboxBoard([boardItem({ name: '../escape.png' })])], version: 3 })],
+    [
+      'an item without a creation time',
+      JSON.stringify({
+        boards: [inboxBoard([{ category: 'general', kind: 'image', name: 'a.png', starred: false }])],
+        version: 3,
+      }),
+    ],
+    [
+      'an unparseable creation time',
+      JSON.stringify({ boards: [inboxBoard([boardItem({ createdAt: 'soon' })])], version: 3 }),
+    ],
   ])('reports a board enumeration that is %s as damaged', async (_case, contents) => {
     await expect(readInvkArchive(await boardArchive({ 'board.json': contents }))).rejects.toMatchObject({
       reason: 'damaged',
@@ -240,11 +267,13 @@ describe('createArchiveMediaMaterializer', () => {
       boardId: 'staging',
       category: 'control',
       contentType: 'image/png',
+      createdAt: '2026-03-04T05:06:07.123Z',
     });
     expect(uploadBoardVideo).toHaveBeenCalledWith(bytes(2), 'clip.mp4', {
       boardId: 'staging',
       category: 'user',
       contentType: 'video/mp4',
+      createdAt: '2026-03-04T05:06:07.123Z',
     });
     expect(result.materialized).toEqual([
       { kind: 'image', name: 'fresh.png', sourceName: 'a.png' },
@@ -446,6 +475,37 @@ describe('restoreArchiveMedia', () => {
       boardId: 'staging',
       category: 'general',
       contentType: 'video/mp4',
+      createdAt: '2026-03-04T05:06:07.123Z',
+    });
+  });
+
+  it('uploads an item of a version 2 file without a creation time, as before', async () => {
+    const archive = await readInvkArchive(
+      await boardArchive({
+        'board.json': JSON.stringify({
+          boards: [inboxBoard([{ category: 'general', kind: 'image', name: 'old.png', starred: false }])],
+          version: 2,
+        }),
+        'images/old.png': new Uint8Array([5]),
+      })
+    );
+    const uploadBoardImage = vi.fn(() => Promise.resolve({ height: 1, imageName: 'board-old.png', width: 1 }));
+
+    await restoreArchiveMedia(
+      archive,
+      {
+        ledger: createRestoredMediaLedger([]),
+        projectDocument: archive.projectDocument,
+        projectId: 'project-new',
+        stagedBoards: stagedOn(archive, 'staging'),
+      },
+      restoreDeps({ uploadBoardImage })
+    );
+
+    expect(uploadBoardImage).toHaveBeenCalledWith(new Uint8Array([5]), 'old.png', {
+      boardId: 'staging',
+      category: 'general',
+      contentType: 'image/png',
     });
   });
 });

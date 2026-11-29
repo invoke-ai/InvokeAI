@@ -7114,6 +7114,25 @@
               "title": "Crop Visible"
             },
             "description": "Whether to crop the image"
+          },
+          {
+            "name": "created_at",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself above newer media. Times before 1970 are refused, and so is a time on an intermediate upload.",
+              "title": "Created At"
+            },
+            "description": "When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself above newer media. Times before 1970 are refused, and so is a time on an intermediate upload."
           }
         ],
         "requestBody": {
@@ -9790,6 +9809,25 @@
               "title": "Project Id"
             },
             "description": "The caller's project this upload originates in, if any; recorded for intermediates cleanup"
+          },
+          {
+            "name": "created_at",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself above newer media. Times before 1970 are refused, and so is a time on an intermediate upload.",
+              "title": "Created At"
+            },
+            "description": "When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself above newer media. Times before 1970 are refused, and so is a time on an intermediate upload."
           }
         ],
         "responses": {
@@ -106267,10 +106305,16 @@
             "type": "boolean",
             "title": "Starred",
             "description": "Whether the item is starred"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "When the item was created, in UTC; it orders the gallery"
           }
         },
         "type": "object",
-        "required": ["category", "kind", "name", "starred"],
+        "required": ["category", "kind", "name", "starred", "created_at"],
         "title": "ProjectBoardItemDTO",
         "description": "One visible item on a project's board."
       },

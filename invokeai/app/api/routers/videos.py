@@ -4,6 +4,7 @@ import re
 import tempfile
 import traceback
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, BinaryIO, Optional
 
@@ -38,7 +39,7 @@ from invokeai.app.api.routers._access import (
 from invokeai.app.api.routers._access import (
     assert_video_read_access as _assert_video_read_access,
 )
-from invokeai.app.api.routers._limits import MAX_COPY_BATCH_SIZE, MAX_VIDEO_BATCH_SIZE
+from invokeai.app.api.routers._limits import MAX_COPY_BATCH_SIZE, MAX_VIDEO_BATCH_SIZE, validate_upload_created_at
 from invokeai.app.api.routers.images import WorkflowAndGraphResponse
 from invokeai.app.invocations.fields import MetadataField, MetadataFieldValidator
 from invokeai.app.services.board_access.board_access_common import ItemAction
@@ -436,6 +437,7 @@ async def ingest_uploaded_video(
     board_id: Optional[str],
     session_id: Optional[str] = None,
     project_id: Optional[str] = None,
+    created_at: Optional[datetime] = None,
 ) -> VideoDTO:
     """Stream a multipart video upload from `request` into the gallery and announce it.
 
@@ -546,6 +548,7 @@ async def ingest_uploaded_video(
                     is_intermediate=is_intermediate,
                     user_id=current_user.user_id,
                     project_id=project_id,
+                    created_at=created_at,
                 )
             )
         except Exception:
@@ -593,8 +596,17 @@ async def upload_video(
         max_length=255,
         description="The caller's project this upload originates in, if any; recorded for intermediates cleanup",
     ),
+    created_at: Optional[datetime] = Query(
+        default=None,
+        description=(
+            "When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the"
+            " gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself"
+            " above newer media. Times before 1970 are refused, and so is a time on an intermediate upload."
+        ),
+    ),
 ) -> VideoDTO:
     """Uploads a video for the current user."""
+    validate_upload_created_at(created_at, is_intermediate)
     video_dto = await ingest_uploaded_video(
         request,
         current_user,
@@ -603,6 +615,7 @@ async def upload_video(
         board_id=board_id,
         session_id=session_id,
         project_id=project_id,
+        created_at=created_at,
     )
     response.status_code = 201
     response.headers["Location"] = video_dto.video_url

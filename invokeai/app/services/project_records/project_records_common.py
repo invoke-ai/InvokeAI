@@ -1,5 +1,6 @@
 """Common types and errors for the project records service."""
 
+from datetime import datetime
 from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
@@ -269,6 +270,7 @@ class ProjectBoardItemDTO(BaseModel):
     kind: Literal["image", "video"] = Field(description="Which namespace the name belongs to")
     name: str = Field(description="The server-assigned image or video name")
     starred: bool = Field(description="Whether the item is starred")
+    created_at: datetime = Field(description="When the item was created, in UTC; it orders the gallery")
 
 
 class ProjectBoardSnapshotBoardDTO(BaseModel):

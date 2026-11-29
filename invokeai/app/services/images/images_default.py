@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Optional
 
 from PIL.Image import Image as PILImageType
@@ -26,6 +27,7 @@ from invokeai.app.services.images.images_base import ImageServiceABC
 from invokeai.app.services.images.images_common import ImageDTO, image_record_to_dto
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.shared.bulk_media_delete import StagedMediaDeleteAdapter, delete_media_by_names
+from invokeai.app.services.shared.database.types import backdated_moment
 from invokeai.app.services.shared.intermediate_delete import (
     IntermediateDeleteGuard,
     IntermediateDeleteResult,
@@ -77,6 +79,7 @@ class ImageService(ImageServiceABC):
         user_id: Optional[str] = None,
         project_id: Optional[str] = None,
         resolved_inputs: Optional[str] = None,
+        created_at: Optional[datetime] = None,
     ) -> ImageDTO:
         if image_origin not in ResourceOrigin:
             raise InvalidOriginException
@@ -89,7 +92,10 @@ class ImageService(ImageServiceABC):
         # Compute subfolder based on configured strategy
         strategy_name = self.__invoker.services.configuration.image_subfolder_strategy
         strategy = create_subfolder_strategy(strategy_name)
-        image_subfolder = strategy.get_subfolder(image_name, image_category, is_intermediate or False)
+        stated_created_at = backdated_moment(created_at) if created_at is not None else None
+        image_subfolder = strategy.get_subfolder(
+            image_name, image_category, is_intermediate or False, created_at=stated_created_at
+        )
 
         (width, height) = image.size
 
@@ -120,6 +126,7 @@ class ImageService(ImageServiceABC):
                     user_id=user_id,
                     image_subfolder=image_subfolder,
                     project_id=project_id,
+                    created_at=stated_created_at,
                 )
                 if board_id is not None:
                     try:

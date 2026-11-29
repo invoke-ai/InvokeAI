@@ -144,6 +144,10 @@ const waitForProjectCover = async (projectId, restoredImageNames) => {
 /** Compare membership attributes, excluding names because board media receives new identities on import. */
 const boardShape = (items) => items.map((item) => `${item.kind}:${item.category}:${String(item.starred)}`).sort();
 
+/** The shape plus when each item was created, which an import keeps although the names change. */
+const timedBoardShape = (items) =>
+  items.map((item) => `${item.kind}:${item.category}:${String(item.starred)}:${item.created_at}`).sort();
+
 const EXPECTED_BOARD_SHAPE = [
   'image:general:false',
   'image:general:false',
@@ -347,7 +351,13 @@ const runRoundTrip = async ({ backend, browser, contexts, errors, tempDirectory 
       (entry) => entry.document.id === archivedWorkspace.workflows.activeWorkflowId
     )
   );
-  assert.equal(archivedBoard.version, 2);
+  assert.equal(archivedBoard.version, 3);
+  assert.deepEqual(
+    timedBoardShape(
+      archivedBoard.boards.flatMap((board) => board.items.map((item) => ({ ...item, created_at: item.createdAt })))
+    ),
+    timedBoardShape(snapshotItems(sourceBoard))
+  );
   assert.deepEqual(
     archivedBoard.boards.map((board) => [board.name, board.isInbox, board.archived]),
     [
@@ -418,6 +428,8 @@ const runRoundTrip = async ({ backend, browser, contexts, errors, tempDirectory 
   assert.notEqual(importedBoard.boards[1].board_id, PROJECT_FILE_MEMBER_BOARD.id);
   assert.deepEqual(boardShape(importedBoard.boards[0].items), EXPECTED_BOARD_SHAPE);
   assert.deepEqual(boardShape(importedBoard.boards[1].items), EXPECTED_MEMBER_BOARD_SHAPE);
+  // The copy sorts as the original did: every item keeps the time the source created it.
+  assert.deepEqual(timedBoardShape(snapshotItems(importedBoard)), timedBoardShape(snapshotItems(sourceBoard)));
 
   for (const name of importedBoardNames) {
     assert.equal(ARCHIVED_BOARD_NAMES.includes(name), false, `${name} was adopted from the archive instead of copied.`);

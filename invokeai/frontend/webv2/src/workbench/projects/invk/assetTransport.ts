@@ -431,6 +431,8 @@ export interface BoardUploadOptions {
   boardId: string;
   category: InvkMediaCategory;
   contentType?: string;
+  /** When the media was created, ISO 8601 UTC; the server records it instead of the upload time. */
+  createdAt?: string;
   signal?: AbortSignal;
 }
 
@@ -442,7 +444,12 @@ export const uploadBoardImage = async (
   toUploadedImage(
     await uploadMedia<ImageDTOSubset>(
       IMAGES_BASE,
-      { board_id: options.boardId, image_category: options.category, is_intermediate: 'false' },
+      {
+        board_id: options.boardId,
+        image_category: options.category,
+        is_intermediate: 'false',
+        ...(options.createdAt === undefined ? {} : { created_at: options.createdAt }),
+      },
       bytes,
       fileName,
       IMAGE_UPLOAD_MIME,
@@ -458,7 +465,12 @@ export const uploadBoardVideo = async (
   videoName: (
     await uploadMedia<VideoDTOSubset>(
       VIDEOS_BASE,
-      { board_id: options.boardId, is_intermediate: 'false', video_category: options.category },
+      {
+        board_id: options.boardId,
+        is_intermediate: 'false',
+        video_category: options.category,
+        ...(options.createdAt === undefined ? {} : { created_at: options.createdAt }),
+      },
       bytes,
       fileName,
       VIDEO_UPLOAD_MIME,

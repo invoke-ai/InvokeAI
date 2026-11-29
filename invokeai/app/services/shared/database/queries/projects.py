@@ -3,6 +3,7 @@
 import itertools
 import json
 from collections.abc import Sequence
+from datetime import datetime, timezone
 from typing import Any, NamedTuple, Optional
 
 from sqlalchemy import (
@@ -151,6 +152,7 @@ _ITEMS = union_all(
         images.c.image_name.label("name"),
         images.c.image_category.label("category"),
         images.c.starred.label("starred"),
+        images.c.created_at.label("created_at"),
     )
     .select_from(
         OrderedJoin(
@@ -164,7 +166,14 @@ _ITEMS = union_all(
         images.c.is_intermediate == false(),
         _shown_by_the_gallery(images.c.image_category),
     ),
-    select(board_videos.c.board_id, literal("video"), videos.c.video_name, videos.c.video_category, videos.c.starred)
+    select(
+        board_videos.c.board_id,
+        literal("video"),
+        videos.c.video_name,
+        videos.c.video_category,
+        videos.c.starred,
+        videos.c.created_at,
+    )
     .select_from(
         OrderedJoin(
             OrderedJoin(boards, board_videos, boards.c.board_id == board_videos.c.board_id),
@@ -226,6 +235,11 @@ def _workspace_or_none(row: Optional[Sequence[Any]]) -> Optional[ProjectWorkspac
     return ProjectWorkspaceDTO(data=json.loads(data), revision=revision, updated_at=updated_at)
 
 
+def _utc(moment: datetime) -> datetime:
+    """The stored text names UTC without a zone; a backend that returns a zone-aware value is converted."""
+    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
+
+
 def _board_snapshot_or_none(
     result: Optional[tuple[str, Sequence[Sequence[Any]], Sequence[Sequence[Any]]]],
 ) -> Optional[ProjectBoardSnapshotDTO]:
@@ -238,8 +252,17 @@ def _board_snapshot_or_none(
         )
         for board_id, name, archived in board_rows
     }
-    for board_id, kind, name, category, starred in sorted(item_rows, key=lambda row: (row[1], row[2])):
-        snapshots[board_id].items.append(ProjectBoardItemDTO(kind=kind, name=name, category=category, starred=starred))
+    for board_id, kind, name, category, starred, created_at in sorted(item_rows, key=lambda row: (row[1], row[2])):
+        snapshots[board_id].items.append(
+            ProjectBoardItemDTO(
+                kind=kind,
+                name=name,
+                category=category,
+                starred=starred,
+                # Stored as UTC text without a zone; the DTO states it.
+                created_at=_utc(datetime.fromisoformat(created_at)),
+            )
+        )
     return ProjectBoardSnapshotDTO(boards=list(snapshots.values()))
 
 

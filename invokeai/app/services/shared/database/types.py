@@ -68,7 +68,37 @@ def timestamp_text(moment: datetime) -> str:
     sort and compare as text, on every backend. The application is the only clock, so a server's clock and
     time zone never enter a timestamp.
     """
-    return moment.strftime("%Y-%m-%d %H:%M:%S.%f")[:23]
+    # Not strftime: glibc leaves a year below 1000 unpadded, and the text must sort the same on every platform.
+    return (
+        f"{moment.year:04d}-{moment.month:02d}-{moment.day:02d} "
+        f"{moment.hour:02d}:{moment.minute:02d}:{moment.second:02d}.{moment.microsecond // 1000:03d}"
+    )
+
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def backdated_moment(moment: datetime) -> datetime:
+    """The UTC moment a record that says it was created at `moment` is stored under.
+
+    A moment without a time zone is UTC. One in the future is clamped to now: a record cannot pin itself above
+    everything created after it by claiming a later time. One before 1970 is refused with a ValueError, as is
+    one a time zone offset pushes out of the representable years.
+    """
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    try:
+        moment = moment.astimezone(timezone.utc)
+    except OverflowError as error:
+        raise ValueError("The time is out of range") from error
+    if moment < _EPOCH:
+        raise ValueError("The time is before 1970")
+    return min(moment, datetime.now(timezone.utc))
+
+
+def backdated_timestamp_text(moment: datetime) -> str:
+    """A moment a record says it was created at, as the canonical timestamp text (see `backdated_moment`)."""
+    return timestamp_text(backdated_moment(moment))
 
 
 def now_text() -> str:
