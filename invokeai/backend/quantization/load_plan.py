@@ -174,9 +174,13 @@ def reserve_for_load(
         fold_delta += output_bytes
         # Fused checkpoints can expose several views of one source storage; release it only after the last view folds.
         storage_id = tensor.untyped_storage().data_ptr()
-        fold_source_counts[storage_id] -= 1
-        if fold_source_counts[storage_id] == 0 and not fold_source_mapped[storage_id]:
-            fold_delta -= fold_source_bytes[storage_id]
+        if storage_id in fold_source_counts:
+            # The counting loop above skipped meta tensors, so their storage is not counted and holds no
+            # resident bytes to release; the fold's output and transient above stay charged, since they
+            # are real once the header-first load reads the weight.
+            fold_source_counts[storage_id] -= 1
+            if fold_source_counts[storage_id] == 0 and not fold_source_mapped[storage_id]:
+                fold_delta -= fold_source_bytes[storage_id]
     cast_sd = {
         key: tensor
         for key, tensor in state_dict.items()

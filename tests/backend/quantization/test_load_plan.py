@@ -619,6 +619,34 @@ class TestTheDictAndThePayloads:
         )
         assert asked == [(needed, {"host_bytes_needed": expected_fold_peak})]
 
+    def test_a_meta_fp8_weight_still_folds_in_the_estimate(self) -> None:
+        """A header-first loader hands the estimate `meta` weights; only the scales have been read.
+
+        The counting loop skips meta storages, so the fold loop must not try to release one: it raised
+        `KeyError: 0`. The fold's output and transient are still real host bytes — `fold_transient_bytes`
+        reads shapes only — so the estimate must match the same weight's materialized twin, which
+        `test_fp8_fold_scratch_is_charged_only_when_the_layer_folds` pins at output + transient.
+        """
+        payload = quantize_scaled_fp8(torch.zeros(4, 8, dtype=torch.float32))
+        layers = extract_fp8_scaled_layers({"lin.weight": payload.codes, "lin.weight_scale": payload.scale})
+        asked: list[tuple[int, dict[str, int]]] = []
+
+        def reserve(bytes_needed: int, **kwargs: int) -> None:
+            asked.append((bytes_needed, kwargs))
+
+        needed = reserve_for_load(
+            reserve,
+            {"lin.weight": payload.codes.to("meta")},
+            torch.float32,
+            keep_fp8=False,
+            model=_linear_model(8, 4),
+            fp8_layers=layers,
+            nvfp4_payloads={},
+        )
+
+        expected_host = 4 * 8 * torch.float32.itemsize + fold_transient_bytes(payload.codes, layers["lin"].weight_scale)
+        assert asked == [(needed, {"host_bytes_needed": expected_host})]
+
     def test_plain_dense_weight_remains_in_cast_peak_accounting(self) -> None:
         sd = {"lin.weight": torch.zeros(4, 8, dtype=torch.float32)}
         asked: list[tuple[int, dict[str, int]]] = []
