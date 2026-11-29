@@ -26,7 +26,7 @@ A tool that cannot change the selected layer says so instead of doing nothing: t
 |---|---|---|
 | **Pan** | **H** | Pan by dragging. Hold **Space** to pan from any tool. |
 | **Move** | **V** | Move the selected layers. **Shift** locks the direction. Dragging inside a selection lifts the selected pixels so you can move them; **Enter** places them. |
-| **Transform** | **Shift+T** | Scale and rotate the selected layer with handles. See [Transforming layers](#transforming-layers). |
+| **Transform** | **Shift+T** | Scale, rotate, skew, distort, put in perspective or warp the selected layer. See [Transforming layers](#transforming-layers). |
 | **Generation frame** | **C** | Move and resize the generation frame. Tap **C** to switch to it, or hold **C** to use it briefly. |
 | **Brush** | **B** | Paint on the selected raster layer, or paint a mask or region on the selected inpaint mask or regional guidance layer. **Shift**-click draws a straight line from the end of the last stroke on that layer. |
 | **Eraser** | **E** | Erase paint or mask. **Shift**-click erases a straight line, as with the Brush. |
@@ -55,6 +55,7 @@ The Brush, Eraser, Shape and Text options are remembered for your account, so th
 * **Shape** — settings for the next shape: its **Kind**, a row of buttons showing each shape (point at one for its name), and **Place on**, which draws on the **Selected layer** or on a **New layer** of its own. On a selected vector layer, Shape draws editable paths; see [Vector layers and splines](#vector-layers-and-splines). Only a paint layer, an inpaint mask or a regional guidance layer takes shape pixels. With any other non-vector layer selected, or nothing selected, **Selected layer** is unavailable and **New layer** shows where the shape will go; a note below explains why. Your placement preference returns when you select a paint layer or mask. Under the tool's **Appearance** group, **Fill**, **Stroke** and stroke **Width** set the next shape's defaults. To edit an existing shape's appearance, use the **Layer** section below the tool options; those controls stay available with any tool active and each gesture is one undoable step. **Shift** constrains the proportions, **Alt** draws from the center, and **Shift+Alt** does both. **Ctrl** (**Cmd** on macOS) cuts the shape out of the selected paint layer or mask instead of drawing it, whatever **Place on** says: it erases like the Eraser and never adds a layer. With no paint layer or mask selected, a notice says so and nothing is drawn. For polygons, click to place points and double-click, press **Enter** or click the first point to close the shape; **Escape** drops the points without drawing anything. With an inpaint mask or regional guidance layer selected, the shape is added to the mask or region, which makes shapes a quick way to mark rectangular or geometric areas; the colors are ignored.
 * **Gradient** — **Kind** (Linear or Radial), **Angle**, and the color **Stops**, which can be added and removed or follow the foreground and background colors. Dragging creates a gradient layer the size of the generation frame, or repositions the selected gradient layer.
 * **Text** — the font **Family**, **Style** or **Weight**, **Size**, **Line height**, **Align** and **Fill** color. Click the canvas to start typing; **Ctrl+Enter** or clicking elsewhere finishes the text, and **Escape** cancels it. The text stays editable as a text layer.
+* **Transform** — the **Mode** (see [Transform modes](#transform-modes)), with the warp mesh's settings in Warp mode; **Smoothing**, **Resample Mode** and **Fit Mode** under **Resampling**; then the position, size and rotation. For a plain move, scale or rotation, Smoothing resamples image and paint layers on Apply with the chosen **Resample Mode**. Once the layer is skewed, distorted, put in perspective or warped, Smoothing sets how Apply samples every raster layer, text, shape and gradient layers included: bicubic when on, bilinear when off. **Resample Mode** does not apply then, and control layers and masks are always sampled bilinearly.
 * **Marquee select** and **Lasso select** — the **Shape** and the selection **Mode** (Replace, Add, Subtract or Intersect). **Shift** adds to the selection and **Alt** subtracts from it. A polygon lasso closes like a polygon shape, and **Escape** drops its points while keeping the current selection. The **Actions** fill or erase the selection on the selected paint layer, image, control layer or mask (a mask gets full coverage), lift it to a **New layer**, **Invert** it, select everything, or **Deselect**.
 
 ### Vector layers and splines
@@ -145,6 +146,41 @@ Choose **Transform** from a layer's menu, or press **Shift+T**, to scale and rot
 * Drag inside to move.
 
 Press **Enter** or click **Apply** to finish, or **Escape** or **Cancel** to undo the transform. The tool's options and the **Transform** tab of the Layers panel set the position, size and rotation numerically. **Size** is the layer's own width and height in canvas pixels; with the aspect lock on, changing one changes the other by the same factor. Besides a number of pixels, **W** and **H** take a change of the current value: type `50%` for half, `*2` to double or `/4` for a quarter (or type the operator first, then the number), and press **Enter**. **Escape** drops the change. The reference point button beside **Position** picks which point of the layer (a corner, an edge's middle or the center, the center by default) **X** and **Y** show and place, and which point stays put when you type a size or rotation. The **Flip horizontal** and **Flip vertical** buttons beside **Rotation** mirror the layer in place across its center, whatever the reference point; they are also in the layer's menu under **Flip** and in the command palette, for the selected layer. While you are moving selected pixels, flipping their layer flips those pixels instead, until you apply or cancel the move.
+
+### Transform modes
+
+The **Mode** row at the top of the Transform tool's options switches between five modes. They all edit the same transform, so you can switch between them as you go and apply once at the end. **Warp** is also in a layer's menu, right after **Transform**, and **Skew selected layer**, **Distort selected layer**, **Perspective-transform selected layer** and **Warp selected layer** are in the command palette; each starts the transform in its mode. Vector layers use Free only: a mode command on one opens Free and says so. While you have moved pixels (a floating selection), the transform belongs to those pixels and the mode commands do not start one on the layer.
+
+* **Free** — scale, rotate and move, as described above. Holding **Ctrl** (**Cmd** on macOS) reaches the other shapes without changing mode: **Ctrl**-drag a corner to move it freely, **Ctrl**-drag a side to move it freely with both its corners, and **Ctrl+Shift**-drag a side to skew it along its own edge. Add **Alt** to move the opposite corner or side the other way, and **Ctrl+Alt+Shift**-drag a corner for perspective.
+* **Skew** — drag a side to slide it along its own edge; drag a corner to slide it along the side it moves most along. **Alt** moves the opposite side, or the diagonal corner, the other way.
+* **Distort** — drag a corner or a side anywhere. **Shift** keeps a corner on the frame's horizontal or vertical, or slides a side along its own edge, and **Alt** moves the diagonal corner, or the opposite side, the other way.
+* **Perspective** — drag a corner along a side and the other corner on that side moves the opposite way, so the layer narrows toward one end. Dragging a side slides it along its own edge, as in Skew, and **Alt** moves the opposite side the other way.
+* **Warp** — bends the layer with a mesh of curves; see below.
+
+In Skew, Distort and Perspective, dragging inside the layer moves it, and there is no rotate zone. A drag that would fold the layer over itself or turn it inside out stops at the limit and slides along it.
+
+In Warp mode, the layer is covered by a mesh of anchors joined by curves, each anchor with handles that shape the curves through it:
+
+* Drag an anchor to move it; its handles come along. Drag a handle to bend its curve. The handles on either side of an anchor move together, keeping the curve smooth; **Alt**-click an anchor, or select it and use **Link handles**, to let them move separately, or to link them again. With several anchors selected, **Link handles** links them all, or unlinks them all when every one is already linked. Corner anchors' handles always move separately.
+* Drag anywhere on the layer to pull that spot of the mesh directly. Anchors never move this way; the curves between them bend, so a spot right next to an anchor moves less than the pointer. Add a split line where you need another anchor to pull. In Warp mode a drag never moves the layer.
+* **Shift**-click anchors, or **Shift**-drag a box around them, to select several; dragging one of them moves them all. Click an empty spot to deselect.
+* **Grid** sets the mesh: **Default** (one patch), **3 × 3**, **4 × 4**, **5 × 5**, or **Custom** with **Columns** and **Rows** of up to 16. Choosing a grid starts the mesh over; undo brings the previous one back.
+* **Split** adds lines to the mesh: press **Split crosswise**, **Split vertically** or **Split horizontally**, then click the layer where the lines should go. **Ctrl**-click (**Cmd**-click on macOS, where Ctrl-click opens the context menu) splits crosswise without a button, or across an existing line when you click on one. A split never changes the image, only where you can bend it. **Remove split**, or **Delete** on the canvas, removes the lines through the selected anchors.
+* **Style** shapes the whole layer at once: **Arc**, **Arc Lower**, **Arc Upper**, **Arch**, **Bulge**, **Shell Lower**, **Shell Upper**, **Flag**, **Wave**, **Fish**, **Rise**, **Fisheye**, **Inflate**, **Squeeze** or **Twist**. **Bend**, **Horizontal distortion** and **Vertical distortion** set how strongly it bends and stretches (−100% to 100%), and the buttons beside the style turn it horizontal or vertical. Moving the mesh by hand turns the style into **Custom**, keeping its shape for you to refine.
+
+**Guides**, below **Mode**, shows guide lines: thirds of the frame in Skew, Distort and Perspective, and the mesh's patches with two guide lines across each patch in Warp. The reset button beside it removes every skew, distortion, perspective and warp, keeping the layer's position, size and rotation.
+
+While a transform is open, **Ctrl+Z** and **Ctrl+Shift+Z** (**Cmd+Z** and **Cmd+Shift+Z** on macOS) step back and forward through its own changes (each drag, typed value, grid, style or split; one drag of a slider is one step) before they reach the canvas history. If you switch to another tool or select another layer without applying, the most recent unapplied transform is kept, and only that one: open Transform on that layer again and it continues where you left it, as long as the layer has not changed since and you have not undone or redone a canvas step in the meantime. **Escape** or **Cancel** discards it; with a split button pressed, **Escape** first releases the button.
+
+After a skew, distortion, perspective or warp, what **Apply** does depends on the layer; a plain move, scale or rotation applies as described above:
+
+* Paint layers are redrawn with the new shape.
+* Images, such as an accepted result or an added picture, are warped at their own resolution and become paint layers; their position, size and rotation stay as they were.
+* Text, shape and gradient layers become paint layers: a skew, distortion, perspective or warp cannot stay editable text or shapes. A note above **Apply** says so before you apply.
+* Inpaint masks and regional guidance stay masks.
+* A control layer keeps its **Type**, but the warped map becomes its image: the original it was detected from is no longer kept.
+
+The edges of a skewed, distorted or warped layer are antialiased, not feathered.
 
 To crop a layer to the generation frame, choose **Crop layer to frame** from its menu; a layer entirely outside the frame is left alone. **Fit to frame** scales a layer to fit inside the frame. To crop every layer at once, use **Crop all layers to frame** in the [canvas menu](#the-canvas-menu).
 
@@ -254,10 +290,10 @@ To create a raster layer from the keyboard, assign a shortcut to **New raster la
 | Hold / tap **C** | Use the generation frame tool until you let go / switch to it |
 | **[** / **]** | Smaller / larger brush or eraser |
 | **X** / **D** | Swap colors / reset colors to black and white |
-| **Ctrl+Z** / **Ctrl+Shift+Z**, **Ctrl+Y** | Undo / redo |
+| **Ctrl+Z** / **Ctrl+Shift+Z**, **Ctrl+Y** | Undo / redo; an open transform steps through its own changes first |
 | **Ctrl+A** / **Ctrl+D** / **Ctrl+Shift+I** | Select all / deselect / invert the selection |
 | **Ctrl+C** / **Ctrl+X** / **Ctrl+V** | Copy / cut / paste |
-| **Delete** | Erase the selection, or delete the selected layer |
+| **Delete** | Erase the selection, or delete the selected layer; while warping with anchors selected, remove the split lines through them |
 | **Shift+C** | Clear the selected mask |
 | Arrow keys (**Shift**: 10 px) | Nudge the selected layer |
 | **Ctrl+J** / **Ctrl+E** | Duplicate layer / merge layer down |
@@ -268,5 +304,5 @@ To create a raster layer from the keyboard, assign a shortcut to **New raster la
 | **Shift+H** | Hide control, guidance and mask layers |
 | **Shift+N** / **Shift+B** | Fit the generation frame to the layers / to the masks |
 | **Ctrl+1** / **Ctrl+2** / **Ctrl+3** / **Ctrl+4** | Zoom to 100% / 200% / 400% / 800%, where the browser passes these keys to the page |
-| **Enter** / **Escape** | Apply / cancel a transform, text, filter or polygon |
+| **Enter** / **Escape** | Apply / cancel a transform, text, filter or polygon (**Escape** first releases a pressed split button while warping) |
 
