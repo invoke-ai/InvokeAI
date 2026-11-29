@@ -94,8 +94,8 @@ none of them.
 | `device_working_mem_gb` | `3` | You get out-of-memory errors during generation. | More working memory leaves less VRAM for model layers, so more of them stream from RAM. |
 | `reserve_vram_gb` | `0` | Another GPU program needs VRAM that Invoke should leave alone. | Models are offloaded or partially loaded sooner. |
 | `max_cache_vram_gb` | unset: measured | You want Invoke to use less VRAM than it could. | Invoke stops measuring the GPU, so VRAM other programs use is not seen. |
-| `max_cache_ram_gb` | unset: half your RAM minus 2 GB, within limits; Spark uses its shared pool | You want more model weights cached, or Invoke to use less shared memory. | More can keep models warm longer, but uses more shared memory. |
-| `model_cache_keep_alive_min` | `0` (keep models indefinitely) | Another app needs shared memory after Invoke is idle. | After the timeout, the next model use reloads its weights. |
+| `max_cache_ram_gb` | unset: half your RAM minus 2 GB, within limits; Spark uses its shared pool | You want more model weights cached, or Invoke to use less system RAM. | More can keep models warm longer, but uses more RAM - on an integrated GPU like Spark, that is the same memory the GPU uses. |
+| `model_cache_keep_alive_min` | `0` (keep models indefinitely) | You want Invoke to release cached models while it is idle, e.g. so another app can use the memory. | After the timeout, the next model use reloads its weights. |
 | `keep_ram_copy_of_weights` | automatic: omit the key or set it to `null` (`false` on integrated CUDA, `true` elsewhere) | You want a speed-for-memory choice on an integrated CUDA GPU. | `true` keeps a duplicate CPU shadow and speeds switching and LoRA patching; `false` lowers shared-memory pressure. |
 | [`async_weight_streaming`](/configuration/optimization/async-weight-streaming/) | `false` | A model runs partially loaded on an NVIDIA or AMD (ROCm) GPU. | On: faster steps, identical images; about 384MB of VRAM kept free for copies, so slightly less of the model in VRAM, and the streamed layers' RAM is page-locked. Needs room in the RAM cache for the models of one generation. |
 | `offload_on_architecture_switch` | `true` | You alternate between model architectures that fit in VRAM together. | On separate-memory GPUs, models move to RAM; on integrated CUDA, models stay warm until the cache budget or shared-memory pressure requires eviction. |
@@ -184,8 +184,8 @@ they reload faster.
 <summary><span>`model_cache_keep_alive_min`: release models after idle time</span></summary>
 
 The default `0` keeps cached models indefinitely. Set a positive number of minutes to drop unlocked model entries after
-that long without model-cache activity. On integrated CUDA, the entries are dropped from the cache instead of moved to CPU
-RAM, so another program can use the shared memory. The next Invoke use reloads the model weights.
+that long without model-cache activity, on any device. On an integrated CUDA GPU, dropping the entries also frees the
+shared memory they occupied, so another program can use it. The next Invoke use reloads the model weights.
 
 ```yaml
 model_cache_keep_alive_min: 10
