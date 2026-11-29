@@ -20,7 +20,7 @@ import { fromTRS, multiply } from '@workbench/canvas-engine/math/mat2d';
 import { intersect, isEmpty, roundOut, transformBounds, union } from '@workbench/canvas-engine/math/rect';
 
 import type { DerivedSurfaceCache } from './derivedSurfaceCache';
-import type { GroupCompositeScope, GroupSurfaceContent } from './groupCompositeScopes';
+import type { GroupCompositeScope, GroupSurfaceContent, LayerPreviewComposite } from './groupCompositeScopes';
 import type { LayerCacheEntry, LayerCacheStore } from './layerCache';
 import type { RasterBackend, RasterSurface } from './raster';
 
@@ -76,8 +76,8 @@ export interface CompositeOptions {
   };
   /** Display-only: pixel-consuming composites must omit them, or the tint becomes generated content. */
   regionOverlays?: boolean;
-  /** Layer-local output bounds, drawn through the layer transform. */
-  layerPreviews?: ReadonlyMap<string, { surface: RasterSurface; rect: Rect }> | null;
+  /** Drawn through the layer transform in place of the committed pixels. */
+  layerPreviews?: ReadonlyMap<string, LayerPreviewComposite> | null;
   /** Also suppresses staged and filter previews. */
   isolationLayerId?: string | null;
   /** Overlay stacks the screen draws; absence draws all. An isolated target draws whatever its stack. */
@@ -218,6 +218,21 @@ const identityTransform = (ctx: Ctx): void => {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 };
 
+/** Draws `surface` over `rect` in the current transform, smoothing any stretch whatever the zoom policy. */
+export const drawSurfaceOver = (ctx: Ctx, surface: RasterSurface, rect: Rect): void => {
+  if (isEmpty(rect) || surface.width <= 0 || surface.height <= 0) {
+    return;
+  }
+  if (surface.width === rect.width && surface.height === rect.height) {
+    ctx.drawImage(surface.canvas, rect.x, rect.y);
+    return;
+  }
+  const smoothing = ctx.imageSmoothingEnabled;
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(surface.canvas, rect.x, rect.y, rect.width, rect.height);
+  ctx.imageSmoothingEnabled = smoothing;
+};
+
 export const createCheckerboardTile = (
   backend: RasterBackend,
   colors: CheckerColors = DEFAULT_CHECKER_COLORS,
@@ -324,9 +339,12 @@ const drawCachedLayer = (
 
   const origin = { x: entry.rect.x, y: entry.rect.y };
   const preview = isIsolated(opts) ? null : (opts.layerPreviews?.get(layer.id) ?? null);
-  if (preview) {
+  if (preview && isMaskLayer(layer)) {
+    const coverage = { rect: preview.rect, surface: preview.surface, version: preview.version ?? 0 };
+    drawMaskFill(layer.id, layer.mask.fill, coverage, screenMatrix, 'mask-fill');
+  } else if (preview) {
     const displayPreview =
-      layer.type === 'control' && layer.withTransparencyEffect
+      !preview.displayed && layer.type === 'control' && layer.withTransparencyEffect
         ? opts.derivedSurfaces
           ? opts.derivedSurfaces.get({
               create: (target) =>
@@ -341,11 +359,11 @@ const drawCachedLayer = (
               layerId: layer.id,
               paramsKey: 'preview',
               source: preview.surface,
-              sourceVersion: 0,
+              sourceVersion: preview.version ?? 0,
             })
           : renderControlTransparency(opts.backend, preview.surface, preview.surface.width, preview.surface.height)
         : preview.surface;
-    ctx.drawImage(displayPreview.canvas, preview.rect.x, preview.rect.y);
+    drawSurfaceOver(ctx, displayPreview, preview.rect);
   } else if (isMaskLayer(layer)) {
     drawMaskFill(layer.id, layer.mask.fill, entry, screenMatrix, 'mask-fill');
   } else if (layer.type === 'control' && layer.withTransparencyEffect) {
@@ -410,7 +428,7 @@ const controlViewOf = (leaf: SemanticLeaf, opts: CompositeOptions): CompositeOpt
 const leafBounds = (leaf: SemanticLeaf, matrix: Mat2d, committed: Rect | null, opts: CompositeOptions): Rect | null => {
   const preview = isIsolated(opts) ? null : (opts.layerPreviews?.get(leaf.id) ?? null);
   let bounds = committed;
-  if (preview) {
+  if (preview && !isEmpty(preview.rect)) {
     const previewBounds = transformBounds(matrix, preview.rect);
     bounds = bounds ? union(bounds, previewBounds) : previewBounds;
   }
@@ -485,7 +503,7 @@ export const compositeDocument = (
       stencil.globalCompositeOperation = 'source-over';
       stencil.imageSmoothingEnabled = ctx.imageSmoothingEnabled;
       setTransformFromMat(stencil, { ...matrix, e: matrix.e - area.x, f: matrix.f - area.y });
-      stencil.drawImage(surface.canvas, rect.x, rect.y);
+      drawSurfaceOver(stencil, surface, rect);
 
       const phase = hatchPhases.get(layerId) ?? 0;
       const offsetX = fill.style === 'horizontal' ? 0 : phase;
@@ -514,7 +532,7 @@ export const compositeDocument = (
           sourceVersion: version,
         })
       : colorizeMask(opts.backend, surface, surface.width, surface.height, fill, tile);
-    ctx.drawImage(colorized.canvas, rect.x, rect.y);
+    drawSurfaceOver(ctx, colorized, rect);
   };
 
   ctx.save();

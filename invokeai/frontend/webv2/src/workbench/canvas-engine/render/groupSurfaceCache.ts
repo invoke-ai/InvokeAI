@@ -16,7 +16,7 @@ import {
   hasSpatialAdjustments,
   isIdentityAdjustments,
 } from '@workbench/canvas-engine/render/adjustments';
-import { blendToComposite } from '@workbench/canvas-engine/render/compositor';
+import { blendToComposite, drawSurfaceOver } from '@workbench/canvas-engine/render/compositor';
 import {
   createSpatialDisplay,
   type AdjustedSurfaceStatus,
@@ -272,7 +272,7 @@ export const createGroupSurfaceCache = (deps: GroupSurfaceDeps): GroupSurfaceCac
   const contentKeyOf = (leafId: string, content: GroupSurfaceContent): string => {
     const preview = content.previews?.get(leafId);
     const float = content.float?.layerId === leafId ? content.float : null;
-    const previewKey = preview ? `:p${objectId(preview.surface)}@${rectKey(preview.rect)}` : '';
+    const previewKey = preview ? `:p${objectId(preview.surface)}v${preview.version ?? 0}@${rectKey(preview.rect)}` : '';
     return float ? `${previewKey}:f${objectId(float.surface)}` : previewKey;
   };
 
@@ -371,8 +371,8 @@ export const createGroupSurfaceCache = (deps: GroupSurfaceDeps): GroupSurfaceCac
       const matrix = memberMatrices[i - baseIndex]!;
       const preview = content.previews?.get(leaf.id);
       const entry = deps.getCacheEntry(leaf.id) ?? null;
-      const pixels = preview ? preview.rect : entry && !isEmpty(entry.rect) ? entry.rect : null;
-      let bounds = pixels ? transformBounds(matrix, pixels) : null;
+      const pixels = preview ? preview.rect : entry?.rect;
+      let bounds = pixels && !isEmpty(pixels) ? transformBounds(matrix, pixels) : null;
       const float = content.float?.layerId === leaf.id ? content.float : null;
       let drawnFloat: DrawnFloat | null = null;
       if (float && !isEmpty(float.rect)) {
@@ -435,7 +435,7 @@ export const createGroupSurfaceCache = (deps: GroupSurfaceDeps): GroupSurfaceCac
       ctx.globalCompositeOperation = blendToComposite(leaf.layer.blendMode);
       ctx.setTransform(placed.a, placed.b, placed.c, placed.d, placed.e, placed.f);
       if (preview) {
-        ctx.drawImage(preview.surface.canvas, preview.rect.x, preview.rect.y);
+        drawSurfaceOver(ctx, preview.surface, preview.rect);
       } else if (entry && !isEmpty(entry.rect)) {
         const displayed = deps.getAdjustedSurface(leaf.layer, entry);
         inputs = worseDisplayedState(inputs, displayed.state);

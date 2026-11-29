@@ -1,14 +1,17 @@
 import type { CanvasRasterLayerContractV2 } from '@workbench/canvas-engine/contracts';
-import type { TransformSession } from '@workbench/canvas-engine/engineStores';
+import type { TransformSession, TransformWarpEdit } from '@workbench/canvas-engine/engineStores';
+import type { LayerWarp } from '@workbench/canvas-engine/transform/warp/warpContracts';
 import type { Rect } from '@workbench/canvas-engine/types';
 
 import { RasterMemoryBudgetController } from '@workbench/canvas-engine/controllers/rasterMemoryBudgetController';
 import { documentFrom, layerContract } from '@workbench/canvas-engine/document-model/documentFixtures.testStub';
 import { getDocumentLayer } from '@workbench/canvas-engine/document/documentIndex';
+import { TRANSFORM_WARP_EDIT_AT_REST } from '@workbench/canvas-engine/engineStores';
 import { fromTRS } from '@workbench/canvas-engine/math/mat2d';
 import { createAdjustedSurfaceCache } from '@workbench/canvas-engine/render/adjustedSurfaceCache';
 import { createDomRasterBackend, type RasterSurface } from '@workbench/canvas-engine/render/raster';
 import { createSpatialAdjustmentService } from '@workbench/canvas-engine/render/spatial/spatialAdjustmentService';
+import { createWarpRasterService } from '@workbench/canvas-engine/render/warp/warpRasterService';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createLayerOperationHarness } from './layerOperationHarness.testing';
@@ -127,6 +130,7 @@ describe('Transform adjustment bakes', () => {
           commitStructural: vi.fn(),
           enterTool: vi.fn(),
           getCache: (id) => h.layers.get(id) ?? null,
+          cacheVersion: (id) => h.layers.version(id),
           getDocument: h.document,
           getOptions: () => ({
             aspectLinked: true,
@@ -134,6 +138,7 @@ describe('Transform adjustment bakes', () => {
             referencePoint: 'center',
             resampleMode: 'lanczos',
             smoothing,
+            warpGuides: true,
           }),
           getUserToolId: () => 'transform',
           hasFloatingSelection: () => false,
@@ -155,6 +160,12 @@ describe('Transform adjustment bakes', () => {
             },
           },
           setOverride: vi.fn(),
+          endControlView: vi.fn(),
+          forgetLineEnd: vi.fn(),
+          readLayerPixels: vi.fn(),
+          warp: { get: () => null, set: vi.fn() },
+          warpEdit: { get: () => TRANSFORM_WARP_EDIT_AT_REST, set: vi.fn() },
+          warpRaster: {} as never,
         });
         controller.begin(layer.id);
         controller.update(TRANSFORM);
@@ -189,4 +200,138 @@ describe('Transform adjustment bakes', () => {
       }
     }
   );
+});
+
+describe('Transform warp bake', () => {
+  it('lands a perspective warp where the homography maps it, and undo and redo swap the pixels', async () => {
+    const SIZE = 16;
+    const backend = createDomRasterBackend();
+    const memory = new RasterMemoryBudgetController({ budgetBytes: 64 * 1024 * 1024 });
+    const service = createWarpRasterService({
+      reserve: (bytes) => memory.reserveOperation(bytes, { purpose: 'warp' }),
+    });
+    const layer = {
+      ...layerContract('layer'),
+      source: {
+        bitmap: { height: SIZE, imageName: 'quadrants.png', width: SIZE },
+        offset: { x: 0, y: 0 },
+        type: 'paint',
+      },
+    } as CanvasRasterLayerContractV2;
+    const h = createLayerOperationHarness(documentFrom([layer], layer.id), { backend });
+    const RED = [255, 0, 0, 255];
+    const GREEN = [0, 255, 0, 255];
+    const BLUE = [0, 0, 255, 255];
+    const WHITE = [255, 255, 255, 255];
+    const source = backend.createSurface(SIZE, SIZE);
+    const raw = source.ctx.createImageData(SIZE, SIZE);
+    for (let y = 0; y < SIZE; y++) {
+      for (let x = 0; x < SIZE; x++) {
+        const left = x < SIZE / 2;
+        raw.data.set(y < SIZE / 2 ? (left ? RED : GREEN) : left ? WHITE : BLUE, (y * SIZE + x) * 4);
+      }
+    }
+    source.ctx.putImageData(raw, 0, 0);
+    h.layers.publishRasterized(layer.id, { height: SIZE, width: SIZE, x: 0, y: 0 }, source);
+    let session: TransformSession | null = null;
+    let warp: LayerWarp | null = null;
+    let warpEdit: TransformWarpEdit = TRANSFORM_WARP_EDIT_AT_REST;
+    const refusal = vi.fn();
+    const controller = new TransformEditingController({
+      backend,
+      canEdit: () => true,
+      commitStructural: vi.fn(),
+      ctx: h.ctx,
+      endControlView: vi.fn(),
+      enterTool: vi.fn(),
+      forgetLineEnd: vi.fn(),
+      getCache: (id) => h.layers.get(id) ?? null,
+      cacheVersion: (id) => h.layers.version(id),
+      getDocument: h.document,
+      getFloatingSelection: () => null,
+      getUserToolId: () => 'transform',
+      hasFloatingSelection: () => false,
+      invalidate: vi.fn(),
+      isGestureActive: () => false,
+      peekCacheRect: (id) => h.layers.peek(id)?.rect,
+      pending: { get: () => null, set: vi.fn() },
+      readLayerPixels: (id) => {
+        const entry = h.layers.get(id)!;
+        const leased = getDocumentLayer(h.document(), id)!;
+        const guard = {
+          cacheVersion: entry.version,
+          documentGeneration: 0,
+          layer: leased,
+          layerId: id,
+          projectId: 'p',
+        };
+        return Promise.resolve({
+          guard,
+          rect: { ...entry.rect },
+          release: vi.fn(),
+          status: 'ok',
+          surface: entry.surface,
+        });
+      },
+      rebaseLineEnd: vi.fn(),
+      reportRefusal: refusal,
+      select: vi.fn(),
+      session: { get: () => session, set: (next) => (session = next) },
+      setFloatingTransform: () => false,
+      setOverride: vi.fn(),
+      warp: { get: () => warp, set: (next) => (warp = next) },
+      warpEdit: { get: () => warpEdit, set: (next) => (warpEdit = next) },
+      warpRaster: service,
+    });
+    try {
+      controller.begin(layer.id, { mode: 'perspective' });
+      controller.update({ rotation: 0, scaleX: 1, scaleY: 1, x: 5, y: 3 });
+      // A symmetric trapezoid: its sides meet at (16, 32), so the source's middle row lands at y = 32/3, not 8.
+      const quad = [
+        { x: 0, y: 0 },
+        { x: 32, y: 0 },
+        { x: 24, y: 16 },
+        { x: 8, y: 16 },
+      ] as const;
+      controller.updateWarp({ ...warp!, quad });
+      expect(warp!.quad).toEqual(quad);
+      controller.apply();
+      await vi.waitFor(() => expect(h.history.canUndo()).toBe(true), { timeout: 10_000, interval: 20 });
+      expect(refusal).not.toHaveBeenCalled();
+      expect(getDocumentLayer(h.document(), layer.id)?.transform).toEqual({
+        rotation: 0,
+        scaleX: 1,
+        scaleY: 1,
+        x: 0,
+        y: 0,
+      });
+
+      const baked = h.layers.get(layer.id)!;
+      const bakedPixels = baked.surface.ctx.getImageData(0, 0, baked.rect.width, baked.rect.height).data;
+      // Layer-local probes, offset by the session's translation into document pixels.
+      const at = (x: number, y: number) => {
+        const offset = ((Math.floor(y + 3) - baked.rect.y) * baked.rect.width + Math.floor(x + 5) - baked.rect.x) * 4;
+        return Array.from(bakedPixels.subarray(offset, offset + 4));
+      };
+      expect(at(12.5, 9.5)).toEqual(RED);
+      expect(at(20.5, 5.5)).toEqual(GREEN);
+      expect(at(20.5, 14.5)).toEqual(BLUE);
+      expect(at(12.5, 14.5)).toEqual(WHITE);
+      expect(at(3.5, 14.5)[3]).toBe(0);
+
+      expect(await h.history.undo()).toEqual({ status: 'applied' });
+      expect(getDocumentLayer(h.document(), layer.id)).toEqual(layer);
+      const restored = h.layers.get(layer.id)!;
+      expect(restored.rect).toEqual({ height: SIZE, width: SIZE, x: 0, y: 0 });
+      expect([...restored.surface.ctx.getImageData(0, 0, SIZE, SIZE).data]).toEqual([...raw.data]);
+      expect(await h.history.redo()).toEqual({ status: 'applied' });
+      const redone = h.layers.get(layer.id)!;
+      expect([...redone.surface.ctx.getImageData(0, 0, baked.rect.width, baked.rect.height).data]).toEqual([
+        ...bakedPixels,
+      ]);
+    } finally {
+      controller.dispose();
+      service.dispose();
+    }
+  });
 });

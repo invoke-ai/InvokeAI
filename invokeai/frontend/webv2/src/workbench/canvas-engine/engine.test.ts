@@ -44,6 +44,7 @@ import * as compositor from '@workbench/canvas-engine/render/compositor';
 import { DEFAULT_CHECKER_COLORS } from '@workbench/canvas-engine/render/compositor';
 import { createTestStubRasterBackend } from '@workbench/canvas-engine/render/raster.testStub';
 import { createInlineSpatialExecutor } from '@workbench/canvas-engine/render/spatial/spatialAdjustmentService.testing';
+import { DEFAULT_WARP_PRESET_VALUES } from '@workbench/canvas-engine/transform/warp/warpPresets';
 import { canvasApplicationPort } from '@workbench/canvas-operations/applicationPort';
 import {
   createCanvasEngine as createApplicationCanvasEngine,
@@ -3505,6 +3506,36 @@ describe('staged result acceptance', () => {
     expect(engine.stores.canRedo.get()).toBe(false);
     engine.lifecycle.dispose();
   });
+
+  it.each(['warp', 'smoothing'] as const)(
+    'refuses busy rather than start an open session’s asynchronous %s Apply',
+    (kind) => {
+      const reducer = createReducerBackedStore({ ...makeDoc(), selectedLayerId: 'a' });
+      const candidate = stagedCandidate();
+      reducer.store.dispatch({ candidate, projectId: reducer.projectId, type: 'appendCanvasStagingCandidate' });
+      const engine = createCanvasEngine({
+        backend: createTestStubRasterBackend(),
+        imageResolver: () => Promise.resolve(new Blob()),
+        projectId: reducer.projectId,
+        store: reducer.store,
+      });
+      engine.interaction.set('transformOptions', { ...engine.interaction.get('transformOptions'), smoothing: true });
+      expect(engine.layers.beginTransform('a')).toBe('started');
+      if (kind === 'warp') {
+        engine.layers.transformEdit.setWarpPreset({ ...DEFAULT_WARP_PRESET_VALUES, style: 'arc' });
+      } else {
+        engine.layers.updateTransformSession({ rotation: 0, scaleX: 2, scaleY: 2, x: 4, y: 0 });
+      }
+      const before = reducer.store.getState().projects[0]!.canvas;
+
+      expect(engine.layers.commitStagedImage(stagedSelection(candidate)).status).toBe('busy');
+      expect(reducer.store.getState().projects[0]!.canvas).toBe(before);
+      const session = engine.stores.transformSession.get();
+      expect(session).toMatchObject({ layerId: 'a' });
+      expect(session?.processing || session?.applyFailed).toBeFalsy();
+      engine.lifecycle.dispose();
+    }
+  );
 });
 
 describe('structural raster publication failure atomicity', () => {
@@ -4431,6 +4462,37 @@ describe('flipLayer', () => {
     engine.tools.setTool('transform');
     expect(engine.layers.flipLayer('a', 'vertical', 'Flip vertical')).toEqual({ status: 'previewed' });
     expect(engine.stores.transformSession.get()?.transform).toMatchObject({ scaleY: -1, y: 10 });
+    expect(transform()).toEqual({ rotation: 0, scaleX: 1, scaleY: 1, x: 0, y: 0 });
+    engine.lifecycle.dispose();
+  });
+});
+
+describe('transform session history', () => {
+  it('lets Undo and Redo step the open session before document history', async () => {
+    const { store } = createReducerBackedStore(selectedImageDoc());
+    const engine = createCanvasEngine({
+      backend: createTestStubRasterBackend(),
+      bitmapStore: createSpyBitmapStore(),
+      imageResolver: () => Promise.resolve(new Blob()),
+      projectId: store.getState().projects[0]!.id,
+      store,
+    });
+    const transform = () => getDocumentLayer(engine.document.getDocument(), 'a')!.transform;
+    const session = () => engine.stores.transformSession.get();
+    engine.layers.flipLayer('a', 'horizontal', 'Flip horizontal');
+    engine.tools.setTool('transform');
+    engine.layers.flipLayer('a', 'vertical', 'Flip vertical');
+
+    expect(await engine.history.undo()).toBe('applied');
+    expect(session()?.transform).toMatchObject({ scaleX: -1, scaleY: 1 });
+    expect(transform()).toMatchObject({ scaleX: -1 });
+    expect(engine.stores.canRedo.get()).toBe(true);
+
+    expect(await engine.history.redo()).toBe('applied');
+    expect(session()?.transform).toMatchObject({ scaleY: -1 });
+    await engine.history.undo();
+    expect(engine.stores.canUndo.get()).toBe(true);
+    expect(await engine.history.undo()).toBe('applied');
     expect(transform()).toEqual({ rotation: 0, scaleX: 1, scaleY: 1, x: 0, y: 0 });
     engine.lifecycle.dispose();
   });
@@ -7569,6 +7631,21 @@ describe('beginTransform', () => {
     expect(engine.document.getDocument()?.selectedLayerId).toBe('b');
     expect(engine.stores.activeTool.get()).toBe('transform');
     expect(engine.stores.transformSession.get()?.layerId).toBe('b');
+    engine.lifecycle.dispose();
+  });
+
+  it('suspends a warped session when another layer is selected and resumes it when its layer is selected again', () => {
+    const { dispatch, engine } = setup([rasterLayer('a'), rasterLayer('b')], 'a');
+    engine.tools.setTool('transform');
+    expect(engine.layers.transformEdit.setWarpPreset({ ...DEFAULT_WARP_PRESET_VALUES, style: 'arc' })).toBe(true);
+    const warp = engine.stores.transformWarp.get();
+
+    dispatch({ id: 'b', type: 'setCanvasSelectedLayer' });
+    expect(engine.stores.transformSession.get()?.layerId).toBe('b');
+    dispatch({ id: 'a', type: 'setCanvasSelectedLayer' });
+
+    expect(engine.stores.transformSession.get()).toMatchObject({ canUndo: true, layerId: 'a' });
+    expect(engine.stores.transformWarp.get()).toEqual(warp);
     engine.lifecycle.dispose();
   });
 
