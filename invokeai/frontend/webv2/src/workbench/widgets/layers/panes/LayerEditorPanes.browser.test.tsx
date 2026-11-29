@@ -790,6 +790,25 @@ describe('Transform tool options', () => {
     expect(engine!.document.getDocument()!.stacks.raster[0]).toMatchObject({ transform: { x: 10.4 } });
   });
 
+  it('reads a warped session size from the frame the handles show', async () => {
+    await selectPixelLayer();
+    const height = page.getByRole('spinbutton', { exact: true, name: 'H' });
+    await expect.element(height).toHaveValue('50');
+
+    await act(() => {
+      engine!.layers.transformEdit.setMode('warp');
+      engine!.layers.transformEdit.setWarpPreset({
+        bend: 100,
+        horizontal: 0,
+        orientation: 'horizontal',
+        style: 'arch',
+        vertical: 0,
+      });
+    });
+
+    await expect.poll(() => Number((height.element() as HTMLInputElement).value)).toBeGreaterThan(50);
+  });
+
   it('disables numeric and Fit edits while a Transform session is pending', async () => {
     await mount(PropertiesPane, 'layer');
     await act(() => {

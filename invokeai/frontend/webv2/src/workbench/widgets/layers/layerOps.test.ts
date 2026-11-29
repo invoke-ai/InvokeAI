@@ -305,43 +305,22 @@ describe('canConvertRasterControl', () => {
 });
 
 describe('fitLayerTransformToBbox', () => {
-  it('scales and positions a layer content rect into the bbox', () => {
-    const layer = paintLayer('paint', {
-      source: { bitmap: { height: 50, imageName: 'paint', width: 100 }, offset: { x: 20, y: 10 }, type: 'paint' },
-    });
-
+  it('scales and positions an offset rect into the bbox', () => {
     expect(
-      fitLayerTransformToBbox(layer, { height: 100, width: 200, x: 0, y: 0 }, { height: 512, width: 512, x: 0, y: 0 })
+      fitLayerTransformToBbox({ height: 50, width: 100, x: 20, y: 10 }, { height: 100, width: 200, x: 0, y: 0 })
     ).toEqual({ rotation: 0, scaleX: 2, scaleY: 2, x: -40, y: -20 });
   });
 
-  it('contains and centers landscape content without stretching', () => {
-    const layer = paintLayer('landscape', {
-      source: {
-        bitmap: { height: 100, imageName: 'landscape', width: 200 },
-        offset: { x: 10, y: 20 },
-        type: 'paint',
-      },
-    });
-
-    expect(fitLayerTransformToBbox(layer, { height: 100, width: 100, x: 0, y: 0 })).toEqual({
-      rotation: 0,
-      scaleX: 0.5,
-      scaleY: 0.5,
-      x: -5,
-      y: 15,
-    });
-  });
-
   it.each([
+    ['contain', { scaleX: 0.5, scaleY: 0.5, x: -5, y: 15 }],
     ['cover', { scaleX: 1, scaleY: 1, x: -60, y: -20 }],
     ['fill', { scaleX: 0.5, scaleY: 1, x: -5, y: -20 }],
   ] as const)('fits offset content with %s', (mode, expected) => {
-    const layer = paintLayer('fit', {
-      source: { type: 'paint', bitmap: { imageName: 'fit.png', width: 200, height: 100 }, offset: { x: 10, y: 20 } },
-    });
     const bbox = { x: 0, y: 0, width: 100, height: 100 };
-    expect(fitLayerTransformToBbox(layer, bbox, bbox, mode)).toEqual({ rotation: 0, ...expected });
+    expect(fitLayerTransformToBbox({ height: 100, width: 200, x: 10, y: 20 }, bbox, mode)).toEqual({
+      rotation: 0,
+      ...expected,
+    });
   });
 });
 
