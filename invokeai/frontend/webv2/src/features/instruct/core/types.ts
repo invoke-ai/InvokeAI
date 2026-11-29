@@ -1,5 +1,6 @@
 import type { GenerationModelCatalogItem, ImageWithDims, MainModelConfig } from '@features/generation/contracts';
 import type { EditGraphSettings } from '@features/generation/editGraph';
+import type { EditBox } from '@features/generation/settings';
 import type { SeedMode } from '@platform/core/seed';
 
 export type InstructModelCatalogItem = GenerationModelCatalogItem;
@@ -10,6 +11,12 @@ export type InstructModelCatalogItem = GenerationModelCatalogItem;
  */
 export interface InstructMaskDraft extends ImageWithDims {
   sourceImageName: string;
+}
+
+/** Elements placed with boxes over the image the next step continues from; they apply only while it continues from it. */
+export interface InstructBoxesDraft {
+  sourceImageName: string;
+  boxes: EditBox[];
 }
 
 /** What the Edit widget keeps in its instance values. */
@@ -33,6 +40,8 @@ export interface InstructWidgetValues {
   /** The node the next step continues from; null continues from the end of the shown path. */
   continueFromNodeId: string | null;
   mask: InstructMaskDraft | null;
+  /** FLUX.3 only; null without boxes. */
+  boxes: InstructBoxesDraft | null;
 }
 
 /** The part of an edit tree node the UI reads; the workbench's node type satisfies it. */
@@ -45,6 +54,7 @@ export interface InstructNode {
   instruction: string;
   referenceImages: readonly { imageName: string }[];
   mask?: { imageName: string };
+  boxes?: readonly EditBox[];
   seed: number;
   width: number;
   height: number;

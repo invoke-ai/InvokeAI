@@ -1,3 +1,4 @@
+import { parseEditBoxes } from '@features/generation/settings';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -44,7 +45,13 @@ const branched = (): ProjectEditTree => {
   let tree = addEditStep(start(), 'root', step('s1', ['a', 'b']));
   tree = completeEditNode(completeEditNode(tree, 'a', 'a.png'), 'b', 'b.png');
   tree = selectEditChild(tree, 'root', 'b');
-  tree = addEditStep(tree, 'b', { ...step('s2', ['c'], ['ref.png']), mask: { imageName: 'mask.png' } });
+  tree = addEditStep(tree, 'b', {
+    ...step('s2', ['c'], ['ref.png']),
+    boxes: [
+      { action: 'move', box: [100, 100, 400, 400], description: 'a cat', id: 'box_1', target: [500, 100, 800, 400] },
+    ],
+    mask: { imageName: 'mask.png' },
+  });
 
   return completeEditNode(tree, 'c', 'c.png');
 };
@@ -223,6 +230,50 @@ describe('operations never write what the reader refuses', () => {
   });
 });
 
+describe('stored boxes', () => {
+  const VALID = {
+    action: 'move',
+    box: [100, 100, 400, 400],
+    description: 'a cat',
+    id: 'box_1',
+    target: [500, 100, 800, 400],
+  };
+  const withBoxes = (boxes: unknown) => {
+    const tree = JSON.parse(JSON.stringify(branched())) as ProjectEditTree;
+
+    tree.nodes = tree.nodes.map((node) => (node.id === 'c' ? { ...node, boxes } : node)) as ProjectEditTree['nodes'];
+
+    return tree;
+  };
+
+  // The tree keeps its own check so it stays free of imports; this pins it to the one the Edit graph reads with.
+  it.each([
+    ['a valid move', [VALID]],
+    [
+      'keep, change and remove',
+      ['keep', 'change', 'remove'].map((action, index) => ({
+        action,
+        box: [0, 0, 300, 1000],
+        description: '',
+        id: `box_${index + 1}`,
+      })),
+    ],
+    ['an id of the reference form', [{ ...VALID, id: 'cup_2' }]],
+    ['an id the reference refuses', [{ ...VALID, id: '1box' }]],
+    ['an unknown action', [{ ...VALID, action: 'resize' }]],
+    ['a box of 0-1 fractions', [{ ...VALID, box: [0, 0, 1, 1] }]],
+    ['a box without area', [{ ...VALID, box: [100, 100, 100, 400] }]],
+    ['a box off the grid', [{ ...VALID, box: [100, 100, 400, 1001] }]],
+    ['a fractional side', [{ ...VALID, box: [100.5, 100, 400, 400] }]],
+    ['a target on a box that does not move', [{ ...VALID, action: 'keep' }]],
+    ['a description that is not text', [{ ...VALID, description: 3 }]],
+    ['a repeated id', [VALID, VALID]],
+    ['not a list', VALID],
+  ])('reads %s exactly as the Edit graph does', (_name, boxes) => {
+    expect(parseEditTree(withBoxes(boxes)) !== null).toBe(parseEditBoxes(boxes) !== null);
+  });
+});
+
 describe('persisted form', () => {
   const stored = () => JSON.parse(JSON.stringify(branched())) as Record<string, unknown>;
   const withNodes = (change: (node: ProjectEditTree['nodes'][number]) => object) => ({
@@ -285,6 +336,14 @@ describe('persisted form', () => {
     [
       'a mask that is not an image reference',
       withNodes((node) => (node.id === 'c' ? { ...node, mask: 'mask.png' } : node)),
+    ],
+    [
+      'a box action of a later build',
+      withNodes((node) => (node.boxes ? { ...node, boxes: [{ ...node.boxes[0], action: 'resize' }] } : node)),
+    ],
+    [
+      'a box FLUX.3 would read as 0-1 fractions',
+      withNodes((node) => (node.boxes ? { ...node, boxes: [{ ...node.boxes[0], box: [0, 0, 1, 1] }] } : node)),
     ],
     ['a second root', withNodes((node) => (node.id === 'a' ? { ...node, parentId: null } : node))],
   ])('keeps a stored tree with %s exactly as stored, unavailable for editing', (_name, candidate) => {

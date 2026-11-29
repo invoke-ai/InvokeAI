@@ -1,5 +1,6 @@
 import type { GenerateLora, ImageWithDims, MainModelConfig } from '@features/generation/contracts';
 import type { EditGraphSettings } from '@features/generation/editGraph';
+import type { EditBox } from '@features/generation/settings';
 
 import {
   EDIT_FAMILY_INFO,
@@ -11,10 +12,11 @@ import {
   isEditBase,
   isMainModelConfig,
   normalizeGenerateSettings,
+  parseEditBoxes,
 } from '@features/generation/settings';
 import { isSeedMode, SEED_MAX } from '@platform/core/seed';
 
-import type { InstructMaskDraft, InstructModelCatalogItem, InstructWidgetValues } from './types';
+import type { InstructBoxesDraft, InstructMaskDraft, InstructModelCatalogItem, InstructWidgetValues } from './types';
 
 import { addInstructReferences } from './references';
 
@@ -74,12 +76,23 @@ const readMaskDraft = (value: unknown): InstructMaskDraft | null =>
     ? { height: value.height, image_name: value.image_name, sourceImageName: value.sourceImageName, width: value.width }
     : null;
 
+const readBoxesDraft = (value: unknown): InstructBoxesDraft | null => {
+  if (!isRecord(value) || typeof value.sourceImageName !== 'string' || !value.sourceImageName) {
+    return null;
+  }
+
+  const boxes = parseEditBoxes(value.boxes);
+
+  return boxes?.length ? { boxes, sourceImageName: value.sourceImageName } : null;
+};
+
 export const createDefaultInstructValues = (models: readonly InstructModelCatalogItem[] = []): InstructWidgetValues => {
   const candidates = models.filter(isInstructEditModel);
   const model = candidates.find((candidate) => !candidate.is_missing) ?? candidates[0] ?? null;
   const defaults = model ? getDefaultGenerateSettings(model) : null;
 
   return {
+    boxes: null,
     continueFromNodeId: null,
     height: defaults?.height ?? 1024,
     instruction: '',
@@ -105,6 +118,7 @@ export const normalizeInstructValues = (raw: Record<string, unknown>): InstructW
     model && defaults ? normalizeGenerateSettings({ ...defaults, ...stored, model, modelKey: model.key }) : null;
 
   return {
+    boxes: readBoxesDraft(raw.boxes),
     continueFromNodeId:
       typeof raw.continueFromNodeId === 'string' && raw.continueFromNodeId ? raw.continueFromNodeId : null,
     height: getBoundedInteger(raw.height, defaults?.height ?? 1024, 64, 8192),
@@ -222,6 +236,37 @@ export const getInstructStepMask = (
 ): InstructMaskDraft | null =>
   values.mask && sourceImageName !== null && values.mask.sourceImageName === sourceImageName ? values.mask : null;
 
+/** The boxes the next step takes: the drawn ones, while the step still continues from the image they were drawn on. */
+export const getInstructStepBoxes = (
+  values: Pick<InstructWidgetValues, 'boxes'>,
+  sourceImageName: string | null
+): EditBox[] =>
+  values.boxes && sourceImageName !== null && values.boxes.sourceImageName === sourceImageName
+    ? values.boxes.boxes
+    : [];
+
+/** Tags of Edit's own boxes; other tags (`<ref_image_0>`) name images. */
+const BOX_TAG = /<(box_[1-9]\d*)>/g;
+
+/**
+ * FLUX.3 was trained on instructions that cite every row of the table exactly once by its tag, and no other id: a box
+ * the instruction does not name, one it names twice, or a tag of a box that is gone (deleted, or drawn on another image)
+ * keeps the step from being sent.
+ */
+const getBoxCitationReasons = (instruction: string, boxes: readonly EditBox[]): string[] => {
+  const cited = [...instruction.matchAll(BOX_TAG)].map((match) => match[1]!);
+  const ids = new Set(boxes.map((box) => box.id));
+  const uncited = boxes.find((box) => !cited.includes(box.id));
+  const twice = boxes.find((box) => cited.indexOf(box.id) !== cited.lastIndexOf(box.id));
+  const unknown = cited.find((id) => !ids.has(id));
+
+  return [
+    ...(uncited ? [`Name <${uncited.id}> in the instruction, where it says what happens to it.`] : []),
+    ...(twice ? [`Name <${twice.id}> only once in the instruction.`] : []),
+    ...(unknown ? [`There is no box <${unknown}>. Remove it from the instruction or draw the box.`] : []),
+  ];
+};
+
 /** The image the shown source stands for before the tree's tip is known: validation reads only its count and kind. */
 export const PLACEHOLDER_SOURCE: ImageWithDims = { height: 1, image_name: 'source', width: 1 };
 
@@ -234,7 +279,7 @@ export const getInstructValidationReasons = (
   values: InstructWidgetValues,
   models: readonly InstructModelCatalogItem[] | undefined,
   size?: { width: number; height: number },
-  /** The image the step continues from; with it, a mask painted over it is checked against it. */
+  /** The image the step continues from; with it, a mask painted or boxes drawn over it are checked against it. */
   source?: { image_name: string; width: number; height: number }
 ): string[] => {
   const reasons: string[] = [];
@@ -251,6 +296,7 @@ export const getInstructValidationReasons = (
     const messages = getEditValidationIssues({
       images: [source ? { ...source } : PLACEHOLDER_SOURCE, ...values.references],
       mask: source ? getInstructStepMask(values, source.image_name) : null,
+      boxes: source ? getInstructStepBoxes(values, source.image_name) : null,
       model: values.model,
       settings: { ...getDefaultGenerateSettings(values.model), ...values.settings } as EditGraphSettings,
       size,
@@ -261,6 +307,8 @@ export const getInstructValidationReasons = (
 
   if (values.instruction.trim().length === 0) {
     reasons.push('Write an instruction.');
+  } else if (source && (values.model?.base === 'flux3' || values.boxes)) {
+    reasons.push(...getBoxCitationReasons(values.instruction, getInstructStepBoxes(values, source.image_name)));
   }
 
   return reasons;

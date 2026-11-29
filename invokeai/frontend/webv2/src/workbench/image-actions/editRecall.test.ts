@@ -3,6 +3,7 @@ import type { Project } from '@workbench/projectContracts';
 
 import { satisfiedSettingsFor } from '@features/generation/core/graphCoverage.testing';
 import { fitToOptimalArea } from '@features/generation/editGraph';
+import { composeEditBoxPrompt, type EditBox } from '@features/generation/settings';
 import { takeInstructEntry } from '@features/instruct/core/entryRequests';
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { createEditTree, readStoredEditTree } from '@workbench/projectEditTree';
@@ -29,6 +30,7 @@ const inputFor = (
   values: Partial<GenerateWidgetValues> = {}
 ): EditRecallInput =>
   ({
+    boxes: [],
     kind: 'all',
     mask: null,
     source: SOURCE,
@@ -99,6 +101,30 @@ describe('recallIntoEdit', () => {
     });
     expect(patchValues).not.toHaveBeenCalled();
     expect(activatePreset).toHaveBeenCalledExactlyOnceWith('instruct');
+  });
+
+  it('gives the composer the instruction without the box table and restores the boxes over the source', async () => {
+    const { target } = setup({ editTree: treeOf('source.png') });
+    const boxes: EditBox[] = [{ action: 'remove', box: [100, 200, 300, 400], description: 'a cat', id: 'box_1' }];
+
+    await recallIntoEdit(
+      target,
+      inputFor({ boxes }, { positivePrompt: composeEditBoxPrompt('Remove the cat <box_1>.', boxes) })
+    );
+
+    expect(takeInstructEntry('project-1')).toMatchObject({
+      values: { boxes: { boxes, sourceImageName: 'source.png' }, instruction: 'Remove the cat <box_1>.' },
+    });
+  });
+
+  it('keeps the prompt whole and adds no boxes when the recorded table is not the one the prompt ends with', async () => {
+    const { target } = setup({ editTree: treeOf('source.png') });
+    const boxes: EditBox[] = [{ action: 'remove', box: [100, 200, 300, 400], description: 'a cat', id: 'box_1' }];
+    const prompt = composeEditBoxPrompt('Remove the cat <box_1>.', [{ ...boxes[0]!, description: 'a dog' }]);
+
+    await recallIntoEdit(target, inputFor({ boxes }, { positivePrompt: prompt }));
+
+    expect(takeInstructEntry('project-1')).toMatchObject({ values: { boxes: null, instruction: prompt } });
   });
 
   it('offers the source as the start of a new history when the current one does not hold it, or there is none', async () => {

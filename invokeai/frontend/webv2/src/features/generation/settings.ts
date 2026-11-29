@@ -217,3 +217,16 @@ export {
   toEditMessage,
   type EditGraphSettings,
 } from './core/edit/editContract';
+export {
+  composeEditBoxPrompt,
+  EDIT_BOX_GRID,
+  fromEditBoxRows,
+  nextEditBoxId,
+  parseEditBoxes,
+  stripEditBoxPrompt,
+  toEditBoxRect,
+  toEditBoxRows,
+  type EditBox,
+  type EditBoxAction,
+  type EditBoxRect,
+} from './core/edit/editBoxes';

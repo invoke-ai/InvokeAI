@@ -322,6 +322,13 @@ const IMAGE_RECALL_CONTRACT = {
       'that step continues from the source. Recall into Generate ignores it: Generate has no masked edit.',
   },
 
+  edit_boxes: {
+    consumed:
+      'With an Edit `generation_mode`, Recall All and Remix restore the FLUX.3 boxes for the next Edit step and give the ' +
+      'composer the instruction without the box table that `positive_prompt` ends with. Recall into Generate takes ' +
+      '`positive_prompt` with its table, which FLUX.3 reads there the same way.',
+  },
+
   // Upscale.
   creativity: { ignored: UPSCALE_SETTING },
   structure: { ignored: UPSCALE_SETTING },
@@ -556,6 +563,14 @@ const editCase = ({ label, model, settings }: SettingsFixture, baseline: Generat
       // Masked, so the record carries the mask key too. Not FLUX.2: a masked FLUX.2 step records the Euler it samples
       // with, which would leave its scheduler recall untested.
       mask: model.base === 'flux2' ? null : { ...size, image_name: 'edit-mask.png' },
+      // FLUX.3 alone reads boxes, so its record carries their table.
+      ...(model.base === 'flux3'
+        ? {
+            boxes: [
+              { action: 'change' as const, box: [100, 100, 500, 500] as const, description: 'a hat', id: 'box_1' },
+            ],
+          }
+        : {}),
       model: model as MainModelConfig,
       projectSettings: PROJECT_SETTINGS,
       referenceImages: [extra],

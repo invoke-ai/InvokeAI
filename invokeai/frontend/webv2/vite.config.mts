@@ -275,6 +275,7 @@ const WORKBENCH_RUNTIME_SHARED_MODULES = [
   '/features/video/ui/VideoUiContext.tsx',
   // The Edit port's adapter (eager, in the UI ports) and its lazy widget share these; the workbench state reads the
   // routing and submission rules on queue events. Split out, each costs the editor boot a request.
+  '/features/generation/core/edit/editBoxes.ts',
   '/features/generation/core/edit/editContract.ts',
   '/features/instruct/core/entryRequests.ts',
   '/features/instruct/core/history.ts',

@@ -16,6 +16,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
 
 import type { InstructUiAdapter } from './InstructUiContext';
 
@@ -645,5 +646,114 @@ describe('Edit area to change', () => {
 
     render({ tree, values: values({ mask: { ...MASK, sourceImageName: 'a.png' } }) });
     expect(container.textContent).toContain('widgets.instruct.maskEdit');
+  });
+});
+
+describe('Edit boxes', () => {
+  const finished = [node('root', null, 'root'), node('a', 'root', 's1')];
+  const klein = satisfiedSettingsFor('flux3', {
+    label: 'klein',
+    overrides: { format: 'diffusers', variant: 'flux3_klein' },
+  });
+  const kleinValues = (extra: Record<string, unknown> = {}) =>
+    values({ model: klein.model, settings: klein.settings, ...extra });
+  const getSurface = () => document.querySelector<HTMLElement>('[data-testid="instruct-boxes-surface"]');
+
+  // Labels of the real width: untranslated keys would make the dialog wider than the test page.
+  i18n.addResourceBundle('en', 'translation', {
+    widgets: { instruct: { boxAction: { change: 'Change', keep: 'Keep', move: 'Move', remove: 'Remove' } } },
+  });
+  const button = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (candidate) => candidate.textContent === label || candidate.getAttribute('aria-label') === label
+    );
+  const click = async (label: string) => {
+    await act(async () => {
+      button(label)!.click();
+      await Promise.resolve();
+    });
+  };
+  /** Drags across the image between two points given as fractions of it. */
+  const drag = (from: [number, number], to: [number, number]) => {
+    const surface = getSurface()!;
+    const rect = surface.getBoundingClientRect();
+    const at = ([x, y]: [number, number]) => ({
+      bubbles: true,
+      button: 0,
+      clientX: rect.left + x * rect.width,
+      clientY: rect.top + y * rect.height,
+      pointerId: 1,
+    });
+
+    act(() => surface.dispatchEvent(new PointerEvent('pointerdown', at(from))));
+    act(() => surface.dispatchEvent(new PointerEvent('pointermove', at(to))));
+    act(() => surface.dispatchEvent(new PointerEvent('pointerup', at(to))));
+  };
+  const typeInto = (input: HTMLInputElement, text: string) => {
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+
+    act(() => {
+      setValue.call(input, text);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+
+  it('offers boxes only for FLUX.3', () => {
+    render({ tree: createTree(finished, ['root', 'a']) });
+    expect(button('widgets.instruct.boxesPlace')).toBeUndefined();
+
+    render({ tree: createTree(finished, ['root', 'a']), values: kleinValues() });
+    expect(button('widgets.instruct.boxesPlace')).toBeDefined();
+  });
+
+  it('draws a box, moves it to a second box and keeps both over the image the step continues from', async () => {
+    render({ tree: createTree(finished, ['root', 'a']), values: kleinValues() });
+    await click('widgets.instruct.boxesPlace');
+    await vi.waitFor(() => expect(getSurface()).not.toBeNull());
+
+    drag([0.25, 0.25], [0.5, 0.5]);
+    await userEvent.click(page.getByText('Move', { exact: true }));
+    // Choosing Move asks for the target next.
+    drag([0.5, 0.5], [0.75, 0.75]);
+    typeInto(
+      document.querySelector<HTMLInputElement>('input[aria-label="widgets.instruct.boxDescriptionLabel"]')!,
+      ' a grey cat '
+    );
+    await click('widgets.instruct.boxesApply');
+
+    expect(adapter.patchValues).toHaveBeenCalledWith({
+      boxes: {
+        boxes: [
+          {
+            action: 'move',
+            box: [250, 250, 500, 500],
+            description: 'a grey cat',
+            id: 'box_1',
+            target: [500, 500, 750, 750],
+          },
+        ],
+        sourceImageName: 'a.png',
+      },
+    });
+    expect(getSurface()).toBeNull();
+  });
+
+  it('inserts a box tag where the cursor is and shows the boxes only while the step continues from their image', () => {
+    const boxes = [{ action: 'change', box: [100, 100, 500, 500], description: 'a hat', id: 'box_1' }];
+    const tree = createTree(finished, ['root', 'a']);
+
+    render({ tree, values: kleinValues({ boxes: { boxes, sourceImageName: 'root.png' } }) });
+    expect(button('widgets.instruct.boxInsertTag')).toBeUndefined();
+
+    render({ tree, values: kleinValues({ boxes: { boxes, sourceImageName: 'a.png' }, instruction: 'Add a hat.' }) });
+    const composer = getComposer();
+
+    act(() => {
+      composer.focus();
+      composer.setSelectionRange(9, 9);
+    });
+    act(() => button('widgets.instruct.boxInsertTag')!.click());
+
+    expect(adapter.patchValues).toHaveBeenCalledWith({ instruction: 'Add a hat<box_1>.' });
   });
 });

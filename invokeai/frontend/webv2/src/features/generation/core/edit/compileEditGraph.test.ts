@@ -7,6 +7,8 @@ import { satisfiedSettingsFor } from '@features/generation/core/graphCoverage.te
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { describe, expect, it } from 'vitest';
 
+import type { EditBox } from './editBoxes';
+
 import { compileEditGraph, fitToOptimalArea } from './compileEditGraph';
 import { getQwenEditReferenceSize } from './qwenImageEditReferences';
 
@@ -615,6 +617,51 @@ describe('compileEditGraph with a painted area', () => {
 
     expect(coreMetadata(compileWith(MASK)).scheduler).toBe('euler');
     expect(coreMetadata(compileWith(null)).scheduler).toBe('heun');
+  });
+});
+
+describe('compileEditGraph with boxes', () => {
+  const SOURCE: ImageWithDims = { height: 512, image_name: 'source.png', width: 512 };
+  const KLEIN3: ModelShape = { label: 'klein', overrides: { format: 'diffusers', variant: 'flux3_klein' } };
+  const HAT: EditBox = { action: 'change', box: [100, 100, 500, 500], description: 'a hat', id: 'box_1' };
+  const compileBoxed = (
+    boxes: EditBox[],
+    {
+      base = 'flux3',
+      shape = KLEIN3,
+      size = { height: 1024, width: 1024 },
+    }: { base?: 'flux2' | 'flux3'; shape?: ModelShape; size?: { width: number; height: number } } = {}
+  ) => {
+    const { model, settings } = satisfiedSettingsFor(base, shape);
+
+    return compileEditGraph({
+      boxes,
+      model,
+      projectSettings: PROJECT,
+      referenceImages: [],
+      settings,
+      size,
+      source: SOURCE,
+    }).backendGraph;
+  };
+
+  it('records the table and leaves the prompt to pass through the layout node, whose own table it keeps', () => {
+    const graph = compileBoxed([HAT]);
+
+    expect(coreMetadata(graph).edit_boxes).toEqual([
+      { desc: 'a hat', from: 'target', id: 'box_1', src_bbox: null, tgt_bbox: [100, 100, 500, 500] },
+    ]);
+    expect(graph.nodes.layout_prompt).not.toHaveProperty('regions');
+  });
+
+  it('refuses boxes for a model that does not read them, an undescribed box, and a move with nowhere to go', () => {
+    expect(() => compileBoxed([HAT], { base: 'flux2', shape: DEV })).toThrow(/Only FLUX.3 Klein places elements/);
+    expect(() => compileBoxed([{ ...HAT, description: ' ' }])).toThrow(/Describe box_1/);
+    expect(() => compileBoxed([{ ...HAT, action: 'move' }])).toThrow(/Draw where box_1 moves to/);
+  });
+
+  it('refuses a result of another shape, which would move the boxes on the stretched grid', () => {
+    expect(() => compileBoxed([HAT], { size: { height: 768, width: 1024 } })).toThrow(/With boxes the result keeps/);
   });
 });
 

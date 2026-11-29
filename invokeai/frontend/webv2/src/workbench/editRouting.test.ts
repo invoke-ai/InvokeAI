@@ -330,6 +330,7 @@ describe('Edit step mask', () => {
       models: undefined,
       project: getActive(state),
       run: {
+        boxes: null,
         instruction: 'again',
         mask: { ...MASK, sourceImageName: SOURCE.imageName },
         parentId: root,
@@ -342,6 +343,55 @@ describe('Edit step mask', () => {
   });
 });
 
+describe('Edit step boxes', () => {
+  const KLEIN: ModelShape = { label: 'klein', overrides: { format: 'diffusers', variant: 'flux3_klein' } };
+  const BOXES = [
+    { action: 'change', box: [600, 100, 900, 400], description: 'a red umbrella', id: 'box_1' },
+    { action: 'move', box: [100, 500, 400, 900], description: 'a grey cat', id: 'box_2', target: [500, 500, 800, 900] },
+  ];
+  const createKleinState = (sourceImageName = SOURCE.imageName): WorkbenchState => {
+    const { model, settings } = satisfiedSettingsFor('flux3', KLEIN);
+    const state = createEditState(1);
+
+    return workbenchReducer(state, {
+      projectId: state.activeProjectId,
+      type: 'patchWidgetValues',
+      values: {
+        boxes: { boxes: BOXES, sourceImageName },
+        instruction: 'Add an umbrella <box_1> and move the cat <box_2> down.',
+        model,
+        settings,
+      },
+      widgetId: 'instruct',
+    });
+  };
+
+  it('sends the instruction with the table, keeps only the sentence and the boxes on the step, and clears the draft', async () => {
+    const { plan, state } = await submitStep(createKleinState());
+    const node = getEditNode(getTree(state), plan.step.variants[0]!.id)!;
+    const table =
+      '[{"id": "box_1", "from": "target", "src_bbox": null, "tgt_bbox": [600, 100, 900, 400], "desc": "a red umbrella"}, ' +
+      '{"id": "box_2", "from": "ref_image_0", "src_bbox": [100, 500, 400, 900], "tgt_bbox": [500, 500, 800, 900], "desc": "a grey cat"}]';
+
+    expect(getItem(state).snapshot.backendSubmission).toMatchObject({
+      positivePrompt: `Add an umbrella <box_1> and move the cat <box_2> down. ${table}`,
+    });
+    expect(node.instruction).toBe('Add an umbrella <box_1> and move the cat <box_2> down.');
+    expect(node.boxes).toEqual(BOXES);
+    expect(
+      Object.values(plan.compiled.backendGraph.nodes).find((entry) => entry.type === 'core_metadata')
+    ).toMatchObject({ edit_boxes: JSON.parse(table) });
+    expect(getActive(state).widgetInstances.instruct?.state.values.boxes).toBeNull();
+  });
+
+  it('ignores boxes drawn on another image than the one the step continues from', async () => {
+    const { plan } = await submitStep(createKleinState('other.png'));
+
+    expect(plan.step.boxes).toBeUndefined();
+    expect(plan.prompt).toBe(plan.instruction);
+  });
+});
+
 describe('Run again from a step', () => {
   const tree = () => {
     const state = createEditState(1);
@@ -349,6 +399,14 @@ describe('Run again from a step', () => {
     const step = {
       ...getTree(state).nodes[0]!,
       id: 'step',
+      boxes: [
+        {
+          action: 'keep' as const,
+          box: [100, 100, 500, 500] as [number, number, number, number],
+          description: 'a cup',
+          id: 'box_1',
+        },
+      ],
       instruction: 'again',
       mask: { imageName: 'mask.png' },
       parentId: root,
@@ -367,6 +425,11 @@ describe('Run again from a step', () => {
     expect(resolveEditRun(edits, node, found('ref.png', 'mask.png'))).toEqual({
       kind: 'run',
       run: {
+        // Drawn on the parent image, like the mask.
+        boxes: {
+          boxes: [{ action: 'keep', box: [100, 100, 500, 500], description: 'a cup', id: 'box_1' }],
+          sourceImageName: SOURCE.imageName,
+        },
         instruction: 'again',
         mask: { height: 640, image_name: 'mask.png', sourceImageName: SOURCE.imageName, width: 480 },
         parentId: root,

@@ -19,6 +19,8 @@ import {
 } from '@features/generation/core/baseGenerationPolicies';
 import { calculateNewSize } from '@features/generation/core/settings';
 
+import type { EditBox } from './editBoxes';
+
 /**
  * What Edit knows of a family without building its graph. Eager, so the panel can validate and label before the lazy
  * graph chunk loads; `compileEditGraph` adds each family's builder.
@@ -102,6 +104,7 @@ export const toEditMessage = (message: string): string =>
  * run (the callers name that themselves).
  */
 export const getEditValidationIssues = ({
+  boxes,
   images,
   mask,
   model,
@@ -114,6 +117,8 @@ export const getEditValidationIssues = ({
   images: readonly ImageWithDims[];
   /** The area the step may change, painted over the source. */
   mask?: { width: number; height: number } | null;
+  /** Elements placed with boxes on the source (FLUX.3 only). */
+  boxes?: readonly EditBox[] | null;
   /** Without it the model's default size, which is on its grid. */
   size?: { width: number; height: number };
 }): GenerationIssue[] => {
@@ -139,19 +144,59 @@ export const getEditValidationIssues = ({
     });
   }
 
-  // The kept area is the source scaled to the result, so another shape would stretch it. Only the grid rounding of the
-  // automatic size may change the shape: each side is off by at most one grid step.
-  if (mask && source && size) {
+  const hasBoxes = Boolean(boxes?.length);
+
+  if (hasBoxes && model.base !== 'flux3') {
+    issues.push({
+      id: 'edit-boxes-model',
+      message: 'Only FLUX.3 Klein places elements with boxes. Remove the boxes or pick a FLUX.3 Klein model.',
+      target: { section: 'model' },
+    });
+  }
+
+  const undescribed = boxes?.find((box) => !box.description.trim());
+
+  if (undescribed) {
+    issues.push({
+      id: 'edit-boxes-description',
+      message: `Describe ${undescribed.id} in the boxes.`,
+      target: { section: 'model' },
+    });
+  }
+
+  const unplaced = boxes?.find((box) => box.action === 'move' && !box.target);
+
+  if (unplaced) {
+    issues.push({
+      id: 'edit-boxes-target',
+      message: `Draw where ${unplaced.id} moves to.`,
+      target: { section: 'model' },
+    });
+  }
+
+  // The kept area is the source scaled to the result, so another shape would stretch it; boxes sit on a grid that
+  // stretches with the image. Only the grid rounding of the automatic size may change the shape: each side is off by at
+  // most one grid step.
+  if ((mask || hasBoxes) && source && size) {
     const { grid } = getGenerationDimensions(model);
     const drift = Math.abs(size.width * source.height - size.height * source.width) / (source.width * size.height);
 
     if (drift > grid / size.width + grid / size.height) {
-      issues.push({
-        id: 'edit-mask-aspect',
-        message:
-          'With a painted area the result keeps the shape of the image being edited. Set the output size to automatic or to the same aspect ratio.',
-        target: { section: 'dimensions' },
-      });
+      issues.push(
+        mask
+          ? {
+              id: 'edit-mask-aspect',
+              message:
+                'With a painted area the result keeps the shape of the image being edited. Set the output size to automatic or to the same aspect ratio.',
+              target: { section: 'dimensions' },
+            }
+          : {
+              id: 'edit-boxes-aspect',
+              message:
+                'With boxes the result keeps the shape of the image being edited. Set the output size to automatic or to the same aspect ratio.',
+              target: { section: 'dimensions' },
+            }
+      );
     }
   }
 

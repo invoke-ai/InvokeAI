@@ -17,6 +17,18 @@ export interface EditTreeReference {
   [field: string]: unknown;
 }
 
+/**
+ * An element FLUX.3 placed with a box (`EditBox` of the Edit graph): `[top, left, bottom, right]` on a 0-1000 grid over
+ * the parent's image; `target` only for a move.
+ */
+export interface EditTreeBox {
+  id: string;
+  action: 'keep' | 'move' | 'change' | 'remove';
+  description: string;
+  box: [number, number, number, number];
+  target?: [number, number, number, number];
+}
+
 export interface EditTreeNode {
   id: string;
   /** Null for the root, which is the source image. */
@@ -33,6 +45,8 @@ export interface EditTreeNode {
   referenceImages: EditTreeReference[];
   /** The area of the parent's image the step was limited to (white = keep, black = change); absent for the whole image. */
   mask?: EditTreeReference;
+  /** The elements the step placed with boxes, in the order the prompt lists them; absent without boxes. */
+  boxes?: EditTreeBox[];
   seed: number;
   width: number;
   height: number;
@@ -68,6 +82,7 @@ export interface EditStepInput {
   referenceImages: { imageName: string }[];
   /** Shared by every variant of the step. */
   mask?: { imageName: string };
+  boxes?: EditTreeBox[];
   width: number;
   height: number;
   createdAt: string;
@@ -100,6 +115,28 @@ const STATUSES: ReadonlySet<unknown> = new Set<EditNodeStatus>([
 const isReference = (value: unknown): value is EditTreeReference =>
   isRecord(value) && isNonEmptyString(value.imageName);
 
+const BOX_ACTIONS: ReadonlySet<unknown> = new Set<EditTreeBox['action']>(['keep', 'move', 'change', 'remove']);
+
+// The boxes FLUX.3's reference reads: whole numbers on the grid with area, not all within 0-1, and its row ids.
+const isBoxRect = (value: unknown): boolean =>
+  Array.isArray(value) &&
+  value.length === 4 &&
+  value.every((side) => Number.isInteger(side) && side >= 0 && side <= 1000) &&
+  value[0] < value[2] &&
+  value[1] < value[3] &&
+  Math.max(...value) > 1;
+
+const BOX_ID = /^[A-Za-z][A-Za-z0-9_]*$/;
+
+const isBox = (value: unknown): value is EditTreeBox =>
+  isRecord(value) &&
+  typeof value.id === 'string' &&
+  BOX_ID.test(value.id) &&
+  BOX_ACTIONS.has(value.action) &&
+  typeof value.description === 'string' &&
+  isBoxRect(value.box) &&
+  (value.target === undefined || (value.action === 'move' && isBoxRect(value.target)));
+
 const parseNode = (candidate: unknown): EditTreeNode | null => {
   if (
     !isRecord(candidate) ||
@@ -113,6 +150,12 @@ const parseNode = (candidate: unknown): EditTreeNode | null => {
     !Array.isArray(candidate.referenceImages) ||
     !candidate.referenceImages.every(isReference) ||
     !(candidate.mask === undefined || isReference(candidate.mask)) ||
+    !(
+      candidate.boxes === undefined ||
+      (Array.isArray(candidate.boxes) &&
+        candidate.boxes.every(isBox) &&
+        new Set(candidate.boxes.map((box) => box.id)).size === candidate.boxes.length)
+    ) ||
     typeof candidate.seed !== 'number' ||
     !Number.isSafeInteger(candidate.seed) ||
     !isPositiveInteger(candidate.width) ||
@@ -309,6 +352,7 @@ export const addEditStep = (tree: ProjectEditTree, parentId: string, step: EditS
         imageName: null,
         instruction: step.instruction,
         ...(step.mask === undefined ? {} : { mask: step.mask }),
+        ...(step.boxes?.length ? { boxes: step.boxes } : {}),
         parentId,
         ...(step.origin === undefined ? {} : { origin: step.origin }),
         referenceImages: step.referenceImages,

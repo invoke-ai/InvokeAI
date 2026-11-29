@@ -1,6 +1,7 @@
 /* oxlint-disable react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-jsx-as-prop -- one chat per project; tiles and steps are memoized, so only what changed renders. */
 import type { GalleryItem } from '@features/gallery';
 import type { ImageWithDims } from '@features/generation/contracts';
+import type { EditBox } from '@features/generation/settings';
 import type { InstructNode, InstructTreeView } from '@features/instruct/core/types';
 import type { KeyboardEvent, ReactNode } from 'react';
 
@@ -21,7 +22,11 @@ import {
 } from '@features/instruct/core/history';
 import { getReferenceNumber } from '@features/instruct/core/references';
 import { resolveEditOutputSize } from '@features/instruct/core/size';
-import { getInstructStepMask, getInstructValidationReasons } from '@features/instruct/core/values';
+import {
+  getInstructStepBoxes,
+  getInstructStepMask,
+  getInstructValidationReasons,
+} from '@features/instruct/core/values';
 import { useInstructActions, useInstructUi } from '@features/instruct/ui/InstructUiContext';
 import { useRegisterDraftFlusher } from '@platform/react/draftRegistry';
 import { useMountEffect } from '@platform/react/useMountEffect';
@@ -37,12 +42,14 @@ import {
   ImageOffIcon,
   RotateCcwIcon,
   SendHorizontalIcon,
+  SquareDashedIcon,
   WandSparklesIcon,
   XIcon,
 } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { InstructBoxesDialog } from './InstructBoxesDialog';
 import { InstructMaskDialog } from './InstructMaskDialog';
 import { useEnsureInstructCatalog, useInstructValues } from './useInstructValues';
 
@@ -557,6 +564,12 @@ const StepMessage = memo(function StepMessage({
               <Text fontSize="xs">{t('widgets.instruct.maskStep')}</Text>
             </HStack>
           ) : null}
+          {first.boxes?.length ? (
+            <HStack color="fg.muted" gap="1">
+              <Icon as={SquareDashedIcon} boxSize="3" />
+              <Text fontSize="xs">{t('widgets.instruct.boxesStep', { count: first.boxes.length })}</Text>
+            </HStack>
+          ) : null}
           {first.referenceImages.length > 0 ? (
             <HStack flexWrap="wrap" gap="1.5">
               {first.referenceImages.map((reference, index) => (
@@ -639,6 +652,10 @@ const Composer = ({ tree }: { tree: InstructTreeView }) => {
   const mask = getInstructStepMask(values, tip.imageName);
   // The image the dialog paints over, held while it is open so a tip that moves meanwhile does not take the mask.
   const [maskSource, setMaskSource] = useState<ImageWithDims | null>(null);
+  const boxes = getInstructStepBoxes(values, tip.imageName);
+  // Held while the dialog is open, like the mask's.
+  const [boxesSource, setBoxesSource] = useState<ImageWithDims | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const commit = useCallback(() => {
     if (timer.current) {
@@ -696,6 +713,22 @@ const Composer = ({ tree }: { tree: InstructTreeView }) => {
 
     return true;
   };
+  // Only FLUX.3 reads boxes; boxes kept from before a model switch still show, so they can be removed.
+  const canPlaceBoxes = canPaint && values.model?.base === 'flux3';
+  const applyBoxes = (next: EditBox[], source: ImageWithDims) =>
+    actions.patchValues({ boxes: next.length ? { boxes: next, sourceImageName: source.image_name } : null });
+  const insertTag = (id: string) => {
+    const element = textareaRef.current;
+    const tag = `<${id}>`;
+    const start = element?.selectionStart ?? text.length;
+    const end = element?.selectionEnd ?? text.length;
+    const next = text.slice(0, start) + tag + text.slice(end);
+
+    draftRef.current = next;
+    commit();
+    element?.focus();
+    requestAnimationFrame(() => element?.setSelectionRange(start + tag.length, start + tag.length));
+  };
   const canSend = !isLocked && !isTipUnavailable && reasons.length === 0;
   const send = () => {
     if (!canSend) {
@@ -750,6 +783,47 @@ const Composer = ({ tree }: { tree: InstructTreeView }) => {
           onClose={() => setMaskSource(null)}
         />
       ) : null}
+      {boxesSource ? (
+        <InstructBoxesDialog
+          initialBoxes={getInstructStepBoxes(values, boxesSource.image_name)}
+          source={boxesSource}
+          onApply={(next) => applyBoxes(next, boxesSource)}
+          onClose={() => setBoxesSource(null)}
+        />
+      ) : null}
+      {boxes.length ? (
+        <HStack bg="bg.subtle" flexWrap="wrap" gap="2" p="1" pe="2" rounded="md">
+          <Icon as={SquareDashedIcon} boxSize="4" ms="1" />
+          <Text fontSize="xs">{t('widgets.instruct.boxesCount', { count: boxes.length })}</Text>
+          <HStack flex="1" flexWrap="wrap" gap="1">
+            {boxes.map((box) => (
+              <Button
+                key={box.id}
+                aria-label={t('widgets.instruct.boxInsertTag', { id: box.id })}
+                disabled={isLocked}
+                fontFamily="mono"
+                size="xs"
+                variant="outline"
+                onClick={() => insertTag(box.id)}
+              >
+                {`<${box.id}>`}
+              </Button>
+            ))}
+          </HStack>
+          <Button disabled={!canPlaceBoxes} size="xs" variant="ghost" onClick={() => setBoxesSource(tipImage)}>
+            {t('widgets.instruct.boxesEdit')}
+          </Button>
+          <IconButton
+            aria-label={t('widgets.instruct.boxesRemove')}
+            size="xs"
+            tooltip={t('widgets.instruct.boxesRemove')}
+            variant="ghost"
+            onClick={() => actions.patchValues({ boxes: null })}
+          >
+            <XIcon />
+          </IconButton>
+        </HStack>
+      ) : null}
       {mask ? (
         <HStack bg="bg.subtle" gap="2" p="1" pe="2" rounded="md">
           <Icon as={BrushIcon} boxSize="4" ms="1" />
@@ -791,6 +865,7 @@ const Composer = ({ tree }: { tree: InstructTreeView }) => {
       ) : null}
       <HStack align="flex-end" gap="2">
         <Textarea
+          ref={textareaRef}
           aria-disabled={isLocked || undefined}
           aria-label={t('widgets.instruct.instruction')}
           autoresize
@@ -823,6 +898,17 @@ const Composer = ({ tree }: { tree: InstructTreeView }) => {
         >
           <BrushIcon />
         </IconButton>
+        {values.model?.base === 'flux3' ? (
+          <IconButton
+            aria-label={t('widgets.instruct.boxesPlace')}
+            disabled={!canPlaceBoxes}
+            tooltip={t('widgets.instruct.boxesPlace')}
+            variant={boxes.length ? 'subtle' : 'ghost'}
+            onClick={() => setBoxesSource(tipImage)}
+          >
+            <SquareDashedIcon />
+          </IconButton>
+        ) : null}
         <IconButton
           aria-label={t('widgets.instruct.send')}
           disabled={!canSend}

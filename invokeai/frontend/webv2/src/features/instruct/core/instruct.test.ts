@@ -318,6 +318,45 @@ describe('what keeps a step from being queued', () => {
 
     expect(shown.settings?.qwen3EncoderModel?.key).toBe(encoder.key);
   });
+
+  it('needs every box cited in the instruction, but only boxes drawn on the image the step continues from', () => {
+    const { model, settings } = satisfiedSettingsFor('flux3', {
+      label: 'klein',
+      overrides: { format: 'diffusers', variant: 'flux3_klein' },
+    });
+    const source = { height: 512, image_name: 'source.png', width: 512 };
+    const values = (instruction: string, sourceImageName = 'source.png') =>
+      normalizeInstructValues({
+        boxes: {
+          boxes: [{ action: 'change', box: [100, 100, 500, 500], description: 'a hat', id: 'box_1' }],
+          sourceImageName,
+        },
+        instruction,
+        model,
+        settings,
+      });
+    const size = { height: 1024, width: 1024 };
+
+    expect(getInstructValidationReasons(values('Add a hat.'), undefined, size, source)).toEqual([
+      'Name <box_1> in the instruction, where it says what happens to it.',
+    ]);
+    expect(getInstructValidationReasons(values('Add a hat <box_1>.'), undefined, size, source)).toEqual([]);
+    // Every id exactly once and no other: a repeat, and the tag of a box that is gone, also wait.
+    expect(getInstructValidationReasons(values('Add a hat <box_1>, red <box_1>.'), undefined, size, source)).toEqual([
+      'Name <box_1> only once in the instruction.',
+    ]);
+    expect(
+      getInstructValidationReasons(values('Add a hat <box_1> and move <box_2>.'), undefined, size, source)
+    ).toEqual(['There is no box <box_2>. Remove it from the instruction or draw the box.']);
+    // Image tags are not box tags.
+    expect(
+      getInstructValidationReasons(values('Add the hat <box_1> from <ref_image_0>.'), undefined, size, source)
+    ).toEqual([]);
+    expect(getInstructValidationReasons(values('Add a hat.', 'other.png'), undefined, size, source)).toEqual([]);
+    expect(getInstructValidationReasons(values('Add a hat <box_1>.', 'other.png'), undefined, size, source)).toEqual([
+      'There is no box <box_1>. Remove it from the instruction or draw the box.',
+    ]);
+  });
 });
 
 describe('what Send allows is what compiles', () => {

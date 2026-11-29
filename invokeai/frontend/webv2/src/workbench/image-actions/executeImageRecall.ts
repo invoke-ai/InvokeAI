@@ -43,6 +43,7 @@ import type { EditRecallInput, EditRecallOutcome } from './editRecall';
 
 import {
   buildImageRecallSettings,
+  getEditRecallBoxes,
   getEditRecallMaskName,
   getEditRecallSourceName,
   getImageRecallMessage,
@@ -610,6 +611,7 @@ export const executeImageRecall = async ({
       const source = referenceAssets.get(editSourceName);
       const mask = editMaskName ? referenceAssets.get(editMaskName) : undefined;
       const editOutcome = await editRecall({
+        boxes: getEditRecallBoxes(metadata),
         kind,
         mask: mask ? { height: mask.height, image_name: mask.imageName, width: mask.width } : null,
         source: source ? { height: source.height, image_name: source.imageName, width: source.width } : null,

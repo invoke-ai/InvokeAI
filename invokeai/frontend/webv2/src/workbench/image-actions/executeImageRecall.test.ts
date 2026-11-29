@@ -1367,6 +1367,7 @@ describe('executeImageRecall of an Edit workspace image', () => {
     isEnabled: true,
   });
   const record = {
+    edit_boxes: [{ desc: 'a cat', from: 'ref_image_0', id: 'box_1', src_bbox: [10, 20, 300, 400], tgt_bbox: null }],
     edit_mask_image_name: 'mask.png',
     edit_source_image_name: 'source.png',
     generation_mode: 'flux2_edit',
@@ -1404,7 +1405,7 @@ describe('executeImageRecall of an Edit workspace image', () => {
   });
 
   it.each(['all', 'remix'] as const)(
-    'hands a %s recall to Edit with the source, its painted area, the instruction and the references',
+    'hands a %s recall to Edit with the source, its painted area and boxes, the instruction and the references',
     async (kind) => {
       const editRecall = vi.fn(() => Promise.resolve('recalled'));
       const { result, setSettings } = recall(kind, editRecall);
@@ -1412,6 +1413,7 @@ describe('executeImageRecall of an Edit workspace image', () => {
       await expect(result).resolves.toBe(true);
 
       expect(editRecall).toHaveBeenCalledExactlyOnceWith({
+        boxes: [{ action: 'remove', box: [10, 20, 300, 400], description: 'a cat', id: 'box_1' }],
         kind,
         mask: { height: 256, image_name: 'mask.png', width: 256 },
         source: { height: 256, image_name: 'source.png', width: 256 },

@@ -104,7 +104,7 @@ import { WIDGET_REGIONS } from '@workbench/layoutContracts';
 import { prependProjectEvent, PROJECT_EVENT_LIMIT } from '@workbench/projectEvents';
 import { createProjectId } from '@workbench/projects/ids';
 
-import type { EditStepPlan } from './editSubmission';
+import type { EditRun, EditStepPlan } from './editSubmission';
 import type { InvocationRuntimeInputs } from './invocationContracts';
 import type { ProjectEditTree } from './projectEditTree';
 import type { WorkbenchQueueItem as QueueItem } from './queueHistoryContracts';
@@ -189,6 +189,7 @@ import {
   sanitizeBatchCount,
   sanitizeSampleSeed,
   syncGenerateWidgetValuesWithModels,
+  parseEditBoxes,
 } from '@features/generation/settings';
 import { clearDeletedInstructReferences, createDefaultInstructValues } from '@features/instruct';
 import { getQueueSourceResultSelection, MAX_QUEUE_BATCH_ITEMS } from '@features/queue';
@@ -4183,7 +4184,7 @@ const enqueueCompiledSnapshot = (
           kind: 'generate',
           negativePrompt: editStep.compiled.negativePrompt ?? '',
           negativePromptNodeId: editStep.compiled.negativePromptNodeId,
-          positivePrompt: editStep.instruction,
+          positivePrompt: editStep.prompt,
           positivePromptNodeId: editStep.compiled.positivePromptNodeId,
           seed: editStep.seed,
           seedNodeId: editStep.compiled.seedNodeId,
@@ -4461,9 +4462,26 @@ const submitEditStep = (
       (values.mask as { image_name?: unknown }).image_name === plan.step.mask.imageName
         ? { mask: null }
         : {}),
+      // So do its boxes, unless they were drawn again meanwhile.
+      ...(!plan.isRun &&
+      plan.step.boxes &&
+      JSON.stringify(parseEditBoxes((values.boxes as { boxes?: unknown } | null | undefined)?.boxes)) ===
+        JSON.stringify(plan.step.boxes)
+        ? { boxes: null }
+        : {}),
       ...(plan.nextSeed !== null && values.seed === plan.seed ? { seed: plan.nextSeed } : {}),
     })),
   };
+};
+
+/** A step's boxes as the draft they were drawn in: over the image of the step's parent. */
+const getEditStepBoxesDraft = (project: Project, plan: EditStepPlan): EditRun['boxes'] => {
+  const tree = getEditableEditTree(project.editTree);
+  const parentImageName = tree ? (getEditNode(tree, plan.parentId)?.imageName ?? null) : null;
+
+  return plan.step.boxes?.length && parentImageName
+    ? { boxes: plan.step.boxes, sourceImageName: parentImageName }
+    : null;
 };
 
 const submitInvocationSnapshot = (
@@ -5725,6 +5743,8 @@ const reduceWorkbenchAction = (
                   ? withEditRun(project, {
                       instruction: action.editStep.instruction,
                       mask: null,
+                      // The instruction cites the step's boxes, so they go with it.
+                      boxes: getEditStepBoxesDraft(project, action.editStep),
                       parentId: action.editStep.parentId,
                       references: [],
                     })

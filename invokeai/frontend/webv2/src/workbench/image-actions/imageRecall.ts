@@ -68,6 +68,8 @@ import {
   getRecallDefaultVae,
   resolveModelDefaultVae,
   EDIT_FAMILY_INFO,
+  fromEditBoxRows,
+  type EditBox,
 } from '@features/generation/settings';
 import { hasArchitectureCapabilities } from '@features/models/architectures';
 import { SEED_MAX } from '@platform/core/seed';
@@ -1406,6 +1408,12 @@ export const getEditRecallSourceName = (metadata: unknown): string | null => {
 /** The area an Edit workspace step was limited to; null for a step over the whole image and for other records. */
 export const getEditRecallMaskName = (metadata: unknown): string | null =>
   getEditRecallSourceName(metadata) === null ? null : getString(metadata, 'edit_mask_image_name');
+
+/** The elements an Edit workspace step placed with boxes; empty without boxes, for an unreadable table and for other records. */
+export const getEditRecallBoxes = (metadata: unknown): EditBox[] =>
+  getEditRecallSourceName(metadata) === null || typeof metadata !== 'object' || metadata === null
+    ? []
+    : (fromEditBoxRows((metadata as Record<string, unknown>).edit_boxes) ?? []);
 
 export const getImageRecallCapabilities = ({
   currentValues,

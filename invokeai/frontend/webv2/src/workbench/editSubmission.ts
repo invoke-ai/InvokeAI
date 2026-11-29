@@ -1,9 +1,11 @@
 import type { CompiledGenerateGraph, ImageWithDims, MainModelConfig } from '@features/generation/contracts';
-import type { InstructMaskDraft, InstructTreeView, InstructWidgetValues } from '@features/instruct';
+import type { InstructBoxesDraft, InstructMaskDraft, InstructTreeView, InstructWidgetValues } from '@features/instruct';
 import type { ModelConfig } from '@features/models';
 import type { InvocationRuntimeInputs } from '@workbench/invocationContracts';
 
+import { composeEditBoxPrompt } from '@features/generation/settings';
 import {
+  getInstructStepBoxes,
   getInstructStepMask,
   getInstructStepSettings,
   getInstructTip,
@@ -35,6 +37,8 @@ export interface EditRun {
   instruction: string;
   /** The step's own mask, painted over the parent's image; null for a step over the whole image. */
   mask: InstructMaskDraft | null;
+  /** The step's own boxes, drawn on the parent's image; null without boxes. */
+  boxes: InstructBoxesDraft | null;
   parentId: string;
   references: ImageWithDims[];
 }
@@ -44,6 +48,8 @@ export interface EditStepPlan {
   /** The step was built from a node, not the composer, so the composer's draft stays. */
   isRun?: boolean;
   instruction: string;
+  /** What the positive prompt node gets: the instruction, followed by the boxes' table when there are boxes. */
+  prompt: string;
   /** The seed the editable seed becomes once the step is queued; null when the mode leaves it alone. */
   nextSeed: number | null;
   parentId: string;
@@ -104,6 +110,8 @@ export const resolveEditRun = (
     run: {
       instruction: node.instruction,
       mask: maskEntry && parentImageName !== null ? { ...toImage(maskEntry), sourceImageName: parentImageName } : null,
+      boxes:
+        node.boxes?.length && parentImageName !== null ? { boxes: node.boxes, sourceImageName: parentImageName } : null,
       parentId: node.parentId,
       references: node.referenceImages.map((reference) => toImage(byName.get(reference.imageName)!)),
     },
@@ -128,6 +136,7 @@ export const withEditRun = (project: Project, run: EditRun): Project => {
                 continueFromNodeId: run.parentId,
                 instruction: run.instruction,
                 mask: run.mask,
+                boxes: run.boxes,
                 references: run.references,
               },
             },
@@ -237,6 +246,7 @@ export const prepareEditStep = async ({
   }
 
   const mask = getInstructStepMask(values, parent.imageName);
+  const boxes = getInstructStepBoxes(values, parent.imageName);
   // An image that is gone or not shown to this user is refused here (the lookup cannot tell which); a lookup that fails
   // is not a refusal, since the run itself would fail on it anyway.
   const found = await import('@features/gallery')
@@ -262,6 +272,7 @@ export const prepareEditStep = async ({
   const projectSettings = getEffectiveProjectSettings(project.settings, defaults[PROJECT_SETTINGS_OWNER]);
   const source: ImageWithDims = { height: parent.height, image_name: parent.imageName, width: parent.width };
   const compiled = compileEditGraph({
+    boxes,
     mask,
     model,
     projectSettings,
@@ -285,6 +296,7 @@ export const prepareEditStep = async ({
   return {
     compiled,
     instruction,
+    prompt: composeEditBoxPrompt(instruction, boxes),
     ...(run ? { isRun: true } : {}),
     nextSeed: values.seedMode === 'increment' || values.seedMode === 'decrement' ? seedPlan.nextSeed : null,
     parentId: parent.id,
@@ -297,6 +309,7 @@ export const prepareEditStep = async ({
       origin: getBrowserId(),
       instruction,
       ...(mask ? { mask: { imageName: mask.image_name } } : {}),
+      ...(boxes.length ? { boxes: structuredClone(boxes) as EditStepInput['boxes'] } : {}),
       referenceImages: values.references.map((reference) => ({ imageName: reference.image_name })),
       settings: getInstructStepSettings(values),
       stepId: createEditStepId(),

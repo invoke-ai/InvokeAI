@@ -1,8 +1,9 @@
 import type { GenerateWidgetValues, ImageWithDims, MainModelConfig } from '@features/generation/contracts';
+import type { EditBox } from '@features/generation/settings';
 import type { InstructWidgetValues } from '@features/instruct';
 import type { EditEntryTarget } from '@workbench/editEntry';
 
-import { getEffectiveReferenceImage } from '@features/generation/settings';
+import { getEffectiveReferenceImage, stripEditBoxPrompt } from '@features/generation/settings';
 import {
   addInstructReferences,
   getInstructMaxReferenceImages,
@@ -24,6 +25,8 @@ export interface EditRecallInput {
   values: GenerateWidgetValues;
   /** The area the step was limited to (the record's `edit_mask_image_name`) as the gallery still has it. */
   mask: ImageWithDims | null;
+  /** The elements the step placed with boxes (the record's `edit_boxes`); the prompt ends with their table. */
+  boxes: readonly EditBox[];
   /** The image the recalled step ran from (the record's `edit_source_image_name`). */
   sourceName: string;
   /** The source as the gallery still has it; null once it was deleted or could not be looked up. */
@@ -59,10 +62,14 @@ const getSizeMode = (
 
 /** What the next Edit step takes from the record. */
 const toEditValues = (
-  { kind, mask, sourceName, values }: EditRecallInput,
+  { boxes: recorded, kind, mask, sourceName, values }: EditRecallInput,
   model: MainModelConfig,
   sizeMode: InstructWidgetValues['sizeMode']
 ): Partial<InstructWidgetValues> => {
+  // The composer holds the instruction alone; the table is rebuilt from the boxes when the step is sent.
+  const instruction = stripEditBoxPrompt(values.positivePrompt, recorded);
+  // A table the prompt does not end with: the prompt stays whole, and the boxes stay out so it is not given a second one.
+  const boxes = instruction === values.positivePrompt ? [] : recorded;
   const extras = values.referenceImages.flatMap((reference) =>
     reference.config.image ? [getEffectiveReferenceImage(reference.config.image)] : []
   );
@@ -74,7 +81,7 @@ const toEditValues = (
   );
   const read = normalizeInstructValues({
     height: values.height,
-    instruction: values.positivePrompt,
+    instruction,
     model,
     references,
     seed: values.seed,
@@ -89,6 +96,8 @@ const toEditValues = (
     instruction: read.instruction,
     // Painted over the source, so it applies while the next step continues from it.
     mask: mask ? { ...mask, sourceImageName: sourceName } : null,
+    // Drawn on the source, like the mask.
+    boxes: boxes.length ? { boxes: [...boxes], sourceImageName: sourceName } : null,
     model: read.model,
     references: read.references,
     ...(kind === 'remix' ? {} : { seed: read.seed, seedMode: read.seedMode }),

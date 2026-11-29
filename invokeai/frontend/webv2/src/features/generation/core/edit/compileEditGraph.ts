@@ -26,6 +26,7 @@ import {
 } from '@features/generation/core/graphBuilder';
 import { addGradientDenoiseMask, addMaskPasteBack } from '@features/generation/core/maskCompositing';
 
+import { type EditBox, toEditBoxRows } from './editBoxes';
 import {
   EDIT_FAMILY_INFO,
   EDIT_MASK_COMPOSITING,
@@ -50,6 +51,8 @@ export interface EditGraphInput {
    * change. The rest of the result is the source, pasted back over the decode.
    */
   mask?: ImageWithDims | null;
+  /** FLUX.3 only: elements placed with boxes, which the submission writes into the prompt (`composeEditBoxPrompt`). */
+  boxes?: readonly EditBox[];
   /** The size of the result, on the model's grid. */
   size: { width: number; height: number };
   projectSettings: GenerationProjectSettings;
@@ -290,6 +293,7 @@ const addEditMask = (
  * Results are saved images (never intermediates), which the edit tree refers to by name; the board is the queue item's.
  */
 export const compileEditGraph = ({
+  boxes = [],
   mask = null,
   model,
   projectSettings,
@@ -313,7 +317,7 @@ export const compileEditGraph = ({
   const { mode } = EDIT_FAMILY_INFO[model.base as EditBase];
   const settings = pickEditSettings(given);
   const images = [source, ...referenceImages];
-  const [invalid] = getEditValidationIssues({ images, mask, model, settings, size });
+  const [invalid] = getEditValidationIssues({ boxes, images, mask, model, settings, size });
 
   if (invalid) {
     throw new Error(invalid.message);
@@ -340,6 +344,8 @@ export const compileEditGraph = ({
       ...metadata,
       edit_source_image_name: source.image_name,
       ...(mask ? { edit_mask_image_name: mask.image_name } : {}),
+      // The table the prompt ends with, so recall into Edit restores the boxes and the instruction without it.
+      ...(boxes.length ? { edit_boxes: toEditBoxRows(boxes) } : {}),
       // The source first, as the model reads it. Generate recalls the run from these, exactly for the families whose
       // Generate graph reads references the way Edit does; for `qwen_image_edit` only approximately, since Generate's
       // Qwen-Edit graph uses the older single-reference layout.
