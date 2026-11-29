@@ -15,7 +15,6 @@ import {
   buildFlux3Pipeline,
   buildQwenImage21Pipeline,
   buildQwenImagePipeline,
-  getFlux2PipelineMetadata,
 } from '@features/generation/core/graph';
 import {
   addEdge,
@@ -119,11 +118,8 @@ const EDIT_FAMILIES: Record<EditBase, EditFamily> = {
         denoise: pipeline.denoise,
         graph: pipeline.graph,
         latents: pipeline.latents,
-        metadata: {
-          ...getFlux2PipelineMetadata(input.model, input.settings, pipeline),
-          // With a denoise mask the FLUX.2 denoise steps manual Euler whatever scheduler it is given.
-          ...(input.masked ? { scheduler: 'euler' } : {}),
-        },
+        // With a denoise mask the FLUX.2 denoise steps manual Euler whatever scheduler it is given.
+        metadata: input.masked ? { scheduler: 'euler' } : {},
         metadataNode: pipeline.output,
         output: pipeline.output,
       };
@@ -132,7 +128,7 @@ const EDIT_FAMILIES: Record<EditBase, EditFamily> = {
   flux3: {
     build: (input) => {
       const pipeline = buildFlux3Pipeline(toPipelineInput(input));
-      const { components, denoise, graph, latents, output, vaeModel } = pipeline;
+      const { denoise, graph, latents, output } = pipeline;
 
       addFlux3ReferenceImages(
         graph,
@@ -147,8 +143,6 @@ const EDIT_FAMILIES: Record<EditBase, EditFamily> = {
         metadata: {
           // FLUX.3 offers no scheduler: its denoise node always runs the reference Euler sampler.
           scheduler: 'euler',
-          qwen3_vl_encoder: components.qwen3VlEncoderModel ?? undefined,
-          vae: vaeModel ?? undefined,
         },
         metadataNode: output,
         output,
@@ -171,8 +165,7 @@ const EDIT_FAMILIES: Record<EditBase, EditFamily> = {
             : { quantization: settings.qwenImageEncoderQuantization }),
         },
       });
-      const { components, denoise, graph, latents, modelLoader, negativeEncoder, output, positiveEncoder, vaeModel } =
-        pipeline;
+      const { denoise, graph, latents, modelLoader, negativeEncoder, output, positiveEncoder } = pipeline;
 
       addQwenImageEditReferences(graph, { denoise, modelLoader, negativeEncoder, positiveEncoder }, input.images);
 
@@ -183,11 +176,8 @@ const EDIT_FAMILIES: Record<EditBase, EditFamily> = {
         // Edit has no negative prompt; like diffusers' examples the negative side is a single space.
         negativePrompt: ' ',
         metadata: {
-          qwen_image_component_source: components.sourceModel,
           qwen_image_quantization: settings.qwenImageEncoderQuantization,
-          qwen_image_qwen_vl_encoder: settings.qwenVLEncoderModel ?? undefined,
           qwen_image_shift: settings.qwenImageShift ?? 'auto',
-          qwen_image_vae: vaeModel ?? undefined,
           scheduler: undefined,
         },
         metadataNode: output,
@@ -200,7 +190,7 @@ const EDIT_FAMILIES: Record<EditBase, EditFamily> = {
       const pipeline = buildQwenImage21Pipeline(toPipelineInput(input), {
         visionTower: input.settings.qwen3VLVisionTowerModel,
       });
-      const { components, conditionings, denoise, graph, latents, modelLoader, output, vaeModel } = pipeline;
+      const { conditionings, denoise, graph, latents, modelLoader, output } = pipeline;
 
       addQwenImage21ReferenceImages(
         graph,
@@ -212,11 +202,7 @@ const EDIT_FAMILIES: Record<EditBase, EditFamily> = {
         denoise,
         graph,
         latents,
-        metadata: {
-          qwen3_vl_encoder: components.qwen3VlEncoderModel ?? undefined,
-          qwen3_vl_vision_tower: components.qwen3VlVisionTowerModel ?? undefined,
-          vae: vaeModel ?? undefined,
-        },
+        metadata: {},
         // The denoise adds its prefix-cache mode to the record, so metadata passes through it.
         metadataNode: denoise,
         output,

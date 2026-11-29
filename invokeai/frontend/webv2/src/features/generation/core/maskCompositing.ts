@@ -35,7 +35,7 @@ export const addGradientDenoiseMask = (
   const gradientMask = addNode(graph, {
     coherence_mode: coherence.coherenceMode,
     edge_radius: coherence.coherenceEdgeSize,
-    fp32: latents.fp32 ?? false,
+    ...(latents.fp32 === undefined ? {} : { fp32: latents.fp32 }),
     id: 'create_gradient_mask',
     ...('node' in image ? {} : { image }),
     minimum_denoise: coherence.coherenceMinDenoise,
