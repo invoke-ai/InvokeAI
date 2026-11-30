@@ -224,18 +224,17 @@ def test_seeded_multinomial_is_repeatable_despite_concurrent_global_rng_use():
 
     assert torch.equal(torch.random.get_rng_state(), global_rng_state)
 
-    interference_done = threading.Event()
-
     def _interfere() -> None:
         torch.multinomial(probabilities, num_samples=10, replacement=True)
-        interference_done.set()
 
     with _SeededMultinomialMode(seed=42):
         thread = threading.Thread(target=_interfere)
         thread.start()
-        assert interference_done.wait(timeout=1)
-        actual = torch.multinomial(probabilities, num_samples=10, replacement=True)
+        # Joining inside the seeded context guarantees the unrelated global RNG
+        # use completes before the controlled sample, without a wall-clock
+        # deadline that can expire on a loaded CI runner.
         thread.join()
+        actual = torch.multinomial(probabilities, num_samples=10, replacement=True)
 
     assert torch.equal(actual, expected)
 
