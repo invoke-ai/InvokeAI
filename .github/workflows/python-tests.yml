@@ -72,7 +72,7 @@ jobs:
             os: blacksmith-8vcpu-windows-2025
             github-env: $env:GITHUB_ENV
             pytest-workers: logical
-            # windows-cpu went from 4:35 to 6:38 on this PR's head; name the slow tests so the next move is diagnosable.
+            # --durations=30 names the slowest tests so a change in run time can be diagnosed.
             pytest-args: '--durations=30'
             # This runner is Windows Server 2025 Core, which lacks the Video for Windows DLLs
             # (AVICAP32, MSVFW32) every standard Windows ffmpeg build links against, so ffmpeg
@@ -109,9 +109,8 @@ jobs:
             # A per-test timeout turns a hang into a failure with a traceback, so pytest still reaches its summary
             # inside the job timeout. --durations=30 names the slowest tests when the run's length moves.
             pytest-args: '--timeout=600 --durations=30'
-            # Set the job timeout from the slowest observed run plus the install, not from a guess: the pytest step
-            # here has taken 46 min on main to 63 min on this PR, and the full job 67:41 against this 75-minute cap.
-            # Raise it if a run reports a step over 65 min; a step under 45 min means the cap can come down.
+            # Set the cap from the slowest observed pytest step plus the install. Raise it if a step
+            # exceeds 65 min; a step under 45 min means the cap can come down.
             timeout-minutes: 75
     name: 'py${{ matrix.python-version }}: ${{ matrix.platform }}'
     runs-on: ${{ matrix.os }}
