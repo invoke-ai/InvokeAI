@@ -353,8 +353,6 @@ export const applyVideoRecallMetadata = async ({
         'sourceVideo',
       ] as const;
       const isHeld = (value: unknown): boolean => (Array.isArray(value) ? value.length > 0 : Boolean(value));
-      // A recall that emptied a held slot changed the panel even if nothing hydrates.
-      const clearedMedia = mediaSlots.some((slot) => isHeld(currentValues[slot]) && !isHeld(result.values[slot]));
       const recalledSlots = new Set<(typeof mediaSlots)[number]>();
       const { firstFrameName, lastFrameName, sourceVideoName } = result.mediaNames;
       const firstFrame = firstFrameName ? resolved.images.get(firstFrameName) : undefined;
@@ -562,8 +560,9 @@ export const applyVideoRecallMetadata = async ({
         }
       }
 
-      // Report media only if a recalled slot survived reconciliation or a full recall cleared held media.
+      // Report media if a recalled slot survived reconciliation or the reconciled recall emptied a held slot.
       const survived = [...recalledSlots].some((slot) => isHeld(result.values[slot]));
+      const clearedMedia = mediaSlots.some((slot) => isHeld(currentValues[slot]) && !isHeld(result.values[slot]));
 
       if (!survived && !clearedMedia) {
         result.fields = result.fields.filter((field) => field !== 'media');

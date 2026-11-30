@@ -80,6 +80,10 @@ Media fields in one request are read in the Video panel's precedence, highest fi
    `source_video` rides alongside them. MiniMax H3 Ref2VA is the exception: when the
    request's `model` is a Ref2VA model, it keeps `first_frame_image` and
    `last_frame_image` alongside the references unless a `source_video` is also sent.
+   Only the installed model record's variant decides this. A request without `model`,
+   or one whose `model` is not recorded as Ref2VA, drops the frames even when the panel runs
+   Ref2VA, including through a **Load H3 checkpoint as** task override, which the
+   server does not see.
 3. `source_video` — an initial video replaces `first_frame_image`, which extend
    mode takes from the clip itself.
 4. `first_frame_image`, `last_frame_image`.

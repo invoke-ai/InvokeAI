@@ -1044,6 +1044,8 @@ describe('Ref2VA references with first/last frames on recall', () => {
       models: [model],
       owner: accountLifecycle.capture(),
       partial,
+      // Partial recalls arrive through the recall API, which takes bare parameters.
+      requireGenerationMode: !partial,
       t: fieldKeys,
     });
 
@@ -1132,6 +1134,22 @@ describe('Ref2VA references with first/last frames on recall', () => {
 
       expect(written).toMatchObject({ lastFrameImage: null, sourceVideo: panel.sourceVideo });
       expect(written?.references).toContainEqual(expect.objectContaining({ kind: 'image' }));
+      expect(reportedFields()).toContain('widgets.gallery.itemActions.recall.fields.media');
+    });
+
+    it('reports media when a recalled Initial Video replaces the held one but finds no reference slot', async () => {
+      const fullReferences = ['a.mp4', 'b.mp4', 'c.mp4'].map((name) => ({
+        clip: createVideoSourceClip({ durationSeconds: 4, fps: 24, height: 768, name, width: 1344 }),
+        conditioning: 'video' as const,
+        kind: 'video' as const,
+      }));
+      const written = await recall({
+        metadata: { seed: 11, source_video: { video_name: 'source.mp4' } },
+        panel: { model: h3Model, references: fullReferences, sourceVideo: heldVideo },
+        partial: true,
+      });
+
+      expect(written).toMatchObject({ seed: 11, sourceVideo: null });
       expect(reportedFields()).toContain('widgets.gallery.itemActions.recall.fields.media');
     });
   });

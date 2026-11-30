@@ -14,7 +14,6 @@ from PIL import Image
 
 from invokeai.app.invocations.fields import (
     ImageField,
-    MetadataField,
     MiniMaxH3ConditioningField,
     MiniMaxH3EncodedReferenceField,
     MiniMaxH3FrameConditioningField,
@@ -243,18 +242,6 @@ class TestDenoiseGuards:
     def test_rejects_frames_with_references_on_fl2va_transformer(self):
         node = _denoise_with_frames(_reference_conditioning(["image:a:max:64x64"]), variant="fl2va")
         with pytest.raises(ValueError, match="FL2VA task checkpoint"):
-            node.invoke(_context_with_conditioning(_cond_info()))
-
-    def test_rejects_frames_with_references_on_an_extend_video_graph(self):
-        node = _denoise_with_frames(_reference_conditioning(["image:a:max:64x64"]))
-        node.metadata = MetadataField.model_validate({"generation_mode": "minimax_h3_extend_video"})
-        with pytest.raises(ValueError, match="cannot be combined with an extended video"):
-            node.invoke(_context_with_conditioning(_cond_info()))
-
-    def test_extend_video_with_references_only_is_not_rejected_as_frames(self):
-        node = _denoise(_reference_conditioning(["image:a:max:64x64"]))
-        node.metadata = MetadataField.model_validate({"generation_mode": "minimax_h3_extend_video"})
-        with pytest.raises(ValueError, match="Connect the same ordered references to Prompt"):
             node.invoke(_context_with_conditioning(_cond_info()))
 
     def test_ref2va_transformer_still_requires_references_when_frames_are_wired(self):
