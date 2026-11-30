@@ -70,7 +70,6 @@ def pool_environment(monkeypatch):
             queue_item,
             settings,
             worker,
-            complete_local=True,
         )
 
     return SimpleNamespace(
@@ -445,3 +444,315 @@ def test_worker_lane_rechecks_pause_after_availability_request(monkeypatch, pool
     client.get_current_item.assert_called_once()
     claim.assert_not_called()
     lock.release.assert_called_once()
+
+
+def test_idle_lane_retirement_preserves_newly_eligible_work(monkeypatch, pool_environment):
+    import threading
+
+    env = pool_environment
+    pool = worker_pool._RemoteWorkerPool(env.services, "default", "system")
+    lane_key = (env.worker.url.rstrip("/").casefold(), 0)
+    pool._lanes[lane_key] = threading.current_thread()
+
+    monkeypatch.setattr(worker_pool, "_has_eligible_item", lambda *_args, **_kwargs: True)
+
+    assert pool._retire_idle_lane(env.worker) is False
+    assert lane_key in pool._lanes
+
+    monkeypatch.setattr(worker_pool, "_has_eligible_item", lambda *_args, **_kwargs: False)
+
+    assert pool._retire_idle_lane(env.worker) is True
+    assert lane_key not in pool._lanes
+
+
+def test_remote_only_helper_refuses_native_execution(monkeypatch):
+    ensure = Mock()
+    monkeypatch.setattr(worker_pool, "ensure_remote_worker_pool", ensure)
+
+    invocation = remote_nodes.AAARemoteWorkerDispatchInvocation(
+        id="dispatch",
+        dispatch_mode="Remote Only",
+        remote_url="http://worker.test",
+    )
+
+    with pytest.raises(RemoteInvokeError, match="must be dispatched by the remote worker pool"):
+        invocation.invoke(Mock())
+
+    ensure.assert_not_called()
+
+
+def test_shutdown_cancels_only_items_owned_by_this_primary(monkeypatch):
+    queue = SimpleNamespace(transition_queue_item_if_status=Mock())
+    services = SimpleNamespace(session_queue=queue, logger=Mock())
+    other_queue = SimpleNamespace(transition_queue_item_if_status=Mock())
+    other_services = SimpleNamespace(session_queue=other_queue, logger=Mock())
+
+    pool = worker_pool._RemoteWorkerPool(services, "default", "alice")
+    second_pool = worker_pool._RemoteWorkerPool(services, "default", "bob")
+    other_pool = worker_pool._RemoteWorkerPool(other_services, "default", "alice")
+
+    pool._active_item_ids.add(101)
+    second_pool._active_item_ids.add(102)
+    other_pool._active_item_ids.add(201)
+
+    other_key = (id(other_queue), "default", "alice")
+
+    monkeypatch.setattr(
+        worker_pool,
+        "_POOLS",
+        {
+            (id(queue), "default", "alice"): pool,
+            (id(queue), "default", "bob"): second_pool,
+            other_key: other_pool,
+        },
+    )
+
+    worker_pool.stop_remote_worker_pools(services)
+
+    assert queue.transition_queue_item_if_status.call_count == 2
+    queue.transition_queue_item_if_status.assert_any_call(101, "canceled", ("in_progress",))
+    queue.transition_queue_item_if_status.assert_any_call(102, "canceled", ("in_progress",))
+
+    other_queue.transition_queue_item_if_status.assert_not_called()
+
+    assert pool._stop_event.is_set()
+    assert second_pool._stop_event.is_set()
+    assert not other_pool._stop_event.is_set()
+    assert worker_pool._POOLS == {other_key: other_pool}
+
+    # Repeated shutdown must not cancel the same items again.
+    worker_pool.stop_remote_worker_pools(services)
+    assert queue.transition_queue_item_if_status.call_count == 2
+
+
+def test_shutdown_prevents_new_pool_scheduling(monkeypatch):
+    queue = SimpleNamespace(
+        _remote_worker_stopping=True,
+        get_queue_item=Mock(),
+    )
+    services = SimpleNamespace(session_queue=queue, logger=Mock())
+    thread = Mock()
+
+    monkeypatch.setattr(worker_pool.threading, "Thread", thread)
+
+    assert worker_pool.ensure_remote_worker_pool(services, 101) is False
+    worker_pool.schedule_remote_worker_pools([101, 102], services)
+
+    queue.get_queue_item.assert_not_called()
+    thread.assert_not_called()
+
+
+def test_shutdown_during_availability_probe_prevents_claim(monkeypatch):
+    queue = SimpleNamespace(_remote_worker_stopping=False)
+    services = SimpleNamespace(session_queue=queue, logger=Mock())
+    pool = worker_pool._RemoteWorkerPool(services, "default", "alice")
+    worker = worker_pool.WorkerSpec(url="http://worker.test", name="Remote 1", slot=1)
+
+    client = Mock()
+    lock = Mock()
+    lock.acquire.return_value = True
+    claim = Mock()
+
+    def probe():
+        queue._remote_worker_stopping = True
+
+    client.get_current_item.side_effect = probe
+
+    monkeypatch.setattr(worker_pool, "_park_remote_only_items", lambda *_args: None)
+    monkeypatch.setattr(worker_pool, "_has_eligible_item", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(worker_pool, "_queue_is_paused", lambda *_args: False)
+    monkeypatch.setattr(worker_pool, "_slot_lock", lambda *_args: lock)
+    monkeypatch.setattr(remote_nodes, "_remote_client", lambda *_args: client)
+    monkeypatch.setattr(worker_pool, "_claim_for_worker", claim)
+
+    pool._run_lane(worker)
+
+    client.get_current_item.assert_called_once()
+    claim.assert_not_called()
+    lock.release.assert_called_once()
+
+
+def test_shutdown_uses_one_shared_thread_wait_deadline(monkeypatch):
+    queue = SimpleNamespace(transition_queue_item_if_status=Mock())
+    services = SimpleNamespace(session_queue=queue, logger=Mock())
+    pool = worker_pool._RemoteWorkerPool(services, "default", "alice")
+
+    first = Mock()
+    second = Mock()
+    first.name = "remote-lane-1"
+    second.name = "remote-lane-2"
+    first.is_alive.return_value = True
+    second.is_alive.return_value = True
+
+    pool._lanes[("http://worker.test", 0)] = first
+    pool._lanes[("http://worker.test", 1)] = second
+
+    monkeypatch.setattr(worker_pool, "_POOLS", {(id(queue), "default", "alice"): pool})
+    monkeypatch.setattr(worker_pool, "_REMOTE_SHUTDOWN_TIMEOUT_SECONDS", 10.0)
+
+    clock = [100.0]
+    monkeypatch.setattr(worker_pool.time, "monotonic", lambda: clock[0])
+
+    def consume_deadline(timeout):
+        clock[0] += timeout
+
+    first.join.side_effect = consume_deadline
+
+    worker_pool.stop_remote_worker_pools(services)
+
+    first.join.assert_called_once_with(timeout=10.0)
+    second.join.assert_called_once_with(timeout=0.0)
+    assert services.logger.warning.call_count == 2
+
+
+def test_shutdown_cancels_a_running_remote_job(monkeypatch, pool_environment):
+    import threading
+
+    env = pool_environment
+    services = env.services
+    queue = services.session_queue
+    pool = worker_pool._RemoteWorkerPool(services, "default", "alice")
+    polling = threading.Event()
+
+    def remote_status(*_args):
+        polling.set()
+        return {"status": "canceled" if env.local_status[0] == "canceled" else "in_progress"}
+
+    def cancel_local(item_id, status, expected):
+        assert item_id == 321
+        assert expected == ("in_progress",)
+        env.local_status[0] = status
+
+    env.client.get_item.side_effect = remote_status
+    env.client.get_progress_preview.return_value = None
+    queue.transition_queue_item_if_status = Mock(side_effect=cancel_local)
+
+    lock = Mock()
+    lock.acquire.return_value = True
+    cleanup = Mock()
+
+    monkeypatch.setattr(worker_pool, "_park_remote_only_items", lambda *_args: None)
+    monkeypatch.setattr(worker_pool, "_has_eligible_item", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(worker_pool, "_queue_is_paused", lambda *_args: False)
+    monkeypatch.setattr(worker_pool, "_local_worker_reservation", lambda *_args: (0, None))
+    monkeypatch.setattr(worker_pool, "_slot_lock", lambda *_args: lock)
+    monkeypatch.setattr(remote_nodes, "_remote_client", lambda *_args: env.client)
+    monkeypatch.setattr(
+        worker_pool,
+        "_claim_for_worker",
+        Mock(return_value=(env.queue_item, env.settings)),
+    )
+    monkeypatch.setattr(worker_pool, "_cleanup_remote_inputs", cleanup)
+    monkeypatch.setattr(
+        worker_pool,
+        "_POOLS",
+        {(id(queue), "default", "alice"): pool},
+    )
+
+    lane = threading.Thread(target=pool._run_lane, args=(env.worker,), daemon=True)
+    pool._lanes[(env.worker.url, 0)] = lane
+    lane.start()
+
+    try:
+        assert polling.wait(timeout=5)
+        assert pool._active_item_ids == {321}
+
+        worker_pool.stop_remote_worker_pools(services)
+
+        assert not lane.is_alive()
+        assert not pool._active_item_ids
+        assert env.local_status[0] == "canceled"
+        env.client.cancel_queue_item.assert_called_once_with(42, "default")
+        env.client.delete_queue_item.assert_called_once_with(42, "default")
+        env.importer.assert_not_called()
+        queue.complete_queue_item.assert_not_called()
+        cleanup.assert_called_once()
+        lock.release.assert_called_once()
+    finally:
+        env.local_status[0] = "canceled"
+        pool._stop_event.set()
+        lane.join(timeout=5)
+
+
+@pytest.mark.parametrize(
+    ("mode", "requeued_status"),
+    [("Distributed", "pending"), ("Remote Only", "waiting")],
+)
+def test_worker_lane_continues_after_job_failure(monkeypatch, pool_environment, mode, requeued_status):
+    import threading
+    from dataclasses import replace
+
+    env = pool_environment
+    settings = replace(env.settings, mode=mode, workers=(env.worker,))
+    pool = worker_pool._RemoteWorkerPool(env.services, "default", "user-1")
+
+    items = {
+        321: SimpleNamespace(item_id=321, status="pending"),
+        322: SimpleNamespace(item_id=322, status="pending"),
+        323: SimpleNamespace(item_id=323, status="pending"),
+    }
+
+    queue = env.services.session_queue
+    queue.get_queue_item = Mock(side_effect=items.__getitem__)
+
+    def transition(item_id, status, expected, **_kwargs):
+        item = items[item_id]
+        if item.status not in expected:
+            return None
+        item.status = status
+        return item
+
+    queue.transition_queue_item_if_status = Mock(side_effect=transition)
+
+    def item_ids(*_args, statuses, **_kwargs):
+        return [item_id for item_id, item in items.items() if item.status in statuses]
+
+    attempted = []
+
+    def run_job(_services, item, *_args):
+        attempted.append(item.item_id)
+        if item.item_id == 321:
+            raise RemoteInvokeError("Simulated job failure")
+        item.status = "completed"
+        return "completed"
+
+    lock = Mock()
+    lock.acquire.return_value = True
+
+    monkeypatch.setattr(worker_pool, "_queue_item_ids", item_ids)
+    monkeypatch.setattr(worker_pool, "_settings_for_queue_item", lambda _item: settings)
+    monkeypatch.setattr(worker_pool, "_park_remote_only_items", lambda *_args: None)
+    monkeypatch.setattr(worker_pool, "_queue_is_paused", lambda *_args: False)
+    monkeypatch.setattr(worker_pool, "_local_worker_reservation", lambda *_args: (0, None))
+    monkeypatch.setattr(worker_pool, "_slot_lock", lambda *_args: lock)
+    monkeypatch.setattr(remote_nodes, "_remote_client", lambda *_args: env.client)
+    monkeypatch.setattr(worker_pool, "_run_remote_job", run_job)
+
+    sleeps = []
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        assert len(sleeps) < 20, "Lane failed to retire"
+
+    monkeypatch.setattr(worker_pool.time, "sleep", sleep)
+
+    lane_key = (env.worker.url.rstrip("/").casefold(), 0)
+    pool._lanes[lane_key] = threading.current_thread()
+
+    pool._run_lane(env.worker)
+
+    assert attempted == [321, 322, 323]
+    assert items[321].status == requeued_status
+    assert items[322].status == "completed"
+    assert items[323].status == "completed"
+    assert not pool._active_item_ids
+    assert lane_key not in pool._lanes
+    assert lock.release.call_count == 3
+
+    # The failed item is excluded only from the lane that attempted it.
+    assert worker_pool._has_eligible_item(
+        env.services,
+        queue_id="default",
+        user_id="user-1",
+        worker=env.worker,
+    )

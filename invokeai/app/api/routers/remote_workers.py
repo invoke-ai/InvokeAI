@@ -100,7 +100,7 @@ def get_remote_worker_status(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     client = RemoteInvokeClient(
-        RemoteConfig.from_environment(base_url=normalized, verify_ssl=False, user_id=current_user.user_id),
+        RemoteConfig.from_url(base_url=normalized, user_id=current_user.user_id),
         request_timeout_seconds=2.5,
     )
     try:

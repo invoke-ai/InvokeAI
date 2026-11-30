@@ -12,6 +12,36 @@ import {
   isRemoteWorkerEnabled,
 } from './remoteWorkersStore';
 
+export const getRemoteWorkerSubmissionError = (
+  graph: QueueBackendGraph,
+  destination: QueueResultDestination
+): string | null => {
+  const settings = getRemoteWorkersSettings();
+  if (
+    settings.enabled &&
+    settings.dispatchMode === 'remote_only' &&
+    (destination === 'gallery' || destination === 'canvas') &&
+    Object.hasOwn(graph.nodes, AUTOMATIC_REMOTE_WORKER_NODE_ID) &&
+    !hasRemoteWorkerDispatchNode(graph)
+  ) {
+    return 'Remote Only cannot dispatch because the reserved remote worker node ID is already in use.';
+  }
+
+  for (const node of Object.values(graph.nodes)) {
+    if (node.type !== AUTOMATIC_REMOTE_WORKER_NODE_TYPE || node.dispatch_mode !== 'Remote Only') {
+      continue;
+    }
+    const urls = [node.remote_url, node.additional_remote_urls]
+      .filter((value): value is string => typeof value === 'string')
+      .join('\n')
+      .trim();
+    if (!urls || getRemoteWorkerUrls(urls).length === 0) {
+      return 'Remote Only requires at least one enabled remote worker.';
+    }
+  }
+  return null;
+};
+
 /** Only the submitted graph is modified. The saved Canvas/workflow stays untouched. */
 export const applyRemoteWorkersToGraph = (
   graph: QueueBackendGraph,
@@ -53,10 +83,9 @@ export const applyRemoteWorkersToGraph = (
       destination === 'gallery' && galleryBoardId && galleryBoardId !== 'none' ? galleryBoardId : '',
   };
 
-  // Both modes keep the real executable graph in the local queue row. Distributed
-  // lets Local race the backend worker pool for it. Remote Only is parked by the
-  // backend; if Local wins the enqueue race, the AAA helper hands it to a remote
-  // and skips the remaining local nodes after the remote completes.
+  // Both modes preserve the executable graph. Distributed shares eligible
+  // work between Local and remote workers. The backend parks Remote Only
+  // items before Local can claim them, leaving execution to the remote pool.
   return {
     ...graph,
     nodes: { ...graph.nodes, [AUTOMATIC_REMOTE_WORKER_NODE_ID]: kickoff },

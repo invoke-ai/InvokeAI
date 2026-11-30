@@ -121,3 +121,111 @@ def test_accepts_pipeline_or_standalone_component(paths: list[str]) -> None:
 def test_rejects_incomplete_local_model(files: list[DirectoryFile]) -> None:
     with pytest.raises(ModelTransferError, match="Repair or reinstall"):
         _validate_transferable_model_files(files)
+
+
+def test_private_directory_transfer_is_rejected_by_default(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from invokeai.app.invocations.remote_worker import diffusers_transfer as receiver
+    from invokeai.app.util.ssrf import UnsafeDownloadURLException
+
+    manifest = {
+        "base_url": "http://127.0.0.1:9999/token",
+        "name": "Test",
+        "model_hash": "model-hash",
+        "files": [{"path": "model_index.json", "size": 2, "sha256": hashlib.sha256(b"{}").hexdigest()}],
+    }
+
+    services = SimpleNamespace(configuration=SimpleNamespace(allow_private_download_urls=False))
+    thread = Mock()
+    monkeypatch.setattr(receiver.threading, "Thread", thread)
+
+    with pytest.raises(UnsafeDownloadURLException, match="non-public"):
+        receiver.start_directory_install(manifest, services)
+
+    thread.assert_not_called()
+
+
+def test_directory_download_uses_native_socket_guard():
+    from invokeai.app.invocations.remote_worker import diffusers_transfer as receiver
+    from invokeai.app.util.ssrf import SsrfGuardedAdapter
+
+    with receiver._directory_download_session(False) as session:
+        assert isinstance(session.get_adapter("http://example.com"), SsrfGuardedAdapter)
+        assert isinstance(session.get_adapter("https://example.com"), SsrfGuardedAdapter)
+
+    with receiver._directory_download_session(True) as session:
+        assert not isinstance(session.get_adapter("http://example.com"), SsrfGuardedAdapter)
+
+
+def test_allowed_lan_directory_download_resumes_partial_file(tmp_path, monkeypatch):
+    import threading
+
+    from invokeai.app.invocations.remote_worker import diffusers_transfer as receiver
+
+    source = tmp_path / "source"
+    source.mkdir()
+    payload = b'{"test": true}'
+    (source / "model_index.json").write_bytes(payload)
+
+    file = DirectoryFile(
+        "model_index.json",
+        len(payload),
+        hashlib.sha256(payload).hexdigest(),
+    )
+
+    destination = tmp_path / "destination" / file.path
+    destination.parent.mkdir()
+    part = destination.with_name(destination.name + ".part")
+    part.write_bytes(payload[:4])
+
+    monkeypatch.setattr(receiver, "_JOBS", {1: {"bytes": 0}})
+    monkeypatch.setattr(receiver, "_CANCEL_EVENTS", {1: threading.Event()})
+
+    with (
+        receiver.TemporaryDirectoryModelServer(source, "http://127.0.0.1:9090", advertise_host="127.0.0.1") as server,
+        receiver._directory_download_session(True) as session,
+    ):
+        session.trust_env = False
+        receiver._download_file(server.url, file, destination, 1, 0, session=session)
+
+    assert destination.read_bytes() == payload
+    assert not part.exists()
+    assert receiver._JOBS[1]["bytes"] == len(payload)
+
+
+def test_directory_download_does_not_follow_redirects(tmp_path, monkeypatch):
+    import threading
+    from unittest.mock import MagicMock, Mock
+
+    from invokeai.app.invocations.remote_worker import diffusers_transfer as receiver
+
+    monkeypatch.setattr(receiver, "_CANCEL_EVENTS", {1: threading.Event()})
+    monkeypatch.setattr(receiver.time, "sleep", lambda *_args: None)
+
+    response = MagicMock()
+    response.status_code = 302
+    response.headers = {"Location": "http://127.0.0.1/private"}
+    response.__enter__.return_value = response
+
+    session = Mock()
+    session.get.return_value = response
+
+    file = DirectoryFile("model_index.json", 2, hashlib.sha256(b"{}").hexdigest())
+    destination = tmp_path / file.path
+
+    with pytest.raises(RuntimeError, match="Unexpected HTTP status 302"):
+        receiver._download_file(
+            "https://example.com/token",
+            file,
+            destination,
+            1,
+            0,
+            session=session,
+        )
+
+    assert session.get.call_count == 3
+    assert all(call.kwargs["allow_redirects"] is False for call in session.get.call_args_list)
+    response.iter_content.assert_not_called()
+    assert not destination.exists()

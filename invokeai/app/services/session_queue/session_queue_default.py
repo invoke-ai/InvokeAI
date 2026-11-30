@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import json
 import math
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Optional, cast
 
@@ -12,6 +13,7 @@ from invokeai.app.services.session_queue.session_queue_base import SessionQueueB
 from invokeai.app.services.session_queue.session_queue_common import (
     DEFAULT_QUEUE_ID,
     QUEUE_ITEM_STATUS,
+    ActiveItemIdsResult,
     Batch,
     BatchStatus,
     CancelAllExceptCurrentResult,
@@ -148,6 +150,8 @@ class SessionQueue(SessionQueueBase):
 
     def start(self, invoker: Invoker) -> None:
         self.__invoker = invoker
+        self._remote_worker_stopping = False
+        self._restore_unstarted_remote_only_items()
         self._set_in_progress_to_canceled()
         config = self.__invoker.services.configuration
         if config.clear_queue_on_startup:
@@ -162,6 +166,40 @@ class SessionQueue(SessionQueueBase):
                 self.__invoker.services.logger.info(
                     f"Pruned {deleted} completed/failed/canceled queue items (kept up to {config.max_queue_history})"
                 )
+
+    def stop_remote_worker_pools(self) -> None:
+        from invokeai.app.invocations.remote_worker.worker_pool import stop_remote_worker_pools
+
+        stop_remote_worker_pools(self.__invoker.services)
+
+    def recover_remote_worker_pools(self) -> None:
+        """Schedule persisted root items after the processor has started."""
+        from invokeai.app.invocations.remote_worker.worker_pool import schedule_remote_worker_pools
+
+        item_ids = self._queries.session_queue.recoverable_root_ids()
+        schedule_remote_worker_pools(item_ids, self.__invoker.services)
+
+    def _restore_unstarted_remote_only_items(self) -> None:
+        """Preserve Remote Only work parked before any execution started."""
+        from invokeai.app.invocations.remote_worker.worker_pool import _settings_for_queue_item
+
+        queries = self._queries.session_queue
+        for item_id in queries.unstarted_waiting_root_ids():
+            try:
+                item = self.get_queue_item(item_id)
+                settings = _settings_for_queue_item(item)
+            except Exception as exc:
+                self.__invoker.services.logger.warning(
+                    f"Remote Workers: could not recover waiting item {item_id}: {exc}"
+                )
+                continue
+
+            if settings is None or settings.mode != "Remote Only":
+                continue
+
+            # Services are still starting. Restore the database state without
+            # publishing runtime events before the processor is ready.
+            queries.guarded_transition(item_id, "pending", ("waiting",))
 
     def _set_in_progress_to_canceled(self) -> None:
         """
@@ -224,6 +262,10 @@ class SessionQueue(SessionQueueBase):
         surveyed = self._queries.run(survey, read_only=True)
         if isinstance(surveyed, SettledReceipt):
             return settle(surveyed)
+
+        from invokeai.app.invocations.remote_worker.worker_pool import validate_remote_worker_batch
+
+        validate_remote_worker_batch(batch)
 
         # Preparing the values is CPU work, done outside a transaction; admission below takes what still fits.
         max_queue_size = self.__invoker.services.configuration.max_queue_size
@@ -323,6 +365,14 @@ class SessionQueue(SessionQueueBase):
         if isinstance(admitted, SettledReceipt):
             return settle(admitted)
         self.__invoker.services.events.emit_batch_enqueued(admitted, user_id=user_id)
+
+        from invokeai.app.invocations.remote_worker.early_dispatch import schedule_automatic_remote_dispatches
+
+        schedule_automatic_remote_dispatches(
+            batch=batch,
+            item_ids=admitted.item_ids,
+            services=self.__invoker.services,
+        )
         return admitted
 
     def _park_remote_only_before_local_claim(self, queue_item: SessionQueueItem) -> bool:
@@ -1117,6 +1167,19 @@ class SessionQueue(SessionQueueBase):
         )
         return ItemIdsResult(item_ids=item_ids, total_count=len(item_ids))
 
+    def get_active_queue_item_ids(
+        self,
+        queue_id: str,
+        owner_id: Optional[str] = None,
+        origin_prefix: Optional[str] = None,
+    ) -> ActiveItemIdsResult:
+        item_ids, executing_root_item_ids = self._queries.session_queue.active_ids(
+            Scope(queue_id=queue_id, user_id=owner_id, origin_prefix=origin_prefix)
+        )
+        return ActiveItemIdsResult(
+            item_ids=item_ids, total_count=len(item_ids), executing_root_item_ids=executing_root_item_ids
+        )
+
     def has_active_queue_work(self) -> bool:
         return self._queries.session_queue.has_active_work()
 
@@ -1341,21 +1404,26 @@ class SessionQueue(SessionQueueBase):
         # pruned before anything else saw it. Announcing a retry cannot promise that: the server may stop before the
         # announcement is handled. So the store counts the retries in flight before they commit and records them
         # after, and a count left over keeps the attempt out.
+        # The store also refuses a retry that would measure between another calibration attempt's steps, or after
+        # another calibration cut its own attempt off. Its check and the commit hold the lock every attempt's creation
+        # holds through its enqueue (`retry_admission`): no attempt starts between them.
         calibration = self.__invoker.services.working_memory_calibration
         in_flight = None
+        sources: dict[int, tuple[Optional[str], int]] = {}
         if calibration is not None:
             origin_at, retried_from_at = ITEM_COLUMNS.index("origin"), ITEM_COLUMNS.index("retried_from_item_id")
-            in_flight = calibration.retries_starting(
-                {root_item_id: (values[origin_at], values[retried_from_at]) for root_item_id, _, values in clones}
-            )
-        try:
-            admitted = self._queries.run(admit)
-        except Exception:
-            if calibration is not None and in_flight is not None:
-                # A failure once `admit` ended can be the commit's own, which may have committed all the same (a lost
-                # connection to MySQL or MariaDB): which retries exist is unknown, and the count stays.
-                calibration.retries_committed(in_flight, None if admit_ended else [])
-            raise
+            sources = {root_item_id: (values[origin_at], values[retried_from_at]) for root_item_id, _, values in clones}
+        with calibration.retry_admission(sources) if calibration is not None else nullcontext():
+            if calibration is not None:
+                in_flight = calibration.retries_starting(sources)
+            try:
+                admitted = self._queries.run(admit)
+            except Exception:
+                if calibration is not None and in_flight is not None:
+                    # A failure once `admit` ended can be the commit's own, which may have committed all the same (a
+                    # lost connection to MySQL or MariaDB): which retries exist is unknown, and the count stays.
+                    calibration.retries_committed(in_flight, None if admit_ended else [])
+                raise
         if calibration is not None and in_flight is not None:
             calibration.retries_committed(
                 in_flight,
@@ -1377,5 +1445,11 @@ class SessionQueue(SessionQueueBase):
             retry_result,
             user_ids=list(dict.fromkeys(user_id for _, user_id, _ in admitted)),
             retried_item_ids_by_user=retried_item_ids_by_user,
+        )
+        from invokeai.app.invocations.remote_worker.worker_pool import schedule_remote_worker_pools
+
+        schedule_remote_worker_pools(
+            [item_id for _, _, item_id in admitted],
+            self.__invoker.services,
         )
         return retry_result

@@ -35,6 +35,9 @@ class Invoker:
         for service in self._services_but_the_session_processor():
             self.__start_service(service)
         self.__start_service(self.services.session_processor)
+        recover_remote_pools = getattr(self.services.session_queue, "recover_remote_worker_pools", None)
+        if callable(recover_remote_pools):
+            recover_remote_pools()
 
     def stop(self) -> None:
         """Stops the invoker. A new invoker will have to be created to execute further."""
@@ -42,5 +45,8 @@ class Invoker:
         # its stop() waits for them to exit (bounded, see DefaultSessionProcessor.stop) before the services those
         # sessions use stop.
         self.__stop_service(self.services.session_processor)
+        stop_remote_pools = getattr(self.services.session_queue, "stop_remote_worker_pools", None)
+        if callable(stop_remote_pools):
+            stop_remote_pools()
         for service in self._services_but_the_session_processor():
             self.__stop_service(service)

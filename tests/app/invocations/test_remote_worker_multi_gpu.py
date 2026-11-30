@@ -114,7 +114,7 @@ def test_capacity_drop_does_not_spawn_extra_lanes(monkeypatch: pytest.MonkeyPatc
 
 
 def test_client_capacity_probe_and_older_worker_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    client = RemoteInvokeClient(RemoteConfig(base_url="http://remote.test", api_key=""))
+    client = RemoteInvokeClient(RemoteConfig(base_url="http://remote.test"))
     request = Mock(return_value={"generation_workers": 2})
     monkeypatch.setattr(client, "_request_json", request)
     assert client.get_generation_worker_capacity() == 2
@@ -128,7 +128,7 @@ def test_client_capacity_probe_and_older_worker_fallback(monkeypatch: pytest.Mon
 
 @pytest.mark.parametrize("invalid", [0, -1, 17, "2", True, None])
 def test_client_rejects_invalid_worker_capacity(monkeypatch: pytest.MonkeyPatch, invalid: object) -> None:
-    client = RemoteInvokeClient(RemoteConfig(base_url="http://remote.test", api_key=""))
+    client = RemoteInvokeClient(RemoteConfig(base_url="http://remote.test"))
     monkeypatch.setattr(client, "_request_json", lambda *_args: {"generation_workers": invalid})
     with pytest.raises(RemoteInvokeError, match="capacity"):
         client.get_generation_worker_capacity()

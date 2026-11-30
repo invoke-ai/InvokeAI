@@ -16,7 +16,7 @@ vi.mock('./remoteWorkersStore', () => ({
   isRemoteWorkerEnabled: mocks.isRemoteWorkerEnabled,
 }));
 
-import { applyRemoteWorkersToGraph } from './remoteWorkersGraph';
+import { applyRemoteWorkersToGraph, getRemoteWorkerSubmissionError } from './remoteWorkersGraph';
 import { AUTOMATIC_REMOTE_WORKER_NODE_ID, AUTOMATIC_REMOTE_WORKER_NODE_TYPE } from './remoteWorkersGraphContract';
 
 const worker1 = 'http://worker-1:9090';
@@ -79,6 +79,57 @@ describe('applyRemoteWorkersToGraph', () => {
     };
 
     expect(applyRemoteWorkersToGraph(graph, null, 'gallery')).toBe(graph);
+  });
+
+  it.each(['gallery', 'canvas'] as const)(
+    'rejects a Remote Only helper ID collision for %s without changing the graph',
+    (destination) => {
+      mocks.getRemoteWorkersSettings.mockReturnValue(remoteOnlySettings());
+      const graph = makeGraph();
+      const existingNode = {
+        id: AUTOMATIC_REMOTE_WORKER_NODE_ID,
+        type: 'some_other_node',
+      };
+      graph.nodes[AUTOMATIC_REMOTE_WORKER_NODE_ID] = existingNode;
+
+      const result = applyRemoteWorkersToGraph(graph, null, destination);
+
+      expect(result).toBe(graph);
+      expect(result.nodes[AUTOMATIC_REMOTE_WORKER_NODE_ID]).toBe(existingNode);
+      expect(getRemoteWorkerSubmissionError(result, destination)).toBe(
+        'Remote Only cannot dispatch because the reserved remote worker node ID is already in use.'
+      );
+    }
+  );
+
+  it('does not reject a helper ID collision in Distributed mode', () => {
+    const graph = makeGraph();
+    graph.nodes[AUTOMATIC_REMOTE_WORKER_NODE_ID] = {
+      id: AUTOMATIC_REMOTE_WORKER_NODE_ID,
+      type: 'some_other_node',
+    };
+
+    const result = applyRemoteWorkersToGraph(graph, null, 'gallery');
+
+    expect(result).toBe(graph);
+    expect(getRemoteWorkerSubmissionError(result, 'gallery')).toBeNull();
+  });
+
+  it('does not reject a helper ID collision when Remote Workers are disabled', () => {
+    mocks.getRemoteWorkersSettings.mockReturnValue({
+      ...remoteOnlySettings(),
+      enabled: false,
+    });
+    const graph = makeGraph();
+    graph.nodes[AUTOMATIC_REMOTE_WORKER_NODE_ID] = {
+      id: AUTOMATIC_REMOTE_WORKER_NODE_ID,
+      type: 'some_other_node',
+    };
+
+    const result = applyRemoteWorkersToGraph(graph, null, 'gallery');
+
+    expect(result).toBe(graph);
+    expect(getRemoteWorkerSubmissionError(result, 'gallery')).toBeNull();
   });
 
   it('injects one Distributed helper while preserving the executable graph', () => {
@@ -152,6 +203,26 @@ describe('applyRemoteWorkersToGraph', () => {
     expect(applyRemoteWorkersToGraph(graph, null, 'gallery')).toBe(graph);
   });
 
+  it('rejects Remote Only submissions with no configured workers', () => {
+    mocks.getRemoteWorkersSettings.mockReturnValue({ ...remoteOnlySettings(), workerUrls: '' });
+    mocks.getRemoteWorkerUrls.mockReturnValue([]);
+
+    const graph = applyRemoteWorkersToGraph(makeGraph(), null, 'gallery');
+
+    expect(getRemoteWorkerSubmissionError(graph, 'gallery')).toBe(
+      'Remote Only requires at least one enabled remote worker.'
+    );
+  });
+
+  it('accepts Remote Only submissions with configured workers', () => {
+    mocks.getRemoteWorkersSettings.mockReturnValue(remoteOnlySettings());
+
+    const graph = applyRemoteWorkersToGraph(makeGraph(), null, 'gallery');
+
+    expect(getRemoteWorkerSubmissionError(graph, 'gallery')).toBeNull();
+    expect(mocks.getRemoteWorkerUrls).toHaveBeenLastCalledWith(`${worker1}\n${worker2}`);
+  });
+
   it('keeps a Remote Only helper when every configured worker is disabled', () => {
     const graph = makeGraph();
     mocks.getRemoteWorkersSettings.mockReturnValue({ ...remoteOnlySettings(), disabledWorkerUrls: [worker1, worker2] });
@@ -167,5 +238,8 @@ describe('applyRemoteWorkersToGraph', () => {
       remote_worker_names: '[]',
     });
     expect(helper?.remote_url).toBeUndefined();
+    expect(getRemoteWorkerSubmissionError(result, 'gallery')).toBe(
+      'Remote Only requires at least one enabled remote worker.'
+    );
   });
 });

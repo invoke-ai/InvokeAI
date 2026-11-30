@@ -1,7 +1,7 @@
 ---
 title: Remote Workers
 description: Configure other InvokeAI instances on your network to render alongside, or instead of, the primary server.
-lastUpdated: 2026-11-09
+lastUpdated: 2026-11-30
 ---
 
 Remote Workers let one InvokeAI instance (the **primary**) dispatch generation work to other InvokeAI instances (the **workers**) on your network. You can use remote GPUs alongside the primary GPU(s), or reserve a queue item exclusively for remote execution. Jobs remain in the primary's normal queue, and completed media is imported back into the primary.
@@ -73,6 +73,8 @@ The badges are informational. The backend checks reachability and eligibility ag
 
 Use the **power** icon beside a worker to exclude it from **new** jobs without removing its configuration or interrupting jobs it has already started.
 
+Pausing the primary's generation queue prevents both local and remote workers from claiming new queue items. Generations already in progress can finish. Resuming the queue allows eligible pending work to continue.
+
 ## Dispatch modes
 
 | Mode | Behavior |
@@ -80,7 +82,7 @@ Use the **power** icon beside a worker to exclude it from **new** jobs without r
 | **Distributed** | Local GPUs and enabled Remote Workers share the primary's queue. Available local GPUs are favored for eligible work, while other jobs can run on remote GPUs concurrently. |
 | **Remote Only** | Eligible jobs are reserved for Remote Workers. Local GPUs do not execute those jobs or remain occupied while waiting for remote capacity. |
 
-If a Remote Only job has no available eligible worker, it must wait for remote capacity instead of falling back to local rendering. For Distributed jobs, local rendering can continue even when a worker is offline.
+Remote Only requires at least one configured and enabled worker when submitting a job. If those workers are temporarily unavailable or busy, the job waits for remote capacity instead of falling back to local rendering. For Distributed jobs, local rendering can continue even when a worker is offline.
 
 Workers with multiple configured generation sessions can execute more than one remote queue item at a time. For example, a primary may render locally while a single worker with two GPUs runs two other jobs in parallel.
 
@@ -95,13 +97,13 @@ Workers may already have the required models installed. When **Transfer missing 
 - Concurrent jobs needing the same model on the same worker share a transfer rather than downloading duplicate copies.
 - A job waiting on a missing model does not prevent unrelated GPU jobs and newly submitted work from proceeding.
 
-On **each receiving worker** where LAN model transfer is required, the following setting may be necessary in `invokeai.yaml`:
+On **each receiving worker** that needs to download models from a private-network address, enable the following setting in `invokeai.yaml`:
 
 ```yaml
 allow_private_download_urls: true
 ```
 
-Only enable this in a trusted network environment: it permits the worker's model installer to fetch private-network URLs. If the primary's network address is not detected correctly (for example, with Docker or multiple network adapters), open **Advanced model transfer settings** on the primary and set **Primary host address for model transfers** to an address workers can reach.
+Private-network model downloads are blocked by default. Only enable this setting in a trusted network environment: it permits the worker's model installer and directory model transfers to fetch private-network URLs. Directory transfers verify the size and SHA-256 hash of each file before installation and do not follow HTTP redirects. If the primary's network address is not detected correctly (for example, with Docker or multiple network adapters), open **Advanced model transfer settings** on the primary and set **Primary host address for model transfers** to an address workers can reach.
 
 Automatic transfer does not install custom nodes and cannot transfer every model format. Install unsupported models manually on the worker.
 
@@ -118,6 +120,10 @@ Results follow the destination selected when the job was submitted:
 
 Remote cancellation is coordinated through the original primary queue item. Cancel the generation from the primary; it will attempt to cancel the corresponding worker job and any associated in-progress model transfer.
 
+During a graceful primary shutdown, InvokeAI stops claiming new remote jobs and attempts to cancel remote jobs it has already started. Cancellation is best effort: if a worker is unreachable or the primary stops unexpectedly, a remote generation may continue running on that worker.
+
+On restart, pending jobs and Remote Only jobs that were waiting for capacity without having started are eligible for dispatch again, unless queue clearing on startup is enabled. Interrupted jobs are marked as canceled and can be retried from the primary queue.
+
 ## Troubleshooting
 
 ### A worker shows Offline
@@ -131,6 +137,8 @@ Expand its settings and save valid credentials for your account on that worker. 
 ### A worker cannot run a workflow
 
 Ensure it has a compatible InvokeAI build, the required custom nodes and sufficient GPU memory. If a model is missing, check whether it can be transferred automatically or install it manually. A remote out-of-memory failure is reported on the primary rather than endlessly retrying the same impossible workload.
+
+An individual remote job failure does not prevent the worker from processing other eligible queue items. Depending on the failure and dispatch mode, the affected item may be returned to the queue for another worker or local execution in Distributed mode. If a Remote Only item remains waiting after a failure, check the primary logs, resolve the underlying issue, and cancel and retry the item if necessary.
 
 ### A model transfer does not start or finish
 

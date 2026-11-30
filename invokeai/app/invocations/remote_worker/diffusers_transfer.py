@@ -13,16 +13,21 @@ import secrets
 import tempfile
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+import requests
+
 from invokeai.app.invocations.remote_worker.model_transfer import ModelTransferError, _route_local_ip
+from invokeai.app.util.ssrf import (
+    UnsafeDownloadURLException,
+    build_guarded_session,
+    validate_download_url,
+)
 
 _MAX_FILES = 8192
 _MAX_BYTES = 2 * 1024**4
@@ -339,7 +344,22 @@ def cancel_directory_install_job(job_id: int) -> dict[str, Any] | None:
         return dict(job)
 
 
-def _download_file(base_url: str, file: DirectoryFile, dest: Path, job_id: int, completed_bytes: int) -> None:
+def _directory_download_session(allow_private_urls: bool) -> requests.Session:
+    """Use the native socket guard unless private downloads are explicitly enabled."""
+    if allow_private_urls:
+        return requests.Session()
+    return build_guarded_session()
+
+
+def _download_file(
+    base_url: str,
+    file: DirectoryFile,
+    dest: Path,
+    job_id: int,
+    completed_bytes: int,
+    *,
+    session: requests.Session,
+) -> None:
     url = f"{base_url}/{urllib.parse.quote(file.path, safe='/')}"
     part = dest.with_name(dest.name + ".part")
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -349,17 +369,29 @@ def _download_file(base_url: str, file: DirectoryFile, dest: Path, job_id: int, 
         if offset > file.size:
             part.unlink()
             offset = 0
-        headers = {"Range": f"bytes={offset}-"} if offset else {}
-        request = urllib.request.Request(url, headers=headers)
+        headers = {"Accept-Encoding": "identity"}
+        if offset:
+            headers["Range"] = f"bytes={offset}-"
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                if offset and response.status != 206:
+            with session.get(
+                url,
+                headers=headers,
+                stream=True,
+                timeout=(15, 60),
+                allow_redirects=False,
+            ) as response:
+                response.raise_for_status()
+                if response.status_code not in {200, 206}:
+                    raise ValueError(f"Unexpected HTTP status {response.status_code} for {file.path}")
+                if offset and response.status_code != 206:
                     part.unlink(missing_ok=True)
                     offset = 0
                 if offset and response.headers.get("Content-Range", "").split("-", 1)[0] != f"bytes {offset}":
                     raise ValueError(f"Bad resumed response for {file.path}")
                 with part.open("ab" if offset else "wb") as target:
-                    while chunk := response.read(_CHUNK):
+                    for chunk in response.iter_content(chunk_size=_CHUNK):
+                        if not chunk:
+                            continue
                         _check_cancel(job_id)
                         target.write(chunk)
                         _set_job(job_id, bytes=completed_bytes + target.tell())
@@ -371,7 +403,9 @@ def _download_file(base_url: str, file: DirectoryFile, dest: Path, job_id: int, 
                 raise ValueError(f"Hash/size verification failed: {file.path}")
             part.replace(dest)
             return
-        except (OSError, ValueError, urllib.error.URLError) as exc:
+        except UnsafeDownloadURLException:
+            raise
+        except (OSError, ValueError) as exc:
             if attempt == 2:
                 raise RuntimeError(f"Download failed for {file.path}: {exc}") from exc
             time.sleep(0.5 * (attempt + 1))
@@ -385,14 +419,22 @@ def _run_install(job_id: int, manifest: tuple[str, str, str, list[DirectoryFile]
         _check_cancel(job_id)
         _set_job(job_id, status="downloading")
         models_path = Path(services.configuration.models_path)
-        with tempfile.TemporaryDirectory(prefix="tmpinstall_irw_", dir=models_path) as scratch:
+        with (
+            _directory_download_session(services.configuration.allow_private_download_urls) as session,
+            tempfile.TemporaryDirectory(prefix="tmpinstall_irw_", dir=models_path) as scratch,
+        ):
             model_path = Path(scratch) / "model"
             model_path.mkdir()
             completed_bytes = 0
             for file in files:
                 _check_cancel(job_id)
                 _download_file(
-                    base_url, file, model_path.joinpath(*PurePosixPath(file.path).parts), job_id, completed_bytes
+                    base_url,
+                    file,
+                    model_path.joinpath(*PurePosixPath(file.path).parts),
+                    job_id,
+                    completed_bytes,
+                    session=session,
                 )
                 completed_bytes += file.size
                 _set_job(job_id, bytes=completed_bytes)
@@ -437,6 +479,10 @@ def start_directory_install(manifest: dict[str, Any], services: Any) -> dict[str
     """Schedule the complete transfer; never block an API request on a large download."""
     global _NEXT_JOB_ID
     validated = _validated_manifest(manifest)
+    validate_download_url(
+        validated[0],
+        allow_private_urls=services.configuration.allow_private_download_urls,
+    )
     model_hash = validated[2]
     with _JOB_LOCK:
         active_id = _ACTIVE_HASHES.get(model_hash)

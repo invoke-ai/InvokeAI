@@ -35,7 +35,7 @@ def test_layout_signature_distinguishes_same_weight_in_different_paths(tmp_path:
 
 
 def test_remap_skips_same_hash_candidate_rejected_by_layout_validator() -> None:
-    client = RemoteInvokeClient(RemoteConfig(base_url="http://worker", api_key=""))
+    client = RemoteInvokeClient(RemoteConfig(base_url="http://worker"))
     bad = {**_identifier(), "key": "remote-flat"}
     good = {**_identifier(), "key": "remote-bundled"}
 

@@ -86,17 +86,23 @@ def _batch(prompt: str = "test", runs: int = 1, *, key: Optional[str] = None, or
     return Batch(graph=graph, runs=runs, idempotency_key=key, origin=origin)
 
 
-def _remote_worker_batch(mode: Literal["Distributed", "Remote Only"], runs: int = 1) -> Batch:
+def _remote_worker_batch(
+    mode: Literal["Distributed", "Remote Only"],
+    runs: int = 1,
+    *,
+    remote_url: str = "http://remote-worker.test:9090",
+    key: str | None = None,
+) -> Batch:
     graph = Graph()
     graph.add_node(
         AAARemoteWorkerDispatchInvocation(
             id="__irw_remote_worker_dispatch__",
             dispatch_mode=mode,
-            remote_url="http://remote-worker.test:9090",
+            remote_url=remote_url,
         )
     )
     graph.add_node(PromptTestInvocation(id="prompt", prompt="test"))
-    return Batch(graph=graph, runs=runs)
+    return Batch(graph=graph, runs=runs, idempotency_key=key)
 
 
 def _item(
@@ -195,6 +201,196 @@ class TestEnqueue:
         )
 
         assert errors == []
+
+
+class TestRemoteOnlyAdmission:
+    @pytest.mark.parametrize("url", ["", "ftp://worker", "not-a-url", "http://user:password@worker"])
+    def test_rejects_invalid_remote_only_submission(self, queue: SessionQueue, url: str) -> None:
+        from invokeai.app.invocations.remote_worker.worker_pool import RemoteWorkerConfigurationError
+
+        batch = _remote_worker_batch("Remote Only", remote_url=url)
+        with pytest.raises(RemoteWorkerConfigurationError):
+            asyncio.run(queue.enqueue_batch(QUEUE, batch, False, "alice"))
+
+        assert queue.get_root_queue_item_ids(QUEUE, "alice", ("pending", "waiting")) == []
+
+    def test_distributed_without_workers_can_render_locally(self, queue: SessionQueue) -> None:
+        batch = _remote_worker_batch("Distributed", remote_url="")
+        result = asyncio.run(queue.enqueue_batch(QUEUE, batch, False, "alice"))
+        claimed = queue.dequeue(device="cuda:0")
+
+        assert claimed is not None
+        assert claimed.item_id == result.item_ids[0]
+        assert claimed.device == "cuda:0"
+
+    def test_existing_empty_remote_only_item_cannot_claim_local_gpu(self, queue: SessionQueue, monkeypatch) -> None:
+        from invokeai.app.invocations.remote_worker import worker_pool
+
+        # Simulate an item accepted before submission validation was introduced.
+        with monkeypatch.context() as patch:
+            patch.setattr(worker_pool, "validate_remote_worker_batch", lambda graph: None)
+            result = asyncio.run(
+                queue.enqueue_batch(QUEUE, _remote_worker_batch("Remote Only", remote_url=""), False, "alice")
+            )
+
+        assert queue.dequeue(device="cuda:0") is None
+        assert queue.dequeue(device="cuda:1") is None
+
+        item = queue.get_queue_item(result.item_ids[0])
+        assert item.status == "waiting"
+        assert item.device is None
+
+    def test_existing_enqueue_receipt_remains_recoverable(self, queue: SessionQueue, monkeypatch) -> None:
+        from invokeai.app.invocations.remote_worker import worker_pool
+
+        batch = _remote_worker_batch("Remote Only", remote_url="", key="legacy-remote-only")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(worker_pool, "validate_remote_worker_batch", lambda graph: None)
+            original = asyncio.run(queue.enqueue_batch(QUEUE, batch, False, "alice"))
+
+        replay = asyncio.run(queue.enqueue_batch(QUEUE, batch, False, "alice"))
+
+        assert replay.item_ids == original.item_ids
+        assert replay.batch.batch_id == original.batch.batch_id
+
+
+class TestRemoteWorkerBatchParameters:
+    @pytest.mark.parametrize("mode", ["Distributed", "Remote Only"])
+    @pytest.mark.parametrize(
+        ("field_name", "value"),
+        [
+            ("dispatch_mode", "Distributed"),
+            ("remote_url", ""),
+            ("additional_remote_urls", "invalid-url"),
+        ],
+    )
+    def test_batch_cannot_override_dispatch_configuration(
+        self,
+        queue: SessionQueue,
+        mode: Literal["Distributed", "Remote Only"],
+        field_name: str,
+        value: str,
+    ) -> None:
+        from invokeai.app.invocations.remote_worker.worker_pool import RemoteWorkerConfigurationError
+        from invokeai.app.services.session_queue.session_queue_common import BatchDatum
+
+        original = _remote_worker_batch(mode)
+        batch = Batch(
+            graph=original.graph,
+            runs=1,
+            data=[
+                [
+                    BatchDatum(
+                        node_path="__irw_remote_worker_dispatch__",
+                        field_name=field_name,
+                        items=[value],
+                    )
+                ]
+            ],
+        )
+
+        with pytest.raises(RemoteWorkerConfigurationError, match="Batch parameters cannot modify"):
+            asyncio.run(queue.enqueue_batch(QUEUE, batch, False, "alice"))
+
+        assert queue.get_root_queue_item_ids(QUEUE, "alice", ("pending", "waiting")) == []
+
+    def test_normal_prompt_batching_remains_supported(self, queue: SessionQueue) -> None:
+        from invokeai.app.services.session_queue.session_queue_common import BatchDatum
+
+        original = _remote_worker_batch("Remote Only")
+        batch = Batch(
+            graph=original.graph,
+            runs=1,
+            data=[
+                [
+                    BatchDatum(
+                        node_path="prompt",
+                        field_name="prompt",
+                        items=["first prompt", "second prompt"],
+                    )
+                ]
+            ],
+        )
+
+        result = asyncio.run(queue.enqueue_batch(QUEUE, batch, False, "alice"))
+
+        assert len(result.item_ids) == 2
+        assert queue.dequeue(device="cuda:0") is None
+        assert queue.dequeue(device="cuda:1") is None
+
+
+class TestRemoteWorkerScheduling:
+    def test_remote_batch_schedules_all_admitted_items(self, queue: SessionQueue, monkeypatch) -> None:
+        from unittest.mock import Mock
+
+        from invokeai.app.invocations.remote_worker import worker_pool
+
+        schedule = Mock()
+        monkeypatch.setattr(worker_pool, "schedule_remote_worker_pools", schedule)
+
+        result = asyncio.run(queue.enqueue_batch(QUEUE, _remote_worker_batch("Remote Only", runs=3), False, "alice"))
+
+        assert len(result.item_ids) == 3
+        schedule.assert_called_once()
+        assert schedule.call_args.args[0] == result.item_ids
+
+    def test_normal_batch_does_not_schedule_remote_workers(self, queue: SessionQueue, monkeypatch) -> None:
+        from unittest.mock import Mock
+
+        from invokeai.app.invocations.remote_worker import worker_pool
+
+        schedule = Mock()
+        monkeypatch.setattr(worker_pool, "schedule_remote_worker_pools", schedule)
+
+        asyncio.run(queue.enqueue_batch(QUEUE, _batch(), False, "alice"))
+
+        schedule.assert_not_called()
+
+    def test_retry_schedules_new_item_not_original(self, queue: SessionQueue, monkeypatch) -> None:
+        from unittest.mock import Mock
+
+        from invokeai.app.invocations.remote_worker import worker_pool
+
+        schedule = Mock()
+        monkeypatch.setattr(worker_pool, "schedule_remote_worker_pools", schedule)
+
+        result = asyncio.run(queue.enqueue_batch(QUEUE, _remote_worker_batch("Remote Only"), False, "alice"))
+
+        original_id = result.item_ids[0]
+        queue.cancel_queue_item(original_id)
+        schedule.reset_mock()
+
+        retry = queue.retry_items_by_id(QUEUE, [original_id])
+
+        assert len(retry.retried_items) == 1
+        new_id = retry.retried_items[0].item_id
+        assert new_id != original_id
+
+        schedule.assert_called_once()
+        assert schedule.call_args.args[0] == [new_id]
+        assert queue.get_queue_item(new_id).status == "pending"
+
+    def test_recovery_schedules_pending_and_waiting_roots(self, queue: SessionQueue, monkeypatch) -> None:
+        from unittest.mock import Mock
+
+        from invokeai.app.invocations.remote_worker import worker_pool
+
+        schedule = Mock()
+        monkeypatch.setattr(worker_pool, "schedule_remote_worker_pools", schedule)
+
+        result = asyncio.run(queue.enqueue_batch(QUEUE, _remote_worker_batch("Remote Only", runs=3), False, "alice"))
+
+        pending, waiting, canceled = result.item_ids
+
+        assert queue.transition_queue_item_if_status(waiting, "waiting", ("pending",)) is not None
+        queue.cancel_queue_item(canceled)
+        schedule.reset_mock()
+
+        queue.recover_remote_worker_pools()
+
+        schedule.assert_called_once()
+        assert set(schedule.call_args.args[0]) == {pending, waiting}
 
 
 class TestDequeue:
@@ -868,3 +1064,39 @@ class TestExtraExecutionLanes:
         assert not errors
         assert len(results) == 6 and results.count(True) == 1
         assert _status_events(events).count((item_id, "in_progress")) == 1
+
+
+class TestRemoteWorkerStartupRecovery:
+    def test_only_unstarted_remote_only_items_are_restored(self, queue: SessionQueue, monkeypatch) -> None:
+        from unittest.mock import Mock
+
+        from invokeai.app.invocations.remote_worker import worker_pool
+
+        monkeypatch.setattr(worker_pool, "schedule_remote_worker_pools", Mock())
+
+        result = asyncio.run(queue.enqueue_batch(QUEUE, _remote_worker_batch("Remote Only", runs=5), False, "alice"))
+
+        parked, interrupted_waiting, active, pending, canceled = result.item_ids
+
+        queue.transition_queue_item_if_status(parked, "waiting", ("pending",))
+
+        queue.transition_queue_item_if_status(interrupted_waiting, "in_progress", ("pending",))
+        queue.transition_queue_item_if_status(interrupted_waiting, "waiting", ("in_progress",))
+
+        queue.transition_queue_item_if_status(active, "in_progress", ("pending",), device="remote:Worker")
+
+        queue.cancel_queue_item(canceled)
+
+        ordinary = asyncio.run(queue.enqueue_batch(QUEUE, _batch(), False, "alice")).item_ids[0]
+
+        queue.transition_queue_item_if_status(ordinary, "waiting", ("pending",))
+
+        queue._restore_unstarted_remote_only_items()
+        queue._set_in_progress_to_canceled()
+
+        assert queue.get_queue_item(parked).status == "pending"
+        assert queue.get_queue_item(pending).status == "pending"
+        assert queue.get_queue_item(interrupted_waiting).status == "canceled"
+        assert queue.get_queue_item(active).status == "canceled"
+        assert queue.get_queue_item(canceled).status == "canceled"
+        assert queue.get_queue_item(ordinary).status == "canceled"

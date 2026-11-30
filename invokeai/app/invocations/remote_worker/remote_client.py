@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import json
-import os
 import secrets
-import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -31,33 +29,14 @@ class RemoteCredentials:
 @dataclass(frozen=True)
 class RemoteConfig:
     base_url: str
-    api_key: str
-    auth_header: str = "Authorization"
-    auth_prefix: str = "Bearer "
-    verify_ssl: bool = True
-    credentials_file: str = ""
     user_id: str = ""
 
     @classmethod
-    def from_environment(cls, base_url: str = "", verify_ssl: bool = True, user_id: str = "") -> "RemoteConfig":
-        url = (base_url or os.getenv("INVOKE_REMOTE_URL", "")).strip().rstrip("/")
+    def from_url(cls, base_url: str, user_id: str = "") -> "RemoteConfig":
+        url = base_url.strip().rstrip("/")
         if not url:
-            raise RemoteInvokeError(
-                "Remote InvokeAI URL is not configured. Set INVOKE_REMOTE_URL or fill in Remote URL on the node."
-            )
-
-        default_credentials_file = Path(__file__).with_name("remote_auth.json")
-        credentials_file = os.getenv("INVOKE_REMOTE_AUTH_FILE", str(default_credentials_file)).strip()
-
-        return cls(
-            base_url=url,
-            api_key=os.getenv("INVOKE_REMOTE_API_KEY", "").strip(),
-            auth_header=os.getenv("INVOKE_REMOTE_AUTH_HEADER", "Authorization").strip() or "Authorization",
-            auth_prefix=os.getenv("INVOKE_REMOTE_AUTH_PREFIX", "Bearer "),
-            verify_ssl=verify_ssl,
-            credentials_file=credentials_file,
-            user_id=user_id,
-        )
+            raise RemoteInvokeError("Remote InvokeAI URL is not configured.")
+        return cls(base_url=url, user_id=user_id)
 
 
 class RemoteInvokeClient:
@@ -66,81 +45,29 @@ class RemoteInvokeClient:
         self.request_timeout_seconds = request_timeout_seconds
         self._auth_checked = False
         self._multiuser = False
-        self._token = config.api_key or ""
+        self._token = ""
         self._credentials: RemoteCredentials | None = None
-
-    def _ssl_context(self):
-        if self.config.verify_ssl:
-            return None
-        return ssl._create_unverified_context()  # noqa: SLF001 - explicitly user-controlled for LAN/self-signed use
-
-    @staticmethod
-    def _normalise_url(url: str) -> str:
-        return str(url).strip().rstrip("/")
 
     def _load_credentials(self) -> RemoteCredentials:
         if self._credentials is not None:
             return self._credentials
 
-        if self.config.user_id:
-            # Per-local-user saved credentials; import lazily during graph bootstrap.
-            from invokeai.app.invocations.remote_worker.credential_vault import get_saved_credentials
+        if not self.config.user_id:
+            raise RemoteInvokeError("A local user identity is required for remote worker authentication.")
 
-            entry = get_saved_credentials(self.config.user_id, self.config.base_url)
-            if entry is None:
-                raise RemoteInvokeError(
-                    f"Remote InvokeAI at {self.config.base_url} requires login. "
-                    "Open Remote Workers, enter this worker's email and password, and save them."
-                )
-            self._credentials = RemoteCredentials(
-                email=str(entry["email"]),
-                password=str(entry["password"]),
-                remember_me=bool(entry.get("remember_me", True)),
-            )
-            return self._credentials
+        from invokeai.app.invocations.remote_worker.credential_vault import get_saved_credentials
 
-        # Legacy file path for non-panel callers without a local user identity.
-        path = Path(self.config.credentials_file)
-        if not path.is_file():
+        entry = get_saved_credentials(self.config.user_id, self.config.base_url)
+        if entry is None:
             raise RemoteInvokeError(
-                "Remote InvokeAI has multi-user mode enabled, but no credentials file was found. "
-                f"Create '{path}' from remote_auth.example.json and add credentials for {self.config.base_url}, "
-                "or set INVOKE_REMOTE_AUTH_FILE to another JSON file."
+                f"Remote InvokeAI at {self.config.base_url} requires login. "
+                "Open Remote Workers, enter this worker's email and password, and save them."
             )
-
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except Exception as exc:
-            raise RemoteInvokeError(f"Could not read remote auth file '{path}': {exc}") from exc
-
-        if not isinstance(data, dict):
-            raise RemoteInvokeError(f"Remote auth file '{path}' must contain a JSON object")
-
-        servers = data.get("servers", data)
-        if not isinstance(servers, dict):
-            raise RemoteInvokeError(f"Remote auth file '{path}' must contain a 'servers' object")
-
-        wanted = self._normalise_url(self.config.base_url)
-        entry = None
-        for key, value in servers.items():
-            if self._normalise_url(str(key)) == wanted:
-                entry = value
-                break
-
-        if not isinstance(entry, dict):
-            raise RemoteInvokeError(
-                f"Remote InvokeAI has multi-user mode enabled, but '{path}' has no credentials for {wanted}"
-            )
-
-        email = str(entry.get("email", "")).strip()
-        password = str(entry.get("password", ""))
-        remember_me = bool(entry.get("remember_me", True))
-        if not email or not password:
-            raise RemoteInvokeError(
-                f"Credentials for {wanted} in '{path}' must include non-empty 'email' and 'password' values"
-            )
-
-        self._credentials = RemoteCredentials(email=email, password=password, remember_me=remember_me)
+        self._credentials = RemoteCredentials(
+            email=str(entry["email"]),
+            password=str(entry["password"]),
+            remember_me=bool(entry.get("remember_me", True)),
+        )
         return self._credentials
 
     def _headers(self, json_body: bool = False, include_auth: bool = True) -> dict[str, str]:
@@ -148,7 +75,7 @@ class RemoteInvokeClient:
         if json_body:
             headers["Content-Type"] = "application/json"
         if include_auth and self._token:
-            headers[self.config.auth_header] = f"{self.config.auth_prefix}{self._token}"
+            headers["Authorization"] = f"Bearer {self._token}"
         return headers
 
     def _request_raw(
@@ -177,7 +104,6 @@ class RemoteInvokeClient:
             with urllib.request.urlopen(
                 request,
                 timeout=self.request_timeout_seconds,
-                context=self._ssl_context(),
             ) as response:
                 return response.read()
         except urllib.error.URLError as exc:
@@ -238,7 +164,7 @@ class RemoteInvokeClient:
             if exc.code in (404, 405):
                 self._multiuser = False
                 self._auth_checked = True
-                self._token = self.config.api_key or ""
+                self._token = ""
                 return
             try:
                 detail = exc.read().decode("utf-8", errors="replace")

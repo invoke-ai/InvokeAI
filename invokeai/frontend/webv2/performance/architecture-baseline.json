@@ -2,15 +2,15 @@
   "build": {
     "launchpad": {
       "baseline": {
-        "brotliBytes": 828036,
+        "brotliBytes": 829037,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 826764,
+        "gzipBytes": 828346,
         "imageRawBytes": 44398,
-        "initialRawBytes": 2144774,
+        "initialRawBytes": 2149435,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 117308,
+        "ownedRawBytes": 117321,
         "requestCount": 34,
         "scriptRequestCount": 18,
         "sourceOwners": [
@@ -364,15 +364,15 @@
     },
     "editor": {
       "baseline": {
-        "brotliBytes": 1305696,
+        "brotliBytes": 1315197,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 1297890,
+        "gzipBytes": 1307746,
         "imageRawBytes": 44398,
-        "initialRawBytes": 3620562,
+        "initialRawBytes": 3644769,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 177610,
+        "ownedRawBytes": 181594,
         "requestCount": 70,
         "scriptRequestCount": 54,
         "sourceOwners": [
@@ -687,6 +687,7 @@
           "source:src/features/queue/core/promptBatch.ts",
           "source:src/features/queue/core/queueActivity.ts",
           "source:src/features/queue/core/retryReport.ts",
+          "source:src/features/queue/core/submissionRetry.ts",
           "source:src/features/queue/core/submissionRules.ts",
           "source:src/features/queue/core/types.ts",
           "source:src/features/queue/data/activeProgressTargetStore.ts",
@@ -1198,7 +1199,7 @@
       "source": "src/app/WorkbenchApp.tsx"
     }
   },
-  "capturedAt": "2026-11-20",
+  "capturedAt": "2026-11-30",
   "developmentInvalidation": {
     "platformUiBarrel": {
       "specifier": "@platform/ui",

@@ -29,7 +29,10 @@ import {
   getDefaultGenerateSettings,
   getGenerateInvocationIssues,
   getGenerateModelSelectionResult,
+  getGenerationDefaults,
   getGenerationDimensions,
+  getGuidanceBoundReason,
+  getGuidanceSliderMax,
   getGenerationModelAvailabilityReasons,
   getGenerationUiPolicy,
   getGenerationValidationIssues,
@@ -288,6 +291,15 @@ describe('architecture policy, read from the backend capability table', () => {
       // All unusable by file: the first selectable one, not the branch.
       expect(pickFallbackGenerateModel([unconditional, gone])).toBe(gone);
       expect(pickFallbackGenerateModel([unconditional])).toBeUndefined();
+    });
+
+    it('starts a fresh project on a model that runs without a reference frame when one is present', () => {
+      const i2v = createModel('wan', { key: 'i2v', variant: 'i2v_a14b' });
+      const t2v = createModel('wan', { key: 't2v', variant: 't2v_a14b' });
+
+      expect(pickFallbackGenerateModel([i2v, t2v])).toBe(t2v);
+      // Only I2V installed: still pick it, and its readiness issue explains why it cannot run.
+      expect(pickFallbackGenerateModel([i2v])).toBe(i2v);
     });
   });
 });
@@ -626,6 +638,69 @@ describe('component policies', () => {
     expect(getGenerateInvocationIssues({ ...settings, model }).map(({ message }) => message)).toContain(
       'External Model supports at most 15 images total (reference + init + output), got 16.'
     );
+  });
+
+  it('blocks FLUX Fill outside inpaint and outpaint, but not while a Canvas frame decides the mode', () => {
+    const model = createModel('flux', { variant: 'dev_fill' });
+    const settings = {
+      ...createSettings(model),
+      clipEmbedModel: clipEmbed,
+      t5EncoderModel: t5Encoder,
+      vae: fluxVae,
+    };
+    const reasons = (mode?: Parameters<typeof getGenerationValidationReasons>[2]) =>
+      getGenerationValidationReasons(model, settings, mode).filter((reason) => reason.startsWith('FLUX Fill only'));
+
+    expect(reasons()).toHaveLength(1);
+    expect(reasons('img2img')).toHaveLength(1);
+    expect(reasons('inpaint')).toEqual([]);
+    expect(reasons('outpaint')).toEqual([]);
+    expect(getGenerateInvocationIssues({ ...settings, model }).map(({ message }) => message)).toEqual(reasons());
+    expect(
+      getGenerateInvocationIssues({ ...settings, model }, { canvasFrame: { height: 512, width: 512 } }).map(
+        ({ message }) => message
+      )
+    ).not.toContain(reasons()[0]);
+  });
+
+  it('holds FLUX Fill to a guidance floor of 25 with the field reason and a one-step fix', () => {
+    const model = createModel('flux', { variant: 'dev_fill' });
+    const settings = { ...createSettings(model), clipEmbedModel: clipEmbed, t5EncoderModel: t5Encoder, vae: fluxVae };
+    const guidanceIssues = (cfgScale: number) =>
+      getGenerationValidationIssues(model, { ...settings, cfgScale }, 'inpaint').filter(
+        ({ target }) => target.field === 'cfgScale'
+      );
+
+    expect(getGuidanceBoundReason(model, 3.5)).toBe(`Guidance must be at least 25 for ${model.name}.`);
+    expect(guidanceIssues(3.5)).toEqual([
+      expect.objectContaining({
+        fix: { kind: 'clampGuidance', value: 25 },
+        message: getGuidanceBoundReason(model, 3.5),
+      }),
+    ]);
+    expect(getGuidanceBoundReason(model, 25)).toBeNull();
+    expect(guidanceIssues(25)).toEqual([]);
+    expect(guidanceIssues(30)).toEqual([]);
+    expect(getGenerationUiPolicy(model).guidanceMin).toBe(25);
+  });
+
+  it('lands on the FLUX Fill floor when switching from FLUX dev at its default guidance', () => {
+    const dev = createModel('flux', { key: 'flux-dev', variant: 'dev' });
+    const fill = createModel('flux', { key: 'flux-fill', variant: 'dev_fill' });
+    const currentValues = createSettings(dev, { cfgScale: 3.5 });
+
+    const { settings } = getGenerateModelSelectionResult({ currentValues, model: fill, models: [dev, fill] });
+
+    expect(settings.cfgScale).toBeGreaterThanOrEqual(25);
+  });
+
+  it('raises a FLUX Fill model default saved below the floor to the floor', () => {
+    const fill = createModel('flux', { variant: 'dev_fill', default_settings: { guidance: 3.5 } });
+
+    expect(getGenerationDefaults(fill).cfgScale).toBe(25);
+    expect(
+      getGenerationDefaults(createModel('flux', { variant: 'dev', default_settings: { guidance: 3.5 } })).cfgScale
+    ).toBe(3.5);
   });
 
   it('keeps concepts but clears incompatible selections when the selected model changes', () => {
@@ -1501,6 +1576,17 @@ describe('Krea-2, Ideogram 4 and Wan policies', () => {
 
     expect(getGenerationValidationReasons(diffusers, createSettings(diffusers))).toEqual([]);
   });
+
+  it('blocks the I2V expert, which needs a reference frame Generate cannot supply, and allows T2V', () => {
+    const i2v = createModel('wan', { format: 'diffusers', variant: 'i2v_a14b' });
+    const t2v = createModel('wan', { format: 'diffusers', variant: 't2v_a14b' });
+
+    expect(getGenerationValidationReasons(i2v, createSettings(i2v))).toEqual([
+      'Wan 2.2 I2V models need a reference frame. Pick a T2V or TI2V model, or use the Video panel or the ' +
+        'Image to Image - Wan 2.2 workflow.',
+    ]);
+    expect(getGenerationValidationReasons(t2v, createSettings(t2v))).toEqual([]);
+  });
 });
 
 describe('the guidance slider value from a model record', () => {
@@ -1544,7 +1630,9 @@ describe('the guidance range the architecture declares', () => {
       }
 
       const where = `${row.base}/${row.variant ?? '-'}`;
-      const { guidance_max: max, guidance_min: min } = row.features;
+      const { guidance_max: max } = row.features;
+      // FLUX Fill is the one deliberate exception: a product floor above the served node minimum.
+      const min = where === 'flux/dev_fill' ? 25 : row.features.guidance_min;
 
       expect(guidanceReasons(model, min), `${where} rejected its own floor`).toEqual([]);
 
@@ -1717,6 +1805,52 @@ describe('isModelFromRepo', () => {
     expect(isModelFromRepo('E:/ModelStuffSSD/gemma-4-E4B-it-q4', REPO)).toBe(false);
     expect(isModelFromRepo('E:/ModelStuffSSD/gemma-4-E4B-it/model.safetensors', REPO)).toBe(false);
     expect(isModelFromRepo(null, REPO)).toBe(false);
+  });
+});
+
+describe('a stored FLUX.2 component source', () => {
+  const qwen3Encoder: ComponentModelConfig = {
+    base: 'any',
+    key: 'qwen3',
+    name: 'Qwen3 Encoder',
+    type: 'qwen3_encoder',
+    variant: 'qwen3_8b',
+  };
+  const flux2Vae: VaeModelConfig = { base: 'flux2', key: 'flux2-vae', name: 'FLUX.2 VAE', type: 'vae' };
+  const model = createModel('flux2', { format: 'gguf_quantized', variant: 'klein_9b' });
+  const picked = createModel('flux2', { format: 'diffusers', key: 'flux2-picked-source', variant: 'klein_9b' });
+  const first = createModel('flux2', { format: 'diffusers', key: 'flux2-first-source', variant: 'klein_9b' });
+  const smaller = createModel('flux2', { format: 'diffusers', key: 'flux2-4b-source', variant: 'klein_4b' });
+  const settings = { ...createSettings(model), componentSourceModel: picked };
+
+  it('stays while it is installed and gives the encoder the model lacks', () => {
+    expect(getAutoFlux2ComponentSourceModel(model, settings, [first, picked])?.key).toBe(picked.key);
+  });
+
+  it('stays beside a standalone encoder, which needs only the VAE from it', () => {
+    expect(
+      getAutoFlux2ComponentSourceModel(
+        model,
+        { ...settings, componentSourceModel: smaller, qwen3EncoderModel: qwen3Encoder },
+        [first, smaller]
+      )?.key
+    ).toBe(smaller.key);
+  });
+
+  it('is dropped once a standalone encoder and VAE need no source', () => {
+    expect(
+      getAutoFlux2ComponentSourceModel(model, { ...settings, qwen3EncoderModel: qwen3Encoder, vae: flux2Vae }, [picked])
+    ).toBeNull();
+  });
+
+  it('is replaced when it is no longer installed', () => {
+    expect(getAutoFlux2ComponentSourceModel(model, settings, [first])?.key).toBe(first.key);
+  });
+
+  it('is replaced when it cannot give the encoder the model needs', () => {
+    expect(
+      getAutoFlux2ComponentSourceModel(model, { ...settings, componentSourceModel: smaller }, [smaller, first])?.key
+    ).toBe(first.key);
   });
 });
 
@@ -2208,5 +2342,24 @@ describe("a main model's default components", () => {
         switchTo(createModel('sdxl', { default_settings: { vae: fluxVae.key } }), [fluxVae]).settings.vae
       ).toBeNull();
     });
+  });
+});
+
+describe('getGuidanceSliderMax', () => {
+  it('keeps the 10-wide track for floors below it', () => {
+    expect(getGuidanceSliderMax(1, null)).toBe(10);
+    expect(getGuidanceSliderMax(1, 20)).toBe(10);
+    expect(getGuidanceSliderMax(1, 6)).toBe(6);
+    expect(getGuidanceSliderMax(0, 100)).toBe(10);
+  });
+
+  it('spans a usable range above a floor at or beyond the track, so FLUX Fill runs from 25 to 35', () => {
+    expect(getGuidanceSliderMax(25, null)).toBe(35);
+    expect(getGuidanceSliderMax(10, null)).toBe(20);
+  });
+
+  it('never crosses the input ceiling or drops below the floor', () => {
+    expect(getGuidanceSliderMax(25, 30)).toBe(30);
+    expect(getGuidanceSliderMax(25, 25)).toBe(25);
   });
 });

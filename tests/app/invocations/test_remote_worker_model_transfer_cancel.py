@@ -186,4 +186,7 @@ def test_receiver_refuses_to_reuse_cancelling_install(monkeypatch):
     monkeypatch.setattr(receiver, "_CANCEL_EVENTS", {12: event})
     monkeypatch.setattr(receiver, "_validated_manifest", lambda _: ("http://worker/token", "model", "hash", [], 1))
     with pytest.raises(ValueError, match="cancellation is still being cleaned up"):
-        receiver.start_directory_install({}, object())
+        receiver.start_directory_install(
+            {},
+            SimpleNamespace(configuration=SimpleNamespace(allow_private_download_urls=True)),
+        )

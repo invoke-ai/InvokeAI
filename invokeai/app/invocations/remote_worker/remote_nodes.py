@@ -32,7 +32,7 @@ _HELPER_NODE_TYPES = {AUTOMATIC_REMOTE_WORKER_NODE_TYPE}
 
 
 def _remote_client(remote_url: str, user_id: str = "") -> RemoteInvokeClient:
-    return RemoteInvokeClient(RemoteConfig.from_environment(base_url=remote_url, verify_ssl=False, user_id=user_id))
+    return RemoteInvokeClient(RemoteConfig.from_url(base_url=remote_url, user_id=user_id))
 
 
 def _emit_model_transfer_progress(
@@ -704,15 +704,12 @@ class AAARemoteWorkerDispatchInvocation(BaseInvocation):
     )
 
     def invoke(self, context: InvocationContext) -> RemoteWorkerDispatchOutput:
-        from invokeai.app.invocations.remote_worker.worker_pool import (
-            ensure_remote_worker_pool,
-            run_current_remote_only,
-        )
+        from invokeai.app.invocations.remote_worker.worker_pool import ensure_remote_worker_pool
+
+        if self.dispatch_mode == "Remote Only":
+            raise RemoteInvokeError("Remote Only items must be dispatched by the remote worker pool.")
 
         item_id = int(context._data.queue_item.item_id)
-        if self.dispatch_mode == "Remote Only":
-            run_current_remote_only(context, self)
-        else:
-            ensure_remote_worker_pool(context._services, item_id)
+        ensure_remote_worker_pool(context._services, item_id)
 
         return RemoteWorkerDispatchOutput(started=True)
