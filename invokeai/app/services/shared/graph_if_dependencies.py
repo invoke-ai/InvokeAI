@@ -124,6 +124,48 @@ def _get_if_ancestors(analysis: _IfGraphAnalysis, node_id: str) -> frozenset[str
     return ancestors
 
 
+def _is_unselected_literal_if_edge(analysis: _IfGraphAnalysis, edge: Edge) -> bool:
+    destination = analysis.nodes_by_id.get(edge.destination.node_id)
+    return (
+        isinstance(destination, IfInvocation)
+        and not any(
+            condition_edge.destination.field == "condition"
+            for condition_edge in analysis.input_edges.get(destination.id, ())
+        )
+        and edge.destination.field == ("false_input" if destination.condition else "true_input")
+    )
+
+
+def _prune_live_unselected_if_branch_sources(
+    analysis: _IfGraphAnalysis,
+    branch_sources: set[str],
+    owner_id: str,
+    owner_branch: str,
+) -> set[str]:
+    invalid_output_counts = {
+        node_id: sum(
+            edge.destination.node_id not in branch_sources
+            and not (edge.destination.node_id == owner_id and edge.destination.field == owner_branch)
+            and not _is_unselected_literal_if_edge(analysis, edge)
+            for edge in analysis.output_edges.get(node_id, ())
+        )
+        for node_id in branch_sources
+    }
+    pending = deque(node_id for node_id, count in invalid_output_counts.items() if count)
+    while pending:
+        node_id = pending.popleft()
+        if node_id not in branch_sources:
+            continue
+        branch_sources.remove(node_id)
+        for edge in analysis.input_edges.get(node_id, ()):
+            parent_id = edge.source.node_id
+            if parent_id in branch_sources:
+                invalid_output_counts[parent_id] += 1
+                if invalid_output_counts[parent_id] == 1:
+                    pending.append(parent_id)
+    return branch_sources
+
+
 def _has_if_control_flow_context(analysis: _IfGraphAnalysis, node_id: str) -> bool:
     """Return whether an Iterate or Collect lies on either side of this If in the graph."""
     control_flow_ids = {
@@ -177,6 +219,39 @@ def _get_flat_activation_owner_masks_by_source(
                     ) and not analysis.output_edges.get(destination_id):
                         extra_candidate_bits[destination_id] = extra_candidate_bits.get(destination_id, 0) | bit
 
+    unselected_if_branch_sources = {
+        node_id
+        for other_if_id, other_if in analysis.nodes_by_id.items()
+        if isinstance(other_if, IfInvocation)
+        and not any(edge.destination.field == "condition" for edge in analysis.input_edges.get(other_if_id, ()))
+        for edge in analysis.input_edges.get(other_if_id, ())
+        if edge.destination.field == ("false_input" if other_if.condition else "true_input")
+        for node_id in (edge.source.node_id, *_get_if_ancestors(analysis, edge.source.node_id))
+    }
+    for (if_node_id, branch_field), bit in owner_bits.items():
+        safe_unselected_branch_sources = _prune_live_unselected_if_branch_sources(
+            analysis, set(unselected_if_branch_sources), if_node_id, branch_field
+        )
+        pending = deque(
+            edge.source.node_id
+            for edge in analysis.input_edges.get(if_node_id, ())
+            if edge.destination.field == branch_field
+        )
+        visited: set[str] = set()
+        while pending:
+            node_id = pending.popleft()
+            if node_id in visited:
+                continue
+            visited.add(node_id)
+            candidate_bits[node_id] = candidate_bits.get(node_id, 0) | bit
+            for edge in analysis.output_edges.get(node_id, ()):
+                if edge.destination.node_id == if_node_id and edge.destination.field == branch_field:
+                    continue
+                if edge.destination.node_id in safe_unselected_branch_sources:
+                    pending.append(edge.destination.node_id)
+                elif _is_unselected_literal_if_edge(analysis, edge):
+                    continue
+
     # Propagate branch roots to their ancestors once for every owner in parallel.
     for node_id in reversed(analysis.topological_order or ()):
         bits = candidate_bits.get(node_id, 0)
@@ -193,6 +268,8 @@ def _get_flat_activation_owner_masks_by_source(
         for edge in analysis.output_edges.get(node_id, ()):
             destination_id = edge.destination.node_id
             allowed = owned_bits.get(destination_id, 0) | endpoint_bits.get((destination_id, edge.destination.field), 0)
+            if _is_unselected_literal_if_edge(analysis, edge):
+                allowed |= bits
             bits &= allowed
             if not bits:
                 break
@@ -397,6 +474,8 @@ def _is_fresh_lazy_if_candidate(state: "GraphExecutionState", if_node_id: str) -
                     continue
                 if edge.destination.node_id in branch_sources_of_other_ifs:
                     continue
+                if _is_unselected_literal_if_edge(analysis, edge):
+                    continue
                 if edge.destination.node_id == if_node_id and edge.destination.field == branch:
                     continue
                 analysis.lazy_if_candidates[if_node_id] = False
@@ -442,9 +521,25 @@ def _get_fresh_if_branch_sources(state: "GraphExecutionState", if_node_id: str, 
 
     invalid_output_counts: dict[str, int] = {}
     pending = deque()
+    unselected_if_branch_sources = {
+        node_id
+        for other_if_id, other_if in analysis.nodes_by_id.items()
+        if isinstance(other_if, IfInvocation)
+        and not any(edge.destination.field == "condition" for edge in analysis.input_edges.get(other_if_id, ()))
+        for edge in analysis.input_edges.get(other_if_id, ())
+        if edge.destination.field == ("false_input" if other_if.condition else "true_input")
+        for node_id in (edge.source.node_id, *_get_if_ancestors(analysis, edge.source.node_id))
+    }
+    safe_unselected_if_branch_sources = _prune_live_unselected_if_branch_sources(
+        analysis, set(unselected_if_branch_sources), if_node_id, branch_field
+    )
     for source_node_id in branch_sources:
         invalid_count = sum(
             edge.destination.node_id not in branch_sources
+            and not (
+                edge.destination.node_id in safe_unselected_if_branch_sources
+                or _is_unselected_literal_if_edge(analysis, edge)
+            )
             and not (edge.destination.node_id == if_node_id and edge.destination.field == branch_field)
             for edge in analysis.output_edges.get(source_node_id, ())
         )

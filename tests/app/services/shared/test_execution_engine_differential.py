@@ -499,6 +499,123 @@ def test_if_on_unselected_branch_of_literal_if_is_pruned(force_compatibility_sch
     assert "sink" in trace
 
 
+@pytest.mark.parametrize("force_compatibility_scheduler", [False, True], ids=["generic", "compatibility"])
+def test_private_branch_shared_only_with_unselected_if_branch_is_pruned(
+    force_compatibility_scheduler: bool,
+) -> None:
+    graph = Graph()
+    graph.add_node(BooleanInvocation(id="first_condition", value=False))
+    graph.add_node(AddInvocation(id="first_true", a=1, b=1))
+    graph.add_node(AddInvocation(id="first_false", a=2, b=2))
+    graph.add_node(IfInvocation(id="first_if"))
+    graph.add_node(AnyTypeTestInvocation(id="first_sink"))
+    graph.add_node(AnyTypeTestInvocation(id="second_true", value="selected"))
+    graph.add_node(IfInvocation(id="second_if", condition=True))
+    graph.add_node(AnyTypeTestInvocation(id="second_sink"))
+    graph.add_edge(create_edge("first_condition", "value", "first_if", "condition"))
+    graph.add_edge(create_edge("first_true", "value", "first_if", "true_input"))
+    graph.add_edge(create_edge("first_false", "value", "first_if", "false_input"))
+    graph.add_edge(create_edge("first_if", "value", "first_sink", "value"))
+    graph.add_edge(create_edge("first_true", "value", "second_if", "false_input"))
+    graph.add_edge(create_edge("second_true", "value", "second_if", "true_input"))
+    graph.add_edge(create_edge("second_if", "value", "second_sink", "value"))
+
+    trace, state = _run_graph(
+        GraphExecutionState(graph=graph), force_compatibility_scheduler=force_compatibility_scheduler
+    )
+
+    assert state.is_complete(), trace
+    assert "first_true" not in trace
+    assert "first_false" in trace
+    assert "second_true" in trace
+    assert "second_sink" in trace
+    second_sink_id = next(iter(state.source_prepared_mapping["second_sink"]))
+    assert state.results[second_sink_id].value == "selected"
+
+
+@pytest.mark.parametrize("force_compatibility_scheduler", [False, True], ids=["generic", "compatibility"])
+def test_private_branch_passthrough_to_unselected_if_branch_is_pruned(
+    force_compatibility_scheduler: bool,
+) -> None:
+    graph = Graph()
+    graph.add_node(BooleanInvocation(id="first_condition", value=False))
+    graph.add_node(AddInvocation(id="first_true", a=1, b=1))
+    graph.add_node(AddInvocation(id="first_false", a=2, b=2))
+    graph.add_node(IfInvocation(id="first_if"))
+    graph.add_node(AnyTypeTestInvocation(id="first_sink"))
+    graph.add_node(AddInvocation(id="passthrough", b=1))
+    graph.add_node(AnyTypeTestInvocation(id="second_true", value="selected"))
+    graph.add_node(IfInvocation(id="second_if", condition=True))
+    graph.add_node(AnyTypeTestInvocation(id="second_sink"))
+    graph.add_edge(create_edge("first_condition", "value", "first_if", "condition"))
+    graph.add_edge(create_edge("first_true", "value", "first_if", "true_input"))
+    graph.add_edge(create_edge("first_false", "value", "first_if", "false_input"))
+    graph.add_edge(create_edge("first_if", "value", "first_sink", "value"))
+    graph.add_edge(create_edge("first_true", "value", "passthrough", "a"))
+    graph.add_edge(create_edge("passthrough", "value", "second_if", "false_input"))
+    graph.add_edge(create_edge("second_true", "value", "second_if", "true_input"))
+    graph.add_edge(create_edge("second_if", "value", "second_sink", "value"))
+
+    trace, state = _run_graph(
+        GraphExecutionState(graph=graph), force_compatibility_scheduler=force_compatibility_scheduler
+    )
+
+    assert state.is_complete(), trace
+    assert "first_true" not in trace
+    assert "passthrough" not in trace
+    assert "first_false" in trace
+    assert "second_true" in trace
+    assert "second_sink" in trace
+    second_sink_id = next(iter(state.source_prepared_mapping["second_sink"]))
+    assert state.results[second_sink_id].value == "selected"
+
+
+@pytest.mark.parametrize("force_compatibility_scheduler", [False, True], ids=["generic", "compatibility"])
+def test_unselected_literal_branch_keeps_dynamic_condition_ancestor_live(
+    force_compatibility_scheduler: bool,
+) -> None:
+    graph = Graph()
+    graph.add_node(BooleanInvocation(id="p", value=True))
+    graph.add_node(FixedCollectionTestInvocation(id="m"))
+    graph.add_node(IfInvocation(id="first_if", condition=False))
+    graph.add_node(AnyTypeTestInvocation(id="first_false", value="first-false"))
+    graph.add_node(IfInvocation(id="literal_if", condition=True))
+    graph.add_node(AnyTypeTestInvocation(id="literal_true", value="literal-selected"))
+    graph.add_node(IfInvocation(id="dynamic_if"))
+    graph.add_node(AnyTypeTestInvocation(id="dynamic_true", value="dynamic-selected"))
+    graph.add_node(AnyTypeTestInvocation(id="dynamic_false", value="dynamic-fallback"))
+    graph.add_node(AnyTypeTestInvocation(id="dynamic_sink"))
+    graph.add_node(CollectionConcatInvocation(id="unrelated_source", first=[1]))
+    graph.add_node(IterateInvocation(id="unrelated_iterate"))
+    graph.add_node(AnyTypeTestInvocation(id="unrelated_body"))
+    graph.add_node(CollectInvocation(id="unrelated_collect"))
+    for source, source_field, destination, destination_field in (
+        ("p", "value", "first_if", "true_input"),
+        ("p", "value", "m", "value"),
+        ("first_false", "value", "first_if", "false_input"),
+        ("m", "condition", "dynamic_if", "condition"),
+        ("m", "condition", "literal_if", "false_input"),
+        ("literal_true", "value", "literal_if", "true_input"),
+        ("dynamic_true", "value", "dynamic_if", "true_input"),
+        ("dynamic_false", "value", "dynamic_if", "false_input"),
+        ("dynamic_if", "value", "dynamic_sink", "value"),
+        ("unrelated_source", "collection", "unrelated_iterate", "collection"),
+        ("unrelated_iterate", "item", "unrelated_body", "value"),
+        ("unrelated_body", "value", "unrelated_collect", "item"),
+    ):
+        graph.add_edge(create_edge(source, source_field, destination, destination_field))
+
+    trace, state = _run_graph(
+        GraphExecutionState(graph=graph), force_compatibility_scheduler=force_compatibility_scheduler
+    )
+
+    assert state.is_complete(), trace
+    assert "m" in trace
+    assert "dynamic_if" in trace
+    dynamic_sink_id = next(iter(state.source_prepared_mapping["dynamic_sink"]))
+    assert state.results[dynamic_sink_id].value == "dynamic-selected"
+
+
 def _flat_for_graph(
     *,
     with_after: bool = False,
