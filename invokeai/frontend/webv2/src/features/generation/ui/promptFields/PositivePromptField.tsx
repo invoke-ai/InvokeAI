@@ -315,7 +315,6 @@ export const PositivePromptField = ({
     [draftValue, isViewingMerged, promptTemplate]
   );
 
-  /** Clicking the merged text is the way back to editing, as it is in legacy. */
   const exitViewMode = useCallback(() => onTemplateViewModeChange?.(false), [onTemplateViewModeChange]);
 
   return (
@@ -339,7 +338,8 @@ export const PositivePromptField = ({
           value={isViewingMerged ? effectivePositivePrompt : draftValue}
           onBlur={autocomplete.close}
           onChange={handlePromptChange}
-          onClick={isViewingMerged ? exitViewMode : handlePromptClick}
+          onClick={handlePromptClick}
+          onExitMergedView={exitViewMode}
           onKeyDown={handlePromptKeyDown}
           onResizeEnd={onResizeEnd}
         />

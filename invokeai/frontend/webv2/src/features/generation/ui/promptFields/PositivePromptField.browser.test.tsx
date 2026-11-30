@@ -360,6 +360,32 @@ describe('the dynamic prompts notice under the prompt', () => {
   });
 });
 
+describe('the merged template view', () => {
+  it('stays open for a selection made to copy, and a plain click goes back to editing', async () => {
+    const onTemplateViewModeChange = vi.fn();
+
+    await renderField({
+      isTemplateViewMode: true,
+      onTemplateViewModeChange,
+      promptTemplate: PHOTO_TEMPLATE,
+      value: 'a cat',
+    });
+
+    await act(() => {
+      textarea().dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      textarea().setSelectionRange(0, 8);
+      textarea().click();
+    });
+    expect(onTemplateViewModeChange).not.toHaveBeenCalled();
+
+    // On the selected text: the browser keeps the selection until after the click.
+    await act(async () => {
+      await userEvent.click(textarea(), { position: { x: 24, y: 18 } });
+    });
+    expect(onTemplateViewModeChange).toHaveBeenCalledWith(false);
+  });
+});
+
 it('shows a JSON prompt under a template whole, as it generates, and never expands its braces', async () => {
   parseDynamicPrompts.mockReset();
   parseDynamicPrompts.mockResolvedValue({ error: null, prompts: ['a red cup', 'a green cup'] });

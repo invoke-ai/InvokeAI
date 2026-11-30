@@ -182,7 +182,8 @@ export const NegativePromptField = ({
         value={templateChunks ? templateChunks.join('') : draftValue}
         onBlur={autocomplete.close}
         onChange={handlePromptChange}
-        onClick={isViewingMerged ? exitViewMode : handlePromptClick}
+        onClick={handlePromptClick}
+        onExitMergedView={exitViewMode}
         onKeyDown={handlePromptKeyDown}
         onResizeEnd={onResizeEnd}
       />
