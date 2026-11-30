@@ -59,27 +59,27 @@ Rows वापस पाने योग्य size के अनुसार �
 | वह media जिसे किसी pending, waiting या running job ने बनाया है या इस्तेमाल करता है | इसमें वे cached इमेज और वीडियो भी शामिल हैं जिन्हें कोई job किसी पिछले job से फिर से इस्तेमाल करता है, और अभी चल रहे workflow के पूरे हो चुके steps के नतीजे, जब तक पूरा workflow खत्म न हो जाए। |
 | पिछले 30 मिनट में बनाई गई कोई भी चीज़ | जिस अपलोड को browser reference या enqueue करने वाला है, वह पहले गायब नहीं होना चाहिए। Cached media उसे फिर से इस्तेमाल करने वाले job के खत्म होने के बाद 30 मिनट तक सुरक्षित रहता है। |
 | वह media जिसे कोई खुला editor अभी भी इस्तेमाल करता है | किसी खुले टैब में unsaved edits और undo history। टैब खुला रहने तक उन्हें रोके रखता है; [Limits and edge cases](#limits-and-edge-cases) देखें। |
-| वह media जिसका नाम कोई सहेजा गया document लेता है | Projects और उनके workspaces, library workflows (canvas staging candidates, cropped reference इमेज), legacy editor का सहेजा गया canvas और reference इमेज, और वे recovered projects जिन्हें project boards आने पर मरम्मत के लिए अलग रखा गया था। इन्हें सिर्फ़ force delete हटाता है। |
+| सहेजे गए दस्तावेज़ में संदर्भित मीडिया | Projects और उनके workspaces, library workflows (canvas staging candidates, cropped reference इमेज), legacy editor का सहेजा गया canvas और reference इमेज, और वे recovered projects जिन्हें project boards आने पर मरम्मत के लिए अलग रखा गया था। इन्हें सिर्फ़ force delete हटाता है। |
 | कोई भी चीज़ जो अब intermediate नहीं है | इस बीच उसे gallery में सहेज लिया गया। |
 
 पुष्टि इनका सारांश देती है, उदाहरण के लिए "12 in-use items will be kept. 9 items referenced by saved documents and 3 items created recently."
 
 :::danger[Force delete सहेजे गए documents को तोड़ देता है]
-पुष्टि में, **Also delete items that saved documents still reference (advanced)** delete को force delete में बदल देता है। यह उन intermediates को भी हटाता है जिनका नाम सहेजे गए projects, workflows, legacy editor state और recovered projects अभी भी लेते हैं: उन documents में इमेज गायब दिखती हैं, और हो सकता है undo उन्हें वापस न ला सके। इसे undo नहीं किया जा सकता।
+पुष्टि में, **Also delete items that saved documents still reference (advanced)** delete को force delete में बदल देता है। यह उन intermediates को भी हटाता है जिनका संदर्भ सहेजे गए projects, workflows, legacy editor state और recovered projects में अब भी है। उन दस्तावेज़ों में इमेज गायब दिखेंगी और हो सकता है कि undo उन्हें वापस न ला सके। इसे undo नहीं किया जा सकता।
 
 - पुष्टि उन documents की सूची दिखाती है जिनके references खो जाएँगे (पहले 200, और बाकी की गिनती)। पुष्टि करने के लिए, acknowledgement को tick करें और `DELETE` टाइप करें।
 - यह फिर भी queued, running, browser द्वारा रोके गए और हाल के काम को रखता है।
-- किसी regular user का force delete ऐसी किसी भी चीज़ को रखता है जिसका नाम किसी दूसरे account का document लेता है, जैसे कोई shared workflow।
+- किसी सामान्य user का force delete उस मीडिया को सुरक्षित रखता है जिसका संदर्भ दूसरे account के दस्तावेज़ में है, जैसे किसी साझा workflow में।
 :::
 
-## Permissions
+## अनुमतियाँ
 
 | Action | Regular user | Administrator |
 | --- | --- | --- |
 | किसी project के intermediates हटाना | अपने projects | कोई भी project |
 | किसी account के intermediates हटाना | अपना account | कोई भी account |
 | सबके intermediates हटाना | नहीं | हाँ |
-| Referenced intermediates को force डिलीट करना | अपनी फ़ाइलें जिनका नाम सिर्फ़ आपके अपने documents लेते हैं | कोई भी अधिकृत scope |
+| Referenced intermediates को force डिलीट करना | आपकी अपनी फ़ाइलें जिनका संदर्भ सिर्फ़ आपके अपने दस्तावेज़ों में है | कोई भी अधिकृत scope |
 
 ## सीमाएँ और विशेष स्थितियाँ
 
@@ -96,8 +96,8 @@ Rows वापस पाने योग्य size के अनुसार �
 | Documents जिन्हें एक force delete तोड़ सकता है | 10,000; selection को सीमित करें |
 | खुला editor अपनी hold refresh करता है | हर 5 मिनट, और जब उसका टैब कोई refresh छूटने के बाद फिर से सामने आता है |
 | टैब crash होने के बाद hold | अपने आखिरी refresh के 15 मिनट बाद expire होती है |
-| Media रोकने वाले खुले editors (टैब), प्रति account | 8; इससे ज़्यादा होने पर, सबसे पहले refresh हुआ editor अपने अगले refresh तक अपने media की सुरक्षा बंद कर देता है |
-| एक editor कितना media रोकता है | 50,000 इमेज और 50,000 वीडियो |
+| मीडिया को डिलीट होने से बचाने वाले खुले editor टैब, प्रति account | 8। इससे ज़्यादा होने पर, जिस टैब के पिछले refresh को सबसे ज़्यादा समय हो चुका है, उसमें इस्तेमाल हो रहा मीडिया अगले refresh तक डिलीट होने से सुरक्षित नहीं रहता। |
+| एक editor कितना मीडिया सुरक्षित रख सकता है | 50,000 इमेज और 50,000 वीडियो |
 | चल रहे deletions | प्रति account 1, server पर 8 |
 | पूरे हुए deletions जिन्हें server याद रखता है | हर account के आखिरी 5, server रीस्टार्ट होने तक |
 
@@ -108,14 +108,14 @@ Rows वापस पाने योग्य size के अनुसार �
 
 पुष्टि की जाँच वह क्षण तय करती है जिस पर "recent" का फ़ैसला होता है: उसके बाद बनाई गई फ़ाइलें कभी शामिल नहीं होतीं। फिर हर batch deletion के क्षण पर अपने items को दोबारा जाँचता है, इसलिए जो intermediate इस बीच gallery में सहेजा गया, referenced हुआ, या किसी job ने उठा लिया, वह रखा जाता है। जो items जाँच के बाद unused हो गए, वे भी हटाए जाते हैं, इसलिए हटाए गए items की संख्या अनुमान से ज़्यादा हो सकती है।
 
-Force delete ठीक उन्हीं documents को स्वीकार करता है जिनकी सूची उसकी पुष्टि में थी। जाँच के बाद सहेजा गया document अपना media रखता है; सूची में शामिल document और references खो सकता है अगर deletion चलने के दौरान वह और items के नाम लेता है।
+Force delete की पुष्टि सिर्फ़ सूची में दिए दस्तावेज़ों पर लागू होती है। जाँच के बाद सहेजे गए दस्तावेज़ का मीडिया सुरक्षित रहता है। अगर डिलीट करते समय सूची में दिए किसी दस्तावेज़ में और फ़ाइलों के संदर्भ जुड़ते हैं, तो वे संदर्भ भी टूट सकते हैं।
 
 </details>
 
 <details>
 <summary>खुले editors और सिर्फ़ browser में मौजूद drafts</summary>
 
-खुला editor वह media रोकता है जिसे उसका unsaved content और undo history इस्तेमाल करते हैं। यह उन नामों को छोड़ देता है जो मौजूदा projects और undo history से बाहर चले जाते हैं, और टैब बंद होने या आपके sign out करने पर पूरी hold छोड़ देता है। इसलिए जो unsaved draft सिर्फ़ किसी बंद टैब में है, वह सुरक्षित नहीं है: पुराने intermediates हटाने से पहले उसे फिर से खोलें।
+खुला editor उन मीडिया फ़ाइलों को डिलीट होने से बचाता है जिनका इस्तेमाल सहेजे नहीं गए बदलावों या undo history में होता है। मौजूदा projects और undo history से किसी फ़ाइल के संदर्भ हटने पर उसकी सुरक्षा खत्म हो जाती है। टैब बंद करने या sign out करने पर उस टैब की पूरी सुरक्षा खत्म हो जाती है। इसलिए जो unsaved draft सिर्फ़ किसी बंद टैब में है, वह सुरक्षित नहीं है: पुराने intermediates हटाने से पहले उसे फिर से खोलें।
 
 </details>
 

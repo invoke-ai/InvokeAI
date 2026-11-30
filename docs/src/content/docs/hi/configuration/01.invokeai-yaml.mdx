@@ -16,7 +16,7 @@ Runtime सेटिंग्स, जिनमें फ़ाइलों औ�
 - `invokeai.yaml` settings
 - Fallback: defaults
 
-### InvokeAI Root Directory
+### InvokeAI की रूट डायरेक्टरी
 
 Startup पर, InvokeAI अपनी "root" डायरेक्टरी खोजता है। यह वह डायरेक्टरी है जिसमें models, इमेज, database, आदि होते हैं। इसमें `invokeai.yaml` नाम की एक configuration फ़ाइल भी होती है।
 
@@ -51,7 +51,7 @@ InvokeAI root डायरेक्टरी को इस क्रम मे�
 
 Launcher इंस्टॉल के लिए, root डायरेक्टरी वह फ़ोल्डर है जिसमें आपने Invoke इंस्टॉल किया।
 
-### InvokeAI Configuration File
+### InvokeAI की कॉन्फ़िगरेशन फ़ाइल
 
 Root डायरेक्टरी के अंदर, हम `invokeai.yaml` फ़ाइल से सेटिंग्स पढ़ते हैं।
 
@@ -82,13 +82,13 @@ precision: float16 # always use fp16 precision
 कुछ सेटिंग्स, जैसे [Model Marketplace API Keys], के लिए YAML का
 सही format में होना ज़रूरी है। यहाँ [YAML फ़ाइलों की एक बुनियादी गाइड][basic guide to YAML files] है।
 
-#### Custom Config File Location
+#### कॉन्फ़िगरेशन फ़ाइल का कस्टम स्थान
 
 आप `--config` CLI arg के साथ कोई भी config फ़ाइल उपयोग कर सकते हैं। जिस `invokeai.yaml` फ़ाइल का उपयोग करना चाहते हैं उसका path दें।
 
 ध्यान दें कि environment variables, config फ़ाइल की किसी भी सेटिंग पर भारी पड़ेंगे।
 
-#### Donation Links
+#### दान के लिंक
 
 **Help & resources** और app मेनू एक heart icon दिखाते हैं जिस पर **Donate to InvokeAI** लिखा है, जो नए टैब में [GitHub Sponsors](https://github.com/sponsors/invoke-ai) खोलता है। Hosted deployments `invokeai.yaml` में यह सेटिंग जोड़कर दोनों entries छिपा सकते हैं:
 
@@ -98,7 +98,7 @@ show_donation_link: false
 
 Default `true` है। यह सेटिंग बदलने के बाद InvokeAI को रीस्टार्ट करें और browser को reload करें। इसे `INVOKEAI_SHOW_DONATION_LINK` environment variable से भी सेट किया जा सकता है।
 
-#### Model Marketplace API Keys
+#### Model मार्केटप्लेस की API keys
 
 कुछ model marketplaces को models डाउनलोड करने के लिए API key चाहिए। वह API key देने के लिए आप अपनी `invokeai.yaml` फ़ाइल में एक URL pattern और उपयुक्त token दे सकते हैं।
 
@@ -120,7 +120,7 @@ remote_api_tokens:
 अगर repo id के बजाय URL का उपयोग करके HF model इंस्टॉल करते समय error आए, तो आपको [HF API token सेट करना](https://huggingface.co/settings/tokens) और `remote_api_tokens` के अंतर्गत उसके लिए entry जोड़नी पड़ सकती है। `url_regex` के लिए `huggingface.co` का उपयोग करें।
 :::
 
-#### Model Hashing
+#### Model की हैशिंग
 
 Models को इंस्टॉलेशन के दौरान hash किया जाता है, जिससे सभी platforms पर models के लिए एक स्थिर identifier मिलता है। Hashing एक बार का operation है।
 
@@ -138,11 +138,11 @@ v4 पर अपग्रेड करने के बाद पहले start
 
 अधिकांश सामान्य algorithms supported हैं, जैसे `md5`, `sha256`, और `sha512`। ये आमतौर पर किसी भी BLAKE3 variant से बहुत, बहुत धीमे होते हैं।
 
-#### Path Settings
+#### पाथ की सेटिंग्स
 
 ये options InvokeAI द्वारा उपयोग की जाने वाली विभिन्न डायरेक्टरियाँ और फ़ाइलों के paths सेट करते हैं। User द्वारा तय किए गए कोई भी paths absolute paths होने चाहिए।
 
-#### Multi-GPU Generation
+#### एक से ज़्यादा GPU पर जनरेशन
 
 एक से अधिक GPU वाली machine पर, InvokeAI queue को एक बार में एक job process करने के बजाय एक साथ कई जनरेशन sessions चला सकता है — प्रति GPU एक। Default `session_queue_mode: round_robin` वाले multi-user deployments में, jobs users के बीच निष्पक्ष रूप से बाँटे जाते हैं, इसलिए किसी एक user का बड़ा batch हर GPU पर कब्ज़ा नहीं कर सकता जबकि दूसरे इंतज़ार करें।
 
@@ -203,7 +203,7 @@ Notes:
 
 नई इमेज का background indexing पहले से ही तब तक इंतज़ार करता है जब तक कोई जनरेशन न चल रहा हो, इसलिए यह बस पहला idle GPU लेता है; जनरेशन के दौरान लाभ search by इमेज को होता है।
 
-#### Attention Kernel
+#### Attention kernel का चुनाव
 
 `attention_backend` तय करता है कि attention कैसे चलता है। Default, `auto`, PyTorch के exact attention kernels को flash, cuDNN, memory-efficient, math क्रम में रखकर उपयोग करता है: हर call पहला ऐसा kernel लेती है जिसे GPU और PyTorch build उसके लिए सपोर्ट करते हैं। `sage` वहाँ सूचीबद्ध models के लिए [SageAttention](/configuration/optimization/sage-attention/) का उपयोग करता है।
 
@@ -230,7 +230,7 @@ attention_backend 'flash' is not possible for attention in flux_denoise: this Py
 
 PiD decoder का attention भी इसी तरह क्रम में रखा जाता है, लेकिन report नहीं होता। एक ही seed पर kernels के बीच इमेज थोड़ी अलग हो सकती हैं। CPU पर और Apple Silicon पर, PyTorch अपने kernels खुद चुनता है और यह क्रम लागू नहीं होता।
 
-#### Image Subfolder Strategy
+#### इमेज के सबफ़ोल्डर की व्यवस्था
 
 Default रूप से, जनरेट की गई इमेज `outputs/images/` के अंतर्गत एक single flat डायरेक्टरी में स्टोर होती हैं। `image_subfolder_strategy` सेटिंग आपको नई बनाई गई इमेज को अपने आप subfolders में व्यवस्थित करने देती है। आप यह सेटिंग `invokeai.yaml` में एडिट कर सकते हैं या, admin user के रूप में, **Settings → Server → Image storage** के अंतर्गत।
 
@@ -249,7 +249,7 @@ image_subfolder_strategy: flat # default value
 
 यह सेटिंग बदलने से केवल नई बनाई गई इमेज प्रभावित होती हैं। मौजूदा इमेज अपनी मौजूदा जगहों पर रहती हैं, जब तक आप [Image Storage Maintenance](/users-guide/gallery/image-storage-maintenance/) नहीं चलाते।
 
-#### Response Compression
+#### Response का कंप्रेशन
 
 API responses (JSON, HTML, JS, CSS, SVG) भेजने से पहले gzip किए जाते हैं। पहले से compressed responses — PNG, WebP, JPEG, MP4 — बिना छुए आगे भेजे जाते हैं, क्योंकि उन्हें compress करने में CPU लगता है और body original से छोटी नहीं होती।
 
@@ -282,7 +282,7 @@ Level 9, bandwidth के 0.4 percentage points बचाने के लिए
 अगर आप InvokeAI को nginx, Caddy, या इसी तरह के किसी proxy से serve करते हैं, तो `http_compression_level: 0` सेट करें और इसके बजाय proxy को compress करने दें। Proxy यह काम InvokeAI के event loop के बजाय अपनी process में करता है, और एक ही bytes को दो बार compress करने से बचाता है।
 :::
 
-#### Database Durability
+#### डेटाबेस में बदलावों की सुरक्षा
 
 यह सेक्शन default SQLite database से संबंधित है। `db_url` से सेट किए गए [MySQL या MariaDB database](/configuration/external-database/) की durability server पर सेट होती है।
 
@@ -314,11 +314,11 @@ Database को network share पर चलाना supported configuration न
 | `full`   |      0.427 ms |   0.811 ms |
 | `normal` |      0.035 ms |   0.121 ms |
 
-यह median पर 12x छोटा है। यह कच्ची संख्याओं से जितना लगता है उससे अधिक मायने रखता है, क्योंकि सारा database काम एक single lock से क्रमबद्ध होता है: छोटा write उतना ही छोटा समय भी है जिसके दौरान हर read blocked रहता है।
+माध्यिका के हिसाब से commit में लगभग बारह गुना कम समय लगता है। इसका असर इन आँकड़ों से ज़्यादा है, क्योंकि एक ही lock सारे database काम को क्रम से चलाता है। Write जल्दी पूरा होने पर हर read को कम इंतज़ार करना पड़ता है।
 
-Default `full` पर रहता है, जिसके साथ InvokeAI हमेशा चला है, इसलिए अपग्रेड करने से किसी की durability कमज़ोर नहीं होती। इसे अब स्पष्ट रूप से लागू किया जाता है, जो `SQLITE_DEFAULT_WAL_SYNCHRONOUS=1` के साथ compile किए गए असामान्य SQLite build पर इसे और सख्त करता है, जहाँ WAL connections पहले `normal` पर शुरू होते थे। अगर आप भरोसेमंद power वाली machine पर बड़े batches में जनरेट करते हैं, तो `normal` सस्ती सेटिंग है।
+Default `full` पर रहता है, जिसके साथ InvokeAI हमेशा चला है, इसलिए अपग्रेड करने से किसी की durability कमज़ोर नहीं होती। इसे अब स्पष्ट रूप से लागू किया जाता है, जो `SQLITE_DEFAULT_WAL_SYNCHRONOUS=1` के साथ compile किए गए असामान्य SQLite build पर इसे और सख्त करता है, जहाँ WAL connections पहले `normal` पर शुरू होते थे। अगर आप भरोसेमंद power वाली machine पर बड़े batches में जनरेट करते हैं, तो `normal` पर commits में कम समय लगता है।
 
-#### Logging
+#### लॉगिंग
 
 कई अलग-अलग log handler destinations उपलब्ध हैं, और सूची देकर कई destinations supported हैं:
 
@@ -361,7 +361,7 @@ http=http://my.server/path/to/logger,method=POST
 - `syslog` - केवल log level और error message, ताकि syslog system time और date जोड़ सके
 - `legacy` - legacy 2.3 InvokeAI releases द्वारा उपयोग किए गए format जैसा एक format।
 
-### Environment Variables
+### एनवायरनमेंट वेरिएबल
 
 सभी सेटिंग्स को variable नाम के आगे `INVOKEAI_` लगाकर
 environment variables से सेट किया जा सकता है। उदाहरण के लिए, `INVOKEAI_HOST`, `host`
@@ -375,7 +375,7 @@ export INVOKEAI_REMOTE_API_TOKENS='[{"url_regex":"modelmarketplace", "token": "1
 
 हम `invokeai.yaml` का उपयोग करने का सुझाव देते हैं, क्योंकि यह अधिक user-friendly है।
 
-### CLI Args
+### CLI आर्ग्युमेंट
 
 सेटिंग्स का एक हिस्सा CLI args से निर्दिष्ट किया जा सकता है:
 
@@ -386,7 +386,7 @@ export INVOKEAI_REMOTE_API_TOKENS='[{"url_regex":"modelmarketplace", "token": "1
 
 इस feature को चालू करने के विवरण के लिए [Low-VRAM mode docs][low-vram] देखें।
 
-### All Settings
+### सभी सेटिंग्स
 
 पूरा सेटिंग्स reference नीचे है। चुनी गई सेटिंग्स के लिए अतिरिक्त स्पष्टीकरण इस पेज पर पहले दिए गए हैं।
 

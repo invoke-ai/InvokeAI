@@ -48,13 +48,15 @@ Sobald v7 auf einer Installation gelaufen ist, hat es die Datenbank aktualisiert
 
 ## Triton-Fehler beim Start
 
-Invoke verwendet Triton nur für [SageAttention](/configuration/optimization/sage-attention/), das ausgeschaltet ist, sofern Sie es nicht aktivieren. Installationen ohne Triton können den Fehler ignorieren: CPU, macOS, AMD unter Windows, Windows on ARM64 und eine manuelle Windows-Installation ohne das Extra `cuda` (einschließlich Installationen mit `--torch-backend=cu126`). Andere NVIDIA-Installationen enthalten Triton (unter Windows das Paket `triton-windows`); dort bedeutet der Fehler, dass Triton defekt ist oder nicht zu PyTorch passt. Reparieren Sie die Installation über den Launcher oder führen Sie den Befehl für die manuelle Installation erneut aus.
+Invoke verwendet Triton nur für [SageAttention](/configuration/optimization/sage-attention/), das ausgeschaltet ist, sofern Sie es nicht aktivieren. Installationen ohne Triton können den Fehler ignorieren: CPU, macOS, AMD unter Windows, Windows auf ARM64 und eine manuelle Windows-Installation ohne das Extra `cuda` (einschließlich Installationen mit `--torch-backend=cu126`). Andere NVIDIA-Installationen enthalten Triton (unter Windows das Paket `triton-windows`); dort bedeutet der Fehler, dass Triton defekt ist oder nicht zu PyTorch passt. Reparieren Sie die Installation über den Launcher oder führen Sie den Befehl für die manuelle Installation erneut aus.
 
-## No ffmpeg exe could be found (Windows on ARM64)
+## ffmpeg unter Windows auf ARM64 nicht gefunden
+
+Die Fehlermeldung lautet „No ffmpeg exe could be found“.
 
 Video-Nodes und Video-Miniaturansichten verwenden `ffmpeg`. Auf allen anderen Plattformen bringt das Paket `imageio-ffmpeg` die Binärdatei mit; für Windows ARM64 gibt es davon keinen Build, daher verwendet Invoke auf ARM64 das `ffmpeg` in Ihrem `PATH`. Installieren Sie eines (ein x64-Build läuft unter der Emulation von Windows) oder lassen Sie die Umgebungsvariable `IMAGEIO_FFMPEG_EXE` auf eine `ffmpeg.exe` zeigen und starten Sie Invoke anschließend neu.
 
-## Das Update schlägt unter Windows on ARM64 mit einem torch- oder `win_amd64`-Fehler fehl
+## Das Update schlägt unter Windows auf ARM64 mit einem torch- oder `win_amd64`-Fehler fehl
 
 Ihre Installation verwendet ein x86_64-Python, das unter der Emulation von Windows läuft. Das richten der Invoke Launcher und `uv` auf ARM64-Windows ein, sofern nicht ausdrücklich der native Interpreter angefordert wird. Python 3.12 meldet auch unter Emulation die physische ARM64-CPU, daher wählt das Installationsprogramm die ARM64-Pakete aus, die ein x86_64-Python nicht installieren kann: Der einzige torch-Build für Windows ARM64 ist der native von NVIDIA. Installieren Sie mit einem nativen ARM64-Python neu, wie in der Anleitung zur [manuellen Installation](../../start-here/manual) beschrieben (fordern Sie `cpython-3.12-windows-aarch64-none` an); Ihre Modelle, Bilder und Ihre Datenbank bleiben, wo sie sind.
 

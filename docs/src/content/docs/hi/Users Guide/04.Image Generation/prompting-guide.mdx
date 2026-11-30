@@ -128,7 +128,7 @@ fox courier crossing a rainy city street, storybook illustration, bold shapes, g
 
 Negative: `photorealistic, dull colors, low detail`
 
-## Prompt templates
+## Prompt टेम्पलेट
 
 Prompt template, prompt text का एक दोबारा उपयोग होने वाला हिस्सा है, जैसे कोई photographic या artistic style, जो आपके लिखे हुए को अपने अंदर लपेट लेता है। **Photography (General)** एक बार लागू करें, और आपका लिखा हर prompt style के शब्द दोबारा लिखे बिना photograph के रूप में भेजा जाता है। Templates **Generate** पैनल में और [**Upscale**](/users-guide/image-generation/upscale/) पैनल के **Detail guidance** में उपलब्ध हैं, जो project का prompt और उसका template साझा करते हैं: एक में लागू किया गया template दूसरे में भी लागू होता है।
 
@@ -171,7 +171,7 @@ a red fox in the snow. photography. f/2.8 macro photo, bokeh, photorealism
 
 <Image src={templateMerged} alt="Merged prompt view: prompt &quot;a red fox in the snow&quot; के बाद Photography (General) template के शब्द, और नीचे template का negative prompt।" width={480} />
 
-### Built-in templates
+### साथ आने वाले टेम्पलेट
 
 InvokeAI सामान्य styles को कवर करने वाले 18 templates के साथ आता है:
 
@@ -210,7 +210,7 @@ Multi-user इंस्टॉलेशन पर, आपके बनाए temp
 
 इमेज का metadata वास्तव में उपयोग किया गया prompt दर्ज करता है, जिसमें template पहले से जुड़ा होता है। यह दर्ज नहीं करता कि कौन-सा template लागू था। जब आप किसी इमेज से prompts recall करते हैं, तो आपको वही जुड़ा हुआ text मिलता है, और आपका मौजूदा लागू template हटा दिया जाता है ताकि style दो बार लागू न हो।
 
-## Dynamic prompts
+## डायनैमिक prompt
 
 Dynamic prompts एक prompt को कई variations में फैलाते हैं। जिन हिस्सों को आप बदलना चाहते हैं उन्हें विकल्पों की सूची के रूप में लिखें, और **Invoke** को एक बार दबाने पर हर variation के लिए एक इमेज जनरेट होती है। ये brainstorming, styles और subjects को explore करने, और एक ही prompt को हाथ से दोबारा लिखे बिना model को परखने के लिए उपयोगी हैं।
 
@@ -275,7 +275,7 @@ Prompts की संख्या 1 से 10,000 तक सेट की जा
   पहले कुछ variations का preview देखें। जब वे उपयोगी लगें, तो बड़े batch के लिए सीमा या iterations की संख्या बढ़ाएँ।
 :::
 
-### Seeds
+### Seed का इस्तेमाल
 
 Default रूप से, एक iteration के भीतर हर variation एक ही seed साझा करता है। क्योंकि इमेज के बीच केवल prompt बदलता है, इससे यह देखना आसान होता है कि हर option क्या करता है।
 
@@ -288,7 +288,7 @@ Default रूप से, एक iteration के भीतर हर variation 
 * **Image metadata।** हर इमेज उस फैलाए गए prompt को दर्ज करती है जिससे वह बनी और अपना seed भी। मूल dynamic prompt और dynamic prompt सेटिंग्स दर्ज नहीं होतीं।
 * **Workflows।** Workflow editor में एक **Dynamic Prompt** node है, और random तथा combinatorial फैलाव के लिए batch generators हैं।
 
-## Wildcards
+## वाइल्डकार्ड
 
 Wildcard values की एक नामित सूची है जिसका उपयोग आप किसी भी prompt में कर सकते हैं। नाम को double underscores के बीच लिखें, और यह अपनी सभी values वाले [dynamic prompt](#dynamic-prompts) group की तरह व्यवहार करता है:
 
@@ -324,6 +324,6 @@ Wildcards आपके account के होते हैं। Multi-user इ�
 
 **Export** आपके सभी wildcards को `wildcards.yaml` (**As YAML**) या `wildcards.json` (**As JSON**) के रूप में, उसी nested format में, डाउनलोड करता है।
 
-## Advanced syntax
+## उन्नत सिंटैक्स
 
 बारीक नियंत्रण के लिए, [Advanced Prompt Syntax](/users-guide/image-generation/advanced-prompt-syntax/) में [attention weighting](/users-guide/image-generation/advanced-prompt-syntax/#attention-weighting) — SD 1.5, SD 2.x और SDXL पर prompt के हिस्सों को अधिक या कम महत्व देना, और prompts को blend करना — और कई options चुनने, options को weight देने, variables और comments के लिए [advanced dynamic prompt syntax](/users-guide/image-generation/advanced-prompt-syntax/#advanced-dynamic-prompt-syntax) शामिल हैं।

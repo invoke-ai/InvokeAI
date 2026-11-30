@@ -62,7 +62,7 @@ InvokeAI password recover नहीं कर सकता। अगर आप �
 - **Native install.** `invokeai.yaml` में `host: 127.0.0.1` सेट करें। Server process का `INVOKEAI_HOST` environment variable प्राथमिकता लेता है, इसलिए अपने launcher या service environment में इसे unset करें या `127.0.0.1` पर सेट करें। शुरू करने के बाद, अपने port के लिए listening socket जाँचें। उदाहरण के लिए, Linux पर `ss -ltn 'sport = :9090'` चलाएँ, macOS पर `lsof -nP -iTCP:9090 -sTCP:LISTEN` चलाएँ, या Windows पर `Get-NetTCPConnection -LocalPort 9090 -State Listen` चलाएँ। Local address सिर्फ़ loopback होना चाहिए (`127.0.0.1` या `::1`)। Wildcard या LAN address network connections स्वीकार करता है।
 - **Docker.** Container के अंदर listener को `0.0.0.0` पर छोड़ दें। दी गई Compose फ़ाइल के साथ, `.env` में `HOST_INVOKEAI_IP=127.0.0.1` सेट करें। पुरानी Compose फ़ाइलों के लिए, port mapping को ही `127.0.0.1:9090:9090` पर सेट करें। `docker run` के साथ, `--publish 127.0.0.1:9090:9090` इस्तेमाल करें। अविश्वसनीय containers को उसी Docker network से दूर रखें। शुरू करने के बाद, host पर `docker port <container> 9090/tcp` चलाएँ और पुष्टि करें कि प्रकाशित address `127.0.0.1:9090` है। इन जाँचों में अपना configured port इस्तेमाल करें।
 
-### Single-user mode
+### एक user का मोड
 
 Sign-in disable करने से पहले, बाहरी routes को अलग करें और sign-in चालू रहते हुए [सिर्फ़-local access जाँचें](#verify-local-only-access)। Single-user mode में हर visitor के पास पूरा administrator नियंत्रण होता है। `invokeai.yaml` में `multiuser: false` सेट करें या container environment में `INVOKEAI_MULTIUSER=false` सेट करें। उसी network configuration के साथ रीस्टार्ट करें। जिन browsers में InvokeAI खुला था, उन्हें hard refresh की ज़रूरत हो सकती है।
 
@@ -306,7 +306,7 @@ Examples:
 
 | Mode | क्रम |
 | --- | --- |
-| `round_robin` (default) | Users बारी-बारी से: अगला job उस user का आता है जिसे सबसे पहले serve किया गया था। Priority हर user के अपने jobs का क्रम तय करती है लेकिन कभी किसी दूसरे user की बारी नहीं लाँघती, इसलिए एक बड़ा batch बाकी सबको नहीं रोक सकता। |
+| `round_robin` (default) | हर user को बारी-बारी से मौका मिलता है। अगला job उस user का होता है जिसकी पिछली बारी को सबसे ज़्यादा समय हो चुका है। Priority हर user के अपने jobs का क्रम तय करती है लेकिन कभी किसी दूसरे user की बारी नहीं लाँघती, इसलिए एक बड़ा batch बाकी सबको नहीं रोक सकता। |
 | `FIFO` | सबसे ऊँची priority पहले, फिर सबसे पुराना। अगले user के jobs शुरू होने से पहले एक बड़ा batch अंत तक चलता है। |
 
 ```yaml
@@ -330,11 +330,11 @@ Administrator के रूप में, queue सबके jobs पूरे �
 | [Node filesystem access](#node-filesystem-access) | फ़ाइलें पढ़ने या लिखने वाले nodes आपकी तय की गई डायरेक्टरियों के अंदर रहते हैं। **Prompts from File** सिर्फ़ administrators के लिए है। |
 | [HTTPS और internet access](#https-and-internet-access) | `localhost` से आगे HTTPS इस्तेमाल करें। InvokeAI को internet पर खोलने की जगह VPN को प्राथमिकता दें। |
 
-### Passwords
+### पासवर्ड
 
 कम से कम 8 characters, जिनमें एक uppercase letter, एक lowercase letter और एक digit हो, अनिवार्य करने के लिए `strict_password_checking: true` सेट करें। यह default रूप से बंद है: तब कोई भी गैर-खाली password स्वीकार किया जाता है, और सेटअप, user और account forms उसकी मज़बूती weak, moderate या strong के रूप में दिखाते हैं। Command-line tools को हमेशा मज़बूत रूप चाहिए। Passwords bcrypt hashes के रूप में सहेजे जाते हैं। Users अपना password **Account settings** के तहत बदलते हैं, जो मौजूदा password माँगता है।
 
-### Sessions
+### सेशन
 
 Sign-in user के आखिरी बदलाव से 24 घंटे तक चलता है, या **Keep me signed in for a week** के साथ 7 दिन। Session browser में रखा गया एक signed token (JWT) है। कुछ बदलने वाला हर action इसे renew करता है; सिर्फ़ browse करने से नहीं।
 
@@ -361,7 +361,7 @@ Sign out करने से token उस browser से हट जाता ह
 
 </details>
 
-### Signing key
+### हस्ताक्षर की key
 
 Tokens database में सहेजी गई एक random key से signed होते हैं, `app_settings` table की `jwt_secret` row में, इसलिए database की copy वाला कोई भी व्यक्ति किसी भी user के रूप में sign in कर सकता है। Database backups को passwords की तरह सुरक्षित रखें।
 
@@ -452,7 +452,7 @@ Proxy उसी मशीन पर होने पर, InvokeAI का default
 InvokeAI का कोई security audit नहीं हुआ है और इसमें कोई login rate limiting या lockout नहीं है। VPN को प्राथमिकता दें। अगर आपको इसे खोलना ही है, तो आप ऐसा अपने जोखिम पर करते हैं: इसे HTTPS पर serve करें, access को विश्वसनीय networks और addresses तक सीमित करें, और proxy पर `POST /api/v1/auth/login` को rate-limit करें। Router और firewall सेटअप इस गाइड के दायरे से बाहर है।
 :::
 
-## Backups
+## बैकअप
 
 InvokeAI बंद करें और तब तक बंद रखें जब तक database और फ़ाइलें दोनों का backup न हो जाए। इससे account और project records उन फ़ाइलों के साथ तालमेल में रहते हैं जिनका वे reference देते हैं।
 

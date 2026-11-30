@@ -15,7 +15,7 @@ text prompting के साथ-साथ 9 तक reference इमेज और
 वीडियो को सपोर्ट करता है। Reference वीडियो का उपयोग जनरेट किए गए
 media के वीडियो, audio, या वीडियो और audio दोनों को guide करने के लिए किया जा सकता है।
 
-### H3 Models
+### H3 के models
 
 MiniMax H3 दो task transformers के रूप में आता है जो बाकी हर component साझा करते हैं। **FL2VA** — *first/last-frame to video with audio* — text-to-video, first frame, last frame, दोनों, और extend को कवर करता है। **Ref2VA** — *reference to video with audio* — एक नई clip को **reference media** पर condition करता है: 3 तक वीडियो और 9 तक इमेज, आपके चुने हुए क्रम में (क्रम परिणाम को बदलता है)। दोनों में से किसी के भी हर जनरेशन में एक **साथ में जनरेट किया गया stereo soundtrack** शामिल होता है, जो MP4 में AAC के रूप में mux किया जाता है।
 
@@ -65,7 +65,7 @@ MiniMax H3 दो task transformers के रूप में आता है 
 
 Hybrid community से अपनाया गया एक प्रयोग है — नीचे आभार देखें। Defaults के साथ शुरुआती renders उन artifacts से मुक्त थे जो अकेले Ref2VA ने बनाए थे, लेकिन इसे एक निश्चित सुधार मानने के बजाय अपने परिणामों के आधार पर परखें।
 
-#### Ref2VA Prompt Enhancement
+#### Ref2VA के लिए prompt सुधारना
 
 FL2VA के विपरीत, Ref2VA को एक [विशिष्ट structured prompt
 format](https://app.artificialstudio.ai/articles/prompts-for-minimax-h3-examples-tutorial) के साथ train किया गया था।
@@ -109,4 +109,3 @@ MiniMax H3 **MiniMax H3 Community License** के अंतर्गत वि�
 :::
 
 ---
-

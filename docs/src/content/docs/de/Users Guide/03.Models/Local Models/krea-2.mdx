@@ -150,7 +150,7 @@ Regionale Referenzbilder werden nicht unterstützt.
 
 :::caution[Speicherbedarf von regionalem Prompting]
 Regionales Prompting erstellt eine dichte boolesche Attention-Maske, deren Speicherbedarf quadratisch mit der Gesamtzahl der
-Text- und Bild-Tokens wächst. Invoke reserviert Speicher für beibehaltene Masken, Arbeitsspeicher für deren Aufbau und den
+Text- und Bild-Tokens wächst. Invoke reserviert Speicher für beibehaltene Masken, VRAM für deren Aufbau und den
 Additive-Attention-Bias in dtype-Größe, den SDPA erzeugt. Ob ein Fused Kernel (cuDNN oder memory-efficient) eine
 dichte Maske akzeptiert, hängt weiterhin von GPU, PyTorch-Build, dtype und Sequenzform ab. Wenn kein Fused Kernel
 verfügbar ist, greift PyTorch auf Math-Attention zurück, die deutlich mehr VRAM verbrauchen und einen

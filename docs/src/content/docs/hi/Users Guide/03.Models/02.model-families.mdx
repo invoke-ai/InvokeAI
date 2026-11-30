@@ -62,7 +62,7 @@ model के detail view में **Convert to diffusers** action से Diffus
 बदलने पर single file की जगह एक बराबर Diffusers फ़ोल्डर आ जाता है। बदलना
 वैकल्पिक है: InvokeAI, single-file checkpoint को सीधे चलाता है।
 
-## Submodels
+## उप-मॉडल
 
 जिसे हम "एक model" कहते हैं, वह असल में कई साथ काम करने वाले
 networks की एक pipeline है, जिन्हें submodels या components कहा जाता है। Prompt को
@@ -82,7 +82,7 @@ encoder का, इसलिए एक डाउनलोड दोनों क
 
 | Component | यह क्या करता है |
 |---|---|
-| **Denoiser** (UNet या transformer) | Model का केंद्र और अब तक का सबसे बड़ा हिस्सा। हर step पर, encode किए गए prompt के निर्देश से, यह अनुमान लगाता है कि latent इमेज से noise कैसे हटाया जाए। पुराने models (SD 1.x, SDXL) एक convolutional **UNet** का उपयोग करते हैं; नए models एक **diffusion transformer** (DiT) का। कुछ models दो का उपयोग करते हैं: Wan 2.2 A14B models बीच में high-noise expert से low-noise expert को काम सौंप देते हैं, और Ideogram 4 एक conditional और एक unconditional transformer को साथ-साथ चलाता है। |
+| **Denoiser** (UNet या transformer) | Model का मुख्य हिस्सा, जो बाकी सभी हिस्सों से कहीं बड़ा है। हर step पर, encode किए गए prompt के निर्देश से, यह अनुमान लगाता है कि latent इमेज से noise कैसे हटाया जाए। पुराने models (SD 1.x, SDXL) एक convolutional **UNet** का उपयोग करते हैं; नए models एक **diffusion transformer** (DiT) का। कुछ models दो का उपयोग करते हैं: Wan 2.2 A14B models बीच में high-noise expert से low-noise expert को काम सौंप देते हैं, और Ideogram 4 एक conditional और एक unconditional transformer को साथ-साथ चलाता है। |
 | **VAE** (variational autoencoder) | Pixels और latents के बीच अनुवाद करता है। Encoder वाला आधा हिस्सा input इमेज (image-to-image, inpainting या वीडियो के पहले frame के लिए) को latents में compress करता है; decoder वाला आधा हिस्सा तैयार latents को वापस pixels में बदलता है। अलग VAE से color और बारीक detail बदल सकते हैं। |
 | **Tokenizer** | Prompt को tokens में बाँटता है, यानी शब्दों के वे टुकड़े जिन्हें text encoder समझता है। यह neural network के बजाय एक छोटी vocabulary फ़ाइल है, और हमेशा अपने text encoder के साथ आता है। |
 | **Text encoder** | Tokens को embeddings में बदलता है जो denoiser को बताते हैं कि क्या बनाना है। पुराने models CLIP का उपयोग करते हैं; नए models T5, Qwen3, Mistral या Gemma जैसे बड़े language models का, जो लंबे, विस्तृत prompts को कहीं बेहतर समझते हैं। ये denoiser जितने बड़े हो सकते हैं, और कई families आपको इन्हें अलग से इंस्टॉल की गई quantized फ़ाइल से चलाने देती हैं। SDXL और FLUX.1 दो encoders को जोड़ते हैं। |
@@ -93,7 +93,7 @@ encoder का, इसलिए एक डाउनलोड दोनों क
 | **Connectors** | सिर्फ़ LTX-2। एक छोटा network जो Gemma text encoder के output को, जो हर layer से लिया जाता है, उस रूप में ढालता है जिसकी LTX-2 transformer अपेक्षा करता है। |
 | **Latent upsampler** | सिर्फ़ LTX-2। Two-stage जनरेशन के दो passes के बीच latent वीडियो को बड़ा करता है, ताकि दूसरा pass ऊँचे resolution पर निखार सके। |
 
-## Model Families
+## Model परिवार
 
 हर main model किसी family का होता है, जिसे उसका **base** या
 architecture भी कहा जाता है। Family तय करती है कि कौन-से components, LoRAs,

@@ -6,19 +6,6 @@ lastUpdated: 2026-11-20
 import { LinkCard, Tabs, TabItem, Steps } from '@astrojs/starlight/components'
 import SystemRequirementsLink from '@components/SystemRequirmentsLink.astro'
 
-export const alternateLaunchers = [
-  {
-    title: 'Stability Matrix',
-    description: 'Get the latest version of Stability Matrix for your platform.',
-    href: 'https://github.com/LykosAI/StabilityMatrix'
-  },
-  {
-    title: 'LynxHub',
-    description: 'Get the latest version of LynxHub for your platform.',
-    href: 'https://github.com/KindaBrazy/LynxHub'
-  },
-]
-
 <SystemRequirementsLink />
 
 ## Invoke Launcher
@@ -78,13 +65,17 @@ Cuando el Launcher detecta una actualización de Invoke, verás una pequeña ale
   Las instalaciones hechas con lanzadores alternativos no las gestiona Invoke, así que no podemos garantizar que funcionen correctamente. Si quieres una experiencia más estable, te recomendamos usar el [Invoke Launcher oficial](#invoke-launcher).
 :::
 
-{alternateLaunchers.map(({title, description, href}) => (
-  <LinkCard
-    title={title}
-    description={description}
-    href={href}
-  />
-))}
+<LinkCard
+  title="Stability Matrix"
+  description="Descarga la última versión de Stability Matrix para tu plataforma."
+  href="https://github.com/LykosAI/StabilityMatrix"
+/>
+
+<LinkCard
+  title="LynxHub"
+  description="Descarga la última versión de LynxHub para tu plataforma."
+  href="https://github.com/KindaBrazy/LynxHub"
+/>
 
 [Download for Windows]: https://github.com/invoke-ai/launcher/releases/latest/download/Invoke.Community.Edition.Setup.latest.exe
 [Download for MacOS]: https://github.com/invoke-ai/launcher/releases/latest/download/Invoke.Community.Edition-latest-arm64.dmg

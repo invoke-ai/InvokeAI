@@ -4,7 +4,7 @@ description: Wie die Invoke-Workbench aufgebaut ist, wie Sie Panels in den Seite
 lastUpdated: 2026-10-30
 ---
 
-import WorkbenchLayout from './assets/workbench-layout.svg';
+import WorkbenchLayout from '@components/WorkbenchLayout.astro';
 
 Das Hauptfenster von Invoke, die **Workbench**, besteht aus Panels, die Sie passend zur jeweiligen Aufgabe anordnen können. Legen Sie Werkzeuge, die Sie gemeinsam verwenden, nebeneinander, verschieben Sie die Galerie auf die Seite, die Ihnen lieber ist, lassen Sie die Vorschau über dem Canvas schweben und speichern Sie das Ergebnis als **Layout-Preset**, um mit einem Klick dorthin zurückzukehren.
 
@@ -23,7 +23,7 @@ Fahren Sie mit der Maus über einen nummerierten Kreis oder tippen Sie auf einem
 | 1 | **App-Menü** | Links zum Launchpad, zu **Settings** und zur Befehlspalette, dann Projects, Model Manager, Fonts, Queue, **Widgets…** und Hilfe. Die Suchschaltfläche neben dem Projektumschalter öffnet ebenfalls die Befehlspalette. |
 | 2 | **Projektumschalter** | Zeigt das aktive Projekt an und wechselt zwischen Projekten. Siehe [Mit Projekten arbeiten](/users-guide/projects/introduction/). |
 | 3 | **Tabs der Layout-Presets** | Ein Tab pro gespeichertem Layout. Ein Punkt am Symbol eines Tabs bedeutet, dass dieses Layout in diesem Projekt ungespeicherte Änderungen hat; der Pfeil des aktiven Tabs öffnet das Preset-Menü. Gibt es mehr Tabs, als Platz haben, wird die Zeile am Rand ausgeblendet, und ein Pfeil scrollt zu den übrigen. |
-| 4 | **Als neues Preset speichern** | Speichert die aktuelle Anordnung als neues Preset. |
+| 4 | **Save as new preset** | Speichert die aktuelle Anordnung als neues Preset. |
 | 5 | **Invoke-Steuerung** | Die Anzahl der Iterationen und die Schaltfläche **Invoke**. Ihre Karte, die beim Darüberfahren erscheint, legt die Route fest: woher die Einstellungen kommen und wohin die Ergebnisse gehen. Siehe [Wenn Invoke blockiert ist](#when-invoke-is-blocked). |
 | 6 | **Seitenleisten** | Ein Streifen mit Symbolen an jedem Rand des Fensters, ein Symbol pro Panel auf dieser Seite. |
 | 7 | **Seitenleistenmenü (…)** | Fügt einer Seitenleiste Panels hinzu oder entfernt sie. **Widgets…** am unteren Ende listet alle Panels auf. |

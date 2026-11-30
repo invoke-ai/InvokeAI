@@ -196,7 +196,7 @@ item दूसरे preparation node और `Iterate` को input देता
 व्यवस्थाएँ, जैसे sibling आंतरिक `Iterate` nodes या `For` body को input देने वाला एक स्वतंत्र बाहरी `Iterate`,
 supported नहीं हैं।
 
-## Nested For Loops
+## For loops के अंदर For loops
 
 एक `For` में दूसरा `For` हो सकता है। बाहरी loop के अपना मौजूदा item लौटाने से पहले आंतरिक loop का पूरा होना ज़रूरी है:
 
@@ -225,7 +225,7 @@ state अपने आप बाहरी loop की state नहीं बन�
 जब loop को मौजूदा item के बाद रुकना हो, तो `ForReturn.continue_condition` को `False` पर सेट करें। पूरे हुए iterations के
 परिणाम और state सामान्य अंतिम outputs के माध्यम से उपलब्ध रहते हैं।
 
-## If Branch Execution
+## If की शाखाएँ कब चलती हैं
 
 `If` अपनी चुनी गई branch की value लौटाता है। अधिकांश workflows में, इसकी condition resolve होने के बाद, execution
 engine दोनों branch paths को स्वीकार करता है लेकिन केवल चुनी गई branch की value को `If` से जोड़ता है। दूसरे path का काम
@@ -249,7 +249,7 @@ source एक `Iterate` को input देता है; इसका `item` �
 `Collect.item` का एकमात्र input है। अतिरिक्त nodes या edges `If` को eager बना देते हैं। Errors या cancellation भी workflow को जल्दी रोक सकते हैं, इसलिए eager
 execution यह गारंटी नहीं देता कि हर node पूरा होगा।
 
-## Collection Type Checks
+## Collection के type की जाँच
 
 Workflow चलने से पहले, InvokeAI `Collect`, `Iterate`, और जुड़े हुए `If` nodes से होकर जाने वाले item types की जाँच करता है।
 एक साथ collect किए गए `int` और `float` का साझा item type `float` है, इसलिए iterator consumer को

@@ -73,7 +73,7 @@ torchao exports नहीं हैं, MiniMax H3 के GGUF builds, और Mi
   और VACE की single files और GGUFs Wan 2.2 के रूप में नहीं पहचाने जाते और unknown models के रूप में इंस्टॉल होते हैं; Wan 2.1 Diffusers
   फ़ोल्डर भी पहचाना नहीं जाता और सपोर्टेड नहीं है।
 
-## Text encoders
+## टेक्स्ट एन्कोडर
 
 | Encoder | किसके द्वारा इस्तेमाल | फ़ोल्डर | Single file (bf16) | fp8 scaled | int8 | nvfp4 | GGUF | SDNQ |
 |---|---|---|---|---|---|---|---|---|
@@ -198,7 +198,7 @@ Quantized VAE फ़ाइलें (fp8, int8, nvfp4) सपोर्टेड 
 Qwen-Image-2.1, Wan, Anima और Ideogram 4 VAEs लोड होते समय संदेश के साथ विफल होते हैं। FLUX.1 और SD 1.x / SDXL single-file VAEs
 जाँच नहीं करते, इसलिए वहाँ quantized फ़ाइल अस्पष्ट error के साथ विफल होती है या गलत decode करती है।
 
-## Preview decoders (Tiny AutoEncoders)
+## Preview डिकोडर (Tiny AutoEncoders)
 
 Tiny AutoEncoders [live denoising previews](/users-guide/image-generation/advanced-topics/tiny-autoencoder-previews/)
 render करते हैं और कुछ नहीं। हर एक single file है, `.safetensors`, `.pth` या `.pt`।

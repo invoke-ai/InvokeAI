@@ -16,7 +16,7 @@ pixel-identical नहीं होती — composition details वैसे �
 के 48 इमेज pairs की एक blind side-by-side तुलना में, किसी भी pair को SageAttention के साथ बदतर नहीं आँका गया;
 वीडियो models को picture में बदलावों और frame-to-frame flicker के लिए PyTorch के attention के साथ जाँचा गया।
 
-## Supported models
+## समर्थित models
 
 SageAttention हर model family के लिए तब enable होता है जब उस family को इसके साथ माप लिया गया हो। बाकी सभी models PyTorch का
 attention बनाए रखते हैं।
@@ -138,7 +138,7 @@ Diffusers के `DIFFUSERS_ATTN_BACKEND` के ज़रिए, या कि�
 `torch.nn.attention.sdpa_kernel` से PyTorch kernel को pin करने से SageAttention नहीं रुकता; PyTorch के अपने
 kernels मापने के लिए `attention_backend: auto` सेट करें।
 
-## Notes
+## ध्यान देने वाली बातें
 
 - **पहली जनरेशन थोड़ी देर रुकती है।** SageAttention पहली बार इस्तेमाल पर कुछ Triton kernels compile करता है, RTX 4090 पर
   लगभग दो seconds; उसके बाद वे disk पर cached रहते हैं।

@@ -145,4 +145,3 @@ Dynamische Prompts erkennen drei Kommentarzeichen und lassen den Kommentar aus d
 Es gibt keine Möglichkeit, diese Zeichen zu maskieren. `#` macht jeden Prompt zu einem dynamischen Prompt, daher generiert `wall painted #ff0000` den Prompt `wall painted`; `//` und `/* */` wirken nur in einem Prompt, der aus anderen Gründen dynamisch ist, etwa weil er `{red|blue}` enthält. Wenn ein Zeichen Text verwerfen wird, erscheint unter dem Prompt eine Warnung mit einer Schaltfläche **Turn off dynamic prompts**.
 
 Um diese Zeichen als gewöhnlichen Text zu behalten, schalten Sie dynamische Prompts aus: Deaktivieren Sie **Use dynamic prompts** oben im Popover **Dynamic**. Der Prompt wird dann genau so verwendet, wie er eingegeben wurde, mit geschweiften Klammern, `__wildcards__` und Kommentarzeichen. Die Einstellung gehört zum Projekt, und **Dynamic** zeigt **Off** an, solange sie ausgeschaltet ist.
-

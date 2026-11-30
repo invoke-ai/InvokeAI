@@ -20,13 +20,13 @@ weights में अलग हैं:
 Canvas पर (image-to-image, inpainting, outpainting और [regional guidance](#layout-with-canvas-regions))
 और workflow editor में काम करता है, और यह [PiD](/users-guide/image-generation/advanced-topics/pid-decode/) से decode कर सकता है।
 
-## License
+## लाइसेंस
 
 MOSS-Image Base और SFT, bundled Qwen3.5 9B text encoder और VAE समेत, **Apache 2.0** के तहत release किए गए हैं, जो commercial उपयोग की अनुमति देता है। कोई भी डाउनलोड gated नहीं है।
 
 यह एक सारांश है, कानूनी सलाह नहीं। किसी model को commercially इस्तेमाल करने से पहले model के HuggingFace पेज पर पूरा license पढ़ें।
 
-## Hardware
+## हार्डवेयर
 
 [System Requirements](/start-here/system-requirements/) table देखें। अंदाज़े के लिए, RTX 4090 पर
 bf16 में मापा गया:
@@ -102,7 +102,7 @@ MOSS-Image को तीन components चाहिए:
   `moss-image-vae.safetensors`); यह FLUX.2 base के अंतर्गत इंस्टॉल होता है। कोई भी दूसरा FLUX.2 VAE भी काम करता है,
   उदाहरण के लिए **FLUX.2 VAE** starter model।
 
-### Transformer formats
+### Transformer के फ़ॉर्मैट
 
 Single-file transformer इन रूपों में आता है; फ़ाइल का नाम नहीं, बल्कि model type तय करता है कि वह कैसे लोड होगा।
 
@@ -155,7 +155,7 @@ MOSS-Image model चुनने पर ये defaults लागू होत�
 - **Resolution**: width और height 16 के multiples होने चाहिए। OpenMOSS 1, 1.5 या 2 megapixels की सलाह देता है,
   किसी भी aspect ratio में; model 0.25 megapixels (512×512) से 4 megapixels तक extrapolate करता है।
 
-### Skip layers
+### Layers छोड़ना
 
 Render सेक्शन में **Skip layers (negative branch)** उन transformer blocks को सूचीबद्ध करता है जिन्हें negative-prompt
 pass छोड़ देता है, `0` से `41` तक comma से अलग किए गए numbers के रूप में। Default `22` है, जो OpenMOSS की
@@ -165,7 +165,7 @@ pass छोड़ देता है, `0` से `41` तक comma से अ�
 
 यह सेटिंग इमेज के metadata में सेव होती है। **Recall All** और **Remix Image** इसे restore करते हैं।
 
-## Prompting
+## Prompt लिखना
 
 MOSS-Image natural language, tag sequences और JSON layouts पढ़ता है, और आप इन्हें एक ही prompt में मिला सकते हैं।
 
@@ -178,7 +178,7 @@ MOSS-Image natural language, tag sequences और JSON layouts पढ़ता �
 - **लंबाई**: एक prompt 4096 tokens तक लंबा हो सकता है। इससे लंबा prompt अंत में काट दिया जाता है, जैसा OpenMOSS की
   pipeline में होता है, और server log यह बताता है।
 
-### JSON layouts
+### JSON में लेआउट
 
 MOSS-Image वर्णित elements को इमेज के regions में भी रख सकता है। OpenMOSS द्वारा परिभाषित format में एक JSON layout को prompt
 field में पेस्ट करें; OpenMOSS इसे experimental कहता है। 1024×1024 इमेज के लिए:
@@ -332,7 +332,7 @@ weights में merge होने के बजाय उनके साथ-
 - InvokeAI के एक पुराने version ने MOSS-Image LoRAs को Z-Image LoRAs या unknown models के रूप में register किया था। Model Manager में
   एक चुनें और **Re-identify model** इस्तेमाल करें।
 
-## Upscaling
+## अपस्केलिंग
 
 [Upscale panel](/users-guide/image-generation/upscale/) MOSS-Image के साथ refine करता है, enabled LoRAs समेत। इसका
 MOSS-Image टैब उन components और defaults को सूचीबद्ध करता है जिन्हें detail pass इस्तेमाल करता है।
@@ -343,7 +343,7 @@ MOSS-Image टैब उन components और defaults को सूचीबद
 - ControlNet, reference इमेज और seamless tiling उपलब्ध नहीं हैं।
 - Regional guidance एक layout में boxes रखता है; इसमें regional negative prompts या regional reference इमेज नहीं हैं।
 
-## Workflow nodes
+## Workflow के nodes
 
 | Node                              | उद्देश्य                                                                    |
 | --------------------------------- | -------------------------------------------------------------------------- |

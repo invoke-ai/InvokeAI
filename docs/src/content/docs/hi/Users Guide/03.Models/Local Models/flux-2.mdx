@@ -26,7 +26,7 @@ repository के नाम से अलग पहचानता है: ज�
 Base models को 28 steps चाहिए, distilled को 4।
 :::
 
-## License
+## लाइसेंस
 
 | Model | License | Commercial इस्तेमाल | Gated |
 |---|---|---|---|
@@ -38,7 +38,7 @@ Qwen3 और Mistral text encoders Apache 2.0 हैं। FLUX.2 [dev] ControlN
 
 यह एक सारांश है, कानूनी सलाह नहीं। किसी model का commercial इस्तेमाल करने से पहले उसके HuggingFace पेज पर पूरा license पढ़ें।
 
-## Hardware
+## हार्डवेयर
 
 [System Requirements](/start-here/system-requirements/) table देखें:
 
@@ -82,7 +82,7 @@ FLUX.2 pipeline से भी अपने-आप ले लेता है, �
   SDNQ [dev] इंस्टॉल अपनी कोई pipeline नहीं है: उसे standalone VAE और Mistral encoder चाहिए, या ऊपर बताई गई Diffusers
   pipeline।
 
-### Klein starter models
+### Klein के शुरुआती models
 
 | Starter model | Format | Size |
 | --- | --- | --- |
@@ -107,7 +107,7 @@ roles इंस्टॉल या Re-identify के समय दर्ज ह
 जब आप FP8 checkpoint इंस्टॉल करते हैं, तो उसके लिए FP8 Storage अपने-आप चालू हो जाता है, जो फ़ाइल के
 fp8 weights को फैलाने की जगह वैसे ही रखता है।
 
-### FLUX.2 [dev] starter models
+### FLUX.2 [dev] के शुरुआती models
 
 | Starter model | Format | Size |
 | --- | --- | --- |
@@ -228,14 +228,14 @@ FP8 storage सहित) माँगता है। Packed modules और GGU
 warning के साथ छोड़ दिया जाता है और adapter की बाकी सपोर्टेड layers फिर भी लागू होती हैं। Fused input-axis group लागू करने के लिए
 सामान्य floating-point Q/K/V weights इस्तेमाल करें।
 
-## PiD super-resolution decode
+## PiD से सुपर-रिज़ॉल्यूशन डिकोडिंग
 
 FLUX.2 Klein latents को 4× super-resolved इमेज के लिए PiD decoder से decode किया जा सकता है। *PiD Decoder
 FLUX.2 (2K)*, *PiD Decoder FLUX.2 (2K to 4K)* या नया *PiD 1.5 Decoder FLUX.2 (2K to 4K)* (int8 build के रूप में भी)
 इंस्टॉल करें; [PiD Super-Resolution
 Decode](/users-guide/image-generation/advanced-topics/pid-decode/) देखें।
 
-## Workflow nodes
+## Workflow के nodes
 
 | Node | उद्देश्य |
 | --- | --- |

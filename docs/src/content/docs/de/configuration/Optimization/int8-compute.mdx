@@ -105,7 +105,7 @@ welchen Pfad die Schicht nimmt. DoRA-Patches funktionieren ebenfalls, mit oder o
 <details>
 <summary>Speicher</summary>
 
-Einmal abgestimmt, benötigen die Kernel nie mehr Arbeitsspeicher, als der Standardpfad bereits für das Entpacken einer Schicht reserviert:
+Einmal abgestimmt, benötigen die Kernel nie mehr VRAM, als der Standardpfad bereits für das Entpacken einer Schicht reserviert:
 Sie quantisieren die Eingabe in Abschnitten von höchstens der doppelten Ausgabebreite der Schicht und kopieren eine Schicht, die sich noch im System-RAM befindet, als int8 auf die
 GPU, mit der halben Größe des entpackten Gewichts. Der erste Aufruf für jede Schichtform und jeden Token-Anzahl-Bereich kann
 kurzzeitig etwas mehr benötigen: Die Abstimmung verwendet einen Puffer in der Größe des L2-Caches der GPU (72MB auf einer RTX 4090), und die anschließende Prüfung

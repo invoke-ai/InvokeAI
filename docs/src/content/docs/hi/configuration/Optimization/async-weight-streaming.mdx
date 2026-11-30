@@ -79,7 +79,7 @@ Stream होने वाली पहली layer हर GPU के लिए 
 async_weight_streaming: weights in RAM stream to cuda:0 asynchronously.
 ```
 
-## Memory
+## मेमोरी
 
 - **VRAM।** जिन copies तक GPU अभी नहीं पहुँचा है, वे लगभग 384MB तक VRAM लेती हैं। Invoke इस सेटिंग के चालू रहते आंशिक रूप से
   लोड होने वाले model के लिए इतनी जगह खाली रखता है (stream करने के लिए कम layers वाले model के लिए कम), इसलिए model का

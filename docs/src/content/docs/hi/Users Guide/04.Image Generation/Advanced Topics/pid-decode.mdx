@@ -15,7 +15,7 @@ import { Steps, Aside, Tabs, TabItem } from '@astrojs/starlight/components'
 **Generate** टैब में और **Canvas** पर, PiD किसी जनरेशन के VAE decode step की जगह लेता है — आप इसे जनरेट करने से *पहले* चालू करते हैं, यह तैयार इमेज पर लागू नहीं होता। किसी मौजूदा इमेज पर PiD चलाने के लिए, Workflow editor में अलग **PiD Upscale (4x)** node का उपयोग करें ([नीचे देखें](#running-pid-on-an-existing-image))।
 </Aside>
 
-## Supported models
+## समर्थित models
 
 PiD इन base models के साथ काम करता है:
 
@@ -85,7 +85,7 @@ Workflow editor में, हर base का अपना PiD decode node ह�
 यह node एक **prototype** है और दोनों दिशाओं में केवल FLUX के लिए है: इसे FLUX.1 VAE चाहिए (जिसका Z-Image भी उपयोग करता है; किसी दूसरे परिवार का VAE अस्वीकार किया जाता है) और एक FLUX PiD decoder। क्योंकि input जनरेट करने वाले model का अपना latent न होकर एक साधारण इमेज है, इसलिए परिणाम decode के रूप में उपयोग किए गए PiD की तुलना में कम सटीक होते हैं।
 </Aside>
 
-## Tips और सीमाएँ
+## सुझाव और सीमाएँ
 
 सीमित VRAM वाले GPUs पर, `invokeai.yaml` में experimental PiD memory optimizations चालू करें, फिर InvokeAI को रीस्टार्ट करें:
 

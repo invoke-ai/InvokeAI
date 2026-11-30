@@ -68,7 +68,7 @@ T5 encoder, ComfyUI द्वारा इस्तेमाल की जान
 CLIP encoders भी ComfyUI द्वारा इस्तेमाल की जाने वाली single files, `clip_l` और `clip_g`, हो सकते हैं; Diffusers
 model के साथ, SD 3 तब भी main model के tokenizers से ही tokenize करता है।
 
-### GGUF transformers
+### GGUF फ़ॉर्मैट में transformer
 
 SD3.5 Medium, Large और Large Turbo के quantized GGUF builds किसी भी दूसरी model फ़ाइल की तरह इंस्टॉल होते हैं:
 उनका URL या path, Model Manager में पेस्ट करें। दो तरह के builds लोड होते हैं:
@@ -161,7 +161,7 @@ Manager में चुनें और इसे ठीक करने के
 किसी SD 3 module से मेल नहीं खाते, या कोई अधूरा layer), तो Re-identify कारण बताता है और model जैसा था वैसा ही रहता है; उसे हटा दें
 या सुधारी गई फ़ाइल इंस्टॉल करें।
 
-## PiD super-resolution decode
+## PiD से सुपर-रिज़ॉल्यूशन डिकोडिंग
 
 SD3, **PiD** decoding के साथ काम करता है। PiD, VAE decode की जगह 4× super-resolving pixel diffusion
 pass का उपयोग करता है। दो decoders starter models के रूप में उपलब्ध हैं: **PiD Decoder SD3 (2K)** और **PiD Decoder SD3

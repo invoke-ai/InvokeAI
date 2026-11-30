@@ -14,7 +14,7 @@ Hugging Face diffusers pipelines, और जनरेशन के दौरा�
 GGUF, int8, FP8 और दूसरे formats से इसकी तुलना
 [format comparison](/configuration/optimization/memory-options/#format-comparison) में है।
 
-## Supported models
+## समर्थित models
 
 | Model | Formats | Starter model | Download | Inference पर लगभग VRAM | तुलना के लिए BF16 |
 | --- | --- | --- | --- | --- | --- |
@@ -113,7 +113,7 @@ LoRAs quantized weights के साथ-साथ चलते हैं: Invok
 अगर 4-bit model पर कई LoRAs stack करने से quality बिगड़ती है, तो उनके weights कम करें: 4-bit base पहले से ही accumulated changes के लिए
 कुछ headroom इस्तेमाल कर लेता है।
 
-## Quality
+## गुणवत्ता
 
 - **Dynamic exports** (`Disty0/FLUX.2-klein-{4B,9B}-SDNQ-4bit-dynamic…`) किसी layer को uint4 से int5 पर ले जाते हैं जब उसकी
   quantization error एक per-group budget से ज़्यादा होती है। इससे सबसे संवेदनशील attention projections int5 पर रहते हैं, और ज़्यादातर prompts के लिए
@@ -135,7 +135,7 @@ SVD correction लेता है।
 int8 builds भी वहाँ समा जाते हैं। 12–16GB cards पर, जो FLUX-class model रख सकते हैं, SDNQ सबसे आसान विकल्प है: एक चीज़ इंस्टॉल करें
 और एक काम करती pipeline पाएँ।
 
-## Troubleshooting
+## समस्या निवारण
 
 | लक्षण | कारण और समाधान |
 | --- | --- |

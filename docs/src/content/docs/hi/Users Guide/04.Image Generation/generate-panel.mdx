@@ -48,7 +48,7 @@ Models अपने इष्टतम size के आसपास सबसे 
 
 **Render** सेक्शन नियंत्रित करता है कि इमेज कैसे जनरेट होती है। हर slider पर model के सुझाए गए मान का एक निशान होता है। जिस फ़ील्ड को आपने बदला है, वह अपनी बाईं ओर reset बिंदु दिखाता है (देखें [सेक्शन के साथ काम करना](#working-with-sections)); आप किसी slider को रीसेट करने के लिए उस पर डबल-क्लिक भी कर सकते हैं।
 
-### Steps
+### स्टेप की संख्या
 
 **Steps**, model द्वारा किए जाने वाले denoising passes की संख्या है। ज़्यादा steps, detail जोड़ते हैं और इमेज को निखारते हैं, एक सीमा तक, जिसके बाद और steps से बहुत कम बदलता है और सिर्फ़ समय ज़्यादा लगता है। Distilled "Turbo" और "Lightning" models कुछ ही steps (अक्सर 4 से 9) के लिए बने हैं, जबकि standard models को आमतौर पर 25 से 50 चाहिए। शुरुआत के लिए model का डिफ़ॉल्ट एक अच्छी जगह है।
 
@@ -175,7 +175,7 @@ Qwen-Image-2.1 अपने references को Qwen3-VL vision tower से प�
 
 Prompt box के ऊपर का toolbar ऐसे टूल्स रखता है जो prompts लिखने में आपकी मदद करते हैं। बाएँ से दाएँ: **Templates**, **Dynamic**, **Add prompt trigger**, **Expand prompt**, **Image to prompt** और **Prompt history**।
 
-### Prompt enhancement
+### Prompt सुधारना
 
 **Expand prompt** एक लोकल language model का उपयोग करके छोटे prompt को विस्तृत विवरण में बदल देता है। कुछ शब्द लिखें, टूल खोलें, एक Text LLM और एक **System prompt** (वे निर्देश जो language model को बताते हैं कि कैसे दोबारा लिखना है) चुनें, और **Expand** पर क्लिक करें। विस्तारित text आपके prompt की जगह ले लेता है, और आप Invoke दबाने से पहले उसे एडिट कर सकते हैं। InvokeAI के साथ कई system prompts आते हैं, कुछ खास model families के लिए tune किए गए, और आप अपने खुद के भी लिख सकते हैं।
 
@@ -185,7 +185,7 @@ Prompt box के ऊपर का toolbar ऐसे टूल्स रखत�
 
 **Image to prompt** एक vision-language model (LLaVA OneVision) का उपयोग करके ऐसा prompt लिखता है जो किसी मौजूदा इमेज का वर्णन करता है। Gallery या Preview में कोई इमेज चुनें, या उसे prompt box पर खींचकर छोड़ें, फिर टूल खोलें, model चुनें और **Generate Prompt** पर क्लिक करें। विवरण आपके prompt की जगह ले लेता है। यह किसी पसंदीदा इमेज को दूसरे model में दोबारा बनाने के लिए, या किसी करीबी विवरण से शुरू करके उसे एडिट करने के लिए उपयोगी है। देखें [Prompt Tools](/users-guide/image-generation/prompt-tools/#image-to-prompt)।
 
-### Prompt history
+### Prompt का इतिहास
 
 Invoke से सबमिट किया गया आपका हर prompt, उसके negative prompt के साथ, project की **Prompt history** में रखा जाता है, आखिरी 100 तक। अपने पिछले prompts खोजने के लिए इसे घड़ी वाले बटन से खोलें, किसी एक को वापस लाने के लिए **Use prompt** पर क्लिक करें, या जिन प्रविष्टियों की अब ज़रूरत नहीं है उन्हें डिलीट करें। **Clear** बिना पूछे, एक बार में history खाली कर देता है।
 

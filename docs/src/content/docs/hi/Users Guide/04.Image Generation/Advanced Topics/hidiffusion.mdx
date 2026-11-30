@@ -49,7 +49,7 @@ Ratios को manually सेट करते समय, **T2 का T1 से �
 
 दोनों manual inputs 0 से 1 तक की values स्वीकार करते हैं। जब दोनों overrides सेट हों और `T2 > T1` हो, तो जनरेशन एक स्पष्टीकरण के साथ block हो जाती है; जनरेट करने से पहले कोई भी value ठीक करें। Invalid resolved ratio order वाले workflows या API requests backend द्वारा अस्वीकार कर दिए जाते हैं। Zero एक explicit override है, जो automatic ratios से अलग है।
 
-## Tips
+## सुझाव
 
 - SDXL के लिए लगभग **1536–2048 px** से शुरू करें। Automatic ratios interpolate नहीं करते: upstream 4096 preset सिर्फ़ तब चुना जाता है जब इमेज की दोनों dimensions 4096 px (512 latent pixels) तक पहुँचें। किसी भी ratio को manually बढ़ाने से पहले बीच के और non-square sizes को स्पष्ट रूप से test करें।
 - सामान्य SDXL जनरेशन upstream staged schedule इस्तेमाल करता है: पहले अतिरिक्त RAU-Net path active होता है, शुरुआती boundary पर primary path कमान संभालता है, और T1 पर सामान्य UNet कमान संभालता है। Inpainting शुरुआती aggressive stage इस्तेमाल नहीं करता।

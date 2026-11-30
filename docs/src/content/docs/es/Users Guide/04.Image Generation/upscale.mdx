@@ -78,7 +78,7 @@ Al cambiar de modo se conservan tus ajustes de Refine, así que al volver se res
 
     - **Detail guidance**: el prompt, marcado como **Shared** porque Generate usa el mismo prompt del proyecto, junto con sus ajustes de [plantilla de prompt](/users-guide/image-generation/prompting-guide/#prompt-templates) y de [prompts dinámicos](/users-guide/image-generation/prompting-guide/#dynamic-prompts). Describe la técnica, la textura y el estilo en lugar de contenido nuevo. Cada prompt expandido pone en cola su propio escalado.
     - **Generation**: el **Main model** para la pasada de detalle, **Steps**, **CFG scale**, **Scheduler**, **Seed** y los conceptos (LoRAs) que coinciden con el modelo principal.
-    - **Advanced**: el ControlNet Tile y los codificadores que necesita el modelo principal, **Tile size**, **Tile overlap**, **VAE**, **VAE precision** y **CLIP skip** para SD1.5.
+    - **Advanced**: el **Tile ControlNet** y los codificadores que necesita el modelo principal, **Tile size**, **Tile overlap**, **VAE**, **VAE precision** y **CLIP skip** para SD1.5.
   </Callout>
 </UpscalePanelSketch>
 
@@ -88,7 +88,7 @@ El panel indica qué falta antes de que puedas ponerlo en cola, por ejemplo "Sel
 
 Refine funciona con modelos principales **SD1.5**, **SDXL**, **FLUX.1**, **FLUX.2**, **Z-Image**, **Anima**, **Krea-2**, **Qwen Image** y **MOSS-Image**.
 
-| Familia | ControlNet Tile | Prompt negativo | Pasada de detalle |
+| Familia | Tile ControlNet | Prompt negativo | Pasada de detalle |
 | --- | --- | --- | --- |
 | SD1.5, SDXL | Obligatorio | Sí | Mosaico a mosaico |
 | FLUX.1, FLUX.2 | – | – | Imagen completa |
@@ -99,46 +99,46 @@ Cuando una familia no tiene ControlNet Tile, **Structure** se oculta. Cuando ign
 
 <Tabs>
   <TabItem label="SD1.5 / SDXL">
-    - **ControlNet Tile**: obligatorio, un ControlNet Tile o Union de la misma familia, en **Advanced**. Se elige uno por ti si está instalado.
+    - **Tile ControlNet**: obligatorio, un ControlNet Tile o Union de la misma familia, en **Advanced**. Se elige uno por ti si está instalado.
     - **CFG scale**: se mantiene como lo configures. Vuelve a 2 cuando cambias desde una familia que establece el suyo.
     - **Componentes**: se toman del modelo principal. Un **VAE** puede reemplazar al incluido.
     - **Scheduler**: cualquiera de los de la familia.
   </TabItem>
   <TabItem label="FLUX.1">
-    - **ControlNet Tile**: ninguno.
+    - **Tile ControlNet**: ninguno.
     - **CFG scale**: se usa como guidance y se mantiene como lo configures. Vuelve a 2 cuando cambias desde una familia que establece el suyo.
     - **Componentes**: un **T5 Encoder**, un **CLIP Embed** (CLIP-L) y un **VAE**, en **Advanced**. Los pipelines SDNQ traen los suyos.
     - **No compatible**: modelos FLUX Fill.
   </TabItem>
   <TabItem label="FLUX.2">
-    - **ControlNet Tile**: ninguno.
+    - **Tile ControlNet**: ninguno.
     - **CFG scale**: se usa como guidance y se establece al elegir el modelo: 3.5 para FLUX.2 [dev], 1 para Klein, que lo ignora. Como máximo 20.
     - **Steps**: se establece al elegir el modelo: 4 para Klein 4B y 9B, 28 para Klein Base y [dev]. FLUX.2 ejecuta todos los **Steps** en la pasada de detalle, así que los 30 habituales del panel se ejecutarían realmente 30 veces, más de siete veces aquello para lo que se destiló Klein.
     - **Componentes**: Klein necesita un **Qwen3 Encoder** de su tamaño (4B para Klein 4B, 8B para Klein 9B), [dev] un **Mistral Encoder**, y ambos un **VAE** de FLUX.2. Una instalación de Diffusers trae los suyos; para Klein, también una instalación SDNQ completa.
   </TabItem>
   <TabItem label="Z-Image">
-    - **ControlNet Tile**: opcional, un **Z-Image ControlNet Tile**, en **Advanced**. El ControlNet Union no tiene modo tile y no se ofrece. Añadirlo permite que **Structure** acerque el resultado a la imagen ampliada, a costa de la memoria y el tiempo de una segunda red; la pasada no tiene uniones entre mosaicos que deba mantener unidas.
+    - **Tile ControlNet**: opcional, un **Z-Image ControlNet Tile**, en **Advanced**. El ControlNet Union no tiene modo tile y no se ofrece. Añadirlo permite que **Structure** acerque el resultado a la imagen ampliada, a costa de la memoria y el tiempo de una segunda red; la pasada no tiene uniones entre mosaicos que deba mantener unidas.
     - **CFG scale**: se establece al elegir el modelo: 1 para Z-Image Turbo, 4 para Z-Image Base.
     - **Componentes**: un **Qwen3 Encoder** (4B) y un **VAE** de FLUX. Una instalación de Diffusers o SDNQ completa trae los suyos.
   </TabItem>
   <TabItem label="Anima">
-    - **ControlNet Tile**: ninguno.
+    - **Tile ControlNet**: ninguno.
     - **CFG scale**: se establece al elegir el modelo: 4.5, o 6 para Anima-3.8B.
     - **Componentes**: un **Qwen3 Encoder** (0.6B) y un **VAE** (el VAE de Wan 2.1, instalado como VAE de Anima, Qwen Image o Wan). Anima-3.8B también necesita un **Qwen3.5 Encoder**.
   </TabItem>
   <TabItem label="Krea-2">
-    - **ControlNet Tile**: ninguno.
+    - **Tile ControlNet**: ninguno.
     - **CFG scale**: se establece al elegir el modelo: 1 para Turbo, 5.5 para Raw.
     - **Componentes**: un **Qwen3-VL Encoder** (4B) y un **VAE** (el VAE de Wan 2.1, instalado como VAE de Qwen Image o Anima). Una instalación de Diffusers trae los suyos.
   </TabItem>
   <TabItem label="Qwen Image">
-    - **ControlNet Tile**: ninguno.
+    - **Tile ControlNet**: ninguno.
     - **CFG scale**: se establece al elegir el modelo: 4.
     - **Componentes**: un **Qwen VL Encoder** y un **VAE** (el VAE de Wan 2.1, instalado como VAE de Qwen Image o Anima). Una instalación de Diffusers trae los suyos.
     - **No compatible**: modelos Qwen Image Edit. Sin una imagen de referencia, llevarían una en blanco del tamaño de la salida durante todos los pasos, con un tiempo de unas 2.5 a 3 veces mayor y sin ninguna ganancia.
   </TabItem>
   <TabItem label="MOSS-Image">
-    - **ControlNet Tile**: ninguno.
+    - **Tile ControlNet**: ninguno.
     - **CFG scale**: se establece al elegir el modelo: 3.
     - **Steps**: se mantiene como lo configures, 30 de forma predeterminada, no los 50 que usa el modelo para una imagen completa. MOSS-Image ejecuta todos los **Steps** en la pasada de detalle, así que 30 pasos se ejecutan realmente 30 veces, cada una al tamaño ampliado y, por encima de CFG 1, como dos pasadas de la red. Bájalo si la pasada es lenta.
     - **Componentes**: un **Qwen3.5 Encoder** (9B, no el 4B que usa Anima-3.8B) y un **VAE** de FLUX.2. Una instalación de Diffusers trae los suyos.

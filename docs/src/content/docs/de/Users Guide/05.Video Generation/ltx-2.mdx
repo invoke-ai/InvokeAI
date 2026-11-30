@@ -10,7 +10,7 @@ sidebar:
 LTX-2 ist der 22B-**Dual-Stream**-Transformer von Lightricks: Bild und Tonspur werden bei jedem Denoising-Schritt *gemeinsam* vom selben Modell generiert – nicht nachträglich vertont. Er wird in zwei Builds ausgeliefert, die alle anderen Komponenten gemeinsam nutzen:
 
 * **Dev** – der Build mit Guidance. Er sampelt einen Ablauf mit 30 Schritten und bietet vier Guidance-Steuerelemente (siehe unten).
-* **Distilled** – auf einen festen Ablauf mit **acht Schritten** destilliert, ohne Guidance. Er führt pro Schritt eine Modellauswertung aus, wo Dev bis zu vier ausführt, was ihn pro Clip etwa fünfzehnmal günstiger macht. Guidance hat auf ihn keine Wirkung, daher blendet das Panel diese Steuerelemente aus und zeigt die Schrittzahl als fest an.
+* **Distilled** – auf einen festen Ablauf mit **acht Schritten** destilliert, ohne Guidance. Pro Schritt ist eine Modellauswertung nötig, beim Dev-Build sind es bis zu vier. Pro Clip benötigt Distilled etwa ein Fünfzehntel des Rechenaufwands von Dev. Guidance hat auf ihn keine Wirkung, daher blendet das Panel diese Steuerelemente aus und zeigt die Schrittzahl als fest an.
 
 Beide Builds unterstützen jeden LTX-2-Modus – Text, erstes Frame, letztes Frame, erstes bis letztes Frame, Verlängerung, Audio-zu-Video und Video-zu-Audio – sowie Ihre eigenen LTX-2-LoRAs.
 
@@ -32,7 +32,7 @@ Was Sie in der Praxis wissen sollten:
 
 ## Zweistufige Presets
 
-Die Zielauflösungen **1024p** und **1536p** sind *zweistufig*. LTX-2 generiert mit dem halben Canvas, verdoppelt das Latent mit einem eigenen x2-Upscaler und führt dann einen zweiten, kürzeren Denoise-Durchlauf darüber aus. Der Upscaler allein erzeugt ein weiches Latent; erst der Verfeinerungsdurchlauf löst es auf, sodass die Ausgabe größer wird, ohne weich zu werden. Die Tonspur überspringt den Upscaler, da sie keine räumliche Ausdehnung hat, wird aber durch den zweiten Durchlauf mitgeführt, damit die beiden Streams auf einer Trajektorie bleiben.
+Die Zielauflösungen **1024p** und **1536p** sind *zweistufig*. LTX-2 generiert mit dem halben Canvas, verdoppelt das Latent mit einem eigenen x2-Upscaler und führt dann einen zweiten, kürzeren Denoise-Durchlauf darüber aus. Der Upscaler allein erzeugt ein weiches Latent; erst der Verfeinerungsdurchlauf arbeitet die Details heraus, sodass die Ausgabe größer wird, ohne unscharf zu werden. Die Tonspur überspringt den Upscaler, da sie keine räumliche Ausdehnung hat, wird aber durch den zweiten Durchlauf mitgeführt, damit die beiden Streams auf einer Trajektorie bleiben.
 
 Der Verfeinerungsdurchlauf ist die teure Hälfte: Er läuft mit der vierfachen Token-Anzahl des Basisdurchlaufs. Dev wertet das Modell pro Schritt viermal aus, daher kostet ein Verfeinerungsschritt bei Dev viermal so viel wie einer bei Distilled – weshalb die Dev-Verfeinerung mit einem kleineren Schrittbudget läuft als ihr Basisdurchlauf statt mit demselben. Rechnen Sie mit Minuten für Distilled bei 1024p und Stunden für Dev bei 1536p.
 
@@ -141,7 +141,7 @@ Zwei Arten von GGUF werden bei der Installation abgelehnt: LTX-2.3-Builds (`unsl
 
 LTX-2 konditioniert nicht wie die meisten Modelle auf den letzten Hidden State seines Text-Encoders: Es stapelt die Hidden States *jeder* Gemma-Schicht und führt sie durch ein separates Connector-Modell. Deshalb ist der Encoder ein großer, separater Download.
 
-Gemessen auf einer 48-GB-Karte bei 1248×704×121 Frames ist der int8-Dev-Transformer mit ~18 GiB resident, und der Arbeitsspeicher für das Denoising erreicht in der Spitze ~2,8 GiB, wobei alle vier Guidance-Durchläufe laufen. Der Distilled-Build braucht bei derselben Größe denselben Speicher und etwa ein Fünfzehntel der Zeit.
+Gemessen auf einer 48-GB-Karte bei 1248×704×121 Frames ist der int8-Dev-Transformer mit ~18 GiB resident, und der VRAM für das Denoising erreicht in der Spitze ~2,8 GiB, wobei alle vier Guidance-Durchläufe laufen. Der Distilled-Build braucht bei derselben Größe denselben Speicher und etwa ein Fünfzehntel der Zeit.
 
 ## Lizenz
 

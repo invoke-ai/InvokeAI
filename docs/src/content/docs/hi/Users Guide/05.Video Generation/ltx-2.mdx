@@ -30,7 +30,7 @@ LTX-2, Lightricks का 22B **dual-stream** transformer है: picture और 
 * **STG** (default 1) — spatio-temporal guidance। एक attention block छोड़े गए pass से दूर ले जाता है, जिससे motion तीखा होता है। 0 इसे बंद करता है।
 * **Modality guidance** (default 3) — audio/video cross-attention disable किए गए pass से दूर ले जाता है, जिससे दोनों streams का आपसी मेल कसता है। 1 इसे बंद करता है।
 
-## Two-stage presets
+## दो चरणों वाले प्रीसेट
 
 **1024p** और **1536p** target resolutions *two-stage* हैं। LTX-2 canvas के आधे पर जनरेट करता है, एक समर्पित x2 upscaler से latent को दोगुना करता है, फिर उस पर दूसरा, छोटा denoise चलाता है। अकेले upscaler से एक धुंधला latent बनता है; refine pass ही उसे साफ़ करता है, इसलिए output बिना धुंधला हुए बड़ा होता है। Soundtrack upscaler को छोड़ देता है, क्योंकि उसका कोई spatial विस्तार नहीं है, लेकिन उसे दूसरे pass से गुज़ारा जाता है ताकि दोनों streams एक ही trajectory पर रहें।
 
@@ -67,7 +67,7 @@ Clip run की लंबाई तय करता है: soundtrack भूम
 
 दोनों स्थितियों में prompt में मनचाहे दृश्य का वर्णन करें; audio-to-video के लिए, यह बताना कि आवाज़ कौन या क्या निकाल रहा है ("a woman singing to the camera"), model को picture को audio से जोड़ने देता है।
 
-## Prompt Enhancement
+## Prompt सुधारना
 
 InvokeAI एक वैकल्पिक LTX-2 prompt enhancement model के साथ आता है
 जो खास तौर पर इस वीडियो model के साथ बेहतर नतीजे देने के लिए
@@ -80,7 +80,7 @@ Text-to-Video" चुनें। यह cinematic
 निर्देश और रंगीन विवरण जोड़कर prompt को विस्तार देगा। आप नतीजे वाले prompt को
 अपनी इच्छा के अनुसार एडिट कर सकते हैं।
 
-## Auto duration
+## अवधि अपने-आप तय करना
 
 LTX-2.5 एक छोटे **duration head** के साथ आता है जो आपका prompt, जैसा model उसे देखेगा, पढ़ता है और अनुमान लगाता है कि उसमें बताया गया shot कितनी देर चलना चाहिए। **Model components** के **Duration head** slot में duration head होने पर, Frames के ऊपर एक **Auto duration** switch दिखता है:
 
@@ -143,7 +143,7 @@ LTX-2 ज़्यादातर models की तरह अपने text enco
 
 48 GB card पर 1248×704×121 frames पर मापा गया, तो int8 Dev transformer ~18 GiB पर resident रहता है और denoise working set ~2.8 GiB के peak पर पहुँचता है, चारों guidance passes चलते हुए। उसी size पर Distilled build को उतनी ही memory और लगभग पंद्रहवाँ हिस्सा समय चाहिए।
 
-## License
+## लाइसेंस
 
 LTX-2.5 **LTX-2.x Community License** के तहत जारी किया गया है: $10M से कम सालाना revenue वाली संस्थाओं के लिए commercial और production इस्तेमाल मुफ़्त है, उससे ऊपर एक paid commercial agreement चाहिए। वैकल्पिक Duration Head और NVFP4 Distilled transformer, Lightricks की gated repositories से आते हैं ([LTX-2 इंस्टॉल करना](#installing-ltx-2) देखें)। Gemma-4 E2B prompt enhancer, Apache 2.0 है।
 

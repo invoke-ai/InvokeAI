@@ -9,7 +9,7 @@ import { Tabs, TabItem, Steps } from '@astrojs/starlight/components'
 
 Invoke, Windows 10+, macOS 14+ और Linux (Ubuntu 20.04+ अच्छी तरह परखा गया है) पर चलता है।
 
-## Hardware
+## हार्डवेयर
 
 Hardware आवश्यकताएँ model और output इमेज के size के अनुसार काफ़ी अलग होती हैं।
 
@@ -80,7 +80,7 @@ Terminal (Linux, macOS) या cmd/powershell (Windows) में `python3 --ver
   </Tabs>
 :::
 
-## Drivers
+## ड्राइवर
 
 अगर आपके पास Nvidia, AMD या Intel GPU है, तो चीज़ों के अच्छी तरह या बिल्कुल भी काम करने के लिए आपको drivers या अन्य support packages manually इंस्टॉल करने पड़ सकते हैं।
 
@@ -125,7 +125,7 @@ Invoke के CUDA build (CUDA 13.0 के साथ PyTorch 2.13) को R580 s
 
 CUDA को locally इंस्टॉल करने का एक विकल्प है application को container में चलाने के लिए [Nvidia Container Runtime] का उपयोग करना।
 
-#### Windows on ARM64 (RTX Spark)
+#### ARM64 पर Windows (RTX Spark)
 
 आवश्यकताएँ:
 
@@ -143,7 +143,7 @@ Windows x64 से अंतर, ये सभी इसलिए क्यो�
 
 RTX Spark पर GPU जनरेशन को Invoke team ने अभी तक hardware पर validate नहीं किया है; इंस्टॉलेशन और CPU code paths, Windows ARM64 runners पर CI में परखे जाते हैं।
 
-#### Windows - Nvidia cuDNN DLLs
+#### Windows के लिए Nvidia cuDNN DLL
 
 पुरानी cuDNN library 30-series और 40-series cards पर performance को काफ़ी बाधित कर सकती है। अगर आपको लगता है कि आपको इस fix की ज़रूरत हो सकती है, तो अपने `it/s` की तुलना करने के लिए discord पर community से जाँच करें।
 

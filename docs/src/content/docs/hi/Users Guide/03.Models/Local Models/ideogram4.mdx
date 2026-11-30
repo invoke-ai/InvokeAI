@@ -9,7 +9,7 @@ sidebar:
 
 Ideogram 4 एक open-weight text-to-image model है जिसकी पहचान उसका **structured JSON prompt** है: एक वाक्य की जगह, model को पूरे दृश्य के विवरण के साथ regions की एक सूची पढ़ने के लिए train किया गया है, जिसमें हर region का एक bounding box और अपना text होता है। Invoke यह JSON आपके लिए तैयार करता है।
 
-### License
+### लाइसेंस
 
 Ideogram 4 **Ideogram 4 Non-Commercial License** के तहत जारी किया गया है। Weights का commercial इस्तेमाल नहीं किया जा सकता, और outputs का इस्तेमाल प्रतिस्पर्धी models बनाने के लिए नहीं किया जा सकता। आपकी जनरेट की गई इमेज पर Ideogram कोई अधिकार नहीं जताता, लेकिन license उनके commercial इस्तेमाल की स्पष्ट अनुमति नहीं देता। ideogram-ai repositories gated हैं; Comfy-Org copy gated नहीं है, लेकिन वही license लागू होता है।
 
@@ -24,7 +24,7 @@ Weights HuggingFace पर एक **non-commercial license** के तहत ga
 
 इंस्टॉल करने के लिए किसी भी repo ID को Model Manager के HuggingFace / URL field में पेस्ट करें। हर फ़ोल्डर में वह सब कुछ है जो Ideogram 4 को चाहिए।
 
-#### Single files
+#### एकल फ़ाइल वाले models
 
 Comfy-Org का [`Comfy-Org/Ideogram-4`](https://huggingface.co/Comfy-Org/Ideogram-4) repackage gated नहीं है (वही non-commercial license फिर भी लागू होता है) और हिस्सों को अलग-अलग देता है। Ideogram 4 **दो** transformers चलाता है — एक conditional branch और एक unconditional, दोनों हर step पर सक्रिय — इसलिए single-file इंस्टॉल चार models का होता है, और हर starter चारों को साथ इंस्टॉल करता है:
 
@@ -138,4 +138,3 @@ transformer module से मेल नहीं खातीं, इंस्�
 
 पुराने versions Ideogram 4 LoRAs को Z-Image LoRAs के रूप में पहचानते थे। ऐसे LoRA को ठीक करने के लिए Model Manager में उसे चुनें और
 **Re-identify** इस्तेमाल करें।
-

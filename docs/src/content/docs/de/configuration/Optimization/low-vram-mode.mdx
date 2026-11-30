@@ -79,7 +79,7 @@ keine davon.
 | Einstellung | Standard | Ändern, wenn | Kompromiss |
 | --- | --- | --- | --- |
 | `enable_partial_loading` | `true` | Jedes Modell, das Sie verwenden, in den VRAM passt und Sie es vollständig laden möchten. | Deaktiviert: Einem Modell, das größer als der freie VRAM ist, geht der Speicher aus. |
-| `device_working_mem_gb` | `3` | Während der Generierung Out-of-Memory-Fehler auftreten. | Mehr Arbeitsspeicher lässt weniger VRAM für Modellschichten übrig, sodass mehr davon aus dem RAM gestreamt werden. |
+| `device_working_mem_gb` | `3` | Während der Generierung Out-of-Memory-Fehler auftreten. | Mehr VRAM für Berechnungen lässt weniger VRAM für Modellschichten übrig, sodass mehr davon aus dem RAM gestreamt werden. |
 | `reserve_vram_gb` | `0` | Ein anderes GPU-Programm VRAM benötigt, den Invoke nicht anrühren soll. | Modelle werden früher ausgelagert oder teilweise geladen. |
 | `max_cache_vram_gb` | nicht gesetzt: gemessen | Invoke weniger VRAM verwenden soll, als es könnte. | Invoke misst die GPU nicht mehr, daher wird VRAM, den andere Programme verwenden, nicht erkannt. |
 | `max_cache_ram_gb` | nicht gesetzt: die Hälfte Ihres RAM minus 2 GB, innerhalb von Grenzen | Mehr inaktive Modelle im RAM gehalten werden sollen oder Invoke weniger RAM verwenden soll. | Mehr: schnelleres Neuladen, mehr belegter RAM. |
@@ -111,9 +111,9 @@ enable_partial_loading: false
 </details>
 
 <details>
-<summary><span>`device_working_mem_gb`: Arbeitsspeicher</span></summary>
+<summary><span>`device_working_mem_gb`: VRAM für Berechnungen</span></summary>
 
-Invoke hält etwas VRAM als Arbeitsspeicher für die Berechnung selbst frei: standardmäßig 3GB, genug für die meisten Anwendungen. Wenn
+Invoke hält einen Teil des VRAM für die eigentlichen Berechnungen frei: standardmäßig 3GB, genug für die meisten Anwendungen. Wenn
 Ihnen trotzdem der Speicher ausgeht, erhöhen Sie den Wert:
 
 ```yaml
@@ -154,7 +154,7 @@ Invoke speichert Modelle im RAM und im VRAM zwischen, damit es sie selten von de
 Zum Beispiel speichert `max_cache_ram_gb: 28` auf einem Rechner mit 32GB ohne andere speicherintensive Programme Modelle aggressiv zwischen, sodass
 sie schneller neu geladen werden.
 
-`max_cache_vram_gb` begrenzt alles, wofür der Cache auf der GPU plant: Modellgewichte, Arbeitsspeicher und die Reserve. Lesen Sie
+`max_cache_vram_gb` begrenzt alles, wofür der Cache auf der GPU plant: Modellgewichte, VRAM für Berechnungen und die Reserve. Lesen Sie
 [Das VRAM-Budget](#the-vram-budget), bevor Sie es setzen.
 
 </details>
@@ -267,7 +267,7 @@ Entwickler können die Speicherschätzung des Wan-VAE auf ihrer GPU überprüfen
 <summary><span>`pid_memory_optimization`: PiD-Dekodierungsspeicher</span></summary>
 
 [PiD](/users-guide/image-generation/advanced-topics/pid-decode/) dekodiert direkt in hochauflösende Pixel, daher können seine
-Aktivierungen und sein Sampler mehr als den Arbeitsspeicher einer normalen VAE-Dekodierung benötigen. Teilweises Laden verkleinert die Gewichte von PiD,
+Aktivierungen und sein Sampler mehr VRAM als eine normale VAE-Dekodierung benötigen. Teilweises Laden verkleinert die Gewichte von PiD,
 aber nicht diese Zwischenergebnisse in voller Auflösung. Diese Einstellung verarbeitet Teile des Pixelpfads von PiD in Chunks und verwendet
 float32 statt float64 für Sampler-Zwischenergebnisse, bei jedem PiD-Decoder. Gemessen auf einer RTX 4090 sinkt der maximale Aktivierungsspeicher
 von ~3,7GB auf ~1,5GB bei einer 2048px-Dekodierung und von ~0,9GB auf ~0,5GB bei 1024px. Die Geschwindigkeit bleibt etwa gleich:
@@ -287,7 +287,7 @@ pid_memory_optimization: true
 
 </details>
 
-## Den Arbeitsspeicher eines Modells kalibrieren
+## Den VRAM-Bedarf für die Berechnungen eines Modells kalibrieren
 
 Wählen Sie im Model Manager ein Modell aus, öffnen Sie **Working memory** und wählen Sie **Calibrate**.
 
@@ -341,7 +341,7 @@ Die Messungen werden neben der Datenbank in `working_memory/<device class id>.js
 ## Das VRAM-Budget
 
 Die meisten Benutzer sollten `max_cache_vram_gb` nicht setzen. Wenn Sie es setzen, begrenzt es alles, wofür der Modell-Cache auf der
-GPU plant, und der Cache zieht davon den Arbeitsspeicher und die Reserve ab, bevor er ein Modell lädt:
+GPU plant, und der Cache zieht davon den VRAM für Berechnungen und die Reserve ab, bevor er ein Modell lädt:
 
 <VramBudget title="Was der Modell-Cache bei einer Obergrenze von 12GB und Standardeinstellungen füllen darf" cap={12} working={3} reserve={0} />
 

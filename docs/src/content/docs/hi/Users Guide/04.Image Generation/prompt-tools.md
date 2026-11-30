@@ -20,7 +20,7 @@ Prompt toolbar में ऐसे टूल्स हैं जो prompts ल�
 5. **Expand** पर क्लिक करें
 6. आपके prompt की जगह विस्तारित संस्करण आ जाता है, जिसे आप जनरेट करने से पहले एडिट कर सकते हैं
 
-### System prompts
+### System prompt का इस्तेमाल
 
 InvokeAI के साथ एक **Default** system prompt और कई ऐसे system prompts आते हैं जो खास model families के लिए tune किए गए हैं, जैसे FLUX.2, Z-Image, Qwen Image, Krea-2, MOSS-Image और FLUX.3 prompt upsampler। अपना खुद का जोड़ने के लिए, System prompt selector के बगल में gear बटन (**Manage system prompts**) पर क्लिक करें और **New** चुनें। एक system prompt में एक **Name**, language model को दिए जाने वाले **Instructions**, और tokens में एक वैकल्पिक **Max output length** (डिफ़ॉल्ट रूप से 300) होती है।
 
@@ -59,7 +59,7 @@ Video पैनल में LTX-2 model चुना होने पर, Expan
 
 **MOSS-Image Prompt Enhancer** system prompt, जो OpenMOSS के prompt-enhancer skill से लिया गया है, language model से या तो एक विस्तृत caption लिखवाता है या, posters और ऐसी दूसरी इमेज के लिए जिनमें text तय जगहों पर हो, एक layout draft, जिसे MOSS-Image जनरेशन के समय अपने JSON layout में compile करता है। MOSS-Image model चुना होने पर, Generate पैनल (जिसके prompt का उपयोग Canvas भी करता है) में Expand Prompt इस system prompt और **Gemma 4 E4B (Prompt Enhancer)** starter model (`google/gemma-4-E4B-it`, ~16 GB) को पहले से चुन लेता है, ऊपर LTX-2 वाले नियम का ही पालन करते हुए। Qwen2.5 1.5B जैसे छोटे models इस system prompt के लिए सुझाए नहीं जाते। Caption बनाम layout, इमेज size और canvas regions के लिए [MOSS-Image](/users-guide/models/local-models/moss-image/#prompt-enhancer) देखें।
 
-### Reasoning ("thinking") models
+### तर्क करने वाले (“thinking”) models
 
 Qwen3 या DeepSeek-R1 distills जैसे reasoning models आमतौर पर अपने जवाब से पहले अपनी सोच की एक श्रृंखला (chain of thought) लिखते हैं। Prompt expansion जनरेट किए गए text को जैसा है वैसा ही लौटाता है, इसलिए वह reasoning आपके prompt में आ जाती। इसलिए InvokeAI, chat template को thinking बंद करके render करता है, जिससे ये models सीधे जवाब देते हैं। जिन models का chat template इस switch को सपोर्ट नहीं करता, उन पर कोई असर नहीं होता, और जो models हमेशा reasoning करते हैं (जिसे बंद करने का कोई तरीका नहीं), वे prompt expansion के लिए उपयुक्त नहीं हैं।
 
@@ -81,7 +81,7 @@ Qwen3 या DeepSeek-R1 distills जैसे reasoning models आमतौर 
 
 दोनों टूल्स prompt box के text को बदल देते हैं। कोई पिछला prompt वापस पाने के लिए, prompt toolbar में **Prompt history** खोलें: Invoke से सबमिट किया गया आपका हर prompt वहाँ रखा जाता है।
 
-## Prompt triggers
+## Prompt ट्रिगर
 
 कुछ models अपना असर सिर्फ़ तब दिखाते हैं जब prompt में कोई खास शब्द या वाक्यांश हो। किसी character पर train किए गए LoRA को उस character का नाम चाहिए हो सकता है; किसी style LoRA को `pixel art style` जैसा कोई keyword चाहिए हो सकता है। इन **trigger phrases** को भूलना आसान है, इसलिए InvokeAI इन्हें, embeddings और wildcards के साथ, एक मेनू में इकट्ठा करता है जिससे आप prompt लिखते समय इन्हें डाल सकते हैं।
 
@@ -118,7 +118,7 @@ Trigger phrases, model के निर्माता से आते है�
 
 Generate पैनल का Guidance सेक्शन, याद दिलाने के लिए, हर LoRA के नाम के नीचे उसके trigger phrases दिखाता है। LoRA जोड़ने से वे आपके prompt में नहीं डाले जाते; इसके लिए **+** मेनू का उपयोग करें।
 
-## Text LLM workflow nodes
+## Workflow में Text LLM के nodes
 
 Workflow editor, automated pipelines के लिए **Text LLM** और **Text LLM (with System Prompt Preset)** nodes देता है। दोनों एक prompt, model, अधिकतम token संख्या और seed लेते हैं, फिर जनरेट किया गया text एक string के रूप में output करते हैं। Preset वाला variant अपना system prompt, System Prompts लाइब्रेरी से पढ़ता है।
 
@@ -126,4 +126,4 @@ Workflow editor, automated pipelines के लिए **Text LLM** और **Text
 
 API callers, **Expand Prompt** को एक वैकल्पिक seed दे सकते हैं; response दोबारा चलाने के लिए असल में इस्तेमाल हुआ seed लौटाता है। वे किसी स्टोर की गई इमेज के आधार पर दोबारा लिखवाने के लिए `image_name` भी दे सकते हैं, जिसके लिए ऐसा Text LLM चाहिए जिसका `supports_images` true हो।
 
-जब कोई सेव किया गया `1.0.0` Text LLM workflow migrate होता है, तो उसका नया seed डिफ़ॉल्ट रूप से `0` होता है, इसलिए बार-बार चलाने पर नतीजे deterministic हो जाते हैं। अगर workflow को हर run में अलग होना चाहिए, तो **seed** से एक random integer node जोड़ें।
+जब कोई सेव किया गया `1.0.0` Text LLM workflow migrate होता है, तो उसका नया seed डिफ़ॉल्ट रूप से `0` होता है, इसलिए बार-बार चलाने पर नतीजे deterministic हो जाते हैं। अगर workflow को हर run में अलग होना चाहिए, तो random integer node का output **seed** input से जोड़ें।

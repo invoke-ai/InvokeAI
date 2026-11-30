@@ -123,7 +123,7 @@ Qwen3-VL encoder starter models, जिनमें से कोई भी क�
 
 4B और 8B encoders एक-दूसरे की जगह इस्तेमाल नहीं किए जा सकते।
 
-## Conditioning enhancers
+## Conditioning सुधारने के विकल्प
 
 **Advanced Options** (CFG Scale के नीचे) के तहत दो वैकल्पिक, डिफ़ॉल्ट रूप से बंद toggles उपलब्ध हैं। ये
 टेक्स्ट conditioning को बदलते हैं और distilled Turbo checkpoint के लिए खास तौर पर उपयोगी हैं:
@@ -163,7 +163,7 @@ out-of-memory error का कारण बन सकता है। इमे�
 असमर्थित हार्डवेयर पर स्वचालित CUDA coverage छोड़ दी जाती है और यह हर GPU/backend संयोजन को नहीं जाँच सकती।
 :::
 
-## Style reference
+## स्टाइल का रेफ़रेंस
 
 Krea-2 किसी reference इमेज का *रूप* — रंग-पैलेट, टेक्सचर, रेंडरिंग — स्थानांतरित कर सकता है, जबकि prompt
 सामग्री को तय करता रहता है। इसमें **कोई adapter model और कोई LoRA नहीं** है: reference की attention keys और values
@@ -271,7 +271,7 @@ regional prompts के साथ नहीं मिलाया जा सक�
    unconditional दोनों pass references देखते हैं।
 4. Edit LoRA, transformer पर, किसी भी दूसरे LoRA की तरह।
 
-### Reference K/V cache
+### रेफ़रेंस का K/V कैश
 
 Edit LoRAs दो तरह के होते हैं, और **Denoise - Krea-2** का **Reference K/V Cache** इनपुट (`krea2_denoise.reference_kv_cache`)
 इस बात से मेल खाना चाहिए कि LoRA को कैसे train किया गया था। Generate पैनल में यह **Advanced** के तहत **Reference K/V

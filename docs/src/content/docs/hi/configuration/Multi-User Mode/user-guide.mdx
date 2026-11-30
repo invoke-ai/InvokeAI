@@ -92,7 +92,7 @@ Library workflows की एक visibility होती है:
 - Visibility बदलने से project के बिना सेव हुए एडिट प्रकाशित नहीं होते। **Update library template** उन्हें Library कॉपी में लिखता है और उसकी visibility बनाए रखता है। Template को सिर्फ़ उसका owner या कोई administrator अपडेट कर सकता है; कोई और अपना खुद का बनाने के लिए **Save as new** का उपयोग कर सकता है।
 - जिन public workflows को दूसरे workflows से कॉल किया जा सकता है, वे **Call Saved Workflow** node के picker में भी दिखते हैं।
 
-### Generation Queue
+### जनरेशन की कतार
 
 सभी के jobs एक ही queue साझा करते हैं। डिफ़ॉल्ट रूप से, users बारी-बारी से चलते हैं: किसी को दूसरा job मिलने से पहले हर user को एक job मिलता है, ताकि किसी और का बड़ा batch आपके काम को न रोके। आपका administrator इसे बदल सकता है; देखें [साझा queue](/configuration/multi-user-mode/admin-guide/#the-shared-queue)।
 

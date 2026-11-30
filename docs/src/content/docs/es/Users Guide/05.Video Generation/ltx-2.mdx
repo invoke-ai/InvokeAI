@@ -10,7 +10,7 @@ sidebar:
 LTX-2 es el transformer **de doble flujo** de 22B de Lightricks: la imagen y la banda sonora se generan *juntas*, con el mismo modelo, en cada paso de eliminación de ruido, en lugar de doblarse después. Se distribuye en dos versiones que comparten todos los demás componentes:
 
 * **Dev**: la versión guiada. Muestrea una programación de 30 pasos y ofrece cuatro controles de guidance (ver abajo).
-* **Distilled**: con la guidance destilada en una programación fija de **ocho pasos**. Ejecuta una evaluación del modelo por paso, donde Dev ejecuta hasta cuatro, lo que la hace unas quince veces más barata por clip. La guidance no tiene efecto en ella, así que el panel oculta esos controles y muestra el número de pasos como fijo.
+* **Distilled**: con la guidance destilada en una programación fija de **ocho pasos**. Ejecuta una evaluación del modelo por paso, donde Dev ejecuta hasta cuatro, por lo que requiere aproximadamente una quinceava parte del cómputo por clip. La guidance no tiene efecto en ella, así que el panel oculta esos controles y muestra el número de pasos como fijo.
 
 Ambas versiones admiten todos los modos de LTX-2 (texto, primer fotograma, último fotograma, del primero al último, extensión, audio a video y video a audio) y tus propios LoRAs de LTX-2.
 
@@ -32,9 +32,9 @@ Además del **CFG** habitual, LTX-2 ofrece tres términos más en una sección c
 
 ## Presets de dos etapas
 
-Las resoluciones objetivo **1024p** y **1536p** son *de dos etapas*. LTX-2 genera a la mitad del lienzo, duplica el latente con un escalador x2 dedicado y después ejecuta sobre él una segunda eliminación de ruido más corta. El escalador por sí solo produce un latente suave; la pasada de refinado es la que lo resuelve, así que la salida es más grande sin perder nitidez. La banda sonora se salta el escalador, porque no tiene extensión espacial, pero pasa por la segunda pasada para que los dos flujos sigan una misma trayectoria.
+Las resoluciones objetivo **1024p** y **1536p** son *de dos etapas*. LTX-2 genera a la mitad del lienzo, duplica el latente con un escalador x2 dedicado y después ejecuta sobre él una segunda eliminación de ruido más corta. El escalador por sí solo produce un latente poco nítido. La pasada de refinado recupera el detalle y permite ampliar el resultado sin perder nitidez. La banda sonora se salta el escalador, porque no tiene extensión espacial, pero pasa por la segunda pasada para que los dos flujos sigan una misma trayectoria.
 
-La pasada de refinado es la mitad costosa: se ejecuta con cuatro veces el número de tokens de la pasada base. Dev evalúa el modelo cuatro veces por paso, así que un paso de refinado de Dev cuesta cuatro veces lo que uno de Distilled; por eso el refinado de Dev usa un presupuesto de pasos menor que el de su pasada base, y no el mismo. Cuenta con minutos para Distilled a 1024p y con horas para Dev a 1536p.
+La pasada de refinado es la que más cómputo requiere: se ejecuta con cuatro veces el número de tokens de la pasada base. Dev evalúa el modelo cuatro veces por paso, así que un paso de refinado de Dev cuesta cuatro veces lo que uno de Distilled; por eso el refinado de Dev usa un presupuesto de pasos menor que el de su pasada base, y no el mismo. Cuenta con minutos para Distilled a 1024p y con horas para Dev a 1536p.
 
 Un primer fotograma se ancla en ambas pasadas, codificado una vez en cada lienzo. La pasada de refinado vuelve a añadir ruido a todos los fotogramas, incluido el primero, así que un anclaje aplicado solo a la pasada base no sobreviviría en la salida. Lo mismo ocurre con el comienzo de una extensión. Un [clip de condicionamiento](#conditioning-clip), que mantiene fijo un flujo entero, no puede ejecutarse en dos etapas.
 

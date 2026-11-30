@@ -77,7 +77,7 @@ Die folgenden Befehle unterscheiden sich je nach der zu installierenden Version 
       Dieser Befehl erstellt unter `.venv` eine portable virtuelle Umgebung mit einem portablen Python 3.12. Es spielt keine Rolle, ob auf Ihrem System kein Python oder eine andere Version installiert ist: `uv` erledigt alles.
 
       <SetupVariant os="windows" gpu="arm64">
-        :::note[Windows on ARM64 (RTX Spark)]
+        :::note[Windows auf ARM64 (RTX Spark)]
           `uv` installiert auf ARM64-Windows ein x86_64-Python, sofern nicht ausdrücklich der native Build angefordert wird, und ein x86_64-Python kann das ARM64-torch nicht laden. Deshalb fordert dieser Befehl den nativen Interpreter ausdrücklich an. Der Installationsbefehl weiter unten verwendet dasselbe `--python cpython-3.12-windows-aarch64-none` anstelle von `--python 3.12`.
         :::
       </SetupVariant>

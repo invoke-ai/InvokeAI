@@ -8,7 +8,7 @@ sidebar:
 
 ज़्यादातर prompts को सादे text से ज़्यादा कुछ नहीं चाहिए, शायद एक [prompt template](/users-guide/image-generation/prompting-guide/#prompt-templates) या कुछ [dynamic prompt](/users-guide/image-generation/prompting-guide/#dynamic-prompts) विकल्पों के साथ। यह पेज बारीक नियंत्रण का syntax कवर करता है: prompt के हिस्सों का असर बढ़ाना या घटाना, prompts को blend करना, और dynamic prompts के advanced रूप।
 
-## Attention weighting
+## Attention के वज़न तय करना
 
 Attention weighting से prompt के कुछ हिस्से बाकी की तुलना में ज़्यादा या कम असर डालते हैं। यह Compel syntax इस्तेमाल करता है, जो **SD 1.5, SD 2.x और SDXL** पर लागू होता है। नई model families, जिनमें FLUX, Z-Image, CogView4 और Qwen Image शामिल हैं, इसे इस्तेमाल नहीं करतीं, और ये symbols model को सामान्य text के रूप में भेजे जाते हैं।
 
@@ -40,7 +40,7 @@ background crowd-
 - हर अतिरिक्त `+` या `-` असर को लगभग 10% के steps में बढ़ाता जाता है।
 - आमतौर पर एक या दो steps काफ़ी होते हैं। बहुत ज़्यादा weighting बाकी prompt पर हावी हो सकती है।
 
-### Numeric weights
+### संख्यात्मक वज़न
 
 जब आप बार-बार plus या minus markers की जगह सटीक नियंत्रण चाहते हैं, तो numeric weights इस्तेमाल करें।
 
@@ -92,7 +92,7 @@ colored pencil \(medium\)
 A bear \(with razor-sharp teeth\) in a forest
 ```
 
-## Advanced dynamic prompt syntax
+## Dynamic prompt का उन्नत सिंटैक्स
 
 [Dynamic prompt](/users-guide/image-generation/prompting-guide/#dynamic-prompts) syntax के ये अतिरिक्त रूप variations बनाने पर बारीक नियंत्रण देते हैं।
 
@@ -122,7 +122,7 @@ a {0.7::red|0.2::green|0.1::blue} balloon
 
 इससे लाल balloons सबसे आम होते हैं। All combinations mode में weights अनदेखे किए जाते हैं, जहाँ हर विकल्प एक बार आता है।
 
-### Variables
+### वेरिएबल
 
 Variable किसी group को एक नाम देता है, ताकि आप उसे एक बार परिभाषित करके कई जगह इस्तेमाल कर सकें। `${name={...}}` उसे परिभाषित करता है और `${name}` उसे इस्तेमाल करता है:
 
@@ -132,7 +132,7 @@ ${color={red|blue}} a ${color} hat with a ${color} scarf
 
 हर इस्तेमाल पूरी तरह लिखे गए group की तरह अपने-आप में बदलता है, इसलिए इससे `a red hat with a red scarf` से `a blue hat with a blue scarf` तक चारों combinations बनते हैं। Variables लंबी सूचियों के लिए सबसे उपयोगी हैं जिन्हें आप वरना दोहराते; जिन सूचियों को आप कई prompts में इस्तेमाल करते हैं, उनके लिए [wildcard](/users-guide/image-generation/prompting-guide/#wildcards) ज़्यादा सुविधाजनक है।
 
-### Comments
+### टिप्पणियाँ
 
 Dynamic prompts तीन comment markers पढ़ते हैं, और comment को prompt से बाहर रखते हैं:
 
@@ -145,4 +145,3 @@ Dynamic prompts तीन comment markers पढ़ते हैं, और comm
 इन markers को escape करने का कोई तरीका नहीं है। `#` किसी भी prompt को dynamic prompt बना देता है, इसलिए `wall painted #ff0000` से `wall painted` जनरेट होता है; `//` और `/* */` सिर्फ़ उस prompt में काम करते हैं जो दूसरे कारणों से dynamic है, जैसे जिसमें `{red|blue}` हो। जब कोई marker text हटाएगा, तो prompt के नीचे **Turn off dynamic prompts** बटन के साथ एक warning दिखती है।
 
 इन characters को सामान्य text के रूप में रखने के लिए, dynamic prompts बंद करें: **Dynamic** popover के ऊपर **Use dynamic prompts** बंद करें। तब prompt ठीक वैसे ही इस्तेमाल होता है जैसा टाइप किया गया है, braces, `__wildcards__` और comment markers के साथ। यह सेटिंग project की होती है, और बंद रहने पर **Dynamic** पर **Off** लिखा होता है।
-

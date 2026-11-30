@@ -20,7 +20,7 @@ LoRAs, embeddings और ControlNets की सबसे बड़ी library �
 InvokeAI इंस्टॉल के समय family, **variant** (normal या inpainting; SD 2.x में एक depth
 variant भी है) और **prediction type** (epsilon या v-prediction) अपने-आप पहचान लेता है।
 
-## License
+## लाइसेंस
 
 | Model | License | Commercial इस्तेमाल |
 |---|---|---|
@@ -31,7 +31,7 @@ variant भी है) और **prediction type** (epsilon या v-prediction) 
 
 यह एक सारांश है, कानूनी सलाह नहीं। किसी model का commercial इस्तेमाल करने से पहले उसके HuggingFace पेज पर पूरा license पढ़ें।
 
-## Hardware
+## हार्डवेयर
 
 SD 1.5 वह सबसे हल्का local इमेज model है जिसे InvokeAI सपोर्ट करता है:
 [System Requirements](/start-here/system-requirements/) table में 512×512 पर न्यूनतम **4 GB VRAM** और 8 GB RAM
@@ -107,7 +107,7 @@ Generate पैनल का **Advanced** सेक्शन ये SD-विश
 - **HiDiffusion** — ऊँचे resolutions पर संरचना सुधारता है।
   [HiDiffusion](/users-guide/image-generation/advanced-topics/hidiffusion/) देखें।
 
-## Inpainting models
+## Inpainting के लिए models
 
 Inpainting variant वाले models (जैसे **Dreamshaper 8 (inpainting)** और
 **Deliberate v5 (inpainting)**) अपने-आप पहचाने जाते हैं। ये Canvas पर masked हिस्से भरने और
@@ -124,7 +124,7 @@ models के साथ काम करता है।
   compatible embeddings में से चुनने के लिए prompt box में `<` टाइप करें — उदाहरण के लिए,
   negative prompt में `EasyNegative`।
 
-## Control layers
+## Control layers का इस्तेमाल
 
 SD 1.5, Canvas पर control layers के रूप में **ControlNet** और **T2I-Adapter** models सपोर्ट करता है। Control
 layer एक इमेज से composition को निर्देशित करती है — edges, depth, pose, line art आदि। इमेज से control layer बनाने के लिए
@@ -151,7 +151,7 @@ Starter IP-Adapters अपना इमेज encoder साथ रखते ह
 SD 1.5, Canvas पर **regional guidance** सपोर्ट करता है: हर region का अपना positive prompt, अपना
 negative prompt, और अपनी IP-Adapter reference इमेज हो सकती हैं।
 
-## Upscaling
+## अपस्केलिंग
 
 **Upscale** tool, SD 1.5 main models सपोर्ट करता है। इसके लिए SD 1.5 का एक **Tile** ControlNet चाहिए (starter
 **Tile** ControlNet bundle का हिस्सा है), और bundle का **SwinIR** model

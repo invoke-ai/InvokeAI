@@ -220,7 +220,7 @@ attention_backend: cudnn
 | `efficient` | Memory-Efficient-Attention.                                                                                                           |
 | `math`      | Der nicht fusionierte Fallback von PyTorch. Er baut die vollständige Attention-Score-Matrix auf, ist daher deutlich langsamer und braucht weit mehr Speicher. Zum Debuggen. |
 
-Die Schätzungen des Arbeitsspeichers der meisten Modellfamilien berücksichtigen die von `math` aufgebaute Score-Matrix nicht, sodass Generierungen mit `math` der Speicher ausgehen kann; beim Start wird eine entsprechende Warnung protokolliert.
+Die Schätzungen des VRAM-Bedarfs für Berechnungen der meisten Modellfamilien berücksichtigen die von `math` aufgebaute Score-Matrix nicht, sodass Generierungen mit `math` der Speicher ausgehen kann; beim Start wird eine entsprechende Warnung protokolliert.
 
 Ein festgelegter Kernel ist nie exklusiv. Ein Aufruf, den er nicht bedienen kann — der Build oder die GPU hat keinen solchen Kernel, oder Präzision, Head-Größe, Maske oder Grouped-Query-Heads des Aufrufs schließen ihn aus —, läuft auf dem nächsten Kernel der Standardreihenfolge, und das Protokoll vermerkt das einmal pro Node-Typ und Grund:
 

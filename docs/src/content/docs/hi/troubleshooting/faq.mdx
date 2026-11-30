@@ -73,7 +73,7 @@ Firefox डिफ़ॉल्ट रूप से Invoke को clipboard तक
 
 ## अपडेट के बाद वही seed, अलग इमेज
 
-Invoke अब अपना seeded noise `float32` में बनाता है, क्योंकि PyTorch 2.13 ने अपने half-precision random numbers बदल दिए। SD1.5, SDXL, SD3, FLUX.1, FLUX.2, CogView4 और Z-Image के seed variance enhancer के लिए, इसलिए एक seed इस अपडेट से पहले की तुलना में अलग इमेज देता है। Windows और Linux पर पुरानी इमेज को ठीक-ठीक दोबारा नहीं बनाया जा सकता। macOS पर, अपने seeds से पहले मिलने वाली इमेज बनाए रखने के लिए [कॉन्फ़िगरेशन फ़ाइल][configuration docs] में `noise_dtype: float16` सेट करें।
+Invoke अब अपना seeded noise `float32` में बनाता है, क्योंकि PyTorch 2.13 ने अपने half-precision random numbers बदल दिए। इस वजह से SD1.5, SDXL, SD3, FLUX.1, FLUX.2, CogView4 और Z-Image के seed variance enhancer में वही seed इस अपडेट से पहले वाली इमेज से अलग इमेज देता है। Windows और Linux पर पुरानी इमेज को ठीक-ठीक दोबारा नहीं बनाया जा सकता। macOS पर, अपने seeds से पहले मिलने वाली इमेज बनाए रखने के लिए [कॉन्फ़िगरेशन फ़ाइल][configuration docs] में `noise_dtype: float16` सेट करें।
 
 ## अमान्य कॉन्फ़िगरेशन फ़ाइल
 
@@ -83,13 +83,13 @@ Invoke अब अपना seeded noise `float32` में बनाता ह�
 
 सेटिंग्स और उन्हें निर्दिष्ट करने के तरीके के बारे में ज़्यादा जानकारी के लिए [कॉन्फ़िगरेशन docs][configuration docs] देखें।
 
-## Out of Memory errors
+## मेमोरी कम पड़ने की त्रुटियाँ
 
 Models बड़े हैं, VRAM महँगी है, और इमेज जनरेट करते समय आपको Out of Memory errors का सामना करना पड़ सकता है। इन्हें रोकने के लिए Invoke को कॉन्फ़िगर करने हेतु हमारी [Low VRAM मोड गाइड][Low VRAM mode guide] का पालन करें।
 
 अगर out-of-memory error के बाद भी जनरेशन GPU errors के साथ विफल होते रहते हैं, तो model cache साफ़ करें: **Queue** पैनल हेडर में **Cache** खोलें और **Models** पंक्ति में **Clear** पर क्लिक करें। कई लोगों द्वारा साझा किए गए server पर, केवल administrators को **Cache** दिखता है। अगर इसके बाद Invoke बताता है कि GPU memory रिलीज़ नहीं हुई, तो Invoke को रीस्टार्ट करें।
 
-## Memory leak (Linux)
+## मेमोरी लीक (Linux)
 
 अगर आपको memory leak दिखता है, तो यह memory fragmentation के कारण हो सकता है, जब models लोड किए जाते हैं और/या CPU से GPU पर ले जाए जाते हैं।
 

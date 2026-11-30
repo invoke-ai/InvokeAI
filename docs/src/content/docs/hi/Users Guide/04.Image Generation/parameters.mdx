@@ -14,7 +14,7 @@ import { Card, CardGrid, Steps } from '@astrojs/starlight/components';
 
 हर model की सुझाई गई सेटिंग्स होती हैं, जो sliders पर निशानों के रूप में दिखती हैं और जिन्हें आप Model Manager में एडिट कर सकते हैं। जब आप model बदलते हैं, तो InvokeAI आपकी मौजूदा सेटिंग्स रखता है अगर वे compatible हों, इसलिए model बदलने के बाद **Reset settings** (Generate पैनल की title bar में ↺ बटन) खोलें और नए model की default सेटिंग्स में तय की गई values लेने के लिए **Apply model defaults** चुनें, या model और उसके परिवार के defaults से फिर से शुरू करने के लिए **Reset everything to defaults** चुनें। [Local Models](/users-guide/models/model-families/#model-families) के अंतर्गत हर model परिवार का पेज उसकी सामान्य values बताता है।
 
-## Steps
+## स्टेप की संख्या
 
 अधिक steps एक सीमा तक इमेज को निखारते हैं; उसके बाद इमेज बहुत कम बदलती है और जनरेशन में बस अधिक समय लगता है।
 
@@ -34,7 +34,7 @@ import { Card, CardGrid, Steps } from '@astrojs/starlight/components';
 
 अगर कोई इमेज oversaturated या "जली हुई" दिखे, तो CFG कम करें; अगर वह prompt के हिस्सों को अनदेखा करे, तो इसे थोड़ा बढ़ाएँ या prompt को बेहतर बनाएँ।
 
-## Schedulers
+## Scheduler का चुनाव
 
 Scheduler तय करता है कि हर step पर कितना noise हटाया जाए। कौन-से विकल्प मिलते हैं, यह model पर निर्भर करता है:
 
@@ -45,7 +45,7 @@ Scheduler तय करता है कि हर step पर कितना n
 
 जब आपने कोई दूसरा scheduler चुना हो, तो field के बाईं ओर वाला dot वापस model की अपनी पसंद पर ले जाता है।
 
-## Seeds
+## Seed का इस्तेमाल
 
 Seed शुरुआती noise तय करता है, इसलिए वही model, prompt, seed और सेटिंग्स वही इमेज फिर से बनाते हैं।
 
@@ -53,11 +53,11 @@ Seed शुरुआती noise तय करता है, इसलिए व
 * किसी परिणाम को निखारने के लिए, seed को **Fixed** पर सेट करें, उदाहरण के लिए **Recent seeds** के अंतर्गत इमेज के thumbnail पर क्लिक करके, और फिर एक बार में एक सेटिंग बदलें ताकि आप ठीक-ठीक देख सकें कि वह क्या करती है।
 * किसी आशाजनक draft को निखारने के लिए, इमेज के **Recall Metadata** मेनू से **Use Seed** द्वारा उसका seed recall करें और उसे अधिक steps या बड़े size पर फिर से जनरेट करें।
 
-## Size
+## आकार
 
 हर model का एक optimal इमेज area होता है, अधिकांश मौजूदा models के लिए लगभग एक megapixel और SD 1.5 के लिए कम। परिणाम उस size के पास सबसे अच्छे होते हैं; बहुत बड़ी इमेज में subjects दोहराए जा सकते हैं या anatomy बिगड़ सकती है। Size सेक्शन में **Reset size → Optimal for** *ratio* (उदाहरण के लिए **Optimal for 3:2**) का उपयोग करें, और बड़ी इमेज के लिए बाद में upscale करें। 1:1 पर वह item मौजूद नहीं होता; **Native square** का उपयोग करें, जो model का optimal square है।
 
-## Denoising strength
+## Noise हटाने की तीव्रता
 
 Canvas पर image-to-image, inpainting और outpainting के लिए, **Denoising strength** तय करती है कि मौजूदा इमेज कितनी बदल सकती है। लगभग 30% से 50% composition और रंग बनाए रखते हुए details बदलता है; 70% और उससे ऊपर (default 75% है) इमेज को काफ़ी हद तक फिर से बनाता है, केवल उसका मोटा layout रखते हुए।
 
@@ -74,7 +74,7 @@ Canvas पर image-to-image, inpainting और outpainting के लिए, **
   - `K_DPM_2_A` और `K_EULER_A` में बहुत अधिक रचनात्मकता और परिवर्तनशीलता होती है।
 </Card>
 
-### Sampler speed
+### Sampler की रफ़्तार
 
 *(64 GB वाले M1 Max पर, 512×512 पर, 3 samples के औसत के साथ परखा गया।)*
 

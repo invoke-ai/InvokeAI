@@ -99,7 +99,7 @@
   "search.searchingIn": "Suche in {{topic}}",
   "search.searchingAll": "Suche in der gesamten Dokumentation",
   "search.scopeChangeStatus": "{{scope}}: {{results}}",
-  "search.noResults": "Keine Ergebnisse für „{{query}}“. Versuchen Sie weniger oder andere Wörter.",
+  "search.noResults": "Keine Ergebnisse für „{{query}}“. Suchen Sie mit weniger oder anderen Wörtern.",
   "search.noResultsInTopic": "Keine Ergebnisse für „{{query}}“ in {{topic}}.",
   "search.resultCount_one": "{{count}} Ergebnis",
   "search.resultCount_other": "{{count}} Ergebnisse",
@@ -276,7 +276,7 @@
   "benchmarkChart.ratio": "Beschleunigung",
   "vramBudget.gigabytes": "{{value}} GB",
   "vramBudget.cap": "Ihr festgelegtes Limit",
-  "vramBudget.working": "Arbeitsspeicher",
+  "vramBudget.working": "VRAM für Berechnungen",
   "vramBudget.reserve": "Reserve",
   "vramBudget.result": "Für Modelle verbleibend",
   "vramBudget.resultHint": "Was der Modell-Cache belegen darf",
@@ -320,5 +320,5 @@
   "communityNodes.dependencies": "Zusätzliche Pakete",
   "communityNodes.dependenciesNote": "Das Paket benötigt Python-Pakete, die InvokeAI nicht installiert. Installieren Sie sie wie in seiner README beschrieben und starten Sie InvokeAI dann neu.",
   "communityNodes.manualInstall": "Manuelle Einrichtung",
-  "communityNodes.manualInstallNote": "Kein Paketordner, daher kann der Nodes-Manager es nicht installieren. InvokeAI lädt einen Ordner in <code>nodes</code> nur, wenn er eine <code>__init__.py</code> enthält: Folgen Sie den Anweisungen des Repositorys."
+  "communityNodes.manualInstallNote": "Die oberste Ebene des Repositorys ist kein installierbarer Paketordner. Daher kann der Nodes Manager das Paket nicht installieren. InvokeAI lädt Ordner in <code>nodes</code> nur, wenn sie eine <code>__init__.py</code> enthalten. Folgen Sie den Anweisungen im Repository."
 }

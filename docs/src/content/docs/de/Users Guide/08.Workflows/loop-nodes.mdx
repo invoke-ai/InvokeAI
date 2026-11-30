@@ -21,7 +21,7 @@ Verbinden Sie die Nodes in dieser Reihenfolge:
 ```text
 Collection producer -> For.collection
 For.loop_linkage - - - - - - - - - - - - - - - - - > ForReturn.loop_linkage
-For.item -> work nodes -> ForReturn.output
+For.item -> Verarbeitungs-Nodes -> ForReturn.output
 For.output_collection -> nodes after the loop
 ```
 
@@ -51,10 +51,10 @@ bleiben gewöhnliche Datenkanten.
 So verarbeiten Sie jedes Bild in einer Collection:
 
 ```text
-Image collection -> For.collection
+Bild-Collection -> For.collection
 For.item -> Image Processor.image
 Image Processor.image -> ForReturn.output
-For.output_collection -> Save or display node
+For.output_collection -> Node zum Speichern oder Anzeigen
 ```
 
 Der Prozessor läuft einmal pro Bild. Die endgültige `output_collection` enthält die verarbeiteten Bilder in derselben Reihenfolge wie die
@@ -143,7 +143,7 @@ Zum Beispiel:
 
 ```text
 Integer Range of Size -> For.collection
-For.item -> work nodes
+For.item -> Verarbeitungs-Nodes
 ```
 
 Das ist nützlich, wenn die Schleife eine bekannte Anzahl von Malen laufen soll. Die Ganzzahl selbst kann als Seed, Index oder

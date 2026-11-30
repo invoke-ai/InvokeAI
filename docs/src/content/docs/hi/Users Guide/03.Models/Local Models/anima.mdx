@@ -54,7 +54,7 @@ compatible नहीं हैं। Text LLM के रूप में इं�
 
 Anima को एक T5-XXL tokenizer भी चाहिए, जो InvokeAI के साथ आता है; कोई T5 model इंस्टॉल करने की ज़रूरत नहीं है।
 
-## Community finetunes
+## कम्युनिटी के फ़ाइन-ट्यून किए गए models
 
 दोनों finetunes, Anima का VAE, schedulers और Canvas सपोर्ट बनाए रखते हैं, और Starter Models से इंस्टॉल होते हैं।
 
@@ -87,7 +87,7 @@ Anima-2.9B, Anima के blocks को बिना बदले रखता �
 Anima-3.8B ने उन्हें थोड़ा बदला है और semantic connector जोड़ता है, इसलिए वहाँ नतीजे ज़्यादा अलग हो सकते हैं।
 :::
 
-## GGUF builds
+## GGUF बिल्ड
 
 Transformer के community GGUF conversions, checkpoint की तरह इंस्टॉल और जनरेट होते हैं, उसी Qwen3
 encoder और VAE के साथ अलग components के रूप में, और उन पर LoRAs लागू होते हैं। FP8 Storage लागू नहीं होता: weights पहले से
@@ -116,7 +116,7 @@ Anima-3.8B के किसी GGUF की पुष्टि नहीं ह�
 model इस्तेमाल करें। Anima-3.8B के semantic connector के बिना 52-block वाला GGUF भी अस्वीकार कर दिया जाता है, क्योंकि उसे
 असमर्थित v1.0 transformer से अलग नहीं पहचाना जा सकता।
 
-## int8 builds
+## int8 बिल्ड
 
 दो starter models, Bedovyy के `int8_convrot` builds को उसी Qwen3 encoder और VAE के साथ dependencies के रूप में इंस्टॉल करते हैं:
 **Anima Base 1.0 (int8)** और **Anima Turbo 1.1 (int8)**, हर एक ~2.6 GB। इनके int8 layers हर
@@ -124,7 +124,7 @@ model इस्तेमाल करें। Anima-3.8B के semantic connec
 [int8 Compute](/configuration/optimization/int8-compute/) इनके layers को NVIDIA int8 tensor cores पर चला सकता है।
 Turbo GGUF की तरह, Turbo build चुने जाने पर CFG 1 पर 10 steps पर सेट होता है।
 
-## fp8 builds
+## fp8 बिल्ड
 
 दो starter models, Bedovyy के fp8 builds को उसी Qwen3 encoder और VAE के साथ dependencies के रूप में इंस्टॉल करते हैं: **Anima Base
 1.0 (fp8)** और **Anima Turbo 1.1 (fp8)**, हर एक ~2.6 GB, bf16 checkpoint के आकार का लगभग आधा। इनके इंस्टॉल होने पर FP8 Storage
@@ -147,7 +147,7 @@ Anima model चुनने पर ये डिफ़ॉल्ट्स ला�
 
 **Negative prompt** सिर्फ़ तब इस्तेमाल होता है जब CFG Scale 1 से ऊपर हो; CFG 1 पर इसे अनदेखा किया जाता है।
 
-## Regional prompting
+## अलग-अलग क्षेत्रों के लिए prompt
 
 Canvas पर, **Regional Guidance** layers, positive और negative prompts सपोर्ट करते हैं: हर prompt, global prompt के साथ-साथ,
 अपने mask वाले हिस्से की ओर निर्देशित होता है। Global positive prompt, regions के बाहर के हिस्से को कवर करता है,
@@ -176,7 +176,7 @@ LTX-Video इसका अपवाद है: इसके attention layers, An
 layers (`attn2.to_k`, `attn2.to_v`) के, जो एक चौड़ा text embedding पढ़ते हैं। जो LTX-Video LoRA उन layers को train करता है, वह
 Anima के रूप में नहीं पहचाना जाता; जिसमें वे नहीं हैं, वह Anima के रूप में इंस्टॉल होता है।
 
-## Character reference (IP-Adapter)
+## किरदार का रेफ़रेंस (IP-Adapter)
 
 LuciferTC का **Anima IP-Adapter (Character Reference)** starter model (~500 MB), reference इमेज से किसी character को
 जनरेशन में लाता है। इसे एनीमे इमेज पर train किया गया था। इसे इंस्टॉल करने पर वह
@@ -264,7 +264,7 @@ transformer को किसी इमेज पर condition करते ह�
 Base 1.0 पर कम quality देते हैं; pose adapter खास तौर पर कमज़ोर है। Bundle में सिर्फ़ Inpainting और Sketch adapters हैं।
 :::
 
-## Workflow nodes
+## Workflow के nodes
 
 | Node                         | उद्देश्य                                                   |
 | ---------------------------- | --------------------------------------------------------- |

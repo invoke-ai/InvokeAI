@@ -96,7 +96,7 @@ FLUX.3 को तीन components चाहिए:
 जब आप GGUF या single-file FLUX.3 model चुनते हैं, तो अगर VAE और Qwen3-VL encoder भरे न हों, तो उन्हें **Components** के नीचे
 चुनें। Diffusers model अपने bundled components इस्तेमाल करता है, जब तक आप उन्हें वहाँ override न करें।
 
-### Quantized single files
+### क्वांटाइज़ की गई एकल फ़ाइलें
 
 दोनों checkpoints के Comfy-Org के int8 और nvfp4 builds, starter models हैं। Black Forest Labs भी हर एक का एक fp8 build
 (`fp8r`) और एक nvfp4 build प्रकाशित करता है, अपनी repositories के `variants/` फ़ोल्डर में। ये starter models नहीं हैं,
@@ -251,7 +251,7 @@ Regional guidance के बिना, InvokeAI prompt में कुछ न�
 तो उसकी rows बनी रहती हैं, edit rows सहित, और नई rows उनके बाद आती हैं, जिनके ids सबसे ऊँचे `obj_N` के बाद से
 क्रमांकित होते हैं।
 
-## Prompt upsampler model
+## Prompt upsampler का model
 
 FLUX.3 Klein लंबे, विस्तृत captions के साथ सबसे अच्छा काम करता है। Black Forest Labs एक prompt upsampler प्रकाशित करता है जो उन्हें लिखता है:
 एक 9B vision-language model, जिसे Qwen3.5-9B से fine-tune किया गया है और Apache-2.0 के तहत रिलीज़ किया गया है। InvokeAI इसे एक
@@ -391,12 +391,12 @@ reference text-to-image के लिए लागू करता है। ए
 layout के लिए, caption, token-दर-token diffusers से मेल खाया, जब diffusers को InvokeAI जैसे attention kernel
 क्रम के साथ चलाया गया।
 
-## PiD super-resolution decode
+## PiD से सुपर-रिज़ॉल्यूशन डिकोडिंग
 
 FLUX.3 latents, FLUX.2 latents ही हैं, इसलिए FLUX.2 PiD decoders उन्हें decode करते हैं। देखें
 [PiD Super-Resolution Decode](/users-guide/image-generation/advanced-topics/pid-decode/)।
 
-## Workflow nodes
+## Workflow के nodes
 
 | Node | उद्देश्य |
 | --- | --- |

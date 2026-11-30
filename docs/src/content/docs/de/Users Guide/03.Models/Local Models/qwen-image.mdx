@@ -75,7 +75,7 @@ Qwen Image benötigt drei Komponenten:
 - **Single-File-`.safetensors`**-Checkpoints (bf16/fp16 sowie ComfyUI-artige Builds in einfachem fp8, fp8-scaled oder nvfp4)
   lassen sich über Pfad oder URL installieren; wie GGUF benötigen sie ein eigenständiges VAE und einen Encoder. Die beiden fp8-Starter-Modelle (aus `Comfy-Org/Qwen-Image` und `Comfy-Org/Qwen-Image-Edit`) installieren dasselbe VAE und denselben
   Encoder als Abhängigkeiten. FP8 Storage wird bei der Installation für sie eingeschaltet, sodass jedes nach dem Laden etwa 20,5 GB belegt,
-  was den Großteil einer 24-GB-Karte füllt; zusammen mit dem Arbeitsspeicher, den eine Generierung benötigt, hält das partielle Laden
+  was den Großteil einer 24-GB-Karte füllt; zusammen mit dem VRAM, den die Berechnungen bei der Generierung benötigen, hält das partielle Laden
   möglicherweise einen Teil davon im RAM. Die 2512-Datei ist einfaches fp8 ohne Skalierungen: Zum Laden werden kurzzeitig etwa 41 GB
   freier System-RAM benötigt, weil sie auf bf16 erweitert wird, bevor FP8 Storage sie zurückwandelt.
 

@@ -273,7 +273,7 @@ Gewichte in int8 behält; es dequantisiert sie für jedes Token, das es generier
 [int8 Compute](/configuration/optimization/int8-compute/) führt eine NVIDIA-GPU die Schichten des Sprachmodells stattdessen auf ihren
 int8-Tensor-Cores aus. Die Schichten des Vision Towers, 108 der 308 int8-Schichten, werden immer dequantisiert; sie laufen einmal pro
 Prompt mit einem Bild. Gemessen auf einer RTX 4090 (24 GB) über Expand Prompt mit den System-Prompts `t2i` und `i2i` von Black Forest Labs,
-Beschreibungen mit 237–305 Tokens, bereits geladenem Modell, den standardmäßigen 3 GB Arbeitsspeicher und
+Beschreibungen mit 237–305 Tokens, bereits geladenem Modell, den standardmäßigen 3 GB VRAM für Berechnungen und
 `reserve_vram_gb: 1`:
 
 | Build | Geladen, vollständig auf der GPU | Tokens/s, Text-Prompt | Tokens/s, Prompt mit Bild | VRAM-Spitze (nvidia-smi, mit Desktop) |
@@ -289,7 +289,7 @@ Bild etwa 8 s länger, während die Kernel für seinen längeren Prompt
 auf der Festplatte gespeichert.
 
 Das bf16-Modell ist nur schnell, solange es vollständig auf der GPU liegt: Was nicht passt, wird für jedes Token nachgeladen. Auf derselben
-Karte mit 5 GB Arbeitsspeicher und derselben Reserve von 1 GB passten nur 89 % davon, und es generierte 4,2 Tokens/s statt
+Karte mit 5 GB VRAM für Berechnungen und derselben Reserve von 1 GB passten nur 89 % davon, und es generierte 4,2 Tokens/s statt
 21,3. Um das Modell vollständig auf der GPU zu halten, verringern Sie
 [`device_working_mem_gb`](/configuration/optimization/low-vram-mode/#settings) (auf der 4090 ließen die standardmäßigen 3 GB
 Platz für das bf16-Modell) oder verwenden Sie die int8-Datei, die in beiden Durchläufen vollständig passte.
@@ -355,7 +355,7 @@ Der Upsampler wird nach seinem Durchlauf aus dem VRAM entfernt, sodass der Text-
 teilen. Er bleibt im RAM, wenn der RAM-Cache Platz hat. Sobald der Upsampler schreibt, stoppt ein Abbruch ihn zwischen zwei Tokens; ein
 Abbruch, während sein Modell noch lädt, wird wirksam, wenn das Laden abgeschlossen ist.
 
-Gemessen auf einer RTX 4090 (24 GB) unter Windows mit Klein bf16 als Einzeldatei bei 1024 × 1024 und 16 Schritten, dem fp8-Qwen3-VL-4B-Encoder, dem Standard-Arbeitsspeicher, `reserve_vram_gb: 1` und ohne ein anderes Programm, das auf der GPU rechnete (ihre
+Gemessen auf einer RTX 4090 (24 GB) unter Windows mit Klein bf16 als Einzeldatei bei 1024 × 1024 und 16 Schritten, dem fp8-Qwen3-VL-4B-Encoder, der standardmäßig für Berechnungen reservierten VRAM-Menge, `reserve_vram_gb: 1` und ohne ein anderes Programm, das auf der GPU rechnete (ihre
 Auslastung lag vor jedem Durchlauf bei 0-6 %). Der Desktop und andere geöffnete Programme belegten trotzdem etwas VRAM. Jeder Wert ist der
 Median aus drei Durchläufen nach einem Aufwärmdurchlauf.
 
@@ -375,7 +375,7 @@ Median aus drei Durchläufen nach einem Aufwärmdurchlauf.
 
 Die Modelle, die Sie zusammen verwenden, sollten in den RAM-Cache passen. Ohne Angabe beträgt `max_cache_ram_gb` die Hälfte des System-RAM minus 2 GB,
 bei einer dedizierten GPU ist es jedoch auf den VRAM der GPU minus `device_working_mem_gb` begrenzt: etwa 21 GB auf einer 24-GB-Karte mit
-dem Standard-Arbeitsspeicher. Auf einer solchen Karte fasst der Standardwert keine der im Folgenden genannten Kombinationen, und Modelle werden für jeden neuen Prompt
+der standardmäßig für Berechnungen reservierten VRAM-Menge. Auf einer solchen Karte fasst der Standardwert keine der im Folgenden genannten Kombinationen, und Modelle werden für jeden neuen Prompt
 erneut von der Festplatte gelesen, bis Sie `max_cache_ram_gb` höher setzen, sofern der System-RAM es zulässt. Geladen belegt der bf16-Upsampler 17,5 GiB, der bf16-Transformer 10,3 GiB, der fp8-Text-Encoder 4,1 GiB und das VAE 0,2 GiB: zusammen 32,1 GiB
 oder 25,3 GiB mit dem int8-Upsampler (10,7 GiB). Mit `max_cache_ram_gb: 24` passte die bf16-Kombination nicht: Modelle
 wurden aus dem RAM-Cache entfernt und für jeden neuen Prompt erneut von der Festplatte gelesen, und dieselbe Text-Prompt-Generierung dauerte

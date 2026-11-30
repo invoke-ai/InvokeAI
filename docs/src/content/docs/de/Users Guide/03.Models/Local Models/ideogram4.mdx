@@ -75,7 +75,7 @@ Wählen Sie das Modell und den unkonditionalen Zweig in **Components** genau wie
 
 ### Speicherbedarf während der Generierung
 
-Ideogram 4 hält beide Transformer-Zweige während der gesamten Generierung geladen. Mit den Einzeldatei-Builds auf einer CUDA- oder ROCm-GPU (bei eingeschaltetem partiellem Laden, dem Standard) prüft InvokeAI, ob das Paar neben den Arbeitsspeicher passt, den eine Generierung benötigt. Ist das nicht der Fall, hält es nur einen Teil des zweiten Zweigs auf der GPU und streamt den Rest in jedem Schritt. Auf einer 24-GB-Karte mit dem fp8-Paar bleiben so etwa 2,4 GB statt 1,2 GB frei. Die gebündelten nf4- und fp8-Ordner sind nicht betroffen. Daraus folgen drei Dinge:
+Ideogram 4 hält beide Transformer-Zweige während der gesamten Generierung geladen. Mit den Einzeldatei-Builds auf einer CUDA- oder ROCm-GPU (bei eingeschaltetem partiellem Laden, dem Standard) prüft InvokeAI, ob das Paar zusammen mit dem VRAM für die Berechnungen in den Grafikspeicher passt. Ist das nicht der Fall, hält es nur einen Teil des zweiten Zweigs auf der GPU und streamt den Rest in jedem Schritt. Auf einer 24-GB-Karte mit dem fp8-Paar bleiben so etwa 2,4 GB statt 1,2 GB frei. Die gebündelten nf4- und fp8-Ordner sind nicht betroffen. Daraus folgen drei Dinge:
 
 - Eine gestreamte Schicht rechnet auf einem leicht anderen Pfad, daher können Bilder mit demselben Seed von denen abweichen, die mit beiden Zweigen vollständig auf der GPU generiert wurden.
 - Wenn Generierungen weiterhin der Speicher ausgeht, erhöhen Sie `device_working_mem_gb` in `invokeai.yaml` (zum Beispiel auf `8`).
@@ -138,4 +138,3 @@ hinzu wie jedes andere Konzept.
 
 Frühere Versionen identifizierten Ideogram-4-LoRAs als Z-Image-LoRAs. Wählen Sie eine solche LoRA im Model Manager aus und verwenden Sie
 **Re-identify**, um dies zu korrigieren.
-

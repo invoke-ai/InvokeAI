@@ -136,7 +136,7 @@ Workflow editor में, यही चीज़ **Z-Image ControlNet** node �
 **Denoise - Z-Image** के **Control** इनपुट को फ़ीड करता है। उस node का **VAE** इनपुट भी जुड़ा होना चाहिए, जिसका उपयोग वह
 control इमेज को encode करने के लिए करता है।
 
-## Regional prompting
+## अलग-अलग क्षेत्रों के लिए prompt
 
 Z-Image, Canvas पर positive और negative prompts के साथ **Regional Guidance** layers को सपोर्ट करता है, और चाहें तो साथ में
 एक control layer भी। Global positive prompt regions के बाहर के हिस्से को कवर करता है, जबकि global
@@ -169,7 +169,7 @@ Z-Image Turbo अलग-अलग seeds पर भी मिलती-जुल�
 चीज़ **Seed Variance Enhancer - Z-Image** node है, जो **Prompt - Z-Image** और
 denoise node के positive conditioning के बीच जुड़ा होता है।
 
-## PiD decoding
+## PiD डिकोडिंग
 
 Z-Image का अपना कोई PiD decoder नहीं है और यह **FLUX** PiD decoders का उपयोग करता है, क्योंकि यह FLUX.1 का VAE साझा करता है।
 [PiD Decode](/users-guide/image-generation/advanced-topics/pid-decode/) देखें।

@@ -4,7 +4,7 @@ description: Invoke workbench कैसे व्यवस्थित है, r
 lastUpdated: 2026-10-30
 ---
 
-import WorkbenchLayout from './assets/workbench-layout.svg';
+import WorkbenchLayout from '@components/WorkbenchLayout.astro';
 
 Invoke की मुख्य विंडो, यानी **workbench**, पैनलों से बनी है जिन्हें आप सामने के काम के अनुसार व्यवस्थित कर सकते हैं। जिन टूल्स का आप एक साथ उपयोग करते हैं उन्हें अगल-बगल रखें, gallery को जिस तरफ़ चाहें ले जाएँ, Preview को canvas के ऊपर फ़्लोट करें, और नतीजे को एक **layout preset** के रूप में सहेजें, ताकि आप एक क्लिक में उस पर लौट सकें।
 
@@ -140,7 +140,7 @@ Center views को [center view मेनू](#the-center-panel) से जो�
 
 टचस्क्रीन पर, खींचने से पहले किसी आइकन को थोड़ी देर दबाए रखें।
 
-### Layout shortcuts
+### लेआउट के शॉर्टकट
 
 | कुंजियाँ | Action |
 | --- | --- |
@@ -156,11 +156,11 @@ macOS पर, <kbd>Ctrl</kbd> की जगह <kbd>Cmd</kbd> का उपय�
 
 Layout undo केवल पैनल, windows और routing को वापस ले जाता है। तब से आपने किसी पैनल के अंदर जो टाइप या सेट किया, जैसे कोई prompt, वह जैसा है वैसा रहता है, और undo जिस पैनल को layout से बाहर करता है वह फिर से जोड़े जाने के लिए अपनी सेटिंग्स बनाए रखता है। किसी layout सूचना में **Undo** तब तक काम करता है जब तक वह बदलाव आपका सबसे नया बदलाव है; किसी दूसरे layout बदलाव के बाद, या shortcut से उसे undo कर देने के बाद, सूचना हट जाती है।
 
-## Layout presets
+## लेआउट प्रीसेट
 
 **Layout preset**, पैनलों की एक सहेजी गई व्यवस्था है। Top bar के बीच में मौजूद टैब उनके बीच स्विच करते हैं, ताकि आप हाथ से कुछ भी दोबारा व्यवस्थित किए बिना जनरेट करने से canvas editing और फिर workflows बनाने तक जा सकें।
 
-### Built-in presets
+### साथ आने वाले प्रीसेट
 
 Invoke चार presets के साथ आता है:
 

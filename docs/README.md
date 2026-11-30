@@ -16,6 +16,8 @@ The site builds the locales in `src/config/locales.mjs`: English at the root, an
 
 - `src/content/docs/<locale>/`: each translated page, at its English page's path.
 - `src/content/i18n/<locale>.json`: the translated UI strings of `src/content/i18n/en.json`.
+- The files in `src/content/settings-reference/<locale>.json` translate the category labels and descriptions from `src/generated/settings.json`. Preserve setting names and code literals. The [settings reference](src/lib/components/SettingsDocs.astro) uses English for entries that are awaiting translation.
+- [Workbench diagram copy](src/lib/components/workbench-layout-copy.ts) supplies the visible and spoken callouts. Wrap each translation to fit its tooltip.
 - `translation-status.json`: which English text each translation is up to date with (see "Keeping translations current").
 
 A translated page's edit link opens its own file on GitHub. It shares the English page's images: relative image paths and imports resolve to the English page's files unless the locale has its own (`plugins/remark-localize-assets.mjs`).
@@ -62,7 +64,7 @@ When you change an English page or string in a translated tree, update its trans
 ### Adding a locale
 
 1. Add a lowercase key to `locales` in `src/config/locales.mjs`, with the language's own name as `label` and its BCP 47 tag as `lang` (for example `'zh-cn': { label: '简体中文', lang: 'zh-CN' }`).
-2. Translate every page in `TRANSLATED_DOCS` into `src/content/docs/<locale>/` and `en.json` into `src/content/i18n/<locale>.json`, then mark them with `pnpm check-translations --mark <locale>`.
+2. Translate every page in `TRANSLATED_DOCS` into `src/content/docs/<locale>/` and `en.json` into `src/content/i18n/<locale>.json`, then mark them with `pnpm check-translations --mark <locale>`. Add the locale's settings reference and Workbench diagram copy as described above.
 
 Nothing else changes: Starlight's routes, the language menu, `scripts/verify-deploy-output.mjs` and the translation checks all read `locales.mjs`. Check in a build that the site font covers the script (Inter has no Devanagari, for example).
 

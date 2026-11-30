@@ -102,7 +102,7 @@ Después de copiar, `invoke-db-copy` compara cada tabla de la copia con su orige
 3. En el directorio de bases de datos de la instalación (`db_dir`, de forma predeterminada `databases` en la raíz), mueve el `invokeai.db` anterior junto con cualquier `invokeai.db-wal` e `invokeai.db-shm` correspondientes a un directorio de copia de seguridad aparte. Coloca el archivo nuevo en su lugar como `invokeai.db`.
 4. Quita `db_url` de `invokeai.yaml` e `INVOKEAI_DB_URL` del entorno. [Arranca InvokeAI en privado y verifica la base de datos copiada](/start-here/upgrading/#first-start-after-switching-databases). Comprueba la ruta de SQLite activa, el inicio de sesión del administrador y los datos que esperas de la base de datos del servidor antes de restablecer el acceso por red.
 
-El origen es la base de datos que nombra `db_url`, salvo que `--source URL` nombre otra; no se modifica. El archivo nuevo solo aparece una vez que todas las tablas coinciden con su origen, así que una copia que falla no deja ningún archivo, e `invoke-db-copy` nunca sobrescribe un archivo existente. Los ids continúan como en el servidor: un elemento de la cola no recibe ningún id que el servidor ya haya asignado.
+El origen es la base de datos indicada en `db_url`, salvo que `--source URL` indique otra; no se modifica. El archivo nuevo solo aparece una vez que todas las tablas coinciden con su origen, así que una copia que falla no deja ningún archivo. Además, `invoke-db-copy` nunca sobrescribe un archivo existente. Los ids continúan como en el servidor: un elemento de la cola no recibe ningún id que el servidor ya haya asignado.
 
 ## Límites
 

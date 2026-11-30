@@ -1,7 +1,7 @@
 {
   "de": {
-    "src/content/docs/Users Guide/01.Workbench/01.introduction.mdx": "27ba4bcf25581874b840594f8d8f3b6729699890",
-    "src/content/docs/Users Guide/01.Workbench/02.hotkeys.mdx": "bb86f930f12c48bf8ea184524af1f056b94b320b",
+    "src/content/docs/Users Guide/01.Workbench/01.introduction.mdx": "edf47b2bb2bb5529bd707ff38956fe0b6fad7857",
+    "src/content/docs/Users Guide/01.Workbench/02.hotkeys.mdx": "4bc7a20afc4b0c05ff79276214cad3e5b0d84f3b",
     "src/content/docs/Users Guide/02.Projects/introduction.mdx": "492727a4f4b7a6ceae670c31da1bb4f4f05306e2",
     "src/content/docs/Users Guide/03.Models/01.introduction.mdx": "128bea5d77a82d8cc18c9aacc4554cf4e0ff258d",
     "src/content/docs/Users Guide/03.Models/02.model-families.mdx": "e944e7979af44f9aecfd254da554b1e95687e5f0",
@@ -76,7 +76,7 @@
     "src/content/docs/configuration/Optimization/sage-attention.mdx": "76f34f20ff20b5cfb6920b0a8bccac08b0080e74",
     "src/content/docs/configuration/Optimization/sdnq-quantization.mdx": "3efc8cd2795ad88e7761e6908a6820e7367ba825",
     "src/content/docs/index.mdx": "a86389dc7693cda6301d33b9cf6ddf62f709034b",
-    "src/content/docs/start-here/installation.mdx": "04495e1a9124be2fdcceb6ff85fe04569f8df274",
+    "src/content/docs/start-here/installation.mdx": "ae76eb800a0426fad6096070afbe32b9c8530ddd",
     "src/content/docs/start-here/manual.mdx": "35958554b3a1cbc1b50b343e8970cc20e170f12a",
     "src/content/docs/start-here/system-requirements.mdx": "06d707d394717228b5d28c80a88d0699f0417843",
     "src/content/docs/start-here/upgrading.mdx": "2d64252f804b8330a3bd966c49fb277c1428947f",
@@ -86,8 +86,8 @@
     "src/content/i18n/en.json": "2f7a8373447723e4e192cc5f318f31a8b2a349c5"
   },
   "es": {
-    "src/content/docs/Users Guide/01.Workbench/01.introduction.mdx": "27ba4bcf25581874b840594f8d8f3b6729699890",
-    "src/content/docs/Users Guide/01.Workbench/02.hotkeys.mdx": "bb86f930f12c48bf8ea184524af1f056b94b320b",
+    "src/content/docs/Users Guide/01.Workbench/01.introduction.mdx": "edf47b2bb2bb5529bd707ff38956fe0b6fad7857",
+    "src/content/docs/Users Guide/01.Workbench/02.hotkeys.mdx": "4bc7a20afc4b0c05ff79276214cad3e5b0d84f3b",
     "src/content/docs/Users Guide/02.Projects/introduction.mdx": "492727a4f4b7a6ceae670c31da1bb4f4f05306e2",
     "src/content/docs/Users Guide/03.Models/01.introduction.mdx": "128bea5d77a82d8cc18c9aacc4554cf4e0ff258d",
     "src/content/docs/Users Guide/03.Models/02.model-families.mdx": "e944e7979af44f9aecfd254da554b1e95687e5f0",
@@ -162,7 +162,7 @@
     "src/content/docs/configuration/Optimization/sage-attention.mdx": "76f34f20ff20b5cfb6920b0a8bccac08b0080e74",
     "src/content/docs/configuration/Optimization/sdnq-quantization.mdx": "3efc8cd2795ad88e7761e6908a6820e7367ba825",
     "src/content/docs/index.mdx": "a86389dc7693cda6301d33b9cf6ddf62f709034b",
-    "src/content/docs/start-here/installation.mdx": "04495e1a9124be2fdcceb6ff85fe04569f8df274",
+    "src/content/docs/start-here/installation.mdx": "ae76eb800a0426fad6096070afbe32b9c8530ddd",
     "src/content/docs/start-here/manual.mdx": "35958554b3a1cbc1b50b343e8970cc20e170f12a",
     "src/content/docs/start-here/system-requirements.mdx": "06d707d394717228b5d28c80a88d0699f0417843",
     "src/content/docs/start-here/upgrading.mdx": "2d64252f804b8330a3bd966c49fb277c1428947f",
@@ -172,8 +172,8 @@
     "src/content/i18n/en.json": "2f7a8373447723e4e192cc5f318f31a8b2a349c5"
   },
   "hi": {
-    "src/content/docs/Users Guide/01.Workbench/01.introduction.mdx": "27ba4bcf25581874b840594f8d8f3b6729699890",
-    "src/content/docs/Users Guide/01.Workbench/02.hotkeys.mdx": "bb86f930f12c48bf8ea184524af1f056b94b320b",
+    "src/content/docs/Users Guide/01.Workbench/01.introduction.mdx": "edf47b2bb2bb5529bd707ff38956fe0b6fad7857",
+    "src/content/docs/Users Guide/01.Workbench/02.hotkeys.mdx": "4bc7a20afc4b0c05ff79276214cad3e5b0d84f3b",
     "src/content/docs/Users Guide/02.Projects/introduction.mdx": "492727a4f4b7a6ceae670c31da1bb4f4f05306e2",
     "src/content/docs/Users Guide/03.Models/01.introduction.mdx": "128bea5d77a82d8cc18c9aacc4554cf4e0ff258d",
     "src/content/docs/Users Guide/03.Models/02.model-families.mdx": "e944e7979af44f9aecfd254da554b1e95687e5f0",
@@ -248,7 +248,7 @@
     "src/content/docs/configuration/Optimization/sage-attention.mdx": "76f34f20ff20b5cfb6920b0a8bccac08b0080e74",
     "src/content/docs/configuration/Optimization/sdnq-quantization.mdx": "3efc8cd2795ad88e7761e6908a6820e7367ba825",
     "src/content/docs/index.mdx": "a86389dc7693cda6301d33b9cf6ddf62f709034b",
-    "src/content/docs/start-here/installation.mdx": "04495e1a9124be2fdcceb6ff85fe04569f8df274",
+    "src/content/docs/start-here/installation.mdx": "ae76eb800a0426fad6096070afbe32b9c8530ddd",
     "src/content/docs/start-here/manual.mdx": "35958554b3a1cbc1b50b343e8970cc20e170f12a",
     "src/content/docs/start-here/system-requirements.mdx": "06d707d394717228b5d28c80a88d0699f0417843",
     "src/content/docs/start-here/upgrading.mdx": "2d64252f804b8330a3bd966c49fb277c1428947f",

@@ -20,7 +20,7 @@ Die folgenden Anforderungen sind grobe Richtwerte für die beste Leistung. GPUs 
 - AMD-GPUs werden unter Windows und Linux `x86_64` über ROCm 10 unterstützt (siehe [AMD](#amd) unten zu GPUs und Treibern). Unter Linux werden Vega-basierte Karten (gfx900/gfx906) nicht mehr unterstützt. Die VRAM-Anforderungen entsprechen denen von Nvidia-GPUs.
 - Intel-Arc-GPUs (Alchemist, Battlemage und neuer) werden unter Windows und Linux `x86_64` unterstützt. Die VRAM-Anforderungen entsprechen denen von Nvidia-GPUs.
 - Linux-ARM64-Geräte (`aarch64`) — z. B. Raspberry Pi 5, andere Einplatinencomputer, ARM-Server — werden im reinen CPU-Modus unterstützt. Lokale Generierung ist ohne GPU langsam, aber API-gestützte Modelle (z. B. GPT Image, Gemini) funktionieren gut.
-- Windows on ARM64 mit einer NVIDIA-RTX-Spark-GPU wird als **Developer Preview** unterstützt, entsprechend dem Preview-Status, den NVIDIA selbst für die Plattform angibt. Anforderungen und Unterschiede im Funktionsumfang finden Sie unten unter [Windows on ARM64](#windows-on-arm64-rtx-spark).
+- Windows auf ARM64 mit einer NVIDIA-RTX-Spark-GPU wird als **Developer Preview** unterstützt, entsprechend dem Preview-Status, den NVIDIA selbst für die Plattform angibt. Anforderungen und Unterschiede im Funktionsumfang finden Sie unten unter [Windows auf ARM64](#windows-on-arm64-rtx-spark).
 
 ### Windows/Linux
 
@@ -31,7 +31,7 @@ Die folgenden Anforderungen sind grobe Richtwerte für die beste Leistung. GPUs 
 | FLUX.1 | 1024x1024 | Nvidia 20xx+ | 10GB | 32GB | Downloadgröße gesamt: NF4 ~12GB, int8 ~18GB, bf16 ~33GB. Der int8-Transformer belegt auf jeder unterstützten GPU 11.5GB und wird daher auf einer 10-GB-Karte gestreamt |
 | FLUX.2 Klein 4B | 1024x1024 | Nvidia 30xx+ | 12GB | 16GB | FP8 funktioniert mit 8GB+; Diffusers + Encoder |
 | FLUX.2 Klein 9B | 1024x1024 | Nvidia 30xx+ | 12GB | 32GB | int8-Transformer ~9.5GB auf jeder unterstützten GPU; FP8-Checkpoints bleiben mit FP8 Storage, das bei der Installation eingeschaltet wird, etwa genauso klein. Der Qwen3-8B-Encoder hat 15GB (int8 7.6GB) und wird auf einer 12-GB-Karte gestreamt |
-| FLUX.3 Klein | 1024x1024 | Nvidia 30xx+ | 12GB | 32GB | Transformer bf16 10.3GB, fp8 5.8GB, int8 5.4GB, nvfp4 4.9GB, GGUF Q8_0 5.6GB, Q4_K_M 3.1GB, plus der Qwen3-VL-4B-Encoder (8.5GB bf16). Diffusers ~20GB; Einzeldateien und GGUFs benötigen ein separates FLUX.2-VAE + Qwen3-VL-Encoder. Jedes 1-MP-Referenzbild fügt etwa so viel Arbeitsspeicher hinzu wie das Bild selbst |
+| FLUX.3 Klein | 1024x1024 | Nvidia 30xx+ | 12GB | 32GB | Transformer bf16 10.3GB, fp8 5.8GB, int8 5.4GB, nvfp4 4.9GB, GGUF Q8_0 5.6GB, Q4_K_M 3.1GB, plus der Qwen3-VL-4B-Encoder (8.5GB bf16). Diffusers ~20GB; Einzeldateien und GGUFs benötigen ein separates FLUX.2-VAE + Qwen3-VL-Encoder. Jedes 1-MP-Referenzbild benötigt etwa so viel zusätzlichen VRAM für Berechnungen wie das Bild selbst |
 | Z-Image Turbo | 1024x1024 | Nvidia 20xx+ | 8GB | 16GB | Q4_K / NVFP4 / int8 8GB (int8 belegt ~6GB); Q8/BF16 16GB+ |
 | Krea-2 (Turbo / Raw) | 1024x1024 | Nvidia 40xx | 24GB | 32GB | FP8 funktioniert mit 16GB+; NVFP4- oder GGUF-Q4_K-Transformer ~7GB, plus der Qwen3-VL-Encoder (8.5GB bf16, ~2.8GB als GGUF Q4_K), int8-Transformer 12.6GB. Diffusers ~26GB; Einzeldateien benötigen ein separates VAE + Qwen3-VL-Encoder (GGUF-Encoder ~2.8GB) |
 | Ideogram 4 | 1024x1024 | Nvidia 30xx+ | 24GB | 32GB | Zwei Transformer gleichzeitig im Speicher. Der nf4-Build passt in 24GB (nur CUDA); Einzeldatei-Paar in fp8 oder int8 ~17.5GB, GGUF-Q4_0-Paar ~11GB, plus der Qwen3-VL-8B-Encoder. Siehe [Ideogram 4](/users-guide/models/local-models/ideogram4/) |
@@ -125,7 +125,7 @@ Der CUDA-Build von Invoke (PyTorch 2.13 mit CUDA 13.0) benötigt einen Nvidia-Tr
 
 Statt CUDA lokal zu installieren, können Sie die Anwendung auch mit der [Nvidia Container Runtime] in einem Container ausführen.
 
-#### Windows on ARM64 (RTX Spark)
+#### Windows auf ARM64 (RTX Spark)
 
 Anforderungen:
 

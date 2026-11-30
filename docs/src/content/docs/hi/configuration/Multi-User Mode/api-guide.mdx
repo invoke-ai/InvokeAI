@@ -6,7 +6,7 @@ sidebar:
 ---
 import { Steps } from '@astrojs/starlight/components'
 
-## Overview
+## अवलोकन
 
 यह guide बताती है कि single-user और multi-user, दोनों modes में InvokeAI की API के साथ कैसे interact करें। API का व्यवहार `multiuser` configuration सेटिंग पर निर्भर करता है।
 
@@ -26,7 +26,7 @@ import { Steps } from '@astrojs/starlight/components'
 
 ## Authentication (सिर्फ़ Multi-User Mode)
 
-### Authentication flow
+### प्रमाणीकरण की प्रक्रिया
 
 जब multi-user mode enabled होता है, तो ज़्यादातर API endpoints को JWT bearer tokens से authentication की ज़रूरत होती है। बिना authentication वाले authentication endpoints `GET /api/v1/auth/status`, `POST /api/v1/auth/setup` और `POST /api/v1/auth/login` हैं।
 
@@ -43,7 +43,7 @@ import { Steps } from '@astrojs/starlight/components'
 Single-user mode में, `GET /api/v1/auth/status` `multiuser_enabled: false` बताता है। Login और initial सेटअप `403` लौटाते हैं।
 :::
 
-### Login endpoint
+### लॉगिन का endpoint
 
 **Endpoint:** `POST /api/v1/auth/login`
 
@@ -110,7 +110,7 @@ Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
 Content-Type: application/json
 ```
 
-### Token expiration
+### Token की वैधता अवधि
 
 Tokens की एक सीमित अवधि होती है:
 
@@ -136,7 +136,7 @@ def api_request(url, token, max_retries=1):
     return response
 ```
 
-### Logout endpoint
+### लॉगआउट का endpoint
 
 **Endpoint:** `POST /api/v1/auth/logout`
 
@@ -513,7 +513,7 @@ Multi-user mode में, clients नीचे दिए endpoints बिना
 
 Full इमेज (`GET /api/v1/images/i/{image_name}/full`) और इमेज thumbnails (`GET /api/v1/images/i/{image_name}/thumbnail`) के लिए authentication और इमेज तक read access ज़रूरी है। API clients अपना bearer token भेज सकते हैं। Browsers login के समय सेट की गई path-scoped HttpOnly media cookie इस्तेमाल कर सकते हैं।
 
-### User-scoped resources
+### हर user के अपने संसाधन
 
 Resources अब authenticated user के अनुसार filter किए जाते हैं:
 
@@ -554,7 +554,7 @@ GET /api/v1/queue/{queue_id}/status?origin_prefix=webv2:p:<project_id>:q:
 GET /api/v1/queue/...  # Full queue data
 ```
 
-### Administrator endpoints
+### Administrator के endpoints
 
 कुछ endpoints को administrator privileges की ज़रूरत होती है:
 
@@ -584,7 +584,7 @@ GET /api/v2/models/                    # List models (all users)
 GET /api/v2/models/i/{key}             # Get model details (all users)
 ```
 
-### Error responses
+### त्रुटि के responses
 
 **401 Unauthorized:**
 
@@ -628,9 +628,9 @@ GET /api/v2/models/i/{key}             # Get model details (all users)
 - Resource मौजूद नहीं है
 - User के पास resource तक access नहीं है
 
-## Multiuser API endpoints
+## Multi-user API के endpoints
 
-### Authentication endpoints
+### प्रमाणीकरण के endpoints
 
 #### जाँचें कि initial administrator सेटअप ज़रूरी है या नहीं
 
@@ -843,7 +843,7 @@ Error होने पर, यह `422 Unprocessable Content` और नीच�
 }
 ```
 
-### Board endpoints
+### Board के endpoints
 
 Boards हर authenticated user के लिए उपलब्ध हैं; किसी board के साथ हर caller क्या कर सकता है, यह उस board पर उसकी role तय करती है।
 
@@ -889,7 +889,7 @@ Boards हर authenticated user के लिए उपलब्ध हैं; 
 - `allowed_actions` -- वे board actions जो caller कर सकता है। Clients को `my_role` के बजाय इस सूची के आधार पर तय करना चाहिए कि क्या पेश करें।
 - `admin_override` -- `true` जब administrator rights caller को `my_role` से ज़्यादा देते हैं।
 - `owner_username` -- owner का display name। Administrators बिना display name वाले owner का email देखते हैं; दूसरे users `Unknown user` देखते हैं।
-- `project_id` -- सिर्फ़ board के owner और administrators को दिखाया जाता है। इसी तरह, किसी इमेज या वीडियो DTO का `project_id` उस project का नाम, जिसमें वह बनाया गया था, सिर्फ़ उस project के owner और administrators को बताता है; बाकी सभी `null` पढ़ते हैं।
+- `project_id` -- सिर्फ़ board के owner और administrators को दिखाया जाता है। इसी तरह, किसी इमेज या वीडियो DTO का `project_id` उस project की ID देता है जिसमें वह इमेज या वीडियो बना था। यह ID केवल उस project के owner और administrators को दिखाई देती है। बाकी सभी को `null` मिलता है।
 
 सिर्फ़ ऐसा board जो मौजूद नहीं है, `404` का जवाब देता है। जिस board को caller नहीं खोल सकता, वह detail `{"code": "board_unreadable", "message": "Not authorized to access this board"}` के साथ `403` का जवाब देता है, और जिस action की caller की role अनुमति नहीं देती, वह code `board_action_denied` और message `Not authorized to change this board` के साथ `403` का जवाब देता है: इनकार को board का owner पलट सकता है, इसलिए clients को इसे board के गायब होने के रूप में नहीं लेना चाहिए, और code message से मिलान किए बिना खोए हुए access को पुरानी role से अलग पहचानने देता है। किसी project का inbox renaming, archiving, moving, deleting और general access में बदलाव को `409` के साथ अस्वीकार करता है; ये उसके project का पालन करते हैं।
 
@@ -924,7 +924,7 @@ Boards हर authenticated user के लिए उपलब्ध हैं; 
 }
 ```
 
-### Project endpoints
+### Project के endpoints
 
 Projects उन्हें बनाने वाले account के लिए private होते हैं। पूरा save protocol, जिसमें content और workspace हिस्से और schema floors शामिल हैं, [Project Files (.invk)](/development/front-end/project-files/) में वर्णित है।
 
@@ -943,9 +943,9 @@ Project का content सेव करता है और record और `works
 Workspace saves `max_document_schema_version` के साथ-साथ `max_canvas_schema_version` (default 2) भी declare करते हैं; project के canvas floor से नीचे वाले client को code `canvas_schema_unsupported` के साथ `412` मिलता है।
 
 
-## Best practices
+## सुझाए गए तरीके
 
-### Token storage
+### Token सहेजना
 
 **करें:**
 
@@ -961,7 +961,7 @@ Workspace saves `max_document_schema_version` के साथ-साथ `max_ca
 - Users के बीच tokens share करना
 - Tokens को version control में स्टोर करना
 
-### Error handling
+### त्रुटियाँ सँभालना
 
 Authentication errors को हमेशा संभालें:
 
@@ -984,7 +984,7 @@ def make_request(client, func, *args, **kwargs):
             raise
 ```
 
-### Rate limiting
+### अनुरोधों की दर सीमित करना
 
 API rate limits का ध्यान रखें:
 
@@ -993,7 +993,7 @@ API rate limits का ध्यान रखें:
 - जहाँ संभव हो, requests को batch करें
 - Login endpoint पर बार-बार requests की बौछार न करें
 
-### Connection management
+### कनेक्शन सँभालना
 
 ```python
 import requests
@@ -1017,7 +1017,7 @@ def create_session():
     return session
 ```
 
-## Migration guide
+## माइग्रेशन गाइड
 
 ### मौजूदा code अपडेट करना
 
@@ -1061,7 +1061,7 @@ client.login("user@example.com", "password")
 boards = client.get_boards()
 ```
 
-### Backward compatibility
+### पुराने वर्ज़न के साथ संगतता
 
 InvokeAI `multiuser` configuration option के ज़रिए single-user और multi-user, दोनों modes को सपोर्ट करता है।
 
@@ -1187,7 +1187,7 @@ client = InvokeAIClient("http://localhost:9090")
 client = InvokeAIClient("https://invoke.example.com")
 ```
 
-### Token security
+### Token की सुरक्षा
 
 JWT tokens को सुरक्षित रखें:
 
@@ -1202,7 +1202,7 @@ email = os.environ.get("INVOKEAI_EMAIL")
 password = os.environ.get("INVOKEAI_PASSWORD")
 ```
 
-### Input validation
+### इनपुट की जाँच
 
 User input को हमेशा validate करें:
 
@@ -1226,7 +1226,7 @@ def validate_password(password):
     return True, ""
 ```
 
-## Troubleshooting
+## समस्या निवारण
 
 ### आम समस्याएँ
 

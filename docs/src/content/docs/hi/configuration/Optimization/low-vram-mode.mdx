@@ -19,7 +19,7 @@ Low-VRAM mode (`enable_partial_loading: true`) हर इंस्टॉल म�
 NVIDIA और AMD GPUs पर और Intel GPUs पर काम करता है, चाहे dedicated (Arc) हों या integrated। Apple silicon पर और CPU पर, models
 पूरे system memory में लोड होते हैं और इस पेज की VRAM सेटिंग्स लागू नहीं होतीं।
 
-निश्चित नहीं हैं कि कौन-सा memory option आपके GPU और model के लिए सही है? 
+निश्चित नहीं हैं कि कौन-सा memory option आपके GPU और model के लिए सही है?
 [Which memory option do I need?](/configuration/optimization/memory-options/) से शुरू करें।
 :::
 
@@ -66,7 +66,7 @@ Windows ऐसे व्यवहार करता है जैसे NVIDIA 
 </SetupVariant>
 <SetupVariant gpu="apple none">
 यहाँ models पूरे system memory में लोड होते हैं, इसलिए partial loading और नीचे की VRAM सेटिंग्स लागू नहीं होतीं। कम
-memory इस्तेमाल करने के लिए, model का कोई छोटा build इस्तेमाल करें: 
+memory इस्तेमाल करने के लिए, model का कोई छोटा build इस्तेमाल करें:
 [format comparison](/configuration/optimization/memory-options/#format-comparison) देखें।
 </SetupVariant>
 </SetupSwitch>
@@ -258,7 +258,7 @@ Chunked matrix operations अलग क्रम में जोड़े ज�
 wan_memory_optimization: true
 ```
 
-Developers अपने GPU पर Wan VAE memory estimate जाँच सकते हैं: 
+Developers अपने GPU पर Wan VAE memory estimate जाँच सकते हैं:
 [Wan VAE Memory Calibration](/contributing/wan-vae-memory-calibration/) देखें।
 
 </details>
@@ -338,7 +338,7 @@ Calibration मापता है कि किसी model का VAE decode �
 
 माप database के बगल में `working_memory/<device class id>.json` में स्टोर होते हैं।
 
-## VRAM budget
+## VRAM का बँटवारा
 
 ज़्यादातर users को `max_cache_vram_gb` को unset छोड़ देना चाहिए। अगर आप इसे सेट करते हैं, तो यह उन सभी चीज़ों की सीमा तय करता है जिनकी model cache
 GPU पर योजना बनाता है, और cache किसी भी model को लोड करने से पहले इसमें से working memory और reserve घटा देता है:
