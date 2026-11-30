@@ -894,7 +894,7 @@ def test_sidecar_restoration_holds_model_and_device_allocation_locks(
             assert not admission_acquired.wait(timeout=0.5), "integrated allocation raced sidecar restoration"
         else:
             # Dedicated CUDA/ROCm devices take no admission lock, so a cache move sharing the read lock and an
-            # out-of-cache allocation proceed immediately, exactly as on main.
+            # out-of-cache allocation proceed immediately.
             assert move_acquired.wait(timeout=2), "cache move waited on a dedicated device"
             assert admission_acquired.wait(timeout=2), "allocation waited on a dedicated device"
         release_restore.set()
@@ -962,7 +962,7 @@ def test_sidecar_restoration_error_releases_locks_and_cache_pin(monkeypatch):
 @pytest.mark.parametrize("integrated_cuda", [False, True], ids=["dedicated", "integrated"])
 def test_restoration_waits_on_model_construction_only_on_integrated_cuda(monkeypatch, integrated_cuda: bool):
     """An in-flight model construction (write lock) must not delay unpatching on a dedicated device —
-    main restored without the global lock. Only integrated CUDA's shared pool keeps restore gated."""
+    restoring the main weights there takes no global lock. Only integrated CUDA's shared pool keeps restore gated."""
 
     model = DummyModuleWithOneLayer(4, 4, device="cpu", dtype=torch.float32)
     apply_custom_layers_to_model(model)

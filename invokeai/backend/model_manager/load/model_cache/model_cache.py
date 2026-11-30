@@ -586,7 +586,7 @@ def cuda_device_allocation_lock(device: torch.device) -> Generator[None, None, N
     """Serialize allocations across an integrated CUDA device's shared memory pool.
 
     Dedicated CUDA/ROCm devices yield without locking: their VRAM is not the host pool, the cache lock already
-    serializes the transfers that touch it, and out-of-cache allocations on them stay unserialized, as on main.
+    serializes the transfers that touch it, and out-of-cache allocations on them stay unserialized.
     """
     if device.type == "cuda" and device_is_integrated_cuda(device):
         with _INTEGRATED_CUDA_ADMISSION_LOCK:

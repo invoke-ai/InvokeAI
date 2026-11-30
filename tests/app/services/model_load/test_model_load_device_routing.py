@@ -138,8 +138,8 @@ def test_path_load_uses_integrated_cuda_host_admission_only(
             with pytest.raises(MemoryError, match="host memory"):
                 service.load_model_from_path(checkpoint, loader=loader)
             loader.assert_not_called()
-            # The refusal is decided up front (T-02's ceiling): a load that could never fit must not
-            # have destroyed the idle cache first.
+            # The refusal is decided by the up-front host-admission ceiling: a load that could never
+            # fit must not have destroyed the idle cache first.
             assert "idle" in cache._cached_models
         else:
             loaded = service.load_model_from_path(checkpoint, loader=loader)

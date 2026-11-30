@@ -106,8 +106,8 @@ class LayerPatcher:
         finally:
             try:
                 # Dedicated devices share no memory pool with concurrent construction, so restore
-                # skips the write-preferring global lock here, exactly as on main; only integrated
-                # CUDA admission and explicitly exclusive callers stay gated.
+                # skips the write-preferring global lock here; only integrated CUDA admission and
+                # explicitly exclusive callers stay gated.
                 restore_gated = exclusive_model_load_lock or (
                     admission_device is not None and device_is_integrated_cuda(admission_device)
                 )
