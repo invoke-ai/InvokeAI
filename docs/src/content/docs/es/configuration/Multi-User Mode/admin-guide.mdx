@@ -1,0 +1,499 @@
+---
+title: Guía de administración multiusuario
+description: Configura el primer administrador, gestiona las cuentas y mantén seguro un servidor InvokeAI compartido.
+lastUpdated: 2026-11-20
+sidebar:
+  order: 4
+---
+
+import { Steps, Tabs, TabItem, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+El modo multiusuario pone un inicio de sesión delante de InvokeAI y da a cada persona su propia cuenta, sus proyectos, sus tableros y sus workflows en un único servidor compartido. Esta guía es para el administrador que lo configura y lo gestiona. Para saber lo que ven los demás, lee la [guía multiusuario](/configuration/multi-user-mode/user-guide/).
+
+## Roles
+
+Hay dos roles. Cualquier número de cuentas puede ser administrador.
+
+| | Administrador | Usuario |
+| --- | --- | --- |
+| Generar con todos los modelos instalados | Sí | Sí |
+| Abrir las páginas **Models** y **Nodes** del Launchpad para instalar y editar modelos y nodos personalizados | Sí | No: estas páginas están ocultas para los usuarios |
+| Gestionar cuentas (**Users** del Launchpad) | Sí | No |
+| Ajustes y mantenimiento del servidor (**Settings → Server**, mantenimiento de la base de datos y de la galería) | Sí | No |
+| Cola | Ve todos los elementos completos, cancela los de cualquiera, pausa y reanuda la cola | Ve sus propios elementos completos y los de otros usuarios con los detalles ocultos; solo cancela los suyos |
+| Tableros | Abre y gestiona los tableros de todos los usuarios | Los suyos y los que otros comparten con él |
+| Workflows de la Library | Ve los workflows de todos los usuarios | Los suyos y los públicos |
+
+Los roles se leen de la base de datos en cada solicitud, así que ascender o degradar a alguien surte efecto en su siguiente acción. Consulta [Cuándo surten efecto los cambios](#when-changes-take-effect).
+
+## Configurar el modo multiusuario
+
+El modo multiusuario está activado de forma predeterminada. Consulta [Actualizar desde el modo de un solo usuario](#upgrading-from-single-user-mode) si tu instalación es anterior a este valor predeterminado.
+
+<Steps>
+
+1. **Mantén la configuración en privado.** Detén InvokeAI. En una instalación existente, [haz una copia de seguridad de la instalación](#backups). Desactiva cualquier proxy inverso, túnel o redirección de puertos que dé acceso a InvokeAI a otras personas. Configura el [acceso solo local](#verify-local-only-access) para tu instalación. Cualquiera que pueda llegar a la página de configuración puede crear el primer administrador.
+
+2. **Inicia en modo multiusuario.** Configura `multiuser: true` en `invokeai.yaml` o usa el valor predeterminado. Elimina cualquier sustitución `INVOKEAI_MULTIUSER=false` en las variables de entorno. Para exigir contraseñas seguras, configura `strict_password_checking: true`. Inicia InvokeAI, verifica el listener como se describe más abajo y abre `http://localhost:9090` en el servidor. En un servidor remoto, usa un túnel SSH privado hacia su dirección de loopback.
+
+3. **Crea el primer administrador.** En **Set up Invoke**, introduce:
+   - **Email**: el nombre de inicio de sesión. No se puede cambiar después. Debe tener formato de dirección de correo electrónico, aunque `admin@localhost` también funciona; nunca se envía nada a ella.
+   - **Display name** (opcional): se muestra a los demás usuarios en lugar del correo electrónico.
+   - **Password** y **Confirm password**.
+
+   Selecciona **Create administrator account** e inicia sesión. Si ya existe un administrador, inicia sesión con esa cuenta. Si la instalación tiene proyectos, wildcards, plantillas de prompt privadas o fuentes privadas subidas del modo de un solo usuario, un aviso **Your earlier work is kept** encima del botón enlaza a [Si ya has actualizado](#if-you-have-already-upgraded).
+
+4. **Añade a los demás usuarios** desde la página **Users** del Launchpad o con `invoke-useradd`. Consulta [Gestionar usuarios](#manage-users).
+
+5. **Activa el acceso por red si es necesario.** Después de confirmar el inicio de sesión del administrador, configura [HTTPS](#https-and-internet-access) y activa la ruta de red prevista. Con un proxy inverso en el mismo host, mantén InvokeAI en loopback. Para una conexión LAN directa, vincúlalo a la dirección LAN del servidor y reinicia. Si cambias la asignación de puertos de Docker, reutiliza el volumen de datos que contiene la cuenta de administrador.
+
+</Steps>
+
+:::caution[HTTP sin cifrar a través de la red]
+Los navegadores desactivan el portapapeles y Web Locks en las páginas HTTP sin cifrar en una dirección de red como `http://192.168.1.20:9090`, así que los botones de copiar dejan de funcionar y no se pueden distinguir las pestañas abiertas. Consulta [Errores conocidos](/troubleshooting/known-bugs/#plain-http-access-another-tab-can-take-a-still-open-tabs-unsaved-changes). Sirve InvokeAI por [HTTPS](#https-and-internet-access), o ábrelo en `localhost` en el propio servidor.
+:::
+
+:::caution[Conserva la contraseña del administrador]
+InvokeAI no puede recuperar una contraseña. Si pierdes la contraseña del último administrador, restablécela desde la línea de comandos con [`invoke-usermod`](#troubleshooting).
+:::
+
+### Verificar el acceso solo local
+
+- **Instalación nativa.** Configura `host: 127.0.0.1` en `invokeai.yaml`. La variable de entorno `INVOKEAI_HOST` del proceso del servidor tiene prioridad, así que elimínala o configúrala como `127.0.0.1` en el entorno de tu launcher o de tu servicio. Después de iniciar, inspecciona el socket que escucha en tu puerto. Por ejemplo, en Linux ejecuta `ss -ltn 'sport = :9090'`, en macOS ejecuta `lsof -nP -iTCP:9090 -sTCP:LISTEN` o en Windows ejecuta `Get-NetTCPConnection -LocalPort 9090 -State Listen`. La dirección local debe ser solo de loopback (`127.0.0.1` o `::1`). Una dirección wildcard o de LAN acepta conexiones de red.
+- **Docker.** Deja el listener dentro del contenedor en `0.0.0.0`. Con el archivo Compose proporcionado, configura `HOST_INVOKEAI_IP=127.0.0.1` en `.env`. En archivos Compose más antiguos, configura la propia asignación de puertos como `127.0.0.1:9090:9090`. Con `docker run`, usa `--publish 127.0.0.1:9090:9090`. Mantén los contenedores que no sean de confianza fuera de la misma red de Docker. Después de iniciar, ejecuta `docker port <container> 9090/tcp` en el host y confirma que la dirección publicada es `127.0.0.1:9090`. Sustituye en estas comprobaciones el puerto que tengas configurado.
+
+### Modo de un solo usuario
+
+Antes de desactivar el inicio de sesión, desconecta las rutas externas y [verifica el acceso solo local](#verify-local-only-access) con el inicio de sesión todavía activado. En el modo de un solo usuario, cada visitante tiene control total de administrador. Configura `multiuser: false` en `invokeai.yaml` o configura `INVOKEAI_MULTIUSER=false` en el entorno del contenedor. Reinicia con la misma configuración de red. Los navegadores que tenían InvokeAI abierto pueden necesitar una recarga forzada.
+
+:::caution[El modo de un solo usuario está obsoleto]
+El modo de un solo usuario se eliminará en una versión futura.
+:::
+
+### Actualizar desde el modo de un solo usuario
+
+¿Ya has actualizado, por ejemplo porque **Set up Invoke** muestra **Your earlier work is kept**? Consulta [Si ya has actualizado](#if-you-have-already-upgraded).
+
+Las versiones anteriores se ejecutaban en modo de un solo usuario de forma predeterminada. Actualizar sin ningún ajuste `multiuser` ahora activa el inicio de sesión, incluso en localhost. Las cuentas nuevas, incluido el primer administrador, tienen sus propios proyectos, wildcards, plantillas de prompt privadas y fuentes privadas. Si quieres seguir trabajando sin cuentas, comprueba que el ajuste efectivo sea explícitamente `multiuser: false` y mantén el servidor [solo en local](#single-user-mode). Las versiones anteriores eliminaban `multiuser: false` de `invokeai.yaml` cuando lo reescribían, así que comprueba el archivo aunque lo hayas configurado antes. La versión actual conserva la línea.
+
+1. **Antes de cambiar, termina el trabajo en cola.** Deja de enviar trabajos y deja que los trabajos pendientes y en ejecución terminen en el modo de un solo usuario. En particular, **Prompts from File** comprueba la cuenta que envía el trabajo cuando se ejecuta el nodo. Los trabajos antiguos pertenecen a `system`, que no tiene rol de administrador en el modo multiusuario, así que ese nodo falla después del cambio.
+2. **Exporta el trabajo que quieras conservar.** Mientras sigues en el modo de un solo usuario, usa las instrucciones de exportación de la tabla siguiente.
+3. **Configura las cuentas en privado.** Sigue [Configurar el modo multiusuario](#set-up-multi-user-mode) para hacer la copia de seguridad, reiniciar y crear el administrador antes de permitir el acceso por red. Fuerza la recarga de las pestañas del navegador que hayan quedado abiertas durante el cambio. Actualiza los clientes de la API para que [inicien sesión y envíen un token](/configuration/multi-user-mode/api-guide/).
+4. **Importa como el propietario previsto.** Inicia sesión en la cuenta de destino y sigue las instrucciones de importación siguientes.
+
+| Datos | Antes de cambiar, en el modo de un solo usuario | Después de cambiar, en la cuenta de destino |
+| --- | --- | --- |
+| [Proyectos del Workbench](/users-guide/projects/introduction/#exporting-and-importing) | En **Launchpad → Projects**, elige **Export** en el menú de cada proyecto. Guarda el archivo `.invk` y comprueba si hay avisos de medios que faltan. | Selecciona el archivo en **Launchpad → Projects → Import…**. Revisa los avisos y comprueba los tableros, los medios y las referencias del proyecto. |
+| Fuentes privadas | **Include font files** está desactivado de forma predeterminada. Selecciónalo durante la exportación del proyecto si puedes redistribuir las fuentes que usan las capas de texto de ese proyecto. Conserva los archivos originales de las fuentes que dejes fuera, incluidas las que no use ningún proyecto exportado. | Importar el `.invk` instala de forma privada las fuentes incrustadas. Para otras fuentes, sube los archivos originales a **My fonts** con **Launchpad → Fonts → Add Fonts**. Comprueba las capas de texto que las usan. |
+| [Wildcards](/users-guide/image-generation/prompting-guide/#importing-and-exporting-wildcards) | En el panel del prompt, selecciona **Dynamic → Wildcards → Export** y guarda toda la colección como YAML o JSON. | Elige **Dynamic → Wildcards → Import → From files…**. |
+| [Plantillas de prompt privadas](/users-guide/image-generation/prompting-guide/#importing-and-exporting-templates) | En la barra de herramientas del prompt, elige **Templates → Export**. El CSV contiene el nombre, el prompt positivo y el prompt negativo de cada plantilla creada por el usuario. No incluye las miniaturas, así que conserva las imágenes de vista previa por separado. | Un administrador puede usar **Templates → Import** para crear copias que pertenezcan a ese administrador. Para un usuario normal, vuelve a crear las filas deseadas con **Templates → New template** con la sesión iniciada como ese usuario. Añade la imagen de vista previa en el editor de cada plantilla. |
+
+Cada importación de proyecto crea un ID de proyecto nuevo y copia los tableros archivados y sus medios. Los medios que faltan pueden dejar referencias rotas. El archivo incluye los workflows del proyecto y los medios referenciados. Deja fuera los workflows de la Library, los tableros de la Library no relacionados, los modelos, el historial de la cola, los intermedios temporales y las preferencias de la cuenta. Los archivos `.invk` antiguos de solo lienzo requieren el frontend heredado.
+
+El Workbench limita cada archivo a 2 GiB tanto empaquetado como desempaquetado, 20,000 entradas y 1,000 tableros. Si un proyecto supera un límite, [haz una copia de seguridad de la instalación original](#backups). Aún puedes abrir el proyecto original en una sesión local de un solo usuario siguiendo los [pasos siguientes](#if-you-have-already-upgraded).
+
+### Si ya has actualizado
+
+Invoke ahora pide una cuenta. Los proyectos del Workbench, los wildcards, las plantillas de prompt privadas y las fuentes privadas subidas que creaste antes siguen en tu equipo, pero las cuentas no los muestran. Las plantillas de prompt compartidas y las fuentes compartidas siguen visibles. Tus tableros, imágenes y videos también se conservan, y los administradores pueden verlos.
+
+- **No necesitas ese trabajo en tu cuenta:** crea la cuenta mientras solo tú puedas acceder a Invoke, como se describe en [Configurar el modo multiusuario](#set-up-multi-user-mode), o sigue usando la que creaste; no hay que hacer nada más.
+- **Quieres ese trabajo en tu cuenta:** sigue estos pasos. Desactivas el inicio de sesión durante un rato, exportas tu trabajo y después vuelves a activar el inicio de sesión y lo importas.
+
+Los pasos modifican `invokeai.yaml`, que está en tu [directorio raíz](/configuration/invokeai-yaml/#invokeai-root-directory). En una instalación con el Launcher, es la carpeta en la que instalaste Invoke.
+
+<Steps>
+
+1. **Cierra el acceso externo.** Desactiva cualquier proxy inverso, túnel o redirección de puertos que permita a otros acceder a Invoke.
+
+2. **Detén Invoke.** Si ya creaste una cuenta, deja de enviar trabajos y espera a que terminen los trabajos de esa cuenta.
+
+3. **Haz una copia de seguridad de la instalación.** Consulta [Copias de seguridad](#backups).
+
+4. **Permite el acceso solo desde este equipo.** Mantén activado el inicio de sesión. Configura el [acceso solo local](#verify-local-only-access) para el mismo directorio raíz y la misma base de datos.
+
+5. **Comprueba el acceso solo local.** Inicia Invoke y comprueba el listener como se describe en [Verificar el acceso solo local](#verify-local-only-access).
+
+6. **Detén Invoke.**
+
+7. **Desactiva el inicio de sesión de momento.** En `invokeai.yaml`, cambia `multiuser: true` por `multiuser: false`. Si el archivo no tiene una línea `multiuser`, añade `multiuser: false`. Con Docker, puedes configurar en su lugar `INVOKEAI_MULTIUSER=false` en el entorno del contenedor. Vuelve a crear el contenedor (`./run.sh` o `docker compose up -d`) para aplicarlo; un simple reinicio conserva el entorno anterior. Mientras el inicio de sesión está desactivado, cualquiera que pueda acceder a Invoke tiene control total sobre él.
+
+8. **Inicia Invoke** con la misma configuración de red.
+
+9. **Fuerza la recarga del navegador** (`Ctrl+Shift+R`, o `Cmd+Shift+R` en un Mac). Invoke se abre sin pedirte que inicies sesión y muestra tu trabajo anterior.
+
+10. **Deja que termine el trabajo en cola.** No inicies trabajos nuevos. Abre la cola y espera hasta que no haya trabajos pendientes ni en ejecución.
+
+11. **Exporta tu trabajo.** Sigue la columna **Antes de cambiar, en el modo de un solo usuario** de la [tabla anterior](#upgrading-from-single-user-mode).
+
+12. **Detén Invoke.**
+
+13. **Vuelve a activar el inicio de sesión.** Si cambiaste `invokeai.yaml`, vuelve a cambiar la línea a `multiuser: true`. Si configuraste `INVOKEAI_MULTIUSER=false`, elimínala y vuelve a crear el contenedor.
+
+14. **Inicia Invoke** con el acceso todavía limitado a este equipo.
+
+15. **Inicia sesión.** Si aparece **Set up Invoke**, crea primero la cuenta de administrador, como en [Configurar el modo multiusuario](#set-up-multi-user-mode). Si Invoke se abre sin pedirte que inicies sesión, el inicio de sesión sigue desactivado: detente y repite el paso 13 antes de continuar.
+
+16. **Importa tu trabajo.** Sigue la columna **Después de cambiar, en la cuenta de destino** de la tabla.
+
+17. **Comprueba las importaciones.** Comprueba que tus proyectos, wildcards, plantillas de prompt y fuentes estén ahí. En cada proyecto, comprueba sus tableros, medios, referencias y capas de texto.
+
+18. **Restablece el acceso externo.** Solo ahora vuelve a activar tu proxy, túnel o redirección de puertos, o [activa el acceso por red](#set-up-multi-user-mode).
+
+</Steps>
+
+### Qué ocurre con los datos existentes
+
+Cambiar de modo conserva la propiedad. El trabajo creado en el modo de un solo usuario pertenece a la cuenta interna `system`, que no puede iniciar sesión. Crear el primer administrador no transfiere ese trabajo.
+
+| Datos | Un solo usuario → multiusuario | Multiusuario → un solo usuario |
+| --- | --- | --- |
+| Tableros, imágenes, videos | Los administradores pueden acceder a ellos. Otras cuentas pueden ver los medios de los tableros que pueden leer | Todos visibles para el administrador del modo de un solo usuario |
+| Proyectos | Los originales solo son visibles en el modo de un solo usuario. Cada destinatario puede importar una copia exportada | Solo se muestran los proyectos creados en el modo de un solo usuario |
+| Wildcards | Cada cuenta tiene su propia colección, incluidos los administradores. Importa el archivo exportado en la cuenta prevista | Solo se muestra la colección del modo de un solo usuario |
+| Plantillas de prompt privadas | Los originales quedan fuera de las listas de plantillas del Workbench de las cuentas nuevas. Importa o vuelve a crear copias como se describe arriba | Las plantillas creadas por el usuario aparecen en **Your templates** |
+| Fuentes privadas subidas | Los originales permanecen en la biblioteca de fuentes del modo de un solo usuario | Solo las subidas privadas del modo de un solo usuario aparecen en **My fonts** |
+| Workflows de la Library | Públicos de forma predeterminada, propiedad de `system`. Los usuarios pueden abrir, duplicar o descargar los workflows públicos desde **Shared with me** | Todos visibles |
+| Cuentas | Las cuentas existentes conservan su trabajo | Se conservan para la próxima vez que se vuelva al modo multiusuario |
+
+### Actualizar desde v6
+
+El primer inicio de v7 convierte en el sitio el uso compartido de tableros y los proyectos, y registra un aviso por todo lo que haya tenido que cambiar más allá de eso:
+
+- **Un id de proyecto que tiene más de una cuenta.** Los ids de proyecto ahora son únicos entre cuentas. El proyecto más antiguo conserva su id; cada uno de los demás recibe un id nuevo, y el registro indica el id de la cuenta y el id del proyecto nuevo. El documento, los tableros, los medios y los elementos de la cola del proyecto, y los proyectos abiertos de la cuenta, lo siguen. Una pestaña del navegador que siga abierta en ese proyecto lo conoce por su id antiguo, así que sus ediciones sin sincronizar vuelven como un conflicto de proyecto eliminado: expórtalas primero si las quieres y después vuelve a abrir el proyecto desde el Launchpad.
+- **Tableros de un proyecto que ya no existe**, por ejemplo los tableros de una cuenta eliminada antes de la actualización. Salen del proyecto, y el registro indica cuántos.
+
+La visibilidad de los tableros pasa a ser un acceso general: los tableros privados pasan a ser **Restricted**, los compartidos **Everyone can view** y los públicos **Everyone can contribute**, de modo que cualquier usuario puede añadirles medios y quitar solo lo que añadió. Los permisos compartidos por persona almacenados en la antigua tabla `shared_boards` pasan a ser roles **Viewer** para esas personas, y los tableros aparecen en su **Shared with me**. La interfaz no puede enumerar ni eliminar estos roles por persona; cambiar el acceso general del tablero tampoco los elimina. Los administradores encuentran los tableros que otros usuarios no les han abierto en **Other users' boards**, en la galería, y pueden gestionarlos desde sus menús como antes, excepto que solo el propietario de un tablero puede moverlo entre la Library y sus proyectos.
+
+## Gestionar usuarios
+
+<Tabs>
+  <TabItem label="Interfaz web">
+
+Abre la página **Users** del Launchpad, o elige **Manage users** en el menú de tu cuenta (tu nombre en la parte inferior de la barra lateral del Launchpad). Desde dentro de un proyecto, elige primero **Launchpad** en el menú de la aplicación.
+
+| Para | Haz esto |
+| --- | --- |
+| Añadir un usuario | **Add user**: correo electrónico, nombre visible opcional, contraseña y el interruptor **Administrator**. **Generate** rellena una contraseña aleatoria de 16 caracteres; muéstrala con el icono del ojo y transmítela de forma segura. |
+| Cambiar el nombre, restablecer una contraseña, cambiar el rol | El botón del lápiz. El correo electrónico no se puede cambiar. Deja la contraseña en blanco para conservarla. |
+| Bloquear el inicio de sesión sin eliminar nada | Desactiva el interruptor **Active** del usuario. Vuelve a activarlo para restablecer el acceso. |
+| Eliminar un usuario | El botón de la papelera. Lee antes [Eliminar un usuario](#deleting-a-user). |
+| Limpiar los archivos intermedios de un usuario | El botón del pincel, que abre los ajustes de intermedios de ese usuario. |
+
+No puedes cambiar tu propio rol, desactivarte ni eliminarte. Pídeselo a otro administrador.
+
+  </TabItem>
+  <TabItem label="Línea de comandos">
+
+Cuatro comandos gestionan las cuentas desde un terminal. Ejecútalos en el entorno de InvokeAI: desde el launcher, abre su línea de comandos con el botón `>`; desde un terminal, activa primero el entorno virtual de tu instalación. Funcionan tanto si el servidor está en ejecución como si no.
+
+| Comando | Qué hace | Ejemplo |
+| --- | --- | --- |
+| `invoke-useradd` | Añade un usuario. `--admin` lo convierte en administrador | `invoke-useradd --email ana@example.com --name "Ana" --password "Sunrise2026"` |
+| `invoke-usermod` | Cambia el nombre visible, la contraseña o el rol (`--admin`, `--no-admin`) | `invoke-usermod --email ana@example.com --password "NewPassword7"` |
+| `invoke-userdel` | Elimina un usuario. Pide confirmación a menos que pases `--force` | `invoke-userdel --email ana@example.com` |
+| `invoke-userlist` | Enumera todas las cuentas. `--json` imprime JSON | `invoke-userlist` |
+
+- **Preguntas.** `invoke-useradd` pregunta todo a menos que pases `--email` o `--password`, y entonces necesita ambos. `invoke-usermod` e `invoke-userdel` preguntan todo a menos que pases `--email`; sin él, otras opciones como `--name` se ignoran. `invoke-userlist` nunca pregunta.
+- Las contraseñas establecidas aquí siempre deben tener al menos 8 caracteres con una mayúscula, una minúscula y un dígito, diga lo que diga `strict_password_checking`.
+- Los comandos no pueden cambiar un correo electrónico ni desactivar una cuenta. Usa la interfaz web para desactivarla.
+- Todos los comandos aceptan `--root <path>`. Sin él, la raíz es `$INVOKEAI_ROOT`, después la carpeta superior del entorno virtual activo y después `~/invokeai`.
+
+<details>
+<summary>Salida de `--help`</summary>
+
+```text
+usage: invoke-useradd [-h] [--root ROOT] [--email EMAIL] [--password PASSWORD] [--name NAME] [--admin]
+
+Add a user to the InvokeAI database
+
+options:
+  -h, --help            show this help message and exit
+  --root ROOT, -r ROOT  Path to the InvokeAI root directory. If omitted, the root is resolved in this order:
+                        the $INVOKEAI_ROOT environment variable, the active virtual environment's parent
+                        directory, or $HOME/invokeai.
+  --email EMAIL, -e EMAIL
+                        User email address
+  --password PASSWORD, -p PASSWORD
+                        User password
+  --name NAME, -n NAME  User display name (optional)
+  --admin, -a           Make user an administrator
+
+If no arguments are provided, the script will run in interactive mode.
+```
+
+```text
+usage: invoke-usermod [-h] [--root ROOT] [--email EMAIL] [--name NAME] [--password PASSWORD]
+                      [--admin | --no-admin]
+
+Modify a user in the InvokeAI database
+
+options:
+  -h, --help            show this help message and exit
+  --root ROOT, -r ROOT  Path to the InvokeAI root directory. If omitted, the root is resolved in this order:
+                        the $INVOKEAI_ROOT environment variable, the active virtual environment's parent
+                        directory, or $HOME/invokeai.
+  --email EMAIL, -e EMAIL
+                        User email address
+  --name NAME, -n NAME  New display name
+  --password PASSWORD, -p PASSWORD
+                        New password
+  --admin, -a           Grant administrator privileges
+  --no-admin            Remove administrator privileges
+
+If no arguments are provided, the script will run in interactive mode.
+```
+
+```text
+usage: invoke-userdel [-h] [--root ROOT] [--email EMAIL] [--force]
+
+Delete a user from the InvokeAI database
+
+options:
+  -h, --help            show this help message and exit
+  --root ROOT, -r ROOT  Path to the InvokeAI root directory. If omitted, the root is resolved in this order:
+                        the $INVOKEAI_ROOT environment variable, the active virtual environment's parent
+                        directory, or $HOME/invokeai.
+  --email EMAIL, -e EMAIL
+                        User email address
+  --force, -f           Delete without confirmation prompt
+
+If no arguments are provided, the script will run in interactive mode.
+```
+
+```text
+usage: invoke-userlist [-h] [--root ROOT] [--json]
+
+List users from the InvokeAI database
+
+options:
+  -h, --help            show this help message and exit
+  --root ROOT, -r ROOT  Path to the InvokeAI root directory. If omitted, the root is resolved in this order:
+                        the $INVOKEAI_ROOT environment variable, the active virtual environment's parent
+                        directory, or $HOME/invokeai.
+  --json                Output users in JSON format instead of table
+
+Examples:
+  invoke-userlist
+  invoke-userlist --json
+```
+
+</details>
+
+  </TabItem>
+</Tabs>
+
+Hay dos cuentas protegidas en todas partes: no puedes eliminar, desactivar ni degradar al **último administrador activo** (asciende antes a otra persona), y no puedes eliminar, desactivar, ascender ni establecer una contraseña para la cuenta interna `system`, que es propietaria de todo lo creado en el modo de un solo usuario.
+
+### Eliminar un usuario
+
+:::danger[Eliminar un usuario es permanente]
+**Se elimina:** la cuenta, sus proyectos, los tableros que comparte, los wildcards, las fuentes privadas y los ajustes de interfaz guardados.
+
+**Se conserva, sin propietario:** los tableros del usuario (que salen de sus proyectos), las imágenes, los videos, los workflows de la Library, los elementos de la cola y los presets de estilo. Los tableros conservan su acceso general, así que un tablero abierto a todos sigue abierto; el resto de los medios solo es visible para los administradores. Los archivos permanecen en `outputs/`.
+
+Para conservar el trabajo de alguien, muévelo o compártelo antes de eliminar a esa persona. Para eliminarlo, bórralo antes desde la galería. Para bloquear solo el acceso, desactiva la cuenta en su lugar.
+:::
+
+Cuando alguien se va, desactiva primero su cuenta, transfiere lo que otros necesiten y elimínala más adelante, o nunca: una cuenta desactivada lo conserva todo y no puede iniciar sesión.
+
+Las imágenes que queden se pueden revisar y eliminar desde la galería. Para limpiar los archivos de imagen y los registros que ya no coinciden, consulta [Mantenimiento de la galería](/users-guide/gallery/image-storage-maintenance/#gallery-maintenance).
+
+## La cola compartida
+
+Los trabajos de todos los usuarios van a una sola cola. Con el valor predeterminado `generation_devices: auto`, InvokeAI ejecuta un trabajo por GPU a la vez; una máquina con una GPU ejecuta un trabajo cada vez. Consulta [Generación con varias GPU](/configuration/invokeai-yaml/#multi-gpu-generation).
+
+`session_queue_mode` decide qué trabajo pendiente empieza a continuación:
+
+| Modo | Orden |
+| --- | --- |
+| `round_robin` (predeterminado) | Los usuarios se turnan: el siguiente trabajo es del usuario atendido hace más tiempo. La prioridad ordena los trabajos propios de cada usuario, pero nunca se salta el turno de otro usuario, así que un lote grande no puede retrasar a todos los demás. |
+| `FIFO` | Primero la prioridad más alta, después el más antiguo. Un lote grande se ejecuta hasta el final antes de que empiecen los trabajos del siguiente usuario. |
+
+```yaml
+session_queue_mode: FIFO # or round_robin
+```
+
+Los turnos entre usuarios solo se aplican en el modo multiusuario. En el modo de un solo usuario, los trabajos se ejecutan en el orden de envío; en una máquina con varias GPU, `round_robin` permite que una GPU libre elija un trabajo cuyos modelos ya tiene cargados, y `FIFO` lo desactiva.
+
+Como administrador, la cola te muestra los trabajos de todos completos, y los detalles de cada elemento indican el usuario que lo puso en cola. Puedes cancelar o borrar los trabajos de cualquiera y pausar o reanudar la cola. No hay filtro por usuario.
+
+En **Settings → Server**, los administradores también pueden elegir **Generation devices** y el límite de **Queue history** (los elementos terminados que se conservan al iniciar; en blanco se conservan todos, `0` no conserva ninguno). Ambos surten efecto tras un reinicio.
+
+## Seguridad
+
+| Tema | En resumen |
+| --- | --- |
+| [Contraseñas](#passwords) | Activa `strict_password_checking` para exigir contraseñas seguras. |
+| [Sesiones](#sessions) | Un inicio de sesión dura 24 horas desde el último cambio, o una semana. Cambiar una contraseña cierra las demás sesiones de la cuenta. |
+| [Clave de firma](#signing-key) | Cualquiera con una copia de la base de datos puede iniciar sesión como cualquier usuario. Protege las copias de seguridad. |
+| [Descargas de modelos](#model-downloads) | El servidor se niega a descargar desde direcciones de redes privadas. |
+| [Acceso de los nodos al sistema de archivos](#node-filesystem-access) | Los nodos que leen o escriben archivos se quedan dentro de los directorios que designes. **Prompts from File** es solo para administradores. |
+| [HTTPS y acceso desde internet](#https-and-internet-access) | Usa HTTPS más allá de `localhost`. Es preferible una VPN a exponer InvokeAI a internet. |
+
+### Contraseñas
+
+Configura `strict_password_checking: true` para exigir al menos 8 caracteres con una mayúscula, una minúscula y un dígito. Está desactivado de forma predeterminada: en ese caso se acepta cualquier contraseña no vacía, y los formularios de configuración, de usuario y de cuenta muestran su seguridad como débil, moderada o fuerte. Las herramientas de línea de comandos siempre exigen la forma segura. Las contraseñas se almacenan como hashes bcrypt. Los usuarios cambian su propia contraseña en **Account settings**, que pide la actual.
+
+### Sesiones
+
+Un inicio de sesión dura 24 horas desde el último cambio que hace un usuario, o 7 días con **Keep me signed in for a week**. La sesión es un token firmado (JWT) que se guarda en el navegador. Cada acción que cambia algo lo renueva; navegar sin más no.
+
+Cerrar sesión borra el token de ese navegador, pero el servidor no lo revoca: para cerrar todas las sesiones de una cuenta, cambia su contraseña. Cada solicitud comprueba la cuenta en la base de datos, así que los cambios siguientes se aplican sin esperar a que caduque el token.
+
+#### Cuándo surten efecto los cambios
+
+| Evento | Efecto | Cuándo |
+| --- | --- | --- |
+| Ascender o degradar | Obtiene o pierde el acceso de administrador. El usuario sigue con la sesión iniciada | En la siguiente solicitud |
+| Desactivar o eliminar | Las solicitudes se rechazan y las conexiones abiertas se cierran. Los trabajos en ejecución se cancelan: se detienen en el siguiente paso o nodo, y los pendientes se descartan cuando llegan al principio de la cola. El trabajo terminado se conserva | De inmediato |
+| Cambiar o restablecer una contraseña | Se cierran todas las demás sesiones de esa cuenta, incluido un token robado. La sesión que hizo el cambio sigue iniciada | De inmediato |
+| Cerrar sesión | Elimina el token solo de ese navegador | De inmediato |
+| Rotar la clave de firma | Se cierra la sesión de todos | Al reiniciar |
+
+Los cambios hechos con `invoke-usermod` o `invoke-userdel` se aplican de inmediato a las solicitudes nuevas, pero las conexiones ya abiertas y los trabajos ya en ejecución se vuelven a comprobar aproximadamente cada 30 segundos, así que detenerlos puede tardar hasta un minuto aproximadamente.
+
+<details>
+<summary>Límites de la revocación</summary>
+
+- La revocación la aplica este servidor. Un token revocado sigue siendo criptográficamente válido hasta que caduca, así que cualquier cosa que acepte tokens de InvokeAI sin consultar a este servidor lo seguiría aceptando.
+- Detener un trabajo no lo deshace: los medios ya entregados y las salidas ya escritas se quedan.
+- Si la comprobación periódica no puede leer la base de datos durante tres comprobaciones seguidas, las conexiones abiertas pierden los privilegios de administrador y los eventos de otros usuarios hasta que puede volver a leerla. Un administrador cuyas actualizaciones exclusivas de administrador dejan de llegar durante un problema con la base de datos está viendo esto, no un cambio en su cuenta. La conexión de una cuenta desactivada o eliminada sigue esperando una lectura correcta antes de cerrarse, aunque todas las solicitudes que hace ya se rechazan.
+
+</details>
+
+### Clave de firma
+
+Los tokens se firman con una clave aleatoria almacenada en la base de datos, en la fila `jwt_secret` de la tabla `app_settings`, así que cualquiera con una copia de la base de datos puede iniciar sesión como cualquier usuario. Protege las copias de seguridad de la base de datos como si fueran contraseñas.
+
+Para rotar la clave, lo que cierra la sesión de todos:
+
+<Steps>
+
+1. Detén InvokeAI.
+
+2. Genera una clave: `python -c "import secrets; print(secrets.token_hex(32))"` u `openssl rand -hex 32`.
+
+3. Guárdala con este SQL, con la clave rellenada. Las comillas invertidas alrededor de `key` son necesarias en MySQL y MariaDB, donde `KEY` es una palabra reservada; SQLite también las acepta.
+
+   ```sql
+   UPDATE app_settings SET value = '<new-key>' WHERE `key` = 'jwt_secret';
+   ```
+
+   En SQLite, ejecútalo en `sqlite3 <root>/databases/invokeai.db`. En una [base de datos MySQL o MariaDB](/configuration/external-database/), ejecútalo en el cliente del servidor.
+
+4. Inicia InvokeAI. Todos vuelven a iniciar sesión.
+
+</Steps>
+
+### Descargas de modelos
+
+El servidor se niega a descargar desde direcciones de loopback, de enlace local y de redes privadas, de modo que una URL de modelo no pueda llegar a servicios que solo ve el servidor. Esto abarca todas las descargas que el servidor hace por ti, principalmente las instalaciones de modelos desde una URL. Las redirecciones se comprueban en cada salto, así que una URL pública no puede redirigir al servidor a una dirección privada.
+
+- **Réplica local:** configura `allow_private_download_urls: true` para permitir direcciones privadas.
+- **Proxy:** las descargas ignoran `HTTP_PROXY`, `HTTPS_PROXY` y `ALL_PROXY`. Configura `download_proxy` con un proxy que bloquee por sí mismo las direcciones privadas, porque InvokeAI no puede comprobar las direcciones que resuelve el proxy. No actives `allow_private_download_urls` solo para que funcione un proxy; los dos ajustes son independientes.
+- `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE` y `.netrc` se siguen respetando.
+
+### Acceso de los nodos al sistema de archivos
+
+Los nodos de workflow que leen o escriben archivos están limitados a los directorios que designes, tanto en el modo de un solo usuario como en el
+modo multiusuario.
+
+El nodo **Prompts from File** lee listas de prompts del directorio de archivos de prompts: `prompt_files_dir`, de forma predeterminada
+`<root>/prompt_files`. Su entrada `file_path` es relativa a ese directorio, y se rechazan las rutas absolutas, el recorrido con `..` y los
+enlaces simbólicos que apuntan fuera del directorio. Si colocas una lista de prompts en `<root>/prompt_files/lists/fantasy.txt`,
+el nodo se refiere a ella como `lists/fantasy.txt`.
+
+En el modo multiusuario, el nodo también está **restringido a los administradores**, porque todas las cuentas comparten el directorio de
+archivos de prompts: un usuario sin privilegios de administrador que leyera de él estaría leyendo listas de prompts de otros usuarios. Los usuarios sin privilegios deberían
+usar en su lugar los wildcards, que se almacenan por cuenta y se pueden importar desde el panel del prompt.
+
+Para desactivar el nodo por completo, deniégalo en `invokeai.yaml`:
+
+```yaml
+deny_nodes:
+  - prompt_from_file
+```
+
+El nodo **Save Image (Gallery + File Export)** está limitado al directorio de salida en las mismas condiciones. Su prefijo y su sufijo
+de nombre de archivo no pueden contener separadores de ruta ni `..`, así que no pueden desviar el archivo exportado fuera del
+directorio elegido.
+
+### HTTPS y acceso desde internet
+
+El inicio de sesión envía contraseñas y tokens, así que sirve InvokeAI por HTTPS siempre que las personas accedan a él en una dirección de red. Los navegadores también desactivan el portapapeles y Web Locks en las páginas HTTP sin cifrar en una dirección de red; consulta [Errores conocidos](/troubleshooting/known-bugs/). Hay dos formas:
+
+- **Integrada:** configura `ssl_certfile` y `ssl_keyfile` en `invokeai.yaml`.
+- **Proxy inverso** como nginx, Caddy o Traefik. Para servirlo bajo una ruta como `/invoke`, consulta `base_url` y `forwarded_allow_ips` en la [referencia de configuración](/configuration/invokeai-yaml/).
+
+Un sitio mínimo de nginx. El proxy debe transmitir los upgrades de WebSocket, que transportan las actualizaciones en directo de la cola:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name invoke.example.com;
+    ssl_certificate     /path/to/cert.pem;
+    ssl_certificate_key /path/to/key.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:9090;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+}
+```
+
+Con el proxy en la misma máquina, mantén el valor predeterminado `host: 127.0.0.1` de InvokeAI para que solo se pueda acceder a él a través del proxy.
+
+:::danger[Exponer InvokeAI a internet]
+InvokeAI no ha pasado ninguna auditoría de seguridad y no tiene limitación de la frecuencia de inicios de sesión ni bloqueo de cuentas. Es preferible una VPN. Si tienes que exponerlo, lo haces bajo tu propia responsabilidad: sírvelo por HTTPS, limita el acceso a redes y direcciones de confianza y limita la frecuencia de `POST /api/v1/auth/login` en el proxy. La configuración del router y del cortafuegos queda fuera del alcance de esta guía.
+:::
+
+## Copias de seguridad
+
+Detén InvokeAI y mantenlo detenido hasta que se haya hecho la copia de seguridad tanto de la base de datos como de los archivos. Así los registros de cuentas y proyectos se mantienen sincronizados con los archivos a los que hacen referencia.
+
+1. Copia la raíz completa de InvokeAI y cualquier archivo de almacenamiento o configuración configurado fuera de ella. Incluye los archivos de imagen y video (`outputs_dir`), las fuentes subidas, incluidas las privadas (`fonts_storage_dir`), las imágenes de vista previa de las plantillas de prompt (`style_presets_dir`) y las miniaturas de los workflows (`workflow_thumbnails_dir`). Conserva los modelos originales que no puedas volver a descargar.
+2. Haz una copia de seguridad de la **base de datos activa**, que contiene las cuentas, la clave de firma, los proyectos y otros registros.
+   - **SQLite.** Copia todo el `db_dir` (de forma predeterminada, `databases/` dentro de la raíz) con todos los procesos que escriben detenidos. Conserva cualquier `invokeai.db-wal` e `invokeai.db-shm` junto a `invokeai.db`. Puede que los commits recientes sigan en el registro de escritura anticipada. Una copia completa de la raíz ya cubre la ubicación predeterminada.
+   - **MySQL o MariaDB.** Haz un volcado coherente de la base de datos indicada por `db_url`, por ejemplo con `mysqldump --single-transaction` o `mariadb-dump --single-transaction` para sus tablas InnoDB. Mantén en pausa los cambios de esquema hasta que termine el volcado. Necesitas este volcado junto con la copia de la raíz. InvokeAI no hace ninguna copia de seguridad automática de una base de datos de servidor.
+
+Antes de una actualización de una base de datos SQLite, InvokeAI guarda `invokeai_backup_<YYYYMMDD>-<HHMMSS>.db` en `db_dir`. Para revertir una actualización, sigue [Restaurar una copia de seguridad](/start-here/upgrading/#restore-a-backup) para seleccionar y restaurar la instantánea anterior a la actualización. El mantenimiento de la galería guarda sus instantáneas de SQLite en `db_dir/backup/`. Esas instantáneas solo contienen los registros de la base de datos.
+
+Para restaurar una **copia de seguridad manual**, detén InvokeAI y mantén detenidos todos los procesos que escriben durante toda la restauración. En SQLite, mueve primero juntos a un directorio aparte el `invokeai.db` de destino y cualquier `invokeai.db-wal` e `invokeai.db-shm`. Restaura la raíz y los archivos externos desde la misma copia de seguridad, colocando juntos su `invokeai.db` y los archivos `-wal` y `-shm` que lo acompañen en el `db_dir` configurado. En MySQL o MariaDB, restaura la raíz y los archivos externos y carga el volcado correspondiente con las herramientas del servidor de base de datos. [Reinicia en privado y verifica la base de datos activa y el administrador](/start-here/upgrading/#first-start-after-switching-databases) antes de restablecer el acceso por red.
+
+## Solución de problemas
+
+| Síntoma | Solución |
+| --- | --- |
+| "Incorrect email or password" | Comprueba la dirección con `invoke-userlist` y después restablece la contraseña desde **Users** o con `invoke-usermod --email <email> --password <new>`. |
+| "User account is disabled" | Vuelve a activar el interruptor **Active** del usuario en **Users**. |
+| Se ha perdido la contraseña del único administrador | `invoke-usermod --email <admin-email> --password <new>`. Funciona con el servidor detenido o en ejecución. |
+| "Cannot remove the last administrator" | Asciende antes a otra cuenta. |
+| "The system user cannot be deleted, deactivated, promoted to administrator, or given a password" | `system` es propietaria del contenido creado en el modo de un solo usuario. Déjala como está. |
+| **Set up Invoke** vuelve a aparecer | El servidor no encontró ningún administrador activo en su base de datos. Comprueba que usa la misma raíz y la misma base de datos que antes (`--root`, `INVOKEAI_ROOT`, `db_dir`, `db_url`). |
+| Otros equipos no pueden conectarse | Confirma el inicio de sesión del administrador en local y después comprueba el listener, la asignación de puertos o el proxy de la ruta de red prevista. Consulta [Configurar el modo multiusuario](#set-up-multi-user-mode). Después de actualizar una configuración de Docker Compose, consulta [Ejecutar el contenedor](/configuration/docker/#run-the-container). |
+| "Database is locked" | InvokeAI ya usa el registro de escritura anticipada y espera 5 segundos para obtener un bloqueo. Otro programa está reteniendo la base de datos: un shell `sqlite3` abierto, una herramienta de copia de seguridad o de sincronización. Encuéntralo con `fuser databases/invokeai.db` en Linux. Mantén la base de datos en un disco local: el registro de escritura anticipada puede no activarse en sistemas de archivos de red. |
+| La actualización de la base de datos falla al iniciar | Configura `log_level: debug` en `invokeai.yaml` y vuelve a iniciar para ver el error. Con SQLite, se hizo antes una copia de seguridad de la base de datos y cada migración se revierte cuando falla; consulta [Actualizar](/start-here/upgrading/) para restaurar la copia de seguridad. Con MySQL o MariaDB no hay copia de seguridad automática, y los cambios de una migración fallida no se revierten: se vuelve a ejecutar desde el principio en el siguiente inicio. Restaura tu propia copia de seguridad si sigue fallando. |
+| Lentitud con una biblioteca grande | Un administrador puede ejecutar **Compact database** en **Settings → Data & workspace**. Puede tardar mucho y pausa la actividad de la base de datos mientras se ejecuta. |
+
+## No compatible
+
+| Función | Estado |
+| --- | --- |
+| Inicio de sesión único (OAuth, OpenID Connect, LDAP) | InvokeAI solo tiene sus propias cuentas. |
+| Acceso a modelos por usuario | Todos los usuarios pueden usar todos los modelos instalados. |
+| Registro de auditoría | Ninguno. La cola registra quién puso en cola cada trabajo, y **Users** muestra el último inicio de sesión de cada cuenta. |
+| Limitación de la frecuencia de inicios de sesión, bloqueo, caducidad de contraseñas | Ninguno. Añade la limitación de frecuencia en un proxy inverso. |
+
+## Más
+
+<CardGrid>
+  <LinkCard title="Guía multiusuario" href="/configuration/multi-user-mode/user-guide/" description="Iniciar sesión, compartir tableros y workflows, y la cola, para todos los usuarios." />
+  <LinkCard title="Guía de la API multiusuario" href="/configuration/multi-user-mode/api-guide/" description="Autenticar scripts e integraciones con un servidor multiusuario." />
+</CardGrid>
+
+Pregunta en [Discord](https://discord.gg/ZmtBAhwWhy) o informa de problemas en [GitHub](https://github.com/invoke-ai/InvokeAI/issues).

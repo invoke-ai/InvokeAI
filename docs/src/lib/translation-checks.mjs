@@ -1,10 +1,11 @@
-// Checks on what Crowdin writes into the repository: translated pages under `src/content/docs/<locale>/` and UI strings
-// in `src/content/i18n/<locale>.json`. Translated MDX is compiled into the site like any page, Markdown pages pass raw
-// HTML through, and Starlight renders the hero and card titles as HTML, so a translation may change words but not
-// code, markup or destinations. Pages are parsed as the build parses them and compared with their English source.
-// README.md explains what a reviewer still has to read.
+// Checks on the translations: pages under `src/content/docs/<locale>/` and UI strings in
+// `src/content/i18n/<locale>.json`. Every locale translates every English page in `TRANSLATED_DOCS`
+// (`src/config/locales.mjs`) and every string in `en.json`. Translated MDX is compiled into the site like any page,
+// Markdown pages pass raw HTML through, and Starlight renders the hero and card titles as HTML, so a translation may
+// change words but not code, markup or destinations. Pages are parsed as the build parses them and compared with their
+// English source. README.md explains what a reviewer still has to read.
 
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -13,7 +14,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { parseFrontmatter } from '@astrojs/markdown-remark';
 import { createProcessor } from '@mdx-js/mdx';
 
-import { translatedLocales } from '../config/locales.mjs';
+import { locales, TRANSLATED_DOCS, translatedLocales } from '../config/locales.mjs';
 import { PLACEHOLDER, PLURAL_SUFFIX, parseTags } from './i18n.mjs';
 
 /**
@@ -44,13 +45,14 @@ const processors = {
   mdx: createProcessor({ format: 'mdx', remarkPlugins }),
 };
 
-const DOCS = 'src/content/docs';
-const I18N = 'src/content/i18n';
+export const DOCS = 'src/content/docs';
+export const I18N = 'src/content/i18n';
+export const ENGLISH_MESSAGES = `${I18N}/en.json`;
 
 /**
- * The English directories in `src/content/docs/`. Anything else there must be a configured locale, so a language
- * Crowdin exports but `locales.mjs` lacks fails here rather than becoming English pages under its prefix. A new docs
- * tree goes here, and into `crowdin.yml` too if translators should see it.
+ * The English directories in `src/content/docs/`. Anything else there must be a configured locale, so a locale
+ * directory that `locales.mjs` lacks fails here rather than becoming English pages under its prefix. A new docs tree
+ * goes here, and into `TRANSLATED_DOCS` in `src/config/locales.mjs` too if it is translated.
  */
 const ENGLISH_TREES = [
   'assets',
@@ -80,7 +82,7 @@ const UNSAFE_MESSAGE_PATTERNS = [
 
 /**
  * Every problem with the translations under `root`, a docs package directory, as messages that name the file (and
- * the key, element or value) to fix. Empty when the translations are safe to build.
+ * the key, element or value) to fix. Empty when every translation exists and is safe to build.
  * @param {string} root
  * @returns {string[]}
  */
@@ -88,7 +90,91 @@ export const checkTranslations = (root) => [
   ...checkLocaleDirectories(root),
   ...translatedLocales.flatMap((locale) => checkPages(root, locale)),
   ...translatedLocales.flatMap((locale) => checkMessages(root, locale)),
+  ...missingTranslations(root).map(({ file, source, key }) =>
+    key
+      ? `${file}: "${key}" is missing. Translate it from ${source} (README.md, "Translations").`
+      : `${file}: missing. Translate ${source} into it (README.md, "Translations").`
+  ),
 ];
+
+/**
+ * The English pages every locale translates, as paths relative to `src/content/docs/`, sorted.
+ * @param {string} root
+ * @returns {string[]}
+ */
+export const translatedPages = (root) =>
+  TRANSLATED_DOCS.flatMap((entry) => {
+    const entryPath = path.join(root, DOCS, entry);
+    if (!existsSync(entryPath)) return [];
+    if (!statSync(entryPath).isDirectory()) return [entry];
+    return readdirSync(entryPath, { recursive: true, withFileTypes: true })
+      // Starlight's docs loader skips `_`-prefixed files, such as partials.
+      .filter((file) => file.isFile() && PAGE_EXTENSION.test(file.name) && !file.name.startsWith('_'))
+      .map((file) => toPosix(path.relative(path.join(root, DOCS), path.join(file.parentPath, file.name))));
+  }).sort();
+
+/** @param {string} page a path relative to `src/content/docs/` */
+const isTranslatedPage = (page) => TRANSLATED_DOCS.some((entry) => page === entry || page.startsWith(`${entry}/`));
+
+/** @param {string} filePath */
+const toPosix = (filePath) => filePath.split(path.sep).join('/');
+
+/**
+ * The translations each locale lacks: pages, its UI strings file, and strings in that file. `file` is the
+ * translation's path from the docs package directory, `source` the English file's, and `key` a missing string's key.
+ * @param {string} root
+ * @returns {{ locale: string, file: string, source: string, key?: string }[]}
+ */
+export const missingTranslations = (root) => {
+  const pages = translatedPages(root);
+  return translatedLocales.flatMap((locale) => [
+    ...pages
+      .filter((page) => !existsSync(path.join(root, DOCS, locale, page)))
+      .map((page) => ({ locale, file: `${DOCS}/${locale}/${page}`, source: `${DOCS}/${page}` })),
+    ...missingMessages(root, locale),
+  ]);
+};
+
+/**
+ * @param {string} root
+ * @param {string} locale
+ */
+const missingMessages = (root, locale) => {
+  const file = `${I18N}/${locale}.json`;
+  /** @param {string} [key] */
+  const missing = (key) => ({ locale, file, source: ENGLISH_MESSAGES, ...(key && { key }) });
+  if (!existsSync(path.join(root, file))) return [missing()];
+  const messages = readMessages(root, file);
+  if (typeof messages === 'string') return [];
+  const english = JSON.parse(readFileSync(path.join(root, ENGLISH_MESSAGES), 'utf8'));
+  // A message that is plural in English needs every plural form the locale's language uses, which may differ from
+  // English's (Spanish adds `_many`), so that no count falls back to English.
+  const categories = new Intl.PluralRules(locales[locale].lang).resolvedOptions().pluralCategories;
+  const keys = new Set(
+    Object.keys(english).flatMap((key) =>
+      PLURAL_SUFFIX.test(key) ? categories.map((category) => key.replace(PLURAL_SUFFIX, `_${category}`)) : [key]
+    )
+  );
+  return [...keys].filter((key) => !Object.hasOwn(messages, key)).map((key) => missing(key));
+};
+
+/**
+ * A locale's UI strings, or what is wrong with its file.
+ * @param {string} root
+ * @param {string} file
+ * @returns {Record<string, unknown> | string}
+ */
+const readMessages = (root, file) => {
+  let messages;
+  try {
+    messages = JSON.parse(readFileSync(path.join(root, file), 'utf8'));
+  } catch (error) {
+    return `not valid JSON (${firstLine(error)}).`;
+  }
+  return typeof messages === 'object' && messages !== null && !Array.isArray(messages)
+    ? messages
+    : 'not a JSON object of messages.';
+};
 
 /** @param {string} root */
 const checkLocaleDirectories = (root) => {
@@ -96,9 +182,9 @@ const checkLocaleDirectories = (root) => {
   for (const entry of readdirSync(path.join(root, DOCS), { withFileTypes: true })) {
     if (!entry.isDirectory() || ENGLISH_TREES.includes(entry.name) || translatedLocales.includes(entry.name)) continue;
     problems.push(
-      `${DOCS}/${entry.name}/: neither a configured locale nor an English docs tree. If Crowdin exported a language ` +
-        `that src/config/locales.mjs lacks, add the locale there (README.md, "Adding a locale") or remove the ` +
-        `language from Crowdin. If it is a new English tree, add it to ENGLISH_TREES in src/lib/translation-checks.mjs.`
+      `${DOCS}/${entry.name}/: neither a configured locale nor an English docs tree. For a new locale, add it to ` +
+        `src/config/locales.mjs (README.md, "Adding a locale"). For a new English tree, add it to ENGLISH_TREES in ` +
+        `src/lib/translation-checks.mjs, and to TRANSLATED_DOCS in src/config/locales.mjs if it is translated.`
     );
   }
   const messageFiles = ['en.json', ...translatedLocales.map((locale) => `${locale}.json`)];
@@ -121,13 +207,18 @@ const checkPages = (root, locale) => {
     .filter((entry) => entry.isFile())
     .flatMap((entry) => {
       const filePath = path.join(entry.parentPath, entry.name);
-      const relative = path.relative(localeDirectory, filePath).split(path.sep).join('/');
+      const relative = toPosix(path.relative(localeDirectory, filePath));
       const file = `${DOCS}/${locale}/${relative}`;
       // A translated page's relative imports and images fall back to the English page's files unless the locale
       // ships its own (plugins/remark-localize-assets.mjs), so any other file here would replace an English one.
-      if (!PAGE_EXTENSION.test(entry.name)) return [`${file}: not a page. Crowdin writes only translated pages here.`];
+      if (!PAGE_EXTENSION.test(entry.name)) return [`${file}: not a page. Only translated pages go here.`];
       const sourcePath = path.join(root, DOCS, relative);
       if (!existsSync(sourcePath)) return [`${file}: no English page at ${DOCS}/${relative}.`];
+      if (!isTranslatedPage(relative)) {
+        return [
+          `${file}: ${DOCS}/${relative} stays English (TRANSLATED_DOCS in src/config/locales.mjs). Remove the file.`,
+        ];
+      }
       const format = relative.endsWith('.mdx') ? 'mdx' : 'md';
       return comparePage(readFileSync(sourcePath, 'utf8'), readFileSync(filePath, 'utf8'), format).map(
         (problem) => `${file}: ${problem}`
@@ -157,6 +248,13 @@ const comparePage = (english, translated, format) => {
   }
 
   const problems = [...frontmatterProblems(source.frontmatter, page.frontmatter, [])];
+  if (page.headings.join(' ') !== source.headings.join(' ')) {
+    problems.push(
+      `has the headings ${page.headings.join(' ') || '(none)'}, but the English page has ` +
+        `${source.headings.join(' ') || '(none)'}. Keep the English page's headings in the same order and depth, ` +
+        'since they keep its heading ids (plugins/rehype-english-heading-ids.mjs).'
+    );
+  }
   for (const value of extra(page.esm, source.esm)) {
     problems.push(`adds the import or export code ${show(value)}. Keep import and export lines as in English.`);
   }
@@ -190,7 +288,8 @@ const comparePage = (english, translated, format) => {
 
 /**
  * The code, markup and destinations of a page, from the syntax tree the build parses: frontmatter, ESM, expressions
- * (comments aside), JSX elements and container directives with their attributes, link and image URLs, and raw HTML.
+ * (comments aside), JSX elements and container directives with their attributes, link and image URLs, raw HTML, and
+ * the depths of its Markdown headings.
  * @param {string} text
  * @param {'md' | 'mdx'} format
  */
@@ -209,7 +308,10 @@ const inventory = (text, format) => {
     proseAttributes: [],
     urls: new Set(),
     html: new Set(),
+    /** Each Markdown heading's depth, in order: `h2`. */
+    headings: [],
   };
+  let hasFootnotes = false;
   walk(processors[format].parse(content), (node) => {
     switch (node.type) {
       case 'mdxjsEsm':
@@ -233,8 +335,7 @@ const inventory = (text, format) => {
             result.attributes.add(`<${element} ${attribute.name}>`);
             result.proseAttributes.push({ attribute: `<${element} ${attribute.name}>`, value: attribute.value });
           } else {
-            const value = attribute.name === 'href' ? withoutFragment(attribute.value) : attribute.value;
-            result.attributes.add(`<${element} ${attribute.name}=${JSON.stringify(value)}>`);
+            result.attributes.add(`<${element} ${attribute.name}=${JSON.stringify(attribute.value)}>`);
           }
         }
         break;
@@ -242,7 +343,13 @@ const inventory = (text, format) => {
       case 'link':
       case 'image':
       case 'definition':
-        result.urls.add(withoutFragment(node.url));
+        result.urls.add(node.url);
+        break;
+      case 'heading':
+        result.headings.push(`h${node.depth}`);
+        break;
+      case 'footnoteDefinition':
+        hasFootnotes = true;
         break;
       case 'html':
         result.html.add(node.value);
@@ -257,11 +364,10 @@ const inventory = (text, format) => {
         break;
     }
   });
+  // GitHub Flavored Markdown renders footnotes under an `<h2>` at the end, which the heading-id plugin counts too.
+  if (hasFootnotes) result.headings.push('h2');
   return result;
 };
-
-/** Translations may change a link's fragment, since translated headings get translated ids. */
-const withoutFragment = (url) => (typeof url === 'string' ? url.replace(/#.*$/s, '') : url);
 
 /**
  * @param {{ type: string, children?: unknown[] }} node
@@ -323,16 +429,9 @@ const firstLine = (error) => String(error instanceof Error ? error.message : err
 const checkMessages = (root, locale) => {
   const file = `${I18N}/${locale}.json`;
   if (!existsSync(path.join(root, file))) return [];
-  const english = JSON.parse(readFileSync(path.join(root, I18N, 'en.json'), 'utf8'));
-  let messages;
-  try {
-    messages = JSON.parse(readFileSync(path.join(root, file), 'utf8'));
-  } catch (error) {
-    return [`${file}: not valid JSON (${firstLine(error)}).`];
-  }
-  if (typeof messages !== 'object' || messages === null || Array.isArray(messages)) {
-    return [`${file}: not a JSON object of messages.`];
-  }
+  const english = JSON.parse(readFileSync(path.join(root, ENGLISH_MESSAGES), 'utf8'));
+  const messages = readMessages(root, file);
+  if (typeof messages === 'string') return [`${file}: ${messages}`];
   return Object.entries(messages).flatMap(([key, message]) =>
     compareMessage(english, key, message).map((problem) => `${file}: "${key}" ${problem}`)
   );

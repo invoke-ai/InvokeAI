@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { checkTranslations } from './translation-checks.mjs';
+import { checkTranslations, translatedPages } from './translation-checks.mjs';
 
 const docsRoot = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -46,6 +46,8 @@ import overview from '../assets/overview.webp';
 
 const englishBody = `
 ${imports}
+## Organize with \`boards\`
+
 The **Gallery** holds every image. Open the [Gallery settings](/users-guide/gallery/#gallery-settings) to change it.
 
 {/* Keep this paragraph short. */}
@@ -59,6 +61,8 @@ See <a href="/start-here/">Start here</a>.
 :::note
 Boards are shared between projects.
 :::
+
+### Starred items
 
 :::tip[Good to know]{icon="star"}
 Starred items stay at the top.
@@ -75,12 +79,15 @@ Starred items stay at the top.
 Run \`invokeai-web\` to start.
 `;
 
-// Reordered sentences, translated link text, comment and aside label, German quotes, a translated heading fragment,
-// colons that parse as text directives, and code samples whose braces, tags and backticks differ from English.
+// Reordered sentences, translated headings, link text, comment and aside label, German quotes, colons that parse as
+// text directives, and code samples whose braces, tags and backticks differ from English.
 const germanBody = `
 ${imports}
+Mit \`boards\` organisieren
+----------------------------
+
 Die „Galerie“ enthält jedes Bild. Ändern lässt sie sich in den
-[Galerie-Einstellungen](/users-guide/gallery/#galerie-einstellungen).
+[Galerie-Einstellungen](/users-guide/gallery/#gallery-settings).
 
 {/* Diesen Absatz kurz halten. */}
 
@@ -93,6 +100,8 @@ Siehe <a href="/start-here/">Erste Schritte</a>.
 :::note
 Boards gehören allen Projekten, siehe:Galerie (Stand 10:30 Uhr).
 :::
+
+### Markierte Elemente
 
 :::tip[Gut zu wissen]{icon="star"}
 Markierte Elemente bleiben oben.
@@ -141,6 +150,21 @@ const germanMessages = {
   'nav.siteNavLabel': 'Haupt',
 };
 
+// Spanish has a third plural form, `_many`.
+const spanishMessages = {
+  'page.updated': 'Actualizado <time>{{date}}</time>',
+  'search.resultCount_one': '{{count}} resultado',
+  'search.resultCount_many': '{{count}} de resultados',
+  'search.resultCount_other': '{{count}} resultados',
+  'nav.siteNavLabel': 'Principal',
+};
+
+const homePage = '---\ntitle: Home\n---\n';
+const englishPages = {
+  'index.mdx': homePage,
+  'Users Guide/06.Gallery/introduction.mdx': englishPage,
+  'Users Guide/04.Image Generation/prompt-tools.md': englishMarkdown,
+};
 const pageFile = 'src/content/docs/de/Users Guide/06.Gallery/introduction.mdx';
 const markdownFile = 'src/content/docs/de/Users Guide/04.Image Generation/prompt-tools.md';
 
@@ -154,21 +178,25 @@ describe('checkTranslations', () => {
   };
   const writeGermanMessages = (messages) => write('src/content/i18n/de.json', { ...germanMessages, ...messages });
 
+  // Every locale has every page and string: German translations, and English copies for Spanish and Hindi, which the
+  // checks pass since they do not judge language. Pages that stay English have no translations.
   beforeEach(() => {
     root = mkdtempSync(path.join(tmpdir(), 'translation-checks-'));
-    write('src/content/docs/index.mdx', '---\ntitle: Home\n---\n');
     write('src/content/docs/assets/logo.webp', '');
-    write('src/content/docs/Users Guide/06.Gallery/introduction.mdx', englishPage);
-    write('src/content/docs/Users Guide/04.Image Generation/prompt-tools.md', englishMarkdown);
+    write('src/content/docs/development/setup.mdx', '---\ntitle: Setup\n---\n');
+    write('src/content/docs/start-here/assets/diagram.svg', '');
     write('src/content/i18n/en.json', englishMessages);
+    for (const [page, text] of Object.entries(englishPages)) {
+      write(`src/content/docs/${page}`, text);
+      write(`src/content/docs/es/${page}`, text);
+      write(`src/content/docs/hi/${page}`, text);
+    }
+    write('src/content/docs/de/index.mdx', homePage);
     write(pageFile, germanPage);
     write(markdownFile, germanMarkdown);
     writeGermanMessages({});
-    write('src/content/i18n/es.json', {
-      'search.resultCount_one': '{{count}} resultado',
-      'search.resultCount_many': '{{count}} de resultados',
-      'search.resultCount_other': '{{count}} resultados',
-    });
+    write('src/content/i18n/es.json', spanishMessages);
+    write('src/content/i18n/hi.json', englishMessages);
   });
 
   afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -186,17 +214,43 @@ describe('checkTranslations', () => {
     assert.deepEqual(checkTranslations(root), []);
   });
 
-  it('passes an unchanged copy of every English page', () => {
-    const pages = readdirSync(path.join(docsRoot, 'src/content/docs'), { recursive: true, withFileTypes: true })
-      .filter((entry) => entry.isFile() && /\.mdx?$/.test(entry.name))
-      .map((entry) => path.relative(path.join(docsRoot, 'src/content/docs'), path.join(entry.parentPath, entry.name)));
+  it('passes an unchanged copy of every translated English page', () => {
+    const pages = translatedPages(docsRoot);
     assert.ok(pages.length > 50);
     for (const page of pages) {
       const source = path.join(docsRoot, 'src/content/docs', page);
-      cpSync(source, path.join(root, 'src/content/docs', page));
-      cpSync(source, path.join(root, 'src/content/docs/de', page));
+      for (const directory of ['', 'de/', 'es/', 'hi/']) {
+        cpSync(source, path.join(root, 'src/content/docs', directory, page));
+      }
     }
     assert.deepEqual(checkTranslations(root), []);
+  });
+
+  it('lists the English pages of the translated trees, and no other file', () => {
+    // Starlight's docs loader does not load `_`-prefixed files as pages.
+    write('src/content/docs/Users Guide/_shared-steps.mdx', 'Steps.\n');
+    assert.deepEqual(translatedPages(root), [
+      'Users Guide/04.Image Generation/prompt-tools.md',
+      'Users Guide/06.Gallery/introduction.mdx',
+      'index.mdx',
+    ]);
+  });
+
+  it('flags missing translations: pages, UI strings files and the strings in them', () => {
+    rmSync(path.join(root, markdownFile));
+    rmSync(path.join(root, 'src/content/i18n/hi.json'));
+    writeGermanMessages({ 'nav.siteNavLabel': undefined });
+    const { 'search.resultCount_many': _many, ...spanish } = spanishMessages;
+    write('src/content/i18n/es.json', spanish);
+    assert.deepEqual(checkTranslations(root), [
+      `${markdownFile}: missing. Translate src/content/docs/Users Guide/04.Image Generation/prompt-tools.md into it ` +
+        '(README.md, "Translations").',
+      'src/content/i18n/de.json: "nav.siteNavLabel" is missing. Translate it from src/content/i18n/en.json ' +
+        '(README.md, "Translations").',
+      'src/content/i18n/es.json: "search.resultCount_many" is missing. Translate it from src/content/i18n/en.json ' +
+        '(README.md, "Translations").',
+      'src/content/i18n/hi.json: missing. Translate src/content/i18n/en.json into it (README.md, "Translations").',
+    ]);
   });
 
   it('flags locales that locales.mjs does not configure', () => {
@@ -210,14 +264,17 @@ describe('checkTranslations', () => {
     assert.match(problems[2], /^src\/content\/i18n\/(fr\.json|notes\.txt): not en\.json/);
   });
 
-  it('flags translated pages without an English page, and files that are not pages', () => {
+  it('flags translated pages without an English page, pages that stay English, and files that are not pages', () => {
     write('src/content/docs/de/start-here/removed.mdx', '---\ntitle: Entfernt\n---\n');
     write('src/content/docs/de/Users Guide/06.Gallery/introduction.markdown', '# Galerie\n');
     write('src/content/docs/de/Users Guide/assets/overview.svg', '<svg onload="alert(1)" />');
+    write('src/content/docs/de/development/setup.mdx', '---\ntitle: Einrichtung\n---\n');
     assert.deepEqual(checkTranslations(root).sort(), [
       'src/content/docs/de/Users Guide/06.Gallery/introduction.markdown: no English page at ' +
         'src/content/docs/Users Guide/06.Gallery/introduction.markdown.',
-      'src/content/docs/de/Users Guide/assets/overview.svg: not a page. Crowdin writes only translated pages here.',
+      'src/content/docs/de/Users Guide/assets/overview.svg: not a page. Only translated pages go here.',
+      'src/content/docs/de/development/setup.mdx: src/content/docs/development/setup.mdx stays English ' +
+        '(TRANSLATED_DOCS in src/config/locales.mjs). Remove the file.',
       'src/content/docs/de/start-here/removed.mdx: no English page at src/content/docs/start-here/removed.mdx.',
     ]);
   });
@@ -334,6 +391,37 @@ describe('checkTranslations', () => {
       name: 'markup in a card title written with entities',
       edit: (page) => page.replace('title="Installieren"', 'title="&lt;img src=x onerror&#61;alert(1)&gt;"'),
       problems: [/`<LinkCard title>` contains "<"/],
+    },
+    {
+      name: 'a translated link fragment',
+      edit: (page) => page.replace('#gallery-settings', '#galerie-einstellungen'),
+      problems: [/links to `\/users-guide\/gallery\/#galerie-einstellungen`/],
+    },
+    {
+      name: 'a translated link fragment in a component',
+      edit: (page) => page.replace('<a href="/start-here/">', '<a href="/start-here/#erste-schritte">'),
+      problems: [/adds `<a href="\/start-here\/#erste-schritte">`/],
+    },
+    // Heading structure, which keeps the English heading ids.
+    {
+      name: 'a heading at another depth',
+      edit: (page) => page.replace('### Markierte Elemente', '#### Markierte Elemente'),
+      problems: [/has the headings h2 h4, but the English page has h2 h3\. Keep the English page's headings/],
+    },
+    {
+      name: 'a missing heading',
+      edit: (page) => page.replace('### Markierte Elemente', 'Markierte Elemente'),
+      problems: [/has the headings h2, but the English page has h2 h3/],
+    },
+    {
+      name: 'an added heading',
+      edit: (page) => `${page}\n## Mehr\n`,
+      problems: [/has the headings h2 h3 h2, but the English page has h2 h3/],
+    },
+    {
+      name: 'an added footnote, whose section renders under a heading',
+      edit: (page) => `${page}\nSiehe Hinweis.[^1]\n\n[^1]: Ein Hinweis.\n`,
+      problems: [/has the headings h2 h3 h2, but the English page has h2 h3/],
     },
     {
       name: 'a new link destination',

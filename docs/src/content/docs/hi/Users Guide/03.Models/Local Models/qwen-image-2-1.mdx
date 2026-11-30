@@ -1,0 +1,132 @@
+---
+title: Qwen-Image-2.1
+description: Qwen-Image-2.1 और इसके 8-step Turbo variant के साथ Diffusers फ़ोल्डर, GGUF या int8 transformer से इमेज जनरेट करें, जिसमें transparent (RGBA) output भी शामिल है।
+lastUpdated: 2026-11-16
+sidebar:
+  order: 9
+---
+## Qwen-Image-2.1
+
+Qwen-Image-2.1, Qwen team का 7B text-to-image model है जिसकी text rendering मज़बूत है। यह [Qwen Image](/users-guide/models/local-models/qwen-image/) (2512 और Edit 2511) से अलग model है, कोई update नहीं जिसे आप बदलकर लगा सकें: यह prompts को **Qwen3-VL 8B** model से encode करता है, वही encoder जिसका [Ideogram 4](/users-guide/models/local-models/ideogram4/) उपयोग करता है, और अपने 64-channel VAE से decode करता है, जो transparent background वाली इमेज बना सकता है।
+
+दो variants उपलब्ध हैं, और variant इंस्टॉल के समय पहचाना जाता है:
+
+- **Qwen-Image-2.1** — base model। Default रूप से 40 steps।
+- **Qwen-Image-2.1 Turbo** — अपने स्वयं के निश्चित schedule पर 8 steps के लिए distilled।
+
+Canvas पर text-to-image, image-to-image, inpainting और outpainting supported हैं, साथ ही [LoRAs](#loras) और [reference इमेज](#reference-images) से edits भी। Regional guidance अभी supported नहीं है।
+
+### लाइसेंस
+
+Qwen-Image-2.1 **Qwen Research License** के अंतर्गत जारी किया गया है, जो केवल research और evaluation के लिए उपयोग की अनुमति देता है। व्यावसायिक उपयोग के लिए Alibaba के Tongyi Lab से अलग लाइसेंस चाहिए। यही लाइसेंस weights के Comfy-Org और community repackages पर भी लागू होता है।
+
+यह एक सारांश है, कानूनी सलाह नहीं। किसी model का व्यावसायिक उपयोग करने से पहले उसके HuggingFace पेज पर पूरा लाइसेंस पढ़ें।
+
+### Qwen-Image-2.1 इंस्टॉल करना
+
+Diffusers starter models पूरे फ़ोल्डर इंस्टॉल करते हैं, जिनमें transformer, VAE और Qwen3-VL 8B encoder होते हैं:
+
+- [`Qwen/Qwen-Image-2.1`](https://huggingface.co/Qwen/Qwen-Image-2.1) — base model, ~31 GB।
+- [`Qwen/Qwen-Image-2.1-Turbo`](https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo) — Turbo variant, ~30 GB।
+
+आप इनमें से कोई भी repo ID Model Manager के HuggingFace / URL field में पेस्ट भी कर सकते हैं।
+
+#### GGUF और single files
+
+GGUF या single-file transformer में केवल transformer होता है। बाकी दो हिस्से model के पास **Components** सेक्शन में चुनें; जब तक दोनों सेट नहीं होते, Invoke बटन बताता है कि कौन-सा missing है:
+
+- **VAE** — Qwen-Image-2.1 VAE, Comfy-Org के [`vae/qwen_image_2.1_vae_bf16.safetensors`](https://huggingface.co/Comfy-Org/Qwen-Image-2.1) से या Diffusers डाउनलोड के `vae` फ़ोल्डर से। Qwen Image, Wan और FLUX के VAEs फ़िट नहीं होते और विकल्प के रूप में नहीं दिखाए जाते।
+- **Qwen3-VL Encoder** — Qwen3-VL **8B** encoder, उदाहरण के लिए **Qwen3-VL 8B Encoder** starter model, जिसका Ideogram 4 भी उपयोग करता है। Krea-2 द्वारा उपयोग किया जाने वाला 4B encoder काम नहीं करता और विकल्प के रूप में नहीं दिखाया जाता। 8B encoder का llama.cpp GGUF भी काम करता है, और reference इमेज पढ़ता है जब आप उसकी `mmproj` फ़ाइल को भी **Vision Tower** के रूप में चुनते हैं (एक "Qwen3 VL Vision Tower" model, [Reference इमेज](#reference-images) देखें); [Qwen3-VL GGUF encoders](/users-guide/models/local-models/krea-2/#qwen3-vl-gguf-encoders) देखें।
+
+**Qwen-Image-2.1 (Q4_K_M GGUF)** starter model, [`unsloth/Qwen-Image-2.1-GGUF`](https://huggingface.co/unsloth/Qwen-Image-2.1-GGUF) से, अपने साथ VAE और 8B encoder इंस्टॉल करता है, कुल ~15 GB। उस repository के अन्य quantization levels भी इसी तरह लोड होते हैं।
+
+**Qwen-Image-2.1 (int8)** और **Qwen-Image-2.1 Turbo (int8)** starter models, Comfy-Org के `int8_convrot` builds (प्रत्येक ~7.3 GB), वही VAE और 8B encoder इंस्टॉल करते हैं। इनकी int8 layers हर supported GPU पर int8 ही रहती हैं, और [int8 Compute](/configuration/optimization/int8-compute/) इन्हें NVIDIA int8 tensor cores पर चला सकता है।
+
+bf16, scaled fp8 या `int8_convrot` (ComfyUI repackages) में single-file transformers भी लोड होते हैं, और प्रति output row एक scale वाली torchao FP8 फ़ाइलें भी, जैसे unsloth के FP8 builds। nvfp4 फ़ाइलें, अन्य torchao layouts (per-tensor या block-wise fp8, और unsloth जैसे INT8 builds), और ComfyUI के `int8_convrot` marker के बिना अन्य int8 फ़ाइलें इंस्टॉल के समय अस्वीकार कर दी जाती हैं। int8 layers वाली GGUF फ़ाइलें (ComfyUI-GGUF का `Q8_CR`) भी अस्वीकार की जाती हैं।
+
+Turbo variant filename से पहचाना जाता है: जिस single file या GGUF के नाम में `turbo` हो, वह Turbo के रूप में इंस्टॉल होती है, बाकी सब base model के रूप में। अगर कोई फ़ाइल गलत variant के रूप में पहचानी गई हो, तो Model Manager में model को एडिट करें और उसका **Variant** बदलें। Default सेटिंग्स इंस्टॉल के समय चुनी गई थीं, इसलिए **Default Settings** के अंतर्गत **Steps** भी सेट करें: Turbo के लिए 8, base model के लिए 40।
+
+### Memory और speed
+
+RTX 4090 पर 1024×1024 पर मापा गया:
+
+| Transformer | Resident | प्रति इमेज समय |
+|---|---|---|
+| bf16 (Diffusers) | denoising के दौरान 13.9 GB | प्रति step 0.62 s, 40 steps के लिए लगभग 25 s |
+| GGUF Q4_K_M | 4.0 GB | 40 steps के लिए लगभग 40 s |
+| int8 (`int8_convrot`) | 7.3 GB | 40 steps के लिए लगभग 37 s |
+
+Text encoder पहले चलता है और जब transformer को जगह चाहिए तो उसे GPU से unload कर दिया जाता है। 2048×2048 पर bf16 transformer को 15.5 GB और प्रति step 3.7 s चाहिए।
+
+इमेज को decode और encode करने के लिए किसी सेटिंग की ज़रूरत नहीं: Invoke इमेज को एक टुकड़े में decode करता है जब वह card पर फ़िट हो, नहीं तो tiles में, और यह फ़ैसला शुरू करने से पहले करता है। bf16 decode के लिए, default:
+
+- **8 GiB cards** लगभग 704×704 से 800×800 (AMD) या 928×928 (NVIDIA) तक एक टुकड़े में decode करते हैं, बड़ी इमेज 512-pixel tiles में।
+- **10 से 11 GiB cards** NVIDIA पर 1024×1024 एक टुकड़े में decode करते हैं (1056×1056 से 1088×1088 तक), और AMD पर 768×768 से 960×960 तक, बड़ी इमेज 512-pixel tiles में।
+- **12 से 16 GiB cards** NVIDIA पर 1024×1024 एक टुकड़े में decode करते हैं, और AMD पर 16 GiB से; Windows पर native allocator के साथ इसके लिए 20 GiB चाहिए।
+- **20 से 24 GiB cards** 1120×1120 से 1664×1664 तक एक टुकड़े में decode करते हैं, बड़ी इमेज 768- या 1024-pixel tiles में।
+- **32 GiB और बड़े cards** कम से कम 1280×1280 एक टुकड़े में decode करते हैं, बड़ी इमेज 768- या 1024-pixel tiles में।
+
+यह दो आँकड़ों से तय होता है। **Peak** वह अधिकतम memory है जो कोई decode एक साथ उपयोग करता है, असली cards पर मापी गई: 1024×1024 decode का peak RTX 4090 पर 8.38 GiB, Linux पर Radeon PRO W7900 पर 11.81 GiB और Windows पर RX 9060 XT पर 10.49 GiB है। **Reserved** memory वह है जो Invoke शुरू करने से पहले उसके लिए खाली करता है, दूसरे models को card से हटाकर: peak से थोड़ी अधिक, इन तीनों के लिए 8.80, 12.86 और 11.28 GiB, और कुछ tiled decodes के लिए peak का लगभग 1.5 गुना तक। इमेज को tile किया जाता है जब उसका अपेक्षित peak card की memory के 90% से अधिक हो (Windows पर AMD cards के लिए, उस memory का जो Windows Invoke को देता है: 16 GiB RX 9060 XT पर 15.09 GiB), और tiles वे सबसे बड़े होते हैं जिनका reservation card के आधे में फ़िट हो, या जहाँ कोई फ़िट न हो वहाँ 512-pixel tiles (Linux पर 8 GiB AMD cards, या Windows पर native allocator के साथ 10 GiB तक):
+
+| Card memory | NVIDIA | AMD, Linux | AMD, Windows | AMD, Windows, native allocator |
+|---|---|---|---|---|
+| 8 GiB | 928 px, 512 tiles | 768 px, 512 tiles | 800 px, 512 tiles | 704 px, 512 tiles |
+| 10 GiB | 1056 px, 512 tiles | 864 px, 512 tiles | 896 px, 512 tiles | 768 px, 512 tiles |
+| 11 GiB | 1088 px, 512 tiles | 928 px, 512 tiles | 960 px, 512 tiles | 832 px, 512 tiles |
+| 12 GiB | 1152 px, 768 tiles | 960 px, 512 tiles | 992 px, 512 tiles | 864 px, 512 tiles |
+| 16 GiB | 1344 px, 768 tiles | 1120 px, 512 tiles | 1152 px, 768 tiles | 992 px, 512 tiles |
+| 20 GiB | 1504 px, 1024 tiles | 1216 px, 768 tiles | 1248 px, 768 tiles | 1120 px, 768 tiles |
+| 24 GiB | 1664 px, 1024 tiles | 1248 px, 768 tiles | 1376 px, 768 tiles | 1216 px, 768 tiles |
+| 32 GiB | 1920 px, 1024 tiles | 1440 px, 768 tiles | 1600 px, 1024 tiles | 1280 px, 768 tiles |
+| 48 GiB | 2368 px, 1024 tiles | 1760 px, 1024 tiles | 1952 px, 1024 tiles | 1568 px, 1024 tiles |
+
+हर cell 32-pixel grid पर सबसे बड़ी square इमेज है जो एक टुकड़े में decode होती है, और वह tile size जो बड़ी इमेज उपयोग करती हैं। अन्य आकार अपने pixels की संख्या के अनुसार चलते हैं। Windows columns यह मानते हैं कि Windows, Invoke को उतना देता है जितना उसने RX 9060 XT पर card पर और कुछ न होने पर दिया, 16 GiB में से लगभग 15 GiB; card का उपयोग कर रहे अन्य programs के साथ यह कम देता है, और बड़ी इमेज tile होती हैं। Windows पर, Invoke AMD cards को PyTorch के expandable segments के साथ चलाता है; `pytorch_cuda_alloc_conf: "expandable_segments:False"` सेट करना ([Settings](/configuration/optimization/low-vram-mode/#settings) देखें) native allocator चुनता है, जिसे उसी decode के लिए अधिक memory चाहिए (1024×1024 पर 14.06 GiB peak)।
+
+`precision: float32` के साथ 1024×1024 decode NVIDIA पर 16.2 GiB से AMD पर 19.8 GiB तक reserve करता है, और tiles छोटे होते हैं; Linux पर 8 GiB AMD card पर 512-pixel float32 tile 6.84 GiB reserve करता है, जो VAE के 1.26 GiB weights के साथ card की क्षमता से अधिक है। Image-to-image, inpainting या outpainting के लिए इमेज को encode करना भी इसी तरह tile होता है; AMD पर इसे decode से काफ़ी कम चाहिए (bf16 में 1024×1024 पर 3.8 से 4.9 GiB reserved)। 2048×2048 पर मापने पर, 1024-pixel tiles untiled decode के करीब रहे (47.7 dB PSNR), जबकि 256-pixel tiles ने दिखाई देने वाले seams छोड़े (35.6 dB)। [Tiled VAE decode and encode](/configuration/optimization/low-vram-mode/#tiled-vae-decode-and-encode) भी देखें।
+
+ज्ञात सीमाएँ:
+
+- Native allocator के साथ, AMD decode की प्रति pixel लागत लगभग 1.6 megapixels पर, 1248×1248 और 1280×1280 के बीच, बढ़ जाती है। Windows पर, native allocator वाले bf16 decodes केवल 1088×1088 तक मापे गए हैं: उस बढ़ोतरी तक, लगभग 1256×1256 पर, मापी गई रेखा extrapolate की जाती है, और उसके बाद एक सावधानीपूर्ण आँकड़ा उनकी कीमत तय करता है, इसलिए कुछ जो फ़िट हो जाते, वे tile होते हैं।
+- NVIDIA cards केवल एक untiled 1024×1024 bf16 decode और तीन tiled 2048×2048 bf16 decodes के लिए मापे गए हैं। एक टुकड़े में decode होने वाली बड़ी इमेज का फ़ैसला और reservation बिना मापी गई रेखा पर होता है, और encodes तथा float32 बिल्कुल नहीं मापे गए हैं।
+- Tiling threshold के पास, पूरी छोड़ी गई इमेज card की क्षमता से अधिक reserve कर सकती है: 48 GiB W7900 पर 1664×1664 float32 decode का अपेक्षित peak 41.8 GiB है लेकिन यह 49.9 GiB reserve करता है। तब VAE आंशिक रूप से system memory से चलता है, और Invoke चेतावनी देता है कि उसका memory budget कम है।
+- AMD पर tiled operations Linux पर 5120×5120 (decodes) और 4096×4096 (encodes) तक मापे गए हैं, और Windows पर 6144×6144 (bf16 decodes), 5120×5120 (bf16 encodes), 6144×6144, 2048×2048 और 3072×3072 (512-, 768- और 1024-pixel tiles में float32 decodes) और 4096×4096 (float32 encodes) तक। बड़ी इमेज का peak उससे ऊपर जा सकता है जो Invoke उनके लिए reserve करता है, कुछ encodes के लिए लगभग 4200×4200 से और कुछ decodes के लिए 5500×5500 से। 1024 pixels से बड़े tiles, जिन्हें केवल workflow सेट कर सकता है, कहीं नहीं मापे गए हैं: Invoke उनके लिए जो reserve करता है वह extrapolate किया जाता है, और AMD पर ऐसे tiles में encode पिछले versions की तुलना में कम reserve करता है (2048-pixel bf16 tiles में 4096×4096: 16 से 22 GiB, पहले के 31.85 GiB के मुकाबले)। तब क्या होता है यह system पर निर्भर करता है। Windows अतिरिक्त हिस्से को shared system memory में पेज करता है: operation धीरे चलता है लेकिन fail नहीं होता। Linux पर, ROCm अतिरिक्त हिस्से को system memory में spill कर सकता है (हमारे W7900 पर ऐसा हुआ) या out of memory के साथ fail हो सकता है, खासकर जब card पर दूसरे models हों।
+- Qwen-Image-2.1 memory खत्म होने वाले decode या encode को दोबारा प्रयास नहीं करता। अगर ऐसा हो, तो workflow का उपयोग करें और *Latents to Image - Qwen-Image-2.1* या *Image to Latents - Qwen-Image-2.1* node पर छोटे **Tile Size** के साथ **Tiled** चालू करें।
+
+### Reference इमेज
+
+Qwen-Image-2.1 model के साथ, Guidance सेक्शन में **Add reference image** से चार तक इमेज जोड़ें ([Adding reference images](/users-guide/image-generation/generate-panel/#adding-reference-images) देखें) और prompt में बताएँ कि उनके साथ क्या करना है, उदाहरण के लिए *put the jacket from the first image on the person in the second* या *the same cat, as a watercolor*। Model हर reference को दो बार पढ़ता है: इसका Qwen3-VL encoder उसे prompt के साथ देखता है, और transformer उसे उस इमेज के बगल में clean latents के रूप में देखता है जिसे वह जनरेट करता है।
+
+- **Encoder को vision tower चाहिए।** Qwen3-VL vision tower इमेज पढ़ता है। Diffusers model के अपने encoder में यह होता है, और non-GGUF Qwen3-VL 8B encoder जैसे starter **Qwen3-VL 8B Encoder** में भी, इसलिए single-file, int8 या GGUF transformer reference इमेज का विकल्प देता है जब **Components** के अंतर्गत वह encoder चुना गया हो। GGUF Qwen3-VL encoder का अपना कोई tower नहीं होता: llama.cpp tower को अलग `mmproj-*.gguf` फ़ाइल में रखता है (`Qwen/Qwen3-VL-8B-Instruct-GGUF` से, `mmproj-Qwen3VL-8B-Instruct-F16.gguf`, लगभग 1.1 GB)। उस फ़ाइल को model के रूप में इंस्टॉल करें, जहाँ वह **Qwen3 VL Vision Tower** के रूप में दिखती है (**Qwen3-VL 8B Vision Tower** starter model इसे इंस्टॉल करता है), और GGUF encoder के बगल में **Components** के अंतर्गत उसे **Vision Tower** के रूप में चुनें। इसके बिना Generate दिखाता है कि सेक्शन क्यों उपलब्ध नहीं है, और Diffusers model पर GGUF **Qwen3-VL Encoder** चुने होने पर references चलने से इनकार करते हैं। केवल 8B tower ही 8B encoder के साथ जुड़ता है, और tower encoder के device पर चलता है, इसलिए जब Model Manager में encoder CPU Only पर सेट हो, तो tower को भी CPU Only पर सेट करें, और किसी अन्य encoder के बगल में यह field अस्वीकार किया जाता है, क्योंकि वह अपना tower साथ लाता है। अगर किसी encoder फ़ाइल में vision tower न निकले, तो run रुक जाता है और यह बताता है।
+- **Size।** हर reference अपने aspect ratio पर लगभग एक megapixel पर पढ़ा जाता है, चाहे उसका size कुछ भी हो। जनरेट की गई इमेज पैनल में सेट किया गया size लेती है; reference के मेनू में **Use size** उसे मिलाता है।
+- **Transparency।** Encoder एक transparent reference को white के ऊपर देखता है, जैसे model को train किया गया था; इसके latents transparency बनाए रखते हैं।
+- **अधिकतम चार।** चार से अधिक references वाला graph या API request एक error के साथ अस्वीकार किया जाता है।
+- **Memory।** Encoder का vision tower, लगभग 1.1 GB, केवल references वाले जनरेशनों के लिए लोड होता है और उन्हें पढ़ते समय encoder से जुड़ता है; सामान्य prompts इसे कभी लोड नहीं करते, और edits और सामान्य prompts के बीच स्विच करने पर encoder खुद फिर से लोड नहीं होता। हर reference sequence की शुरुआत में लगभग 4,100 tokens जोड़ता है, जिन्हें model पूरे जनरेशन के दौरान रखता है: प्रति reference लगभग 2 GB, **CFG** 1 से ऊपर होने पर उसका दोगुना। जहाँ इसमें GPU के आधे से अधिक हिस्सा लगे, वहाँ Invoke references को रखने के बजाय हर step पर फिर से process करता है, जो कम memory लेता है लेकिन काफ़ी अधिक समय लेता है। References पढ़ने के लिए encoder memory भी चाहिए जो उनकी संख्या के साथ तेज़ी से बढ़ती है: चार के लिए weights के अलावा लगभग 7 GB, इसलिए 24 GB card पर तब encoder का कुछ हिस्सा system memory से चलता है।
+- **किसी edit को दोहराना।** References को रखना और उन्हें फिर से process करना एक ही seed से थोड़ी अलग इमेज देते हैं, और कौन-सा चलता है यह GPU की memory पर निर्भर करता है। इमेज का metadata दर्ज करता है कि कौन-सा चला, `qwen_image_2_1_prefix_kv_cache` के रूप में: `true` जब references रखे गए, `false` जब उन्हें फिर से process किया गया। References के बिना जनरेशन भी इसे दर्ज करते हैं।
+
+### पारदर्शी इमेज
+
+Qwen-Image-2.1 VAE रंगों के साथ एक alpha channel भी decode करता है, इसलिए *a sticker of a red fox on a transparent background* जैसा prompt एक cut-out इमेज बनाता है। इमेज transparency के साथ केवल तब सेव होती है जब उसमें कुछ transparency हो: जब उसके 0.1% से अधिक pixels स्पष्ट रूप से transparent हों। Opaque इमेज सामान्य RGB के रूप में सेव होती हैं, इसलिए tiled decoding द्वारा alpha channel में छोड़े गए हल्के किनारे कभी किसी opaque इमेज को transparent नहीं बनाते।
+
+Image-to-image, inpainting और outpainting input इमेज के रंग पढ़ते हैं और उसे पूरी तरह opaque मानते हैं, चाहे उसके alpha channel में कुछ भी हो।
+
+### LoRAs
+
+Qwen-Image-2.1 LoRAs किसी भी अन्य की तरह इंस्टॉल होते हैं और Generate पैनल में **Concepts** के अंतर्गत दिखते हैं। ComfyUI (`diffusion_model.` से शुरू होने वाली keys), diffusers/PEFT trainers (`transformer.`) और Kohya-style trainers (`lora_unet_`) की फ़ाइलें सभी लोड होती हैं। ComfyUI के builds हर block के दो MLP input projections को एक `gate_up` layer में जोड़ देते हैं; Invoke diffusers model से मेल खाने के लिए उस पर LoRA को विभाजित करता है।
+
+- [Qwen Image](/users-guide/models/local-models/qwen-image/) (2512, Edit 2511) के LoRAs Qwen-Image-2.1 पर फ़िट नहीं होते और इसके लिए विकल्प के रूप में नहीं दिखाए जाते, न ही इसके LoRAs उनके लिए।
+- ये हर format पर काम करते हैं, DoRA layers सहित। GGUF, int8 और fp8 transformers पर LoRA packed weights में merge होने के बजाय उनके साथ चलता है। Attention और text norms पर पूरे weight differences, जो ComfyUI के Turbo LoRA में होते हैं, हर format पर merge होते हैं।
+- Base model पर train किया गया LoRA Turbo पर भी लागू होता है; Turbo के 8 steps पर यह कितना अच्छा टिकता है, यह LoRA पर निर्भर करता है।
+- Low-rank (`lora_A`/`lora_B` या `lora_down`/`lora_up`), DoRA, LoKR और LoHA LoRAs पहचाने जाते हैं, और पूरे weight differences (`diff`) भी। ComfyUI के fused `gate_up` पर केवल low-rank, PEFT DoRA और full layers काम करती हैं: वहाँ LoKR, LoHA या LyCORIS DoRA layer उन दो हिस्सों को मिला देती है जिनमें Invoke उसे विभाजित करता है।
+- किसी LoRA को Qwen-Image-2.1 LoRA के रूप में केवल तब पहचाना जाता है जब वह पूरा लागू हो: हर layer जिसे वह target करता है Qwen-Image-2.1 में मौजूद हो, पूरी हो, उस Qwen-Image-2.1 weight का shape रखती हो जिसे वह बदलती है और, `gate_up` पर, विभाजित की जा सके। जिस फ़ाइल का कोई भी हिस्सा लागू न हो, वह unknown model के रूप में इंस्टॉल होती है और **Concepts** के अंतर्गत नहीं दिखती।
+- केवल अपने double blocks के इमेज attention पर बना FLUX.2 Klein 9B LoRA, Qwen-Image-2.1 LoRA जैसे ही layer names और shapes रखता है, और उसी के रूप में इंस्टॉल होता है। जो LoRA उसके `proj_out` या `norm_out.linear` को भी target करता है, उसे उनके shapes से अलग पहचाना जाता है और वह Qwen-Image-2.1 LoRA के रूप में नहीं पहचाना जाता।
+
+### जनरेशन सेटिंग्स
+
+- **Steps** — base model के लिए 40 और Turbo के लिए 8। Turbo का schedule 8 steps के लिए tune किया गया है; अन्य step counts उसी curve पर फैलाए जाते हैं और काम करते हैं, लेकिन इसे 8 के लिए ही distill किया गया था।
+- **CFG** — default रूप से 1, जो प्रति step एक prompt चलाता है। 1 से ऊपर, negative prompt का उपयोग होता है और हर step में लगभग दोगुना समय लगता है।
+- कोई scheduler सेटिंग नहीं है: दोनों variants अपने स्वयं के schedule का उपयोग करते हैं।
+- **Denoising strength** (image-to-image, inpainting) — base model पर कोई strength इमेज को लगभग उतना ही बदलती है जितना Qwen-Image या Z-Image पर। Turbo का 8-step schedule अपने अधिकांश steps high noise पर बिताता है, इसलिए वहाँ strength सीधे शुरुआती noise level सेट करती है (0.5, noise level 0.5 पर शुरू होता है): वही value Turbo पर base model की तुलना में इमेज को कम बदलती है।
+
+:::note[इमेज size और noise schedule]
+Base model इमेज जितनी बड़ी हो, अपने उतने अधिक steps high noise पर रखता है, लगभग 1448×1448 (2.1 megapixels) के area तक। बड़ी इमेज वही schedule रखती हैं। इस सीमा के बिना, strength 0.5 पर image-to-image pass 2048×2048 इमेज पर 77% noise पर और 4096×4096 इमेज पर 95%, लगभग शुद्ध noise, पर शुरू होता, इसलिए यह इमेज को refine करने के बजाय बदल देता; इस सीमा के साथ, दोनों 70% पर शुरू होते हैं। उस size से ऊपर text-to-image भी रोके गए schedule का उपयोग करता है, इसलिए वहाँ यह diffusers के `QwenImage21Pipeline` से अलग है, और पुराने Invoke version से उन sizes पर बनाई गई base-model इमेज उसी seed के साथ बिल्कुल वैसी नहीं बनतीं। Turbo का निश्चित schedule इमेज size पर निर्भर नहीं करता।
+:::
