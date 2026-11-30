@@ -3505,15 +3505,34 @@ class ModelCache:
         # deliberately untouched.
         if check_host_memory and (self._ram_budget is None or not self._ram_budget.peer_caches(exclude=self)):
             host_available = weight_streaming.PINNED_STORAGES.host_memory_available(_host_memory_available)
-            evictable_bytes = sum(
-                self._cached_models[key].cached_model.total_bytes()
-                for key in self._cache_stack
-                if self._is_evictable_by_make_room(self._cached_models[key])
-            )
+            evictable_bytes = 0
+            for key in self._cache_stack:
+                cache_entry = self._cached_models[key]
+                if not self._is_evictable_by_make_room(cache_entry):
+                    continue
+                cached_model = cache_entry.cached_model
+                evictable_bytes += cached_model.total_bytes()
+                if cached_model.get_cpu_state_dict() is not None:
+                    # A device-resident entry that also holds a cache-owned CPU copy (`keep_ram_copy_of_weights`)
+                    # gives up both on eviction, and on this shared-memory device both are host pages.
+                    evictable_bytes += cached_model.cur_vram_bytes()
+            reclaimable = self._get_reclaimable_allocator_bytes()
             if (
-                evictable_bytes > 0
-                and host_available + evictable_bytes + self._get_reclaimable_allocator_bytes() < host_bytes_needed
+                not reclaimable
+                and self._execution_device.type == "cuda"
+                and (expandable_segments_enabled() or self._uses_cuda_async_pool())
             ):
+                # This ceiling counts what the sweep's post-eviction `empty_cache()` can put back: under
+                # expandable segments it unmaps freed pages, under cudaMallocAsync the pool trim returns
+                # its unused chunks. `_get_reclaimable_allocator_bytes()` withholds that figure from a
+                # per-allocation budget only because intra-segment holes may not serve a large contiguous
+                # allocation; the ceiling asks whether any eviction sequence can cover the request.
+                reclaimable = max(
+                    0,
+                    int(torch.cuda.memory_reserved(self._execution_device))
+                    - int(torch.cuda.memory_allocated(self._execution_device)),
+                )
+            if evictable_bytes > 0 and host_available + evictable_bytes + reclaimable < host_bytes_needed:
                 self._logger.debug(
                     f"Refusing {host_bytes_needed / MB:.2f}MB of host admission without evicting: "
                     f"{host_available / MB:.2f}MB of headroom plus {evictable_bytes / MB:.2f}MB evictable "

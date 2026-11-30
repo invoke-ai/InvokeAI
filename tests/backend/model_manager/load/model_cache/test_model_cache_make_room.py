@@ -118,9 +118,14 @@ def test_make_room_does_not_infer_host_headroom_from_idle_eviction(monkeypatch: 
 
 
 @pytest.mark.parametrize("attach_single_cache_budget", [False, True])
+@pytest.mark.parametrize(
+    "allocator_setup",
+    ["native", "keep_ram_copy", "expandable_segments", "cuda_malloc_async"],
+)
 def test_make_room_refuses_an_impossible_host_request_without_emptying_the_idle_cache(
     monkeypatch: pytest.MonkeyPatch,
     attach_single_cache_budget: bool,
+    allocator_setup: str,
 ):
     """Integrated CUDA admission must not destroy the idle cache on the way to a refusal it
     could never avoid: when host headroom plus every evictable entry still falls short of the
@@ -128,7 +133,12 @@ def test_make_room_refuses_an_impossible_host_request_without_emptying_the_idle_
     A refusal that evicted first would force every later load to reload all these models
     (the retry pattern the Ideogram 4 loader's comments call out to avoid). A budget holding
     only this cache (production's shape on a single-device box) must refuse the same way;
-    only actual peer caches can still supply host RAM."""
+    only actual peer caches can still supply host RAM.
+    The estimate must cover what eviction actually frees in every allocator setup: a
+    device-resident entry that also holds a cache-owned CPU copy (`keep_ram_copy_of_weights`)
+    frees both copies, and under expandable segments or a cudaMallocAsync pool the sweep's
+    `empty_cache()` returns the allocator's unused pages even though the per-allocation
+    reclaimable figure reports none there."""
     cache = _make_cache()
     if attach_single_cache_budget:
         cache._ram_budget = RamBudget(max_bytes=64 * GB, shared_store=None)
@@ -144,14 +154,43 @@ def test_make_room_refuses_an_impossible_host_request_without_emptying_the_idle_
         monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 12 * GB)
         # Hardware sample pinned to zero so the ceiling check is deterministic on any box.
         monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
+        monkeypatch.setattr(
+            model_cache_module, "expandable_segments_enabled", lambda: allocator_setup == "expandable_segments"
+        )
+        monkeypatch.setattr(cache, "_uses_cuda_async_pool", lambda: allocator_setup == "cuda_malloc_async")
+        if allocator_setup == "keep_ram_copy":
+            # Device-resident with a cache-owned CPU shadow: eviction frees 5GB of shadow plus
+            # 5GB of device pages per entry, so 12+20GB covers the request.
+            for key in ("idle1", "idle2"):
+                cache._cached_models[key].cached_model.get_cpu_state_dict = lambda: {}  # type: ignore[method-assign]
+                cache._cached_models[key].cached_model.cur_vram_bytes = lambda: 5 * GB  # type: ignore[method-assign]
+        if allocator_setup in ("expandable_segments", "cuda_malloc_async"):
+            # The allocator holds 13GB it is not using; the sweep's `empty_cache()` returns it to
+            # the host pool there, so 12+10+13GB covers the request.
+            monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device=None: 13 * GB)
+            monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device=None: 0)
+
+            def empty_cache() -> EmptyCacheOutcome:
+                monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 25 * GB)
+                return EmptyCacheOutcome.RAN
+
+            monkeypatch.setattr(TorchDevice, "empty_cache", classmethod(lambda _cls, **_kwargs: empty_cache()))
 
         result = cache.make_room(25 * GB)
 
-        assert not result.ram_headroom_satisfied
-        assert result.models_cleared == 0
-        assert result.bytes_freed == 0
-        assert "idle1" in cache._cached_models
-        assert "idle2" in cache._cached_models
+        if allocator_setup == "native":
+            assert not result.ram_headroom_satisfied
+            assert result.models_cleared == 0
+            assert result.bytes_freed == 0
+            assert "idle1" in cache._cached_models
+            assert "idle2" in cache._cached_models
+        else:
+            # Eviction plus the sweep's allocator release can cover the request, so the ceiling
+            # must not refuse up front and the sweep must run.
+            assert result.models_cleared == 2
+            assert "idle1" not in cache._cached_models
+            assert "idle2" not in cache._cached_models
+            assert result.ram_headroom_satisfied is (allocator_setup != "keep_ram_copy")
     finally:
         cache.shutdown()
 
