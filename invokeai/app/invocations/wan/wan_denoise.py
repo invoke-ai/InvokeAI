@@ -92,6 +92,13 @@ def _resolve_variant(context: InvocationContext, transformer_field: WanTransform
     return variant
 
 
+def _validate_ref_image_present(variant: WanVariantType, ref_image: WanRefImageConditioningField | None) -> None:
+    # The I2V transformer's patch embedding takes 36 channels (16 noise + 20 reference condition);
+    # without a reference it would fail mid-denoise with a raw shape error.
+    if variant == WanVariantType.I2V_A14B and ref_image is None:
+        raise ValueError("The Wan 2.2 I2V model needs a Reference Image. Connect one, or pick a T2V or TI2V model.")
+
+
 def _validate_spatial_dimensions(variant: WanVariantType, width: int, height: int) -> None:
     if variant == WanVariantType.TI2V_5B and (width % 32 or height % 32):
         raise ValueError(
@@ -294,9 +301,7 @@ class _ExpertSwapper:
                     )
                     self._warned_partial_loading_unavailable = True
             else:
-                vram_bytes_to_free = max(0, info.resident_weight_bytes - self._max_resident_model_bytes)
-                if vram_bytes_to_free > 0:
-                    info.unload_from_vram(vram_bytes_to_free, keep_required_weights_in_vram=True)
+                if info.hold_resident_bytes(self._max_resident_model_bytes) > 0:
                     TorchDevice.empty_cache()
 
         # Apply LoRA patches for this expert. Quantized transformers (GGUF, or an int8 checkpoint whose Linears
@@ -477,6 +482,7 @@ class WanDenoiseInvocation(BaseInvocation, WithMetadata):
 
         variant = _resolve_variant(context, self.transformer)
         _validate_spatial_dimensions(variant, self.width, self.height)
+        _validate_ref_image_present(variant, self.ref_image)
         spatial_scale = get_spatial_scale_factor(variant)
 
         scheduler = self._build_scheduler(context, device)
