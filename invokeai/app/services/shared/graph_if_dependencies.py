@@ -102,19 +102,15 @@ def _get_connected_if_ids(analysis: _IfGraphAnalysis) -> frozenset[str]:
             if source_id == target_id or not nx.has_path(graph, source_id, target_id):
                 continue
             target = analysis.nodes_by_id[target_id]
-            connected.add(source_id)
-            selected_field = None
-            if isinstance(target, IfInvocation) and not any(
-                edge.destination.field == "condition" for edge in analysis.input_edges.get(target_id, ())
-            ):
-                selected_field = "true_input" if target.condition else "false_input"
             target_edges = analysis.input_edges.get(target_id, ())
-            affects_target = any(
-                edge.destination.field in {"condition", selected_field}
-                and nx.has_path(graph, source_id, edge.source.node_id)
+            condition_is_wired = any(edge.destination.field == "condition" for edge in target_edges)
+            selected_field = "true_input" if target.condition else "false_input"
+            relevant_fields = {"condition", "true_input", "false_input"} if condition_is_wired else {selected_field}
+            if any(
+                edge.destination.field in relevant_fields and nx.has_path(graph, source_id, edge.source.node_id)
                 for edge in target_edges
-            )
-            if affects_target:
+            ):
+                connected.add(source_id)
                 connected.add(target_id)
     analysis.connected_if_ids = frozenset(connected)
     return analysis.connected_if_ids
@@ -126,6 +122,19 @@ def _get_if_ancestors(analysis: _IfGraphAnalysis, node_id: str) -> frozenset[str
         ancestors = frozenset(nx.ancestors(analysis.source_graph, node_id))
         analysis.ancestors_by_node[node_id] = ancestors
     return ancestors
+
+
+def _has_if_control_flow_context(analysis: _IfGraphAnalysis, node_id: str) -> bool:
+    """Return whether an Iterate or Collect lies on either side of this If in the graph."""
+    control_flow_ids = {
+        candidate_id
+        for candidate_id, candidate in analysis.nodes_by_id.items()
+        if isinstance(candidate, (IterateInvocation, CollectInvocation))
+    }
+    if not control_flow_ids:
+        return False
+    related_ids = _get_if_ancestors(analysis, node_id) | frozenset(nx.descendants(analysis.source_graph, node_id))
+    return bool(control_flow_ids.intersection(related_ids))
 
 
 def _get_fresh_if_nodes(state: "GraphExecutionState") -> tuple[IfInvocation, ...]:
@@ -304,7 +313,14 @@ def _can_use_fresh_flat_if_activation(state: "GraphExecutionState") -> bool:
     if analysis.has_forbidden_activation_node:
         return False
     if analysis.has_iterate_or_collect:
-        return _can_use_fresh_mixed_if_iterate_collect(state)
+        if _can_use_fresh_mixed_if_iterate_collect(state):
+            return True
+        topological_order = _get_if_topological_order(analysis)
+        if topological_order is None:
+            return False
+        if any(_has_if_control_flow_context(analysis, if_node_id) for if_node_id in analysis.if_node_ids):
+            return False
+        return True
 
     return _get_if_topological_order(analysis) is not None
 
@@ -328,9 +344,14 @@ def _is_fresh_lazy_if_candidate(state: "GraphExecutionState", if_node_id: str) -
         analysis.lazy_if_candidates[if_node_id] = True
         return True
 
-    if analysis.has_forbidden_activation_node or analysis.has_iterate_or_collect:
+    if analysis.has_forbidden_activation_node:
         analysis.lazy_if_candidates[if_node_id] = False
         return False
+
+    if analysis.has_iterate_or_collect:
+        if _has_if_control_flow_context(analysis, if_node_id):
+            analysis.lazy_if_candidates[if_node_id] = False
+            return False
 
     order = _get_if_topological_order(analysis)
     if order is None:

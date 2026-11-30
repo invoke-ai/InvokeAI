@@ -9771,6 +9771,30 @@ def test_independent_ifs_prune_private_leaves_with_shared_ancestor(
     assert state.is_complete()
 
 
+@pytest.mark.parametrize("force_compatibility_scheduler", [False, True], ids=["generic", "compatibility"])
+def test_independent_if_prunes_when_unrelated_iterate_collect_exists(force_compatibility_scheduler: bool) -> None:
+    graph = _sibling_if_graph(first_condition=False, second_condition=False)
+    graph.add_node(CollectionConcatInvocation(id="unrelated_source", first=[1]))
+    graph.add_node(IterateInvocation(id="unrelated_iterate"))
+    graph.add_node(AnyTypeTestInvocation(id="unrelated_body"))
+    graph.add_node(CollectInvocation(id="unrelated_collect"))
+    graph.add_edge(create_edge("unrelated_source", "collection", "unrelated_iterate", "collection"))
+    graph.add_edge(create_edge("unrelated_iterate", "item", "unrelated_body", "value"))
+    graph.add_edge(create_edge("unrelated_body", "value", "unrelated_collect", "item"))
+
+    trace, state = _run_graph(
+        GraphExecutionState(graph=graph), force_compatibility_scheduler=force_compatibility_scheduler
+    )
+
+    assert state.is_complete()
+    assert trace.count("first_true") == 0
+    assert trace.count("first_false") == 1
+    assert trace.count("second_true") == 0
+    assert trace.count("second_false") == 1
+    unrelated_collect_id = next(iter(state.source_prepared_mapping["unrelated_collect"]))
+    assert state.results[unrelated_collect_id].collection == [1]
+
+
 @pytest.mark.parametrize(
     ("first_condition", "second_condition", "third_condition"),
     [
