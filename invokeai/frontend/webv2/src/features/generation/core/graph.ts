@@ -1119,7 +1119,7 @@ const buildFlux2Graph: GenerateGraphBuilder = (settings, model, outputIsIntermed
 
   addFluxKontextReferenceImages(graph, settings, denoise, 'flux2_reference_image');
   addMetadata(graph, output, settings, model, 'flux2_txt2img', projectSettings, {
-    scheduler: coerceSchedulerForGraph(model, settings.scheduler),
+    scheduler: denoise.scheduler,
     ...(shouldUsePidDecode(settings, model.base) ? getPidMetadata(settings) : {}),
   });
   addReferenceImageMetadata(graph, settings);

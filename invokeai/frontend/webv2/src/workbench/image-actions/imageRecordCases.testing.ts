@@ -89,11 +89,16 @@ export const canvasRecordCases = (): CanvasRecordCase[] => {
 
   return [
     ...firstShapes.flatMap((fixture) =>
-      canvasModesFor(fixture.model, fixture.settings).map((mode): CanvasRecordCase => ({
-        ...fixture,
-        label: `${fixture.label} / canvas ${mode}`,
-        mode,
-      }))
+      canvasModesFor(fixture.model, fixture.settings).map((mode): CanvasRecordCase => {
+        const { model } = fixture;
+        // Give the manual Euler passes a different model default so the recall gate proves the record wins.
+        const recallModel =
+          model.base === 'flux2' && mode !== 'txt2img'
+            ? { ...model, default_settings: { ...model.default_settings, scheduler: 'heun' } }
+            : model;
+
+        return { ...fixture, label: `${fixture.label} / canvas ${mode}`, mode, model: recallModel };
+      })
     ),
     // Outpaint encodes through its own call, which carries the precision and the colour compensation.
     {
