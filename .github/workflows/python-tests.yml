@@ -214,8 +214,7 @@ jobs:
         run: uv run --no-sync pytest -n ${{ matrix.pytest-workers }} --max-worker-restart=0 -m "${{ matrix.pytest-markers || 'not slow' }}"
 
   # Decides whether the ARM64 jobs run: always with `always_run`; otherwise for every change the matrix's Python
-  # filter matches, on every event. ARM64 has failures of its own that no other platform shows, so no change that
-  # the Python suite can see is ruled out by what it mentions.
+  # filter matches, on every event. ARM64 has failures of its own that no other platform shows.
   windows-arm64-changes:
     name: 'windows-arm64: change detection'
     runs-on: ubuntu-24.04
