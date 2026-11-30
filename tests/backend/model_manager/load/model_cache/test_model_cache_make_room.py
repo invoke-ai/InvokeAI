@@ -9,7 +9,7 @@ import torch
 
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
 from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
-from invokeai.backend.model_manager.load.model_cache.model_cache import GB, ModelCache
+from invokeai.backend.model_manager.load.model_cache.model_cache import GB, MB, ModelCache
 from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import weight_streaming
 from invokeai.backend.util.devices import EmptyCacheOutcome, TorchDevice
@@ -191,6 +191,43 @@ def test_make_room_refuses_an_impossible_host_request_without_emptying_the_idle_
             assert "idle1" not in cache._cached_models
             assert "idle2" not in cache._cached_models
             assert result.ram_headroom_satisfied is (allocator_setup != "keep_ram_copy")
+    finally:
+        cache.shutdown()
+
+
+def test_make_room_sweep_stops_after_one_drop_when_an_empty_cache_shows_it_covered_the_shortfall(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A dropped device-resident entry's pages sit in torch's caching allocator (host pages still
+    mapped) until an `empty_cache()`, so without one inside the sweep the host sample never rises
+    and the loop drops every idle model for a shortfall one drop could cover: four idle 64MB
+    device-resident models and a cold load 32MB short of the free figure cleared all four."""
+    cache = _make_cache()
+    try:
+        cache._ram_cache_size_bytes = 64 * GB
+        for key in ("idle1", "idle2", "idle3", "idle4"):
+            cache.put(key, DummyModule())
+            cache._cached_models[key].cached_model.total_bytes = lambda: 64 * MB  # type: ignore[method-assign]
+            cache._cached_models[key].cached_model.cur_vram_bytes = lambda: 64 * MB  # type: ignore[method-assign]
+        _assume_integrated_cuda(cache, monkeypatch)
+        monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
+        host_available = [32 * MB]
+        monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: host_available[0])
+
+        def empty_cache() -> EmptyCacheOutcome:
+            # The allocator hands back one dropped entry's pages; before it runs, the host sample
+            # cannot see the drop.
+            host_available[0] += 64 * MB
+            return EmptyCacheOutcome.RAN
+
+        monkeypatch.setattr(TorchDevice, "empty_cache", classmethod(lambda _cls, **_kwargs: empty_cache()))
+
+        # 64MB of host admission with 32MB free: one 64MB drop suffices.
+        result = cache.make_room(64 * MB, host_bytes_needed=64 * MB)
+
+        assert result.models_cleared == 1
+        assert result.ram_headroom_satisfied
+        assert {"idle2", "idle3", "idle4"} <= set(cache._cached_models)
     finally:
         cache.shutdown()
 

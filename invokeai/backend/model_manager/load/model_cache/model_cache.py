@@ -3577,9 +3577,17 @@ class ModelCache:
                 self._logger.debug(
                     f"Dropping {model_key} from RAM cache to free {(cache_entry.cached_model.total_bytes() / MB):.2f}MB."
                 )
+                device_bytes_freed = cache_entry.cached_model.cur_vram_bytes()
                 ram_bytes_freed += self._delete_cache_entry(cache_entry)
                 del cache_entry
                 models_cleared += 1
+                if check_host_memory and device_bytes_freed > 0:
+                    # This loop re-samples the shared host pool after every drop, but a dropped
+                    # entry's device pages sit in torch's caching allocator — their host pages still
+                    # mapped — until a release runs, so without one the sample never rises and every
+                    # idle entry goes for a shortfall one drop could cover. Same visibility need as
+                    # the per-offload `empty_cache()` in `_offload_unlocked_models`.
+                    TorchDevice.empty_cache()
             else:
                 pos += 1
 
