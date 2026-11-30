@@ -138,7 +138,7 @@ const COUNT_KEYS: Record<QueueItemReadModel['status'], keyof QueueCounts> = {
   waiting: 'waiting',
 };
 
-const withEventCounts = (counts: QueueCounts, event: QueueCounts): QueueCounts => ({
+const withEventCounts = (counts: QueueCounts, event: QueueCounts, includePersonal: boolean): QueueCounts => ({
   ...counts,
   canceled: event.canceled,
   completed: event.completed,
@@ -147,6 +147,12 @@ const withEventCounts = (counts: QueueCounts, event: QueueCounts): QueueCounts =
   pending: event.pending,
   total: event.total,
   waiting: event.waiting,
+  ...(includePersonal && typeof event.userInProgress === 'number' && typeof event.userPending === 'number'
+    ? {
+        userInProgress: event.userInProgress,
+        userPending: event.userPending,
+      }
+    : {}),
 });
 
 /** The viewer's own counts wait for the read: whose item it is is not known here. */
@@ -163,10 +169,11 @@ const shiftCounts = (
         [COUNT_KEYS[to]]: (counts[COUNT_KEYS[to]] as number) + 1,
       };
 
-/** Applied at once so the current and next items and counts are right before the reconciling read; own counts wait. */
+/** Apply live item and queue counts, including personal counts for matching viewer events in the whole queue. */
 export const applyQueueItemStatusChange = (
   model: QueueReadModel,
-  { item, queueCounts }: QueueItemStatusChange
+  { item, queueCounts }: QueueItemStatusChange,
+  viewerUserId: string | null = null
 ): QueueReadModel => {
   const { originPrefix } = model.scope;
 
@@ -175,7 +182,11 @@ export const applyQueueItemStatusChange = (
   }
 
   const known = [model.current, model.next, ...model.items].find((candidate) => candidate?.id === item.id) ?? null;
-  const eventCounts = queueCounts && !originPrefix ? withEventCounts(model.status.queue, queueCounts) : null;
+  const includePersonal =
+    viewerUserId !== null && item.userId === viewerUserId && (!known || isNewerReading(known, item));
+
+  const eventCounts =
+    queueCounts && !originPrefix ? withEventCounts(model.status.queue, queueCounts, includePersonal) : null;
 
   if (known && (known.status === item.status || !isNewerReading(known, item))) {
     return eventCounts && known.status === item.status
@@ -237,19 +248,25 @@ export const applyQueueItemStatusToReadModels = (queryClient: QueryClient, chang
     }
   }
 
-  const previous = readQueueReadModels(queryClient)
+  const viewerUserId = captureAccountScope().accountId;
+  const knownItems = readQueueReadModels(queryClient)
     .flatMap(([, model]) => (model ? [model.current, model.next, ...model.items] : []))
-    .find((candidate) => candidate?.id === change.item.id)?.status;
+    .filter((candidate): candidate is QueueItemReadModel => candidate?.id === change.item.id);
+  const previous = knownItems[0]?.status;
+  const includePersonal =
+    viewerUserId !== null &&
+    change.item.userId === viewerUserId &&
+    knownItems.every((known) => isNewerReading(known, change.item));
 
   queryClient.setQueriesData<QueueReadModel>({ queryKey: [...queueKeys.all, 'read-model'] }, (model) =>
-    model ? applyQueueItemStatusChange(model, change) : model
+    model ? applyQueueItemStatusChange(model, change, viewerUserId) : model
   );
   queryClient.setQueryData<QueueStatusReadModel>(queueKeys.status({}), (status) =>
     status
       ? {
           ...status,
           queue: change.queueCounts
-            ? withEventCounts(status.queue, change.queueCounts)
+            ? withEventCounts(status.queue, change.queueCounts, includePersonal)
             : previous
               ? shiftCounts(status.queue, previous, change.item.status)
               : status.queue,
