@@ -9,26 +9,38 @@ node hands the estimate and `model_on_device()` is pinned in `tests/app/invocati
 """
 
 import itertools
+import json
 import math
+from pathlib import Path
 from types import SimpleNamespace
 from typing import get_args
 from unittest.mock import patch
 
+import gguf
 import pytest
 import torch
+from torch.profiler import ProfilerActivity, profile
 
 from invokeai.backend.krea2 import denoise_working_memory
 from invokeai.backend.krea2.denoise_working_memory import KREA2_DENOISE_SPEC, estimate_krea2_denoise_working_memory
 from invokeai.backend.krea2.reference_edit import reference_kv_cache_bytes
 from invokeai.backend.model_manager.load.load_default import ModelLoader
+from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
+    apply_custom_layers_to_model,
+)
+from invokeai.backend.patches.layer_patcher import LayerPatcher
 from invokeai.backend.patches.layers.dora_layer import DoRALayer
 from invokeai.backend.patches.layers.full_layer import FullLayer
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
+from invokeai.backend.patches.lora_conversions.krea2_lora_constants import KREA2_LORA_TRANSFORMER_PREFIX
+from invokeai.backend.patches.lora_conversions.krea2_lora_conversion_utils import lora_model_from_krea2_state_dict
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
+from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int8ConvrotLinear
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
 from invokeai.backend.util.attention import sdpa_score_matrix_bytes
+from invokeai.backend.util.calc_tensor_size import module_bytes
 from invokeai.backend.util.fp8 import peak_fp8_cast_transient_bytes
 from invokeai.backend.working_memory import spec as spec_module
 from invokeai.backend.working_memory.coefficients import ResolvedCoefficients
@@ -339,31 +351,108 @@ class TestSidecarResidual:
         assert _terms(features)["sidecar_patch_residual"] == residual
         assert not KREA2_DENOISE_SPEC.line(features).fits
 
-    @pytest.mark.parametrize(("patch_count", "expected"), [(1, 203776), (2, 236544), (3, 269312)])
-    def test_block_dora_reserves_the_aggregation_peak(self, nvfp4_dora, patch_count: int, expected: int) -> None:
+    @pytest.mark.parametrize(("patch_count", "live_residuals"), [(1, 0), (2, 1), (3, 2), (4, 2)])
+    def test_streamed_block_dora_reserves_the_aggregation_peak(self, nvfp4_dora, patch_count: int, live_residuals: int):
         layer, dora = nvfp4_dora
         model = _transformer(_attention_block(layer))
-        paths = ["transformer_blocks.0.attn.to_q", "transformer_blocks_0_attn_to_q", "transformer_blocks.0.attn.to_q"]
-        features = _features(model, image=64, text=16, loras=[_patch((key, dora)) for key in paths[:patch_count]])
+        paths = ["transformer_blocks_0_attn_to_q"] + ["transformer_blocks.0.attn.to_q"] * 3
+        features = _features(
+            model,
+            image=64,
+            text=16,
+            cfg=True,
+            resident=False,
+            loras=[_patch((key, dora)) for key in paths[:patch_count]],
+        )
 
-        # For 8,192 elements, the calibrated bf16 base plus five fp32 copies take 180,224 bytes. The widened
-        # rank-4 factors add 3,072 bytes and the base output adds 20,480. Each surviving fp32 residual is 32,768.
-        assert _terms(features)["sidecar_patch_residual"] == expected
+        # The logical bf16 base, five fp32 copies, promoted rank-4 factors, and one pass's bf16 output.
+        workspace = 128 * 64 * (2 + 5 * 4) + 4 * (128 + 64) * 4 + 80 * 128 * 2
+        assert (
+            _terms(features)["sidecar_patch_residual"]
+            == module_bytes(layer) + workspace + live_residuals * 128 * 64 * 4
+        )
 
-    def test_block_dora_reserves_both_outputs_at_the_residual_matmul_peak(self, nvfp4_dora) -> None:
+    def test_streamed_block_dora_keeps_its_workspace_and_residual_with_a_bias_only_patch(self, nvfp4_dora) -> None:
         layer, dora = nvfp4_dora
+        path = "transformer_blocks.0.attn.to_q"
+        bias_only = lora_model_from_krea2_state_dict({f"transformer.{path}.diff_b": torch.ones(128)})
+        model = _transformer(_attention_block(layer))
+        dora_patch = _patch((path, dora))
+        single = _features(model, image=64, text=16, resident=False, loras=[dora_patch])
+        mixed = _features(model, image=64, text=16, resident=False, loras=[dora_patch, (bias_only, MB)])
+
+        assert _terms(mixed)["sidecar_patch_residual"] == _terms(single)["sidecar_patch_residual"] + 128 * 64 * 4
+
+    def test_streamed_gguf_block_dora_reserves_the_fp32_matmul_peak_for_mps(self) -> None:
+        width, rows, rank = 6144, 24576, 32
+        qtype = gguf.GGMLQuantizationType.Q4_K
+        block_size, type_size = gguf.GGML_QUANT_SIZES[qtype]
+        packed = torch.empty((width, width // block_size * type_size), dtype=torch.uint8, device="meta")
+        layer = torch.nn.Linear(width, width, bias=False, device="meta")
+        layer.weight = torch.nn.Parameter(
+            GGMLTensor(packed, qtype, layer.weight.shape, torch.float32), requires_grad=False
+        )
+        dora = DoRALayer(
+            up=torch.empty((width, rank), device="meta"),
+            down=torch.empty((rank, width), device="meta"),
+            dora_scale=torch.empty((width, 1), device="meta"),
+            alpha=None,
+            bias=None,
+            magnitude_is_out_dim=True,
+        )
         features = _features(
             _transformer(_attention_block(layer)),
-            image=640,
-            text=16,
+            image=16384,
+            text=512,
+            refs=7680,
+            resident=False,
+            dtype=torch.float32,
+            backend="mps",
             loras=[_patch(("transformer_blocks.0.attn.to_q", dora))],
         )
 
-        # At 656 rows this phase wins: a bf16 base, fp32 accumulated residual, bf16 residual cast, and two outputs.
-        assert _terms(features)["sidecar_patch_residual"] == 128 * 64 * (2 + 4 + 2) + 2 * 656 * 128 * 2
+        # Past 3 * width rows, two FP32 weights and two outputs exceed the five-copy aggregation plus one output.
+        assert _terms(features)["sidecar_patch_residual"] == module_bytes(layer) + 2 * (width**2 + rows * width) * 4
+
+    @pytest.mark.parametrize("rows", [80, 384], ids=["aggregation", "residual-matmul"])
+    def test_streamed_block_dora_reservation_covers_cpu_sidecar_peak(
+        self, nvfp4_dora, tmp_path: Path, rows: int
+    ) -> None:
+        layer, dora = nvfp4_dora
+        model = _transformer(_attention_block(layer))
+        apply_custom_layers_to_model(model)
+        linear = model.transformer_blocks[0].attn.to_q
+        dora_patch = _patch(("transformer_blocks.0.attn.to_q", dora))
+        # Use fp32 for the real GEMMs. The exact estimator cases above cover bf16 promotion without bf16 CPU GEMMs.
+        features = _features(model, image=rows - 16, text=16, resident=False, dtype=torch.float32, loras=[dora_patch])
+        reserved = _terms(features)["sidecar_patch_residual"] - module_bytes(linear)
+        x = torch.ones(1, rows, 64)
+        with torch.no_grad():
+            base = linear(x)
+            with LayerPatcher.apply_smart_model_patches(
+                model,
+                [(dora_patch[0], 1.0)],
+                KREA2_LORA_TRANSFORMER_PREFIX,
+                torch.float32,
+                force_sidecar_patching=True,
+            ):
+                with profile(activities=[ProfilerActivity.CPU], profile_memory=True) as profiler:
+                    output = linear(x)
+
+        trace = tmp_path / "sidecar.json"
+        profiler.export_chrome_trace(str(trace))
+        events = json.loads(trace.read_text(encoding="utf-8"))["traceEvents"]
+        # These are allocator events, so nested operators do not count the same allocation twice.
+        cpu_memory = sorted(
+            (event for event in events if event.get("name") == "[memory]" and event["args"]["Device Type"] == 0),
+            key=lambda event: event["ts"],
+        )
+        peak = max(itertools.accumulate(event["args"]["Bytes"] for event in cpu_memory), default=0)
+        assert torch.isfinite(output).all() and not torch.equal(output, base)
+        assert output.nbytes <= peak <= reserved, f"CPU sidecar peak {peak:,} bytes, reserved {reserved:,} bytes"
 
     @pytest.mark.parametrize("path", ["time_mod_proj", "text_fusion.layerwise_blocks.0.attn.to_q"])
-    def test_outer_dora_keeps_its_previous_residual_estimate(self, nvfp4_dora, path: str) -> None:
+    def test_outer_dora_legacy_reservation_characterization(self, nvfp4_dora, path: str) -> None:
         layer, dora = nvfp4_dora
         text_fusion = torch.nn.Module()
         text_fusion.layerwise_blocks = torch.nn.ModuleList([_attention_block(layer)])
@@ -371,20 +460,9 @@ class TestSidecarResidual:
         features = _features(model, image=256, text=3072, loras=[_patch((path, dora))])
 
         # The previous rule charges the NVFP4 dequantization transient and 6 bytes per packed element.
-        assert _terms(features)["sidecar_patch_residual"] == 33792 + 128 * 32 * 6
-
-    @pytest.mark.parametrize(("hybrid", "expected"), [(False, 0), (True, 203776)])
-    def test_resident_dense_block_dora_reserves_sidecars_only_on_a_quantized_model(
-        self, nvfp4_dora, hybrid: bool, expected: int
-    ) -> None:
-        quantized, dora = nvfp4_dora
-        dense = torch.nn.Linear(64, 128, bias=False, dtype=torch.bfloat16)
-        blocks = [_attention_block(dense), _attention_block(quantized)] if hybrid else [_attention_block(dense)]
-        features = _features(
-            _transformer(*blocks), image=64, text=16, loras=[_patch(("transformer_blocks.0.attn.to_q", dora))]
+        assert _terms(features)["sidecar_patch_residual"] == peak_dequant_transient_bytes(layer, torch.bfloat16) + (
+            layer.weight.numel() * 6
         )
-
-        assert _terms(features)["sidecar_patch_residual"] == expected
 
     def test_a_plain_lora_layer_adds_no_residual(self) -> None:
         lora = LoRALayer(
