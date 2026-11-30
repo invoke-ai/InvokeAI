@@ -41,6 +41,7 @@ from invokeai.app.invocations.wan.wan_denoise import (
     _get_wan_transformer_working_mem_bytes,
     _resolve_variant,
     _validate_ref_condition_shape,
+    _validate_ref_image_present,
     _validate_spatial_dimensions,
 )
 from invokeai.app.services.shared.invocation_context import InvocationContext
@@ -210,6 +211,7 @@ class WanVideoDenoiseInvocation(BaseInvocation, WithMetadata):
 
         variant = _resolve_variant(context, self.transformer)
         _validate_spatial_dimensions(variant, self.width, self.height)
+        _validate_ref_image_present(variant, self.ref_image)
         spatial_scale = get_spatial_scale_factor(variant)
 
         # Reuse the image denoise's scheduler construction so we pick up whatever
