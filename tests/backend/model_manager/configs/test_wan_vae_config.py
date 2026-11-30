@@ -119,6 +119,22 @@ class TestVAECheckpointWanConfig:
                     _build_overrides(vae_path, "QwenImage VAE"),
                 )
 
+    def test_16_channel_without_wan_in_filename_with_explicit_base_wan(self):
+        """An explicit base=wan override outranks the filename heuristic."""
+        with TemporaryDirectory() as tmp:
+            vae_path = Path(tmp) / "qwen_vae.safetensors"
+            vae_path.touch()
+
+            overrides = _build_overrides(vae_path, "QwenImage VAE")
+            overrides["base"] = BaseModelType.Wan
+
+            cfg = VAE_Checkpoint_Wan_Config.from_model_on_disk(
+                _make_mod(vae_path, state_dict=_wan_vae_state_dict(16)),
+                overrides,
+            )
+            assert cfg.base == BaseModelType.Wan
+            assert cfg.latent_channels == 16
+
     def test_qwen_image_defers_when_filename_says_wan(self):
         """The mirror case — QwenImage config refuses files whose filenames suggest Wan."""
         with TemporaryDirectory() as tmp:
@@ -130,6 +146,21 @@ class TestVAECheckpointWanConfig:
                     _make_mod(vae_path, state_dict=_wan_vae_state_dict(16)),
                     _build_overrides(vae_path, "Wan VAE"),
                 )
+
+    def test_qwen_image_accepts_wan_filename_with_explicit_base_qwen_image(self):
+        """An explicit base=qwen-image override outranks the filename heuristic."""
+        with TemporaryDirectory() as tmp:
+            vae_path = Path(tmp) / "wan-vae.safetensors"
+            vae_path.touch()
+
+            overrides = _build_overrides(vae_path, "Wan VAE")
+            overrides["base"] = BaseModelType.QwenImage
+
+            cfg = VAE_Checkpoint_QwenImage_Config.from_model_on_disk(
+                _make_mod(vae_path, state_dict=_wan_vae_state_dict(16)),
+                overrides,
+            )
+            assert cfg.base == BaseModelType.QwenImage
 
     def test_rejects_non_wan_state_dict(self):
         with TemporaryDirectory() as tmp:
@@ -173,6 +204,19 @@ class TestOriginalLayoutWanVsAnima:
                 VAE_Checkpoint_Wan_Config.from_model_on_disk(mod, _build_overrides(vae_path, "Anima VAE"))
 
             cfg = VAE_Checkpoint_Anima_Config.from_model_on_disk(mod, _build_overrides(vae_path, "Anima VAE"))
+            assert cfg.base == BaseModelType.Anima
+
+    def test_anima_accepts_wan_filename_with_explicit_base_anima(self):
+        """An explicit base=anima override outranks the filename heuristic on wan-named VAE files."""
+        with TemporaryDirectory() as tmp:
+            vae_path = Path(tmp) / "wan_2.1_vae.safetensors"
+            vae_path.touch()
+            mod = _make_mod(vae_path, state_dict=_wan_vae_original_layout_state_dict(16))
+
+            overrides = _build_overrides(vae_path, "Wan VAE")
+            overrides["base"] = BaseModelType.Anima
+
+            cfg = VAE_Checkpoint_Anima_Config.from_model_on_disk(mod, overrides)
             assert cfg.base == BaseModelType.Anima
 
 

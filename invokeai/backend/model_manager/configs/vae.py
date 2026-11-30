@@ -319,8 +319,8 @@ class VAE_Checkpoint_QwenImage_Config(Checkpoint_Config_Base, Config_Base):
 
         # Defer to VAE_Checkpoint_Wan_Config for files whose names indicate Wan
         # (both architectures are 16-channel AutoencoderKLWan and otherwise
-        # indistinguishable from the state dict alone).
-        if _filename_suggests_wan(mod):
+        # indistinguishable from the state dict alone). An explicit base override outranks the filename.
+        if override_fields.get("base") != BaseModelType.QwenImage and _filename_suggests_wan(mod):
             raise NotAMatchError("filename suggests a Wan VAE, not Qwen Image")
 
         return cls(**override_fields)
@@ -356,9 +356,13 @@ class VAE_Checkpoint_Wan_Config(Checkpoint_Config_Base, Config_Base):
         # 48-channel files are unambiguously Wan2.2-VAE (TI2V-5B). 16-channel
         # files are architecturally identical to Qwen Image's VAE; require the
         # filename to suggest Wan to claim them, otherwise let the QwenImage
-        # config win.
+        # config win. An explicit base override outranks the filename.
         latent_channels: int = z_dim
-        if latent_channels == 16 and not _filename_suggests_wan(mod):
+        if (
+            latent_channels == 16
+            and override_fields.get("base") != BaseModelType.Wan
+            and not _filename_suggests_wan(mod)
+        ):
             raise NotAMatchError(
                 "16-channel AutoencoderKLWan VAE without 'wan' in filename — deferring to Qwen Image or Anima VAE config."
             )
@@ -450,10 +454,11 @@ class VAE_Checkpoint_Anima_Config(Checkpoint_Config_Base, Config_Base):
 
         # Wan 2.1 and 2.2 VAEs share these block names. Anima's VAE is the 16-channel one, and like
         # the Qwen Image config this one leaves a 16-channel file named for Wan to the Wan config.
+        # An explicit base override outranks the filename.
         z_dim = _wan_vae_z_dim(state_dict)
         if z_dim != 16:
             raise NotAMatchError(f"{z_dim} latent channels is not the 16-channel Anima VAE")
-        if _filename_suggests_wan(mod):
+        if override_fields.get("base") != BaseModelType.Anima and _filename_suggests_wan(mod):
             raise NotAMatchError("filename suggests a Wan VAE, not Anima")
 
         return cls(**override_fields)

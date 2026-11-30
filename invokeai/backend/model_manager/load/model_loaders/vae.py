@@ -492,7 +492,6 @@ class VAELoader(GenericDiffusersLoader):
         float16, which is unstable on the Wan VAE -- see `_wan_family_dtype`.
         """
         import accelerate
-        from diffusers.loaders.single_file_utils import convert_wan_vae_to_diffusers
         from diffusers.models.autoencoders import AutoencoderKLWan
 
         from invokeai.backend.wan.rocm_causal_conv3d import patch_wan_causal_conv3d_for_rocm
@@ -502,7 +501,8 @@ class VAELoader(GenericDiffusersLoader):
         dtype = _wan_family_dtype(self._torch_dtype)
         sd = _read_checkpoint(path)
         reject_quantized_side_channel(sd, f"Wan VAE checkpoint {Path(path).name}")
-        sd = convert_wan_vae_to_diffusers(sd)
+        if _WAN_LAYOUT_MARKER in sd:
+            sd = _convert_original_wan_vae_to_diffusers(sd)
         for k in list(sd.keys()):
             if sd[k].is_floating_point():
                 sd[k] = sd[k].to(dtype)
