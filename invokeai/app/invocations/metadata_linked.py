@@ -393,7 +393,7 @@ def _extract_collection_metadata(
     title="Metadata To String",
     tags=["metadata"],
     category="metadata",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Beta,
 )
 class MetadataToStringInvocation(BaseInvocation, WithMetadata):
@@ -1665,7 +1665,7 @@ class MetadataToT2IAdaptersInvocation(BaseInvocation, WithMetadata):
     title="Metadata To String Collection",
     tags=["metadata"],
     category="metadata",
-    version="1.1.0",
+    version="1.2.0",
     classification=Classification.Beta,
 )
 class MetadataToStringCollectionInvocation(BaseInvocation, WithMetadata):
