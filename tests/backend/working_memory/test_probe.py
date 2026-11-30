@@ -343,6 +343,10 @@ def model_cache(device: FakeDevice, monkeypatch: pytest.MonkeyPatch) -> Iterator
     monkeypatch.setattr(model_cache_module, "device_has_dedicated_vram", lambda _device: True)
     monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    # The fake CUDA cache must not reach the real allocator backend either: offload policy probes it, and CPU-only
+    # torch builds (macOS, Windows CPU CI) have no such symbol at all. Scripted native, as in the model-cache
+    # conftest's _native_cuda_allocator; tests of the async pool would patch the backend back in.
+    monkeypatch.setattr(torch.cuda, "get_allocator_backend", lambda: "native")
     monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
     cache = CacheOnFakeDevice(device)
     try:
