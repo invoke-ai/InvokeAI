@@ -69581,7 +69581,7 @@
             "orig_default": null,
             "orig_required": false,
             "title": "VAE",
-            "ui_model_base": ["anima", "qwen-image"],
+            "ui_model_base": ["anima", "qwen-image", "wan"],
             "ui_model_type": ["vae"]
           },
           "qwen3_vl_encoder_model": {
@@ -111594,7 +111594,7 @@
             "orig_default": null,
             "orig_required": false,
             "title": "VAE",
-            "ui_model_base": ["anima", "qwen-image"],
+            "ui_model_base": ["anima", "qwen-image", "wan"],
             "ui_model_type": ["vae"]
           },
           "qwen_vl_encoder_model": {
