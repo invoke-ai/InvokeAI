@@ -606,6 +606,24 @@ def _minimum_required_vram_bytes(cached_model: CachedModelWithPartialLoad) -> in
     return sum(cached_model._state_dict_bytes[key] for key in keys_to_load)
 
 
+def _largest_off_device_module_bytes(cached_model: CachedModelWithPartialLoad) -> int:
+    """The largest still-off-device block a single module's move allocates at once.
+
+    Without a RAM copy, `_load_state_dict_with_jit_device_conversion` moves one module at a time and frees
+    each module's CPU bytes behind it, so this is the peak the shared pool must cover while the model moves.
+    """
+    state_dict = cached_model.model.state_dict()
+    largest = 0
+    for module_keys in cached_model._state_dict_keys_by_module_prefix.values():
+        module_bytes = sum(
+            cached_model._state_dict_bytes[key]
+            for key in module_keys
+            if state_dict[key].device.type != cached_model.compute_device.type
+        )
+        largest = max(largest, module_bytes)
+    return largest
+
+
 class ModelCache:
     """A cache for managing models in memory.
 
@@ -2316,6 +2334,23 @@ class ModelCache:
         model_total_bytes = cache_entry.cached_model.total_bytes()
         model_vram_needed = model_total_bytes - model_cur_vram_bytes
 
+        # On an integrated CUDA device, an entry without a RAM copy owns its off-device bytes in the shared pool
+        # already: moving a module onto the device frees that module's CPU bytes behind it, so the pool's net demand
+        # for the whole move is only the largest module in flight (see `_largest_off_device_module_bytes`). Credit
+        # everything else, or the lock evicts idle neighbours it did not need, partial-loads a model that fits, and
+        # the minimum-weight admission below refuses one that fits. An entry with a RAM copy (including shared
+        # weights) is excluded: its CPU bytes survive the move, so the move is not self-funding there.
+        self_funded_move_bytes = 0
+        largest_move_bytes = 0
+        if (
+            model_vram_needed > 0
+            and device_is_integrated_cuda(cache_entry.cached_model.compute_device)
+            and isinstance(cache_entry.cached_model, CachedModelWithPartialLoad)
+            and cache_entry.cached_model.get_cpu_state_dict() is None
+        ):
+            largest_move_bytes = _largest_off_device_module_bytes(cache_entry.cached_model)
+            self_funded_move_bytes = model_vram_needed - largest_move_bytes
+
         vram_available = self._get_vram_available(working_mem_bytes)
         self._logger.debug(
             f"Before unloading: {self._get_vram_state_str(model_cur_vram_bytes, model_total_bytes, vram_available)}"
@@ -2328,12 +2363,20 @@ class ModelCache:
         # Only the first pass of a paced lock trims the pool first: later passes would repeat a trim that found
         # nothing. The ledger carries what earlier passes left pending (see `_offload_unlocked_models`).
         vram_bytes_freed = self._offload_unlocked_models(
-            model_vram_needed, working_mem_bytes, pretrim=stream_started_at is None, ledger=offload_ledger
+            model_vram_needed - self_funded_move_bytes,
+            working_mem_bytes,
+            pretrim=stream_started_at is None,
+            ledger=offload_ledger,
         )
         self._logger.debug(f"Unloaded models (if necessary): vram_bytes_freed={(vram_bytes_freed / MB):.2f}MB")
 
         # Check the updated vram_available after offloading.
         vram_available = self._get_vram_available(working_mem_bytes)
+        # A self-funding move must still meet its second constraint: the single in-flight module fits in what the
+        # pool actually has free. If the offload could not make room for it, the credit buys nothing — keep the
+        # pre-fix budgets and degrade to a partial load instead of OOMing (or hanging on WDDM) mid-move.
+        if self_funded_move_bytes and vram_available < largest_move_bytes:
+            self_funded_move_bytes = 0
         self._logger.debug(
             f"After unloading: {self._get_vram_state_str(model_cur_vram_bytes, model_total_bytes, vram_available)}"
         )
@@ -2359,11 +2402,18 @@ class ModelCache:
             cache_entry.cached_model, CachedModelWithPartialLoad
         ):
             required_bytes = _minimum_required_vram_bytes(cache_entry.cached_model)
-            if required_bytes > max(vram_available, 0):
+            if required_bytes > max(vram_available + self_funded_move_bytes, 0):
                 raise torch.OutOfMemoryError(
                     f"Cannot load the minimum required weights for model '{cache_entry.key}' onto "
                     f"{cache_entry.cached_model.compute_device}: they need {required_bytes / MB:.2f}MB but only "
-                    f"{max(vram_available, 0) / MB:.2f}MB is available. The device shares memory with the CPU, "
+                    f"{max(vram_available, 0) / MB:.2f}MB is available"
+                    + (
+                        f", plus the {self_funded_move_bytes / MB:.2f}MB of its own CPU bytes a no-RAM-copy move "
+                        "frees behind it"
+                        if self_funded_move_bytes
+                        else ""
+                    )
+                    + ". The device shares memory with the CPU, "
                     "so proceeding would exhaust system memory. Free up RAM, use a smaller or more heavily "
                     "quantized model, or lower `device_working_mem_gb`."
                 )
@@ -2396,7 +2446,7 @@ class ModelCache:
         # We add 1 MB to the available VRAM to account for small errors in memory tracking (e.g. off-by-one). A fully
         # loaded model is much faster than a 95% loaded model.
         move_budget = (
-            vram_available
+            vram_available + self_funded_move_bytes
             if device_is_integrated_cuda(cache_entry.cached_model.compute_device)
             else vram_available + MB
         )
