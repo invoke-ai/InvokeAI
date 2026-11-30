@@ -450,7 +450,7 @@ def test_generic_integrated_cold_load_uses_model_size_for_host_admission(
     config = SimpleNamespace(
         base="base",
         type="type",
-        name="model",
+        name="Anima Dream XL",
         key="model",
         path=str(tmp_path),
         repo_variant=None,
@@ -461,8 +461,11 @@ def test_generic_integrated_cold_load_uses_model_size_for_host_admission(
     claim = None
     try:
         if refuses:
-            with pytest.raises(MemoryError, match="host memory"):
+            with pytest.raises(MemoryError, match="host memory") as exc_info:
                 loader._load_and_cache(config)
+            # The user needs to recognize the refused model: the message carries the record's name,
+            # not the hash-like cache key.
+            assert config.name in str(exc_info.value)
             loader._load_model.assert_not_called()  # type: ignore[attr-defined]
         else:
             record, claim = loader._load_and_cache(config)

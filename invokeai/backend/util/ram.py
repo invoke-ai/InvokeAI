@@ -10,11 +10,16 @@ class HostMemoryReserver(Protocol):
     def __call__(self, cache_bytes: int, *, host_bytes_needed: int) -> Any: ...
 
 
-def require_ram_headroom(reservation_result: Any, bytes_needed: int) -> None:
-    """Raise when a host-aware reservation reports that its request cannot fit."""
+def require_ram_headroom(reservation_result: Any, bytes_needed: int, *, name: str | None = None) -> None:
+    """Raise when a host-aware reservation reports that its request cannot fit.
+
+    `name` identifies the model in the message, so the user sees which load was refused instead of
+    only a byte count.
+    """
     if getattr(reservation_result, "ram_headroom_satisfied", True) is False:
+        named = f" for model '{name}'" if name is not None else ""
         raise MemoryError(
-            f"Insufficient host memory for a {bytes_needed / 2**30:.2f} GiB model-load allocation; "
+            f"Insufficient host memory for a {bytes_needed / 2**30:.2f} GiB model-load allocation{named}; "
             "close other applications or load a smaller model."
         )
 

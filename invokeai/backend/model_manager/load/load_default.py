@@ -40,6 +40,7 @@ from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
 from invokeai.backend.quantization.fp8_scaled import count_fp8_weights, is_scale_metadata_key, should_keep_fp8_weights
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.fp8 import FP8_COMPUTE_DTYPE_ATTR, FP8_STORAGE_DTYPES, set_fp8_compute_dtype
+from invokeai.backend.util.ram import require_ram_headroom
 
 # Probe results keyed by concrete device (e.g. "xpu:1"). float8 support is build/driver
 # dependent, so it is a per-device property: a discrete Arc may be paired with an integrated
@@ -571,12 +572,12 @@ class ModelLoader(ModelLoaderBase):
                 model_path = Path(config.path)
                 size_fs = self.get_size_fs(config, model_path, submodel_type)
                 host_bytes_needed = self._get_host_bytes_needed(config, model_path, submodel_type)
-                ram_admission = self._ram_cache.make_room(size_fs, host_bytes_needed=host_bytes_needed)
-                if getattr(ram_admission, "ram_headroom_satisfied", True) is False:
-                    raise MemoryError(
-                        f"Insufficient host memory to construct model '{cache_key}'; "
-                        "close other applications or load a smaller model."
-                    )
+                # make_room() sizes host admission by the model itself when the loader-specific peak
+                # is unknown; pass the effective figure so the refusal message reports the same size.
+                host_need = size_fs if host_bytes_needed is None else host_bytes_needed
+                require_ram_headroom(
+                    self._ram_cache.make_room(size_fs, host_bytes_needed=host_need), host_need, name=config.name
+                )
                 ram_after_room = MemorySnapshot.capture().process_ram if log_mem else 0
                 with skip_torch_weight_init():
                     loaded_model = put_in_eval_mode(self._load_model(config, submodel_type))
