@@ -430,7 +430,7 @@ describe('QueueCluster', () => {
       activeItemIndex: 3,
       completedItemCount: 1,
       message: 'Denoising',
-      percentage: 0.6,
+      percentage: 0.25,
       totalItemCount: 4,
     });
     await render({
@@ -461,7 +461,7 @@ describe('QueueCluster', () => {
         activeItemIndex: 2,
         completedItemCount: 1,
         message: 'Denoising',
-        percentage: 0.6,
+        percentage: concurrent ? 0.25 : 0.6,
         totalItemCount: 4,
       });
       await render({
@@ -478,6 +478,27 @@ describe('QueueCluster', () => {
       expect(queueButton().textContent).toBe('7');
     }
   );
+
+  it('uses capped concurrent progress until final delivery and does not invent progress after it clears', async () => {
+    state.localItems = [{ ...projectRun('running', [7, 8]), completedBackendItemIds: [7, 8] }];
+    activeProgressTargetStore.observeConcurrency('run-1');
+    queueItemProgressStore.set('run-1', {
+      completedItemCount: 2,
+      message: '',
+      percentage: 0.99,
+      totalItemCount: 2,
+    });
+    await render({
+      current: null,
+      items: [serverItem(7, 'completed'), serverItem(8, 'completed')],
+      showDocumentTitle: true,
+    });
+
+    expect(document.title).toBe('99% · 2/2 · Invoke');
+
+    await act(() => queueItemProgressStore.clear('run-1'));
+    expect(document.title).toBe('2/2 · Invoke');
+  });
 
   it('retains concurrent progress after the first iteration finishes in order', async () => {
     state.localItems = [projectRun('running', [7, 8])];
