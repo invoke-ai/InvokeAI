@@ -12,8 +12,9 @@ import {
 
 import type { WorkflowFlowInstance } from './flowInstanceStore';
 
+import { getDrawnEdgeHits, segmentsIntersect } from './drawnEdgeHits';
+
 const ERASER_RADIUS_PX = 14;
-const EDGE_SAMPLE_DISTANCE = 12;
 
 type ErasedElements = { edgeIds: string[]; nodeIds: string[] };
 
@@ -32,6 +33,16 @@ const getDistanceToSegmentSquared = (point: XYPosition, start: XYPosition, end: 
   return (point.x - closest.x) ** 2 + (point.y - closest.y) ** 2;
 };
 
+const getSegmentDistanceSquared = (a: XYPosition, b: XYPosition, c: XYPosition, d: XYPosition): number =>
+  segmentsIntersect(a, b, c, d)
+    ? 0
+    : Math.min(
+        getDistanceToSegmentSquared(a, c, d),
+        getDistanceToSegmentSquared(b, c, d),
+        getDistanceToSegmentSquared(c, a, b),
+        getDistanceToSegmentSquared(d, a, b)
+      );
+
 const getEraserRect = (start: XYPosition, end: XYPosition, radius: number) => ({
   height: Math.abs(end.y - start.y) + radius * 2,
   width: Math.abs(end.x - start.x) + radius * 2,
@@ -46,59 +57,6 @@ const getLocalPoint = (bounds: DOMRect, clientX: number, clientY: number): XYPos
 
 const isEraserTarget = (target: EventTarget | null): target is Element =>
   target instanceof Element && target.closest('.react-flow__pane, .react-flow__node, .react-flow__edge') !== null;
-
-const getIntersectingEdgeIds = ({
-  container,
-  erasedEdgeIds,
-  end,
-  radius,
-  start,
-}: {
-  container: HTMLElement;
-  erasedEdgeIds: Set<string>;
-  end: XYPosition;
-  radius: number;
-  start: XYPosition;
-}): string[] => {
-  const edgeIds: string[] = [];
-  const radiusSquared = radius * radius;
-  const sampleDistance = Math.max(radius, EDGE_SAMPLE_DISTANCE);
-
-  for (const path of container.querySelectorAll<SVGPathElement>('.react-flow__edge-path')) {
-    const edgeId = path.closest<SVGGElement>('.react-flow__edge')?.dataset.id;
-
-    if (!edgeId || erasedEdgeIds.has(edgeId)) {
-      continue;
-    }
-
-    let length: number;
-
-    try {
-      length = path.getTotalLength();
-    } catch {
-      continue;
-    }
-
-    for (let distance = 0; distance <= length; distance += sampleDistance) {
-      const point = path.getPointAtLength(distance);
-
-      if (getDistanceToSegmentSquared(point, start, end) <= radiusSquared) {
-        edgeIds.push(edgeId);
-        break;
-      }
-    }
-
-    if (!edgeIds.includes(edgeId)) {
-      const point = path.getPointAtLength(length);
-
-      if (getDistanceToSegmentSquared(point, start, end) <= radiusSquared) {
-        edgeIds.push(edgeId);
-      }
-    }
-  }
-
-  return edgeIds;
-};
 
 export const useEraser = ({
   enabled,
@@ -135,9 +93,11 @@ export const useEraser = ({
       return;
     }
 
-    const radius = ERASER_RADIUS_PX / flowInstance.getZoom();
+    const zoom = flowInstance.getZoom();
+    const radius = ERASER_RADIUS_PX / zoom;
+    const eraserRect = getEraserRect(start, end, radius);
     const nodeIds = flowInstance
-      .getIntersectingNodes(getEraserRect(start, end, radius), true)
+      .getIntersectingNodes(eraserRect, true)
       .map((node) => node.id)
       .filter((nodeId) => !erasedNodeIdsRef.current.has(nodeId));
     const nodeIdSet = new Set(nodeIds);
@@ -148,12 +108,13 @@ export const useEraser = ({
       }
     }
 
-    const edgeIds = getIntersectingEdgeIds({
+    const radiusSquared = radius * radius;
+    const edgeIds = getDrawnEdgeHits({
+      bounds: eraserRect,
       container,
-      erasedEdgeIds: erasedEdgeIdsRef.current,
-      end,
-      radius,
-      start,
+      crosses: (a, b) => getSegmentDistanceSquared(a, b, start, end) <= radiusSquared,
+      skipIds: erasedEdgeIdsRef.current,
+      zoom,
     });
 
     if (nodeIds.length === 0 && edgeIds.length === 0) {
