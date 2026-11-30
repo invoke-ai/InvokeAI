@@ -214,7 +214,8 @@ export const PositivePromptActions = ({
       ) : null}
       {/* Disable authored-text rewrites while merged view hides the authored text. */}
       <AddPromptTriggerButton
-        isOpen={isPromptTriggerPickerOpen || template.isViewMode}
+        isDisabled={template.isViewMode}
+        isOpen={isPromptTriggerPickerOpen}
         onOpenPromptTriggerPicker={onOpenPromptTriggerPicker}
       />
       <ExpandPromptButton
@@ -242,9 +243,11 @@ const PromptTemplateControls = ({
   template,
 }: {
   showSyntaxHighlighting: boolean;
+  isDisabled = false,
   template: PromptTemplateState;
 }) => (
   <>
+  isDisabled?: boolean;
     {template.onApply ? (
       <PromptTemplatesButton
         activeTemplate={template.active}
@@ -264,6 +267,7 @@ const TemplateViewModeButton = ({
   onChange,
 }: {
   isViewMode: boolean;
+        disabled={isDisabled}
   onChange: (viewMode: boolean) => void;
 }) => {
   const { t } = useTranslation();

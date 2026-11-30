@@ -134,7 +134,8 @@ export const NegativePromptField = ({
     () => (
       <HStack gap="0.5">
         <AddPromptTriggerButton
-          isOpen={triggerPicker.isOpen || isViewingMerged}
+          isDisabled={isViewingMerged}
+          isOpen={triggerPicker.isOpen}
           onOpenPromptTriggerPicker={triggerPicker.open}
         />
         <RemoveNegativePromptButton

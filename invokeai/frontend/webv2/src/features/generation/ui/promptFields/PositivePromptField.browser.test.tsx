@@ -371,6 +371,10 @@ describe('the merged template view', () => {
       value: 'a cat',
     });
 
+    const trigger = buttonNamed('widgets.generate.addPromptTrigger');
+    expect(trigger.disabled).toBe(true);
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+
     await act(() => {
       textarea().dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
       textarea().setSelectionRange(0, 8);
