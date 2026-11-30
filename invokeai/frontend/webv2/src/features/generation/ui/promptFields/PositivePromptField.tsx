@@ -234,6 +234,10 @@ export const PositivePromptField = ({
     },
     [flushDraftValue, onFlattenPromptTemplate, writePrompt]
   );
+  const mergePromptTemplate = useCallback(
+    () => flattenPromptTemplate(effectivePositivePrompt),
+    [effectivePositivePrompt, flattenPromptTemplate]
+  );
   const expansion = useDynamicPrompts(effectivePositivePrompt, dynamicPrompts);
 
   const templateState = useMemo(
@@ -242,12 +246,14 @@ export const PositivePromptField = ({
       isViewMode: isViewingMerged,
       onApply: onApplyPromptTemplate,
       onFlatten: flattenPromptTemplate,
+      onMerge: mergePromptTemplate,
       onViewModeChange: onTemplateViewModeChange,
       takesPendingDraft: takesPendingTemplateDraft,
     }),
     [
       flattenPromptTemplate,
       isViewingMerged,
+      mergePromptTemplate,
       onApplyPromptTemplate,
       onTemplateViewModeChange,
       promptTemplate,

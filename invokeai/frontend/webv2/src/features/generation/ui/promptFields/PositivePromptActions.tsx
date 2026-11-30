@@ -58,16 +58,7 @@ import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import { PopoverContent } from '@platform/ui/Popover';
 import { Scrollable } from '@platform/ui/Scrollable';
 import { Tooltip } from '@platform/ui/Tooltip';
-import {
-  ArrowUpLeftIcon,
-  EyeIcon,
-  EyeOffIcon,
-  HistoryIcon,
-  ImageUpIcon,
-  PencilSparklesIcon,
-  PlusIcon,
-  TrashIcon,
-} from 'lucide-react';
+import { ArrowUpLeftIcon, HistoryIcon, ImageUpIcon, PencilSparklesIcon, PlusIcon, TrashIcon } from 'lucide-react';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -148,6 +139,8 @@ export interface PromptTemplateState {
   onViewModeChange?: (viewMode: boolean) => void;
   /** Writes already-merged text into the authored field and drops the template. */
   onFlatten: (prompt: string) => void;
+  /** Flattens the prompt as it reads now, so the template's text becomes the user's to edit. */
+  onMerge: () => void;
   /** Whether a template draft handed over from the gallery opens here (Generate's field, not Upscale's). */
   takesPendingDraft: boolean;
 }
@@ -197,8 +190,19 @@ export const PositivePromptActions = ({
   template,
 }: PositivePromptActionsProps) => {
   return (
-    <HStack gap="0.5">
-      <PromptTemplateControls showSyntaxHighlighting={showSyntaxHighlighting} template={template} />
+    <HStack gap="0.5" minW="0">
+      {template.onApply ? (
+        <PromptTemplatesButton
+          activeTemplate={template.active}
+          isViewMode={template.isViewMode}
+          promptEditor={promptEditor}
+          showSyntaxHighlighting={showSyntaxHighlighting}
+          takesPendingDraft={template.takesPendingDraft}
+          onApply={template.onApply}
+          onMerge={template.onMerge}
+          onViewModeChange={template.onViewModeChange}
+        />
+      ) : null}
       {dynamicPrompts ? (
         <DynamicPromptsButton
           batchCount={batchCount}
@@ -238,57 +242,12 @@ export const PositivePromptActions = ({
   );
 };
 
-const PromptTemplateControls = ({
-  showSyntaxHighlighting,
-  template,
-}: {
-  showSyntaxHighlighting: boolean;
-  isDisabled = false,
-  template: PromptTemplateState;
-}) => (
-  <>
-  isDisabled?: boolean;
-    {template.onApply ? (
-      <PromptTemplatesButton
-        activeTemplate={template.active}
-        showSyntaxHighlighting={showSyntaxHighlighting}
-        takesPendingDraft={template.takesPendingDraft}
-        onApply={template.onApply}
-      />
-    ) : null}
-    {template.active && template.onViewModeChange ? (
-      <TemplateViewModeButton isViewMode={template.isViewMode} onChange={template.onViewModeChange} />
-    ) : null}
-  </>
-);
-
-const TemplateViewModeButton = ({
-  isViewMode,
-  onChange,
-}: {
-  isViewMode: boolean;
-        disabled={isDisabled}
-  onChange: (viewMode: boolean) => void;
-}) => {
-  const { t } = useTranslation();
-  const handleClick = useCallback(() => onChange(!isViewMode), [isViewMode, onChange]);
-  const label = isViewMode
-    ? t('widgets.generate.promptTemplates.editAuthored')
-    : t('widgets.generate.promptTemplates.viewMerged');
-
-  return (
-    <Tooltip content={label}>
-      <IconButton aria-label={label} aria-pressed={isViewMode} size="sm" variant="ghost" onClick={handleClick}>
-        {isViewMode ? <EyeOffIcon /> : <EyeIcon />}
-      </IconButton>
-    </Tooltip>
-  );
-};
-
 export const AddPromptTriggerButton = ({
+  isDisabled = false,
   isOpen,
   onOpenPromptTriggerPicker,
 }: {
+  isDisabled?: boolean;
   isOpen: boolean;
   onOpenPromptTriggerPicker: (anchorElement: HTMLElement) => void;
 }) => {
@@ -308,6 +267,7 @@ export const AddPromptTriggerButton = ({
       <IconButton
         aria-expanded={isOpen}
         aria-label={t('widgets.generate.addPromptTrigger')}
+        disabled={isDisabled}
         size="sm"
         variant="ghost"
         onClick={handleClick}
