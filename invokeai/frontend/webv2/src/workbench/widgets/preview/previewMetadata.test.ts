@@ -366,7 +366,7 @@ const ROW_OF: Readonly<Record<string, string>> = {
   negative_prompt: 'negativePrompt',
   positive_prompt: 'positivePrompt',
 };
-/** Keys whose values are a list: one row per entry, none for an empty list. */
+/** Keys whose values are a list: one grouped row under the key, none for an empty list. */
 const LISTS = new Set(['control_layers', 'loras', 'ref_images', 'regions']);
 
 describe('image record keys', () => {
@@ -391,7 +391,7 @@ describe('image record keys', () => {
         shownKeys.add(key);
 
         const isShown = LISTS.has(key)
-          ? Array.isArray(value) && (value.length === 0 || [...rows].some((row) => row.startsWith(`${key}-`)))
+          ? Array.isArray(value) && (value.length === 0 || rows.has(key))
           : rows.has(ROW_OF[key] ?? key);
 
         if (!isShown && !NOT_ROWS[key]) {
