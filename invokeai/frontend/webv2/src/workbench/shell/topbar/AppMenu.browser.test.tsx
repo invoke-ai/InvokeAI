@@ -146,7 +146,12 @@ describe('AppMenu', () => {
     const values = menuItems().map((item) => item.dataset.value);
     expect(values.slice(values.indexOf('widgets') + 1)).toEqual(['whats-new', 'documentation', 'discord']);
     expect(values).not.toContain('sign-out');
-    expect(values).not.toContain('users');
+    // Same order as the Launchpad rail; Users only where an admin can manage accounts.
+    expect(values.slice(values.indexOf('projects'), values.indexOf('widgets') + 1)).toEqual(
+      multiuser
+        ? ['projects', 'models', 'nodes', 'queue', 'fonts', 'users', 'widgets']
+        : ['projects', 'models', 'nodes', 'queue', 'fonts', 'widgets']
+    );
     expect(document.querySelector('[role="menu"]')?.textContent).not.toContain('ada@example.com');
   });
 });

@@ -31,6 +31,7 @@ import {
   SearchIcon,
   SettingsIcon,
   TypeIcon,
+  UsersIcon,
 } from 'lucide-react';
 import { useCallback, useRef, useState, type ComponentType, type ElementType } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -44,7 +45,7 @@ const loadDonationMenuItem = () => import('@workbench/shell/DonationMenuItem');
 
 export const AppMenu = () => {
   const { t } = useTranslation();
-  const { canManageModels, canManageNodes } = useCapabilities();
+  const { canManageModels, canManageNodes, canManageUsers } = useCapabilities();
   const navigate = useNavigate();
   const projectId = useActiveProjectId();
   const openWorkbenchWidget = useOpenWorkbenchWidget();
@@ -64,6 +65,9 @@ export const AppMenu = () => {
   }, [navigate]);
   const openFonts = useCallback(() => {
     void navigate({ to: '/fonts' });
+  }, [navigate]);
+  const openUsers = useCallback(() => {
+    void navigate({ to: '/users' });
   }, [navigate]);
   const openQueue = useCallback(() => openWorkbenchWidget('queue'), [openWorkbenchWidget]);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -143,19 +147,15 @@ export const AppMenu = () => {
               {canManageModels ? (
                 <Menu.Item value="models" onClick={openModels}>
                   <Icon as={BoxIcon} boxSize="3.5" />
-                  <Menu.ItemText>{t('models.manager')}</Menu.ItemText>
+                  <Menu.ItemText>{t('launchpad.sections.models')}</Menu.ItemText>
                 </Menu.Item>
               ) : null}
               {canManageNodes ? (
                 <Menu.Item value="nodes" onClick={openNodes}>
                   <Icon as={BlocksIcon} boxSize="3.5" />
-                  <Menu.ItemText>{t('nodes.manager')}</Menu.ItemText>
+                  <Menu.ItemText>{t('launchpad.sections.nodes')}</Menu.ItemText>
                 </Menu.Item>
               ) : null}
-              <Menu.Item value="fonts" onClick={openFonts}>
-                <Icon as={TypeIcon} boxSize="3.5" />
-                <Menu.ItemText>{t('launchpad.sections.fonts')}</Menu.ItemText>
-              </Menu.Item>
               <Menu.Item value="queue" onClick={openQueue}>
                 <Icon as={ListOrderedIcon} boxSize="3.5" />
                 <Menu.ItemText>{t('widgets.labels.queue')}</Menu.ItemText>
@@ -165,6 +165,16 @@ export const AppMenu = () => {
                   </Badge>
                 ) : null}
               </Menu.Item>
+              <Menu.Item value="fonts" onClick={openFonts}>
+                <Icon as={TypeIcon} boxSize="3.5" />
+                <Menu.ItemText>{t('launchpad.sections.fonts')}</Menu.ItemText>
+              </Menu.Item>
+              {canManageUsers ? (
+                <Menu.Item value="users" onClick={openUsers}>
+                  <Icon as={UsersIcon} boxSize="3.5" />
+                  <Menu.ItemText>{t('launchpad.sections.users')}</Menu.ItemText>
+                </Menu.Item>
+              ) : null}
               <Menu.Item value="widgets" onClick={openWidgets}>
                 <Icon as={LayoutGridIcon} boxSize="3.5" />
                 <Menu.ItemText>{t('shell.widgets.menuItem')}</Menu.ItemText>
