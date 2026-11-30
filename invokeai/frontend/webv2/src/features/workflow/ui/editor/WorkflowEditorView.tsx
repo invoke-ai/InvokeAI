@@ -69,6 +69,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { WorkflowImageExportView } from './WorkflowImageExportView';
 
+import { BoxEdgeSelection } from './BoxEdgeSelection';
 import {
   buildDuplicateElements,
   buildPasteElements,
@@ -452,9 +453,11 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     isOverEditor: false,
   });
 
-  const selectNodes = useCallback(
-    (nodeIds: string[]) => {
+  /** Selects exactly `nodeIds`; edges keep their selection unless `edgeIds` replaces it. */
+  const selectElements = useCallback(
+    (nodeIds: string[], edgeIds?: readonly string[]) => {
       const selectedNodeIdSet = new Set(nodeIds);
+      const selectedEdgeIdSet = edgeIds ? new Set(withCollapsedEdgeSiblings(projectGraph, edgeIds)) : null;
 
       setFlowModel((current) => {
         if (!current) {
@@ -462,17 +465,24 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
         }
 
         const index = createWorkflowGraphIndex(projectGraph.nodes, projectGraph.edges);
+        const edges = toFlowEdges(
+          projectGraph,
+          current.edges,
+          edgeType,
+          selectedNodeIdSet,
+          invocationTemplates,
+          reduceMotion,
+          index
+        );
 
         return {
-          edges: toFlowEdges(
-            projectGraph,
-            current.edges,
-            edgeType,
-            selectedNodeIdSet,
-            invocationTemplates,
-            reduceMotion,
-            index
-          ),
+          edges: selectedEdgeIdSet
+            ? edges.map((edge) =>
+                (edge.selected ?? false) === selectedEdgeIdSet.has(edge.id)
+                  ? edge
+                  : { ...edge, selected: selectedEdgeIdSet.has(edge.id) }
+              )
+            : edges,
           nodes: withNodeSelection(current.nodes, selectedNodeIdSet),
         };
       });
@@ -484,7 +494,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
   const { lassoHandlers, lassoOverlay } = useLasso({
     enabled: tool === 'lasso',
     flowInstance,
-    onSelect: selectNodes,
+    onSelect: selectElements,
   });
   const eraseElements = useCallback(
     ({ edgeIds, nodeIds }: { edgeIds: string[]; nodeIds: string[] }) => {
@@ -777,7 +787,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
   );
 
   const selectAll = () => {
-    selectNodes(projectGraph.nodes.map((node) => node.id));
+    selectElements(projectGraph.nodes.map((node) => node.id));
   };
 
   const deleteSelection = () => {
@@ -1459,6 +1469,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           variant={BackgroundVariant.Dots}
         />
         <LoopBodyBoundaryOverlay edges={projectGraph.edges} nodes={projectGraph.nodes} />
+        <BoxEdgeSelection />
         <EditorToolbar
           arrangeScope={arrangeScope}
           nodeOpacity={nodeOpacity}
@@ -1495,7 +1506,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           isLargeGraph={isLargeGraph}
           projectId={projectId}
           reduceMotion={reduceMotion}
-          selectNodes={selectNodes}
+          selectNodes={selectElements}
           workflowId={workflowId}
         />
       ) : null}
