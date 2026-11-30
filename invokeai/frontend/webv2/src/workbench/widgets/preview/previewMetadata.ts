@@ -424,20 +424,24 @@ export const parsePreviewMetadata = (
       }
     }
     const items = layers.map(({ key, value }) => ({ key, value }));
-    const shownCollapsed = layers
-      .filter((layer) => layer.hasSettings)
+    const withSettings = layers.filter((layer) => layer.hasSettings);
+    const shownCollapsed = (withSettings.length > 0 ? withSettings : layers)
       .slice(0, CANVAS_COLLAPSED_COUNT)
       .map(({ key, value }) => ({ key, value }));
     const overflow = Math.max(0, leaves - ITEM_CAP);
+    // One type covering every layer would only repeat the total.
+    const isSingleType = typeCounts.size === 1 && typeCounts.values().next().value === leaves;
     entries.push({
       key: 'canvas_layers',
       label: canvasLabel,
       count: items.length + overflow,
       items,
-      ...collapsed(shownCollapsed.length < items.length || overflow > 0, shownCollapsed),
+      ...collapsed(items.length > GROUP_FULL_MAX || overflow > 0, shownCollapsed),
       summary: [
         t('widgets.preview.metadataLayerCount', { count: leaves }),
-        ...Array.from(typeCounts, ([type, count]) => t('widgets.preview.metadataLayerTypeCount', { count, type })),
+        ...(isSingleType
+          ? []
+          : Array.from(typeCounts, ([type, count]) => t('widgets.preview.metadataLayerTypeCount', { count, type }))),
       ].join(' · '),
       ...truncation(overflow),
     });

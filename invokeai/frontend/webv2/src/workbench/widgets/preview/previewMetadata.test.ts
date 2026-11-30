@@ -208,7 +208,7 @@ it('shows useful controls, authored layers, adapters and family settings with ra
   ]);
   expect(group(entries, 'canvas_layers')).toMatchObject({
     label: 'Canvas layers',
-    summary: '1 layer · 1 control',
+    summary: '1 layer',
     items: [{ value: 'My edges · control · Edges · Weight 0.75' }],
   });
   expect(group(entries, 'canvas_layers')).not.toHaveProperty('collapsedItems');
@@ -271,10 +271,10 @@ it.each(['array', 'entities'] as const)(
       ],
     });
     expect(group(parsed, 'canvas_layers')).toMatchObject({
-      summary: '1 layer · 1 raster',
+      summary: '1 layer',
       items: [{ value: 'Authored raster · raster' }],
-      collapsedItems: [],
     });
+    expect(group(parsed, 'canvas_layers')).not.toHaveProperty('collapsedItems');
     for (const ref_images of [
       [],
       [
@@ -292,7 +292,7 @@ it.each(['array', 'entities'] as const)(
       const modern = parsePreviewMetadata({ ...metadata, ref_images }, image);
       expect(JSON.stringify(modern)).not.toMatch(/Historical style|Duplicate alias/);
       expect(group(modern, 'ref_images')?.items ?? []).toHaveLength(ref_images.length);
-      expect(group(modern, 'canvas_layers')?.summary).toBe('1 layer · 1 raster');
+      expect(group(modern, 'canvas_layers')?.summary).toBe('1 layer');
     }
   }
 );
@@ -378,4 +378,26 @@ it('summarizes Canvas layers by type and leads the collapsed view with layers th
     'Logo · custom shape',
   ]);
   expect(new Set(layers?.items.map((item) => item.key)).size).toBe(8);
+});
+
+it('collapses Canvas layers by the group rule, falling back to the first layers when none carry settings', () => {
+  const plain = (count: number) =>
+    group(
+      parsePreviewMetadata(
+        {
+          canvas_v3_metadata: {
+            document: {
+              stacks: {
+                raster: Array.from({ length: count }, (_, index) => ({ type: 'raster', name: `Layer ${index + 1}` })),
+              },
+            },
+          },
+        },
+        image
+      ),
+      'canvas_layers'
+    );
+  expect(plain(5)?.summary).toBe('5 layers');
+  expect(plain(5)).not.toHaveProperty('collapsedItems');
+  expect(itemValues(plain(6)?.collapsedItems)).toEqual(['Layer 1 · raster', 'Layer 2 · raster', 'Layer 3 · raster']);
 });
