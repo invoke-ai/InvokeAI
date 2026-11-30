@@ -471,6 +471,34 @@ def _indirectly_connected_sibling_if_graph() -> Graph:
     return graph
 
 
+@pytest.mark.parametrize("force_compatibility_scheduler", [False, True])
+def test_if_on_unselected_branch_of_literal_if_is_pruned(force_compatibility_scheduler: bool) -> None:
+    graph = Graph()
+    graph.add_node(BooleanInvocation(id="first_condition", value=True))
+    graph.add_node(AddInvocation(id="first_true", a=1, b=1))
+    graph.add_node(AddInvocation(id="first_false", a=2, b=2))
+    graph.add_node(IfInvocation(id="first_if"))
+    graph.add_node(AnyTypeTestInvocation(id="first_sink"))
+    graph.add_node(AnyTypeTestInvocation(id="second_true", value="selected"))
+    graph.add_node(IfInvocation(id="second_if", condition=True))
+    graph.add_node(AnyTypeTestInvocation(id="sink"))
+    graph.add_edge(create_edge("first_condition", "value", "first_if", "condition"))
+    graph.add_edge(create_edge("first_true", "value", "first_if", "true_input"))
+    graph.add_edge(create_edge("first_false", "value", "first_if", "false_input"))
+    graph.add_edge(create_edge("first_if", "value", "second_if", "false_input"))
+    graph.add_edge(create_edge("first_if", "value", "first_sink", "value"))
+    graph.add_edge(create_edge("second_true", "value", "second_if", "true_input"))
+    graph.add_edge(create_edge("second_if", "value", "sink", "value"))
+
+    state = GraphExecutionState(graph=graph)
+    trace, state = _run_graph(state, force_compatibility_scheduler=force_compatibility_scheduler)
+
+    assert state.is_complete(), trace
+    assert "second_true" in trace
+    assert "second_if" in trace
+    assert "sink" in trace
+
+
 def _flat_for_graph(
     *,
     with_after: bool = False,

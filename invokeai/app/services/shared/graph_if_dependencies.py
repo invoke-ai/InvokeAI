@@ -86,7 +86,7 @@ def _get_if_topological_order(analysis: _IfGraphAnalysis) -> Optional[tuple[str,
 
 
 def _get_connected_if_ids(analysis: _IfGraphAnalysis) -> frozenset[str]:
-    """Return If nodes connected through any directed path to another If node."""
+    """Return If nodes whose output can affect another If's gate or selected input."""
     if analysis.connected_if_ids is not None:
         return analysis.connected_if_ids
 
@@ -96,15 +96,26 @@ def _get_connected_if_ids(analysis: _IfGraphAnalysis) -> frozenset[str]:
         return analysis.connected_if_ids
 
     graph = analysis.source_graph
-    if_ids = set(analysis.if_node_ids)
     connected: set[str] = set()
-    for nodes, adjacent in ((order, graph.successors), (reversed(order), graph.predecessors)):
-        reached: set[str] = set()
-        for node_id in nodes:
-            if node_id in if_ids and node_id in reached:
-                connected.add(node_id)
-            if node_id in if_ids or node_id in reached:
-                reached.update(adjacent(node_id))
+    for source_id in analysis.if_node_ids:
+        for target_id in analysis.if_node_ids:
+            if source_id == target_id or not nx.has_path(graph, source_id, target_id):
+                continue
+            target = analysis.nodes_by_id[target_id]
+            connected.add(source_id)
+            selected_field = None
+            if isinstance(target, IfInvocation) and not any(
+                edge.destination.field == "condition" for edge in analysis.input_edges.get(target_id, ())
+            ):
+                selected_field = "true_input" if target.condition else "false_input"
+            target_edges = analysis.input_edges.get(target_id, ())
+            affects_target = any(
+                edge.destination.field in {"condition", selected_field}
+                and nx.has_path(graph, source_id, edge.source.node_id)
+                for edge in target_edges
+            )
+            if affects_target:
+                connected.add(target_id)
     analysis.connected_if_ids = frozenset(connected)
     return analysis.connected_if_ids
 
