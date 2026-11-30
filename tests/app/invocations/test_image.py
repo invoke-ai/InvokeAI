@@ -563,35 +563,120 @@ def _invoke_channel_node(node: ImageChannelOffsetInvocation | ImageChannelMultip
     return context.images.save.call_args.kwargs["image"]
 
 
-def _lab_a_star(image: Image.Image) -> list[int]:
-    # PIL stores a* as a signed byte.
-    return numpy.asarray(image.convert("RGB").convert("LAB"))[0, :, 1].view(numpy.int8).tolist()
+def _pil_lab_channel(image: Image.Image, channel_number: int) -> list[int]:
+    # Measured with PIL, independent of the node's conversion. PIL stores a* and b* as signed bytes.
+    channel = numpy.asarray(image.convert("RGB").convert("LAB"))[0, :, channel_number]
+    return (channel if channel_number == 0 else channel.view(numpy.int8)).tolist()
 
 
-def test_channel_multiply_scales_lab_a_toward_neutral_for_negative_values() -> None:
-    # Green has a negative a*, magenta a positive one.
+@pytest.mark.parametrize(
+    ("channel", "channel_number", "negative_color", "positive_color"),
+    [
+        ("A (LAB)", 1, (0, 160, 0), (200, 0, 200)),  # green / magenta
+        ("B (LAB)", 2, (40, 60, 200), (220, 200, 0)),  # blue / yellow
+    ],
+)
+def test_channel_multiply_scales_signed_lab_channel_toward_neutral(
+    channel: str,
+    channel_number: int,
+    negative_color: tuple[int, int, int],
+    positive_color: tuple[int, int, int],
+) -> None:
     input_image = Image.new("RGBA", (2, 1))
-    input_image.putdata([(0, 160, 0, 255), (200, 0, 200, 255)])
-    green_a, magenta_a = _lab_a_star(input_image)
-    assert green_a < -40 and magenta_a > 40
+    input_image.putdata([(*negative_color, 255), (*positive_color, 255)])
+    negative_value, positive_value = _pil_lab_channel(input_image, channel_number)
+    assert negative_value < -40 and positive_value > 40
 
-    node = ImageChannelMultiplyInvocation(image=ImageField(image_name="in"), channel="A (LAB)", scale=0.5)
+    node = ImageChannelMultiplyInvocation(image=ImageField(image_name="in"), channel=channel, scale=0.5)
     saved_image = _invoke_channel_node(node, input_image)
 
-    out_green_a, out_magenta_a = _lab_a_star(saved_image)
-    assert green_a < out_green_a < 0
-    assert 0 < out_magenta_a < magenta_a
-    red, green, _blue = saved_image.convert("RGB").getpixel((0, 0))
-    assert green > red
+    out_negative, out_positive = _pil_lab_channel(saved_image, channel_number)
+    assert negative_value < out_negative < 0
+    assert 0 < out_positive < positive_value
+    assert abs(out_negative - negative_value / 2) <= 6
+    assert abs(out_positive - positive_value / 2) <= 6
 
 
-def test_channel_offset_moves_neutral_lab_a_below_zero() -> None:
+@pytest.mark.parametrize(("channel", "channel_number"), [("A (LAB)", 1), ("B (LAB)", 2)])
+@pytest.mark.parametrize("offset", [-20, 20])
+def test_channel_offset_moves_neutral_signed_lab_channel_both_ways(
+    channel: str, channel_number: int, offset: int
+) -> None:
     input_image = Image.new("RGBA", (1, 1), (128, 128, 128, 255))
-    assert _lab_a_star(input_image) == [0]
+    assert _pil_lab_channel(input_image, channel_number) == [0]
 
-    node = ImageChannelOffsetInvocation(image=ImageField(image_name="in"), channel="A (LAB)", offset=-20)
+    node = ImageChannelOffsetInvocation(image=ImageField(image_name="in"), channel=channel, offset=offset)
     saved_image = _invoke_channel_node(node, input_image)
 
-    assert -24 <= _lab_a_star(saved_image)[0] <= -16
-    red, green, _blue = saved_image.convert("RGB").getpixel((0, 0))
-    assert green > red
+    assert abs(_pil_lab_channel(saved_image, channel_number)[0] - offset) <= 2
+
+
+@pytest.mark.parametrize("channel", ["Luminosity (LAB)", "A (LAB)", "B (LAB)"])
+def test_channel_nodes_leave_pixels_unchanged_for_neutral_lab_edits(channel: str) -> None:
+    rng = numpy.random.default_rng(0)
+    input_image = Image.fromarray(rng.integers(0, 256, size=(16, 16, 4), dtype=numpy.uint8), mode="RGBA")
+
+    offset_node = ImageChannelOffsetInvocation(image=ImageField(image_name="in"), channel=channel, offset=0)
+    multiply_node = ImageChannelMultiplyInvocation(image=ImageField(image_name="in"), channel=channel, scale=1.0)
+
+    for node in (offset_node, multiply_node):
+        saved_image = _invoke_channel_node(node, input_image)
+        assert numpy.array_equal(numpy.asarray(saved_image), numpy.asarray(input_image))
+
+
+@pytest.mark.parametrize(
+    ("channel", "channel_number", "color"),
+    [("A (LAB)", 1, (0, 160, 0)), ("B (LAB)", 2, (40, 60, 200))],  # green has a* < 0, blue has b* < 0
+)
+def test_channel_nodes_clip_signed_lab_channel_at_its_range(
+    channel: str, channel_number: int, color: tuple[int, int, int]
+) -> None:
+    # A large scale and the largest negative offset both push the channel past -128 and must stop at the same limit.
+    input_image = Image.new("RGBA", (1, 1), (*color, 255))
+    assert _pil_lab_channel(input_image, channel_number)[0] < -40
+
+    multiplied = _invoke_channel_node(
+        ImageChannelMultiplyInvocation(image=ImageField(image_name="in"), channel=channel, scale=50.0), input_image
+    )
+    offset = _invoke_channel_node(
+        ImageChannelOffsetInvocation(image=ImageField(image_name="in"), channel=channel, offset=-255), input_image
+    )
+
+    assert numpy.array_equal(numpy.asarray(multiplied), numpy.asarray(offset))
+    assert not numpy.array_equal(numpy.asarray(multiplied), numpy.asarray(input_image))
+
+
+def test_channel_nodes_clip_and_invert_luminosity_in_its_range() -> None:
+    gray = Image.new("RGBA", (1, 1), (128, 128, 128, 255))
+    black = Image.new("RGBA", (1, 1), (0, 0, 0, 255))
+
+    brightened = _invoke_channel_node(
+        ImageChannelOffsetInvocation(image=ImageField(image_name="in"), channel="Luminosity (LAB)", offset=255), gray
+    )
+    darkened = _invoke_channel_node(
+        ImageChannelOffsetInvocation(image=ImageField(image_name="in"), channel="Luminosity (LAB)", offset=-255), gray
+    )
+    inverted = _invoke_channel_node(
+        ImageChannelMultiplyInvocation(
+            image=ImageField(image_name="in"), channel="Luminosity (LAB)", scale=1.0, invert_channel=True
+        ),
+        black,
+    )
+
+    assert brightened.getpixel((0, 0)) == (255, 255, 255, 255)
+    assert darkened.getpixel((0, 0)) == (0, 0, 0, 255)
+    assert inverted.getpixel((0, 0)) == (255, 255, 255, 255)
+
+
+@pytest.mark.parametrize("channel", ["Luminosity (LAB)", "A (LAB)", "B (LAB)"])
+def test_channel_nodes_keep_alpha_for_lab_channels(channel: str) -> None:
+    input_image = Image.new("RGBA", (4, 1))
+    input_image.putdata([(0, 160, 0, 0), (200, 0, 200, 64), (40, 60, 200, 191), (128, 128, 128, 255)])
+
+    offset_node = ImageChannelOffsetInvocation(image=ImageField(image_name="in"), channel=channel, offset=-30)
+    multiply_node = ImageChannelMultiplyInvocation(image=ImageField(image_name="in"), channel=channel, scale=0.5)
+
+    for node in (offset_node, multiply_node):
+        saved_image = _invoke_channel_node(node, input_image)
+        assert saved_image.mode == "RGBA"
+        assert numpy.asarray(saved_image.getchannel("A")).tolist() == [[0, 64, 191, 255]]
