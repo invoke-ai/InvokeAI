@@ -420,6 +420,10 @@ class ModelLoadService(ModelLoadServiceBase):
             # sized here, a large file would evict idle models that the smaller built model never
             # needed room for (and would still evict when construction then fails), so cap eviction
             # stays in put(), sized by the model that was actually built.
+            # The estimate charges the whole file even to loaders that read only part of it (for
+            # example, a LoRA loader that selects its tensors from a larger checkpoint). That
+            # over-estimate is accepted as conservative: it only risks refusing an integrated-CUDA
+            # load early, never over-committing host memory.
             path_bytes = _estimate_path_size(model_path)
             require_ram_headroom(ram_cache.make_room(0, host_bytes_needed=path_bytes), path_bytes)
             raw_model = loader(model_path)
