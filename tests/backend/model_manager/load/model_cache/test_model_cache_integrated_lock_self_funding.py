@@ -22,6 +22,10 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import MB, Mode
 from invokeai.backend.util.devices import TorchDevice
 from tests.backend.model_manager.load.model_cache.cached_model.utils import DummyModule
 
+# The tests drive real device tensors through the real move code, so they need a CUDA device; on
+# driver-less boxes the cache itself cannot be constructed.
+pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="Requires CUDA.")
+
 
 @pytest.fixture
 def mock_logger():
