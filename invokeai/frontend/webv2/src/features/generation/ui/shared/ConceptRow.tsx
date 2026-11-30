@@ -4,7 +4,7 @@ import type { GenerateLora } from '@features/generation/core/types';
 import type { MouseEvent, ReactNode } from 'react';
 
 import { Avatar, Badge, Box, Flex, Icon, Menu, Portal, VisuallyHidden } from '@chakra-ui/react';
-import { findTriggerPhrase, normalizeTriggerPhrases } from '@features/generation/core/prompt/loraTriggers';
+import { findTriggerPhrase, normalizeTriggerPhrases } from '@features/generation/core/prompt/highlight';
 import {
   DEFAULT_LORA_WEIGHT_CONFIG,
   getDefaultLoraWeight,

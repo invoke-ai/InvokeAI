@@ -5,7 +5,7 @@ import type { ChangeEvent, KeyboardEvent } from 'react';
 
 import { Box, Text } from '@chakra-ui/react';
 import { supportsPromptAttentionSyntax } from '@features/generation/core/prompt/compel';
-import { getLoraTriggerPhrases } from '@features/generation/core/prompt/loraTriggers';
+import { getLoraTriggerPhrases } from '@features/generation/core/prompt/highlight';
 import { getEffectivePositivePrompt, getPositivePromptTemplateChunks } from '@features/generation/core/promptTemplates';
 import { isLoraCompatibleWithModel, syncGenerateLorasWithModels } from '@features/generation/core/settings';
 import { useRegisterGenerateDraftFlusher } from '@features/generation/ui/generateDraftRegistry';

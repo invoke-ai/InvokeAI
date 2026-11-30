@@ -1,4 +1,4 @@
-import type { LoraTriggerPhrase } from '@features/generation/core/prompt/loraTriggers';
+import type { LoraTriggerPhrase } from '@features/generation/core/prompt/highlight';
 import type { ResizableTextareaProps } from '@platform/ui';
 import type { Ref, UIEvent } from 'react';
 
