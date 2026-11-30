@@ -9608,6 +9608,20 @@ def test_fresh_flat_if_records_dependencies_without_author_graph_branch_analysis
     assert state.is_complete()
 
 
+def _assert_independent_if_branches(state: GraphExecutionState, trace: list[str], conditions: dict[str, bool]) -> None:
+    assert set(state.source_prepared_mapping) == set(state.graph.nodes)
+    for prefix, condition in conditions.items():
+        for branch, selected in (("true", condition), ("false", not condition)):
+            source_id = f"{prefix}_{branch}"
+            assert trace.count(source_id) == int(selected)
+            prepared = state.source_prepared_mapping[source_id]
+            assert len(prepared.intersection(state.results)) == int(selected)
+            for exec_id in prepared:
+                assert {
+                    (dep.owner_id, dep.branch, dep.frame) for dep in state._if_activation_dependencies_by_exec[exec_id]
+                } == {(f"{prefix}_if", f"{branch}_input", ())}
+
+
 @pytest.mark.parametrize(
     ("first_condition", "second_condition"),
     [(True, True), (True, False), (False, True), (False, False)],
@@ -9631,39 +9645,12 @@ def test_fresh_sibling_ifs_preserve_owner_local_selection_and_scheduler_parity(
         trace, state = _run_graph(state, force_compatibility_scheduler=force_compatibility_scheduler)
         runs.append((trace, state))
 
-        expected_sources = {
-            "first_condition",
-            "second_condition",
-            "first_if",
-            "second_if",
-            "first_sink",
-            "second_sink",
-        }
-        expected_sources.add("first_true" if first_condition else "first_false")
-        expected_sources.add("second_true" if second_condition else "second_false")
-        expected_sources.update({"first_true", "first_false", "second_true", "second_false"})
-        assert set(state.source_prepared_mapping) == expected_sources
-        assert {"first_true", "first_false", "second_true", "second_false"} <= set(trace)
+        _assert_independent_if_branches(state, trace, {"first": first_condition, "second": second_condition})
         first_sink_id = next(iter(state.source_prepared_mapping["first_sink"]))
         second_sink_id = next(iter(state.source_prepared_mapping["second_sink"]))
         assert state.results[first_sink_id].value == (103 if first_condition else 111)
         assert state.results[second_sink_id].value == (204 if second_condition else 221)
 
-        dependencies_by_source = {
-            source_id: {
-                (dependency.owner_id, dependency.branch, dependency.frame)
-                for execution_id, source_id_value in state.prepared_source_mapping.items()
-                if source_id_value == source_id
-                for dependency in state._if_activation_dependencies_by_exec.get(execution_id, ())
-            }
-            for source_id in ("first_true", "first_false", "second_true", "second_false")
-        }
-        assert dependencies_by_source == {
-            "first_true": {("first_if", "true_input", ())},
-            "first_false": {("first_if", "false_input", ())},
-            "second_true": {("second_if", "true_input", ())},
-            "second_false": {("second_if", "false_input", ())},
-        }
         assert state.is_complete()
 
     assert runs[0][0] == runs[1][0]
@@ -9734,6 +9721,28 @@ def test_fresh_sibling_ifs_shared_ancestor_executes_once(
     assert state.is_complete()
 
 
+@pytest.mark.parametrize("force_compatibility_scheduler", [False, True])
+@pytest.mark.parametrize("first_condition,second_condition", [(True, False), (False, True), (False, False)])
+def test_independent_ifs_prune_private_leaves_with_shared_ancestor(
+    force_compatibility_scheduler: bool, first_condition: bool, second_condition: bool
+) -> None:
+    state = GraphExecutionState(
+        graph=_sibling_if_graph(
+            first_condition=first_condition,
+            second_condition=second_condition,
+            with_shared_ancestor=True,
+        )
+    )
+    trace, state = _run_graph(state, force_compatibility_scheduler=force_compatibility_scheduler)
+
+    assert trace.count("shared") == 1
+    assert trace.count("first_true") == int(first_condition)
+    assert trace.count("first_false") == int(not first_condition)
+    assert trace.count("second_true") == int(second_condition)
+    assert trace.count("second_false") == int(not second_condition)
+    assert state.is_complete()
+
+
 @pytest.mark.parametrize(
     ("first_condition", "second_condition", "third_condition"),
     [
@@ -9771,39 +9780,9 @@ def test_fresh_three_sibling_ifs_run_owner_local_branches_and_match_compatibilit
         trace, state = _run_graph(state, force_compatibility_scheduler=force_compatibility_scheduler)
         runs.append((trace, state))
 
-        branch_sources = {"first_true", "first_false", "second_true", "second_false", "third_true", "third_false"}
-        expected_sources = {
-            "first_condition",
-            "second_condition",
-            "third_condition",
-            "first_if",
-            "second_if",
-            "third_if",
-            "first_sink",
-            "second_sink",
-            "third_sink",
-            *branch_sources,
-        }
-        assert set(state.source_prepared_mapping) == expected_sources
-        assert branch_sources <= set(trace)
-
-        dependencies_by_source = {
-            source_id: {
-                (dependency.owner_id, dependency.branch, dependency.frame)
-                for execution_id, source_id_value in state.prepared_source_mapping.items()
-                if source_id_value == source_id
-                for dependency in state._if_activation_dependencies_by_exec.get(execution_id, ())
-            }
-            for source_id in branch_sources
-        }
-        assert dependencies_by_source == {
-            "first_true": {("first_if", "true_input", ())},
-            "first_false": {("first_if", "false_input", ())},
-            "second_true": {("second_if", "true_input", ())},
-            "second_false": {("second_if", "false_input", ())},
-            "third_true": {("third_if", "true_input", ())},
-            "third_false": {("third_if", "false_input", ())},
-        }
+        _assert_independent_if_branches(
+            state, trace, {"first": first_condition, "second": second_condition, "third": third_condition}
+        )
         first_sink_id = next(iter(state.source_prepared_mapping["first_sink"]))
         second_sink_id = next(iter(state.source_prepared_mapping["second_sink"]))
         third_sink_id = next(iter(state.source_prepared_mapping["third_sink"]))
@@ -9887,18 +9866,17 @@ def test_fresh_four_sibling_ifs_match_compatibility_for_all_polarities(
         assert state._can_use_fresh_flat_if_activation()
         trace, state = _run_graph(state, force_compatibility_scheduler=force_compatibility_scheduler)
         runs.append((trace, state))
-        branch_sources = {
-            "first_true",
-            "first_false",
-            "second_true",
-            "second_false",
-            "third_true",
-            "third_false",
-            "fourth_true",
-            "fourth_false",
-        }
         assert state.is_complete()
-        assert branch_sources <= set(trace)
+        _assert_independent_if_branches(
+            state,
+            trace,
+            {
+                "first": first_condition,
+                "second": second_condition,
+                "third": third_condition,
+                "fourth": fourth_condition,
+            },
+        )
         for sink_id, expected in (
             ("first_sink", 103 if first_condition else 111),
             ("second_sink", 204 if second_condition else 221),

@@ -34,6 +34,7 @@ class _IfGraphAnalysis:
     lazy_if_candidates: dict[str, bool] = field(default_factory=dict)
     activation_owner_order: Optional[tuple[tuple[str, str], ...]] = None
     activation_owner_masks_by_source: Optional[dict[str, int]] = None
+    connected_if_ids: Optional[frozenset[str]] = None
 
 
 def _get_if_graph_analysis(state: "GraphExecutionState") -> _IfGraphAnalysis:
@@ -82,6 +83,30 @@ def _get_if_topological_order(analysis: _IfGraphAnalysis) -> Optional[tuple[str,
         else:
             analysis.is_dag = True
     return analysis.topological_order
+
+
+def _get_connected_if_ids(analysis: _IfGraphAnalysis) -> frozenset[str]:
+    """Return If nodes connected through any directed path to another If node."""
+    if analysis.connected_if_ids is not None:
+        return analysis.connected_if_ids
+
+    order = _get_if_topological_order(analysis)
+    if order is None or len(analysis.if_node_ids) < 2:
+        analysis.connected_if_ids = frozenset()
+        return analysis.connected_if_ids
+
+    graph = analysis.source_graph
+    if_ids = set(analysis.if_node_ids)
+    connected: set[str] = set()
+    for nodes, adjacent in ((order, graph.successors), (reversed(order), graph.predecessors)):
+        reached: set[str] = set()
+        for node_id in nodes:
+            if node_id in if_ids and node_id in reached:
+                connected.add(node_id)
+            if node_id in if_ids or node_id in reached:
+                reached.update(adjacent(node_id))
+    analysis.connected_if_ids = frozenset(connected)
+    return analysis.connected_if_ids
 
 
 def _get_if_ancestors(analysis: _IfGraphAnalysis, node_id: str) -> frozenset[str]:
@@ -279,7 +304,7 @@ def _is_fresh_lazy_if_candidate(state: "GraphExecutionState", if_node_id: str) -
         return False
 
     analysis = _get_if_graph_analysis(state)
-    if len(analysis.if_node_ids) != 1 or analysis.if_node_ids[0] != if_node_id:
+    if not isinstance(analysis.nodes_by_id.get(if_node_id), IfInvocation):
         return False
     cached = analysis.lazy_if_candidates.get(if_node_id)
     if cached is not None:
@@ -296,7 +321,12 @@ def _is_fresh_lazy_if_candidate(state: "GraphExecutionState", if_node_id: str) -
         analysis.lazy_if_candidates[if_node_id] = False
         return False
 
-    if _get_if_topological_order(analysis) is None:
+    order = _get_if_topological_order(analysis)
+    if order is None:
+        analysis.lazy_if_candidates[if_node_id] = False
+        return False
+
+    if if_node_id in _get_connected_if_ids(analysis):
         analysis.lazy_if_candidates[if_node_id] = False
         return False
 
@@ -317,12 +347,23 @@ def _is_fresh_lazy_if_candidate(state: "GraphExecutionState", if_node_id: str) -
     shared_sources = (branch_sources["true_input"] & branch_sources["false_input"]) | (
         (branch_sources["true_input"] | branch_sources["false_input"]) & condition_sources
     )
+    branch_sources_of_other_ifs = {
+        node_id
+        for other_if_id in analysis.if_node_ids
+        if other_if_id != if_node_id
+        for other_branch in ("true_input", "false_input")
+        for edge in analysis.input_edges.get(other_if_id, ())
+        if edge.destination.field == other_branch
+        for node_id in (edge.source.node_id, *_get_if_ancestors(analysis, edge.source.node_id))
+    }
 
     for branch, sources in branch_sources.items():
         private_sources = sources - shared_sources
         for source_id in private_sources:
             for edge in analysis.output_edges.get(source_id, ()):
                 if edge.destination.node_id in private_sources:
+                    continue
+                if edge.destination.node_id in branch_sources_of_other_ifs:
                     continue
                 if edge.destination.node_id == if_node_id and edge.destination.field == branch:
                     continue
