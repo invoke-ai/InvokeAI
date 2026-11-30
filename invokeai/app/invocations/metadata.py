@@ -783,10 +783,13 @@ def extract_conditioning_metadata(
             if prompts:
                 updates[f"{prefix}_prompts"] = prompts
 
-    if any(_get(item, "mask") is not None for item in pos_list):
-        regions = [{"positive_prompt": p} for item in pos_list if (p := _get(item, "prompt")) is not None]
-        if regions:
-            updates["regions"] = regions
+    regions = [
+        {"positive_prompt": p}
+        for item in pos_list
+        if _get(item, "mask") is not None and (p := _get(item, "prompt")) is not None
+    ]
+    if regions:
+        updates["regions"] = regions
 
     # SDXL style prompts & clip skip
     if pos_list:

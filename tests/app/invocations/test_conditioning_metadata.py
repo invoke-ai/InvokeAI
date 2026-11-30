@@ -1086,10 +1086,9 @@ def test_conditioning_collection_unmasked_primary_and_raw_lists() -> None:
     ]
     assert extracted["negative_prompt"] == "overexposed, watermark, text"
     assert extracted["negative_prompts"] == ["overexposed", "watermark, text"]
-    # v7 structured regions
+    # v7 structured regions (masked items only)
     assert extracted["regions"] == [
         {"positive_prompt": "left side: cherry blossoms"},
-        {"positive_prompt": "central park panorama"},
         {"positive_prompt": "right side: pond with koi"},
     ]
 
@@ -1144,9 +1143,7 @@ def test_conditioning_collection_mixed_unmasked_and_masked_prompts() -> None:
     assert two_unmasked["positive_prompt"] == "stormy sky, crashing waves"
     assert two_unmasked["positive_prompts"] == ["stormy sky", "red lighthouse", "crashing waves"]
     assert two_unmasked["regions"] == [
-        {"positive_prompt": "stormy sky"},
         {"positive_prompt": "red lighthouse"},
-        {"positive_prompt": "crashing waves"},
     ]
 
     # 1 unmasked + 2 masked: preserves single unmasked prompt without leaking masked ones
@@ -1159,7 +1156,10 @@ def test_conditioning_collection_mixed_unmasked_and_masked_prompts() -> None:
     )
     assert one_unmasked["positive_prompt"] == "sunny garden"
     assert one_unmasked["positive_prompts"] == ["left flower", "sunny garden", "right fountain"]
-    assert len(one_unmasked["regions"]) == 3
+    assert one_unmasked["regions"] == [
+        {"positive_prompt": "left flower"},
+        {"positive_prompt": "right fountain"},
+    ]
 
 
 def test_conditioning_collection_skips_empty_and_whitespace_unmasked_prompts() -> None:

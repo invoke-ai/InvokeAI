@@ -3524,8 +3524,10 @@ def test_extract_conditioning_metadata() -> None:
     res_multi = extract_conditioning_metadata(pos_multi, neg_multi)
     assert res_multi["positive_prompt"] == "lush mountain backdrop"
     assert res_multi["positive_prompts"] == ["red sports car", "lush mountain backdrop", "clear blue sky"]
-    assert len(res_multi["regions"]) == 3
-    assert res_multi["regions"][0]["positive_prompt"] == "red sports car"
+    assert res_multi["regions"] == [
+        {"positive_prompt": "red sports car"},
+        {"positive_prompt": "clear blue sky"},
+    ]
     assert res_multi["negative_prompt"] == "lowres, overexposed"
     assert res_multi["negative_prompts"] == ["lowres", "overexposed"]
 
