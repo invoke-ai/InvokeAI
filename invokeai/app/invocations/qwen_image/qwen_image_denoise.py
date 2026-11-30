@@ -202,7 +202,7 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
     def _reference_latent_fields(self) -> list[LatentsField]:
         if self.reference_latents is None:
             return []
-        return [self.reference_latents] if isinstance(self.reference_latents, LatentsField) else self.reference_latents
+        return self.reference_latents if isinstance(self.reference_latents, list) else [self.reference_latents]
 
     def _validate_reference_list(
         self, references: list[torch.Tensor], out_channels: int, is_edit_transformer: bool
