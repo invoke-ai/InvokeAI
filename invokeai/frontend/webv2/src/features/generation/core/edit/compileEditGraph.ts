@@ -105,7 +105,11 @@ const toPipelineInput = ({ model, settings, size, useCpuNoise }: EditFamilyInput
 const EDIT_FAMILIES: Record<EditBase, EditFamily> = {
   flux2: {
     build: (input) => {
-      const pipeline = buildFlux2Pipeline(toPipelineInput(input));
+      // With a denoise mask the FLUX.2 denoise steps manual Euler whatever scheduler it is given; the graph and the
+      // record state the Euler it runs rather than a scheduler it ignores.
+      const pipeline = buildFlux2Pipeline(
+        toPipelineInput(input.masked ? { ...input, settings: { ...input.settings, scheduler: 'euler' } } : input)
+      );
 
       addFluxKontextImages(
         pipeline.graph,
@@ -118,7 +122,6 @@ const EDIT_FAMILIES: Record<EditBase, EditFamily> = {
         denoise: pipeline.denoise,
         graph: pipeline.graph,
         latents: pipeline.latents,
-        // With a denoise mask the FLUX.2 denoise steps manual Euler whatever scheduler it is given.
         metadata: input.masked ? { scheduler: 'euler' } : {},
         metadataNode: pipeline.output,
         output: pipeline.output,

@@ -10,12 +10,7 @@ import type { GalleryImage } from '@features/gallery';
 import type { GenerateModelConfig, GenerateWidgetValues, MainModelConfig } from '@features/generation/contracts';
 import type { SpandrelModelConfig } from '@features/upscale/core/types';
 
-import {
-  generateGraphCases,
-  recallCatalogFor,
-  recallTunedSettingsFor,
-} from '@features/generation/core/graphCoverage.testing';
-import { compileEditGraph } from '@features/generation/editGraph';
+import { recallCatalogFor } from '@features/generation/core/graphCoverage.testing';
 import {
   deriveAspectRatioId,
   type EditBase,
@@ -23,8 +18,6 @@ import {
   getEffectivePrompts,
   getExternalResolutionPresets,
   getGenerationUiPolicy,
-  getInstructionEditSupport,
-  isEditBase,
   isSupportedGenerateModel,
   isVaeModelConfig,
   normalizeReferenceImages,
@@ -47,10 +40,13 @@ import {
   canvasRecordCases,
   canvasSettingsOf,
   compileCanvasRecordCase,
+  compileEditRecordCase,
   compileGenerateRecordCase,
+  editInputsOf,
+  type EditRecordCase,
+  editRecordCases,
   type GenerateRecordCase,
   generateRecordCases,
-  PROJECT_SETTINGS,
 } from './imageRecordCases.testing';
 import { isRuntimeValue, type KnownKeys, recordOf } from './recallContract.testing';
 
@@ -591,37 +587,17 @@ const EDIT_REFERENCE_TYPES = {
 } as const satisfies Record<EditBase, string>;
 
 /** An Edit step records itself as its family's text-to-image with the source first, which Generate recalls as it is. */
-const editCase = ({ label, model, settings }: GenerateRecordCase, baseline: GenerateWidgetValues): RecallCase => {
-  const caseLabel = `${label} / edit`;
-  const size = { height: settings.height, width: settings.width };
-  const source = { ...size, image_name: 'edit-source.png' };
-  const extra = { height: 256, image_name: 'edit-reference.png', width: 256 };
-  const compilation = compiled(caseLabel, () =>
-    compileEditGraph({
-      // Masked, so the record carries the mask key too. Not FLUX.2: a masked FLUX.2 step records the Euler it samples
-      // with, which would leave its scheduler recall untested.
-      mask: model.base === 'flux2' ? null : { ...size, image_name: 'edit-mask.png' },
-      // FLUX.3 alone reads boxes, so its record carries their table.
-      ...(model.base === 'flux3'
-        ? {
-            boxes: [
-              { action: 'change' as const, box: [100, 100, 500, 500] as const, description: 'a hat', id: 'box_1' },
-            ],
-          }
-        : {}),
-      model: model as MainModelConfig,
-      projectSettings: PROJECT_SETTINGS,
-      referenceImages: [extra],
-      settings,
-      size,
-      source,
-    })
+const editCase = (testCase: EditRecordCase, baseline: GenerateWidgetValues): RecallCase => {
+  const { label, model, settings } = testCase;
+  const { referenceImages: extras, size, source } = editInputsOf(testCase);
+  const record = recordOf(
+    compiled(label, () => compileEditRecordCase(testCase)),
+    settings
   );
-  const record = recordOf(compilation, settings);
-  // The list the settings must hold after recall: the source, then the extra, from the inputs; only the ids are the
+  // The list the settings must hold after recall: the source, then the extras, from the inputs; only the ids are the
   // record's, which the compiler mints.
   const recordedIds = (record.ref_images as { id: string }[]).map(({ id }) => id);
-  const referenceImages = [source, extra].map((image, index) => ({
+  const referenceImages = [source, ...extras].map((image, index) => ({
     config: { image: { original: { image } }, type: EDIT_REFERENCE_TYPES[model.base as EditBase] },
     id: recordedIds[index]!,
     isEnabled: true,
@@ -630,8 +606,8 @@ const editCase = ({ label, model, settings }: GenerateRecordCase, baseline: Gene
   return {
     baseline,
     catalog: recallCatalogFor(model, settings),
-    image: imageOf(settings),
-    label: caseLabel,
+    image: imageOf(size),
+    label,
     model,
     record,
     tuned: { ...settings, model, referenceImages },
@@ -682,14 +658,7 @@ const modelOnlyUpscaleCase = (source: RecallCase): RecallCase => {
 const buildCases = (): RecallCase[] => {
   const baseline = baselineValues();
   const generate = generateRecordCases().map((testCase) => generateCase(testCase, baseline));
-  // Qwen-Image edits only as its `edit` variant, which no Generate shape is.
-  const qwenEdit = recallTunedSettingsFor('qwen-image', {
-    label: 'diffusers-edit-variant',
-    overrides: { format: 'diffusers', variant: 'edit' },
-  });
-  const edit = [...generateGraphCases.map(({ base, shape }) => recallTunedSettingsFor(base, shape)), qwenEdit]
-    .filter(({ model }) => isEditBase(model.base) && getInstructionEditSupport(model) !== null)
-    .map((fixture) => editCase(fixture, baseline));
+  const edit = editRecordCases().map((fixture) => editCase(fixture, baseline));
 
   return [
     ...generate,
