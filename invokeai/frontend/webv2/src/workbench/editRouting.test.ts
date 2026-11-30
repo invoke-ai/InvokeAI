@@ -1,6 +1,7 @@
 import type { ModelShape } from '@features/generation/core/graphCoverage.testing';
 import type { InstructWidgetValues } from '@features/instruct';
 import type { Project, WorkbenchState } from '@workbench/projectContracts';
+import type { WorkbenchQueueItem } from '@workbench/queueHistoryContracts';
 
 import { satisfiedSettingsFor } from '@features/generation/core/graphCoverage.testing';
 import { createDefaultInstructValues, resolveInstructPatch } from '@features/instruct';
@@ -11,7 +12,7 @@ import type { EditStepPlan } from './editSubmission';
 
 import { getBrowserId } from './browserId';
 import { getEditRunImageNames, prepareEditStep, resolveEditRun } from './editSubmission';
-import { settleStaleEditNodes } from './editTreeRouting';
+import { EMPTY_NODE_ITEMS, getNodeItemIds, settleStaleEditNodes } from './editTreeRouting';
 import { captureInvocationRuntimeInputs } from './invocationPreparation';
 import { getEditableEditTree, getEditNode, readStoredEditTree } from './projectEditTree';
 import { getProjectWidgetValues } from './widgetState';
@@ -824,3 +825,46 @@ describe('Deleting images an Edit history uses', () => {
 });
 
 void captureInvocationRuntimeInputs;
+
+const queueItem = (
+  status: WorkbenchQueueItem['status'],
+  edit: { nodeIds: string[]; variantItemIds?: number[][] } | undefined
+): WorkbenchQueueItem =>
+  ({
+    snapshot: { backendSubmission: edit ? { edit, kind: 'generate' } : { kind: 'generate' } },
+    status,
+  }) as unknown as WorkbenchQueueItem;
+
+describe('getNodeItemIds', () => {
+  it('maps each variant of a running step to its own backend item', () => {
+    expect(getNodeItemIds([queueItem('running', { nodeIds: ['a', 'b'], variantItemIds: [[10], [11]] })])).toEqual({
+      a: 10,
+      b: 11,
+    });
+  });
+
+  it('follows a retried variant to its newest item', () => {
+    expect(getNodeItemIds([queueItem('running', { nodeIds: ['a', 'b'], variantItemIds: [[10, 14], [11]] })])).toEqual({
+      a: 14,
+      b: 11,
+    });
+  });
+
+  it('ignores queue items that are not running', () => {
+    const edit = { nodeIds: ['a'], variantItemIds: [[10]] };
+
+    expect(getNodeItemIds([queueItem('pending', edit), queueItem('completed', edit)])).toBe(EMPTY_NODE_ITEMS);
+  });
+
+  it('has nothing before the backend item ids are recorded', () => {
+    expect(getNodeItemIds([queueItem('running', { nodeIds: ['a'] }), queueItem('running', undefined)])).toBe(
+      EMPTY_NODE_ITEMS
+    );
+  });
+
+  it('skips a variant without an item', () => {
+    expect(getNodeItemIds([queueItem('running', { nodeIds: ['a', 'b'], variantItemIds: [[], [11]] })])).toEqual({
+      b: 11,
+    });
+  });
+});

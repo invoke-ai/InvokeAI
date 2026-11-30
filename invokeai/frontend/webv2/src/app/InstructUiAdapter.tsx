@@ -19,15 +19,19 @@ import {
   getArchitectureCapabilitiesSnapshot,
   useArchitectureCapabilitiesSelector,
 } from '@features/models/architecturesStore';
+import { getDeterminateProgressFraction } from '@features/queue/contracts';
+import { useItemProgress } from '@features/queue/react';
 import { createLogger } from '@platform/logging/logger';
 import { useQueryClient } from '@tanstack/react-query';
 import { submitActiveInvocation } from '@workbench/activeInvocationSubmission';
 import { hasUnreadableEditHistory } from '@workbench/editEntry';
 import { getEditRunImageNames, resolveEditRun, toInstructTreeView } from '@workbench/editSubmission';
+import { getNodeItemIds } from '@workbench/editTreeRouting';
 import { formatHotkeyLabel } from '@workbench/hotkeys/keys';
 import { useFindGalleryItem } from '@workbench/image-actions/useFindGalleryItem';
 import { getEditableEditTree, getEditNode, listEditImageNames } from '@workbench/projectEditTree';
 import { getProjectSyncSnapshot } from '@workbench/projects/syncStore';
+import { useWorkbenchPreferenceSelector } from '@workbench/settings/store';
 import { describeCanvasInvocationFailure } from '@workbench/widgets/canvas/invoke/canvasInvocationFailure';
 import { getProjectWidgetInstance, getProjectWidgetValues } from '@workbench/widgetState';
 import {
@@ -65,7 +69,14 @@ const getStepRuns = (items: readonly WorkbenchQueueItem[]): StepRuns => {
   return Object.keys(runs).length === 0 ? EMPTY_RUNS : runs;
 };
 
-const areRunsEqual = (left: StepRuns, right: StepRuns): boolean => {
+const ItemProgress: InstructUiAdapter['ItemProgress'] = ({ children, itemId }) => {
+  const progress = useItemProgress(itemId);
+
+  // Zero is still starting up, the same as everywhere else progress shows.
+  return children(progress && { ...progress, percentage: getDeterminateProgressFraction(progress.percentage) });
+};
+
+const areRunsEqual = (left: Readonly<Record<string, unknown>>, right: Readonly<Record<string, unknown>>): boolean => {
   const keys = Object.keys(left);
 
   return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
@@ -95,15 +106,18 @@ export const InstructUiAdapterProvider = ({ children }: { children: ReactNode })
       editTree: activeProject.editTree,
       projectId: activeProject.id,
       rawValues: getProjectWidgetInstance(activeProject, 'instruct')?.state.values ?? {},
+      nodeItemIds: getNodeItemIds(activeProject.queue.items),
       stepRuns: getStepRuns(activeProject.queue.items),
     }),
     (left, right) =>
       left.projectId === right.projectId &&
       left.rawValues === right.rawValues &&
       left.editTree === right.editTree &&
-      areRunsEqual(left.stepRuns, right.stepRuns)
+      areRunsEqual(left.stepRuns, right.stepRuns) &&
+      areRunsEqual(left.nodeItemIds, right.nodeItemIds)
   );
-  const { projectId, rawValues, stepRuns } = project;
+  const { nodeItemIds, projectId, rawValues, stepRuns } = project;
+  const antialiasProgressImages = useWorkbenchPreferenceSelector((preferences) => preferences.antialiasProgressImages);
   const galleryValues = useWidgetValuesSelector('gallery', (values) => values, Object.is);
   const commands = useWorkbenchCommands();
   const queries = useWorkbenchQueries();
@@ -417,11 +431,13 @@ export const InstructUiAdapterProvider = ({ children }: { children: ReactNode })
   const adapter = useMemo<InstructUiAdapter>(
     () => ({
       abandonStep,
+      antialiasProgressImages,
       canReset,
       hasUnreadableHistory,
       missingImages,
       cancelStep,
       discardMask,
+      nodeItemIds,
       openImage,
       pasteShortcut: PASTE_SHORTCUT,
       patchValues,
@@ -437,10 +453,12 @@ export const InstructUiAdapterProvider = ({ children }: { children: ReactNode })
       tree,
       uploadFile,
       uploadMask,
+      ItemProgress,
       values,
     }),
     [
       abandonStep,
+      antialiasProgressImages,
       canReset,
       hasUnreadableHistory,
       missingImages,
@@ -460,6 +478,7 @@ export const InstructUiAdapterProvider = ({ children }: { children: ReactNode })
       tree,
       uploadFile,
       uploadMask,
+      nodeItemIds,
       values,
     ]
   );

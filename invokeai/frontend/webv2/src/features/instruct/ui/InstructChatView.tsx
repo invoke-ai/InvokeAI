@@ -3,6 +3,7 @@ import type { GalleryItem } from '@features/gallery';
 import type { ImageWithDims } from '@features/generation/contracts';
 import type { EditBox } from '@features/generation/settings';
 import type { InstructNode, InstructTreeView, InstructWidgetValues } from '@features/instruct/core/types';
+import type { InstructNodeProgress } from '@features/instruct/ui/InstructUiContext';
 import type { KeyboardEvent, ReactNode } from 'react';
 
 import { Box, Flex, HStack, Icon, Image, Progress, SimpleGrid, Spinner, Stack, Text, Textarea } from '@chakra-ui/react';
@@ -35,6 +36,8 @@ import { Button, IconButton } from '@platform/ui/Button';
 import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
 import { isModalPresent } from '@platform/ui/modalPresence';
 import { Scrollable } from '@platform/ui/Scrollable';
+import { StreamingImageFrame } from '@platform/ui/streaming-image/StreamingImageFrame';
+import { progressImageToStreamingSource } from '@platform/ui/streaming-image/streamingImageSource';
 import {
   BrushIcon,
   ChevronLeftIcon,
@@ -327,6 +330,67 @@ const PlaceholderTile = ({ children, height, width }: { children: ReactNode; hei
   </Flex>
 );
 
+/** A variant still being made: its own backend item's denoise preview and progress, else a spinner. */
+const PendingTile = ({ node, run }: { node: InstructNode; run: 'queued' | 'running' | undefined }) => {
+  const { ItemProgress, nodeItemIds } = useInstructUi();
+
+  return (
+    <ItemProgress itemId={nodeItemIds[node.id]}>
+      {(progress) => <PendingTileView node={node} progress={progress} run={run} />}
+    </ItemProgress>
+  );
+};
+
+const PendingTileView = ({
+  node,
+  progress,
+  run,
+}: {
+  node: InstructNode;
+  progress: InstructNodeProgress | null;
+  run: 'queued' | 'running' | undefined;
+}) => {
+  const { t } = useTranslation();
+  const { antialiasProgressImages } = useInstructUi();
+  const liveImage = progressImageToStreamingSource(progress?.image);
+  const percent = typeof progress?.percentage === 'number' ? Math.round(progress.percentage * 100) : null;
+  const label = run === 'running' ? t('widgets.instruct.generating') : t('widgets.instruct.queued');
+  const bar = (
+    <Progress.Root maxW={liveImage ? undefined : '24'} size="md" value={percent} w="full">
+      <Progress.Track aria-label={percent === null ? label : `${label} ${percent}%`}>
+        <Progress.Range />
+      </Progress.Track>
+    </Progress.Root>
+  );
+
+  if (liveImage) {
+    return (
+      <Stack gap="1.5" w="full">
+        <StreamingImageFrame
+          aspectRatio={`${node.width} / ${node.height}`}
+          bg="bg.muted"
+          liveImage={liveImage}
+          maxH={TILE_MAX_HEIGHT}
+          rounded="md"
+          shouldAntialiasLiveImage={antialiasProgressImages}
+          w="full"
+        />
+        {bar}
+      </Stack>
+    );
+  }
+
+  return (
+    <PlaceholderTile height={node.height} width={node.width}>
+      <Spinner size="md" />
+      <Text color="fg.muted" fontSize="sm">
+        {label}
+      </Text>
+      {bar}
+    </PlaceholderTile>
+  );
+};
+
 /** `choice` is set for a variant among several siblings; the source and a lone result are not choices. */
 const VariantTile = memo(function VariantTile({
   choice,
@@ -347,19 +411,7 @@ const VariantTile = memo(function VariantTile({
   const select = useCallback(() => actions.selectChild(parentId, node.id), [actions, node.id, parentId]);
 
   if (node.status === 'pending') {
-    return (
-      <PlaceholderTile height={node.height} width={node.width}>
-        <Spinner size="md" />
-        <Text color="fg.muted" fontSize="sm">
-          {run === 'running' ? t('widgets.instruct.generating') : t('widgets.instruct.queued')}
-        </Text>
-        <Progress.Root maxW="24" size="md" value={null} w="full">
-          <Progress.Track>
-            <Progress.Range />
-          </Progress.Track>
-        </Progress.Root>
-      </PlaceholderTile>
-    );
+    return <PendingTile node={node} run={run} />;
   }
 
   if (node.status === 'failed') {

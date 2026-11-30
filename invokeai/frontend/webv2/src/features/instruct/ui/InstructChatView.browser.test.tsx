@@ -18,7 +18,7 @@ import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
-import type { InstructUiAdapter } from './InstructUiContext';
+import type { InstructNodeProgress, InstructUiAdapter } from './InstructUiContext';
 
 import { InstructChatView } from './InstructChatView';
 import { InstructUiProvider } from './InstructUiContext';
@@ -39,6 +39,9 @@ vi.mock('@features/gallery/utility', async (importOriginal) => {
     },
   };
 });
+
+/** Live progress by backend item id, as the workbench's port would report it. */
+const itemProgress = new Map<number, InstructNodeProgress>();
 
 const i18n = createInstance();
 
@@ -96,8 +99,11 @@ const createAdapter = (overrides: Partial<InstructUiAdapter> = {}): InstructUiAd
   canReset: false,
   cancelStep: vi.fn(),
   discardMask: vi.fn(),
+  antialiasProgressImages: false,
   hasUnreadableHistory: false,
+  ItemProgress: ({ children, itemId }) => children(itemId === undefined ? null : (itemProgress.get(itemId) ?? null)),
   missingImages: new Set<string>(),
+  nodeItemIds: {},
   openImage: vi.fn(),
   patchValues: vi.fn(),
   projectId: 'project-1',
@@ -228,6 +234,45 @@ describe('Edit composer', () => {
     expect(cancel.length).toBeGreaterThan(0);
     act(() => cancel[0]!.click());
     expect(adapter.cancelStep).toHaveBeenCalledWith('s1');
+  });
+
+  it('shows a running variant its own item preview and progress, and a queued one keeps the placeholder', () => {
+    itemProgress.clear();
+    itemProgress.set(11, {
+      image: { dataUrl: 'data:image/png;base64,AAAA', height: 64, width: 64 },
+      percentage: 0.4,
+    });
+    // An item that has not reported a percentage yet (the port reports zero as none): preview, indeterminate bar.
+    itemProgress.set(12, {
+      image: { dataUrl: 'data:image/png;base64,BBBB', height: 64, width: 64 },
+      percentage: null,
+    });
+    const nodes = [
+      finished[0]!,
+      node('a', 'root', 's1', { imageName: null, status: 'pending' }),
+      node('b', 'root', 's1', { imageName: null, status: 'pending' }),
+      node('c', 'root', 's1', { imageName: null, status: 'pending' }),
+    ];
+
+    render({
+      nodeItemIds: { a: 11, b: 12 },
+      stepRuns: { s1: 'running' },
+      tree: createTree(nodes, ['root', 'a']),
+    });
+
+    const live = Array.from(container.querySelectorAll('img[alt="In-progress diffusion preview"]'));
+    const bars = Array.from(container.querySelectorAll('[role="progressbar"]'));
+
+    expect(live.map((image) => image.getAttribute('src'))).toEqual([
+      'data:image/png;base64,AAAA',
+      'data:image/png;base64,BBBB',
+    ]);
+    expect(bars).toHaveLength(3);
+    expect(bars.map((bar) => bar.getAttribute('aria-valuenow'))).toEqual(['40', null, null]);
+    expect(bars[0]!.getAttribute('aria-label')).toBe('widgets.instruct.generating 40%');
+    // The third variant has no item: no preview, the placeholder's spinner label stays.
+    expect(bars[2]!.getAttribute('aria-label')).toBe('widgets.instruct.generating');
+    itemProgress.clear();
   });
 
   it('stops waiting for a step this browser holds no run for only after a confirmation', async () => {

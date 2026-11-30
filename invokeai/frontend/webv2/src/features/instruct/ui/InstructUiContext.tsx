@@ -1,8 +1,16 @@
 import type { ImageWithDims } from '@features/generation/contracts';
 import type { InstructTreeView, InstructWidgetValues } from '@features/instruct/core/types';
-import type { ReactNode } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 
 import { createContext, use, useMemo } from 'react';
+
+/** How far a running variant has come, as the backend reports it. */
+export interface InstructNodeProgress {
+  /** The latest denoise preview; null or absent until the first one arrives. */
+  image?: { dataUrl: string; height: number; width: number } | null;
+  /** 0..1, or null while indeterminate. */
+  percentage: number | null;
+}
 
 /** What the workbench fills in; the callbacks are stable for a project, so tiles and steps can be memoized on them. */
 export interface InstructUiActions {
@@ -41,11 +49,20 @@ export interface InstructUiActions {
 /** Workbench supplies this port: the edit tree, the queue and the project belong to it, and features cannot import it. */
 export interface InstructUiAdapter extends InstructUiActions {
   /** There is a history or a changed value that a reset would clear (an unreadable history counts: reset reports it). */
+  /** The user's choice to smooth denoise previews rather than show them pixelated. */
+  antialiasProgressImages: boolean;
   canReset: boolean;
   /** The project holds an edit history this version cannot read; none can be started over it. */
   hasUnreadableHistory: boolean;
   /** Images the history names that the gallery no longer has, as far as they have been looked up. */
   missingImages: ReadonlySet<string>;
+  /** The backend item now making each pending variant of a running step, by node id; a queued one has none yet. */
+  nodeItemIds: Readonly<Record<string, number>>;
+  /**
+   * Renders its children with the live progress of one backend item (null while it only waits or has no item). A
+   * component, so each tile subscribes to its own item and the chat does not render on every progress event.
+   */
+  ItemProgress: ComponentType<{ children: (progress: InstructNodeProgress | null) => ReactNode; itemId?: number }>;
   /** How the paste shortcut reads on this platform. */
   pasteShortcut: string;
   projectId: string;

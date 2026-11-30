@@ -34,6 +34,7 @@ export {
   InstructUiProvider,
   useInstructActions,
   useInstructUi,
+  type InstructNodeProgress,
   type InstructUiActions,
   type InstructUiAdapter,
 } from './ui/InstructUiContext';

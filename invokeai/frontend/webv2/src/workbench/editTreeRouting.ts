@@ -251,3 +251,31 @@ export const reopenEditItemNodes = (
         )
   );
 };
+
+export type NodeItemIds = Readonly<Record<string, number>>;
+
+export const EMPTY_NODE_ITEMS: NodeItemIds = {};
+
+/** The backend item now making each pending variant of a running step; variants of one step have an item each. */
+export const getNodeItemIds = (items: readonly WorkbenchQueueItem[]): NodeItemIds => {
+  const itemIds: Record<string, number> = {};
+
+  for (const item of items) {
+    const submission = (item.snapshot as Partial<WorkbenchQueueItem['snapshot']>).backendSubmission;
+    const edit = submission?.kind === 'generate' ? submission.edit : undefined;
+
+    if (item.status !== 'running' || !edit?.variantItemIds) {
+      continue;
+    }
+
+    edit.nodeIds.forEach((nodeId, index) => {
+      const itemId = edit.variantItemIds?.[index]?.at(-1);
+
+      if (itemId !== undefined) {
+        itemIds[nodeId] = itemId;
+      }
+    });
+  }
+
+  return Object.keys(itemIds).length === 0 ? EMPTY_NODE_ITEMS : itemIds;
+};
