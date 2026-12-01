@@ -1052,8 +1052,9 @@ def test_integrated_cuda_handle_finalizer_does_not_reenter_shared_store_lock(moc
             collector.start()
             assert lock_held.wait(timeout=2)
             if not finished.wait(timeout=2):
-                # The pre-fix callback deadlocks the collector while it owns store._lock. Release
-                # it from this test thread so the red run can unwind instead of hanging pytest.
+                # Handle release that re-acquires the store lock on the finalizer thread
+                # deadlocks the collector while it owns store._lock. Release it from this
+                # test thread so a red run unwinds instead of hanging pytest.
                 store._lock.release()
                 collector.join(timeout=2)
                 pytest.fail("handle finalizer tried to reacquire the store lock")
