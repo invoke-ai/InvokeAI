@@ -120,13 +120,16 @@ def test_clip_g_loads_with_its_projection(loader: CLIPSingleFileLoader, tmp_path
             r"CLIP-G checkpoint has 1 int8 weight\(s\) marked 'int8_tensorwise'.*which CLIP-G does not load",
             id="int8",
         ),
+        pytest.param(
+            lambda _w: {".comfy_quant": comfy_quant_marker({"format": "int8_tensorwise"})},
+            r"quantization side channel.*q_proj\.comfy_quant",
+            id="stray_marker",
+        ),
     ],
 )
-def test_a_quantized_file_is_refused_before_room_is_reserved(
+def test_a_file_carrying_a_quantization_side_channel_is_refused_before_room_is_reserved(
     loader: CLIPSingleFileLoader, tmp_path: Path, quantize, message: str
 ) -> None:
-    """Neither scheme is decoded here, not even a marked int8 layer: loaded anyway, the stored codes would become the
-    weights, unscaled."""
     file_sd = {key: value.half() for key, value in _reference(CLIPTextModelWithProjection).state_dict().items()}
     layer = "text_model.encoder.layers.0.self_attn.q_proj"
     file_sd.update({f"{layer}{suffix}": tensor for suffix, tensor in quantize(file_sd[f"{layer}.weight"]).items()})

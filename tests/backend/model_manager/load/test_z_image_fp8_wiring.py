@@ -55,15 +55,20 @@ def _prepare_loader(monkeypatch, tmp_path, state_dict: dict[str, torch.Tensor]):
     return loader, config
 
 
-def test_single_file_loader_applies_fp8_layerwise_casting(monkeypatch, tmp_path) -> None:
-    """The `fp8_storage` toggle has to reach the cast for Z-Image checkpoints at all."""
+def test_single_file_loader_releases_assigned_state_dict_before_fp8_storage(monkeypatch, tmp_path) -> None:
     cast_calls: list[tuple[object, object]] = []
+    stored_weight = torch.ones(2, 2)
+    state_dict = {"x_pad_token": stored_weight}
+    loader, config = _prepare_loader(monkeypatch, tmp_path, state_dict)
 
-    loader, config = _prepare_loader(monkeypatch, tmp_path, {"x_pad_token": torch.ones(2, 2)})
-    loader._apply_fp8_layerwise_casting = lambda model, cfg, submodel: (
-        cast_calls.append((cfg, submodel)),
-        model,
-    )[1]
+    def cast(model, cfg, submodel):
+        # FP8 Storage allocates new storage. The dict must release its references before that cast.
+        assert model.x_pad_token.data_ptr() == stored_weight.data_ptr()
+        assert not state_dict
+        cast_calls.append((cfg, submodel))
+        return model
+
+    loader._apply_fp8_layerwise_casting = cast
 
     model = loader._load_from_singlefile(config)
 

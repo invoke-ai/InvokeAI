@@ -25,7 +25,7 @@ from invokeai.backend.quantization.int8_convrot import (
     Int8ConvrotLinear,
 )
 from tests.fixtures.loader_seams import Seam, prepare
-from tests.fixtures.quantized_payloads import comfy_quant_marker, quantize_convrot
+from tests.fixtures.quantized_payloads import comfy_quant_marker, nvfp4_signed_tensors, quantize_convrot
 from tests.fixtures.safetensors_files import record_reads
 
 # As the file carries it: rotated along the input dim, per-output-channel scales.
@@ -259,7 +259,8 @@ def test_a_header_that_names_a_layer_this_file_does_not_quantize_is_ignored(monk
     assert not any(isinstance(module, Int8ConvrotLinear) for module in model.modules())
 
 
-def test_an_int8_weight_the_transformer_does_not_consume_is_tolerated(monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize("packed", [False, True], ids=["unmarked_int8", "nvfp4"])
+def test_a_quantized_weight_the_transformer_does_not_consume_is_tolerated(monkeypatch, tmp_path, packed) -> None:
     """A merged export bundles an encoder beside the transformer.
 
     Those keys are discarded by the non-strict load rather than cast, so they cannot become noise --
@@ -267,11 +268,29 @@ def test_an_int8_weight_the_transformer_does_not_consume_is_tolerated(monkeypatc
     Refusing the whole file for them would reject a checkpoint that loads correctly today.
     """
     state_dict, _ = _checkpoint()
-    state_dict["text_encoders.t5xxl.block.0.attn.q.weight"] = torch.zeros(8, 8, dtype=torch.int8)
+    encoder_layer = "text_encoders.t5xxl.block.0.attn.q"
+    if packed:
+        payload, _ = nvfp4_signed_tensors(encoder_layer, torch.ones((128, 128), dtype=torch.bool))
+        state_dict.update(payload)
+    else:
+        state_dict[f"{encoder_layer}.weight"] = torch.zeros(8, 8, dtype=torch.int8)
 
-    model, _ = _load(monkeypatch, tmp_path, state_dict)
+    model, _ = _load(monkeypatch, tmp_path, state_dict, written=True)
 
     assert isinstance(model.get_submodule(QUANTIZED[0]), Int8ConvrotLinear)
+
+
+def test_nvfp4_in_the_transformer_is_refused_before_room_is_reserved(monkeypatch, tmp_path) -> None:
+    state_dict, _ = _checkpoint()
+    layer = "double_blocks.0.img_attn.qkv"
+    packed, _ = nvfp4_signed_tensors(layer, torch.ones_like(state_dict[f"{layer}.weight"], dtype=torch.bool))
+    state_dict.update(packed)
+    run, config = _driver(monkeypatch, tmp_path, state_dict)
+
+    with pytest.raises(ValueError, match=r"FLUX.*double_blocks\.0\.img_attn\.qkv.*does not support nvfp4"):
+        run.load(config)
+
+    assert run.reserved == []
 
 
 def test_the_fp8_storage_pass_is_not_offered_an_int8_model(monkeypatch, tmp_path) -> None:

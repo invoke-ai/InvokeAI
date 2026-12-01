@@ -19,7 +19,11 @@ from invokeai.backend.flux.controlnet.state_dict_utils import (
 from invokeai.backend.flux3.checkpoint_quantization import flux3_header_layers, reject_unloadable_quantization
 from invokeai.backend.flux3.conversion import FLUX3_NATIVE_FLOW_MAP_KEY, flux3_native_key_to_diffusers
 from invokeai.backend.ltx2 import checkpoint_layout as ltx2_layout
-from invokeai.backend.model_manager.checkpoint_prefix import COMFYUI_KEY_PREFIXES, CheckpointPrefix
+from invokeai.backend.model_manager.checkpoint_prefix import (
+    COMFYUI_KEY_PREFIXES,
+    FLUX_BUNDLED_COMPONENT_PREFIXES,
+    CheckpointPrefix,
+)
 from invokeai.backend.model_manager.configs.base import (
     Checkpoint_Config_Base,
     Config_Base,
@@ -642,20 +646,11 @@ def _get_flux_variant(state_dict: dict[str | int, Any]) -> FluxVariantType | Non
 
 def _raise_for_flux_nvfp4_transformer(state_dict: dict[str | int, Any]) -> None:
     prefix = CheckpointPrefix.detect(state_dict).prefix
-    # Bundled encoders and VAEs sit outside the wrapped transformer or have their own namespaces.
-    sidecar_prefixes = (
-        "text_encoders.",
-        "text_encoder.",
-        "text_encoder_2.",
-        "cond_stage_model.",
-        "first_stage_model.",
-        "vae.",
-    )
     if any(
         isinstance(key, str)
         and key.endswith(WEIGHT_SCALE_2_SUFFIX)
         and key.startswith(prefix)
-        and not key.startswith(sidecar_prefixes)
+        and not key.startswith(FLUX_BUNDLED_COMPONENT_PREFIXES)
         for key in state_dict
     ):
         raise InvalidMatchError(

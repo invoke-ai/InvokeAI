@@ -38,7 +38,7 @@ from invokeai.backend.flux.ip_adapter.xlabs_ip_adapter_flux import (
 from invokeai.backend.flux.model import Flux
 from invokeai.backend.flux.redux.flux_redux_model import FluxReduxModel
 from invokeai.backend.flux.util import get_flux_transformers_params, get_flux_vae_diffusers_config
-from invokeai.backend.model_manager.checkpoint_prefix import CheckpointPrefix
+from invokeai.backend.model_manager.checkpoint_prefix import FLUX_BUNDLED_COMPONENT_PREFIXES, CheckpointPrefix
 from invokeai.backend.model_manager.configs.base import Checkpoint_Config_Base, Diffusers_Config_Base
 from invokeai.backend.model_manager.configs.clip_embed import (
     CLIPEmbed_Checkpoint_Config_Base,
@@ -1271,8 +1271,14 @@ class Flux2CheckpointModel(ModelLoader):
             )
         model_path = Path(config.path)
 
-        sd = load_safetensors_checkpoint(model_path)
-        # Before anything reads the quantization side channel: the scales carry the same prefix as their weights.
+        # The transformer may be bundled with independently quantized encoders and a VAE.
+        sd = load_safetensors_checkpoint(
+            model_path,
+            select=lambda names: {
+                key: value for key, value in names.items() if not key.startswith(FLUX_BUNDLED_COMPONENT_PREFIXES)
+            },
+        )
+        # The scales carry the same prefix as their weights.
         sd = CheckpointPrefix.detect(sd).strip(sd)
 
         # The converter carries `.comfy_quant` and the scales to wherever their weight landed, including the three

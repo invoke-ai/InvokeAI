@@ -184,6 +184,16 @@ def test_a_build_that_names_its_layers_only_in_the_header_loads(monkeypatch, tmp
     assert all(model.get_submodule(path).convrot is rotated for path in expected)
 
 
+def test_a_header_entry_that_does_not_say_whether_the_weight_was_rotated_is_refused(monkeypatch, tmp_path) -> None:
+    state_dict, _ = _state_dict(marked=False)
+    run, config = _run(monkeypatch, tmp_path, state_dict, header=dict.fromkeys(LAYERS, UNROTATED))
+
+    with pytest.raises(ValueError, match="does not say whether the weight was rotated"):
+        run.load(config)
+
+    assert run.reserved == []
+
+
 @pytest.mark.parametrize("dtype,later_dtype", [(torch.float32, torch.bfloat16), (torch.bfloat16, torch.float32)])
 def test_int8_loading_uses_the_dtype_captured_for_its_cache_key(monkeypatch, tmp_path, dtype, later_dtype) -> None:
     state_dict, expected = _state_dict()

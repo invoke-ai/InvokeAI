@@ -390,6 +390,22 @@ def test_an_encoder_build_that_names_its_layers_only_in_the_header_loads_under_t
         )
 
 
+def test_an_encoder_header_entry_that_does_not_say_whether_the_weight_was_rotated_is_refused(
+    monkeypatch, tmp_path
+) -> None:
+    state_dict, _ = _int8_encoder_state_dict(rotated=True, marked=False)
+    legacy = ("model.layers.0.self_attn.q_proj", "model.layers.0.mlp.down_proj")
+    metadata = {"_quantization_metadata": json.dumps({"layers": dict.fromkeys(legacy, {"format": "int8_tensorwise"})})}
+    checkpoint = tmp_path / "qwen_2.5_vl_7b_int8_header.safetensors"
+    checkpoint.touch()
+    run = prepare(BF16_ENCODER_SEAM, monkeypatch, state_dict=state_dict, metadata=metadata, geometry=_tiny_encoder)
+
+    with pytest.raises(ValueError, match=r"model\.language_model.*does not say whether the weight was rotated"):
+        run.load(QwenVLEncoder_Checkpoint_Config.model_construct(path=str(checkpoint)))
+
+    assert run.reserved == []
+
+
 def test_an_encoder_file_mixing_int8_and_nvfp4_layers_loads_both_under_one_reservation(monkeypatch, tmp_path) -> None:
     state_dict, expected = _int8_encoder_state_dict(rotated=True)
     nvfp4_legacy = "model.layers.0.mlp.down_proj"

@@ -489,16 +489,29 @@ def test_a_conversion_that_returns_its_input_keeps_the_state_dict() -> None:
     assert torch.equal(run.model.proj.weight.float(), expected)
 
 
-def test_a_family_that_decodes_no_nvfp4_leaves_the_packed_layer_in_the_state_dict() -> None:
+@pytest.mark.parametrize("evidence", ["complete", "missing_global_scale", "header_only", "marker_only"])
+def test_a_family_without_nvfp4_support_refuses_packed_layers_before_conversion(evidence: str) -> None:
     sd = _dense()
     tensors, _ = nvfp4_signed_tensors("proj", _signs(0))
-    sd.update(tensors)
+    header = {}
+    sd["proj.weight"] = tensors["proj.weight"]
+    if evidence in {"complete", "missing_global_scale"}:
+        sd["proj.weight_scale"] = tensors["proj.weight_scale"]
+    if evidence == "complete":
+        sd["proj.weight_scale_2"] = tensors["proj.weight_scale_2"]
+    if evidence == "header_only":
+        header["proj"] = {"format": "nvfp4"}
+    if evidence == "marker_only":
+        sd["proj.comfy_quant"] = comfy_quant_marker({"format": "nvfp4"})
+    keys = set(sd)
 
-    checkpoint = _recover(sd, header={"proj": {"format": "nvfp4"}}, nvfp4=False)
+    def convert(_sd: dict[str, Any]) -> dict[str, Any]:
+        pytest.fail("Conversion ran before the packed layout was validated")
 
-    assert checkpoint.nvfp4_payloads == {}
-    assert checkpoint.state_dict["proj.weight"] is tensors["proj.weight"]
-    assert checkpoint.state_dict["proj.weight_scale_2"] is tensors["proj.weight_scale_2"]
+    with pytest.raises(ValueError, match="Tiny.*proj.*does not support nvfp4"):
+        _recover(sd, header=header, nvfp4=False, convert=KeyConversion(convert, dict, None))
+
+    assert sd.keys() == keys
 
 
 def test_the_recovered_layers_are_read_only() -> None:
@@ -565,6 +578,11 @@ def _int8_beside_scaled_fp8() -> dict[str, Any]:
         (_int8_beside_scaled_fp8, {}, "mixing convrot layers with scaled fp8"),
         (lambda: _int4(False).sd, {"accept_int4": False}, "marked 'convrot_w4a4'"),
         (lambda: _scaled_fp8(False).sd, {"scaled_fp8": False}, "Tiny checkpoint carries a quantization side channel"),
+        (
+            lambda: _scaled_fp8(False).sd,
+            {"scaled_fp8": False, "drop_stray_fp8_sidecars": True},
+            "Tiny checkpoint carries a quantization side channel",
+        ),
         (lambda: _int8(convrot=True)(False).sd, NO_INT8, "2 int8 weight\\(s\\) marked 'int8_tensorwise'"),
         (_unmarked_int8, NO_INT8, "no readable int8_tensorwise marker"),
     ],
@@ -573,6 +591,7 @@ def _int8_beside_scaled_fp8() -> dict[str, Any]:
         "int8_with_scaled_fp8",
         "int4_not_accepted",
         "scaled_fp8_not_decoded",
+        "scaled_fp8_cannot_drop_live_scales",
         "marked_int8_not_decoded",
         "unmarked_int8_not_decoded",
     ],
@@ -629,3 +648,14 @@ def test_a_scale_beside_a_weight_that_is_not_float8_is_dropped_unapplied() -> No
 
     assert torch.equal(run.model.proj.weight.float(), expected)
     assert run.reserved == [dense_bytes]
+
+
+def test_a_stale_nvfp4_hint_and_global_scale_do_not_claim_a_dense_weight() -> None:
+    sd = _dense()
+    original = sd["proj.weight"]
+    sd["proj.weight_scale_2"] = torch.tensor(1.0)
+    sd["proj.comfy_quant"] = comfy_quant_marker({"format": "nvfp4"})
+
+    checkpoint = _recover(sd, header={"proj": {"format": "nvfp4"}}, nvfp4=False)
+
+    assert checkpoint.state_dict["proj.weight"] is original

@@ -12,6 +12,7 @@ There the codes are scaled but never dequantized to a dtype torch computes in.
 
 import json
 
+import pytest
 import torch
 
 from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
@@ -22,7 +23,7 @@ from invokeai.backend.model_manager.load.model_loaders.flux import Flux2Checkpoi
 from invokeai.backend.model_manager.taxonomy import Flux2VariantType, SubModelType
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
 from tests.fixtures.loader_seams import Seam, prepare
-from tests.fixtures.quantized_payloads import comfy_quant_marker, quantize_scaled_fp8
+from tests.fixtures.quantized_payloads import comfy_quant_marker, nvfp4_signed_tensors, quantize_scaled_fp8
 
 MARKER = {"format": "int8_tensorwise"}
 
@@ -327,6 +328,26 @@ def test_a_per_layer_marker_wins_over_the_header(monkeypatch, tmp_path) -> None:
     assert model.get_submodule("transformer_blocks.0.attn.to_q").convrot is False
 
 
+def test_a_stale_int8_header_entry_does_not_claim_a_dense_weight(monkeypatch, tmp_path) -> None:
+    state_dict, _ = _checkpoint()
+    expected = state_dict["img_in.weight"].to(torch.bfloat16)
+    header = {"_quantization_metadata": json.dumps({"layers": {"img_in": MARKER}})}
+
+    model, _ = _load(monkeypatch, tmp_path, state_dict, header)
+
+    torch.testing.assert_close(model.x_embedder.weight, expected)
+    assert isinstance(model.transformer_blocks[0].attn.to_q, Int8ConvrotLinear)
+
+
+def test_an_int8_marker_without_an_int8_payload_is_refused(monkeypatch, tmp_path) -> None:
+    shapes = DENSE | {f"{path}.weight": shape for path, shape in QUANTIZED.items()}
+    state_dict = {key: torch.ones(shape) for key, shape in shapes.items()}
+    state_dict["img_in.comfy_quant"] = comfy_quant_marker(MARKER)
+
+    with pytest.raises(ValueError, match="'x_embedder' is marked int8_tensorwise but is missing its weight_scale"):
+        _load(monkeypatch, tmp_path, state_dict)
+
+
 def _scaled_fp8_checkpoint() -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor]]:
     """The other build this loader takes: ComfyUI scaled fp8, one scale per tensor."""
     state_dict, originals = _checkpoint(marker=None)
@@ -335,6 +356,30 @@ def _scaled_fp8_checkpoint() -> tuple[dict[str, torch.Tensor], dict[str, torch.T
         state_dict[f"{path}.weight"] = fp8.codes
         state_dict[f"{path}.weight_scale"] = fp8.scale
     return state_dict, originals
+
+
+def test_nvfp4_is_refused_before_room_is_reserved(monkeypatch, tmp_path) -> None:
+    state_dict, _ = _scaled_fp8_checkpoint()
+    path = "double_blocks.0.img_attn.proj"
+    tensors, _ = nvfp4_signed_tensors(path, torch.ones(QUANTIZED[path], dtype=torch.bool))
+    state_dict.update(tensors)
+    run, config = _driver(monkeypatch, tmp_path, state_dict)
+
+    with pytest.raises(ValueError, match=r"FLUX\.2.*double_blocks\.0\.img_attn\.proj.*does not support nvfp4"):
+        run.load(config)
+
+    assert run.reserved == []
+
+
+@pytest.mark.parametrize("prefix", ["", "model.diffusion_model."], ids=["bare", "wrapped"])
+def test_nvfp4_in_a_bundled_encoder_does_not_prevent_loading_the_transformer(monkeypatch, tmp_path, prefix) -> None:
+    state_dict, _ = _checkpoint()
+    packed, _ = nvfp4_signed_tensors("text_encoders.t5xxl.block.0.attn.q", torch.ones((128, 128), dtype=torch.bool))
+
+    model, run = _load(monkeypatch, tmp_path, {f"{prefix}{key}": value for key, value in state_dict.items()} | packed)
+
+    assert isinstance(model.transformer_blocks[0].attn.to_q, Int8ConvrotLinear)
+    assert run.reserved == [_expected_reservation()]
 
 
 def test_a_scaled_fp8_checkpoint_still_folds_its_scales(monkeypatch, tmp_path) -> None:

@@ -1047,6 +1047,24 @@ def test_a_quantized_norm_keeps_its_scale_through_the_native_rename(monkeypatch,
     )
 
 
+def test_an_int8_norm_with_a_native_scale_parameter_is_widened_and_scaled(monkeypatch, tmp_path) -> None:
+    from tests.fixtures.quantized_payloads import comfy_quant_marker
+
+    width = _TinyNativeKrea2.WIDTH
+    codes = torch.arange(-width // 2, width // 2, dtype=torch.int8)
+    state_dict = {
+        **_native_block(width),
+        "blocks.0.prenorm.scale": codes,
+        "blocks.0.prenorm.weight_scale": torch.tensor(0.25),
+        "blocks.0.prenorm.comfy_quant": comfy_quant_marker({"format": "int8_tensorwise", "convrot": False}),
+    }
+    run, config = _native_driver(monkeypatch, tmp_path, state_dict)
+
+    model = run.load(config)
+
+    torch.testing.assert_close(model.transformer_blocks[0].norm1.weight, codes.float() * 0.25)
+
+
 def test_a_scale_on_a_reshaped_table_is_reported_rather_than_silently_absorbed(monkeypatch, tmp_path) -> None:
     """`blocks.0.mod.lin` becomes `transformer_blocks.0.scale_shift_table`: a reshaped table with no
     `.weight` to pair a scale with. It must get *no* destination, so the loader reports the loss.

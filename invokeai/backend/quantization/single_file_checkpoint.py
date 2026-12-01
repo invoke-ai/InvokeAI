@@ -4,13 +4,13 @@ A single-file checkpoint reaches a family loader as one state dict carrying up t
 convrot markers, scaled-fp8 scales and nvfp4 packed payloads. Taking it into a module is a sequence whose order is
 the contract, and each step's reason lives in the helper it calls:
 
-``SingleFileCheckpoint.recover`` -- before the family reads anything it builds the model from off the dict: pop nvfp4
-payloads, convert keys to the model's, read int8 markers, refuse unmarked int8 weights, decide the scheme, recover fp8
-scales. Each format is a capability the family declares; a format it does not decode is refused here, before anything
-is reserved.
+``SingleFileCheckpoint.recover`` checks or pops nvfp4 payloads, converts keys to the model's, reads int8 markers,
+refuses unmarked int8 weights, decides the scheme and recovers fp8 scales. Recovery enforces the family's declared
+formats before installation. Families can check their own checkpoint layout in the conversion hook and model
+completeness in the load hook.
 
-``SingleFileCheckpoint.install`` -- once the model is built: reserve RAM for everything the load will hold, fold or
-keep, cast, install packed layers, load, drop the dict's references, attach scales.
+``SingleFileCheckpoint.install`` reserves RAM, folds or keeps quantized weights, casts, installs packed layers,
+loads the model, drops the state dict's references and attaches scales.
 
 The family keeps what is its own: reading the file, its key conversion (a ``KeyConversion`` that carries the side
 channel), building the model, its ``load_state_dict`` policy and its log lines. ``reserve`` and ``load`` are callables
@@ -26,12 +26,14 @@ from typing import Any
 import torch
 
 from invokeai.backend.quantization.fp8_scaled import (
+    FP8_WEIGHT_DTYPES,
     Fp8ScaledLayer,
     attach_fp8_scales,
     cast_state_dict,
     dequantize_fp8_scaled,
     extract_comfy_quant_hints,
     extract_fp8_scaled_layers,
+    is_scale_metadata_key,
     reject_quantized_side_channel,
     split_fp8_scaled_layers,
     warn_on_unattached_scales,
@@ -48,6 +50,7 @@ from invokeai.backend.quantization.nvfp4 import (
     install_nvfp4_layers,
     pop_nvfp4_layers,
     predict_nvfp4_install_size,
+    reject_unsupported_nvfp4_layers,
 )
 
 
@@ -133,34 +136,43 @@ class SingleFileCheckpoint:
         scaled_fp8: bool,
         consumed_by: torch.nn.Module | None = None,
         convert: KeyConversion | None = None,
+        drop_stray_fp8_sidecars: bool = False,
     ) -> "SingleFileCheckpoint":
         """Take every side channel out of ``sd`` in the order the helpers require.
 
         ``what`` names the architecture in refusals and warnings. ``header_layers`` are the safetensors header's
         per-layer entries in ``sd``'s key space as passed (``{}`` without a header): they name nvfp4 layers and supply
-        fp8 hints, winning over per-layer ``.comfy_quant`` hints. ``int8_in_header`` says whether they may also name
-        int8/int4 layers; without it the unmarked-int8 refusal says the header was not read.
+        fp8 hints, winning over per-layer ``.comfy_quant`` hints. ``int8_in_header`` makes header entries available to
+        the int8/int4 decoder and the unmarked-int8 diagnostic, even when int8 decoding is disabled.
 
-        The format capabilities: ``int8`` says whether the family decodes ComfyUI ``int8_tensorwise`` at all; without
-        it no marker is read (a stray one stays in the dict for the fp8 hint reader or the side-channel refusal) and
-        every int8 weight is refused. ``accept_int4`` adds the packed int4 layouts and needs ``int8``. ``nvfp4`` says
-        whether the family decodes nvfp4. ``scaled_fp8`` says whether it decodes ComfyUI scaled fp8; with it, a scale
-        beside a weight that is not float8 is dropped rather than applied, and without it a file that is not int8 and
-        still carries scales or markers is refused.
+        The format capabilities: ``int8`` says whether the family decodes ComfyUI ``int8_tensorwise``. Without it,
+        int8 markers stay in the dict and int8 weights in scope are refused. ``accept_int4`` adds the packed int4
+        layouts and needs ``int8``. ``nvfp4`` says whether the family decodes nvfp4. ``scaled_fp8`` enables scaled-fp8
+        recovery, which drops stray scales without a matching float8 weight. A family without scaled-fp8 support
+        can set ``drop_stray_fp8_sidecars`` to remove leftover scale and marker keys after checking that no float8
+        tensors are present. Otherwise unhandled scales and markers are refused.
 
-        ``consumed_by`` narrows the unmarked-int8 refusal to weights that model consumes. ``convert`` runs right after
-        the nvfp4 pop; everything after it reads the model's key space.
+        ``consumed_by`` narrows the unsupported-nvfp4 and unmarked-int8 refusals to weights that model consumes.
+        ``convert`` runs after the nvfp4 pop. Refusals scoped to the model use its converted key space.
         """
         if accept_int4 and not int8:
             raise ValueError(f"{what}: packed int4 layers install through the int8 path, so accept_int4 needs int8.")
         if nvfp4 and convert is not None and convert.payloads is None:
             raise ValueError(f"{what}: a family that decodes nvfp4 must say how its conversion re-keys the payloads.")
-        nvfp4_payloads = pop_nvfp4_layers(sd, header_layers=header_layers) if nvfp4 else {}
+        if nvfp4:
+            nvfp4_payloads = pop_nvfp4_layers(sd, header_layers=header_layers)
+        else:
+            nvfp4_payloads = {}
+            if consumed_by is None:
+                reject_unsupported_nvfp4_layers(sd, header_layers, what)
         if convert is not None:
             _replace_contents(sd, convert.state_dict(sd))
             header_layers = convert.layers(header_layers)
             if nvfp4_payloads and convert.payloads is not None:
                 nvfp4_payloads = convert.payloads(nvfp4_payloads)
+
+        if not nvfp4 and consumed_by is not None:
+            reject_unsupported_nvfp4_layers(sd, header_layers, what, consumed_by=consumed_by)
 
         int8_header = header_layers if int8_in_header else None
         int8_layers = (
@@ -172,6 +184,12 @@ class SingleFileCheckpoint:
             _replace_contents(sd, drop_unconsumed_quantization_sidecars(sd))
         elif scaled_fp8:
             fp8_layers = extract_fp8_scaled_layers(sd, layer_hints={**extract_comfy_quant_hints(sd), **header_layers})
+        elif drop_stray_fp8_sidecars and not any(
+            getattr(value, "dtype", None) in FP8_WEIGHT_DTYPES for value in sd.values()
+        ):
+            for key in list(sd):
+                if is_scale_metadata_key(key):
+                    del sd[key]
         else:
             # Not in the int8 scheme, whose layers carry `.weight_scale` too.
             reject_quantized_side_channel(sd, f"{what} checkpoint")
@@ -198,10 +216,11 @@ class SingleFileCheckpoint:
     ) -> InstalledCheckpoint:
         """Reserve, fold or keep, cast, install and load ``state_dict`` into ``model``; attach the kept scales.
 
-        One reservation, made before anything in the dict is widened, covers the dict as it will be held, the nvfp4
-        layers and the recovered scales. ``load`` is the family's ``load_state_dict`` and completeness policy; it runs
-        after every cast and before the scales are attached. The dict is cleared once loaded. This object gives up its
-        side channels before any of it runs, so it holds no tensors while the fold runs or afterwards. Single use.
+        One reservation before folding or widening weights covers the final dict, nvfp4 layers and recovered scales.
+        Recovery already widens MXFP8 block-scale grids to float32. ``load`` is the family's ``load_state_dict`` and
+        completeness policy. It runs after every cast and before the scales are attached. The dict is cleared once
+        loaded. Installation takes ownership of the side channels and empties their views in place so those views
+        cannot pin scale tensors during folding. Single use.
         """
         if self._installed:
             raise RuntimeError(f"{self._what}: this checkpoint has already been installed.")

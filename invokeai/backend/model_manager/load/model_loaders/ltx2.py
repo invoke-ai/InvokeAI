@@ -352,8 +352,8 @@ class _LTX2ComponentLoading:
             int8=True,
             accept_int4=False,
             nvfp4=True,
-            # Only sheds leftover side-channel keys, which the non-strict load always ignored: float8 is refused first.
-            scaled_fp8=True,
+            scaled_fp8=False,
+            drop_stray_fp8_sidecars=True,
             convert=_diffusers_transformer_conversion(
                 # Official -> diffusers names, recorded for every key before the nvfp4 payloads leave the dict.
                 _diffusers_transformer_key_map(sd),

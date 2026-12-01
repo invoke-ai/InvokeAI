@@ -87,8 +87,13 @@ def _int8_checkpoint() -> tuple[dict[str, torch.Tensor], torch.Tensor]:
     return sd, dense
 
 
-def test_a_dense_bf16_file_loads_every_tensor_reserving_before_the_cast(monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize("stray_scales", [False, True], ids=["dense", "dense_with_stray_scales"])
+def test_a_dense_bf16_file_loads_every_tensor_reserving_before_the_cast(monkeypatch, tmp_path, stray_scales) -> None:
     sd = tiny_transformer_checkpoint()
+    reserved_bytes = sum(tensor.numel() * COMPUTE_DTYPE.itemsize for tensor in sd.values())
+    if stray_scales:
+        sd[official_name(f"{INT8_LAYER}.weight_scale")] = torch.tensor(0.25)
+        sd[official_name(f"{INT8_LAYER}.input_scale")] = torch.tensor(0.5)
     run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, metadata={}, geometry=_tiny_geometry)
     model = run.load(_checkpoint_config(tmp_path, sd))
 
@@ -96,6 +101,7 @@ def test_a_dense_bf16_file_loads_every_tensor_reserving_before_the_cast(monkeypa
     assert {p.dtype for p in model.parameters()} == {COMPUTE_DTYPE}
     assert model.config.use_keyframes_abs_pos_embedding is True
     assert run.casting_calls == 1, "a dense file is what the FP8 Storage policy applies to"
+    assert run.reserved == [reserved_bytes]
     # The working dict still held the on-disk dtype when room was made: reserved for what will
     # exist, not for what was already made.
     assert set(run.dtypes_at_make_room.values()) == {torch.float32}

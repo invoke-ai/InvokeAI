@@ -161,9 +161,9 @@ _INT8_GROUP = 64
 _INT8_MARKER = {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": _INT8_GROUP}
 
 
-def _write_int8_checkpoint(tmp_path: Path, int8_lm_head: bool = False) -> tuple[Path, dict[str, torch.Tensor]]:
+def _write_int8_checkpoint(tmp_path: Path, int8_lm_head: str | None) -> tuple[Path, dict[str, torch.Tensor]]:
     """The int8 layout: codes, a per-output-row scale, a marker. Norms and embeddings stay dense,
-    exactly as the 8B repack ships them. `int8_lm_head` adds a marked int8 `lm_head` beside the tied table."""
+    exactly as the 8B repack ships them. The unused `lm_head` can be omitted or int8, with or without a marker."""
     torch.manual_seed(0)
     tensors: dict[str, torch.Tensor] = {}
     dense: dict[str, torch.Tensor] = {}
@@ -189,24 +189,21 @@ def _write_int8_checkpoint(tmp_path: Path, int8_lm_head: bool = False) -> tuple[
     }.items():
         tensors[key] = tensor
         dense[key] = tensor
-    if int8_lm_head:
+    if int8_lm_head is not None:
         codes, scale, _ = quantize_convrot(torch.randn(VOCAB, HIDDEN) * 0.05, group_size=_INT8_GROUP)
-        tensors.update(
-            {
-                "lm_head.weight": codes,
-                "lm_head.weight_scale": scale,
-                "lm_head.comfy_quant": comfy_quant_marker(_INT8_MARKER),
-            }
-        )
+        tensors["lm_head.weight"] = codes
+        tensors["lm_head.weight_scale"] = scale
+        if int8_lm_head == "marked":
+            tensors["lm_head.comfy_quant"] = comfy_quant_marker(_INT8_MARKER)
 
     checkpoint = tmp_path / "qwen_3_8b_int8_convrot.safetensors"
     save_file(tensors, checkpoint)
     return checkpoint, dense
 
 
-@pytest.mark.parametrize("int8_lm_head", [False, True], ids=["tied", "int8_lm_head"])
+@pytest.mark.parametrize("int8_lm_head", [None, "marked", "unmarked"], ids=["tied", "marked_int8", "unmarked_int8"])
 def test_an_int8_convrot_encoder_stays_int8_resident_and_encodes_like_its_dense_weights(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, int8_lm_head: bool
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, int8_lm_head: str | None
 ) -> None:
     checkpoint, dense = _write_int8_checkpoint(tmp_path, int8_lm_head)
     monkeypatch.setattr(z_image.TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
@@ -224,8 +221,7 @@ def test_an_int8_convrot_encoder_stays_int8_resident_and_encodes_like_its_dense_
         assert isinstance(module, Int8ConvrotLinear), name
         # As stored. Cast to the compute dtype these would be bf16 integers, which loads and encodes noise.
         assert module.weight.dtype is torch.int8, name
-    # A marked int8 `lm_head` is dropped whole: tied over an installed int8 module, the embedding table would be
-    # derotated as codes.
+    # Dropping the int8 head whole lets the loader safely tie the head to the dense embedding.
     assert type(model.lm_head) is torch.nn.Linear
     assert model.lm_head.weight is model.model.embed_tokens.weight
 
