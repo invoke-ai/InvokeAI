@@ -104,10 +104,11 @@ def _make_cuda_cache(
     max_vram_cache_size_gb: float | None = None,
     ram_budget: RamBudget | None = None,
     shared_cpu_weights: SharedCpuWeightsStore | None = None,
+    working_mem_gb: float = 1.0,
 ) -> ModelCache:
     with _patch_integrated_cuda():
         return ModelCache(
-            execution_device_working_mem_gb=1.0,
+            execution_device_working_mem_gb=working_mem_gb,
             enable_partial_loading=enable_partial_loading,
             keep_ram_copy_of_weights=keep_ram_copy,
             max_vram_cache_size_gb=max_vram_cache_size_gb,
@@ -231,6 +232,33 @@ def test_integrated_cuda_partial_load_refuses_when_required_weights_do_not_fit_a
             assert cache.lock(entry, None)
             cache.unlock(entry)
             assert move.call_count == 1
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_min_weights_refusal_names_the_working_memory_holdback(mock_logger: MagicMock):
+    """A min-weights shortfall that comes from the working-memory reserve must not read as "only
+    0.00MB is available": the host RAM is free, the `device_working_mem_gb` reservation is holding
+    it back, and the refusal has to name both figures or the user hunts for memory they still have."""
+    cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, working_mem_gb=3.0)
+    try:
+        with (
+            _patch_integrated_cuda(),
+            patch.object(model_cache_module, "_host_memory_available", return_value=3 * GB),
+        ):
+            cache.put("m", DummyModule())
+            entry = _entry(cache, "m")
+
+            with pytest.raises(
+                torch.OutOfMemoryError,
+                match=(
+                    r"only 0\.00MB is usable.*3072\.00MB of host memory is free, of which 3072\.00MB "
+                    r"is being held back for working memory"
+                ),
+            ):
+                cache.lock(entry, None)
+
+            assert cache._cached_models["m"] is entry
     finally:
         cache.shutdown()
 
@@ -469,6 +497,28 @@ def test_oversized_model_on_integrated_cuda_raises_before_full_load(mock_logger:
             cache.put("m", DummyModule())
             with pytest.raises(torch.OutOfMemoryError, match="shares memory with the CPU"):
                 cache._move_model_to_vram(_entry(cache, "m"), vram_available=0)
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_full_load_refusal_keeps_the_cache_entry(mock_logger: MagicMock):
+    """The shared-memory guard refuses before moving anything, so the model is not in a bad state:
+    unlike a failed mid-move load, the entry must stay cached (as the partial-load min-weights
+    refusal already keeps its entry) for a later retry once RAM frees up."""
+    cache = _make_cuda_cache(mock_logger)
+    try:
+        with _patch_integrated_cuda():
+            cache.put("m", DummyModule())
+            entry = _entry(cache, "m")
+            cache._offload_unlocked_models = MagicMock(return_value=0)  # type: ignore[method-assign]
+            cache._get_vram_available = MagicMock(return_value=0)  # type: ignore[method-assign]
+
+            with pytest.raises(torch.OutOfMemoryError, match="shares memory with the CPU"):
+                cache.lock(entry, None)
+
+            assert cache._cached_models.get("m") is entry
+            assert not entry.detached
+            assert not entry.is_locked
     finally:
         cache.shutdown()
 

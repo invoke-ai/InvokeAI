@@ -606,6 +606,15 @@ def _minimum_required_vram_bytes(cached_model: CachedModelWithPartialLoad) -> in
     return sum(cached_model._state_dict_bytes[key] for key in keys_to_load)
 
 
+class _SharedMemoryLoadRefusal(torch.OutOfMemoryError):
+    """A shared-memory device's full-load guard refusing up front, before anything was moved.
+
+    A subclass of the error type callers classify on, marked so `_move_model_to_vram`'s failure
+    handling knows the model was never touched: the cache entry survives for a later retry, unlike
+    a load that failed mid-move.
+    """
+
+
 class ModelCache:
     """A cache for managing models in memory.
 
@@ -2365,12 +2374,15 @@ class ModelCache:
         ):
             required_bytes = _minimum_required_vram_bytes(cache_entry.cached_model)
             if required_bytes > max(vram_available, 0):
+                free_host, held_back = self._shared_memory_diagnostic(working_mem_bytes, streaming_reserve)
                 raise torch.OutOfMemoryError(
                     f"Cannot load the minimum required weights for model '{cache_entry.key}' onto "
                     f"{cache_entry.cached_model.compute_device}: they need {required_bytes / MB:.2f}MB but only "
-                    f"{max(vram_available, 0) / MB:.2f}MB is available. The device shares memory with the CPU, "
-                    "so proceeding would exhaust system memory. Free up RAM, use a smaller or more heavily "
-                    "quantized model, or lower `device_working_mem_gb`."
+                    f"{max(vram_available, 0) / MB:.2f}MB is usable: {free_host / MB:.2f}MB of host memory is free, "
+                    f"of which {held_back / MB:.2f}MB is being held back for working memory "
+                    "(`device_working_mem_gb`). The device shares memory with the CPU, so proceeding would "
+                    "exhaust system memory. Free up RAM, use a smaller or more heavily quantized model, or "
+                    "lower `device_working_mem_gb`."
                 )
 
         if vram_available < 0 and stream_started_at is None:
@@ -2461,6 +2473,19 @@ class ModelCache:
         """The working memory a lock keeps free: the request, but never less than `device_working_mem_gb`."""
         default = int(self._execution_device_working_mem_gb * GB)
         return max(working_mem_bytes or default, default)
+
+    def _shared_memory_diagnostic(self, working_mem_bytes: Optional[int], extra_reserve: int = 0) -> tuple[int, int]:
+        """(host memory free, bytes held back from it by reservations) for a shared-memory refusal message.
+
+        Re-samples the host figure and recomputes what `_get_vram_available` subtracts from it (the
+        working-memory reserve, `reserve_vram_gb`, and any `extra_reserve` the caller added on top),
+        so a refusal that reports zero usable memory can also name how much of the actually-free RAM
+        the reservations are holding back. Only reached when raising: re-sampling costs nothing next
+        to a message that would otherwise send the user to free memory they still have.
+        """
+        free_host = weight_streaming.PINNED_STORAGES.host_memory_available(_host_memory_available)
+        held_back = self._working_mem_reserve(working_mem_bytes) + int(self._reserve_vram_gb * GB) + extra_reserve
+        return free_host, held_back
 
     def _release_allocator_blocks_for_reserve(
         self, working_mem_bytes: Optional[int], ledger: Optional["OffloadLedger"] = None, *, force: bool = False
@@ -2679,9 +2704,12 @@ class ModelCache:
                     and (_is_integrated_xpu(device) or device_is_integrated_cuda(device))
                     and model_bytes_needed > vram_available
                 ):
-                    raise torch.OutOfMemoryError(
+                    free_host, held_back = self._shared_memory_diagnostic(None)
+                    raise _SharedMemoryLoadRefusal(
                         f"Cannot load model '{cache_entry.key}' onto {device}: it needs "
-                        f"{model_bytes_needed / MB:.2f}MB but only {vram_available / MB:.2f}MB is available. "
+                        f"{model_bytes_needed / MB:.2f}MB but only {max(vram_available, 0) / MB:.2f}MB is usable: "
+                        f"{free_host / MB:.2f}MB of host memory is free, of which {held_back / MB:.2f}MB is being "
+                        "held back for working memory (`device_working_mem_gb`). "
                         f"{device} shares memory with the CPU, and models are loaded onto it in full, "
                         "so proceeding would exhaust system memory. Free up RAM, use a smaller or more "
                         "heavily quantized model, or lower `device_working_mem_gb`."
@@ -2689,6 +2717,11 @@ class ModelCache:
                 return cache_entry.cached_model.full_load_to_vram(), False
             else:
                 raise ValueError(f"Unsupported cached model type: {type(cache_entry.cached_model)}")
+        except _SharedMemoryLoadRefusal:
+            # Refused up front with nothing moved: the model is not in a bad state, so the cache
+            # entry survives for a later retry. It still surfaces as torch.OutOfMemoryError for
+            # the lock()/continue_lock() handlers that classify on that type.
+            raise
         except Exception as e:
             if isinstance(e, torch.OutOfMemoryError):
                 self._logger.warning("Insufficient GPU memory to load model. Aborting")
