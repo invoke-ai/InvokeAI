@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { server } from 'vitest/browser';
 
 /*
  * Playwright judges hover and click targets against the runner's outer page. If that page can scroll, a
@@ -30,4 +31,21 @@ it.each([0, 176])('keeps the outer page unscrolled with %ipx of iframe overflow'
     window.scrollTo(0, 0);
     frame.style.height = previousHeight;
   }
+});
+
+it('restores the runner dimensions after device pixel ratio emulation', async () => {
+  const ratio = window.devicePixelRatio;
+  const width = window.parent.innerWidth;
+  const height = window.parent.innerHeight;
+
+  try {
+    await server.commands.emulateDevicePixelRatio(1.25);
+    expect(window.devicePixelRatio).toBe(1.25);
+  } finally {
+    await server.commands.emulateDevicePixelRatio(null);
+  }
+
+  expect(window.devicePixelRatio).toBe(ratio);
+  expect(window.parent.innerWidth).toBe(width);
+  expect(window.parent.innerHeight).toBe(height);
 });
