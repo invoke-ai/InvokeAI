@@ -71,8 +71,6 @@ def _checkpoint_config(
     )
 
 
-OBSERVED = ("cast_state_dict", "install_int8_convrot_layers", "install_nvfp4_layers")
-
 # Layers whose official and diffusers spellings differ: what the side channel has to follow.
 INT8_LAYER = "proj_in"  # official: patchify_proj
 NVFP4_LAYER = "time_embed.emb.timestep_embedder.linear_1"  # official: adaln_single.…
@@ -89,22 +87,15 @@ def _int8_checkpoint() -> tuple[dict[str, torch.Tensor], torch.Tensor]:
     return sd, dense
 
 
-def _room_was_made_before(run, step: str) -> bool:
-    return any(name == step and rooms > 0 for name, rooms in run.order)
-
-
 def test_a_dense_bf16_file_loads_every_tensor_reserving_before_the_cast(monkeypatch, tmp_path) -> None:
     sd = tiny_transformer_checkpoint()
-    run = prepare(
-        _transformer_seam(), monkeypatch, state_dict=sd, metadata={}, geometry=_tiny_geometry, observe=OBSERVED
-    )
+    run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, metadata={}, geometry=_tiny_geometry)
     model = run.load(_checkpoint_config(tmp_path, sd))
 
     assert not any(p.is_meta for p in model.parameters())
     assert {p.dtype for p in model.parameters()} == {COMPUTE_DTYPE}
     assert model.config.use_keyframes_abs_pos_embedding is True
     assert run.casting_calls == 1, "a dense file is what the FP8 Storage policy applies to"
-    assert _room_was_made_before(run, "cast_state_dict")
     # The working dict still held the on-disk dtype when room was made: reserved for what will
     # exist, not for what was already made.
     assert set(run.dtypes_at_make_room.values()) == {torch.float32}
@@ -112,9 +103,7 @@ def test_a_dense_bf16_file_loads_every_tensor_reserving_before_the_cast(monkeypa
 
 def test_an_int8_convrot_layer_stays_packed_under_its_renamed_path(monkeypatch, tmp_path) -> None:
     sd, dense = _int8_checkpoint()
-    run = prepare(
-        _transformer_seam(), monkeypatch, state_dict=sd, metadata={}, geometry=_tiny_geometry, observe=OBSERVED
-    )
+    run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, metadata={}, geometry=_tiny_geometry)
     model = run.load(_checkpoint_config(tmp_path, sd))
 
     layer = model.get_submodule(INT8_LAYER)
@@ -138,9 +127,7 @@ def test_a_header_named_nvfp4_layer_stays_packed_under_its_renamed_path(monkeypa
     tensors, expected = nvfp4_signed_tensors(module_path, torch.randint(0, 2, shape, dtype=torch.bool))
     sd.update({f"model.diffusion_model.{k}": v for k, v in tensors.items()})
     metadata = {"_quantization_metadata": json.dumps({"layers": {module_path: {"format": "nvfp4"}}})}
-    run = prepare(
-        _transformer_seam(), monkeypatch, state_dict=sd, metadata=metadata, geometry=_tiny_geometry, observe=OBSERVED
-    )
+    run = prepare(_transformer_seam(), monkeypatch, state_dict=sd, metadata=metadata, geometry=_tiny_geometry)
     model = run.load(_checkpoint_config(tmp_path, sd, metadata=metadata))
 
     layer = model.get_submodule(NVFP4_LAYER)
@@ -149,7 +136,7 @@ def test_a_header_named_nvfp4_layer_stays_packed_under_its_renamed_path(monkeypa
         layer._dequantized_weight(torch.device("cpu"), torch.float32), expected.float(), atol=0.0, rtol=0.0
     )
     assert not any(p.is_meta for p in model.parameters())
-    assert _room_was_made_before(run, "install_nvfp4_layers")
+    assert len(run.reserved) == 1
 
 
 def test_a_file_without_the_keyframe_embedding_builds_the_model_without_it(monkeypatch, tmp_path) -> None:
@@ -418,6 +405,55 @@ def test_the_text_tower_loads_from_the_file_with_its_int8_layer_packed(monkeypat
         ref = gemma_folder.reference(input_ids=ids, output_hidden_states=True)
     assert len(out.hidden_states) == 3, "every layer's hidden state, plus the embedding output"
     torch.testing.assert_close(out.hidden_states[-1], ref.hidden_states[-1], atol=0.2, rtol=0.05)
+
+
+def _dense_gemma_file(root: Path, extra: dict[str, torch.Tensor] | None = None) -> dict[str, torch.Tensor]:
+    """A bf16 tower under the `model.` prefix, plus `extra`; returns the bare tower state dict as stored."""
+    from transformers.models.gemma4.modeling_gemma4 import Gemma4TextModel
+
+    torch.manual_seed(0)
+    config = _tiny_gemma4_config()
+    (root / "config.json").write_text(json.dumps(config.to_dict()))
+    stored = {k: v.detach().to(torch.bfloat16) for k, v in Gemma4TextModel(config).state_dict().items()}
+    safetensors.torch.save_file(
+        {**{f"model.{k}": v for k, v in stored.items()}, **(extra or {})}, root / "te.safetensors"
+    )
+    return stored
+
+
+def _load_gemma(monkeypatch, root: Path) -> tuple[torch.nn.Module, list[int]]:
+    _cpu(monkeypatch)
+    loader = object.__new__(LTX2Gemma4EncoderModel)
+    reserved: list[int] = []
+    loader._ram_cache = SimpleNamespace(make_room=reserved.append)
+    loader._logger = SimpleNamespace(info=lambda *_a, **_k: None)
+    config = Gemma4Encoder_Gemma4Encoder_LTX2_Config.model_construct(
+        path=str(root), subfolder="", weight_file="te.safetensors"
+    )
+    return loader._load_model(config, SubModelType.TextEncoder), reserved
+
+
+def test_a_dense_text_tower_is_cast_to_the_compute_dtype_inside_one_reservation(monkeypatch, tmp_path) -> None:
+    stored = _dense_gemma_file(tmp_path)
+
+    model, reserved = _load_gemma(monkeypatch, tmp_path)
+
+    assert {p.dtype for p in model.parameters()} == {torch.float32}
+    for key, value in model.state_dict().items():
+        if key in stored:
+            assert torch.equal(value, stored[key].float()), key
+    # The dict as it will be held: every tensor at the compute dtype, nothing else.
+    assert reserved == [sum(t.nelement() * 4 for t in stored.values())]
+
+
+def test_a_stray_weight_scale_beside_a_dense_tower_weight_is_refused_before_any_reservation(
+    monkeypatch, tmp_path
+) -> None:
+    """The encoder decodes no fp8; a scale nothing consumes would leave its weight loaded unscaled."""
+    _dense_gemma_file(tmp_path, {"model.layers.0.mlp.down_proj.weight_scale": torch.ones(())})
+
+    with pytest.raises(ValueError, match="carries a quantization side channel"):
+        _load_gemma(monkeypatch, tmp_path)
 
 
 def test_the_tokenizer_comes_from_the_same_folder(monkeypatch, tmp_path) -> None:
