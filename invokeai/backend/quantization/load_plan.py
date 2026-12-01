@@ -26,6 +26,9 @@ caller wanted the decomposition -- they all want the reservation made.
 `reserve` is a callable rather than the cache itself, matching `install_int8_convrot_layers(...,
 reserve=...)` next door. That is not only for tests: it keeps `backend/quantization` from acquiring an
 import edge into `backend/model_manager/load/model_cache`, which nothing in this package has today.
+
+A loader using `single_file_checkpoint.SingleFileCheckpoint` does not call this directly: there the reservation is a
+step of a sequence that has already recovered the side channels, so it can be neither skipped nor moved.
 """
 
 from collections.abc import Callable, Iterable, Mapping
