@@ -122,6 +122,11 @@ def test_load_from_path_refuses_before_loader_when_host_headroom_is_insufficient
         )
     )
     monkeypatch.setattr(mm2_model_manager.load.ram_cache, "make_room", make_room)
+    # Host admission (and so the up-front refusal) applies to integrated-CUDA caches only; this
+    # fixture cache runs on CPU, so model the integrated case where the refusal belongs.
+    from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
 
     with pytest.raises(MemoryError, match="Insufficient host memory"):
         mock_context.models.load_local_model(model_path, loader)

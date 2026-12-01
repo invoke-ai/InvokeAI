@@ -130,13 +130,24 @@ def test_path_load_uses_integrated_cuda_host_admission_only(
     host_available = MagicMock(return_value=0)
     monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
     monkeypatch.setattr(model_cache_module, "_host_memory_available", host_available)
+    make_room_calls: list[tuple[int, int | None]] = []
+    real_make_room = cache.make_room
+
+    def record_make_room(bytes_needed: int, **kwargs):
+        make_room_calls.append((bytes_needed, kwargs.get("host_bytes_needed")))
+        return real_make_room(bytes_needed, **kwargs)
+
+    cache.make_room = record_make_room  # type: ignore[method-assign]
     service = ModelLoadService(app_config=InvokeAIAppConfig(), ram_cache=cache)
     loader = MagicMock(return_value=torch.nn.Linear(1, 1))
 
     try:
         if refuses:
-            with pytest.raises(MemoryError, match="host memory"):
+            with pytest.raises(MemoryError, match="host memory") as exc_info:
                 service.load_model_from_path(checkpoint, loader=loader)
+            # The refusal must name what was refused: the path-load has no model record, only the file.
+            assert f"for model '{checkpoint.name}'" in str(exc_info.value)
+            assert make_room_calls == [(0, checkpoint.stat().st_size)]
             loader.assert_not_called()
             # The refusal is decided by the up-front host-admission ceiling: a load that could never
             # fit must not have destroyed the idle cache first.
@@ -145,9 +156,65 @@ def test_path_load_uses_integrated_cuda_host_admission_only(
             loaded = service.load_model_from_path(checkpoint, loader=loader)
             loader.assert_called_once_with(checkpoint)
             assert "idle" in cache._cached_models
+            # Where the cache applies no host admission, the path load must not ask for it at all
+            # (and so never runs the size walk or cap-side eviction on the way in).
+            assert make_room_calls == []
             if loaded._first_use_claim is not None:
                 loaded._first_use_claim.release()
             host_available.assert_not_called()
+    finally:
+        cache.shutdown()
+
+
+def test_path_load_host_estimate_skips_subdirectories_without_weights(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The path-load host estimate must cover only what a path loader could read: a sibling `onnx/`
+    dir (like `scheduler/` or `feature_extractor/`) is snapshot baggage the loader never opens, and
+    counting it inflates — and can falsely refuse — the integrated-CUDA admission figure."""
+    from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+    from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+
+    gib = 1024**3
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    root_weights = model_dir / "model.safetensors"
+    root_weights.write_bytes(b"\x00" * 1024)
+    onnx_dir = model_dir / "onnx"
+    onnx_dir.mkdir()
+    (onnx_dir / "decoder_model.onnx").write_bytes(b"\x00" * (10 * gib))
+
+    cache = ModelCache(
+        execution_device_working_mem_gb=1,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        max_ram_cache_size_gb=64,
+        execution_device="cpu",
+        storage_device="cpu",
+        shared_cpu_weights=None,
+        logger=MagicMock(),
+    )
+    cache._logger.logger.getEffectiveLevel.return_value = 20
+    cache._execution_device = torch.device("cuda:0")
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 100 * gib)
+    make_room_calls: list[tuple[int, int | None]] = []
+    real_make_room = cache.make_room
+
+    def record_make_room(bytes_needed: int, **kwargs):
+        make_room_calls.append((bytes_needed, kwargs.get("host_bytes_needed")))
+        return real_make_room(bytes_needed, **kwargs)
+
+    cache.make_room = record_make_room  # type: ignore[method-assign]
+    service = ModelLoadService(app_config=InvokeAIAppConfig(), ram_cache=cache)
+    loader = MagicMock(return_value=torch.nn.Linear(1, 1))
+
+    try:
+        loaded = service.load_model_from_path(model_dir, loader=loader)
+        if loaded._first_use_claim is not None:
+            loaded._first_use_claim.release()
+        assert make_room_calls == [(0, root_weights.stat().st_size)]
+        loader.assert_called_once_with(model_dir)
     finally:
         cache.shutdown()
 

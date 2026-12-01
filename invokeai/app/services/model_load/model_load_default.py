@@ -54,12 +54,37 @@ class _KeyEdits:
     generation: int = 0
 
 
+# Weight-file suffixes a path loader could read; directories without any of them hold
+# configuration-only siblings (onnx/, scheduler/, feature_extractor/, ...) the loader never opens.
+_WEIGHT_FILE_SUFFIXES = frozenset({".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf"})
+
+
+def _has_weight_files(directory: Path) -> bool:
+    """Whether the subtree holds at least one weight file a path loader could read."""
+    for child in directory.iterdir():
+        if child.is_file():
+            if child.suffix.lower() in _WEIGHT_FILE_SUFFIXES:
+                return True
+        elif child.is_dir() and not child.is_symlink() and _has_weight_files(child):
+            return True
+    return False
+
+
 def _estimate_path_size(model_path: Path) -> int:
-    """Estimate a local model file or directory, including supported nested weights."""
+    """Estimate a local model file or directory, including supported nested weights.
+
+    `calc_model_size_by_fs` covers the root only (it handles index.json totals and variant
+    selection); nested weight directories are added by walking, but only subdirectories that
+    actually contain weight files are descended into. Sibling snapshot directories that do hold
+    weights still over-count: this figure only feeds a conservative early host refusal, never an
+    eviction budget, so over-counting risks nothing unsafe.
+    """
     size = calc_model_size_by_fs(model_path)
     if model_path.is_dir():
         size += sum(
-            _estimate_path_size(child) for child in model_path.iterdir() if child.is_dir() and not child.is_symlink()
+            _estimate_path_size(child)
+            for child in model_path.iterdir()
+            if child.is_dir() and not child.is_symlink() and _has_weight_files(child)
         )
     return size
 
@@ -416,16 +441,24 @@ class ModelLoadService(ModelLoadServiceBase):
                 )
             except IndexError:
                 pass
-            # Host admission only. The file size is a construction estimate, not a cache-cap request:
-            # sized here, a large file would evict idle models that the smaller built model never
-            # needed room for (and would still evict when construction then fails), so cap eviction
-            # stays in put(), sized by the model that was actually built.
+            # Host admission only, and only where the cache applies it (integrated CUDA — see
+            # ModelCache.host_admission_applies): elsewhere the walk and the ceiling ask are
+            # host-only estimation the cache would discard, so skip the block entirely. The file
+            # size is a construction estimate, not a cache-cap request: sized here, a large file
+            # would evict idle models that the smaller built model never needed room for (and
+            # would still evict when construction then fails), so cap eviction stays in put(),
+            # sized by the model that was actually built.
             # The estimate charges the whole file even to loaders that read only part of it (for
             # example, a LoRA loader that selects its tensors from a larger checkpoint). That
             # over-estimate is accepted as conservative: it only risks refusing an integrated-CUDA
             # load early, never over-committing host memory.
-            path_bytes = _estimate_path_size(model_path)
-            require_ram_headroom(ram_cache.make_room(0, host_bytes_needed=path_bytes), path_bytes)
+            if ram_cache.host_admission_applies():
+                path_bytes = _estimate_path_size(model_path)
+                require_ram_headroom(
+                    ram_cache.make_room(0, host_bytes_needed=path_bytes),
+                    path_bytes,
+                    name=model_path.name,
+                )
             raw_model = loader(model_path)
             # The admission claim shields the record until this retrieval's own claim takes over
             # (see ModelCache.put), so nothing can evict the model still held in raw_model here.
