@@ -29,6 +29,7 @@ from invokeai.app.services.shared.database.schema.projects import projects
 from invokeai.app.services.shared.database.schema.users import users
 from invokeai.app.services.shared.database.schema.videos import videos
 from invokeai.app.services.shared.pagination import SQLiteDirection
+from tests.fixtures.board_actors import AS_ADMIN, as_owner
 
 ALICE = "alice"
 BOB = "bob"
@@ -147,9 +148,9 @@ def test_users_list_their_own_shared_and_public_boards(database: Database, board
     public = board_records.save("Public", BOB).board_id
     board_records.save("Private", BOB)
     archived = board_records.save("Archived", ALICE).board_id
-    board_records.update(shared, BoardChanges(board_visibility=BoardVisibility.Shared))
-    board_records.update(public, BoardChanges(board_visibility=BoardVisibility.Public))
-    board_records.update(archived, BoardChanges(archived=True))
+    board_records.update(shared, BoardChanges(board_visibility=BoardVisibility.Shared), AS_ADMIN)
+    board_records.update(public, BoardChanges(board_visibility=BoardVisibility.Public), AS_ADMIN)
+    board_records.update(archived, BoardChanges(archived=True), AS_ADMIN)
     with database.begin(write=True) as conn:
         conn.execute(
             insert(board_members),
@@ -241,9 +242,9 @@ def test_boards_of_one_age_list_in_the_order_of_their_ids_on_every_page(
 def test_a_change_keeps_what_it_does_not_name(database: Database, board_records: BoardRecordStorage) -> None:
     board = board_records.save("Board", ALICE).board_id
     _image(database, "cover.png")
-    board_records.update(board, BoardChanges(cover_image_name="cover.png"))
+    board_records.update(board, BoardChanges(cover_image_name="cover.png"), as_owner(ALICE))
 
-    changed = board_records.update(board, BoardChanges(board_name="Renamed", archived=True))
+    changed, _ = board_records.update(board, BoardChanges(board_name="Renamed", archived=True), as_owner(ALICE))
 
     assert (changed.board_name, changed.archived, changed.cover_image_name) == ("Renamed", True, "cover.png")
 
@@ -259,8 +260,8 @@ def test_a_project_board_keeps_what_its_project_owns(database: Database, board_r
         BoardChanges(board_visibility=BoardVisibility.Public),
     ):
         with pytest.raises(BoardRecordInboxException):
-            board_records.update(board.board_id, changes)
-    updated = board_records.update(board.board_id, BoardChanges(cover_image_name="cover.png"))
+            board_records.update(board.board_id, changes, as_owner(ALICE))
+    updated, _ = board_records.update(board.board_id, BoardChanges(cover_image_name="cover.png"), as_owner(ALICE))
 
     assert (updated.board_name, updated.archived, updated.general_access) == (
         "Project",
@@ -269,7 +270,7 @@ def test_a_project_board_keeps_what_its_project_owns(database: Database, board_r
     )
     assert updated.cover_image_name == "cover.png"
     with pytest.raises(BoardRecordNotFoundException):
-        board_records.update("missing", BoardChanges(board_name="Renamed"))
+        board_records.update("missing", BoardChanges(board_name="Renamed"), as_owner(ALICE))
 
 
 def test_only_a_board_no_project_claims_is_deleted(database: Database, board_records: BoardRecordStorage) -> None:
@@ -277,8 +278,8 @@ def test_only_a_board_no_project_claims_is_deleted(database: Database, board_rec
     claimed = board_records.save("Claimed", ALICE).board_id
     _claim(database, claimed)
 
-    assert board_records.delete_if_unclaimed(free) is True
-    assert board_records.delete_if_unclaimed(claimed) is False
+    assert board_records.delete_if_unclaimed(free, as_owner(ALICE)) is True
+    assert board_records.delete_if_unclaimed(claimed, as_owner(ALICE)) is False
     with pytest.raises(BoardRecordNotFoundException):
         board_records.get(free)
     assert board_records.get(claimed).board_id == claimed
@@ -445,7 +446,7 @@ def test_board_visibility_is_stored_as_the_matching_general_access(
     """The mapping the migration converted existing boards with: a board written one way reads back the other."""
     board_records = BoardRecordStorage(database)
     written = board_records.save("Written", ALICE).board_id
-    board_records.update(written, BoardChanges(board_visibility=visibility))
+    board_records.update(written, BoardChanges(board_visibility=visibility), AS_ADMIN)
     with database.begin(write=True) as conn:
         stored = conn.execute(
             select(boards_table.c.general_access).where(boards_table.c.board_id == written)

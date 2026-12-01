@@ -27,6 +27,7 @@ from invokeai.app.services.session_queue.session_queue_common import SessionQueu
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.users.users_common import UserCreateRequest
 from invokeai.app.services.workflow_records.workflow_records_default import WorkflowRecordsStorage
+from tests.fixtures.board_actors import AS_ADMIN
 from tests.fixtures.sqlite_database import sqlite_cursor, sqlite_cursor_of
 
 
@@ -641,7 +642,9 @@ class TestBoardImageMutationAuth:
             _save_image(mock_invoker, name, user2.user_id)
 
         def _revoke_after_first_add(board_id: str, image_name: str) -> None:
-            mock_invoker.services.board_records.update(board_id, BoardChanges(board_visibility=BoardVisibility.Private))
+            mock_invoker.services.board_records.update(
+                board_id, BoardChanges(board_visibility=BoardVisibility.Private), AS_ADMIN
+            )
 
         mock_invoker.services.board_images.add_image_to_board.reset_mock()
         mock_invoker.services.board_images.add_image_to_board.side_effect = _revoke_after_first_add

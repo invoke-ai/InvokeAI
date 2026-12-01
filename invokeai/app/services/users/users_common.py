@@ -1,6 +1,7 @@
 """Common types and data models for user service."""
 
 from datetime import datetime
+from typing import Optional
 
 from pydantic import BaseModel, Field, field_validator
 from pydantic_core import PydanticCustomError
@@ -101,6 +102,44 @@ class UserDTO(BaseModel):
     def validate_email(cls, v: str) -> str:
         """Validate email address, allowing special-use domains."""
         return validate_email_with_special_domains(v)
+
+
+UNKNOWN_USER_NAME = "Unknown user"
+
+# The fewest characters a directory search matches on: one would list nearly every account.
+DIRECTORY_MIN_SEARCH_LENGTH = 2
+
+
+class UserRef(BaseModel):
+    """Another account as one account may see it: never its admin flag, sign-in times or token epoch."""
+
+    user_id: str = Field(description="The account's id")
+    display_name: str = Field(
+        description="The display name; the email when the viewer may see it and there is no name, else 'Unknown user'"
+    )
+    email: Optional[str] = Field(description="The email, only when the viewer may see it")
+    is_active: bool = Field(description="Whether the account may sign in")
+
+
+def user_ref(user: UserDTO, *, viewer_id: str, viewer_is_admin: bool, reveal_email: bool = False) -> UserRef:
+    """The account as the viewer sees it. Admins and the account itself see its email, and so does anyone the caller
+    passes `reveal_email` for."""
+    email = user.email if reveal_email or viewer_is_admin or user.user_id == viewer_id else None
+    return UserRef(
+        user_id=user.user_id,
+        display_name=user.display_name or email or UNKNOWN_USER_NAME,
+        email=email,
+        is_active=user.is_active,
+    )
+
+
+class UserDirectoryResult(BaseModel):
+    """Accounts found in the user directory."""
+
+    exact_email_only: bool = Field(
+        description="Whether the directory only finds an account by its exact email, rather than by part of a name"
+    )
+    users: list[UserRef] = Field(description="The accounts found")
 
 
 class UserCreateRequest(BaseModel):

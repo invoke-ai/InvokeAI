@@ -39,6 +39,7 @@ from invokeai.app.services.shared.database.schema.videos import videos
 from invokeai.app.services.shared.pagination import SQLiteDirection
 from invokeai.app.services.urls.urls_default import LocalUrlService
 from invokeai.app.services.video_records.video_records_default import VideoRecordStorage
+from tests.fixtures.board_actors import AS_ADMIN
 from tests.fixtures.database import capture_statements, explain_query_plan
 
 
@@ -1132,7 +1133,7 @@ class TestReviewedBehaviour:
 
     def test_shared_board_lists_owners_items_for_viewer(self, services) -> None:
         board = services["boards"].save("Bob's", "bob")
-        services["boards"].update(board.board_id, BoardChanges(board_visibility=BoardVisibility.Shared))
+        services["boards"].update(board.board_id, BoardChanges(board_visibility=BoardVisibility.Shared), AS_ADMIN)
         _save_image(services["images"], "bob.png", user_id="bob")
         _save_video(services["videos"], "bob.mp4", user_id="bob")
         services["board_images"].add_image_to_board(board.board_id, "bob.png")
@@ -1397,7 +1398,9 @@ class TestAllReadableBoardsScope:
     def _seed(self, services) -> None:
         def on_board(stem: str, *, owner: str, visibility=BoardVisibility.Private, archived: bool = False) -> str:
             board = services["boards"].save(stem, owner)
-            services["boards"].update(board.board_id, BoardChanges(board_visibility=visibility, archived=archived))
+            services["boards"].update(
+                board.board_id, BoardChanges(board_visibility=visibility, archived=archived), AS_ADMIN
+            )
             _save_image(services["images"], f"{stem}.png", user_id=owner)
             _save_video(services["videos"], f"{stem}.mp4", user_id=owner)
             services["board_images"].add_image_to_board(board.board_id, f"{stem}.png")

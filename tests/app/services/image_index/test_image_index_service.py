@@ -46,6 +46,7 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCac
 from invokeai.backend.model_manager.taxonomy import ModelRepoVariant, ModelSourceType
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
+from tests.fixtures.board_actors import AS_ADMIN
 from tests.fixtures.sqlite_database import create_mock_sqlite_database
 from tests.test_nodes import TestEventService
 
@@ -3421,14 +3422,14 @@ def test_search_cache_rechecks_board_visibility_with_multiple_cached_scopes(
     assert service.search_similar(owner, query, 10) == [(a, 1)]
     assert service.search_similar(other, query, 10) == [(b, 0.5), (c, -0.5), (d, -1)]
     assert service.search_similar(None, query, 10) == [(a, 1), (b, 0.5), (c, -0.5), (d, -1)]
-    boards.update(board.board_id, BoardChanges(general_access=GeneralAccess.Viewer))
+    boards.update(board.board_id, BoardChanges(general_access=GeneralAccess.Viewer), AS_ADMIN)
     assert service.search_similar(owner, query, 10) == [(a, 1), (b, 0.5)]
-    boards.update(board.board_id, BoardChanges(general_access=GeneralAccess.Restricted))
+    boards.update(board.board_id, BoardChanges(general_access=GeneralAccess.Restricted), AS_ADMIN)
     assert service.search_similar(owner, query, 10) == [(a, 1)]
-    boards.update(board.board_id, BoardChanges(archived=True))
+    boards.update(board.board_id, BoardChanges(archived=True), AS_ADMIN)
     assert service.search_similar(other, query, 10) == [(c, -0.5), (d, -1)]
     assert service.search_similar(None, query, 10) == [(a, 1), (c, -0.5), (d, -1)]
-    boards.update(board.board_id, BoardChanges(archived=False))
+    boards.update(board.board_id, BoardChanges(archived=False), AS_ADMIN)
     assert service.search_similar(None, query, 10) == [(a, 1), (b, 0.5), (c, -0.5), (d, -1)]
 
 

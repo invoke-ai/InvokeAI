@@ -45,6 +45,7 @@ from invokeai.app.services.video_files.video_files_common import VideoFileNotFou
 from invokeai.app.services.video_records.video_records_common import VideoRecordNotFoundException
 from invokeai.app.services.videos.videos_common import VideoDTO
 from invokeai.app.util.video_ingest import MediaProbe
+from tests.fixtures.board_actors import AS_ADMIN
 from tests.fixtures.sqlite_database import sqlite_cursor
 
 
@@ -1139,7 +1140,9 @@ def test_remove_video_from_board_rejects_anyone_below_editor(
     user1 = mock_invoker.services.users.get_by_email("user1@test.com")
     assert admin is not None and user1 is not None
     board_id = mock_invoker.services.board_records.save("User1 board", user1.user_id).board_id
-    mock_invoker.services.board_records.update(board_id, BoardChanges(general_access=GeneralAccess(general_access)))
+    mock_invoker.services.board_records.update(
+        board_id, BoardChanges(general_access=GeneralAccess(general_access)), AS_ADMIN
+    )
 
     # The video is the admin's, on user1's board; user2 has only what general access gives.
     mock_invoker.services.video_records.get_user_id.return_value = admin.user_id

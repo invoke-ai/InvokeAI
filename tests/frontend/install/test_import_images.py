@@ -14,6 +14,7 @@ from invokeai.app.services.users.users_common import UserCreateRequest
 from invokeai.app.services.users.users_default import UserService
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.frontend.install.import_images import DatabaseMapper
+from tests.fixtures.board_actors import AS_ADMIN
 from tests.fixtures.database import migrate_to_newest
 
 
@@ -38,7 +39,7 @@ def test_imports_images_onto_boards_found_or_created_by_name(tmp_path: Path) -> 
         boards = BoardRecordStorage(mapper.database)
         theirs = boards.save("Theirs", other.user_id).board_id
         archived = boards.save("Archived", "system").board_id
-        boards.update(archived, BoardChanges(archived=True))
+        boards.update(archived, BoardChanges(archived=True), AS_ADMIN)
         assert mapper.get_board_id_with_create("THEIRS") == theirs
         assert mapper.get_board_id_with_create("archived") == archived
 

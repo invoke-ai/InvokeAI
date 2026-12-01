@@ -11,6 +11,7 @@ from invokeai.app.services.shared.database.queries import Queries
 from invokeai.app.services.shared.database.queries.locks import DatabaseLock
 from invokeai.app.services.users.users_base import UserServiceBase
 from invokeai.app.services.users.users_common import (
+    DIRECTORY_MIN_SEARCH_LENGTH,
     LAST_ADMIN_DETAIL,
     SYSTEM_USER_ID,
     SYSTEM_USER_PROTECTED_DETAIL,
@@ -219,6 +220,15 @@ class UserService(UserServiceBase):
     def list_users(self, limit: int = 100, offset: int = 0) -> list[UserDTO]:
         """List all users."""
         return self._queries.users.page(limit, offset)
+
+    def find_in_directory(self, text: str, *, caller_id: str, limit: int, exact_email_only: bool) -> list[UserDTO]:
+        text = text.strip()
+        if exact_email_only:
+            found = self._queries.users.find_by_email(text, caller_id=caller_id) if text else None
+            return [found] if found is not None else []
+        if len(text) < DIRECTORY_MIN_SEARCH_LENGTH:
+            return []
+        return self._queries.users.search(text, caller_id=caller_id, limit=limit)
 
     def get_admin_email(self) -> str | None:
         """Get the email address of the first active admin user."""

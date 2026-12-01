@@ -33,6 +33,7 @@ from invokeai.app.services.shared.database.schema.videos import videos
 from invokeai.app.services.users.users_common import UserCreateRequest
 from invokeai.app.services.users.users_default import UserService
 from invokeai.app.services.video_records.video_records_default import VideoRecordStorage
+from tests.fixtures.board_actors import AS_ADMIN
 from tests.fixtures.races import while_in_flight
 
 SYSTEM_USER_ID = "system"
@@ -648,8 +649,8 @@ def test_accessible_images_scoping(
     private_board = board_records.save("Private", SYSTEM_USER_ID).board_id
     shared_board = board_records.save("Shared", SYSTEM_USER_ID).board_id
     public_board = board_records.save("Public", SYSTEM_USER_ID).board_id
-    board_records.update(shared_board, BoardChanges(board_visibility=BoardVisibility.Shared))
-    board_records.update(public_board, BoardChanges(board_visibility=BoardVisibility.Public))
+    board_records.update(shared_board, BoardChanges(board_visibility=BoardVisibility.Shared), AS_ADMIN)
+    board_records.update(public_board, BoardChanges(board_visibility=BoardVisibility.Public), AS_ADMIN)
     board_image_records.add_image_to_board(private_board, "own-private.png")
     board_image_records.add_image_to_board(shared_board, "own-shared.png")
     board_image_records.add_image_to_board(public_board, "own-public.png")
@@ -742,11 +743,11 @@ def test_accessible_images_excludes_archived_boards(
 
     archived_board = board_records.save("Archived", SYSTEM_USER_ID).board_id
     archived_shared_board = board_records.save("Archived shared", SYSTEM_USER_ID).board_id
-    board_records.update(archived_shared_board, BoardChanges(board_visibility=BoardVisibility.Shared))
+    board_records.update(archived_shared_board, BoardChanges(board_visibility=BoardVisibility.Shared), AS_ADMIN)
     board_image_records.add_image_to_board(archived_board, "own-archived.png")
     board_image_records.add_image_to_board(archived_shared_board, "shared-archived.png")
-    board_records.update(archived_board, BoardChanges(archived=True))
-    board_records.update(archived_shared_board, BoardChanges(archived=True))
+    board_records.update(archived_board, BoardChanges(archived=True), AS_ADMIN)
+    board_records.update(archived_shared_board, BoardChanges(archived=True), AS_ADMIN)
 
     # Owner: archived-board images are hidden; unboarded images are unaffected.
     assert index_records.list_accessible_embedded_items(SYSTEM_USER_ID, MODEL_ID) == imgs("own-unboarded.png")
@@ -812,7 +813,7 @@ def test_accessible_images_are_filtered_by_model_id(
     index_records.upsert_embedding(IndexedItem("image", "stale.png"), OTHER_MODEL_ID, _vec(2))
 
     shared = board_records.save("Shared", SYSTEM_USER_ID).board_id
-    board_records.update(shared, BoardChanges(board_visibility=BoardVisibility.Shared))
+    board_records.update(shared, BoardChanges(board_visibility=BoardVisibility.Shared), AS_ADMIN)
     board_image_records.add_image_to_board(shared, "current.png")
     board_image_records.add_image_to_board(shared, "stale.png")
 
@@ -841,7 +842,7 @@ def test_accessible_images_exclude_individually_shared_archived_board(
 
     assert index_records.list_accessible_embedded_items(other_user_id, MODEL_ID) == imgs("granted.png")
 
-    board_records.update(board_id, BoardChanges(archived=True))
+    board_records.update(board_id, BoardChanges(archived=True), AS_ADMIN)
 
     assert index_records.list_accessible_embedded_items(other_user_id, MODEL_ID) == []
 
@@ -1168,7 +1169,7 @@ def test_video_access_scoping_follows_board_membership(
 
     shared_board = board_records.save("Shared", SYSTEM_USER_ID).board_id
     private_board = board_records.save("Private", SYSTEM_USER_ID).board_id
-    board_records.update(shared_board, BoardChanges(board_visibility=BoardVisibility.Shared))
+    board_records.update(shared_board, BoardChanges(board_visibility=BoardVisibility.Shared), AS_ADMIN)
     board_video_records.add_video_to_board(shared_board, "own-shared.mp4")
     board_video_records.add_video_to_board(private_board, "own-private.mp4")
 
@@ -1189,7 +1190,7 @@ def test_videos_on_archived_boards_are_hidden_from_every_scope(
     index_records.upsert_embedding(IndexedItem("video", "archived.mp4"), MODEL_ID, _vec(1))
     board = board_records.save("Archived", SYSTEM_USER_ID).board_id
     board_video_records.add_video_to_board(board, "archived.mp4")
-    board_records.update(board, BoardChanges(archived=True))
+    board_records.update(board, BoardChanges(archived=True), AS_ADMIN)
 
     assert index_records.list_accessible_embedded_items(SYSTEM_USER_ID, MODEL_ID) == []
     assert index_records.list_accessible_embedded_items(None, MODEL_ID) == []

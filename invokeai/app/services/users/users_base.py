@@ -149,6 +149,16 @@ class UserServiceBase(ABC):
         pass
 
     @abstractmethod
+    def find_in_directory(self, text: str, *, caller_id: str, limit: int, exact_email_only: bool) -> list[UserDTO]:
+        """Find other active accounts for the caller to share with; never `system` or the caller.
+
+        By part of a display name or email, ignoring case, at least `DIRECTORY_MIN_SEARCH_LENGTH` characters of
+        it; or, with `exact_email_only`, only the account whose email is `text`, so that accounts cannot be
+        listed by prefix.
+        """
+        pass
+
+    @abstractmethod
     def get_admin_email(self) -> str | None:
         """Get the email address of the first active admin user.
 

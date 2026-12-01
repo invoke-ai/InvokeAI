@@ -12,8 +12,8 @@ from invokeai.app.services.board_access.board_access_common import (
     GeneralAccess,
     ItemAccessDeniedError,
     ItemAction,
+    access_from_facts,
     item_allows,
-    role_of,
 )
 from invokeai.app.services.board_records.board_records_common import BoardRecordNotFoundException
 from invokeai.app.services.shared.database.database import Database
@@ -47,17 +47,15 @@ class BoardAccessService:
 
     def get(self, board_id: str, user_id: str, is_admin: bool) -> BoardAccess:
         """The caller's access to the board. Raises `BoardRecordNotFoundException` when there is no such board."""
+        return self.get_with_owner(board_id, user_id, is_admin)[0]
+
+    def get_with_owner(self, board_id: str, user_id: str, is_admin: bool) -> tuple[BoardAccess, str]:
+        """The caller's access to the board and its owner's id, in one query. Raises `BoardRecordNotFoundException`
+        when there is no such board."""
         facts = self._queries.boards.access_facts(board_id, user_id)
         if facts is None:
             raise BoardRecordNotFoundException
-        owner_id, general_access, member_role, is_inbox = facts
-        role = role_of(
-            owner_id=owner_id,
-            user_id=user_id,
-            member_role=BoardRole(member_role) if member_role is not None else None,
-            general_access=GeneralAccess(general_access),
-        )
-        return BoardAccess(role=role, is_admin=is_admin, is_inbox=is_inbox)
+        return access_from_facts(facts, user_id, is_admin), facts[0]
 
     def require(self, board_id: str, user_id: str, is_admin: bool, action: BoardAction) -> BoardAccess:
         """The caller's access, when it allows the action. Raises `BoardAccessDeniedError` otherwise, and

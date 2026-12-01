@@ -22,7 +22,12 @@ from sqlalchemy import (
 )
 
 from invokeai.app.services.fonts.fonts_common import FontScope, FontSource
-from invokeai.app.services.shared.database.dialect import fixed_limit
+from invokeai.app.services.shared.database.dialect import (
+    CaseInsensitiveLike,
+    CaseInsensitiveOrder,
+    fixed_limit,
+    like_contains,
+)
 from invokeai.app.services.shared.database.queries.base import IN_CHUNK, QueryModule, mapped, read, write
 from invokeai.app.services.shared.database.schema.fonts import fonts
 from invokeai.app.services.shared.database.schema.projects import projects
@@ -30,7 +35,7 @@ from invokeai.app.services.shared.database.schema.style_presets import style_pre
 from invokeai.app.services.shared.database.schema.users import users
 from invokeai.app.services.shared.database.schema.wildcards import wildcards
 from invokeai.app.services.style_preset_records.style_preset_records_common import PresetType
-from invokeai.app.services.users.users_common import UserDTO
+from invokeai.app.services.users.users_common import SYSTEM_USER_ID, UserDTO
 
 # Every query that yields a `UserDTO` selects these columns and maps them with `_user`. A projection copied
 # per query drifts: `get_many` once missed `token_epoch` and reported every account it returned as never
@@ -49,6 +54,7 @@ _USER_COLUMNS = (
 _IS_ACTIVE_ADMIN = (users.c.is_admin == true(), users.c.is_active == true())
 
 _GET = select(*_USER_COLUMNS).where(users.c.user_id == bindparam("user_id"))
+_IS_ACTIVE = select(users.c.is_active).where(users.c.user_id == bindparam("user_id"))
 _GET_MANY = select(*_USER_COLUMNS).where(users.c.user_id.in_(bindparam("user_ids", expanding=True)))
 _GET_BY_EMAIL = select(*_USER_COLUMNS).where(users.c.email == bindparam("email"))
 _GET_CREDENTIALS = select(*_USER_COLUMNS, users.c.password_hash).where(users.c.email == bindparam("email"))
@@ -79,6 +85,27 @@ _OWNS_PRIVATE_WORK = select(
             fonts.c.scope == literal(FontScope.PRIVATE.value),
         ),
     )
+)
+# Who the directory may name: active accounts other than `system` and the caller.
+_LISTED = (
+    users.c.is_active == true(),
+    users.c.user_id != literal(SYSTEM_USER_ID),
+    users.c.user_id != bindparam("caller_id"),
+)
+_SEARCH = (
+    select(*_USER_COLUMNS)
+    .where(
+        *_LISTED,
+        or_(
+            CaseInsensitiveLike(users.c.display_name, bindparam("pattern")),
+            CaseInsensitiveLike(users.c.email, bindparam("pattern")),
+        ),
+    )
+    .order_by(CaseInsensitiveOrder(func.coalesce(users.c.display_name, users.c.email)), users.c.user_id)
+    .limit(bindparam("limit"))
+)
+_FIND_BY_EMAIL = (
+    select(*_USER_COLUMNS).where(*_LISTED, func.lower(users.c.email) == bindparam("email")).limit(fixed_limit(1))
 )
 _INSERT = insert(users)
 # An UPDATE reserves bind names that equal column names for its SET clause.
@@ -124,6 +151,12 @@ class UserQueries(QueryModule):
     def get(self, conn: Connection, user_id: str) -> Optional[Row[Any]]:
         return conn.execute(_GET, {"user_id": user_id}).first()
 
+    @read
+    def is_active(self, conn: Connection, user_id: str) -> Optional[bool]:
+        """Whether the account may sign in; None when there is no such account."""
+        active = conn.execute(_IS_ACTIVE, {"user_id": user_id}).scalar_one_or_none()
+        return bool(active) if active is not None else None
+
     @mapped(_users_by_id)
     @read
     def get_many(self, conn: Connection, user_ids: Collection[str]) -> list[Row[Any]]:
@@ -143,6 +176,20 @@ class UserQueries(QueryModule):
     def get_credentials(self, conn: Connection, email: str) -> Optional[Row[Any]]:
         """The account with this email and its password hash."""
         return conn.execute(_GET_CREDENTIALS, {"email": email}).first()
+
+    @mapped(_users)
+    @read
+    def search(self, conn: Connection, text: str, *, caller_id: str, limit: int) -> Sequence[Row[Any]]:
+        """Active accounts but `system` and the caller whose display name or email contains `text`, ignoring case,
+        by name; `%` and `_` in it match only themselves."""
+        parameters = {"pattern": like_contains(text), "caller_id": caller_id, "limit": limit}
+        return conn.execute(_SEARCH, parameters).all()
+
+    @mapped(_user_or_none)
+    @read
+    def find_by_email(self, conn: Connection, email: str, *, caller_id: str) -> Optional[Row[Any]]:
+        """The active account but `system` and the caller whose email is `email`, ignoring case."""
+        return conn.execute(_FIND_BY_EMAIL, {"email": email.lower(), "caller_id": caller_id}).first()
 
     @mapped(_users)
     @read

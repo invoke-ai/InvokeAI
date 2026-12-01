@@ -1196,6 +1196,8 @@ _ALL_ACTIONS = {
     "set_general_access",
     "move",
     "delete",
+    "manage_members",
+    "transfer",
 }
 
 

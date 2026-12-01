@@ -1,7 +1,9 @@
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Literal, Optional
 
 from invokeai.app.services.events.events_common import (
     BatchEnqueuedEvent,
+    BoardAccessChangedEvent,
     BulkDownloadCompleteEvent,
     BulkDownloadErrorEvent,
     BulkDownloadStartedEvent,
@@ -394,6 +396,16 @@ class EventServiceBase:
     def emit_intermediates_operation_changed(self, operation: "IntermediatesOperation") -> None:
         """Emitted whenever an intermediates cleanup operation is created, progresses or finishes"""
         self.dispatch(IntermediatesOperationChangedEvent.build(operation))
+
+    # endregion
+
+    # region Boards
+
+    def emit_board_access_changed(
+        self, board_id: str, affected_user_ids: Iterable[str] = (), everyone: bool = False
+    ) -> None:
+        """Emitted when a board's members, owner or general access change"""
+        self.dispatch(BoardAccessChangedEvent.build(board_id, affected_user_ids, everyone))
 
     # endregion
 

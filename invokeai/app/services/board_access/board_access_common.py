@@ -1,5 +1,6 @@
 """Who may do what on a board: roles, the actions they allow, and the one table that maps them."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Optional
@@ -41,6 +42,18 @@ class BoardAction(str, Enum):
     Move = "move"
     """Move the board between the Library and a project."""
     Delete = "delete"
+    ManageMembers = "manage_members"
+    """Share the board with accounts and change or remove their roles."""
+    Transfer = "transfer"
+    """Hand the board to another account, staying on as an editor."""
+
+
+class MemberRole(str, Enum):
+    """The roles a board can be shared with: every role but the owner's."""
+
+    Viewer = "viewer"
+    Contributor = "contributor"
+    Editor = "editor"
 
 
 class ItemAction(str, Enum):
@@ -68,12 +81,22 @@ MINIMUM_ROLE: dict[BoardAction, BoardRole] = {
     BoardAction.SetGeneralAccess: BoardRole.Owner,
     BoardAction.Move: BoardRole.Owner,
     BoardAction.Delete: BoardRole.Owner,
+    BoardAction.ManageMembers: BoardRole.Owner,
+    BoardAction.Transfer: BoardRole.Owner,
 }
 """The least role each board action needs: the only copy of who may do what."""
 
 # A project's inbox is managed through its project, by everyone, admins included.
 _MANAGED_BY_PROJECT = frozenset(
-    {BoardAction.Rename, BoardAction.Archive, BoardAction.SetGeneralAccess, BoardAction.Move, BoardAction.Delete}
+    {
+        BoardAction.Rename,
+        BoardAction.Archive,
+        BoardAction.SetGeneralAccess,
+        BoardAction.Move,
+        BoardAction.Delete,
+        BoardAction.ManageMembers,
+        BoardAction.Transfer,
+    }
 )
 
 # The board action that lets a caller do an item action to someone else's item. Deleting someone else's item
@@ -136,6 +159,29 @@ class BoardAccess:
 
     def allowed_actions(self) -> list[BoardAction]:
         return [action for action in BoardAction if self.allows(action)]
+
+    def require(self, board_id: str, actions: Iterable[BoardAction], *, inbox_left_to_storage: bool) -> None:
+        """Raises `BoardAccessDeniedError` unless the caller may read the board and take every action: for `Read`
+        when they may not read it, which clients treat differently from a refused change."""
+        if not self.allows(BoardAction.Read):
+            raise BoardAccessDeniedError(board_id, BoardAction.Read)
+        allows = self.role_allows if inbox_left_to_storage else self.allows
+        for action in actions:
+            if not allows(action):
+                raise BoardAccessDeniedError(board_id, action)
+
+
+def access_from_facts(facts: tuple[str, str, Optional[str], bool], user_id: str, is_admin: bool) -> BoardAccess:
+    """A caller's access from what `q.boards.access_facts()` reads: the owner, general access, the caller's
+    membership role, and whether the board is a project's inbox."""
+    owner_id, general_access, member_role, is_inbox = facts
+    role = role_of(
+        owner_id=owner_id,
+        user_id=user_id,
+        member_role=BoardRole(member_role) if member_role is not None else None,
+        general_access=GeneralAccess(general_access),
+    )
+    return BoardAccess(role=role, is_admin=is_admin, is_inbox=is_inbox)
 
 
 def item_allows(*, is_item_owner: bool, is_admin: bool, board: Optional[BoardAccess], action: ItemAction) -> bool:

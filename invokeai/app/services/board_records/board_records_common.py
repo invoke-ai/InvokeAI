@@ -1,10 +1,10 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional, Union
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
-from invokeai.app.services.board_access.board_access_common import GeneralAccess
+from invokeai.app.services.board_access.board_access_common import BoardAction, GeneralAccess, MemberRole
 from invokeai.app.util.metaenum import MetaEnum
 from invokeai.app.util.misc import get_iso_timestamp
 from invokeai.app.util.model_exclude_null import BaseModelExcludeNull
@@ -58,6 +58,23 @@ class BoardRecord(BaseModelExcludeNull):
     """A board lives in exactly one of its owner's projects, or in the Library when this is `None`.
     Clients must treat the field as absent-or-null: the record's own `model_dump` drops `None` values,
     but a route's response serialization need not."""
+
+
+class BoardMemberRecord(BaseModel):
+    """An account a board is shared with, and its role there."""
+
+    user_id: str
+    role: MemberRole
+    granted_by: Optional[str]
+    """Who last granted the role; None once that account is deleted."""
+    granted_at: datetime
+    """When the account was added, or its role last changed (UTC)."""
+
+    @field_validator("granted_at")
+    @classmethod
+    def _stored_as_utc(cls, value: datetime) -> datetime:
+        # Timestamps are stored as UTC text without an offset (see `now_text`).
+        return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
 
 
 def deserialize_board_record(board_dict: dict) -> BoardRecord:
@@ -142,6 +159,22 @@ class BoardChanges(BaseModel, extra="forbid"):
         """Whether the request names a destination at all; `None` is the Library, absent is "stay"."""
         return "project_id" in self.model_fields_set
 
+    def required_actions(self) -> list[BoardAction]:
+        """The board actions the change takes, one per field it sets."""
+        actions: list[BoardAction] = []
+        if self.board_name is not None:
+            actions.append(BoardAction.Rename)
+        if self.cover_image_name is not None:
+            actions.append(BoardAction.SetCover)
+        if self.archived is not None:
+            actions.append(BoardAction.Archive)
+        if self.general_access is not None:
+            actions.append(BoardAction.SetGeneralAccess)
+        if self.moves_board:
+            actions.append(BoardAction.Move)
+        # An update that names no field still writes the board: it takes an editor, as any change does.
+        return actions or [BoardAction.Rename]
+
 
 class BoardRecordOrderBy(str, Enum, metaclass=MetaEnum):
     """The order by options for board records"""
@@ -180,3 +213,15 @@ class BoardRecordProjectNotFoundException(BoardRecordSaveException):
 
     def __init__(self, message="Project not found"):
         super().__init__(message)
+
+
+class BoardMemberUserNotFoundException(Exception):
+    """Raised when the account to share a board with, or to hand it to, does not exist or is `system`."""
+
+
+class BoardMemberUserInactiveException(Exception):
+    """Raised when the account to share a board with, or to hand it to, is deactivated."""
+
+
+class BoardMemberIsOwnerException(Exception):
+    """Raised when the account to share a board with, or to hand it to, already owns it."""

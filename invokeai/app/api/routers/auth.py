@@ -5,7 +5,7 @@ import string
 from datetime import timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Path, Request, Response, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field, field_validator
 
@@ -24,11 +24,14 @@ from invokeai.app.services.auth.token_service import (
 )
 from invokeai.app.services.users.users_common import (
     LAST_ADMIN_DETAIL,
+    MAX_EMAIL_LENGTH,
     SYSTEM_USER_ID,
     SYSTEM_USER_PROTECTED_DETAIL,
     UserCreateRequest,
+    UserDirectoryResult,
     UserDTO,
     UserUpdateRequest,
+    user_ref,
     validate_email_with_special_domains,
 )
 
@@ -476,6 +479,35 @@ def generate_password(
             and any(c.isdigit() for c in password)
         ):
             return GeneratePasswordResponse(password=password)
+
+
+@auth_router.get("/directory", response_model=UserDirectoryResult)
+def search_user_directory(
+    current_user: CurrentUserOrDefault,
+    q: Annotated[str, Query(max_length=MAX_EMAIL_LENGTH, description="Part of a name or email, or an exact email")],
+    limit: Annotated[int, Query(ge=1, le=20, description="The most accounts to return")] = 10,
+) -> UserDirectoryResult:
+    """Find other active accounts to share with, for any signed-in account.
+
+    By part of a display name or email, at least two characters of it; or, when the `user_directory_search` setting
+    is off (`exact_email_only`), only by an exact email. Never the caller or the internal `system` account. Single-user
+    mode has no other accounts.
+    """
+    config = ApiDependencies.invoker.services.configuration
+    exact_email_only = not config.user_directory_search
+    if not config.multiuser:
+        return UserDirectoryResult(exact_email_only=exact_email_only, users=[])
+    found = ApiDependencies.invoker.services.users.find_in_directory(
+        q, caller_id=current_user.user_id, limit=limit, exact_email_only=exact_email_only
+    )
+    return UserDirectoryResult(
+        exact_email_only=exact_email_only,
+        # The caller searched by email or found it by name: showing it is what tells namesakes apart.
+        users=[
+            user_ref(user, viewer_id=current_user.user_id, viewer_is_admin=current_user.is_admin, reveal_email=True)
+            for user in found
+        ],
+    )
 
 
 @auth_router.get("/users", response_model=list[UserDTO])

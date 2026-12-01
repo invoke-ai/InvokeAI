@@ -13,6 +13,7 @@ from invokeai.app.services.shared.database.errors import LockTimeoutError
 from invokeai.app.services.shared.database.queries.boards import BoardQueries
 from invokeai.app.services.shared.pagination import SQLiteDirection
 from invokeai.app.services.users.users_common import UserCreateRequest
+from tests.fixtures.board_actors import AS_ADMIN
 from tests.fixtures.sqlite_database import sqlite_cursor
 
 
@@ -90,7 +91,7 @@ def test_admin_board_listing_batches_owner_lookup(mock_invoker: Invoker) -> None
     mock_invoker.services.users.get = MagicMock()  # type: ignore[method-assign]
     mock_invoker.services.users.get_many = MagicMock(  # type: ignore[method-assign]
         return_value={
-            name: SimpleNamespace(display_name=name.title(), email=f"{name}@example.com")
+            name: SimpleNamespace(user_id=name, display_name=name.title(), email=f"{name}@example.com", is_active=True)
             for name in ("alice", "bob", "carol")
         }
     )
@@ -117,7 +118,9 @@ def test_a_listing_names_each_owner_with_one_lookup(mock_invoker: Invoker, is_ad
     reader = users.create(UserCreateRequest(email="reader@example.com", password="TestPass123", is_admin=is_admin))
     for owner in (named, nameless):
         board_id = mock_invoker.services.board_records.save(owner.email, owner.user_id).board_id
-        mock_invoker.services.board_records.update(board_id, BoardChanges(general_access=GeneralAccess.Viewer))
+        mock_invoker.services.board_records.update(
+            board_id, BoardChanges(general_access=GeneralAccess.Viewer), AS_ADMIN
+        )
     get_many = MagicMock(side_effect=users.get_many)
     users.get_many = get_many  # type: ignore[method-assign]
 

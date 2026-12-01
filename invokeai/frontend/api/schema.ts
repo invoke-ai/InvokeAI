@@ -234,6 +234,30 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/directory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search User Directory
+         * @description Find other active accounts to share with, for any signed-in account.
+         *
+         *     By part of a display name or email, at least two characters of it; or, when the `user_directory_search` setting
+         *     is off (`exact_email_only`), only by an exact email. Never the caller or the internal `system` account. Single-user
+         *     mode has no other accounts.
+         */
+        get: operations["search_user_directory_api_v1_auth_directory_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/users": {
         parameters: {
             query?: never;
@@ -2770,6 +2794,78 @@ export type paths = {
         get: operations["list_all_board_image_names"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/boards/{board_id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Board Members
+         * @description Lists the board's owner and the accounts it is shared with, to anyone who may read it. Emails are shown to
+         *     those who may manage the members, and on the caller's own entry.
+         */
+        get: operations["list_board_members"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/boards/{board_id}/members/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Board Member
+         * @description Shares the board with an account, or changes its role: the owner's, or an admin's, to do. Refused with a
+         *     409 for the account that owns the board (`member_is_owner`), a deactivated account (`user_inactive`), and a
+         *     project's inbox (`board_is_inbox`).
+         */
+        put: operations["set_board_member"];
+        post?: never;
+        /**
+         * Remove Board Member
+         * @description Removes an account from the board's members, if it is one. The owner and admins may remove anyone, and
+         *     anyone may leave: removing oneself answers 204 for any board that exists, so leaving twice is harmless. The
+         *     storage decides both under the board's lock.
+         */
+        delete: operations["remove_board_member"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/boards/{board_id}/transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Transfer Board
+         * @description Hands the board to another account: the owner's, or an admin's, to do. The board moves to the new owner's
+         *     Library, and the previous owner stays on as an editor. Its media keep their owners and its general access is
+         *     unchanged. Refused with a 409 for the current owner (`member_is_owner`), a deactivated account
+         *     (`user_inactive`), and a project's inbox (`board_is_inbox`).
+         */
+        post: operations["transfer_board"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6706,11 +6802,31 @@ export type components = {
             type: "lblend";
         };
         /**
+         * BoardAccessChangedEvent
+         * @description Event model for board_access_changed.
+         *
+         *     Tells clients that who may see or do what on a board changed: its members, its owner or its general access.
+         *     Clients re-read the board; the payload names nothing else. Who hears of it is routing state the event carries
+         *     in private attributes, which are neither dumped nor part of the schema.
+         */
+        BoardAccessChangedEvent: {
+            /**
+             * Timestamp
+             * @description The timestamp of the event
+             */
+            timestamp: number;
+            /**
+             * Board Id
+             * @description The board whose access changed
+             */
+            board_id: string;
+        };
+        /**
          * BoardAction
          * @description What a caller can do to a board as a whole.
          * @enum {string}
          */
-        BoardAction: "read" | "add_media" | "manage_items" | "rename" | "set_cover" | "archive" | "set_general_access" | "move" | "delete";
+        BoardAction: "read" | "add_media" | "manage_items" | "rename" | "set_cover" | "archive" | "set_general_access" | "move" | "delete" | "manage_members" | "transfer";
         /** BoardChanges */
         BoardChanges: {
             /**
@@ -6864,6 +6980,37 @@ export type components = {
              * @description The id of the board
              */
             board_id: string;
+        };
+        /**
+         * BoardMemberDTO
+         * @description An account a board is shared with.
+         */
+        BoardMemberDTO: {
+            /** @description The member */
+            user: components["schemas"]["UserRef"];
+            /** @description The member's role on the board */
+            role: components["schemas"]["MemberRole"];
+            /**
+             * Granted At
+             * Format: date-time
+             * @description When the account was added, or its role last changed
+             */
+            granted_at: string;
+            /** @description Who last granted the role; null once that account is deleted */
+            granted_by: components["schemas"]["UserRef"] | null;
+        };
+        /**
+         * BoardMembersDTO
+         * @description Who a board belongs to and who it is shared with.
+         */
+        BoardMembersDTO: {
+            /** @description The board's owner; null when the account no longer exists */
+            owner: components["schemas"]["UserRef"] | null;
+            /**
+             * Members
+             * @description The accounts the board is shared with, earliest grant first
+             */
+            members: components["schemas"]["BoardMemberDTO"][];
         };
         /**
          * BoardRecordOrderBy
@@ -25674,6 +25821,7 @@ export type components = {
          *         allow_unknown_models: Allow installation of models that we are unable to identify. If enabled, models will be marked as `unknown` in the database, and will not have any metadata associated with them. If disabled, unknown models will be rejected during installation.
          *         multiuser: Enable multiuser support (the default). Requires user authentication and authorization; the first visitor creates the administrator account. Set to false for single-user mode, which uses a default system account with administrator privileges and no sign-in: anyone who can reach the server then has full control of it. Single-user mode is deprecated.
          *         strict_password_checking: Enforce strict password requirements. When True, passwords must contain uppercase, lowercase, and numbers. When False (default), any password is accepted but its strength (weak/moderate/strong) is reported to the user.
+         *         user_directory_search: Let signed-in accounts find each other by part of a display name or email when sharing a board. When False, an account is only found by its exact email.
          *         image_index_enabled: Maintain a semantic embedding index of gallery images and videos, used by the image map and semantic search features.
          *         image_index_model: Name of the installed CLIP Vision or SigLIP model used to embed gallery images and video thumbnails. Changing the model discards embeddings computed by the previous model.
          *         image_index_device: Set to `cpu` to compute image embeddings on the CPU with a service-local copy of the model - avoids VRAM use and lets indexing run during generations. Any other value is ignored: embeddings otherwise run on the model cache's device, pausing while generations are in progress.
@@ -26279,6 +26427,12 @@ export type components = {
              * @default false
              */
             strict_password_checking?: boolean;
+            /**
+             * User Directory Search
+             * @description Let signed-in accounts find each other by part of a display name or email when sharing a board. When False, an account is only found by its exact email.
+             * @default true
+             */
+            user_directory_search?: boolean;
             /**
              * Image Index Enabled
              * @description Maintain a semantic embedding index of gallery images and videos, used by the image map and semantic search features.
@@ -39729,6 +39883,12 @@ export type components = {
             type: "mediapipe_face_detection";
         };
         /**
+         * MemberRole
+         * @description The roles a board can be shared with: every role but the owner's.
+         * @enum {string}
+         */
+        MemberRole: "viewer" | "contributor" | "editor";
+        /**
          * Metadata Merge
          * @description Merged a collection of MetadataDict into a single MetadataDict.
          */
@@ -51814,6 +51974,11 @@ export type components = {
              */
             user_in_progress?: number | null;
         };
+        /** SetBoardMemberRequest */
+        SetBoardMemberRequest: {
+            /** @description The member's role. The owner's role is not one: transfer the board instead. */
+            role: components["schemas"]["MemberRole"];
+        };
         /**
          * SetupRequest
          * @description Request body for initial admin setup.
@@ -55927,6 +56092,14 @@ export type components = {
              */
             base: "wan";
         };
+        /** TransferBoardRequest */
+        TransferBoardRequest: {
+            /**
+             * User Id
+             * @description The account to hand the board to
+             */
+            user_id: string;
+        };
         /** TransformerField */
         TransformerField: {
             /** @description Info to load Transformer submodel */
@@ -56283,7 +56456,7 @@ export type components = {
         };
         /**
          * UpdateAppGenerationSettingsRequest
-         * @description Writable generation-related app settings.
+         * @description Writable runtime app settings.
          */
         UpdateAppGenerationSettingsRequest: {
             /**
@@ -56302,6 +56475,11 @@ export type components = {
              * @description Devices to use for parallel generation. `auto` uses every available GPU; provide an explicit list (e.g. `[cuda:0, cuda:1]`) to use specific devices. Takes effect after restarting InvokeAI.
              */
             generation_devices?: unknown;
+            /**
+             * User Directory Search
+             * @description Let accounts find each other by part of a name or email; when false, only by exact email.
+             */
+            user_directory_search?: boolean;
         };
         /**
          * UserDTO
@@ -56359,6 +56537,22 @@ export type components = {
              */
             token_epoch?: number;
         };
+        /**
+         * UserDirectoryResult
+         * @description Accounts found in the user directory.
+         */
+        UserDirectoryResult: {
+            /**
+             * Exact Email Only
+             * @description Whether the directory only finds an account by its exact email, rather than by part of a name
+             */
+            exact_email_only: boolean;
+            /**
+             * Users
+             * @description The accounts found
+             */
+            users: components["schemas"]["UserRef"][];
+        };
         /** UserFont */
         UserFont: {
             /** Id */
@@ -56410,6 +56604,32 @@ export type components = {
              * @description New password
              */
             new_password?: string | null;
+        };
+        /**
+         * UserRef
+         * @description Another account as one account may see it: never its admin flag, sign-in times or token epoch.
+         */
+        UserRef: {
+            /**
+             * User Id
+             * @description The account's id
+             */
+            user_id: string;
+            /**
+             * Display Name
+             * @description The display name; the email when the viewer may see it and there is no name, else 'Unknown user'
+             */
+            display_name: string;
+            /**
+             * Email
+             * @description The email, only when the viewer may see it
+             */
+            email: string | null;
+            /**
+             * Is Active
+             * @description Whether the account may sign in
+             */
+            is_active: boolean;
         };
         /** VAEField */
         VAEField: {
@@ -62870,6 +63090,40 @@ export interface operations {
             };
         };
     };
+    search_user_directory_api_v1_auth_directory_get: {
+        parameters: {
+            query: {
+                /** @description Part of a name or email, or an exact email */
+                q: string;
+                /** @description The most accounts to return */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserDirectoryResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_users_api_v1_auth_users_get: {
         parameters: {
             query?: never;
@@ -68188,6 +68442,172 @@ export interface operations {
                 content: {
                     "application/json": string[];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_board_members: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of the board */
+                board_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardMembersDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_board_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of the board */
+                board_id: string;
+                /** @description The account to share the board with */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetBoardMemberRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardMemberDTO"];
+                };
+            };
+            /** @description No such board or account */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The account cannot be added */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_board_member: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of the board */
+                board_id: string;
+                /** @description The account to remove from the board's members */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    transfer_board: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The id of the board */
+                board_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferBoardRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardDTO"];
+                };
+            };
+            /** @description No such board or account */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The board cannot be handed over */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

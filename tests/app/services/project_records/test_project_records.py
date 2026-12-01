@@ -41,6 +41,7 @@ from invokeai.app.services.shared.database.schema.media_references import media_
 from invokeai.app.services.shared.database.schema.projects import projects
 from invokeai.app.services.shared.database.schema.users import users
 from invokeai.app.services.shared.database.schema.videos import videos
+from tests.fixtures.board_actors import as_owner
 from tests.fixtures.database import capture_statements, explain_query_plan
 from tests.fixtures.races import when_called, while_in_flight
 
@@ -713,10 +714,12 @@ def test_a_claim_sees_the_board_change_it_waited_for(
     refusal: type[Exception]
     if in_flight == "publish":
         ended = when_called(monkeypatch, BoardQueries, "update", claim)
-        BoardRecordStorage(database).update("staging", BoardChanges(board_visibility=BoardVisibility.Public))
+        BoardRecordStorage(database).update(
+            "staging", BoardChanges(board_visibility=BoardVisibility.Public), as_owner(SYSTEM_USER_ID)
+        )
         errors, refusal = ended(), ProjectBoardUnavailableError
     elif in_flight == "delete":
-        # The boards service deletes a board with this one statement.
+        # The statement the board storage deletes a board with, once it holds the board's lock.
         errors = while_in_flight(database, lambda q: q.boards.delete_if_unclaimed("staging"), claim)
         refusal = ProjectBoardNotFoundError
     else:
@@ -744,9 +747,11 @@ def test_a_board_change_waits_for_a_claim_in_flight_and_then_finds_the_board_cla
 
     def change_board() -> None:
         if change == "delete":
-            deleted.append(board_records.delete_if_unclaimed("staging"))
+            deleted.append(board_records.delete_if_unclaimed("staging", as_owner(SYSTEM_USER_ID)))
         else:
-            board_records.update("staging", BoardChanges(board_visibility=BoardVisibility.Public))
+            board_records.update(
+                "staging", BoardChanges(board_visibility=BoardVisibility.Public), as_owner(SYSTEM_USER_ID)
+            )
 
     ended = when_called(monkeypatch, ProjectQueries, "insert", change_board)
     project_records.create(SYSTEM_USER_ID, "First", {}, project_id="first", board_id="staging")
@@ -871,7 +876,9 @@ def test_a_board_delete_waits_for_a_delete_of_its_project_in_flight(
         monkeypatch,
         ProjectQueries,
         "delete",
-        lambda: deleted.append(BoardRecordStorage(database).delete_if_unclaimed(created.board_id)),
+        lambda: deleted.append(
+            BoardRecordStorage(database).delete_if_unclaimed(created.board_id, as_owner(SYSTEM_USER_ID))
+        ),
     )
     project_records.delete(SYSTEM_USER_ID, "project")
 
@@ -1302,7 +1309,7 @@ def test_a_board_cannot_join_a_project_deleted_while_it_waits(
         if operation == "create":
             board_records.save("New", SYSTEM_USER_ID, project_id="project")
         else:
-            board_records.update(loose.board_id, BoardChanges(project_id="project"))
+            board_records.update(loose.board_id, BoardChanges(project_id="project"), as_owner(SYSTEM_USER_ID))
 
     ended = when_called(monkeypatch, ProjectQueries, "delete", join)
     project_records.delete(SYSTEM_USER_ID, "project", boards=disposition)
@@ -1337,7 +1344,7 @@ def test_project_deletion_includes_a_board_join_that_commits_first(
     if operation == "create":
         member = board_records.save("Member", SYSTEM_USER_ID, project_id="project")
     else:
-        member = board_records.update(loose.board_id, BoardChanges(project_id="project"))
+        member, _ = board_records.update(loose.board_id, BoardChanges(project_id="project"), as_owner(SYSTEM_USER_ID))
 
     assert ended() == []
     with database.begin(write=False) as conn:

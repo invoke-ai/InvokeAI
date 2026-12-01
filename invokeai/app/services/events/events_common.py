@@ -1,8 +1,9 @@
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, ClassVar, Coroutine, Generic, Literal, Optional, Protocol, TypeAlias, TypeVar
 
 from fastapi_events.handlers.local import local_handler
 from fastapi_events.registry.payload_schema import registry as payload_schema
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from invokeai.app.services.image_records.image_records_common import ImageCategory
 from invokeai.app.services.intermediates.intermediates_common import IntermediatesOperation
@@ -1161,6 +1162,41 @@ class VideoUploadedEvent(MediaUploadedEventBase):
             user_id=user_id,
             board_id=board_id,
         )
+
+
+@payload_schema.register
+class BoardAccessChangedEvent(EventBase):
+    """Event model for board_access_changed.
+
+    Tells clients that who may see or do what on a board changed: its members, its owner or its general access.
+    Clients re-read the board; the payload names nothing else. Who hears of it is routing state the event carries
+    in private attributes, which are neither dumped nor part of the schema.
+    """
+
+    __event_name__ = "board_access_changed"
+
+    board_id: str = Field(description="The board whose access changed")
+    _affected_user_ids: tuple[str, ...] = PrivateAttr(default=())
+    _everyone: bool = PrivateAttr(default=False)
+
+    @property
+    def affected_user_ids(self) -> tuple[str, ...]:
+        """The accounts whose own access changed, who hear of it even when they lost access."""
+        return self._affected_user_ids
+
+    @property
+    def everyone(self) -> bool:
+        """Whether every account hears of it: a general access change can take access from anyone."""
+        return self._everyone
+
+    @classmethod
+    def build(
+        cls, board_id: str, affected_user_ids: Iterable[str] = (), everyone: bool = False
+    ) -> "BoardAccessChangedEvent":
+        event = cls(board_id=board_id)
+        event._affected_user_ids = tuple(affected_user_ids)
+        event._everyone = everyone
+        return event
 
 
 class IntermediatesEventBase(EventBase):
