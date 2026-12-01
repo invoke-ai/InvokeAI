@@ -13,6 +13,7 @@ from invokeai.app.services.image_records.image_records_common import (
 )
 from invokeai.app.services.images.images_common import ImageDTO
 from invokeai.app.services.shared.intermediate_delete import IntermediateDeleteGuard, IntermediateDeleteResult
+from invokeai.app.services.shared.media_batch import MediaBatchOutcome
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
 
 
@@ -85,6 +86,11 @@ class ImageServiceABC(ABC):
         changes: ImageRecordChanges,
     ) -> ImageDTO:
         """Updates an image."""
+        pass
+
+    @abstractmethod
+    def set_starred(self, image_names: list[str], starred: bool) -> MediaBatchOutcome:
+        """Stars or unstars each image through `update`, classifying every name (see `media_batch`)."""
         pass
 
     @abstractmethod

@@ -30,6 +30,7 @@ from invokeai.app.api.routers._access import (
 from invokeai.app.api.routers._access import (
     assert_project_owned,
     item_action_for_changes,
+    partition_video_action,
     redact_project_ids,
 )
 from invokeai.app.api.routers._access import (
@@ -1127,32 +1128,12 @@ def star_videos_in_list(
     current_user: CurrentUserOrDefault,
     batch: VideoNamesBatch,
 ) -> StarredVideosResult:
-    # Skip — but do not re-raise — auth failures so a foreign name mid-batch doesn't
-    # discard the response payload for items that were already starred. Mirrors
-    # delete_videos_from_list: re-raising turned partial successes into an error-shaped
-    # response, so the client never invalidated caches for the videos that did change.
-    starred_videos: set[str] = set()
-    failed_videos: set[str] = set()
-    affected_boards: set[str] = set()
-    for video_name in dict.fromkeys(batch.video_names):
-        try:
-            _assert_video_action(video_name, current_user, ItemAction.Star)
-            updated = ApiDependencies.invoker.services.videos.update(
-                video_name, changes=VideoRecordChanges(starred=True)
-            )
-            starred_videos.add(video_name)
-            affected_boards.add(updated.board_id or "none")
-        except HTTPException:
-            continue
-        except VideoRecordNotFoundException:
-            # Deleted by a concurrent session after authorization: a skip, as for images.
-            continue
-        except Exception:
-            failed_videos.add(video_name)
+    names = partition_video_action(batch.video_names, current_user, ItemAction.Star)
+    outcome = ApiDependencies.invoker.services.videos.set_starred(names.allowed, starred=True)
     return StarredVideosResult(
-        starred_videos=list(starred_videos),
-        failed_videos=list(failed_videos),
-        affected_boards=list(affected_boards),
+        starred_videos=outcome.done,
+        failed_videos=outcome.failed + names.undecided,
+        affected_boards=outcome.affected_boards,
     )
 
 
@@ -1161,28 +1142,12 @@ def unstar_videos_in_list(
     current_user: CurrentUserOrDefault,
     batch: VideoNamesBatch,
 ) -> UnstarredVideosResult:
-    # See star_videos_in_list: skip foreign names instead of re-raising mid-batch.
-    unstarred_videos: set[str] = set()
-    failed_videos: set[str] = set()
-    affected_boards: set[str] = set()
-    for video_name in dict.fromkeys(batch.video_names):
-        try:
-            _assert_video_action(video_name, current_user, ItemAction.Star)
-            updated = ApiDependencies.invoker.services.videos.update(
-                video_name, changes=VideoRecordChanges(starred=False)
-            )
-            unstarred_videos.add(video_name)
-            affected_boards.add(updated.board_id or "none")
-        except HTTPException:
-            continue
-        except VideoRecordNotFoundException:
-            continue
-        except Exception:
-            failed_videos.add(video_name)
+    names = partition_video_action(batch.video_names, current_user, ItemAction.Star)
+    outcome = ApiDependencies.invoker.services.videos.set_starred(names.allowed, starred=False)
     return UnstarredVideosResult(
-        unstarred_videos=list(unstarred_videos),
-        failed_videos=list(failed_videos),
-        affected_boards=list(affected_boards),
+        unstarred_videos=outcome.done,
+        failed_videos=outcome.failed + names.undecided,
+        affected_boards=outcome.affected_boards,
     )
 
 

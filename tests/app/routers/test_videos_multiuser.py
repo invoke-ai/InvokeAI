@@ -39,6 +39,7 @@ from invokeai.app.api.routers.videos import (
 from invokeai.app.api_app import app
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.shared.database.database import Database
+from invokeai.app.services.shared.media_batch import MediaBatchOutcome
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults
 from invokeai.app.services.users.users_common import UserCreateRequest
 from invokeai.app.services.video_files.video_files_common import VideoFileNotFoundException
@@ -532,121 +533,55 @@ def _setup_mixed_ownership_batch(mock_invoker: Invoker, user1_id: str) -> None:
     # fallback path doesn't relax permissions for the foreign video.
     mock_invoker.services.board_video_records.get_board_for_video.return_value = None
 
-    # The route reads ``updated.board_id`` to build ``affected_boards``; a bare MagicMock
-    # there would fail the response model's Pydantic validation.
-    fake_updated = MagicMock()
-    fake_updated.board_id = None
-    mock_invoker.services.videos.update.return_value = fake_updated
-
-
-def test_star_videos_from_list_skips_foreign_items_and_returns_owned(
-    client: TestClient, mock_invoker: Invoker, user1_token: str
-):
-    """A batch star that includes a video owned by another user must keep going and return
-    200 with the owned items in ``starred_videos``. Previously the route raised 403
-    mid-loop: earlier videos were already mutated, but the error-shaped response carried no
-    payload, so the client never invalidated caches for the successful updates.
-    """
-    user1 = mock_invoker.services.users.get_by_email("user1@test.com")
-    assert user1 is not None
-    _setup_mixed_ownership_batch(mock_invoker, user1.user_id)
-
-    response = client.post(
-        "/api/v1/videos/star",
-        json={"video_names": ["mine_a.mp4", "foreign.mp4", "mine_b.mp4"]},
-        headers={"Authorization": f"Bearer {user1_token}"},
-    )
-    assert response.status_code == status.HTTP_200_OK
-    body = response.json()
-    assert set(body["starred_videos"]) == {"mine_a.mp4", "mine_b.mp4"}
-    # The service must have been asked to update the owned names but not the foreign one.
-    update_calls = {call.args[0] for call in mock_invoker.services.videos.update.call_args_list}
-    assert update_calls == {"mine_a.mp4", "mine_b.mp4"}
-
-
-def test_unstar_videos_from_list_skips_foreign_items_and_returns_owned(
-    client: TestClient, mock_invoker: Invoker, user1_token: str
-):
-    user1 = mock_invoker.services.users.get_by_email("user1@test.com")
-    assert user1 is not None
-    _setup_mixed_ownership_batch(mock_invoker, user1.user_id)
-
-    response = client.post(
-        "/api/v1/videos/unstar",
-        json={"video_names": ["mine_a.mp4", "foreign.mp4", "mine_b.mp4"]},
-        headers={"Authorization": f"Bearer {user1_token}"},
-    )
-    assert response.status_code == status.HTTP_200_OK
-    body = response.json()
-    assert set(body["unstarred_videos"]) == {"mine_a.mp4", "mine_b.mp4"}
-    update_calls = {call.args[0] for call in mock_invoker.services.videos.update.call_args_list}
-    assert update_calls == {"mine_a.mp4", "mine_b.mp4"}
-
 
 @pytest.mark.parametrize(
-    ("path", "result_key"),
-    [("star", "starred_videos"), ("unstar", "unstarred_videos")],
+    ("route", "updated_key", "starred"),
+    [("star", "starred_videos", True), ("unstar", "unstarred_videos", False)],
 )
-def test_video_star_endpoints_dedupe_names_and_report_partial_failures(
-    enable_multiuser_for_videos: Any,
-    mock_invoker: Invoker,
-    path: str,
-    result_key: str,
+def test_star_unstar_acts_only_on_authorized_videos_and_maps_the_outcome(
+    client: TestClient, mock_invoker: Invoker, user1_token: str, route: str, updated_key: str, starred: bool
 ):
-    del enable_multiuser_for_videos
-    updated = MagicMock()
-    updated.board_id = None
+    """A foreign video is dropped before the service sees it, as is one whose authorization cannot be decided, which
+    is reported failed; the service's outcome maps onto the response, and a vanished name lands in no list."""
+    user1 = mock_invoker.services.users.get_by_email("user1@test.com")
+    assert user1 is not None
+    _setup_mixed_ownership_batch(mock_invoker, user1.user_id)
+    owner_of = mock_invoker.services.video_records.get_user_id.side_effect
 
-    def update(video_name: str, **_kwargs: Any):
-        if video_name == "fails.mp4":
-            raise RuntimeError("database unavailable")
-        return updated
+    def get_user_id(video_name: str):
+        if video_name == "mine_undecided.mp4":
+            raise RuntimeError("database is locked")
+        return owner_of(video_name)
 
-    mock_invoker.services.videos.update.side_effect = update
-    route = star_videos_in_list if path == "star" else unstar_videos_in_list
-    response = route(
-        current_user=MagicMock(is_admin=True),
-        batch=VideoNamesBatch(video_names=["ok.mp4", "ok.mp4", "fails.mp4"]),
+    mock_invoker.services.video_records.get_user_id.side_effect = get_user_id
+    mock_invoker.services.videos.set_starred.return_value = MediaBatchOutcome(
+        done=["mine_ok.mp4"], vanished=["mine_vanished.mp4"], failed=["mine_broken.mp4"], affected_boards=["none"]
     )
-
-    assert getattr(response, result_key) == ["ok.mp4"]
-    assert response.failed_videos == ["fails.mp4"]
-    assert [call.args[0] for call in mock_invoker.services.videos.update.call_args_list] == [
-        "ok.mp4",
-        "fails.mp4",
-    ]
-
-
-@pytest.mark.parametrize(("route", "updated_key"), [("star", "starred_videos"), ("unstar", "unstarred_videos")])
-def test_star_unstar_skips_videos_deleted_mid_batch(
-    client: TestClient, mock_invoker: Invoker, admin_token: str, route: str, updated_key: str
-):
-    """A video deleted by another session after authorization is a skip, not a failure.
-
-    `VideoService.update` reads the record back after an UPDATE that matches no row, so the vanished name surfaces
-    as `VideoRecordNotFoundException`. Admin, because for anyone else the ownership check already refuses it.
-    """
-    updated = MagicMock()
-    updated.board_id = "board-1"
-
-    def update(video_name: str, **_kwargs: Any):
-        if video_name == "vanished.mp4":
-            raise VideoRecordNotFoundException
-        return updated
-
-    mock_invoker.services.videos.update.side_effect = update
 
     response = client.post(
         f"/api/v1/videos/{route}",
-        json={"video_names": ["ok.mp4", "vanished.mp4"]},
-        headers={"Authorization": f"Bearer {admin_token}"},
+        json={
+            "video_names": [
+                "mine_ok.mp4",
+                "foreign.mp4",
+                "mine_undecided.mp4",
+                "mine_broken.mp4",
+                "mine_vanished.mp4",
+                "mine_ok.mp4",
+            ]
+        },
+        headers={"Authorization": f"Bearer {user1_token}"},
     )
 
     assert response.status_code == status.HTTP_200_OK
-    body = response.json()
-    assert body[updated_key] == ["ok.mp4"]
-    assert body["failed_videos"] == []
-    assert body["affected_boards"] == ["board-1"]
+    mock_invoker.services.videos.set_starred.assert_called_once_with(
+        ["mine_ok.mp4", "mine_broken.mp4", "mine_vanished.mp4"], starred=starred
+    )
+    assert response.json() == {
+        updated_key: ["mine_ok.mp4"],
+        "failed_videos": ["mine_broken.mp4", "mine_undecided.mp4"],
+        "affected_boards": ["none"],
+    }
 
 
 @pytest.mark.parametrize("raise_from", ["get_dto", "delete"])

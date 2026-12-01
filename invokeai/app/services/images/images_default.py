@@ -32,6 +32,7 @@ from invokeai.app.services.shared.intermediate_delete import (
     JournaledDeleteAdapter,
     delete_journaled_intermediates,
 )
+from invokeai.app.services.shared.media_batch import MediaBatchOutcome, update_by_names
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
 
 
@@ -338,12 +339,23 @@ class ImageService(ImageServiceABC):
             image_dto = self.get_dto(image_name)
             self._on_changed(image_dto)
             return image_dto
+        except ImageRecordNotFoundException:
+            # The UPDATE matches no row without raising; the read-back is what finds the image gone.
+            self.__invoker.services.logger.debug(f"Image record not found: {image_name}")
+            raise
         except ImageRecordSaveException:
             self.__invoker.services.logger.error("Failed to update image record")
             raise
         except Exception as e:
             self.__invoker.services.logger.error("Problem updating image record")
             raise e
+
+    def set_starred(self, image_names: list[str], starred: bool) -> MediaBatchOutcome:
+        return update_by_names(
+            image_names,
+            lambda name: self.update(name, ImageRecordChanges(starred=starred)).board_id,
+            ImageRecordNotFoundException,
+        )
 
     def get_pil_image(self, image_name: str) -> PILImageType:
         try:

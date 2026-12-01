@@ -29,6 +29,7 @@ from invokeai.app.api.routers._access import (
 from invokeai.app.api.routers._access import (
     assert_project_owned,
     item_action_for_changes,
+    partition_image_action,
     redact_project_ids,
 )
 from invokeai.app.api.routers._limits import MAX_COPY_BATCH_SIZE, MAX_IMAGE_BATCH_SIZE
@@ -802,48 +803,16 @@ def star_images_in_list(
             _assert_image_action(image_name, current_user, ItemAction.Star)
         raise
 
+    names = partition_image_action(image_names, current_user, ItemAction.Star)
     try:
-        # Skip — but do not re-raise — auth failures so a foreign name mid-batch doesn't
-        # discard the response payload for images that were already starred. Re-raising
-        # turned partial successes into an error-shaped response, so the client never
-        # invalidated caches for the images that did change and the UI showed them
-        # unstarred until the next full refresh. Matches delete_images_from_list and the
-        # video star/unstar routes.
-        starred_images: set[str] = set()
-        failed_images: set[str] = set()
-        affected_boards: set[str] = set()
-        # Dedup while preserving order — a repeated name would otherwise be processed
-        # twice and could land in both starred_images and failed_images.
-        for image_name in dict.fromkeys(image_names):
-            try:
-                _assert_image_action(image_name, current_user, ItemAction.Star)
-                updated_image_dto = ApiDependencies.invoker.services.images.update(
-                    image_name, changes=ImageRecordChanges(starred=True)
-                )
-                starred_images.add(image_name)
-                affected_boards.add(updated_image_dto.board_id or "none")
-            except HTTPException:
-                continue
-            except ImageRecordNotFoundException:
-                # Deleted by a concurrent session — a skip, not a storage failure. See
-                # delete_images_from_list. Reachable here through the get_dto read-back inside
-                # ImageService.update: the UPDATE itself matches no row and raises nothing, so
-                # a name that vanished mid-batch surfaces only on the read that follows.
-                continue
-            except Exception:
-                # A genuine storage failure, not an auth/404 skip: it used to be swallowed
-                # by `pass`, so the client counted the image as starred and the star
-                # silently vanished on reload.
-                failed_images.add(image_name)
-        return StarredImagesResult(
-            starred_images=list(starred_images),
-            failed_images=list(failed_images),
-            affected_boards=list(affected_boards),
-        )
-    except HTTPException:
-        raise
+        outcome = ApiDependencies.invoker.services.images.set_starred(names.allowed, starred=True)
     except Exception:
         raise HTTPException(status_code=500, detail="Failed to star images")
+    return StarredImagesResult(
+        starred_images=outcome.done,
+        failed_images=outcome.failed + names.undecided,
+        affected_boards=outcome.affected_boards,
+    )
 
 
 @images_router.post("/unstar", operation_id="unstar_images_in_list", response_model=UnstarredImagesResult)
@@ -860,36 +829,16 @@ def unstar_images_in_list(
             _assert_image_action(image_name, current_user, ItemAction.Star)
         raise
 
+    names = partition_image_action(image_names, current_user, ItemAction.Star)
     try:
-        # See star_images_in_list: skip foreign names instead of re-raising mid-batch, and
-        # report genuine storage failures instead of swallowing them.
-        unstarred_images: set[str] = set()
-        failed_images: set[str] = set()
-        affected_boards: set[str] = set()
-        for image_name in dict.fromkeys(image_names):
-            try:
-                _assert_image_action(image_name, current_user, ItemAction.Star)
-                updated_image_dto = ApiDependencies.invoker.services.images.update(
-                    image_name, changes=ImageRecordChanges(starred=False)
-                )
-                unstarred_images.add(image_name)
-                affected_boards.add(updated_image_dto.board_id or "none")
-            except HTTPException:
-                continue
-            except ImageRecordNotFoundException:
-                # See star_images_in_list.
-                continue
-            except Exception:
-                failed_images.add(image_name)
-        return UnstarredImagesResult(
-            unstarred_images=list(unstarred_images),
-            failed_images=list(failed_images),
-            affected_boards=list(affected_boards),
-        )
-    except HTTPException:
-        raise
+        outcome = ApiDependencies.invoker.services.images.set_starred(names.allowed, starred=False)
     except Exception:
         raise HTTPException(status_code=500, detail="Failed to unstar images")
+    return UnstarredImagesResult(
+        unstarred_images=outcome.done,
+        failed_images=outcome.failed + names.undecided,
+        affected_boards=outcome.affected_boards,
+    )
 
 
 class ImagesDownloaded(BaseModel):

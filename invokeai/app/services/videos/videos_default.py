@@ -19,6 +19,7 @@ from invokeai.app.services.shared.intermediate_delete import (
     JournaledDeleteAdapter,
     delete_journaled_intermediates,
 )
+from invokeai.app.services.shared.media_batch import MediaBatchOutcome, update_by_names
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
 from invokeai.app.services.video_files.video_files_common import (
     VideoFileDeleteException,
@@ -240,12 +241,23 @@ class VideoService(VideoServiceABC):
             video_dto = self.get_dto(video_name)
             self._on_changed(video_dto)
             return video_dto
+        except VideoRecordNotFoundException:
+            # The UPDATE matches no row without raising; the read-back is what finds the video gone.
+            self.__invoker.services.logger.debug(f"Video record not found: {video_name}")
+            raise
         except VideoRecordSaveException:
             self.__invoker.services.logger.error("Failed to update video record")
             raise
         except Exception as e:
             self.__invoker.services.logger.error("Problem updating video record")
             raise e
+
+    def set_starred(self, video_names: list[str], starred: bool) -> MediaBatchOutcome:
+        return update_by_names(
+            video_names,
+            lambda name: self.update(name, VideoRecordChanges(starred=starred)).board_id,
+            VideoRecordNotFoundException,
+        )
 
     def get_record(self, video_name: str) -> VideoRecord:
         try:
@@ -267,7 +279,7 @@ class VideoService(VideoServiceABC):
                 board_id=self.__invoker.services.board_video_records.get_board_for_video(video_name),
             )
         except VideoRecordNotFoundException:
-            self.__invoker.services.logger.error("Video record not found")
+            self.__invoker.services.logger.debug(f"Video record not found: {video_name}")
             raise
         except Exception as e:
             self.__invoker.services.logger.error("Problem getting video DTO")

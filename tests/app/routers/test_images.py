@@ -20,6 +20,7 @@ from invokeai.app.services.images.images_common import ImageDTO
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.errors import LockTimeoutError
+from invokeai.app.services.shared.media_batch import MediaBatchOutcome
 from invokeai.app.services.shared.pagination import MAX_PAGE_SIZE, OffsetPaginatedResults
 
 
@@ -565,87 +566,44 @@ def non_admin_user():
 
 
 @pytest.mark.parametrize(
-    ("route", "updated_key"),
-    [("star", "starred_images"), ("unstar", "unstarred_images")],
+    ("route", "updated_key", "starred"),
+    [("star", "starred_images", True), ("unstar", "unstarred_images", False)],
 )
-def test_star_unstar_reports_failures_and_keeps_partial_successes(
+def test_star_unstar_acts_only_on_authorized_names_and_maps_the_outcome(
     monkeypatch: Any,
     mock_invoker: Invoker,
     client: TestClient,
     non_admin_user: None,
     route: str,
     updated_key: str,
+    starred: bool,
 ) -> None:
-    """A foreign name is skipped, a storage failure is reported, and the rest still apply.
-
-    Both used to abort the whole batch on the first foreign name (discarding the images
-    that HAD been updated) and to silently swallow storage failures, so the client cached
-    a star that never reached the DB.
-    """
+    """A foreign name is dropped before the service sees it, as is one whose authorization cannot be decided, which
+    is reported failed; the service's outcome maps onto the response, and a vanished name lands in no list."""
     images_service = prepare_image_batch_test(monkeypatch, mock_invoker)
-    owners = {"ok.png": "request-user", "broken.png": "request-user", "foreign.png": "someone-else"}
-    monkeypatch.setattr(
-        mock_invoker.services.image_records, "get_user_id", MagicMock(side_effect=lambda name: owners.get(name))
+
+    def get_user_id(image_name: str) -> str:
+        if image_name == "undecided.png":
+            raise RuntimeError("database is locked")
+        return "someone-else" if image_name == "foreign.png" else "request-user"
+
+    monkeypatch.setattr(mock_invoker.services.image_records, "get_user_id", MagicMock(side_effect=get_user_id))
+    images_service.set_starred.return_value = MediaBatchOutcome(
+        done=["ok.png"], vanished=["vanished.png"], failed=["broken.png"], affected_boards=["board-1"]
     )
 
-    def update(image_name: str, changes: Any) -> MagicMock:
-        del changes
-        if image_name == "broken.png":
-            raise RuntimeError("storage is on fire")
-        dto = MagicMock()
-        dto.board_id = "board-1"
-        return dto
-
-    images_service.update.side_effect = update
-
-    response = client.post(f"/api/v1/images/{route}", json={"image_names": ["ok.png", "broken.png", "foreign.png"]})
+    response = client.post(
+        f"/api/v1/images/{route}",
+        json={"image_names": ["ok.png", "foreign.png", "undecided.png", "broken.png", "vanished.png", "ok.png"]},
+    )
 
     assert response.status_code == 200
-    body = response.json()
-    assert body[updated_key] == ["ok.png"]
-    # The genuine failure is reported; the foreign name is an intentional skip and must
-    # not be toasted as a failure.
-    assert body["failed_images"] == ["broken.png"]
-    assert body["affected_boards"] == ["board-1"]
-
-
-@pytest.mark.parametrize(
-    ("route", "updated_key"),
-    [("star", "starred_images"), ("unstar", "unstarred_images")],
-)
-def test_star_unstar_skips_names_deleted_mid_batch(
-    monkeypatch: Any,
-    mock_invoker: Invoker,
-    client: TestClient,
-    route: str,
-    updated_key: str,
-) -> None:
-    """A name deleted by a concurrent session is a skip, not a storage failure.
-
-    Reported as an admin, because that is the only caller for which this is reachable: for
-    anyone else `get_user_id` returns None for a missing record and the ownership check
-    already answers 403. It is also the default single-user path, so this WAS the common
-    case -- the name landed in failed_images and toasted "1 image could not be updated"
-    for an image the user no longer had.
-    """
-    images_service = prepare_image_batch_test(monkeypatch, mock_invoker)
-
-    def update(image_name: str, changes: Any) -> MagicMock:
-        del changes
-        if image_name == "vanished.png":
-            raise ImageRecordNotFoundException
-        dto = MagicMock()
-        dto.board_id = "board-1"
-        return dto
-
-    images_service.update.side_effect = update
-
-    response = client.post(f"/api/v1/images/{route}", json={"image_names": ["ok.png", "vanished.png"]})
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body[updated_key] == ["ok.png"]
-    assert body["failed_images"] == []
+    images_service.set_starred.assert_called_once_with(["ok.png", "broken.png", "vanished.png"], starred=starred)
+    assert response.json() == {
+        updated_key: ["ok.png"],
+        "failed_images": ["broken.png", "undecided.png"],
+        "affected_boards": ["board-1"],
+    }
 
 
 @pytest.mark.parametrize("raise_from", ["get_dto", "delete"])
@@ -747,22 +705,6 @@ def test_delete_still_reports_a_genuine_storage_failure(
     body = response.json()
     assert body["deleted_images"] == ["ok.png"]
     assert body["failed_images"] == ["broken.png"]
-
-
-@pytest.mark.parametrize("route", ["star", "unstar"])
-def test_star_unstar_dedupes_repeated_names(
-    monkeypatch: Any, mock_invoker: Invoker, client: TestClient, non_admin_user: None, route: str
-) -> None:
-    images_service = prepare_image_batch_test(monkeypatch, mock_invoker)
-    monkeypatch.setattr(mock_invoker.services.image_records, "get_user_id", MagicMock(return_value="request-user"))
-    dto = MagicMock()
-    dto.board_id = "board-1"
-    images_service.update.return_value = dto
-
-    response = client.post(f"/api/v1/images/{route}", json={"image_names": ["a.png", "a.png", "a.png"]})
-
-    assert response.status_code == 200
-    assert images_service.update.call_count == 1
 
 
 @pytest.mark.parametrize(

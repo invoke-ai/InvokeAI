@@ -7,6 +7,7 @@ from PIL import Image
 from invokeai.app.invocations.fields import MetadataField
 from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin
 from invokeai.app.services.shared.intermediate_delete import IntermediateDeleteGuard, IntermediateDeleteResult
+from invokeai.app.services.shared.media_batch import MediaBatchOutcome
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
 from invokeai.app.services.video_records.video_records_common import (
     VideoNamesResult,
@@ -88,6 +89,11 @@ class VideoServiceABC(ABC):
     @abstractmethod
     def update(self, video_name: str, changes: VideoRecordChanges) -> VideoDTO:
         """Updates a video."""
+        pass
+
+    @abstractmethod
+    def set_starred(self, video_names: list[str], starred: bool) -> MediaBatchOutcome:
+        """Stars or unstars each video through `update`, classifying every name (see `media_batch`)."""
         pass
 
     @abstractmethod
