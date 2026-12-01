@@ -178,7 +178,9 @@ def _ensure_lazy_if_candidate_statuses(state: "GraphExecutionState", analysis: _
         return
     order = _get_cached_if_topological_order(analysis) or analysis.if_node_ids
     for if_node_id in reversed(order):
-        if if_node_id in analysis.if_node_ids:
+        if if_node_id in analysis.if_node_ids and not any(
+            edge.destination.field == "condition" for edge in analysis.input_edges.get(if_node_id, ())
+        ):
             _is_fresh_lazy_if_candidate(state, if_node_id)
     analysis.lazy_if_candidates_resolved = True
 
