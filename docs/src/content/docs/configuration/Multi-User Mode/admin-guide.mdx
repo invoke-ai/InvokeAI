@@ -64,7 +64,7 @@ InvokeAI cannot recover a password. If you lose the last administrator's passwor
 
 ### Single-user mode
 
-Before disabling sign-in, disconnect external routes and [verify local-only access](#verify-local-only-access) with sign-in still enabled. Every visitor in single-user mode has full administrator control. Work an administrator received from single-user mode stays with that account: single-user mode does not list it, and there is no way to return it. Set `multiuser: false` in `invokeai.yaml` or set `INVOKEAI_MULTIUSER=false` in the container environment. Restart with the same network configuration. Browsers that had InvokeAI open may need a hard refresh.
+Before disabling sign-in, disconnect external routes and [verify local-only access](#verify-local-only-access) with sign-in still enabled. Every visitor in single-user mode has full administrator control. Single-user mode lists only the work of the internal `system` account, so first return each account's work you want there with `invoke-usermod --email <your email> --return-to-single-user` (see [Return work to single-user mode](#return-work-to-single-user-mode)). Then set `multiuser: false` in `invokeai.yaml` or set `INVOKEAI_MULTIUSER=false` in the container environment. Restart with the same network configuration. Browsers that had InvokeAI open may need a hard refresh.
 
 :::caution[Single-user mode is deprecated]
 Single-user mode will be removed in a future release.
@@ -72,7 +72,7 @@ Single-user mode will be removed in a future release.
 
 ### Upgrading from single-user mode
 
-Earlier versions ran in single-user mode by default. Upgrading with no `multiuser` setting now enables sign-in, even on localhost. The administrator you create on **Set up Invoke** receives the [work made in single-user mode](#earlier-work-from-single-user-mode), and switching back to single-user mode later does not return it. If you want to keep working without accounts, decide before you create that account, and check that the effective setting is explicitly `multiuser: false` and keep the server [local only](#single-user-mode). Earlier versions dropped `multiuser: false` from `invokeai.yaml` when they rewrote it, so check the file even if you set it before. The current version keeps the line.
+Earlier versions ran in single-user mode by default. Upgrading with no `multiuser` setting now enables sign-in, even on localhost. The administrator you create on **Set up Invoke** receives the [work made in single-user mode](#earlier-work-from-single-user-mode). To go back to single-user mode later, [return it](#return-work-to-single-user-mode) first. If you want to keep working without accounts, check that the effective setting is explicitly `multiuser: false` and keep the server [local only](#single-user-mode). Earlier versions dropped `multiuser: false` from `invokeai.yaml` when they rewrote it, so check the file even if you set it before. The current version keeps the line.
 
 1. **Before switching, finish queued work.** Stop submitting jobs and let pending and running jobs finish in single-user mode. After the switch, the queue keeps running jobs even before an administrator exists, and they run as `system`. **Prompts from File** checks the submitting account when the node runs, and `system` has no administrator role in multi-user mode, so that node fails in such a job. Jobs that have not started when the administrator is created move to the administrator and run as that account. If a job is still running when you create the administrator, nothing moves: the account is created, the work stays with `system`, and the **Users** page offers it once the job finishes.
 2. **Set up accounts privately.** Follow [Set up multi-user mode](#set-up-multi-user-mode) to back up, restart and create the administrator before allowing network access. Hard-refresh any browser tabs left open across the switch. Update API clients to [sign in and send a token](/configuration/multi-user-mode/api-guide/).
@@ -80,15 +80,15 @@ Earlier versions ran in single-user mode by default. Upgrading with no `multiuse
 
 ### If you have already upgraded
 
-On an installation that already has an administrator, the work made in single-user mode stays with the internal `system` account. This happens when the administrator was created before this release, with `invoke-useradd --admin`, or while a job of `system`'s was running: your projects, wildcards, private prompt templates and private fonts are missing, and boards appear under another user. Nothing was deleted. Sign in as an administrator and open **Launchpad → Users**. Above the account list, a banner says that earlier work is waiting. Select **Transfer to me**, check the list of what will move, and confirm. The work moves to the administrator who confirms, so sign in as the account that should own it. After an administrator signs in, a notification also points to the banner while there is work to transfer, once per account in each browser. The legacy interface (`--web-legacy`) has no banner: use [the single-user work endpoints](/configuration/multi-user-mode/api-guide/#single-user-work) there.
+On an installation that already has an administrator, the work made in single-user mode stays with the internal `system` account. This happens when the administrator was created before this release, with `invoke-useradd --admin`, or while a job of `system`'s was running: your projects, wildcards, private prompt templates and private fonts are missing, and boards appear under another user. Nothing was deleted. Sign in as an administrator and open **Launchpad → Users**. Above the account list, a banner says that earlier work is waiting. Select **Transfer to me**, check the list of what will move, and confirm. The work moves to the administrator who confirms, so sign in as the account that should own it. After an administrator signs in, a notification also points to the banner while there is work to transfer, once per account in each browser. Without the web interface, run `invoke-usermod --email <administrator's email> --transfer-single-user-work`, which moves the same work by the same rules and prints what moved. The legacy interface (`--web-legacy`) has no banner, so use that command or [the single-user work endpoints](/configuration/multi-user-mode/api-guide/#single-user-work) there.
 
 Let running jobs finish first: while a job of `system`'s is running, **Transfer to me** moves nothing and says to try again when it finishes. A running job reads and saves as `system`, and would fail once its images moved.
 
 ### Earlier work from single-user mode
 
-Work created in single-user mode belongs to the internal `system` account, which cannot sign in. When the first administrator is created on **Set up Invoke**, that work moves to the new account in the same step: if the move fails, no administrator is created and setup can be tried again. If a job of `system`'s is running at that moment, the administrator is created and nothing moves. An administrator created with `invoke-useradd --admin` receives nothing either. In both cases the **Users** page offers the work afterwards. On an installation that already has an administrator, an administrator moves it to their own account with **Transfer to me** on the **Users** page, as [If you have already upgraded](#if-you-have-already-upgraded) describes. The server log lists how many items of each kind moved.
+Work created in single-user mode belongs to the internal `system` account, which cannot sign in. When the first administrator is created on **Set up Invoke**, that work moves to the new account in the same step: if the move fails, no administrator is created and setup can be tried again. If a job of `system`'s is running at that moment, the administrator is created and nothing moves. An administrator created with `invoke-useradd --admin` receives it only with `--transfer-single-user-work`. In each case the **Users** page and `invoke-usermod --transfer-single-user-work` offer the work afterwards. On an installation that already has an administrator, an administrator moves it to their own account with **Transfer to me** on the **Users** page, as [If you have already upgraded](#if-you-have-already-upgraded) describes. The server log lists how many items of each kind moved.
 
-**What moves:** projects and each project's workspace, boards, images and videos, your own workflows, prompt templates and system prompts you created, wildcards, private uploaded fonts, and queue items: jobs that have not started and finished jobs. Saved interface settings move only at setup, to the new administrator, who has none of their own, even when a running job holds the rest back.
+**What moves:** projects and each project's workspace, boards, images and videos, your own workflows, prompt templates and system prompts you created, wildcards, private uploaded fonts, and queue items: jobs that have not started and finished jobs. Saved interface settings move only at setup, to the new administrator, who has none of their own, even when a running job holds the rest back, and back to `system` with `--return-to-single-user`.
 
 **What stays with `system`:**
 
@@ -97,19 +97,29 @@ Work created in single-user mode belongs to the internal `system` account, which
 - Files uploaded through the managed files API. Each file records its owner on disk, so a moved workflow or job that uses one cannot read it. No built-in node uses them.
 - A wildcard whose name the administrator already uses, and a private font whose file the administrator already has. Neither copy is changed. After a transfer, the confirmation says how many of each stayed behind. To take a wildcard over, rename yours and select **Transfer to me** again. A font with the same file is already yours.
 
-The transfer is one-way. Switching back to single-user mode does not return the work to `system`. You can repeat **Transfer to me**: it moves only what `system` received since.
+You can repeat **Transfer to me**: it moves only what `system` received since.
+
+### Return work to single-user mode
+
+Single-user mode runs as the internal `system` account and lists only its work. Before switching back with `multiuser: false`, return the work of each account you want to keep using:
+
+1. Let that account's queued and running jobs finish, or cancel them, and close its browser tabs. A queued job would otherwise run as `system`, which may not read a board another account shared with this one.
+2. Run `invoke-usermod --email <your email> --return-to-single-user`. It asks for confirmation unless you pass `--force`, then prints what moved.
+3. Set `multiuser: false` and restart, as [Single-user mode](#single-user-mode) describes.
+
+The same rules apply as for a transfer, in the other direction: the account's projects, boards, images and videos, own workflows, prompt templates, system prompts, wildcards, private fonts, saved interface settings and queue items move; nothing moves while it has queued or running jobs; and a wildcard name, private font file or interface setting key that `system` already holds stays with the account and is reported. The account itself is kept, and other accounts' work does not move. Any account's work can be returned. To give it to an administrator again, use **Transfer to me**.
 
 ### What happens to existing data
 
-Switching modes preserves ownership, except that the first administrator [receives the work of single-user mode](#earlier-work-from-single-user-mode).
+Switching modes preserves ownership, except that the first administrator [receives the work of single-user mode](#earlier-work-from-single-user-mode), and `--return-to-single-user` [returns an account's work](#return-work-to-single-user-mode) for switching back.
 
 | Data | Single-user → multi-user | Multi-user → single-user |
 | --- | --- | --- |
 | Boards, images, videos | Move to the first administrator. Other accounts can view media on boards they can read | All visible to the single-user administrator |
-| Projects | Move to the first administrator. To give others a copy, export and import it | Only projects `system` still owns are listed; transferred projects are not |
-| Wildcards | Move to the first administrator. Each account has its own collection | Only the collection `system` still owns is listed |
-| Private prompt templates | Move to the first administrator | Templates `system` still owns appear under **Your templates** |
-| Private uploaded fonts | Move to the first administrator | Only private uploads `system` still owns appear under **My fonts** |
+| Projects | Move to the first administrator. To give others a copy, export and import it | Only projects `system` owns are listed: return an account's projects first |
+| Wildcards | Move to the first administrator. Each account has its own collection | Only the collection `system` owns is listed: return an account's wildcards first |
+| Private prompt templates | Move to the first administrator | Templates `system` owns appear under **Your templates**: return an account's templates first |
+| Private uploaded fonts | Move to the first administrator | Only private uploads `system` owns appear under **My fonts**: return an account's fonts first |
 | Library workflows | Move to the first administrator and keep their sharing. Users can open, duplicate or download public workflows from **Shared with me** | All visible |
 | Accounts | Existing accounts retain their work | Kept for the next switch back to multi-user mode |
 
@@ -146,14 +156,16 @@ Four commands manage accounts from a terminal. Run them in the InvokeAI environm
 
 | Command | Does | Example |
 | --- | --- | --- |
-| `invoke-useradd` | Adds a user. `--admin` makes them an administrator | `invoke-useradd --email ana@example.com --name "Ana" --password "Sunrise2026"` |
-| `invoke-usermod` | Changes the display name, password or role (`--admin`, `--no-admin`) | `invoke-usermod --email ana@example.com --password "NewPassword7"` |
+| `invoke-useradd` | Adds a user. `--admin` makes them an administrator; with `--transfer-single-user-work` too, the new administrator also receives the [work of single-user mode](#earlier-work-from-single-user-mode) | `invoke-useradd --email ana@example.com --name "Ana" --password "Sunrise2026"` |
+| `invoke-usermod` | Changes the display name, password or role (`--admin`, `--no-admin`). On its own, `--transfer-single-user-work` gives an administrator the work of single-user mode, and `--return-to-single-user` [returns an account's work](#return-work-to-single-user-mode) to it | `invoke-usermod --email ana@example.com --password "NewPassword7"` |
 | `invoke-userdel` | Deletes a user. Asks for confirmation unless you pass `--force` | `invoke-userdel --email ana@example.com` |
 | `invoke-userlist` | Lists every account. `--json` prints JSON | `invoke-userlist` |
 
 - **Prompts.** `invoke-useradd` prompts for everything unless you pass `--email` or `--password`, and then needs both. `invoke-usermod` and `invoke-userdel` prompt for everything unless you pass `--email`; without it, other options such as `--name` are ignored. `invoke-userlist` never prompts.
 - Passwords set here must always have at least 8 characters with an uppercase letter, a lowercase letter and a digit, whatever `strict_password_checking` says.
 - The commands cannot change an email or deactivate an account. Use the web UI for deactivation.
+- If `invoke-useradd --transfer-single-user-work` cannot transfer the work, for example while a job of single-user mode is running, it still creates the account, says so, and exits with an error. Transfer the work later with `invoke-usermod --transfer-single-user-work` or from the **Users** page.
+- Interactive `invoke-useradd` asks whether a new administrator should receive the work of single-user mode.
 - Every command takes `--root <path>`. Without it the root is `$INVOKEAI_ROOT`, then the active virtual environment's parent folder, then `~/invokeai`.
 
 <details>
@@ -161,6 +173,7 @@ Four commands manage accounts from a terminal. Run them in the InvokeAI environm
 
 ```text
 usage: invoke-useradd [-h] [--root ROOT] [--email EMAIL] [--password PASSWORD] [--name NAME] [--admin]
+                      [--transfer-single-user-work]
 
 Add a user to the InvokeAI database
 
@@ -175,13 +188,16 @@ options:
                         User password
   --name NAME, -n NAME  User display name (optional)
   --admin, -a           Make user an administrator
+  --transfer-single-user-work
+                        With --admin: also give the new administrator the work made in single-user mode
 
 If no arguments are provided, the script will run in interactive mode.
 ```
 
 ```text
 usage: invoke-usermod [-h] [--root ROOT] [--email EMAIL] [--name NAME] [--password PASSWORD]
-                      [--admin | --no-admin]
+                      [--admin | --no-admin] [--transfer-single-user-work | --return-to-single-user]
+                      [--force]
 
 Modify a user in the InvokeAI database
 
@@ -197,6 +213,12 @@ options:
                         New password
   --admin, -a           Grant administrator privileges
   --no-admin            Remove administrator privileges
+  --transfer-single-user-work
+                        Give this administrator the work made in single-user mode (as Transfer to me on the
+                        Users page)
+  --return-to-single-user
+                        Move this account's work to single-user mode; run it before setting multiuser: false
+  --force, -f           With --return-to-single-user: do not ask first
 
 If no arguments are provided, the script will run in interactive mode.
 ```

@@ -65,7 +65,7 @@ export const SingleUserWorkBanner = () => {
               <List.Item key={kind}>{t(KIND_LABEL_KEYS[kind], { count: data?.[kind] ?? 0 })}</List.Item>
             ))}
           </List.Root>
-          <Text fontWeight="600">{t('users.singleUserWork.cannotUndo')}</Text>
+          <Text color="fg.muted">{t('users.singleUserWork.returnLater')}</Text>
         </Stack>
       </Dialog.Description>
     ),

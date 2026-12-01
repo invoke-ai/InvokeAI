@@ -383,7 +383,7 @@
     "sessionExpired": "Your session expired. Sign in again to pick up where you left off.",
     "sessionEndingTitle": "Your session ends soon",
     "sessionEndingDescription": "You'll be signed out at {{time}} if nothing is edited, saved or queued before then. Signing back in returns you here.",
-    "setupEarlierWorkDescription": "This installation has work made without an account: projects, boards and images, wildcards, prompt templates, fonts or workflows. The administrator account you create here receives all of it. This can't be undone. If a job from single-user mode is still running, the work stays until it finishes; then transfer it from the Users page.",
+    "setupEarlierWorkDescription": "This installation has work made without an account: projects, boards and images, wildcards, prompt templates, fonts or workflows. The administrator account you create here receives all of it. If a job from single-user mode is still running, the work stays until it finishes; then transfer it from the Users page.",
     "setupEarlierWorkGuide": "What is transferred",
     "setupEarlierWorkTitle": "Your earlier work comes with you",
     "setupFooter": "You can add more users later from Users in the Launchpad.",
@@ -812,7 +812,6 @@
     "role": "Role",
     "saveChanges": "Save changes",
     "singleUserWork": {
-      "cannotUndo": "This can't be undone. Switching back to single-user mode does not return it.",
       "confirmBody": "Move this work from the internal system account to your account:",
       "confirmTitle": "Transfer earlier work to you?",
       "couldNotTransfer": "Couldn't transfer earlier work",
@@ -844,6 +843,7 @@
       "nothingLeft": "Nothing left to transfer",
       "notice": "Work from single-user mode belongs to the internal system account. You can transfer it to your account on the Users page.",
       "openUsers": "Open Users",
+      "returnLater": "To switch back to single-user mode later, first return it with invoke-usermod --return-to-single-user.",
       "skipped": {
         "fonts_one": "{{count, number}} font stayed with the system account: you already have the same font file.",
         "fonts_other": "{{count, number}} fonts stayed with the system account: you already have the same font files.",

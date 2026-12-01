@@ -78,6 +78,45 @@ def _cleanup_deleted_user_fonts(fonts: Any | None, user_id: str, storage_paths: 
 # ---------------------------------------------------------------------------
 
 
+def _print_transfer(transfer: Any, client_state: Any = None) -> None:
+    moved = {kind: count for kind, count in transfer.moved.model_dump().items() if count}
+    skipped = {kind: count for kind, count in transfer.skipped.model_dump().items() if count}
+    if client_state is not None:
+        moved.update({"client_state": client_state.moved} if client_state.moved else {})
+        skipped.update({"client_state": client_state.skipped} if client_state.skipped else {})
+    print(f"   Moved: {', '.join(f'{kind}={count}' for kind, count in moved.items()) or 'nothing'}")
+    if skipped:
+        print(
+            "   Left in place, as the receiving account already holds the same name or key: "
+            + ", ".join(f"{kind}={count}" for kind, count in skipped.items())
+        )
+
+
+def _failure_reason(error: Exception) -> str:
+    from invokeai.app.services.shared.database.errors import TransientDatabaseError
+
+    return "the database is busy; try again" if isinstance(error, TransientDatabaseError) else str(error)
+
+
+def _transfer_single_user_work(user_service: Any, admin_id: str) -> bool:
+    """Give an administrator the work of single-user mode, as the Users page's **Transfer to me** does."""
+    try:
+        transfer = user_service.transfer_single_user_work(admin_id)
+    except Exception as e:
+        # Whatever went wrong, the account may already exist: the caller says so, and how to transfer later.
+        print(f"❌ The work of single-user mode was not transferred: {_failure_reason(e)}")
+        return False
+    print("✅ Transferred the work of single-user mode.")
+    _print_transfer(transfer)
+    return True
+
+
+_TRANSFER_LATER = (
+    "   The account was created. Transfer the work later from the Users page, or with\n"
+    "   invoke-usermod --email {email} --transfer-single-user-work"
+)
+
+
 def _add_user_interactive() -> bool:
     """Add a user interactively by prompting for details."""
     from invokeai.app.services.auth.password_utils import validate_password_strength
@@ -112,6 +151,9 @@ def _add_user_interactive() -> bool:
 
     is_admin_input = input("Make this user an administrator? (y/N): ").strip().lower()
     is_admin = is_admin_input in ("y", "yes")
+    transfer_work = is_admin and input(
+        "Transfer the work of single-user mode to this administrator? (y/N): "
+    ).strip().lower() in ("y", "yes")
 
     try:
         config = _cli_config()
@@ -127,6 +169,9 @@ def _add_user_interactive() -> bool:
         print(f"   Display Name: {user.display_name or '(not set)'}")
         print(f"   Admin: {'Yes' if user.is_admin else 'No'}")
         print(f"   Active: {'Yes' if user.is_active else 'No'}")
+        if transfer_work and not _transfer_single_user_work(user_service, user.user_id):
+            print(_TRANSFER_LATER.format(email=user.email))
+            return False
         return True
 
     except ValueError as e:
@@ -140,7 +185,13 @@ def _add_user_interactive() -> bool:
         return False
 
 
-def _add_user_cli(email: str, password: str, display_name: str | None = None, is_admin: bool = False) -> bool:
+def _add_user_cli(
+    email: str,
+    password: str,
+    display_name: str | None = None,
+    is_admin: bool = False,
+    transfer_work: bool = False,
+) -> bool:
     """Add a user via CLI arguments."""
     from invokeai.app.services.auth.password_utils import validate_password_strength
     from invokeai.app.services.shared.database.startup import open_migrated_database
@@ -167,6 +218,9 @@ def _add_user_cli(email: str, password: str, display_name: str | None = None, is
         print(f"   Display Name: {user.display_name or '(not set)'}")
         print(f"   Admin: {'Yes' if user.is_admin else 'No'}")
         print(f"   Active: {'Yes' if user.is_active else 'No'}")
+        if transfer_work and not _transfer_single_user_work(user_service, user.user_id):
+            print(_TRANSFER_LATER.format(email=user.email))
+            return False
         return True
 
     except ValueError as e:
@@ -191,8 +245,15 @@ def useradd() -> None:
     parser.add_argument("--password", "-p", help="User password")
     parser.add_argument("--name", "-n", help="User display name (optional)")
     parser.add_argument("--admin", "-a", action="store_true", help="Make user an administrator")
+    parser.add_argument(
+        "--transfer-single-user-work",
+        action="store_true",
+        help="With --admin: also give the new administrator the work made in single-user mode",
+    )
 
     args = parser.parse_args()
+    if args.transfer_single_user_work and not (args.admin and args.email):
+        parser.error("--transfer-single-user-work requires --admin and --email")
 
     if args.root:
         os.environ["INVOKEAI_ROOT"] = args.root
@@ -202,7 +263,7 @@ def useradd() -> None:
             print("❌ Error: Both --email and --password are required when using CLI mode")
             print("   Run without arguments for interactive mode")
             sys.exit(1)
-        success = _add_user_cli(args.email, args.password, args.name, args.admin)
+        success = _add_user_cli(args.email, args.password, args.name, args.admin, args.transfer_single_user_work)
     else:
         success = _add_user_interactive()
 
@@ -599,6 +660,51 @@ def _modify_user_cli(
         return False
 
 
+def _move_work_cli(email: str, to_single_user: bool, force: bool = False) -> bool:
+    """Give an administrator the work of single-user mode, or return an account's work to single-user mode."""
+    from invokeai.app.services.shared.database.errors import TransientDatabaseError
+    from invokeai.app.services.shared.database.startup import open_migrated_database
+    from invokeai.app.services.users.users_default import UserService
+    from invokeai.backend.util.logging import InvokeAILogger
+
+    try:
+        config = _cli_config()
+        db = open_migrated_database(config, InvokeAILogger.get_logger())
+        user_service = UserService(db)
+
+        user = user_service.get_by_email(email)
+        if not user:
+            print(f"❌ Error: No user found with email '{email}'")
+            return False
+        if not to_single_user:
+            return _transfer_single_user_work(user_service, user.user_id)
+
+        if not force:
+            print(f"This moves the work of {user.email} to the internal system account, which single-user mode lists:")
+            print("   projects, boards, images and videos, workflows, prompt templates, system prompts, wildcards,")
+            print("   private fonts, saved interface settings and queue items. The account itself is kept.")
+            confirm = input("\n⚠️  Are you sure? (yes/no): ").strip().lower()
+            if confirm not in ("yes", "y"):
+                print("Cancelled.")
+                return False
+
+        try:
+            transfer, client_state = user_service.return_work_to_single_user(user.user_id)
+        except (ValueError, TransientDatabaseError) as e:
+            print(f"❌ Nothing was moved: {_failure_reason(e)}")
+            return False
+        print("✅ Returned the work to single-user mode. Set `multiuser: false` to use it there.")
+        _print_transfer(transfer, client_state)
+        return True
+
+    except Exception as e:
+        print(f"❌ Unexpected error: {e}")
+        import traceback
+
+        traceback.print_exc()
+        return False
+
+
 def usermod() -> None:
     """Entry point for ``invoke-usermod``."""
     parser = argparse.ArgumentParser(
@@ -614,7 +720,28 @@ def usermod() -> None:
     admin_group.add_argument("--admin", "-a", action="store_true", help="Grant administrator privileges")
     admin_group.add_argument("--no-admin", dest="no_admin", action="store_true", help="Remove administrator privileges")
 
+    # Each moves work between accounts on its own, never with a change to the account itself.
+    work_group = parser.add_mutually_exclusive_group()
+    work_group.add_argument(
+        "--transfer-single-user-work",
+        action="store_true",
+        help="Give this administrator the work made in single-user mode (as Transfer to me on the Users page)",
+    )
+    work_group.add_argument(
+        "--return-to-single-user",
+        action="store_true",
+        help="Move this account's work to single-user mode; run it before setting multiuser: false",
+    )
+    parser.add_argument("--force", "-f", action="store_true", help="With --return-to-single-user: do not ask first")
+
     args = parser.parse_args()
+    moves_work = args.transfer_single_user_work or args.return_to_single_user
+    if args.force and not args.return_to_single_user:
+        parser.error("--force applies only to --return-to-single-user")
+    if moves_work and (not args.email or args.name or args.password or args.admin or args.no_admin):
+        parser.error(
+            "--transfer-single-user-work and --return-to-single-user need --email and no other change to the account"
+        )
 
     if args.root:
         os.environ["INVOKEAI_ROOT"] = args.root
@@ -625,7 +752,9 @@ def usermod() -> None:
     elif args.no_admin:
         is_admin = False
 
-    if args.email:
+    if moves_work:
+        success = _move_work_cli(args.email, args.return_to_single_user, args.force)
+    elif args.email:
         success = _modify_user_cli(args.email, args.name, args.password, is_admin)
     else:
         success = _modify_user_interactive()

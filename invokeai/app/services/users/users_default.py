@@ -14,6 +14,7 @@ from invokeai.app.services.users.users_common import (
     LAST_ADMIN_DETAIL,
     SYSTEM_USER_ID,
     SYSTEM_USER_PROTECTED_DETAIL,
+    ClientStateTransfer,
     LastAdministratorError,
     SingleUserWork,
     SingleUserWorkTransfer,
@@ -87,7 +88,7 @@ class UserService(UserServiceBase):
             # state moves regardless: no job reads it, and the Users page never moves it.
             if not require_no_admin:
                 return q.users.get(user_id), None, 0
-            client_state = q.users.transfer_client_state(SYSTEM_USER_ID, user_id)
+            client_state = q.users.transfer_client_state(SYSTEM_USER_ID, user_id).moved
             if q.users.queue_started(SYSTEM_USER_ID):
                 return q.users.get(user_id), None, client_state
             transfer = q.users.transfer_work(SYSTEM_USER_ID, user_id)
@@ -99,7 +100,7 @@ class UserService(UserServiceBase):
         if user is None:
             raise RuntimeError("Failed to retrieve created user")
         if transfer is not None:
-            _log_transfer(transfer, user.user_id, client_state)
+            _log_transfer(transfer, SYSTEM_USER_ID, user.user_id, client_state)
         elif require_no_admin:
             _logger.warning(
                 "A job from single-user mode is running, so its work stays with the system account for now. "
@@ -279,8 +280,34 @@ class UserService(UserServiceBase):
         except UniqueViolation as e:
             # The administrator created a row under a key the transfer was moving (a wildcard name, say) meanwhile.
             raise ValueError("Your work changed during the transfer; nothing was moved. Try again.") from e
-        _log_transfer(moved, admin_id)
+        _log_transfer(moved, SYSTEM_USER_ID, admin_id)
         return moved
+
+    def return_work_to_single_user(self, user_id: str) -> tuple[SingleUserWorkTransfer, ClientStateTransfer]:
+        """Move an account's work to the internal `system` account, so that single-user mode lists it again."""
+
+        def transfer(q: Queries) -> tuple[SingleUserWorkTransfer, ClientStateTransfer]:
+            # The same lock as a transfer to an administrator: the two cannot interleave.
+            q.locks.acquire(DatabaseLock.ADMIN_ACCOUNTS)
+            if user_id == SYSTEM_USER_ID or q.users.get(user_id) is None:
+                raise ValueError("No such account")
+            # A running job reads and saves as its owner, and a queued one would run as `system`, which may not read
+            # what the account could (a board another account shared with it): either would fail.
+            if q.users.queue_started(user_id, pending_counts=True):
+                raise ValueError(
+                    "This account has queued jobs, so nothing was moved. Let them finish or cancel them first."
+                )
+            return q.users.transfer_work(user_id, SYSTEM_USER_ID), q.users.transfer_client_state(
+                user_id, SYSTEM_USER_ID
+            )
+
+        _logger.info(f"Returning the work of account {user_id} to single-user mode")
+        try:
+            moved, client_state = self._queries.run(transfer)
+        except UniqueViolation as e:
+            raise ValueError("The account's work changed during the transfer; nothing was moved. Try again.") from e
+        _log_transfer(moved, user_id, SYSTEM_USER_ID, client_state.moved, client_state.skipped)
+        return moved, client_state
 
     def count_admins(self) -> int:
         """Count active admin users."""
@@ -357,11 +384,15 @@ class UserService(UserServiceBase):
             raise SystemUserProtectedError(SYSTEM_USER_PROTECTED_DETAIL)
 
 
-def _log_transfer(transfer: SingleUserWorkTransfer, admin_id: str, client_state: int = 0) -> None:
+def _log_transfer(
+    transfer: SingleUserWorkTransfer, from_user: str, to_user: str, client_state: int = 0, client_state_skipped: int = 0
+) -> None:
     moved = ", ".join(f"{kind}={count}" for kind, count in transfer.moved.model_dump().items() if count)
     if client_state:
         moved = ", ".join(filter(None, (moved, f"client_state={client_state}")))
     skipped = ", ".join(f"{kind}={count}" for kind, count in transfer.skipped.model_dump().items() if count)
-    _logger.info(f"Transferred single-user work to administrator {admin_id}: {moved or 'nothing'}")
+    if client_state_skipped:
+        skipped = ", ".join(filter(None, (skipped, f"client_state={client_state_skipped}")))
+    _logger.info(f"Transferred work from {from_user} to {to_user}: {moved or 'nothing'}")
     if skipped:
-        _logger.info(f"Left single-user work with system, administrator {admin_id} using the same keys: {skipped}")
+        _logger.info(f"Left work with {from_user}, {to_user} holding the same keys: {skipped}")

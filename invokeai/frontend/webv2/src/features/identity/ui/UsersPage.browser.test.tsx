@@ -153,7 +153,7 @@ describe('UsersPage', () => {
     const dialog = page.getByRole('alertdialog');
     await expect.element(dialog.getByText('users.singleUserWork.kinds.projects:1')).toBeVisible();
     await expect.element(dialog.getByText('users.singleUserWork.kinds.boards:2')).toBeVisible();
-    await expect.element(dialog).toHaveAccessibleDescription(/users\.singleUserWork\.cannotUndo/);
+    await expect.element(dialog).toHaveAccessibleDescription(/users\.singleUserWork\.returnLater/);
     expect(systemWork.transfers).toBe(0);
 
     await dialog.getByRole('button', { name: 'users.singleUserWork.transfer' }).click();

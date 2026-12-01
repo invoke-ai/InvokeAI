@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Sequence
 
 from invokeai.app.services.users.users_common import (
+    ClientStateTransfer,
     SingleUserWork,
     SingleUserWorkTransfer,
     UserCreateRequest,
@@ -191,6 +192,18 @@ class UserServiceBase(ABC):
             PermissionError: If the account is not an active administrator
             ValueError: If a job of `system`'s is running, or the administrator wrote a conflicting row meanwhile;
                 nothing moved
+        """
+        pass
+
+    @abstractmethod
+    def return_work_to_single_user(self, user_id: str) -> tuple[SingleUserWorkTransfer, ClientStateTransfer]:
+        """Move an account's work, saved interface state included, to the internal `system` account, so that
+        single-user mode lists it again: the reverse of `transfer_single_user_work`, by the same rules. A row whose
+        per-account key `system` already holds stays with the account (reported as skipped).
+
+        Raises:
+            ValueError: If there is no such account, it has queued or running jobs, or the account wrote a
+                conflicting row meanwhile; nothing moved
         """
         pass
 

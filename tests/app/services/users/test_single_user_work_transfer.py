@@ -16,7 +16,7 @@ from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.queries import users as user_queries
 from invokeai.app.services.shared.database.queries.users import UserQueries
 from invokeai.app.services.shared.database.schema import metadata
-from invokeai.app.services.shared.database.schema.boards import board_members, boards
+from invokeai.app.services.shared.database.schema.boards import board_images, board_members, boards
 from invokeai.app.services.shared.database.schema.client_state import client_state
 from invokeai.app.services.shared.database.schema.fonts import fonts
 from invokeai.app.services.shared.database.schema.images import images
@@ -106,8 +106,7 @@ def _queue_item(database: Database, status: str, **values: Any) -> int:
         session_id=f"session-{item_id}",
         session="{}",
         status=status,
-        user_id=SYSTEM_USER_ID,
-        **values,
+        **{"user_id": SYSTEM_USER_ID, **values},
     )
     return item_id
 
@@ -494,3 +493,142 @@ def test_every_owner_column_is_moved_or_stays_for_a_reason() -> None:
 
     assert not moved & set(_STAYS_WITH_SYSTEM)
     assert owner_columns == moved | set(_STAYS_WITH_SYSTEM)
+
+
+def test_an_account_returns_its_work_to_single_user_mode(database: Database, users: UserService) -> None:
+    work = _single_user_work(database)
+    admin = _create_admin(users)
+    assert not users.has_single_user_work()
+    with database.begin(write=True) as conn:
+        conn.execute(session_queue.update().values(status="completed"))
+
+    transfer, interface_state = users.return_work_to_single_user(admin)
+
+    assert (transfer.moved.projects, transfer.moved.queue_items, interface_state) == (1, 1, (1, 0))
+    for table, key, value, owner in (
+        (projects, "project_id", work["project"], "user_id"),
+        (boards, "board_id", work["board"], "user_id"),
+        (boards, "board_id", "board", "user_id"),
+        (images, "image_name", "img", "user_id"),
+        (videos, "video_name", "vid", "user_id"),
+        (workflow_library, "workflow_id", work["workflow"], "user_id"),
+        (style_presets, "id", "mine", "user_id"),
+        (system_prompts, "id", "my-prompt", "user_id"),
+        (wildcards, "id", "wildcard", "user_id"),
+        (fonts, "id", work["font"], "owner_id"),
+        (client_state, "key", "layout", "user_id"),
+        (media_references, "owner_id", "layout", "user_id"),
+        (session_queue, "item_id", work["queued"], "user_id"),
+    ):
+        assert _owner(database, table, key, value, owner=owner) == SYSTEM_USER_ID, (table.name, value)
+    # The project's references, indexed under its owner, go with it.
+    assert {owner for kind, owner, *_ in _references(database) if kind == "project"} == {SYSTEM_USER_ID}
+    # Single-user mode, which runs as `system`, lists it again; a later setup or transfer would offer it again.
+    assert [p.project_id for p in ProjectRecordsStorage(database).list(SYSTEM_USER_ID)] == [work["project"]]
+    assert users.single_user_work(admin).projects == 1
+
+
+def test_returning_leaves_rows_whose_key_system_holds_and_other_accounts_alone(
+    database: Database, users: UserService
+) -> None:
+    account = _account(users, "account@test.com", is_admin=False)
+    other = _account(users, "other@test.com", is_admin=False)
+    for owner, prefix in ((account, "account"), (SYSTEM_USER_ID, "system"), (other, "other")):
+        _rows(database, wildcards, id=f"{prefix}-colors", name="colors", user_id=owner)
+        _rows(database, client_state, user_id=owner, key="layout", value=prefix)
+        _rows(database, boards, board_id=f"{prefix}-board", board_name="Board", user_id=owner)
+        _rows(
+            database,
+            media_references,
+            owner_kind="client_state",
+            user_id=owner,
+            owner_id="layout",
+            media_kind="image",
+            media_name=f"{prefix}-image",
+        )
+    _rows(database, wildcards, id="account-shapes", name="shapes", user_id=account)
+    _rows(database, client_state, user_id=account, key="panel", value="account")
+    _rows(
+        database,
+        media_references,
+        owner_kind="client_state",
+        user_id=account,
+        owner_id="panel",
+        media_kind="image",
+        media_name="panel-image",
+    )
+    account_font = _font(database, account, "d" * 64)
+    system_font = _font(database, SYSTEM_USER_ID, "d" * 64)
+    # Another account's membership on, and image in, a board the account returns.
+    _rows(database, board_members, board_id="account-board", user_id=other, role="editor")
+    _rows(
+        database,
+        images,
+        image_name="other-image",
+        image_origin="internal",
+        image_category="general",
+        width=8,
+        height=8,
+        user_id=other,
+    )
+    _rows(database, board_images, board_id="account-board", image_name="other-image")
+    workspace = ProjectRecordsStorage(database).create(
+        account,
+        "Split",
+        {},
+        minimum_document_schema_version=SPLIT_PROJECT_DOCUMENT_SCHEMA_VERSION,
+        max_document_schema_version=SPLIT_PROJECT_DOCUMENT_SCHEMA_VERSION,
+        workspace={"widgets": [{"image_name": "workspace-image"}]},
+    )
+
+    transfer, interface_state = users.return_work_to_single_user(account)
+
+    assert transfer.skipped == SingleUserWorkConflicts(wildcards=1, fonts=1)
+    # Its own board, and the inbox of its project.
+    assert (transfer.moved.wildcards, transfer.moved.boards, interface_state) == (1, 2, (1, 1))
+    assert _owner(database, wildcards, "id", "account-shapes") == SYSTEM_USER_ID
+    assert _owner(database, boards, "board_id", "account-board") == SYSTEM_USER_ID
+    # Where `system` holds the key, both rows stay as they were.
+    assert _owner(database, wildcards, "id", "account-colors") == account
+    assert _owner(database, fonts, "id", account_font, owner="owner_id") == account
+    assert _owner(database, fonts, "id", system_font, owner="owner_id") == SYSTEM_USER_ID
+    with database.begin(write=False) as conn:
+        layouts = conn.execute(select(client_state.c.user_id, client_state.c.value)).all()
+    assert sorted(map(tuple, layouts)) == sorted(
+        [(account, "account"), (SYSTEM_USER_ID, "account"), (SYSTEM_USER_ID, "system"), (other, "other")]
+    )
+    # Each interface state entry keeps its references; the workspace's go with it.
+    references = _references(database)
+    assert {r for r in references if r[0] == "client_state"} == {
+        ("client_state", SYSTEM_USER_ID, "panel", "panel-image"),
+        *(
+            ("client_state", owner, "layout", f"{prefix}-image")
+            for owner, prefix in ((account, "account"), (SYSTEM_USER_ID, "system"), (other, "other"))
+        ),
+    }
+    assert ("project_workspace", SYSTEM_USER_ID, workspace.project_id, "workspace-image") in references
+    # Nothing of another account moves.
+    assert _owner(database, wildcards, "id", "other-colors") == other
+    assert _owner(database, boards, "board_id", "other-board") == other
+    assert _owner(database, images, "image_name", "other-image") == other
+    with database.begin(write=False) as conn:
+        assert conn.execute(select(board_members.c.board_id, board_members.c.user_id)).all() == [
+            ("account-board", other)
+        ]
+
+
+@pytest.mark.parametrize("status", ["pending", "in_progress"])
+def test_returning_refuses_while_the_account_has_queued_jobs(
+    database: Database, users: UserService, status: str
+) -> None:
+    # A pending job would run as `system`, which cannot read a board another account shared with this one.
+    account = _account(users, "account@test.com", is_admin=False)
+    _rows(database, boards, board_id="mine", board_name="Mine", user_id=account)
+    _queue_item(database, status, user_id=account)
+
+    with pytest.raises(ValueError, match="queued jobs"):
+        users.return_work_to_single_user(account)
+    assert _owner(database, boards, "board_id", "mine") == account
+    for nobody in (SYSTEM_USER_ID, "no-such-account"):
+        with pytest.raises(ValueError, match="No such account"):
+            users.return_work_to_single_user(nobody)

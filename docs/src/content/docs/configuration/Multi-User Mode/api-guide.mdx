@@ -794,10 +794,10 @@ Rows whose key the administrator already uses are not counted, since a transfer 
 
 **Endpoint:** `POST /api/v1/auth/single-user-work/transfer`
 
-**Description:** Move that work to the calling administrator. It cannot be undone. A repeat moves only what `system`
-received since. The response gives what moved, in the shape above, and what stayed with `system` because the
-administrator already uses its key: a wildcard name or a private font's file. Saved interface state stays with
-`system`.
+**Description:** Move that work to the calling administrator. `invoke-usermod --return-to-single-user` moves an
+account's work back to `system` before a switch to single-user mode. A repeat moves only what `system` received since.
+The response gives what moved, in the shape above, and what stayed with `system` because the administrator already uses
+its key: a wildcard name or a private font's file. Saved interface state stays with `system`.
 
 ```json
 {

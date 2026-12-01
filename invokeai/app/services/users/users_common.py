@@ -1,6 +1,7 @@
 """Common types and data models for user service."""
 
 from datetime import datetime
+from typing import NamedTuple
 
 from pydantic import BaseModel, Field, field_validator
 from pydantic_core import PydanticCustomError
@@ -177,6 +178,13 @@ class SingleUserWorkTransfer(BaseModel):
 
     moved: SingleUserWork = Field(description="What moved to the administrator")
     skipped: SingleUserWorkConflicts = Field(description="What stayed with `system` because of a conflict")
+
+
+class ClientStateTransfer(NamedTuple):
+    """Saved interface state entries a transfer moved, and left because the target holds their key."""
+
+    moved: int
+    skipped: int
 
 
 class SystemUserProtectedError(ValueError):

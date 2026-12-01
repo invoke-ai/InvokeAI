@@ -43,6 +43,7 @@ from invokeai.app.services.shared.media_references import MediaReferenceOwnerKin
 from invokeai.app.services.style_preset_records.style_preset_records_common import PresetType
 from invokeai.app.services.system_prompt_records.system_prompt_records_common import BUNDLED_SYSTEM_PROMPT_ID_PREFIX
 from invokeai.app.services.users.users_common import (
+    ClientStateTransfer,
     SingleUserWork,
     SingleUserWorkConflicts,
     SingleUserWorkTransfer,
@@ -243,11 +244,22 @@ _MOVE_DOCUMENT_REFERENCES = (
     ),
     _move_references("workflow", select(workflow_library.c.workflow_id).where(workflow_library.c.user_id == _TO)),
 )
-# Interface state moves only to a new account, which holds none: an existing account's state would conflict key by
-# key, and its open tabs would write over what moved.
+# Interface state moves on its own: only to a new account (which holds none) at setup, and back to `system`. Where the
+# target holds the key, the source's entry stays, so neither is overwritten.
+_C2 = client_state.alias("target_client_state")
+_OWN_CLIENT_STATE = client_state.c.user_id == _FROM
+_CLIENT_STATE_TAKEN = exists().where(_C2.c.user_id == _TO, _C2.c.key == client_state.c.key)
+_MOVABLE_CLIENT_STATE_KEYS = select(client_state.c.key).where(_OWN_CLIENT_STATE, ~_CLIENT_STATE_TAKEN)
+_COUNT_CLIENT_STATE_CONFLICTS = select(_count(client_state, and_(_OWN_CLIENT_STATE, _CLIENT_STATE_TAKEN)))
 _MOVE_CLIENT_STATE = (
-    _move(client_state, client_state.c.user_id == _FROM),
-    update(media_references).where(_R.owner_kind == literal("client_state"), _R.user_id == _FROM).values(user_id=_TO),
+    _move_by_key(client_state, "key"),
+    update(media_references)
+    .where(
+        _R.owner_kind == literal("client_state"),
+        _R.user_id == _FROM,
+        _R.owner_id.in_(bindparam("keys", expanding=True)),
+    )
+    .values(user_id=_TO),
 )
 
 _INSERT = insert(users)
@@ -340,11 +352,12 @@ class UserQueries(QueryModule):
         return bool(conn.execute(_HAS_MOVABLE_WORK, {"from_user": from_user, "to_user": None}).scalar_one())
 
     @write
-    def queue_started(self, conn: Connection, from_user: str) -> bool:
+    def queue_started(self, conn: Connection, from_user: str, pending_counts: bool = False) -> bool:
         """Locks `from_user`'s unfinished queue items until the transaction ends; whether any of them has started
-        (an item in progress or waiting, which a running workflow-call tree always has)."""
+        (an item in progress or waiting, which a running workflow-call tree always has), or with `pending_counts`,
+        whether there is any."""
         statuses = conn.execute(_LOCK_UNFINISHED_QUEUE_ITEMS, {"from_user": from_user}).scalars().all()
-        return any(status != "pending" for status in statuses)
+        return any(pending_counts or status != "pending" for status in statuses)
 
     @write
     def transfer_work(self, conn: Connection, from_user: str, to_user: str) -> SingleUserWorkTransfer:
@@ -370,12 +383,17 @@ class UserQueries(QueryModule):
         )
 
     @write
-    def transfer_client_state(self, conn: Connection, from_user: str, to_user: str) -> int:
-        """Moves `from_user`'s saved interface state to `to_user`, a new account that holds none; how many entries."""
+    def transfer_client_state(self, conn: Connection, from_user: str, to_user: str) -> ClientStateTransfer:
+        """Moves `from_user`'s saved interface state, with the media it references, to `to_user`; an entry whose key
+        `to_user` holds stays."""
         owners = {"from_user": from_user, "to_user": to_user}
-        moved = conn.execute(_MOVE_CLIENT_STATE[0], owners).rowcount
-        conn.execute(_MOVE_CLIENT_STATE[1], owners)
-        return moved
+        keys = list(conn.execute(_MOVABLE_CLIENT_STATE_KEYS, owners).scalars().all())
+        moved = 0
+        for chunk in itertools.batched(keys, IN_CHUNK):
+            parameters = {**owners, "keys": list(chunk)}
+            moved += conn.execute(_MOVE_CLIENT_STATE[0], parameters).rowcount
+            conn.execute(_MOVE_CLIENT_STATE[1], parameters)
+        return ClientStateTransfer(moved, conn.execute(_COUNT_CLIENT_STATE_CONFLICTS, owners).scalar_one())
 
     @write
     def insert(
