@@ -823,16 +823,14 @@ def test_exclusive_sidecar_transfer_blocks_a_concurrent_model_move():
     assert move_acquired.is_set()
 
 
-@pytest.mark.parametrize(
-    ("integrated_cuda", "hip"),
-    [(False, None), (True, None), (False, "6.2")],
-    ids=["dedicated", "integrated", "rocm"],
-)
-def test_sidecar_restoration_holds_model_and_device_allocation_locks(
-    monkeypatch, integrated_cuda: bool, hip: str | None
-):
-    """On integrated CUDA, model moves and allocations must wait for sidecars to return to their cache device;
-    on a dedicated device neither admission wait exists — only the shared model-load read lock gates them."""
+def test_sidecar_restoration_holds_model_and_device_allocation_locks(monkeypatch):
+    """A gated sidecar restoration holds the model-load lock and the integrated-CUDA device
+    allocation lock until every sidecar tensor is back on its cache device: a cache move sharing
+    the read lock and an out-of-cache allocation must both wait for it. Which devices the restore
+    gate applies to at all is proven by `test_restoration_waits_on_model_construction_only_on_integrated_cuda`;
+    this test pins what a gated restore holds, with the caller asking for the exclusive model lock.
+    Both classifiers are pinned so the running machine's hardware cannot flip the admission lock
+    underneath the test."""
 
     model = DummyModuleWithOneLayer(4, 4, device="cpu", dtype=torch.float32)
     apply_custom_layers_to_model(model)
@@ -868,7 +866,7 @@ def test_sidecar_restoration_holds_model_and_device_allocation_locks(
                 dtype=torch.float32,
                 force_sidecar_patching=True,
                 admission_device=torch.device("cuda:0"),
-                exclusive_model_load_lock=integrated_cuda,
+                exclusive_model_load_lock=True,
             ):
                 pass
         except BaseException as error:
@@ -882,11 +880,10 @@ def test_sidecar_restoration_holds_model_and_device_allocation_locks(
         with cuda_device_allocation_lock(torch.device("cuda:0")):
             admission_acquired.set()
 
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
-    # The restore gate reads layer_patcher's own import; a real integrated box must not flip the
-    # dedicated cells' classification.
-    monkeypatch.setattr(layer_patcher_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
-    monkeypatch.setattr(torch.version, "hip", hip, raising=False)
+    # The restore gate reads layer_patcher's own import and the allocation lock reads the cache
+    # module's: pin both to the integrated configuration this test exercises.
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(layer_patcher_module, "device_is_integrated_cuda", lambda _device: True)
     patcher = threading.Thread(target=apply_patch)
     mover = threading.Thread(target=move_cached_model)
     allocator = threading.Thread(target=allocate)
@@ -895,14 +892,8 @@ def test_sidecar_restoration_holds_model_and_device_allocation_locks(
         assert restore_started.wait(timeout=5), "sidecar restoration did not start"
         mover.start()
         allocator.start()
-        if integrated_cuda:
-            assert not move_acquired.wait(timeout=0.5), "cache move raced sidecar restoration"
-            assert not admission_acquired.wait(timeout=0.5), "integrated allocation raced sidecar restoration"
-        else:
-            # Dedicated CUDA/ROCm devices take no admission lock, so a cache move sharing the read lock and an
-            # out-of-cache allocation proceed immediately.
-            assert move_acquired.wait(timeout=2), "cache move waited on a dedicated device"
-            assert admission_acquired.wait(timeout=2), "allocation waited on a dedicated device"
+        assert not move_acquired.wait(timeout=0.5), "cache move raced sidecar restoration"
+        assert not admission_acquired.wait(timeout=0.5), "integrated allocation raced sidecar restoration"
         release_restore.set()
         patcher.join(timeout=5)
         mover.join(timeout=5)
