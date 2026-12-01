@@ -883,8 +883,9 @@ class ImageHueAdjustmentInvocation(BaseInvocation, WithMetadata, WithBoard):
         # Convert hue from 0..360 to 0..256
         hue = int(256 * ((self.hue % 360) / 360))
 
-        # Increment each hue and wrap around at 255
-        hsv_image[:, :, 0] = (hsv_image[:, :, 0] + hue) % 256
+        # Increment each hue and wrap around at 255. Widen first: under numpy 2 a uint8 array cannot
+        # take the Python int 256 as an operand.
+        hsv_image[:, :, 0] = (hsv_image[:, :, 0].astype(numpy.uint16) + hue) % 256
 
         # Convert back to PIL format and to original color mode
         pil_image = Image.fromarray(hsv_image, mode="HSV").convert("RGBA")
