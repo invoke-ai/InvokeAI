@@ -365,7 +365,7 @@
           "signature": "(vram_bytes_needed: int) -> int"
         },
         {
-          "description": "Make room while the caller holds `MODEL_LOAD_LOCK`'s write lock.\nThis is for an out-of-cache load that has already serialized construction and must recheck shared memory\nwithout dropping the writer lock. The cache call still acquires its own admission and cache locks.",
+          "description": "Make room while the caller holds `MODEL_LOAD_LOCK`'s write lock.\nThis is for an out-of-cache load that has already serialized construction and must recheck shared memory\nwithout dropping the writer lock. The cache call still acquires its own admission and cache locks.\nRaises:\nRuntimeError: if the calling thread does not hold `MODEL_LOAD_LOCK`'s write lock. Unlike\n`make_room_in_vram`, this method deliberately takes no lock of its own, so an unprotected\ncaller would race the model-construction monkey-patches.",
           "name": "make_room_in_vram_with_write_lock",
           "parameters": [
             {
