@@ -130,9 +130,9 @@ The analytic terms:
 - The LoRA patches, at their files' size: a 0.03 GiB and a 0.21 GiB bf16 file of plain LoRA layers (`LoRALayer`) on the
   sidecar-patched GGUF Q4_K_M build added 0.02 and 0.22 GiB on the RTX 4090, at 1152x1536 and at 2048 px alike.
 - For DoRA sidecars on the denoise blocks' linears, the reservation uses the unpacked weight dimensions and the
-  shared sidecar workspace estimate for the base, promoted weights and factors, live residuals and base output.
-  The final residual matmul can peak higher at large row counts, when both outputs are live.
-  These terms are derived from the code path, not measured. The fallback for other dense sidecars
+  shared sidecar workspace estimate for the base, promoted weights and factors, live residuals and one sidecar
+  output. The activation estimate covers the ordinary linear output. The block DoRA bound is derived from the
+  code path and checked against small FP32 CPU forwards. The fallback for other dense sidecars
   prices one float32 and one compute-dtype copy of the stored weight's shape, plus its dequantization or fp8 cast
   transient. For packed NVFP4 and INT4 weights that shape has half the logical input width. The fallback still
   applies to outer layers, whose row counts and lifetimes differ from the blocks'. #9966 remains open for outer DoRA
@@ -333,6 +333,7 @@ def _sidecar_residual_bytes(
             continue
         transient = _transient_bytes(module, dtype)
         if weights_resident and not transient:
+            # A resident dense layer is patched directly before denoising, so it needs no per-forward workspace.
             continue
         streamed = 0 if weights_resident else module_bytes(module)
         residual = transient + math.prod(weight.shape) * (_RESIDUAL_BYTES_PER_ELEMENT + dtype.itemsize)
@@ -341,12 +342,10 @@ def _sidecar_residual_bytes(
             and isinstance(module, (torch.nn.Linear, DequantizingLinear))
             and any(isinstance(layer, DoRALayer) for layer in layers)
         ):
-            # Price an unsupported layer (e.g. a bias-only diff_b) individually in a mixed stack so the DoRA
-            # workspace and the other layer's live residual still count.
-            update_bytes = sidecar_module_update_bytes(
+            # Krea-2's bias-only diff_b still forms a zero weight residual and can coexist with DoRA.
+            residual = sidecar_module_update_bytes(
                 module, layers, rows=block_rows, dtype=dtype, unsupported_workspace=(residual, dtype.itemsize)
             )
-            residual = max(residual, update_bytes)
         peak = max(peak, streamed + residual)
     return peak
 

@@ -93,9 +93,12 @@ def sidecar_module_update_bytes(
 ) -> int:
     """Reserve one linear's update for its sidecar layers, excluding patch tensors and streamed weights.
 
-    Dense updates use the module's logical input and output widths, including for packed weights. For each
-    unsupported dense layer, use `unsupported_workspace` (workspace bytes, residual bytes per element) if supplied.
-    That layer still counts toward the live residuals. By default an unsupported layer raises KeyError.
+    Dense updates use the module's logical input and output widths, including for packed weights.
+    The activation estimate pays for the linear's ordinary output.
+
+    Unsupported layers raise KeyError by default. A caller that owns a model-specific dense patch may supply
+    its legacy bound as `unsupported_workspace` (workspace bytes, residual bytes per element). Each such
+    patch counts toward the shared live-residual limit, including a bias-only patch that returns a zero weight.
     """
     if not layers:
         return 0
@@ -120,13 +123,8 @@ def sidecar_module_update_bytes(
     if dense:
         residual_size = max(itemsize for _, itemsize in dense)
         residuals = min(len(dense) - 1, 2)
-        aggregation_bytes = update_bytes + max(workspace for workspace, _ in dense)
-        aggregation_bytes += residuals * weight_elements * residual_size
-        # The final linear runs with the base and aggregate still live, plus a cast of the aggregate if needed.
-        # Its result coexists with the base output until the in-place add.
-        cast_size = dtype.itemsize if residual_size != dtype.itemsize else 0
-        matmul_bytes = weight_elements * (dtype.itemsize + residual_size + cast_size) + 2 * output_bytes
-        return max(aggregation_bytes, matmul_bytes)
+        update_bytes += max(workspace for workspace, _ in dense)
+        update_bytes += residuals * weight_elements * residual_size
     return update_bytes
 
 
@@ -152,8 +150,10 @@ def lora_sidecar_bytes(
       the FP32 promotion of a half-precision base and factors. A running sum stays live from the second dense
       patch on the module, and the previous layer's residual can also stay live from the third.
 
-    At high row counts the final dense residual matmul can peak higher: the base weight, aggregated residual
-    and any cast of it coexist with both the base and residual outputs.
+    The bound for the final dense matmul follows from the forward path. The workspace covers the live base
+    and aggregate (two compute-dtype weights), or, for promoted DoRA, the base, FP32 aggregate and cast back
+    to the compute dtype (two compute-dtype weights plus one FP32 weight). The in-place add needs one
+    sidecar output alongside the ordinary output already covered by activations.
 
     Modules run one after another, so only the largest such update counts. On GGUF, int8 and fp8 weights every layer
     is a sidecar, kept on the device: all the sidecars' tensors are counted, plus that update. Other formats merge, but

@@ -314,6 +314,7 @@ def nvfp4_dora() -> tuple[NVFP4Linear, DoRALayer]:
         torch.zeros(128, 32, dtype=torch.uint8),
         torch.ones(128, 4, dtype=torch.float8_e4m3fn),
         torch.ones(1),
+        bias=torch.zeros(128),
     )
     dora = DoRALayer(
         up=torch.ones(128, 4, dtype=torch.bfloat16),
@@ -372,18 +373,24 @@ class TestSidecarResidual:
             == module_bytes(layer) + workspace + live_residuals * 128 * 64 * 4
         )
 
-    def test_streamed_block_dora_keeps_its_workspace_and_residual_with_a_bias_only_patch(self, nvfp4_dora) -> None:
+    @pytest.mark.parametrize(("dora_count", "extra_residuals"), [(1, 1), (3, 0)])
+    def test_streamed_block_dora_counts_a_bias_only_patch_up_to_the_live_residual_limit(
+        self, nvfp4_dora, dora_count: int, extra_residuals: int
+    ) -> None:
         layer, dora = nvfp4_dora
         path = "transformer_blocks.0.attn.to_q"
         bias_only = lora_model_from_krea2_state_dict({f"transformer.{path}.diff_b": torch.ones(128)})
         model = _transformer(_attention_block(layer))
-        dora_patch = _patch((path, dora))
-        single = _features(model, image=64, text=16, resident=False, loras=[dora_patch])
-        mixed = _features(model, image=64, text=16, resident=False, loras=[dora_patch, (bias_only, MB)])
+        dora_patches = [_patch((path, dora))] * dora_count
+        dora_only = _features(model, image=64, text=16, resident=False, loras=dora_patches)
+        mixed = _features(model, image=64, text=16, resident=False, loras=[(bias_only, MB), *dora_patches])
 
-        assert _terms(mixed)["sidecar_patch_residual"] == _terms(single)["sidecar_patch_residual"] + 128 * 64 * 4
+        assert (
+            _terms(mixed)["sidecar_patch_residual"]
+            == _terms(dora_only)["sidecar_patch_residual"] + extra_residuals * 128 * 64 * 4
+        )
 
-    def test_streamed_gguf_block_dora_reserves_the_fp32_matmul_peak_for_mps(self) -> None:
+    def test_streamed_gguf_block_dora_reserves_one_sidecar_output_at_high_row_counts(self) -> None:
         width, rows, rank = 6144, 24576, 32
         qtype = gguf.GGMLQuantizationType.Q4_K
         block_size, type_size = gguf.GGML_QUANT_SIZES[qtype]
@@ -411,27 +418,37 @@ class TestSidecarResidual:
             loras=[_patch(("transformer_blocks.0.attn.to_q", dora))],
         )
 
-        # Past 3 * width rows, two FP32 weights and two outputs exceed the five-copy aggregation plus one output.
-        assert _terms(features)["sidecar_patch_residual"] == module_bytes(layer) + 2 * (width**2 + rows * width) * 4
+        # The activation estimate covers the base output even past the old 3 * width crossover.
+        expected = module_bytes(layer) + (5 * width**2 + rows * width) * torch.float32.itemsize
+        assert _terms(features)["sidecar_patch_residual"] == expected
 
-    @pytest.mark.parametrize("rows", [80, 384], ids=["aggregation", "residual-matmul"])
+    @pytest.mark.parametrize(
+        ("rows", "with_bias"), [(80, False), (384, False), (384, True)], ids=["small", "high-rows", "with-bias"]
+    )
     def test_streamed_block_dora_reservation_covers_cpu_sidecar_peak(
-        self, nvfp4_dora, tmp_path: Path, rows: int
+        self, nvfp4_dora, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rows: int, with_bias: bool
     ) -> None:
         layer, dora = nvfp4_dora
+        path = "transformer_blocks.0.attn.to_q"
+        loras = [_patch((path, dora))]
+        if with_bias:
+            bias_only = lora_model_from_krea2_state_dict({f"transformer.{path}.diff_b": torch.ones(128)})
+            loras.insert(0, (bias_only, MB))
         model = _transformer(_attention_block(layer))
         apply_custom_layers_to_model(model)
         linear = model.transformer_blocks[0].attn.to_q
-        dora_patch = _patch(("transformer_blocks.0.attn.to_q", dora))
         # Use fp32 for the real GEMMs. The exact estimator cases above cover bf16 promotion without bf16 CPU GEMMs.
-        features = _features(model, image=rows - 16, text=16, resident=False, dtype=torch.float32, loras=[dora_patch])
+        features = _features(model, image=rows - 16, text=16, resident=False, dtype=torch.float32, loras=loras)
         reserved = _terms(features)["sidecar_patch_residual"] - module_bytes(linear)
         x = torch.ones(1, rows, 64)
         with torch.no_grad():
             base = linear(x)
+            base_output = base.clone()
+            # Like the shared owner's harness, exclude the ordinary forward covered by activations.
+            monkeypatch.setattr(linear, "_autocast_forward", lambda _input: base_output)
             with LayerPatcher.apply_smart_model_patches(
                 model,
-                [(dora_patch[0], 1.0)],
+                [(patch, 1.0) for patch, _ in loras],
                 KREA2_LORA_TRANSFORMER_PREFIX,
                 torch.float32,
                 force_sidecar_patching=True,
