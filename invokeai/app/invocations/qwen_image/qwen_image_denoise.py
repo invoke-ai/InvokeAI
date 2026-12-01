@@ -1,7 +1,7 @@
 import math
 from contextlib import ExitStack
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterator, Optional, TypeAlias
+from typing import TYPE_CHECKING, Any, Callable, ClassVar, Optional
 
 import torch
 import torchvision.transforms as tv_transforms
@@ -29,7 +29,7 @@ from invokeai.app.invocations.metadata import (
     serialize_adapter_metadata,
     serialize_lora_metadata,
 )
-from invokeai.app.invocations.model import TransformerField, VAEField
+from invokeai.app.invocations.model import LoRAField, TransformerField, VAEField
 from invokeai.app.invocations.qwen_image.qwen_image_control import QwenImageControlField
 from invokeai.app.invocations.vae.qwen_image_image_to_latents import QwenImageImageToLatentsInvocation
 from invokeai.app.services.shared.invocation_context import InvocationContext
@@ -38,12 +38,16 @@ from invokeai.backend.fun_controlnet.hooks import FunControlHooks, install_fun_c
 from invokeai.backend.fun_controlnet.qwen_image import QwenImageFunControlBranch
 from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.model_manager.taxonomy import BaseModelType
-from invokeai.backend.patches.layer_patcher import LayerPatcher, PatchSpec
+from invokeai.backend.patches.layer_patcher import LayerPatcher
 from invokeai.backend.patches.lora_conversions.qwen_image_lora_constants import (
     QWEN_IMAGE_EDIT_LORA_TRANSFORMER_PREFIX,
 )
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
-from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes, requires_sidecar_patching
+from invokeai.backend.quantization.dequantizing_linear import requires_sidecar_patching
+from invokeai.backend.qwen_image.denoise_working_memory import (
+    QwenImageControlModel,
+    estimate_qwen_image_denoise_working_memory,
+)
 from invokeai.backend.rectified_flow.rectified_flow_inpaint_extension import RectifiedFlowInpaintExtension
 from invokeai.backend.rectified_flow.schedule_shift import ShiftFit, load_scheduler
 from invokeai.backend.stable_diffusion.diffusers_pipeline import (
@@ -51,9 +55,9 @@ from invokeai.backend.stable_diffusion.diffusers_pipeline import (
     image_resized_to_grid_as_tensor,
 )
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import QwenImageConditioningInfo
-from invokeai.backend.util.attention import sdpa_score_matrix_bytes
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.sage_attention import sage_attention_scope
+from invokeai.backend.working_memory import probe
 
 if TYPE_CHECKING:
     from diffusers.schedulers.scheduling_flow_match_euler_discrete import FlowMatchEulerDiscreteScheduler
@@ -73,10 +77,6 @@ QWEN_IMAGE_SCHEDULER_CONFIG = {
     "num_train_timesteps": 1000,
     "time_shift_type": "exponential",
 }
-
-QwenImageControlModel: TypeAlias = QwenImageFunControlBranch | QwenImageControlNetModel
-"""Either Qwen-Image ControlNet design: the Fun branch hooked into the transformer's blocks, or the InstantX
-ControlNet run beside it."""
 
 
 @invocation(
@@ -518,30 +518,24 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
         model_input_seq_len = noisy_seq_len + (ref_latents_packed.shape[1] if ref_latents_packed is not None else 0)
 
         transformer_config = context.models.get_config(self.transformer.transformer)
-        # The forward's activations, which the cache keeps free by offloading as much of the transformer as that
-        # takes, plus the per-forward dequantization transient of an nvfp4, int8 or GGUF build, alive alongside them and
-        # invisible to the estimate. All read from the unlocked model, before the lock; the transient is zero for a
-        # dense build.
-        text_seq_len = max(
-            pos_prompt_embeds.shape[1], neg_prompt_embeds.shape[1] if neg_prompt_embeds is not None else 0
-        )
-        working_mem_bytes = self._estimate_working_memory(
-            image_seq_len=model_input_seq_len,
-            text_seq_len=text_seq_len,
-            element_size=inference_dtype.itemsize,
-            control_model=control_model,
-        )
-        # Where SDPA has no fused kernel for the joint [text ; image] sequence (ROCm on Windows, MPS) it materializes
-        # the score matrices, which the linear term above was not priced for: 24 heads x 4608^2 scores is ~1 GB at
-        # 1024px with a 512-token prompt. A text mask, when the encoder emits one, narrows which fused kernels apply.
-        working_mem_bytes += self._attention_score_bytes(
+        # Loaded once: the estimate prices these patches and the patcher applies the same ones. The un-entered wrappers
+        # keep the LoRA records shielded from eviction until the patcher pins them.
+        loaded_loras = [(lora, self._load_lora(context, lora)) for lora in self.transformer.loras]
+        # What the denoise needs beside the weights, which the cache keeps free by offloading as much of the
+        # transformer as that takes: the forward and the LoRA patches. Read from the unlocked model, before the lock.
+        # The guidance branches run one after the other, so the longer caption sizes both.
+        working_memory = estimate_qwen_image_denoise_working_memory(
             transformer_info.model,
-            seq_len=model_input_seq_len + text_seq_len,
+            image_seq_len=model_input_seq_len,
+            text_seq_len=max(
+                pos_prompt_embeds.shape[1], neg_prompt_embeds.shape[1] if neg_prompt_embeds is not None else 0
+            ),
+            has_attention_mask=pos_prompt_mask is not None or neg_prompt_mask is not None,
+            control_model=control_model,
+            loras=[(lora_info.model, lora_info.config.file_size) for _, lora_info in loaded_loras],
             device=device,
             dtype=inference_dtype,
-            has_attention_mask=pos_prompt_mask is not None or neg_prompt_mask is not None,
         )
-        working_mem_bytes += peak_dequant_transient_bytes(transformer_info.model, inference_dtype)
 
         # Encoded ahead of the transformer's lock, so the VAE does not have to fit beside it.
         control_context: torch.Tensor | None = None
@@ -551,7 +545,7 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
 
         with ExitStack() as exit_stack:
             (cached_weights, transformer) = exit_stack.enter_context(
-                transformer_info.model_on_device(working_mem_bytes=working_mem_bytes)
+                transformer_info.model_on_device(working_memory=working_memory)
             )
             assert isinstance(transformer, QwenImageTransformer2DModel)
             control_hooks: FunControlHooks | None = None
@@ -560,8 +554,11 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
                 assert self.control is not None and control_context is not None
                 # Locked with the same working memory: the transformer can no longer be offloaded, so a control model
                 # placed with only the default reservation would fill the room kept for the forward.
+                _, control_reservation = probe.lock_reservation(
+                    working_memory.reservation_bytes, control_info.compute_device
+                )
                 (_, locked_control) = exit_stack.enter_context(
-                    control_info.model_on_device(working_mem_bytes=working_mem_bytes)
+                    control_info.model_on_device(working_mem_bytes=control_reservation)
                 )
                 if isinstance(locked_control, QwenImageControlNetModel):
                     # Run beside the transformer and fed what it is fed: loaded by the same dtype policy, it takes the
@@ -597,7 +594,9 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
             exit_stack.enter_context(
                 LayerPatcher.apply_smart_model_patches(
                     model=transformer,
-                    patches=self._lora_iterator(context),
+                    patches=(
+                        (lora_info.model, lora.weight, lora_info.model_in_ram()) for lora, lora_info in loaded_loras
+                    ),
                     prefix=QWEN_IMAGE_EDIT_LORA_TRANSFORMER_PREFIX,
                     dtype=inference_dtype,
                     cached_weights=cached_weights,
@@ -733,72 +732,6 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
             )
         return control_info, control_model
 
-    @staticmethod
-    def _estimate_working_memory(
-        image_seq_len: int,
-        text_seq_len: int,
-        element_size: int,
-        *,
-        control_model: QwenImageControlModel | None = None,
-    ) -> int:
-        """Peak transformer activations, in bytes, for the model cache to keep free.
-
-        Estimates pending calibration on this transformer. 0.25 MiB per token plus a 1 GiB base are the figures the
-        Qwen-Image-2.1 node reserves, measured there at 0.14 MiB per token in bf16 on an RTX 4090, with the margin
-        for the allocator. The per-token term is a bf16 figure and scales with `element_size`, the compute dtype's
-        width. The guidance branches run one after the other, so CFG adds nothing to the peak.
-
-        A ControlNet adds image-sized tensors (one batch item, `image_seq_len` tokens at its width):
-
-        - The Fun branch runs its blocks over the image sequence and keeps one hint per block alive until the last
-          listed base layer has consumed it. `blocks + 4` is what Z-Image measured for its adapter over the plain
-          forward (`z_image_denoise.py`), pending the same measurement here.
-        - The InstantX ControlNet adds no fitted coefficient, only what provably stays alive. It runs its forward
-          before the transformer's: its blocks are the transformer's at the same joint sequence and never run beside
-          them, so their activations are inside the base term, and so is the transient at the end of its forward
-          (block outputs, projections, scaled copies: three image-sized tensors per block, under a tenth of the
-          per-token base at Qwen-Image's width). What stays alive through both guidance forwards is the list of
-          scaled residuals, one per block: exactly `blocks` tensors.
-        """
-        mib, gib = 1024**2, 1024**3
-        width = element_size / 2
-        estimated = int((image_seq_len + text_seq_len) * 0.25 * mib * width) + gib
-        if control_model is None:
-            return estimated
-        if isinstance(control_model, QwenImageFunControlBranch):
-            estimated += (
-                (len(control_model.control_blocks) + 4) * image_seq_len * control_model.hidden_size * element_size
-            )
-        else:
-            # The alias's other member. Not `elif` + `assert_never`: mypy cannot narrow a diffusers model class out of
-            # a union, so the remainder would never type as `Never`.
-            estimated += len(control_model.controlnet_blocks) * image_seq_len * control_model.inner_dim * element_size
-        return estimated
-
-    @staticmethod
-    def _attention_score_bytes(
-        transformer: object, *, seq_len: int, device: torch.device, dtype: torch.dtype, has_attention_mask: bool
-    ) -> int:
-        """The score matrix attention materializes on a build without a fused kernel for it (0 where it has one).
-
-        Every block attends the joint [text ; image] sequence once per forward through diffusers' attention dispatch;
-        the padding mask, when the encoder emits one, reaches the kernel as an additive mask.
-        """
-        config = getattr(transformer, "config", None)
-        num_heads = getattr(config, "num_attention_heads", None)
-        head_dim = getattr(config, "attention_head_dim", None)
-        if not isinstance(num_heads, int) or not isinstance(head_dim, int):
-            return 0
-        return sdpa_score_matrix_bytes(
-            device=device,
-            dtype=dtype,
-            num_heads=num_heads,
-            head_dim=head_dim,
-            seq_len=seq_len,
-            has_attn_mask=has_attention_mask,
-            via_diffusers_dispatch=True,
-        )
-
     def _build_control_context(
         self, context: InvocationContext, control_model: QwenImageControlModel, latent_height: int, latent_width: int
     ) -> torch.Tensor:
@@ -834,7 +767,7 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
                 inpaint_mask=pixels(control.inpaint_mask_name, "L") if control.inpaint_mask_name is not None else None,
             )
         else:
-            # The InstantX ControlNet, the alias's other member (see `_estimate_working_memory`).
+            # The InstantX ControlNet, the alias's other member (see `control_hint_bytes`).
             assert control.image_name is not None
             context_4d = encode(pixels(control.image_name, "RGB"))
         return self._pack_latents(context_4d, 1, context_4d.shape[1], latent_height, latent_width)
@@ -845,12 +778,9 @@ class QwenImageDenoiseInvocation(BaseInvocation, WithMetadata):
 
         return step_callback
 
-    def _lora_iterator(self, context: InvocationContext) -> Iterator[PatchSpec]:
-        """Iterate over LoRA models to apply to the transformer."""
-        for lora in self.transformer.loras:
-            lora_info = context.models.load(lora.lora)
-            if not isinstance(lora_info.model, ModelPatchRaw):
-                raise TypeError(
-                    f"Expected ModelPatchRaw for LoRA '{lora.lora.key}', got {type(lora_info.model).__name__}."
-                )
-            yield (lora_info.model, lora.weight, lora_info.model_in_ram())
+    @staticmethod
+    def _load_lora(context: InvocationContext, lora: LoRAField) -> LoadedModel:
+        lora_info = context.models.load(lora.lora)
+        if not isinstance(lora_info.model, ModelPatchRaw):
+            raise TypeError(f"Expected ModelPatchRaw for LoRA '{lora.lora.key}', got {type(lora_info.model).__name__}.")
+        return lora_info
