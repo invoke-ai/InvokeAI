@@ -79,7 +79,10 @@ describe('setup screen', () => {
     await expect.element(submit).toHaveAccessibleDescription(i18n.t('auth.setupEarlierWorkDescription'));
     await expect
       .element(guide)
-      .toHaveAttribute('href', `${DOCS_URL}configuration/multi-user-mode/admin-guide/#if-you-have-already-upgraded`);
+      .toHaveAttribute(
+        'href',
+        `${DOCS_URL}configuration/multi-user-mode/admin-guide/#earlier-work-from-single-user-mode`
+      );
     await expect.element(guide).toHaveAttribute('target', '_blank');
   });
 });

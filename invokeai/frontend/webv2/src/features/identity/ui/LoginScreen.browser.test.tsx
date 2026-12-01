@@ -3,6 +3,7 @@ import type { AuthSession } from '@features/identity/session';
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { createExternalStore } from '@platform/state/externalStore';
+import { AppToaster, toaster } from '@platform/ui/toaster';
 import {
   createMemoryHistory,
   createRootRoute,
@@ -21,7 +22,11 @@ import { page, userEvent } from 'vitest/browser';
 
 import { LoginScreen, readLoginReturnPath } from './LoginScreen';
 
-const identity = vi.hoisted(() => ({ loginWithCredentials: vi.fn() }));
+const identity = vi.hoisted(() => ({ getSingleUserWork: vi.fn(), loginWithCredentials: vi.fn() }));
+vi.mock('@features/identity/data/api', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  getSingleUserWork: identity.getSingleUserWork,
+}));
 const sessionStore = createExternalStore<AuthSession>({
   accountEpoch: 1,
   expiredUserId: null,
@@ -36,6 +41,7 @@ const sessionStore = createExternalStore<AuthSession>({
 });
 
 vi.mock('@features/identity/session', () => ({
+  getAuthSession: () => sessionStore.getSnapshot(),
   isLoginAttemptSupersededError: () => false,
   loginWithCredentials: identity.loginWithCredentials,
   useAuthSession: () => sessionStore.useSnapshot(),
@@ -71,6 +77,7 @@ const render = async (path: string) => {
     routeTree: rootRoute.addChildren([
       createRoute({ getParentRoute: () => rootRoute, path: '/' }),
       createRoute({ getParentRoute: () => rootRoute, path: 'preferences/$section' }),
+      createRoute({ getParentRoute: () => rootRoute, path: 'users' }),
       createRoute({
         component: LoginScreen,
         getParentRoute: () => rootRoute,
@@ -84,6 +91,7 @@ const render = async (path: string) => {
       <ChakraProvider value={system}>
         <I18nextProvider i18n={i18n}>
           <RouterProvider router={router} />
+          <AppToaster />
         </I18nextProvider>
       </ChakraProvider>
     );
@@ -92,9 +100,13 @@ const render = async (path: string) => {
   return router;
 };
 
-const signInAs = async (userId: string) => {
+const signInAs = async (userId: string, isAdmin = false) => {
   identity.loginWithCredentials.mockImplementationOnce(() => {
-    sessionStore.patchSnapshot({ expiredUserId: null, sessionExpired: false, user: userFor(userId) });
+    sessionStore.patchSnapshot({
+      expiredUserId: null,
+      sessionExpired: false,
+      user: { ...userFor(userId), is_admin: isAdmin },
+    });
     return Promise.resolve();
   });
   await userEvent.fill(page.getByRole('textbox', { name: i18n.t('users.email') }), `${userId}@example.com`);
@@ -104,6 +116,7 @@ const signInAs = async (userId: string) => {
 
 beforeEach(() => {
   identity.loginWithCredentials.mockReset();
+  identity.getSingleUserWork.mockReset().mockResolvedValue({ projects: 1 });
   sessionStore.patchSnapshot({ expiredUserId: 'user-a', sessionExpired: true, user: null });
   host = document.createElement('div');
   document.body.append(host);
@@ -111,6 +124,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  toaster.remove();
   await act(() => root.unmount());
   host.remove();
 });
@@ -132,6 +146,31 @@ describe('login screen', () => {
     await signInAs('user-b');
 
     await expect.poll(() => router.state.location.pathname).toBe('/');
+    expect(identity.getSingleUserWork).not.toHaveBeenCalled();
+  });
+
+  it('points an administrator at the work of single-user mode waiting on the Users page', async () => {
+    const router = await render('/login');
+
+    await signInAs('admin', true);
+    await page.getByRole('button', { name: i18n.t('users.singleUserWork.openUsers') }).click();
+
+    await expect.poll(() => router.state.location.pathname).toBe('/users');
+  });
+
+  it('says nothing when no work is waiting, or when the check fails, and still signs in', async () => {
+    for (const answer of [() => Promise.resolve({ boards: 0, projects: 0 }), () => Promise.reject(new Error('down'))]) {
+      identity.getSingleUserWork.mockReset().mockImplementation(answer);
+      sessionStore.patchSnapshot({ user: null });
+      const router = await render('/login');
+
+      await signInAs('admin', true);
+
+      await expect.poll(() => router.state.location.pathname).toBe('/');
+      await expect.poll(() => identity.getSingleUserWork.mock.calls.length).toBe(1);
+      await Promise.resolve();
+      expect(page.getByRole('button', { name: i18n.t('users.singleUserWork.openUsers') }).query()).toBeNull();
+    }
   });
 
   it('returns there too when another tab signs the same account back in', async () => {

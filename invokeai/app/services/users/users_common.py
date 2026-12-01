@@ -148,6 +148,40 @@ SYSTEM_USER_PROTECTED_DETAIL = (
 )
 
 
+class SingleUserWork(BaseModel):
+    """Work the internal `system` account owns from single-user mode, by kind: what a transfer to an administrator
+    would move, or moved."""
+
+    projects: int = Field(default=0, description="Projects")
+    project_workspaces: int = Field(default=0, description="Workspaces in projects")
+    boards: int = Field(default=0, description="Boards")
+    images: int = Field(default=0, description="Images")
+    videos: int = Field(default=0, description="Videos")
+    workflows: int = Field(default=0, description="Library workflows (not the bundled ones)")
+    style_presets: int = Field(default=0, description="Prompt templates (not the bundled ones)")
+    system_prompts: int = Field(default=0, description="System prompts (not the bundled ones)")
+    wildcards: int = Field(default=0, description="Wildcards")
+    fonts: int = Field(default=0, description="Private uploaded fonts")
+    client_state: int = Field(default=0, description="Saved interface state entries")
+    queue_items: int = Field(default=0, description="Queue items that are not running")
+
+
+class SingleUserWorkConflicts(BaseModel):
+    """Rows a transfer left with the `system` account because the administrator already uses their key."""
+
+    project_workspaces: int = Field(default=0, description="Workspaces in projects where the administrator has one")
+    wildcards: int = Field(default=0, description="Wildcards whose name the administrator already uses")
+    fonts: int = Field(default=0, description="Private fonts the administrator already has, by content")
+    client_state: int = Field(default=0, description="Interface state entries whose key the administrator already has")
+
+
+class SingleUserWorkTransfer(BaseModel):
+    """What a transfer of single-user work moved, and what it left with `system` because of a conflict."""
+
+    moved: SingleUserWork = Field(description="What moved to the administrator")
+    skipped: SingleUserWorkConflicts = Field(description="What stayed with `system` because of a conflict")
+
+
 class SystemUserProtectedError(ValueError):
     """Raised when a change would delete, disable, or weaponize the ``system`` account.
 

@@ -26,6 +26,8 @@ from invokeai.app.services.users.users_common import (
     LAST_ADMIN_DETAIL,
     SYSTEM_USER_ID,
     SYSTEM_USER_PROTECTED_DETAIL,
+    SingleUserWork,
+    SingleUserWorkTransfer,
     UserCreateRequest,
     UserDTO,
     UserUpdateRequest,
@@ -362,7 +364,7 @@ def setup_admin(
     """Set up initial administrator account.
 
     This endpoint can only be called once, when no admin user exists. It creates
-    the first admin user for the system.
+    the first admin user for the system, who receives the work made in single-user mode.
 
     Args:
         request: Admin account details (email, display_name, password)
@@ -405,6 +407,39 @@ def setup_admin(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
 
     return SetupResponse(success=True, user=user)
+
+
+def _require_multiuser() -> None:
+    if not ApiDependencies.invoker.services.configuration.multiuser:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Work from single-user mode can be transferred only in multiuser mode.",
+        )
+
+
+@auth_router.get("/single-user-work", response_model=SingleUserWork)
+def get_single_user_work(current_user: AdminUser) -> SingleUserWork:
+    """What a transfer would move to the calling administrator from the internal `system` account, by kind. Requires
+    admin privileges."""
+    _require_multiuser()
+    return ApiDependencies.invoker.services.users.single_user_work(current_user.user_id)
+
+
+@auth_router.post("/single-user-work/transfer", response_model=SingleUserWorkTransfer)
+def transfer_single_user_work(current_user: AdminUser) -> SingleUserWorkTransfer:
+    """Move the work of single-user mode from the internal `system` account to the calling administrator; what moved,
+    and what stayed with `system` because the administrator already uses its key (a wildcard name, say).
+
+    It cannot be undone, and switching back to single-user mode does not return the work. Repeating it moves only
+    what `system` received since. Requires admin privileges.
+    """
+    _require_multiuser()
+    try:
+        return ApiDependencies.invoker.services.users.transfer_single_user_work(current_user.user_id)
+    except PermissionError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e)) from e
 
 
 # ---------------------------------------------------------------------------

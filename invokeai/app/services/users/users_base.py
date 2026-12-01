@@ -3,7 +3,13 @@
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 
-from invokeai.app.services.users.users_common import UserCreateRequest, UserDTO, UserUpdateRequest
+from invokeai.app.services.users.users_common import (
+    SingleUserWork,
+    SingleUserWorkTransfer,
+    UserCreateRequest,
+    UserDTO,
+    UserUpdateRequest,
+)
 
 
 class UserServiceBase(ABC):
@@ -120,7 +126,8 @@ class UserServiceBase(ABC):
 
     @abstractmethod
     def create_admin(self, user_data: UserCreateRequest, strict_password_checking: bool = True) -> UserDTO:
-        """Create an admin user (for initial setup).
+        """Create an admin user (for initial setup), and give it the work of single-user mode in the same
+        transaction: if that fails, no administrator is created.
 
         Args:
             user_data: User creation data
@@ -162,7 +169,25 @@ class UserServiceBase(ABC):
         """Whether work made in single-user mode exists that no signed-in account sees.
 
         Returns:
-            True if the internal `system` account owns a project, wildcard, private template or private font
+            True if the internal `system` account owns work a transfer would move
+        """
+        pass
+
+    @abstractmethod
+    def single_user_work(self, admin_id: str) -> SingleUserWork:
+        """What `transfer_single_user_work` would move to this administrator, by kind."""
+        pass
+
+    @abstractmethod
+    def transfer_single_user_work(self, admin_id: str) -> SingleUserWorkTransfer:
+        """Move the work the internal `system` account owns from single-user mode to this administrator.
+
+        Bundled content every account sees stays with `system`, as do rows whose per-account key the
+        administrator already uses (reported as skipped), and queue items that are running. Repeating it moves only what is new.
+
+        Raises:
+            PermissionError: If the account is not an active administrator
+            ValueError: If the administrator wrote a conflicting row meanwhile; nothing moved
         """
         pass
 

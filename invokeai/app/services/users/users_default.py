@@ -15,11 +15,14 @@ from invokeai.app.services.users.users_common import (
     SYSTEM_USER_ID,
     SYSTEM_USER_PROTECTED_DETAIL,
     LastAdministratorError,
+    SingleUserWork,
+    SingleUserWorkTransfer,
     SystemUserProtectedError,
     UserCreateRequest,
     UserDTO,
     UserUpdateRequest,
 )
+from invokeai.backend.util.logging import InvokeAILogger
 
 
 class UserService(UserServiceBase):
@@ -60,7 +63,7 @@ class UserService(UserServiceBase):
         # the database's process-wide lock.
         password_hash = hash_password(user_data.password)
 
-        def insert_user(q: Queries) -> UserDTO | None:
+        def insert_user(q: Queries) -> tuple[UserDTO | None, SingleUserWorkTransfer | None]:
             if user_data.is_admin:
                 # A setup that runs meanwhile waits here until this transaction ends, then counts its admin.
                 q.locks.acquire(DatabaseLock.ADMIN_ACCOUNTS)
@@ -76,11 +79,16 @@ class UserService(UserServiceBase):
                 )
             except UniqueViolation as e:
                 raise ValueError(f"Failed to create user: {e}") from e
-            return q.users.get(user_id)
+            # The first administrator receives the work of single-user mode with the account: a failed transfer
+            # leaves no administrator, and setup open to try again.
+            moved = q.users.transfer_work(SYSTEM_USER_ID, user_id) if require_no_admin else None
+            return q.users.get(user_id), moved
 
-        user = self._queries.run(insert_user)
+        user, moved = self._queries.run(insert_user)
         if user is None:
             raise RuntimeError("Failed to retrieve created user")
+        if moved is not None:
+            _log_transfer(moved, user.user_id)
         return user
 
     def get(self, user_id: str) -> UserDTO | None:
@@ -226,7 +234,31 @@ class UserService(UserServiceBase):
 
     def has_single_user_work(self) -> bool:
         """Whether work made in single-user mode exists that no signed-in account sees."""
-        return self._queries.users.owns_private_work(SYSTEM_USER_ID)
+        return any(self._queries.users.movable_work(SYSTEM_USER_ID, None).model_dump().values())
+
+    def single_user_work(self, admin_id: str) -> SingleUserWork:
+        """What `transfer_single_user_work` would move to this administrator."""
+        return self._queries.users.movable_work(SYSTEM_USER_ID, admin_id)
+
+    def transfer_single_user_work(self, admin_id: str) -> SingleUserWorkTransfer:
+        """Move the work of single-user mode to this administrator; what moved, and what a conflict left behind."""
+
+        def transfer(q: Queries) -> SingleUserWorkTransfer:
+            # Every transfer and every change of who administers the instance takes this lock: two administrators
+            # transferring at once cannot split the work, and the recipient is still an administrator when it lands.
+            q.locks.acquire(DatabaseLock.ADMIN_ACCOUNTS)
+            admin = q.users.get(admin_id)
+            if admin is None or admin.user_id == SYSTEM_USER_ID or not (admin.is_admin and admin.is_active):
+                raise PermissionError("Only an active administrator can receive the work of single-user mode")
+            return q.users.transfer_work(SYSTEM_USER_ID, admin_id)
+
+        try:
+            moved = self._queries.run(transfer)
+        except UniqueViolation as e:
+            # The administrator created a row under a key the transfer was moving (a wildcard name, say) meanwhile.
+            raise ValueError("Your work changed during the transfer; nothing was moved. Try again.") from e
+        _log_transfer(moved, admin_id)
+        return moved
 
     def count_admins(self) -> int:
         """Count active admin users."""
@@ -301,3 +333,13 @@ class UserService(UserServiceBase):
             return
         if is_deleting or is_active is False or is_admin is True or password is not None:
             raise SystemUserProtectedError(SYSTEM_USER_PROTECTED_DETAIL)
+
+
+def _log_transfer(transfer: SingleUserWorkTransfer, admin_id: str) -> None:
+    logger = InvokeAILogger.get_logger()
+    moved = ", ".join(f"{kind}={count}" for kind, count in transfer.moved.model_dump().items() if count)
+    skipped = ", ".join(f"{kind}={count}" for kind, count in transfer.skipped.model_dump().items() if count)
+    if moved:
+        logger.info(f"Transferred single-user work to administrator {admin_id}: {moved}")
+    if skipped:
+        logger.info(f"Left single-user work with system, administrator {admin_id} using the same keys: {skipped}")

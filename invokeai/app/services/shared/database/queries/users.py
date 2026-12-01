@@ -6,12 +6,14 @@ from datetime import datetime
 from typing import Any, Optional
 
 from sqlalchemy import (
+    ColumnElement,
     Connection,
     Row,
+    String,
+    and_,
     bindparam,
     delete,
     exists,
-    false,
     func,
     insert,
     literal,
@@ -24,13 +26,29 @@ from sqlalchemy import (
 from invokeai.app.services.fonts.fonts_common import FontScope, FontSource
 from invokeai.app.services.shared.database.dialect import fixed_limit
 from invokeai.app.services.shared.database.queries.base import IN_CHUNK, QueryModule, mapped, read, write
+from invokeai.app.services.shared.database.schema.boards import board_members, boards
+from invokeai.app.services.shared.database.schema.client_state import client_state
 from invokeai.app.services.shared.database.schema.fonts import fonts
-from invokeai.app.services.shared.database.schema.projects import projects
+from invokeai.app.services.shared.database.schema.images import images
+from invokeai.app.services.shared.database.schema.media_references import media_references
+from invokeai.app.services.shared.database.schema.projects import project_workspaces, projects
+from invokeai.app.services.shared.database.schema.session_queue import session_queue
 from invokeai.app.services.shared.database.schema.style_presets import style_presets
+from invokeai.app.services.shared.database.schema.system_prompts import system_prompts
 from invokeai.app.services.shared.database.schema.users import users
+from invokeai.app.services.shared.database.schema.videos import videos
 from invokeai.app.services.shared.database.schema.wildcards import wildcards
+from invokeai.app.services.shared.database.schema.workflows import workflow_library
+from invokeai.app.services.shared.media_references import MediaReferenceOwnerKind
 from invokeai.app.services.style_preset_records.style_preset_records_common import PresetType
-from invokeai.app.services.users.users_common import UserDTO
+from invokeai.app.services.system_prompt_records.system_prompt_records_common import BUNDLED_SYSTEM_PROMPT_ID_PREFIX
+from invokeai.app.services.users.users_common import (
+    SingleUserWork,
+    SingleUserWorkConflicts,
+    SingleUserWorkTransfer,
+    UserDTO,
+)
+from invokeai.app.services.workflow_records.workflow_records_common import WorkflowCategory
 
 # Every query that yields a `UserDTO` selects these columns and maps them with `_user`. A projection copied
 # per query drifts: `get_many` once missed `token_epoch` and reported every account it returned as never
@@ -62,24 +80,185 @@ _COUNT_ACTIVE_ADMINS = select(func.count()).select_from(users).where(*_IS_ACTIVE
 _FIRST_ACTIVE_ADMIN_EMAIL = (
     select(users.c.email).where(*_IS_ACTIVE_ADMIN).order_by(users.c.created_at, users.c.user_id).limit(fixed_limit(1))
 )
-_OWNS_PRIVATE_WORK = select(
-    or_(
-        exists().where(projects.c.user_id == bindparam("user_id")),
-        exists().where(wildcards.c.user_id == bindparam("user_id")),
-        # Bundled templates are `system`'s too, but every account sees them.
-        exists().where(
-            style_presets.c.user_id == bindparam("user_id"),
-            style_presets.c.type == literal(PresetType.User.value),
-            style_presets.c.is_public == false(),
-        ),
-        # An owner implies a private upload; source and scope are there to match `idx_fonts_uploaded_hash`.
-        exists().where(
-            fonts.c.owner_id == bindparam("user_id"),
-            fonts.c.source == literal(FontSource.UPLOADED.value),
-            fonts.c.scope == literal(FontScope.PRIVATE.value),
-        ),
-    )
+# --- Work an account owns, as a transfer to another account moves it ------------------------------------------------
+#
+# What moves is the source account's own work. What it owns only as a placeholder every account sees stays: bundled
+# templates, prompts and workflows. Where the target already holds a row under the same per-account key (a wildcard
+# name, a client state key, a workspace in the same project, a private font with the same content), the source's row
+# stays where it is, so neither is lost or overwritten. Each count below and the transfer share one condition per kind,
+# so that what is reported pending is exactly what a transfer moves.
+_FROM = bindparam("from_user", type_=String())
+_TO = bindparam("to_user", type_=String())
+
+_W2 = wildcards.alias("target_wildcards")
+_C2 = client_state.alias("target_client_state")
+_PW2 = project_workspaces.alias("target_workspaces")
+_F2 = fonts.alias("target_fonts")
+_ROOT = session_queue.alias("root_items")
+
+_MOVABLE_PROJECT = projects.c.user_id == _FROM
+_MOVABLE_BOARD = boards.c.user_id == _FROM
+_MOVABLE_IMAGE = images.c.user_id == _FROM
+_MOVABLE_VIDEO = videos.c.user_id == _FROM
+_MOVABLE_WORKFLOW = and_(
+    workflow_library.c.user_id == _FROM, workflow_library.c.category != literal(WorkflowCategory.Default.value)
 )
+_MOVABLE_STYLE_PRESET = and_(style_presets.c.user_id == _FROM, style_presets.c.type == literal(PresetType.User.value))
+_MOVABLE_SYSTEM_PROMPT = and_(
+    system_prompts.c.user_id == _FROM, system_prompts.c.id.not_like(literal(BUNDLED_SYSTEM_PROMPT_ID_PREFIX + "%"))
+)
+# The source's rows of the keyed kinds, and whether the target already holds the same key.
+_OWN_WORKSPACE = project_workspaces.c.user_id == _FROM
+_WORKSPACE_TAKEN = exists().where(_PW2.c.user_id == _TO, _PW2.c.project_id == project_workspaces.c.project_id)
+_OWN_WILDCARD = wildcards.c.user_id == _FROM
+_WILDCARD_TAKEN = exists().where(_W2.c.user_id == _TO, _W2.c.name == wildcards.c.name)
+_PRIVATE_UPLOAD = (literal(FontSource.UPLOADED.value), literal(FontScope.PRIVATE.value))
+_OWN_FONT = and_(fonts.c.owner_id == _FROM, fonts.c.source == _PRIVATE_UPLOAD[0], fonts.c.scope == _PRIVATE_UPLOAD[1])
+_FONT_TAKEN = exists().where(
+    _F2.c.owner_id == _TO,
+    _F2.c.source == _PRIVATE_UPLOAD[0],
+    _F2.c.scope == _PRIVATE_UPLOAD[1],
+    _F2.c.content_hash == fonts.c.content_hash,
+)
+_OWN_CLIENT_STATE = client_state.c.user_id == _FROM
+_CLIENT_STATE_TAKEN = exists().where(_C2.c.user_id == _TO, _C2.c.key == client_state.c.key)
+
+_MOVABLE_WORKSPACE = and_(_OWN_WORKSPACE, ~_WORKSPACE_TAKEN)
+_MOVABLE_WILDCARD = and_(_OWN_WILDCARD, ~_WILDCARD_TAKEN)
+_MOVABLE_FONT = and_(_OWN_FONT, ~_FONT_TAKEN)
+_MOVABLE_CLIENT_STATE = and_(_OWN_CLIENT_STATE, ~_CLIENT_STATE_TAKEN)
+# Not what is running: an item in progress or waiting, and every item of its workflow-call tree, carries its owner in
+# the running session and its events. A pending root has not started; a finished item whose root finished is history,
+# and a retry runs as its owner. A pending child belongs to a running root.
+_QUEUE_PENDING = literal("pending")
+_QUEUE_FINISHED = tuple(literal(status) for status in ("completed", "failed", "canceled"))
+_MOVABLE_QUEUE_ITEM = and_(
+    session_queue.c.user_id == _FROM,
+    or_(
+        and_(session_queue.c.status == _QUEUE_PENDING, session_queue.c.parent_item_id.is_(None)),
+        and_(
+            session_queue.c.status.in_(_QUEUE_FINISHED),
+            # By the root's primary key, not a scan of every unfinished item.
+            ~exists().where(_ROOT.c.item_id == session_queue.c.root_item_id, _ROOT.c.status.not_in(_QUEUE_FINISHED)),
+        ),
+    ),
+)
+
+
+def _count(table: Any, condition: ColumnElement[bool]) -> Any:
+    return select(func.count()).select_from(table).where(condition).scalar_subquery()
+
+
+# In `SingleUserWork` field order.
+_COUNT_MOVABLE_WORK = select(
+    _count(projects, _MOVABLE_PROJECT),
+    _count(project_workspaces, _MOVABLE_WORKSPACE),
+    _count(boards, _MOVABLE_BOARD),
+    _count(images, _MOVABLE_IMAGE),
+    _count(videos, _MOVABLE_VIDEO),
+    _count(workflow_library, _MOVABLE_WORKFLOW),
+    _count(style_presets, _MOVABLE_STYLE_PRESET),
+    _count(system_prompts, _MOVABLE_SYSTEM_PROMPT),
+    _count(wildcards, _MOVABLE_WILDCARD),
+    _count(fonts, _MOVABLE_FONT),
+    _count(client_state, _MOVABLE_CLIENT_STATE),
+    _count(session_queue, _MOVABLE_QUEUE_ITEM),
+)
+
+
+# In `SingleUserWorkConflicts` field order: what stays with the source because the target holds its key.
+_COUNT_CONFLICTS = select(
+    _count(project_workspaces, and_(_OWN_WORKSPACE, _WORKSPACE_TAKEN)),
+    _count(wildcards, and_(_OWN_WILDCARD, _WILDCARD_TAKEN)),
+    _count(fonts, and_(_OWN_FONT, _FONT_TAKEN)),
+    _count(client_state, and_(_OWN_CLIENT_STATE, _CLIENT_STATE_TAKEN)),
+)
+
+
+def _keep_updated_at(table: Any) -> dict[str, Any]:
+    # A change of owner is not an edit: listings sorted by when a row was last changed keep their order.
+    return {"updated_at": table.c.updated_at} if "updated_at" in table.c else {}
+
+
+def _move(table: Any, condition: ColumnElement[bool], owner: str = "user_id") -> Any:
+    return update(table).where(condition).values({owner: _TO, **_keep_updated_at(table)})
+
+
+# The rows of a kind whose condition reads the table being changed are found first, then moved by key: MySQL refuses
+# an UPDATE whose condition reads its own table. The moves keep `from_user` in their condition, and the lock the caller
+# holds (`DatabaseLock.ADMIN_ACCOUNTS`) keeps two transfers from interleaving.
+def _move_by_key(table: Any, key: str, owner: str = "user_id") -> Any:
+    return _move(table, and_(table.c[owner] == _FROM, table.c[key].in_(bindparam("keys", expanding=True))), owner=owner)
+
+
+_MOVABLE_KEYS = {
+    "project_workspaces": select(project_workspaces.c.project_id).where(_MOVABLE_WORKSPACE),
+    "wildcards": select(wildcards.c.id).where(_MOVABLE_WILDCARD),
+    "fonts": select(fonts.c.id).where(_MOVABLE_FONT),
+    "client_state": select(client_state.c.key).where(_MOVABLE_CLIENT_STATE),
+    "queue_items": select(session_queue.c.item_id).where(_MOVABLE_QUEUE_ITEM),
+}
+_MOVE_BY_KEY = {
+    "project_workspaces": _move_by_key(project_workspaces, "project_id"),
+    "wildcards": _move_by_key(wildcards, "id"),
+    "fonts": _move_by_key(fonts, "id", owner="owner_id"),
+    "client_state": _move_by_key(client_state, "key"),
+    # Only items still pending or finished: one claimed meanwhile now runs as its owner.
+    "queue_items": update(session_queue)
+    .where(
+        session_queue.c.user_id == _FROM,
+        session_queue.c.item_id.in_(bindparam("keys", expanding=True)),
+        session_queue.c.status.in_((_QUEUE_PENDING, *_QUEUE_FINISHED)),
+    )
+    .values(user_id=_TO, updated_at=session_queue.c.updated_at),
+}
+# Projects before their boards, as every transaction that changes both locks them.
+_MOVE = {
+    "projects": _move(projects, _MOVABLE_PROJECT),
+    "boards": _move(boards, _MOVABLE_BOARD),
+    "images": _move(images, _MOVABLE_IMAGE),
+    "videos": _move(videos, _MOVABLE_VIDEO),
+    "workflows": _move(workflow_library, _MOVABLE_WORKFLOW),
+    "style_presets": _move(style_presets, _MOVABLE_STYLE_PRESET),
+    "system_prompts": _move(system_prompts, _MOVABLE_SYSTEM_PROMPT),
+}
+# The owner of a board is never one of its members: a membership the target held on a board it receives is subsumed.
+_DROP_SUBSUMED_MEMBERSHIPS = delete(board_members).where(
+    board_members.c.user_id == _TO,
+    board_members.c.board_id.in_(select(boards.c.board_id).where(_MOVABLE_BOARD)),
+)
+# A document's media references are indexed under its owner, who deletes and rewrites them with it.
+_R = media_references.c
+_MOVE_DOCUMENT_REFERENCES = (
+    update(media_references)
+    .where(
+        _R.owner_kind == literal("project"),
+        _R.user_id == _FROM,
+        _R.owner_id.in_(select(projects.c.project_id).where(projects.c.user_id == _TO)),
+    )
+    .values(user_id=_TO),
+    update(media_references)
+    .where(
+        _R.owner_kind == literal("workflow"),
+        _R.user_id == _FROM,
+        _R.owner_id.in_(select(workflow_library.c.workflow_id).where(workflow_library.c.user_id == _TO)),
+    )
+    .values(user_id=_TO),
+)
+_MOVE_REFERENCES_BY_KEY = (
+    update(media_references)
+    .where(
+        _R.owner_kind == bindparam("reference_kind"),
+        _R.user_id == _FROM,
+        _R.owner_id.in_(bindparam("keys", expanding=True)),
+    )
+    .values(user_id=_TO)
+)
+_KEYED_REFERENCES: dict[str, MediaReferenceOwnerKind] = {
+    "project_workspaces": "project_workspace",
+    "client_state": "client_state",
+}
+
 _INSERT = insert(users)
 # An UPDATE reserves bind names that equal column names for its SET clause.
 _RECORD_LOGIN = update(users).where(users.c.user_id == bindparam("target_user_id"))
@@ -158,11 +337,36 @@ class UserQueries(QueryModule):
     def first_active_admin_email(self, conn: Connection) -> Optional[str]:
         return conn.execute(_FIRST_ACTIVE_ADMIN_EMAIL).scalar_one_or_none()
 
+    @mapped(lambda row: SingleUserWork(**dict(zip(SingleUserWork.model_fields, row, strict=True))))
     @read
-    def owns_private_work(self, conn: Connection, user_id: str) -> bool:
-        """Whether the account owns work no other account sees: a project, a wildcard, a private template it made,
-        or a private uploaded font."""
-        return bool(conn.execute(_OWNS_PRIVATE_WORK, {"user_id": user_id}).scalar_one())
+    def movable_work(self, conn: Connection, from_user: str, to_user: Optional[str]) -> Row[Any]:
+        """What `transfer_work` would move from `from_user` to `to_user`; with no `to_user`, all of it."""
+        return conn.execute(_COUNT_MOVABLE_WORK, {"from_user": from_user, "to_user": to_user}).one()
+
+    @write
+    def transfer_work(self, conn: Connection, from_user: str, to_user: str) -> SingleUserWorkTransfer:
+        """Moves `from_user`'s work to `to_user`, as `movable_work` counts it, with the media references its
+        documents hold. The caller holds `DatabaseLock.ADMIN_ACCOUNTS`."""
+        owners = {"from_user": from_user, "to_user": to_user}
+        moved: dict[str, int] = {}
+        conn.execute(_DROP_SUBSUMED_MEMBERSHIPS, owners)
+        for kind, statement in _MOVE.items():
+            moved[kind] = conn.execute(statement, owners).rowcount
+        for statement in _MOVE_DOCUMENT_REFERENCES:
+            conn.execute(statement, owners)
+        for kind, find in _MOVABLE_KEYS.items():
+            keys = list(conn.execute(find, owners).scalars().all())
+            moved[kind] = 0
+            for chunk in itertools.batched(keys, IN_CHUNK):
+                parameters = {**owners, "keys": list(chunk)}
+                moved[kind] += conn.execute(_MOVE_BY_KEY[kind], parameters).rowcount
+                if kind in _KEYED_REFERENCES:
+                    conn.execute(_MOVE_REFERENCES_BY_KEY, {**parameters, "reference_kind": _KEYED_REFERENCES[kind]})
+        conflicts = conn.execute(_COUNT_CONFLICTS, owners).one()
+        return SingleUserWorkTransfer(
+            moved=SingleUserWork(**moved),
+            skipped=SingleUserWorkConflicts(**dict(zip(SingleUserWorkConflicts.model_fields, conflicts, strict=True))),
+        )
 
     @write
     def insert(
