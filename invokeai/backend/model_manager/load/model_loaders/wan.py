@@ -12,7 +12,6 @@ Currently covers:
 - VAE: handled in ``vae.py`` (registered for type=VAE generically).
 """
 
-import re
 from itertools import chain
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Optional
@@ -69,12 +68,7 @@ from invokeai.backend.quantization.fp8_scaled import (
     warn_on_unattached_scales,
 )
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
-from invokeai.backend.quantization.gguf.loaders import (
-    _UNQUANTIZED_GGML_TYPES,
-    WrappedGGUFReader,
-    gguf_sd_loader,
-    unpack_ggml_at_load,
-)
+from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_at_load
 from invokeai.backend.quantization.int8_convrot import (
     drop_unconsumed_quantization_sidecars,
     extract_int8_convrot_markers,
@@ -84,6 +78,7 @@ from invokeai.backend.quantization.int8_convrot import (
 )
 from invokeai.backend.quantization.load_plan import reserve_for_load
 from invokeai.backend.quantization.nvfp4 import reject_nvfp4_layers_a_plain_fold_cannot_decode
+from invokeai.backend.t5.t5_encoder import t5_dtype_for_device
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
 
@@ -833,16 +828,13 @@ class WanT5EncoderLoader(ModelLoader):
 
 
 def _umt5_compute_dtype(device: torch.device) -> torch.dtype:
-    """bfloat16, as the folder loader always uses, or float32 where the device lacks it -- never float16.
+    """Use the T5 device dtype, promoting float16 to float32 for UMT5.
 
     UMT5's feed-forward activations overflow float16; transformers guards a float16 load by keeping
     ``wo`` in float32, which a packed ``wo`` cannot be.
     """
-    dtype = TorchDevice.choose_bfloat16_safe_dtype(device)
+    dtype = t5_dtype_for_device(device)
     return torch.float32 if dtype == torch.float16 else dtype
-
-
-_UMT5_GGUF_LINEAR_WEIGHT = re.compile(r"enc\.blk\.[0-9]+\.(?:attn_[qkvo]|ffn_(?:gate|up|down))\.weight")
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.WanT5Encoder, format=ModelFormat.GGUFQuantized)
@@ -861,10 +853,7 @@ class WanT5EncoderGGUFLoader(ModelLoader):
         return self._get_execution_device(config, SubModelType.TextEncoder) or self._ram_cache.execution_device
 
     def _encoder_dtype(self, device: torch.device) -> torch.dtype:
-        if device.type == "cpu":
-            return torch.float32
-
-        # The cache key, the reservation and the GGUF wrappers must agree on this load's dtype.
+        # Reuse the device dtype for both the cache key and the GGUF weights.
         decisions: dict[torch.device, torch.dtype] = self.__dict__.setdefault("_encoder_dtype_decisions", {})
         if device not in decisions:
             decisions[device] = _umt5_compute_dtype(device)
@@ -885,21 +874,7 @@ class WanT5EncoderGGUFLoader(ModelLoader):
         # The tokenizer reads the header and does not load tensor payloads.
         if submodel_type is SubModelType.Tokenizer:
             return 0
-        file_bytes = super().get_size_fs(config, model_path, submodel_type)
-        if submodel_type is not SubModelType.TextEncoder:
-            return file_bytes
-
-        # Before copying the payload, budget for the held weights too. Only quantized projection
-        # weights can stay packed in the llama.cpp layout. The unpacker adds its workspace later.
-        itemsize = self._encoder_dtype(self._encoder_execution_device(config)).itemsize
-        with WrappedGGUFReader(model_path) as reader:
-            held_bytes = sum(
-                int(tensor.n_bytes)
-                if tensor.tensor_type not in _UNQUANTIZED_GGML_TYPES and _UMT5_GGUF_LINEAR_WEIGHT.fullmatch(tensor.name)
-                else int(tensor.n_elements) * itemsize
-                for tensor in reader.tensors
-            )
-        return max(file_bytes, held_bytes)
+        return super().get_size_fs(config, model_path, submodel_type)
 
     def _load_model(
         self,

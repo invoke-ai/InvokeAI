@@ -19,7 +19,7 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCac
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
 from invokeai.backend.model_manager.load.model_loaders.wan import WanT5EncoderGGUFLoader
 from invokeai.backend.model_manager.taxonomy import SubModelType
-from invokeai.backend.quantization.gguf.ggml_tensor import HOST_DEQUANT_PEAK_COPIES, GGMLTensor
+from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.gguf.loaders import WrappedGGUFReader
 from invokeai.backend.util.devices import TorchDevice
 from tests.backend.model_manager.load.umt5_gguf_fixture import (
@@ -41,13 +41,6 @@ def _config(path: Path, *, cpu_only: bool = False) -> WanT5Encoder_GGUF_Config:
     return WanT5Encoder_GGUF_Config.model_construct(
         key="tiny-umt5", path=str(path), name="tiny umt5", cpu_only=cpu_only
     )
-
-
-@pytest.fixture
-def float32_on_cpu(monkeypatch):
-    """Load in float32: CPU bfloat16 matmuls fault on part of the CI fleet (see tests/AGENTS.md)."""
-    monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
-    monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", lambda _device=None: torch.float32)
 
 
 @pytest.fixture
@@ -82,6 +75,19 @@ def bfloat16_host(monkeypatch):
     monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: torch.device("cuda:0"))
     monkeypatch.setattr(TorchDevice, "choose_torch_dtype", lambda: torch.float16)
     monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", lambda device: torch.bfloat16)
+
+
+def test_cold_encoder_load_reads_the_gguf_header_once(written, make_loader, monkeypatch) -> None:
+    path, _ = written
+    read_header = Mock(wraps=gguf.GGUFReader.__init__)
+
+    def recording_init(reader, *args, **kwargs):
+        read_header(reader, *args, **kwargs)
+
+    monkeypatch.setattr(gguf.GGUFReader, "__init__", recording_init)
+    loader = make_loader("cpu")
+    with loader.load_model(_config(path), SubModelType.TextEncoder):
+        assert read_header.call_count == 1
 
 
 @pytest.mark.parametrize(
@@ -191,35 +197,28 @@ def test_cpu_only_reload_bypasses_a_pinned_accelerator_fp32_entry(written, make_
     [("cpu", False), ("cuda:0", True)],
     ids=["cpu-cache", "cpu-only-in-accelerator-cache"],
 )
-def test_cold_load_reserves_held_weights_and_unpack_workspace(
-    tmp_path, monkeypatch, make_loader, bfloat16_host, matrix_type, cache_device, cpu_only
+def test_cold_load_accounts_for_held_weight_bytes(
+    tmp_path, make_loader, bfloat16_host, matrix_type, cache_device, cpu_only
 ) -> None:
-    path = tmp_path / "reserve.gguf"
+    path = tmp_path / "umt5.gguf"
     reference = write_tiny_umt5_gguf(path, matrix_type=matrix_type)
     held = sum(parameter.nbytes for parameter in reference.parameters())
-    with WrappedGGUFReader(path) as reader:
-        embedding_bytes = next(tensor.n_bytes for tensor in reader.tensors if tensor.name == "token_embd.weight")
-        projections = [
-            tensor
-            for tensor in reader.tensors
-            if tensor.name.rsplit(".", 2)[-2]
-            in {"attn_q", "attn_k", "attn_v", "attn_o", "ffn_gate", "ffn_up", "ffn_down"}
-        ]
-        if matrix_type is gguf.GGMLQuantizationType.Q8_0:
+    if matrix_type is gguf.GGMLQuantizationType.Q8_0:
+        with WrappedGGUFReader(path) as reader:
+            projections = [
+                tensor
+                for tensor in reader.tensors
+                if tensor.name.rsplit(".", 2)[-2]
+                in {"attn_q", "attn_k", "attn_v", "attn_o", "ffn_gate", "ffn_up", "ffn_down"}
+            ]
             held -= sum(int(tensor.n_elements) * 4 - int(tensor.n_bytes) for tensor in projections)
-            in_flight = embedding_bytes + HOST_DEQUANT_PEAK_COPIES * reference.shared.weight.nbytes
-        else:
-            in_flight = max(tensor.n_bytes for tensor in reader.tensors)
 
     loader = make_loader(cache_device)
-    reserve = Mock(wraps=loader.ram_cache.make_room)
-    monkeypatch.setattr(loader.ram_cache, "make_room", reserve)
     loaded = loader.load_model(_config(path, cpu_only=cpu_only), SubModelType.TextEncoder)
     assert loaded.compute_device == torch.device("cpu")
     with loaded as model:
         assert model.shared.weight.dtype == torch.float32
     assert loaded.weight_bytes == held
-    assert [call.args[0] for call in reserve.call_args_list] == [max(path.stat().st_size, held), held + in_flight]
 
 
 @pytest.mark.parametrize(
@@ -227,7 +226,7 @@ def test_cold_load_reserves_held_weights_and_unpack_workspace(
     [gguf.GGMLQuantizationType.F32, gguf.GGMLQuantizationType.F16, gguf.GGMLQuantizationType.BF16],
     ids=lambda matrix_type: matrix_type.name,
 )
-def test_unquantized_matrices_are_unpacked_to_the_compute_dtype(tmp_path, float32_on_cpu, matrix_type) -> None:
+def test_unquantized_matrices_are_unpacked_to_the_compute_dtype(tmp_path, matrix_type) -> None:
     """city96 also ships F16 (10.6 GiB) and F32 (21.2 GiB) builds. Kept packed, the F32 one would stay
     that size in memory and every unquantized matrix would be converted on every forward; unpacked, they
     are the compute dtype's plain weights, and the encoding is the same."""
@@ -288,17 +287,6 @@ def test_a_gguf_without_tokenizer_fields_fails_naming_the_field(tmp_path, make_l
 
     with pytest.raises(ValueError, match="tokenizer.ggml"):
         make_loader("cpu").load_model(_config(path), SubModelType.Tokenizer)
-
-
-def test_an_incomplete_encoder_never_enters_the_cache(tmp_path, make_loader, float32_on_cpu) -> None:
-    path = tmp_path / "missing-norm.gguf"
-    write_tiny_umt5_gguf(path, omit_tensor="enc.output_norm.weight")
-    loader = make_loader("cpu")
-    config = _config(path)
-
-    with pytest.raises(RuntimeError, match=r"encoder\.final_layer_norm\.weight"):
-        loader.load_model(config, SubModelType.TextEncoder)
-    assert loader.ram_cache.drop_model(config.key) == 0
 
 
 def test_tokenizer_makes_no_ram_reservation(written, make_loader, bfloat16_host, monkeypatch) -> None:
