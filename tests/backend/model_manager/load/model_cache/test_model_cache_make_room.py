@@ -152,7 +152,8 @@ def test_make_room_refuses_an_impossible_host_request_without_emptying_the_idle_
             cache._cached_models[key].cached_model.total_bytes = lambda: 5 * GB  # type: ignore[method-assign]
         _assume_integrated_cuda(cache, monkeypatch)
         # 12GB headroom + 10GB evictable < a 25GB host request: eviction cannot satisfy admission.
-        monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 12 * GB)
+        host_available = [12 * GB]
+        monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: host_available[0])
         # Hardware sample pinned to zero so the ceiling check is deterministic on any box.
         monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
         monkeypatch.setattr(
@@ -161,10 +162,17 @@ def test_make_room_refuses_an_impossible_host_request_without_emptying_the_idle_
         monkeypatch.setattr(cache, "_uses_cuda_async_pool", lambda: allocator_setup == "cuda_malloc_async")
         if allocator_setup == "keep_ram_copy":
             # Device-resident with a cache-owned CPU shadow: eviction frees 5GB of shadow plus
-            # 5GB of device pages per entry, so 12+20GB covers the request.
+            # 5GB of device pages per entry, so 12+20GB covers the request. The sample rises by
+            # both once each drop's device pages are released, so this case ends admitted.
             for key in ("idle1", "idle2"):
                 cache._cached_models[key].cached_model.get_cpu_state_dict = lambda: {}  # type: ignore[method-assign]
                 cache._cached_models[key].cached_model.cur_vram_bytes = lambda: 5 * GB  # type: ignore[method-assign]
+
+            def empty_keep_cache() -> EmptyCacheOutcome:
+                host_available[0] += 10 * GB
+                return EmptyCacheOutcome.RAN
+
+            monkeypatch.setattr(TorchDevice, "empty_cache", classmethod(lambda _cls, **_kwargs: empty_keep_cache()))
         if allocator_setup in ("expandable_segments", "cuda_malloc_async"):
             # The allocator holds 13GB it is not using; the sweep's `empty_cache()` returns it to
             # the host pool there, so 12+10+13GB covers the request.
@@ -187,11 +195,12 @@ def test_make_room_refuses_an_impossible_host_request_without_emptying_the_idle_
             assert "idle2" in cache._cached_models
         else:
             # Eviction plus the sweep's allocator release can cover the request, so the ceiling
-            # must not refuse up front and the sweep must run.
+            # must not refuse up front and the sweep must run. A keep-copy entry gives up both of
+            # its host copies, and that too must end with the request admitted.
             assert result.models_cleared == 2
             assert "idle1" not in cache._cached_models
             assert "idle2" not in cache._cached_models
-            assert result.ram_headroom_satisfied is (allocator_setup != "keep_ram_copy")
+            assert result.ram_headroom_satisfied
     finally:
         cache.shutdown()
 
