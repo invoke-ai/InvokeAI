@@ -21,6 +21,7 @@ tokenizer from ``black-forest-labs/FLUX.2-dev`` via HuggingFace.
 
 import re
 from collections.abc import Mapping
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -747,6 +748,25 @@ def _extract_tekken_bytes(model_path: Path) -> Optional[bytes]:
     return None
 
 
+@lru_cache(maxsize=32)
+def _gguf_embedded_tekken_size(path_str: str, st_size: int, st_mtime_ns: int) -> int:
+    """Parse one GGUF's embedded Tekken byte count once.
+
+    Cache sizing and host admission both ask for this figure on the same file during one cold
+    load, and the full ``GGUFReader`` metadata parse dominates; the stat triple keys the memo so
+    a replaced or rewritten file is re-parsed. Bounded, and exceptions are not cached (the
+    caller's ``except`` keeps its swallow semantics).
+    """
+    import gguf
+
+    for tensor in gguf.GGUFReader(path_str).tensors:
+        if tensor.name == "tekken_model":
+            # Embedded GGUF variants store one value per original tokenizer byte; the loader
+            # converts the payload to one byte per element regardless of its source dtype.
+            return int(tensor.n_elements)
+    return 0
+
+
 def _embedded_tekken_size(model_path: Path) -> int:
     """Return the decoded Tekken byte count from container metadata without reading tensor payloads."""
     suffix = model_path.suffix.lower()
@@ -765,13 +785,8 @@ def _embedded_tekken_size(model_path: Path) -> int:
                     size *= dimension
                 return size
         if suffix == ".gguf":
-            import gguf
-
-            for tensor in gguf.GGUFReader(str(model_path)).tensors:
-                if tensor.name == "tekken_model":
-                    # Embedded GGUF variants store one value per original tokenizer byte; the loader
-                    # converts the payload to one byte per element regardless of its source dtype.
-                    return int(tensor.n_elements)
+            stat = model_path.stat()
+            return _gguf_embedded_tekken_size(str(model_path), stat.st_size, stat.st_mtime_ns)
     except Exception:
         return 0
     return 0

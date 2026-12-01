@@ -571,7 +571,13 @@ class ModelLoader(ModelLoaderBase):
                 ram_before = MemorySnapshot.capture().process_ram if log_mem else 0
                 model_path = Path(config.path)
                 size_fs = self.get_size_fs(config, model_path, submodel_type)
-                host_bytes_needed = self._get_host_bytes_needed(config, model_path, submodel_type)
+                # The host-peak figure is only ever consumed when the cache applies host admission
+                # (integrated CUDA); estimation can be expensive (metadata parses), so skip it elsewhere.
+                host_bytes_needed = (
+                    self._get_host_bytes_needed(config, model_path, submodel_type)
+                    if self._ram_cache.host_admission_applies()
+                    else None
+                )
                 # make_room() sizes host admission by the model itself when the loader-specific peak
                 # is unknown; pass the effective figure so the refusal message reports the same size.
                 host_need = size_fs if host_bytes_needed is None else host_bytes_needed

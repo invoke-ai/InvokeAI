@@ -3505,6 +3505,11 @@ class ModelCache:
                 evictable_bytes += cached_model.cur_vram_bytes()
         return evictable_bytes
 
+    def host_admission_applies(self) -> bool:
+        """Whether this cache's host-RAM admission can act — mirrors the integrated-CUDA gate in
+        `_make_room_internal`, so callers can skip host-only estimation it would discard."""
+        return device_is_integrated_cuda(self._execution_device)
+
     @synchronized
     def make_room(
         self, bytes_needed: int, *, host_bytes_needed: int | None = None, force: bool = False

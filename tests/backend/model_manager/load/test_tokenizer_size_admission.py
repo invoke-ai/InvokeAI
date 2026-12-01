@@ -357,6 +357,41 @@ def test_mistral_embedded_safetensors_tokenizer_size_uses_tensor_metadata(
     assert loader._get_host_bytes_needed(SimpleNamespace(), checkpoint, SubModelType.Tokenizer) == 17 * 8
 
 
+@pytest.mark.parametrize("with_tekken", [True, False])
+def test_mistral_embedded_gguf_tokenizer_metadata_parsed_once_across_sizing_and_admission(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, with_tekken: bool
+):
+    """Cache sizing and host admission both ask the same GGUF for its Tekken figure, and the
+    full-metadata parse dominates. One parse must serve both calls; the loader's own payload read
+    (`_extract_tekken_bytes`) is a separate real read and stays outside this path."""
+    from invokeai.backend.model_manager.load.model_loaders import mistral_encoder
+
+    checkpoint = tmp_path / "mistral.gguf"
+    writer = gguf.GGUFWriter(str(checkpoint), "llama")
+    if with_tekken:
+        writer.add_tensor("tekken_model", np.arange(17, dtype=np.float16))
+    writer.write_header_to_file()
+    writer.write_kv_data_to_file()
+    writer.write_tensors_to_file()
+    writer.close()
+
+    real_reader = gguf.GGUFReader
+    reads: list[str] = []
+
+    def counting_reader(path: str, *args, **kwargs):
+        reads.append(str(path))
+        return real_reader(path, *args, **kwargs)
+
+    monkeypatch.setattr(gguf, "GGUFReader", counting_reader)
+    monkeypatch.setattr(mistral_encoder, "_extract_tekken_bytes", lambda _path: (_ for _ in ()).throw(AssertionError()))
+    loader = _loader(MistralEncoderGGUFLoader)
+
+    assert loader.get_size_fs(SimpleNamespace(), checkpoint, SubModelType.Tokenizer) == (17 if with_tekken else 0)
+    expected_host = 17 * 8 if with_tekken else mistral_encoder._TEKKEN_PARSE_HEADROOM_BYTES
+    assert loader._get_host_bytes_needed(SimpleNamespace(), checkpoint, SubModelType.Tokenizer) == expected_host
+    assert len(reads) == 1
+
+
 def test_mistral_tokenizer_size_follows_root_tekken_fallback_with_empty_sibling(tmp_path: Path):
     from invokeai.backend.model_manager.load.model_loaders.mistral_encoder import MistralEncoderDiffusersLoader
 
@@ -427,6 +462,7 @@ def test_mistral_checkpoint_without_embedded_tokenizer_admits_hf_fallback_before
         get_with_first_use_claim=MagicMock(side_effect=[IndexError, IndexError, (object(), None)]),
         shared_cpu_weights=None,
         execution_device=torch.device("cpu"),
+        host_admission_applies=lambda: True,
         make_room=MagicMock(side_effect=make_room),
         put=MagicMock(return_value=None),
     )
@@ -494,6 +530,7 @@ def test_mistral_diffusers_without_local_vocabulary_admits_hf_fallback_before_pa
         get_with_first_use_claim=MagicMock(side_effect=[IndexError, IndexError, (object(), None)]),
         shared_cpu_weights=None,
         execution_device=torch.device("cpu"),
+        host_admission_applies=lambda: True,
         make_room=MagicMock(side_effect=make_room),
         put=MagicMock(return_value=None),
     )

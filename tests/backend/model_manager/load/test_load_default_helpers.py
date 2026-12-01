@@ -482,3 +482,65 @@ def test_generic_integrated_cold_load_uses_model_size_for_host_admission(
         if claim is not None:
             claim.release()
         cache.shutdown()
+
+
+@pytest.mark.parametrize(("integrated_cuda", "estimated"), [(False, False), (True, True)])
+def test_cold_load_estimates_host_bytes_only_where_host_admission_applies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, integrated_cuda: bool, estimated: bool
+) -> None:
+    """A loader's host-peak estimate is consumed only by an integrated-CUDA cache
+    (`_make_room_internal` discards the figure otherwise), so the cold-load path must not run the
+    loader-specific estimation — potentially a full metadata parse — for other devices."""
+    from invokeai.backend.model_manager.load.load_default import ModelLoader
+    from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+
+    gib = 1024**3
+    cache = ModelCache(
+        execution_device_working_mem_gb=1,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        max_ram_cache_size_gb=64,
+        execution_device="cpu",
+        storage_device="cpu",
+        shared_cpu_weights=None,
+        logger=MagicMock(),
+    )
+    cache._logger.logger.getEffectiveLevel.return_value = 20
+    cache._execution_device = torch.device("cuda:0")
+    host_available = MagicMock(return_value=2 * gib)
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
+    monkeypatch.setattr(model_cache_module, "_host_memory_available", host_available)
+    loader = ModelLoader.__new__(ModelLoader)
+    loader._torch_dtype = torch.float32
+    loader._torch_device = torch.device("cuda:0")
+    loader._ram_cache = cache
+    loader._app_config = SimpleNamespace(log_memory_usage=False)
+    loader._logger = MagicMock()
+    loader.config_check = None
+    loader._get_model_path = lambda _config: tmp_path  # type: ignore[method-assign]
+    loader.get_size_fs = lambda *_args: 1 * gib  # type: ignore[method-assign]
+    host_estimate = MagicMock(return_value=None)
+    loader._get_host_bytes_needed = host_estimate  # type: ignore[method-assign]
+    loader._load_model = MagicMock(return_value=torch.nn.Linear(1, 1))  # type: ignore[method-assign]
+    loader._report_inert_fp8_request = lambda *_args: None  # type: ignore[method-assign]
+    config = SimpleNamespace(
+        base="base",
+        type="type",
+        name="Anima Dream XL",
+        key="model",
+        path=str(tmp_path),
+        repo_variant=None,
+        submodels=None,
+        cpu_only=True,
+    )
+
+    claim = None
+    try:
+        record, claim = loader._load_and_cache(config)
+        assert record.cached_model.model is not None
+        assert host_estimate.called is estimated
+        assert host_available.called is integrated_cuda
+    finally:
+        if claim is not None:
+            claim.release()
+        cache.shutdown()
