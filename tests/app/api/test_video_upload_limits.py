@@ -912,9 +912,12 @@ def _real_upload_app() -> FastAPI:
 
     app = FastAPI()
     app.include_router(videos.videos_router, prefix="/api")
-    app.dependency_overrides[get_current_user_or_default] = lambda: TokenData(
-        user_id="user", email="user@example.com", is_admin=False
-    )
+
+    # The upload behavior does not need a worker-thread hop for its auth stub.
+    async def test_user() -> TokenData:
+        return TokenData(user_id="user", email="user@example.com", is_admin=False)
+
+    app.dependency_overrides[get_current_user_or_default] = test_user
     return app
 
 
