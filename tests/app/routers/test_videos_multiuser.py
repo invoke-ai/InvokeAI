@@ -15,7 +15,7 @@ import inspect
 import json
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, create_autospec, patch
 
 import pytest
 from fastapi import status
@@ -45,6 +45,7 @@ from invokeai.app.services.users.users_common import UserCreateRequest
 from invokeai.app.services.video_files.video_files_common import VideoFileNotFoundException
 from invokeai.app.services.video_records.video_records_common import VideoRecordNotFoundException
 from invokeai.app.services.videos.videos_common import VideoDTO
+from invokeai.app.services.videos.videos_default import VideoService
 from invokeai.app.util.video_ingest import MediaProbe
 from tests.fixtures.sqlite_database import sqlite_cursor
 
@@ -99,7 +100,8 @@ def enable_multiuser_for_videos(monkeypatch: Any, mock_invoker: Invoker):
     # The list routes call services.videos.get_many / get_video_names. We don't care about
     # the payloads here — only whether the route runs the board-access guard *before* the
     # service call. A return value of "any non-error response" is enough.
-    mock_videos = MagicMock()
+    # Autospecced, so a route calling the service with a wrong signature fails here as it would in production.
+    mock_videos = create_autospec(VideoService, instance=True)
     mock_videos.get_many.return_value = OffsetPaginatedResults[VideoDTO](items=[], offset=0, limit=10, total=0)
     mock_videos.get_video_names.return_value = {"video_names": [], "starred_count": 0, "total_count": 0}
     mock_invoker.services.videos = mock_videos
@@ -291,36 +293,6 @@ def test_list_video_dtos_none_board_succeeds_for_any_authed_user(client: TestCli
     assert response.status_code == status.HTTP_200_OK
 
 
-# ---------------------------------------------------------------------------
-# POST /videos/delete must not re-raise mid-loop (PR #9163 review fix)
-# ---------------------------------------------------------------------------
-
-
-def test_delete_videos_from_list_dedupes_repeated_names(client: TestClient, mock_invoker: Invoker, admin_token: str):
-    """A name repeated in the request must be processed once. Previously the second pass
-    hit a not-found error for the already-deleted name (a plain Exception under the admin
-    ownership bypass), landing the same name in BOTH deleted_videos and failed_videos and
-    toasting a spurious partial-failure warning (JPPhoto non-merge-blocker, 2026-07-22).
-    """
-    fake_dto = MagicMock()
-    fake_dto.board_id = None
-    mock_invoker.services.videos.get_dto.return_value = fake_dto
-
-    response = client.post(
-        "/api/v1/videos/delete",
-        json={"video_names": ["dup.mp4", "dup.mp4", "other.mp4"]},
-        headers={"Authorization": f"Bearer {admin_token}"},
-    )
-
-    assert response.status_code == status.HTTP_200_OK
-    body = response.json()
-    assert sorted(body["deleted_videos"]) == ["dup.mp4", "other.mp4"]
-    assert body["failed_videos"] == []
-    # The service must have been asked to delete each unique name exactly once.
-    delete_calls = [call.args[0] for call in mock_invoker.services.videos.delete.call_args_list]
-    assert sorted(delete_calls) == ["dup.mp4", "other.mp4"]
-
-
 def test_deleted_video_reads_as_gone_rather_than_denied(client: TestClient, mock_invoker: Invoker, user1_token: str):
     """A deleted video answers 404 even to a non-admin, and the clients depend on it.
 
@@ -473,52 +445,8 @@ def test_video_batch_accepts_maximum_bounded_batch() -> None:
     assert VideoNamesBatch(video_names=video_names).video_names == video_names
 
 
-def test_delete_videos_from_list_skips_foreign_items_and_returns_owned(
-    client: TestClient, mock_invoker: Invoker, user1_token: str
-):
-    """A non-admin batch delete that includes a video owned by another user must keep going
-    and return 200 with the owned items in ``deleted_videos``. Previously the route raised
-    403 mid-loop, throwing away the response payload so the frontend cache never learned
-    about already-deleted records and the UI showed stale entries until the next refresh.
-    """
-    # Resolve user1's id from the token claim so we can wire up the ownership stub
-    # without depending on test-internal user state.
-    user1 = mock_invoker.services.users.get_by_email("user1@test.com")
-    assert user1 is not None
-    user1_id = user1.user_id
-
-    def fake_get_user_id(video_name: str):
-        # Names beginning with 'mine_' belong to user1, anything else to a stranger.
-        return user1_id if video_name.startswith("mine_") else "other-user-id"
-
-    mock_invoker.services.video_records.get_user_id.side_effect = fake_get_user_id
-    # When _assert_video_owner falls back to the board check, return no board so the public
-    # fallback path doesn't relax permissions for the foreign video.
-    mock_invoker.services.board_video_records.get_board_for_video.return_value = None
-
-    fake_dto = MagicMock()
-    fake_dto.board_id = None
-    mock_invoker.services.videos.get_dto.return_value = fake_dto
-
-    response = client.post(
-        "/api/v1/videos/delete",
-        json={"video_names": ["mine_a.mp4", "foreign.mp4", "mine_b.mp4"]},
-        headers={"Authorization": f"Bearer {user1_token}"},
-    )
-    assert response.status_code == status.HTTP_200_OK
-    body = response.json()
-    # Both owned items must appear; the foreign one must be skipped silently — an
-    # authorization skip is not a failed deletion and must not be toasted as one.
-    assert set(body["deleted_videos"]) == {"mine_a.mp4", "mine_b.mp4"}
-    assert body["failed_videos"] == []
-    # The service must have been told to delete the owned names but not the foreign one.
-    delete_calls = {call.args[0] for call in mock_invoker.services.videos.delete.call_args_list}
-    assert delete_calls == {"mine_a.mp4", "mine_b.mp4"}
-
-
 # ---------------------------------------------------------------------------
-# POST /videos/star and /videos/unstar must not re-raise mid-loop either
-# (PR #9163 review fix — same partial-mutation-then-403 pattern as bulk delete)
+# Batch star, unstar and delete: the router authorizes and maps; the service classifies
 # ---------------------------------------------------------------------------
 
 
@@ -584,43 +512,47 @@ def test_star_unstar_acts_only_on_authorized_videos_and_maps_the_outcome(
     }
 
 
-@pytest.mark.parametrize("raise_from", ["get_dto", "delete"])
-def test_delete_skips_videos_deleted_mid_batch(
-    client: TestClient, mock_invoker: Invoker, admin_token: str, raise_from: str
+@pytest.mark.parametrize("route", ["list", "uncategorized"])
+def test_delete_acts_only_on_authorized_videos_and_maps_the_outcome(
+    client: TestClient, mock_invoker: Invoker, user1_token: str, route: str
 ):
-    """Not found before the record was read is a skip; after it, the video is gone as asked and is reported deleted
-    with its board."""
+    """Both delete batches drop a foreign video and report an undecidable one as failed, neither reaching the
+    service; the service's outcome maps onto the response, and a vanished name lands in no list."""
+    user1 = mock_invoker.services.users.get_by_email("user1@test.com")
+    assert user1 is not None
+    _setup_mixed_ownership_batch(mock_invoker, user1.user_id)
+    owner_of = mock_invoker.services.video_records.get_user_id.side_effect
 
-    def get_dto(video_name: str):
-        if video_name == "vanished.mp4" and raise_from == "get_dto":
-            raise VideoRecordNotFoundException
-        dto = MagicMock()
-        # Distinct boards, so the vanished video's board cannot be supplied by the surviving one.
-        dto.board_id = "board-2" if video_name == "vanished.mp4" else "board-1"
-        return dto
+    def get_user_id(video_name: str):
+        if video_name == "mine_undecided.mp4":
+            raise RuntimeError("database is locked")
+        return owner_of(video_name)
 
-    def delete(video_name: str) -> None:
-        if video_name == "vanished.mp4" and raise_from == "delete":
-            raise VideoRecordNotFoundException
-
-    mock_invoker.services.videos.get_dto.side_effect = get_dto
-    mock_invoker.services.videos.delete.side_effect = delete
-
-    response = client.post(
-        "/api/v1/videos/delete",
-        json={"video_names": ["ok.mp4", "vanished.mp4"]},
-        headers={"Authorization": f"Bearer {admin_token}"},
+    mock_invoker.services.video_records.get_user_id.side_effect = get_user_id
+    names = ["mine_ok.mp4", "foreign.mp4", "mine_undecided.mp4", "mine_broken.mp4", "mine_vanished.mp4"]
+    mock_invoker.services.videos.get_video_names.return_value = MagicMock(video_names=names)
+    mock_invoker.services.videos.delete_many.return_value = MediaBatchOutcome(
+        done=["mine_ok.mp4"], vanished=["mine_vanished.mp4"], failed=["mine_broken.mp4"], affected_boards=["none"]
     )
+    headers = {"Authorization": f"Bearer {user1_token}"}
+
+    if route == "list":
+        response = client.post("/api/v1/videos/delete", json={"video_names": [*names, "mine_ok.mp4"]}, headers=headers)
+    else:
+        response = client.delete("/api/v1/videos/uncategorized", headers=headers)
+        # The listing is scoped to the caller's uncategorized bucket.
+        listing = mock_invoker.services.videos.get_video_names.call_args.kwargs
+        assert (listing["board_id"], listing["user_id"]) == ("none", user1.user_id)
 
     assert response.status_code == status.HTTP_200_OK
-    body = response.json()
-    assert body["failed_videos"] == []
-    if raise_from == "delete":
-        assert set(body["deleted_videos"]) == {"ok.mp4", "vanished.mp4"}
-        assert set(body["affected_boards"]) == {"board-1", "board-2"}
-    else:
-        assert body["deleted_videos"] == ["ok.mp4"]
-        assert body["affected_boards"] == ["board-1"]
+    mock_invoker.services.videos.delete_many.assert_called_once_with(
+        ["mine_ok.mp4", "mine_broken.mp4", "mine_vanished.mp4"]
+    )
+    assert response.json() == {
+        "deleted_videos": ["mine_ok.mp4"],
+        "failed_videos": ["mine_broken.mp4", "mine_undecided.mp4"],
+        "affected_boards": ["none"],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1241,32 +1173,6 @@ def test_get_video_workflow_requires_auth(enable_multiuser_for_videos: Any, clie
 # DELETE /videos/uncategorized (PR #9163 review fix — "Delete All Uncategorized
 # Images/Videos" previously deleted only images)
 # ---------------------------------------------------------------------------
-
-
-def test_delete_uncategorized_videos_deletes_only_owned(client: TestClient, mock_invoker: Invoker, user1_token: str):
-    user1 = mock_invoker.services.users.get_by_email("user1@test.com")
-    assert user1 is not None
-    _setup_mixed_ownership_batch(mock_invoker, user1.user_id)
-
-    names_result = MagicMock()
-    names_result.video_names = ["mine_a.mp4", "foreign.mp4", "mine_b.mp4"]
-    mock_invoker.services.videos.get_video_names.return_value = names_result
-
-    response = client.delete(
-        "/api/v1/videos/uncategorized",
-        headers={"Authorization": f"Bearer {user1_token}"},
-    )
-
-    assert response.status_code == status.HTTP_200_OK
-    body = response.json()
-    assert set(body["deleted_videos"]) == {"mine_a.mp4", "mine_b.mp4"}
-    # The foreign item is an intentional skip, not a failure — matching the images endpoint.
-    assert body["failed_videos"] == []
-    # The service must be scoped to the caller's uncategorized bucket.
-    assert mock_invoker.services.videos.get_video_names.call_args.kwargs["board_id"] == "none"
-    assert mock_invoker.services.videos.get_video_names.call_args.kwargs["user_id"] == user1.user_id
-    delete_calls = {call.args[0] for call in mock_invoker.services.videos.delete.call_args_list}
-    assert delete_calls == {"mine_a.mp4", "mine_b.mp4"}
 
 
 def test_delete_uncategorized_videos_requires_auth(enable_multiuser_for_videos: Any, client: TestClient):

@@ -183,27 +183,8 @@ class ImageServiceABC(ABC):
         pass
 
     @abstractmethod
-    def delete_images_by_names(self, image_names: list[str]) -> tuple[list[str], list[str]]:
-        """Deletes exactly these images; returns ``(deleted_names, failed_names)``.
-
-        For callers that must decide whether the deletion may proceed *before* destroying
-        anything, and so enumerate the names themselves. Same per-image failure semantics as
-        ``delete_images_on_board``.
-        """
-        pass
-
-    @abstractmethod
-    def delete_images_on_board(self, board_id: str, user_id: Optional[str] = None) -> tuple[list[str], list[str]]:
-        """Deletes all images on a board; returns ``(deleted_names, failed_names)``.
-
-        When ``user_id`` is provided, only images owned by that user are deleted (other users'
-        contributions to a public/shared board are preserved). Pass ``None`` for the admin
-        path to delete every image on the board regardless of uploader.
-
-        ``failed_names`` is the service's ground truth for per-image failures — callers must
-        not reconstruct it by diffing their own board listing against ``deleted_names``, which
-        races with concurrent moves/deletes.
-        """
+    def delete_many(self, image_names: list[str]) -> MediaBatchOutcome:
+        """Deletes these images' records and files in staged units, classifying every name (see `media_batch`)."""
         pass
 
     @abstractmethod

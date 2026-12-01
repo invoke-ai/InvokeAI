@@ -606,105 +606,53 @@ def test_star_unstar_acts_only_on_authorized_names_and_maps_the_outcome(
     }
 
 
-@pytest.mark.parametrize("raise_from", ["get_dto", "delete"])
-def test_delete_skips_names_deleted_mid_batch(
-    monkeypatch: Any, mock_invoker: Invoker, client: TestClient, raise_from: str
+@pytest.mark.parametrize("route", ["list", "uncategorized"])
+def test_delete_acts_only_on_authorized_names_and_maps_the_outcome(
+    monkeypatch: Any, mock_invoker: Invoker, client: TestClient, non_admin_user: None, route: str
 ) -> None:
-    """Same for /delete: the caller asked for the image to be gone, and it is.
-
-    Parametrized over both raise sites because the race window spans them: the loop reads the
-    DTO for its board id and only then deletes, and ImageService.delete re-reads the record, so
-    a name can vanish after the first read succeeds. The two sites answer differently on
-    purpose, and the difference is what this asserts — see the branch below.
-    """
+    """Both delete batches drop a foreign name and report an undecidable one as failed, neither reaching the service;
+    the service's outcome maps onto the response, and a vanished name lands in no list."""
     images_service = prepare_image_batch_test(monkeypatch, mock_invoker)
+    names = ["ok.png", "foreign.png", "undecided.png", "broken.png", "vanished.png"]
+    board_images = MagicMock()
+    board_images.get_all_board_image_names_for_board.return_value = names
+    monkeypatch.setattr(mock_invoker.services, "board_images", board_images)
 
-    def get_dto(image_name: str) -> MagicMock:
-        if image_name == "vanished.png" and raise_from == "get_dto":
-            raise ImageRecordNotFoundException
-        dto = MagicMock()
-        # Distinct boards on purpose: sharing one would let the surviving image supply the
-        # vanished one's board, and the assertion below could not tell whether it was reported.
-        dto.board_id = "board-2" if image_name == "vanished.png" else "board-1"
-        return dto
+    def get_user_id(image_name: str) -> str:
+        if image_name == "undecided.png":
+            raise RuntimeError("database is locked")
+        return "someone-else" if image_name == "foreign.png" else "request-user"
 
-    def delete(image_name: str) -> None:
-        if image_name == "vanished.png" and raise_from == "delete":
-            raise ImageRecordNotFoundException
+    monkeypatch.setattr(mock_invoker.services.image_records, "get_user_id", MagicMock(side_effect=get_user_id))
+    images_service.delete_many.return_value = MediaBatchOutcome(
+        done=["ok.png"], vanished=["vanished.png"], failed=["broken.png"], affected_boards=["board-1"]
+    )
 
-    images_service.get_dto.side_effect = get_dto
-    images_service.delete.side_effect = delete
-
-    response = client.post("/api/v1/images/delete", json={"image_names": ["ok.png", "vanished.png"]})
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["failed_images"] == []
-    if raise_from == "delete":
-        # Read a line earlier, so the record verifiably existed and a concurrent session removed
-        # it: the requested postcondition holds and must reach the client cleanup path as a
-        # confirmed deletion. Order is intentionally unspecified — the route accumulates a set.
-        assert set(body["deleted_images"]) == {"ok.png", "vanished.png"}
-        # Reported with its board. Every board-scoped tag getDeleteImagesTags publishes comes
-        # from affected_boards, and it ignores deleted_images by design, so dropping the board
-        # here leaves its counts stale while the name is reported gone.
-        assert set(body["affected_boards"]) == {"board-1", "board-2"}
+    if route == "list":
+        response = client.post("/api/v1/images/delete", json={"image_names": [*names, "ok.png"]})
     else:
-        # The read itself failed, so nothing established the record ever existed. That matters
-        # because assert_image_owner returns immediately for an admin — the default single-user
-        # identity — without touching storage, so a name that never existed reaches this path.
-        # Reporting it deleted would answer for something the caller never had.
-        assert body["deleted_images"] == ["ok.png"]
-        assert set(body["affected_boards"]) == {"board-1"}
-
-
-def test_delete_does_not_report_a_name_that_never_existed(
-    monkeypatch: Any, mock_invoker: Invoker, client: TestClient
-) -> None:
-    """The admin path specifically: the ownership check is a no-op that proves nothing."""
-    images_service = prepare_image_batch_test(monkeypatch, mock_invoker)
-
-    def get_dto(image_name: str) -> MagicMock:
-        raise ImageRecordNotFoundException
-
-    images_service.get_dto.side_effect = get_dto
-
-    response = client.post("/api/v1/images/delete", json={"image_names": ["never-existed.png"]})
+        response = client.delete("/api/v1/images/uncategorized")
 
     assert response.status_code == 200
-    body = response.json()
-    assert body["deleted_images"] == []
-    assert body["failed_images"] == []
+    images_service.delete_many.assert_called_once_with(["ok.png", "broken.png", "vanished.png"])
+    assert response.json() == {
+        "deleted_images": ["ok.png"],
+        "failed_images": ["broken.png", "undecided.png"],
+        "affected_boards": ["board-1"],
+    }
 
 
-def test_delete_still_reports_a_genuine_storage_failure(
-    monkeypatch: Any, mock_invoker: Invoker, client: TestClient
+@pytest.mark.parametrize("route", ["delete", "star", "unstar"])
+def test_batch_refuses_a_foreign_name_before_answering_maintenance(
+    monkeypatch: Any, mock_invoker: Invoker, client: TestClient, non_admin_user: None, route: str
 ) -> None:
-    """The not-found skip must stay narrow -- a real deletion failure is still reported.
+    """During maintenance a batch still authorizes every name first, so a foreign one answers 403, not 409."""
+    prepare_image_maintenance_test(monkeypatch, mock_invoker)
+    monkeypatch.setattr(mock_invoker.services.image_records, "get_user_id", MagicMock(return_value="other-user"))
 
-    This is the half of the storage-error story the route owns. The other half is at the
-    storage layer: image_records.get() used to re-raise every sqlite3.Error as
-    ImageRecordNotFoundException, so a locked or corrupt database was indistinguishable from a
-    concurrent delete and the skip would have answered 200 with two empty lists and no toast at
-    all. See test_image_records_get_does_not_disguise_a_storage_error_as_not_found.
-    """
-    images_service = prepare_image_batch_test(monkeypatch, mock_invoker)
-    dto = MagicMock()
-    dto.board_id = "board-1"
-    images_service.get_dto.return_value = dto
+    response = client.post(f"/api/v1/images/{route}", json={"image_names": ["test.png"]})
 
-    def delete(image_name: str) -> None:
-        if image_name == "broken.png":
-            raise RuntimeError("storage is on fire")
-
-    images_service.delete.side_effect = delete
-
-    response = client.post("/api/v1/images/delete", json={"image_names": ["ok.png", "broken.png"]})
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["deleted_images"] == ["ok.png"]
-    assert body["failed_images"] == ["broken.png"]
+    assert response.status_code == 403
 
 
 @pytest.mark.parametrize(

@@ -594,74 +594,16 @@ def delete_images_from_list(
             _assert_image_action(image_name, current_user, ItemAction.Delete)
         raise
 
+    names = partition_image_action(image_names, current_user, ItemAction.Delete)
     try:
-        # Skip — but do not re-raise — auth failures so a foreign name mid-batch doesn't
-        # discard the response payload for items the caller had already legitimately deleted.
-        # Without this, the client cache never learns about the partial successes and the
-        # already-deleted records reappear in the UI until the next full refresh.
-        deleted_images: set[str] = set()
-        failed_images: set[str] = set()
-        affected_boards: set[str] = set()
-        # Dedup while preserving order: a name repeated in the request would otherwise
-        # be processed twice, and the second pass's not-found error would land the same
-        # name in both deleted_images and failed_images.
-        for image_name in dict.fromkeys(image_names):
-            # Bound only once the record has been read, which is what separates the two ways
-            # this loop can raise ImageRecordNotFoundException. Still None means the read itself
-            # failed, so nothing here ever established that the record existed — for an admin
-            # the ownership check is a no-op returning before it touches storage, so a name that
-            # never existed reaches that raise. Set means the record was read a line earlier and
-            # only the delete lost the race.
-            board_id: str | None = None
-            try:
-                _assert_image_action(image_name, current_user, ItemAction.Delete)
-                image_dto = ApiDependencies.invoker.services.images.get_dto(image_name)
-                board_id = image_dto.board_id or "none"
-                ApiDependencies.invoker.services.images.delete(image_name)
-                deleted_images.add(image_name)
-                affected_boards.add(board_id)
-            except HTTPException:
-                continue
-            except ImageRecordNotFoundException:
-                if board_id is None:
-                    # Never read, so there is no postcondition the caller asked for and nothing
-                    # for the client to clean up. A skip, as before.
-                    continue
-                # The record is already gone — a concurrent session deleted it after this
-                # iteration read it. The caller asked for it to be gone and it is, so report the
-                # idempotently satisfied postcondition. The client uses deleted_images to remove
-                # stale selections and references. The board is reported with it: every
-                # board-scoped tag getDeleteImagesTags publishes comes from affected_boards, and
-                # it ignores deleted_images by design, so omitting it leaves the board's counts
-                # stale while the name is reported gone.
-                deleted_images.add(image_name)
-                affected_boards.add(board_id)
-                #
-                # Deliberately unlike remove_images_from_board, which skips the same race. Two
-                # reasons it cannot copy this. Its result list feeds
-                # getTagsToInvalidateForImageMutation, so a vanished name there would invalidate
-                # getImageDTO for a record that no longer exists and drive a 404 refetch —
-                # getDeleteImagesTags ignores deleted_images precisely to avoid that. And it
-                # reads the DTO *before* any authorization check, so reporting a 404 as success
-                # would answer for names the caller was never entitled to touch.
-                #
-                # This is narrow only because image_records.get() no longer translates a
-                # sqlite3.Error into this exception — see the comment there. If that
-                # translation ever comes back, a locked or corrupt database would land here
-                # and a whole failed batch would answer 200 with empty result lists.
-            except Exception:
-                # A genuine deletion failure (not an auth/404 skip) — report it so the
-                # client can surface a partial-failure warning, matching the video path.
-                failed_images.add(image_name)
-        return DeleteImagesResult(
-            deleted_images=list(deleted_images),
-            failed_images=list(failed_images),
-            affected_boards=list(affected_boards),
-        )
-    except HTTPException:
-        raise
+        outcome = ApiDependencies.invoker.services.images.delete_many(names.allowed)
     except Exception:
         raise HTTPException(status_code=500, detail="Failed to delete images")
+    return DeleteImagesResult(
+        deleted_images=outcome.done,
+        failed_images=outcome.failed + names.undecided,
+        affected_boards=outcome.affected_boards,
+    )
 
 
 @images_router.post("/gone", operation_id="get_gone_images", response_model=list[str])
@@ -700,28 +642,16 @@ def delete_uncategorized_images(
         board_id="none", categories=None, is_intermediate=None
     )
 
+    names = partition_image_action(image_names, current_user, ItemAction.Delete)
     try:
-        deleted_images: set[str] = set()
-        failed_images: set[str] = set()
-        affected_boards: set[str] = set()
-        for image_name in image_names:
-            try:
-                _assert_image_action(image_name, current_user, ItemAction.Delete)
-                ApiDependencies.invoker.services.images.delete(image_name)
-                deleted_images.add(image_name)
-                affected_boards.add("none")
-            except HTTPException:
-                # Skip images not owned by the current user
-                pass
-            except Exception:
-                failed_images.add(image_name)
-        return DeleteImagesResult(
-            deleted_images=list(deleted_images),
-            failed_images=list(failed_images),
-            affected_boards=list(affected_boards),
-        )
+        outcome = ApiDependencies.invoker.services.images.delete_many(names.allowed)
     except Exception:
         raise HTTPException(status_code=500, detail="Failed to delete images")
+    return DeleteImagesResult(
+        deleted_images=outcome.done,
+        failed_images=outcome.failed + names.undecided,
+        affected_boards=outcome.affected_boards,
+    )
 
 
 class CopiedImage(BaseModel):
