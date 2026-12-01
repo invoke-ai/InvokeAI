@@ -192,7 +192,10 @@ class Ideogram4DiffusersModel(ModelLoader):
 
         if is_bnb4bit_state_dict(sd):
             reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
-            require_ram_headroom(self._ram_cache.make_room(reserved_bytes), reserved_bytes)
+            # `host_bytes_needed=0`: the state dict above is already resident (safetensors mmap) and the
+            # meta-built model aliases it through `assign=True`, so this path allocates no new host
+            # bytes. The cap-side sizing (`reserved_bytes`) still asks the cache to evict room for it.
+            require_ram_headroom(self._ram_cache.make_room(reserved_bytes, host_bytes_needed=0), reserved_bytes)
             # Here rather than at the top: bitsandbytes is not installed on macOS, and importing it
             # up front failed every load through this method there, fp8 and unquantized included.
             from invokeai.backend.quantization.bnb_nf4 import quantize_model_nf4
@@ -310,7 +313,9 @@ class Ideogram4DiffusersModel(ModelLoader):
         reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
         is_bnb_nf4 = "quantization_config" in raw_cfg and bool(raw_cfg["quantization_config"].get("load_in_4bit"))
         if is_bnb_nf4:
-            require_ram_headroom(self._ram_cache.make_room(reserved_bytes), reserved_bytes)
+            # Zero new host bytes for the reason the transformer's nf4 branch gives: the mapped state
+            # dict is aliased into the meta-built model, not re-allocated.
+            require_ram_headroom(self._ram_cache.make_room(reserved_bytes, host_bytes_needed=0), reserved_bytes)
         elif keeps_fp8:
             additional_bytes = sum(
                 tensor.nelement()

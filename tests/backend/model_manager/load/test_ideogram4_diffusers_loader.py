@@ -283,6 +283,58 @@ def _record_host_reservation(run):
     return reservations
 
 
+def _integrated_cuda_cache(monkeypatch: pytest.MonkeyPatch, host_free: int):
+    """A real `ModelCache` made to behave like an integrated-CUDA one with `host_free` bytes of
+    host RAM, mirroring `test_model_cache_make_room.py`'s established patches. Its host-admission
+    ceiling is what decides nf4 loads on a shared-memory GPU, and the seam's recording double cannot."""
+    import logging
+    from unittest.mock import MagicMock
+
+    from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+    from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+
+    logger = MagicMock()
+    logger.getEffectiveLevel.return_value = logging.INFO
+    cache = ModelCache(
+        execution_device_working_mem_gb=1.0,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        execution_device="cpu",
+        storage_device="cpu",
+        logger=logger,
+    )
+    cache._execution_device = torch.device("cuda", 0)
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: host_free)
+    return cache
+
+
+def _record_real_make_room(cache) -> list[tuple[int, dict[str, int]]]:
+    """Record each `make_room` request while the real cache still answers it."""
+    calls: list[tuple[int, dict[str, int]]] = []
+    reserve = cache.make_room
+
+    def make_room(bytes_needed: int, **kwargs: int):
+        calls.append((bytes_needed, kwargs))
+        return reserve(bytes_needed, **kwargs)
+
+    cache.make_room = make_room  # type: ignore[method-assign]
+    return calls
+
+
+def _prequantized_nf4_state_dict(module: torch.nn.Module) -> dict[str, torch.Tensor]:
+    """The real bnb sidecars (`weight` uint8, `.absmax`, `.quant_map`, `.quant_state.bitsandbytes__nf4`)
+    the nf4 branches consume. `.to("cpu")` is what quantizes the params (see `test_qwen_vl_bnb_wrap_cpu`)."""
+    from invokeai.backend.quantization.bnb_nf4 import quantize_model_nf4
+
+    module = quantize_model_nf4(module, modules_to_not_convert=set(), compute_dtype=torch.float32)
+    try:
+        module.to("cpu")
+    except (NotImplementedError, RuntimeError) as exc:
+        pytest.skip(f"bitsandbytes cannot quantize nf4 on the CPU: {exc}")
+    return {key: value.clone() for key, value in module.state_dict().items()}
+
+
 def test_dense_transformer_dtype_conversion_reserves_the_converted_weights(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -546,6 +598,72 @@ def test_an_nf4_text_encoder_gets_past_the_guards(monkeypatch: pytest.MonkeyPatc
     except Exception as exc:  # noqa: BLE001 - the point is *which* failure, not whether one happens
         assert "quantization side channel" not in str(exc), f"the guard fired on an nf4 encoder: {exc}"
         assert "reads only" not in str(exc), f"the spelling guard fired on an nf4 encoder: {exc}"
+
+
+def test_an_nf4_transformer_is_admitted_though_host_ram_is_far_below_its_state_dict(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The nf4 state dict is already resident when admission runs -- `load_file` mapped it, and the
+    meta-built model only aliases it through `assign=True` -- so the load must be judged on the bytes
+    it actually allocates (none), not on its size. On an integrated-CUDA cache whose host RAM is well
+    below the state-dict size, a demand for the full size as free RAM refuses a load that allocates
+    nothing (MemoryError at HEAD)."""
+    pytest.importorskip("bitsandbytes")
+    from invokeai.backend.quantization.bnb_nf4 import InvokeLinearNF4
+
+    state_dict = _prequantized_nf4_state_dict(Ideogram4Transformer(_tiny_config()))
+    run = prepare(TRANSFORMER_SEAM, monkeypatch, state_dict=state_dict, geometry=_shrink_the_geometry)
+
+    reserved_bytes = sum(t.nelement() * t.element_size() for t in state_dict.values())
+    host_free = 4096
+    assert 0 < host_free < reserved_bytes, "the fixture must leave the host ceiling tighter than the ask"
+    cache = _integrated_cuda_cache(monkeypatch, host_free)
+    try:
+        calls = _record_real_make_room(cache)
+        run.loader._ram_cache = cache
+        model = run.load(tmp_path)
+    finally:
+        cache.shutdown()
+
+    quantized = model.get_submodule(QUANTIZED)
+    assert isinstance(quantized, InvokeLinearNF4)
+    assert quantized.weight.quant_state is not None
+    # The cap-side eviction sizing stays the whole state dict; only the host demand drops to zero.
+    assert calls == [(reserved_bytes, {"host_bytes_needed": 0})]
+
+
+def test_an_nf4_text_encoder_is_admitted_though_host_ram_is_far_below_its_state_dict(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Same at the encoder seam: the mapped nf4 state dict is aliased into the meta-built model, so
+    host admission must not demand the state dict's size as new RAM."""
+    pytest.importorskip("bitsandbytes")
+    from transformers import AutoConfig, AutoModel
+
+    from invokeai.backend.quantization.bnb_nf4 import InvokeLinearNF4
+
+    torch.manual_seed(0)
+    encoder = AutoModel.from_config(AutoConfig.for_model(**TINY_ENCODER_CONFIG))
+    state_dict = _prequantized_nf4_state_dict(encoder)
+    root = _encoder_folder(tmp_path, state_dict, nf4=True)
+
+    run = prepare(ENCODER_SEAM, monkeypatch)
+    reserved_bytes = sum(t.nelement() * t.element_size() for t in state_dict.values())
+    host_free = 4096
+    assert 0 < host_free < reserved_bytes, "the fixture must leave the host ceiling tighter than the ask"
+    cache = _integrated_cuda_cache(monkeypatch, host_free)
+    try:
+        calls = _record_real_make_room(cache)
+        run.loader._ram_cache = cache
+        model = run.load(root)
+    finally:
+        cache.shutdown()
+
+    quantized = model.get_submodule(ENCODER_LAYER)
+    assert isinstance(quantized, InvokeLinearNF4)
+    assert quantized.weight.quant_state is not None
+    assert not any(tensor.is_meta for tensor in model.state_dict().values())
+    assert calls == [(reserved_bytes, {"host_bytes_needed": 0})]
 
 
 VAE_SEAM = Seam(
