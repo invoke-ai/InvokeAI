@@ -664,6 +664,9 @@ def delete_videos_from_list(
     # processed twice, and the second pass's not-found error would land the same name
     # in both deleted_videos and failed_videos.
     for video_name in dict.fromkeys(batch.video_names):
+        # Set once the record has been read: a not-found before that is a name that may never have existed (a skip),
+        # after it only the delete lost a race with another session and the postcondition holds (see images).
+        board_id: str | None = None
         try:
             _assert_video_action(video_name, current_user, ItemAction.Delete)
             video_dto = ApiDependencies.invoker.services.videos.get_dto(video_name)
@@ -673,6 +676,11 @@ def delete_videos_from_list(
             affected_boards.add(board_id)
         except HTTPException:
             continue
+        except VideoRecordNotFoundException:
+            if board_id is None:
+                continue
+            deleted_videos.add(video_name)
+            affected_boards.add(board_id)
         except Exception:
             failed_videos.add(video_name)
     return DeleteVideosResult(
@@ -1136,6 +1144,9 @@ def star_videos_in_list(
             affected_boards.add(updated.board_id or "none")
         except HTTPException:
             continue
+        except VideoRecordNotFoundException:
+            # Deleted by a concurrent session after authorization: a skip, as for images.
+            continue
         except Exception:
             failed_videos.add(video_name)
     return StarredVideosResult(
@@ -1163,6 +1174,8 @@ def unstar_videos_in_list(
             unstarred_videos.add(video_name)
             affected_boards.add(updated.board_id or "none")
         except HTTPException:
+            continue
+        except VideoRecordNotFoundException:
             continue
         except Exception:
             failed_videos.add(video_name)

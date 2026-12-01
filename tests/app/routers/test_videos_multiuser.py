@@ -617,6 +617,77 @@ def test_video_star_endpoints_dedupe_names_and_report_partial_failures(
     ]
 
 
+@pytest.mark.parametrize(("route", "updated_key"), [("star", "starred_videos"), ("unstar", "unstarred_videos")])
+def test_star_unstar_skips_videos_deleted_mid_batch(
+    client: TestClient, mock_invoker: Invoker, admin_token: str, route: str, updated_key: str
+):
+    """A video deleted by another session after authorization is a skip, not a failure.
+
+    `VideoService.update` reads the record back after an UPDATE that matches no row, so the vanished name surfaces
+    as `VideoRecordNotFoundException`. Admin, because for anyone else the ownership check already refuses it.
+    """
+    updated = MagicMock()
+    updated.board_id = "board-1"
+
+    def update(video_name: str, **_kwargs: Any):
+        if video_name == "vanished.mp4":
+            raise VideoRecordNotFoundException
+        return updated
+
+    mock_invoker.services.videos.update.side_effect = update
+
+    response = client.post(
+        f"/api/v1/videos/{route}",
+        json={"video_names": ["ok.mp4", "vanished.mp4"]},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    body = response.json()
+    assert body[updated_key] == ["ok.mp4"]
+    assert body["failed_videos"] == []
+    assert body["affected_boards"] == ["board-1"]
+
+
+@pytest.mark.parametrize("raise_from", ["get_dto", "delete"])
+def test_delete_skips_videos_deleted_mid_batch(
+    client: TestClient, mock_invoker: Invoker, admin_token: str, raise_from: str
+):
+    """Not found before the record was read is a skip; after it, the video is gone as asked and is reported deleted
+    with its board."""
+
+    def get_dto(video_name: str):
+        if video_name == "vanished.mp4" and raise_from == "get_dto":
+            raise VideoRecordNotFoundException
+        dto = MagicMock()
+        # Distinct boards, so the vanished video's board cannot be supplied by the surviving one.
+        dto.board_id = "board-2" if video_name == "vanished.mp4" else "board-1"
+        return dto
+
+    def delete(video_name: str) -> None:
+        if video_name == "vanished.mp4" and raise_from == "delete":
+            raise VideoRecordNotFoundException
+
+    mock_invoker.services.videos.get_dto.side_effect = get_dto
+    mock_invoker.services.videos.delete.side_effect = delete
+
+    response = client.post(
+        "/api/v1/videos/delete",
+        json={"video_names": ["ok.mp4", "vanished.mp4"]},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    body = response.json()
+    assert body["failed_videos"] == []
+    if raise_from == "delete":
+        assert set(body["deleted_videos"]) == {"ok.mp4", "vanished.mp4"}
+        assert set(body["affected_boards"]) == {"board-1", "board-2"}
+    else:
+        assert body["deleted_videos"] == ["ok.mp4"]
+        assert body["affected_boards"] == ["board-1"]
+
+
 # ---------------------------------------------------------------------------
 # POST /videos/upload must reject malformed MP4 payloads with 415 (residual
 # verification flagged in JPPhoto's PR #9163 review)
