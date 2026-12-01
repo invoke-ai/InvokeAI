@@ -2952,8 +2952,8 @@ _BENIGN_EXTRA_MODULES = frozenset(
 # test precisely so merged-LoRA mains aren't turned away — so the loader has to admit
 # them too, or the two halves disagree about the same file.
 #
-# Kept in step with the suffix set ``LoRA_LyCORIS_Wan_Config`` matches on
-# (``configs/lora.py``): kohya, PEFT, DoRA and LoKr. Matched against the *last* path
+# Kept in step with the suffix set Wan's LoRA recognition requires
+# (``lora_conversions.lora_families``): kohya, PEFT, DoRA and LoKr. Matched against the *last* path
 # segment rather than as a substring anywhere in the key, so a future conditioning branch
 # that merely contains "lora_a" in a module name still trips the backstop instead of
 # being silently discarded by it.
@@ -3119,7 +3119,7 @@ def _has_wan_transformer_block_weights(state_dict: dict[str | int, Any]) -> bool
 
     Deliberately a *positive* structural test rather than a "reject anything with
     lora_A keys" exclusion: main models with merged-in LoRA weights sometimes retain
-    those keys (see ``LoRA_LyCORIS_*_Config._validate_looks_like_lora``), and
+    those keys (see ``SD_LORA_KEY_PREFIXES`` in ``lora_conversions.sd_lora_constants``), and
     rejecting them would be the same over-restrictiveness this probe exists to fix.
     """
     attention_weights = (

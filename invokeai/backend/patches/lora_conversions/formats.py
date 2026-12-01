@@ -32,7 +32,8 @@ def flux_format_from_state_dict(
     metadata: dict[str, Any] | None = None,
 ) -> FluxLoRAFormat | None:
     # FLUX.3's native keys start `diffusion_model.single_blocks.N.`, as FLUX.1's and FLUX.2's BFL layout does, and the
-    # ai-toolkit and BFL-PEFT probes below look no further than that, so a FLUX.3 LoRA would identify as theirs too.
+    # ai-toolkit and BFL-PEFT probes below look no further than that. Identification asks FLUX.3 first anyway; this
+    # keeps the answer right for the other callers (the OMI check, which reads the format alone).
     if has_flux3_lora_keys(state_dict):
         return None
     # Qwen-Image's OneTrainer LoRAs spell `transformer_blocks_N_<module>` as FLUX's do, and the OneTrainer probe accepts
