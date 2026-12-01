@@ -540,6 +540,12 @@ def _built_cases() -> list[Case]:
         Case("wan-native-lightning", _wan_native(blocks=3, lightning=True), wan),
         Case("wan-kohya", _wan_kohya(), wan),
         Case("wan-diffusers-peft", _wan_diffusers("transformer.", "blocks", ffn=True), wan),
+        # A foreign transformer weight can accompany recognizable Wan layers without claiming another LoRA family.
+        Case(
+            "wan-native-with-foreign-transformer-block",
+            _wan_native() | {"diffusion_model.transformer_blocks.0.attn1.to_q.weight": [5120, 5120]},
+            UNCLAIMED,
+        ),
         # LTX-2's `transformer_blocks.N.attn1` at Wan's width, without the audio tower: no family's layout.
         Case(
             "transformer-blocks-attention-at-wan-width",
@@ -994,6 +1000,7 @@ def _built_cases() -> list[Case]:
                 ),
             )
         ),
+        # The BFL PEFT layout also admits the native single_blocks keys. FLUX.3 must own the file first.
         Case("flux3-ai-toolkit-without-header", _keys("flux3_lora_aitoolkit_format"), lora(B.Flux3)),
         # Only FLUX.3's single-block MLP is its own; the attention alone could be AuraFlow's.
         Case("auraflow-single-block-attention", _auraflow(), UNCLAIMED),

@@ -136,8 +136,9 @@ reference images and regional guidance are **not** available for SD3.
 
 ## LoRA
 
-SD 3 and SD 3.5 LoRAs are supported in the layouts trainers publish them in: the diffusers DreamBooth script (a folder
-with `pytorch_lora_weights.safetensors`, or the file itself), ai-toolkit, PEFT adapters, SimpleTuner's LyCORIS files
+SD 3 and SD 3.5 LoRAs are supported in the layouts trainers publish them in: the diffusers DreamBooth script (a
+[Diffusers LoRA folder](/users-guide/models/model-format-support/#loras-and-adapters) or the weights file itself),
+ai-toolkit, PEFT adapters, SimpleTuner's LyCORIS files
 (LoKR) and kohya sd-scripts (`lora_unet_joint_blocks_…`, or `lora_unet_transformer_blocks_…` for trainers that keep
 diffusers' module names). A LoRA that also trains the CLIP-L and CLIP-G text encoders applies to them too; T5 layers
 in a LoRA are skipped with a warning, because the T5 encoder takes no LoRA. DoRA files, and files with layers that

@@ -547,14 +547,18 @@ def test_a_peft_file_installs_and_loads_as_a_flux3_lora_scaled_by_its_header(tmp
     assert patch.layers[PREFIX + "x_embedders.image"].scale() == 2.0
 
 
-@pytest.mark.parametrize("stale_config", [LoRA_LyCORIS_FLUX_Config, LoRA_LyCORIS_Flux2_Config], ids=["flux1", "flux2"])
+@pytest.mark.parametrize(
+    ("stale_config", "registered_as"),
+    [(LoRA_LyCORIS_FLUX_Config, "FLUX.1"), (LoRA_LyCORIS_Flux2_Config, "FLUX.2")],
+    ids=["flux1", "flux2"],
+)
 def test_a_flux3_lora_an_earlier_version_registered_as_flux1_or_flux2_asks_to_be_reidentified(
-    stale_config: type[Config_Base], tmp_path: Path
+    stale_config: type[Config_Base], registered_as: str, tmp_path: Path
 ) -> None:
     """Without FLUX.3 LoRA support, identification filed ai-toolkit FLUX.3 LoRAs as FLUX.1 or FLUX.2 ones, whose
     conversion maps their layers onto nothing or the wrong modules."""
     path = _released_shape_lora(tmp_path / "flux3_lora.safetensors")
     stale = stale_config.model_construct(path=str(path), name="Stale", key="stale")
 
-    with pytest.raises(ValueError, match="Re-identify model"):
+    with pytest.raises(ValueError, match=rf"registered as a {re.escape(registered_as)} LoRA.*Re-identify model"):
         _loader(tmp_path)._load_model(stale)

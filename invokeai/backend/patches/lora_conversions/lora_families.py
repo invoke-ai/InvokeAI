@@ -3,7 +3,7 @@
 `LORA_FAMILIES` is the precedence. `recognize_lora` asks each family in turn whether a state dict is its own; the first
 that says so decides, accepting it under a base or refusing it, and no later family is asked. A fingerprint therefore
 names its own family's modules, and facts about its own transformer, never another family's recognizer: a family
-that would claim another's files goes after it in the list.
+that would claim another's files goes after it in the list. A fingerprint that cannot read the file ends recognition.
 
 The model config classes and `LoRALoader` both read this table. SimpleTuner's flat `lycoris_` layout is a layout rule,
 like OMI's key conversion, not a family: `lycoris_flat_lora_constants.py` resolves it with its own table, and the
@@ -646,8 +646,8 @@ LORA_FAMILIES: tuple[LoRAFamily, ...] = (
         judge=_judge_flux3,
         convert=_convert_flux3,
         registered_earlier_as={
-            BaseModelType.Flux: BaseModelType.Flux.value,
-            BaseModelType.Flux2: BaseModelType.Flux2.value,
+            BaseModelType.Flux: "FLUX.1",
+            BaseModelType.Flux2: "FLUX.2",
         },
     ),
     LoRAFamily(
@@ -766,16 +766,22 @@ LORA_FAMILIES: tuple[LoRAFamily, ...] = (
 )
 
 
+def _match_fingerprint(family: LoRAFamily, probe: LoRAProbe) -> bool:
+    try:
+        return family.owns(probe)
+    except Exception as e:
+        raise ValueError(f"Could not check the {family.name} LoRA fingerprint: {e}") from e
+
+
 def recognize_lora(state_dict: dict[str | int, Any], metadata: dict[str, Any]) -> LoRARecognition | None:
-    """The first family in `LORA_FAMILIES` that owns the state dict; None if no family owns it."""
+    """The first family in `LORA_FAMILIES` that owns the state dict; None when it cannot be identified."""
     probe = LoRAProbe(state_dict, metadata)
     for family in LORA_FAMILIES:
         try:
-            owns = family.owns(probe)
-        except Exception as e:
-            # A fingerprint that cannot read the file (an integer key, an odd tensor rank) has no claim on it.
-            logger.warning(f"{family.name} LoRA fingerprint failed, treating the file as not {family.name}'s: {e!r}")
-            continue
+            owns = _match_fingerprint(family, probe)
+        except ValueError as e:
+            logger.warning(str(e))
+            return None
         if owns:
             return LoRARecognition(family, probe)
     return None
@@ -792,7 +798,7 @@ def raise_if_registered_by_an_earlier_version(state_dict: dict[Any, Any], name: 
     probe = LoRAProbe(state_dict, {})
     for family in LORA_FAMILIES:
         registered_as = family.registered_earlier_as.get(base)
-        if registered_as is not None and family.owns(probe):
+        if registered_as is not None and _match_fingerprint(family, probe):
             raise ValueError(
                 f"LoRA '{name}' is a {family.name} LoRA, registered as a {registered_as} LoRA by an earlier version of "
                 f"InvokeAI. Use Re-identify model in the Model Manager to register it as a {family.name} LoRA."

@@ -9,7 +9,7 @@ from safetensors.torch import load_file
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.load.load_default import ModelLoader
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
-from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, diffusers_lora_weight_file
 from invokeai.backend.model_manager.omi.omi import convert_from_omi
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
@@ -93,14 +93,9 @@ class LoRALoader(ModelLoader):
         return model
 
     def _get_model_path(self, config: AnyModelConfig) -> Path:
-        model_base_path = self._app_config.models_path
-        model_path = model_base_path / config.path
+        model_path = self._app_config.models_path / config.path
 
         if config.format == ModelFormat.Diffusers:
-            for ext in ["safetensors", "bin"]:  # return path to the safetensors file inside the folder
-                path = model_base_path / config.path / f"pytorch_lora_weights.{ext}"
-                if path.exists():
-                    model_path = path
-                    break
+            model_path = diffusers_lora_weight_file(model_path) or model_path
 
         return model_path.resolve()

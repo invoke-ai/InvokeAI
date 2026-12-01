@@ -4,7 +4,12 @@ import pytest
 
 import invokeai.backend.patches.lora_conversions.lora_families as lora_families
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
-from invokeai.backend.patches.lora_conversions.lora_families import LoRAFamily, LoRARefusal, recognize_lora
+from invokeai.backend.patches.lora_conversions.lora_families import (
+    LoRAFamily,
+    LoRARefusal,
+    raise_if_registered_by_an_earlier_version,
+    recognize_lora,
+)
 
 
 def _family(name: str, marker: str, judge) -> LoRAFamily:
@@ -42,7 +47,7 @@ def test_the_owners_refusal_is_final_for_the_walk(monkeypatch: pytest.MonkeyPatc
     assert recognition.verdict == LoRARefusal("not applicable")
 
 
-def test_a_fingerprint_that_cannot_read_the_state_dict_leaves_it_to_the_later_families(
+def test_a_fingerprint_that_cannot_read_the_state_dict_stops_recognition(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def unreadable(p):
@@ -56,5 +61,23 @@ def test_a_fingerprint_that_cannot_read_the_state_dict_leaves_it_to_the_later_fa
 
     recognition = recognize_lora({0: None, "shared.lora_A.weight": None}, {})
 
-    assert recognition is not None
-    assert recognition.family is later
+    assert recognition is None
+
+
+def test_a_failed_legacy_registration_check_reports_the_unreadable_fingerprint(monkeypatch: pytest.MonkeyPatch) -> None:
+    def unreadable(_probe):
+        raise IndexError("missing tensor dimension")
+
+    family = LoRAFamily(
+        "Newer",
+        ModelType.LoRA,
+        (BaseModelType.Flux3,),
+        owns=unreadable,
+        judge=pytest.fail,
+        convert=pytest.fail,
+        registered_earlier_as={BaseModelType.Flux: "FLUX.1"},
+    )
+    monkeypatch.setattr(lora_families, "LORA_FAMILIES", (family,))
+
+    with pytest.raises(ValueError, match="Could not check the Newer LoRA fingerprint: missing tensor dimension"):
+        raise_if_registered_by_an_earlier_version({}, "lora", BaseModelType.Flux)

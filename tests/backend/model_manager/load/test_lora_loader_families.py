@@ -2,18 +2,24 @@
 
 import importlib
 from logging import Logger
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 import torch
+from safetensors.torch import save_file
 
 import invokeai.backend.model_manager.load.model_loaders.lora as lora_loader_module
 import invokeai.backend.patches.lora_conversions.lora_families as lora_families
+from invokeai.app.services.config.config_default import InvokeAIAppConfig, get_config
+from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
+from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_loaders.lora import LoRALoader
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
 from invokeai.backend.patches.lora_conversions.lora_families import LoRAFamily
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+from invokeai.backend.util.logging import InvokeAILogger
 from tests.backend.model_manager.configs.lora_family_corpus import CASES
 
 _LAYOUTS = {case.id: case.keys for case in CASES}
@@ -181,3 +187,54 @@ def test_a_base_no_family_records_is_refused(tmp_path, monkeypatch: pytest.Monke
 
     with pytest.raises(ValueError, match="Unsupported LoRA base model"):
         _load(tmp_path, {"block.lora_A.weight": torch.zeros(1, 1)}, monkeypatch, BaseModelType.Wan)
+
+
+@pytest.mark.parametrize(
+    ("with_safetensors", "expected_base", "expected_block"),
+    [(True, B.StableDiffusion1, 1), (False, B.StableDiffusion2, 2)],
+    ids=["safetensors-wins", "bin-only"],
+)
+def test_diffusers_folder_identification_and_loading_use_the_same_weights(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    with_safetensors: bool,
+    expected_base: BaseModelType,
+    expected_block: int,
+) -> None:
+    def layer_name(block: int) -> str:
+        return f"lora_unet_down_blocks_{block}_attentions_0_transformer_blocks_0_attn2_to_k"
+
+    def weights(block: int, width: int) -> dict[str, torch.Tensor]:
+        layer = layer_name(block)
+        return {f"{layer}.lora_down.weight": torch.ones(1, width), f"{layer}.lora_up.weight": torch.ones(2, 1)}
+
+    folder = tmp_path / "lora"
+    folder.mkdir()
+    torch.save(weights(2, 1024), folder / "pytorch_lora_weights.bin")
+    if with_safetensors:
+        save_file(weights(1, 768), folder / "pytorch_lora_weights.safetensors")
+
+    config = ModelConfigFactory.from_model_on_disk(folder, allow_unknown=False).config
+    assert config is not None
+    assert config.base is expected_base
+    assert config.format is ModelFormat.Diffusers
+
+    monkeypatch.setattr(get_config(), "device", "cpu")
+    logger = InvokeAILogger.get_logger("test")
+    cache = ModelCache(
+        execution_device_working_mem_gb=0.0,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        execution_device="cpu",
+        max_ram_cache_size_gb=0.01,
+        max_vram_cache_size_gb=0.0,
+        logger=logger,
+        shared_cpu_weights=None,
+    )
+    try:
+        app_config = InvokeAIAppConfig(models_dir=tmp_path, use_memory_db=True)
+        with LoRALoader(app_config, logger, cache).load_model(config) as model:
+            assert isinstance(model, ModelPatchRaw)
+            assert set(model.layers) == {layer_name(expected_block)}
+    finally:
+        cache.shutdown()

@@ -1,5 +1,4 @@
-"""The LoRA config classes share one recognition per model on disk, which a family that cannot read the file does not
-spoil for the others."""
+"""The LoRA config classes share one recognition per model on disk."""
 
 import weakref
 from pathlib import Path
@@ -14,8 +13,10 @@ from invokeai.backend.model_manager.configs.base import Config_Base
 from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
 from invokeai.backend.model_manager.configs.identification_utils import InvalidMatchError, NotAMatchError
 from invokeai.backend.model_manager.configs.lora import LoRA_LyCORIS_FLUX_Config
+from invokeai.backend.model_manager.configs.unknown import Unknown_Config
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
-from invokeai.backend.model_manager.taxonomy import SD3VariantType
+from invokeai.backend.model_manager.taxonomy import ModelType, SD3VariantType
+from invokeai.backend.patches.lora_conversions.lora_families import LORA_FAMILIES
 from tests.backend.patches.lora_conversions.lora_state_dicts import (
     anima_lora_peft_format,
     flux_lora_kohya_format,
@@ -96,6 +97,15 @@ def test_every_class_reads_one_recognition_per_state_dict(recognitions: list[int
     assert recognitions == [len(flux), len(sd3)]
 
 
+def test_each_lora_config_has_one_family_for_its_type_and_base() -> None:
+    for cls in Config_Base.CONFIG_CLASSES:
+        model_type = cls.model_fields["type"].default
+        if model_type in (ModelType.LoRA, ModelType.ControlLoRa):
+            base = cls.model_fields["base"].default
+            families = [family.name for family in LORA_FAMILIES if family.type == model_type and base in family.bases]
+            assert len(families) == 1, f"{cls.__name__} matched families: {families}"
+
+
 def test_the_recognition_does_not_keep_its_model_alive(recognitions: list[int]) -> None:
     model = _Model(_state_dict(flux_lora_kohya_format.state_dict_keys))
     LoRA_LyCORIS_FLUX_Config.from_model_on_disk(model, dict(_FIELDS))
@@ -107,23 +117,38 @@ def test_the_recognition_does_not_keep_its_model_alive(recognitions: list[int]) 
 
 
 @pytest.mark.parametrize(
-    ("keys", "claimed_by"),
-    [
-        (z_image_lora_aitoolkit_format.state_dict_keys, lora_config.LoRA_LyCORIS_ZImage_Config),
-        (anima_lora_peft_format.state_dict_keys, lora_config.LoRA_LyCORIS_Anima_Config),
-    ],
+    "keys",
+    [z_image_lora_aitoolkit_format.state_dict_keys, anima_lora_peft_format.state_dict_keys],
     ids=["z-image", "anima"],
 )
-def test_a_pickle_with_an_integer_key_is_still_identified_as_its_family(
-    keys: dict, claimed_by: type[Config_Base], tmp_path: Path
-) -> None:
-    """Earlier families' fingerprints read every key as a string; one that fails on this file does not own it."""
+def test_a_pickle_that_breaks_a_fingerprint_is_unidentifiable(keys: dict, tmp_path: Path) -> None:
     state_dict: dict[str | int, torch.Tensor] = dict(_state_dict(keys))
     state_dict[0] = torch.zeros(1)
     path = tmp_path / "lora.ckpt"
     torch.save(state_dict, path)
 
-    assert type(ModelConfigFactory.from_model_on_disk(path).config) is claimed_by
+    assert isinstance(ModelConfigFactory.from_model_on_disk(path).config, Unknown_Config)
+
+
+def test_a_malformed_ideogram_fingerprint_does_not_fall_through_to_z_image(tmp_path: Path) -> None:
+    path = tmp_path / "lora.safetensors"
+    layer = "diffusion_model.layers.0.attention.qkv"
+    save_file({f"{layer}.lora_A.weight": torch.zeros(4608), f"{layer}.lora_B.weight": torch.zeros(13824, 1)}, path)
+
+    assert isinstance(ModelConfigFactory.from_model_on_disk(path).config, Unknown_Config)
+
+
+def test_a_malformed_minimax_h3_lora_explains_the_non_match(tmp_path: Path) -> None:
+    path = tmp_path / "lora.safetensors"
+    save_file({"blocks.0.attn.qkv_proj.lora_A.weight": torch.zeros(1, 5376)}, path)
+
+    result = ModelConfigFactory.from_model_on_disk(path)
+
+    assert isinstance(result.config, Unknown_Config)
+    detail = result.details["LoRA_LyCORIS_MiniMaxH3_Config"]
+    assert isinstance(detail, NotAMatchError)
+    assert "malformed MiniMax H3 LoRA" in str(detail)
+    assert "layer 'blocks.0.attn.qkv_proj' carries ['lora_A.weight']" in str(detail)
 
 
 def _sd3_at_width(keys: dict, width: int) -> dict:

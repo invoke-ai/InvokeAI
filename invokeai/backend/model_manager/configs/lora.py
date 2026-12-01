@@ -21,7 +21,7 @@ from invokeai.backend.model_manager.configs.identification_utils import (
     raise_if_not_file,
 )
 from invokeai.backend.model_manager.configs.main import _detect_wan_expert
-from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from invokeai.backend.model_manager.model_on_disk import ModelOnDisk, diffusers_lora_weight_file
 from invokeai.backend.model_manager.omi import flux_dev_1_lora, stable_diffusion_xl_1_lora
 from invokeai.backend.model_manager.taxonomy import (
     BaseModelType,
@@ -34,6 +34,7 @@ from invokeai.backend.model_manager.taxonomy import (
     ZImageVariantType,
 )
 from invokeai.backend.patches.lora_conversions.flux2_lora_constants import flux2_lora_variant
+from invokeai.backend.patches.lora_conversions.flux3_lora_constants import has_flux3_lora_keys
 from invokeai.backend.patches.lora_conversions.krea2_lora_constants import (
     has_complete_lokr_layer,
     has_complete_lora_pair,
@@ -171,7 +172,9 @@ class LoRA_OMI_Config_Base(LoRA_Config_Base):
         # Imported here: the FLUX format probes are conversion modules, which reach the model loaders.
         from invokeai.backend.patches.lora_conversions.formats import flux_format_from_state_dict
 
-        flux_format = flux_format_from_state_dict(mod.load_state_dict(), metadata)
+        # FLUX.3's BFL keys overlap FLUX.1 and FLUX.2. This standalone check does not use the family order.
+        state_dict = mod.load_state_dict()
+        flux_format = None if has_flux3_lora_keys(state_dict) else flux_format_from_state_dict(state_dict, metadata)
         if flux_format in [FluxLoRAFormat.Control, FluxLoRAFormat.Diffusers]:
             raise NotAMatchError("model looks like ControlLoRA or Diffusers LoRA")
 
@@ -502,11 +505,10 @@ class ControlLoRA_LyCORIS_Krea2_Config(ControlAdapter_Config_Base, Config_Base):
 
 
 def _diffusers_weight_file(mod: ModelOnDisk) -> Path:
-    for suffix in ("bin", "safetensors"):
-        weight_file = mod.path / f"pytorch_lora_weights.{suffix}"
-        if weight_file.exists():
-            return weight_file
-    raise NotAMatchError("missing pytorch_lora_weights.bin or pytorch_lora_weights.safetensors")
+    weight_file = diffusers_lora_weight_file(mod.path)
+    if weight_file is None:
+        raise NotAMatchError("missing pytorch_lora_weights.bin or pytorch_lora_weights.safetensors")
+    return weight_file
 
 
 class LoRA_Diffusers_Config_Base(LoRA_Config_Base):
