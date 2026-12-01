@@ -846,8 +846,9 @@ def test_sidecar_restoration_holds_model_and_device_allocation_locks(
     )
     errors: list[BaseException] = []
 
-    # Restoration rebinds each sidecar's tensors (`restore_tensors`); instrument that seam. Only the
-    # outer sidecar restoration sees placements — the direct-patch finally passes an empty dict here.
+    # Restoration rebinds each sidecar's tensors (`restore_tensors`); instrument that seam. Under
+    # force_sidecar_patching the direct-patch function never runs, so the wrapper fires only at the
+    # outer restoration; the emptiness guard keeps it pinned there if that changes.
     real_restore = LayerPatcher.restore_tensors
 
     def blocking_restore(placements: dict) -> None:
@@ -882,6 +883,9 @@ def test_sidecar_restoration_holds_model_and_device_allocation_locks(
             admission_acquired.set()
 
     monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
+    # The restore gate reads layer_patcher's own import; a real integrated box must not flip the
+    # dedicated cells' classification.
+    monkeypatch.setattr(layer_patcher_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
     monkeypatch.setattr(torch.version, "hip", hip, raising=False)
     patcher = threading.Thread(target=apply_patch)
     mover = threading.Thread(target=move_cached_model)
