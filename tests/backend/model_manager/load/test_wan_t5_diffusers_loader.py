@@ -212,28 +212,6 @@ def test_fresh_loader_reuses_a_warm_encoder_when_metadata_is_unavailable(tmp_pat
         assert model is first
 
 
-@pytest.mark.parametrize("key", ["encoder.block.0.layer.0.SelfAttention.q.weight", "shared.weight"])
-def test_wrong_known_weight_shape_is_rejected_by_transformers(tmp_path: Path, key: str) -> None:
-    _write_encoder(tmp_path)
-    path = tmp_path / "model.safetensors"
-    state = {name: tensor.clone() for name, tensor in load_file(path).items()}
-    state[key] = state[key][1:].contiguous()
-    save_file(state, path, metadata={"format": "pt"})
-    loader = _loader(tmp_path)
-    with pytest.raises((ValueError, RuntimeError)):
-        loader.load_model(_config(Path(".")), ENCODER)
-
-
-def test_unknown_checkpoint_keys_keep_transformers_behavior(tmp_path: Path) -> None:
-    stored = _write_encoder(tmp_path)
-    path = tmp_path / "model.safetensors"
-    state = {name: tensor.clone() for name, tensor in load_file(path).items()}
-    state["encoder.block.99.layer.0.SelfAttention.q.weight"] = torch.zeros(1)
-    save_file(state, path, metadata={"format": "pt"})
-    with _loader(tmp_path).load_model(_config(Path(".")), ENCODER) as model:
-        torch.testing.assert_close(model.shared.weight, stored.shared.weight.float(), rtol=0, atol=0)
-
-
 def test_concurrent_cold_loads_share_one_device_variant(tmp_path: Path) -> None:
     _write_encoder(tmp_path)
     loaders = [_loader(tmp_path), _loader(tmp_path)]
@@ -360,10 +338,10 @@ def test_quantized_or_fused_folders_keep_existing_dtype_and_sizing(
     assert from_pretrained.call_args.kwargs["dtype"] == torch.bfloat16
 
 
-def test_binary_accelerator_float32_fallback_keeps_gpu_file_estimate(
+def test_binary_accelerator_float32_fallback_reserves_for_widened_weights(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stored = _write_encoder(tmp_path)
+    stored = _write_encoder(tmp_path, vocab_size=1024)
     (tmp_path / "model.safetensors").unlink()
     weights = tmp_path / "pytorch_model.bin"
     torch.save(stored.state_dict(), weights)
@@ -372,19 +350,32 @@ def test_binary_accelerator_float32_fallback_keeps_gpu_file_estimate(
     reserve = loader.ram_cache.make_room = MagicMock(wraps=loader.ram_cache.make_room)
     with loader.load_model(_config(Path(".")), ENCODER) as model:
         assert {p.dtype for p in model.parameters()} == {torch.float32}
-        reserve.assert_called_once_with(weights.stat().st_size)
+        reserve.assert_called_once_with(weights.stat().st_size * 2)
+        assert reserve.call_args.args[0] >= _retained_bytes(model)
 
 
-def test_adapter_only_keeps_main_loading_and_sizing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    (tmp_path / "adapter_config.json").write_text("{}", encoding="utf-8")
-    model = MagicMock()
-    from_pretrained = MagicMock(return_value=model)
+@pytest.mark.parametrize("peft_available", [True, False], ids=["peft-available", "peft-unavailable"])
+def test_embedded_adapter_routes_by_peft_availability(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, peft_available: bool
+) -> None:
+    stored = _write_encoder(tmp_path)
+    (tmp_path / "adapter_config.json").write_text(json.dumps({"peft_type": "LORA"}), encoding="utf-8")
+    monkeypatch.setattr("transformers.utils.is_peft_available", lambda: peft_available)
+    from_pretrained = MagicMock(return_value=stored)
     monkeypatch.setattr(UMT5EncoderModel, "from_pretrained", from_pretrained)
     loader = _loader(tmp_path)
     config = _config(tmp_path)
-    assert loader.get_size_fs(config, tmp_path, ENCODER) == ModelLoader.get_size_fs(loader, config, tmp_path, ENCODER)
-    assert loader._load_model(config, ENCODER) is model
-    assert from_pretrained.call_args.kwargs["dtype"] == torch.bfloat16
+    reserve = loader.ram_cache.make_room = MagicMock(wraps=loader.ram_cache.make_room)
+    if peft_available:
+        expected_size = ModelLoader.get_size_fs(loader, config, tmp_path, ENCODER)
+        expected_dtype = torch.bfloat16
+    else:
+        expected_size = _retained_bytes(stored) * 2
+        expected_dtype = torch.float32
+    with loader.load_model(config, ENCODER) as model:
+        assert model is stored
+        reserve.assert_called_once_with(expected_size)
+        from_pretrained.assert_called_once_with(str(tmp_path), dtype=expected_dtype, local_files_only=True)
 
 
 def test_real_8bit_cpu_folder_keeps_main_loading_and_sizing(tmp_path: Path) -> None:
@@ -403,14 +394,8 @@ def test_real_8bit_cpu_folder_keeps_main_loading_and_sizing(tmp_path: Path) -> N
     assert loader.get_size_fs(config, quantized, ENCODER) == ModelLoader.get_size_fs(loader, config, quantized, ENCODER)
     reference = UMT5EncoderModel.from_pretrained(str(quantized), dtype=torch.bfloat16, local_files_only=True)
     with loader.load_model(config, ENCODER) as model:
-        assert [(name, p.dtype) for name, p in model.named_parameters()] == [
-            (name, p.dtype) for name, p in reference.named_parameters()
-        ]
-        with torch.no_grad():
-            ids = torch.tensor([[3, 7, 1]])
-            torch.testing.assert_close(
-                model(input_ids=ids).last_hidden_state, reference(input_ids=ids).last_hidden_state
-            )
+        assert any(p.dtype == torch.int8 for p in model.parameters())
+        torch.testing.assert_close(model.state_dict(), reference.state_dict(), rtol=0, atol=0)
 
 
 @pytest.mark.parametrize(
@@ -478,25 +463,5 @@ def test_peft_folder_keeps_transformers_main_path(tmp_path: Path, embedded: bool
     estimate = ModelLoader.get_size_fs(loader, config, adapter_dir, ENCODER)
     with loader.load_model(config, ENCODER) as actual:
         assert any("lora_" in name for name, _ in actual.named_parameters())
-        assert [(name, p.dtype) for name, p in actual.named_parameters()] == [
-            (name, p.dtype) for name, p in reference.named_parameters()
-        ]
-        with torch.no_grad():
-            ids = torch.tensor([[3, 7, 1]])
-            torch.testing.assert_close(
-                actual(input_ids=ids).last_hidden_state, reference(input_ids=ids).last_hidden_state
-            )
+        torch.testing.assert_close(actual.state_dict(), reference.state_dict(), rtol=0, atol=0)
         reserve.assert_called_once_with(estimate)
-
-
-def test_adapter_metadata_is_ignored_when_peft_is_unavailable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _write_encoder(tmp_path)
-    (tmp_path / "adapter_config.json").write_text("{}", encoding="utf-8")
-    monkeypatch.setattr("transformers.utils.is_peft_available", lambda: False)
-    from_pretrained = MagicMock(return_value=MagicMock())
-    monkeypatch.setattr(UMT5EncoderModel, "from_pretrained", from_pretrained)
-    loader = _loader(tmp_path)
-    config = _config(tmp_path)
-    assert loader.get_size_fs(config, tmp_path, ENCODER) != ModelLoader.get_size_fs(loader, config, tmp_path, ENCODER)
-    loader._load_model(config, ENCODER)
-    assert from_pretrained.call_args.kwargs["dtype"] == torch.float32

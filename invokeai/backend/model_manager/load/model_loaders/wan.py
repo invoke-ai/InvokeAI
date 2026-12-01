@@ -784,6 +784,7 @@ class WanT5EncoderLoader(ModelLoader):
 
     def _encoder_dtype(self, config: AnyModelConfig) -> torch.dtype:
         device = self._get_execution_device(config, SubModelType.TextEncoder) or self.ram_cache.execution_device
+        # Use one device decision for the cache key, reservation and load.
         decisions: dict[torch.device, torch.dtype] = self.__dict__.setdefault("_wan_dtype_decisions", {})
         if device not in decisions:
             decisions[device] = torch.float32 if device.type == "cpu" else _umt5_compute_dtype(device)
@@ -792,8 +793,10 @@ class WanT5EncoderLoader(ModelLoader):
     def _cache_key_variant(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> str:
         if submodel_type == SubModelType.TextEncoder:
             device = self._get_execution_device(config, submodel_type) or self.ram_cache.execution_device
-            dtype = str(self._encoder_dtype(config)).removeprefix("torch.")
-            return f"cpu_{dtype}" if device.type == "cpu" else dtype
+            # CPU placement is distinct even when an accelerator also uses float32.
+            if device.type == "cpu":
+                return "cpu"
+            return str(self._encoder_dtype(config)).removeprefix("torch.")
         return ""
 
     @staticmethod
@@ -848,7 +851,6 @@ class WanT5EncoderLoader(ModelLoader):
         else:
             files = [source]
         dtype = self._encoder_dtype(config)
-        device = self._get_execution_device(config, submodel_type) or self.ram_cache.execution_device
         # Transformers opens every shard as safetensors when the first is safe;
         # otherwise it dispatches each shard separately by its filename.
         all_safe = bool(files) and files[0].name.endswith(".safetensors")
@@ -857,8 +859,9 @@ class WanT5EncoderLoader(ModelLoader):
             if all_safe or file.name.endswith(".safetensors"):
                 total += sum(prod(info["shape"]) for info in read_safetensors_header(file).values()) * dtype.itemsize
             else:
-                # For a bf16 binary, a float32 CPU load doubles the file-size estimate.
-                total += file.stat().st_size * (2 if device.type == "cpu" else 1)
+                # Assume 16-bit stored weights for admission without opening the binary payload.
+                # This can overestimate a checkpoint already stored in float32.
+                total += file.stat().st_size * dtype.itemsize // torch.bfloat16.itemsize
         return total
 
     def _load_model(
