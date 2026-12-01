@@ -318,12 +318,14 @@ class SD3DenoiseInvocation(BaseInvocation, WithMetadata):
         """The CFG of each step this node runs.
 
         A list has one value per configured step (`steps`); image-to-image and split chains run a window of those
-        steps and take the matching part, so a chain's nodes each get their own half. A list of exactly the steps that
-        run is used as given.
+        steps and take the matching part, so a chain's nodes each get their own half.
 
-        A third length keeps saved workflows working: before the schedule was shifted, this node ran the clipped
-        linear schedule, and a list sized for those steps (image-to-image ran more of them than it does now) is
-        mapped by noise level. Each step that runs takes the value of the legacy step covering the sigma it starts at.
+        Saved workflows size their list for the clipped linear schedule this node ran before it was shifted. A list of
+        that length is mapped by noise level: each step that runs takes the value of the legacy step covering the
+        sigma it starts at. This wins over the next length when the two counts coincide, because the same list then
+        meant different noise levels before.
+
+        A list of exactly the steps that run is used as given.
         """
         total_steps = len(timesteps) - 1
         if isinstance(self.cfg_scale, float):
@@ -332,8 +334,6 @@ class SD3DenoiseInvocation(BaseInvocation, WithMetadata):
             raise ValueError(f"Invalid CFG scale type: {type(self.cfg_scale)}")
         if not self.cfg_scale:
             raise ValueError("cfg_scale list must not be empty")
-        if len(self.cfg_scale) == total_steps:
-            return self.cfg_scale
         if len(self.cfg_scale) == self.steps:
             # The clip keeps the configured steps from the one `denoising_start` falls in, for `total_steps` of them.
             start_idx = _find_last_index_ge_val(sigmas, 1.0 - self.denoising_start)
@@ -345,6 +345,8 @@ class SD3DenoiseInvocation(BaseInvocation, WithMetadata):
         if len(self.cfg_scale) == legacy_steps:
             # Legacy step i covers sigmas from legacy[i] down to legacy[i + 1].
             return [self.cfg_scale[_find_last_index_ge_val(legacy[:-1], sigma)] for sigma in timesteps[:-1]]
+        if len(self.cfg_scale) == total_steps:
+            return self.cfg_scale
         raise ValueError(
             f"cfg_scale list has {len(self.cfg_scale)} values but this node runs {total_steps} of {self.steps} "
             f"steps. Provide one CFG value per configured step ({self.steps}), one per step that runs "

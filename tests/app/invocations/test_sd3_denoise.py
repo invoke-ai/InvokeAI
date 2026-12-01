@@ -282,8 +282,19 @@ def test_a_per_step_cfg_list_gives_each_run_the_values_of_its_own_steps(
 
 
 def test_a_cfg_list_with_one_value_per_step_that_runs_is_used_as_given(tmp_path: Path) -> None:
-    assert _step_scales(tmp_path, 6, [9.0, 8.0, 7.0, 6.0, 5.0], start=0.3) == pytest.approx(
-        [9.0, 8.0, 7.0, 6.0, 5.0], rel=1e-3
+    # Shift 3 runs 4 of 6 steps from 0.3 (sigma 0.7, 0.667, 0.429, 0.003); the linear schedule ran 5.
+    assert _step_scales(tmp_path, 6, [9.0, 8.0, 7.0, 6.0], start=0.3, shift=3.0) == pytest.approx(
+        [9.0, 8.0, 7.0, 6.0], rel=1e-3
+    )
+
+
+def test_a_legacy_list_whose_length_matches_the_steps_that_run_is_still_mapped_by_noise_level(
+    tmp_path: Path,
+) -> None:
+    """4 steps from 0.3 ran 3 linear steps starting at sigma 0.7, 0.5, 0.25; shifted by 3 they start at 0.7, 0.602,
+    0.009. The lengths coincide, but the second step now starts at the noise level the first old step covered."""
+    assert _step_scales(tmp_path, 4, [10.0, 20.0, 30.0], start=0.3, shift=3.0) == pytest.approx(
+        [10.0, 10.0, 30.0], rel=1e-3
     )
 
 
