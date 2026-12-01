@@ -321,7 +321,7 @@ export const DEFAULT_FLUX_DYPE_SCALE = 2;
 export const MAX_FLUX_DYPE_SCALE = 8;
 export const DEFAULT_FLUX_DYPE_EXPONENT = 2;
 export const MAX_FLUX_DYPE_EXPONENT = 1000;
-/** Lightning's value. Nodes accept 0, but Qwen-Image takes its log and fails, and Z-Image's schedule collapses. */
+/** Lightning's value. The nodes read 0 (Qwen-Image also a negative value) as unset and run the automatic schedule. */
 export const DEFAULT_TIMESTEP_SHIFT = 3;
 export const MIN_TIMESTEP_SHIFT = 0.1;
 export const MAX_TIMESTEP_SHIFT = 10;
