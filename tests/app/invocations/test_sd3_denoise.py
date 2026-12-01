@@ -227,14 +227,14 @@ def test_dynamic_shifting_takes_mu_from_the_token_count_held_at_the_largest_size
 
 
 def _step_scales(
-    tmp_path: Path, steps: int, cfg_scale: list[float], start: float = 0.0, end: float = 1.0
+    tmp_path: Path, steps: int, cfg_scale: list[float], start: float = 0.0, end: float = 1.0, shift: float = 1.0
 ) -> list[float]:
     """The CFG scale each step applied, read back from how far it moved the latents.
 
     The stand-in transformer predicts 0 for the negative prompt and 1 for the positive one, so a step moves every
     latent by `(t_prev - t_curr) * scale`.
     """
-    _write_scheduler_config(tmp_path, num_train_timesteps=1000, shift=1.0)
+    _write_scheduler_config(tmp_path, num_train_timesteps=1000, shift=shift)
     transformer_info = _TransformerInfo()
     means: list[float] = []
     context = _context(
@@ -285,6 +285,22 @@ def test_a_cfg_list_with_one_value_per_step_that_runs_is_used_as_given(tmp_path:
     assert _step_scales(tmp_path, 6, [9.0, 8.0, 7.0, 6.0, 5.0], start=0.3) == pytest.approx(
         [9.0, 8.0, 7.0, 6.0, 5.0], rel=1e-3
     )
+
+
+def test_a_cfg_list_sized_for_the_old_linear_schedule_is_mapped_by_noise_level(tmp_path: Path) -> None:
+    """30 steps from denoising_start 0.3 ran 21 steps on the old linear schedule (sigma 0.7, then 20/30 .. 1/30) and
+    run 14 on the shifted one. Each step that runs takes the value of the old step covering the sigma it starts at."""
+    legacy_starts = [0.7] + [k / 30 for k in range(20, 0, -1)]
+    values = [float(i + 1) for i in range(len(legacy_starts))]
+    scheduler = FlowMatchEulerDiscreteScheduler(num_train_timesteps=1000, shift=3.0)
+    scheduler.set_timesteps(30)
+    shifted = [t / 1000 for t in scheduler.timesteps.tolist()]
+    starts = [0.7] + [s for s in shifted if s < 0.7 - 1e-6]
+    expected = [max(v for v, ls in zip(values, legacy_starts, strict=True) if ls >= s - 1e-6) for s in starts]
+
+    assert len(values) == 21
+    assert len(set(expected)) > 1
+    assert _step_scales(tmp_path, 30, values, start=0.3, shift=3.0) == pytest.approx(expected, rel=1e-3)
 
 
 def test_a_cfg_list_of_another_length_is_rejected(tmp_path: Path) -> None:

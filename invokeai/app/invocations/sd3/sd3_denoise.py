@@ -314,13 +314,18 @@ class SD3DenoiseInvocation(BaseInvocation, WithMetadata):
             scheduler.set_timesteps(self.steps)
         return scheduler.sigmas.tolist(), scheduler.config.num_train_timesteps
 
-    def _active_cfg_scale(self, sigmas: list[float], total_steps: int) -> list[float]:
+    def _active_cfg_scale(self, sigmas: list[float], timesteps: list[float]) -> list[float]:
         """The CFG of each step this node runs.
 
         A list has one value per configured step (`steps`); image-to-image and split chains run a window of those
         steps and take the matching part, so a chain's nodes each get their own half. A list of exactly the steps that
         run is used as given.
+
+        A third length keeps saved workflows working: before the schedule was shifted, this node ran the clipped
+        linear schedule, and a list sized for those steps (image-to-image ran more of them than it does now) is
+        mapped by noise level. Each step that runs takes the value of the legacy step covering the sigma it starts at.
         """
+        total_steps = len(timesteps) - 1
         if isinstance(self.cfg_scale, float):
             return [self.cfg_scale] * total_steps
         if not isinstance(self.cfg_scale, list):
@@ -333,10 +338,17 @@ class SD3DenoiseInvocation(BaseInvocation, WithMetadata):
             # The clip keeps the configured steps from the one `denoising_start` falls in, for `total_steps` of them.
             start_idx = _find_last_index_ge_val(sigmas, 1.0 - self.denoising_start)
             return self.cfg_scale[start_idx : start_idx + total_steps]
+        legacy = clip_timestep_schedule_fractional(
+            torch.linspace(1, 0, self.steps + 1).tolist(), self.denoising_start, self.denoising_end
+        )
+        legacy_steps = len(legacy) - 1
+        if len(self.cfg_scale) == legacy_steps:
+            # Legacy step i covers sigmas from legacy[i] down to legacy[i + 1].
+            return [self.cfg_scale[_find_last_index_ge_val(legacy[:-1], sigma)] for sigma in timesteps[:-1]]
         raise ValueError(
             f"cfg_scale list has {len(self.cfg_scale)} values but this node runs {total_steps} of {self.steps} "
             f"steps. Provide one CFG value per configured step ({self.steps}), one per step that runs "
-            f"({total_steps}), or a single float."
+            f"({total_steps}), one per step of the earlier linear schedule ({legacy_steps}), or a single float."
         )
 
     def _run_diffusion(
@@ -355,7 +367,7 @@ class SD3DenoiseInvocation(BaseInvocation, WithMetadata):
         total_steps = len(timesteps) - 1
 
         # The CFG of each step this node runs; the negative prompt is only needed if one of them guides.
-        cfg_scale = self._active_cfg_scale(sigmas, total_steps)
+        cfg_scale = self._active_cfg_scale(sigmas, timesteps)
 
         # Load/process the conditioning data.
         any_cfg = self.negative_conditioning is not None and any(not math.isclose(s, 1.0) for s in cfg_scale)
