@@ -19,6 +19,7 @@ export interface AuthStatus {
   setup_required: boolean;
   multiuser_enabled: boolean;
   strict_password_checking: boolean;
+  remember_me_days: number;
   admin_email: string | null;
   has_single_user_work: boolean;
 }

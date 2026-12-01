@@ -1113,6 +1113,17 @@
       "validation": {}
     },
     {
+      "category": "MULTIUSER",
+      "default": 7,
+      "description": "Session lifetime in days for logins with \"Remember me\" checked. The lifetime is a sliding window: requests that change data renew it. Must be between 1 and 3650.",
+      "env_var": "INVOKEAI_REMEMBER_ME_TOKEN_DAYS",
+      "literal_values": [],
+      "name": "remember_me_token_days",
+      "required": false,
+      "type": "<class 'int'>",
+      "validation": {}
+    },
+    {
       "category": "IMAGE INDEX",
       "default": true,
       "description": "Maintain a semantic embedding index of gallery images and videos, used by the image map and semantic search features.",

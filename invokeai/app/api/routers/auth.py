@@ -34,9 +34,19 @@ from invokeai.app.services.users.users_common import (
 
 auth_router = APIRouter(prefix="/v1/auth", tags=["authentication"])
 
-# Token expiration constants (in days)
-TOKEN_EXPIRATION_NORMAL = 1  # 1 day for normal login
-TOKEN_EXPIRATION_REMEMBER_ME = 7  # 7 days for "remember me" login
+TOKEN_EXPIRATION_NORMAL_DAYS = 1
+
+
+def token_lifetime(remember_me: bool) -> timedelta:
+    """Lifetime of a freshly minted or renewed access token.
+
+    Every path that mints a token (login, password-change replacement, sliding-window
+    refresh) goes through here, so a session keeps one lifetime from login to expiry.
+    The remember-me lifetime is read from the configuration on each call.
+    """
+    if remember_me:
+        return timedelta(days=ApiDependencies.invoker.services.configuration.remember_me_token_days)
+    return timedelta(days=TOKEN_EXPIRATION_NORMAL_DAYS)
 
 
 def _issue_replacement_token(http_request: Request, response: Response, user: UserDTO, remember_me: bool) -> None:
@@ -49,7 +59,7 @@ def _issue_replacement_token(http_request: Request, response: Response, user: Us
     token whose epoch is already stale. It does leave an already-set header alone, so
     what we write here survives.
     """
-    expires_delta = timedelta(days=TOKEN_EXPIRATION_REMEMBER_ME if remember_me else TOKEN_EXPIRATION_NORMAL)
+    expires_delta = token_lifetime(remember_me)
     replacement = create_access_token(
         TokenData(
             user_id=user.user_id,
@@ -153,6 +163,9 @@ class SetupStatusResponse(BaseModel):
     setup_required: bool = Field(description="Whether initial setup is required")
     multiuser_enabled: bool = Field(description="Whether multiuser mode is enabled")
     strict_password_checking: bool = Field(description="Whether strict password requirements are enforced")
+    remember_me_days: int = Field(
+        description="Lifetime in days of a 'Remember me' token; renewed by activity, so not a fixed session length"
+    )
     admin_email: str | None = Field(default=None, description="Email of the first active admin user, if any")
     has_single_user_work: bool = Field(
         default=False,
@@ -175,6 +188,7 @@ def get_setup_status() -> SetupStatusResponse:
             setup_required=False,
             multiuser_enabled=False,
             strict_password_checking=config.strict_password_checking,
+            remember_me_days=config.remember_me_token_days,
             admin_email=None,
         )
 
@@ -191,6 +205,7 @@ def get_setup_status() -> SetupStatusResponse:
         setup_required=setup_required,
         multiuser_enabled=True,
         strict_password_checking=config.strict_password_checking,
+        remember_me_days=config.remember_me_token_days,
         admin_email=admin_email,
         has_single_user_work=has_single_user_work,
     )
@@ -237,9 +252,7 @@ def login(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User account is disabled")
 
     # Create token with appropriate expiration
-    expires_delta = timedelta(
-        days=TOKEN_EXPIRATION_REMEMBER_ME if login_request.remember_me else TOKEN_EXPIRATION_NORMAL
-    )
+    expires_delta = token_lifetime(login_request.remember_me)
     token_data = TokenData(
         user_id=user.user_id,
         email=user.email,

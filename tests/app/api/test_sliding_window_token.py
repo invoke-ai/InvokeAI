@@ -1,5 +1,6 @@
 """Tests for SlidingWindowTokenMiddleware and token refresh behavior."""
 
+import time
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -8,6 +9,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.testclient import TestClient
 
 from invokeai.app.services.auth.token_service import TokenData, create_access_token, set_jwt_secret
+from invokeai.app.services.config.config_default import InvokeAIAppConfig
 
 
 @pytest.fixture(autouse=True)
@@ -27,7 +29,7 @@ def _setup_jwt_secret(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
         ApiDependencies,
         "invoker",
-        SimpleNamespace(services=SimpleNamespace(users=users)),
+        SimpleNamespace(services=SimpleNamespace(users=users, configuration=InvokeAIAppConfig())),
         raising=False,
     )
     return user
@@ -43,16 +45,9 @@ def _patch_user_record(monkeypatch: pytest.MonkeyPatch, user) -> None:
     from invokeai.app.api.dependencies import ApiDependencies
 
     monkeypatch.setattr(
-        ApiDependencies,
-        "invoker",
-        SimpleNamespace(
-            services=SimpleNamespace(
-                users=SimpleNamespace(
-                    get=lambda user_id: user if user is not None and user.user_id == user_id else None
-                )
-            )
-        ),
-        raising=False,
+        ApiDependencies.invoker.services,
+        "users",
+        SimpleNamespace(get=lambda user_id: user if user is not None and user.user_id == user_id else None),
     )
 
 
@@ -108,6 +103,15 @@ def _make_token(remember_me: bool = False, expires_delta: timedelta | None = Non
         remember_me=remember_me,
     )
     return create_access_token(token_data, expires_delta)
+
+
+def _remaining_days(token: str) -> float:
+    import jwt
+
+    from invokeai.app.services.auth.token_service import ALGORITHM, get_jwt_secret
+
+    payload = jwt.decode(token, get_jwt_secret(), algorithms=[ALGORITHM])
+    return (payload["exp"] - time.time()) / 86400
 
 
 class TestSlidingWindowTokenMiddleware:
@@ -180,66 +184,35 @@ class TestSlidingWindowTokenMiddleware:
         assert response.status_code == 200
         assert "X-Refreshed-Token" not in response.headers
 
-    def test_remember_me_token_refreshes_to_remember_me_duration(self):
-        """A remember_me=True token refreshes with the remember-me duration, not the normal duration."""
-        import jwt
+    @pytest.mark.parametrize(
+        ("configured_days", "expected_days"),
+        [(None, 7), (30, 30)],
+        ids=["default", "configured"],
+    )
+    def test_remember_me_token_refreshes_to_configured_lifetime(self, configured_days: int | None, expected_days: int):
+        """A remember_me=True token renews with the configured remember-me lifetime, even
+        with less than the normal lifetime left, so it is not downgraded to one day."""
+        from invokeai.app.api.dependencies import ApiDependencies
 
-        from invokeai.app.api.routers.auth import TOKEN_EXPIRATION_REMEMBER_ME
-        from invokeai.app.services.auth.token_service import ALGORITHM, get_jwt_secret
-
-        app = _create_test_app()
-        client = TestClient(app)
-
-        # Create a remember-me token with only 1 hour remaining (less than 24h)
+        if configured_days is not None:
+            ApiDependencies.invoker.services.configuration.remember_me_token_days = configured_days
         token = _make_token(remember_me=True, expires_delta=timedelta(hours=1))
 
-        response = client.post("/test", headers={"Authorization": f"Bearer {token}"})
-        assert "X-Refreshed-Token" in response.headers
+        response = TestClient(_create_test_app()).post("/test", headers={"Authorization": f"Bearer {token}"})
 
-        # Decode the refreshed token and check its expiry
-        refreshed_token = response.headers["X-Refreshed-Token"]
-        payload = jwt.decode(refreshed_token, get_jwt_secret(), algorithms=[ALGORITHM])
-
-        # The refreshed token should have ~7 days of remaining life, not ~1 day
-        from datetime import datetime, timezone
-
-        remaining_seconds = payload["exp"] - datetime.now(timezone.utc).timestamp()
-        remaining_days = remaining_seconds / 86400
-
-        # Should be close to TOKEN_EXPIRATION_REMEMBER_ME (7 days), not TOKEN_EXPIRATION_NORMAL (1 day)
-        assert remaining_days > TOKEN_EXPIRATION_REMEMBER_ME - 0.1, (
-            f"Remember-me token was downgraded: {remaining_days:.1f} days remaining, "
-            f"expected ~{TOKEN_EXPIRATION_REMEMBER_ME}"
-        )
+        assert _remaining_days(response.headers["X-Refreshed-Token"]) == pytest.approx(expected_days, abs=0.01)
 
     def test_normal_token_refreshes_to_normal_duration(self):
-        """A remember_me=False token refreshes with the normal duration."""
-        import jwt
+        """A remember_me=False token renews with the one-day normal lifetime, whatever the
+        remember-me setting."""
+        from invokeai.app.api.dependencies import ApiDependencies
 
-        from invokeai.app.api.routers.auth import TOKEN_EXPIRATION_NORMAL
-        from invokeai.app.services.auth.token_service import ALGORITHM, get_jwt_secret
-
-        app = _create_test_app()
-        client = TestClient(app)
-
+        ApiDependencies.invoker.services.configuration.remember_me_token_days = 30
         token = _make_token(remember_me=False)
 
-        response = client.post("/test", headers={"Authorization": f"Bearer {token}"})
-        refreshed_token = response.headers["X-Refreshed-Token"]
-        payload = jwt.decode(refreshed_token, get_jwt_secret(), algorithms=[ALGORITHM])
+        response = TestClient(_create_test_app()).post("/test", headers={"Authorization": f"Bearer {token}"})
 
-        from datetime import datetime, timezone
-
-        remaining_seconds = payload["exp"] - datetime.now(timezone.utc).timestamp()
-        remaining_days = remaining_seconds / 86400
-
-        # Should be close to TOKEN_EXPIRATION_NORMAL (1 day), not TOKEN_EXPIRATION_REMEMBER_ME (7 days)
-        assert remaining_days < TOKEN_EXPIRATION_NORMAL + 0.1, (
-            f"Normal token got remember-me duration: {remaining_days:.1f} days"
-        )
-        assert remaining_days > TOKEN_EXPIRATION_NORMAL - 0.1, (
-            f"Normal token duration too short: {remaining_days:.1f} days"
-        )
+        assert _remaining_days(response.headers["X-Refreshed-Token"]) == pytest.approx(1, abs=0.01)
 
     def test_remember_me_claim_preserved_in_refreshed_token(self):
         """The remember_me claim is preserved when a token is refreshed."""

@@ -190,6 +190,7 @@ beforeEach(async () => {
     admin_email: 'admin@example.com',
     has_single_user_work: false,
     multiuser_enabled: true,
+    remember_me_days: 7,
     setup_required: false,
     strict_password_checking: true,
   });
@@ -337,6 +338,7 @@ describe('identity account transitions', () => {
     expect(snapshot).toMatchObject({
       multiuserEnabled: false,
       phase: 'unavailable',
+      rememberMeDays: null,
       user: null,
     });
     expect(lifecycle.capture()).toMatchObject({ accountId: null, storageSuffix: '' });
@@ -351,6 +353,20 @@ describe('identity account transitions', () => {
     expect(api.login).not.toHaveBeenCalled();
     expect(testState.getToken()).toBe('stored-token');
     await expect(session.ensureReadyAuthSession()).rejects.toBeInstanceOf(session.AuthSessionUnavailableError);
+  });
+
+  it('publishes the configured remember-me lifetime from auth status', async () => {
+    api.getAuthStatus.mockResolvedValue({
+      admin_email: null,
+      has_single_user_work: false,
+      multiuser_enabled: true,
+      remember_me_days: 30,
+      setup_required: false,
+      strict_password_checking: false,
+    });
+    session.configureIdentityAccountLifecycle(createObservedLifecycle().port);
+
+    expect(await session.ensureAuthSession()).toMatchObject({ phase: 'ready', rememberMeDays: 30 });
   });
 
   it('never sends a restored token whose principal could not be resolved', async () => {
