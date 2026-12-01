@@ -160,8 +160,9 @@ Invoke caches models in RAM and VRAM so it rarely loads them from disk, and size
 - **VRAM**: unless you set `max_cache_vram_gb`, Invoke measures the free VRAM before each load, taking into account
   what other programs use (with a ROCm build on Windows, the budget Windows grants Invoke).
 - **RAM**: unless you set `max_cache_ram_gb`, the cache gets half your system RAM minus 2GB. On a GPU with dedicated
-  memory that is capped at its VRAM minus `device_working_mem_gb` (or at `max_cache_vram_gb` if you set it). The log
-  shows this calculation at startup: `Calculated model RAM cache size: … MB`. Native
+  memory that is capped at its VRAM minus `device_working_mem_gb` (or at `max_cache_vram_gb` if you set it), elsewhere
+  at 32GB, and it is never below 4GB. The log shows this calculation at startup:
+  `Calculated model RAM cache size: … MB`. Native
   integrated CUDA skips the half-RAM heuristic: its automatic RAM-cache limit is the CUDA-reported allocation pool
   minus `device_working_mem_gb`, with a 4GB minimum. If you set `max_cache_vram_gb`, the pool is capped at that value
   before subtracting `device_working_mem_gb`; this explicit cap has a 0GB minimum, not the automatic 4GB minimum. On
