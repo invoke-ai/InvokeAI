@@ -112,7 +112,8 @@ test('nominal diagnostics attribute only the mock socket 404 and reject failed m
   await assert.rejects(() => diagnostics.assertHealthy(), /decode failed/);
 });
 
-test('an in-page abort names its caller on the request it cancelled, whichever report arrives first', async () => {
+test('an in-page abort names its caller on the request it cancelled, whichever report arrives first', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'] });
   const page = new EventEmitter();
   let recordAbort;
   page.exposeBinding = (name, callback) => {
@@ -120,7 +121,6 @@ test('an in-page abort names its caller on the request it cancelled, whichever r
       recordAbort = (abort) => callback({}, abort);
     }
   };
-  page.isClosed = () => false;
   const diagnostics = await observeBrowserDiagnostics(page);
   const failed = (url, method, errorText = 'net::ERR_ABORTED') => ({
     url: () => url,
@@ -137,13 +137,17 @@ test('an in-page abort names its caller on the request it cancelled, whichever r
   recordAbort(abort(hold, 'PUT', 'after'));
   page.emit('requestfailed', failed('http://localhost/assets/app.js', 'GET', 'net::ERR_CONNECTION_REFUSED'));
   recordAbort(abort('http://localhost/assets/app.js', 'GET', 'unrelated'));
+  recordAbort(abort(hold, 'PUT', 'stale'));
+  t.mock.timers.tick(3_000);
+  page.emit('requestfailed', failed(hold, 'PUT'));
 
   assert.deepEqual(
-    diagnostics.errors.map((event) => [event.method, event.pageClosed, event.abort?.stack]),
+    diagnostics.errors.map((event) => [event.method, event.abort?.stack]),
     [
-      ['PUT', false, 'before'],
-      ['PUT', false, 'after'],
-      ['GET', false, undefined],
+      ['PUT', 'before'],
+      ['PUT', 'after'],
+      ['GET', undefined],
+      ['PUT', undefined],
     ]
   );
 });
