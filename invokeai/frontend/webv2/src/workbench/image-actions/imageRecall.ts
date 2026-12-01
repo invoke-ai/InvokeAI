@@ -69,6 +69,9 @@ import {
   takesReferenceImages,
   getRecallDefaultVae,
   resolveModelDefaultVae,
+  EDIT_FAMILY_INFO,
+  fromEditBoxRows,
+  type EditBox,
 } from '@features/generation/settings';
 import { hasArchitectureCapabilities } from '@features/models/architectures';
 import { SEED_MAX } from '@platform/core/seed';
@@ -1503,6 +1506,26 @@ export const isImageRecallKindAvailable = (kind: ImageRecallKind): boolean =>
   kind === 'seed' ||
   kind === 'dimensions' ||
   hasArchitectureCapabilities();
+
+/** The `generation_mode` of every Edit family, as `compileEditGraph` records it. */
+const EDIT_GENERATION_MODES: ReadonlySet<string> = new Set(Object.values(EDIT_FAMILY_INFO).map(({ mode }) => mode));
+
+/** The image an Edit workspace step ran from; null for every other record. Recall of these goes to Edit. */
+export const getEditRecallSourceName = (metadata: unknown): string | null => {
+  const mode = getString(metadata, 'generation_mode');
+
+  return mode !== null && EDIT_GENERATION_MODES.has(mode) ? getString(metadata, 'edit_source_image_name') : null;
+};
+
+/** The area an Edit workspace step was limited to; null for a step over the whole image and for other records. */
+export const getEditRecallMaskName = (metadata: unknown): string | null =>
+  getEditRecallSourceName(metadata) === null ? null : getString(metadata, 'edit_mask_image_name');
+
+/** The elements an Edit workspace step placed with boxes; empty without boxes, for an unreadable table and for other records. */
+export const getEditRecallBoxes = (metadata: unknown): EditBox[] =>
+  getEditRecallSourceName(metadata) === null || typeof metadata !== 'object' || metadata === null
+    ? []
+    : (fromEditBoxRows((metadata as Record<string, unknown>).edit_boxes) ?? []);
 
 export const getImageRecallCapabilities = ({
   currentValues,

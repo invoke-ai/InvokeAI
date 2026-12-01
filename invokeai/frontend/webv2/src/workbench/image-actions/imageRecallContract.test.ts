@@ -13,6 +13,7 @@ import type { SpandrelModelConfig } from '@features/upscale/core/types';
 import { recallCatalogFor } from '@features/generation/core/graphCoverage.testing';
 import {
   deriveAspectRatioId,
+  type EditBase,
   getDefaultGenerateSettings,
   getEffectivePrompts,
   getExternalResolutionPresets,
@@ -39,7 +40,11 @@ import {
   canvasRecordCases,
   canvasSettingsOf,
   compileCanvasRecordCase,
+  compileEditRecordCase,
   compileGenerateRecordCase,
+  editInputsOf,
+  type EditRecordCase,
+  editRecordCases,
   type GenerateRecordCase,
   generateRecordCases,
 } from './imageRecordCases.testing';
@@ -309,6 +314,27 @@ const IMAGE_RECALL_CONTRACT = {
       'guidance layers from `canvas_v3_metadata` instead.',
   },
 
+  edit_source_image_name: {
+    consumed:
+      'With an Edit `generation_mode` (`flux2_edit`, `flux3_edit`, `qwen_image_edit`, `qwen_image_2_1_edit`) it sends Recall All and Remix to Edit (the source is the continue point; ' +
+      '`ref_images` minus the source are the extra references). Recall into Generate reproduces the run from ' +
+      '`ref_images`, which lists the source first. For `qwen_image_edit` this is approximate: the Qwen-Edit graph of Generate uses the older ' +
+      'single-reference layout, so it does not reproduce the Edit run.',
+  },
+
+  edit_mask_image_name: {
+    consumed:
+      'With an Edit `generation_mode`, Recall All and Remix restore it as the area the next Edit step may change, while ' +
+      'that step continues from the source. Recall into Generate ignores it: Generate has no masked edit.',
+  },
+
+  edit_boxes: {
+    consumed:
+      'With an Edit `generation_mode`, Recall All and Remix restore the FLUX.3 boxes for the next Edit step and give the ' +
+      'composer the instruction without the box table that `positive_prompt` ends with. Recall into Generate takes ' +
+      '`positive_prompt` with its table, which FLUX.3 reads there the same way.',
+  },
+
   // Upscale.
   creativity: { ignored: UPSCALE_SETTING },
   structure: { ignored: UPSCALE_SETTING },
@@ -553,6 +579,41 @@ const canvasCase = (testCase: CanvasRecordCase, baseline: GenerateWidgetValues):
   };
 };
 
+const EDIT_REFERENCE_TYPES = {
+  flux2: 'flux2_reference_image',
+  flux3: 'flux2_reference_image',
+  'qwen-image': 'qwen_image_reference_image',
+  'qwen-image-2-1': 'qwen_image_2_1_reference_image',
+} as const satisfies Record<EditBase, string>;
+
+/** An Edit step records itself as its family's text-to-image with the source first, which Generate recalls as it is. */
+const editCase = (testCase: EditRecordCase, baseline: GenerateWidgetValues): RecallCase => {
+  const { label, model, settings } = testCase;
+  const { referenceImages: extras, size, source } = editInputsOf(testCase);
+  const record = recordOf(
+    compiled(label, () => compileEditRecordCase(testCase)),
+    settings
+  );
+  // The list the settings must hold after recall: the source, then the extras, from the inputs; only the ids are the
+  // record's, which the compiler mints.
+  const recordedIds = (record.ref_images as { id: string }[]).map(({ id }) => id);
+  const referenceImages = [source, ...extras].map((image, index) => ({
+    config: { image: { original: { image } }, type: EDIT_REFERENCE_TYPES[model.base as EditBase] },
+    id: recordedIds[index]!,
+    isEnabled: true,
+  }));
+
+  return {
+    baseline,
+    catalog: recallCatalogFor(model, settings),
+    image: imageOf(size),
+    label,
+    model,
+    record,
+    tuned: { ...settings, model, referenceImages },
+  };
+};
+
 const upscaleCase = (testCase: (typeof UPSCALE_CASES)[number], baseline: GenerateWidgetValues): RecallCase => {
   const label = `upscale / ${testCase.label}`;
   const { installed, values } = valuesForCase(testCase);
@@ -597,9 +658,11 @@ const modelOnlyUpscaleCase = (source: RecallCase): RecallCase => {
 const buildCases = (): RecallCase[] => {
   const baseline = baselineValues();
   const generate = generateRecordCases().map((testCase) => generateCase(testCase, baseline));
+  const edit = editRecordCases().map((fixture) => editCase(fixture, baseline));
 
   return [
     ...generate,
+    ...edit,
     ...canvasRecordCases().map((testCase) => canvasCase(testCase, baseline)),
     ...UPSCALE_CASES.map((testCase) => upscaleCase(testCase, baseline)),
     modelOnlyUpscaleCase(generate.find(({ label }) => label === 'sdxl / diffusers')!),

@@ -2,25 +2,31 @@ import type { ModelConfig } from '@features/models';
 import type { AccountScope } from '@platform/state/accountLifecycle';
 
 import { flushGenerateDrafts } from '@features/generation/react';
+import { normalizeInstructValues } from '@features/instruct';
 import {
   assertAccountScopeCurrent,
   captureAccountScope,
   isAccountScopeCurrent,
 } from '@platform/state/accountLifecycle';
 
+import type { EditRun } from './editSubmission';
 import type { InvocationSourceId, ResultDestination } from './invocationContracts';
 import type { SubmitResolvedInvocationDeps } from './invocationSubmit';
 import type { PrepareCanvasInvocationArgs } from './widgets/canvas/invoke/prepareCanvasInvocation';
 import type { WorkbenchCommands, WorkbenchQueries } from './workbenchStore';
 
 import { createDeferredResource } from './deferredResource';
+import { withEditRun } from './editSubmission';
 import { isInvocationRouteValid, resolveInvocationRoute } from './invocation';
 import { beginInvocationPreparation, endInvocationPreparation } from './invocationPreparation';
 import { submitResolvedInvocation } from './invocationSubmit';
+import { getProjectWidgetValues } from './widgetState';
 
 export interface ActiveInvocationSubmissionArgs {
   commands: WorkbenchCommands;
   destinationOverride?: ResultDestination;
+  /** An Edit step built from a node (Run again) instead of the composer. */
+  editRun?: EditRun;
   formatCanvasInvocationFailure: PrepareCanvasInvocationArgs['formatCanvasInvocationFailure'];
   formatUpscaleMetadataFailure: SubmitResolvedInvocationDeps['formatUpscaleMetadataFailure'];
   getModels: () => readonly ModelConfig[] | undefined;
@@ -74,6 +80,7 @@ export const submitActiveInvocation = async (
   {
     commands,
     destinationOverride,
+    editRun,
     formatCanvasInvocationFailure,
     formatUpscaleMetadataFailure,
     getModels,
@@ -92,10 +99,15 @@ export const submitActiveInvocation = async (
     ...active,
     ...(destinationOverride ? { destination: destinationOverride } : {}),
     ...(sourceId ? { sourceId, sourceLocked: true } : {}),
-    ...(sourceId === 'video' ? { destination: 'gallery' as const } : {}),
+    ...(sourceId === 'video' || sourceId === 'instruct' ? { destination: 'gallery' as const } : {}),
   };
   const models = getModels();
-  const route = resolveInvocationRoute(snapshot.activeProject, sourceId ? 'dialog' : 'global', invocation, models);
+  const route = resolveInvocationRoute(
+    editRun ? withEditRun(snapshot.activeProject, editRun) : snapshot.activeProject,
+    sourceId ? 'dialog' : 'global',
+    invocation,
+    models
+  );
 
   if (!isInvocationRouteValid(route) || snapshot.backendConnection.status !== 'connected') {
     return;
@@ -107,6 +119,17 @@ export const submitActiveInvocation = async (
 
   if (!preparationLease) {
     return;
+  }
+
+  // Sent now, from this snapshot: the draft's mask is this step's, even if the draft lets it go while the step is
+  // prepared (pending boards, lookups and the graph chunk are awaited before the step exists). Composer Send, the
+  // Invoke button and its hotkey all pass here; Run again takes the node's own mask, which was sent before.
+  if (route.sourceId === 'instruct' && !editRun) {
+    const { mask } = normalizeInstructValues(getProjectWidgetValues(snapshot.activeProject, 'instruct'));
+
+    if (mask) {
+      commands.edit.forgetUnsentMask(snapshot.activeProject.id, mask.image_name);
+    }
   }
 
   onStarted?.();
@@ -126,6 +149,7 @@ export const submitActiveInvocation = async (
       prepareCanvasInvocation,
       ...(prepend ? { prepend } : {}),
       project: snapshot.activeProject,
+      ...(editRun ? { editRun } : {}),
       route,
       scopedDefaults: snapshot.scopedDefaults,
     });

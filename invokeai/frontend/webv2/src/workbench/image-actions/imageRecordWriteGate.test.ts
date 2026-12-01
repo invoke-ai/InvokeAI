@@ -3,10 +3,11 @@
  * opposite blind spot: a setting that changes the compiled graph but is not recorded, so recall cannot restore it.
  *
  * Every Generate setting is varied, one at a time, from each coverage fixture, from the Canvas modes of each base's
- * first shape, and from supplier switches (own components against a component source). Whenever the varied graph
- * differs from the baseline in what the run reads, the record must differ too. A setting that never reaches the graph
- * passes without a trace, so a second test holds every setting to changing some fixture graph unless it is listed as
- * graph-inert.
+ * first shape, from the Edit workspace (its families, masked and unmasked) and from supplier switches (own components
+ * against a component source). Edit reads a subset of the settings and takes its images as inputs; the rest never
+ * reach its graph. Whenever the varied graph differs from the baseline in what the run reads, the record must differ
+ * too. A setting that never reaches the graph passes without a trace, so a second test holds every setting to changing
+ * some fixture graph unless it is listed as graph-inert.
  */
 
 import type {
@@ -57,6 +58,10 @@ import {
   canvasRecordCases,
   canvasSettingsOf,
   compileCanvasRecordCase,
+  compileEditRecordCase,
+  editIssuesOf,
+  type EditRecordCase,
+  editRecordCases,
   type GenerateRecordCase,
   generateRecordCases,
   PROJECT_SETTINGS,
@@ -70,6 +75,8 @@ interface GateCase {
   label: string;
   /** Set for a Canvas case: its mode, frame and compile extras, which hold for every varied setting. */
   canvas?: CanvasRecordCase;
+  /** Set for an Edit case: its source, references and mask, which hold for every varied setting. */
+  edit?: EditRecordCase;
   model: GenerateModelConfig;
   settings: GenerateSettings;
 }
@@ -172,12 +179,17 @@ interface Drift {
 const compileCase = (
   model: GenerateModelConfig,
   settings: GenerateSettings,
-  canvas?: CanvasRecordCase
+  canvas?: CanvasRecordCase,
+  edit?: EditRecordCase
 ): Compiled | Drift | null => {
   const effective = canvas ? canvasSettingsOf(canvas, settings) : settings;
 
   // The Canvas compile refuses on the shared reasons and on its own; the first is the one it throws.
   const refused = (): boolean => {
+    if (edit) {
+      return editIssuesOf({ ...edit, model }, settings).length > 0;
+    }
+
     if (getGenerationValidationReasons(model, effective).length > 0) {
       return true;
     }
@@ -209,11 +221,19 @@ const compileCase = (
   };
 
   try {
-    const compiled = canvas
-      ? compileCanvasRecordCase({ ...canvas, model }, settings)
-      : compileGenerateGraph(effective, model, 'gallery', PROJECT_SETTINGS);
+    const compiled = edit
+      ? compileEditRecordCase({ ...edit, model }, settings)
+      : canvas
+        ? compileCanvasRecordCase({ ...canvas, model }, settings)
+        : compileGenerateGraph(effective, model, 'gallery', PROJECT_SETTINGS);
+    const record = clone(recordOf(compiled, effective));
 
-    return { graph: normalizeGraph(compiled.backendGraph), record: clone(recordOf(compiled, effective)) };
+    // The compiler mints the ids of the references it records; they say nothing about the run.
+    if (edit && Array.isArray(record.ref_images)) {
+      record.ref_images = record.ref_images.map((reference: Json, index) => ({ ...reference, id: `ref${index}` }));
+    }
+
+    return { graph: normalizeGraph(compiled.backendGraph), record };
   } catch (error) {
     return refused() ? null : { drift: error instanceof Error ? error.message : String(error) };
   }
@@ -571,9 +591,10 @@ const gateBaseOf = ({ model }: { model: GenerateModelConfig }): GateBase =>
   model.type === 'external_image_generator' ? 'external' : (model.base as GateBase);
 
 /** The shared record cases, built once on first use (not in a hook, so a filtered run pays only for what it runs). */
-let sharedCases: { canvas: CanvasRecordCase[]; generate: GenerateRecordCase[] } | undefined;
+let sharedCases: { canvas: CanvasRecordCase[]; edit: EditRecordCase[]; generate: GenerateRecordCase[] } | undefined;
 
-const shared = () => (sharedCases ??= { canvas: canvasRecordCases(), generate: generateRecordCases() });
+const shared = () =>
+  (sharedCases ??= { canvas: canvasRecordCases(), edit: editRecordCases(), generate: generateRecordCases() });
 
 /** The base's cases with its required components only, beside the shared ones: the shapes tuned, and the extras. */
 const baselineCases = (gateBase: GateBase): GateCase[] => [
@@ -620,6 +641,29 @@ const canvasCases = (gateBase: GateBase): GateCase[] => [
       settings: fixture.settings,
     })),
 ];
+
+/**
+ * The Edit workspace of each of the base's editing shapes, tuned and with its required components only, unmasked and
+ * masked (FLUX.3 with its box): the unmasked step is the plain graph, the masked one adds the composite and the record
+ * keys of the mask.
+ */
+const editCases = (gateBase: GateBase): GateCase[] =>
+  shared()
+    .edit.filter((fixture) => gateBaseOf(fixture) === gateBase)
+    .flatMap((fixture) => {
+      const required = satisfiedSettingsFor(fixture.base, fixture.shape);
+
+      return [
+        fixture,
+        ...[false, true].map((masked): EditRecordCase => ({
+          ...fixture,
+          label: `${fixture.label} (required components, ${masked ? 'masked' : 'unmasked'})`,
+          masked,
+          model: required.model,
+          settings: required.settings,
+        })),
+      ].map((edit): GateCase => ({ edit, label: edit.label, model: edit.model, settings: edit.settings }));
+    });
 
 /**
  * The supplier switch: the same model with its own encoders and VAE, and with a component source in their place. The
@@ -732,6 +776,7 @@ describe('image record write gate', () => {
     const cases = [
       ...baselineCases(gateBase),
       ...canvasCases(gateBase),
+      ...editCases(gateBase),
       ...pairs.flatMap(({ own, sourced }) => [own, sourced]),
     ];
 
@@ -787,8 +832,8 @@ describe('image record write gate', () => {
       return false;
     };
 
-    for (const { canvas, label, model, settings } of cases) {
-      const base = compileCase(model, settings, canvas);
+    for (const { canvas, edit, label, model, settings } of cases) {
+      const base = compileCase(model, settings, canvas, edit);
 
       if (!base || isDrift(base)) {
         failures.push(
@@ -803,7 +848,7 @@ describe('image record write gate', () => {
         );
 
         for (const value of candidates) {
-          const varied = compileCase(model, { ...settings, [setting]: value }, canvas);
+          const varied = compileCase(model, { ...settings, [setting]: value }, canvas, edit);
 
           if (isDrift(varied)) {
             failures.push(
@@ -824,8 +869,8 @@ describe('image record write gate', () => {
     }
 
     for (const { own, sourced } of pairs) {
-      const before = compileCase(own.model, own.settings, own.canvas) as Compiled;
-      const after = compileCase(sourced.model, sourced.settings, sourced.canvas) as Compiled;
+      const before = compileCase(own.model, own.settings, own.canvas, own.edit) as Compiled;
+      const after = compileCase(sourced.model, sourced.settings, sourced.canvas, sourced.edit) as Compiled;
 
       check(
         sourced.label,
@@ -895,8 +940,12 @@ const settingsChangingAGraph = (wanted: readonly Setting[]): Set<Setting> => {
       break;
     }
 
-    for (const { canvas, model, settings } of [...baselineCases(gateBase), ...canvasCases(gateBase)]) {
-      const base = compileCase(model, settings, canvas);
+    for (const { canvas, edit, model, settings } of [
+      ...baselineCases(gateBase),
+      ...canvasCases(gateBase),
+      ...editCases(gateBase),
+    ]) {
+      const base = compileCase(model, settings, canvas, edit);
 
       if (!base || isDrift(base)) {
         continue;
@@ -908,7 +957,7 @@ const settingsChangingAGraph = (wanted: readonly Setting[]): Set<Setting> => {
         );
 
         for (const value of candidates) {
-          const varied = compileCase(model, { ...settings, [setting]: value }, canvas);
+          const varied = compileCase(model, { ...settings, [setting]: value }, canvas, edit);
 
           if (varied && !isDrift(varied) && !areJsonValuesStructurallyEqual(base.graph, varied.graph)) {
             reaching.add(setting);
