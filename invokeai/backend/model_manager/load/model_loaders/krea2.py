@@ -2,6 +2,7 @@
 
 from abc import abstractmethod
 from collections.abc import Callable
+from logging import Logger
 from pathlib import Path
 from typing import Any, Generic, Optional, TypeVar
 
@@ -80,10 +81,12 @@ from invokeai.backend.quantization.int8_convrot import (
 from invokeai.backend.quantization.load_plan import reserve_for_load
 from invokeai.backend.quantization.nvfp4 import (
     WEIGHT_SCALE_2_SUFFIX,
+    NVFP4Payload,
     install_nvfp4_layers,
     pop_nvfp4_layers,
     predict_nvfp4_install_size,
 )
+from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
 from invokeai.backend.qwen3_vl.qwen3_vl_assets import (
     build_qwen3_vl_processor,
     load_bundled_qwen3_vl_config_dict,
@@ -189,7 +192,7 @@ def _remap_native_layer_paths(layer_names: Any) -> dict[str, str]:
     That assumes the module stores its parameter as ``weight``, which is true of every Linear and so
     of every nvfp4 layer, the one caller left -- and false of Krea-2's norms (``scale``) and
     modulation tables (``lin``). A caller that also has norms to place reads the conversion's own
-    ``key_map`` instead of probing it; see the fp8 branch of ``_load_from_singlefile``.
+    ``key_map`` instead of probing it; see ``_native_conversion``.
     """
     mapping: dict[str, str] = {}
     for name in layer_names:
@@ -315,6 +318,53 @@ def _convert_krea2_native_to_diffusers(sd: dict[str, Any], *, key_map: dict[str,
         if key_map is not None:
             key_map[key] = k
     return new_sd
+
+
+def _native_conversion(logger: Logger) -> KeyConversion:
+    """The native layout's conversion for `SingleFileCheckpoint.recover`, carrying the side channel across it.
+
+    `_convert_krea2_native_to_diffusers` renames `.weight` by substring and five keys by equality, so a `.comfy_quant`,
+    a `.scale_weight`, an input scale, or any scale on an equality-renamed key would stay at its old path while its
+    weight moves. The side channel is therefore detached, the state dict converted, and the side channel reattached
+    where the converter sent each module's weight: read from its key map rather than by probing it, because a native
+    norm stores its parameter as `scale` (`blocks.0.prenorm.scale` -> `transformer_blocks.0.norm1.weight`). Only a
+    destination ending in `.weight` names a module a scale can hang on: `blocks.0.mod.lin` became
+    `transformer_blocks.0.scale_shift_table`, whose stem is a real module that would take the scale, count it as
+    placed, and lose it. Left unmapped, it is reported instead. The header entries follow the same map.
+    """
+    path_map: dict[str, str] = {}
+
+    def state_dict(sd: dict[str, Any]) -> dict[str, Any]:
+        detached = detach_layer_sidechannel(sd)
+        key_map: dict[str, str] = {}
+        converted = _convert_krea2_native_to_diffusers(sd, key_map=key_map)
+        path_map.update(
+            {
+                native.rsplit(".", 1)[0]: diffusers[: -len(".weight")]
+                for native, diffusers in key_map.items()
+                if "." in native and diffusers.endswith(".weight")
+            }
+        )
+        orphaned = reattach_layer_sidechannel(converted, detached, path_map)
+        if orphaned:
+            # INFO, not DEBUG: a dropped scale leaves its weight off by 1/weight_scale with no other symptom, so the
+            # one line that mentions it must be visible by default.
+            logger.info(
+                f"Krea-2: dropped quantization side-channel for {len(orphaned)} module(s) with no "
+                f"diffusers counterpart (e.g. {orphaned[0]})."
+            )
+        return converted
+
+    def payloads(popped: dict[str, NVFP4Payload]) -> dict[str, NVFP4Payload]:
+        # The packed weights have left the dict, so no key map names them; the converter is probed per path instead.
+        paths = _remap_native_layer_paths(popped)
+        return {paths.get(path, path): payload for path, payload in popped.items()}
+
+    return KeyConversion(
+        state_dict=state_dict,
+        layers=lambda entries: {path_map.get(name, name): entry for name, entry in entries.items()},
+        payloads=payloads,
+    )
 
 
 # Default Krea2Transformer2DModel config (from the Krea-2-Turbo transformer/config.json). Used when
@@ -589,7 +639,7 @@ class Krea2CheckpointModel(ModelLoader):
             raise TypeError(f"Expected Main_Checkpoint_Krea2_Config, got {type(config).__name__}.")
         model_path = Path(config.path)
 
-        _keep, model_dtype = self._storage_format(config, SubModelType.Transformer)
+        keep_fp8, model_dtype = self._storage_format(config, SubModelType.Transformer)
 
         # Discard what the key conversion below would discard anyway, before anything is spent on
         # it: not even read. One repack quantizes `last.up` with a blockwise scale grid this decode does not
@@ -601,196 +651,75 @@ class Krea2CheckpointModel(ModelLoader):
         metadata = read_safetensors_metadata(model_path, self._logger)
         sd = CheckpointPrefix.detect(sd).strip(sd)
 
-        # Comfy's nvfp4 build names its layers in the header, natively. Take them out before either side-channel
-        # format below reads a scale: both pair every `weight_scale` with its weight, and the key conversion would
-        # rename the packed codes without their global scale. `install_nvfp4_layers` puts them back, packed, under
-        # their diffusers paths once the model exists. The key scheme is read once, here, for the layers and for
-        # both branches below.
+        # The header names its layers in the checkpoint's own scheme, prefix included: Comfy's nvfp4 build names every
+        # nvfp4 layer there, and the Starnodes converter writes its int4 and int8 builds with header entries alone.
         header_layers = strip_layer_path_prefix(parse_quantization_metadata(metadata))
-        native = _is_native_krea2_format(sd)
-        nvfp4_payloads = pop_nvfp4_layers(sd, header_layers=header_layers)
-        if nvfp4_payloads and native:
-            path_map = _remap_native_layer_paths(nvfp4_payloads)
-            nvfp4_payloads = {path_map.get(path, path): payload for path, payload in nvfp4_payloads.items()}
-
-        # Two ComfyUI side-channel formats reach this loader and a checkpoint carries one or the
-        # other, so the format is decided once here. `int8_tensorwise` has to be recognised before
-        # the key conversion below: that conversion renames `.weight` by substring and so carries a
-        # sibling `.weight_scale` along but NOT `.comfy_quant`, which would separate an int8 weight
-        # from the marker that says it is rotated. Taken down the fp8 path instead, such a weight
-        # would be scaled but never un-rotated -- a state dict that loads cleanly and generates
-        # noise.
-        # The packed int4 layouts are recognised here too, and from the header as well as per tensor: the
-        # Starnodes converter writes its int4 and int8 builds with the header entries alone.
-        int8_markers = extract_int8_convrot_markers(sd, accept_int4=True, header_layers=header_layers)
-
-        # Outside the branch on purpose -- see the helper, which explains why. Z-Image has always
-        # had this; Krea-2 did not, so an int8 weight whose marker was missing or unparseable was
-        # cast to the compute dtype as raw codes and loaded silently.
-        reject_unmarked_int8_weights(sd, int8_markers, "Krea-2", header_layers=header_layers)
-
-        if int8_markers:
-            sd = drop_unconsumed_quantization_sidecars(sd)
-            # Native/ComfyUI key naming → diffusers Krea2Transformer2DModel keys.
-            key_map: dict[str, str] = {}
-            if native:
-                sd = _convert_krea2_native_to_diffusers(sd, key_map=key_map)
-            quantized = resolve_quantized_module_paths(int8_markers, key_map)
-        else:
-            # Per-layer `.comfy_quant` markers are read first (they are popped out of `sd` here, before
-            # the key conversion). Checkpoints ship the flags in either the header or these markers;
-            # without both, a checkpoint using only the per-tensor form has its
-            # full_precision_matrix_mult layers silently multiplied in fp8. The header wins on the rare
-            # checkpoint carrying both. Header names carry the prefix that was just stripped off the
-            # state dict, so strip it from them too or they match nothing.
-            layer_hints = {**extract_comfy_quant_hints(sd), **header_layers}
-            if native:
-                # Take the quantization side channel out before renaming. The converter renames
-                # ".weight"-suffixed keys by substring and five more by whole-key equality, so a sibling
-                # ".scale_weight", ".input_scale", or any scale on one of the equality-renamed keys
-                # (e.g. `last.linear.weight_scale`) would be left behind at its old path while the
-                # weight moves — and then silently dropped, leaving the weight unscaled.
-                detached = detach_layer_sidechannel(sd)
-                key_map = {}
-                sd = _convert_krea2_native_to_diffusers(sd, key_map=key_map)
-                # The metadata and the detached scales still name layers natively; rename both the way
-                # the conversion just renamed their weights, or the scales are orphaned and the per-layer
-                # flags (notably full_precision_matrix_mult) match nothing. Read from what the converter
-                # did rather than inferred by probing it: a native norm stores its parameter as `scale`,
-                # so `blocks.0.prenorm.scale` became `transformer_blocks.0.norm1.weight`, and a probe of
-                # `blocks.0.prenorm.weight` matches no norm rule at all.
-                #
-                # Only a destination ending in `.weight` names a module a scale can hang on.
-                # `blocks.0.mod.lin` became `transformer_blocks.0.scale_shift_table`, whose stem is a real
-                # module; mapping it would reattach the scale there, count it as placed, and let
-                # extraction drop it in silence. Left unmapped, it is reported below instead.
-                path_map = {
-                    native.rsplit(".", 1)[0]: converted[: -len(".weight")]
-                    for native, converted in key_map.items()
-                    if "." in native and converted.endswith(".weight")
-                }
-                orphaned = reattach_layer_sidechannel(sd, detached, path_map)
-                if orphaned:
-                    # INFO, not DEBUG: a dropped scale leaves its weight off by 1/weight_scale with no
-                    # other symptom, so the one line that mentions it must be visible by default.
-                    self._logger.info(
-                        f"Krea-2: dropped quantization side-channel for {len(orphaned)} module(s) with no "
-                        f"diffusers counterpart (e.g. {orphaned[0]})."
-                    )
-                layer_hints = {path_map.get(name, name): hints for name, hints in layer_hints.items()}
-
-            # ComfyUI 'scaled fp8' checkpoints (fp8 weight + .weight_scale, optionally .input_scale).
-            fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
-            keep_fp8 = self._keep_fp8_weights(config, SubModelType.Transformer)
+        checkpoint = SingleFileCheckpoint.recover(
+            sd,
+            what="Krea-2",
+            header_layers=header_layers,
+            int8_in_header=True,
+            accept_int4=True,
+            nvfp4=True,
+            convert=_native_conversion(self._logger) if _is_native_krea2_format(sd) else None,
+        )
 
         with accelerate.init_empty_weights():
             model = Krea2Transformer2DModel(**KREA2_TRANSFORMER_CONFIG)
-        # Honor the model's own precision-sensitive list on every path below. Krea-2 declares `time_embed` and the
-        # `norm*` modules; `time_embed.linear_1/linear_2` are ordinary quantized Linears in a ComfyUI export, and a
-        # module that reads its own weight's dtype finds a quantized dtype on a module left quantized.
-        skip_patterns = _model_declared_skip_patterns(model)
         # A merged file's bundled submodels are not this model's: their dense weights fall to `strict=False` below,
-        # and their packed layers go the same way instead of naming no module. The rest are added to either
-        # reservation below as they will be held, since a reservation makes that much room rather than adding to one.
+        # and their packed layers go the same way instead of naming no module.
         modules = {name for name, _ in model.named_children()}
-        nvfp4_payloads = {path: payload for path, payload in nvfp4_payloads.items() if path.split(".", 1)[0] in modules}
-        nvfp4_bytes = predict_nvfp4_install_size(model, nvfp4_payloads, model_dtype, skip_patterns)
-        # The casts below round every float to `model_dtype` before `_keep_rms_norms_in_fp32` widens the norms, so
-        # hold back their stored copies or they arrive rounded (#10117). They are vectors; no reservation needed.
-        stored_norms = _stored_rms_norm_weights(model, sd, model_dtype)
+        checkpoint.nvfp4_payloads = {
+            path: payload for path, payload in checkpoint.nvfp4_payloads.items() if path.split(".", 1)[0] in modules
+        }
+        # The cast rounds every float to `model_dtype` before `_keep_rms_norms_in_fp32` widens the norms, so hold back
+        # their stored copies or they arrive rounded (#10117). They are vectors; no reservation needed.
+        stored_norms = _stored_rms_norm_weights(model, checkpoint.state_dict, model_dtype)
 
-        if int8_markers:
-            # A merged file's bundled submodels are in `sd` too -- this loader does not
-            # prefix-filter them out and never loads them -- so the scale check inside is the one
-            # that asks the model, not the dict.
-            quantized = install_int8_convrot_layers(
-                model,
-                sd,
-                quantized,
-                model_dtype,
-                architecture="Krea-2",
-                reserve=self._ram_cache.make_room,
-                skip_patterns=skip_patterns,
-                extra_reserved_bytes=nvfp4_bytes,
+        def load(state_dict: dict[str, Any]) -> None:
+            state_dict.update(stored_norms)
+            load_state_dict_ignoring_extras(
+                model, state_dict, source="Krea-2 single-file checkpoint", assign=True, allow_missing=True
             )
-            self._logger.info(
-                f"Krea-2: kept {len(quantized)} of {len(int8_markers)} layer(s) quantized "
-                f"({_int4_int8_split(quantized)}; dequantized per forward)"
-            )
-            # The fp8 reporting below is keyed on these; an int8 checkpoint keeps neither.
-            fp8_layers = {}
-            kept = 0
-        else:
-            # Reserve before anything below widens a weight -- the fold and the split both do, and
-            # reserving afterwards lets either peak land on a cache that was only ever sized for the
-            # file. `scaled_layers` is what keeps the prediction honest where the weights are kept:
-            # the split also widens layers whose scale layout `scaled_mm` cannot apply, and without
-            # the mapping the prediction would charge those 1 byte/element and arrive at 2. Where
-            # they are not kept the prediction charges every float at `model_dtype`, folded yet or
-            # not, so the number is the same on either side of the fold -- what changes is when the
-            # room exists.
-            reserve_for_load(
-                self._ram_cache.make_room,
-                sd,
-                model_dtype,
-                keep_fp8=keep_fp8,
-                model=model,
-                skip_patterns=skip_patterns,
-                fp8_layers=fp8_layers,
-                nvfp4_payloads=nvfp4_payloads,
-            )
+            _reject_incomplete_load(model, what="Krea-2 single-file checkpoint")
 
-            if fp8_layers and not keep_fp8:
-                # Neither consumer asked for them: keeping them quantized would halve VRAM but
-                # dequantize on every forward, so fold the scales into the weights.
-                dequantize_fp8_scaled(sd, fp8_layers, model_dtype)
-                fp8_layers = {}
-
-            # Scaled layers the cast would dequantize anyway (skip patterns, non-Linear weights) are
-            # folded by the split, with their scale applied. Left to `cast_state_dict` they would be
-            # cast *without* it and `attach_fp8_scales` would then skip them for no longer being fp8 —
-            # a weight silently off by 1/weight_scale. Krea-2's `time_embed.linear_1/linear_2` are
-            # ordinary quantized Linears in a ComfyUI export and match the model's `time_embed` pattern.
-            fp8_layers = split_fp8_scaled_layers(sd, fp8_layers, model_dtype, model=model, skip_patterns=skip_patterns)
-            # A checkpoint with raw fp8 weights (fp8 tensors and no weight_scale) yields no fp8_layers at
-            # all, but its weights are still usable on the tensor cores, so the same `keep_fp8` covers
-            # both kinds.
-            kept = cast_state_dict(
-                sd,
-                model_dtype,
-                keep_fp8=keep_fp8,
-                model=model,
-                skip_patterns=skip_patterns,
-            )
-
-        if nvfp4_payloads:
-            packed = install_nvfp4_layers(model, sd, nvfp4_payloads, model_dtype, skip_patterns)
-            self._logger.info(f"Krea-2: kept {packed} of {len(nvfp4_payloads)} nvfp4 layer(s) packed.")
-
-        sd.update(stored_norms)
-        load_state_dict_ignoring_extras(
-            model, sd, source="Krea-2 single-file checkpoint", assign=True, allow_missing=True
+        installed = checkpoint.install(
+            model,
+            model_dtype,
+            keep_fp8=keep_fp8,
+            reserve=self._ram_cache.make_room,
+            load=load,
+            logger=self._logger,
+            # Krea-2 declares `time_embed` and the `norm*` modules; `time_embed.linear_1/linear_2` are ordinary
+            # quantized Linears in a ComfyUI export, and a module that reads its own weight's dtype finds a
+            # quantized dtype on a module left quantized.
+            skip_patterns=_model_declared_skip_patterns(model),
         )
-        _reject_incomplete_load(model, what="Krea-2 single-file checkpoint")
-        # `assign=True` aliases every param to its `sd` tensor. Drop the dict's references before
-        # the FP8 cast, or each param's `model_dtype` original stays reachable while its fp8 copy is
-        # allocated, overshooting the `make_room()` reservation above by ~50%.
-        sd.clear()
 
-        if kept and not fp8_layers:
+        if installed.int8_marked:
+            self._logger.info(
+                f"Krea-2: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) quantized "
+                f"({_int4_int8_split(installed.int8_layers)}; dequantized per forward)"
+            )
+        if installed.nvfp4_marked:
+            self._logger.info(
+                f"Krea-2: kept {installed.nvfp4_packed} of {installed.nvfp4_marked} nvfp4 layer(s) packed."
+            )
+
+        if installed.fp8_kept and not installed.fp8_layers:
             # Raw fp8: no scales to attach, but say so — otherwise the tensor-core path is invisible,
             # and the only other fp8 log line (the scaled one below) never fires for this checkpoint.
             self._logger.info(
-                f"Krea-2: kept {kept} raw fp8 weight(s) quantized (no weight_scale in the checkpoint); "
+                f"Krea-2: kept {installed.fp8_kept} raw fp8 weight(s) quantized (no weight_scale in the checkpoint); "
                 "they will run on the fp8 tensor cores with unit scaling."
             )
 
+        fp8_layers = installed.fp8_layers
         if fp8_layers:
-            attached = attach_fp8_scales(model, fp8_layers)
             self._logger.info(
-                f"Krea-2: kept {attached} layer(s) in fp8 (scaled fp8 checkpoint, kept for {self._fp8_kept_reason()})"
+                f"Krea-2: kept {installed.fp8_attached} layer(s) in fp8 (scaled fp8 checkpoint, kept for "
+                f"{self._fp8_kept_reason()})"
             )
-            warn_on_unattached_scales(self._logger, "Krea-2", attached, fp8_layers)
             # Marked layers dequantize on every forward instead of using the tensor cores, which is
             # the single biggest lever on how much fp8_compute actually buys for a given checkpoint.
             # Surface it: otherwise "fp8_compute is on but barely faster" has no visible cause.
