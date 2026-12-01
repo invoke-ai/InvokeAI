@@ -319,7 +319,10 @@ export const isWorkflowCollectionItemValid = (template: FieldInputTemplate, item
 };
 
 /** Count rules first, then the first bad entry, so the message names one thing to fix. */
-const getCollectionInvalidReason = (template: FieldInputTemplate, items: readonly unknown[]): string | null => {
+export const getWorkflowCollectionInvalidReason = (
+  template: FieldInputTemplate,
+  items: readonly unknown[]
+): string | null => {
   const minItems = finiteNumberOrNull(template.minItems);
   const maxItems = finiteNumberOrNull(template.maxItems);
 
@@ -374,7 +377,7 @@ export const isWorkflowFieldValueValid = (template: FieldInputTemplate, value: u
       template.type.name === 'FloatField' ||
       template.type.name === 'ImageField')
   ) {
-    return Array.isArray(value) && getCollectionInvalidReason(template, value) === null;
+    return Array.isArray(value) && getWorkflowCollectionInvalidReason(template, value) === null;
   }
 
   switch (template.type.name) {
@@ -449,7 +452,7 @@ export interface WorkflowFieldIssue {
 }
 
 const MISSING_CONNECTION: WorkflowFieldIssue = { kind: 'missingConnection', reason: 'Required connection.' };
-const MISSING_VALUE: WorkflowFieldIssue = { kind: 'missingValue', reason: 'Required value.' };
+export const WORKFLOW_FIELD_MISSING_VALUE: WorkflowFieldIssue = { kind: 'missingValue', reason: 'Required value.' };
 
 const toInvalidValueIssue = (reason: string | null): WorkflowFieldIssue | null =>
   reason === null ? null : { kind: 'invalidValue', reason };
@@ -473,7 +476,7 @@ export const getWorkflowFieldIssue = ({
 
   // An editable list reports which count or entry rule it breaks; the generic reasons cannot say.
   if (template.type.cardinality === 'COLLECTION' && Array.isArray(value) && isDirectInputField(template)) {
-    return toInvalidValueIssue(getCollectionInvalidReason(template, value));
+    return toInvalidValueIssue(getWorkflowCollectionInvalidReason(template, value));
   }
 
   if (template.type.name === 'LoRAField' && isDirectInputField(template) && !isEmptyOptionalValue(value)) {
@@ -508,7 +511,7 @@ export const getWorkflowFieldIssue = ({
     return MISSING_CONNECTION;
   }
 
-  return isEmptyOptionalValue(value) ? MISSING_VALUE : toInvalidValueIssue('Invalid value.');
+  return isEmptyOptionalValue(value) ? WORKFLOW_FIELD_MISSING_VALUE : toInvalidValueIssue('Invalid value.');
 };
 
 export const getWorkflowFieldInvalidReason = (field: Parameters<typeof getWorkflowFieldIssue>[0]): string | null =>

@@ -5,6 +5,7 @@ export * from './core/document';
 export * from './core/forLoops';
 export * from './core/formFieldSettings';
 export * from './core/fields';
+export * from './core/fieldState';
 export * from './core/graphIndex';
 export * from './core/inputTemplates';
 export * from './core/outputFields';

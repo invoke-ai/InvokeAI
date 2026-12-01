@@ -243,6 +243,7 @@ const WORKBENCH_RUNTIME_SHARED_MODULES = [
   '/features/video/core/widgetValues.ts',
   '/features/video/ui/VideoUiContext.tsx',
   '/features/workflow/core/buildGraph.ts',
+  '/features/workflow/core/fieldState.ts',
   '/features/workflow/core/formFieldSettings.ts',
   '/platform/react/useDebouncedValue.ts',
 ] as const;
