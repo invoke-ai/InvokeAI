@@ -2728,9 +2728,9 @@ _EDIT_TOKEN_RE = re.compile(r"(?:^|[^a-z0-9])edit(?:[^a-z0-9]|$)")
 def _infer_qwen_image_variant(sd: dict[str | int, Any], path: Path) -> QwenImageVariantType:
     """Infer Qwen Image variant from state dict marker or filename heuristic.
 
-    Edit-variant models include an `__index_timestep_zero__` tensor used by the
-    `zero_cond_t` dual-modulation path. Falls back to a filename "edit" token check
-    for converters that don't emit the marker.
+    The `__index_timestep_zero__` tensor marks Qwen-Image-Edit-2511, the one Edit build with the `zero_cond_t`
+    dual-modulation path, so it implies the Edit variant. The older Edit builds (2508, 2509) carry no marker and
+    are recognized by an "edit" token in the filename.
     """
     marker = "__index_timestep_zero__"
     if marker in sd or any(isinstance(k, str) and _strip_comfyui_key_prefix(k) == marker for k in sd):

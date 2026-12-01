@@ -19,7 +19,7 @@ from invokeai.backend.model_manager.configs.main import Main_Checkpoint_QwenImag
 from invokeai.backend.model_manager.load import load_default
 from invokeai.backend.model_manager.load.model_loaders import qwen_image
 from invokeai.backend.model_manager.load.model_loaders.qwen_image import QwenImageCheckpointModel
-from invokeai.backend.model_manager.taxonomy import SubModelType
+from invokeai.backend.model_manager.taxonomy import QwenImageVariantType, SubModelType
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
 from tests.fixtures.loader_seams import Seam, SeamRun, assert_fp8_storage_declined, logged_info, prepare
@@ -49,8 +49,9 @@ class _TinyQwenImageTransformer(torch.nn.Module):
 
     _skip_layerwise_casting_patterns = ["pos_embed", "norm"]
 
-    def __init__(self, **_kwargs) -> None:
+    def __init__(self, **kwargs) -> None:
         super().__init__()
+        self.init_kwargs = kwargs
         block = torch.nn.Module()
         block.attn = torch.nn.Module()
         block.attn.to_q = torch.nn.Linear(64, 128)
@@ -127,7 +128,10 @@ def _run(
     checkpoint = tmp_path / "qwen_image_edit_2511_int8_convrot.safetensors"
     checkpoint.touch()
     config = Main_Checkpoint_QwenImage_Config.model_construct(
-        path=str(checkpoint), name="qwen_image_int8", default_settings=SimpleNamespace(fp8_storage=fp8_storage)
+        path=str(checkpoint),
+        name="qwen_image_int8",
+        variant=QwenImageVariantType.Edit,
+        default_settings=SimpleNamespace(fp8_storage=fp8_storage),
     )
     metadata = None if header is None else {"_quantization_metadata": json.dumps({"layers": header})}
     run = prepare(
@@ -172,6 +176,19 @@ def test_the_released_builds_decode_to_the_weights_their_codes_stand_for(monkeyp
     assert all(model.get_submodule(path).convrot is rotated for path in expected)
     assert not isinstance(model.img_in, Int8ConvrotLinear)
     assert model.img_in.weight.dtype is COMPUTE_DTYPE
+
+
+@pytest.mark.parametrize("marked", [True, False], ids=["edit-2511", "edit-2509"])
+def test_only_a_build_with_the_index_timestep_zero_marker_gets_zero_cond_t(monkeypatch, tmp_path, marked) -> None:
+    """2511 carries the empty marker through the int8 extraction; 2508 and 2509 take reference patches without it."""
+    state_dict, _ = _state_dict()
+    if not marked:
+        del state_dict["__index_timestep_zero__"]
+
+    model, run = _load(monkeypatch, tmp_path, state_dict)
+
+    assert model.init_kwargs["zero_cond_t"] is marked
+    assert any("runs as Qwen-Image-Edit 2508/2509" in line for line in logged_info(run.loader._logger)) is not marked
 
 
 @pytest.mark.parametrize("rotated", [True, False], ids=["rotated", "unrotated"])

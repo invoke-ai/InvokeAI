@@ -6,6 +6,7 @@ so a regression like the transformers-5.x one (where `_checkpoint_conversion_map
 the user's first load. The mapping now lives in the loader, since transformers 5.10 removed it.
 """
 
+import pytest
 import torch
 
 from invokeai.backend.model_manager.load.model_loaders.qwen_image import (
@@ -92,7 +93,7 @@ class TestBuildQwenImageTransformerConfig:
             "transformer_blocks.5.img_mod.1.weight": torch.empty(1),
         }
 
-        cfg = _build_qwen_image_transformer_config(sd, is_edit=False)
+        cfg = _build_qwen_image_transformer_config(sd)
 
         assert cfg["num_layers"] == 6  # max block index (5) + 1
         assert cfg["in_channels"] == 64
@@ -100,5 +101,19 @@ class TestBuildQwenImageTransformerConfig:
         assert cfg["joint_attention_dim"] == 3584
 
     def test_empty_state_dict_falls_back_to_defaults(self):
-        cfg = _build_qwen_image_transformer_config({}, is_edit=False)
+        cfg = _build_qwen_image_transformer_config({})
         assert cfg["num_layers"] == 60
+
+    @pytest.mark.parametrize(
+        ("keys", "expected"),
+        [
+            # Qwen-Image-Edit-2511 carries the empty marker; 2508 and 2509 do not and were trained without zero_cond_t.
+            (["__index_timestep_zero__"], True),
+            ([], False),
+        ],
+        ids=["edit-2511-marker", "no-marker"],
+    )
+    def test_zero_cond_t_follows_the_index_timestep_zero_marker(self, keys, expected):
+        sd = {"img_in.weight": torch.empty(3072, 64), **{key: torch.empty(0) for key in keys}}
+
+        assert _build_qwen_image_transformer_config(sd)["zero_cond_t"] is expected
