@@ -3232,11 +3232,11 @@ class ModelCache:
                 # handling of model patches (e.g. LoRA).
                 continue
             if integrated_cuda:
-                has_live_handles = bool(cache_entry.live_handles)
-                if has_live_handles and cache_entry.cached_model.get_cpu_state_dict() is not None:
-                    # A live handle keeps the record usable after eviction. When the cache already owns a
-                    # complete CPU shadow, unload the device weights in place instead of detaching the record:
-                    # materializing another shadow would be wasteful, and detaching would leave the handle's
+                if cache_entry.cached_model.get_cpu_state_dict() is not None:
+                    # The cache already owns a complete CPU shadow, so the device copy is redundant:
+                    # unload the device weights in place and keep the entry cached, live handles or
+                    # not - a drop would force a rebuild from disk for weights the cache still holds.
+                    # For a record with live handles, detaching would additionally leave the handle's
                     # device weights resident while reporting zero bytes freed.
                     epoch = TorchDevice.release_epoch()
                     cache_entry_bytes_freed = self._move_model_to_ram(cache_entry, vram_bytes_shortfall)
@@ -3256,7 +3256,10 @@ class ModelCache:
                                 vram_bytes_refused += cache_entry_bytes_freed
                     vram_bytes_freed += cache_entry_bytes_freed
                     continue
-                # Drop unowned UMA entries directly: moving them to CPU would materialize a second copy first.
+                # No RAM copy: moving it to CPU would materialize a second copy first, so drop the entry.
+                # A live handle keeps the record usable, and keeps the handle's own device weights alive
+                # after the drop - which is why they count as freed only when there is no handle.
+                has_live_handles = bool(cache_entry.live_handles)
                 epoch = TorchDevice.release_epoch()
                 cache_entry_bytes_freed = 0 if has_live_handles else cache_entry.cached_model.cur_vram_bytes()
                 self._delete_cache_entry(cache_entry)

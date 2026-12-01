@@ -670,6 +670,33 @@ def test_integrated_cuda_pressure_offloads_live_handle_with_cpu_shadow(mock_logg
         cache.shutdown()
 
 
+def test_integrated_cuda_pressure_offloads_idle_entry_with_cpu_shadow(mock_logger: MagicMock):
+    """An idle entry whose cache already owns a complete CPU shadow is fully redundant on the
+    device: unload its weights in place and keep the entry cached, as main did. Dropping it forces
+    a rebuild from disk even though the cache still holds every weight."""
+    cache = _make_cuda_cache(mock_logger, keep_ram_copy=True)
+    try:
+        with _patch_integrated_cuda():
+            cache.put("idle", DummyModule())
+            entry = _entry(cache, "idle")
+            entry.awaiting_first_use = False
+            assert not entry.live_handles
+            assert entry.cached_model.get_cpu_state_dict() is not None
+            size = entry.cached_model.total_bytes()
+            entry.cached_model._is_in_vram = True
+
+            with patch.object(TorchDevice, "empty_cache", return_value=EmptyCacheOutcome.RAN):
+                freed = cache._offload_unlocked_models(size, vram_available_fn=lambda: 0)
+
+        assert "idle" in cache._cached_models
+        assert not entry.detached
+        assert entry.cached_model.cur_vram_bytes() == 0
+        assert entry.cached_model.get_cpu_state_dict() is not None
+        assert freed == size
+    finally:
+        cache.shutdown()
+
+
 def test_integrated_cuda_attached_handle_work_does_not_pin_evicted_model(mock_logger: MagicMock):
     """Dropping a handle on an attached record needs no deferred release work."""
     cache = _make_cuda_cache(mock_logger, keep_ram_copy=False)
