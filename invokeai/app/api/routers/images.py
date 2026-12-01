@@ -638,8 +638,13 @@ def delete_uncategorized_images(
     """Deletes all uncategorized images owned by the current user (or all if admin)"""
     assert_image_move_maintenance_inactive()
 
+    # Scoped to the caller's own images, the only ones Delete allows a non-admin, so the partition below does not
+    # authorize every other account's uncategorized images just to drop them. It stays the authorization gate.
     image_names = ApiDependencies.invoker.services.board_images.get_all_board_image_names_for_board(
-        board_id="none", categories=None, is_intermediate=None
+        board_id="none",
+        categories=None,
+        is_intermediate=None,
+        user_id=None if current_user.is_admin else current_user.user_id,
     )
 
     names = partition_image_action(image_names, current_user, ItemAction.Delete)

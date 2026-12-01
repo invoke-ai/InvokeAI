@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, create_autospec
 
 import pytest
 from fastapi import BackgroundTasks, status
@@ -17,6 +17,7 @@ from invokeai.app.services.auth.token_service import TokenData
 from invokeai.app.services.image_files.image_files_common import ImageFileNotFoundException
 from invokeai.app.services.image_records.image_records_common import ImageNamesResult, ImageRecordNotFoundException
 from invokeai.app.services.images.images_common import ImageDTO
+from invokeai.app.services.images.images_default import ImageService
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.errors import LockTimeoutError
@@ -536,9 +537,9 @@ def test_delete_image_db_failure_is_reported_and_restores_files(
 def prepare_image_batch_test(monkeypatch: Any, mock_invoker: Invoker) -> MagicMock:
     """Wires the image router to a MagicMock image service with maintenance inactive.
 
-    Returns the mock service so tests can script per-name update outcomes.
+    Returns the mock service so tests can script outcomes; it is autospecced, so calls must match real signatures.
     """
-    images_service = MagicMock()
+    images_service = create_autospec(ImageService, instance=True)
     monkeypatch.setattr(mock_invoker.services, "images", images_service)
     mock_invoker.services.image_moves = MagicMock()
     mock_invoker.services.image_moves.is_maintenance_active.return_value = False
@@ -632,6 +633,8 @@ def test_delete_acts_only_on_authorized_names_and_maps_the_outcome(
         response = client.post("/api/v1/images/delete", json={"image_names": [*names, "ok.png"]})
     else:
         response = client.delete("/api/v1/images/uncategorized")
+        # Listed for the caller only: Delete allows a non-admin nothing else.
+        assert board_images.get_all_board_image_names_for_board.call_args.kwargs["user_id"] == "request-user"
 
     assert response.status_code == 200
     images_service.delete_many.assert_called_once_with(["ok.png", "broken.png", "vanished.png"])
@@ -640,6 +643,24 @@ def test_delete_acts_only_on_authorized_names_and_maps_the_outcome(
         "failed_images": ["broken.png", "undecided.png"],
         "affected_boards": ["board-1"],
     }
+
+
+def test_uncategorized_delete_lists_every_account_for_an_admin(
+    monkeypatch: Any, mock_invoker: Invoker, client: TestClient
+) -> None:
+    images_service = prepare_image_batch_test(monkeypatch, mock_invoker)
+    board_images = MagicMock()
+    board_images.get_all_board_image_names_for_board.return_value = ["theirs.png"]
+    monkeypatch.setattr(mock_invoker.services, "board_images", board_images)
+    images_service.delete_many.return_value = MediaBatchOutcome(
+        done=["theirs.png"], vanished=[], failed=[], affected_boards=["none"]
+    )
+
+    response = client.delete("/api/v1/images/uncategorized")
+
+    assert response.status_code == 200
+    assert board_images.get_all_board_image_names_for_board.call_args.kwargs["user_id"] is None
+    images_service.delete_many.assert_called_once_with(["theirs.png"])
 
 
 @pytest.mark.parametrize("route", ["delete", "star", "unstar"])
