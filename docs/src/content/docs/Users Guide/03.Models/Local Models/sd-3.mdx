@@ -125,7 +125,8 @@ shifted steps below it, so a low strength runs fewer steps than the step count. 
 A per-step CFG list has one value per step (Steps). Image-to-image and split chains use the part of the list for the
 steps they run; a list with exactly as many values as steps that run is used as given. A list sized for the linear schedule
 SD3 ran before it was shifted (image-to-image ran more steps then) is mapped by noise level: each step takes the value
-of the earlier step covering the noise level it starts at. Other lengths are rejected.
+of the earlier step covering the noise level it starts at. This also applies when that length equals the number of
+steps that run. Other lengths are rejected.
 
 - **CFG Scale** applies true classifier-free guidance. The SD3.5 Large model card's example is about
   **28 steps at CFG 3.5**. Large gets Medium's defaults, so use that as a starting point when you
