@@ -118,7 +118,7 @@ def test_offload_runs_under_the_cache_lock(gpu_accounting_cache: ModelCache):
     _put(cache, "resident", 40 * MB)
     owned: list[bool] = []
 
-    def offload(vram_bytes_required, working_mem_bytes=None, vram_available_fn=None):
+    def offload(vram_bytes_required, working_mem_bytes=None, vram_available_fn=None, **_kwargs):
         owned.append(cache._lock._is_owned())
         return 0
 

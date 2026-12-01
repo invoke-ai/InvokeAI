@@ -121,6 +121,13 @@ def _make_cuda_cache(
         )
 
 
+def _ignore_device_counters(cache: ModelCache) -> None:
+    """Answer the CUDA allocator counters with zero, as a CPU-only build does. A test that sits on an
+    exact budget boundary would otherwise depend on what earlier tests left in a real GPU's allocator."""
+    cache._get_vram_in_use = lambda: 0  # type: ignore[method-assign]
+    cache._get_reclaimable_allocator_bytes = lambda: 0  # type: ignore[method-assign]
+
+
 def _logged_messages(logger: MagicMock) -> list[str]:
     """Every string the cache logged.
 
@@ -250,6 +257,7 @@ def test_integrated_cuda_min_weights_refusal_names_the_working_memory_holdback(
     and the refusal has to name both figures or the user hunts for memory they still have. The
     holdback is the one this lock applied: a request above `device_working_mem_gb` is priced as asked."""
     cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, working_mem_gb=3.0)
+    _ignore_device_counters(cache)
     try:
         with (
             _patch_integrated_cuda(),
@@ -585,15 +593,17 @@ def test_integrated_cuda_refusal_names_the_vram_cache_cap_when_it_binds(mock_log
         cache.shutdown()
 
 
-def test_integrated_cuda_refusal_leaves_out_a_vram_cache_cap_that_does_not_bind(mock_logger: MagicMock):
+@pytest.mark.parametrize("drift", [4096, -4096], ids=["rising", "falling"])
+def test_integrated_cuda_refusal_leaves_out_a_vram_cache_cap_that_does_not_bind(mock_logger: MagicMock, drift: int):
     """A 64GB cap on a host with 2GB free limits nothing: free RAM is what is short, so the refusal
     says to free RAM and does not point the user at a setting that would change nothing. Free RAM
-    moves between reads (here by a page each time), and that must not make the cap look binding."""
+    moves between reads (here by a page each time, either way), and that must not make the cap look
+    binding."""
     cache = _make_cuda_cache(mock_logger, max_vram_cache_size_gb=64.0)
     try:
         with (
             _patch_integrated_cuda(),
-            patch.object(model_cache_module, "_host_memory_available", side_effect=itertools.count(2 * GB, 4096)),
+            patch.object(model_cache_module, "_host_memory_available", side_effect=itertools.count(2 * GB, drift)),
         ):
             cache.put("m", DummyModule())
             with pytest.raises(torch.OutOfMemoryError) as refusal:
@@ -606,15 +616,39 @@ def test_integrated_cuda_refusal_leaves_out_a_vram_cache_cap_that_does_not_bind(
         cache.shutdown()
 
 
-def test_integrated_xpu_refusal_names_a_set_vram_cache_cap(mock_logger: MagicMock):
+def test_integrated_cuda_refusal_names_the_bytes_already_on_the_device_under_a_binding_cap(mock_logger: MagicMock):
+    """What the cache already holds on the device counts against `max_cache_vram_gb`. Without that
+    figure the sentence does not add up: a 4GB cap less 1GB of working memory reads as 3GB of room
+    when 1GB of locked models leaves 2GB."""
+    cache = _make_cuda_cache(mock_logger, max_vram_cache_size_gb=4.0)
+    try:
+        with (
+            _patch_integrated_cuda(),
+            patch.object(model_cache_module, "_host_memory_available", return_value=30 * GB),
+            patch.object(cache, "_get_vram_in_use", return_value=1 * GB),
+        ):
+            cache.put("m", DummyModule())
+            with pytest.raises(
+                torch.OutOfMemoryError,
+                match=r"to 4096\.00MB, of which 1024\.00MB is already in use on the device\. ",
+            ):
+                cache._move_model_to_vram(_entry(cache, "m"), vram_available=0)
+    finally:
+        cache.shutdown()
+
+
+@pytest.mark.parametrize("sampler_fails", [False, True])
+def test_integrated_xpu_refusal_names_a_set_vram_cache_cap(mock_logger: MagicMock, sampler_fails: bool):
     """Off integrated CUDA a set `max_cache_vram_gb` is the whole budget, whatever RAM is free, so
-    a refusal there always names it: freeing RAM cannot change the outcome."""
+    a refusal there always names it: freeing RAM cannot change the outcome. That holds when the
+    host figure cannot be sampled for the message, since the budget never read it."""
     cache = _make_cache("xpu:0", mock_logger)
     cache._max_vram_cache_size_gb = 1.0
+    sampler = {"side_effect": OSError("sample failed")} if sampler_fails else {"return_value": 30 * GB}
     try:
         with (
             _patch_integrated(True),
-            patch.object(model_cache_module, "_host_memory_available", return_value=30 * GB),
+            patch.object(model_cache_module, "_host_memory_available", **sampler),
         ):
             cache.put("m", DummyModule())
             with pytest.raises(torch.OutOfMemoryError) as refusal:
@@ -623,6 +657,39 @@ def test_integrated_xpu_refusal_names_a_set_vram_cache_cap(mock_logger: MagicMoc
         message = str(refusal.value)
         assert "`max_cache_vram_gb` limits the cache, working memory included, to 1024.00MB" in message
         assert "Raise or unset `max_cache_vram_gb`" in message
+    finally:
+        cache.shutdown()
+
+
+class _ModuleWithRequiredBuffer(torch.nn.Module):
+    """About 4MB of weights, with a root buffer that has to be on the device before the model can run."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.linear = torch.nn.Linear(1024, 1024)
+        self.register_buffer("scale", torch.ones(64))
+
+
+def test_integrated_cuda_min_weights_refusal_counts_the_streaming_reserve_as_held_back(mock_logger: MagicMock):
+    """A model that will run partially loaded with async streaming has its in-flight copies planned
+    for on top of the working memory. When that reserve is what leaves no room for the minimum
+    weights, the refusal's held-back figure includes it, so it adds up to the free figure."""
+    cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, working_mem_gb=3.0)
+    _ignore_device_counters(cache)
+    try:
+        with (
+            _patch_integrated_cuda(),
+            patch.object(model_cache_module, "_host_memory_available", return_value=3 * GB + 2 * 2**20),
+        ):
+            cache.put("m", _ModuleWithRequiredBuffer())
+            entry = _entry(cache, "m")
+            entry.cached_model.weight_streaming_reserve_bytes = lambda: 2 * 2**20  # type: ignore[method-assign]
+
+            with pytest.raises(
+                torch.OutOfMemoryError,
+                match=r"only 0\.00MB is usable: 3074\.00MB of host memory is free, with 3074\.00MB held back",
+            ):
+                cache.lock(entry, None)
     finally:
         cache.shutdown()
 
@@ -965,6 +1032,9 @@ def test_integrated_cuda_pressure_unloads_what_is_left_on_the_device_before_drop
 
         assert set(cache._cached_models) == {"idle", "smaller"}
         assert on_device["bytes"] == 0
+        # The first stage asks for the shortfall and no more; the rest goes only once that proved too little.
+        asked_of_idle = [call.args[1] for call in cache._move_model_to_ram.call_args_list if call.args[0] is entry]
+        assert asked_of_idle == [request, size - request]
     finally:
         cache.shutdown()
 
@@ -995,6 +1065,7 @@ def test_integrated_cuda_pressure_keeps_idle_ram_copies_when_only_the_vram_cap_i
     """`max_cache_vram_gb` counts device bytes, which a RAM copy does not hold. With the pool roomy
     and the cap the only thing short, dropping idle RAM copies would empty the cache for nothing."""
     cache = _make_cuda_cache(mock_logger, keep_ram_copy=True, max_vram_cache_size_gb=2.0)
+    _ignore_device_counters(cache)
     try:
         with (
             _patch_integrated_cuda(),
@@ -1013,13 +1084,18 @@ def test_integrated_cuda_pressure_keeps_idle_ram_copies_when_only_the_vram_cap_i
         cache.shutdown()
 
 
+@pytest.mark.parametrize(("all_or_nothing", "survivors"), [(False, 1), (True, 2)])
 def test_integrated_cuda_pressure_under_a_vram_cap_drops_ram_copies_only_while_the_pool_is_short(
-    mock_logger: MagicMock,
+    mock_logger: MagicMock, all_or_nothing: bool, survivors: int
 ):
     """Under `max_cache_vram_gb` the budget is the smaller of the cap's room and the pool's. A request
     beyond the cap can never be met, but while the pool is the smaller of the two a dropped RAM copy
-    still raises the budget; once the pool has caught up with the cap, the rest stay cached."""
+    still raises the budget; once the pool has caught up with the cap, the rest stay cached. A
+    caller that needs the whole request gains nothing from a larger budget it still cannot use, so
+    for it nothing is dropped."""
     cache = _make_cuda_cache(mock_logger, keep_ram_copy=True, max_vram_cache_size_gb=2.0)
+    _ignore_device_counters(cache)
+    working_mem = 3 * GB // 2
     try:
         with _patch_integrated_cuda():
             first = _idle_entry_with_ram_copy(cache, "first", on_device=False)
@@ -1027,7 +1103,8 @@ def test_integrated_cuda_pressure_under_a_vram_cap_drops_ram_copies_only_while_t
             size = first.cached_model.total_bytes()
             del first
 
-            # 1GB of the 2GB cap is working memory, so the cap leaves 1GB. The pool is one RAM copy short of that.
+            # This request's working memory (above the 1GB default) takes 1.5GB of the 2GB cap, so the cap leaves
+            # 0.5GB. The pool is one RAM copy short of that.
             def host_free() -> int:
                 return 2 * GB - size * (len(cache._cached_models) - 1)
 
@@ -1035,9 +1112,10 @@ def test_integrated_cuda_pressure_under_a_vram_cap_drops_ram_copies_only_while_t
                 patch.object(model_cache_module, "_host_memory_available", side_effect=host_free),
                 patch.object(TorchDevice, "empty_cache", return_value=EmptyCacheOutcome.RAN),
             ):
-                cache._offload_unlocked_models(4 * GB)
+                # Just beyond the cap's room, and within what the pool would hold with both copies dropped.
+                cache._offload_unlocked_models(GB // 2 + size // 2, working_mem, all_or_nothing=all_or_nothing)
 
-        assert len(cache._cached_models) == 1
+        assert len(cache._cached_models) == survivors
     finally:
         cache.shutdown()
 
@@ -1759,6 +1837,128 @@ def test_cuda_device_allocation_lock_scope_matches_memory_topology(monkeypatch, 
             second_device_thread.join(timeout=5)
     assert not second_device_thread.is_alive()
     assert acquired.is_set()
+
+
+@contextmanager
+def _one_pool_with_an_idle_model(cache: ModelCache, idle_size: int):
+    """Host memory as a lock sees it: the working-memory reserve and nothing more, until the idle
+    model is dropped and its RAM copy comes back."""
+
+    def host_free() -> int:
+        return 1 * GB + (0 if "idle" in cache._cached_models else idle_size)
+
+    with (
+        patch.object(model_cache_module, "_host_memory_available", side_effect=host_free),
+        patch.object(TorchDevice, "empty_cache", return_value=EmptyCacheOutcome.RAN),
+    ):
+        yield
+
+
+def test_integrated_cuda_lock_drops_an_idle_ram_copy_to_fit_a_model_that_loads_in_full(mock_logger: MagicMock):
+    """A model that loads in full is refused unless all of it fits. When the idle model's RAM copy
+    is what stands in the way, the idle model is dropped and the lock goes ahead."""
+    cache = _make_cuda_cache(mock_logger, keep_ram_copy=True)
+    _ignore_device_counters(cache)
+    try:
+        with _patch_integrated_cuda():
+            idle = _idle_entry_with_ram_copy(cache, "idle", on_device=False, model=torch.nn.Linear(256, 256))
+            cache.put("target", DummyModule())
+            target = _entry(cache, "target")
+            idle_size = idle.cached_model.total_bytes()
+            assert target.cached_model.total_bytes() <= idle_size
+            del idle
+
+            with (
+                _one_pool_with_an_idle_model(cache, idle_size),
+                patch.object(cache, "_move_model_to_vram", return_value=(0, False)) as move,
+                patch.object(cache, "_release_allocator_blocks_for_reserve"),
+            ):
+                assert cache.lock(target, None)
+                cache.unlock(target)
+
+        assert set(cache._cached_models) == {"target"}
+        # The move was offered a budget the whole model fits in.
+        assert move.call_args.args[1] >= target.cached_model.total_bytes()
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_lock_keeps_idle_ram_copies_when_dropping_them_cannot_fit_the_model(mock_logger: MagicMock):
+    """Dropping every idle RAM copy would still leave a model that loads in full short, so the lock
+    is refused either way. The idle models stay cached: emptying the cache first would cost every
+    later load a read from disk and buy nothing."""
+    cache = _make_cuda_cache(mock_logger, keep_ram_copy=True)
+    _ignore_device_counters(cache)
+    try:
+        with _patch_integrated_cuda():
+            idle = _idle_entry_with_ram_copy(cache, "idle", on_device=False)
+            cache.put("target", torch.nn.Linear(256, 256))
+            target = _entry(cache, "target")
+            idle_size = idle.cached_model.total_bytes()
+            assert target.cached_model.total_bytes() > idle_size
+
+            with _one_pool_with_an_idle_model(cache, idle_size):
+                with pytest.raises(torch.OutOfMemoryError, match="shares memory with the CPU"):
+                    cache.lock(target, None)
+
+        assert cache._cached_models.get("idle") is idle
+        assert cache._cached_models.get("target") is target
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_partial_load_lock_drops_idle_ram_copies_even_when_it_cannot_load_in_full(
+    mock_logger: MagicMock,
+):
+    """A model that can run partially loaded uses whatever room there is, so its lock frees all it
+    can, idle RAM copies included, when the whole model does not fit."""
+    cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, keep_ram_copy=True)
+    _ignore_device_counters(cache)
+    try:
+        with _patch_integrated_cuda():
+            idle = _idle_entry_with_ram_copy(cache, "idle", on_device=False)
+            # A child layer can stay off the device while the model runs; a bare layer could not.
+            cache.put("target", torch.nn.Sequential(torch.nn.Linear(256, 256)))
+            target = _entry(cache, "target")
+            assert isinstance(target.cached_model, CachedModelWithPartialLoad)
+            idle_size = idle.cached_model.total_bytes()
+            assert target.cached_model.total_bytes() > idle_size
+            del idle
+
+            with (
+                _one_pool_with_an_idle_model(cache, idle_size),
+                patch.object(cache, "_move_model_to_vram", return_value=(0, False)) as move,
+                patch.object(cache, "_release_allocator_blocks_for_reserve"),
+            ):
+                cache.lock(target, None)
+                cache.unlock(target)
+
+        assert set(cache._cached_models) == {"target"}
+        assert move.call_args.args[1] == idle_size
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_out_of_cache_room_keeps_idle_ram_copies_it_cannot_use(mock_logger: MagicMock):
+    """`make_room_in_vram` serves a load the caller makes only if the whole request is met. A request
+    beyond what the idle RAM copies hold leaves them cached and reports the room there is."""
+    cache = _make_cuda_cache(mock_logger, keep_ram_copy=True)
+    _ignore_device_counters(cache)
+    try:
+        with _patch_integrated_cuda():
+            idle = _idle_entry_with_ram_copy(cache, "idle", on_device=False)
+            idle_size = idle.cached_model.total_bytes()
+
+            with _one_pool_with_an_idle_model(cache, idle_size):
+                assert cache.make_room_in_vram(2 * idle_size) == 0
+                assert cache._cached_models.get("idle") is idle
+                # A request the copy covers is served by dropping it.
+                del idle
+                assert cache.make_room_in_vram(idle_size) == idle_size
+
+        assert "idle" not in cache._cached_models
+    finally:
+        cache.shutdown()
 
 
 @pytest.mark.parametrize("keep_ram_copy", [False, True])
