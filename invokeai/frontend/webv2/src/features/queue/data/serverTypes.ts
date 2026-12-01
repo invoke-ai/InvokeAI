@@ -33,6 +33,7 @@ export interface QueueServerItemDTO {
   session_id: string;
   started_at?: string | null;
   status: QueueItemStatus;
+  status_sequence?: number | null;
   updated_at: string;
   user_display_name?: string | null;
   user_email?: string | null;
@@ -118,4 +119,5 @@ export interface QueueAndProcessorStatusDTO {
 
 export interface QueueItemIdsResultDTO {
   item_ids: number[];
+  executing_root_item_ids?: number[] | null;
 }

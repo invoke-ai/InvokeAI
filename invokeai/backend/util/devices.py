@@ -1,6 +1,7 @@
 import sys
 import threading
 from collections import Counter, defaultdict
+from enum import Enum
 from functools import wraps
 from typing import Dict, Literal, Optional, Protocol, Union
 
@@ -26,17 +27,26 @@ MPS_DEVICE = torch.device("mps")
 _XPU_MEM_FALLBACK_WARNED: set[str] = set()
 
 
+class EmptyCacheOutcome(Enum):
+    """What `TorchDevice.empty_cache` did. Callers compare members explicitly; only RAN returned memory to the driver."""
+
+    RAN = "ran"
+    DEFERRED = "deferred"  # another generation device is mid-session; flush_deferred_empty_cache() runs it later
+    REFUSED = "refused"  # the backend raised; logged as a warning, the blocks stay reserved
+
+
 class EmptyCacheObserver(Protocol):
     def before_empty_cache(self) -> None: ...
 
-    def after_empty_cache(self) -> None: ...
+    def after_empty_cache(self, released: bool) -> None: ...
 
 
 EMPTY_CACHE_OBSERVERS: list[EmptyCacheObserver] = []
-"""Told about every `TorchDevice.empty_cache` that releases memory, just before and just after the release, in
-registration order. The working-memory probe registers here while a calibration scope is open, so that a release inside
-a measured window ends a segment there (`invokeai.backend.working_memory.probe`); otherwise the list is empty and a
-release pays one truth test for it. Observers must not raise."""
+"""Told about every `TorchDevice.empty_cache` that attempts a release, just before and just after it, in
+registration order; `released` is False when the backend refused (raised). The working-memory probe registers here
+while a calibration scope is open, so that a release inside a measured window ends a segment there
+(`invokeai.backend.working_memory.probe`); otherwise the list is empty and a release pays one truth test for it.
+Observers must not raise."""
 
 
 def _xpu_is_available() -> bool:
@@ -147,9 +157,16 @@ class TorchDevice:
 
     # Set when a peer-aware empty_cache (this class's or the installed torch.cuda wrapper) skipped
     # the real call because another generation device was mid-session. The skipped release is
-    # not lost: `flush_deferred_empty_cache()` performs it at the next quiet moment — a busy
-    # worker's step boundary or a session's end (see `flush_deferred_empty_cache`).
+    # not lost: `flush_deferred_empty_cache()` performs it at the first step boundary or session
+    # end that finds no other generation device mid-session.
     _empty_cache_deferred = threading.Event()
+
+    # Counts the releases that actually returned the pool to the driver, from any thread and for any device
+    # (`torch.cuda.empty_cache` is process-global). A caller that is owed a deferred release compares it with the
+    # count it saw at the deferral: unchanged means the release is still pending, changed means a release since has
+    # settled it. Unlike `_empty_cache_deferred` it cannot be set again by another device's later deferral.
+    _release_epoch = 0
+    _release_epoch_lock = threading.Lock()
 
     @classmethod
     def set_session_device(cls, device: Union[str, torch.device]) -> None:
@@ -441,14 +458,18 @@ class TorchDevice:
             torch.mps.synchronize()
 
     @classmethod
-    def empty_cache(cls, force: bool = False) -> bool:
-        """Clear the GPU device cache — unless another generation device is mid-session. Says whether it ran.
+    def empty_cache(cls, force: bool = False) -> EmptyCacheOutcome:
+        """Clear the GPU device cache — unless another generation device is mid-session.
+        Returns RAN, DEFERRED (skipped for a busy peer) or REFUSED (the backend raised).
 
         `force` runs it regardless, for callers whose alternative is worse than stalling a busy peer for the rest of
         its current step: a model about to run without the driver-free working memory it needs, which on Windows
         hangs instead of failing (see `ModelCache._release_allocator_blocks_for_reserve`), and the opt-in
         `clear_vram_after_session` release, whose next session would otherwise budget its first load against memory
-        the allocator still holds.
+        the allocator still holds, and (under cudaMallocAsync) the model cache's offload, once per lock or
+        `make_room_in_vram` call and only from a thread that runs a session on the cache's device
+        (`runs_session_on`), which would otherwise leave the freed weights in the pool for the load that follows to
+        find no room in.
 
         ``torch.cuda.empty_cache()`` is process-global: it takes EVERY device's
         caching-allocator mutex and cudaFree/hipFrees their cached blocks, and a free on a
@@ -465,8 +486,8 @@ class TorchDevice:
         VRAM accounting turns conservative until a quiet-moment call runs. On single-GPU
         installs a worker never sees another busy device, so its own calls run as before; only
         a thread with no session device (the cache keep-alive timer, the cache's background
-        worker) defers while the worker is mid-session, and that release now lands at the
-        worker's next step boundary instead of being dropped.
+        worker) defers while the worker is mid-session, and that release runs at the next flush
+        that finds no other device mid-session instead of being dropped.
 
         A skipped call is recorded as deferred rather than dropped: the memory it would have
         returned (a canceled session's working set, a timed-out cache's weights) stays cached in
@@ -474,19 +495,34 @@ class TorchDevice:
         driver and every other process — until `flush_deferred_empty_cache()` runs it from a
         quiet moment. Without that, VRAM freed on one GPU stayed resident until the peer's
         whole render finished and something else happened to call empty_cache.
+
+        A release the backend refuses (a `RuntimeError` such as `torch.AcceleratorError` or `OutOfMemoryError` from a
+        broken or exhausted device context) is, for an ordinary call, logged as a warning and reported as REFUSED,
+        never raised: the release is advisory, torch keeps reusing the blocks it could not return, and the operation
+        that asked for it (an eviction, an offload, the Empty Cache request, the release after a session) must still
+        complete. A context that stays broken fails the next real operation on its own. A `force` call raises the
+        error instead, because its caller cannot proceed as if the release ran: a short working-memory reserve on
+        Windows hangs instead of failing (`ModelCache._release_allocator_blocks_for_reserve`), and the working-memory
+        probe would record a measurement window whose baseline still counts the blocks. (The model cache's trim past a
+        busy peer after an offload catches it, since the load after it measures the device for itself; its reserve
+        release on Windows does not.) A failed forced call leaves a release that was pending before it pending, so
+        the next flush still runs it; an ordinary call that fails was that run, and retrying a refusing context at
+        every step boundary would only repeat its warning.
         """
         if not force and cls._another_generation_device_busy():
             cls._empty_cache_deferred.set()
             InvokeAILogger.get_logger(cls.__name__).debug(
                 "Deferring empty_cache: another generation device is mid-session."
             )
-            return False
+            return EmptyCacheOutcome.DEFERRED
         # Clear before running: a skip that races in after this point re-sets the flag, so a
         # request is never lost, only (harmlessly) repeated.
+        was_pending = cls._empty_cache_deferred.is_set()
         cls._empty_cache_deferred.clear()
         observers = tuple(EMPTY_CACHE_OBSERVERS) if EMPTY_CACHE_OBSERVERS else ()
         for observer in observers:
             observer.before_empty_cache()
+        released = False
         try:
             if torch.backends.mps.is_available():
                 torch.mps.empty_cache()
@@ -496,10 +532,24 @@ class TorchDevice:
                 (getattr(cuda_empty_cache, "__wrapped__", cuda_empty_cache) if force else cuda_empty_cache)()
             if _xpu_is_available():
                 torch.xpu.empty_cache()
+            released = True
+            cls._note_release()
+        except RuntimeError as e:
+            if force:
+                if was_pending:
+                    cls._empty_cache_deferred.set()
+                raise
+            reason = str(e)
+            InvokeAILogger.get_logger(cls.__name__).warning(
+                f"Could not release cached device memory: {reason.splitlines()[0] if reason else type(e).__name__}. "
+                "The memory stays reserved by this process; restart Invoke if generations keep failing with GPU "
+                "errors."
+            )
+            return EmptyCacheOutcome.REFUSED
         finally:
             for observer in observers:
-                observer.after_empty_cache()
-        return True
+                observer.after_empty_cache(released)
+        return EmptyCacheOutcome.RAN
 
     @classmethod
     def flush_deferred_empty_cache(cls) -> None:
@@ -509,14 +559,49 @@ class TorchDevice:
         and a driver-level free is cheap — a denoise step boundary (the progress path calls it)
         or the end of a session. It is a flag test when nothing is pending, so it is safe to call
         often. When a device other than the caller's is still mid-session the flush is skipped
-        again (and stays pending): on a two-GPU box the requester's session has ended, so the
-        busy worker's own step boundary is the first quiet moment and the release lands there —
-        within one of its steps instead of at the end of its render. The cost to the busy worker
-        is re-allocating its own cached working blocks on the next step, once per request.
+        again (and stays pending): the release runs at the first flush that finds no OTHER device
+        mid-session, which on a box whose GPUs stay busy is when one of them goes idle. The cost to
+        a busy worker that runs it is re-allocating its own cached working blocks on the next step,
+        once per request.
         """
         if not cls._empty_cache_deferred.is_set():
             return
         cls.empty_cache()
+
+    @classmethod
+    def _note_release(cls) -> None:
+        with cls._release_epoch_lock:
+            cls._release_epoch += 1
+
+    @classmethod
+    def release_epoch(cls) -> int:
+        """How many releases have returned the pool to the driver so far, in any thread, for any device.
+
+        Read it before a call that may be deferred: a release skipped by that call is still pending while the count
+        reads the same, and settled once it differs. A release the backend refused returned nothing, so it does not
+        count, whatever it does to the flush request (see `empty_cache`).
+        """
+        return cls._release_epoch
+
+    @classmethod
+    def runs_session_on(cls, device: torch.device) -> bool:
+        """Whether the calling thread runs a generation session on `device`: its queue session, or a session's borrow
+        of an idle GPU for an encoder.
+
+        Such a thread may force a release past a busy peer (`empty_cache(force=True)`): the deferral
+        (`_another_generation_device_busy`) leaves out its session device, so the devices it waited for are peers of
+        `device`, whose sessions the stall costs a step. Any other thread may not. One with no session device (an API
+        request, or on a single-GPU install the image embedding and Expand Prompt, which cannot borrow there) defers
+        for every busy device, `device` included, which may be the one GPU with the session running on it. Work
+        outside the session queue that borrowed `device` (`idle_device_borrowed` without `exclude`) is background
+        work, which must not stall a session on another GPU.
+        """
+        from invokeai.backend.util.device_pool import GENERATION_DEVICE_POOL
+
+        session_device = cls.get_session_device()
+        if session_device is None or session_device != cls.normalize(device):
+            return False
+        return not GENERATION_DEVICE_POOL.is_lent_off_queue(session_device)
 
     @classmethod
     def _another_generation_device_busy(cls) -> bool:
@@ -763,6 +848,7 @@ def install_peer_aware_empty_cache() -> None:
             return
         TorchDevice._empty_cache_deferred.clear()
         original_empty_cache()
+        TorchDevice._note_release()
 
     setattr(peer_aware_empty_cache, _PEER_AWARE_SENTINEL, True)
     torch.cuda.empty_cache = peer_aware_empty_cache

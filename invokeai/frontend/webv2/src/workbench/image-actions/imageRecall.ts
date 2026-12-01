@@ -13,20 +13,24 @@ import type { TFunction } from 'i18next';
 import {
   clampAnimaInpaintAdapterWeight,
   clampDimension,
+  clampPidSteps,
+  DEFAULT_COMPONENT_SLOTS,
+  type DefaultComponentSlot,
   cloneGenerateWidgetValues,
   isIdeogram4SamplerPreset,
   deriveAspectRatioId,
   getCompatibleReferenceImages,
+  getComponentSlotsSuppliedByRecord,
+  getSourceSuppliableSlots,
   getDimensionGrid,
+  getEffectivePrompts,
   getExternalProviderOptionKeys,
   getExternalResolutionPresets,
   getGenerateModelSelectionResult,
   getGenerationUiPolicy,
   isComponentCompatibleWithModel,
-  getModelDefaultVae,
+  getModelDefaultComponents,
   getSettingsWithModelDefaults,
-  hasArchitectureCapabilities,
-  hasModelDefaultVae,
   isKnownScheduler,
   isLoraCompatibleWithModel,
   isLoraModelConfig,
@@ -37,6 +41,7 @@ import {
   isOpenAIImageBackground,
   isOpenAIImageQuality,
   isOpenAIInputFidelity,
+  isPidMode,
   GEMINI_TEMPERATURE_MAX,
   GEMINI_TEMPERATURE_MIN,
   isRefinerModel,
@@ -61,10 +66,20 @@ import {
   MIN_ZIMAGE_SEED_VARIANCE_RANDOMIZE_PERCENT,
   normalizeMossImageSkipLayers,
   normalizeReferenceImages,
+  takesReferenceImages,
+  getRecallDefaultVae,
+  resolveModelDefaultVae,
 } from '@features/generation/settings';
+import { hasArchitectureCapabilities } from '@features/models/architectures';
 import { SEED_MAX } from '@platform/core/seed';
 
-import { resolveRecordedModel, toRecordedModelRef, type RecordedModelPolicy } from './recordedModel';
+import {
+  mergeOpposingWanLoraTargets,
+  readMetadataLoraTarget,
+  resolveRecordedModel,
+  toRecordedModelRef,
+  type RecordedModelPolicy,
+} from './recordedModel';
 
 const hasCanvasRecall = (metadata: unknown): boolean =>
   isRecord(metadata) &&
@@ -75,7 +90,15 @@ const hasCanvasRecall = (metadata: unknown): boolean =>
     't2iAdapters' in metadata ||
     typeof (metadata.strength ?? metadata.denoise_strength) === 'number');
 
-export type ImageRecallKind = 'all' | 'remix' | 'prompts' | 'seed' | 'dimensions' | 'clipSkip';
+export type ImageRecallKind =
+  | 'all'
+  | 'remix'
+  | 'prompts'
+  | 'positivePrompt'
+  | 'negativePrompt'
+  | 'seed'
+  | 'dimensions'
+  | 'clipSkip';
 
 export interface ImageRecallCapabilities {
   all: boolean;
@@ -84,7 +107,6 @@ export interface ImageRecallCapabilities {
   seed: boolean;
   dimensions: boolean;
   clipSkip: boolean;
-  /** The image embeds the workflow that made it, so it can be loaded into the editor. */
   workflow: boolean;
 }
 
@@ -129,7 +151,7 @@ export type ImageRecallSkipReason =
   | 'modelUnavailable'
   | 'unresolved';
 
-/** A recorded model recall could not restore; `name` is the best label the record or catalog offers. */
+/** `name` is the best label the record or catalog offers. */
 export interface ImageRecallSkip {
   name: string | null;
   reason: ImageRecallSkipReason;
@@ -137,6 +159,8 @@ export interface ImageRecallSkip {
 }
 
 export interface ImageRecallResult {
+  /** The component settings recall set from the image, an explicit empty one included; a pick it rejected is not. */
+  appliedComponents: DefaultComponentSlot['setting'][];
   fields: RecalledField[];
   skipped: ImageRecallSkip[];
   values: GenerateWidgetValues;
@@ -229,16 +253,34 @@ export const getSteps = (metadata: unknown): number | null => {
   return steps !== null && steps >= 1 ? steps : null;
 };
 
-/**
- * The value the model's single guidance slider holds. Distilled-guidance families record it as `guidance` and
- * their older records carry no `cfg_scale` at all, so for them the dedicated key wins.
- */
+const getNumberOrFirstScheduleValue = (metadata: unknown, key: string): number | null => {
+  const scalar = getNumber(metadata, key);
+
+  if (scalar !== null) {
+    return scalar;
+  }
+
+  if (!isRecord(metadata)) {
+    return null;
+  }
+
+  const value = metadata[key];
+
+  return Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((entry) => typeof entry === 'number' && Number.isFinite(entry))
+    ? (value[0] as number)
+    : null;
+};
+
+/** Distilled-guidance families record their slider as `guidance`, and older records carry no `cfg_scale`; a scheduled
+ * `cfg_scale` list recalls its first step. */
 export const getCfgScale = (metadata: unknown, model?: GenerateModelConfig): number | null => {
   const { guidanceLabel, guidanceMin } = getGenerationUiPolicy(model);
   const cfgScale =
     guidanceLabel === 'Guidance'
-      ? (getNumber(metadata, 'guidance') ?? getNumber(metadata, 'cfg_scale'))
-      : getNumber(metadata, 'cfg_scale');
+      ? (getNumberOrFirstScheduleValue(metadata, 'guidance') ?? getNumberOrFirstScheduleValue(metadata, 'cfg_scale'))
+      : getNumberOrFirstScheduleValue(metadata, 'cfg_scale');
 
   return cfgScale !== null && cfgScale >= guidanceMin ? cfgScale : null;
 };
@@ -312,8 +354,7 @@ const getImageSize = (
   image: GalleryImage,
   model: GenerateModelConfig
 ): Pick<GenerateWidgetValues, 'height' | 'width'> | null => {
-  // Decline dimension recall without architecture policy; persisting fallback grid 8 can leave sizes the model
-  // rejects.
+  // Decline dimension recall without architecture policy; persisting fallback grid 8 can leave sizes the model rejects.
   const grid = getDimensionGrid(model.base, model.variant);
 
   if (grid === null) {
@@ -330,7 +371,6 @@ export const getMetadataSize = (
   metadata: unknown,
   model: GenerateModelConfig
 ): Partial<Pick<GenerateWidgetValues, 'height' | 'width'>> => {
-  // Return no size and omit its field label when architecture policy is unavailable.
   const grid = getDimensionGrid(model.base, model.variant);
 
   if (grid === null) {
@@ -349,7 +389,6 @@ export const getMetadataSize = (
 /** Image recall restores only the exact weights that ran, and only a model the record names unambiguously. */
 const IMAGE_RECORDED_MODEL_POLICY: RecordedModelPolicy = { ambiguous: 'refuse', hashMiss: 'refuse' };
 
-/** The installed model a recorded reference names, or null when none (or more than one) does. */
 const resolveMetadataModel = <T extends ComponentModelConfig>(value: unknown, models: readonly T[]): T | null => {
   const ref = toRecordedModelRef(value);
   const resolved = ref ? resolveRecordedModel(ref, models, IMAGE_RECORDED_MODEL_POLICY) : null;
@@ -393,53 +432,86 @@ const getMetadataMainModel = (
   models: readonly ComponentModelConfig[]
 ): MainModelConfig | null | undefined => getModelFromMetadata(metadata, key, models, isMainModelConfig);
 
+/** The key a record names its VAE under, whether or not the model resolves; older records use a base's own key. */
+const getRecordedVaeKey = (metadata: unknown, model: GenerateModelConfig): string | null => {
+  if (!isRecord(metadata)) {
+    return null;
+  }
+  const legacyKey = ({ 'qwen-image': 'qwen_image_vae', wan: 'wan_vae_model' } as Record<string, string>)[model.base];
+
+  return 'vae' in metadata ? 'vae' : legacyKey && legacyKey in metadata ? legacyKey : null;
+};
+
 const getMetadataVae = (
   metadata: unknown,
   model: GenerateModelConfig,
   vaeModels: VaeModelConfig[]
 ): VaeModelConfig | null | undefined => {
-  if (!isRecord(metadata)) {
-    return undefined;
-  }
-  const legacyKey = ({ 'qwen-image': 'qwen_image_vae', wan: 'wan_vae_model' } as Record<string, string>)[model.base];
-  if (!('vae' in metadata) && legacyKey && legacyKey in metadata) {
-    metadata = { ...metadata, vae: metadata[legacyKey] };
-  }
-  if (!isRecord(metadata) || !('vae' in metadata)) {
+  const key = getRecordedVaeKey(metadata, model);
+
+  if (!key || !isRecord(metadata)) {
     return undefined;
   }
 
-  if (metadata.vae === null) {
+  if (metadata[key] === null) {
     return null;
   }
 
-  const vae = resolveMetadataModel(metadata.vae, vaeModels);
+  const vae = resolveMetadataModel(metadata[key], vaeModels);
 
   return vae && isVaeCompatibleWithGenerateModel(model, vae) ? vae : undefined;
 };
 
+const getMetadataVaePrecision = (metadata: unknown): 'fp16' | 'fp32' | null => {
+  const precision = getString(metadata, 'vae_precision');
+
+  return precision === 'fp16' || precision === 'fp32' ? precision : null;
+};
+
+/** The decode settings a record restores onto `model`: only those its panel shows. Recall and its actions both ask. */
+const getMetadataVaeSettings = (
+  metadata: unknown,
+  model: GenerateModelConfig
+): Partial<Pick<GenerateWidgetValues, 'colorCompensation' | 'vaePrecision'>> => {
+  const policy = getGenerationUiPolicy(model);
+  const vaePrecision = getMetadataVaePrecision(metadata);
+  const colorCompensation = getBoolean(metadata, 'color_compensation');
+
+  return {
+    ...(vaePrecision !== null && policy.vaePrecisionVisible ? { vaePrecision } : {}),
+    ...(colorCompensation !== null && policy.colorCompensationVisible ? { colorCompensation } : {}),
+  };
+};
+
 const getPromptPatch = (
-  metadata: unknown
+  metadata: unknown,
+  kind: 'prompts' | 'positivePrompt' | 'negativePrompt' = 'prompts'
 ): Partial<
-  Pick<GenerateWidgetValues, 'negativePrompt' | 'positivePrompt' | 'promptTemplate' | 'promptTemplateViewMode'>
+  Pick<
+    GenerateWidgetValues,
+    'negativePrompt' | 'negativePromptEnabled' | 'positivePrompt' | 'promptTemplate' | 'promptTemplateViewMode'
+  >
 > => {
-  const positivePrompt = getString(metadata, 'positive_prompt');
-  const negativePrompt = getNullableString(metadata, 'negative_prompt');
-  // Image metadata records the prompt the model was given, so it already has any
-  // template baked in. Clearing the active template stops it wrapping the text a
-  // second time on the next Invoke.
+  const positivePrompt = kind === 'negativePrompt' ? null : getString(metadata, 'positive_prompt');
+  const negativePrompt = kind === 'positivePrompt' ? undefined : getNullableString(metadata, 'negative_prompt');
+  // The recorded prompt already has any template baked in; clearing the active template stops a second wrap.
   const clearTemplate = positivePrompt !== null || negativePrompt !== undefined;
 
   return {
     ...(positivePrompt !== null ? { positivePrompt } : {}),
     ...(negativePrompt !== undefined ? { negativePrompt: negativePrompt ?? '' } : {}),
+    // Empty text cannot distinguish disabled from empty; only an explicit null turns the toggle off.
+    ...(negativePrompt
+      ? { negativePromptEnabled: true }
+      : negativePrompt === null
+        ? { negativePromptEnabled: false }
+        : {}),
     ...(clearTemplate ? { promptTemplate: null, promptTemplateViewMode: false } : {}),
   };
 };
 
 const hasPrompt = (metadata: unknown): boolean => Object.keys(getPromptPatch(metadata)).length > 0;
 
-/** Seed templates from merged metadata prompts: these are the words the model received. */
 export const getMetadataPrompts = (metadata: unknown): { negativePrompt: string; positivePrompt: string } => ({
   negativePrompt: getNullableString(metadata, 'negative_prompt') ?? '',
   positivePrompt: getString(metadata, 'positive_prompt') ?? '',
@@ -456,7 +528,6 @@ const hasGenerationSettings = (metadata: unknown, model: GenerateModelConfig): b
   getBoolean(metadata, 'seamless_x') !== null ||
   getBoolean(metadata, 'seamless_y') !== null;
 
-/** Gate Krea-2 rebalance on model base and validate metadata before forwarding weights verbatim to the node parser. */
 const getMetadataKrea2Rebalance = (
   metadata: unknown,
   model: GenerateModelConfig | undefined
@@ -506,10 +577,7 @@ const getMetadataKrea2SeedVariance = (
 const hasKrea2SeedVariance = (metadata: unknown, model: GenerateModelConfig | undefined): boolean =>
   Object.keys(getMetadataKrea2SeedVariance(metadata, model)).length > 0;
 
-/**
- * MOSS-Image's negative-branch skip layers; an empty list is a recorded choice, skipping none. A list naming a block
- * MOSS-Image lacks keeps the current setting: applying it would block every generation until edited.
- */
+/** An empty list is a recorded choice; a list naming a block MOSS-Image lacks keeps the current setting. */
 const getMetadataMossImageSkipLayers = (
   metadata: unknown,
   model: GenerateModelConfig | undefined
@@ -526,11 +594,24 @@ const getMetadataMossImageSkipLayers = (
 const hasMossImageSkipLayers = (metadata: unknown, model: GenerateModelConfig | undefined): boolean =>
   Object.keys(getMetadataMossImageSkipLayers(metadata, model)).length > 0;
 
-/**
- * Generation graphs stamp `generation_mode` and record what ran, so on such a record a missing list or switch means
- * none or the node default. Other records that name a model, such as canvas saves, never record concepts or tuning.
- */
+/** On a stamped generation record a missing list or switch means none or the default; canvas saves record neither. */
 const isGenerationRecord = (metadata: unknown): boolean => getString(metadata, 'generation_mode') !== null;
+
+/**
+ * A record whose writer named every standalone component its loaders received, so one it leaves out went unused: a
+ * graph run's record (a generation record, or a Refine upscale, which writes no `generation_mode` but always
+ * `creativity`; a Model only upscale copies its source's keys) that also carries `rand_device`. webv2's Generate and
+ * Upscale graphs always write it, as do the legacy frontend's SD-1 and SDXL builders. Other writers name the model but
+ * not every component: a Canvas save records only the panel's model and VAE, a denoise node that a workflow wires
+ * straight to its decoder writes `generation_mode` and `model` but none of the loader's components, and the legacy
+ * SD 3 and Z-Image builders left some out. None of them writes `rand_device`. A workflow opened from a Generate graph
+ * keeps that graph's metadata node, `rand_device` included, while the user picks components on its loader, so a record
+ * of a run that embeds a workflow is no evidence either (`mayBeWorkflowRun`).
+ */
+export const recordsLoaderSelections = (metadata: unknown): boolean =>
+  (isGenerationRecord(metadata) || getNumber(metadata, 'creativity') !== null) &&
+  isRecord(metadata) &&
+  'rand_device' in metadata;
 
 const getBoundedNumber = (metadata: unknown, key: string, min: number, max: number): number | null => {
   const value = getNumber(metadata, key);
@@ -538,10 +619,7 @@ const getBoundedNumber = (metadata: unknown, key: string, min: number, max: numb
   return value !== null && value >= min && value <= max ? value : null;
 };
 
-/**
- * A recorded shift: `'auto'` (webv2) or `null` (legacy) for one the node derived, a number for an override.
- * Undefined when the key is missing or holds something else.
- */
+/** `'auto'` (webv2) or `null` (legacy) when the node derived it, a number if overridden; else undefined. */
 const getRecordedTimestepShift = (metadata: unknown, key: string): number | null | undefined => {
   if (!isRecord(metadata) || !(key in metadata)) {
     return undefined;
@@ -554,26 +632,13 @@ const getRecordedTimestepShift = (metadata: unknown, key: string): number | null
   return getBoundedNumber(metadata, key, MIN_TIMESTEP_SHIFT, MAX_TIMESTEP_SHIFT) ?? undefined;
 };
 
-/**
- * Per-family tuning the graphs record under their own keys. Gated on the model recall settles on, since each
- * setting only reaches that family's denoise or encoder nodes.
- *
- * A generation record of that same family that leaves a switch out ran the node's default: webv2 recorded no tuning
- * before the panel offered it. Restoring the default there means a preset turned on since does not survive recall.
- * Values that only matter while a switch is on (DyPE scale, variance strength) stay as they are when missing.
- */
-const getMetadataModelTuning = (
-  metadata: unknown,
-  model: GenerateModelConfig | undefined
+type RecordedOrDefault = <T>(key: string, recorded: T | undefined, fallback: T) => T | undefined;
+
+const getFamilyTuning = (
+  metadata: Record<string, unknown>,
+  model: GenerateModelConfig,
+  recordedOrDefault: RecordedOrDefault
 ): Partial<GenerateWidgetValues> => {
-  if (!model || model.type !== 'main' || !isRecord(metadata)) {
-    return {};
-  }
-
-  const recordsFamily = isGenerationRecord(metadata) && getRecord(metadata, 'model')?.base === model.base;
-  const recordedOrDefault = <T>(key: string, recorded: T | undefined, fallback: T): T | undefined =>
-    recorded !== undefined ? recorded : recordsFamily && !(key in metadata) ? fallback : undefined;
-
   if (model.base === 'flux') {
     const preset = recordedOrDefault(
       'dype_preset',
@@ -668,8 +733,7 @@ const getMetadataModelTuning = (
   }
 
   if (model.base === 'krea-2') {
-    // Recorded only when the switch was sent: with edit references and a LoRA. A record without it says nothing
-    // about the switch, so the user's setting stays.
+    // Recorded only when the switch was sent; a record without it leaves the user's setting.
     const referenceKvCache = getBoolean(metadata, 'krea2_reference_kv_cache');
 
     return referenceKvCache === null ? {} : { krea2ReferenceKvCache: referenceKvCache };
@@ -678,22 +742,58 @@ const getMetadataModelTuning = (
   return {};
 };
 
+/** Graphs record PiD keys only while it decodes, so a same-family record without the mode used the VAE. */
+const getPidTuning = (
+  metadata: Record<string, unknown>,
+  model: GenerateModelConfig,
+  recordedOrDefault: RecordedOrDefault
+): Partial<Pick<GenerateWidgetValues, 'pidMode' | 'pidSteps'>> => {
+  if (!getGenerationUiPolicy(model).pidVisible) {
+    return {};
+  }
+
+  const mode = recordedOrDefault('pid_mode', isPidMode(metadata.pid_mode) ? metadata.pid_mode : undefined, 'off');
+  const steps = getNumber(metadata, 'pid_steps');
+
+  return {
+    ...(mode === undefined ? {} : { pidMode: mode }),
+    ...(steps === null ? {} : { pidSteps: clampPidSteps(steps) }),
+  };
+};
+
+/**
+ * Gated on the model recall settles on. A same-family generation record that leaves a switch out ran the node's
+ * default, so it is restored; values that only matter while a switch is on stay when missing.
+ */
+const getMetadataModelTuning = (
+  metadata: unknown,
+  model: GenerateModelConfig | undefined
+): Partial<GenerateWidgetValues> => {
+  if (!model || model.type !== 'main' || !isRecord(metadata)) {
+    return {};
+  }
+
+  const recordsFamily = isGenerationRecord(metadata) && getRecord(metadata, 'model')?.base === model.base;
+  const recordedOrDefault: RecordedOrDefault = (key, recorded, fallback) =>
+    recorded !== undefined ? recorded : recordsFamily && !(key in metadata) ? fallback : undefined;
+
+  return {
+    ...getFamilyTuning(metadata, model, recordedOrDefault),
+    ...getPidTuning(metadata, model, recordedOrDefault),
+  };
+};
+
 const hasModelTuning = (metadata: unknown, model: GenerateModelConfig | undefined): boolean =>
   Object.keys(getMetadataModelTuning(metadata, model)).length > 0;
 
-/** The canvas inpaint and outpaint graphs record the adapter key whenever the adapter ran. */
 const ANIMA_INPAINT_ADAPTER_MODES: readonly string[] = ['anima_inpaint', 'anima_outpaint'];
 
-/**
- * Provider options and the named size, gated on what the effective model's provider accepts: the keys are recorded
- * by the provider nodes (`openai_quality`, `gemini_temperature`, ...), so a value only applies to the same provider.
- */
+/** Provider nodes record these keys, so a value applies only to the same provider. */
 const getMetadataExternalProvider = (
   metadata: unknown,
   model: GenerateModelConfig | undefined,
   isCanvasFrame: boolean
 ): Partial<GenerateWidgetValues> => {
-  // Local models advertise no provider options or presets, so every lookup below answers nothing for them.
   const patch: Partial<GenerateWidgetValues> = {};
   const imageSize = getString(metadata, 'image_size');
 
@@ -707,9 +807,7 @@ const getMetadataExternalProvider = (
     const exact = named.filter(
       (preset) => (width === null || preset.width === width) && (height === null || preset.height === height)
     );
-    // A Canvas output records its frame, not the provider size: the Canvas asked for the named size at the ratio
-    // nearest the frame, so Generate recall picks that one. A Canvas route keeps the recorded frame instead, and the
-    // Canvas derives the same named size from it.
+    // A Canvas output records its frame, not the provider size: pick the named size at the ratio nearest the frame.
     const ratioDistance = (preset: { width: number; height: number }) =>
       width !== null && height !== null && width > 0 && height > 0
         ? Math.abs(Math.log(preset.width / preset.height / (width / height)))
@@ -720,7 +818,7 @@ const getMetadataExternalProvider = (
         : undefined;
     const preset = exact.length === 1 ? exact[0] : nearest;
 
-    // A name alone can describe many aspect ratios. Restore only a size the record pins down, with its dimensions.
+    // A name alone can describe many aspect ratios; restore only a size the record pins down.
     if (preset) {
       patch.externalImageSize = preset.image_size;
       patch.width = preset.width;
@@ -730,8 +828,7 @@ const getMetadataExternalProvider = (
     }
   }
 
-  // Provider outputs omit nullable fields when their default was used. The provider stamp distinguishes those
-  // omissions from partial or unrelated metadata, where the current choice should remain untouched.
+  // Provider outputs omit fields left at default; the provider stamp separates those from unrelated metadata.
   const usesProviderDefaults = getString(metadata, 'external_provider') === model?.provider_id;
   const isDefault = (key: string): boolean =>
     isRecord(metadata) && (metadata[key] === null || (usesProviderDefaults && !(key in metadata)));
@@ -810,10 +907,8 @@ const hasExternalProvider = (metadata: unknown, model: GenerateModelConfig | und
   Object.keys(getMetadataExternalProvider(metadata, model, false)).length > 0;
 
 /**
- * The adapter switch and weight; only an Anima image can carry them. A recorded adapter means it ran, so the switch
- * turns on. `core_metadata` drops `null` on write, so an inpaint or outpaint record without the key ran without one:
- * the switch turns off and the current pick stays for the next time it is wanted. Other records say nothing about
- * it. An out-of-range weight is clamped rather than applied, which would block every inpaint until the user edits it.
+ * A recorded adapter means it ran. `core_metadata` drops `null` on write, so an inpaint/outpaint record without the key
+ * ran without one. An out-of-range weight is clamped: applying it would block every inpaint.
  */
 const getMetadataAnimaInpaintAdapter = (
   metadata: unknown,
@@ -841,55 +936,116 @@ const getMetadataAnimaInpaintAdapter = (
 const hasAnimaInpaintAdapterSettings = (metadata: unknown, model: GenerateModelConfig | undefined): boolean =>
   Object.keys(getMetadataAnimaInpaintAdapter(metadata, model)).length > 0;
 
-type RecalledComponentSetting = keyof Pick<
-  GenerateWidgetValues,
-  | 'animaInpaintAdapterModel'
-  | 'clipEmbedModel'
-  | 'componentSourceModel'
-  | 'gemma2EncoderModel'
-  | 'ideogram4UnconditionalModel'
-  | 'mistralEncoderModel'
-  | 'pidDecoderModel'
-  | 'qwen3EncoderModel'
-  | 'qwen3VLEncoderModel'
-  | 'qwen3VLVisionTowerModel'
-  | 'qwen35EncoderModel'
-  | 'qwenVLEncoderModel'
-  | 't5EncoderModel'
-  | 'wanLowNoiseModel'
-  | 'wanT5EncoderModel'
->;
+/** A recorded model means the upsampler ran; `core_metadata` drops `null`, so a FLUX.3 record without it did not. */
+const getMetadataFlux3PromptUpsampler = (
+  metadata: unknown,
+  model: GenerateModelConfig | undefined
+): Partial<Pick<GenerateWidgetValues, 'flux3PromptUpsamplerEnabled'>> => {
+  if (model?.base !== 'flux3' || !isRecord(metadata)) {
+    return {};
+  }
+
+  if ('flux3_prompt_upsampler' in metadata) {
+    return { flux3PromptUpsamplerEnabled: true };
+  }
+
+  return getString(metadata, 'generation_mode')?.startsWith('flux3_') ? { flux3PromptUpsamplerEnabled: false } : {};
+};
+
+/** The component source is not recalled by its slot key: only its per-family names below recall it. */
+type RecalledComponentSetting = DefaultComponentSlot['setting'];
 
 interface RecalledComponent {
   metadataKey: string;
   setting: RecalledComponentSetting;
-  /** The setting holds a main model (a component source or second transformer), not an encoder. */
   isMainModel?: true;
 }
 
 /**
- * The component keys the generation graphs record; a key missing here is silently dropped by Remix. The first
- * recorded key wins for a shared setting.
+ * Remix silently drops a key missing here. The first recorded key wins for a shared setting. Slots a model stores
+ * defaults for share their metadata key with them; the component source is recorded under per-family names, listed
+ * first.
  */
 const RECALLED_COMPONENTS: readonly RecalledComponent[] = [
+  ...DEFAULT_COMPONENT_SLOTS.filter((slot) => slot.setting !== 'componentSourceModel').map(
+    ({ isMainModel, persistenceKey, setting }) => ({
+      ...(isMainModel ? { isMainModel } : {}),
+      metadataKey: persistenceKey,
+      setting,
+    })
+  ),
+  // After the encoders: the model selection keeps a stored FLUX.2 source only beside the encoder it leaves to a
+  // standalone pick, and each entry is judged beside the ones before it.
+  { isMainModel: true, metadataKey: 'mistral_source', setting: 'componentSourceModel' },
   { isMainModel: true, metadataKey: 'qwen3_source', setting: 'componentSourceModel' },
   { isMainModel: true, metadataKey: 'qwen_image_component_source', setting: 'componentSourceModel' },
   { isMainModel: true, metadataKey: 'wan_component_source', setting: 'componentSourceModel' },
-  { isMainModel: true, metadataKey: 'ideogram4_unconditional_model', setting: 'ideogram4UnconditionalModel' },
-  { isMainModel: true, metadataKey: 'wan_transformer_low_noise', setting: 'wanLowNoiseModel' },
-  { metadataKey: 'anima_inpaint_adapter', setting: 'animaInpaintAdapterModel' },
-  { metadataKey: 'clip_embed_model', setting: 'clipEmbedModel' },
-  { metadataKey: 'gemma2_encoder', setting: 'gemma2EncoderModel' },
-  { metadataKey: 'mistral_encoder', setting: 'mistralEncoderModel' },
-  { metadataKey: 'pid_decoder', setting: 'pidDecoderModel' },
-  { metadataKey: 'qwen3_encoder', setting: 'qwen3EncoderModel' },
-  { metadataKey: 'qwen3_vl_encoder', setting: 'qwen3VLEncoderModel' },
-  { metadataKey: 'qwen3_vl_vision_tower', setting: 'qwen3VLVisionTowerModel' },
-  { metadataKey: 'qwen3_5_encoder', setting: 'qwen35EncoderModel' },
-  { metadataKey: 'qwen_image_qwen_vl_encoder', setting: 'qwenVLEncoderModel' },
-  { metadataKey: 't5_encoder', setting: 't5EncoderModel' },
-  { metadataKey: 'wan_t5_encoder_model', setting: 'wanT5EncoderModel' },
 ];
+
+/**
+ * Settings no model supplies while empty that graph-run records name whenever the base's loader used them: a record
+ * naming the model but not them used none, so a panel pick would change the rerun. FLUX.2 is left to the model
+ * transition, which drops a stored source wherever its graph would read none; dev records before 7.0 never named
+ * `mistral_source`, so its absence proves nothing there. The Vision Tower is sent only beside a GGUF encoder that
+ * takes one, so a record without it ran without.
+ */
+const SETTINGS_RECORDED_WHEN_LOADED: Partial<Record<string, readonly RecalledComponentSetting[]>> = {
+  'krea-2': ['qwen3VLVisionTowerModel'],
+  'qwen-image': ['componentSourceModel'],
+  'qwen-image-2-1': ['qwen3VLVisionTowerModel'],
+  wan: ['componentSourceModel', 'wanLowNoiseModel'],
+  'z-image': ['componentSourceModel'],
+};
+
+/**
+ * webv2 releases that passed a component to their loader without recording it, so its absence from their records
+ * proves nothing. The server stamps `app_version`; a record whose version is missing or unreadable (`7.0.0-rc1` was
+ * one) may come from any writer, so it proves nothing either.
+ */
+const UNRECORDING_WRITERS: readonly {
+  base: string;
+  /** The first version that recorded the settings. */
+  recordedFrom: string;
+  settings: readonly RecalledComponentSetting[];
+}[] = [
+  // webv2 passed standalone T5 and CLIP encoders to the SD 3 loader before it recorded them in 7.0.0-beta.2.
+  { base: 'sd-3', recordedFrom: '7.0.0-beta.2', settings: ['clipGEmbedModel', 'clipLEmbedModel', 't5EncoderModel'] },
+];
+
+const PRE_RELEASE_RANK: Record<string, number> = { a: 0, alpha: 0, b: 1, beta: 1, rc: 2 };
+
+/** Orders `major.minor.patch` with an optional `a`/`alpha`/`b`/`beta`/`rc` number; a final release sorts last. */
+const parseAppVersion = (version: string | null): number[] | null => {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:[.-]?(alpha|beta|rc|a|b)[.-]?(\d+))?/.exec(version ?? '');
+
+  if (!match) {
+    return null;
+  }
+
+  const [, major, minor, patch, stage, number] = match;
+
+  return [+major!, +minor!, +patch!, stage ? PRE_RELEASE_RANK[stage]! : 3, +(number ?? 0)];
+};
+
+const isWriterBefore = (metadata: unknown, version: string): boolean => {
+  const written = parseAppVersion(getString(metadata, 'app_version'));
+  const first = parseAppVersion(version)!;
+
+  if (!written) {
+    return true;
+  }
+
+  const differing = written.findIndex((part, index) => part !== first[index]);
+
+  return differing >= 0 && written[differing]! < first[differing]!;
+};
+
+/** Whether a record's writer may have used `setting` of a `base` model without recording it. */
+const mayHaveOmittedSetting = (metadata: unknown, base: string, setting: RecalledComponentSetting): boolean =>
+  UNRECORDING_WRITERS.some(
+    (writer) =>
+      writer.base === base && writer.settings.includes(setting) && isWriterBefore(metadata, writer.recordedFrom)
+  );
 
 const getRecalledComponent = (
   metadata: unknown,
@@ -900,7 +1056,7 @@ const getRecalledComponent = (
     ? getMetadataMainModel(metadata, component.metadataKey, models)
     : getMetadataComponent(metadata, component.metadataKey, models);
 
-/** Recorded components that resolve to installed models; `null` clears a slot the image left empty. */
+/** `null` clears a slot the image left empty. */
 const getComponentPatch = (
   metadata: unknown,
   models: readonly ComponentModelConfig[]
@@ -942,18 +1098,13 @@ const getNumberInRange = (metadata: unknown, key: string, min: number, max: numb
 
 interface RefinerRecall {
   patch: RefinerPatch;
-  /** The recorded refiner could not be restored; its current model and tuning stay together. */
   skipped: ImageRecallSkip | null;
 }
 
 const isInstalledRefiner = (model: ComponentModelConfig): model is MainModelConfig =>
   isMainModelConfig(model) && isRefinerModel(model);
 
-/**
- * The refiner an SDXL image ran with, resolved against installed refiner models, plus its tuning. Generation records
- * only name a refiner when one ran, so a stamped record without one clears the slot, as a missing `loras` list means
- * no concepts.
- */
+/** Records name a refiner only when one ran, so a stamped record without one clears the slot. */
 const getRefinerRecall = (
   metadata: unknown,
   model: GenerateModelConfig,
@@ -967,9 +1118,7 @@ const getRefinerRecall = (
   const patch: RefinerPatch = {};
   const ref = toRecordedModelRef(metadata.refiner_model);
 
-  // Refiner presence and tuning describe the recorded main model, including records that ran without a refiner.
   if (getRecord(metadata, 'model') && sourceModel?.key !== model.key) {
-    // As with concepts, only a refiner the record names is reported; a record without one keeps the slot quietly.
     const recordsRefiner = Object.entries(metadata).some(
       ([key, value]) => key.startsWith('refiner_') && value !== null
     );
@@ -1037,16 +1186,11 @@ const getRefinerRecall = (
 };
 
 interface ConceptRecall {
-  /** The concept list to apply, or null when the metadata says nothing reliable about concepts. */
   loras: GenerateLora[] | null;
   skipped: ImageRecallSkip[];
 }
 
-/**
- * Concepts the image was generated with, resolved against installed LoRAs that fit `model`, the model recall settles
- * on. `sourceModel` is the recorded main model as resolved from the installed catalog. The metadata lists only the
- * LoRAs that ran, so every restored concept is enabled at its recorded weight.
- */
+/** The metadata lists only LoRAs that ran, so every restored concept is enabled at its recorded weight. */
 const getMetadataConcepts = (
   metadata: unknown,
   models: readonly ComponentModelConfig[],
@@ -1055,10 +1199,9 @@ const getMetadataConcepts = (
 ): ConceptRecall => {
   const recorded = isRecord(metadata) ? metadata.loras : undefined;
 
-  // Matching keys alone are not enough: persisted settings can still name a model that is no longer installed.
+  // Matching keys alone are not enough: persisted settings can name a model that is no longer installed.
   if (getRecord(metadata, 'model') && sourceModel?.key !== model.key) {
-    // Concepts belong to the model they ran on. Without it the current set stays, rather than being judged against
-    // a model recall did not choose.
+    // Without the model the concepts ran on, the current set stays.
     const entries = Array.isArray(recorded) ? recorded : [];
 
     return {
@@ -1104,34 +1247,50 @@ const getMetadataConcepts = (
       });
     } else if (!isLoraCompatibleWithModel(installed, model)) {
       skipped.push({ name: installed.name, reason: 'incompatible', subject: 'concept' });
-    } else if (loras.some((lora) => lora.model.key === installed.key)) {
-      skipped.push({ name: installed.name, reason: 'duplicate', subject: 'concept' });
     } else {
-      // Kept exactly: graphs and model defaults accept weights beyond the panel's typed range, which bounds only edits.
-      loras.push({
-        isEnabled:
-          getString(metadata, 'metadata_source') === 'canvas_save' ? (getBoolean(entry, 'isEnabled') ?? true) : true,
-        model: installed,
-        weight,
-      });
+      const targetFields = isRecord(entry) ? readMetadataLoraTarget(entry, weight) : {};
+      const entryEnabled =
+        getString(metadata, 'metadata_source') === 'canvas_save' ? (getBoolean(entry, 'isEnabled') ?? true) : true;
+      const existingIndex = loras.findIndex((lora) => lora.model.key === installed.key);
+
+      if (existingIndex !== -1) {
+        const merged = mergeOpposingWanLoraTargets(loras[existingIndex]!, {
+          target: targetFields.target,
+          weight,
+        });
+
+        if (merged) {
+          loras[existingIndex] = { ...merged, isEnabled: merged.isEnabled || entryEnabled };
+        } else {
+          skipped.push({ name: installed.name, reason: 'duplicate', subject: 'concept' });
+        }
+      } else {
+        // Kept exactly: graphs and model defaults accept weights beyond the panel's typed range, which bounds only edits.
+        loras.push({
+          isEnabled: entryEnabled,
+          model: installed,
+          weight,
+          ...targetFields,
+        });
+      }
     }
   }
 
   return { loras, skipped };
 };
 
-// A refused sentinel makes truncation partial without inspecting entries beyond the recall limit.
+/** Legacy-UI Krea-2 generation graphs used a style reference without recording `ref_images`. */
+const LEGACY_UNRECORDED_REFERENCE_BASE = 'krea-2';
+
 const boundReferenceEntries = (entries: unknown[]): unknown[] =>
   entries.length > 10000 ? [...entries.slice(0, 10000), null] : entries;
 
-/** Historical Canvas global references were serialized both as an array and as an entity container. */
 export const getLegacyCanvasReferenceEntries = (metadata: unknown): unknown[] | null => {
   const references = getRecord(metadata, 'canvas_v2_metadata')?.referenceImages;
   const entries = Array.isArray(references) ? references : isRecord(references) ? references.entities : null;
   return Array.isArray(entries) ? entries : null;
 };
 
-/** A bounded projection of supported reference records, before asset dimensions are available. */
 const getMetadataReferenceEntries = (metadata: unknown): unknown[] | null => {
   if (!isRecord(metadata)) {
     return null;
@@ -1215,16 +1374,19 @@ const getMetadataReferenceEntries = (metadata: unknown): unknown[] | null => {
   });
 };
 
-/** Reads references without transport; name-only v4 assets wait for their actual Gallery dimensions. */
+/** Name-only v4 assets wait for their actual Gallery dimensions. */
 export const readMetadataReferenceImages = (
   metadata: unknown,
   assets?: ReadonlyMap<string, Pick<GalleryImage, 'width' | 'height'>>,
   models?: readonly ComponentModelConfig[],
   mainModel?: GenerateModelConfig
-): { images: GenerateReferenceImage[] | null; names: string[]; partial: boolean } => {
+): { absent: boolean; images: GenerateReferenceImage[] | null; names: string[]; partial: boolean } => {
   const entries = getMetadataReferenceEntries(metadata);
   if (entries === null) {
-    return { images: null, names: [], partial: false };
+    // `absent`: the record has no reference entry at all. An unreadable `ref_images` (v6.3–6.10 nested Kontext lists)
+    // or a v4.2 object-form `control_layers`, whose global IP-Adapter layers are not read here, still lists some.
+    const absent = isRecord(metadata) && !('ref_images' in metadata) && !isRecord(metadata.control_layers);
+    return { absent, images: null, names: [], partial: false };
   }
   const names = new Set<string>();
   const ipAdapterModels = models?.filter((model) => model.type === 'ip_adapter');
@@ -1276,20 +1438,17 @@ export const readMetadataReferenceImages = (
   });
   const images = normalizeReferenceImages(hydrated).filter((ref) => ref.config.image !== null);
   return {
+    absent: false,
     images: images.length > 0 || entries.length === 0 ? images : null,
     names: [...names],
     partial: images.length < entries.length,
   };
 };
 
-/** Existing pure callers can read dimensioned references; transport recall hydrates name-only records first. */
 export const getMetadataReferenceImages = (metadata: unknown): GenerateReferenceImage[] | null =>
   readMetadataReferenceImages(metadata).images;
 
-/**
- * Point each recorded adapter at the installed model it names, or clear it so Generate asks for one: a reinstall gives
- * the adapter a new key, and a stale key would pass validation and fail only on the server.
- */
+/** Clear an adapter whose model is not installed: a stale key passes validation and fails only on the server. */
 const resolveReferenceImageModels = (
   referenceImages: GenerateReferenceImage[],
   models: readonly ComponentModelConfig[]
@@ -1336,12 +1495,14 @@ export const getSupportedClipSkip = (metadata: unknown, model: GenerateModelConf
   return clipSkip !== null && clipSkipMax !== null ? Math.min(clipSkipMax, clipSkip) : null;
 };
 
-/**
- * Require served policy for Recall All, Remix, and CLIP skip before persisting model defaults or compatibility
- * choices. Prompts/seed are intrinsic; dimension recall gates its own grid.
- */
+/** Require served policy before persisting model defaults; prompts and seed are intrinsic. */
 export const isImageRecallKindAvailable = (kind: ImageRecallKind): boolean =>
-  kind === 'prompts' || kind === 'seed' || kind === 'dimensions' || hasArchitectureCapabilities();
+  kind === 'prompts' ||
+  kind === 'positivePrompt' ||
+  kind === 'negativePrompt' ||
+  kind === 'seed' ||
+  kind === 'dimensions' ||
+  hasArchitectureCapabilities();
 
 export const getImageRecallCapabilities = ({
   currentValues,
@@ -1367,6 +1528,7 @@ export const getImageRecallCapabilities = ({
   const hasPrompts = hasPrompt(metadata);
   const hasSize = hasMetadataSize(metadata, currentValues.model);
   const hasSettings = hasGenerationSettings(metadata, clipSkipModel);
+  const hasVaeSettings = Object.keys(getMetadataVaeSettings(metadata, clipSkipModel)).length > 0;
   const hasComponents = hasComponentModels(metadata, models);
   const referenceRecord = readMetadataReferenceImages(metadata);
   const recordedReferenceImages = referenceRecord.images;
@@ -1381,12 +1543,15 @@ export const getImageRecallCapabilities = ({
   const hasTuning = hasModelTuning(metadata, clipSkipModel);
   const hasRefiner =
     Object.keys(getRefinerRecall(metadata, clipSkipModel, models, supportedMetadataModel).patch).length > 0;
-  const hasAdapterSettings = hasAnimaInpaintAdapterSettings(metadata, clipSkipModel);
+  const hasSwitchSettings =
+    hasAnimaInpaintAdapterSettings(metadata, clipSkipModel) ||
+    Object.keys(getMetadataFlux3PromptUpsampler(metadata, clipSkipModel)).length > 0;
   const hasConcepts =
     (getMetadataConcepts(metadata, models, clipSkipModel, supportedMetadataModel).loras?.length ?? 0) > 0;
   const hasAnyMetadata =
     hasModel ||
     hasVae ||
+    hasVaeSettings ||
     hasPrompts ||
     hasSeed ||
     hasSize ||
@@ -1401,11 +1566,12 @@ export const getImageRecallCapabilities = ({
     hasRefiner ||
     hasSkipLayers ||
     hasTuning ||
-    hasAdapterSettings ||
+    hasSwitchSettings ||
     hasCanvasRecall(metadata);
   const hasNonSeedMetadata =
     hasModel ||
     hasVae ||
+    hasVaeSettings ||
     hasPrompts ||
     hasSize ||
     hasSettings ||
@@ -1419,7 +1585,7 @@ export const getImageRecallCapabilities = ({
     hasRefiner ||
     hasSkipLayers ||
     hasTuning ||
-    hasAdapterSettings ||
+    hasSwitchSettings ||
     hasCanvasRecall(metadata);
 
   return {
@@ -1438,6 +1604,7 @@ export const buildImageRecallSettings = ({
   image,
   isCanvasFrame = false,
   kind,
+  mayBeWorkflowRun,
   metadata,
   referenceAssets,
   supportedModels,
@@ -1446,10 +1613,15 @@ export const buildImageRecallSettings = ({
 }: {
   currentValues: GenerateWidgetValues;
   image: GalleryImage;
-  /** The Generate size is the Canvas frame (a Canvas route), which recall sets as recorded. */
+  /** The Generate size is the Canvas frame, which recall sets as recorded. */
   isCanvasFrame?: boolean;
   kind: ImageRecallKind;
   metadata: unknown;
+  /**
+   * The image embeds the workflow it ran from, or that could not be read. A workflow's loader takes components its
+   * metadata node never names, so an absent key then says nothing about what the run used and the panel keeps its picks.
+   */
+  mayBeWorkflowRun: boolean;
   referenceAssets?: ReadonlyMap<string, Pick<GalleryImage, 'width' | 'height'>>;
   supportedModels: GenerateModelConfig[];
   models: ComponentModelConfig[];
@@ -1462,19 +1634,23 @@ export const buildImageRecallSettings = ({
   const fields: RecalledField[] = [];
   const skipped: ImageRecallSkip[] = [];
   let values: GenerateWidgetValues = cloneGenerateWidgetValues(currentValues);
-  // A restored provider size is what the provider was asked for; the recorded size may be a Canvas frame instead.
   let restoredProviderSize = false;
   let referenceRecall: ReturnType<typeof readMetadataReferenceImages> | null = null;
+  const appliedComponents: RecalledComponentSetting[] = [];
 
   if (kind === 'all' || kind === 'remix') {
     const model = getSupportedMetadataModel(metadata, supportedModels);
 
     if (model) {
       const valuesWithModelDefaults = getSettingsWithModelDefaults(values, model);
+      // The recorded components below override these, and the default VAE is chosen after them. A generation record
+      // names what ran, so it takes no saved default over a component it left out.
       values = {
         ...valuesWithModelDefaults,
         model,
-        ...(hasModelDefaultVae(model) ? { vae: getModelDefaultVae(model, vaeModels) } : {}),
+        ...(isGenerationRecord(metadata)
+          ? {}
+          : getModelDefaultComponents(model, valuesWithModelDefaults, models, { replace: true })),
       };
       fields.push('model');
     }
@@ -1482,17 +1658,100 @@ export const buildImageRecallSettings = ({
     const componentPatch = getComponentPatch(metadata, models);
     const recordedSettings = Object.keys(componentPatch) as RecalledComponentSetting[];
     const effectiveModel = values.model;
-    // A recorded component that does not fit the effective model is skipped, so the current pick stays. Each is judged
-    // beside the ones already restored, because a slot can depend on another (the Vision Tower on a GGUF encoder).
-    const fittingSettings: RecalledComponentSetting[] = [];
+    // Skip components that do not fit, judged beside those already restored (a Vision Tower depends on a GGUF encoder).
+    const fittingSettings = appliedComponents;
 
     for (const setting of recordedSettings) {
       const component = componentPatch[setting];
+
+      // A Diffusers main records itself as its own source, which the builders fall back to without a pick. Clearing
+      // the slot reproduces that, where a source left in the panel would supply the components instead.
+      if (setting === 'componentSourceModel' && component?.key === effectiveModel.key) {
+        values = { ...values, componentSourceModel: null };
+        fittingSettings.push(setting);
+        continue;
+      }
 
       if (!component || isComponentCompatibleWithModel(effectiveModel, values, setting, component)) {
         values = { ...values, [setting]: component };
         fittingSettings.push(setting);
       }
+    }
+
+    // A slot the record names stays with the record, resolved or not: an uninstalled component is not one the source
+    // supplied, so the panel's own pick stays.
+    const recordsComponent = (setting: RecalledComponentSetting): boolean =>
+      RECALLED_COMPONENTS.some(
+        (component) => component.setting === setting && isRecord(metadata) && component.metadataKey in metadata
+      );
+    // A record that names every loader selection left out the slots its main or its source filled. Standalone picks
+    // left in the panel would take those slots over, so clear them to let the same supplier fill them again. Only a
+    // recalled main establishes who that was: a record that names none says nothing about the panel's model, and one
+    // whose writer may have left components out (a Canvas save, a workflow's denoise node) says nothing about them, so
+    // the panel keeps its picks. The encoders judged are the ones that survive recall: a recorded one that is gone
+    // leaves the panel's, and with it the question whether the source still supplies the VAE.
+    const judgedModel = model && !mayBeWorkflowRun && recordsLoaderSelections(metadata) ? model : undefined;
+    const { componentSourceModel } = componentPatch;
+    const recordedSource = !recordsComponent('componentSourceModel')
+      ? null
+      : !fittingSettings.includes('componentSourceModel')
+        ? ('unresolved' as const)
+        : isMainModelConfig(componentSourceModel)
+          ? componentSourceModel
+          : null;
+    // The model selection below drops a pick the model does not accept, so only an accepted one counts here.
+    const survivingEncoder = (setting: 'mistralEncoderModel' | 'qwen3EncoderModel') => {
+      const encoder = values[setting];
+
+      return encoder && isComponentCompatibleWithModel(effectiveModel, values, setting, encoder) ? encoder : null;
+    };
+    const survivingEncoders = {
+      mistralEncoderModel: survivingEncoder('mistralEncoderModel'),
+      qwen3EncoderModel: survivingEncoder('qwen3EncoderModel'),
+    };
+    const suppliedByRecord = judgedModel
+      ? getComponentSlotsSuppliedByRecord(judgedModel, recordedSource, survivingEncoders)
+      : [];
+    const isProvenUnused = (setting: RecalledComponentSetting): boolean =>
+      !recordsComponent(setting) && !(judgedModel && mayHaveOmittedSetting(metadata, judgedModel.base, setting));
+    // A slot that hangs on another (the vision tower follows a GGUF encoder) says nothing while the record names that
+    // one and recall did not restore it: the panel's encoder stays, and so must what belongs to it.
+    const isRecordedButUnrestored = (slot: string): boolean =>
+      slot === 'vae'
+        ? getRecordedVaeKey(metadata, effectiveModel) !== null &&
+          getMetadataVae(metadata, effectiveModel, vaeModels) === undefined
+        : recordsComponent(slot as RecalledComponentSetting) &&
+          !fittingSettings.includes(slot as RecalledComponentSetting);
+    const hangsOnUnrestored = (setting: RecalledComponentSetting): boolean => {
+      // A component source stands in for the encoders and the VAE it could supply: while the record names one of them
+      // and recall did not restore it, the source in the panel is all that supplies it.
+      if (setting === 'componentSourceModel') {
+        return getSourceSuppliableSlots(effectiveModel.base).some(isRecordedButUnrestored);
+      }
+
+      const parent = DEFAULT_COMPONENT_SLOTS.find(
+        (slot) => slot.persistenceKey === DEFAULT_COMPONENT_SLOTS.find((entry) => entry.setting === setting)?.dependsOn
+      )?.setting;
+
+      return parent !== undefined && recordsComponent(parent) && !fittingSettings.includes(parent);
+    };
+    const clearedSettings = [
+      ...suppliedByRecord.filter(
+        (key): key is RecalledComponentSetting & typeof key =>
+          key !== 'vae' && isProvenUnused(key as RecalledComponentSetting)
+      ),
+      ...((judgedModel && SETTINGS_RECORDED_WHEN_LOADED[judgedModel.base]) ?? []).filter(isProvenUnused),
+    ].filter((setting) => !hangsOnUnrestored(setting));
+
+    for (const setting of clearedSettings) {
+      values = { ...values, [setting]: null };
+    }
+
+    if (model) {
+      // Judged beside the recorded components: a component source bundles the VAE the default VAE then falls back to,
+      // and an image that cleared that source has none.
+      const defaultVae = getRecallDefaultVae(resolveModelDefaultVae(model, values, vaeModels));
+      values = { ...values, ...(defaultVae === undefined ? {} : { vae: defaultVae }) };
     }
 
     const rebalancePatch = getMetadataKrea2Rebalance(metadata, values.model);
@@ -1526,14 +1785,14 @@ export const buildImageRecallSettings = ({
 
     const tuningPatch = getMetadataModelTuning(metadata, values.model);
 
-    // A same-family record always restores its switches, so only count the field when one actually changes.
+    // A same-family record always restores its switches; count the field only when one changes.
     if (Object.entries(tuningPatch).some(([key, value]) => values[key as keyof GenerateWidgetValues] !== value)) {
       values = { ...values, ...tuningPatch };
       fields.push('modelTuning');
     }
 
     const adapterPatch = getMetadataAnimaInpaintAdapter(metadata, values.model);
-    values = { ...values, ...adapterPatch };
+    values = { ...values, ...adapterPatch, ...getMetadataFlux3PromptUpsampler(metadata, values.model) };
 
     if (adapterPatch.animaInpaintAdapterWeight !== undefined) {
       fields.push('animaInpaintAdapterWeight');
@@ -1544,25 +1803,41 @@ export const buildImageRecallSettings = ({
     if (vae !== undefined) {
       values = { ...values, vae };
       fields.push('vae');
+    } else if (suppliedByRecord.includes('vae') && getRecordedVaeKey(metadata, values.model) === null && values.vae) {
+      values = { ...values, vae: null };
+
+      if (currentValues.vae) {
+        fields.push('vae');
+      }
     }
 
     if (model || fittingSettings.length > 0) {
-      // Same transition as picking the model: clears picks left over from the previous model and fills an
-      // automatic FLUX.2 component source.
       const { settings } = getGenerateModelSelectionResult({ currentValues: values, model: values.model, models });
       values = { ...values, ...settings };
+    }
+
+    // After the transition, which resets what the model's panel does not show. Older records carry none.
+    const vaeSettings = getMetadataVaeSettings(metadata, values.model);
+
+    if (Object.keys(vaeSettings).length > 0) {
+      values = { ...values, ...vaeSettings };
+      if (!fields.includes('vae')) {
+        fields.push('vae');
+      }
     }
 
     // Judged after the transition, which can complete or undo a recorded pick. The adapter switch is a component
     // change too: a record can turn it off without touching the pick.
     if (
-      recordedSettings.some((setting) => values[setting]?.key !== currentValues[setting]?.key) ||
-      values.animaInpaintAdapterEnabled !== currentValues.animaInpaintAdapterEnabled
+      [...recordedSettings, ...clearedSettings].some(
+        (setting) => values[setting]?.key !== currentValues[setting]?.key
+      ) ||
+      values.animaInpaintAdapterEnabled !== currentValues.animaInpaintAdapterEnabled ||
+      values.flux3PromptUpsamplerEnabled !== currentValues.flux3PromptUpsamplerEnabled
     ) {
       fields.push('components');
     }
 
-    // Judged against the model the transition settled on; the recorded concepts replace the list it left.
     const concepts = getMetadataConcepts(metadata, models, values.model, model);
 
     skipped.push(...concepts.skipped);
@@ -1572,11 +1847,21 @@ export const buildImageRecallSettings = ({
       fields.push('loras');
     }
 
-    // Recalled reference images must fit the effective model — when the
-    // metadata model was not recalled (e.g. uninstalled), `values.model` is
-    // still the current one and incompatible configs are re-targeted or dropped.
+    // References must fit the effective model, which is still the current one when the recorded model was not recalled.
     referenceRecall = readMetadataReferenceImages(metadata, referenceAssets, models, values.model);
-    const recordedReferenceImages = referenceRecall.images;
+    // v6+ generation graphs omitted `ref_images` only when no references were used, so such a record without a
+    // reference entry had none. v5 Canvas-staged records dropped the references they used along with
+    // `canvas_v2_metadata`, so older records prove nothing. A model that takes no references keeps them, switched off.
+    const recordedReferenceImages =
+      referenceRecall.images ??
+      (referenceRecall.absent &&
+      model &&
+      isGenerationRecord(metadata) &&
+      Number.parseInt(getString(metadata, 'app_version') ?? '', 10) >= 6 &&
+      takesReferenceImages(values.model) &&
+      values.model.base !== LEGACY_UNRECORDED_REFERENCE_BASE
+        ? []
+        : null);
     // Only the base decides; an encoder without a vision tower is flagged by validation, not recalled away.
     const referenceImages = getCompatibleReferenceImages(
       resolveReferenceImageModels(recordedReferenceImages ?? [], models),
@@ -1584,18 +1869,25 @@ export const buildImageRecallSettings = ({
       models
     );
 
-    // A record of no references clears the current ones; a record whose references do not fit leaves them.
+    // No recorded references clears the current ones; references that do not fit leave them.
     if (referenceImages.length > 0 || (recordedReferenceImages?.length === 0 && values.referenceImages.length > 0)) {
       values = { ...values, referenceImages };
       fields.push('referenceImages');
     }
   }
 
-  if (kind === 'all' || kind === 'remix' || kind === 'prompts') {
-    const promptPatch = getPromptPatch(metadata);
+  if (
+    kind === 'all' ||
+    kind === 'remix' ||
+    kind === 'prompts' ||
+    kind === 'positivePrompt' ||
+    kind === 'negativePrompt'
+  ) {
+    const promptPatch = getPromptPatch(metadata, kind === 'all' || kind === 'remix' ? 'prompts' : kind);
 
     if (Object.keys(promptPatch).length > 0) {
-      values = { ...values, ...promptPatch };
+      // Flatten the kept side before clearing a template shared by both prompts.
+      values = { ...values, ...(values.promptTemplate ? getEffectivePrompts(values) : {}), ...promptPatch };
       fields.push('prompts');
     }
   }
@@ -1670,7 +1962,6 @@ export const buildImageRecallSettings = ({
       fields.push('hiDiffusion');
     }
 
-    // Judged against the model the recall settled on: a non-SDXL main has no refiner to restore.
     const refinerRecall = getRefinerRecall(
       metadata,
       values.model,
@@ -1706,7 +1997,7 @@ export const buildImageRecallSettings = ({
     skipped.length > 0 ||
     ((kind === 'all' || kind === 'remix') &&
       (hasCanvasRecall(metadata) || referenceRecall?.partial || (referenceRecall?.names.length ?? 0) > 0))
-    ? { fields, skipped, values }
+    ? { appliedComponents, fields, skipped, values }
     : null;
 };
 

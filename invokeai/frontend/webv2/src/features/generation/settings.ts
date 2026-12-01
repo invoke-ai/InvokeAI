@@ -14,10 +14,9 @@ export {
   getDynamicPromptsConfig,
   getDynamicPromptsSettingsPatch,
   getGenerateValuesRevertPatch,
-  getModelDefaultVae,
-  hasModelDefaultVae,
   isAspectRatioLocked,
   isFluxDypePreset,
+  isGenerateLora,
   isIdeogram4SamplerPreset,
   isGenerateModelConfig,
   isLoraCompatibleWithModel,
@@ -27,6 +26,7 @@ export {
   isQwenImageEncoderQuantization,
   isValidMossImageSkipLayers,
   isVaeModelConfig,
+  isWanLoraTarget,
   isWanLoraTargetingMain,
   MAX_FLUX_DYPE_EXPONENT,
   MAX_FLUX_DYPE_SCALE,
@@ -42,9 +42,11 @@ export {
   MIN_TIMESTEP_SHIFT,
   MIN_ZIMAGE_SEED_VARIANCE_RANDOMIZE_PERCENT,
   normalizeDynamicPromptsSettings,
+  normalizeGenerateLora,
   normalizeGenerateSettings,
   normalizeMossImageSkipLayers,
   normalizeGenerateWidgetValues,
+  normalizeReferenceImageName,
   normalizeReferenceImages,
   syncGenerateWidgetValuesWithModels,
 } from './core/settings';
@@ -52,25 +54,36 @@ export {
   coerceSchedulerForGraph,
   createReferenceImageId,
   getCompatibleReferenceImages,
+  getComponentSlotsSuppliedByRecord,
+  getSourceSuppliableSlots,
   getDefaultGenerateSettings,
-  withAddedReferenceImages,
+  getDenoisingStartClipping,
+  type StepClipping,
+  addReferenceImages,
+  getDefaultComponentSlotPolicies,
+  isDefaultVaeLoaded,
+  pruneClosedDefaultComponents,
   getGenerateModelSelectionResult,
+  getModelDefaultComponents,
+  getModelDefaultFills,
   isComponentCompatibleWithModel,
   getDimensionGrid,
   getGenerationDimensions,
   getGenerateInvocationIssues,
   getGenerationModelAvailabilityReasons,
   getGenerationUiPolicy,
-  getMaxReferenceImages,
+  getNegativePromptUsage,
   getPromptHistoryRecallPatch,
-  getReferenceImageLimit,
+  getReferenceImageRoom,
   getSchedulerOptions,
   getSettingsWithModelDefaults,
+  getRecallDefaultVae,
+  resolveModelDefaultVae,
   isArchitectureDescribed,
   isGenerateModelSelectable,
+  pickFallbackGenerateModel,
   isKnownScheduler,
   isLossyModelSwitch,
-  isReferenceImageSupported,
   isSupportedGenerateModel,
   takesReferenceImages,
   NO_GENERATE_MODEL_ISSUE,
@@ -88,7 +101,7 @@ export {
   type GenerationIssue,
   type GenerationIssueFix,
 } from './core/generationIssues';
-export { hasArchitectureCapabilities } from './core/architectureCapabilities';
+export { DEFAULT_COMPONENT_SLOTS, type DefaultComponentSlot } from './core/componentDefaults';
 export {
   describeExternalCanvasRefusal,
   GEMINI_TEMPERATURE_MAX,
@@ -116,10 +129,13 @@ export {
   isDiffusersMainForBase,
   isFlux2MistralEncoder,
   isFlux2Qwen3EncoderForModel,
+  isMossImageQwen35Encoder,
   isQwen3Vl4bEncoder,
+  isSelfContainedSDNQFlux1Pipeline,
   isVaeAcceptedByBase,
   isVaeCompatibleWithGenerateModel,
   isZImageQwen3Encoder,
+  servesAsType,
 } from './core/componentCompatibility';
 export {
   getLockedAspectRatioSettings,
@@ -132,6 +148,7 @@ export {
   type RebalancePreset,
 } from './core/conditioningRebalance';
 export { MIN_BATCH_COUNT, sanitizeBatchCount } from './core/batch';
+export { clampPidSteps, isPidMode } from './core/pid';
 export {
   getActiveRefiner,
   isRefinerModel,
@@ -158,8 +175,13 @@ export {
   sanitizeSampleSeed,
   type DynamicPromptsConfig,
   type DynamicPromptsSeedBehaviour,
+  type GenerateSubmissionSource,
 } from './core/dynamicPrompts';
-export { getEffectivePrompts } from './core/promptTemplates';
+export {
+  flattenPromptTemplateExpansion,
+  getEffectivePrompts,
+  type PromptTemplateSnapshot,
+} from './core/promptTemplates';
 export {
   addPromptHistoryItem,
   getPromptHistoryItemFromGenerateSettings,

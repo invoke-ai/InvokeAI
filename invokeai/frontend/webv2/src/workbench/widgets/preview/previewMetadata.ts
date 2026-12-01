@@ -1,13 +1,10 @@
 import type { TFunction } from 'i18next';
 
+import { normalizeReferenceImageName } from '@features/generation/settings';
 import { readRecordedModelRef } from '@workbench/image-actions';
 import { getLegacyCanvasReferenceEntries } from '@workbench/image-actions/imageRecall';
 
-/**
- * Parse variable untyped generation metadata tolerantly into display rows; skip unknown or malformed fields while the
- * complete raw record stays available for JSON display. Rows show what was recorded, whether or not recall could
- * apply it to the current panel.
- */
+/** Tolerant parse of untyped metadata into rows; malformed fields are skipped, the raw record stays. */
 
 export interface PreviewMetadataEntry {
   key: string;
@@ -30,6 +27,22 @@ const getFiniteNumber = (metadata: Record<string, unknown>, key: string): number
   const value = metadata[key];
 
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
+};
+
+const getNumberOrScheduleDisplay = (metadata: Record<string, unknown>, key: string): string | number | null => {
+  const scalar = getFiniteNumber(metadata, key);
+
+  if (scalar !== null) {
+    return scalar;
+  }
+
+  const value = metadata[key];
+
+  return Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((entry) => typeof entry === 'number' && Number.isFinite(entry))
+    ? value.join(', ')
+    : null;
 };
 
 const getModelName = (metadata: Record<string, unknown>): string | null => {
@@ -58,7 +71,7 @@ export const parsePreviewMetadata = (
     const label = t(lookup);
     return label === lookup ? null : label;
   };
-  const cfgScale = getFiniteNumber(metadata, 'cfg_scale');
+  const cfgScale = getNumberOrScheduleDisplay(metadata, 'cfg_scale');
 
   push('positivePrompt', t('widgets.preview.fields.prompt'), getString(metadata, 'positive_prompt'), true);
   push('negativePrompt', t('widgets.preview.fields.negativePrompt'), getString(metadata, 'negative_prompt'), true);
@@ -68,12 +81,11 @@ export const parsePreviewMetadata = (
   push('cfgScale', t('widgets.preview.fields.cfgScale'), cfgScale);
 
   if (kind === 'image') {
-    // Older distilled-guidance records store their single guidance value as `guidance` with no `cfg_scale`. With both
-    // recorded, which one drove the run depends on the model, which display does not consult.
+    // Older distilled-guidance records store their single guidance value as `guidance` with no `cfg_scale`.
     push(
       'guidance',
       t('widgets.preview.fields.guidance'),
-      cfgScale === null ? getFiniteNumber(metadata, 'guidance') : null
+      cfgScale === null ? getNumberOrScheduleDisplay(metadata, 'guidance') : null
     );
     push('scheduler', t('widgets.preview.fields.scheduler'), getString(metadata, 'scheduler'));
     push('clipSkip', t('widgets.preview.fields.clipSkip'), getFiniteNumber(metadata, 'clip_skip'));
@@ -99,6 +111,10 @@ export const parsePreviewMetadata = (
     'generation_mode',
     'rand_device',
     'cfg_rescale_multiplier',
+    'color_compensation',
+    'vae_precision',
+    'pid_mode',
+    'pid_steps',
     'strength',
     'seamless_x',
     'seamless_y',
@@ -108,6 +124,7 @@ export const parsePreviewMetadata = (
     'hidiffusion',
     'hidiffusion_raunet',
     'hidiffusion_window_attn',
+    'hidiffusion_auto_ratios',
     'hidiffusion_t1_ratio',
     'hidiffusion_t2_ratio',
     'refiner_steps',
@@ -131,12 +148,16 @@ export const parsePreviewMetadata = (
     'krea2_rebalance_multiplier',
     'krea2_rebalance_weights',
     'krea2_reference_kv_cache',
+    'krea2_style_strength',
+    'moss_image_layout_prompt',
+    'moss_image_uncond_skip_layers',
     'anima_inpaint_adapter_weight',
     'ideogram4_sampler_preset',
     'ideogram4_steps',
     'ideogram4_guidance_scale',
     'ideogram4_mu',
     'ideogram4_caption',
+    'flux3_caption',
     'image_size',
     'gemini_temperature',
     'gemini_thinking_level',
@@ -172,6 +193,13 @@ export const parsePreviewMetadata = (
   ]);
   for (const key of primitiveFields) {
     const value = metadata[key];
+    if (Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === 'number')) {
+      push(key, metadataLabel(key), value.join(', '));
+    }
+    // MOSS-Image skips a default block unless the field was cleared, which the record keeps as an empty list.
+    if (key === 'moss_image_uncond_skip_layers' && Array.isArray(value) && value.length === 0) {
+      push(key, metadataLabel(key), t('common.none'));
+    }
     if (value === null && automaticFields.has(key)) {
       push(key, metadataLabel(key), t('common.auto'));
     }
@@ -214,6 +242,13 @@ export const parsePreviewMetadata = (
     'minimax_h3_transformer_model',
     'minimax_h3_text_encoder_model',
     'ideogram4_unconditional_model',
+    'clip_g_model',
+    'clip_l_model',
+    'mistral_source',
+    'tile_controlnet',
+    'qwen3_vl_vision_tower',
+    'pid_decoder',
+    'flux3_prompt_upsampler',
   ];
   for (const key of componentFields) {
     push(key, metadataLabel(key), metadata[key] === null ? t('common.auto') : modelName(metadata[key]));
@@ -260,6 +295,8 @@ export const parsePreviewMetadata = (
       const original =
         asset && isRecord(asset.original) && isRecord(asset.original.image) ? asset.original.image : asset;
       const parts = [
+        // A Generate reference the user named leads with its name.
+        key === 'ref_images' && !showLegacyReferences ? (normalizeReferenceImageName(entry.name) ?? null) : null,
         model,
         getString(config, 'type'),
         getString(config, 'imageName') ??
@@ -271,6 +308,8 @@ export const parsePreviewMetadata = (
                 .join(', ')
             : null),
         getString(config, 'positivePrompt'),
+        // A layout family's region, which holds its box and a description instead of a mask and prompts.
+        getString(config, 'desc'),
         getString(config, 'clip_vision_model') ?? getString(config, 'clipVisionModel'),
         getString(config, 'method'),
       ];

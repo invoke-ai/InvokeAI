@@ -12,6 +12,7 @@ import torch
 
 from invokeai.app.services.config import get_config
 from invokeai.backend.util.devices import (
+    EmptyCacheOutcome,
     TorchDevice,
     choose_precision,
     choose_torch_device,
@@ -815,6 +816,55 @@ def test_empty_cache_skips_while_peer_device_busy(monkeypatch):
         GENERATION_DEVICE_POOL.reset()
 
 
+@pytest.mark.parametrize(
+    ("session_device", "lent_off_queue", "expected"),
+    [("cuda:0", False, True), ("cuda:0", True, False), ("cuda:1", False, False), (None, False, False)],
+    ids=["session-on-the-device", "off-queue-borrow-of-the-device", "session-elsewhere", "no-session"],
+)
+def test_only_a_session_on_the_device_runs_a_session_there(monkeypatch, session_device, lent_off_queue, expected):
+    """A thread defers `empty_cache` for every busy device but its own session device, so a forced call from a session
+    on `cuda:0` stalls only its peers. A thread pinned elsewhere, or not at all, may be deferring for `cuda:0`, and an
+    off-queue borrow of `cuda:0` (image embedding, Expand Prompt) is background work."""
+    from invokeai.backend.util.device_pool import GENERATION_DEVICE_POOL
+
+    monkeypatch.setattr(GENERATION_DEVICE_POOL, "_lent_off_queue", {"cuda:0"} if lent_off_queue else set())
+    try:
+        if session_device is not None:
+            TorchDevice.set_session_device(session_device)
+        assert TorchDevice.runs_session_on(torch.device("cuda:0")) is expected
+    finally:
+        TorchDevice.clear_session_device()
+
+
+@pytest.mark.parametrize("pending", [True, False], ids=["pending-before", "nothing-pending"])
+def test_a_forced_release_that_fails_leaves_the_pending_request_as_it_was(refusing_backend, pending):
+    """The forced call cleared the deferred request before it ran; when it raises, a step-boundary flush must still
+    run a request that was pending, and must not start one that was not. An ordinary call that fails was that run:
+    re-arming it would repeat the refusal at every step."""
+    if pending:
+        TorchDevice._empty_cache_deferred.set()
+    with pytest.raises(torch.OutOfMemoryError):
+        TorchDevice.empty_cache(force=True)
+    assert TorchDevice._empty_cache_deferred.is_set() is pending
+
+    assert TorchDevice.empty_cache() is EmptyCacheOutcome.REFUSED
+    assert not TorchDevice._empty_cache_deferred.is_set()
+
+
+def test_the_release_epoch_moves_only_for_a_release_that_returned_the_pool(refusing_backend, monkeypatch):
+    """A caller owed a deferred release reads the epoch before asking: it is settled once the epoch differs. A release
+    the backend refused, ordinary or forced, returned nothing and must not settle it."""
+    epoch = TorchDevice.release_epoch()
+    assert TorchDevice.empty_cache() is EmptyCacheOutcome.REFUSED
+    with pytest.raises(torch.OutOfMemoryError):
+        TorchDevice.empty_cache(force=True)
+    assert TorchDevice.release_epoch() == epoch
+
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
+    assert TorchDevice.empty_cache() is EmptyCacheOutcome.RAN
+    assert TorchDevice.release_epoch() == epoch + 1
+
+
 def test_install_peer_aware_empty_cache_wraps_torch_entry_point(monkeypatch):
     """Third-party callers (diffusers' internal empty_device_cache) invoke
     torch.cuda.empty_cache directly; the installed wrapper must apply the same
@@ -933,8 +983,10 @@ def test_peer_aware_wrapper_defers_and_a_direct_run_clears_the_request(monkeypat
             finally:
                 GENERATION_DEVICE_POOL.release_session(torch.device("cuda:1"))
             # Quiet again: a direct call runs and clears the request, so a later flush is a no-op.
+            epoch = TorchDevice.release_epoch()
             torch_mod.cuda.empty_cache()
             assert calls == ["cuda"]
+            assert TorchDevice.release_epoch() == epoch + 1
             assert not TorchDevice._empty_cache_deferred.is_set(), "a real run left the request pending"
             TorchDevice.flush_deferred_empty_cache()
             assert calls == ["cuda"]
@@ -1107,9 +1159,9 @@ def test_a_forced_empty_cache_runs_past_a_busy_peer_and_its_wrapper(monkeypatch)
     monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
     monkeypatch.setattr(TorchDevice, "_another_generation_device_busy", classmethod(lambda cls: True))
 
-    assert TorchDevice.empty_cache() is False
+    assert TorchDevice.empty_cache() is EmptyCacheOutcome.DEFERRED
     assert calls == []
-    assert TorchDevice.empty_cache(force=True) is True
+    assert TorchDevice.empty_cache(force=True) is EmptyCacheOutcome.RAN
     assert calls == ["torch"]
 
 
@@ -1162,3 +1214,61 @@ def test_choose_krea2_transformer_dtype_otherwise_ignores_precision(monkeypatch,
     with patch.object(TorchDevice, "choose_bfloat16_safe_dtype", return_value=torch.bfloat16) as mock_safe:
         assert TorchDevice.choose_krea2_transformer_dtype(is_gguf=is_gguf, device=device) is torch.bfloat16
     mock_safe.assert_called_once_with(device)
+
+
+class _CountingObserver:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def before_empty_cache(self) -> None:
+        self.calls.append("before")
+
+    def after_empty_cache(self, released: bool) -> None:
+        self.calls.append(f"after:{released}")
+
+
+@pytest.fixture
+def refusing_backend(monkeypatch):
+    """A CUDA backend whose release raises, and the observer that sees every release attempt."""
+    from invokeai.backend.util import devices as devices_module
+
+    class Backend:
+        calls = 0
+
+        def refuse(self) -> None:
+            self.calls += 1
+            raise torch.OutOfMemoryError("CUDA out of memory while releasing\nsecond line of detail")
+
+    backend = Backend()
+    backend.observer = _CountingObserver()
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "empty_cache", backend.refuse)
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
+    monkeypatch.setattr(devices_module, "_xpu_is_available", lambda: False)
+    monkeypatch.setattr(devices_module, "EMPTY_CACHE_OBSERVERS", [backend.observer])
+    TorchDevice._empty_cache_deferred.clear()
+    return backend
+
+
+def test_empty_cache_the_backend_refuses_is_reported_as_refused(refusing_backend, caplog):
+    """An ordinary release is advisory: a device context that cannot return its cached blocks (or runs out of
+    memory doing so) must not fail the eviction, offload or Empty Cache request that asked for it."""
+    with caplog.at_level("WARNING"):
+        outcome = TorchDevice.empty_cache()
+
+    assert outcome is EmptyCacheOutcome.REFUSED
+    assert refusing_backend.calls == 1
+    assert refusing_backend.observer.calls == ["before", "after:False"]
+    assert not TorchDevice._empty_cache_deferred.is_set()
+    assert "CUDA out of memory while releasing" in caplog.text
+    assert "second line of detail" not in caplog.text
+
+
+def test_forced_empty_cache_the_backend_refuses_raises(refusing_backend):
+    """A forced caller cannot proceed as if the release ran (a short reserve hangs on Windows, a probe window would
+    record a baseline that still counts the blocks), so the refusal reaches it."""
+    with pytest.raises(torch.OutOfMemoryError, match="while releasing"):
+        TorchDevice.empty_cache(force=True)
+
+    assert refusing_backend.calls == 1
+    assert refusing_backend.observer.calls == ["before", "after:False"]

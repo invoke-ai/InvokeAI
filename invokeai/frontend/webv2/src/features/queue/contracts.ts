@@ -1,6 +1,5 @@
 /**
- * Keep contracts implementation-free so persistence and presentation consumers do not load Queue runtime or
- * widgets.
+ * Keep contracts implementation-free so persistence and presentation consumers do not load Queue runtime or widgets.
  */
 export type {
   QueueHistoryItemStatus,
@@ -35,6 +34,7 @@ export {
   getQueueItemSnapshotPositivePrompt,
 } from './core/historySnapshot';
 export {
+  getFinishedImageCount,
   getProjectQueueIndicatorState,
   getQueueItemExpectedImageCount,
   getQueueProgressBarState,
@@ -58,7 +58,13 @@ export {
   isBackendSubmittableSourceId,
   shouldSubmitPendingQueueItem,
 } from './core/submissionRules';
-export { extractGenerationMeta, getResultImageName, type QueueGenerationMeta } from './core/generationMeta';
+export { isSameSubmissionRetry, restoreSubmissionRetry, withoutSubmissionRetry } from './core/submissionRetry';
+export {
+  extractGenerationMeta,
+  extractNamedGenerationMeta,
+  getResultImageName,
+  type QueueGenerationMeta,
+} from './core/generationMeta';
 export { getQueueItemSnapshotLabel } from './core/itemLabels';
 export { getQueueActivity, type QueueActivity } from './core/queueActivity';
 export {
@@ -84,10 +90,15 @@ export {
 } from './data/events';
 
 export {
-  getFollowedProgressSession,
+  getAutoSwitchFollowedLive,
   getQueueActiveSessions,
   getQueueProgressSessions,
+  isAutoSwitchPinHeld,
   isGalleryProgressItem,
+  pickAutoSwitch,
+  selectsLandedResult,
+  type AutoSwitchLiveSlot,
+  type AutoSwitchMode,
   type QueueActiveSession,
   type QueueProgressSession,
 } from './core/activeSessions';

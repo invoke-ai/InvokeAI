@@ -5,7 +5,7 @@ import type {
   GenerationProjectSettings,
 } from '@features/generation/core/contracts';
 
-import type { GenerateLora, GenerateModelConfig, GenerateSettings } from './types';
+import type { GenerateLora, GenerateModelConfig, GenerateSettings, MainModelConfig } from './types';
 
 import { coerceSchedulerForGraph } from './baseGenerationPolicies';
 import { isLoraCompatibleWithModel } from './settings';
@@ -128,14 +128,185 @@ export const toModelIdentifier = (
   ...(typeof model.submodel_type === 'string' ? { submodel_type: model.submodel_type } : {}),
 });
 
+const isSingleTransformerWanModel = (model: Pick<MainModelConfig, 'variant'> | null | undefined): boolean =>
+  model?.variant === 'ti2v_5b';
+
+export const hasDistinctWanLowNoiseWeight = (
+  lora: Pick<GenerateLora, 'lowNoiseWeight' | 'target' | 'weight'>,
+  model: Pick<MainModelConfig, 'variant'> | null | undefined
+): lora is Pick<GenerateLora, 'target' | 'weight'> & { lowNoiseWeight: number; target: 'both' } =>
+  !isSingleTransformerWanModel(model) &&
+  lora.target === 'both' &&
+  lora.lowNoiseWeight !== undefined &&
+  lora.lowNoiseWeight !== lora.weight;
+
+export const toMetadataLora = (
+  lora: Pick<GenerateLora, 'lowNoiseWeight' | 'model' | 'target' | 'weight'>,
+  model: Pick<MainModelConfig, 'variant'> | null | undefined
+) => ({
+  model: toModelIdentifier(lora.model),
+  weight: lora.weight,
+  ...(lora.target ? { target: lora.target } : {}),
+  ...(hasDistinctWanLowNoiseWeight(lora, model) ? { low_noise_weight: lora.lowNoiseWeight } : {}),
+});
+
 /**
  * The LoRAs a graph loads, as metadata records them. Read from the graph rather than the settings, so a record names
  * only concepts that reached inference; a family whose graph has no LoRA loader loads none.
  */
-export const getLoadedLoras = (graph: BackendGraphContract) =>
-  Object.values(graph.nodes)
+export const getLoadedLoras = (graph: BackendGraphContract) => {
+  const selectorLoras = Object.values(graph.nodes)
     .filter((node) => node.type === 'lora_selector')
     .map((node) => ({ model: node.lora, weight: node.weight }));
+
+  const wanLoaderLoras: Record<string, unknown>[] = [];
+  const wanIndexByKey = new Map<string, number>();
+
+  for (const node of Object.values(graph.nodes)) {
+    if (node.type !== 'wan_lora_loader' || !node.lora || typeof node.lora !== 'object') {
+      continue;
+    }
+
+    const loraModel = node.lora as { key?: unknown };
+    const key = typeof loraModel.key === 'string' ? loraModel.key : null;
+    const target = node.target === 'high' || node.target === 'low' || node.target === 'both' ? node.target : undefined;
+    const weight = node.weight as number;
+    const existingIndex = key !== null ? wanIndexByKey.get(key) : undefined;
+
+    if (existingIndex !== undefined) {
+      const existing = wanLoaderLoras[existingIndex]!;
+      if ((existing.target === 'high' && target === 'low') || (existing.target === 'low' && target === 'high')) {
+        const highWeight = existing.target === 'high' ? (existing.weight as number) : weight;
+        const lowWeight = existing.target === 'low' ? (existing.weight as number) : weight;
+        wanLoaderLoras[existingIndex] = {
+          model: existing.model,
+          weight: highWeight,
+          target: 'both',
+          ...(lowWeight !== highWeight ? { low_noise_weight: lowWeight } : {}),
+        };
+        continue;
+      }
+    }
+
+    if (key !== null) {
+      wanIndexByKey.set(key, wanLoaderLoras.length);
+    }
+    wanLoaderLoras.push({
+      model: node.lora,
+      weight,
+      ...(target !== undefined ? { target } : {}),
+    });
+  }
+
+  return [...selectorLoras, ...wanLoaderLoras];
+};
+
+/**
+ * The component-model fields of the loader nodes a graph can hold, and the metadata key recall reads each from. A
+ * loader field missing here reaches inference unrecorded, so a builder that adds one extends this table.
+ * The main loaders' own `model` is the main model, which the record holds as `model`.
+ */
+export const RECORDED_COMPONENT_FIELDS: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+  anima_model_loader: {
+    qwen3_5_encoder_model: ['qwen3_5_encoder'],
+    qwen3_encoder_model: ['qwen3_encoder'],
+    vae_model: ['vae'],
+  },
+  ernie_image_model_loader: { text_encoder_model: ['mistral_encoder'], vae_model: ['vae'] },
+  flux2_dev_model_loader: {
+    mistral_encoder_model: ['mistral_encoder'],
+    mistral_source_model: ['mistral_source'],
+    vae_model: ['vae'],
+  },
+  flux2_klein_model_loader: {
+    qwen3_encoder_model: ['qwen3_encoder'],
+    qwen3_source_model: ['qwen3_source'],
+    vae_model: ['vae'],
+  },
+  flux3_model_loader: { qwen3_vl_encoder_model: ['qwen3_vl_encoder'], vae_model: ['vae'] },
+  flux3_prompt_upsampler: { upsampler_model: ['flux3_prompt_upsampler'] },
+  flux_model_loader: {
+    clip_embed_model: ['clip_embed_model'],
+    t5_encoder_model: ['t5_encoder'],
+    vae_model: ['vae'],
+  },
+  gemma2_encoder_loader: { gemma2_model: ['gemma2_encoder'] },
+  ideogram4_model_loader: {
+    qwen3_vl_encoder_model: ['qwen3_vl_encoder'],
+    unconditional_model: ['ideogram4_unconditional_model'],
+    vae_model: ['vae'],
+  },
+  krea2_model_loader: {
+    qwen3_vl_encoder_model: ['qwen3_vl_encoder'],
+    qwen3_vl_vision_tower_model: ['qwen3_vl_vision_tower'],
+    vae_model: ['vae'],
+  },
+  moss_image_model_loader: { qwen3_5_encoder_model: ['qwen3_5_encoder'], vae_model: ['vae'] },
+  pid_decoder_loader: { pid_decoder_model: ['pid_decoder'] },
+  qwen_image_2_1_model_loader: {
+    qwen3_vl_encoder_model: ['qwen3_vl_encoder'],
+    qwen3_vl_vision_tower_model: ['qwen3_vl_vision_tower'],
+    vae_model: ['vae'],
+  },
+  qwen_image_model_loader: {
+    component_source: ['qwen_image_component_source'],
+    qwen_vl_encoder_model: ['qwen_image_qwen_vl_encoder'],
+    // Older recall reads the VAE of a Qwen-Image record from the alias.
+    vae_model: ['vae', 'qwen_image_vae'],
+  },
+  sd3_model_loader: {
+    clip_g_model: ['clip_g_model'],
+    clip_l_model: ['clip_l_model'],
+    t5_encoder_model: ['t5_encoder'],
+    vae_model: ['vae'],
+  },
+  sdxl_refiner_model_loader: { model: ['refiner_model'] },
+  vae_loader: { vae_model: ['vae'] },
+  wan_model_loader: {
+    component_source: ['wan_component_source'],
+    transformer_low_noise_model: ['wan_transformer_low_noise'],
+    vae_model: ['vae'],
+    wan_t5_encoder_model: ['wan_t5_encoder_model'],
+  },
+  z_image_model_loader: {
+    qwen3_encoder_model: ['qwen3_encoder'],
+    qwen3_source_model: ['qwen3_source'],
+    vae_model: ['vae'],
+  },
+};
+
+/**
+ * The component models a graph loads, under the metadata keys recall reads. Read from the graph rather than the
+ * settings, so a record names only what reached a loader; a loader field without a value records nothing.
+ */
+export const getRecordedComponents = (graph: BackendGraphContract): Record<string, unknown> => {
+  const components: Record<string, unknown> = {};
+
+  for (const node of Object.values(graph.nodes)) {
+    for (const [field, keys] of Object.entries(RECORDED_COMPONENT_FIELDS[node.type] ?? {})) {
+      const value = node[field];
+
+      if (value !== undefined && value !== null) {
+        for (const key of keys) {
+          components[key] = value;
+        }
+      }
+    }
+  }
+
+  return components;
+};
+
+/**
+ * The VAE precision the graph ran with, read from the nodes that take one: an encode, a decode, or an SD gradient mask
+ * carry an `fp32` switch, and no other family's node does. A graph with none, such as a PiD decode with no encode,
+ * used no precision and records none.
+ */
+export const getRecordedVaePrecision = (graph: BackendGraphContract): { vae_precision?: 'fp16' | 'fp32' } => {
+  const switches = Object.values(graph.nodes).flatMap((node) => (typeof node.fp32 === 'boolean' ? [node.fp32] : []));
+
+  return switches.length > 0 ? { vae_precision: switches.includes(true) ? 'fp32' : 'fp16' } : {};
+};
 
 export const addMetadata = (
   graph: BackendGraphContract,
@@ -161,9 +332,10 @@ export const addMetadata = (
     seamless_y: settings.seamlessYAxis,
     steps: settings.steps,
     type: 'core_metadata',
-    vae: settings.vae ?? undefined,
     width: settings.width,
     ...extras,
+    ...getRecordedComponents(graph),
+    ...getRecordedVaePrecision(graph),
     ...(loadedLoras.length ? { loras: loadedLoras } : {}),
     ...(model.base === 'sdxl' ? {} : { clip_skip: settings.clipSkip }),
   });

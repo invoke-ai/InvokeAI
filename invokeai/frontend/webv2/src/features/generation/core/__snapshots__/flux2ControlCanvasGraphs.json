@@ -319,6 +319,7 @@
         "type": "core_metadata",
         "width": 768,
         "clip_skip": 0,
+        "ref_images": [],
         "strength": 0.6,
         "control_layers": [
           {
@@ -363,7 +364,6 @@
         "use_cache": true,
         "coherence_mode": "Gaussian Blur",
         "edge_radius": 16,
-        "fp32": false,
         "id": "create_gradient_mask",
         "image": {
           "image_name": "canvas-composite.png"
@@ -800,6 +800,7 @@
         "type": "core_metadata",
         "width": 768,
         "clip_skip": 0,
+        "ref_images": [],
         "strength": 0.6,
         "control_layers": [
           {
@@ -868,7 +869,6 @@
         "use_cache": true,
         "coherence_mode": "Gaussian Blur",
         "edge_radius": 16,
-        "fp32": false,
         "id": "create_gradient_mask",
         "image": {
           "image_name": "canvas-composite.png"
@@ -1172,6 +1172,7 @@
         "type": "core_metadata",
         "width": 768,
         "clip_skip": 0,
+        "ref_images": [],
         "control_layers": [
           {
             "begin_step_percent": 0,

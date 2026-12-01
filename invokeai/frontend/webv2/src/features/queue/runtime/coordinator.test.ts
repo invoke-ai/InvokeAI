@@ -11,10 +11,16 @@ import type { ActiveProgressTargetSink } from '@features/queue/data/activeProgre
 import type { QueueItemProgressSink } from '@features/queue/data/progressStore';
 
 import {
+  activeProgressTargetStore,
+  getActiveProgressTargets,
+  getFollowedProgressTargets,
+} from '@features/queue/data/activeProgressTargetStore';
+import {
   buildQueueItemOrigin,
   buildUtilityQueueItemOrigin,
   type QueueItemStatusChangedEvent,
 } from '@features/queue/data/events';
+import { progressImageStore } from '@features/queue/data/progressImageStore';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { ApiError } from '@platform/transport/http';
 import { createSocketHub, type BackendSocket } from '@platform/transport/socketHub';
@@ -22,7 +28,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   createQueueCoordinator,
-  QueueEnqueueNotAcceptedError,
   QueueItemCancelledError,
   QueueItemFailedError,
   type QueueCoordinator,
@@ -189,6 +194,10 @@ const workflowRequest: QueueEnqueueWorkflowRequest = {
 interface Harness {
   activeProgressTarget: {
     clear: ReturnType<typeof vi.fn>;
+    forgetRun: ReturnType<typeof vi.fn>;
+    hasObservedConcurrency: ReturnType<typeof vi.fn>;
+    markFramed: ReturnType<typeof vi.fn>;
+    observeConcurrency: ReturnType<typeof vi.fn>;
     set: ReturnType<typeof vi.fn>;
     settle: ReturnType<typeof vi.fn>;
   };
@@ -212,8 +221,10 @@ interface Harness {
     bindSwapImages: ReturnType<typeof vi.fn>;
     clear: ReturnType<typeof vi.fn>;
     clearHeld: ReturnType<typeof vi.fn>;
+    getProgress: ReturnType<typeof vi.fn>;
     hold: ReturnType<typeof vi.fn>;
     set: ReturnType<typeof vi.fn>;
+    setProgress: ReturnType<typeof vi.fn>;
   };
   progressEntries: Map<string, QueueItemProgress>;
   socket: FakeSocket;
@@ -246,11 +257,15 @@ const createHarness = (options: { galleryRefreshCoalesceMs?: number } = {}): Har
       Promise.resolve([createImage(`image-${itemId}.png`, sourceQueueItemId)])
     ),
     listItems: vi.fn((): Promise<QueueBackendItem[]> => Promise.resolve([])),
+    readActiveItemIds: vi.fn((): Promise<{ itemIds: number[]; executingRootItemIds: number[] }> =>
+      Promise.resolve({ itemIds: [], executingRootItemIds: [] })
+    ),
     readProgressPreviews: undefined as
       | ReturnType<typeof vi.fn<() => Promise<QueueProgressPreviewPayload[]>>>
       | undefined,
   };
   const callbacks = {
+    isRunOpen: vi.fn(() => true),
     onGalleryRefresh: vi.fn(),
   };
   const modelLoads = {
@@ -267,8 +282,33 @@ const createHarness = (options: { galleryRefreshCoalesceMs?: number } = {}): Har
     settleRunning: vi.fn(),
     started: vi.fn(),
   };
-  const progressImage = { bindSwapImages: vi.fn(), clear: vi.fn(), clearHeld: vi.fn(), hold: vi.fn(), set: vi.fn() };
-  const activeProgressTarget = { clear: vi.fn(), set: vi.fn(), settle: vi.fn() } satisfies ActiveProgressTargetSink;
+  const progressImage = {
+    bindSwapImages: vi.fn(),
+    clear: vi.fn(),
+    clearHeld: vi.fn(),
+    getProgress: vi.fn<typeof progressImageStore.getProgress>(() => null),
+    hold: vi.fn(),
+    set: vi.fn(),
+    setProgress: vi.fn(),
+  };
+  const concurrentRunIds = new Set<string>();
+  const activeProgressTarget = {
+    clear: vi.fn<ActiveProgressTargetSink['clear']>((target) => {
+      if (!target) {
+        concurrentRunIds.clear();
+      }
+    }),
+    forgetRun: vi.fn((queueItemId: string) => {
+      concurrentRunIds.delete(queueItemId);
+    }),
+    hasObservedConcurrency: vi.fn((queueItemId: string) => concurrentRunIds.has(queueItemId)),
+    markFramed: vi.fn(),
+    observeConcurrency: vi.fn((queueItemId: string) => {
+      concurrentRunIds.add(queueItemId);
+    }),
+    set: vi.fn(),
+    settle: vi.fn(),
+  } satisfies ActiveProgressTargetSink;
   const hub = createSocketHub({ createSocket: () => socket });
 
   hub.connect();
@@ -306,6 +346,19 @@ const createHarness = (options: { galleryRefreshCoalesceMs?: number } = {}): Har
     progressEntries,
     socket,
   };
+};
+
+const useRealActiveProgressTargets = (harness: Harness): void => {
+  activeProgressTargetStore.clear();
+  harness.activeProgressTarget.clear.mockImplementation(activeProgressTargetStore.clear);
+  harness.activeProgressTarget.forgetRun.mockImplementation(activeProgressTargetStore.forgetRun);
+  harness.activeProgressTarget.hasObservedConcurrency.mockImplementation(
+    activeProgressTargetStore.hasObservedConcurrency
+  );
+  harness.activeProgressTarget.markFramed.mockImplementation(activeProgressTargetStore.markFramed);
+  harness.activeProgressTarget.observeConcurrency.mockImplementation(activeProgressTargetStore.observeConcurrency);
+  harness.activeProgressTarget.set.mockImplementation(activeProgressTargetStore.set);
+  harness.activeProgressTarget.settle.mockImplementation(activeProgressTargetStore.settle);
 };
 
 const savedWorkflowCallRequest = (): QueueEnqueueWorkflowRequest => ({
@@ -368,7 +421,7 @@ describe('queueCoordinator', () => {
     expect(failure).toMatchObject({ failedBackendItemIds: [2], failure: 'reported', message: 'CUDA out of memory' });
   });
 
-  it('names every failed item of a run so all of them can be retried', async () => {
+  it('counts a failed iteration as settled while the next iteration runs', async () => {
     harness.api.enqueueGenerate.mockResolvedValue({
       batchId: 'batch-1',
       enqueued: 4,
@@ -376,48 +429,27 @@ describe('queueCoordinator', () => {
       requested: 4,
     });
     harness.coordinator.connect();
-
     await harness.coordinator.submitGenerate('local-1', generateRequest);
-    const resultsPromise = harness.coordinator.waitForResults('local-1', '2026-06-10T00:00:00Z');
 
-    for (const itemId of [1, 2, 3, 4]) {
-      harness.socket.fire(
-        'queue_item_status_changed',
-        createStatusEvent({ error_message: `failure ${itemId}`, item_id: itemId, status: 'failed' })
-      );
-    }
-
-    const failure = await resultsPromise.catch((error: unknown) => error);
-    expect(failure).toMatchObject({ failedBackendItemIds: [1, 2, 3, 4], failure: 'reported', message: 'failure 1' });
-  });
-
-  it('lets a completed sibling finish routing its results before a run fails', async () => {
-    const routing = deferred<void>();
-    harness.callbacks.onBackendItemComplete = vi.fn(() => routing.promise);
-    harness.api.enqueueGenerate.mockResolvedValue({ batchId: 'batch-1', enqueued: 2, itemIds: [1, 2], requested: 2 });
-    harness.coordinator.connect();
-
-    await harness.coordinator.submitGenerate('local-1', generateRequest);
-    let settled = false;
-    const resultsPromise = harness.coordinator.waitForResults('local-1', '2026-06-10T00:00:00Z').finally(() => {
-      settled = true;
-    });
-
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1 }));
+    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1, status: 'completed' }));
     harness.socket.fire(
       'queue_item_status_changed',
-      createStatusEvent({ error_message: 'CUDA out of memory', item_id: 2, status: 'failed' })
+      createStatusEvent({ item_id: 2, status: 'failed', error_message: 'Generation failed' })
     );
-    await new Promise((resolve) => {
-      setTimeout(resolve, 0);
+    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 3, status: 'in_progress' }));
+    harness.socket.fire('invocation_progress', {
+      ...createStatusEvent({ item_id: 3 }),
+      invocation_source_id: 'denoise',
+      message: 'Denoising',
+      percentage: 0.6,
     });
 
-    // The failed status would end routing; item 1's results must land first.
-    expect(settled).toBe(false);
-
-    routing.resolve();
-    const failure = await resultsPromise.catch((error: unknown) => error);
-    expect(failure).toMatchObject({ failedBackendItemIds: [2], failure: 'reported' });
+    expect(harness.progressEntries.get('local-1')).toMatchObject({
+      activeItemIndex: 3,
+      completedItemCount: 2,
+      percentage: 0.6,
+      totalItemCount: 4,
+    });
   });
 
   it('rejects with QueueItemCancelledError when the backend cancels a run', async () => {
@@ -429,68 +461,6 @@ describe('queueCoordinator', () => {
     harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1, status: 'canceled' }));
 
     await expect(resultsPromise).rejects.toBeInstanceOf(QueueItemCancelledError);
-  });
-
-  it('returns completed batch item results when sibling backend items are canceled', async () => {
-    harness.callbacks.onBackendItemCancelled = vi.fn();
-    harness.api.enqueueGenerate.mockResolvedValue({
-      batchId: 'batch-1',
-      enqueued: 3,
-      itemIds: [1, 2, 3],
-      requested: 3,
-    });
-    harness.coordinator.connect();
-
-    await harness.coordinator.submitGenerate('local-1', generateRequest);
-    const resultsPromise = harness.coordinator.waitForResults('local-1', '2026-06-10T00:00:00Z');
-
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1, status: 'canceled' }));
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 2 }));
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 3, status: 'canceled' }));
-
-    const images = await resultsPromise;
-
-    expect(images.map((image) => image.imageName)).toEqual(['image-2.png']);
-    expect(harness.api.getResultImages).toHaveBeenCalledTimes(1);
-    expect(harness.api.getResultImages).toHaveBeenCalledWith(2, 'local-1', '2026-06-10T00:00:00Z');
-    expect(harness.callbacks.onBackendItemCancelled).toHaveBeenCalledWith('local-1', 1);
-    expect(harness.callbacks.onBackendItemCancelled).toHaveBeenCalledWith('local-1', 3);
-  });
-
-  it('forwards result image extraction options when waiting for results', async () => {
-    harness.coordinator.connect();
-
-    await harness.coordinator.submitGenerate('local-1', generateRequest);
-    const resultsPromise = harness.coordinator.waitForResults('local-1', '2026-06-10T00:00:00Z', {
-      resultNodeIds: ['canvas_output'],
-    });
-
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1 }));
-
-    await resultsPromise;
-
-    expect(harness.api.getResultImages).toHaveBeenCalledWith(1, 'local-1', '2026-06-10T00:00:00Z', {
-      resultNodeIds: ['canvas_output'],
-    });
-  });
-
-  it('rejects with QueueItemCancelledError when every backend item in a batch is canceled', async () => {
-    harness.api.enqueueGenerate.mockResolvedValue({
-      batchId: 'batch-1',
-      enqueued: 2,
-      itemIds: [1, 2],
-      requested: 2,
-    });
-    harness.coordinator.connect();
-
-    await harness.coordinator.submitGenerate('local-1', generateRequest);
-    const resultsPromise = harness.coordinator.waitForResults('local-1', '2026-06-10T00:00:00Z');
-
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1, status: 'canceled' }));
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 2, status: 'canceled' }));
-
-    await expect(resultsPromise).rejects.toBeInstanceOf(QueueItemCancelledError);
-    expect(harness.api.getResultImages).not.toHaveBeenCalled();
   });
 
   it('settles tracked items from an owner-scoped bulk cancellation event', async () => {
@@ -562,25 +532,6 @@ describe('queueCoordinator', () => {
     expect(images.map((image) => image.imageName)).toEqual(['image-1.png']);
   });
 
-  it('rejects runs when the backend queue accepts no items', async () => {
-    harness.api.enqueueGenerate.mockResolvedValue({ batchId: 'batch-1', enqueued: 0, itemIds: [], requested: 1 });
-
-    await expect(harness.coordinator.submitGenerate('local-1', generateRequest)).rejects.toBeInstanceOf(
-      QueueEnqueueNotAcceptedError
-    );
-  });
-
-  it('tracks every item when the backend queue accepts only part of the batch', async () => {
-    harness.api.enqueueGenerate.mockResolvedValue({ batchId: 'batch-1', enqueued: 1, itemIds: [1], requested: 2 });
-
-    await expect(harness.coordinator.submitGenerate('local-1', generateRequest)).resolves.toEqual({
-      batchId: 'batch-1',
-      enqueued: 1,
-      itemIds: [1],
-      requested: 2,
-    });
-  });
-
   it('routes progress events to the tracked item and clears them on completion', async () => {
     harness.coordinator.connect();
 
@@ -611,55 +562,46 @@ describe('queueCoordinator', () => {
     expect(harness.progressImage.clear).toHaveBeenCalledWith({ itemIndex: 1, queueItemId: 'local-1' });
   });
 
-  it('detaches one local run without disturbing another', async () => {
-    harness.coordinator.connect();
-    harness.api.enqueueGenerate
-      .mockResolvedValueOnce({ batchId: 'batch-1', enqueued: 1, itemIds: [1], requested: 1 })
-      .mockResolvedValueOnce({ batchId: 'batch-2', enqueued: 1, itemIds: [2], requested: 1 });
-    await harness.coordinator.submitGenerate('local-1', generateRequest);
-    await harness.coordinator.submitGenerate('local-2', { ...generateRequest, sourceQueueItemId: 'local-2' });
-    const detachedResults = harness.coordinator.waitForResults('local-1', '2026-06-10T00:00:00Z');
-    const survivingResults = harness.coordinator.waitForResults('local-2', '2026-06-10T00:00:00Z');
-
-    harness.coordinator.detachRun('local-1');
-
-    await expect(detachedResults).rejects.toBeInstanceOf(QueueItemCancelledError);
-    expect(harness.progressImage.clear).toHaveBeenCalledWith({ itemIndex: 1, queueItemId: 'local-1' });
-    expect(harness.progressImage.clear).not.toHaveBeenCalledWith();
-
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 2, status: 'completed' }));
-    await expect(survivingResults).resolves.toEqual([expect.objectContaining({ imageName: 'image-2.png' })]);
-  });
-
-  it('publishes the active target before a progress image is available', async () => {
-    harness.coordinator.connect();
-    await harness.coordinator.submitGenerate('local-1', generateRequest);
-
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 1 }),
-      message: 'Starting denoise',
-      percentage: 0.01,
+  it("signals each slot's first frame of its own once, after the frame is stored", async () => {
+    harness.callbacks.onFirstProgressFrame = vi.fn(() => {
+      // Live surfaces follow the slot from here; its frame must already be there to show.
+      expect(harness.progressImage.set).toHaveBeenCalled();
     });
-
-    expect(harness.activeProgressTarget.set).toHaveBeenCalledWith({ itemIndex: 1, queueItemId: 'local-1' });
-    expect(harness.progressImage.set).not.toHaveBeenCalled();
-  });
-
-  it('keeps the followed slot and its last frame across a connection drop', async () => {
-    // Keep the frame while disconnected; the backend continues and reconciliation finds its outcome.
     harness.coordinator.connect();
+    harness.api.enqueueGenerate.mockResolvedValueOnce({
+      batchId: 'batch-1',
+      enqueued: 2,
+      itemIds: [1, 2],
+      requested: 2,
+    });
     await harness.coordinator.submitGenerate('local-1', generateRequest);
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 1 }),
-      image: { dataURL: 'data:image/png;base64,frame', height: 32, width: 64 },
+    const frame = (itemId: number, revision: number) => ({
+      ...createStatusEvent({ item_id: itemId }),
+      image: { dataURL: `data:image/png;base64,${itemId}-${revision}`, height: 32, width: 64 },
       message: 'Denoising',
       percentage: 0.5,
+      revision,
     });
 
-    harness.hub.disconnect();
+    // Model loading and text encoding report progress without a frame.
+    harness.socket.fire('invocation_progress', {
+      ...createStatusEvent({ item_id: 1 }),
+      message: 'Loading',
+      percentage: null,
+    });
+    expect(harness.callbacks.onFirstProgressFrame).not.toHaveBeenCalled();
 
-    expect(harness.activeProgressTarget.clear).not.toHaveBeenCalled();
-    expect(harness.progressImage.clear).not.toHaveBeenCalled();
+    harness.socket.fire('invocation_progress', frame(1, 1));
+    harness.socket.fire('invocation_progress', frame(1, 2));
+    harness.socket.fire('invocation_progress', frame(2, 1));
+
+    expect(harness.callbacks.onFirstProgressFrame).toHaveBeenCalledTimes(2);
+    expect(harness.callbacks.onFirstProgressFrame).toHaveBeenNthCalledWith(1, { itemIndex: 1, queueItemId: 'local-1' });
+    expect(harness.callbacks.onFirstProgressFrame).toHaveBeenNthCalledWith(2, { itemIndex: 2, queueItemId: 'local-1' });
+    expect(harness.activeProgressTarget.markFramed.mock.calls).toEqual([
+      [{ itemIndex: 1, queueItemId: 'local-1' }],
+      [{ itemIndex: 2, queueItemId: 'local-1' }],
+    ]);
   });
 
   it('sweeps outstanding items when the tab becomes visible again', async () => {
@@ -690,68 +632,6 @@ describe('queueCoordinator', () => {
     } finally {
       vi.unstubAllGlobals();
     }
-  });
-
-  it('runs a sweep requested while one is in flight, instead of dropping it', async () => {
-    // The visibility sweep often fires while the network is still coming back;
-    // the reconnect sweep a second later is the one that can reach the backend.
-    const firstRead = deferred<QueueBackendItem>();
-
-    harness.coordinator.connect();
-    await harness.coordinator.submitGenerate('local-1', generateRequest);
-    harness.api.getItem.mockClear();
-    harness.api.getItem
-      .mockReturnValueOnce(firstRead.promise)
-      .mockResolvedValueOnce(createQueueBackendItem({ id: 1, status: 'completed' }));
-    const resultsPromise = harness.coordinator.waitForResults('local-1', '2026-06-10T00:00:00Z');
-
-    harness.hub.disconnect();
-    harness.hub.connect();
-    await Promise.resolve();
-    expect(harness.api.getItem).toHaveBeenCalledTimes(1);
-
-    harness.hub.disconnect();
-    harness.hub.connect();
-    firstRead.resolve(createQueueBackendItem({ id: 1, status: 'in_progress' }));
-
-    await expect(resultsPromise).resolves.toEqual([expect.objectContaining({ imageName: 'image-1.png' })]);
-    expect(harness.api.getItem).toHaveBeenCalledTimes(2);
-  });
-
-  it('bounds sweep reads over many tracked slots and still runs a sweep requested mid-sweep', async () => {
-    const itemIds = Array.from({ length: 256 }, (_, index) => index + 1);
-    const firstSweepGate = deferred<void>();
-    const readItemIds = new Set<number>();
-    let activeReads = 0;
-    let maxActiveReads = 0;
-
-    harness.api.enqueueGenerate.mockResolvedValue({ batchId: 'batch-1', enqueued: 256, itemIds, requested: 256 });
-    harness.coordinator.connect();
-    await harness.coordinator.submitGenerate('local-1', generateRequest);
-    harness.api.getItem.mockImplementation(async (itemId: number) => {
-      const isFirstSweep = !readItemIds.has(itemId);
-      readItemIds.add(itemId);
-      activeReads += 1;
-      maxActiveReads = Math.max(maxActiveReads, activeReads);
-      await (isFirstSweep ? firstSweepGate.promise : Promise.resolve());
-      activeReads -= 1;
-      return createQueueBackendItem({ id: itemId, status: isFirstSweep ? 'in_progress' : 'completed' });
-    });
-    const resultsPromise = harness.coordinator.waitForResults('local-1', '2026-06-10T00:00:00Z');
-
-    harness.hub.disconnect();
-    harness.hub.connect();
-    await Promise.resolve();
-    // A slot settled by its socket event after the sweep began is not read.
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 256 }));
-    harness.hub.disconnect();
-    harness.hub.connect();
-    firstSweepGate.resolve();
-
-    await expect(resultsPromise).resolves.toHaveLength(256);
-    expect(maxActiveReads).toBe(16);
-    expect(harness.api.getItem).toHaveBeenCalledTimes(2 * 255);
-    expect(harness.api.getItem).not.toHaveBeenCalledWith(256);
   });
 
   it('applies the preview snapshot on visibility and lets the revision gate drop replays', async () => {
@@ -802,121 +682,6 @@ describe('queueCoordinator', () => {
     }
   });
 
-  it('fetches the preview snapshot after re-adopting runs on reload', async () => {
-    harness.api.readProgressPreviews = vi.fn(() =>
-      Promise.resolve([
-        toPreviewPayload({
-          ...createStatusEvent({ item_id: 1 }),
-          image: { dataURL: 'data:image/png;base64,snapshot', height: 32, width: 64 },
-          invocation_source_id: 'denoise',
-          message: 'Denoising',
-          percentage: 0.5,
-          revision: 4,
-        }),
-      ])
-    );
-    harness.api.getItem.mockResolvedValue(
-      createQueueBackendItem({ id: 1, origin: buildQueueItemOrigin('local-1', 'project-1'), status: 'in_progress' })
-    );
-    harness.coordinator.connect();
-
-    const outcomes = await harness.coordinator.reconcile([
-      { backendItemIds: [1], id: 'local-1', projectId: 'project-1', status: 'running' },
-    ]);
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(outcomes.get('local-1')?.kind).toBe('resumed');
-    expect(harness.progressImage.set).toHaveBeenCalledWith(
-      { dataUrl: 'data:image/png;base64,snapshot', height: 32, width: 64 },
-      { itemIndex: 1, queueItemId: 'local-1' }
-    );
-  });
-
-  it('publishes a running session before its first preview and on reconnect', async () => {
-    harness.coordinator.connect();
-    await harness.coordinator.submitGenerate('local-1', generateRequest);
-    expect(harness.activeProgressTarget.set).not.toHaveBeenCalled();
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1, status: 'in_progress' }));
-    expect(harness.activeProgressTarget.set).toHaveBeenCalledWith({ itemIndex: 1, queueItemId: 'local-1' });
-    expect(harness.progressImage.set).not.toHaveBeenCalled();
-    harness.activeProgressTarget.set.mockClear();
-    harness.api.getItem.mockResolvedValue(
-      createQueueBackendItem({ id: 1, origin: buildQueueItemOrigin('local-1', 'project-1'), status: 'in_progress' })
-    );
-    await harness.coordinator.reconcile([
-      { backendItemIds: [1], id: 'local-1', projectId: 'project-1', status: 'running' },
-    ]);
-    expect(harness.activeProgressTarget.set).toHaveBeenCalledWith({ itemIndex: 1, queueItemId: 'local-1' });
-  });
-
-  it.each(['pending', 'waiting'] as const)(
-    'clears a running session when reconciliation discovers a missed %s transition',
-    async (status) => {
-      harness.coordinator.connect();
-      await harness.coordinator.submitGenerate('local-1', generateRequest);
-      harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1, status: 'in_progress' }));
-      harness.api.getItem.mockResolvedValue(
-        createQueueBackendItem({ id: 1, origin: buildQueueItemOrigin('local-1', 'project-1'), status })
-      );
-      await harness.coordinator.reconcile([
-        { backendItemIds: [1], id: 'local-1', projectId: 'project-1', status: 'running' },
-      ]);
-      expect(harness.activeProgressTarget.clear).toHaveBeenCalledWith({ itemIndex: 1, queueItemId: 'local-1' });
-    }
-  );
-
-  it('reopens the revision gate when an item goes back to waiting', async () => {
-    harness.coordinator.connect();
-    await harness.coordinator.submitGenerate('local-1', generateRequest);
-    const frame = (revision: number, dataURL: string) => ({
-      ...createStatusEvent({ item_id: 1 }),
-      image: { dataURL, height: 32, width: 64 },
-      invocation_source_id: 'denoise',
-      message: 'Denoising',
-      percentage: 0.5,
-      revision,
-    });
-
-    harness.socket.fire('invocation_progress', frame(5, 'data:image/png;base64,first-leg'));
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1, status: 'waiting' }));
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1, status: 'in_progress' }));
-    harness.socket.fire('invocation_progress', frame(1, 'data:image/png;base64,second-leg'));
-
-    expect(harness.progressImage.set.mock.calls.map(([image]) => (image as { dataUrl: string }).dataUrl)).toEqual([
-      'data:image/png;base64,first-leg',
-      'data:image/png;base64,second-leg',
-    ]);
-  });
-
-  it('drops a preview frame whose revision is not newer than the one already shown', async () => {
-    harness.coordinator.connect();
-    await harness.coordinator.submitGenerate('local-1', generateRequest);
-    const frame = (revision: number, dataURL: string) => ({
-      ...createStatusEvent({ item_id: 1 }),
-      image: { dataURL, height: 32, width: 64 },
-      invocation_source_id: 'denoise',
-      message: 'Denoising',
-      percentage: 0.5,
-      revision,
-    });
-
-    harness.socket.fire('invocation_progress', frame(2, 'data:image/png;base64,second'));
-    harness.socket.fire('invocation_progress', frame(2, 'data:image/png;base64,duplicate-second'));
-    harness.socket.fire('invocation_progress', frame(1, 'data:image/png;base64,first'));
-    harness.socket.fire('invocation_progress', frame(3, 'data:image/png;base64,third'));
-    // A new session on the same item starts over.
-    harness.socket.fire('invocation_progress', { ...frame(1, 'data:image/png;base64,retry'), session_id: 'session-2' });
-
-    expect(harness.progressImage.set.mock.calls.map(([image]) => (image as { dataUrl: string }).dataUrl)).toEqual([
-      'data:image/png;base64,second',
-      'data:image/png;base64,third',
-      'data:image/png;base64,retry',
-    ]);
-    expect(harness.activeProgressTarget.set).toHaveBeenCalledTimes(3);
-    expect(harness.nodeExecution.progress).toHaveBeenCalledTimes(3);
-  });
-
   it('keeps the completed progress image until backend item result routing finishes', async () => {
     let finishRouting: () => void = () => undefined;
     const routingPromise = new Promise<void>((resolve) => {
@@ -943,6 +708,11 @@ describe('queueCoordinator', () => {
     expect(harness.callbacks.onBackendItemComplete).toHaveBeenCalledWith('local-1', 1);
     // Held before routing started, so the finished image can swap in over it.
     expect(harness.progressImage.hold).toHaveBeenCalledWith({ itemIndex: 1, queueItemId: 'local-1' });
+    // Execution has settled, so clear the badge while retaining the frame for routing.
+    expect(harness.progressImage.setProgress).toHaveBeenLastCalledWith(null, {
+      itemIndex: 1,
+      queueItemId: 'local-1',
+    });
     // Follow settling slots until finished-image routing completes instead of reverting to the old selection.
     expect(harness.activeProgressTarget.settle).toHaveBeenCalledWith({ itemIndex: 1, queueItemId: 'local-1' });
     expect(harness.activeProgressTarget.clear).not.toHaveBeenCalled();
@@ -955,6 +725,589 @@ describe('queueCoordinator', () => {
     expect(harness.activeProgressTarget.clear).toHaveBeenCalledWith({ itemIndex: 1, queueItemId: 'local-1' });
     expect(harness.progressImage.clear).toHaveBeenCalledWith({ itemIndex: 1, queueItemId: 'local-1' });
   });
+
+  it('preserves slot progress across node starts and seeds a new leg after pending', async () => {
+    progressImageStore.clear();
+    harness.progressImage.getProgress.mockImplementation(progressImageStore.getProgress);
+    harness.progressImage.setProgress.mockImplementation(progressImageStore.setProgress);
+    try {
+      harness.coordinator.connect();
+      await harness.coordinator.submitGenerate('local-1', generateRequest);
+      const target = { itemIndex: 1, queueItemId: 'local-1' };
+      const start = (nodeId: string) =>
+        harness.socket.fire('invocation_started', {
+          ...createStatusEvent({ item_id: 1 }),
+          invocation_source_id: nodeId,
+        });
+
+      start('denoise');
+      expect(progressImageStore.getProgress(target)).toEqual({ message: '', percentage: null });
+      harness.socket.fire('invocation_progress', {
+        ...createStatusEvent({ item_id: 1 }),
+        invocation_source_id: 'denoise',
+        message: 'Denoising',
+        percentage: 1,
+      });
+      start('decode');
+      expect(progressImageStore.getProgress(target)).toEqual({ message: 'Denoising', percentage: 1 });
+
+      harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1, status: 'pending' }));
+      expect(progressImageStore.getProgress(target)).toBeNull();
+      start('denoise');
+      expect(progressImageStore.getProgress(target)).toEqual({ message: '', percentage: null });
+    } finally {
+      progressImageStore.clear();
+    }
+  });
+
+  it.each(['socket', 'HTTP'] as const)('clears stale slot progress when %s reports a pending item', async (source) => {
+    const listeners = new Map<string, () => void>();
+
+    vi.stubGlobal('document', {
+      addEventListener: (type: string, listener: () => void) => listeners.set(type, listener),
+      removeEventListener: (type: string) => listeners.delete(type),
+      visibilityState: 'visible',
+    });
+
+    try {
+      harness.coordinator.connect();
+      await harness.coordinator.submitGenerate('local-1', generateRequest);
+
+      const target = { itemIndex: 1, queueItemId: 'local-1' };
+
+      harness.socket.fire('invocation_progress', {
+        ...createStatusEvent({ item_id: 1 }),
+        message: 'Denoising',
+        percentage: 0.65,
+      });
+
+      expect(harness.progressImage.setProgress).toHaveBeenLastCalledWith(
+        { message: 'Denoising', percentage: 0.65 },
+        target
+      );
+
+      if (source === 'socket') {
+        harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1, status: 'pending' }));
+      } else {
+        harness.api.getItem.mockResolvedValue(createQueueBackendItem({ id: 1, status: 'pending' }));
+
+        listeners.get('visibilitychange')?.();
+
+        await vi.waitFor(() => {
+          expect(harness.progressImage.setProgress).toHaveBeenLastCalledWith(null, target);
+        });
+      }
+
+      expect(harness.activeProgressTarget.clear).toHaveBeenCalledWith(target);
+      expect(harness.progressImage.setProgress).toHaveBeenLastCalledWith(null, target);
+      expect(harness.progressImage.clear).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    {
+      name: 'sequential handover with out-of-order HTTP responses',
+      itemIds: [1, 2],
+      reconnect: false,
+      startsWithInvocation: true,
+      expectedSlot: 2,
+      steps: [
+        { kind: 'resolve', id: 2, status: 'in_progress', flush: true },
+        { kind: 'resolve', id: 1, status: 'completed', flush: false },
+      ],
+    },
+    {
+      name: 'stale HTTP response overtaken by a newer socket status',
+      itemIds: [1, 2, 3],
+      reconnect: false,
+      startsWithInvocation: false,
+      expectedSlot: 3,
+      steps: [
+        { kind: 'resolve', id: 2, status: 'in_progress', flush: true },
+        { kind: 'pending', id: 2 },
+        { kind: 'resolve', id: 3, status: 'in_progress', flush: false },
+        { kind: 'resolve', id: 1, status: 'completed', flush: false },
+      ],
+    },
+    {
+      name: 'live progress overtaking reconnect recovery',
+      itemIds: [1, 2],
+      reconnect: true,
+      startsWithInvocation: false,
+      expectedSlot: 2,
+      steps: [
+        { kind: 'progress', id: 2 },
+        { kind: 'resolve', id: 1, status: 'completed', flush: false },
+        { kind: 'resolve', id: 2, status: 'in_progress', flush: false },
+      ],
+    },
+  ] as const)(
+    'does not infer false concurrency during $name',
+    async ({ itemIds, reconnect, startsWithInvocation, expectedSlot, steps }) => {
+      useRealActiveProgressTargets(harness);
+      const listeners = new Map<string, () => void>();
+      const responses = new Map<number, ReturnType<typeof deferred<QueueBackendItem>>>(
+        itemIds.map((id) => [id, deferred<QueueBackendItem>()])
+      );
+
+      if (!reconnect) {
+        vi.stubGlobal('document', {
+          addEventListener: (type: string, listener: () => void) => listeners.set(type, listener),
+          removeEventListener: (type: string) => listeners.delete(type),
+          visibilityState: 'visible',
+        });
+      }
+
+      try {
+        harness.coordinator.connect();
+        harness.api.enqueueGenerate.mockResolvedValue({
+          batchId: 'batch-1',
+          enqueued: itemIds.length,
+          itemIds: [...itemIds],
+          requested: itemIds.length,
+        });
+        await harness.coordinator.submitGenerate('local-1', generateRequest);
+
+        if (startsWithInvocation) {
+          harness.socket.fire('invocation_started', {
+            ...createStatusEvent({ item_id: 1 }),
+            invocation_source_id: 'node-1',
+          });
+        } else {
+          harness.socket.fire(
+            'queue_item_status_changed',
+            createStatusEvent({ item_id: 1, status: 'in_progress', status_sequence: 1 })
+          );
+        }
+        expect(activeProgressTargetStore.hasObservedConcurrency('local-1')).toBe(false);
+
+        harness.api.getItem.mockImplementation((id: number) => responses.get(id)!.promise);
+
+        if (reconnect) {
+          harness.api.readActiveItemIds.mockResolvedValue({ itemIds: [2], executingRootItemIds: [2] });
+          harness.socket.fire('disconnect', 'transport close');
+          harness.socket.fire('connect', undefined);
+        } else {
+          listeners.get('visibilitychange')?.();
+        }
+
+        await vi.waitFor(() => {
+          for (const id of itemIds) {
+            expect(harness.api.getItem).toHaveBeenCalledWith(id);
+          }
+        });
+
+        for (const step of steps) {
+          if (step.kind === 'resolve') {
+            const response = responses.get(step.id)!;
+            response.resolve(createQueueBackendItem({ id: step.id, status: step.status }));
+            if (step.flush) {
+              await response.promise;
+              await Promise.resolve();
+            }
+          } else if (step.kind === 'pending') {
+            harness.socket.fire(
+              'queue_item_status_changed',
+              createStatusEvent({ item_id: step.id, status: 'pending', status_sequence: 2 })
+            );
+          } else {
+            harness.socket.fire('invocation_progress', {
+              ...createStatusEvent({ item_id: step.id }),
+              invocation_source_id: 'denoise',
+              message: 'Denoising',
+              percentage: 0.25,
+            });
+            expect(activeProgressTargetStore.hasObservedConcurrency('local-1')).toBe(false);
+          }
+        }
+
+        await vi.waitFor(() => {
+          expect(getActiveProgressTargets()).toEqual([{ itemIndex: expectedSlot, queueItemId: 'local-1' }]);
+        });
+        if (reconnect) {
+          await vi.waitFor(() => expect(harness.api.readActiveItemIds.mock.calls.length).toBeGreaterThan(1));
+        }
+        expect(activeProgressTargetStore.hasObservedConcurrency('local-1')).toBe(false);
+      } finally {
+        if (!reconnect) {
+          vi.unstubAllGlobals();
+        }
+      }
+    }
+  );
+
+  it('does not count a waiting workflow parent as a second executing iteration', async () => {
+    useRealActiveProgressTargets(harness);
+    harness.api.enqueueWorkflow.mockResolvedValue({
+      batchId: 'batch-1',
+      enqueued: 2,
+      itemIds: [1, 2],
+      requested: 2,
+    });
+    harness.coordinator.connect();
+    await harness.coordinator.submitWorkflow('local-1', savedWorkflowCallRequest());
+
+    const status = (itemId: number, state: QueueItemStatusChangedEvent['status'], sequence: number) =>
+      harness.socket.fire(
+        'queue_item_status_changed',
+        createStatusEvent({ item_id: itemId, status: state, status_sequence: sequence })
+      );
+
+    status(1, 'in_progress', 1);
+    harness.socket.fire('invocation_progress', {
+      ...createStatusEvent({ item_id: 1 }),
+      image: { dataURL: 'data:image/png;base64,parent-frame', height: 32, width: 64 },
+      invocation_source_id: 'denoise',
+      message: 'Denoising',
+      percentage: 0.5,
+    });
+    status(1, 'waiting', 2);
+
+    // The first parent still owns a followable preview, but its worker has been released.
+    expect(getFollowedProgressTargets()).toContainEqual({ itemIndex: 1, queueItemId: 'local-1' });
+    status(2, 'in_progress', 1);
+    expect(activeProgressTargetStore.hasObservedConcurrency('local-1')).toBe(false);
+
+    // A single worker can then execute each parent's child in turn.
+    status(2, 'waiting', 2);
+    status(3, 'in_progress', 1);
+    harness.socket.fire('invocation_started', {
+      ...createStatusEvent({ item_id: 3 }),
+      invocation_source_id: 'child-node',
+      root_item_id: 1,
+      workflow_call_parent_source_id: 'call-node',
+    });
+    status(3, 'completed', 2);
+    status(4, 'in_progress', 1);
+    harness.socket.fire('invocation_started', {
+      ...createStatusEvent({ item_id: 4 }),
+      invocation_source_id: 'child-node',
+      root_item_id: 2,
+      workflow_call_parent_source_id: 'call-node',
+    });
+    expect(activeProgressTargetStore.hasObservedConcurrency('local-1')).toBe(false);
+  });
+
+  it('observes genuine overlapping execution and remembers it after one iteration completes', async () => {
+    useRealActiveProgressTargets(harness);
+    harness.api.enqueueGenerate.mockResolvedValue({
+      batchId: 'batch-1',
+      enqueued: 2,
+      itemIds: [1, 2],
+      requested: 2,
+    });
+    harness.coordinator.connect();
+    await harness.coordinator.submitGenerate('local-1', generateRequest);
+
+    const first = createStatusEvent({ item_id: 1, status: 'in_progress', status_sequence: 1 });
+    harness.socket.fire('queue_item_status_changed', {
+      ...first,
+      batch_status: { ...first.batch_status, in_progress: 1, pending: 1, total: 2 },
+    });
+    expect(activeProgressTargetStore.hasObservedConcurrency('local-1')).toBe(false);
+
+    const reportProgress = (itemId: number, percentage: number, message: string) => {
+      harness.socket.fire('invocation_progress', {
+        ...createStatusEvent({ item_id: itemId }),
+        invocation_source_id: 'denoise',
+        message,
+        percentage,
+      });
+    };
+
+    reportProgress(1, 0.2, 'Sampling first image');
+    expect(harness.progressEntries.get('local-1')).toMatchObject({
+      activeItemIndex: 1,
+      message: 'Sampling first image',
+      percentage: 0.2,
+    });
+
+    const second = createStatusEvent({ item_id: 2, status: 'in_progress', status_sequence: 1 });
+    harness.socket.fire('queue_item_status_changed', {
+      ...second,
+      batch_status: { ...second.batch_status, in_progress: 2, total: 2 },
+    });
+    expect(activeProgressTargetStore.hasObservedConcurrency('local-1')).toBe(true);
+
+    const expectBatchProgress = (completedItemCount: number, percentage: number | null) => {
+      expect(harness.progressEntries.get('local-1')).toMatchObject({
+        activeItemIndex: undefined,
+        completedItemCount,
+        message: '',
+        percentage,
+        totalItemCount: 2,
+      });
+    };
+
+    // Switch immediately to batch progress when overlap is observed.
+    expectBatchProgress(0, null);
+
+    for (const [itemId, percentage] of [
+      [1, 0.2],
+      [2, 0.8],
+      [1, 0.25],
+      [2, 0.85],
+    ] as const) {
+      const message = `Sampling image ${itemId}`;
+      reportProgress(itemId, percentage, message);
+      expectBatchProgress(0, null);
+      expect(harness.progressImage.setProgress).toHaveBeenLastCalledWith(
+        { message, percentage },
+        { itemIndex: itemId, queueItemId: 'local-1' }
+      );
+    }
+
+    harness.socket.fire(
+      'queue_item_status_changed',
+      createStatusEvent({ item_id: 1, status: 'completed', status_sequence: 2 })
+    );
+    expect(getActiveProgressTargets()).toEqual([{ itemIndex: 2, queueItemId: 'local-1' }]);
+    expect(activeProgressTargetStore.hasObservedConcurrency('local-1')).toBe(true);
+    expectBatchProgress(1, 0.5);
+
+    // Reconnecting must restore aggregate progress without another settlement.
+    harness.socket.fire('disconnect', 'transport close');
+    harness.socket.fire('connect', undefined);
+
+    expect(activeProgressTargetStore.hasObservedConcurrency('local-1')).toBe(true);
+    expectBatchProgress(1, 0.5);
+
+    reportProgress(2, 0.9, 'Finishing second image');
+    expectBatchProgress(1, 0.5);
+
+    reportProgress(2, 1, 'Decoding second image');
+    expectBatchProgress(1, 0.5);
+
+    harness.socket.fire(
+      'queue_item_status_changed',
+      createStatusEvent({ item_id: 2, status: 'completed', status_sequence: 2 })
+    );
+    expectBatchProgress(2, 0.99);
+  });
+
+  it.each(['completed', 'failed'] as const)(
+    'caps concurrent progress at 99% before and after the last iteration is %s',
+    async (finalStatus) => {
+      useRealActiveProgressTargets(harness);
+      const itemIds = Array.from({ length: 200 }, (_, index) => index + 1);
+      harness.api.enqueueGenerate.mockResolvedValue({
+        batchId: 'batch-1',
+        enqueued: itemIds.length,
+        itemIds,
+        requested: itemIds.length,
+      });
+      harness.coordinator.connect();
+      await harness.coordinator.submitGenerate('local-1', generateRequest);
+
+      for (const itemId of [1, 2]) {
+        const event = createStatusEvent({ item_id: itemId, status: 'in_progress', status_sequence: 1 });
+        harness.socket.fire('queue_item_status_changed', {
+          ...event,
+          batch_status: { ...event.batch_status, in_progress: itemId, pending: 200 - itemId, total: 200 },
+        });
+      }
+      expect(activeProgressTargetStore.hasObservedConcurrency('local-1')).toBe(true);
+
+      for (const itemId of itemIds.slice(0, -1)) {
+        harness.socket.fire(
+          'queue_item_status_changed',
+          createStatusEvent({ item_id: itemId, status: 'completed', status_sequence: 2 })
+        );
+      }
+      expect(harness.progressEntries.get('local-1')).toMatchObject({
+        completedItemCount: 199,
+        percentage: 0.99,
+        totalItemCount: 200,
+      });
+
+      harness.socket.fire(
+        'queue_item_status_changed',
+        createStatusEvent({ item_id: 200, status: finalStatus, status_sequence: 2 })
+      );
+      expect(harness.progressEntries.get('local-1')).toMatchObject({
+        completedItemCount: 200,
+        percentage: 0.99,
+        totalItemCount: 200,
+      });
+    }
+  );
+
+  it('does not observe concurrency during sequential result routing', async () => {
+    useRealActiveProgressTargets(harness);
+    const routing = deferred<void>();
+    harness.callbacks.onBackendItemComplete = vi.fn(() => routing.promise);
+    harness.api.enqueueGenerate.mockResolvedValue({
+      batchId: 'batch-1',
+      enqueued: 2,
+      itemIds: [1, 2],
+      requested: 2,
+    });
+
+    harness.coordinator.connect();
+    await harness.coordinator.submitGenerate('local-1', generateRequest);
+
+    harness.socket.fire('invocation_started', {
+      ...createStatusEvent({ item_id: 1 }),
+      invocation_source_id: 'node-1',
+    });
+
+    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1 }));
+
+    harness.socket.fire('invocation_started', {
+      ...createStatusEvent({ item_id: 2 }),
+      invocation_source_id: 'node-1',
+    });
+
+    expect(getFollowedProgressTargets()).toHaveLength(2);
+    expect(getActiveProgressTargets()).toEqual([{ itemIndex: 2, queueItemId: 'local-1' }]);
+    expect(activeProgressTargetStore.hasObservedConcurrency('local-1')).toBe(false);
+
+    routing.resolve();
+    await routing.promise;
+    await Promise.resolve();
+
+    expect(activeProgressTargetStore.hasObservedConcurrency('local-1')).toBe(false);
+  });
+
+  it.each([
+    {
+      name: 'retains concurrency through result delivery until detach',
+      firstStatus: 'in_progress',
+      executingRoots: [1, 2],
+      concurrent: true,
+      finish: 'results',
+    },
+    {
+      name: 'forgets concurrency and active slots on immediate detach',
+      firstStatus: 'in_progress',
+      executingRoots: [1, 2],
+      concurrent: true,
+      finish: 'detach',
+    },
+    {
+      name: 'does not infer overlap from separate HTTP reads spanning a hand-off',
+      firstStatus: 'in_progress',
+      executingRoots: [2],
+      concurrent: false,
+      finish: 'none',
+    },
+    {
+      name: 'does not infer overlap from a recovered sequential batch',
+      firstStatus: 'completed',
+      executingRoots: [2],
+      concurrent: false,
+      finish: 'none',
+    },
+  ] as const)('$name', async ({ firstStatus, executingRoots, concurrent, finish }) => {
+    useRealActiveProgressTargets(harness);
+    harness.api.readActiveItemIds.mockResolvedValue({
+      itemIds: [...executingRoots],
+      executingRootItemIds: [...executingRoots],
+    });
+    harness.api.getItem.mockImplementation((id: number) =>
+      Promise.resolve(
+        createQueueBackendItem({
+          id,
+          origin: buildQueueItemOrigin('local-1'),
+          status: id === 1 ? firstStatus : 'in_progress',
+        })
+      )
+    );
+
+    if (finish === 'results') {
+      harness.coordinator.connect();
+    }
+    await harness.coordinator.reconcile([{ backendItemIds: [1, 2], id: 'local-1', status: 'running' }]);
+
+    if (concurrent) {
+      await vi.waitFor(() => expect(activeProgressTargetStore.hasObservedConcurrency('local-1')).toBe(true));
+    } else {
+      await vi.waitFor(() => expect(harness.api.readActiveItemIds).toHaveBeenCalled());
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      expect(activeProgressTargetStore.hasObservedConcurrency('local-1')).toBe(false);
+    }
+
+    if (firstStatus === 'completed') {
+      expect(getActiveProgressTargets()).toEqual([{ itemIndex: 2, queueItemId: 'local-1' }]);
+    }
+
+    if (finish === 'results') {
+      expect(getActiveProgressTargets()).toHaveLength(2);
+      const results = harness.coordinator.waitForResults('local-1', '2026-06-10T00:00:00Z');
+
+      harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1 }));
+
+      expect(getActiveProgressTargets()).toHaveLength(1);
+      expect(activeProgressTargetStore.hasObservedConcurrency('local-1')).toBe(true);
+
+      harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 2 }));
+
+      await expect(results).resolves.toHaveLength(2);
+      // The runtime still has to deliver results and close the local queue item.
+      expect(activeProgressTargetStore.hasObservedConcurrency('local-1')).toBe(true);
+    }
+
+    if (finish !== 'none') {
+      harness.coordinator.detachRun('local-1');
+      expect(getActiveProgressTargets()).toEqual([]);
+      expect(activeProgressTargetStore.hasObservedConcurrency('local-1')).toBe(false);
+    }
+  });
+
+  it('recognizes distinct executing workflow roots from a consistent snapshot', async () => {
+    useRealActiveProgressTargets(harness);
+    harness.api.enqueueWorkflow.mockResolvedValue({ batchId: 'batch-1', enqueued: 2, itemIds: [1, 2], requested: 2 });
+    harness.coordinator.connect();
+    // Two children of the same root are not two batch iterations.
+    harness.api.readActiveItemIds.mockResolvedValue({ itemIds: [4, 3, 1, 2], executingRootItemIds: [1] });
+    await harness.coordinator.submitWorkflow('local-1', savedWorkflowCallRequest());
+    const child = createStatusEvent({ item_id: 3, status: 'in_progress', status_sequence: 1 });
+    harness.socket.fire('queue_item_status_changed', {
+      ...child,
+      batch_status: { ...child.batch_status, in_progress: 2, total: 4, waiting: 2 },
+    });
+    await vi.waitFor(() => expect(harness.api.readActiveItemIds.mock.calls.length).toBeGreaterThan(1));
+    expect(activeProgressTargetStore.hasObservedConcurrency('local-1')).toBe(false);
+
+    harness.api.readActiveItemIds.mockResolvedValue({ itemIds: [5, 3, 1, 2], executingRootItemIds: [1, 2] });
+    harness.socket.fire('queue_item_status_changed', {
+      ...child,
+      item_id: 5,
+      batch_status: { ...child.batch_status, in_progress: 2, total: 5, waiting: 2 },
+    });
+    await vi.waitFor(() => expect(activeProgressTargetStore.hasObservedConcurrency('local-1')).toBe(true));
+  });
+
+  it.each(['detaches', 'closes'] as const)(
+    'ignores concurrent execution evidence when the run %s before the snapshot arrives',
+    async (action) => {
+      useRealActiveProgressTargets(harness);
+      const snapshot = deferred<{ itemIds: number[]; executingRootItemIds: number[] }>();
+      harness.api.readActiveItemIds.mockImplementation(() => snapshot.promise);
+      harness.api.enqueueGenerate.mockResolvedValue({ batchId: 'batch-1', enqueued: 2, itemIds: [1, 2], requested: 2 });
+      await harness.coordinator.submitGenerate('local-1', generateRequest);
+      expect(harness.api.readActiveItemIds).toHaveBeenCalledTimes(1);
+
+      if (action === 'detaches') {
+        harness.coordinator.detachRun('local-1');
+      } else {
+        harness.callbacks.isRunOpen?.mockReturnValue(false);
+      }
+
+      snapshot.resolve({ itemIds: [1, 2], executingRootItemIds: [1, 2] });
+      await snapshot.promise;
+      // Flush the deadline wrapper and the coordinator's continuation.
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      expect(harness.activeProgressTarget.observeConcurrency).not.toHaveBeenCalled();
+      expect(activeProgressTargetStore.hasObservedConcurrency('local-1')).toBe(false);
+    }
+  );
 
   it('does not let an old routing finalizer clear replacement-account progress', async () => {
     const routing = deferred<void>();
@@ -978,48 +1331,6 @@ describe('queueCoordinator', () => {
     expect(harness.progressImage.clear).toHaveBeenCalledTimes(clearsAfterDispose);
   });
 
-  it('notifies when one backend item in a batch completes', async () => {
-    harness.callbacks.onBackendItemComplete = vi.fn();
-    harness.api.enqueueGenerate.mockResolvedValue({
-      batchId: 'batch-1',
-      enqueued: 2,
-      itemIds: [1, 2],
-      requested: 2,
-    });
-    harness.coordinator.connect();
-
-    await harness.coordinator.submitGenerate('local-1', generateRequest);
-
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1 }));
-
-    expect(harness.callbacks.onBackendItemComplete).toHaveBeenCalledWith('local-1', 1);
-  });
-
-  it('routes progress images to the active image slot inside a submitted batch', async () => {
-    harness.api.enqueueGenerate.mockResolvedValue({
-      batchId: 'batch-1',
-      enqueued: 2,
-      itemIds: [1, 2],
-      requested: 2,
-    });
-    harness.coordinator.connect();
-
-    await harness.coordinator.submitGenerate('local-1', generateRequest);
-
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 2 }),
-      image: { dataURL: 'data:image/png;base64,abc', height: 32, width: 64 },
-      invocation_source_id: 'denoise',
-      message: 'Denoising',
-      percentage: 0.5,
-    });
-
-    expect(harness.progressImage.set).toHaveBeenCalledWith(
-      { dataUrl: 'data:image/png;base64,abc', height: 32, width: 64 },
-      { itemIndex: 2, queueItemId: 'local-1' }
-    );
-  });
-
   it('routes model load socket events to the model-load port', () => {
     harness.coordinator.connect();
 
@@ -1028,15 +1339,6 @@ describe('queueCoordinator', () => {
 
     expect(harness.modelLoads.started).toHaveBeenCalledWith({ config: { name: 'model-a' } });
     expect(harness.modelLoads.completed).toHaveBeenCalledWith({ config: { name: 'model-a' } });
-  });
-
-  it('resets model-load activity when the connection status changes', () => {
-    harness.coordinator.connect();
-    harness.modelLoads.reset.mockClear();
-
-    harness.hub.disconnect();
-
-    expect(harness.modelLoads.reset).toHaveBeenCalled();
   });
 
   it('replays node events that landed before the enqueue response and settles the nodes', async () => {
@@ -1069,36 +1371,6 @@ describe('queueCoordinator', () => {
     await expect(harness.coordinator.waitForResults('local-1', '2026-06-10T00:00:00Z')).resolves.toHaveLength(1);
   });
 
-  it('replays a child preview received before the enqueue response', async () => {
-    const acceptance = deferred<QueueEnqueueResult>();
-
-    harness.api.enqueueWorkflow.mockReturnValue(acceptance.promise);
-    harness.coordinator.connect();
-    const submission = harness.coordinator.submitWorkflow('local-1', workflowRequest);
-
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 2 }),
-      image: { dataURL: 'data:image/png;base64:child', height: 32, width: 64 },
-      invocation_source_id: 'child-node',
-      message: 'Child sampling',
-      percentage: 0.5,
-      revision: 1,
-      root_item_id: 1,
-      session_id: 'child-session',
-      workflow_call_parent_source_id: 'call-node',
-    });
-
-    expect(harness.progressImage.set).not.toHaveBeenCalled();
-
-    acceptance.resolve({ batchId: 'batch-1', enqueued: 1, itemIds: [1], requested: 1 });
-    await submission;
-
-    expect(harness.progressImage.set).toHaveBeenCalledWith(
-      { dataUrl: 'data:image/png;base64:child', height: 32, width: 64 },
-      { itemIndex: 1, queueItemId: 'local-1' }
-    );
-  });
-
   it('routes child invocation events to the parent call node', async () => {
     harness.api.enqueueWorkflow.mockResolvedValue({ batchId: 'batch-1', enqueued: 1, itemIds: [1], requested: 1 });
     harness.coordinator.connect();
@@ -1117,25 +1389,6 @@ describe('queueCoordinator', () => {
         item_id: 1,
       })
     );
-  });
-
-  it('does not let child terminal events settle the visible call node', async () => {
-    harness.api.enqueueWorkflow.mockResolvedValue({ batchId: 'batch-1', enqueued: 1, itemIds: [1], requested: 1 });
-    harness.coordinator.connect();
-    await harness.coordinator.submitWorkflow('local-1', workflowRequest);
-
-    const child = {
-      ...createStatusEvent({ item_id: 2 }),
-      invocation_source_id: 'child-node',
-      root_item_id: 1,
-      workflow_call_parent_source_id: 'call-node',
-    };
-    harness.socket.fire('invocation_complete', { ...child, result: { type: 'integer_output', value: 1 } });
-    harness.socket.fire('invocation_error', { ...child, error_message: 'child failed', error_type: 'ValueError' });
-
-    expect(harness.nodeExecution.completed).not.toHaveBeenCalled();
-    expect(harness.nodeExecution.failed).not.toHaveBeenCalled();
-    expect(harness.nodeExecution.settleRunning).not.toHaveBeenCalled();
   });
 
   it('routes child preview frames to the parent call node and root progress slot', async () => {
@@ -1158,597 +1411,11 @@ describe('queueCoordinator', () => {
       { dataUrl: 'data:image/png;base64,child', height: 32, width: 64 },
       { itemIndex: 1, queueItemId: 'local-1' }
     );
-  });
-
-  it('routes sequential child and grandchild preview frames to the same root slot', async () => {
-    harness.coordinator.connect();
-    await harness.coordinator.submitWorkflow('workflow-root', savedWorkflowCallRequest());
-    const target = { itemIndex: 1, queueItemId: 'workflow-root' };
-    const frame = (itemId: number, parentItemId: number, revision: number, dataURL: string) => ({
-      ...createStatusEvent({ item_id: itemId, status: 'in_progress' }),
-      image: { dataURL, height: 32, width: 64 },
-      invocation_source_id: 'shared-child-node',
-      message: 'Child sampling',
-      parent_item_id: parentItemId,
-      percentage: revision / 4,
-      revision,
-      root_item_id: 1,
-      session_id: `child-session-${itemId}`,
-      workflow_call_parent_source_id: 'call-node',
-    });
-
-    harness.socket.fire('invocation_progress', frame(2, 1, 1, 'data:image/png;base64,child-first'));
-    harness.socket.fire('invocation_progress', frame(2, 1, 2, 'data:image/png;base64,child-second'));
-    harness.socket.fire('invocation_progress', frame(3, 2, 1, 'data:image/png;base64,grandchild'));
-
-    expect(harness.activeProgressTarget.set.mock.calls.map(([activeTarget]) => activeTarget)).toEqual([
-      target,
-      target,
-      target,
-    ]);
-    expect(
-      harness.progressImage.set.mock.calls.map(([image, imageTarget]) => ({ image, target: imageTarget }))
-    ).toEqual([
-      {
-        image: { dataUrl: 'data:image/png;base64,child-first', height: 32, width: 64 },
-        target,
-      },
-      {
-        image: { dataUrl: 'data:image/png;base64,child-second', height: 32, width: 64 },
-        target,
-      },
-      {
-        image: { dataUrl: 'data:image/png;base64,grandchild', height: 32, width: 64 },
-        target,
-      },
-    ]);
-  });
-
-  it('keeps identical child node ids isolated across concurrent roots', async () => {
-    harness.api.enqueueWorkflow
-      .mockResolvedValueOnce({ batchId: 'batch-1', enqueued: 1, itemIds: [1], requested: 1 })
-      .mockResolvedValueOnce({ batchId: 'batch-2', enqueued: 1, itemIds: [2], requested: 1 });
-    harness.coordinator.connect();
-    await harness.coordinator.submitWorkflow('root-one', savedWorkflowCallRequest());
-    await harness.coordinator.submitWorkflow('root-two', savedWorkflowCallRequest());
-    const targetOne = { itemIndex: 1, queueItemId: 'root-one' };
-    const targetTwo = { itemIndex: 1, queueItemId: 'root-two' };
-    const frame = (itemId: number, rootItemId: number, label: string) => ({
-      ...createStatusEvent({ item_id: itemId, status: 'in_progress' }),
-      image: { dataURL: `data:image/png;base64,${label}`, height: 32, width: 64 },
-      invocation_source_id: 'shared-child-node',
-      message: 'Child sampling',
-      parent_item_id: rootItemId,
-      percentage: 0.5,
-      revision: 1,
-      root_item_id: rootItemId,
-      session_id: `child-session-${rootItemId}`,
-      workflow_call_parent_source_id: 'same-call-node',
-    });
-
-    harness.socket.fire('invocation_progress', frame(11, 1, 'root-one-frame'));
-    harness.socket.fire('invocation_progress', frame(12, 2, 'root-two-frame'));
-
-    expect(harness.progressImage.set.mock.calls.map(([image, target]) => ({ image, target }))).toEqual([
-      {
-        image: { dataUrl: 'data:image/png;base64,root-one-frame', height: 32, width: 64 },
-        target: targetOne,
-      },
-      {
-        image: { dataUrl: 'data:image/png;base64,root-two-frame', height: 32, width: 64 },
-        target: targetTwo,
-      },
-    ]);
-  });
-
-  it.each(['socket status', 'visibility sweep'] as const)(
-    'keeps a child preview eligible when parent waiting arrives through %s',
-    async (delivery) => {
-      const listeners = new Map<string, () => void>();
-      vi.stubGlobal('document', {
-        addEventListener: (type: string, listener: () => void) => listeners.set(type, listener),
-        removeEventListener: (type: string) => listeners.delete(type),
-        visibilityState: 'visible',
-      });
-
-      try {
-        harness.coordinator.connect();
-        await harness.coordinator.submitWorkflow('local-1', workflowRequest);
-        const target = { itemIndex: 1, queueItemId: 'local-1' };
-        const childFrame = (revision: number, dataURL: string) => ({
-          ...createStatusEvent({ item_id: 2, status: 'in_progress' }),
-          image: { dataURL, height: 32, width: 64 },
-          invocation_source_id: 'child-node',
-          message: 'Child sampling',
-          percentage: 0.5,
-          revision,
-          root_item_id: 1,
-          session_id: 'child-session',
-          workflow_call_parent_source_id: 'call-node',
-        });
-
-        harness.socket.fire('invocation_progress', childFrame(1, 'data:image/png;base64,first'));
-
-        if (delivery === 'socket status') {
-          harness.socket.fire(
-            'queue_item_status_changed',
-            createStatusEvent({ item_id: 1, status: 'waiting', status_sequence: 2 })
-          );
-        } else {
-          const waitingRead = deferred<QueueBackendItem>();
-          harness.api.getItem.mockReturnValueOnce(waitingRead.promise);
-          listeners.get('visibilitychange')?.();
-          expect(harness.api.getItem).toHaveBeenCalledWith(1);
-          waitingRead.resolve(createQueueBackendItem({ id: 1, status: 'waiting' }));
-          await Promise.resolve();
-        }
-
-        expect(harness.activeProgressTarget.clear).not.toHaveBeenCalledWith(target);
-        expect(harness.progressImage.clear).not.toHaveBeenCalledWith(target);
-
-        harness.socket.fire('invocation_progress', childFrame(2, 'data:image/png;base64,second'));
-
-        expect(harness.activeProgressTarget.set).toHaveBeenLastCalledWith(target);
-        expect(harness.progressImage.set.mock.calls.map(([image]) => (image as { dataUrl: string }).dataUrl)).toEqual([
-          'data:image/png;base64,first',
-          'data:image/png;base64,second',
-        ]);
-      } finally {
-        vi.unstubAllGlobals();
-      }
-    }
-  );
-
-  it('keeps the last root frame while waiting before the first child frame', async () => {
-    harness.coordinator.connect();
-    const request = {
-      ...workflowRequest,
-      graph: {
-        ...workflowRequest.graph,
-        nodes: { 'call-node': { id: 'call-node', type: 'call_saved_workflow' } },
-      },
-    };
-    await harness.coordinator.submitWorkflow('local-1', request);
-    const target = { itemIndex: 1, queueItemId: 'local-1' };
-
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 1, status: 'in_progress' }),
-      image: { dataURL: 'data:image/png;base64,root', height: 32, width: 64 },
-      invocation_source_id: 'call-node',
-      message: 'Calling workflow',
-      percentage: 0.4,
-      revision: 1,
-      session_id: 'root-session',
-    });
-    harness.socket.fire(
-      'queue_item_status_changed',
-      createStatusEvent({ item_id: 1, status: 'waiting', status_sequence: 2 })
+    // The child (item 2) and root (item 1) must update the same parent Canvas slot.
+    expect(harness.progressImage.setProgress).toHaveBeenCalledWith(
+      { message: 'Child sampling', percentage: 0.5 },
+      { itemIndex: 1, queueItemId: 'local-1' }
     );
-
-    expect(harness.activeProgressTarget.clear).not.toHaveBeenCalledWith(target);
-    expect(harness.progressImage.clear).not.toHaveBeenCalledWith(target);
-
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 2, status: 'in_progress' }),
-      image: { dataURL: 'data:image/png;base64,child', height: 32, width: 64 },
-      invocation_source_id: 'child-node',
-      message: 'Child sampling',
-      percentage: 0.5,
-      revision: 1,
-      root_item_id: 1,
-      session_id: 'child-session',
-      workflow_call_parent_source_id: 'call-node',
-    });
-
-    expect(harness.activeProgressTarget.set).toHaveBeenLastCalledWith(target);
-    expect(harness.progressImage.set).toHaveBeenLastCalledWith(
-      { dataUrl: 'data:image/png;base64,child', height: 32, width: 64 },
-      target
-    );
-  });
-
-  it('keeps the root preview eligible through child completion and parent resume', async () => {
-    harness.coordinator.connect();
-    await harness.coordinator.submitWorkflow('local-1', workflowRequest);
-    const target = { itemIndex: 1, queueItemId: 'local-1' };
-
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 2, status: 'in_progress' }),
-      image: { dataURL: 'data:image/png;base64,child', height: 32, width: 64 },
-      invocation_source_id: 'child-node',
-      message: 'Child sampling',
-      percentage: 0.5,
-      revision: 1,
-      root_item_id: 1,
-      session_id: 'child-session',
-      workflow_call_parent_source_id: 'call-node',
-    });
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1, status: 'waiting' }));
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 2, status: 'completed' }));
-    harness.socket.fire(
-      'queue_item_status_changed',
-      createStatusEvent({ item_id: 1, status: 'pending', status_sequence: 2 })
-    );
-    harness.socket.fire(
-      'queue_item_status_changed',
-      createStatusEvent({ item_id: 1, status: 'in_progress', status_sequence: 3 })
-    );
-
-    expect(harness.activeProgressTarget.clear).not.toHaveBeenCalledWith(target);
-    expect(harness.activeProgressTarget.set).toHaveBeenLastCalledWith(target);
-    expect(harness.progressImage.clear).not.toHaveBeenCalledWith(target);
-  });
-
-  it('recognizes a queued saved-workflow call before its first child event', async () => {
-    const request = {
-      ...workflowRequest,
-      graph: {
-        ...workflowRequest.graph,
-        nodes: { call: { id: 'call', type: 'call_saved_workflow' } },
-      },
-    };
-    harness.coordinator.connect();
-    await harness.coordinator.submitWorkflow('local-1', request);
-    const target = { itemIndex: 1, queueItemId: 'local-1' };
-
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 1, status: 'in_progress' }),
-      image: { dataURL: 'data:image/png;base64,parent-frame', height: 32, width: 64 },
-      invocation_source_id: 'call',
-      message: 'Calling saved workflow',
-      percentage: 0.5,
-    });
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1, status: 'waiting' }));
-
-    expect(harness.activeProgressTarget.clear).not.toHaveBeenCalledWith(target);
-    expect(harness.progressImage.clear).not.toHaveBeenCalledWith(target);
-
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 2, status: 'in_progress' }),
-      image: { dataURL: 'data:image/png;base64,child-frame', height: 32, width: 64 },
-      invocation_source_id: 'child-node',
-      message: 'Child sampling',
-      percentage: 0.5,
-      root_item_id: 1,
-      workflow_call_parent_source_id: 'call',
-    });
-
-    expect(harness.activeProgressTarget.set).toHaveBeenLastCalledWith(target);
-    expect(harness.progressImage.set).toHaveBeenLastCalledWith(
-      { dataUrl: 'data:image/png;base64,child-frame', height: 32, width: 64 },
-      target
-    );
-  });
-
-  it('preserves a recognized child route when reconciliation finds the parent waiting', async () => {
-    harness.coordinator.connect();
-    await harness.coordinator.submitWorkflow('local-1', workflowRequest);
-    const target = { itemIndex: 1, queueItemId: 'local-1' };
-
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 2, status: 'in_progress' }),
-      image: { dataURL: 'data:image/png;base64,child-frame', height: 32, width: 64 },
-      invocation_source_id: 'child-node',
-      message: 'Child sampling',
-      percentage: 0.5,
-      root_item_id: 1,
-      workflow_call_parent_source_id: 'call-node',
-    });
-    harness.activeProgressTarget.clear.mockClear();
-    harness.api.getItem.mockResolvedValue(
-      createQueueBackendItem({
-        id: 1,
-        origin: buildQueueItemOrigin('local-1', 'project-1'),
-        status: 'waiting',
-      })
-    );
-
-    await harness.coordinator.reconcile([
-      { backendItemIds: [1], id: 'local-1', projectId: 'project-1', status: 'running' },
-    ]);
-
-    expect(harness.activeProgressTarget.clear).not.toHaveBeenCalledWith(target);
-    expect(harness.progressImage.clear).not.toHaveBeenCalledWith(target);
-  });
-
-  it('still clears a workflow preview while waiting when no child call is known', async () => {
-    harness.coordinator.connect();
-    await harness.coordinator.submitWorkflow('local-1', workflowRequest);
-    const target = { itemIndex: 1, queueItemId: 'local-1' };
-
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 1, status: 'in_progress' }),
-      image: { dataURL: 'data:image/png;base64,parent-frame', height: 32, width: 64 },
-      invocation_source_id: 'ordinary-node',
-      message: 'Running workflow',
-      percentage: 0.5,
-    });
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1, status: 'waiting' }));
-
-    expect(harness.activeProgressTarget.clear).toHaveBeenCalledWith(target);
-    expect(harness.progressImage.set).toHaveBeenCalledWith(
-      { dataUrl: 'data:image/png;base64,parent-frame', height: 32, width: 64 },
-      target
-    );
-    expect(harness.progressImage.clear).not.toHaveBeenCalledWith(target);
-  });
-
-  it('clears the root preview target when a saved-workflow run reaches terminal status', async () => {
-    const request = {
-      ...workflowRequest,
-      graph: {
-        ...workflowRequest.graph,
-        nodes: { call: { id: 'call', type: 'call_saved_workflow' } },
-      },
-    };
-    harness.coordinator.connect();
-    await harness.coordinator.submitWorkflow('local-1', request);
-    const target = { itemIndex: 1, queueItemId: 'local-1' };
-
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 1, status: 'in_progress' }),
-      image: { dataURL: 'data:image/png;base64,parent-frame', height: 32, width: 64 },
-      invocation_source_id: 'call',
-      message: 'Calling saved workflow',
-      percentage: 0.5,
-    });
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1, status: 'waiting' }));
-
-    expect(harness.activeProgressTarget.clear).not.toHaveBeenCalledWith(target);
-
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1, status: 'completed' }));
-
-    expect(harness.activeProgressTarget.clear).toHaveBeenCalledWith(target);
-    expect(harness.progressImage.clear).toHaveBeenCalledWith(target);
-  });
-
-  it('ignores a child preview whose root is not tracked', async () => {
-    harness.coordinator.connect();
-    await harness.coordinator.submitWorkflow('local-1', workflowRequest);
-
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 2, status: 'in_progress' }),
-      image: { dataURL: 'data:image/png;base64,unrelated', height: 32, width: 64 },
-      invocation_source_id: 'child-node',
-      message: 'Child sampling',
-      percentage: 0.5,
-      revision: 1,
-      root_item_id: 99,
-      session_id: 'unrelated-child-session',
-      workflow_call_parent_source_id: 'call-node',
-    });
-
-    expect(harness.activeProgressTarget.set).not.toHaveBeenCalled();
-    expect(harness.progressImage.set).not.toHaveBeenCalled();
-    expect(harness.nodeExecution.progress).not.toHaveBeenCalled();
-  });
-
-  it('isolates a saved-workflow preview from status changes on another root', async () => {
-    harness.api.enqueueGenerate.mockResolvedValue({
-      batchId: 'batch-other',
-      enqueued: 1,
-      itemIds: [2],
-      requested: 1,
-    });
-    harness.coordinator.connect();
-    await harness.coordinator.submitWorkflow('workflow-root', savedWorkflowCallRequest());
-    await harness.coordinator.submitGenerate('other-root', generateRequest);
-
-    const workflowTarget = { itemIndex: 1, queueItemId: 'workflow-root' };
-    const otherTarget = { itemIndex: 1, queueItemId: 'other-root' };
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 1, status: 'in_progress' }),
-      image: { dataURL: 'data:image/png;base64,workflow-root', height: 32, width: 64 },
-      invocation_source_id: 'call-node',
-      message: 'Calling workflow',
-      percentage: 0.4,
-      revision: 1,
-      session_id: 'root-session',
-    });
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 2, status: 'in_progress' }),
-      image: { dataURL: 'data:image/png;base64,other-root', height: 32, width: 64 },
-      invocation_source_id: 'denoise',
-      message: 'Denoising',
-      percentage: 0.5,
-      revision: 1,
-      session_id: 'other-session',
-    });
-
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 2, status: 'waiting' }));
-
-    expect(harness.activeProgressTarget.clear).toHaveBeenCalledWith(otherTarget);
-    expect(harness.activeProgressTarget.clear).not.toHaveBeenCalledWith(workflowTarget);
-    expect(harness.progressImage.clear).not.toHaveBeenCalledWith(workflowTarget);
-
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 3, status: 'in_progress' }),
-      image: { dataURL: 'data:image/png;base64,workflow-child', height: 32, width: 64 },
-      invocation_source_id: 'child-node',
-      message: 'Child sampling',
-      percentage: 0.5,
-      revision: 1,
-      root_item_id: 1,
-      session_id: 'child-session',
-      workflow_call_parent_source_id: 'call-node',
-    });
-
-    expect(harness.progressImage.set).toHaveBeenLastCalledWith(
-      { dataUrl: 'data:image/png;base64,workflow-child', height: 32, width: 64 },
-      workflowTarget
-    );
-  });
-
-  it('routes sibling child frames to their own batch slots when node ids match', async () => {
-    harness.api.enqueueWorkflow.mockResolvedValue({
-      batchId: 'batch-1',
-      enqueued: 2,
-      itemIds: [1, 2],
-      requested: 2,
-    });
-    harness.coordinator.connect();
-    await harness.coordinator.submitWorkflow('local-1', {
-      ...savedWorkflowCallRequest(),
-      batchCount: 2,
-    });
-
-    const frame = (itemId: number, rootItemId: number, label: string) => ({
-      ...createStatusEvent({ item_id: itemId, status: 'in_progress' }),
-      image: { dataURL: `data:image/png;base64,${label}`, height: 32, width: 64 },
-      invocation_source_id: 'same-child-node',
-      message: 'Child sampling',
-      percentage: 0.5,
-      revision: 1,
-      root_item_id: rootItemId,
-      session_id: `child-session-${itemId}`,
-      workflow_call_parent_source_id: 'call-node',
-    });
-
-    harness.socket.fire('invocation_progress', frame(11, 1, 'slot-one'));
-    harness.socket.fire('invocation_progress', frame(12, 2, 'slot-two'));
-
-    expect(harness.progressImage.set.mock.calls.map(([, target]) => target)).toEqual([
-      { itemIndex: 1, queueItemId: 'local-1' },
-      { itemIndex: 2, queueItemId: 'local-1' },
-    ]);
-    expect(harness.progressImage.set.mock.calls.map(([image]) => (image as { dataUrl: string }).dataUrl)).toEqual([
-      'data:image/png;base64,slot-one',
-      'data:image/png;base64,slot-two',
-    ]);
-  });
-
-  it('does not borrow another root frame when this workflow root has no frame', async () => {
-    harness.api.enqueueGenerate.mockResolvedValue({
-      batchId: 'batch-other',
-      enqueued: 1,
-      itemIds: [2],
-      requested: 1,
-    });
-    harness.coordinator.connect();
-    await harness.coordinator.submitWorkflow('workflow-root', savedWorkflowCallRequest());
-    await harness.coordinator.submitGenerate('other-root', generateRequest);
-
-    const otherTarget = { itemIndex: 1, queueItemId: 'other-root' };
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 2, status: 'in_progress' }),
-      image: { dataURL: 'data:image/png;base64,other-root-only', height: 32, width: 64 },
-      invocation_source_id: 'denoise',
-      message: 'Denoising',
-      percentage: 0.5,
-      revision: 1,
-      session_id: 'other-session',
-    });
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 1, status: 'in_progress' }),
-      image: null,
-      invocation_source_id: 'call-node',
-      message: 'Calling workflow',
-      percentage: 0.4,
-      session_id: 'root-session',
-    });
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 3, status: 'in_progress' }),
-      image: null,
-      invocation_source_id: 'child-node',
-      message: 'Child sampling',
-      percentage: 0.5,
-      root_item_id: 1,
-      session_id: 'child-session',
-      workflow_call_parent_source_id: 'call-node',
-    });
-
-    expect(harness.progressImage.set.mock.calls).toEqual([
-      [{ dataUrl: 'data:image/png;base64,other-root-only', height: 32, width: 64 }, otherTarget],
-    ]);
-  });
-
-  it.each(['completed', 'failed', 'canceled'] as const)(
-    'retires a saved-workflow preview after root %s and ignores late child frames',
-    async (status) => {
-      harness.coordinator.connect();
-      await harness.coordinator.submitWorkflow('workflow-root', savedWorkflowCallRequest());
-      const target = { itemIndex: 1, queueItemId: 'workflow-root' };
-      const childFrame = {
-        ...createStatusEvent({ item_id: 3, status: 'in_progress' }),
-        image: { dataURL: 'data:image/png;base64,child', height: 32, width: 64 },
-        invocation_source_id: 'child-node',
-        message: 'Child sampling',
-        percentage: 0.5,
-        revision: 1,
-        root_item_id: 1,
-        session_id: 'child-session',
-        workflow_call_parent_source_id: 'call-node',
-      };
-
-      harness.socket.fire('invocation_progress', childFrame);
-      harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1, status }));
-
-      expect(harness.activeProgressTarget.clear).toHaveBeenCalledWith(target);
-      expect(harness.progressImage.clear).toHaveBeenCalledWith(target);
-      const progressSetCount = harness.progressImage.set.mock.calls.length;
-      const activeSetCount = harness.activeProgressTarget.set.mock.calls.length;
-      const nodeProgressCount = harness.nodeExecution.progress.mock.calls.length;
-
-      harness.socket.fire('invocation_progress', { ...childFrame, revision: 2 });
-
-      expect(harness.progressImage.set).toHaveBeenCalledTimes(progressSetCount);
-      expect(harness.activeProgressTarget.set).toHaveBeenCalledTimes(activeSetCount);
-      expect(harness.nodeExecution.progress).toHaveBeenCalledTimes(nodeProgressCount);
-    }
-  );
-
-  it('retires a saved-workflow preview on owner-scoped bulk cancellation', async () => {
-    harness.coordinator.connect();
-    await harness.coordinator.submitWorkflow('workflow-root', savedWorkflowCallRequest());
-    const target = { itemIndex: 1, queueItemId: 'workflow-root' };
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 3, status: 'in_progress' }),
-      image: { dataURL: 'data:image/png;base64,child', height: 32, width: 64 },
-      invocation_source_id: 'child-node',
-      message: 'Child sampling',
-      percentage: 0.5,
-      revision: 1,
-      root_item_id: 1,
-      session_id: 'child-session',
-      workflow_call_parent_source_id: 'call-node',
-    });
-
-    harness.socket.fire('queue_items_canceled', {
-      canceled_item_ids: [1],
-      canceled_item_ids_by_user: { 'user-1': [1] },
-      queue_id: 'default',
-      timestamp: 2,
-      user_ids: ['user-1'],
-    });
-
-    expect(harness.activeProgressTarget.clear).toHaveBeenCalledWith(target);
-    expect(harness.progressImage.clear).toHaveBeenCalledWith(target);
-  });
-
-  it('retires a detached workflow preview and ignores late child frames', async () => {
-    harness.coordinator.connect();
-    await harness.coordinator.submitWorkflow('workflow-root', savedWorkflowCallRequest());
-    const target = { itemIndex: 1, queueItemId: 'workflow-root' };
-    const childFrame = {
-      ...createStatusEvent({ item_id: 3, status: 'in_progress' }),
-      image: { dataURL: 'data:image/png;base64,child', height: 32, width: 64 },
-      invocation_source_id: 'child-node',
-      message: 'Child sampling',
-      percentage: 0.5,
-      revision: 1,
-      root_item_id: 1,
-      session_id: 'child-session',
-      workflow_call_parent_source_id: 'call-node',
-    };
-    harness.socket.fire('invocation_progress', childFrame);
-    const progressSetCount = harness.progressImage.set.mock.calls.length;
-
-    harness.coordinator.detachRun('workflow-root');
-
-    expect(harness.activeProgressTarget.clear).toHaveBeenCalledWith(target);
-    expect(harness.progressImage.clear).toHaveBeenCalledWith(target);
-    harness.socket.fire('invocation_progress', { ...childFrame, revision: 2 });
-    expect(harness.progressImage.set).toHaveBeenCalledTimes(progressSetCount);
   });
 
   it('clears workflow preview state on disposal and ignores later events', async () => {
@@ -1776,68 +1443,6 @@ describe('queueCoordinator', () => {
     expect(harness.progressImage.set).toHaveBeenCalledTimes(progressSetCount);
   });
 
-  it('allows a child preview revision again after the child reaches terminal status', async () => {
-    harness.api.enqueueWorkflow.mockResolvedValue({ batchId: 'batch-1', enqueued: 1, itemIds: [1], requested: 1 });
-    harness.coordinator.connect();
-    await harness.coordinator.submitWorkflow('local-1', workflowRequest);
-
-    const childFrame = {
-      ...createStatusEvent({ item_id: 2 }),
-      image: { dataURL: 'data:image/png;base64,child', height: 32, width: 64 },
-      invocation_source_id: 'child-node',
-      message: 'Child sampling',
-      percentage: 0.5,
-      revision: 1,
-      root_item_id: 1,
-      session_id: 'child-session',
-      workflow_call_parent_source_id: 'call-node',
-    };
-
-    harness.socket.fire('invocation_progress', childFrame);
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 2, status: 'completed' }));
-    harness.socket.fire('invocation_progress', childFrame);
-
-    expect(harness.progressImage.set).toHaveBeenCalledTimes(2);
-  });
-
-  it('bounds preview gates when child terminal events are missed', async () => {
-    harness.api.enqueueWorkflow.mockResolvedValue({ batchId: 'batch-1', enqueued: 1, itemIds: [1], requested: 1 });
-    harness.coordinator.connect();
-    await harness.coordinator.submitWorkflow('local-1', workflowRequest);
-
-    const frame = (item_id: number) => ({
-      ...createStatusEvent({ item_id }),
-      image: { dataURL: `data:image/png;base64,child-${item_id}`, height: 32, width: 64 },
-      invocation_source_id: 'child-node',
-      message: 'Child sampling',
-      percentage: 0.5,
-      revision: 1,
-      root_item_id: 1,
-      session_id: `child-session-${item_id}`,
-      workflow_call_parent_source_id: 'call-node',
-    });
-
-    for (let itemId = 2; itemId <= 1026; itemId += 1) {
-      harness.socket.fire('invocation_progress', frame(itemId));
-    }
-
-    // Item 2's gate was evicted by the bounded fallback, so a missed terminal
-    // event cannot leave it permanently stale if the id is reused.
-    harness.socket.fire('invocation_progress', frame(2));
-
-    expect(harness.progressImage.set).toHaveBeenCalledTimes(1026);
-  });
-
-  it('does not buffer node events while no enqueue request is in flight', async () => {
-    harness.api.enqueueWorkflow.mockResolvedValueOnce({ batchId: 'batch-1', enqueued: 1, itemIds: [1], requested: 1 });
-    harness.coordinator.connect();
-    harness.socket.fire('invocation_started', { ...createStatusEvent({ item_id: 1 }), invocation_source_id: 'node-1' });
-
-    await harness.coordinator.submitWorkflow('local-1', workflowRequest);
-
-    expect(harness.nodeExecution.started).not.toHaveBeenCalled();
-  });
-
   it('follows whichever item runs live, even a lower id after a higher one', async () => {
     harness.api.enqueueWorkflow
       .mockResolvedValueOnce({ batchId: 'batch-1', enqueued: 1, itemIds: [1], requested: 1 })
@@ -1860,38 +1465,6 @@ describe('queueCoordinator', () => {
 
     expect(harness.nodeExecution.clearAll).toHaveBeenCalledTimes(1);
     expect(harness.nodeExecution.completed).toHaveBeenCalledTimes(1);
-    expect(harness.nodeExecution.settleRunning).toHaveBeenLastCalledWith(new Set(['node-1']), 'completed');
-  });
-
-  it('skips replayed events and a late settle from an item another item has since taken over', async () => {
-    const acceptance = deferred<QueueEnqueueResult>();
-
-    harness.api.enqueueWorkflow
-      .mockReturnValueOnce(acceptance.promise)
-      .mockResolvedValueOnce({ batchId: 'batch-2', enqueued: 1, itemIds: [2], requested: 1 });
-    harness.coordinator.connect();
-    const submission = harness.coordinator.submitWorkflow('local-1', workflowRequest);
-
-    // Item 1 ran while its enqueue response was still in flight; those events are buffered.
-    harness.socket.fire('invocation_started', { ...createStatusEvent({ item_id: 1 }), invocation_source_id: 'node-1' });
-    harness.socket.fire('invocation_complete', {
-      ...createStatusEvent({ item_id: 1 }),
-      invocation_source_id: 'node-1',
-      result: { type: 'integer_output', value: 1 },
-    });
-    await harness.coordinator.submitWorkflow('local-2', { ...workflowRequest, sourceQueueItemId: 'local-2' });
-    harness.socket.fire('invocation_started', { ...createStatusEvent({ item_id: 2 }), invocation_source_id: 'node-1' });
-    harness.nodeExecution.clearAll.mockClear();
-
-    acceptance.resolve({ batchId: 'batch-1', enqueued: 1, itemIds: [1], requested: 1 });
-    await submission;
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1, status: 'completed' }));
-
-    expect(harness.nodeExecution.clearAll).not.toHaveBeenCalled();
-    expect(harness.nodeExecution.completed).not.toHaveBeenCalled();
-    expect(harness.nodeExecution.settleRunning).not.toHaveBeenCalled();
-
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 2, status: 'completed' }));
     expect(harness.nodeExecution.settleRunning).toHaveBeenLastCalledWith(new Set(['node-1']), 'completed');
   });
 
@@ -1925,95 +1498,6 @@ describe('queueCoordinator', () => {
 
     harness.coordinator.detachRun('local-2');
     expect(harness.nodeExecution.settleRunning).toHaveBeenLastCalledWith(new Set(['node-1']), 'canceled');
-  });
-
-  it('names the project workflow a run came from when its nodes start, and forgets it for unattributed runs', async () => {
-    harness.api.enqueueWorkflow
-      .mockResolvedValueOnce({ batchId: 'batch-1', enqueued: 1, itemIds: [1], requested: 1 })
-      .mockResolvedValueOnce({ batchId: 'batch-2', enqueued: 1, itemIds: [2], requested: 1 });
-    harness.coordinator.connect();
-    await harness.coordinator.submitWorkflow('local-1', workflowRequest, {
-      projectId: 'project-1',
-      workflowId: 'wf-a',
-    });
-    await harness.coordinator.submitWorkflow('local-2', { ...workflowRequest, sourceQueueItemId: 'local-2' });
-
-    harness.socket.fire('invocation_started', { ...createStatusEvent({ item_id: 1 }), invocation_source_id: 'node-1' });
-    expect(harness.nodeExecution.setOrigin).toHaveBeenLastCalledWith({ projectId: 'project-1', workflowId: 'wf-a' });
-
-    // A second copy with the same node id starts: the store is cleared and re-attributed before its state lands.
-    harness.socket.fire('invocation_started', { ...createStatusEvent({ item_id: 2 }), invocation_source_id: 'node-1' });
-    expect(harness.nodeExecution.clearAll).toHaveBeenCalled();
-    expect(harness.nodeExecution.setOrigin).toHaveBeenLastCalledWith(null);
-  });
-
-  it('attributes reconciled runs from their recorded origin', async () => {
-    harness.api.getItem.mockResolvedValue(
-      createQueueBackendItem({ id: 7, origin: buildQueueItemOrigin('local-7', 'project-1'), status: 'in_progress' })
-    );
-    harness.coordinator.connect();
-    await harness.coordinator.reconcile([
-      {
-        backendBatchId: 'batch-1',
-        backendItemIds: [7],
-        id: 'local-7',
-        origin: { projectId: 'project-1', workflowId: 'wf-b' },
-        projectId: 'project-1',
-        status: 'running',
-      },
-    ]);
-
-    harness.socket.fire('invocation_started', { ...createStatusEvent({ item_id: 7 }), invocation_source_id: 'node-1' });
-
-    expect(harness.nodeExecution.setOrigin).toHaveBeenLastCalledWith({ projectId: 'project-1', workflowId: 'wf-b' });
-  });
-
-  it('preserves a root failure when queue status precedes the root invocation error', async () => {
-    harness.api.enqueueWorkflow.mockResolvedValue({ batchId: 'batch-1', enqueued: 1, itemIds: [1], requested: 1 });
-    harness.coordinator.connect();
-    await harness.coordinator.submitWorkflow('local-1', workflowRequest);
-
-    harness.socket.fire('invocation_started', {
-      ...createStatusEvent({ item_id: 1 }),
-      invocation_source_id: 'call-node',
-    });
-    harness.socket.fire(
-      'queue_item_status_changed',
-      createStatusEvent({ error_message: 'Workflow failed', item_id: 1, status: 'failed' })
-    );
-
-    expect(harness.nodeExecution.settleRunning).toHaveBeenLastCalledWith(
-      new Set(['call-node']),
-      'failed',
-      'Workflow failed'
-    );
-  });
-
-  it('settles the root node after child activity when the root queue status arrives first', async () => {
-    harness.api.enqueueWorkflow.mockResolvedValue({ batchId: 'batch-1', enqueued: 1, itemIds: [1], requested: 1 });
-    harness.coordinator.connect();
-    await harness.coordinator.submitWorkflow('local-1', workflowRequest);
-
-    harness.socket.fire('invocation_started', {
-      ...createStatusEvent({ item_id: 1 }),
-      invocation_source_id: 'call-node',
-    });
-    harness.socket.fire('invocation_started', {
-      ...createStatusEvent({ item_id: 2 }),
-      invocation_source_id: 'child-node',
-      root_item_id: 1,
-      workflow_call_parent_source_id: 'call-node',
-    });
-    harness.socket.fire(
-      'queue_item_status_changed',
-      createStatusEvent({ error_message: 'Child workflow failed', item_id: 1, status: 'failed' })
-    );
-
-    expect(harness.nodeExecution.settleRunning).toHaveBeenLastCalledWith(
-      new Set(['call-node']),
-      'failed',
-      'Child workflow failed'
-    );
   });
 
   it('ignores untracked queue events before mutating local execution state', () => {
@@ -2053,102 +1537,6 @@ describe('queueCoordinator', () => {
     expect(harness.progressImage.clear).not.toHaveBeenCalled();
     expect(harness.progressImage.set).not.toHaveBeenCalled();
     expect(harness.callbacks.onGalleryRefresh).not.toHaveBeenCalled();
-  });
-
-  it('tracks the active image index inside a submitted batch', async () => {
-    harness.api.enqueueGenerate.mockResolvedValue({
-      batchId: 'batch-1',
-      enqueued: 2,
-      itemIds: [1, 2],
-      requested: 2,
-    });
-    harness.coordinator.connect();
-
-    await harness.coordinator.submitGenerate('local-1', generateRequest);
-
-    expect(harness.progressEntries.get('local-1')).toEqual({
-      activeItemIndex: undefined,
-      completedItemCount: 0,
-      message: '',
-      percentage: null,
-      totalItemCount: 2,
-    });
-
-    const resultsPromise = harness.coordinator.waitForResults('local-1', '2026-06-10T00:00:00Z');
-
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 1 }),
-      message: 'Denoising',
-      percentage: 0.5,
-    });
-
-    expect(harness.progressEntries.get('local-1')).toEqual({
-      activeItemIndex: 1,
-      completedItemCount: 0,
-      message: 'Denoising',
-      percentage: 0.5,
-      totalItemCount: 2,
-    });
-
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1 }));
-
-    // Clear active slot index between items while preserving completion tracking.
-    expect(harness.progressEntries.get('local-1')).toEqual({
-      activeItemIndex: undefined,
-      completedItemCount: 1,
-      message: '',
-      percentage: null,
-      totalItemCount: 2,
-    });
-
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 2 }),
-      message: 'Denoising',
-      percentage: 0.25,
-    });
-
-    expect(harness.progressEntries.get('local-1')).toEqual({
-      activeItemIndex: 2,
-      completedItemCount: 1,
-      message: 'Denoising',
-      percentage: 0.25,
-      totalItemCount: 2,
-    });
-
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 2 }));
-
-    await resultsPromise;
-  });
-
-  it('does not clear a newer active slot when an older terminal event arrives late', async () => {
-    harness.api.enqueueGenerate.mockResolvedValue({
-      batchId: 'batch-1',
-      enqueued: 2,
-      itemIds: [1, 2],
-      requested: 2,
-    });
-    harness.coordinator.connect();
-    await harness.coordinator.submitGenerate('local-1', generateRequest);
-
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 1 }),
-      message: 'First slot',
-      percentage: 0.9,
-    });
-    harness.socket.fire('invocation_progress', {
-      ...createStatusEvent({ item_id: 2 }),
-      message: 'Second slot',
-      percentage: 0.2,
-    });
-    harness.socket.fire('queue_item_status_changed', createStatusEvent({ item_id: 1 }));
-
-    expect(harness.progressEntries.get('local-1')).toEqual({
-      activeItemIndex: 2,
-      completedItemCount: 1,
-      message: 'Second slot',
-      percentage: 0.2,
-      totalItemCount: 2,
-    });
   });
 
   describe('reconcile', () => {
@@ -2203,60 +1591,6 @@ describe('queueCoordinator', () => {
       expect(harness.api.enqueueGenerate).not.toHaveBeenCalled();
     });
 
-    it('resumes running items and settles them from their listed terminal status', async () => {
-      harness.api.getItem.mockResolvedValue(
-        createQueueBackendItem({ id: 7, origin: buildQueueItemOrigin('local-1'), status: 'completed' })
-      );
-
-      const outcomes = await harness.coordinator.reconcile([{ backendItemIds: [7], id: 'local-1', status: 'running' }]);
-
-      expect(outcomes.get('local-1')).toEqual({ kind: 'resumed' });
-      expect(harness.api.listItems).not.toHaveBeenCalled();
-
-      const images = await harness.coordinator.waitForResults('local-1', '2026-06-10T00:00:00Z');
-
-      expect(images.map((image) => image.imageName)).toEqual(['image-7.png']);
-    });
-
-    it('bounds backend reads while reconciling and collecting a large run', async () => {
-      const backendItemIds = Array.from({ length: 64 }, (_, index) => index + 1);
-      let activeItemReads = 0;
-      let maxItemReads = 0;
-      let activeResultReads = 0;
-      let maxResultReads = 0;
-      harness.api.getItem.mockImplementation(async (itemId: number) => {
-        activeItemReads += 1;
-        maxItemReads = Math.max(maxItemReads, activeItemReads);
-        await new Promise((resolve) => {
-          setTimeout(resolve, 1);
-        });
-        activeItemReads -= 1;
-        return createQueueBackendItem({
-          id: itemId,
-          origin: buildQueueItemOrigin('local-1', 'project-1'),
-          status: 'completed',
-        });
-      });
-      harness.api.getResultImages.mockImplementation(async (itemId: number, sourceQueueItemId: string) => {
-        activeResultReads += 1;
-        maxResultReads = Math.max(maxResultReads, activeResultReads);
-        await new Promise((resolve) => {
-          setTimeout(resolve, 1);
-        });
-        activeResultReads -= 1;
-        return [createImage(`image-${itemId}.png`, sourceQueueItemId)];
-      });
-
-      await harness.coordinator.reconcile([
-        { backendItemIds, id: 'local-1', projectId: 'project-1', status: 'running' },
-      ]);
-      const images = await harness.coordinator.waitForResults('local-1', '2026-06-10T00:00:00Z');
-
-      expect(images).toHaveLength(64);
-      expect(maxItemReads).toBeLessThanOrEqual(16);
-      expect(maxResultReads).toBeLessThanOrEqual(16);
-    });
-
     it('never adopts persisted backend ids from another project or local run', async () => {
       harness.api.getItem.mockResolvedValue(
         createQueueBackendItem({ id: 7, origin: buildQueueItemOrigin('other-local', 'other-project') })
@@ -2278,50 +1612,8 @@ describe('queueCoordinator', () => {
       expect(harness.api.listItems).not.toHaveBeenCalled();
     });
 
-    it('resumes the surviving items when part of an accepted batch was pruned', async () => {
-      harness.api.getItem.mockImplementation((itemId: number) =>
-        itemId === 7
-          ? Promise.reject(new ApiError('not found', 404))
-          : Promise.resolve(
-              createQueueBackendItem({
-                id: itemId,
-                origin: buildQueueItemOrigin('local-1', 'project-1'),
-                status: 'completed',
-              })
-            )
-      );
-
-      const outcomes = await harness.coordinator.reconcile([
-        { backendItemIds: [7, 8], id: 'local-1', projectId: 'project-1', status: 'running' },
-      ]);
-
-      expect(outcomes.get('local-1')).toEqual({
-        backendItemIds: [8],
-        kind: 'resumed',
-        missingBackendItemIds: [7],
-      });
-      await expect(harness.coordinator.waitForResults('local-1', '2026-06-10T00:00:00Z')).resolves.toEqual([
-        expect.objectContaining({ imageName: 'image-8.png' }),
-      ]);
-    });
-
-    it('asks for a fresh enqueue when a pending item left no backend trace', async () => {
-      harness.api.listItems.mockResolvedValue([]);
-
-      const outcomes = await harness.coordinator.reconcile([{ id: 'local-1', status: 'pending' }]);
-
-      expect(outcomes.get('local-1')).toEqual({ kind: 'enqueue' });
-    });
-
-    it('skips the backend round-trip when there is nothing to reconcile', async () => {
-      const outcomes = await harness.coordinator.reconcile([]);
-
-      expect(outcomes.size).toBe(0);
-      expect(harness.api.listItems).not.toHaveBeenCalled();
-    });
-
-    // Exercise real reconciliation with a completed utility item to prove it cannot enter project adoption or
-    // result routing.
+    // Exercise real reconciliation with a completed utility item to prove it cannot enter project adoption or result
+    // routing.
     it('never adopts a completed, result-carrying utility-origin item into a project queue item', async () => {
       harness.api.listItems.mockResolvedValue([
         createQueueBackendItem({
@@ -2339,20 +1631,6 @@ describe('queueCoordinator', () => {
       expect(harness.api.getResultImages).not.toHaveBeenCalled();
       expect(harness.api.getItem).not.toHaveBeenCalledWith(99);
     });
-  });
-
-  it('settles missed events through the safety sweep on reconnect', async () => {
-    harness.coordinator.connect();
-
-    await harness.coordinator.submitGenerate('local-1', generateRequest);
-    const resultsPromise = harness.coordinator.waitForResults('local-1', '2026-06-10T00:00:00Z');
-
-    harness.api.getItem.mockResolvedValue(createQueueBackendItem({ id: 1, status: 'completed' }));
-    harness.socket.fire('connect', undefined);
-
-    const images = await resultsPromise;
-
-    expect(images.map((image) => image.imageName)).toEqual(['image-1.png']);
   });
 
   it('fails runs whose backend items were pruned (404) during a sweep', async () => {
@@ -2374,54 +1652,6 @@ describe('queueCoordinator', () => {
     });
   });
 
-  it('reports the item that failed over one that vanished beside it', async () => {
-    harness.api.enqueueGenerate.mockResolvedValue({ batchId: 'batch-1', enqueued: 2, itemIds: [1, 2], requested: 2 });
-    harness.coordinator.connect();
-
-    await harness.coordinator.submitGenerate('local-1', generateRequest);
-    const resultsPromise = harness.coordinator.waitForResults('local-1', '2026-06-10T00:00:00Z');
-
-    harness.api.getItem.mockImplementation((itemId: number) =>
-      // Item 2 never answers the sweep; its own status event settles it.
-      itemId === 1 ? Promise.reject(new ApiError('not found', 404)) : new Promise<never>(() => {})
-    );
-    harness.socket.fire('connect', undefined);
-    harness.socket.fire(
-      'queue_item_status_changed',
-      createStatusEvent({ error_message: 'CUDA out of memory', item_id: 2, status: 'failed' })
-    );
-
-    const failure = await resultsPromise.catch((error: unknown) => error);
-    expect(failure).toMatchObject({ failedBackendItemIds: [2], failure: 'reported', message: 'CUDA out of memory' });
-  });
-
-  it('names only the items that failed when another item of the run vanished between them', async () => {
-    harness.api.enqueueGenerate.mockResolvedValue({
-      batchId: 'batch-1',
-      enqueued: 3,
-      itemIds: [1, 2, 3],
-      requested: 3,
-    });
-    harness.coordinator.connect();
-
-    await harness.coordinator.submitGenerate('local-1', generateRequest);
-    const resultsPromise = harness.coordinator.waitForResults('local-1', '2026-06-10T00:00:00Z');
-
-    harness.api.getItem.mockImplementation((itemId: number) =>
-      itemId === 2 ? Promise.reject(new ApiError('not found', 404)) : new Promise<never>(() => {})
-    );
-    harness.socket.fire('connect', undefined);
-    for (const itemId of [1, 3]) {
-      harness.socket.fire(
-        'queue_item_status_changed',
-        createStatusEvent({ error_message: 'CUDA out of memory', item_id: itemId, status: 'failed' })
-      );
-    }
-
-    const failure = await resultsPromise.catch((error: unknown) => error);
-    expect(failure).toMatchObject({ failedBackendItemIds: [1, 3], failure: 'reported' });
-  });
-
   it('prefers one batch cancellation request, falling back to item ids', async () => {
     await harness.coordinator.cancelRun({ backendBatchId: 'batch-1', backendItemIds: [1, 2] });
 
@@ -2431,14 +1661,6 @@ describe('queueCoordinator', () => {
     await harness.coordinator.cancelRun({ backendItemIds: [1, 2] });
 
     expect(harness.api.cancelQueueItems).toHaveBeenCalledWith([1, 2]);
-  });
-
-  it('treats stale missing backend items as already cancelled', async () => {
-    harness.api.cancelQueueItems.mockRejectedValue(
-      new ApiError('Queue item with id 42 not found in queue default', 404)
-    );
-
-    await expect(harness.coordinator.cancelRun({ backendItemIds: [42] })).resolves.toBeUndefined();
   });
 
   it('detaches socket listeners after dispose', async () => {

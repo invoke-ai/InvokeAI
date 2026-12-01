@@ -2,7 +2,6 @@ from pathlib import Path
 
 import pytest
 import torch
-from diffusers import AutoencoderTiny
 
 from invokeai.app.invocations.model import ModelIdentifierField
 from invokeai.app.services.invocation_services import InvocationServices
@@ -64,11 +63,24 @@ def test_load_from_path(mock_context: InvocationContext, embedding_file: Path) -
     assert torch.equal(loaded_model_1.model["emb_params"], loaded_model_3.model["emb_params"])
 
 
-@pytest.mark.skip(reason="This requires a test model to load")
-def test_load_from_dir(mock_context: InvocationContext, vae_directory: Path) -> None:
-    loaded_model = mock_context.models.load_local_model(vae_directory)
-    assert isinstance(loaded_model, LoadedModelWithoutConfig)
-    assert isinstance(loaded_model.model, AutoencoderTiny)
+def test_a_part_of_a_model_is_dropped_with_it(mock_context: InvocationContext, embedding_file: Path) -> None:
+    """A part of an installed model read from its file (the Anima IP-Adapter's bundled LoRA) must not outlive a
+    re-identify or delete of that model, which drop its cached entries by model key."""
+    model_key = "aaaaaaaa-1111-2222-3333-444444444444"
+
+    def load(part_of=None):
+        loaded = mock_context.models.load_local_model(embedding_file, part_of=part_of)
+        # Locking once ends the first-use window now; a drop would otherwise only mark the entry stale.
+        with loaded.model_in_ram() as model:
+            return model
+
+    part = load((model_key, "part"))
+    assert load((model_key, "part")) is part
+    assert load() is not part, "the path key is separate"
+    assert load((model_key, "other")) is not part, "each part of a model has its own entry"
+
+    assert mock_context._services.model_manager.load.drop_cached_models([model_key]) == 2
+    assert load((model_key, "part")) is not part
 
 
 def test_download_and_load(mock_context: InvocationContext) -> None:

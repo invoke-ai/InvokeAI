@@ -9,12 +9,13 @@ runner. End-to-end tests against real Wan checkpoints are gated behind
 
 from __future__ import annotations
 
-import os
+import gc
+import weakref
 from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import gguf
 import numpy as np
@@ -31,12 +32,16 @@ from invokeai.app.invocations.wan.wan_denoise import (
 )
 from invokeai.app.invocations.wan.wan_ref_image_encoder import WanRefImageEncoderInvocation
 from invokeai.app.invocations.wan.wan_video_denoise import WanVideoDenoiseInvocation
-from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType, WanVariantType
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType, WanVariantType
+from invokeai.backend.patches.layers.lora_layer import LoRALayer
+from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import (
     ConditioningFieldData,
     WanConditioningInfo,
 )
+from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.wan.working_memory import estimate_wan_denoise_working_memory
 
 
 class _ZeroTransformer(nn.Module):
@@ -95,8 +100,51 @@ def _model_on_device_ctx(model: nn.Module):
 def _make_loaded_model(model: nn.Module) -> MagicMock:
     """Mock ``LoadedModel`` exposing only the methods the denoise loop touches."""
     loaded = MagicMock()
-    loaded.model_on_device = lambda working_mem_bytes=None: _model_on_device_ctx(model)
+    loaded.model_on_device = lambda working_mem_bytes=None, working_memory=None: _model_on_device_ctx(model)
     return loaded
+
+
+def _record_working_memory(context: MagicMock) -> list[int | None]:
+    """Collect the bytes every expert load of this context asks the cache for, as a count or an estimate."""
+    asked: list[int | None] = []
+    load = context.models.load.side_effect
+
+    def _recording_load(model_id) -> MagicMock:
+        loaded = load(model_id)
+        on_device = loaded.model_on_device
+        loaded.model_on_device = lambda working_mem_bytes=None, *, working_memory=None: (
+            asked.append(working_mem_bytes if working_memory is None else working_memory.reservation_bytes)
+            or on_device()
+        )
+        return loaded
+
+    context.models.load.side_effect = _recording_load
+    return asked
+
+
+_LATENT_SHAPE = torch.Size((1, 16, 1, 8, 8))
+"""A one-frame A14B latent, for the swapper tests that do not look at the activations."""
+
+
+def _reserved_for(
+    variant: WanVariantType,
+    latent_shape: tuple[int, ...],
+    *,
+    token_timesteps: bool = False,
+    dtype: torch.dtype | None = None,
+) -> int:
+    """What a dense expert without LoRAs reserves over `latent_shape` on this test's device, in `dtype` or, by
+    default, the one the nodes pick there."""
+    device = TorchDevice.choose_torch_device()
+    return estimate_wan_denoise_working_memory(
+        torch.nn.Module(),
+        variant=variant,
+        latent_shape=torch.Size(latent_shape),
+        token_timesteps=token_timesteps,
+        model_format=ModelFormat.Diffusers,
+        device=device,
+        dtype=dtype or TorchDevice.choose_bfloat16_safe_dtype(device),
+    ).reservation_bytes
 
 
 def _build_context(
@@ -248,8 +296,12 @@ class TestWanDenoiseShapes:
             steps=4,
             guidance_scale=1.0,  # disables CFG, so neg conditioning isn't required
         )
+        asked = _record_working_memory(ctx)
 
         latents = inv._run_diffusion(ctx)
+
+        # The expert is loaded with room for this latent's activations, not the cache's default.
+        assert asked == [_reserved_for(variant, (1, latent_channels, 1, height // scale, width // scale))]
 
         # Output is 4D [B, C, H/scale, W/scale] — temporal dim squeezed.
         assert latents.ndim == 4
@@ -283,7 +335,11 @@ class TestWanDenoiseShapes:
         assert _get_wan_transformer_working_mem_bytes(torch.device("cpu"), enabled=True) is None
         assert _get_wan_transformer_working_mem_bytes(torch.device("cuda"), enabled=False) is None
 
-    def test_expert_swapper_passes_aggressive_working_memory_to_model_cache(self) -> None:
+    def test_expert_swapper_passes_aggressive_working_memory_to_model_cache(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        emptied: list[bool] = []
+        monkeypatch.setattr(TorchDevice, "empty_cache", lambda *args, **kwargs: emptied.append(True))
         transformer = _ZeroTransformer()
         loaded = MagicMock()
         loaded.supports_partial_loading = True
@@ -291,6 +347,7 @@ class TestWanDenoiseShapes:
         # here or the swapper's arithmetic compares against a mock.
         loaded.resident_weight_bytes = 5 * 2**30
         loaded.weight_bytes = 14 * 2**30
+        loaded.hold_resident_bytes.return_value = 3 * 2**30
         device_context = MagicMock()
         device_context.__enter__.return_value = (None, transformer)
         loaded.model_on_device.return_value = device_context
@@ -302,6 +359,8 @@ class TestWanDenoiseShapes:
             high_model=MagicMock(),
             low_model=None,
             inference_dtype=torch.bfloat16,
+            variant=WanVariantType.T2V_A14B,
+            latent_shape=_LATENT_SHAPE,
             working_mem_bytes=working_mem_bytes,
             max_resident_model_bytes=2 * 2**30,
         )
@@ -312,12 +371,14 @@ class TestWanDenoiseShapes:
             swapper.close()
 
         loaded.model_on_device.assert_called_once_with(working_mem_bytes=working_mem_bytes)
-        loaded.unload_from_vram.assert_called_once_with(3 * 2**30, keep_required_weights_in_vram=True)
+        loaded.hold_resident_bytes.assert_called_once_with(2 * 2**30)
+        # One flush when the swapper closes, one more for the weights the trim moved to RAM.
+        assert len(emptied) == 2
 
     @pytest.mark.parametrize("packed", [True, False], ids=["gguf", "dense"])
     def test_expert_swapper_reserves_a_gguf_experts_dequant_transient(self, packed: bool) -> None:
-        """Without the aggressive budget there is no estimate, so a GGUF expert's per-forward
-        dequantization copy is the whole request; a dense expert asks for nothing beyond the default."""
+        """Without the aggressive budget the request is the forward's estimate: for a GGUF expert, its per-forward
+        dequantization copy on top of the activations a dense expert asks for."""
         transformer = _ZeroTransformer()
         linear = torch.nn.Linear(256, 512, bias=False)
         if packed:
@@ -330,6 +391,7 @@ class TestWanDenoiseShapes:
         loaded.model = torch.nn.Sequential(linear)
         loaded.supports_partial_loading = True
         loaded.resident_weight_bytes = 0
+        loaded.hold_resident_bytes.return_value = 0
         loaded.weight_bytes = 0
         device_context = MagicMock()
         device_context.__enter__.return_value = (None, transformer)
@@ -341,6 +403,8 @@ class TestWanDenoiseShapes:
             high_model=MagicMock(),
             low_model=None,
             inference_dtype=torch.bfloat16,
+            variant=WanVariantType.T2V_A14B,
+            latent_shape=_LATENT_SHAPE,
             working_mem_bytes=None,
             max_resident_model_bytes=2 * 2**30,
         )
@@ -351,18 +415,70 @@ class TestWanDenoiseShapes:
             swapper.close()
 
         ((), kwargs) = loaded.model_on_device.call_args
+        activations = _reserved_for(WanVariantType.T2V_A14B, tuple(_LATENT_SHAPE), dtype=torch.bfloat16)
         if packed:
             # At least the bfloat16 copy of the weight it dequantizes on every forward.
-            assert kwargs["working_mem_bytes"] > 512 * 256 * torch.bfloat16.itemsize
+            assert kwargs["working_memory"].reservation_bytes >= activations + 512 * 256 * torch.bfloat16.itemsize
         else:
-            # Zero, which the cache reads as its default working memory.
-            assert kwargs["working_mem_bytes"] == 0
+            assert kwargs["working_memory"].reservation_bytes == activations
 
-    def test_expert_swapper_does_not_trim_when_residency_is_already_targeted(self) -> None:
+    def test_expert_swapper_reserves_a_gguf_experts_lora_sidecar(self) -> None:
+        """A GGUF expert runs its LoRA as a sidecar that adds a full-size output per patched Linear beside the
+        activations; that output, one row per token, has to be reserved on top of them."""
+        linear = torch.nn.Linear(256, 512, bias=False)
+        raw = gguf.quantize(np.zeros((512, 256), np.float32), gguf.GGMLQuantizationType.Q8_0)
+        linear.weight = torch.nn.Parameter(
+            GGMLTensor(torch.from_numpy(raw), gguf.GGMLQuantizationType.Q8_0, linear.weight.shape, torch.bfloat16),
+            requires_grad=False,
+        )
+        lora = ModelPatchRaw(
+            layers={"lora_transformer-0": LoRALayer(torch.zeros(512, 4), None, torch.zeros(4, 256), None, None)}
+        )
+        loaded = MagicMock()
+        loaded.model = torch.nn.Sequential(linear)
+        loaded.config.format = "gguf_quantized"
+        loaded.supports_partial_loading = True
+        loaded.hold_resident_bytes.return_value = 0
+        loaded.weight_bytes = 0
+        device_context = MagicMock()
+        device_context.__enter__.return_value = (None, _ZeroTransformer())
+        loaded.model_on_device.return_value = device_context
+        context = MagicMock()
+        context.models.load.return_value = loaded
+
+        latent_shape = torch.Size((1, 16, 5, 80, 50))  # 5 * 40 * 25 = 5000 tokens
+
+        def requested(with_lora: bool) -> int:
+            swapper = _ExpertSwapper(
+                context=context,
+                high_model=MagicMock(),
+                low_model=None,
+                inference_dtype=torch.bfloat16,
+                variant=WanVariantType.T2V_A14B,
+                latent_shape=latent_shape,
+                high_lora_factory=(lambda: iter([(lora, 1.0, None)])) if with_lora else None,
+            )
+            with patch("invokeai.app.invocations.wan.wan_denoise.LayerPatcher.apply_smart_model_patches"):
+                try:
+                    swapper.get(_ExpertSwapper.HIGH)
+                finally:
+                    swapper.close()
+            return loaded.model_on_device.call_args.kwargs["working_memory"].reservation_bytes
+
+        # The LoRA's tensors and the sidecar's output update, one row of out_features + rank per token, in bf16.
+        lora_elements = 512 * 4 + 4 * 256
+        assert requested(True) - requested(False) == (5000 * (512 + 4) + lora_elements) * torch.bfloat16.itemsize
+
+    def test_expert_swapper_does_not_trim_when_residency_is_already_targeted(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        emptied: list[bool] = []
+        monkeypatch.setattr(TorchDevice, "empty_cache", lambda *args, **kwargs: emptied.append(True))
         transformer = _ZeroTransformer()
         loaded = MagicMock()
         loaded.supports_partial_loading = True
         loaded.resident_weight_bytes = 2 * 2**30
+        loaded.hold_resident_bytes.return_value = 0  # Nothing above the limit: the cache moves nothing.
         device_context = MagicMock()
         device_context.__enter__.return_value = (None, transformer)
         loaded.model_on_device.return_value = device_context
@@ -374,6 +490,8 @@ class TestWanDenoiseShapes:
             high_model=MagicMock(),
             low_model=None,
             inference_dtype=torch.bfloat16,
+            variant=WanVariantType.T2V_A14B,
+            latent_shape=_LATENT_SHAPE,
             working_mem_bytes=working_mem_bytes,
             max_resident_model_bytes=2 * 2**30,
         )
@@ -384,7 +502,8 @@ class TestWanDenoiseShapes:
             swapper.close()
 
         loaded.model_on_device.assert_called_once_with(working_mem_bytes=working_mem_bytes)
-        loaded.unload_from_vram.assert_not_called()
+        loaded.hold_resident_bytes.assert_called_once_with(2 * 2**30)
+        assert len(emptied) == 1, "nothing moved to RAM: only the flush of closing the swapper"
 
     def test_expert_swapper_skips_residency_trim_without_partial_loading(self) -> None:
         transformer = _ZeroTransformer()
@@ -401,6 +520,8 @@ class TestWanDenoiseShapes:
             high_model=MagicMock(),
             low_model=None,
             inference_dtype=torch.bfloat16,
+            variant=WanVariantType.T2V_A14B,
+            latent_shape=_LATENT_SHAPE,
             working_mem_bytes=22 * 2**30,
             max_resident_model_bytes=2 * 2**30,
         )
@@ -410,10 +531,13 @@ class TestWanDenoiseShapes:
         finally:
             swapper.close()
 
-        # Not the aggressive budget: without partial loading the expert asks only for its own (here zero)
-        # dequantization transient, which the cache reads as its default working memory.
-        loaded.model_on_device.assert_called_once_with(working_mem_bytes=0)
-        loaded.unload_from_vram.assert_not_called()
+        # Not the aggressive budget: without partial loading the expert asks for its forward's own estimate.
+        ((), kwargs) = loaded.model_on_device.call_args
+        assert kwargs["working_memory"].reservation_bytes == _reserved_for(
+            WanVariantType.T2V_A14B, tuple(_LATENT_SHAPE), dtype=torch.bfloat16
+        )
+        loaded.model_on_device.assert_called_once()
+        loaded.hold_resident_bytes.assert_not_called()
         context.logger.warning.assert_called_once()
 
     def test_cfg_doubles_transformer_calls(self, fake_model_root) -> None:
@@ -800,17 +924,6 @@ class TestWanDenoiseDualExpert:
         assert all(count == 2 for count in Counter(low.timesteps_seen).values())
 
 
-@pytest.mark.skipif(
-    os.environ.get("INVOKEAI_HEAVY_TESTS") != "1",
-    reason="End-to-end test requires real Wan weights and CUDA; opt in with INVOKEAI_HEAVY_TESTS=1",
-)
-class TestWanDenoiseHeavy:
-    """Placeholder for a real-weights smoke test once CUDA is available."""
-
-    def test_real_ti2v_5b_runs(self) -> None:
-        pytest.skip("Heavy test stub — implement once a TI2V-5B checkpoint is installable.")
-
-
 class TestWanDenoiseRefImage:
     """Phase 7: VAE-latent reference-image conditioning for I2V-A14B.
 
@@ -875,18 +988,21 @@ class TestWanDenoiseRefImage:
         for h_shape, *_ in transformer.calls:
             assert h_shape == (1, 36, 1, 8, 8), f"expected 36-channel input, got {h_shape}"
 
-    def test_no_ref_image_keeps_16_channels(self, fake_model_root: Path) -> None:
-        """Without ref_image → transformer sees [B, 16, T, H/8, W/8] as before."""
+    @pytest.mark.parametrize("node", ["image", "video"])
+    def test_i2v_without_ref_image_raises_before_any_work(self, node: str, fake_model_root: Path) -> None:
+        """I2V_A14B with no ref_image must fail with an actionable message, not a 16-vs-36 channel error."""
         transformer = _ZeroTransformer()
         ctx = self._build_ctx_with_condition(
             transformer, WanVariantType.I2V_A14B, fake_model_root, condition_tensor=None
         )
 
-        inv = self._make_inv_with_ref(ref_field=None)
-        inv._run_diffusion(ctx)
+        inv = self._make_inv_with_ref(ref_field=None) if node == "image" else _make_video_invocation()
+        with pytest.raises(ValueError, match="needs a Reference Image"):
+            inv._run_diffusion(ctx)
 
-        for h_shape, *_ in transformer.calls:
-            assert h_shape == (1, 16, 1, 8, 8), f"expected unchanged 16-channel input, got {h_shape}"
+        # The check must run before any conditioning loads; the experts load lazily much later.
+        ctx.conditioning.load.assert_not_called()
+        assert transformer.calls == []
 
     def test_variant_gate_rejects_ref_image_on_t2v(self, fake_model_root: Path) -> None:
         """T2V_A14B + ref_image must raise — fast-fail before doing any work."""
@@ -1384,11 +1500,13 @@ class TestWanVideoDenoiseMultiFrame:
             neg_cond=None,
         )
         inv = _make_video_invocation(num_frames=17, steps=3)
+        asked = _record_working_memory(ctx)
 
         latents = inv._run_diffusion(ctx)
 
         # 17 pixel frames -> (17 - 1) / 4 + 1 = 5 latent frames.
         h_lat, w_lat = 64 // scale, 64 // scale
+        assert asked == [_reserved_for(variant, (1, latent_channels, 5, h_lat, w_lat))]
         assert latents.shape == (1, latent_channels, 5, h_lat, w_lat)
         assert torch.isfinite(latents).all()
         assert len(transformer.calls) == 3
@@ -1406,8 +1524,12 @@ class TestWanVideoDenoiseMultiFrame:
             neg_cond=None,
         )
         inv = _make_video_invocation(num_frames=17, steps=4)
+        asked = _record_working_memory(ctx)
 
         latents = inv._run_diffusion(ctx)
+
+        # Room for all five latent frames' activations, not the cache's default.
+        assert asked == [_reserved_for(WanVariantType.T2V_A14B, (1, 16, 5, 8, 8))]
 
         from invokeai.backend.wan.sampling_utils import make_noise
 
@@ -1549,10 +1671,14 @@ class TestWanVideoDenoiseMultiFrame:
         ctx.tensors.load.return_value = condition
         ref = WanRefImageConditioningField(condition_tensor_name="condition", width=64, height=64, num_frames=1)
         inv = _make_video_invocation(ref_field=ref, num_frames=17, steps=3)
+        asked = _record_working_memory(ctx)
 
         latents = inv._run_diffusion(ctx)
 
         t_lat, h_lat, w_lat = 5, 4, 4
+        # Per-token timesteps keep a timestep projection per token through the forward: their own line.
+        assert asked == [_reserved_for(WanVariantType.TI2V_5B, (1, 48, t_lat, h_lat, w_lat), token_timesteps=True)]
+        assert asked != [_reserved_for(WanVariantType.TI2V_5B, (1, 48, t_lat, h_lat, w_lat))]
         tokens_per_frame = (h_lat // 2) * (w_lat // 2)
         assert len(transformer.calls) == 3
         for step_idx, (h_shape, t_shape, _ctx_shape) in enumerate(transformer.calls):
@@ -1582,3 +1708,53 @@ class TestWanVideoDenoiseMultiFrame:
             num_latent_frames=t_lat,
         )
         assert torch.allclose(latents[:, :, 1:], expected_noise[:, :, 1:], atol=1e-5)
+
+
+@pytest.mark.parametrize("invocation_type", ["image", "video"])
+def test_outgoing_expert_is_collectable_when_the_denoise_loop_loads_the_next(
+    invocation_type: str, fake_model_root: Path
+) -> None:
+    """The loop's own `transformer` local would keep the high-noise expert alive through the low-noise
+    load, so both experts would be resident during every swap."""
+    ctx = _build_context(
+        nn.Identity(),
+        transformer_low=nn.Identity(),
+        variant=WanVariantType.T2V_A14B,
+        model_root=fake_model_root,
+        pos_cond=_make_conditioning(),
+        neg_cond=None,
+    )
+    high_ref: list[weakref.ref] = []
+    outgoing_collected: list[bool] = []
+
+    def load(model_id) -> MagicMock:
+        if str(getattr(model_id, "submodel_type", None)) == "SubModelType.Transformer2":
+            gc.collect()
+            outgoing_collected.append(high_ref[0]() is None)
+            expert = _ZeroTransformer(label="low")
+        else:
+            expert = _ZeroTransformer(label="high")
+            high_ref.append(weakref.ref(expert))
+        loaded = _make_loaded_model(expert)
+        # A plain int, as on the real LoadedModel: a mock attribute would point back at `loaded`.
+        loaded.weight_bytes = 0
+        return loaded
+
+    ctx.models.load.side_effect = load
+    field = _wan_transformer_field(dual=True, boundary_ratio=0.5)
+    if invocation_type == "image":
+        inv = _make_invocation(
+            field,
+            WanConditioningField(conditioning_name="pos"),
+            None,
+            width=64,
+            height=64,
+            steps=6,
+            guidance_scale=1.0,
+        )
+    else:
+        inv = _make_video_invocation(transformer_field=field, num_frames=5, steps=6)
+
+    inv._run_diffusion(ctx)
+
+    assert outgoing_collected == [True]

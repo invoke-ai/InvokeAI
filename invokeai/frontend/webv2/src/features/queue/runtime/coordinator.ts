@@ -4,6 +4,7 @@ import type {
   QueueEnqueueGenerateRequest,
   QueueEnqueueResult,
   QueueEnqueueWorkflowRequest,
+  QueueItemProgressTarget,
   QueueResultImage,
   QueueResultImageOptions,
   QueueRunOrigin,
@@ -19,6 +20,7 @@ import {
   isTerminalBackendStatus,
   parseQueueItemOrigin,
   parseQueueItemOriginProjectId,
+  QUEUE_ITEM_ORIGIN_PREFIX,
   type InvocationCompleteEvent,
   type InvocationErrorEvent,
   type InvocationProgressEvent,
@@ -35,11 +37,10 @@ import { queueItemProgressStore, type QueueItemProgressSink } from '@features/qu
 import { mapWithConcurrency } from '@platform/core/concurrency';
 import { createLogger } from '@platform/logging/logger';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
-import { ApiError } from '@platform/transport/http';
+import { ApiError, withRequestDeadline } from '@platform/transport/http';
 
 const GALLERY_REFRESH_COALESCE_MS = 400;
 const SAFETY_SWEEP_INTERVAL_MS = 30_000;
-/** Node-level detail supports the terminal queue-item failure the history owner records. */
 const coordinatorLogger = createLogger({ area: 'coordinator', namespace: 'queue' });
 
 const TERMINAL_EVENT_BUFFER_LIMIT = 256;
@@ -47,12 +48,10 @@ const NODE_EVENT_BUFFER_ITEM_LIMIT = 64;
 const NODE_EVENT_BUFFER_EVENTS_PER_ITEM = 512;
 const PROGRESS_EVENT_BUFFER_ITEM_LIMIT = 64;
 const BACKEND_READ_CONCURRENCY = 16;
+const CONCURRENCY_SNAPSHOT_TIMEOUT_MS = 10_000;
 const FRAME_GATES_PER_WAIT_LIMIT = 64;
 
-/**
- * App injects Models' model-load activity sink so Queue can report socket-derived activity without importing its
- * owner.
- */
+/** Injected by App so Queue reports model-load activity without importing Models. */
 export interface QueueModelLoadPort {
   completed(payload: unknown): void;
   reset(): void;
@@ -60,7 +59,6 @@ export interface QueueModelLoadPort {
 }
 
 export interface QueueNodeExecutionPort {
-  /** Forgets every node and the origin of the run they belonged to. */
   clearAll(): void;
   /** Names the project workflow whose run the store now reflects; null when it cannot be attributed. */
   setOrigin(origin: QueueRunOrigin | null): void;
@@ -93,22 +91,22 @@ export type QueueCoordinatorBackendPort = Pick<
   | 'listItems'
   | 'on'
   | 'onConnectionChange'
+  | 'readActiveItemIds'
   | 'readProgressPreviews'
 >;
 
 export interface QueueCoordinatorCallbacks {
+  /** The runtime owns the run lifetime, including final result delivery. */
+  isRunOpen?(localQueueItemId: string): boolean;
   /** Fired when one backend item in a local batch completes, before the whole local batch necessarily settles. */
   onBackendItemComplete?(localQueueItemId: string, backendItemId: number): void | Promise<void>;
-  /** Fired when one backend item in a local batch is canceled. */
   onBackendItemCancelled?(localQueueItemId: string, backendItemId: number): void;
-  /** Coalesced signal that completed generations may have added gallery images. */
+  /** Once per slot, on its own first progress frame; live surfaces wait for it before leaving the previous result. */
+  onFirstProgressFrame?(target: QueueItemProgressTarget): void;
   onGalleryRefresh(): void;
 }
 
-/**
- * Why a backend item failed: the error the backend reported, a failure it gave no reason for, or the item vanishing
- * from the queue (a clear deletes rows without a terminal event).
- */
+/** `removed`: the item vanished from the queue (a clear deletes rows without a terminal event). */
 export type QueueItemFailureCause = 'removed' | 'reported' | 'unexplained';
 
 type TerminalOutcome =
@@ -116,7 +114,6 @@ type TerminalOutcome =
   | { cause: QueueItemFailureCause; error: string; status: 'failed' }
   | { status: 'canceled' };
 
-/** Thrown by `waitForResults` when the backend reports the run was canceled. */
 export class QueueItemCancelledError extends Error {
   constructor(localQueueItemId: string) {
     super(`Queue item ${localQueueItemId} was canceled.`);
@@ -124,11 +121,7 @@ export class QueueItemCancelledError extends Error {
   }
 }
 
-/**
- * Thrown by `waitForResults` when backend items of the run failed. `message` and `failure` describe a representative
- * failure; `failedBackendItemIds` names every item that genuinely failed, so the failure notice can show and retry
- * them all. Empty when the run's items only vanished (`failure: 'removed'`).
- */
+/** `failedBackendItemIds` names every genuinely failed item; empty when items only vanished (`failure: 'removed'`). */
 export class QueueItemFailedError extends Error {
   readonly failedBackendItemIds: readonly number[];
   readonly failure: QueueItemFailureCause;
@@ -155,7 +148,6 @@ export interface ReconcileInput {
   status: 'pending' | 'running';
   backendItemIds?: number[];
   backendBatchId?: string;
-  /** Persisted compiled graph contains a Call Saved Workflow node. */
   hasWorkflowCall?: boolean;
   origin?: QueueRunOrigin;
 }
@@ -163,11 +155,9 @@ export interface ReconcileInput {
 export type ReconcileOutcome =
   /** A pending item the backend already accepted before the reload; do not re-enqueue. */
   | { kind: 'adopted'; backendItemIds: number[]; backendBatchId?: string; missingBackendItemIds?: number[] }
-  /** A running item whose backend items were found again; its results are awaitable. */
   | { kind: 'resumed'; backendItemIds?: number[]; missingBackendItemIds?: number[] }
   /** A running item whose backend items no longer exist (queue cleared or pruned). */
   | { kind: 'missing'; backendItemIds?: number[]; backendBatchId?: string }
-  /** A pending item the backend has never seen; submit it normally. */
   | { kind: 'enqueue' };
 
 export interface CancelRunRequest {
@@ -179,20 +169,15 @@ export interface QueueCoordinator {
   connect(): void;
   detachRun(localQueueItemId: string): void;
   dispose(): void;
+  forgetRunConcurrency(localQueueItemId: string): void;
   /** Reconcile persisted work with backend items to avoid duplicate submission or orphaned runs after reload. */
   reconcile(items: ReconcileInput[]): Promise<Map<string, ReconcileOutcome>>;
-  /** Enqueue a generate batch and track its backend items for event-driven settlement. */
   submitGenerate(localQueueItemId: string, request: QueueEnqueueGenerateRequest): Promise<QueueEnqueueResult>;
-  /** Enqueue a compiled workflow graph and track its backend items the same way. */
   submitWorkflow(
     localQueueItemId: string,
     request: QueueEnqueueWorkflowRequest,
     origin?: QueueRunOrigin
   ): Promise<QueueEnqueueResult>;
-  /**
-   * Await every backend item's terminal state via sockets and safety sweeps; return images or throw
-   * failure/cancellation.
-   */
   waitForResults(
     localQueueItemId: string,
     queuedAt: string,
@@ -212,14 +197,14 @@ interface RunState {
 interface RunProgressState {
   activeBackendItemId?: number;
   backendItemIds: number[];
-  cancelledBackendItemIds: Set<number>;
-  completedBackendItemIds: Set<number>;
+  settledBackendItemIds: Set<number>;
   message: string;
   percentage: number | null;
 }
 
 interface WaitState {
   frameGates: Map<number, { revision: number | null; sessionId: string }>;
+  hasOwnFrame: boolean;
   hasWorkflowCall: boolean;
   localQueueItemId: string;
   origin: QueueRunOrigin | null;
@@ -254,7 +239,6 @@ const toTerminalOutcome = (
 export const createQueueCoordinator = (
   callbacks: QueueCoordinatorCallbacks,
   options: {
-    /** One adapter owns Queue HTTP commands and realtime events. */
     backend: QueueCoordinatorBackendPort;
     activeProgressTarget?: ActiveProgressTargetSink;
     galleryRefreshCoalesceMs?: number;
@@ -298,23 +282,12 @@ export const createQueueCoordinator = (
       }
     }
   };
-  /**
-   * Terminal events that arrived for items nobody tracks yet. Closes the race
-   * where a very fast generation finishes between `enqueue_batch` resolving
-   * and the run being registered.
-   */
+  /** Covers a fast generation finishing between `enqueue_batch` resolving and the run registering. */
   const recentTerminalOutcomes = new Map<number, TerminalOutcome>();
-  /**
-   * Node lifecycle events for items nobody tracks yet, replayed once the item
-   * is registered: a fast run's nodes start and finish while `enqueue_batch`
-   * is still resolving.
-   */
+  /** Replayed once the item registers: a fast run's nodes can start and finish while `enqueue_batch` resolves. */
   const pendingNodeEvents = new Map<number, NodeEvent[]>();
-  /** Latest preview for items whose enqueue response has not registered them yet. */
   const pendingProgressEvents = new Map<number, InvocationProgressEvent>();
-  /** Nodes each backend item has driven; settled with the item's terminal outcome. */
   const nodeIdsByBackendItem = new Map<number, Set<string>>();
-  /** The root backend item whose node events the execution store currently reflects. */
   let nodeExecutionRootItemId: number | null = null;
   let nodeExecutionRootItemSequence = 0;
   let nodeEventSequence = 0;
@@ -347,6 +320,59 @@ export const createQueueCoordinator = (
   let isSweeping = false;
   let isSweepRequested = false;
   const isActive = (): boolean => !isDisposed && isAccountScopeCurrent(owner);
+
+  const observeConcurrency = (localQueueItemId: string, run: RunState): void => {
+    if (
+      isActive() &&
+      runs.get(localQueueItemId) === run &&
+      !activeProgressTarget.hasObservedConcurrency(localQueueItemId) &&
+      (callbacks.isRunOpen?.(localQueueItemId) ?? true)
+    ) {
+      activeProgressTarget.observeConcurrency(localQueueItemId);
+      publishRunProgress(localQueueItemId);
+    }
+  };
+
+  // Recovery reads individual queue items at different instants. Their combined statuses cannot prove overlap.
+  // The active-id route reports the distinct executing roots from a single SQL statement instead.
+  let isReadingConcurrency = false;
+  let concurrencyReadRequested = false;
+  const refreshConcurrentRuns = async (): Promise<void> => {
+    if (isReadingConcurrency) {
+      concurrencyReadRequested = true;
+      return;
+    }
+    isReadingConcurrency = true;
+    try {
+      do {
+        concurrencyReadRequested = false;
+        const candidates = [...runs].filter(
+          ([localQueueItemId, run]) =>
+            run.backendItemIds.length > 1 && !activeProgressTarget.hasObservedConcurrency(localQueueItemId)
+        );
+        if (!isActive() || candidates.length === 0) {
+          break;
+        }
+        try {
+          const { executingRootItemIds } = await withRequestDeadline(
+            (signal) => backend.readActiveItemIds({ originPrefix: QUEUE_ITEM_ORIGIN_PREFIX }, signal),
+            CONCURRENCY_SNAPSHOT_TIMEOUT_MS,
+            owner.signal
+          );
+          const executing = new Set(executingRootItemIds ?? []);
+          for (const [localQueueItemId, run] of candidates) {
+            if (run.backendItemIds.filter((id) => executing.has(id)).length > 1) {
+              observeConcurrency(localQueueItemId, run);
+            }
+          }
+        } catch {
+          // Older servers and failed reads cannot establish overlap. Keep the current presentation.
+        }
+      } while (concurrencyReadRequested && isActive());
+    } finally {
+      isReadingConcurrency = false;
+    }
+  };
 
   const scheduleGalleryRefresh = (): void => {
     if (!isActive() || galleryRefreshTimer !== null) {
@@ -392,13 +418,29 @@ export const createQueueCoordinator = (
       return;
     }
 
-    const terminalBackendItemIds = new Set([...state.completedBackendItemIds, ...state.cancelledBackendItemIds]);
+    const terminalBackendItemIds = state.settledBackendItemIds;
+
+    if (activeProgressTarget.hasObservedConcurrency(localQueueItemId)) {
+      const completedItemCount = terminalBackendItemIds.size;
+      const totalItemCount = state.backendItemIds.length;
+      // Concurrent progress describes settled iterations, not the last GPU to report.
+      const percentage = completedItemCount === 0 ? null : Math.min(0.99, completedItemCount / totalItemCount);
+
+      progress.set(localQueueItemId, {
+        activeItemIndex: undefined,
+        completedItemCount,
+        message: '',
+        percentage,
+        totalItemCount,
+      });
+      return;
+    }
+
     const activeBackendItemId =
       state.activeBackendItemId !== undefined && !terminalBackendItemIds.has(state.activeBackendItemId)
         ? state.activeBackendItemId
         : undefined;
-    // activeItemIndex means "slot currently executing" — omitted while the
-    // item merely waits in the queue, so idle slots never present as live.
+    // Omitted while the item merely waits, so idle slots never present as live.
     const activeItemIndex =
       activeBackendItemId !== undefined
         ? Math.max(1, state.backendItemIds.indexOf(activeBackendItemId) + 1)
@@ -474,15 +516,17 @@ export const createQueueCoordinator = (
         const routedEvent = routeNodeEvent(nodeEvent.event, backendItemId, invocationSourceId);
         const wait = waits.get(backendItemId);
         if (wait) {
-          activeProgressTarget.set(getProgressImageTarget(wait.localQueueItemId, backendItemId));
+          const target = getProgressImageTarget(wait.localQueueItemId, backendItemId);
+          activeProgressTarget.set(target);
+          if (!progressImage.getProgress(target)) {
+            progressImage.setProgress({ message: '', percentage: null }, target);
+          }
         }
         nodeExecution.started(routedEvent);
         return;
       }
       case 'completed':
-        // A called workflow's child lifecycle is represented by the visible
-        // Call Saved Workflow node. Only the root invocation may settle that
-        // node or replace its latest output.
+        // Only the root invocation may settle the visible Call Saved Workflow node or replace its output.
         waits.get(backendItemId)?.frameGates.delete(nodeEvent.event.item_id);
         if (backendItemId !== nodeEvent.event.item_id) {
           return;
@@ -571,7 +615,6 @@ export const createQueueCoordinator = (
     }
   };
 
-  /** Runs an enqueue call while buffering events that may land before its response registers the items. */
   const withSubmissionInFlight = async <T>(submit: () => Promise<T>): Promise<T> => {
     inFlightSubmissions += 1;
 
@@ -599,6 +642,7 @@ export const createQueueCoordinator = (
     waits.delete(backendItemId);
     settleNodes(backendItemId, outcome);
     const progressTarget = getProgressImageTarget(wait.localQueueItemId, backendItemId);
+    progressImage.setProgress(null, progressTarget);
     const releaseProgressSlot = (): void => {
       if (isActive()) {
         activeProgressTarget.clear(progressTarget);
@@ -613,25 +657,18 @@ export const createQueueCoordinator = (
         state.message = '';
         state.percentage = null;
       }
-      if (outcome.status === 'completed') {
-        state.completedBackendItemIds.add(backendItemId);
-      }
-      if (outcome.status === 'canceled') {
-        state.cancelledBackendItemIds.add(backendItemId);
-      }
+      state.settledBackendItemIds.add(backendItemId);
       publishRunProgress(wait.localQueueItemId);
     }
 
     if (outcome.status === 'completed') {
-      // Hold the frame before routing so decoded results and the next frameless slot can replace it without
-      // blanking.
+      // Hold the frame before routing so the decoding result can replace it without blanking.
       progressImage.hold(progressTarget);
+      activeProgressTarget.settle(progressTarget);
       const routingPromise = callbacks.onBackendItemComplete?.(wait.localQueueItemId, backendItemId);
 
       if (routingPromise) {
-        // Keep following until routing lands; terminal events precede finished-image selection by network round
-        // trips.
-        activeProgressTarget.settle(progressTarget);
+        // Keep following until routing lands; terminal events precede finished-image selection by network round trips.
         const routing = Promise.resolve(routingPromise)
           .finally(releaseProgressSlot)
           .catch(() => undefined);
@@ -659,7 +696,9 @@ export const createQueueCoordinator = (
       if (queueItem.status === 'in_progress' || (queueItem.status === 'waiting' && wait.hasWorkflowCall)) {
         activeProgressTarget.set(target);
       } else if ((queueItem.status === 'pending' || queueItem.status === 'waiting') && !wait.hasWorkflowCall) {
+        wait.hasOwnFrame = false;
         activeProgressTarget.clear(target);
+        progressImage.setProgress(null, target);
       }
     }
     if (isTerminalBackendStatus(queueItem.status)) {
@@ -687,7 +726,7 @@ export const createQueueCoordinator = (
     }
 
     return new Promise<TerminalOutcome>((settle) => {
-      waits.set(backendItemId, { frameGates: new Map(), ...context, localQueueItemId, settle });
+      waits.set(backendItemId, { frameGates: new Map(), hasOwnFrame: false, ...context, localQueueItemId, settle });
       replayNodeEvents(backendItemId);
       replayProgressEvent(backendItemId);
     });
@@ -712,8 +751,7 @@ export const createQueueCoordinator = (
 
     runProgress.set(localQueueItemId, {
       backendItemIds,
-      cancelledBackendItemIds: new Set(),
-      completedBackendItemIds: new Set(),
+      settledBackendItemIds: new Set(),
       message: '',
       percentage: null,
     });
@@ -729,10 +767,7 @@ export const createQueueCoordinator = (
     publishRunProgress(localQueueItemId);
   };
 
-  /**
-   * Sweep on reconnect, visibility, and a slow interval. Requests during an active sweep guarantee a trailing pass
-   * after network recovery.
-   */
+  /** Requests during an active sweep guarantee a trailing pass after network recovery. */
   const sweep = async (): Promise<void> => {
     if (!isActive() || waits.size === 0) {
       return;
@@ -746,20 +781,37 @@ export const createQueueCoordinator = (
     isSweeping = true;
 
     try {
+      const runningItems: Array<{
+        item: QueueBackendItem;
+        wait: WaitState;
+        sequence: number | undefined;
+      }> = [];
+
+      const isCurrentRead = (itemId: number, wait: WaitState, sequence: number | undefined): boolean =>
+        isActive() && waits.get(itemId) === wait && latestStatusSequences.get(itemId) === sequence;
+
       await mapWithConcurrency([...waits.keys()], BACKEND_READ_CONCURRENCY, async (backendItemId) => {
-        // A slot that settled after the sweep began needs no read.
-        if (!isActive() || !waits.has(backendItemId)) {
+        const wait = waits.get(backendItemId);
+        if (!isActive() || !wait) {
           return;
         }
+
+        const sequence = latestStatusSequences.get(backendItemId);
 
         try {
           const queueItem = await backend.getItem(backendItemId);
 
-          if (isActive()) {
+          if (!isCurrentRead(backendItemId, wait, sequence)) {
+            return;
+          }
+
+          if (queueItem.status === 'in_progress' || (queueItem.status === 'waiting' && wait.hasWorkflowCall)) {
+            runningItems.push({ item: queueItem, wait, sequence });
+          } else {
             settleFromQueueItem(queueItem);
           }
         } catch (error) {
-          if (isActive() && error instanceof ApiError && error.status === 404) {
+          if (isCurrentRead(backendItemId, wait, sequence) && error instanceof ApiError && error.status === 404) {
             settleWait(backendItemId, {
               cause: 'removed',
               error: `Queue item ${backendItemId} is no longer on the backend queue.`,
@@ -768,6 +820,15 @@ export const createQueueCoordinator = (
           }
         }
       });
+
+      // HTTP responses can arrive out of order during a sequential handover.
+      // Remove inactive slots before observing newly running ones.
+      for (const { item, wait, sequence } of runningItems) {
+        if (isCurrentRead(item.id, wait, sequence)) {
+          settleFromQueueItem(item);
+        }
+      }
+      void refreshConcurrentRuns();
     } finally {
       isSweeping = false;
 
@@ -778,10 +839,7 @@ export const createQueueCoordinator = (
     }
   };
 
-  /**
-   * Fetch current previews through the revision-gated live handler. Snapshot failure is nonfatal; replay or the
-   * next step can recover.
-   */
+  /** Snapshot failure is nonfatal; replay or the next step recovers. */
   const refreshProgressPreviews = async (): Promise<void> => {
     if (!isActive() || waits.size === 0 || !backend.readProgressPreviews) {
       return;
@@ -819,17 +877,36 @@ export const createQueueCoordinator = (
       latestStatusSequences.set(event.item_id, sequence);
     }
 
+    if (event.batch_status && event.batch_status.in_progress > 1) {
+      const wait = waits.get(event.item_id);
+      const run = wait && runs.get(wait.localQueueItemId);
+      if (
+        wait &&
+        run &&
+        !wait.hasWorkflowCall &&
+        run.backendBatchId === event.batch_id &&
+        event.batch_status.total === run.backendItemIds.length
+      ) {
+        // A normal, fully tracked batch has one backend item per iteration. Its status count is already atomic.
+        observeConcurrency(wait.localQueueItemId, run);
+      } else if ([...runs.values()].some((candidate) => candidate.backendBatchId === event.batch_id)) {
+        // Children share their parent's batch, and several children may belong to the same iteration.
+        void refreshConcurrentRuns();
+      }
+    }
+
     if (!isTerminalBackendStatus(event.status)) {
       const wait = waits.get(event.item_id);
       if (wait && event.status === 'in_progress') {
         activeProgressTarget.set(getProgressImageTarget(wait.localQueueItemId, event.item_id));
       }
-      // Back to the queue (a workflow-call parent waiting on its child, a retry):
-      // whatever frames follow belong to a new leg, and after a backend restart
-      // their revisions start over.
+      // Back to the queue: later frames belong to a new leg, whose revisions restart after a backend restart.
       if (event.status === 'pending' || event.status === 'waiting') {
         if (wait && !wait.hasWorkflowCall) {
-          activeProgressTarget.clear(getProgressImageTarget(wait.localQueueItemId, event.item_id));
+          wait.hasOwnFrame = false;
+          const target = getProgressImageTarget(wait.localQueueItemId, event.item_id);
+          activeProgressTarget.clear(target);
+          progressImage.setProgress(null, target);
         }
         wait?.frameGates.clear();
       }
@@ -837,8 +914,7 @@ export const createQueueCoordinator = (
       return;
     }
 
-    // Root settlement clears its own wait's gates. Only child item statuses
-    // need the cross-wait lookup to remove their per-child preview gate.
+    // Root settlement clears its own gates; only child statuses need the cross-wait lookup.
     if (!waits.has(event.item_id)) {
       clearFrameGate(event.item_id);
     }
@@ -865,11 +941,7 @@ export const createQueueCoordinator = (
     }
   };
 
-  /**
-   * Whether a frame is older than one already shown for its backend item;
-   * records it as the newest when it is not. A new session on the same item
-   * starts over.
-   */
+  /** Records the frame as newest when it is not stale; a new session on the same item starts over. */
   const isStaleFrame = (event: InvocationProgressEvent): boolean => {
     const wait = waits.get(getTrackedBackendItemId(event));
     if (!wait) {
@@ -929,18 +1001,27 @@ export const createQueueCoordinator = (
 
     const target = getProgressImageTarget(wait.localQueueItemId, backendItemId);
     activeProgressTarget.set(target);
+    progressImage.setProgress({ message: event.message, percentage: event.percentage }, target);
 
     if (event.image?.dataURL) {
       progressImage.set({ dataUrl: event.image.dataURL, height: event.image.height, width: event.image.width }, target);
+
+      if (!wait.hasOwnFrame) {
+        wait.hasOwnFrame = true;
+        activeProgressTarget.markFramed(target);
+        callbacks.onFirstProgressFrame?.(target);
+      }
     }
 
     const state = runProgress.get(wait.localQueueItemId);
 
     if (state) {
-      state.activeBackendItemId = backendItemId;
-      state.message = event.message;
-      state.percentage = event.percentage;
-      publishRunProgress(wait.localQueueItemId);
+      if (!activeProgressTarget.hasObservedConcurrency(wait.localQueueItemId)) {
+        state.activeBackendItemId = backendItemId;
+        state.message = event.message;
+        state.percentage = event.percentage;
+        publishRunProgress(wait.localQueueItemId);
+      }
     } else {
       progress.set(wait.localQueueItemId, { message: event.message, percentage: event.percentage });
     }
@@ -956,10 +1037,7 @@ export const createQueueCoordinator = (
     }
   };
 
-  /**
-   * Clear transient node/model-load state on connection changes and reconcile on reconnect. Preserve followed
-   * slots/frames because backend runs continue offline.
-   */
+  /** Preserve followed slots and frames: backend runs continue offline. */
   const handleConnectionChange = (status: BackendConnectionStatus): void => {
     if (!isActive()) {
       return;
@@ -975,12 +1053,21 @@ export const createQueueCoordinator = (
     modelLoads.reset();
 
     if (status === 'connected') {
+      // Concurrent progress is derived from settled iterations, not stale socket events.
+      for (const localQueueItemId of runProgress.keys()) {
+        if (
+          activeProgressTarget.hasObservedConcurrency(localQueueItemId) &&
+          (callbacks.isRunOpen?.(localQueueItemId) ?? true)
+        ) {
+          publishRunProgress(localQueueItemId);
+        }
+      }
+
       scheduleGalleryRefresh();
       void sweep();
     }
   };
 
-  /** Attach generation listeners to the shared socket hub. */
   const connect = (): void => {
     if (!isActive() || isAttached) {
       return;
@@ -1013,11 +1100,9 @@ export const createQueueCoordinator = (
       })
     );
 
-    // Fires synchronously with the current status, so attaching after the hub
-    // has already connected still triggers the initial clear + sweep.
+    // Fires synchronously with the current status, so a late attach still clears and sweeps.
     detachers.push(backend.onConnectionChange(handleConnectionChange));
 
-    // Sweep when the tab becomes visible instead of waiting for socket reconnect backoff.
     if (typeof document !== 'undefined') {
       const visibilityDocument = document;
       const handleVisibilityChange = (): void => {
@@ -1036,7 +1121,7 @@ export const createQueueCoordinator = (
     }, sweepIntervalMs);
   };
 
-  /** Detach generation listeners; the hub keeps the socket alive. */
+  /** The hub keeps the socket alive. */
   const dispose = (): void => {
     isDisposed = true;
     activeProgressTarget.clear();
@@ -1061,8 +1146,7 @@ export const createQueueCoordinator = (
       sweepTimer = null;
     }
 
-    // Dispose settles local waiters as cancelled without backend side effects; later coordinators can re-adopt
-    // continuing runs.
+    // Settles local waiters as cancelled without backend side effects; later coordinators can re-adopt.
     for (const wait of waits.values()) {
       wait.settle({ status: 'canceled' });
     }
@@ -1132,9 +1216,7 @@ export const createQueueCoordinator = (
       );
 
       if (foundBackendItems.length === 0) {
-        // A pending item with no backend trace was never accepted and is safe
-        // to submit; a running item with (partially) vanished backend items is
-        // unrecoverable.
+        // No backend trace: never accepted, safe to submit; a running one whose items vanished is unrecoverable.
         outcomes.set(
           item.id,
           item.status === 'pending' && !item.backendItemIds?.length
@@ -1176,13 +1258,12 @@ export const createQueueCoordinator = (
       );
     }
 
-    // Fetch a preview for re-adopted runs rather than waiting for the next socket step.
+    void refreshConcurrentRuns();
     void refreshProgressPreviews();
 
     return outcomes;
   };
 
-  /** Start tracking the accepted backend items. */
   const adoptEnqueueResult = (
     localQueueItemId: string,
     result: QueueEnqueueResult,
@@ -1194,6 +1275,8 @@ export const createQueueCoordinator = (
     }
 
     beginRun(localQueueItemId, result.itemIds, result.batchId, context);
+    // Workers can start before the enqueue receipt reaches this tab.
+    void refreshConcurrentRuns();
 
     return result;
   };
@@ -1254,9 +1337,7 @@ export const createQueueCoordinator = (
       const failure = outcomes.find(isGenuineFailure) ?? outcomes.find((outcome) => outcome.status === 'failed');
 
       if (failure?.status === 'failed') {
-        // The failed status ends routing; let completed siblings' results land first. No timeout bounds this: it waits
-        // on the same result reads the success path awaits, and a route started before dispose still finishes or
-        // fails with its request (unstarted routes are released when the runtime goes inactive).
+        // Let completed siblings' results land first; no timeout: it waits on the same reads as the success path.
         await Promise.all(run.pendingRouting);
         throw new QueueItemFailedError(failedBackendItemIds, failure.error, failure.cause);
       }
@@ -1283,6 +1364,7 @@ export const createQueueCoordinator = (
       runs.delete(localQueueItemId);
       runProgress.delete(localQueueItemId);
       if (isActive()) {
+        // The runtime still owns final delivery; only detach or run settlement forgets concurrency.
         progress.clear(localQueueItemId);
       }
     }
@@ -1307,6 +1389,12 @@ export const createQueueCoordinator = (
     }
   };
 
+  const forgetRunConcurrency = (localQueueItemId: string): void => {
+    if (isActive()) {
+      activeProgressTarget.forgetRun(localQueueItemId);
+    }
+  };
+
   const detachRun = (localQueueItemId: string): void => {
     const run = runs.get(localQueueItemId);
     for (const backendItemId of run?.backendItemIds ?? []) {
@@ -1325,9 +1413,20 @@ export const createQueueCoordinator = (
       activeProgressTarget.clear(target);
       progressImage.clear(target);
     }
+    forgetRunConcurrency(localQueueItemId);
     progressImage.clearHeld(localQueueItemId);
     progress.clear(localQueueItemId);
   };
 
-  return { cancelRun, connect, detachRun, dispose, reconcile, submitGenerate, submitWorkflow, waitForResults };
+  return {
+    cancelRun,
+    connect,
+    detachRun,
+    dispose,
+    forgetRunConcurrency,
+    reconcile,
+    submitGenerate,
+    submitWorkflow,
+    waitForResults,
+  };
 };

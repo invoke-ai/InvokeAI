@@ -77,7 +77,12 @@
     "sd-3": {
       "componentsFilled": {
         "diffusers": [],
-        "standalone-components": []
+        "standalone-components": [
+          "clipGEmbedModel",
+          "clipLEmbedModel",
+          "t5EncoderModel",
+          "vae"
+        ]
       },
       "nodeTypes": [
         "collect",
@@ -105,22 +110,35 @@
           "clipEmbedModel",
           "t5EncoderModel",
           "vae"
+        ],
+        "canvas-fill-outpaint-masked": [
+          "clipEmbedModel",
+          "t5EncoderModel",
+          "vae"
         ]
       },
       "nodeTypes": [
         "collect",
         "core_metadata",
+        "expand_mask_with_fade",
         "flux_denoise",
+        "flux_fill",
         "flux_ip_adapter",
         "flux_lora_collection_loader",
         "flux_model_loader",
         "flux_text_encoder",
         "flux_vae_decode",
+        "image_mask_to_tensor",
         "img_nsfw",
         "img_watermark",
         "integer",
+        "invert_tensor_mask",
+        "invokeai_img_blend",
         "lora_selector",
-        "string"
+        "mask_combine",
+        "string",
+        "tensor_mask_to_image",
+        "tomask"
       ]
     },
     "flux2": {
@@ -171,6 +189,7 @@
         "flux3_layout_prompt",
         "flux3_lora_collection_loader",
         "flux3_model_loader",
+        "flux3_prompt_upsampler",
         "flux3_text_encoder",
         "flux_kontext",
         "img_nsfw",
@@ -299,6 +318,10 @@
           "qwen3VLEncoderModel",
           "vae"
         ],
+        "standalone-gguf-encoder": [
+          "qwen3VLEncoderModel",
+          "vae"
+        ],
         "diffusers-with-edit-references": []
       },
       "nodeTypes": [
@@ -411,13 +434,16 @@
         ]
       },
       "nodeTypes": [
+        "collect",
         "core_metadata",
         "flux2_vae_decode",
         "img_nsfw",
         "img_watermark",
         "integer",
+        "lora_selector",
         "moss_image_denoise",
         "moss_image_layout_prompt",
+        "moss_image_lora_collection_loader",
         "moss_image_model_loader",
         "moss_image_text_encoder",
         "string"
@@ -709,6 +735,7 @@
     },
     "core_metadata": {
       "inputs": [
+        "flux3_caption",
         "ideogram4_caption",
         "moss_image_layout_prompt",
         "negative_prompt",
@@ -723,14 +750,21 @@
           1,
           3,
           3.5,
+          30,
           4,
           4.5,
           6,
           7
         ],
         "clip_embed_model": [],
+        "clip_g_model": [],
+        "clip_l_model": [],
         "clip_skip": [
           0
+        ],
+        "color_compensation": [
+          false,
+          true
         ],
         "control_layers": [],
         "controlnets": [],
@@ -744,10 +778,12 @@
         "dype_scale": [
           3
         ],
+        "flux3_prompt_upsampler": [],
         "generation_mode": [
           "anima_txt2img",
           "cogview4_txt2img",
           "ernie_image_txt2img",
+          "flux_outpaint",
           "flux_txt2img",
           "flux2_txt2img",
           "flux3_txt2img",
@@ -764,7 +800,8 @@
           "z_image_txt2img"
         ],
         "guidance": [
-          3.5
+          3.5,
+          30
         ],
         "height": [
           1024,
@@ -899,7 +936,8 @@
           9
         ],
         "strength": [
-          0.6
+          0.6,
+          1
         ],
         "t2iAdapters": [],
         "t5_encoder": [],
@@ -907,7 +945,9 @@
           true
         ],
         "vae": [],
-        "wan_component_source": [],
+        "vae_precision": [
+          "fp32"
+        ],
         "wan_guidance_scale_low_noise": [
           null
         ],
@@ -1116,9 +1156,29 @@
         "image"
       ]
     },
+    "expand_mask_with_fade": {
+      "inputs": [
+        "mask"
+      ],
+      "literalInputs": {
+        "fade_size_px": [
+          16
+        ],
+        "is_intermediate": [
+          true
+        ],
+        "use_cache": [
+          true
+        ]
+      },
+      "outputs": [
+        "image"
+      ]
+    },
     "flux_denoise": {
       "inputs": [
         "controlnet_vae",
+        "fill_conditioning",
         "ip_adapter",
         "positive_text_conditioning",
         "seed",
@@ -1141,7 +1201,8 @@
           3
         ],
         "guidance": [
-          3.5
+          3.5,
+          30
         ],
         "height": [
           1024
@@ -1150,7 +1211,8 @@
           true
         ],
         "num_steps": [
-          28
+          28,
+          50
         ],
         "scheduler": [
           "euler"
@@ -1164,6 +1226,23 @@
       },
       "outputs": [
         "latents"
+      ]
+    },
+    "flux_fill": {
+      "inputs": [
+        "mask"
+      ],
+      "literalInputs": {
+        "image": [],
+        "is_intermediate": [
+          true
+        ],
+        "use_cache": [
+          true
+        ]
+      },
+      "outputs": [
+        "fill_cond"
       ]
     },
     "flux_ip_adapter": {
@@ -1568,6 +1647,24 @@
         "vae"
       ]
     },
+    "flux3_prompt_upsampler": {
+      "inputs": [
+        "prompt",
+        "reference_images"
+      ],
+      "literalInputs": {
+        "is_intermediate": [
+          true
+        ],
+        "upsampler_model": [],
+        "use_cache": [
+          true
+        ]
+      },
+      "outputs": [
+        "value"
+      ]
+    },
     "flux3_text_encoder": {
       "inputs": [
         "prompt",
@@ -1743,6 +1840,25 @@
         "image"
       ]
     },
+    "image_mask_to_tensor": {
+      "inputs": [
+        "image"
+      ],
+      "literalInputs": {
+        "cutoff": [
+          255
+        ],
+        "is_intermediate": [
+          true
+        ],
+        "use_cache": [
+          true
+        ]
+      },
+      "outputs": [
+        "mask"
+      ]
+    },
     "img_nsfw": {
       "inputs": [
         "image"
@@ -1787,6 +1903,39 @@
       "outputs": [
         "value"
       ]
+    },
+    "invert_tensor_mask": {
+      "inputs": [
+        "mask"
+      ],
+      "literalInputs": {
+        "is_intermediate": [
+          true
+        ],
+        "use_cache": [
+          true
+        ]
+      },
+      "outputs": [
+        "mask"
+      ]
+    },
+    "invokeai_img_blend": {
+      "inputs": [
+        "layer_upper",
+        "mask",
+        "metadata"
+      ],
+      "literalInputs": {
+        "is_intermediate": [
+          true
+        ],
+        "layer_base": [],
+        "use_cache": [
+          false
+        ]
+      },
+      "outputs": []
     },
     "ip_adapter": {
       "inputs": [],
@@ -1883,6 +2032,7 @@
         ],
         "model": [],
         "qwen3_vl_encoder_model": [],
+        "qwen3_vl_vision_tower_model": [],
         "use_cache": [
           true
         ],
@@ -2015,6 +2165,23 @@
         "vae"
       ]
     },
+    "mask_combine": {
+      "inputs": [
+        "mask2"
+      ],
+      "literalInputs": {
+        "is_intermediate": [
+          true
+        ],
+        "mask1": [],
+        "use_cache": [
+          true
+        ]
+      },
+      "outputs": [
+        "image"
+      ]
+    },
     "moss_image_denoise": {
       "inputs": [
         "negative_conditioning",
@@ -2075,6 +2242,23 @@
       },
       "outputs": [
         "value"
+      ]
+    },
+    "moss_image_lora_collection_loader": {
+      "inputs": [
+        "loras",
+        "transformer"
+      ],
+      "literalInputs": {
+        "is_intermediate": [
+          true
+        ],
+        "use_cache": [
+          true
+        ]
+      },
+      "outputs": [
+        "transformer"
       ]
     },
     "moss_image_model_loader": {
@@ -2483,13 +2667,17 @@
     "sd3_model_loader": {
       "inputs": [],
       "literalInputs": {
+        "clip_g_model": [],
+        "clip_l_model": [],
         "is_intermediate": [
           true
         ],
         "model": [],
+        "t5_encoder_model": [],
         "use_cache": [
           true
-        ]
+        ],
+        "vae_model": []
       },
       "outputs": [
         "clip_g",
@@ -2627,6 +2815,37 @@
         "value"
       ]
     },
+    "tensor_mask_to_image": {
+      "inputs": [
+        "mask"
+      ],
+      "literalInputs": {
+        "is_intermediate": [
+          true
+        ],
+        "use_cache": [
+          true
+        ]
+      },
+      "outputs": [
+        "image"
+      ]
+    },
+    "tomask": {
+      "inputs": [],
+      "literalInputs": {
+        "image": [],
+        "is_intermediate": [
+          true
+        ],
+        "use_cache": [
+          true
+        ]
+      },
+      "outputs": [
+        "image"
+      ]
+    },
     "wan_denoise": {
       "inputs": [
         "negative_conditioning",
@@ -2697,7 +2916,6 @@
     "wan_model_loader": {
       "inputs": [],
       "literalInputs": {
-        "component_source": [],
         "is_intermediate": [
           true
         ],

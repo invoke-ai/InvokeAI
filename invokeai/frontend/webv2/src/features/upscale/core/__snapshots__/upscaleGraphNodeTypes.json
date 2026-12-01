@@ -23,6 +23,7 @@
     "collect collection krea2_denoise positive_conditioning",
     "collect collection krea2_lora_collection_loader loras",
     "collect collection lora_collection_loader loras",
+    "collect collection moss_image_lora_collection_loader loras",
     "collect collection qwen_image_lora_collection_loader loras",
     "collect collection sdxl_lora_collection_loader loras",
     "collect collection tiled_multi_diffusion_denoise_latents control",
@@ -58,6 +59,7 @@
     "flux2_klein_model_loader vae flux2_vae_encode vae",
     "flux2_klein_text_encoder conditioning collect item",
     "flux2_vae_encode latents flux2_denoise latents",
+    "flux2_vae_encode latents moss_image_denoise latents",
     "flux_denoise latents flux_vae_decode latents",
     "flux_lora_collection_loader clip flux_text_encoder clip",
     "flux_lora_collection_loader t5_encoder flux_text_encoder t5_encoder",
@@ -66,6 +68,7 @@
     "flux_model_loader max_seq_len flux_text_encoder t5_max_seq_len",
     "flux_model_loader t5_encoder flux_lora_collection_loader t5_encoder",
     "flux_model_loader transformer flux_lora_collection_loader transformer",
+    "flux_model_loader vae flux_denoise controlnet_vae",
     "flux_model_loader vae flux_vae_decode vae",
     "flux_model_loader vae flux_vae_encode vae",
     "flux_text_encoder conditioning collect item",
@@ -73,8 +76,10 @@
     "i2l latents tiled_multi_diffusion_denoise_latents latents",
     "img_resize height core_metadata height",
     "img_resize image anima_i2l image",
+    "img_resize image controlnet image",
     "img_resize image flux2_vae_encode image",
     "img_resize image flux_vae_encode image",
+    "img_resize image i2l image",
     "img_resize image qwen_image_i2l image",
     "img_resize image z_image_control image",
     "img_resize image z_image_i2l image",
@@ -84,6 +89,7 @@
     "integer value flux2_denoise seed",
     "integer value flux_denoise seed",
     "integer value krea2_denoise seed",
+    "integer value moss_image_denoise seed",
     "integer value noise seed",
     "integer value qwen_image_denoise seed",
     "integer value z_image_denoise seed",
@@ -102,6 +108,15 @@
     "main_model_loader unet lora_collection_loader unet",
     "main_model_loader vae i2l vae",
     "main_model_loader vae l2i vae",
+    "moss_image_denoise latents flux2_vae_decode latents",
+    "moss_image_lora_collection_loader transformer moss_image_denoise transformer",
+    "moss_image_model_loader qwen3_5_encoder moss_image_text_encoder qwen3_5_encoder",
+    "moss_image_model_loader transformer moss_image_lora_collection_loader transformer",
+    "moss_image_model_loader vae flux2_vae_decode vae",
+    "moss_image_model_loader vae flux2_vae_encode vae",
+    "moss_image_model_loader vae moss_image_denoise vae",
+    "moss_image_text_encoder conditioning moss_image_denoise negative_conditioning",
+    "moss_image_text_encoder conditioning moss_image_denoise positive_conditioning",
     "noise noise tiled_multi_diffusion_denoise_latents noise",
     "qwen_image_denoise latents qwen_image_l2i latents",
     "qwen_image_i2l latents krea2_denoise latents",
@@ -110,6 +125,7 @@
     "qwen_image_lora_collection_loader transformer qwen_image_denoise transformer",
     "qwen_image_model_loader qwen_vl_encoder qwen_image_lora_collection_loader qwen_vl_encoder",
     "qwen_image_model_loader transformer qwen_image_lora_collection_loader transformer",
+    "qwen_image_model_loader vae qwen_image_denoise vae",
     "qwen_image_model_loader vae qwen_image_i2l vae",
     "qwen_image_model_loader vae qwen_image_l2i vae",
     "qwen_image_text_encoder conditioning qwen_image_denoise negative_conditioning",
@@ -133,18 +149,13 @@
     "string value flux2_klein_text_encoder prompt",
     "string value flux_text_encoder prompt",
     "string value krea2_text_encoder prompt",
+    "string value moss_image_text_encoder prompt",
     "string value qwen_image_text_encoder prompt",
     "string value sdxl_compel_prompt prompt",
     "string value sdxl_compel_prompt style",
     "string value z_image_text_encoder prompt",
     "tiled_multi_diffusion_denoise_latents latents l2i latents",
-    "unsharp_mask height core_metadata height",
-    "unsharp_mask height noise height",
-    "unsharp_mask image controlnet image",
-    "unsharp_mask image i2l image",
     "unsharp_mask image img_resize image",
-    "unsharp_mask width core_metadata width",
-    "unsharp_mask width noise width",
     "z_image_control control z_image_denoise control",
     "z_image_denoise latents z_image_l2i latents",
     "z_image_i2l latents z_image_denoise latents",
@@ -167,6 +178,7 @@
         "controlnet",
         "core_metadata",
         "i2l",
+        "img_resize",
         "integer",
         "l2i",
         "lora_collection_loader",
@@ -185,6 +197,7 @@
         "controlnet",
         "core_metadata",
         "i2l",
+        "img_resize",
         "integer",
         "l2i",
         "lora_selector",
@@ -287,6 +300,24 @@
         "img_resize",
         "integer",
         "lora_selector",
+        "spandrel_image_to_image_autoscale",
+        "string",
+        "unsharp_mask"
+      ]
+    },
+    "moss-image": {
+      "nodeTypes": [
+        "collect",
+        "core_metadata",
+        "flux2_vae_decode",
+        "flux2_vae_encode",
+        "img_resize",
+        "integer",
+        "lora_selector",
+        "moss_image_denoise",
+        "moss_image_lora_collection_loader",
+        "moss_image_model_loader",
+        "moss_image_text_encoder",
         "spandrel_image_to_image_autoscale",
         "string",
         "unsharp_mask"
@@ -550,6 +581,7 @@
         "cfg_scale": [
           1,
           2,
+          3,
           4,
           4.5,
           5.5,
@@ -571,8 +603,10 @@
         "mistral_encoder": [],
         "model": [],
         "qwen_image_qwen_vl_encoder": [],
+        "qwen_image_vae": [],
         "qwen3_5_encoder": [],
         "qwen3_encoder": [],
+        "qwen3_source": [],
         "qwen3_vl_encoder": [],
         "rand_device": [
           "cpu"
@@ -590,6 +624,7 @@
           0
         ],
         "t5_encoder": [],
+        "tile_controlnet": [],
         "tile_overlap": [
           128
         ],
@@ -604,7 +639,10 @@
         "use_cache": [
           true
         ],
-        "vae": []
+        "vae": [],
+        "vae_precision": [
+          "fp32"
+        ]
       },
       "outputs": [
         "metadata"
@@ -612,6 +650,7 @@
     },
     "flux_denoise": {
       "inputs": [
+        "controlnet_vae",
         "latents",
         "positive_text_conditioning",
         "seed",
@@ -766,6 +805,9 @@
         "vae"
       ],
       "literalInputs": {
+        "cfg_scale": [
+          1
+        ],
         "denoising_end": [
           1
         ],
@@ -1201,13 +1243,107 @@
         "vae"
       ]
     },
-    "noise": {
+    "moss_image_denoise": {
       "inputs": [
-        "height",
+        "latents",
+        "negative_conditioning",
+        "positive_conditioning",
         "seed",
-        "width"
+        "transformer",
+        "vae"
       ],
       "literalInputs": {
+        "cfg_scale": [
+          1,
+          3
+        ],
+        "denoising_end": [
+          1
+        ],
+        "denoising_start": [
+          0.49900000000000005
+        ],
+        "height": [
+          400
+        ],
+        "is_intermediate": [
+          true
+        ],
+        "steps": [
+          30
+        ],
+        "use_cache": [
+          true
+        ],
+        "width": [
+          800
+        ]
+      },
+      "outputs": [
+        "latents"
+      ]
+    },
+    "moss_image_lora_collection_loader": {
+      "inputs": [
+        "loras",
+        "transformer"
+      ],
+      "literalInputs": {
+        "is_intermediate": [
+          true
+        ],
+        "use_cache": [
+          true
+        ]
+      },
+      "outputs": [
+        "transformer"
+      ]
+    },
+    "moss_image_model_loader": {
+      "inputs": [],
+      "literalInputs": {
+        "is_intermediate": [
+          true
+        ],
+        "model": [],
+        "qwen3_5_encoder_model": [],
+        "use_cache": [
+          true
+        ],
+        "vae_model": []
+      },
+      "outputs": [
+        "qwen3_5_encoder",
+        "transformer",
+        "vae"
+      ]
+    },
+    "moss_image_text_encoder": {
+      "inputs": [
+        "prompt",
+        "qwen3_5_encoder"
+      ],
+      "literalInputs": {
+        "is_intermediate": [
+          true
+        ],
+        "use_cache": [
+          true
+        ]
+      },
+      "outputs": [
+        "conditioning"
+      ]
+    },
+    "noise": {
+      "inputs": [
+        "seed"
+      ],
+      "literalInputs": {
+        "height": [
+          400
+        ],
         "is_intermediate": [
           true
         ],
@@ -1216,6 +1352,9 @@
         ],
         "use_cpu": [
           true
+        ],
+        "width": [
+          808
         ]
       },
       "outputs": [
@@ -1228,7 +1367,8 @@
         "negative_conditioning",
         "positive_conditioning",
         "seed",
-        "transformer"
+        "transformer",
+        "vae"
       ],
       "literalInputs": {
         "cfg_scale": [
@@ -1484,6 +1624,9 @@
         "unet"
       ],
       "literalInputs": {
+        "cfg_rescale_multiplier": [
+          0
+        ],
         "cfg_scale": [
           2
         ],
@@ -1538,9 +1681,7 @@
         ]
       },
       "outputs": [
-        "height",
-        "image",
-        "width"
+        "image"
       ]
     },
     "z_image_control": {

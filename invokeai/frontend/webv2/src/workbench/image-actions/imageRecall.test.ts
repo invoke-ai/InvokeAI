@@ -1,6 +1,8 @@
 import type { GalleryImage } from '@features/gallery';
 import type {
   ComponentModelConfig,
+  GenerateModelConfig,
+  GenerateSettings,
   GenerateWidgetValues,
   LoraModelConfig,
   MainModelConfig,
@@ -8,40 +10,40 @@ import type {
 } from '@features/generation/contracts';
 
 import {
+  getAutoFlux2ComponentSourceModel,
+  getComponentPolicyContext,
+  getComponentSectionPolicy,
+} from '@features/generation/core/baseGenerationPolicies';
+import { isVaeCompatibleWithGenerateModel } from '@features/generation/core/componentCompatibility';
+import {
+  candidatesForSlot,
+  flux2DevSourceRecallCase,
+  fullyFilledSettingsFor,
+  generateGraphCases,
+  recallCatalogFor,
+  satisfiedSettingsFor,
+} from '@features/generation/core/graphCoverage.testing';
+import { compileGenerateGraph, getRecordedComponents } from '@features/generation/graph';
+import { getGenerationUiPolicy, normalizeReferenceImages } from '@features/generation/settings';
+import {
   resetArchitectureCapabilities,
   setArchitectureCapabilities,
-} from '@features/generation/core/architectureCapabilities';
+} from '@features/models/core/architectureCapabilities';
 import {
   architectureCapabilitiesFixture,
   seedArchitectureCapabilities,
-} from '@features/generation/core/architectureCapabilities.testing';
-import {
-  fullyFilledSettingsFor,
-  generateGraphCases,
-  satisfiedSettingsFor,
-} from '@features/generation/core/graphCoverage.testing';
-import { compileGenerateGraph } from '@features/generation/graph';
-import { normalizeReferenceImages } from '@features/generation/settings';
+} from '@features/models/core/architectureCapabilities.testing';
+import { compileUpscaleGraph } from '@features/upscale/core/graph';
+import { CASES as UPSCALE_CASES, valuesForCase } from '@features/upscale/core/upscaleGraphCoverage.testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import {
-  buildImageRecallSettings,
-  getImageRecallCapabilities,
-  readMetadataReferenceImages,
-  type ImageRecallKind,
-} from './imageRecall';
+import { buildImageRecallSettings, getImageRecallCapabilities, type ImageRecallKind } from './imageRecall';
+import { compileGenerateRecordCase, generateRecordCases, PROJECT_SETTINGS } from './imageRecordCases.testing';
 
 const sdxlModel: MainModelConfig = { base: 'sdxl', key: 'sdxl-model', name: 'SDXL', type: 'main' };
 const sd1Model: MainModelConfig = { base: 'sd-1', key: 'sd1-model', name: 'SD 1.5', type: 'main' };
 const animaModel: MainModelConfig = { base: 'anima', key: 'anima-model', name: 'Anima', type: 'main' };
 const krea2Model: MainModelConfig = { base: 'krea-2', key: 'krea2-model', name: 'Krea 2', type: 'main' };
-const flux2DevModel: MainModelConfig = {
-  base: 'flux2',
-  key: 'flux2-dev',
-  name: 'FLUX.2 dev',
-  type: 'main',
-  variant: 'dev',
-};
 const krea2Qwen3VL: ComponentModelConfig = {
   base: 'any',
   key: 'qwen3-vl-4b',
@@ -64,18 +66,6 @@ const animaQwen3: ComponentModelConfig = {
   name: 'Anima Qwen3',
   type: 'qwen3_encoder',
   variant: 'qwen3_06b',
-};
-const mistralEncoder: ComponentModelConfig = {
-  base: 'any',
-  key: 'mistral',
-  name: 'Mistral Encoder',
-  type: 'mistral_encoder',
-};
-const qwenVLEncoder: ComponentModelConfig = {
-  base: 'any',
-  key: 'qwen-vl',
-  name: 'Qwen VL',
-  type: 'qwen_vl_encoder',
 };
 
 const inkLora: LoraModelConfig = { base: 'sdxl', hash: 'blake3:ink', key: 'ink-lora', name: 'Ink', type: 'lora' };
@@ -152,6 +142,8 @@ const createValues = (overrides: Partial<GenerateWidgetValues> = {}): GenerateWi
   animaInpaintAdapterModel: null,
   animaInpaintAdapterEnabled: true,
   animaInpaintAdapterWeight: 1,
+  flux3PromptUpsamplerEnabled: false,
+  flux3PromptUpsamplerModel: null,
   wanT5EncoderModel: null,
   wanLowNoiseModel: null,
   ideogram4UnconditionalModel: null,
@@ -231,62 +223,167 @@ const metadata = {
 seedArchitectureCapabilities();
 
 describe('image recall', () => {
-  it.each(['all', 'remix', 'prompts'] as const)(
-    'clears the active template and view mode when %s recalls prompt metadata',
+  it.each(['positivePrompt', 'negativePrompt'] as const)(
+    'recalls only the %s without replacing the other prompt',
+    (kind) => {
+      const currentValues = createValues({
+        positivePrompt: 'keep positive',
+        negativePrompt: 'keep negative',
+        negativePromptEnabled: false,
+      });
+      const result = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues,
+        image,
+        kind,
+        metadata: { positive_prompt: 'saved positive', negative_prompt: 'saved negative' },
+        models: [],
+        supportedModels: [sdxlModel],
+        vaeModels: [],
+      });
+
+      expect(result?.values).toMatchObject({
+        positivePrompt: kind === 'positivePrompt' ? 'saved positive' : 'keep positive',
+        negativePrompt: kind === 'negativePrompt' ? 'saved negative' : 'keep negative',
+        negativePromptEnabled: kind === 'negativePrompt',
+      });
+    }
+  );
+
+  it.each(['positivePrompt', 'negativePrompt'] as const)(
+    'preserves the other effective prompt when recalling %s clears a shared template',
     (kind) => {
       const result = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
         currentValues: createValues({
+          positivePrompt: 'keep positive',
+          negativePrompt: 'keep negative',
+          negativePromptEnabled: false,
           promptTemplate: {
-            id: 'template-1',
-            name: 'Cinematic',
-            negativePrompt: 'lowres',
-            positivePrompt: '{prompt}, cinematic',
+            id: 'template',
+            name: 'Template',
+            positivePrompt: 'cinematic {prompt}, 35mm',
+            negativePrompt: 'avoid {prompt}, blurry',
           },
           promptTemplateViewMode: true,
         }),
         image,
         kind,
-        metadata: { positive_prompt: 'a recalled prompt' },
+        metadata: { positive_prompt: 'saved positive', negative_prompt: 'saved negative' },
         models: [],
-        supportedModels: [],
+        supportedModels: [sdxlModel],
         vaeModels: [],
       });
 
-      expect(result?.values.promptTemplate).toBeNull();
-      expect(result?.values.promptTemplateViewMode).toBe(false);
+      expect(result?.values).toMatchObject({
+        positivePrompt: kind === 'positivePrompt' ? 'saved positive' : 'cinematic keep positive, 35mm',
+        negativePrompt: kind === 'negativePrompt' ? 'saved negative' : 'avoid keep negative, blurry',
+        negativePromptEnabled: kind === 'negativePrompt',
+        promptTemplate: null,
+        promptTemplateViewMode: false,
+      });
     }
   );
 
-  it.each(['seed', 'dimensions', 'clipSkip'] as const)(
-    'preserves the active template and view mode when %s has no prompt metadata',
+  it.each(['prompts', 'all', 'remix'] as const)(
+    'enables the recorded negative and preserves the unrecalled effective positive for %s',
     (kind) => {
-      const currentValues = createValues({
-        ...(kind === 'clipSkip' ? { model: sd1Model, modelKey: sd1Model.key } : {}),
-        promptTemplate: {
-          id: 'template-1',
-          name: 'Cinematic',
-          negativePrompt: 'lowres',
-          positivePrompt: '{prompt}, cinematic',
-        },
-        promptTemplateViewMode: true,
-      });
       const result = buildImageRecallSettings({
-        currentValues,
+        mayBeWorkflowRun: false,
+        currentValues: createValues({
+          positivePrompt: 'keep positive',
+          negativePrompt: 'old negative',
+          negativePromptEnabled: false,
+          promptTemplate: {
+            id: 'template',
+            name: 'Template',
+            positivePrompt: '{prompt}, detailed',
+            negativePrompt: 'lowres',
+          },
+          promptTemplateViewMode: true,
+        }),
         image,
         kind,
-        metadata: kind === 'seed' ? { seed: 42 } : kind === 'clipSkip' ? { clip_skip: 1 } : null,
+        metadata: { negative_prompt: 'recorded negative' },
         models: [],
-        supportedModels: [],
+        supportedModels: [sdxlModel],
         vaeModels: [],
       });
 
-      expect(result?.values.promptTemplate).toEqual(currentValues.promptTemplate);
-      expect(result?.values.promptTemplateViewMode).toBe(true);
+      expect(result?.values).toMatchObject({
+        positivePrompt: 'keep positive, detailed',
+        negativePrompt: 'recorded negative',
+        negativePromptEnabled: true,
+        promptTemplate: null,
+        promptTemplateViewMode: false,
+      });
+    }
+  );
+
+  it.each([
+    {
+      kind: 'positivePrompt',
+      metadata: { positive_prompt: '' },
+      negativePromptEnabled: false,
+      expected: { positivePrompt: '', negativePrompt: 'keep negative lowres', negativePromptEnabled: false },
+    },
+    {
+      kind: 'negativePrompt',
+      metadata: { negative_prompt: '' },
+      negativePromptEnabled: true,
+      expected: { positivePrompt: 'keep positive, detailed', negativePrompt: '', negativePromptEnabled: true },
+    },
+    {
+      kind: 'negativePrompt',
+      metadata: { negative_prompt: '' },
+      negativePromptEnabled: false,
+      expected: { positivePrompt: 'keep positive, detailed', negativePrompt: '', negativePromptEnabled: false },
+    },
+    {
+      kind: 'negativePrompt',
+      metadata: { negative_prompt: null },
+      negativePromptEnabled: true,
+      expected: { positivePrompt: 'keep positive, detailed', negativePrompt: '', negativePromptEnabled: false },
+    },
+    { kind: 'positivePrompt', metadata: { negative_prompt: 'recorded' }, negativePromptEnabled: false, expected: null },
+    { kind: 'negativePrompt', metadata: { positive_prompt: 'recorded' }, negativePromptEnabled: false, expected: null },
+    { kind: 'positivePrompt', metadata: { positive_prompt: null }, negativePromptEnabled: false, expected: null },
+  ] as const)(
+    'handles empty or absent $kind metadata without changing the other effective prompt',
+    ({ kind, metadata, negativePromptEnabled, expected }) => {
+      const result = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: createValues({
+          positivePrompt: 'keep positive',
+          negativePrompt: 'keep negative',
+          negativePromptEnabled,
+          promptTemplate: {
+            id: 'template',
+            name: 'Template',
+            negativePrompt: 'lowres',
+            positivePrompt: '{prompt}, detailed',
+          },
+          promptTemplateViewMode: true,
+        }),
+        image,
+        kind,
+        metadata,
+        models: [],
+        supportedModels: [sdxlModel],
+        vaeModels: [],
+      });
+
+      if (expected === null) {
+        expect(result).toBeNull();
+      } else {
+        expect(result?.values).toMatchObject({ ...expected, promptTemplate: null, promptTemplateViewMode: false });
+      }
     }
   );
 
   it('recalls supported image metadata into generate settings', () => {
     const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
       currentValues: createValues(),
       image,
       kind: 'all',
@@ -318,10 +415,36 @@ describe('image recall', () => {
     expect(result?.fields).toContain('seed');
   });
 
+  describe("the recorded model's default VAE", () => {
+    const sdxlVae: VaeModelConfig = { base: 'sdxl', key: 'sdxl-vae', name: 'SDXL VAE', type: 'vae' };
+    const recall = (current: GenerateWidgetValues, model: MainModelConfig, vaeModels: VaeModelConfig[]) =>
+      buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: current,
+        image,
+        kind: 'all',
+        // No VAE recorded, so only the model's default could change it.
+        metadata: { model: { key: model.key }, positive_prompt: 'a recalled prompt' },
+        models: [model, ...vaeModels],
+        supportedModels: [model],
+        vaeModels,
+      });
+
+    // An image made with the bundled VAE records none; recalling it must not keep another VAE.
+    it('uses the bundled VAE when the default names one that is not installed, as recall always has', () => {
+      const model = { ...sdxlModel, default_settings: { vae: 'gone' } };
+      const result = recall(createValues({ model: sdxlModel, modelKey: sdxlModel.key, vae: sdxlVae }), model, [
+        sdxlVae,
+      ]);
+
+      expect(result?.values.vae).toBeNull();
+    });
+  });
+
   it('recalls reference images from metadata, re-targeting configs to the effective model', () => {
-    // The metadata model is not installed, so the current SDXL model stays
-    // selected and the Qwen reference config is rebuilt for SDXL.
+    // The metadata model is not installed: the SDXL model stays and the Qwen reference config is rebuilt for SDXL.
     const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
       currentValues: createValues(),
       image,
       kind: 'all',
@@ -330,6 +453,7 @@ describe('image recall', () => {
           {
             id: 'ref-1',
             isEnabled: true,
+            name: 'Hero pose',
             config: {
               image: {
                 height: 770,
@@ -355,72 +479,9 @@ describe('image recall', () => {
       image: { original: { image: { height: 770, image_name: 'reference.png', width: 513 } } },
       type: 'ip_adapter',
     });
+    // The user's name stays with its image through the retarget to another family.
+    expect(result?.values.referenceImages[0]?.name).toBe('Hero pose');
     expect(result?.fields).toContain('referenceImages');
-  });
-
-  // The base decides what recall keeps; an encoder without a vision tower is flagged by validation, never recalled away.
-  it('recalls Qwen-Image-2.1 reference images whichever encoder sits in the slot', () => {
-    const encoder = (format: string) => ({
-      base: 'any',
-      format,
-      key: 'enc',
-      name: 'Qwen3-VL 8B',
-      type: 'qwen3_vl_encoder',
-      variant: 'qwen3_vl_8b',
-    });
-    const recall = (model: MainModelConfig, qwen3VLEncoderModel: ReturnType<typeof encoder> | null = null) =>
-      buildImageRecallSettings({
-        currentValues: createValues({ model, modelKey: model.key, qwen3VLEncoderModel }),
-        image,
-        kind: 'all',
-        metadata: {
-          positive_prompt: 'swap the jacket',
-          ref_images: [
-            {
-              config: {
-                image: { height: 640, image_name: 'edit.png', width: 480 },
-                type: 'qwen_image_2_1_reference_image',
-              },
-              id: 'edit-1',
-              isEnabled: true,
-            },
-          ],
-        },
-        models: [],
-        supportedModels: [model],
-        vaeModels: [],
-      });
-    const kept = [
-      {
-        config: {
-          image: { original: { image: { height: 640, image_name: 'edit.png', width: 480 } } },
-          type: 'qwen_image_2_1_reference_image',
-        },
-        id: 'edit-1',
-        isEnabled: true,
-      },
-    ];
-    const diffusers: MainModelConfig = {
-      base: 'qwen-image-2-1',
-      format: 'diffusers',
-      key: 'q21',
-      name: 'Q21',
-      type: 'main',
-    };
-    const int8: MainModelConfig = {
-      base: 'qwen-image-2-1',
-      format: 'checkpoint',
-      key: 'q21-int8',
-      name: 'Int8',
-      type: 'main',
-    };
-
-    expect(recall(diffusers)?.values.referenceImages).toEqual(kept);
-    expect(recall(diffusers)?.fields).toContain('referenceImages');
-    expect(recall(int8, encoder('checkpoint'))?.values.referenceImages).toEqual(kept);
-    // A stale GGUF encoder left over from another model must not cost the recorded references.
-    expect(recall(diffusers, encoder('gguf_quantized'))?.values.referenceImages).toEqual(kept);
-    expect(recall(int8, null)?.values.referenceImages).toEqual(kept);
   });
 
   it('preserves canonical original and crop provenance from legacy metadata', () => {
@@ -430,6 +491,7 @@ describe('image recall', () => {
       ratio: null,
     };
     const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
       currentValues: createValues(),
       image,
       kind: 'all',
@@ -467,6 +529,7 @@ describe('image recall', () => {
 
   it('falls back to pre-v6 canvas ipAdapter metadata when ref_images has no valid entries', () => {
     const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
       currentValues: createValues(),
       image,
       kind: 'all',
@@ -515,96 +578,9 @@ describe('image recall', () => {
     });
   });
 
-  it('prefers valid ref_images over canvas fallback entries', () => {
-    const result = buildImageRecallSettings({
-      currentValues: createValues(),
-      image,
-      kind: 'all',
-      metadata: {
-        canvas_v2_metadata: {
-          referenceImages: {
-            entities: [
-              {
-                id: 'fallback',
-                ipAdapter: { image: { height: 1, image_name: 'fallback.png', width: 1 }, type: 'flux_redux' },
-              },
-            ],
-          },
-        },
-        ref_images: [
-          {
-            config: {
-              image: { height: 64, image_name: 'direct.png', width: 64 },
-              type: 'qwen_image_reference_image',
-            },
-            id: 'direct',
-            isEnabled: true,
-          },
-        ],
-      },
-      models: [],
-      supportedModels: [sdxlModel],
-      vaeModels: [],
-    });
-
-    expect(result?.values.referenceImages.map((referenceImage) => referenceImage.id)).toEqual(['direct']);
-  });
-
-  it('drops recalled reference images when the effective model does not support them', () => {
-    const result = buildImageRecallSettings({
-      currentValues: createValues({ model: animaModel, modelKey: animaModel.key }),
-      image,
-      kind: 'all',
-      metadata: {
-        positive_prompt: 'a recalled prompt',
-        ref_images: [
-          {
-            id: 'ref-1',
-            isEnabled: true,
-            config: {
-              image: {
-                height: 770,
-                imageName: 'reference.png',
-                imageUrl: '/api/v1/images/i/reference.png/full',
-                queuedAt: '2026-01-01T00:00:00.000Z',
-                sourceQueueItemId: 'backend-gallery',
-                thumbnailUrl: '/api/v1/images/i/reference.png/thumbnail',
-                width: 513,
-              },
-              type: 'qwen_image_reference_image',
-            },
-          },
-        ],
-      },
-      models: [],
-      supportedModels: [animaModel],
-      vaeModels: [],
-    });
-
-    expect(result?.fields).toContain('prompts');
-    expect(result?.values.referenceImages).toEqual([]);
-    expect(result?.fields).not.toContain('referenceImages');
-  });
-
-  it('remixes without changing the current seed state', () => {
-    const result = buildImageRecallSettings({
-      currentValues: createValues({ seed: 999, seedMode: 'fixed' }),
-      image,
-      kind: 'remix',
-      metadata,
-      models: [sd1Model],
-      supportedModels: [sd1Model],
-      vaeModels: [],
-    });
-
-    expect(result?.values.seed).toBe(999);
-    expect(result?.values.seedMode).toBe('fixed');
-    expect(result?.values.positivePrompt).toBe('a recalled prompt');
-    expect(result?.fields).not.toContain('seed');
-  });
-
   it.each(['all', 'remix'] as const)('recalls valid HiDiffusion metadata for supported models with %s', (kind) => {
     const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
       currentValues: createValues(),
       image,
       kind,
@@ -631,67 +607,9 @@ describe('image recall', () => {
     expect(result?.fields).toContain('hiDiffusion');
   });
 
-  it.each([null, undefined, 0])('recalls automatic or explicit zero ratios (%s)', (ratio) => {
-    const result = buildImageRecallSettings({
-      currentValues: createValues(),
-      image,
-      kind: 'all',
-      metadata: {
-        hidiffusion: true,
-        hidiffusion_t1_ratio: ratio,
-        hidiffusion_t2_ratio: ratio,
-        model: { key: sd1Model.key },
-      },
-      models: [sd1Model],
-      supportedModels: [sd1Model],
-      vaeModels: [],
-    });
-    expect(result?.values.hiDiffusionT1Ratio).toBe(ratio === undefined ? null : ratio);
-    expect(result?.values.hiDiffusionT2Ratio).toBe(ratio === undefined ? null : ratio);
-  });
-
-  it.each([
-    [{ hidiffusion_t1_ratio: 0.4, hidiffusion_t2_ratio: null }, 0.4, 0],
-    [{ hidiffusion_t1_ratio: null, hidiffusion_t2_ratio: 0.2 }, 0, 0.2],
-    [{ hidiffusion_auto_ratios: true, hidiffusion_t1_ratio: 0.4, hidiffusion_t2_ratio: 0 }, null, null],
-    [{ hidiffusion_auto_ratios: false, hidiffusion_t1_ratio: null, hidiffusion_t2_ratio: null }, 0, 0],
-  ] as const)('recalls a coherent pair with explicit mode taking precedence', (ratios, t1, t2) => {
-    const result = buildImageRecallSettings({
-      currentValues: createValues(),
-      image,
-      kind: 'all',
-      metadata: { hidiffusion: true, ...ratios, model: { key: sd1Model.key } },
-      models: [sd1Model],
-      supportedModels: [sd1Model],
-      vaeModels: [],
-    });
-    expect(result?.values).toMatchObject({ hiDiffusionT1Ratio: t1, hiDiffusionT2Ratio: t2 });
-  });
-
-  it('ignores HiDiffusion metadata for unsupported models', () => {
-    const result = buildImageRecallSettings({
-      currentValues: createValues({ model: animaModel, modelKey: animaModel.key }),
-      image,
-      kind: 'all',
-      metadata: {
-        hidiffusion: true,
-        hidiffusion_raunet: false,
-        hidiffusion_t1_ratio: 0.35,
-        hidiffusion_t2_ratio: 0.15,
-        hidiffusion_window_attn: true,
-        positive_prompt: 'keep the recall non-empty',
-      },
-      models: [],
-      supportedModels: [animaModel],
-      vaeModels: [],
-    });
-
-    expect(result?.values.hiDiffusionEnabled).toBe(false);
-    expect(result?.fields).not.toContain('hiDiffusion');
-  });
-
   it('uses actual image dimensions for Use Size', () => {
     const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
       currentValues: createValues(),
       image,
       kind: 'dimensions',
@@ -706,39 +624,6 @@ describe('image recall', () => {
     expect(result?.values.aspectRatioId).toBe('2:3');
   });
 
-  it('recalls the exact size for an external generator, which has no architecture row or grid', () => {
-    // External providers have no capability row and must remain eligible for dimension recall; their providers
-    // bucket sizes themselves, so the image's pixel size is kept rather than snapped to a local model grid.
-    const externalModel = {
-      base: 'external',
-      capabilities: { modes: ['txt2img'], supports_seed: true },
-      format: 'external_api',
-      key: 'external-model',
-      name: 'OpenAI Image',
-      provider_id: 'openai',
-      type: 'external_image_generator',
-    } as GenerateWidgetValues['model'];
-    const recall = () =>
-      buildImageRecallSettings({
-        currentValues: createValues({ model: externalModel, modelKey: externalModel.key }),
-        image,
-        kind: 'dimensions',
-        metadata: null,
-        models: [],
-        supportedModels: [],
-        vaeModels: [],
-      });
-
-    expect(recall()?.values).toMatchObject({ height: 770, width: 513 });
-
-    resetArchitectureCapabilities();
-    try {
-      expect(recall()?.values).toMatchObject({ height: 770, width: 513 });
-    } finally {
-      setArchitectureCapabilities(architectureCapabilitiesFixture);
-    }
-  });
-
   describe('before the capability table arrives', () => {
     // Require the model's grid before persisting recalled dimensions; fallback grid 8 can produce invalid sizes.
     beforeEach(() => {
@@ -749,25 +634,11 @@ describe('image recall', () => {
       setArchitectureCapabilities(architectureCapabilitiesFixture);
     });
 
-    it('recalls no size from the image rather than one snapped to the fallback grid', () => {
-      const result = buildImageRecallSettings({
-        currentValues: createValues(),
-        image,
-        kind: 'dimensions',
-        metadata: null,
-        models: [],
-        supportedModels: [],
-        vaeModels: [],
-      });
-
-      // Without the fix this is ['size'] with the width snapped to the fallback grid 8.
-      expect(result?.fields ?? []).not.toContain('size');
-    });
-
     it('withholds Recall All and Remix but keeps prompts and seed', () => {
       const metadata = { height: 768, model: { key: sdxlModel.key }, positive_prompt: 'a cat', seed: 7, width: 512 };
       const recall = (kind: ImageRecallKind) =>
         buildImageRecallSettings({
+          mayBeWorkflowRun: false,
           currentValues: createValues(),
           image,
           kind,
@@ -795,44 +666,9 @@ describe('image recall', () => {
     });
   });
 
-  it('only enables standalone CLIP skip when the current model supports it', () => {
-    const sdxlCapabilities = getImageRecallCapabilities({
-      currentValues: createValues({ model: sdxlModel, modelKey: sdxlModel.key }),
-      image,
-      metadata: { clip_skip: 3 },
-      models: [],
-      supportedModels: [],
-      vaeModels: [],
-    });
-    const sd1Capabilities = getImageRecallCapabilities({
-      currentValues: createValues({ model: sd1Model, modelKey: sd1Model.key }),
-      image,
-      metadata: { clip_skip: 3 },
-      models: [],
-      supportedModels: [],
-      vaeModels: [],
-    });
-
-    expect(sdxlCapabilities.clipSkip).toBe(false);
-    expect(sd1Capabilities.clipSkip).toBe(true);
-  });
-
-  it('enables recall actions for component-only metadata', () => {
-    const capabilities = getImageRecallCapabilities({
-      currentValues: createValues(),
-      image,
-      metadata: { qwen3_encoder: { key: animaQwen3.key } },
-      models: [animaQwen3],
-      supportedModels: [],
-      vaeModels: [],
-    });
-
-    expect(capabilities.all).toBe(true);
-    expect(capabilities.remix).toBe(true);
-  });
-
   it('recalls required component models for component-based families', () => {
     const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
       currentValues: createValues({ model: sd1Model, modelKey: sd1Model.key }),
       image,
       kind: 'all',
@@ -854,90 +690,10 @@ describe('image recall', () => {
     expect(result?.fields).toContain('components');
   });
 
-  it('recalls FLUX.2 [dev] Mistral encoder metadata', () => {
-    const result = buildImageRecallSettings({
-      currentValues: createValues(),
-      image,
-      kind: 'all',
-      metadata: { mistral_encoder: { key: mistralEncoder.key }, model: { key: flux2DevModel.key } },
-      models: [mistralEncoder],
-      supportedModels: [flux2DevModel],
-      vaeModels: [],
-    });
-
-    expect(result?.values.mistralEncoderModel).toBe(mistralEncoder);
-    expect(result?.fields).toContain('components');
-  });
-
-  it('remixes a Krea-2 image with its Qwen3-VL encoder', () => {
-    const krea2Metadata = { model: { key: krea2Model.key }, qwen3_vl_encoder: { key: krea2Qwen3VL.key } };
-    const recallInput = {
-      currentValues: createValues(),
-      image,
-      metadata: krea2Metadata,
-      models: [krea2Qwen3VL],
-      supportedModels: [krea2Model],
-      vaeModels: [],
-    };
-
-    expect(buildImageRecallSettings({ ...recallInput, kind: 'remix' })?.values.qwen3VLEncoderModel).toBe(krea2Qwen3VL);
-    expect(
-      getImageRecallCapabilities({ ...recallInput, metadata: { qwen3_vl_encoder: krea2Metadata.qwen3_vl_encoder } })
-        .remix
-    ).toBe(true);
-  });
-
-  it('remixes a Qwen-Image-2.1 image with its GGUF encoder and vision tower, judging the tower beside the recalled encoder', () => {
-    const qwen21: MainModelConfig = {
-      base: 'qwen-image-2-1',
-      format: 'checkpoint',
-      key: 'q21',
-      name: 'Q21',
-      type: 'main',
-    };
-    const ggufEncoder: ComponentModelConfig = { ...ideogram4Qwen3VL, format: 'gguf_quantized', key: 'gguf-enc' };
-    const tower = (variant: string): ComponentModelConfig => ({
-      base: 'any',
-      format: 'gguf_quantized',
-      key: `mmproj-${variant}`,
-      name: 'mmproj',
-      type: 'qwen3_vl_vision_tower',
-      variant,
-    });
-    const recall = (metadata: Record<string, unknown>, current: Partial<GenerateWidgetValues> = {}) =>
-      buildImageRecallSettings({
-        currentValues: createValues({ model: qwen21, modelKey: qwen21.key, ...current }),
-        image,
-        kind: 'remix',
-        metadata: { model: { key: qwen21.key }, ...metadata },
-        models: [ggufEncoder, tower('qwen3_vl_8b'), tower('qwen3_vl_4b')],
-        supportedModels: [qwen21],
-        vaeModels: [],
-      })?.values;
-    const recorded = { qwen3_vl_encoder: { key: 'gguf-enc' }, qwen3_vl_vision_tower: { key: 'mmproj-qwen3_vl_8b' } };
-
-    expect(recall(recorded)).toMatchObject({
-      qwen3VLEncoderModel: { key: 'gguf-enc' },
-      qwen3VLVisionTowerModel: { key: 'mmproj-qwen3_vl_8b' },
-    });
-    // A tower the loader would reject is not restored.
-    expect(
-      recall({ ...recorded, qwen3_vl_vision_tower: { key: 'mmproj-qwen3_vl_4b' } })?.qwen3VLVisionTowerModel
-    ).toBeNull();
-    // ... and the pick already in the slot stays when the recorded one is skipped.
-    const currentTower = tower('qwen3_vl_8b');
-
-    expect(
-      recall(
-        { qwen3_vl_vision_tower: { key: 'mmproj-qwen3_vl_4b' } },
-        { qwen3VLEncoderModel: ggufEncoder, qwen3VLVisionTowerModel: currentTower }
-      )?.qwen3VLVisionTowerModel
-    ).toMatchObject({ key: currentTower.key });
-  });
-
   it('keeps a fitting pick when the recorded component does not fit the current model', () => {
     // The image's Ideogram model is gone, so Remix stays on the current Krea-2 model and its 4B encoder.
     const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
       currentValues: createValues({ model: krea2Model, modelKey: krea2Model.key, qwen3VLEncoderModel: krea2Qwen3VL }),
       image,
       kind: 'remix',
@@ -955,51 +711,6 @@ describe('image recall', () => {
     expect(result?.fields).toEqual(['prompts']);
   });
 
-  it('drops components that do not fit the remixed model, recorded or left over', () => {
-    const recall = (metadata: Record<string, unknown>) =>
-      buildImageRecallSettings({
-        // Ideogram 4's 8B encoder does not fit Krea-2, which takes the 4B variant.
-        currentValues: createValues({ qwen3VLEncoderModel: ideogram4Qwen3VL }),
-        image,
-        kind: 'remix',
-        metadata: { model: { key: krea2Model.key }, ...metadata },
-        models: [krea2Qwen3VL, ideogram4Qwen3VL],
-        supportedModels: [krea2Model],
-        vaeModels: [],
-      })?.values.qwen3VLEncoderModel;
-
-    expect(recall({})).toBeNull();
-    expect(recall({ qwen3_vl_encoder: { key: ideogram4Qwen3VL.key } })).toBeNull();
-  });
-
-  it('clears component models when recalled metadata explicitly stores null', () => {
-    const result = buildImageRecallSettings({
-      currentValues: createValues({
-        componentSourceModel: sd1Model,
-        mistralEncoderModel: mistralEncoder,
-        qwen3EncoderModel: animaQwen3,
-        qwenVLEncoderModel: qwenVLEncoder,
-      }),
-      image,
-      kind: 'all',
-      metadata: {
-        mistral_encoder: null,
-        qwen3_encoder: null,
-        qwen3_source: null,
-        qwen_image_qwen_vl_encoder: null,
-      },
-      models: [sd1Model, mistralEncoder, animaQwen3, qwenVLEncoder],
-      supportedModels: [],
-      vaeModels: [],
-    });
-
-    expect(result?.values.componentSourceModel).toBeNull();
-    expect(result?.values.mistralEncoderModel).toBeNull();
-    expect(result?.values.qwen3EncoderModel).toBeNull();
-    expect(result?.values.qwenVLEncoderModel).toBeNull();
-    expect(result?.fields).toContain('components');
-  });
-
   describe('concepts', () => {
     const loraMetadata = {
       loras: [recordedLora(grainLora, 0.35), recordedLora(inkLora, 1.4)],
@@ -1014,6 +725,7 @@ describe('image recall', () => {
       models: ComponentModelConfig[] = [sdxlModel, inkLora, grainLora, staleLora, sd1Lora]
     ) =>
       buildImageRecallSettings({
+        mayBeWorkflowRun: false,
         currentValues: createValues({ loras: [{ isEnabled: true, model: staleLora, weight: 0.9 }], ...overrides }),
         image,
         kind,
@@ -1034,30 +746,6 @@ describe('image recall', () => {
       expect(result?.skipped).toEqual([]);
     });
 
-    it('clears stale concepts when a generation record lists none', () => {
-      const result = recallConcepts('all', {
-        generation_mode: 'sdxl_txt2img',
-        model: { key: sdxlModel.key },
-        steps: 30,
-      });
-
-      expect(result?.values.loras).toEqual([]);
-      expect(result?.fields).toContain('loras');
-    });
-
-    it('keeps the selected concepts for a canvas save, which names a model but never records concepts', () => {
-      const result = recallConcepts('all', {
-        height: 1024,
-        model: { base: 'sdxl', key: sdxlModel.key, name: sdxlModel.name, type: 'main' },
-        positive_prompt: 'saved from canvas',
-        seed: 9,
-        width: 1024,
-      });
-
-      expect(result?.values.loras).toEqual([{ isEnabled: true, model: staleLora, weight: 0.9 }]);
-      expect(result?.fields).not.toContain('loras');
-    });
-
     it('keeps the selected concepts and reports the recorded ones when the image model is not installed', () => {
       const result = recallConcepts('all', {
         ...loraMetadata,
@@ -1073,28 +761,6 @@ describe('image recall', () => {
       ]);
     });
 
-    it('keeps the selected concepts when the image model is the uninstalled one the panel still names', () => {
-      const uninstalled: MainModelConfig = { base: 'sdxl', key: 'uninstalled-model', name: 'Gone', type: 'main' };
-      const result = recallConcepts(
-        'all',
-        { generation_mode: 'sdxl_txt2img', model: { key: uninstalled.key }, positive_prompt: 'from the old model' },
-        { model: uninstalled, modelKey: uninstalled.key }
-      );
-
-      expect(result?.values.loras).toEqual([{ isEnabled: true, model: staleLora, weight: 0.9 }]);
-      expect(result?.fields).not.toContain('loras');
-    });
-
-    it('restores weights beyond the panel input range exactly', () => {
-      const result = recallConcepts('all', {
-        loras: [recordedLora(inkLora, 12), recordedLora(grainLora, -10.5)],
-        model: { key: sdxlModel.key },
-      });
-
-      expect(result?.values.loras.map((lora) => lora.weight)).toEqual([12, -10.5]);
-      expect(result?.skipped).toEqual([]);
-    });
-
     it('restores concepts from records that name the LoRA under `lora`', () => {
       const result = recallConcepts('remix', {
         loras: [{ lora: { key: inkLora.key }, weight: 0.45 }],
@@ -1102,33 +768,6 @@ describe('image recall', () => {
       });
 
       expect(result?.values.loras).toEqual([{ isEnabled: true, model: inkLora, weight: 0.45 }]);
-    });
-
-    it('keeps the selected concepts when the metadata does not record a generation', () => {
-      const result = recallConcepts('remix', { positive_prompt: 'prompt only' });
-
-      expect(result?.values.loras).toEqual([{ isEnabled: true, model: staleLora, weight: 0.9 }]);
-      expect(result?.fields).not.toContain('loras');
-    });
-
-    it.each(['prompts', 'seed', 'dimensions'] as const)('%s recall leaves the selected concepts alone', (kind) => {
-      const result = recallConcepts(kind, { ...loraMetadata, seed: 7 });
-
-      expect(result?.values.loras).toEqual([{ isEnabled: true, model: staleLora, weight: 0.9 }]);
-      expect(result?.fields).not.toContain('loras');
-      expect(result?.skipped).toEqual([]);
-    });
-
-    it('restores zero and negative weights as recorded, enabled', () => {
-      const result = recallConcepts('all', {
-        loras: [recordedLora(inkLora, 0), recordedLora(grainLora, -0.75)],
-        model: { key: sdxlModel.key },
-      });
-
-      expect(result?.values.loras).toEqual([
-        { isEnabled: true, model: inkLora, weight: 0 },
-        { isEnabled: true, model: grainLora, weight: -0.75 },
-      ]);
     });
 
     it('skips missing, incompatible, malformed, and duplicate entries and reports each', () => {
@@ -1152,30 +791,6 @@ describe('image recall', () => {
         { name: null, reason: 'invalid', subject: 'concept' },
         { name: 'Ink', reason: 'duplicate', subject: 'concept' },
       ]);
-    });
-
-    it('keeps the selected concepts and reports a concept list it cannot read', () => {
-      const result = recallConcepts('all', { loras: 'ink', model: { key: sdxlModel.key }, steps: 20 });
-
-      expect(result?.values.loras).toEqual([{ isEnabled: true, model: staleLora, weight: 0.9 }]);
-      expect(result?.skipped).toEqual([{ name: null, reason: 'invalid', subject: 'concept' }]);
-      expect(result?.fields).toContain('steps');
-    });
-
-    it('judges compatibility against the recalled model, not the one it replaces', () => {
-      const result = recallConcepts(
-        'all',
-        {
-          loras: [recordedLora(sd1Lora, 0.6), recordedLora(inkLora, 0.4)],
-          model: { key: sd1Model.key },
-        },
-        {},
-        [sd1Model, sdxlModel, sd1Lora, inkLora, staleLora]
-      );
-
-      expect(result?.values.model).toEqual(sd1Model);
-      expect(result?.values.loras).toEqual([{ isEnabled: true, model: sd1Lora, weight: 0.6 }]);
-      expect(result?.skipped).toEqual([{ name: 'Ink', reason: 'incompatible', subject: 'concept' }]);
     });
 
     it('resolves a reinstalled LoRA by its content hash, or by name and base when no hash was recorded', () => {
@@ -1228,21 +843,6 @@ describe('image recall', () => {
       expect(result?.skipped).toEqual([{ name: 'Ink', reason: 'unresolved', subject: 'concept' }]);
     });
 
-    it('offers Recall All and Remix for metadata that records only concepts it can restore', () => {
-      const capabilitiesFor = (models: ComponentModelConfig[]) =>
-        getImageRecallCapabilities({
-          currentValues: createValues(),
-          image,
-          metadata: { loras: [recordedLora(inkLora, 0.5)] },
-          models,
-          supportedModels: [],
-          vaeModels: [],
-        });
-
-      expect(capabilitiesFor([inkLora])).toMatchObject({ all: true, remix: true });
-      expect(capabilitiesFor([sd1Lora])).toMatchObject({ all: false, remix: false });
-    });
-
     it('submits the restored concepts at their recorded weights', () => {
       const { model, settings } = satisfiedSettingsFor('sdxl', {
         label: 'diffusers',
@@ -1266,6 +866,7 @@ describe('image recall', () => {
         useWatermark: false,
       }).backendGraph;
       const result = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
         currentValues: createValues({ loras: [{ isEnabled: true, model: staleLora, weight: 0.9 }], model: sd1Model }),
         image,
         kind: 'all',
@@ -1288,168 +889,6 @@ describe('image recall', () => {
     });
   });
 
-  describe('krea-2 conditioning rebalance', () => {
-    const krea2Metadata = {
-      krea2_rebalance_enabled: true,
-      krea2_rebalance_multiplier: 6.5,
-      krea2_rebalance_weights: '1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0',
-      model: { key: krea2Model.key },
-    };
-
-    it('restores the curve and gain a Krea-2 image was generated with', () => {
-      const result = buildImageRecallSettings({
-        currentValues: createValues(),
-        image,
-        kind: 'all',
-        metadata: krea2Metadata,
-        models: [],
-        supportedModels: [krea2Model],
-        vaeModels: [],
-      });
-
-      expect(result?.values.krea2RebalanceEnabled).toBe(true);
-      expect(result?.values.krea2RebalanceMultiplier).toBe(6.5);
-      expect(result?.values.krea2RebalanceWeights).toBe('1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0');
-      expect(result?.fields).toContain('krea2Rebalance');
-    });
-
-    it('recalls the rebalance on a remix too', () => {
-      const result = buildImageRecallSettings({
-        currentValues: createValues(),
-        image,
-        kind: 'remix',
-        metadata: krea2Metadata,
-        models: [],
-        supportedModels: [krea2Model],
-        vaeModels: [],
-      });
-
-      expect(result?.fields).toContain('krea2Rebalance');
-    });
-
-    it('ignores the rebalance when the recalled model is not Krea-2', () => {
-      const result = buildImageRecallSettings({
-        currentValues: createValues(),
-        image,
-        kind: 'all',
-        metadata: { ...krea2Metadata, model: { key: sdxlModel.key } },
-        models: [],
-        supportedModels: [sdxlModel],
-        vaeModels: [],
-      });
-
-      expect(result?.values.krea2RebalanceEnabled).toBe(false);
-      expect(result?.fields).not.toContain('krea2Rebalance');
-    });
-
-    it('drops a weights string the backend would reject', () => {
-      // The string is forwarded to the node verbatim, so a malformed blob must not
-      // become a queued item that fails mid-generation.
-      const result = buildImageRecallSettings({
-        currentValues: createValues(),
-        image,
-        kind: 'all',
-        metadata: { ...krea2Metadata, krea2_rebalance_weights: '0x10,1,1,1,1,1,1,1,1,1,1,1' },
-        models: [],
-        supportedModels: [krea2Model],
-        vaeModels: [],
-      });
-
-      expect(result?.values.krea2RebalanceWeights).toBe(createValues().krea2RebalanceWeights);
-      // The enabled flag and gain are still sound on their own.
-      expect(result?.values.krea2RebalanceMultiplier).toBe(6.5);
-    });
-
-    it('offers recall for an image whose only recallable delta is the rebalance', () => {
-      const capabilities = getImageRecallCapabilities({
-        currentValues: createValues({ model: krea2Model }),
-        image,
-        metadata: { krea2_rebalance_enabled: true },
-        models: [],
-        supportedModels: [],
-        vaeModels: [],
-      });
-
-      expect(capabilities.all).toBe(true);
-      expect(capabilities.remix).toBe(true);
-    });
-  });
-
-  describe('MOSS-Image skip layers', () => {
-    const mossImageModel: MainModelConfig = {
-      base: 'moss-image',
-      format: 'diffusers',
-      key: 'moss-image-model',
-      name: 'MOSS-Image',
-      type: 'main',
-    };
-    const recall = (layers: unknown, kind: ImageRecallKind = 'all', model: MainModelConfig = mossImageModel) =>
-      buildImageRecallSettings({
-        currentValues: createValues(),
-        image,
-        kind,
-        metadata: { model: { key: model.key }, moss_image_uncond_skip_layers: layers },
-        models: [],
-        supportedModels: [mossImageModel, sdxlModel],
-        vaeModels: [],
-      });
-
-    it.each([[[22, 26]], [[]]])('restores the skip layers %j a generated image records', (layers) => {
-      // Recorded by the graph, so the round trip covers the metadata key as well as the reader.
-      const generated = compileGenerateGraph(
-        createValues({ model: mossImageModel, modelKey: mossImageModel.key, mossImageUncondSkipLayers: layers }),
-        mossImageModel,
-        'gallery',
-        { useCpuNoise: true, useNsfwChecker: false, useWatermark: false }
-      ).backendGraph;
-      const result = buildImageRecallSettings({
-        currentValues: createValues(),
-        image,
-        kind: 'all',
-        metadata: Object.values(generated.nodes).find((node) => node.type === 'core_metadata'),
-        models: [],
-        supportedModels: [mossImageModel],
-        vaeModels: [],
-      });
-
-      expect(result?.values.mossImageUncondSkipLayers).toEqual(layers);
-      expect(result?.fields).toContain('mossImageSkipLayers');
-    });
-
-    it('recalls the skip layers on a remix too', () => {
-      expect(recall([24], 'remix')?.values.mossImageUncondSkipLayers).toEqual([24]);
-    });
-
-    it.each([[[22, 42]], [[2.5]], ['22']])('keeps the current skip layers for a recorded %j', (layers) => {
-      // A block MOSS-Image lacks would block every generation until edited, so the current list stays.
-      const result = recall(layers);
-
-      expect(result?.values.mossImageUncondSkipLayers).toEqual([22]);
-      expect(result?.fields).not.toContain('mossImageSkipLayers');
-    });
-
-    it('ignores the skip layers when the recalled model is not MOSS-Image', () => {
-      const result = recall([], 'all', sdxlModel);
-
-      expect(result?.values.mossImageUncondSkipLayers).toEqual([22]);
-      expect(result?.fields).not.toContain('mossImageSkipLayers');
-    });
-
-    it('offers recall for an image whose only recallable delta is the skip layers', () => {
-      const capabilities = getImageRecallCapabilities({
-        currentValues: createValues({ model: mossImageModel }),
-        image,
-        metadata: { moss_image_uncond_skip_layers: [] },
-        models: [],
-        supportedModels: [],
-        vaeModels: [],
-      });
-
-      expect(capabilities.all).toBe(true);
-      expect(capabilities.remix).toBe(true);
-    });
-  });
-
   describe('external provider options', () => {
     const openaiModel = {
       base: 'external',
@@ -1460,26 +899,6 @@ describe('image recall', () => {
       provider_id: 'openai',
       provider_model_id: 'gpt-image-1',
       type: 'external_image_generator',
-    } as GenerateWidgetValues['model'];
-    const geminiModel = {
-      ...openaiModel,
-      capabilities: {
-        modes: ['txt2img'],
-        resolution_presets: [
-          { aspect_ratio: '1:1', height: 1024, image_size: '1K', label: '1:1 (1K)', width: 1024 },
-          { aspect_ratio: '1:1', height: 2048, image_size: '2K', label: '1:1 (2K)', width: 2048 },
-        ],
-      },
-      key: 'gemini-3',
-      name: 'Gemini 3',
-      provider_id: 'gemini',
-    } as GenerateWidgetValues['model'];
-    const seedreamModel = {
-      ...openaiModel,
-      capabilities: { modes: ['txt2img'] },
-      key: 'seedream',
-      name: 'Seedream',
-      provider_id: 'seedream',
     } as GenerateWidgetValues['model'];
     // What the provider nodes record (`_build_output_provider_metadata`) plus the named size the base node records.
     const providerMetadata = {
@@ -1494,6 +913,7 @@ describe('image recall', () => {
     };
     const recall = (model: GenerateWidgetValues['model'], metadata: Record<string, unknown>, kind: 'all' | 'remix') =>
       buildImageRecallSettings({
+        mayBeWorkflowRun: false,
         currentValues: createValues(),
         image,
         kind,
@@ -1522,174 +942,9 @@ describe('image recall', () => {
       expect(result?.fields).toContain('externalProvider');
     });
 
-    it('restores Gemini sampling and the named size the model lists, on a remix too', () => {
-      const result = recall(geminiModel, providerMetadata, 'remix');
-
-      expect(result?.values).toMatchObject({
-        externalImageSize: '2K',
-        height: 2048,
-        width: 2048,
-        geminiTemperature: 0.4,
-        geminiThinkingLevel: 'high',
-        openaiQuality: 'auto',
-      });
-      expect(result?.fields).toContain('externalProvider');
-    });
-
-    it('skips a named size that is ambiguous without dimensions or an aspect ratio', () => {
-      const ambiguousModel = {
-        ...geminiModel,
-        capabilities: {
-          modes: ['txt2img'],
-          resolution_presets: [
-            { aspect_ratio: '1:1', height: 2048, image_size: '2K', label: '1:1 (2K)', width: 2048 },
-            { aspect_ratio: '16:9', height: 1152, image_size: '2K', label: '16:9 (2K)', width: 2048 },
-          ],
-        },
-      } as GenerateWidgetValues['model'];
-      const ambiguous = recall(ambiguousModel, { image_size: '2K' }, 'all');
-      const resolved = recall(ambiguousModel, { image_size: '2K', aspect_ratio: '16:9' }, 'all');
-
-      expect(ambiguous?.values.externalImageSize).toBeNull();
-      expect(ambiguous?.fields).not.toContain('externalProvider');
-      expect(resolved?.values).toMatchObject({ externalImageSize: '2K', height: 1152, width: 2048 });
-    });
-
-    it('restores the named size a Canvas output was generated at, though it records its frame', () => {
-      const canvasModel = {
-        ...geminiModel,
-        capabilities: {
-          modes: ['txt2img'],
-          resolution_presets: [
-            { aspect_ratio: '1:1', height: 1024, image_size: '1K', label: '1:1 (1K)', width: 1024 },
-            { aspect_ratio: '1:1', height: 2048, image_size: '2K', label: '1:1 (2K)', width: 2048 },
-            { aspect_ratio: '16:9', height: 1152, image_size: '2K', label: '16:9 (2K)', width: 2048 },
-          ],
-        },
-      } as GenerateWidgetValues['model'];
-
-      // A 2000×2000 frame asked for 2K at 1:1; a 1900×1000 one for 2K at 16:9, its nearest ratio.
-      expect(recall(canvasModel, { height: 2000, image_size: '2K', width: 2000 }, 'all')?.values).toMatchObject({
-        externalImageSize: '2K',
-        height: 2048,
-        width: 2048,
-      });
-      expect(recall(canvasModel, { height: 1000, image_size: '2K', width: 1900 }, 'all')?.values).toMatchObject({
-        externalImageSize: '2K',
-        height: 1152,
-        width: 2048,
-      });
-
-      // On a Canvas route the size is the frame: it is restored as recorded, and the Canvas asks for 2K from it.
-      const onCanvas = buildImageRecallSettings({
-        currentValues: createValues(),
-        image,
-        isCanvasFrame: true,
-        kind: 'all',
-        metadata: { height: 1000, image_size: '2K', model: { key: canvasModel.key }, width: 1900 },
-        models: [],
-        supportedModels: [canvasModel],
-        vaeModels: [],
-      });
-      expect(onCanvas?.values).toMatchObject({ height: 1000, width: 1900 });
-      expect(onCanvas?.fields).toContain('size');
-    });
-
-    it.each([0, 2])('recalls Gemini temperature boundary %s', (temperature) => {
-      expect(recall(geminiModel, { gemini_temperature: temperature }, 'all')?.values.geminiTemperature).toBe(
-        temperature
-      );
-    });
-
-    it('rejects a negative recalled Gemini temperature while preserving the current choice', () => {
-      const result = buildImageRecallSettings({
-        currentValues: createValues({ model: geminiModel, modelKey: geminiModel.key, geminiTemperature: 0.4 }),
-        image,
-        kind: 'all',
-        metadata: { external_provider: 'gemini', gemini_temperature: -0.1 },
-        models: [],
-        supportedModels: [geminiModel],
-        vaeModels: [],
-      });
-
-      expect(result?.values.geminiTemperature).toBe(0.4);
-    });
-
-    it.each(['all', 'remix'] as const)('restores omitted nullable provider defaults during %s', (kind) => {
-      for (const model of [geminiModel, openaiModel]) {
-        const result = buildImageRecallSettings({
-          currentValues: createValues({
-            model,
-            modelKey: model.key,
-            geminiTemperature: 0.4,
-            geminiThinkingLevel: 'high',
-            openaiInputFidelity: 'high',
-          }),
-          image,
-          kind,
-          metadata: { external_provider: model.provider_id },
-          models: [],
-          supportedModels: [model],
-          vaeModels: [],
-        });
-
-        if (model.provider_id === 'gemini') {
-          expect(result?.values).toMatchObject({
-            geminiTemperature: null,
-            geminiThinkingLevel: null,
-            openaiInputFidelity: 'high',
-          });
-        } else {
-          expect(result?.values).toMatchObject({
-            geminiTemperature: 0.4,
-            geminiThinkingLevel: 'high',
-            openaiInputFidelity: null,
-          });
-        }
-        expect(result?.fields).toContain('externalProvider');
-      }
-    });
-
-    it('preserves optional provider choices when unrelated partial metadata omits them', () => {
-      const result = buildImageRecallSettings({
-        currentValues: createValues({
-          model: geminiModel,
-          modelKey: geminiModel.key,
-          geminiTemperature: 0.4,
-          geminiThinkingLevel: 'high',
-        }),
-        image,
-        kind: 'all',
-        metadata: { positive_prompt: 'a sunset', external_provider: 'openai' },
-        models: [],
-        supportedModels: [geminiModel],
-        vaeModels: [],
-      });
-
-      expect(result?.values).toMatchObject({ geminiTemperature: 0.4, geminiThinkingLevel: 'high' });
-      expect(result?.fields).not.toContain('externalProvider');
-    });
-
-    it('restores Seedream toggles and drops values the node would reject', () => {
-      const result = recall(
-        seedreamModel,
-        { ...providerMetadata, seedream_optimize_prompt: 'yes', seedream_watermark: false },
-        'all'
-      );
-
-      expect(result?.values.seedreamWatermark).toBe(false);
-      expect(result?.values.seedreamOptimizePrompt).toBe(false);
-      expect(result?.fields).toContain('externalProvider');
-
-      const invalid = recall(geminiModel, { gemini_temperature: 9, gemini_thinking_level: 'max' }, 'all');
-
-      expect(invalid?.values.geminiTemperature).toBeNull();
-      expect(invalid?.values.geminiThinkingLevel).toBeNull();
-      expect(invalid?.fields).not.toContain('externalProvider');
-    });
-
     it('skips provider metadata when the image was made with a local model', () => {
       const result = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
         currentValues: createValues(),
         image,
         kind: 'all',
@@ -1711,20 +966,6 @@ describe('image recall', () => {
       });
       expect(result?.fields).not.toContain('externalProvider');
     });
-
-    it('offers recall for an image whose only recallable delta is a provider option', () => {
-      const capabilities = getImageRecallCapabilities({
-        currentValues: createValues({ model: seedreamModel, modelKey: seedreamModel.key }),
-        image,
-        metadata: { seedream_watermark: true },
-        models: [],
-        supportedModels: [],
-        vaeModels: [],
-      });
-
-      expect(capabilities.all).toBe(true);
-      expect(capabilities.remix).toBe(true);
-    });
   });
 });
 
@@ -1739,6 +980,7 @@ describe('model-family tuning recall', () => {
     current: Partial<GenerateWidgetValues> = {}
   ) =>
     buildImageRecallSettings({
+      mayBeWorkflowRun: false,
       currentValues: createValues(current),
       image,
       kind,
@@ -1748,75 +990,6 @@ describe('model-family tuning recall', () => {
       vaeModels: [],
     });
 
-  it('restores the DyPE recipe a FLUX image was generated with', () => {
-    const result = recall({ dype_exponent: 0.5, dype_preset: 'manual', dype_scale: 3 }, fluxModel, 'remix');
-
-    expect(result?.values).toMatchObject({ fluxDypeExponent: 0.5, fluxDypePreset: 'manual', fluxDypeScale: 3 });
-    expect(result?.fields).toContain('modelTuning');
-  });
-
-  it('restores the Z-Image shift and seed variance, reading auto back as no override', () => {
-    const fixed = recall(
-      {
-        z_image_seed_variance_enabled: true,
-        z_image_seed_variance_randomize_percent: 25,
-        z_image_seed_variance_strength: 0.3,
-        z_image_shift: 2.5,
-      },
-      zImageModel
-    );
-    const auto = recall({ z_image_shift: 'auto' }, zImageModel, 'all', { zImageShift: 4 });
-
-    expect(fixed?.values).toMatchObject({
-      zImageSeedVarianceEnabled: true,
-      zImageSeedVarianceRandomizePercent: 25,
-      zImageSeedVarianceStrength: 0.3,
-      zImageShift: 2.5,
-    });
-    expect(auto?.values.zImageShift).toBeNull();
-    expect(auto?.fields).toContain('modelTuning');
-  });
-
-  it('does not count tuning the recall leaves as it was', () => {
-    const unchanged = recall({ dype_preset: 'off', generation_mode: 'flux_txt2img', seed: 7 }, fluxModel);
-
-    expect(unchanged?.values.fluxDypePreset).toBe('off');
-    expect(unchanged?.fields).not.toContain('modelTuning');
-  });
-
-  it('restores the Krea-2 reference K/V cache only from a record that has it', () => {
-    const krea2: MainModelConfig = { base: 'krea-2', key: 'krea2-tuning', name: 'Krea-2', type: 'main' };
-    const krea2Record = (extra: Record<string, unknown> = {}) => ({
-      generation_mode: 'krea2_txt2img',
-      model: { base: 'krea-2', key: krea2.key, name: krea2.name, type: 'main' },
-      ...extra,
-    });
-    const restored = recall(krea2Record({ krea2_reference_kv_cache: true }), krea2);
-
-    expect(restored?.values.krea2ReferenceKvCache).toBe(true);
-    expect(restored?.fields).toContain('modelTuning');
-    expect(
-      recall(krea2Record({ krea2_reference_kv_cache: false }), krea2, 'all', { krea2ReferenceKvCache: true })?.values
-        .krea2ReferenceKvCache
-    ).toBe(false);
-    // Graphs record the switch only when they send it (edit references and a LoRA), so a record without it leaves the
-    // user's setting alone and does not count as a recalled field.
-    const unrecorded = recall(krea2Record(), krea2, 'all', { krea2ReferenceKvCache: true });
-
-    expect(unrecorded?.values.krea2ReferenceKvCache).toBe(true);
-    expect(unrecorded?.fields).not.toContain('modelTuning');
-    expect(
-      recall({ krea2_reference_kv_cache: true }, qwenModel, 'all', { krea2ReferenceKvCache: false })?.values
-        .krea2ReferenceKvCache
-    ).toBe(false);
-  });
-
-  it('restores the Qwen-Image shift and encoder quantization', () => {
-    const result = recall({ qwen_image_quantization: 'nf4', qwen_image_shift: 3 }, qwenModel);
-
-    expect(result?.values).toMatchObject({ qwenImageEncoderQuantization: 'nf4', qwenImageShift: 3 });
-  });
-
   it('ignores tuning recorded for another family and values outside the node bounds', () => {
     const wrongFamily = recall({ dype_preset: 'manual', z_image_shift: 2 }, qwenModel);
     const outOfRange = recall({ dype_preset: 'turbo', dype_scale: 9 }, fluxModel);
@@ -1825,6 +998,21 @@ describe('model-family tuning recall', () => {
     expect(wrongFamily?.values.zImageShift).toBeNull();
     expect(wrongFamily?.fields ?? []).not.toContain('modelTuning');
     expect(outOfRange?.values).toMatchObject({ fluxDypePreset: 'off', fluxDypeScale: 2 });
+  });
+
+  describe('PiD decoding', () => {
+    const sdxlGeneration = (extra: Record<string, unknown> = {}) => ({
+      generation_mode: 'sdxl_txt2img',
+      model: { base: 'sdxl', key: sdxlModel.key, name: sdxlModel.name, type: 'main' },
+      ...extra,
+    });
+
+    it.each(['fit', 'native'] as const)('restores %s decoding with its steps', (pidMode) => {
+      const result = recall(sdxlGeneration({ pid_mode: pidMode, pid_steps: 8 }), sdxlModel);
+
+      expect(result?.values).toMatchObject({ pidMode, pidSteps: 8 });
+      expect(result?.fields).toContain('modelTuning');
+    });
   });
 
   describe('over tuning the panel has since changed', () => {
@@ -1837,6 +1025,7 @@ describe('model-family tuning recall', () => {
     } as const;
     const recallOverChanged = (metadata: Record<string, unknown>, model: MainModelConfig) =>
       buildImageRecallSettings({
+        mayBeWorkflowRun: false,
         currentValues: createValues(changedTuning),
         image,
         kind: 'all',
@@ -1866,192 +1055,126 @@ describe('model-family tuning recall', () => {
     it('reads the legacy null shift as auto', () => {
       expect(recallOverChanged(record(qwenModel, { qwen_image_shift: null }), qwenModel)?.qwenImageShift).toBeNull();
     });
-
-    it('keeps the current tuning when the record is not a generation of that family', () => {
-      const { generation_mode: _mode, ...withoutMode } = record(fluxModel);
-      const otherFamily = record(fluxModel, {
-        model: { base: 'sdxl', key: fluxModel.key, name: 'SDXL', type: 'main' },
-      });
-
-      expect(recallOverChanged(withoutMode, fluxModel)?.fluxDypePreset).toBe('4k');
-      expect(recallOverChanged(otherFamily, fluxModel)?.fluxDypePreset).toBe('4k');
-    });
-
-    // What a graph records must bring the panel back to that recipe from either direction. A switch the graph stops
-    // recording still passes here, since recall reads a missing key as the default; graph.test.ts pins that FLUX
-    // records DyPE off.
-    const tunedBases = generateGraphCases.filter(({ base }) => ['flux', 'qwen-image', 'z-image'].includes(base));
-    const defaultTuning = {
-      fluxDypePreset: 'off',
-      qwenImageEncoderQuantization: 'none',
-      qwenImageShift: null,
-      zImageSeedVarianceEnabled: false,
-      zImageShift: null,
-    } as const;
-    const roundTrip = ({ base, shape }: (typeof generateGraphCases)[number], recorded: object, current: object) => {
-      const { model, settings } = fullyFilledSettingsFor(base, shape);
-      const graph = compileGenerateGraph({ ...settings, ...recorded }, model, 'gallery', {
-        useCpuNoise: true,
-        useNsfwChecker: false,
-        useWatermark: false,
-      }).backendGraph;
-      const values = buildImageRecallSettings({
-        currentValues: createValues({ ...current, model }),
-        image,
-        kind: 'all',
-        metadata: Object.values(graph.nodes).find((node) => node.type === 'core_metadata'),
-        models: [],
-        supportedModels: [model],
-        vaeModels: [],
-      })?.values;
-      const keys = {
-        flux: ['fluxDypePreset'],
-        'qwen-image': ['qwenImageEncoderQuantization', 'qwenImageShift'],
-        'z-image': ['zImageSeedVarianceEnabled', 'zImageShift'],
-      }[base as 'flux' | 'qwen-image' | 'z-image'] as (keyof typeof defaultTuning)[];
-
-      return {
-        expected: Object.fromEntries(keys.map((key) => [key, (recorded as typeof defaultTuning)[key]])),
-        restored: Object.fromEntries(keys.map((key) => [key, values?.[key]])),
-      };
-    };
-
-    it.each(tunedBases)('$label restores its default tuning over changed settings', (graphCase) => {
-      const { expected, restored } = roundTrip(graphCase, defaultTuning, changedTuning);
-
-      expect(restored).toEqual(expected);
-    });
-
-    it.each(tunedBases)('$label restores its changed tuning over the defaults', (graphCase) => {
-      const { expected, restored } = roundTrip(graphCase, changedTuning, defaultTuning);
-
-      expect(restored).toEqual(expected);
-    });
   });
 
-  it('offers recall for an image whose only recallable delta is its tuning', () => {
-    const capabilities = getImageRecallCapabilities({
-      currentValues: createValues({ model: fluxModel }),
-      image,
-      metadata: { dype_preset: 'auto' },
-      models: [],
-      supportedModels: [],
-      vaeModels: [],
-    });
-
-    expect(capabilities.all).toBe(true);
-    expect(capabilities.remix).toBe(true);
-  });
-
-  it('restores a Krea-2 style reference with its strength through the recorded reference images', () => {
-    const result = buildImageRecallSettings({
-      currentValues: createValues(),
-      image,
-      kind: 'all',
-      metadata: {
-        krea2_style_strength: 1.4,
-        model: { key: krea2Model.key },
-        ref_images: [
-          {
-            config: {
-              image: { original: { image: { height: 512, image_name: 'style.png', width: 512 } } },
-              styleStrength: 1.4,
-              type: 'krea2_reference_image',
-            },
-            id: 'style',
-            isEnabled: true,
-          },
-        ],
-      },
-      models: [],
-      supportedModels: [krea2Model],
-      vaeModels: [],
-    });
-
-    expect(result?.values.referenceImages).toEqual([
+  it('keeps the current Krea-2 style reference for a legacy record that did not list its references', () => {
+    const styleReference = normalizeReferenceImages([
       {
         config: {
-          image: { original: { image: { height: 512, image_name: 'style.png', width: 512 } } },
-          styleStrength: 1.4,
+          image: { original: { image: { height: 512, image_name: 'current.png', width: 512 } } },
+          styleStrength: 1,
           type: 'krea2_reference_image',
         },
-        id: 'style',
+        id: 'current-style',
         isEnabled: true,
       },
     ]);
-    expect(result?.fields).toContain('referenceImages');
-  });
-
-  it('restores Krea-2 edit references and the K/V cache from the metadata their graph recorded', () => {
-    const krea2PoseLora: LoraModelConfig = { base: 'krea-2', key: 'krea2-pose', name: 'Krea-2 Pose', type: 'lora' };
-    const krea2Diffusers: MainModelConfig = { ...krea2Model, format: 'diffusers' };
-    const editReference = (imageName: string) => ({
-      config: {
-        image: { original: { image: { height: 640, image_name: imageName, width: 480 } } },
-        type: 'krea2_edit_reference_image' as const,
-      },
-      id: imageName,
-      isEnabled: true,
-    });
-    const referenceImages = [editReference('pose.png'), editReference('room.png')];
-    const graph = compileGenerateGraph(
-      {
-        ...createValues({ model: krea2Diffusers, modelKey: krea2Diffusers.key }),
-        krea2ReferenceKvCache: true,
-        // The graph records the switch only while a LoRA reads the references.
-        loras: [{ isEnabled: true, model: krea2PoseLora, weight: 1 }],
-        referenceImages,
-      },
-      krea2Diffusers,
-      'gallery',
-      { useCpuNoise: true, useNsfwChecker: false, useWatermark: false }
-    ).backendGraph;
-    const metadata = Object.values(graph.nodes).find((node) => node.type === 'core_metadata');
-
     const result = buildImageRecallSettings({
-      currentValues: createValues(),
+      mayBeWorkflowRun: false,
+      currentValues: createValues({ model: krea2Model, modelKey: krea2Model.key, referenceImages: styleReference }),
       image,
       kind: 'all',
-      metadata,
-      models: [],
-      supportedModels: [krea2Diffusers],
-      vaeModels: [],
-    });
-
-    expect(result?.values.model).toEqual(krea2Diffusers);
-    expect(result?.values.referenceImages).toEqual(referenceImages);
-    expect(result?.values.krea2ReferenceKvCache).toBe(true);
-    expect(result?.fields).toEqual(expect.arrayContaining(['referenceImages', 'modelTuning']));
-  });
-});
-
-describe('Krea-2 style reference without an image', () => {
-  it('recalls the rest of the record and leaves reference images alone', () => {
-    const result = buildImageRecallSettings({
-      currentValues: createValues(),
-      image,
-      kind: 'all',
+      // The legacy UI recorded only the strength of the style reference it used.
       metadata: {
-        krea2_style_strength: 1.4,
+        app_version: '6.12.0',
+        generation_mode: 'krea2_txt2img',
+        krea2_style_strength: 0.6,
         model: { key: krea2Model.key },
-        ref_images: [
-          {
-            config: { image: null, styleStrength: 1.4, type: 'krea2_reference_image' },
-            id: 'style',
-            isEnabled: true,
-          },
-        ],
-        steps: 8,
       },
       models: [],
       supportedModels: [krea2Model],
       vaeModels: [],
     });
 
-    expect(result?.fields).toEqual(expect.arrayContaining(['model', 'steps']));
+    expect(result?.values.referenceImages).toEqual(styleReference);
     expect(result?.fields).not.toContain('referenceImages');
-    expect(result?.values.referenceImages).toEqual([]);
   });
+});
+
+describe('recall offered for a single recallable delta', () => {
+  const mossImageModel: MainModelConfig = {
+    base: 'moss-image',
+    format: 'diffusers',
+    key: 'moss-image-model',
+    name: 'MOSS-Image',
+    type: 'main',
+  };
+  const seedreamModel = {
+    base: 'external',
+    capabilities: { modes: ['txt2img'] },
+    format: 'external_api',
+    key: 'seedream',
+    name: 'Seedream',
+    provider_id: 'seedream',
+    provider_model_id: 'gpt-image-1',
+    type: 'external_image_generator',
+  } as GenerateWidgetValues['model'];
+  const fluxModel: MainModelConfig = { base: 'flux', key: 'flux-model', name: 'FLUX', type: 'main' };
+
+  it.each<{
+    label: string;
+    current: Partial<GenerateWidgetValues>;
+    metadata: Record<string, unknown>;
+    models: ComponentModelConfig[];
+    offered: boolean;
+  }>([
+    {
+      current: {},
+      label: 'concepts it can restore',
+      metadata: { loras: [recordedLora(inkLora, 0.5)] },
+      models: [inkLora],
+      offered: true,
+    },
+    {
+      current: {},
+      label: 'concepts of another base',
+      metadata: { loras: [recordedLora(inkLora, 0.5)] },
+      models: [sd1Lora],
+      offered: false,
+    },
+    {
+      current: { model: krea2Model },
+      label: 'the Krea-2 rebalance',
+      metadata: { krea2_rebalance_enabled: true },
+      models: [],
+      offered: true,
+    },
+    {
+      current: { model: mossImageModel },
+      label: 'the MOSS-Image skip layers',
+      metadata: { moss_image_uncond_skip_layers: [] },
+      models: [],
+      offered: true,
+    },
+    {
+      current: { model: seedreamModel, modelKey: seedreamModel.key },
+      label: 'a provider option',
+      metadata: { seedream_watermark: true },
+      models: [],
+      offered: true,
+    },
+    {
+      current: { model: fluxModel },
+      label: 'its tuning',
+      metadata: { dype_preset: 'auto' },
+      models: [],
+      offered: true,
+    },
+  ])(
+    'offers Recall All and Remix ($offered) for an image whose only delta is $label',
+    ({ current, metadata, models, offered }) => {
+      const capabilities = getImageRecallCapabilities({
+        currentValues: createValues(current),
+        image,
+        metadata,
+        models,
+        supportedModels: [],
+        vaeModels: [],
+      });
+
+      expect(capabilities).toMatchObject({ all: offered, remix: offered });
+    }
+  );
 });
 
 describe('Anima IP-Adapter recall', () => {
@@ -2094,6 +1217,7 @@ describe('Anima IP-Adapter recall', () => {
       { useCpuNoise: true, useNsfwChecker: false, useWatermark: false }
     ).backendGraph;
     const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
       currentValues: createValues({ model }),
       image,
       kind: 'all',
@@ -2116,34 +1240,6 @@ describe('Anima IP-Adapter recall', () => {
   });
 });
 
-/** Remix from the metadata a fully filled graph records, starting from SDXL defaults. */
-const remixRoundTrip = ({ base, shape }: (typeof generateGraphCases)[number]) => {
-  const { filled, model, settings } = fullyFilledSettingsFor(base, shape);
-  const graph = compileGenerateGraph(settings, model, 'gallery', {
-    useCpuNoise: true,
-    useNsfwChecker: false,
-    useWatermark: false,
-  }).backendGraph;
-  const recordedMetadata = Object.values(graph.nodes).find((node) => node.type === 'core_metadata');
-  const serializedMetadata = JSON.stringify(recordedMetadata);
-  // A slot the graph leaves unused (e.g. a bundled model's) is not recorded, so there is nothing to restore.
-  const recorded = filled.filter((key) => serializedMetadata.includes(`"${settings[key]?.key}"`));
-  const components = recorded.map((key) => settings[key]).filter((component) => component !== null);
-  const result = buildImageRecallSettings({
-    currentValues: createValues(),
-    image,
-    kind: 'remix',
-    metadata: recordedMetadata,
-    models: components.filter((component) => component.type !== 'vae'),
-    supportedModels: [model],
-    vaeModels: components.filter((component): component is VaeModelConfig => component.type === 'vae'),
-  });
-  const keysOf = (values: GenerateWidgetValues | undefined) =>
-    Object.fromEntries(recorded.map((key) => [key, values?.[key]?.key ?? null]));
-
-  return { expected: keysOf(settings as GenerateWidgetValues), recorded, restored: keysOf(result?.values) };
-};
-
 describe('anima inpaint adapter', () => {
   const inpaintAdapter: ComponentModelConfig = {
     base: 'anima',
@@ -2165,6 +1261,7 @@ describe('anima inpaint adapter', () => {
     'restores the adapter and its weight from a canvas inpaint image on %s',
     (kind) => {
       const result = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
         currentValues: createValues(),
         image,
         kind,
@@ -2181,23 +1278,6 @@ describe('anima inpaint adapter', () => {
     }
   );
 
-  it('leaves the slot alone but still recalls the weight when the recorded adapter is not installed', () => {
-    const result = buildImageRecallSettings({
-      currentValues: createValues({ animaInpaintAdapterModel: inpaintAdapter, animaInpaintAdapterWeight: 1 }),
-      image,
-      kind: 'all',
-      metadata: { ...canvasInpaintMetadata, anima_inpaint_adapter: { key: 'gone' } },
-      models: [animaModel, animaQwen3, qwenImageVae],
-      supportedModels: [animaModel],
-      vaeModels: [qwenImageVae],
-    });
-
-    // Recall clones the current values, so the untouched slot keeps the same pick by value.
-    expect(result?.values.animaInpaintAdapterModel).toEqual(inpaintAdapter);
-    expect(result?.values.animaInpaintAdapterWeight).toBe(0.7);
-    expect(result?.fields).toContain('animaInpaintAdapterWeight');
-  });
-
   it('switches the adapter off but keeps the pick for an Anima inpaint record that lacks the key, which the backend persists for none', () => {
     const currentValues = createValues({ animaInpaintAdapterModel: inpaintAdapter, animaInpaintAdapterWeight: 0.5 });
     const {
@@ -2207,6 +1287,7 @@ describe('anima inpaint adapter', () => {
     } = canvasInpaintMetadata;
     const recall = (metadata: Record<string, unknown>, supportedModels = [animaModel]) =>
       buildImageRecallSettings({
+        mayBeWorkflowRun: false,
         currentValues,
         image,
         kind: 'all',
@@ -2236,116 +1317,69 @@ describe('anima inpaint adapter', () => {
     expect(notAnima?.values.animaInpaintAdapterEnabled).toBe(true);
     expect(notAnima?.fields).not.toContain('components');
   });
-
-  it('switches the adapter back on with the recorded pick when an inpaint record has the key', () => {
-    const result = buildImageRecallSettings({
-      currentValues: createValues({ animaInpaintAdapterEnabled: false, animaInpaintAdapterModel: null }),
-      image,
-      kind: 'all',
-      metadata: { ...canvasInpaintMetadata, generation_mode: 'anima_inpaint' },
-      models,
-      supportedModels: [animaModel],
-      vaeModels: [qwenImageVae],
-    });
-
-    expect(result?.values.animaInpaintAdapterEnabled).toBe(true);
-    expect(result?.values.animaInpaintAdapterModel).toBe(inpaintAdapter);
-    expect(result?.values.animaInpaintAdapterWeight).toBe(0.7);
-    expect(result?.fields).toContain('components');
-  });
-
-  it('reports a switch-only change and offers Recall All for it', () => {
-    const currentValues = createValues({
-      animaInpaintAdapterModel: inpaintAdapter,
-      model: animaModel,
-      modelKey: animaModel.key,
-    });
-    const metadata = { generation_mode: 'anima_outpaint' };
-    const input = { currentValues, image, metadata, models, supportedModels: [animaModel], vaeModels: [qwenImageVae] };
-
-    expect(getImageRecallCapabilities(input).all).toBe(true);
-    const result = buildImageRecallSettings({ ...input, kind: 'all' });
-    expect(result?.values.animaInpaintAdapterEnabled).toBe(false);
-    expect(result?.values.animaInpaintAdapterModel).toEqual(inpaintAdapter);
-    expect(result?.fields).toEqual(['components']);
-  });
-
-  it.each([
-    [25, 10],
-    [-25, -10],
-  ])(
-    'clamps a recorded weight of %s to %s instead of applying a value canvas validation rejects',
-    (recorded, applied) => {
-      const result = buildImageRecallSettings({
-        currentValues: createValues(),
-        image,
-        kind: 'all',
-        metadata: { ...canvasInpaintMetadata, anima_inpaint_adapter_weight: recorded },
-        models,
-        supportedModels: [animaModel],
-        vaeModels: [qwenImageVae],
-      });
-
-      expect(result?.values.animaInpaintAdapterWeight).toBe(applied);
-      expect(result?.fields).toContain('animaInpaintAdapterWeight');
-    }
-  );
-
-  it('skips the adapter and weight when the image is not an Anima image or the adapter is a control adapter', () => {
-    const notAnima = buildImageRecallSettings({
-      currentValues: createValues({ animaInpaintAdapterWeight: 1 }),
-      image,
-      kind: 'all',
-      metadata: { ...canvasInpaintMetadata, model: { key: sd1Model.key } },
-      models: [sd1Model, inpaintAdapter],
-      supportedModels: [sd1Model],
-      vaeModels: [],
-    });
-    expect(notAnima?.values.animaInpaintAdapterModel).toBeNull();
-    expect(notAnima?.values.animaInpaintAdapterWeight).toBe(1);
-    expect(notAnima?.fields).not.toContain('animaInpaintAdapterWeight');
-
-    const controlAdapter = { ...inpaintAdapter, cond_in_channels: 3 };
-    const wrongChannels = buildImageRecallSettings({
-      currentValues: createValues(),
-      image,
-      kind: 'all',
-      metadata: canvasInpaintMetadata,
-      models: [animaModel, animaQwen3, qwenImageVae, controlAdapter],
-      supportedModels: [animaModel],
-      vaeModels: [qwenImageVae],
-    });
-    expect(wrongChannels?.values.animaInpaintAdapterModel).toBeNull();
-  });
 });
 
-describe('remix round trip', () => {
-  // Every component a graph records must come back; one recorded under a key Remix does not know fails here.
-  it.each(generateGraphCases)('restores the components $label records', (graphCase) => {
-    const { expected, restored } = remixRoundTrip(graphCase);
+describe('FLUX.3 prompt upsampler recall', () => {
+  const flux3Model: MainModelConfig = {
+    base: 'flux3',
+    format: 'diffusers',
+    key: 'flux3-klein',
+    name: 'FLUX.3 Klein',
+    type: 'main',
+    variant: 'flux3_klein',
+  };
+  const upsampler: ComponentModelConfig = {
+    base: 'any',
+    key: 'pup',
+    name: 'FLUX.3 Prompt Upsampler',
+    supports_images: true,
+    type: 'text_llm',
+  };
+  const models = [flux3Model, upsampler];
+  const recall = (
+    metadata: Record<string, unknown>,
+    currentValues: GenerateWidgetValues,
+    supportedModels = [flux3Model, sd1Model]
+  ) =>
+    buildImageRecallSettings({
+      mayBeWorkflowRun: false,
+      currentValues,
+      image,
+      kind: 'all',
+      metadata,
+      models: [...models, sd1Model],
+      supportedModels,
+      vaeModels: [],
+    });
+  const recordedBy = (settings: Partial<GenerateWidgetValues>) => {
+    const generated = compileGenerateGraph(
+      {
+        ...createValues({ cfgScale: 1, model: flux3Model, modelKey: flux3Model.key }),
+        positivePrompt: 'a beach at noon',
+        ...settings,
+      },
+      flux3Model,
+      'gallery',
+      { useCpuNoise: true, useNsfwChecker: false, useWatermark: false }
+    ).backendGraph;
 
-    expect(restored).toEqual(expected);
-  });
+    return Object.values(generated.nodes).find((node) => node.type === 'core_metadata')!;
+  };
 
-  it('exercises every component setting Remix restores', () => {
-    const recorded = new Set(generateGraphCases.flatMap((graphCase) => remixRoundTrip(graphCase).recorded));
+  it('turns the switch on with the recorded model from what a graph that upsampled records, and restores the typed prompt', () => {
+    // At run time the edges add the typed prompt and the caption the upsampler wrote.
+    const metadata = {
+      ...recordedBy({ flux3PromptUpsamplerEnabled: true, flux3PromptUpsamplerModel: upsampler }),
+      flux3_caption: 'A long caption. [{"id": "obj_1", "bbox": [0, 0, 500, 500], "desc": "a kite"}]',
+      positive_prompt: 'a beach at noon',
+    };
+    const result = recall(metadata, createValues());
 
-    expect([...recorded].sort()).toEqual([
-      'clipEmbedModel',
-      'componentSourceModel',
-      'gemma2EncoderModel',
-      'ideogram4UnconditionalModel',
-      'mistralEncoderModel',
-      'pidDecoderModel',
-      'qwen35EncoderModel',
-      'qwen3EncoderModel',
-      'qwen3VLEncoderModel',
-      'qwenVLEncoderModel',
-      't5EncoderModel',
-      'vae',
-      'wanLowNoiseModel',
-      'wanT5EncoderModel',
-    ]);
+    expect(result?.values.flux3PromptUpsamplerEnabled).toBe(true);
+    expect(result?.values.flux3PromptUpsamplerModel).toBe(upsampler);
+    expect(result?.fields).toContain('components');
+    // The caption the upsampler wrote is never the recalled prompt.
+    expect(result?.values.positivePrompt).toBe('a beach at noon');
   });
 });
 
@@ -2366,15 +1400,6 @@ describe('SDXL Refiner recall', () => {
     refiner_start: 0.7,
     refiner_steps: 12,
   };
-  const currentRefinerSettings = {
-    refinerCfgScale: 8,
-    refinerModel: refiner,
-    refinerNegativeAestheticScore: 3,
-    refinerPositiveAestheticScore: 9,
-    refinerScheduler: 'euler',
-    refinerStart: 0.9,
-    refinerSteps: 25,
-  };
   const recall = (
     metadata: Record<string, unknown>,
     models: ComponentModelConfig[],
@@ -2382,6 +1407,7 @@ describe('SDXL Refiner recall', () => {
     currentValues = createValues()
   ) =>
     buildImageRecallSettings({
+      mayBeWorkflowRun: false,
       currentValues,
       image,
       kind,
@@ -2390,21 +1416,6 @@ describe('SDXL Refiner recall', () => {
       supportedModels: [sdxlModel],
       vaeModels: [],
     });
-
-  it.each(['all', 'remix'] as const)('restores the refiner and its tuning with %s, resolving by hash', (kind) => {
-    const result = recall(recordedRefiner, [refiner], kind);
-
-    expect(result?.values).toMatchObject({
-      refinerCfgScale: 5,
-      refinerModel: refiner,
-      refinerNegativeAestheticScore: 2,
-      refinerPositiveAestheticScore: 7,
-      refinerScheduler: 'dpmpp_2m',
-      refinerStart: 0.7,
-      refinerSteps: 12,
-    });
-    expect(result?.fields).toContain('refiner');
-  });
 
   it('resolves the refiner by key, then by name and base, and only when that is unambiguous', () => {
     const byKey = { ...refiner, hash: 'blake3:other', key: 'refiner-recorded' };
@@ -2415,155 +1426,6 @@ describe('SDXL Refiner recall', () => {
 
     expect(recall(unhashed, [refiner])?.values.refinerModel).toEqual(refiner);
     expect(recall(unhashed, [refiner])?.skipped).toEqual([]);
-  });
-
-  it.each([
-    { metadata: recordedRefiner, models: [], name: 'SDXL Refiner', reason: 'unresolved' },
-    {
-      metadata: { ...recordedRefiner, refiner_model: { base: 'sdxl-refiner', name: 'SDXL Refiner' } },
-      models: [refiner, { ...refiner, key: 'refiner-twin' }],
-      name: 'SDXL Refiner',
-      reason: 'ambiguous',
-    },
-    ...[{}, 'refiner', { key: 42 }, []].map((refiner_model) => ({
-      metadata: { ...recordedRefiner, refiner_model },
-      models: [refiner],
-      name: null,
-      reason: 'invalid',
-    })),
-  ])('keeps the model and all tuning together for a $reason refiner', ({ metadata, models, name, reason }) => {
-    for (const refinerModel of [refiner, null]) {
-      const current = { ...currentRefinerSettings, refinerModel };
-      const result = recall(metadata, models, 'all', createValues(current));
-
-      expect(result?.values).toMatchObject(current);
-      expect(result?.fields).not.toContain('refiner');
-      expect(result?.skipped).toEqual([{ name, reason, subject: 'refiner' }]);
-    }
-    expect(
-      getImageRecallCapabilities({
-        currentValues: createValues(),
-        image,
-        metadata,
-        models,
-        supportedModels: [sdxlModel],
-        vaeModels: [],
-      })
-    ).toMatchObject({ all: false, remix: false });
-  });
-
-  it.each(['all', 'remix'] as const)(
-    'keeps refiner settings during %s when the recorded main model is unavailable',
-    (kind) => {
-      // A persisted selection may still name the deleted main model's key.
-      for (const key of ['deleted-main', sdxlModel.key]) {
-        for (const refinerMetadata of [
-          recordedRefiner,
-          { refiner_model: {}, refiner_steps: 12 },
-          {},
-          { refiner_model: null },
-        ]) {
-          const metadata = { generation_mode: 'sdxl_txt2img', model: { key }, ...refinerMetadata };
-          const currentValues = createValues(currentRefinerSettings);
-          const result = buildImageRecallSettings({
-            currentValues,
-            image,
-            kind,
-            metadata,
-            models: [refiner],
-            supportedModels: [],
-            vaeModels: [],
-          });
-
-          if ('refiner_model' in refinerMetadata && refinerMetadata.refiner_model) {
-            expect(result?.values).toMatchObject(currentRefinerSettings);
-            expect(result?.fields).not.toContain('refiner');
-            expect(result?.skipped).toEqual([
-              {
-                name: refinerMetadata === recordedRefiner ? 'SDXL Refiner' : null,
-                reason: 'modelUnavailable',
-                subject: 'refiner',
-              },
-            ]);
-          } else {
-            // A record that ran without a refiner keeps the slot quietly: nothing to restore, nothing to report.
-            expect(result).toBeNull();
-          }
-          expect(
-            getImageRecallCapabilities({
-              currentValues,
-              image,
-              metadata,
-              models: [refiner],
-              supportedModels: [],
-              vaeModels: [],
-            })
-          ).toMatchObject({ all: false, remix: false });
-        }
-      }
-    }
-  );
-
-  it('does not treat a non-refiner model named by the record as the refiner', () => {
-    const result = recall({ ...recordedRefiner, refiner_model: { key: sdxlModel.key } }, [sdxlModel, refiner]);
-
-    expect(result?.values.refinerModel).toBeNull();
-    expect(result?.skipped).toEqual([{ name: sdxlModel.key, reason: 'unresolved', subject: 'refiner' }]);
-  });
-
-  it('clears the refiner for a generation record that ran without one and ignores refiner data on other families', () => {
-    const cleared = buildImageRecallSettings({
-      currentValues: createValues({ refinerModel: refiner }),
-      image,
-      kind: 'all',
-      metadata: { generation_mode: 'sdxl_txt2img', model: { key: sdxlModel.key } },
-      models: [refiner],
-      supportedModels: [sdxlModel],
-      vaeModels: [],
-    });
-
-    expect(cleared?.values.refinerModel).toBeNull();
-    expect(cleared?.fields).toContain('refiner');
-
-    // A canvas save names a model but is not a generation record, so it says nothing about the refiner.
-    const canvasSave = buildImageRecallSettings({
-      currentValues: createValues({ refinerModel: refiner }),
-      image,
-      kind: 'all',
-      metadata: { model: { key: sdxlModel.key }, positive_prompt: 'kept' },
-      models: [refiner],
-      supportedModels: [sdxlModel],
-      vaeModels: [],
-    });
-
-    expect(canvasSave?.values.refinerModel).toEqual(refiner);
-    expect(canvasSave?.fields).not.toContain('refiner');
-
-    const sd1 = buildImageRecallSettings({
-      currentValues: createValues(),
-      image,
-      kind: 'all',
-      metadata: { model: { key: sd1Model.key }, ...recordedRefiner },
-      models: [sd1Model, refiner],
-      supportedModels: [sd1Model],
-      vaeModels: [],
-    });
-
-    expect(sd1?.values.refinerModel).toBeNull();
-    expect(sd1?.fields).not.toContain('refiner');
-  });
-
-  it('drops out-of-range refiner tuning and unknown schedulers', () => {
-    const result = recall({ ...recordedRefiner, refiner_scheduler: 'bogus', refiner_start: 3, refiner_steps: 0 }, [
-      refiner,
-    ]);
-
-    expect(result?.values).toMatchObject({
-      refinerModel: refiner,
-      refinerScheduler: 'euler',
-      refinerStart: 0.8,
-      refinerSteps: 20,
-    });
   });
 
   it('round-trips the refiner a compiled SDXL graph records', () => {
@@ -2578,6 +1440,7 @@ describe('SDXL Refiner recall', () => {
     }).backendGraph;
     const metadata = Object.values(graph.nodes).find((node) => node.type === 'core_metadata');
     const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
       currentValues: createValues({ model: sd1Model, modelKey: sd1Model.key }),
       image,
       kind: 'remix',
@@ -2613,6 +1476,7 @@ describe('legacy records', () => {
     vaeModels: VaeModelConfig[] = []
   ) =>
     buildImageRecallSettings({
+      mayBeWorkflowRun: false,
       currentValues: createValues(overrides),
       image,
       kind: 'all',
@@ -2629,48 +1493,6 @@ describe('legacy records', () => {
 
     expect(result?.values.cfgScale).toBe(7.25);
     expect(result?.fields).toContain('cfg');
-  });
-
-  it('reads cfg_scale for a CFG model even when a guidance key is present', () => {
-    const result = recall({ cfg_scale: 4, guidance: 7.25, model: { key: sdxlModel.key } }, {}, [sdxlModel]);
-
-    expect(result?.values.cfgScale).toBe(4);
-  });
-
-  it('recalls Krea-2 seed variance alongside the rebalance', () => {
-    const result = recall(
-      {
-        krea2_seed_variance_enabled: true,
-        krea2_seed_variance_randomize_percent: 73,
-        krea2_seed_variance_strength: 0.42,
-        model: { key: krea2Model.key },
-      },
-      { model: krea2Model, modelKey: krea2Model.key },
-      [krea2Model]
-    );
-
-    expect(result?.values.krea2SeedVarianceEnabled).toBe(true);
-    expect(result?.values.krea2SeedVarianceStrength).toBe(0.42);
-    expect(result?.values.krea2SeedVarianceRandomizePercent).toBe(73);
-    expect(result?.fields).toContain('krea2SeedVariance');
-  });
-
-  it('keeps the current seed variance for a value the enhancer cannot hold', () => {
-    const result = recall(
-      { krea2_seed_variance_enabled: true, krea2_seed_variance_strength: 5, model: { key: krea2Model.key } },
-      { model: krea2Model, modelKey: krea2Model.key },
-      [krea2Model]
-    );
-
-    expect(result?.values.krea2SeedVarianceEnabled).toBe(true);
-    expect(result?.values.krea2SeedVarianceStrength).toBe(createValues().krea2SeedVarianceStrength);
-  });
-
-  it('ignores seed variance recorded for a model that is not Krea-2', () => {
-    const result = recall({ krea2_seed_variance_enabled: true, model: { key: sdxlModel.key } }, {}, [sdxlModel]);
-
-    expect(result?.values.krea2SeedVarianceEnabled).toBe(false);
-    expect(result?.fields).not.toContain('krea2SeedVariance');
   });
 
   describe('explicitly empty references', () => {
@@ -2722,22 +1544,108 @@ describe('legacy records', () => {
       expect(result?.values.referenceImages).toEqual([]);
     });
 
-    it('offers recall for an image whose only delta is clearing the references', () => {
-      const capabilities = getImageRecallCapabilities({
-        currentValues: createValues({ referenceImages: currentReferenceImages }),
-        image,
-        metadata: { ref_images: [] },
-        models: [],
-        supportedModels: [],
-        vaeModels: [],
-      });
+    it('clears the current references when a generation record omits them', () => {
+      const result = recall(
+        { app_version: '6.0.0', generation_mode: 'txt2img', model: { key: sdxlModel.key }, positive_prompt: 'silent' },
+        { referenceImages: currentReferenceImages },
+        [sdxlModel]
+      );
 
-      expect(capabilities.all).toBe(true);
+      expect(result?.values.referenceImages).toEqual([]);
+      expect(result?.fields).toContain('referenceImages');
     });
 
-    it('leaves the current references when the record says nothing about them', () => {
+    it('leaves the current references when the recorded list cannot be read', () => {
+      // v6.3–6.10 recorded Kontext references as a list nested inside `ref_images`.
+      const nested = [[{ config: { image: { image_name: 'kontext.png' }, type: 'flux_kontext' }, id: 'kontext' }]];
       const result = recall(
-        { model: { key: sdxlModel.key }, positive_prompt: 'silent' },
+        {
+          app_version: '7.0.0',
+          generation_mode: 'txt2img',
+          model: { key: sdxlModel.key },
+          positive_prompt: 'nested',
+          ref_images: nested,
+        },
+        { referenceImages: currentReferenceImages },
+        [sdxlModel]
+      );
+
+      expect(result?.values.referenceImages).toEqual(currentReferenceImages);
+      expect(result?.fields).not.toContain('referenceImages');
+    });
+
+    it('leaves the current references on a record that is not a generation record', () => {
+      // An upscale or hand-built workflow record names a model without saying what references ran.
+      const result = recall(
+        { app_version: '7.0.0', model: { key: sdxlModel.key }, positive_prompt: 'upscaled' },
+        { referenceImages: currentReferenceImages },
+        [sdxlModel]
+      );
+
+      expect(result?.values.referenceImages).toEqual(currentReferenceImages);
+      expect(result?.fields).not.toContain('referenceImages');
+    });
+
+    it('keeps the current references for a model that takes none', () => {
+      const zImageModel: MainModelConfig = { base: 'z-image', key: 'z-model', name: 'Z-Image', type: 'main' };
+      const result = recall(
+        {
+          app_version: '7.0.0',
+          generation_mode: 'z_image_txt2img',
+          model: { key: zImageModel.key },
+          positive_prompt: 'no references',
+        },
+        { referenceImages: currentReferenceImages },
+        [sdxlModel, zImageModel]
+      );
+
+      expect(result?.values.model.key).toBe(zImageModel.key);
+      expect(result?.values.referenceImages.map((reference) => reference.id)).toEqual(['current-reference']);
+      expect(result?.fields).not.toContain('referenceImages');
+    });
+
+    it('leaves the current references for a v4.2 record that kept its IP-Adapters in control layers', () => {
+      const result = recall(
+        {
+          app_version: '6.0.0',
+          control_layers: { layers: [{ type: 'ip_adapter_layer' }], version: 2 },
+          generation_mode: 'txt2img',
+          model: { key: sdxlModel.key },
+          positive_prompt: 'v4.2',
+        },
+        { referenceImages: currentReferenceImages },
+        [sdxlModel]
+      );
+
+      expect(result?.values.referenceImages).toEqual(currentReferenceImages);
+      expect(result?.fields).not.toContain('referenceImages');
+    });
+
+    it('leaves the current references on a v5 record, which may have dropped the ones it used', () => {
+      // v5 Canvas-staged images saved to the Gallery lost `canvas_v2_metadata`, and their references with it.
+      const result = recall(
+        {
+          app_version: '5.15.0',
+          generation_mode: 'sdxl_txt2img',
+          model: { key: sdxlModel.key },
+          positive_prompt: 'v5',
+        },
+        { referenceImages: currentReferenceImages },
+        [sdxlModel]
+      );
+
+      expect(result?.values.referenceImages).toEqual(currentReferenceImages);
+      expect(result?.fields).not.toContain('referenceImages');
+    });
+
+    it('leaves the current references when the record names no recallable model', () => {
+      const result = recall(
+        {
+          app_version: '7.0.0',
+          generation_mode: 'txt2img',
+          model: { key: 'not-installed' },
+          positive_prompt: 'silent',
+        },
         { referenceImages: currentReferenceImages },
         [sdxlModel]
       );
@@ -2748,18 +1656,7 @@ describe('legacy records', () => {
   });
 
   describe('model identity', () => {
-    const reinstalled: MainModelConfig = { ...sdxlModel, hash: 'blake3:sdxl', key: 'sdxl-reinstalled' };
     const recorded = { base: 'sdxl', hash: 'blake3:sdxl', key: 'sdxl-old-key', name: 'SDXL', type: 'main' };
-
-    it('resolves a reinstalled main model by its recorded hash', () => {
-      const result = recall({ model: recorded, positive_prompt: 'old image' }, { model: sd1Model }, [
-        sd1Model,
-        reinstalled,
-      ]);
-
-      expect(result?.values.model.key).toBe(reinstalled.key);
-      expect(result?.fields).toContain('model');
-    });
 
     it('does not let a recorded hash fall back to a same-named model', () => {
       const sameName: MainModelConfig = { ...sdxlModel, hash: 'blake3:other', key: 'sdxl-other' };
@@ -2767,28 +1664,6 @@ describe('legacy records', () => {
         sd1Model,
         sameName,
       ]);
-
-      expect(result?.values.model.key).toBe(sd1Model.key);
-      expect(result?.fields).not.toContain('model');
-    });
-
-    it('resolves a pre-identifier record by model name and base', () => {
-      const result = recall(
-        { model: { base_model: 'sdxl', model_name: 'SDXL' }, positive_prompt: 'very old image' },
-        { model: sd1Model },
-        [sd1Model, sdxlModel]
-      );
-
-      expect(result?.values.model.key).toBe(sdxlModel.key);
-    });
-
-    it('skips a name-and-base record that matches more than one installed model', () => {
-      const twin: MainModelConfig = { ...sdxlModel, key: 'sdxl-twin' };
-      const result = recall(
-        { model: { base: 'sdxl', name: 'SDXL', type: 'main' }, positive_prompt: 'ambiguous' },
-        { model: sd1Model },
-        [sd1Model, sdxlModel, twin]
-      );
 
       expect(result?.values.model.key).toBe(sd1Model.key);
       expect(result?.fields).not.toContain('model');
@@ -2818,6 +1693,167 @@ describe('legacy records', () => {
       expect(result?.values.t5EncoderModel?.key).toBe(t5.key);
       expect(result?.values.vae?.key).toBe(vae.key);
       expect(result?.fields).toEqual(expect.arrayContaining(['components', 'vae']));
+    });
+
+    describe("the recalled model's default components", () => {
+      const defaultT5: ComponentModelConfig = {
+        base: 'any',
+        key: 't5-default',
+        name: 'Default T5',
+        type: 't5_encoder',
+      };
+      const recordedT5: ComponentModelConfig = {
+        base: 'any',
+        hash: 'blake3:recorded',
+        key: 't5-recorded',
+        name: 'Recorded T5',
+        type: 't5_encoder',
+      };
+      const defaultClip: ComponentModelConfig = {
+        base: 'any',
+        key: 'clip-default',
+        name: 'Default CLIP',
+        type: 'clip_embed',
+        variant: 'large',
+      };
+      const withDefaults: MainModelConfig = {
+        ...fluxModel,
+        default_settings: { components: { clip_embed_model: defaultClip.key, t5_encoder: defaultT5.key } },
+        key: 'flux-with-defaults',
+      };
+      const installed = [withDefaults, defaultT5, recordedT5, defaultClip];
+
+      it('fills the slots the image recorded nothing for, and lets a recorded component win', () => {
+        const result = recall(
+          { model: { key: withDefaults.key }, t5_encoder: { ...recordedT5 } },
+          { model: sdxlModel, modelKey: sdxlModel.key },
+          [sdxlModel, withDefaults],
+          installed
+        );
+
+        expect(result?.values.t5EncoderModel?.key).toBe(recordedT5.key);
+        expect(result?.values.clipEmbedModel?.key).toBe(defaultClip.key);
+      });
+
+      it('replaces a current selection that fits when the image recorded nothing for the slot, like Reset', () => {
+        const result = recall(
+          { model: { key: withDefaults.key } },
+          { model: withDefaults, modelKey: withDefaults.key, t5EncoderModel: recordedT5 },
+          [sdxlModel, withDefaults],
+          installed
+        );
+
+        expect(result?.values.t5EncoderModel?.key).toBe(defaultT5.key);
+      });
+
+      it('lets a component the image recorded as empty clear the default', () => {
+        const result = recall(
+          { model: { key: withDefaults.key }, t5_encoder: null },
+          { model: sdxlModel, modelKey: sdxlModel.key },
+          [sdxlModel, withDefaults],
+          installed
+        );
+
+        expect(result?.values.t5EncoderModel).toBeNull();
+        expect(result?.values.clipEmbedModel?.key).toBe(defaultClip.key);
+      });
+
+      describe('on a generation record, which records what ran', () => {
+        const q21: MainModelConfig = {
+          base: 'qwen-image-2-1',
+          default_settings: { components: { qwen3_vl_encoder: 'q21-gguf-encoder' }, vae: 'q21-vae' },
+          format: 'diffusers',
+          key: 'q21-main',
+          name: 'Qwen-Image-2.1',
+          type: 'main',
+          variant: 'qwen_image_21_base',
+        };
+        const ggufEncoder: ComponentModelConfig = {
+          base: 'any',
+          format: 'gguf_quantized',
+          key: 'q21-gguf-encoder',
+          name: 'GGUF encoder',
+          type: 'qwen3_vl_encoder',
+          variant: 'qwen3_vl_8b',
+        };
+        const otherEncoder: ComponentModelConfig = {
+          ...ggufEncoder,
+          format: 'checkpoint',
+          key: 'q21-other-encoder',
+          name: 'Other encoder',
+        };
+        const vae: VaeModelConfig = { base: 'qwen-image-2-1', key: 'q21-vae', name: 'Q21 VAE', type: 'vae' };
+        const recallQ21 = (metadata: Record<string, unknown>, overrides: Partial<GenerateWidgetValues> = {}) =>
+          recall(
+            { model: { key: q21.key }, ...metadata },
+            { model: sdxlModel, modelKey: sdxlModel.key, ...overrides },
+            [sdxlModel, q21],
+            [q21, ggufEncoder, otherEncoder],
+            [vae]
+          );
+
+        it('applies no saved default component, and an unnamed slot keeps the current pick', () => {
+          const result = recallQ21({ generation_mode: 'txt2img' }, { qwen3VLEncoderModel: otherEncoder });
+          const empty = recallQ21({ generation_mode: 'txt2img' });
+
+          expect(result?.values.qwen3VLEncoderModel?.key).toBe(otherEncoder.key);
+          expect(empty?.values.qwen3VLEncoderModel).toBeNull();
+        });
+
+        it('still restores what the record names', () => {
+          const result = recallQ21({ generation_mode: 'txt2img', qwen3_vl_encoder: { ...ggufEncoder } });
+
+          expect(result?.values.qwen3VLEncoderModel?.key).toBe(ggufEncoder.key);
+        });
+
+        it('fills the defaults for a record that is no generation record, which says nothing of components', () => {
+          const result = recallQ21({});
+
+          expect(result?.values.qwen3VLEncoderModel?.key).toBe(ggufEncoder.key);
+          expect(result?.values.vae?.key).toBe(vae.key);
+        });
+      });
+
+      it('keeps the current VAE when the image clears the component source whose bundled VAE the default took', () => {
+        const pipeline: MainModelConfig = {
+          base: 'z-image',
+          format: 'diffusers',
+          key: 'z-pipeline',
+          name: 'Z-Image pipeline',
+          type: 'main',
+        };
+        const zGguf: MainModelConfig = {
+          base: 'z-image',
+          default_settings: { components: { component_source: pipeline.key }, vae: 'default' },
+          format: 'gguf_quantized',
+          key: 'z-gguf',
+          name: 'Z-Image GGUF',
+          type: 'main',
+        };
+        const vae: VaeModelConfig = { base: 'flux', key: 'z-vae', name: 'FLUX VAE', type: 'vae' };
+        const result = recall(
+          { model: { key: zGguf.key }, qwen3_source: null },
+          { model: sdxlModel, modelKey: sdxlModel.key, vae },
+          [sdxlModel, zGguf],
+          [zGguf, pipeline],
+          [vae]
+        );
+
+        expect(result?.values.componentSourceModel).toBeNull();
+        expect(result?.values.vae).toEqual(vae);
+      });
+
+      it('fills every slot of an image that recorded none', () => {
+        const result = recall(
+          { model: { key: withDefaults.key } },
+          { model: sdxlModel, modelKey: sdxlModel.key },
+          [sdxlModel, withDefaults],
+          installed
+        );
+
+        expect(result?.values.t5EncoderModel?.key).toBe(defaultT5.key);
+        expect(result?.values.clipEmbedModel?.key).toBe(defaultClip.key);
+      });
     });
 
     describe('reference-image adapters', () => {
@@ -2867,10 +1903,6 @@ describe('legacy records', () => {
           model: { key: adapter.key },
         });
       });
-
-      it('leaves the adapter unset when the name matches more than one installed adapter', () => {
-        expect(recallAdapter([adapter, { ...adapter, key: 'adapter-twin' }])).toMatchObject({ model: null });
-      });
     });
   });
 });
@@ -2886,7 +1918,14 @@ describe('legacy family metadata parity', () => {
     };
     const recall = (metadata: unknown) =>
       buildImageRecallSettings({
-        currentValues: createValues({ model, modelKey: model.key, ideogram4Steps: 70, ideogram4Mu: 3 }),
+        mayBeWorkflowRun: false,
+        currentValues: createValues({
+          model,
+          modelKey: model.key,
+          ideogram4Steps: 70,
+          ideogram4GuidanceScale: 6,
+          ideogram4Mu: 3,
+        }),
         image,
         kind: 'all',
         metadata,
@@ -2912,7 +1951,9 @@ describe('legacy family metadata parity', () => {
     expect(
       recall({ model, ideogram4_steps: null, ideogram4_guidance_scale: null, ideogram4_mu: null })?.values
     ).toMatchObject({ ideogram4Steps: null, ideogram4GuidanceScale: null, ideogram4Mu: null });
-    expect(recall({ model, generation_mode: 'ideogram4_txt2img' })?.values).toMatchObject({
+    expect(recall({ model, generation_mode: 'ideogram4_txt2img', steps: 49, cfg_scale: 1.5 })?.values).toMatchObject({
+      steps: 49,
+      cfgScale: 1.5,
       ideogram4Steps: null,
       ideogram4GuidanceScale: null,
       ideogram4Mu: null,
@@ -2922,46 +1963,7 @@ describe('legacy family metadata parity', () => {
       ideogram4Mu: 3,
     });
   });
-
-  it('restores legacy Wan VAE and low-noise guidance without applying them to another family', () => {
-    const model: MainModelConfig = { base: 'wan', key: 'wan', name: 'Wan', type: 'main', format: 'diffusers' };
-    const vae: VaeModelConfig = { base: 'wan', key: 'wan-vae', name: 'Wan VAE', type: 'vae', latent_channels: 16 };
-    const result = buildImageRecallSettings({
-      currentValues: createValues({ model, modelKey: model.key }),
-      image,
-      kind: 'remix',
-      metadata: { model, wan_vae_model: vae, wan_guidance_scale_low_noise: 23.5 },
-      models: [model, vae],
-      supportedModels: [model],
-      vaeModels: [vae],
-    });
-    expect(result?.values).toMatchObject({ vae, wanGuidanceScaleLowNoise: 23.5 });
-  });
 });
-
-it.each(['controlnets', 't2iAdapters', 'ipAdapters'] as const)(
-  'enables All/Remix for standalone name-only %s before asset hydration',
-  (key) => {
-    const adapter = {
-      ip_adapter_model: { key: 'ip', name: 'IP', base: 'sdxl', type: 'ip_adapter' },
-      image: { image_name: 'portrait.png' },
-      weight: 0.5,
-      clip_vision_model: 'ViT-H',
-      method: 'full',
-      begin_step_percent: 0,
-      end_step_percent: 1,
-    };
-    const capabilities = getImageRecallCapabilities({
-      currentValues: createValues(),
-      image,
-      metadata: { [key]: [adapter] },
-      models: [sdxlModel],
-      supportedModels: [sdxlModel],
-      vaeModels: [],
-    });
-    expect(capabilities).toMatchObject({ all: true, remix: true });
-  }
-);
 
 it.each(['array', 'entities'] as const)(
   'restores historical Canvas referenceImages %s through Generate recall',
@@ -2981,6 +1983,7 @@ it.each(['array', 'entities'] as const)(
       },
     };
     const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
       currentValues: createValues(),
       image,
       kind: 'all',
@@ -3032,11 +2035,16 @@ it.each([false, true])('keeps modern references authoritative over v4 aliases (e
     vaeModels: [],
   };
   const result = buildImageRecallSettings({
+    mayBeWorkflowRun: false,
     ...input,
     metadata: { ref_images: empty ? [] : [modern], ipAdapters: [legacy] },
   });
   expect(result?.values.referenceImages.map(({ id }) => id)).toEqual(empty ? [] : ['modern']);
-  const legacyResult = buildImageRecallSettings({ ...input, metadata: { ipAdapters: [legacy] } });
+  const legacyResult = buildImageRecallSettings({
+    mayBeWorkflowRun: false,
+    ...input,
+    metadata: { ipAdapters: [legacy] },
+  });
   expect(legacyResult?.values.referenceImages).toEqual([
     expect.objectContaining({
       config: expect.objectContaining({
@@ -3051,95 +2059,1104 @@ it.each([false, true])('keeps modern references authoritative over v4 aliases (e
   ]);
 });
 
-it('preserves a valid zero-width legacy IP step window instead of inventing a wider schedule', () => {
-  const adapter = { base: 'sdxl', key: 'ip', name: 'IP', type: 'ip_adapter' } as ComponentModelConfig;
-  const result = buildImageRecallSettings({
-    currentValues: createValues(),
-    image,
-    kind: 'all',
-    metadata: {
-      ipAdapters: [
-        {
-          ip_adapter_model: adapter,
-          image: { image_name: 'portrait.png', width: 100, height: 100 },
-          weight: -0.5,
-          clip_vision_model: 'ViT-H',
-          method: 'full',
-          begin_step_percent: 0.2,
-          end_step_percent: 0.2,
-        },
-      ],
-    },
-    models: [sdxlModel, adapter],
-    supportedModels: [sdxlModel],
-    vaeModels: [],
+describe('CFG scale schedule recall', () => {
+  it('recalls the initial step value from a valid CFG schedule array', () => {
+    const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
+      currentValues: createValues({ cfgScale: 7 }),
+      image,
+      kind: 'all',
+      metadata: { cfg_scale: [6.5, 4.5, 2.5], model: sdxlModel },
+      models: [sdxlModel],
+      supportedModels: [sdxlModel],
+      vaeModels: [],
+    });
+
+    expect(result?.fields).toContain('cfg');
+    expect(result?.values.cfgScale).toBe(6.5);
   });
-  expect(result?.values.referenceImages[0]?.config).toMatchObject({
-    model: adapter,
-    weight: -0.5,
-    beginEndStepPct: [0.2, 0.2],
+
+  it('recalls the initial step value from a valid guidance schedule array for distilled-guidance models', () => {
+    const fluxModel: MainModelConfig = { base: 'flux', key: 'flux-model', name: 'FLUX', type: 'main' };
+    const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
+      currentValues: createValues({ cfgScale: 3.5, model: fluxModel, modelKey: fluxModel.key }),
+      image,
+      kind: 'all',
+      metadata: { guidance: [4.2, 3.0], model: fluxModel },
+      models: [fluxModel],
+      supportedModels: [fluxModel],
+      vaeModels: [],
+    });
+
+    expect(result?.fields).toContain('cfg');
+    expect(result?.values.cfgScale).toBe(4.2);
+  });
+
+  it.each<[unknown[]]>([[[]], [[6.5, 'bad']], [[6.5, Number.NaN]], [[0.5, 6]]])(
+    'ignores invalid or below-minimum CFG schedule array %j without overwriting cfgScale',
+    (cfgScale) => {
+      const result = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: createValues({ cfgScale: 7 }),
+        image,
+        kind: 'all',
+        metadata: { cfg_scale: cfgScale, model: sdxlModel, positive_prompt: 'keep recall active' },
+        models: [sdxlModel],
+        supportedModels: [sdxlModel],
+        vaeModels: [],
+      });
+
+      expect(result?.fields).not.toContain('cfg');
+      expect(result?.values.cfgScale).toBe(7);
+    }
+  );
+});
+
+describe('Wan LoRA expert target recall', () => {
+  const wanMain: MainModelConfig = {
+    base: 'wan',
+    format: 'diffusers',
+    key: 'wan-main',
+    name: 'Wan A14B',
+    type: 'main',
+    variant: 't2v_a14b',
+  };
+  const wanLoraHigh: LoraModelConfig = {
+    base: 'wan',
+    key: 'wan-high',
+    name: 'Wan High',
+    type: 'lora',
+    variant: 'a14b',
+  };
+  const wanLoraLow: LoraModelConfig = { base: 'wan', key: 'wan-low', name: 'Wan Low', type: 'lora', variant: 'a14b' };
+  const wanLoraDual: LoraModelConfig = {
+    base: 'wan',
+    key: 'wan-dual',
+    name: 'Wan Dual',
+    type: 'lora',
+    variant: 'a14b',
+  };
+
+  it('preserves target and low_noise_weight and folds dual high/low entries for the same LoRA', () => {
+    const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
+      currentValues: createValues({ model: wanMain, modelKey: wanMain.key }),
+      image,
+      kind: 'all',
+      metadata: {
+        generation_mode: 'wan_txt2img',
+        loras: [
+          { model: wanLoraHigh, target: 'high', weight: 0.9 },
+          { model: wanLoraLow, target: 'low', weight: 0.6 },
+          { low_noise_weight: 0.35, model: wanLoraDual, target: 'both', weight: 0.85 },
+        ],
+        model: wanMain,
+      },
+      models: [wanMain, wanLoraHigh, wanLoraLow, wanLoraDual],
+      supportedModels: [wanMain],
+      vaeModels: [],
+    });
+
+    expect(result?.fields).toContain('loras');
+    expect(result?.values.loras).toEqual([
+      { isEnabled: true, model: wanLoraHigh, target: 'high', weight: 0.9 },
+      { isEnabled: true, model: wanLoraLow, target: 'low', weight: 0.6 },
+      { isEnabled: true, lowNoiseWeight: 0.35, model: wanLoraDual, target: 'both', weight: 0.85 },
+    ]);
+
+    const folded = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
+      currentValues: createValues({ model: wanMain, modelKey: wanMain.key }),
+      image,
+      kind: 'all',
+      metadata: {
+        generation_mode: 'wan_txt2img',
+        loras: [
+          { model: wanLoraDual, target: 'low', weight: 0.4 },
+          { model: wanLoraDual, target: 'high', weight: 0.8 },
+        ],
+        model: wanMain,
+      },
+      models: [wanMain, wanLoraDual],
+      supportedModels: [wanMain],
+      vaeModels: [],
+    });
+
+    expect(folded?.skipped).toEqual([]);
+    expect(folded?.values.loras).toEqual([
+      { isEnabled: true, lowNoiseWeight: 0.4, model: wanLoraDual, target: 'both', weight: 0.8 },
+    ]);
   });
 });
 
-it.each(['array', 'entities'] as const)(
-  'reports refused historical %s references after fallback selection, preserving existing references',
-  (shape) => {
-    const adapter = { base: 'sdxl', key: 'ip', name: 'IP', type: 'ip_adapter' } as ComponentModelConfig;
-    const current = normalizeReferenceImages([
-      {
-        id: 'current',
-        config: {
-          type: 'ip_adapter',
-          model: adapter,
-          image: { image_name: 'current.png', width: 100, height: 100 },
-          weight: 0.5,
-        },
-      },
-    ]);
-    const reference = { id: 'old', ipAdapter: { type: 'ip_adapter', image: null } };
-    const metadata = {
-      positive_prompt: 'still recallable',
-      canvas_v2_metadata: {
-        rasterLayers: [],
-        controlLayers: [],
-        inpaintMasks: [],
-        regionalGuidance: [],
-        referenceImages: shape === 'array' ? [reference] : { entities: [reference] },
-      },
-    };
+describe('a record of VAE settings only', () => {
+  it.each([
+    [{ vae_precision: 'fp16' }, { vaePrecision: 'fp16' }],
+    [{ color_compensation: true }, { colorCompensation: true }],
+  ] as const)('enables recall actions for the VAE-only record %j, which recall applies', (metadata, restored) => {
     const input = {
-      currentValues: createValues({ referenceImages: current }),
+      currentValues: createValues({ model: sdxlModel, modelKey: sdxlModel.key }),
       image,
-      kind: 'all' as const,
-      models: [sdxlModel, adapter],
-      supportedModels: [sdxlModel],
+      metadata,
+      models: [],
+      supportedModels: [],
       vaeModels: [],
     };
-    expect(readMetadataReferenceImages(metadata)).toEqual({ images: null, names: [], partial: true });
-    const refused = buildImageRecallSettings({ ...input, metadata });
-    expect(refused?.values.referenceImages).toEqual(current);
-    expect(refused?.fields).not.toContain('referenceImages');
-    const fallback = {
-      ip_adapter_model: adapter,
-      image: { image_name: 'fallback.png', width: 100, height: 100 },
-      weight: 0.4,
-      clip_vision_model: 'ViT-H',
-      method: 'full',
-      begin_step_percent: 0,
-      end_step_percent: 1,
-    };
-    const recovered = { ...metadata, ipAdapters: [fallback] };
-    expect(readMetadataReferenceImages(recovered).partial).toBe(false);
-    expect(
-      buildImageRecallSettings({ ...input, metadata: recovered })?.values.referenceImages[0]?.config.image
-    ).toEqual({ original: { image: fallback.image } });
-    expect(readMetadataReferenceImages({ ...recovered, ref_images: [] })).toEqual({
-      images: [],
-      names: [],
-      partial: false,
+    const capabilities = getImageRecallCapabilities(input);
+
+    expect(capabilities).toMatchObject({ all: true, remix: true });
+    expect(buildImageRecallSettings({ mayBeWorkflowRun: false, ...input, kind: 'all' })?.values).toMatchObject(
+      restored
+    );
+  });
+});
+
+describe('Diffusers main that records itself as its component source', () => {
+  const projectSettings = { useCpuNoise: true, useNsfwChecker: false, useWatermark: false };
+  const sourceOf = (graph: { nodes: Record<string, Record<string, unknown>> }, field: string) => {
+    const metadata = Object.values(graph.nodes).find((node) => node.type === 'core_metadata');
+
+    return (metadata![field] as { key: string }).key;
+  };
+
+  it.each([['z-image', 'qwen3_source']] as const)(
+    'recalls a %s record onto a panel holding another source without keeping it',
+    (base, key) => {
+      const { model, settings } = satisfiedSettingsFor(base, {
+        label: 'diffusers',
+        overrides: { format: 'diffusers' },
+      });
+      const original = compileGenerateGraph(
+        { ...settings, componentSourceModel: null },
+        model,
+        'gallery',
+        projectSettings
+      );
+      const other = { ...model, key: `other-${base}-source`, name: 'Other source' } as MainModelConfig;
+      const result = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: createValues({ ...settings, componentSourceModel: other }),
+        image,
+        kind: 'all',
+        metadata: Object.values(original.backendGraph.nodes).find((node) => node.type === 'core_metadata'),
+        models: [model, other],
+        supportedModels: [model],
+        vaeModels: [],
+      });
+      const recalled = compileGenerateGraph(result!.values, result!.values.model, 'gallery', projectSettings);
+
+      expect(sourceOf(original.backendGraph, key)).toBe(model.key);
+      expect(result?.values.componentSourceModel).toBeNull();
+      expect(sourceOf(recalled.backendGraph, key)).toBe(model.key);
+    }
+  );
+});
+
+// Their loaders read a source only beside a main that bundles no components, so a source left in the panel must
+// reach neither the loader nor the record, or Image Details would name a model that did not run.
+describe('Diffusers main beside a component source its loader never reads', () => {
+  const projectSettings = { useCpuNoise: true, useNsfwChecker: false, useWatermark: false };
+  const SOURCE_FIELDS = ['component_source', 'mistral_source_model', 'qwen3_source_model'];
+  const RECORD_KEYS = ['qwen_image_component_source', 'wan_component_source', 'mistral_source', 'qwen3_source'];
+
+  it.each([
+    ['qwen-image', {}],
+    ['wan', {}],
+    ['flux2', { variant: 'klein_4b' }],
+    ['flux2', { variant: 'dev' }],
+  ] as const)('sends and records no source for a %s %j main', (base, variant) => {
+    const shape = { label: 'diffusers', overrides: { format: 'diffusers', ...variant } };
+    const { model, settings } = satisfiedSettingsFor(base, shape);
+    const source = { ...model, key: `${base}-panel-source`, name: 'Panel source' } as MainModelConfig;
+    const { backendGraph } = compileGenerateGraph(
+      { ...settings, componentSourceModel: source },
+      model,
+      'gallery',
+      projectSettings
+    );
+    const loader = backendGraph.nodes.model_loader!;
+    const metadata = Object.values(backendGraph.nodes).find((node) => node.type === 'core_metadata')!;
+
+    expect(SOURCE_FIELDS.filter((field) => loader[field] !== undefined)).toEqual([]);
+    expect(RECORD_KEYS.filter((key) => key in metadata)).toEqual([]);
+  });
+
+  it('still sends and records the source of a single-file main, whose loader reads it', () => {
+    const { model, settings } = satisfiedSettingsFor('wan', { label: 'gguf', overrides: { format: 'gguf_quantized' } });
+    const source = { ...model, format: 'diffusers', key: 'wan-source', name: 'Source' } as MainModelConfig;
+    const { backendGraph } = compileGenerateGraph(
+      { ...settings, componentSourceModel: source },
+      model,
+      'gallery',
+      projectSettings
+    );
+    const metadata = Object.values(backendGraph.nodes).find((node) => node.type === 'core_metadata')!;
+
+    expect(backendGraph.nodes.model_loader!.component_source).toMatchObject({ key: source.key });
+    expect(metadata.wan_component_source).toMatchObject({ key: source.key });
+  });
+});
+
+describe('Diffusers main that supplied its own VAE', () => {
+  const projectSettings = { useCpuNoise: true, useNsfwChecker: false, useWatermark: false };
+  const coreMetadata = (graph: { nodes: Record<string, Record<string, unknown>> }) =>
+    Object.values(graph.nodes).find((node) => node.type === 'core_metadata')!;
+
+  // What each family's loader takes from a bundled Diffusers main when no standalone model is picked. Written out by
+  // hand from the loaders; the record leaves these slots out, so a recall must not let a panel pick take them over.
+  const BUNDLED_CASES = [
+    ['z-image', {}, ['qwen3EncoderModel', 'vae']],
+    ['qwen-image', {}, ['qwenVLEncoderModel', 'vae']],
+    ['wan', {}, ['wanT5EncoderModel', 'vae']],
+    ['flux2', { variant: 'klein_4b' }, ['qwen3EncoderModel', 'vae']],
+    ['flux2', { variant: 'dev' }, ['mistralEncoderModel', 'vae']],
+    ['krea-2', {}, ['qwen3VLEncoderModel', 'vae']],
+    ['flux3', {}, ['qwen3VLEncoderModel', 'vae']],
+    ['moss-image', {}, ['qwen35EncoderModel', 'vae']],
+    ['qwen-image-2-1', {}, ['qwen3VLEncoderModel', 'vae']],
+    ['ernie-image', {}, ['mistralEncoderModel', 'vae']],
+    ['ideogram-4', {}, ['ideogram4UnconditionalModel', 'qwen3VLEncoderModel', 'vae']],
+  ] as const;
+
+  it.each(BUNDLED_CASES)(
+    'clears the standalone components a panel holds when a %s record left out what its bundled main supplied',
+    (base, variant, cleared) => {
+      const shape = { label: 'diffusers', overrides: { format: 'diffusers', ...variant } };
+      const { model, settings } = satisfiedSettingsFor(base, shape);
+      const { settings: filled } = fullyFilledSettingsFor(base, shape);
+      const recorded = {
+        ...settings,
+        componentSourceModel: null,
+        ...Object.fromEntries(cleared.map((key) => [key, null])),
+      };
+      const original = compileGenerateGraph(recorded, model, 'gallery', projectSettings);
+      const panel = { ...filled, componentSourceModel: null };
+      const picks = cleared.filter((key) => panel[key]);
+      const result = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: createValues(panel),
+        image,
+        kind: 'all',
+        metadata: coreMetadata(original.backendGraph),
+        ...recallCatalogFor(model, panel),
+      });
+
+      expect(picks).toEqual(cleared);
+      for (const key of cleared) {
+        expect(result?.values[key], key).toBeNull();
+      }
+    }
+  );
+
+  it.each([
+    ['z-image', 'flux', null],
+    ['qwen-image', 'qwen-image', null],
+    ['wan', 'wan', 16],
+  ] as const)('drops the panel VAE when a %s record names no VAE', (base, vaeBase, latentChannels) => {
+    const { model, settings } = satisfiedSettingsFor(base, { label: 'diffusers', overrides: { format: 'diffusers' } });
+    const original = compileGenerateGraph(
+      { ...settings, componentSourceModel: null, vae: null },
+      model,
+      'gallery',
+      projectSettings
+    );
+    const panelVae = {
+      base: vaeBase,
+      key: `panel-${base}-vae`,
+      name: 'Panel VAE',
+      type: 'vae',
+      latent_channels: latentChannels,
+    } as VaeModelConfig;
+    const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
+      currentValues: createValues({ ...settings, componentSourceModel: null, vae: panelVae }),
+      image,
+      kind: 'all',
+      metadata: coreMetadata(original.backendGraph),
+      models: [model],
+      supportedModels: [model],
+      vaeModels: [panelVae],
     });
-    expect(
-      buildImageRecallSettings({ ...input, metadata: { ...recovered, ref_images: [] } })?.values.referenceImages
-    ).toEqual([]);
-  }
-);
+    const recalled = compileGenerateGraph(result!.values, result!.values.model, 'gallery', projectSettings);
+
+    expect(coreMetadata(original.backendGraph)).not.toHaveProperty('vae');
+    expect(result?.values.vae).toBeNull();
+    expect(coreMetadata(recalled.backendGraph)).not.toHaveProperty('vae');
+  });
+});
+
+describe('FLUX.2 dev record whose standalone encoder is no longer installed', () => {
+  it('keeps the recorded VAE source beside the panel encoder that replaces it, and drops the panel VAE', () => {
+    const { model, otherModels, settings } = flux2DevSourceRecallCase();
+    const vaeSource = { ...settings.componentSourceModel!, key: 'flux2-klein-vae-source', variant: 'klein_9b' };
+    const recorded = { ...settings, componentSourceModel: vaeSource };
+    const metadata = Object.values(
+      compileGenerateGraph(recorded, model, 'gallery', {
+        useCpuNoise: true,
+        useNsfwChecker: false,
+        useWatermark: false,
+      }).backendGraph.nodes
+    ).find((node) => node.type === 'core_metadata');
+    const panelEncoder = { ...settings.mistralEncoderModel!, key: 'panel-mistral', name: 'Panel Mistral' };
+    const panelVae: VaeModelConfig = { base: 'flux2', key: 'panel-vae', name: 'Panel VAE', type: 'vae' };
+    const installed = [...otherModels, ...recallCatalogFor(model, recorded).models].filter(
+      (candidate) => candidate.key !== settings.mistralEncoderModel!.key
+    );
+    const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
+      currentValues: createValues({
+        ...recorded,
+        componentSourceModel: null,
+        mistralEncoderModel: panelEncoder,
+        vae: panelVae,
+      }),
+      image,
+      kind: 'all',
+      metadata,
+      models: [...installed, panelEncoder],
+      supportedModels: [model],
+      vaeModels: [panelVae],
+    });
+
+    expect(metadata).not.toHaveProperty('vae');
+    expect(result?.values.mistralEncoderModel?.key).toBe('panel-mistral');
+    expect(result?.values.componentSourceModel?.key).toBe(vaeSource.key);
+    expect(result?.values.vae).toBeNull();
+  });
+});
+
+describe('FLUX.2 dev record recalled over a panel encoder of another family', () => {
+  it('does not let an encoder the model rejects decide that the recorded source supplies the VAE', () => {
+    const { model, otherModels, settings } = flux2DevSourceRecallCase();
+    const vaeSource = { ...settings.componentSourceModel!, key: 'flux2-klein-vae-source', variant: 'klein_9b' };
+    const recorded = { ...settings, componentSourceModel: vaeSource };
+    const metadata = Object.values(
+      compileGenerateGraph(recorded, model, 'gallery', {
+        useCpuNoise: true,
+        useNsfwChecker: false,
+        useWatermark: false,
+      }).backendGraph.nodes
+    ).find((node) => node.type === 'core_metadata');
+    const foreignEncoder = { ...settings.mistralEncoderModel!, key: 'sdxl-clip', base: 'sdxl', type: 'clip_embed' };
+    const panelVae: VaeModelConfig = { base: 'flux2', key: 'panel-vae', name: 'Panel VAE', type: 'vae' };
+    const installed = [...otherModels, ...recallCatalogFor(model, recorded).models].filter(
+      (candidate) => candidate.key !== settings.mistralEncoderModel!.key
+    );
+    const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
+      currentValues: createValues({
+        ...recorded,
+        componentSourceModel: null,
+        mistralEncoderModel: foreignEncoder as typeof settings.mistralEncoderModel,
+        vae: panelVae,
+      }),
+      image,
+      kind: 'all',
+      metadata,
+      models: installed,
+      supportedModels: [model],
+      vaeModels: [panelVae],
+    });
+
+    expect(result?.values.mistralEncoderModel).toBeNull();
+    expect(result?.values.vae?.key).toBe('panel-vae');
+  });
+});
+
+describe('FLUX.2 dev record whose source supplies only the VAE', () => {
+  it('restores the recorded source beside the recorded standalone encoder, ahead of another pipeline', () => {
+    const { model, otherModels, settings } = flux2DevSourceRecallCase();
+    // A Klein pipeline gives a dev model its VAE but not its encoder, so the Mistral encoder stays standalone.
+    const vaeSource = { ...settings.componentSourceModel!, key: 'flux2-klein-vae-source', variant: 'klein_9b' };
+    const recorded = { ...settings, componentSourceModel: vaeSource };
+    const record = compileGenerateGraph(recorded, model, 'gallery', {
+      useCpuNoise: true,
+      useNsfwChecker: false,
+      useWatermark: false,
+    }).backendGraph.nodes;
+    const catalog = recallCatalogFor(model, recorded);
+    const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
+      currentValues: createValues({ ...recorded, componentSourceModel: null, mistralEncoderModel: null }),
+      image,
+      kind: 'all',
+      metadata: Object.values(record).find((node) => node.type === 'core_metadata'),
+      models: [...otherModels, ...catalog.models],
+      supportedModels: [model],
+      vaeModels: [],
+    });
+
+    expect(result?.values.mistralEncoderModel?.key).toBe(settings.mistralEncoderModel?.key);
+    expect(result?.values.componentSourceModel?.key).toBe(vaeSource.key);
+  });
+});
+
+describe('FLUX.2 dev record whose source supplies the encoder and the VAE', () => {
+  it('clears the standalone encoder and VAE a panel holds, so the recorded source supplies them again', () => {
+    const { model, otherModels, settings } = flux2DevSourceRecallCase();
+    const standaloneVae: VaeModelConfig = {
+      base: 'flux2',
+      key: 'flux2-standalone-vae',
+      name: 'FLUX.2 VAE',
+      type: 'vae',
+    };
+    const recorded = { ...settings, mistralEncoderModel: null, vae: null };
+    const record = compileGenerateGraph(recorded, model, 'gallery', {
+      useCpuNoise: true,
+      useNsfwChecker: false,
+      useWatermark: false,
+    }).backendGraph.nodes;
+    const metadata = Object.values(record).find((node) => node.type === 'core_metadata');
+    const catalog = recallCatalogFor(model, recorded);
+    const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
+      currentValues: createValues({
+        ...recorded,
+        mistralEncoderModel: settings.mistralEncoderModel,
+        vae: standaloneVae,
+      }),
+      image,
+      kind: 'all',
+      metadata,
+      models: [...otherModels, ...catalog.models, settings.mistralEncoderModel!],
+      supportedModels: [model],
+      vaeModels: [standaloneVae],
+    });
+
+    expect(metadata).toMatchObject({ mistral_source: { key: settings.componentSourceModel!.key } });
+    expect(metadata).not.toHaveProperty('mistral_encoder');
+    expect(metadata).not.toHaveProperty('vae');
+    expect(result?.values.componentSourceModel?.key).toBe(settings.componentSourceModel!.key);
+    expect(result?.values.mistralEncoderModel).toBeNull();
+    expect(result?.values.vae).toBeNull();
+  });
+});
+
+describe('FLUX.2 dev record naming a source and a standalone component that is not installed', () => {
+  const setup = (recordedVae: VaeModelConfig | null) => {
+    const { model, otherModels, settings } = flux2DevSourceRecallCase();
+    const recorded = { ...settings, vae: recordedVae };
+    const record = compileGenerateGraph(recorded, model, 'gallery', {
+      useCpuNoise: true,
+      useNsfwChecker: false,
+      useWatermark: false,
+    }).backendGraph.nodes;
+    const metadata = Object.values(record).find((node) => node.type === 'core_metadata');
+    const uninstalled = new Set([settings.mistralEncoderModel!.key, recordedVae?.key]);
+    const installed = [...otherModels, ...recallCatalogFor(model, recorded).models].filter(
+      (candidate) => !uninstalled.has(candidate.key)
+    );
+
+    return { installed, metadata, model, recorded, settings };
+  };
+
+  it('keeps the panel encoder when the recorded standalone encoder is not installed', () => {
+    const { installed, metadata, model, recorded, settings } = setup(null);
+    const panelEncoder = { ...settings.mistralEncoderModel!, key: 'panel-mistral', name: 'Panel Mistral' };
+    const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
+      currentValues: createValues({ ...recorded, mistralEncoderModel: panelEncoder }),
+      image,
+      kind: 'all',
+      metadata,
+      models: [...installed, panelEncoder],
+      supportedModels: [model],
+      vaeModels: [],
+    });
+
+    expect(metadata).toHaveProperty('mistral_encoder');
+    expect(metadata).toHaveProperty('mistral_source');
+    expect(result?.values.mistralEncoderModel?.key).toBe('panel-mistral');
+  });
+
+  it('keeps the panel VAE when the recorded VAE is not installed', () => {
+    const recordedVae: VaeModelConfig = { base: 'flux2', key: 'recorded-vae', name: 'Recorded VAE', type: 'vae' };
+    const panelVae: VaeModelConfig = { base: 'flux2', key: 'panel-vae', name: 'Panel VAE', type: 'vae' };
+    const { installed, metadata, model, recorded } = setup(recordedVae);
+    const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
+      currentValues: createValues({ ...recorded, vae: panelVae }),
+      image,
+      kind: 'all',
+      metadata,
+      models: installed,
+      supportedModels: [model],
+      vaeModels: [panelVae],
+    });
+
+    expect(metadata).toHaveProperty('vae');
+    expect(result?.values.vae?.key).toBe('panel-vae');
+  });
+});
+
+describe('a record that names no model', () => {
+  const recall = (panel: Partial<GenerateWidgetValues>, models: ComponentModelConfig[], vaeModels: VaeModelConfig[]) =>
+    buildImageRecallSettings({
+      mayBeWorkflowRun: false,
+      currentValues: createValues(panel),
+      image,
+      kind: 'all',
+      metadata: { positive_prompt: 'a lighthouse at dusk' },
+      models,
+      supportedModels: [panel.model as MainModelConfig],
+      vaeModels,
+    })?.values;
+
+  it('restores the prompt and keeps the standalone encoder of a panel model that bundles its own', () => {
+    const { model, settings } = satisfiedSettingsFor('qwen-image', {
+      label: 'diffusers',
+      overrides: { format: 'diffusers' },
+    });
+    const { settings: filled } = fullyFilledSettingsFor('qwen-image', {
+      label: 'diffusers',
+      overrides: { format: 'diffusers' },
+    });
+    const encoder = filled.qwenVLEncoderModel!;
+    const values = recall(
+      { ...settings, model, modelKey: model.key, qwenVLEncoderModel: encoder },
+      [model, encoder],
+      []
+    );
+
+    expect(values?.positivePrompt).toBe('a lighthouse at dusk');
+    expect(values?.qwenVLEncoderModel?.key).toBe(encoder.key);
+  });
+
+  it('keeps the VAE override of an SDXL panel', () => {
+    const vae: VaeModelConfig = { base: 'sdxl', key: 'sdxl-vae-override', name: 'SDXL VAE', type: 'vae' };
+    const values = recall({ model: sdxlModel, modelKey: sdxlModel.key, vae }, [sdxlModel], [vae]);
+
+    expect(values?.positivePrompt).toBe('a lighthouse at dusk');
+    expect(values?.vae?.key).toBe(vae.key);
+  });
+});
+
+/**
+ * Recall All of a compiled image onto a panel holding standalone components the image never used must rebuild a graph
+ * that loads what the original loaded: the record leaves out what the main or its source supplied.
+ */
+describe('recall onto a panel holding unused standalone components', () => {
+  const SD_VAE_SLOT = { key: 'vae', label: 'VAE', modelTypes: ['vae'], valueKind: 'vae' } as const;
+  const componentKeys = (graph: Parameters<typeof getRecordedComponents>[0]) =>
+    Object.fromEntries(
+      Object.entries(getRecordedComponents(graph)).map(([key, value]) => [key, (value as { key: string }).key])
+    );
+
+  const roundTrip = (
+    model: GenerateModelConfig,
+    recorded: GenerateSettings,
+    panel: GenerateSettings,
+    otherModels: readonly ComponentModelConfig[] = []
+  ) => {
+    const original = compileGenerateGraph(recorded, model, 'gallery', PROJECT_SETTINGS).backendGraph;
+    const catalogs = [recallCatalogFor(model, recorded), recallCatalogFor(model, panel)];
+    const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
+      currentValues: createValues({ ...panel, model, modelKey: model.key }),
+      image,
+      kind: 'all',
+      // The server stamps the version of every record it stores.
+      metadata: {
+        ...Object.values(original.nodes).find((node) => node.type === 'core_metadata'),
+        app_version: '7.0.0',
+      },
+      models: [...otherModels, ...catalogs.flatMap((catalog) => catalog.models)],
+      supportedModels: [model],
+      vaeModels: catalogs.flatMap((catalog) => catalog.vaeModels),
+    })!;
+    const rebuilt = compileGenerateGraph(result.values, result.values.model, 'gallery', PROJECT_SETTINGS).backendGraph;
+
+    return { original: componentKeys(original), rebuilt: componentKeys(rebuilt) };
+  };
+
+  /**
+   * `settings` with every empty component slot, the SD VAE override and a FLUX.2 pipeline (a source the policy lists no
+   * slot for) filled by a compatible standalone model.
+   */
+  const withStandaloneComponents = (model: GenerateModelConfig, settings: GenerateSettings): GenerateSettings => {
+    let panel = settings;
+
+    for (let pass = 0; pass < 3; pass += 1) {
+      for (const slot of getComponentSectionPolicy(model, panel).slots) {
+        const context = getComponentPolicyContext(model, panel);
+        const candidate = panel[slot.key]
+          ? undefined
+          : candidatesForSlot(slot).find((c) => c.key !== model.key && (!slot.filter || slot.filter(c, context)));
+
+        if (candidate) {
+          panel = { ...panel, [slot.key]: candidate };
+        }
+      }
+    }
+
+    const sdVae =
+      getGenerationUiPolicy(model).sdVaeVisible && !panel.vae
+        ? candidatesForSlot(SD_VAE_SLOT).find((c) => isVaeCompatibleWithGenerateModel(model, c as VaeModelConfig))
+        : undefined;
+    const flux2Source =
+      model.base === 'flux2' && !panel.componentSourceModel
+        ? ({ ...model, format: 'diffusers', key: `${model.key}-panel-source`, submodels: undefined } as MainModelConfig)
+        : undefined;
+
+    return {
+      ...panel,
+      ...(sdVae ? { vae: sdVae as VaeModelConfig } : {}),
+      ...(flux2Source ? { componentSourceModel: flux2Source } : {}),
+    };
+  };
+
+  it('loads the VAE a Qwen-Image Diffusers main supplied, not the panel pick, though a source sat in the panel', () => {
+    const shape = { label: 'diffusers', overrides: { format: 'diffusers' } };
+    const { model, settings } = satisfiedSettingsFor('qwen-image', shape);
+    const source = { ...model, key: 'qwen-image-fallback-source', name: 'Qwen-Image source' } as MainModelConfig;
+    const recorded = { ...settings, componentSourceModel: source, qwenVLEncoderModel: null, vae: null };
+    const panelVae: VaeModelConfig = { base: 'qwen-image', key: 'panel-qwen-vae', name: 'Panel VAE', type: 'vae' };
+    const { original, rebuilt } = roundTrip(model, recorded, {
+      ...recorded,
+      componentSourceModel: null,
+      vae: panelVae,
+    });
+
+    expect(original).toEqual({});
+    expect(rebuilt).toEqual(original);
+  });
+
+  it('loads the VAE an SDXL main bundled, not the panel override', () => {
+    const { model, settings } = satisfiedSettingsFor('sdxl', {
+      label: 'diffusers',
+      overrides: { format: 'diffusers' },
+    });
+    const panelVae: VaeModelConfig = { base: 'sdxl', key: 'panel-sdxl-vae', name: 'Panel VAE', type: 'vae' };
+    const { original, rebuilt } = roundTrip(model, { ...settings, vae: null }, { ...settings, vae: panelVae });
+
+    expect(original).toEqual({});
+    expect(rebuilt).toEqual(original);
+  });
+
+  /**
+   * The shape with only what it needs, then with a Diffusers source in place of the standalone models it can skip,
+   * where the graph uses it and the panel keeps it (the model selection drops a FLUX.2 source a bundled main ignores).
+   */
+  const minimalCases = () =>
+    generateGraphCases.flatMap(({ base, label, shape }) => {
+      const { model, settings } = satisfiedSettingsFor(base, shape);
+      const source = {
+        ...model,
+        format: 'diffusers',
+        key: `${model.key}-source`,
+        submodels: undefined,
+      } as MainModelConfig;
+      let sourced: GenerateSettings = { ...settings, componentSourceModel: source };
+
+      for (const slot of getComponentSectionPolicy(model, sourced).slots) {
+        if (slot.key !== 'componentSourceModel' && !slot.required?.(getComponentPolicyContext(model, sourced))) {
+          sourced = { ...sourced, [slot.key]: null };
+        }
+      }
+
+      const recorded = componentKeys(compileGenerateRecordCase({ label, model, settings: sourced }).backendGraph);
+      const keepsSource =
+        Object.values(recorded).includes(source.key) &&
+        (base !== 'flux2' || getAutoFlux2ComponentSourceModel(model, sourced, [source])?.key === source.key);
+
+      return [
+        { label: `${label} (minimal)`, model, settings },
+        ...(keepsSource ? [{ label: `${label} (minimal, component source)`, model, settings: sourced }] : []),
+      ];
+    });
+
+  it('rebuilds the components of every Generate record case and minimal shape', () => {
+    const cases = [...generateRecordCases(), ...minimalCases()];
+    const failures = cases.flatMap(({ label, model, settings, ...testCase }) => {
+      const otherModels = 'otherModels' in testCase ? (testCase.otherModels ?? []) : [];
+      const { original, rebuilt } = roundTrip(model, settings, withStandaloneComponents(model, settings), otherModels);
+
+      return [...new Set([...Object.keys(original), ...Object.keys(rebuilt)])]
+        .filter((key) => original[key] !== rebuilt[key])
+        .map((key) => `${label}: \`${key}\` was ${original[key] ?? 'absent'}, rebuilt ${rebuilt[key] ?? 'absent'}`);
+    });
+
+    expect(failures).toEqual([]);
+  });
+
+  describe('records of writers that left out what they used', () => {
+    const recallStripped = (
+      model: GenerateModelConfig,
+      recorded: GenerateSettings,
+      panel: GenerateSettings,
+      stripped: readonly string[],
+      appVersion: string,
+      options: { kind?: 'all' | 'remix'; mayBeWorkflowRun?: boolean } = {}
+    ) => {
+      const original = compileGenerateGraph(recorded, model, 'gallery', PROJECT_SETTINGS).backendGraph;
+      const metadata: Record<string, unknown> = {
+        ...Object.values(original.nodes).find((node) => node.type === 'core_metadata'),
+        app_version: appVersion,
+      };
+
+      for (const key of stripped) {
+        delete metadata[key];
+      }
+
+      const catalogs = [recallCatalogFor(model, recorded), recallCatalogFor(model, panel)];
+
+      return buildImageRecallSettings({
+        currentValues: createValues({ ...panel, model, modelKey: model.key }),
+        image,
+        kind: options.kind ?? 'all',
+        mayBeWorkflowRun: options.mayBeWorkflowRun ?? false,
+        metadata,
+        models: catalogs.flatMap((catalog) => catalog.models),
+        supportedModels: [model],
+        vaeModels: catalogs.flatMap((catalog) => catalog.vaeModels),
+      })!.values;
+    };
+
+    const splitWithSource = (base: 'wan' | 'z-image') => {
+      const { model, settings } = satisfiedSettingsFor(base, {
+        label: 'gguf',
+        overrides: { format: 'gguf_quantized' },
+      });
+      const source = { ...model, format: 'diffusers', key: `${base}-source`, name: 'Source' } as MainModelConfig;
+      const encoder = base === 'wan' ? 'wanT5EncoderModel' : 'qwen3EncoderModel';
+
+      return { model, panel: { ...settings, componentSourceModel: source, [encoder]: null, vae: null }, source };
+    };
+
+    // A workflow can wire a denoise node's `metadata` output straight to its decoder; the node records no components.
+    it('keeps the source a split Wan panel selected for a record a Wan denoise node wrote', () => {
+      const { model, panel, source } = splitWithSource('wan');
+      const compileComponents = (settings: GenerateSettings) =>
+        componentKeys(compileGenerateGraph(settings, model, 'gallery', PROJECT_SETTINGS).backendGraph);
+      // As `WanDenoiseInvocation._build_metadata` and `build_denoise_metadata` write it without a metadata input.
+      const metadata = {
+        add_noise: true,
+        app_version: '7.0.0-beta.2-post1',
+        cfg_scale: panel.cfgScale,
+        denoising_end: 1,
+        denoising_start: 0,
+        generation_mode: 'wan_txt2img',
+        guidance: panel.cfgScale,
+        height: 512,
+        loras: [],
+        metadata_version: '1.4.0',
+        model: { base: model.base, hash: 'hash', key: model.key, name: model.name, type: model.type },
+        seed: 7,
+        steps: panel.steps,
+        width: 512,
+      };
+      const values = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: createValues({ ...panel, model, modelKey: model.key }),
+        image,
+        kind: 'all',
+        metadata,
+        ...recallCatalogFor(model, panel),
+      })!.values;
+
+      expect(compileComponents(panel)).toEqual({ wan_component_source: source.key });
+      expect(values.componentSourceModel?.key).toBe(source.key);
+      expect(compileComponents(values)).toEqual(compileComponents(panel));
+    });
+
+    // The legacy Z-Image builder writes no `rand_device`, and v6.10.0rc1 sent a source it never recorded.
+    it('keeps the source a split Z-Image panel selected for a legacy frontend record that omits it', () => {
+      const { model, panel, source } = splitWithSource('z-image');
+      const values = recallStripped(model, panel, panel, ['qwen3_source', 'rand_device'], '6.10.0rc1');
+
+      expect(values.componentSourceModel?.key).toBe(source.key);
+    });
+
+    // The legacy SD 3 builder passed standalone encoders to the loader and recorded none of them.
+    it.each([
+      ['', true],
+      ['unreleased', true],
+      ['6.14.4', true],
+      ['7.0.0-alpha.4', true],
+      ['7.0.0-beta.1', true],
+      ['7.0.0-beta.2', false],
+      ['7.0.0-beta.2-post1', false],
+      ['7.0.0', false],
+    ] as const)('keeps the standalone SD 3 encoders for a %s record', (appVersion, keeps) => {
+      const shape = { label: 'diffusers', overrides: { format: 'diffusers' } };
+      const { model } = satisfiedSettingsFor('sd-3', shape);
+      const { settings: filled } = fullyFilledSettingsFor('sd-3', shape);
+      const encoders = ['clipGEmbedModel', 'clipLEmbedModel', 't5EncoderModel'] as const;
+      const recorded = { ...filled, ...Object.fromEntries(encoders.map((key) => [key, null])) } as GenerateSettings;
+      const values = recallStripped(model, recorded, filled, [], appVersion);
+
+      expect(encoders.every((key) => filled[key] !== null)).toBe(true);
+      expect(encoders.map((key) => values[key]?.key ?? null)).toEqual(
+        encoders.map((key) => (keeps ? filled[key]!.key : null))
+      );
+    });
+
+    // A 7.0 server stamps the version on records of the legacy frontend too; only webv2 writes `rand_device`.
+    it('keeps the standalone SD 3 encoders for a legacy frontend record stamped by a 7.0 server', () => {
+      const shape = { label: 'diffusers', overrides: { format: 'diffusers' } };
+      const { model } = satisfiedSettingsFor('sd-3', shape);
+      const { settings: filled } = fullyFilledSettingsFor('sd-3', shape);
+      const encoders = ['clipGEmbedModel', 'clipLEmbedModel', 't5EncoderModel'] as const;
+      const recorded = { ...filled, ...Object.fromEntries(encoders.map((key) => [key, null])) } as GenerateSettings;
+      const values = recallStripped(model, recorded, filled, ['rand_device'], '7.0.0-beta.2-post1');
+
+      expect(encoders.map((key) => values[key]?.key ?? null)).toEqual(encoders.map((key) => filled[key]!.key));
+    });
+
+    // A workflow opened from a Generate graph keeps its metadata node (`rand_device` and all) while the user picks
+    // components on its loader, so the record omits an encoder the run used.
+    it.each(['all', 'remix'] as const)(
+      'keeps the standalone SD 3 encoders for a %s of a run that embeds a workflow',
+      (kind) => {
+        const shape = { label: 'diffusers', overrides: { format: 'diffusers' } };
+        const { model } = satisfiedSettingsFor('sd-3', shape);
+        const { settings: filled } = fullyFilledSettingsFor('sd-3', shape);
+        const encoders = ['clipGEmbedModel', 'clipLEmbedModel', 't5EncoderModel'] as const;
+        const recorded = { ...filled, ...Object.fromEntries(encoders.map((key) => [key, null])) } as GenerateSettings;
+        const graphRun = recallStripped(model, recorded, filled, [], '7.0.0', { kind });
+        const workflowRun = recallStripped(model, recorded, filled, [], '7.0.0', { kind, mayBeWorkflowRun: true });
+
+        expect(encoders.map((key) => graphRun[key]?.key ?? null)).toEqual(encoders.map(() => null));
+        expect(encoders.map((key) => workflowRun[key]?.key ?? null)).toEqual(encoders.map((key) => filled[key]!.key));
+      }
+    );
+
+    it.each(['krea-2', 'qwen-image-2-1'] as const)(
+      'keeps the GGUF encoder and Vision Tower a %s panel holds when the recorded encoder is not installed',
+      (base) => {
+        const { model, settings } = satisfiedSettingsFor(base, {
+          ggufEncoder: true,
+          label: 'standalone-gguf-encoder',
+          overrides: { format: 'gguf_quantized' },
+        });
+        const ggufEncoder = settings.qwen3VLEncoderModel!;
+        // The run used a regular encoder, which takes no tower; the panel's catalog does not hold it.
+        const regular = { ...ggufEncoder, format: 'checkpoint', key: 'regular-encoder', name: 'Regular encoder' };
+        const recorded = { ...settings, qwen3VLEncoderModel: regular, qwen3VLVisionTowerModel: null };
+        const metadata = Object.values(
+          compileGenerateGraph(recorded, model, 'gallery', PROJECT_SETTINGS).backendGraph.nodes
+        ).find((node) => node.type === 'core_metadata');
+        const panel = recallCatalogFor(model, settings);
+        const values = buildImageRecallSettings({
+          mayBeWorkflowRun: false,
+          currentValues: createValues({ ...settings, model, modelKey: model.key }),
+          image,
+          kind: 'all',
+          metadata,
+          models: panel.models,
+          supportedModels: [model],
+          vaeModels: panel.vaeModels,
+        })!.values;
+
+        expect(metadata).toHaveProperty('qwen3_vl_encoder');
+        expect(values.qwen3VLEncoderModel?.key).toBe(ggufEncoder.key);
+        expect(values.qwen3VLVisionTowerModel?.key).toBe(settings.qwen3VLVisionTowerModel!.key);
+      }
+    );
+
+    it.each(['krea-2', 'qwen-image-2-1'] as const)(
+      'clears the Vision Tower a %s panel holds when the recorded run used none',
+      (base) => {
+        const { model, settings } = satisfiedSettingsFor(base, {
+          ggufEncoder: true,
+          label: 'standalone-gguf-encoder',
+          overrides: { format: 'gguf_quantized' },
+        });
+        const { original, rebuilt } = roundTrip(model, { ...settings, qwen3VLVisionTowerModel: null }, settings);
+
+        expect(settings.qwen3VLVisionTowerModel).toBeTruthy();
+        expect(original).not.toHaveProperty('qwen3_vl_vision_tower');
+        expect(rebuilt).toEqual(original);
+      }
+    );
+  });
+
+  describe('a recorded source that is not installed', () => {
+    const recallWithoutSource = (base: 'qwen-image' | 'z-image') => {
+      const shape = { label: 'diffusers', overrides: { format: 'diffusers' } };
+      const { model, settings } = satisfiedSettingsFor(base, shape);
+      const { settings: filled } = fullyFilledSettingsFor(base, shape);
+      const source = { ...model, key: `${base}-uninstalled-source`, name: 'Uninstalled source' } as MainModelConfig;
+      const recorded = { ...settings, componentSourceModel: source };
+      const written = Object.values(
+        compileGenerateGraph(recorded, model, 'gallery', PROJECT_SETTINGS).backendGraph.nodes
+      ).find((node) => node.type === 'core_metadata');
+      // Records of releases whose Qwen-Image builder sent a source to a Diffusers main's loader still name it.
+      const metadata =
+        base === 'qwen-image'
+          ? {
+              ...written,
+              qwen_image_component_source: { base: model.base, key: source.key, name: source.name, type: 'main' },
+            }
+          : written;
+      const panel = { ...filled, componentSourceModel: null, model, modelKey: model.key };
+      const encoderKey = base === 'z-image' ? 'qwen3EncoderModel' : 'qwenVLEncoderModel';
+      const values = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: createValues(panel),
+        image,
+        kind: 'all',
+        metadata,
+        models: [model, panel[encoderKey]!],
+        supportedModels: [model],
+        vaeModels: [panel.vae!],
+      })!.values;
+
+      return { encoder: values[encoderKey], metadata, panel, panelEncoder: panel[encoderKey]!, source, values };
+    };
+
+    it('keeps the panel encoder and VAE of a Z-Image main, whose loader may have taken both from the source', () => {
+      const { encoder, metadata, panel, panelEncoder, source, values } = recallWithoutSource('z-image');
+
+      expect(metadata).toMatchObject({ qwen3_source: { key: source.key } });
+      expect(encoder?.key).toBe(panelEncoder.key);
+      expect(values.vae?.key).toBe(panel.vae!.key);
+    });
+
+    it('clears the panel encoder and VAE of a Qwen-Image main, which its loader fills ahead of any source', () => {
+      const { encoder, metadata, source, values } = recallWithoutSource('qwen-image');
+
+      expect(metadata).toMatchObject({ qwen_image_component_source: { key: source.key } });
+      expect(encoder).toBeNull();
+      expect(values.vae).toBeNull();
+    });
+  });
+
+  describe('a record naming a standalone encoder and VAE beside a panel running on a component source', () => {
+    const recall = (base: 'qwen-image' | 'wan' | 'z-image', installed: boolean) => {
+      const { model, settings } = satisfiedSettingsFor(base, {
+        label: 'gguf',
+        overrides: { format: 'gguf_quantized' },
+      });
+      const source = { ...model, format: 'diffusers', key: `${base}-source`, name: 'Source' } as MainModelConfig;
+      const encoder = (
+        { 'qwen-image': 'qwenVLEncoderModel', wan: 'wanT5EncoderModel', 'z-image': 'qwen3EncoderModel' } as const
+      )[base];
+      const panel = { ...settings, componentSourceModel: source, [encoder]: null, vae: null };
+      const metadata = Object.values(
+        compileGenerateGraph(settings, model, 'gallery', PROJECT_SETTINGS).backendGraph.nodes
+      ).find((node) => node.type === 'core_metadata');
+      const catalog = recallCatalogFor(model, settings);
+      const values = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: createValues({ ...panel, model, modelKey: model.key }),
+        image,
+        kind: 'all',
+        metadata,
+        models: installed ? [...catalog.models, source] : [model, source],
+        supportedModels: [model],
+        vaeModels: installed ? catalog.vaeModels : [],
+      })!.values;
+
+      return { metadata, model, panel, recorded: settings, source, values, encoder };
+    };
+
+    it.each(['qwen-image', 'wan', 'z-image'] as const)(
+      'keeps the source of a %s panel while the recorded encoder and VAE are not installed',
+      (base) => {
+        const { encoder, metadata, model, panel, recorded, source, values } = recall(base, false);
+
+        expect(recorded[encoder]).toBeTruthy();
+        expect(recorded.vae).toBeTruthy();
+        expect(metadata).toMatchObject({ vae: { key: recorded.vae!.key } });
+        // The panel compiled on the source before recall, and still does.
+        expect(() => compileGenerateGraph(panel, model, 'gallery', PROJECT_SETTINGS)).not.toThrow();
+        expect(values.componentSourceModel?.key).toBe(source.key);
+        expect(() => compileGenerateGraph(values, values.model, 'gallery', PROJECT_SETTINGS)).not.toThrow();
+      }
+    );
+
+    it.each(['qwen-image', 'wan', 'z-image'] as const)(
+      'still clears the source of a %s panel once the recorded encoder and VAE are restored',
+      (base) => {
+        const { encoder, recorded, values } = recall(base, true);
+
+        expect(values[encoder]?.key).toBe(recorded[encoder]!.key);
+        expect(values.vae?.key).toBe(recorded.vae!.key);
+        expect(values.componentSourceModel).toBeNull();
+      }
+    );
+  });
+
+  describe('a record that names no components', () => {
+    const wan = satisfiedSettingsFor('wan', { label: 'gguf', overrides: { format: 'gguf_quantized' } });
+    const qwenImage = satisfiedSettingsFor('qwen-image', { label: 'diffusers', overrides: { format: 'diffusers' } });
+    const sdxl = satisfiedSettingsFor('sdxl', { label: 'diffusers', overrides: { format: 'diffusers' } });
+
+    const recallOnto = (model: GenerateModelConfig, panel: GenerateSettings, metadata: Record<string, unknown>) =>
+      buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: createValues({ ...panel, model, modelKey: model.key }),
+        image,
+        kind: 'all',
+        metadata,
+        ...recallCatalogFor(model, panel),
+      })!.values;
+    const componentsOf = (values: GenerateSettings) =>
+      Object.fromEntries(
+        (['componentSourceModel', 'qwenVLEncoderModel', 'vae', 'wanLowNoiseModel', 'wanT5EncoderModel'] as const).map(
+          (key) => [key, values[key]?.key ?? null]
+        )
+      );
+    // As `buildCanvasSaveMetadata` in src/workbench/canvas-operations/saveCanvasToGallery.ts writes it.
+    const canvasSave = (model: GenerateModelConfig, panel: GenerateSettings) => ({
+      cfg_scale: panel.cfgScale,
+      height: 512,
+      metadata_source: 'canvas_save',
+      model: { base: model.base, key: model.key, name: model.name, type: model.type },
+      positive_prompt: 'a canvas save',
+      steps: panel.steps,
+      vae: panel.vae ? { base: panel.vae.base, key: panel.vae.key, name: panel.vae.name, type: 'vae' } : null,
+      width: 512,
+    });
+
+    it.each([
+      ['wan', wan],
+      ['qwen-image', qwenImage],
+    ] as const)('keeps the %s components of the panel a Canvas save recalls onto', (_base, { model, settings }) => {
+      const panel = withStandaloneComponents(model, settings);
+      const values = recallOnto(model, panel, canvasSave(model, panel));
+
+      expect(componentsOf(values)).toEqual(componentsOf(panel));
+    });
+
+    it('keeps the panel VAE of an SDXL Canvas save written by an older UI, which records no VAE', () => {
+      const panel = withStandaloneComponents(sdxl.model, sdxl.settings);
+      const values = recallOnto(sdxl.model, panel, {
+        canvas_v2_metadata: {},
+        model: { key: sdxl.model.key },
+        positive_prompt: 'a canvas save',
+        seed: 7,
+      });
+
+      expect(values.vae?.key).toBe(panel.vae!.key);
+    });
+
+    it('clears the panel components of an Upscale record, which names those its loader used', () => {
+      const testCase = UPSCALE_CASES.find(({ label }) => label === 'qwen-image-diffusers')!;
+      const { installed, values: upscale } = valuesForCase(testCase);
+      const metadata = Object.values(
+        compileUpscaleGraph({ ...upscale, vae: null }, 'gallery', { useCpuNoise: true }).backendGraph.nodes
+      ).find((node) => node.type === 'core_metadata')!;
+      const model = testCase.main as MainModelConfig;
+      const panel = withStandaloneComponents(model, qwenImage.settings);
+      const values = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: createValues({ ...panel, model, modelKey: model.key }),
+        image,
+        kind: 'all',
+        metadata,
+        models: [...installed, ...recallCatalogFor(model, panel).models],
+        supportedModels: [model],
+        vaeModels: [panel.vae!],
+      })!.values;
+
+      expect(metadata).not.toHaveProperty('qwen_image_qwen_vl_encoder');
+      expect(metadata).not.toHaveProperty('vae');
+      expect(panel.qwenVLEncoderModel && panel.vae).toBeTruthy();
+      expect(values.qwenVLEncoderModel).toBeNull();
+      expect(values.vae).toBeNull();
+    });
+  });
+});
