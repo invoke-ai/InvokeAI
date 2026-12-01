@@ -1703,6 +1703,32 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/images/gone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get Gone Images
+         * @description Returns the requested names whose image records are positively absent.
+         *
+         *     Lets a client whose delete response was lost learn which deletions committed, so it can drop
+         *     its references to them. A name is listed only when the record is confirmed missing: a name
+         *     that exists (readable by the caller or not) or that storage could not check is left out, so
+         *     an unavailable database prunes nothing. Revealing absence matches the 404 the per-image
+         *     routes already answer for a gone image (see `_assert_image_record_exists`).
+         */
+        post: operations["get_gone_images"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/images/uncategorized": {
         parameters: {
             query?: never;
@@ -3333,6 +3359,29 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queue/{queue_id}/active_ids": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Active Queue Item Ids
+         * @description Read all executing ids followed by up to 50 waiting parent ids, independently of recent history.
+         *
+         *     Origin-scoped reads retain all waiting roots of executing children, even if this exceeds 50.
+         *     Executing root ids are returned only for origin-scoped reads; otherwise they are null.
+         */
+        get: operations["get_active_queue_item_ids"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queue/{queue_id}/items_by_ids": {
         parameters: {
             query?: never;
@@ -3530,7 +3579,10 @@ export type paths = {
          * @description Retries the given queue items. Users can only retry their own items unless they are an admin.
          *
          *     A calibration item's retry is recorded in the calibration store as it commits. When that store cannot be written,
-         *     the request retries nothing, also its items that are no calibration's (503); retry again once it can.
+         *     the request retries nothing, also its items that are no calibration's (503); retry again once it can. A calibration
+         *     item whose retry would measure between another calibration attempt's steps, or after another calibration cut its
+         *     own attempt off, refuses the whole request too, generations included (409 with a code). The web UI retries one
+         *     item per request; an API client that retries several at once should retry its calibration items on their own.
          */
         put: operations["retry_items_by_id"];
         post?: never;
@@ -4760,6 +4812,27 @@ export type paths = {
 export type webhooks = Record<string, never>;
 export type components = {
     schemas: {
+        /**
+         * ActiveItemIdsResult
+         * @description Active hydration ids and the distinct roots actually executing in the same read.
+         */
+        ActiveItemIdsResult: {
+            /**
+             * Item Ids
+             * @description Ordered list of item ids
+             */
+            item_ids: number[];
+            /**
+             * Total Count
+             * @description Number of ids in item_ids. Equals the number of matching items only when no limit is given; use the queue status for totals
+             */
+            total_count: number;
+            /**
+             * Executing Root Item Ids
+             * @description Distinct root iteration ids of in-progress items in an origin-scoped read; null for unscoped lists
+             */
+            executing_root_item_ids: number[] | null;
+        };
         /** AddImagesToBoardResult */
         AddImagesToBoardResult: {
             /**
@@ -6967,6 +7040,14 @@ export type components = {
              */
             prepend?: boolean;
         };
+        /** Body_get_gone_images */
+        Body_get_gone_images: {
+            /**
+             * Image Names
+             * @description The names of images to check
+             */
+            image_names: string[];
+        };
         /** Body_get_images_by_names */
         Body_get_images_by_names: {
             /**
@@ -7637,9 +7718,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -7731,9 +7817,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -7825,9 +7916,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -7916,9 +8012,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -8103,9 +8204,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -10045,9 +10151,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -10129,9 +10240,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -10369,9 +10485,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -10458,9 +10579,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -10552,9 +10678,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -10648,9 +10779,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -10739,9 +10875,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -10823,9 +10964,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -10907,9 +11053,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -11001,9 +11152,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -11085,9 +11241,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -11166,9 +11327,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -11247,9 +11413,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -11328,9 +11499,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -11582,6 +11758,18 @@ export type components = {
              */
             vae?: components["schemas"]["ModelIdentifierField"] | null;
             /**
+             * Vae Precision
+             * @description The VAE precision requested for decoding and encoding (SD 1.x, SD 2.x, SDXL); the backend may run the VAE in fp32 regardless, e.g. on CPU
+             * @default null
+             */
+            vae_precision?: ("fp16" | "fp32") | null;
+            /**
+             * Color Compensation
+             * @description Whether the SDXL image encode applied VAE color compensation
+             * @default null
+             */
+            color_compensation?: boolean | null;
+            /**
              * @description The Qwen3 text encoder model used for Z-Image inference
              * @default null
              */
@@ -11591,6 +11779,16 @@ export type components = {
              * @default null
              */
             mistral_encoder?: components["schemas"]["ModelIdentifierField"] | null;
+            /**
+             * @description The FLUX.2 [dev] Diffusers install that supplied the Mistral encoder or VAE the main model lacks
+             * @default null
+             */
+            mistral_source?: components["schemas"]["ModelIdentifierField"] | null;
+            /**
+             * @description The Tile or Union ControlNet an upscale held the tiles to the source image with
+             * @default null
+             */
+            tile_controlnet?: components["schemas"]["ModelIdentifierField"] | null;
             /**
              * Ideogram4 Caption
              * @description The structured JSON caption encoded for Ideogram 4 inference
@@ -13901,9 +14099,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -14376,9 +14579,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -19092,9 +19300,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -19186,9 +19399,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -19272,9 +19490,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -19363,9 +19586,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -20149,9 +20377,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -20227,9 +20460,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -20305,9 +20543,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -20383,9 +20626,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -20461,9 +20709,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -20539,9 +20792,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -20619,9 +20877,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -20699,9 +20962,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -21546,6 +21814,10 @@ export type components = {
         /**
          * Multiply Image Channel
          * @description Scale a specific color channel of an image.
+         *
+         *     LAB channels are computed from sRGB in floating point with a D50 white point. A/B are signed (0 is neutral), so
+         *     scaling moves colors toward or away from neutral. Inverting maps L* to 100 - L* and a*\/b* to -1 - value. LAB
+         *     results can differ slightly from versions before 1.2.4, which rounded LAB values to 8 bits before converting back.
          */
         ImageChannelMultiplyInvocation: {
             /**
@@ -21608,6 +21880,10 @@ export type components = {
         /**
          * Offset Image Channel
          * @description Add or subtract a value from a specific color channel of an image.
+         *
+         *     LAB channels are computed from sRGB in floating point with a D50 white point. The Luminosity offset is in 0..255
+         *     units across the full L* range, and A/B offsets are in signed a*\/b* units (0 is neutral). LAB results can differ
+         *     slightly from versions before 1.2.4, which rounded LAB values to 8 bits before converting back.
          */
         ImageChannelOffsetInvocation: {
             /**
@@ -28078,9 +28354,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -29764,9 +30045,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -30089,9 +30375,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -30177,9 +30468,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -30268,9 +30564,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -30358,9 +30659,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -30448,9 +30754,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -30533,9 +30844,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -30618,9 +30934,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -30708,9 +31029,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -30794,9 +31120,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -30882,9 +31213,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -30971,9 +31307,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -31064,9 +31405,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -31149,9 +31495,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -31237,9 +31588,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -31331,9 +31687,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -31424,9 +31785,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -31512,9 +31878,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -31609,9 +31980,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -31706,9 +32082,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -31800,9 +32181,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -31889,9 +32275,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -31977,9 +32368,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -32062,9 +32458,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -32147,9 +32548,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -32239,9 +32645,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -32325,9 +32736,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -32421,9 +32837,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -32516,9 +32937,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -32602,9 +33028,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -32687,9 +33118,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -33097,9 +33533,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -33194,9 +33635,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -33293,9 +33739,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -33386,9 +33837,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -33480,9 +33936,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -33579,9 +34040,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -33682,9 +34148,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -33781,9 +34252,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -33881,9 +34357,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -33992,9 +34473,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -34097,9 +34583,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -34190,9 +34681,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -34290,9 +34786,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -34381,9 +34882,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -34473,9 +34979,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -34565,9 +35076,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -34657,9 +35173,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -34764,9 +35285,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -34865,9 +35391,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -34956,9 +35487,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -35046,9 +35582,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -35136,9 +35677,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -35227,9 +35773,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -35322,9 +35873,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -35418,9 +35974,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -35508,9 +36069,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -35612,9 +36178,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -35721,9 +36292,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -35821,9 +36397,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -35911,9 +36492,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -36002,9 +36588,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -36090,9 +36681,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -36179,9 +36775,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -36268,9 +36869,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -36363,9 +36969,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -36452,9 +37063,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -36548,9 +37164,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -36650,9 +37271,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -36746,9 +37372,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -36846,9 +37477,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -36939,9 +37575,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -37033,9 +37674,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -37127,9 +37773,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -37226,9 +37877,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -37325,9 +37981,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -37426,9 +38087,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -37530,9 +38196,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -37623,9 +38294,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -37717,9 +38393,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -37818,9 +38499,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -37916,9 +38602,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -38017,9 +38708,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -38111,9 +38807,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -38210,9 +38911,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -38308,9 +39014,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -38406,9 +39117,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -38500,9 +39216,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -38594,9 +39315,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -39298,7 +40024,7 @@ export type components = {
              * @default * CUSTOM LABEL *
              * @enum {string}
              */
-            label?: "* CUSTOM LABEL *" | "generation_mode" | "positive_prompt" | "positive_prompts" | "positive_style_prompt" | "negative_prompt" | "negative_prompts" | "negative_style_prompt" | "width" | "height" | "seed" | "rand_device" | "cfg_scale" | "cfg_rescale_multiplier" | "steps" | "scheduler" | "clip_skip" | "model" | "vae" | "seamless_x" | "seamless_y" | "guidance" | "cfg_scale_start_step" | "cfg_scale_end_step" | "denoising_start" | "denoising_end" | "strength" | "init_image" | "add_noise" | "shift" | "dype_preset" | "dype_scale" | "dype_exponent" | "freeu_s1" | "freeu_s2" | "freeu_b1" | "freeu_b2" | "hidiffusion" | "hidiffusion_raunet" | "hidiffusion_window_attn" | "hidiffusion_auto_ratios" | "hidiffusion_t1_ratio" | "hidiffusion_t2_ratio" | "hrf_enabled" | "hrf_method" | "hrf_strength" | "refiner_model" | "refiner_cfg_scale" | "refiner_steps" | "refiner_scheduler" | "refiner_positive_aesthetic_score" | "refiner_negative_aesthetic_score" | "refiner_start" | "pid_mode" | "pid_steps" | "pid_decoder" | "gemma2_encoder" | "tile_width" | "tile_height" | "tile_overlap" | "num_frames" | "fps" | "source_video_start_frame" | "source_video_end_frame" | "t5_encoder" | "t5_encoder_model" | "clip_embed_model" | "clip_l_model" | "clip_g_model" | "mistral_encoder" | "mistral_encoder_model" | "qwen3_encoder" | "qwen3_encoder_model" | "qwen3_source" | "qwen3_5_encoder" | "qwen3_vl_encoder" | "qwen3_vl_vision_tower" | "qwen_vl_encoder" | "glm_encoder" | "anima_inpaint_adapter" | "anima_inpaint_adapter_weight" | "flux3_caption" | "flux3_prompt_upsampler" | "ideogram4_caption" | "ideogram4_color_palette" | "ideogram4_guidance_scale" | "ideogram4_mu" | "ideogram4_sampler_preset" | "ideogram4_steps" | "ideogram4_unconditional_model" | "krea2_rebalance_enabled" | "krea2_rebalance_multiplier" | "krea2_rebalance_weights" | "krea2_reference_kv_cache" | "krea2_seed_variance_enabled" | "krea2_seed_variance_randomize_percent" | "krea2_seed_variance_strength" | "krea2_style_strength" | "ltx2_audio_cfg_scale" | "ltx2_base_height" | "ltx2_base_width" | "ltx2_component_source" | "ltx2_conditioning_role" | "ltx2_context_frames" | "ltx2_guidance_rescale" | "ltx2_modality_scale" | "ltx2_noise_scale" | "ltx2_schedule" | "ltx2_stg_scale" | "ltx2_text_encoder_model" | "ltx2_two_stage" | "minimax_h3_component_source" | "minimax_h3_hybrid_base_model" | "minimax_h3_hybrid_start_block" | "minimax_h3_text_encoder_model" | "minimax_h3_transformer_model" | "moss_image_layout_prompt" | "moss_image_uncond_skip_layers" | "qwen_image_2_1_prefix_kv_cache" | "qwen_image_component_source" | "qwen_image_quantization" | "qwen_image_qwen_vl_encoder" | "qwen_image_shift" | "qwen_image_vae" | "wan_component_source" | "wan_guidance_scale_low_noise" | "wan_t5_encoder_model" | "wan_transformer_low_noise" | "z_image_seed_variance_enabled" | "z_image_seed_variance_randomize_percent" | "z_image_seed_variance_strength" | "z_image_shift";
+            label?: "* CUSTOM LABEL *" | "generation_mode" | "positive_prompt" | "positive_prompts" | "positive_style_prompt" | "negative_prompt" | "negative_prompts" | "negative_style_prompt" | "width" | "height" | "seed" | "rand_device" | "cfg_scale" | "cfg_rescale_multiplier" | "steps" | "scheduler" | "clip_skip" | "model" | "vae" | "vae_precision" | "seamless_x" | "seamless_y" | "guidance" | "cfg_scale_start_step" | "cfg_scale_end_step" | "denoising_start" | "denoising_end" | "strength" | "init_image" | "add_noise" | "color_compensation" | "shift" | "dype_preset" | "dype_scale" | "dype_exponent" | "freeu_s1" | "freeu_s2" | "freeu_b1" | "freeu_b2" | "hidiffusion" | "hidiffusion_raunet" | "hidiffusion_window_attn" | "hidiffusion_auto_ratios" | "hidiffusion_t1_ratio" | "hidiffusion_t2_ratio" | "hrf_enabled" | "hrf_method" | "hrf_strength" | "refiner_model" | "refiner_cfg_scale" | "refiner_steps" | "refiner_scheduler" | "refiner_positive_aesthetic_score" | "refiner_negative_aesthetic_score" | "refiner_start" | "pid_mode" | "pid_steps" | "pid_decoder" | "gemma2_encoder" | "tile_width" | "tile_height" | "tile_overlap" | "tile_controlnet" | "num_frames" | "fps" | "source_video_start_frame" | "source_video_end_frame" | "t5_encoder" | "t5_encoder_model" | "clip_embed_model" | "clip_l_model" | "clip_g_model" | "mistral_encoder" | "mistral_encoder_model" | "mistral_source" | "qwen3_encoder" | "qwen3_encoder_model" | "qwen3_source" | "qwen3_5_encoder" | "qwen3_vl_encoder" | "qwen3_vl_vision_tower" | "qwen_vl_encoder" | "glm_encoder" | "anima_inpaint_adapter" | "anima_inpaint_adapter_weight" | "flux3_caption" | "flux3_prompt_upsampler" | "ideogram4_caption" | "ideogram4_color_palette" | "ideogram4_guidance_scale" | "ideogram4_mu" | "ideogram4_sampler_preset" | "ideogram4_steps" | "ideogram4_unconditional_model" | "krea2_rebalance_enabled" | "krea2_rebalance_multiplier" | "krea2_rebalance_weights" | "krea2_reference_kv_cache" | "krea2_seed_variance_enabled" | "krea2_seed_variance_randomize_percent" | "krea2_seed_variance_strength" | "krea2_style_strength" | "ltx2_audio_cfg_scale" | "ltx2_base_height" | "ltx2_base_width" | "ltx2_component_source" | "ltx2_conditioning_role" | "ltx2_context_frames" | "ltx2_guidance_rescale" | "ltx2_modality_scale" | "ltx2_noise_scale" | "ltx2_schedule" | "ltx2_stg_scale" | "ltx2_text_encoder_model" | "ltx2_two_stage" | "minimax_h3_component_source" | "minimax_h3_hybrid_base_model" | "minimax_h3_hybrid_start_block" | "minimax_h3_text_encoder_model" | "minimax_h3_transformer_model" | "moss_image_layout_prompt" | "moss_image_uncond_skip_layers" | "qwen_image_2_1_prefix_kv_cache" | "qwen_image_component_source" | "qwen_image_quantization" | "qwen_image_qwen_vl_encoder" | "qwen_image_shift" | "qwen_image_vae" | "wan_component_source" | "wan_guidance_scale_low_noise" | "wan_t5_encoder_model" | "wan_transformer_low_noise" | "z_image_seed_variance_enabled" | "z_image_seed_variance_randomize_percent" | "z_image_seed_variance_strength" | "z_image_shift";
             /**
              * Custom Label
              * @description Label for this metadata item
@@ -39376,7 +40102,7 @@ export type components = {
              * @default * CUSTOM LABEL *
              * @enum {string}
              */
-            label?: "* CUSTOM LABEL *" | "seamless_x" | "seamless_y" | "add_noise" | "hidiffusion" | "hidiffusion_raunet" | "hidiffusion_window_attn" | "hidiffusion_auto_ratios" | "hrf_enabled" | "krea2_rebalance_enabled" | "krea2_reference_kv_cache" | "krea2_seed_variance_enabled" | "ltx2_two_stage" | "qwen_image_2_1_prefix_kv_cache" | "z_image_seed_variance_enabled";
+            label?: "* CUSTOM LABEL *" | "seamless_x" | "seamless_y" | "add_noise" | "color_compensation" | "hidiffusion" | "hidiffusion_raunet" | "hidiffusion_window_attn" | "hidiffusion_auto_ratios" | "hrf_enabled" | "krea2_rebalance_enabled" | "krea2_reference_kv_cache" | "krea2_seed_variance_enabled" | "ltx2_two_stage" | "qwen_image_2_1_prefix_kv_cache" | "z_image_seed_variance_enabled";
             /**
              * Custom Label
              * @description Label for this metadata item
@@ -39429,7 +40155,7 @@ export type components = {
              * @default * CUSTOM LABEL *
              * @enum {string}
              */
-            label?: "* CUSTOM LABEL *" | "seamless_x" | "seamless_y" | "add_noise" | "hidiffusion" | "hidiffusion_raunet" | "hidiffusion_window_attn" | "hidiffusion_auto_ratios" | "hrf_enabled" | "krea2_rebalance_enabled" | "krea2_reference_kv_cache" | "krea2_seed_variance_enabled" | "ltx2_two_stage" | "qwen_image_2_1_prefix_kv_cache" | "z_image_seed_variance_enabled";
+            label?: "* CUSTOM LABEL *" | "seamless_x" | "seamless_y" | "add_noise" | "color_compensation" | "hidiffusion" | "hidiffusion_raunet" | "hidiffusion_window_attn" | "hidiffusion_auto_ratios" | "hrf_enabled" | "krea2_rebalance_enabled" | "krea2_reference_kv_cache" | "krea2_seed_variance_enabled" | "ltx2_two_stage" | "qwen_image_2_1_prefix_kv_cache" | "z_image_seed_variance_enabled";
             /**
              * Custom Label
              * @description Label for this metadata item
@@ -40171,7 +40897,7 @@ export type components = {
              * @default * CUSTOM LABEL *
              * @enum {string}
              */
-            label?: "* CUSTOM LABEL *" | "generation_mode" | "positive_prompt" | "positive_prompts" | "positive_style_prompt" | "negative_prompt" | "negative_prompts" | "negative_style_prompt" | "rand_device" | "init_image" | "dype_preset" | "hrf_method" | "pid_mode" | "flux3_caption" | "ideogram4_caption" | "ideogram4_color_palette" | "ideogram4_sampler_preset" | "krea2_rebalance_weights" | "ltx2_conditioning_role" | "ltx2_schedule" | "moss_image_layout_prompt" | "qwen_image_quantization" | "qwen_image_shift" | "z_image_shift";
+            label?: "* CUSTOM LABEL *" | "generation_mode" | "positive_prompt" | "positive_prompts" | "positive_style_prompt" | "negative_prompt" | "negative_prompts" | "negative_style_prompt" | "rand_device" | "vae_precision" | "init_image" | "dype_preset" | "hrf_method" | "pid_mode" | "flux3_caption" | "ideogram4_caption" | "ideogram4_color_palette" | "ideogram4_sampler_preset" | "krea2_rebalance_weights" | "ltx2_conditioning_role" | "ltx2_schedule" | "moss_image_layout_prompt" | "qwen_image_quantization" | "qwen_image_shift" | "z_image_shift";
             /**
              * Custom Label
              * @description Label for this metadata item
@@ -40224,7 +40950,7 @@ export type components = {
              * @default * CUSTOM LABEL *
              * @enum {string}
              */
-            label?: "* CUSTOM LABEL *" | "generation_mode" | "positive_prompt" | "positive_prompts" | "positive_style_prompt" | "negative_prompt" | "negative_prompts" | "negative_style_prompt" | "rand_device" | "init_image" | "dype_preset" | "hrf_method" | "pid_mode" | "flux3_caption" | "ideogram4_caption" | "ideogram4_color_palette" | "ideogram4_sampler_preset" | "krea2_rebalance_weights" | "ltx2_conditioning_role" | "ltx2_schedule" | "moss_image_layout_prompt" | "qwen_image_quantization" | "qwen_image_shift" | "z_image_shift";
+            label?: "* CUSTOM LABEL *" | "generation_mode" | "positive_prompt" | "positive_prompts" | "positive_style_prompt" | "negative_prompt" | "negative_prompts" | "negative_style_prompt" | "rand_device" | "vae_precision" | "init_image" | "dype_preset" | "hrf_method" | "pid_mode" | "flux3_caption" | "ideogram4_caption" | "ideogram4_color_palette" | "ideogram4_sampler_preset" | "krea2_rebalance_weights" | "ltx2_conditioning_role" | "ltx2_schedule" | "moss_image_layout_prompt" | "qwen_image_quantization" | "qwen_image_shift" | "z_image_shift";
             /**
              * Custom Label
              * @description Label for this metadata item
@@ -41762,9 +42488,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -41870,9 +42601,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -41961,9 +42697,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -42512,9 +43253,14 @@ export type components = {
             source_api_response?: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page)
+             * @description User-editable URL for the model (e.g. download page or model page)
              */
             source_url?: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls?: string[] | null;
             /**
              * Name
              * @description Name of the model.
@@ -44103,9 +44849,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -44191,9 +44942,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -44283,9 +45039,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -44371,9 +45132,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -44459,9 +45225,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -45563,9 +46334,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -45681,9 +46457,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -45774,9 +46555,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -45870,9 +46656,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -45958,9 +46749,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -46054,9 +46850,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -46168,9 +46969,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -46275,9 +47081,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -46378,9 +47189,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -46476,9 +47292,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -46581,9 +47402,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -48013,9 +48839,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -48114,9 +48945,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -48204,9 +49040,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -51122,9 +51963,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -51334,9 +52180,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -51413,6 +52264,11 @@ export type components = {
             description: string;
             /** Source */
             source: string;
+            /**
+             * Source Urls
+             * @description Web pages about the model, copied to installed configs.
+             */
+            source_urls?: string[];
             /** Name */
             name: string;
             base: components["schemas"]["BaseModelType"];
@@ -51469,6 +52325,11 @@ export type components = {
             description: string;
             /** Source */
             source: string;
+            /**
+             * Source Urls
+             * @description Web pages about the model, copied to installed configs.
+             */
+            source_urls?: string[];
             /** Name */
             name: string;
             base: components["schemas"]["BaseModelType"];
@@ -52514,9 +53375,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -52595,9 +53461,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -52691,9 +53562,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -52780,9 +53656,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -52875,9 +53756,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -52978,9 +53864,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -53065,9 +53956,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -53159,9 +54055,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -53237,9 +54138,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -53315,9 +54221,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -53393,9 +54304,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -53471,9 +54387,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -53549,9 +54470,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -53773,9 +54699,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -53871,9 +54802,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -54250,9 +55186,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -54343,9 +55284,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -54436,9 +55382,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -54529,9 +55480,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -54622,9 +55578,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -54715,9 +55676,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -54808,9 +55774,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -54904,9 +55875,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -55176,9 +56152,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -55541,9 +56522,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -55629,9 +56615,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -55720,9 +56711,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -55811,9 +56807,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -55902,9 +56903,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -55990,9 +56996,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -56078,9 +57089,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -56166,9 +57182,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -56254,9 +57275,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -56348,9 +57374,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -56442,9 +57473,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -56530,9 +57566,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -56618,9 +57659,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -56703,9 +57749,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -56788,9 +57839,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -56873,9 +57929,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -56961,9 +58022,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -58802,9 +59868,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -58899,9 +59970,14 @@ export type components = {
             source_api_response: string | null;
             /**
              * Source Url
-             * @description Optional URL for the model (e.g. download page or model page).
+             * @description User-editable URL for the model (e.g. download page or model page).
              */
             source_url: string | null;
+            /**
+             * Source Urls
+             * @description Web pages about the model, set by starters and installs. Users edit source_url instead.
+             */
+            source_urls: string[];
             /**
              * Cover Image
              * @description Url for image to preview model
@@ -64854,6 +65930,39 @@ export interface operations {
             };
         };
     };
+    get_gone_images: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Body_get_gone_images"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     delete_uncategorized_images: {
         parameters: {
             query?: never;
@@ -68152,6 +69261,41 @@ export interface operations {
             };
         };
     };
+    get_active_queue_item_ids: {
+        parameters: {
+            query?: {
+                /** @description Only include active items whose origin starts with this prefix; non-admins see only their own */
+                origin_prefix?: string | null;
+            };
+            header?: never;
+            path: {
+                /** @description The queue id to perform the operation on */
+                queue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActiveItemIdsResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_queue_items_by_item_ids: {
         parameters: {
             query?: never;
@@ -68485,6 +69629,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RetryItemsResult"];
                 };
+            };
+            /** @description The items include a working-memory calibration's whose retry would break attempt exclusivity on its GPU: no item is retried, the request's other items included. Carries a code, as `{"code": ..., "message": ...}` in `detail`: `calibration_running`, another calibration attempt still runs on that GPU or is between its steps (also for an item of a calibration without an attempt); `calibration_interleaved`, another calibration ran on that GPU since the item's attempt began */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
