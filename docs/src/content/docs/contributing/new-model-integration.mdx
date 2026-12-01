@@ -869,13 +869,16 @@ Paths below are relative to `invokeai/frontend/webv2/src/features/generation/cor
    - Give every component field of the builder's loader node an entry in `RECORDED_COMPONENT_FIELDS` (`src/features/generation/core/graphBuilder.ts`): node type, loader field, metadata key. `addMetadata` reads the record's components from the graph's loader nodes through that table, so a builder adds its loaders before it calls `addMetadata` and never stamps components by hand, and a field missing from the table is not recorded. `src/workbench/image-actions/recordedComponents.test.ts` fails for a model-valued node field that is neither in the table nor in its named exclusions.
    - Add encoder filters in `componentCompatibility.ts`. If a main model can bring its own components, update `isBundledMainForBase`. VAE acceptance comes from the backend.
    - A slot that only one variant needs goes into the policy conditionally: `getBaseComponentSectionPolicy` receives the model, so branch on `model.variant`, as FLUX.2 dev and Anima-3.8B do.
-   - A **new** settings key must be added in all of these places:
-     - `GenerateSettings` (`types.ts`)
-     - `GenerateComponentValueKey`, `COMPONENT_SETTING_LABELS`, `getComponentPolicyContext` and `getDefaultGenerateSettings` (`baseGenerationPolicies.ts`)
-     - the second `getComponentPolicyContext` in `src/features/generation/ui/GenerateComponentsSection.tsx`
-     - `normalizeGenerateSettings`, `cloneGenerateWidgetValues` and `syncGenerateWidgetValuesWithModels` (`settings.ts`)
-     - `RecalledComponentSetting` and `RECALLED_COMPONENTS` (`src/workbench/image-actions/imageRecall.ts`), under the metadata key the record holds it as
-     - the test fixtures that build a complete `GenerateWidgetValues` literal (`imageRecall.test.ts`, `workbenchState.test.ts`, `importGalleryImages.test.ts`). Vitest does not type-check them; `lint:tsc` does.
+   - A **new** settings key is one row in `COMPONENT_SLOTS` (`src/features/generation/core/componentSlots.ts`). The `GenerateSettings` field, its default, persistence, cloning, catalog refresh, the policy context, the Components section's selection and recall all come from that row:
+     - `setting`: the `GenerateSettings` key.
+     - `label`: the English name issue text uses, as `widgets.generate.switchSubjects` words it.
+     - `holds`: `component`, `main` or `vae`, the kind of model the slot stores. It types the field, and a persisted or catalog model of another kind is not taken.
+     - `persistenceKey`: the slot's name in `default_settings.components` and in the generation record. Without one the Model Manager offers no default and recall reads nothing for it.
+     - `recallKeys`: the record keys recall reads instead of `persistenceKey` (the component source, which each family records under its own name).
+     - `dependsOn`: the slot it exists beside (the vision tower beside its encoder). Stored defaults drop it with that one, and recall keeps the panel's pick while it keeps the panel's parent.
+
+     Row order is observable: issues and model-switch changes list slots in it, and recall applies recorded components in it, judging each beside those before it. Put a dependent after its parent; the component source stays last. `componentSlots.test.ts` checks both.
+   - Still by hand: the policy `case` above, the `RECORDED_COMPONENT_FIELDS` entry, a `VARIATIONS` entry in the record write gate and an `IMAGE_RECALL_CONTRACT` entry for its record key (step 6), and the test fixtures that build a complete `GenerateWidgetValues` literal (`imageRecall.test.ts`, `workbenchState.test.ts`, `importGalleryImages.test.ts`). Vitest does not type-check those fixtures; `lint:tsc` does.
 
 5. **Canvas**
 
@@ -885,7 +888,7 @@ Paths below are relative to `invokeai/frontend/webv2/src/features/generation/cor
 
 6. **Recall** (`src/workbench/image-actions/`)
 
-   - In `imageRecall.ts`, add one `RECALLED_COMPONENTS` entry per metadata key `RECORDED_COMPONENT_FIELDS` gives the loader's components (step 4), except `vae`, `qwen_image_vae` and `refiner_model`, which have their own readers. List a component source after the encoders: each entry is judged beside the ones before it, and the model selection keeps a stored FLUX.2 source only beside the encoder it leaves to a standalone pick. `hasComponentModels` and the component patch are derived from that table.
+   - Recall reads a component under the `persistenceKey` or `recallKeys` of its `COMPONENT_SLOTS` row (step 4), so each metadata key `RECORDED_COMPONENT_FIELDS` gives the loader's components needs a row that names it, except `vae`, `qwen_image_vae` and `refiner_model`, which have their own readers in `imageRecall.ts`.
    - A per-family setting that is not a model, such as Krea-2's rebalance or MOSS-Image's skip layers, needs its own metadata reader, a `RecalledField` member, its flag in `getImageRecallCapabilities` and its patch in `buildImageRecallSettings`.
    - Add the base to `GUIDANCE_BASES` in `recallParameters.ts` if it takes the shared guidance slider.
 
