@@ -7997,6 +7997,55 @@
         ]
       }
     },
+    "/api/v1/images/gone": {
+      "post": {
+        "tags": ["images"],
+        "summary": "Get Gone Images",
+        "description": "Returns the requested names whose image records are positively absent.\n\nLets a client whose delete response was lost learn which deletions committed, so it can drop\nits references to them. A name is listed only when the record is confirmed missing: a name\nthat exists (readable by the caller or not) or that storage could not check is left out, so\nan unavailable database prunes nothing. Revealing absence matches the 404 the per-image\nroutes already answer for a gone image (see `_assert_image_record_exists`).",
+        "operationId": "get_gone_images",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_get_gone_images"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "title": "Response Get Gone Images"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/images/uncategorized": {
       "delete": {
         "tags": ["images"],
@@ -14171,6 +14220,72 @@
         }
       }
     },
+    "/api/v1/queue/{queue_id}/active_ids": {
+      "get": {
+        "tags": ["queue"],
+        "summary": "Get Active Queue Item Ids",
+        "description": "Read all executing ids followed by up to 50 waiting parent ids, independently of recent history.\n\nOrigin-scoped reads retain all waiting roots of executing children, even if this exceeds 50.\nExecuting root ids are returned only for origin-scoped reads; otherwise they are null.",
+        "operationId": "get_active_queue_item_ids",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "queue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The queue id to perform the operation on",
+              "title": "Queue Id"
+            },
+            "description": "The queue id to perform the operation on"
+          },
+          {
+            "name": "origin_prefix",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only include active items whose origin starts with this prefix; non-admins see only their own",
+              "title": "Origin Prefix"
+            },
+            "description": "Only include active items whose origin starts with this prefix; non-admins see only their own"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActiveItemIdsResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/queue/{queue_id}/items_by_ids": {
       "post": {
         "tags": ["queue"],
@@ -19070,6 +19185,42 @@
   },
   "components": {
     "schemas": {
+      "ActiveItemIdsResult": {
+        "properties": {
+          "item_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Item Ids",
+            "description": "Ordered list of item ids"
+          },
+          "total_count": {
+            "type": "integer",
+            "title": "Total Count",
+            "description": "Number of ids in item_ids. Equals the number of matching items only when no limit is given; use the queue status for totals"
+          },
+          "executing_root_item_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Executing Root Item Ids",
+            "description": "Distinct root iteration ids of in-progress items in an origin-scoped read; null for unscoped lists"
+          }
+        },
+        "type": "object",
+        "required": ["item_ids", "total_count", "executing_root_item_ids"],
+        "title": "ActiveItemIdsResult",
+        "description": "Active hydration ids and the distinct roots actually executing in the same read."
+      },
       "AddImagesToBoardResult": {
         "properties": {
           "affected_boards": {
@@ -23972,6 +24123,23 @@
         "type": "object",
         "required": ["batch"],
         "title": "Body_enqueue_batch"
+      },
+      "Body_get_gone_images": {
+        "properties": {
+          "image_names": {
+            "items": {
+              "type": "string",
+              "maxLength": 255
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "title": "Image Names",
+            "description": "The names of images to check"
+          }
+        },
+        "type": "object",
+        "required": ["image_names"],
+        "title": "Body_get_gone_images"
       },
       "Body_get_images_by_names": {
         "properties": {
@@ -32634,6 +32802,41 @@
             "orig_default": null,
             "orig_required": false
           },
+          "vae_precision": {
+            "anyOf": [
+              {
+                "enum": ["fp16", "fp32"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The VAE precision requested for decoding and encoding (SD 1.x, SD 2.x, SDXL); the backend may run the VAE in fp32 regardless, e.g. on CPU",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Vae Precision"
+          },
+          "color_compensation": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether the SDXL image encode applied VAE color compensation",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Color Compensation"
+          },
           "qwen3_encoder": {
             "anyOf": [
               {
@@ -32661,6 +32864,38 @@
             ],
             "default": null,
             "description": "The Mistral text encoder model used for FLUX.2 [dev] or ERNIE-Image inference",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false
+          },
+          "mistral_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The FLUX.2 [dev] Diffusers install that supplied the Mistral encoder or VAE the main model lacks",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false
+          },
+          "tile_controlnet": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The Tile or Union ControlNet an upscale held the tiles to the source image with",
             "field_kind": "input",
             "input": "any",
             "orig_default": null,
@@ -33231,7 +33466,7 @@
         "tags": ["metadata"],
         "title": "Core Metadata",
         "type": "object",
-        "version": "2.10.0",
+        "version": "2.11.0",
         "output": {
           "$ref": "#/components/schemas/MetadataOutput"
         }
@@ -68506,7 +68741,7 @@
         "tags": ["image", "mask", "value", "threshold"],
         "title": "Image Value Thresholds",
         "type": "object",
-        "version": "1.2.0",
+        "version": "1.2.1",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
@@ -92744,6 +92979,7 @@
               "clip_skip",
               "model",
               "vae",
+              "vae_precision",
               "seamless_x",
               "seamless_y",
               "external_provider",
@@ -92756,6 +92992,7 @@
               "strength",
               "init_image",
               "add_noise",
+              "color_compensation",
               "shift",
               "dype_preset",
               "dype_scale",
@@ -92787,6 +93024,7 @@
               "tile_width",
               "tile_height",
               "tile_overlap",
+              "tile_controlnet",
               "num_frames",
               "fps",
               "source_video_start_frame",
@@ -92798,6 +93036,7 @@
               "clip_g_model",
               "mistral_encoder",
               "mistral_encoder_model",
+              "mistral_source",
               "qwen3_encoder",
               "qwen3_encoder_model",
               "qwen3_source",
@@ -93014,6 +93253,7 @@
               "seamless_x",
               "seamless_y",
               "add_noise",
+              "color_compensation",
               "hidiffusion",
               "hidiffusion_raunet",
               "hidiffusion_window_attn",
@@ -93141,6 +93381,7 @@
               "seamless_x",
               "seamless_y",
               "add_noise",
+              "color_compensation",
               "hidiffusion",
               "hidiffusion_raunet",
               "hidiffusion_window_attn",
@@ -94807,6 +95048,7 @@
               "negative_prompts",
               "negative_style_prompt",
               "rand_device",
+              "vae_precision",
               "external_provider",
               "external_model_id",
               "init_image",
@@ -94945,6 +95187,7 @@
               "negative_prompts",
               "negative_style_prompt",
               "rand_device",
+              "vae_precision",
               "external_provider",
               "external_model_id",
               "init_image",
