@@ -256,7 +256,7 @@
       "post": {
         "tags": ["authentication"],
         "summary": "Transfer Single User Work",
-        "description": "Move the work of single-user mode from the internal `system` account to the calling administrator; what moved,\nand what stayed with `system` because the administrator already uses its key (a wildcard name, say).\n\nIt cannot be undone, and switching back to single-user mode does not return the work. Repeating it moves only\nwhat `system` received since. Requires admin privileges.",
+        "description": "Move the work of single-user mode from the internal `system` account to the calling administrator; what moved,\nand what stayed with `system` because the administrator already uses its key (a wildcard name, say).\n\nNothing moves while a job of `system`'s is running (409): it reads and saves as its owner. Saved interface state\nstays with `system`. It cannot be undone, and switching back to single-user mode does not return the work.\nRepeating it moves only what `system` received since. Requires admin privileges.",
         "operationId": "transfer_single_user_work_api_v1_auth_single_user_work_transfer_post",
         "responses": {
           "200": {
@@ -118235,7 +118235,7 @@
           "has_single_user_work": {
             "type": "boolean",
             "title": "Has Single User Work",
-            "description": "Whether work made in single-user mode exists that new accounts will not see; only during setup",
+            "description": "Whether work made in single-user mode exists, which the administrator created at setup receives; only during setup",
             "default": false
           }
         },
@@ -118529,12 +118529,6 @@
             "description": "Private uploaded fonts",
             "default": 0
           },
-          "client_state": {
-            "type": "integer",
-            "title": "Client State",
-            "description": "Saved interface state entries",
-            "default": 0
-          },
           "queue_items": {
             "type": "integer",
             "title": "Queue Items",
@@ -118548,12 +118542,6 @@
       },
       "SingleUserWorkConflicts": {
         "properties": {
-          "project_workspaces": {
-            "type": "integer",
-            "title": "Project Workspaces",
-            "description": "Workspaces in projects where the administrator has one",
-            "default": 0
-          },
           "wildcards": {
             "type": "integer",
             "title": "Wildcards",
@@ -118564,12 +118552,6 @@
             "type": "integer",
             "title": "Fonts",
             "description": "Private fonts the administrator already has, by content",
-            "default": 0
-          },
-          "client_state": {
-            "type": "integer",
-            "title": "Client State",
-            "description": "Interface state entries whose key the administrator already has",
             "default": 0
           }
         },

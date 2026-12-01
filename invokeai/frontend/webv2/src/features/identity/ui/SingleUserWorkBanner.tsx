@@ -1,53 +1,22 @@
-import type { TFunction } from 'i18next';
-
 import { Alert, List, Stack, Text } from '@chakra-ui/react';
-import {
-  getSingleUserWork,
-  transferSingleUserWork,
-  type SingleUserWork,
-  type SingleUserWorkTransfer,
-} from '@features/identity/data/api';
+import { transferSingleUserWork, type SingleUserWorkTransfer } from '@features/identity/data/api';
 import { useIdentityNotify } from '@features/identity/ui/useIdentityNotify';
-import { captureAccountScope } from '@platform/state/accountLifecycle';
 import { getApiErrorMessage } from '@platform/transport/http';
 import { Button } from '@platform/ui/Button';
 import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
 import { Dialog } from '@platform/ui/Dialog';
-import { createActionToast } from '@platform/ui/toaster';
-import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query';
+import { hashKey, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-/** Admin-only: the query must never run for another account (the backend refuses it with 403 anyway). */
-const singleUserWorkQuery = queryOptions({
-  queryFn: ({ signal }) => getSingleUserWork(signal),
-  queryKey: ['identity', 'singleUserWork'],
-});
-
-const KIND_LABEL_KEYS: Record<keyof SingleUserWork, string> = {
-  projects: 'users.singleUserWork.kinds.projects',
-  boards: 'users.singleUserWork.kinds.boards',
-  images: 'users.singleUserWork.kinds.images',
-  videos: 'users.singleUserWork.kinds.videos',
-  workflows: 'users.singleUserWork.kinds.workflows',
-  style_presets: 'users.singleUserWork.kinds.style_presets',
-  system_prompts: 'users.singleUserWork.kinds.system_prompts',
-  wildcards: 'users.singleUserWork.kinds.wildcards',
-  fonts: 'users.singleUserWork.kinds.fonts',
-  queue_items: 'users.singleUserWork.kinds.queue_items',
-  project_workspaces: 'users.singleUserWork.kinds.project_workspaces',
-  client_state: 'users.singleUserWork.kinds.client_state',
-};
+import { KIND_LABEL_KEYS, pendingKinds, singleUserWorkQuery } from './singleUserWorkNotice';
 
 const SKIPPED_KEYS: Record<keyof SingleUserWorkTransfer['skipped'], string> = {
   wildcards: 'users.singleUserWork.skipped.wildcards',
   fonts: 'users.singleUserWork.skipped.fonts',
-  project_workspaces: 'users.singleUserWork.skipped.project_workspaces',
-  client_state: 'users.singleUserWork.skipped.client_state',
 };
 
-const pendingKinds = (work: SingleUserWork): (keyof SingleUserWork)[] =>
-  (Object.keys(KIND_LABEL_KEYS) as (keyof SingleUserWork)[]).filter((kind) => (work[kind] ?? 0) > 0);
+const SINGLE_USER_WORK_HASH = hashKey(singleUserWorkQuery.queryKey);
 
 /** Above the account directory while the internal `system` account owns work an administrator can take. */
 export const SingleUserWorkBanner = () => {
@@ -61,11 +30,17 @@ export const SingleUserWorkBanner = () => {
   const closeConfirm = useCallback(() => setIsConfirming(false), []);
   const confirmTransfer = useCallback(async () => {
     try {
-      const { skipped } = await transferSingleUserWork();
+      const { moved, skipped } = await transferSingleUserWork();
       const conflicts = (Object.keys(SKIPPED_KEYS) as (keyof typeof SKIPPED_KEYS)[])
         .filter((kind) => (skipped[kind] ?? 0) > 0)
-        .map((kind) => t(SKIPPED_KEYS[kind], { count: skipped[kind] }));
-      notify.success(t('users.singleUserWork.transferred'), conflicts.join(' ') || undefined);
+        .map((kind) => t(SKIPPED_KEYS[kind], { count: skipped[kind] }))
+        .join(' ');
+      if (pendingKinds(moved).length === 0) {
+        // Another administrator took it meanwhile.
+        notify.info(t('users.singleUserWork.nothingLeft'), conflicts || undefined);
+      } else {
+        notify.success(t('users.singleUserWork.transferred'), conflicts || undefined);
+      }
     } catch (error) {
       notify.error(
         t('users.singleUserWork.couldNotTransfer'),
@@ -73,7 +48,9 @@ export const SingleUserWorkBanner = () => {
       );
     }
     // Any list this account reads may have gained rows: projects, boards, gallery, wildcards, fonts, templates, queue.
-    await queryClient.invalidateQueries();
+    // The dialog waits only for the banner's own state.
+    void queryClient.invalidateQueries({ predicate: (query) => query.queryHash !== SINGLE_USER_WORK_HASH });
+    await queryClient.invalidateQueries({ queryKey: singleUserWorkQuery.queryKey });
   }, [notify, queryClient, t]);
 
   const kinds = useMemo(() => (data ? pendingKinds(data) : []), [data]);
@@ -130,27 +107,4 @@ export const SingleUserWorkBanner = () => {
       />
     </>
   );
-};
-
-/**
- * After an administrator signs in, points out work they can take on the Users page. A toast: sign-in lands on the
- * Launchpad, outside any project, where the workbench's notification center is not mounted.
- */
-export const announceSingleUserWork = async (t: TFunction, openUsersPage: () => void): Promise<void> => {
-  const scope = captureAccountScope();
-  try {
-    if (pendingKinds(await getSingleUserWork(scope.signal)).length === 0) {
-      return;
-    }
-  } catch {
-    return; // Only a hint; the Users page shows the same state.
-  }
-  createActionToast({
-    actions: [{ label: t('users.singleUserWork.openUsers'), onClick: openUsersPage }],
-    description: t('users.singleUserWork.notice'),
-    duration: Number.POSITIVE_INFINITY,
-    signal: scope.signal,
-    title: t('users.singleUserWork.title'),
-    type: 'info',
-  });
 };

@@ -162,17 +162,14 @@ class SingleUserWork(BaseModel):
     system_prompts: int = Field(default=0, description="System prompts (not the bundled ones)")
     wildcards: int = Field(default=0, description="Wildcards")
     fonts: int = Field(default=0, description="Private uploaded fonts")
-    client_state: int = Field(default=0, description="Saved interface state entries")
     queue_items: int = Field(default=0, description="Queue items that are not running")
 
 
 class SingleUserWorkConflicts(BaseModel):
     """Rows a transfer left with the `system` account because the administrator already uses their key."""
 
-    project_workspaces: int = Field(default=0, description="Workspaces in projects where the administrator has one")
     wildcards: int = Field(default=0, description="Wildcards whose name the administrator already uses")
     fonts: int = Field(default=0, description="Private fonts the administrator already has, by content")
-    client_state: int = Field(default=0, description="Interface state entries whose key the administrator already has")
 
 
 class SingleUserWorkTransfer(BaseModel):

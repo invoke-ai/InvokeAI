@@ -3,9 +3,9 @@ import type * as SessionModule from '@features/identity/session';
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { AppToaster, toaster } from '@platform/ui/toaster';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { system } from '@theme/system';
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
@@ -95,12 +95,13 @@ afterEach(async () => {
   host.remove();
 });
 
-const renderPage = () =>
+const renderPage = (other?: ReactNode) =>
   act(() =>
     root.render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <ChakraProvider value={system}>
           <UsersPage />
+          {other}
           <AppToaster />
         </ChakraProvider>
       </QueryClientProvider>
@@ -161,6 +162,43 @@ describe('UsersPage', () => {
     expect(systemWork.transfers).toBe(1);
     // What stayed behind because the administrator already uses its name is said, with how to take it.
     await expect.element(page.getByText('users.singleUserWork.skipped.wildcards:1')).toBeVisible();
+  });
+
+  it('closes the dialog without waiting for the rest of the app to reload', async () => {
+    // A failed transfer keeps the banner, and with it the dialog, mounted.
+    Object.assign(systemWork, { fails: true, projects: 1 });
+    let otherLoads = 0;
+    const Other = () => {
+      // Its first load answers; a reload after the transfer never does.
+      useQuery({
+        queryFn: () => (++otherLoads === 1 ? Promise.resolve(1) : new Promise<number>(() => {})),
+        queryKey: ['other'],
+      });
+      return null;
+    };
+    await renderPage(<Other />);
+
+    const banner = page.getByRole('region', { name: 'users.singleUserWork.title' });
+    await banner.getByRole('button', { name: 'users.singleUserWork.transfer' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'users.singleUserWork.transfer' }).click();
+
+    await expect.element(page.getByRole('alertdialog')).not.toBeInTheDocument();
+    expect(otherLoads).toBe(2);
+    await expect.element(banner).toBeVisible();
+  });
+
+  it('says nothing was left when another administrator took the work first', async () => {
+    systemWork.projects = 1;
+    await renderPage();
+
+    const banner = page.getByRole('region', { name: 'users.singleUserWork.title' });
+    await banner.getByRole('button', { name: 'users.singleUserWork.transfer' }).click();
+    systemWork.projects = 0;
+    await page.getByRole('alertdialog').getByRole('button', { name: 'users.singleUserWork.transfer' }).click();
+
+    await expect.element(page.getByText('users.singleUserWork.nothingLeft')).toBeVisible();
+    expect(host.textContent).not.toContain('users.singleUserWork.transferred');
+    await expect.element(banner).not.toBeInTheDocument();
   });
 
   it('keeps the banner and reports the error when a transfer fails', async () => {

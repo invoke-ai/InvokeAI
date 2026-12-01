@@ -669,7 +669,7 @@ and whenever multiuser mode is disabled, it stays `null` so a public server does
 address.
 
 `has_single_user_work` is `true` only while `setup_required` is `true` and the internal `system` account owns work
-that the first administrator will receive (see
+that the administrator created at setup receives (see
 [Earlier work from single-user mode](/configuration/multi-user-mode/admin-guide/#earlier-work-from-single-user-mode)).
 The setup screen then shows the **Your earlier work comes with you** notice. Once setup is done, administrators use
 [the single-user work endpoints](#single-user-work) instead.
@@ -788,7 +788,6 @@ Rows whose key the administrator already uses are not counted, since a transfer 
   "system_prompts": 0,
   "wildcards": 3,
   "fonts": 0,
-  "client_state": 4,
   "queue_items": 15
 }
 ```
@@ -797,8 +796,8 @@ Rows whose key the administrator already uses are not counted, since a transfer 
 
 **Description:** Move that work to the calling administrator. It cannot be undone. A repeat moves only what `system`
 received since. The response gives what moved, in the shape above, and what stayed with `system` because the
-administrator already uses its key: a wildcard name, a private font's file, an interface state key, or a workspace in the
-same project.
+administrator already uses its key: a wildcard name or a private font's file. Saved interface state stays with
+`system`.
 
 ```json
 {
@@ -813,17 +812,16 @@ same project.
     "system_prompts": 0,
     "wildcards": 3,
     "fonts": 0,
-    "client_state": 4,
     "queue_items": 15
   },
-  "skipped": { "project_workspaces": 0, "wildcards": 1, "fonts": 0, "client_state": 2 }
+  "skipped": { "wildcards": 1, "fonts": 0 }
 }
 ```
 
 Both endpoints need an administrator's token: a request without a valid token gets `401`, and an account that is not an
 administrator gets `403`. Only multiuser mode issues tokens; a token issued before the server was switched to
-single-user mode gets `403`. The transfer answers `409` if the administrator changed a conflicting row meanwhile, in
-which case nothing moved.
+single-user mode gets `403`. The transfer answers `409`, and moves nothing, while a job of `system`'s is running (try
+again when it finishes) or if the administrator changed a conflicting row meanwhile.
 
 #### Create User
 

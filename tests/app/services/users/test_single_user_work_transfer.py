@@ -13,7 +13,9 @@ from invokeai.app.services.intermediates.intermediates_records_default import In
 from invokeai.app.services.project_records.project_records_common import SPLIT_PROJECT_DOCUMENT_SCHEMA_VERSION
 from invokeai.app.services.project_records.project_records_default import ProjectRecordsStorage
 from invokeai.app.services.shared.database.database import Database
+from invokeai.app.services.shared.database.queries import users as user_queries
 from invokeai.app.services.shared.database.queries.users import UserQueries
+from invokeai.app.services.shared.database.schema import metadata
 from invokeai.app.services.shared.database.schema.boards import board_members, boards
 from invokeai.app.services.shared.database.schema.client_state import client_state
 from invokeai.app.services.shared.database.schema.fonts import fonts
@@ -138,7 +140,16 @@ def _single_user_work(database: Database) -> dict[str, Any]:
         _rows(database, style_presets, id=preset_id, name=preset_id, preset_data="{}", type=preset_type)
     _rows(database, system_prompts, id="my-prompt", name="Mine", content="c", is_public=True)
     _rows(database, wildcards, id="wildcard", name="colors", user_id=SYSTEM_USER_ID)
-    _rows(database, client_state, user_id=SYSTEM_USER_ID, key="layout", value="{}")
+    _rows(database, client_state, user_id=SYSTEM_USER_ID, key="layout", value='{"image_name": "img"}')
+    _rows(
+        database,
+        media_references,
+        owner_kind="client_state",
+        user_id=SYSTEM_USER_ID,
+        owner_id="layout",
+        media_kind="image",
+        media_name="img",
+    )
     return {
         "project": project.project_id,
         "board": project.board_id,
@@ -174,7 +185,9 @@ def test_setup_gives_the_first_administrator_the_work_of_single_user_mode(
     assert _owner(database, system_prompts, "id", "my-prompt") == admin
     assert _owner(database, wildcards, "id", "wildcard") == admin
     assert _owner(database, fonts, "id", work["font"], owner="owner_id") == admin
+    # A new account holds no interface state: system's moves with the media it references.
     assert _owner(database, client_state, "key", "layout") == admin
+    assert _owner(database, media_references, "owner_id", "layout") == admin
     assert _owner(database, session_queue, "item_id", work["queued"]) == admin
     # Bundled content stays with `system`, which every account reads it from.
     assert _owner(database, style_presets, "id", "bundled") == SYSTEM_USER_ID
@@ -238,28 +251,15 @@ def test_where_the_administrator_already_uses_a_key_both_rows_are_kept(database:
     _rows(database, wildcards, id="admin-colors", name="colors", values_json='["blue"]', user_id=admin)
     _rows(database, wildcards, id="system-colors", name="colors", values_json='["red"]', user_id=SYSTEM_USER_ID)
     _rows(database, wildcards, id="system-shapes", name="shapes", user_id=SYSTEM_USER_ID)
-    _rows(database, client_state, user_id=admin, key="layout", value="admin")
-    _rows(database, client_state, user_id=SYSTEM_USER_ID, key="layout", value="system")
-    _rows(database, client_state, user_id=SYSTEM_USER_ID, key="panel", value='{"image_name": "img"}')
-    for key in ("layout", "panel"):
-        _rows(
-            database,
-            media_references,
-            owner_kind="client_state",
-            user_id=SYSTEM_USER_ID,
-            owner_id=key,
-            media_kind="image",
-            media_name="img",
-        )
     admin_font = _font(database, admin, "b" * 64)
     same_font = _font(database, SYSTEM_USER_ID, "b" * 64)
     other_font = _font(database, SYSTEM_USER_ID, "c" * 64)
-    expected = SingleUserWork(wildcards=1, fonts=1, client_state=1)
+    expected = SingleUserWork(wildcards=1, fonts=1)
 
     assert users.single_user_work(admin) == expected
     transfer = users.transfer_single_user_work(admin)
     assert transfer.moved == expected
-    assert transfer.skipped == SingleUserWorkConflicts(wildcards=1, fonts=1, client_state=1)
+    assert transfer.skipped == SingleUserWorkConflicts(wildcards=1, fonts=1)
 
     assert _owner(database, wildcards, "id", "system-shapes") == admin
     assert _owner(database, wildcards, "id", "admin-colors") == admin
@@ -267,18 +267,30 @@ def test_where_the_administrator_already_uses_a_key_both_rows_are_kept(database:
     assert _owner(database, fonts, "id", admin_font, owner="owner_id") == admin
     assert _owner(database, fonts, "id", same_font, owner="owner_id") == SYSTEM_USER_ID
     assert _owner(database, fonts, "id", other_font, owner="owner_id") == admin
-    with database.begin(write=False) as conn:
-        layouts = conn.execute(select(client_state.c.user_id, client_state.c.key, client_state.c.value)).all()
-        references = conn.execute(select(media_references.c.user_id, media_references.c.owner_id)).all()
-    assert sorted(map(tuple, layouts)) == [
-        (admin, "layout", "admin"),
-        (admin, "panel", '{"image_name": "img"}'),
-        (SYSTEM_USER_ID, "layout", "system"),
-    ]
-    # Each document's references stay with it.
-    assert sorted(map(tuple, references)) == [(admin, "panel"), (SYSTEM_USER_ID, "layout")]
     # What the administrator cannot take is not reported as waiting for them.
     assert users.single_user_work(admin) == SingleUserWork()
+
+
+def test_an_existing_administrator_does_not_take_saved_interface_state(database: Database, users: UserService) -> None:
+    admin = _account(users, "admin@test.com", is_admin=True)
+    _rows(database, client_state, user_id=SYSTEM_USER_ID, key="panel", value='{"image_name": "img"}')
+    _rows(
+        database,
+        media_references,
+        owner_kind="client_state",
+        user_id=SYSTEM_USER_ID,
+        owner_id="panel",
+        media_kind="image",
+        media_name="img",
+    )
+
+    # Nothing is reported waiting, at setup or for the administrator, and nothing moves.
+    assert not users.has_single_user_work()
+    assert users.single_user_work(admin) == SingleUserWork()
+    users.transfer_single_user_work(admin)
+
+    assert _owner(database, client_state, "key", "panel") == SYSTEM_USER_ID
+    assert _owner(database, media_references, "owner_id", "panel") == SYSTEM_USER_ID
 
 
 def test_the_administrator_is_no_longer_a_member_of_a_board_it_receives(database: Database, users: UserService) -> None:
@@ -293,22 +305,56 @@ def test_the_administrator_is_no_longer_a_member_of_a_board_it_receives(database
         assert conn.execute(select(board_members.c.user_id)).scalars().all() == []
 
 
-def test_queue_items_move_unless_their_workflow_call_tree_is_running(database: Database, users: UserService) -> None:
+def test_pending_and_finished_queue_items_move(database: Database, users: UserService) -> None:
     admin = _account(users, "admin@test.com", is_admin=True)
-    pending_root = _queue_item(database, "pending")
-    finished_root = _queue_item(database, "failed")
-    finished_child = _queue_item(database, "completed", parent_item_id=finished_root, root_item_id=finished_root)
-    running_root = _queue_item(database, "waiting")
-    pending_child = _queue_item(database, "pending", parent_item_id=running_root, root_item_id=running_root)
-    done_child = _queue_item(database, "completed", parent_item_id=running_root, root_item_id=running_root)
-    in_progress = _queue_item(database, "in_progress")
+    items = (
+        _queue_item(database, "pending"),
+        root := _queue_item(database, "failed"),
+        _queue_item(database, "completed", parent_item_id=root, root_item_id=root),
+    )
 
     assert users.transfer_single_user_work(admin).moved.queue_items == 3
-
-    for item_id in (pending_root, finished_root, finished_child):
+    for item_id in items:
         assert _owner(database, session_queue, "item_id", item_id) == admin
-    for item_id in (running_root, pending_child, done_child, in_progress):
-        assert _owner(database, session_queue, "item_id", item_id) == SYSTEM_USER_ID
+
+
+@pytest.mark.parametrize("running", ["in_progress", "waiting"])
+def test_nothing_moves_while_a_job_of_systems_runs(database: Database, users: UserService, running: str) -> None:
+    admin = _account(users, "admin@test.com", is_admin=True)
+    work = _single_user_work(database)
+    root = _queue_item(database, running)
+    child = _queue_item(database, "pending", parent_item_id=root, root_item_id=root)
+    done_child = _queue_item(database, "completed", parent_item_id=root, root_item_id=root)
+
+    # The running tree is not counted; the rest is, and waits for it.
+    assert users.single_user_work(admin).queue_items == 1
+    with pytest.raises(ValueError, match="still running"):
+        users.transfer_single_user_work(admin)
+    assert _owner(database, projects, "project_id", work["project"]) == SYSTEM_USER_ID
+    assert _owner(database, session_queue, "item_id", work["queued"]) == SYSTEM_USER_ID
+
+    with database.begin(write=True) as conn:
+        conn.execute(
+            session_queue.update().where(session_queue.c.item_id.in_((root, child))).values(status="completed")
+        )
+    assert users.transfer_single_user_work(admin).moved.queue_items == 4
+    for item_id in (root, child, done_child, work["queued"]):
+        assert _owner(database, session_queue, "item_id", item_id) == admin
+
+
+def test_setup_creates_the_administrator_but_moves_only_interface_state_while_a_job_of_systems_runs(
+    database: Database, users: UserService
+) -> None:
+    work = _single_user_work(database)
+    _queue_item(database, "in_progress")
+
+    admin = _create_admin(users)
+
+    assert users.get(admin) is not None
+    assert _owner(database, projects, "project_id", work["project"]) == SYSTEM_USER_ID
+    # The Users page never moves interface state, so setup moves it even now.
+    assert _owner(database, client_state, "key", "layout") == admin
+    assert users.single_user_work(admin).projects == 1
 
 
 def test_an_intermediate_a_transferred_project_uses_stays_referenced_until_the_project_goes(
@@ -368,14 +414,12 @@ def test_workspaces_and_workflows_take_their_media_references_along(database: Da
         ).project_id
 
     moving = project("Moving", "moving-image")
-    shared = project("Shared", "system-image")
-    # The administrator already has a workspace in `shared`: system's stays, with its references.
-    _rows(database, project_workspaces, project_id=shared, user_id=admin, data="{}")
+    # The administrator's own workspace references stay as they are.
     database.queries.media_references.replace(
         owner_kind="project_workspace",
         user_id=admin,
-        owner_id=shared,
-        references=MediaReferences(images={"admin-image"}),
+        owner_id="admin-project",
+        references=MediaReferences(images={"a"}),
     )
     workflow = _workflow(database, SYSTEM_USER_ID, "user")
     bundled = _workflow(database, SYSTEM_USER_ID, "default")
@@ -386,11 +430,11 @@ def test_workspaces_and_workflows_take_their_media_references_along(database: Da
 
     transfer = users.transfer_single_user_work(admin)
 
-    assert (transfer.moved.project_workspaces, transfer.skipped.project_workspaces) == (1, 1)
+    assert transfer.moved.project_workspaces == 1
+    assert _owner(database, project_workspaces, "project_id", moving) == admin
     assert _references(database) == {
         ("project_workspace", admin, moving, "moving-image"),
-        ("project_workspace", admin, shared, "admin-image"),
-        ("project_workspace", SYSTEM_USER_ID, shared, "system-image"),
+        ("project_workspace", admin, "admin-project", "a"),
         ("workflow", admin, workflow, "w"),
         ("workflow", SYSTEM_USER_ID, bundled, "w"),
     }
@@ -407,3 +451,46 @@ def test_a_transfer_keeps_when_each_row_was_last_changed(database: Database, use
     assert _owner(database, boards, "board_id", "old", owner="updated_at") == OLD
     assert _owner(database, wildcards, "id", "old", owner="updated_at") == OLD
     assert _owner(database, session_queue, "item_id", item, owner="updated_at") == OLD
+
+
+# Every column that names an account and is not moved, with why it stays.
+_STAYS_WITH_SYSTEM = {
+    ("users", "user_id"): "the account itself",
+    ("media_references", "owner_id"): "a document's id, not an account's",
+    (
+        "board_members",
+        "user_id",
+    ): "memberships of other accounts' boards; one the target held on a board it receives is dropped",
+    ("board_members", "granted_by"): "who granted a membership, a record of the past",
+    ("user_invitations", "invited_by"): "who invited an account, a record of the past",
+    ("user_sessions", "user_id"): "sign-in sessions; `system` never signs in",
+    ("intermediates_browser_holds", "user_id"): "a short lease an open browser holds",
+    ("image_projections", "user_id"): "a cache, rebuilt per account",
+    ("session_queue_enqueue_receipts", "user_id"): "a receipt that makes one enqueue request idempotent",
+    ("orphaned_projects_2026_08_06", "user_id"): "quarantine a migration kept for recovery",
+}
+
+
+def test_every_owner_column_is_moved_or_stays_for_a_reason() -> None:
+    owner_columns = {
+        (table.name, column.name)
+        for table in metadata.tables.values()
+        for column in table.c
+        if column.name in {"user_id", "owner_id", "caller_user_id"}
+        or any(key.target_fullname == "users.user_id" for key in column.foreign_keys)
+    }
+    statements = (
+        *user_queries._MOVE.values(),
+        *user_queries._MOVE_BY_KEY.values(),
+        *user_queries._MOVE_DOCUMENT_REFERENCES,
+        *user_queries._MOVE_CLIENT_STATE,
+    )
+    moved = {
+        (statement.table.name, getattr(column, "key", column))
+        for statement in statements
+        for column, value in statement._values.items()
+        if getattr(value, "key", None) == "to_user"
+    }
+
+    assert not moved & set(_STAYS_WITH_SYSTEM)
+    assert owner_columns == moved | set(_STAYS_WITH_SYSTEM)

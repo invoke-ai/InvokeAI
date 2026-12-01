@@ -117,6 +117,7 @@ const signInAs = async (userId: string, isAdmin = false) => {
 beforeEach(() => {
   identity.loginWithCredentials.mockReset();
   identity.getSingleUserWork.mockReset().mockResolvedValue({ projects: 1 });
+  window.localStorage.clear();
   sessionStore.patchSnapshot({ expiredUserId: 'user-a', sessionExpired: true, user: null });
   host = document.createElement('div');
   document.body.append(host);
@@ -156,6 +157,23 @@ describe('login screen', () => {
     await page.getByRole('button', { name: i18n.t('users.singleUserWork.openUsers') }).click();
 
     await expect.poll(() => router.state.location.pathname).toBe('/users');
+  });
+
+  it('points each administrator at it once in a browser', async () => {
+    await render('/login');
+    await signInAs('admin', true);
+    await expect.element(page.getByRole('button', { name: i18n.t('users.singleUserWork.openUsers') })).toBeVisible();
+    toaster.remove();
+
+    for (const userId of ['admin', 'other-admin']) {
+      sessionStore.patchSnapshot({ user: null });
+      await render('/login');
+      await signInAs(userId, true);
+    }
+
+    // The second administrator sees it; the first, signing in again, does not.
+    await expect.poll(() => identity.getSingleUserWork.mock.calls.length).toBe(2);
+    await expect.element(page.getByRole('button', { name: i18n.t('users.singleUserWork.openUsers') })).toBeVisible();
   });
 
   it('says nothing when no work is waiting, or when the check fails, and still signs in', async () => {

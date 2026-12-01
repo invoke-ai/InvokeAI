@@ -158,7 +158,7 @@ class SetupStatusResponse(BaseModel):
     admin_email: str | None = Field(default=None, description="Email of the first active admin user, if any")
     has_single_user_work: bool = Field(
         default=False,
-        description="Whether work made in single-user mode exists that new accounts will not see; only during setup",
+        description="Whether work made in single-user mode exists, which the administrator created at setup receives; only during setup",
     )
 
 
@@ -430,8 +430,9 @@ def transfer_single_user_work(current_user: AdminUser) -> SingleUserWorkTransfer
     """Move the work of single-user mode from the internal `system` account to the calling administrator; what moved,
     and what stayed with `system` because the administrator already uses its key (a wildcard name, say).
 
-    It cannot be undone, and switching back to single-user mode does not return the work. Repeating it moves only
-    what `system` received since. Requires admin privileges.
+    Nothing moves while a job of `system`'s is running (409): it reads and saves as its owner. Saved interface state
+    stays with `system`. It cannot be undone, and switching back to single-user mode does not return the work.
+    Repeating it moves only what `system` received since. Requires admin privileges.
     """
     _require_multiuser()
     try:

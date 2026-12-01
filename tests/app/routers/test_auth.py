@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import insert
 
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api_app import app
@@ -17,6 +18,7 @@ from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.shared.database.errors import UniqueViolation
 from invokeai.app.services.shared.database.queries.fonts import UploadedFont
 from invokeai.app.services.shared.database.queries.users import UserQueries
+from invokeai.app.services.shared.database.schema.session_queue import session_queue as session_queue_table
 from invokeai.app.services.style_preset_records.style_preset_records_common import (
     PresetData,
     PresetType,
@@ -710,6 +712,31 @@ class TestSingleUserWorkTransfer:
         response = client.post("/api/v1/auth/single-user-work/transfer", headers=headers)
 
         assert response.status_code == 409
+        assert len(mock_invoker.services.project_records.list(SYSTEM_USER_ID)) == 1
+
+    def test_a_transfer_while_a_job_of_systems_runs_moves_nothing(
+        self, mock_invoker: Invoker, client: TestClient
+    ) -> None:
+        setup_test_admin(mock_invoker, "waiter@example.com")
+        _add_project(mock_invoker, SYSTEM_USER_ID)
+        with mock_invoker.services.database.begin(write=True) as conn:
+            conn.execute(
+                insert(session_queue_table),
+                {
+                    "batch_id": "batch",
+                    "queue_id": "default",
+                    "session_id": "running",
+                    "session": "{}",
+                    "status": "in_progress",
+                    "user_id": SYSTEM_USER_ID,
+                },
+            )
+        headers = self._token(client, "waiter@example.com", "AdminPass123")
+
+        response = client.post("/api/v1/auth/single-user-work/transfer", headers=headers)
+
+        assert response.status_code == 409
+        assert "still running" in response.json()["detail"]
         assert len(mock_invoker.services.project_records.list(SYSTEM_USER_ID)) == 1
 
     def test_other_accounts_neither_see_nor_take_it(self, mock_invoker: Invoker, client: TestClient) -> None:

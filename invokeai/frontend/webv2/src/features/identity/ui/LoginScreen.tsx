@@ -15,7 +15,6 @@ import { useTranslation } from 'react-i18next';
 
 import { AuthFormAlert, AuthScreen } from './AuthScreen';
 import { PasswordInput } from './PasswordInput';
-import { announceSingleUserWork } from './SingleUserWorkBanner';
 
 /**
  * Where an expired session was, as the router's `returnTo` search value: an in-app path, never another origin and never
@@ -59,8 +58,14 @@ export const LoginScreen = () => {
 
           throw new Error(getApiErrorMessage(error, t('auth.signInFailed')));
         }
-        if (getAuthSession().user?.is_admin === true) {
-          void announceSingleUserWork(t, () => void navigate({ to: '/users' }));
+        const { user } = getAuthSession();
+        if (user?.is_admin === true) {
+          // Loaded on demand: the sign-in screen is in the initial bundle, and only an administrator gets the notice.
+          void import('./singleUserWorkNotice')
+            .then(({ announceSingleUserWork }) =>
+              announceSingleUserWork(t, user.user_id, () => void navigate({ to: '/users' }))
+            )
+            .catch(() => undefined); // Only a hint; the Users page shows the same state.
         }
       }),
     [form, navigate, t]

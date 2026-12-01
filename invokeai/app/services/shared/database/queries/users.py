@@ -84,19 +84,19 @@ _FIRST_ACTIVE_ADMIN_EMAIL = (
 #
 # What moves is the source account's own work. What it owns only as a placeholder every account sees stays: bundled
 # templates, prompts and workflows. Where the target already holds a row under the same per-account key (a wildcard
-# name, a client state key, a workspace in the same project, a private font with the same content), the source's row
-# stays where it is, so neither is lost or overwritten. Each count below and the transfer share one condition per kind,
-# so that what is reported pending is exactly what a transfer moves.
+# name, a private font with the same content), the source's row stays where it is, so neither is lost or overwritten.
+# The counts, the yes/no question and the transfer share one condition per kind, so that what is reported pending is
+# exactly what a transfer moves.
 _FROM = bindparam("from_user", type_=String())
 _TO = bindparam("to_user", type_=String())
 
 _W2 = wildcards.alias("target_wildcards")
-_C2 = client_state.alias("target_client_state")
-_PW2 = project_workspaces.alias("target_workspaces")
 _F2 = fonts.alias("target_fonts")
 _ROOT = session_queue.alias("root_items")
 
 _MOVABLE_PROJECT = projects.c.user_id == _FROM
+# In 7.0 a workspace's user is always its project's owner, so the target holds none in the source's projects.
+_MOVABLE_WORKSPACE = project_workspaces.c.user_id == _FROM
 _MOVABLE_BOARD = boards.c.user_id == _FROM
 _MOVABLE_IMAGE = images.c.user_id == _FROM
 _MOVABLE_VIDEO = videos.c.user_id == _FROM
@@ -108,8 +108,6 @@ _MOVABLE_SYSTEM_PROMPT = and_(
     system_prompts.c.user_id == _FROM, system_prompts.c.id.not_like(literal(BUNDLED_SYSTEM_PROMPT_ID_PREFIX + "%"))
 )
 # The source's rows of the keyed kinds, and whether the target already holds the same key.
-_OWN_WORKSPACE = project_workspaces.c.user_id == _FROM
-_WORKSPACE_TAKEN = exists().where(_PW2.c.user_id == _TO, _PW2.c.project_id == project_workspaces.c.project_id)
 _OWN_WILDCARD = wildcards.c.user_id == _FROM
 _WILDCARD_TAKEN = exists().where(_W2.c.user_id == _TO, _W2.c.name == wildcards.c.name)
 _PRIVATE_UPLOAD = (literal(FontSource.UPLOADED.value), literal(FontScope.PRIVATE.value))
@@ -120,13 +118,8 @@ _FONT_TAKEN = exists().where(
     _F2.c.scope == _PRIVATE_UPLOAD[1],
     _F2.c.content_hash == fonts.c.content_hash,
 )
-_OWN_CLIENT_STATE = client_state.c.user_id == _FROM
-_CLIENT_STATE_TAKEN = exists().where(_C2.c.user_id == _TO, _C2.c.key == client_state.c.key)
-
-_MOVABLE_WORKSPACE = and_(_OWN_WORKSPACE, ~_WORKSPACE_TAKEN)
 _MOVABLE_WILDCARD = and_(_OWN_WILDCARD, ~_WILDCARD_TAKEN)
 _MOVABLE_FONT = and_(_OWN_FONT, ~_FONT_TAKEN)
-_MOVABLE_CLIENT_STATE = and_(_OWN_CLIENT_STATE, ~_CLIENT_STATE_TAKEN)
 # Not what is running: an item in progress or waiting, and every item of its workflow-call tree, carries its owner in
 # the running session and its events. A pending root has not started; a finished item whose root finished is history,
 # and a retry runs as its owner. A pending child belongs to a running root.
@@ -143,35 +136,42 @@ _MOVABLE_QUEUE_ITEM = and_(
         ),
     ),
 )
+# In `SingleUserWork` field order.
+_MOVABLE: tuple[tuple[Any, ColumnElement[bool]], ...] = (
+    (projects, _MOVABLE_PROJECT),
+    (project_workspaces, _MOVABLE_WORKSPACE),
+    (boards, _MOVABLE_BOARD),
+    (images, _MOVABLE_IMAGE),
+    (videos, _MOVABLE_VIDEO),
+    (workflow_library, _MOVABLE_WORKFLOW),
+    (style_presets, _MOVABLE_STYLE_PRESET),
+    (system_prompts, _MOVABLE_SYSTEM_PROMPT),
+    (wildcards, _MOVABLE_WILDCARD),
+    (fonts, _MOVABLE_FONT),
+    (session_queue, _MOVABLE_QUEUE_ITEM),
+)
 
 
 def _count(table: Any, condition: ColumnElement[bool]) -> Any:
     return select(func.count()).select_from(table).where(condition).scalar_subquery()
 
 
-# In `SingleUserWork` field order.
-_COUNT_MOVABLE_WORK = select(
-    _count(projects, _MOVABLE_PROJECT),
-    _count(project_workspaces, _MOVABLE_WORKSPACE),
-    _count(boards, _MOVABLE_BOARD),
-    _count(images, _MOVABLE_IMAGE),
-    _count(videos, _MOVABLE_VIDEO),
-    _count(workflow_library, _MOVABLE_WORKFLOW),
-    _count(style_presets, _MOVABLE_STYLE_PRESET),
-    _count(system_prompts, _MOVABLE_SYSTEM_PROMPT),
-    _count(wildcards, _MOVABLE_WILDCARD),
-    _count(fonts, _MOVABLE_FONT),
-    _count(client_state, _MOVABLE_CLIENT_STATE),
-    _count(session_queue, _MOVABLE_QUEUE_ITEM),
+_COUNT_MOVABLE_WORK = select(*(_count(table, condition) for table, condition in _MOVABLE))
+# Stops at the first row found: the unauthenticated setup status asks it.
+_HAS_MOVABLE_WORK = select(
+    or_(*(select(literal(1)).select_from(table).where(condition).exists() for table, condition in _MOVABLE))
 )
-
-
 # In `SingleUserWorkConflicts` field order: what stays with the source because the target holds its key.
 _COUNT_CONFLICTS = select(
-    _count(project_workspaces, and_(_OWN_WORKSPACE, _WORKSPACE_TAKEN)),
     _count(wildcards, and_(_OWN_WILDCARD, _WILDCARD_TAKEN)),
     _count(fonts, and_(_OWN_FONT, _FONT_TAKEN)),
-    _count(client_state, and_(_OWN_CLIENT_STATE, _CLIENT_STATE_TAKEN)),
+)
+# The source's queue items not finished, locked until the transaction ends: a claim of one waits for the transfer,
+# then runs the item as whoever owns it by then. A locking read sees the latest committed status.
+_LOCK_UNFINISHED_QUEUE_ITEMS = (
+    select(session_queue.c.status)
+    .where(session_queue.c.user_id == _FROM, session_queue.c.status.not_in(_QUEUE_FINISHED))
+    .with_for_update()
 )
 
 
@@ -192,18 +192,14 @@ def _move_by_key(table: Any, key: str, owner: str = "user_id") -> Any:
 
 
 _MOVABLE_KEYS = {
-    "project_workspaces": select(project_workspaces.c.project_id).where(_MOVABLE_WORKSPACE),
     "wildcards": select(wildcards.c.id).where(_MOVABLE_WILDCARD),
     "fonts": select(fonts.c.id).where(_MOVABLE_FONT),
-    "client_state": select(client_state.c.key).where(_MOVABLE_CLIENT_STATE),
     "queue_items": select(session_queue.c.item_id).where(_MOVABLE_QUEUE_ITEM),
 }
 _MOVE_BY_KEY = {
-    "project_workspaces": _move_by_key(project_workspaces, "project_id"),
     "wildcards": _move_by_key(wildcards, "id"),
     "fonts": _move_by_key(fonts, "id", owner="owner_id"),
-    "client_state": _move_by_key(client_state, "key"),
-    # Only items still pending or finished: one claimed meanwhile now runs as its owner.
+    # Only items still pending or finished: the caller holds the source's unfinished items locked.
     "queue_items": update(session_queue)
     .where(
         session_queue.c.user_id == _FROM,
@@ -215,6 +211,7 @@ _MOVE_BY_KEY = {
 # Projects before their boards, as every transaction that changes both locks them.
 _MOVE = {
     "projects": _move(projects, _MOVABLE_PROJECT),
+    "project_workspaces": _move(project_workspaces, _MOVABLE_WORKSPACE),
     "boards": _move(boards, _MOVABLE_BOARD),
     "images": _move(images, _MOVABLE_IMAGE),
     "videos": _move(videos, _MOVABLE_VIDEO),
@@ -229,35 +226,29 @@ _DROP_SUBSUMED_MEMBERSHIPS = delete(board_members).where(
 )
 # A document's media references are indexed under its owner, who deletes and rewrites them with it.
 _R = media_references.c
+
+
+def _move_references(kind: MediaReferenceOwnerKind, owner_ids: Any) -> Any:
+    return (
+        update(media_references)
+        .where(_R.owner_kind == literal(kind), _R.user_id == _FROM, _R.owner_id.in_(owner_ids))
+        .values(user_id=_TO)
+    )
+
+
 _MOVE_DOCUMENT_REFERENCES = (
-    update(media_references)
-    .where(
-        _R.owner_kind == literal("project"),
-        _R.user_id == _FROM,
-        _R.owner_id.in_(select(projects.c.project_id).where(projects.c.user_id == _TO)),
-    )
-    .values(user_id=_TO),
-    update(media_references)
-    .where(
-        _R.owner_kind == literal("workflow"),
-        _R.user_id == _FROM,
-        _R.owner_id.in_(select(workflow_library.c.workflow_id).where(workflow_library.c.user_id == _TO)),
-    )
-    .values(user_id=_TO),
+    _move_references("project", select(projects.c.project_id).where(projects.c.user_id == _TO)),
+    _move_references(
+        "project_workspace", select(project_workspaces.c.project_id).where(project_workspaces.c.user_id == _TO)
+    ),
+    _move_references("workflow", select(workflow_library.c.workflow_id).where(workflow_library.c.user_id == _TO)),
 )
-_MOVE_REFERENCES_BY_KEY = (
-    update(media_references)
-    .where(
-        _R.owner_kind == bindparam("reference_kind"),
-        _R.user_id == _FROM,
-        _R.owner_id.in_(bindparam("keys", expanding=True)),
-    )
-    .values(user_id=_TO)
+# Interface state moves only to a new account, which holds none: an existing account's state would conflict key by
+# key, and its open tabs would write over what moved.
+_MOVE_CLIENT_STATE = (
+    _move(client_state, client_state.c.user_id == _FROM),
+    update(media_references).where(_R.owner_kind == literal("client_state"), _R.user_id == _FROM).values(user_id=_TO),
 )
-_KEYED_REFERENCES: dict[str, MediaReferenceOwnerKind] = {
-    "project_workspaces": "project_workspace",
-    "client_state": "client_state",
-}
 
 _INSERT = insert(users)
 # An UPDATE reserves bind names that equal column names for its SET clause.
@@ -339,14 +330,27 @@ class UserQueries(QueryModule):
 
     @mapped(lambda row: SingleUserWork(**dict(zip(SingleUserWork.model_fields, row, strict=True))))
     @read
-    def movable_work(self, conn: Connection, from_user: str, to_user: Optional[str]) -> Row[Any]:
-        """What `transfer_work` would move from `from_user` to `to_user`; with no `to_user`, all of it."""
+    def movable_work(self, conn: Connection, from_user: str, to_user: str) -> Row[Any]:
+        """What `transfer_work` would move from `from_user` to `to_user`."""
         return conn.execute(_COUNT_MOVABLE_WORK, {"from_user": from_user, "to_user": to_user}).one()
+
+    @read
+    def has_movable_work(self, conn: Connection, from_user: str) -> bool:
+        """Whether `transfer_work` would move anything from `from_user` to an account that holds nothing."""
+        return bool(conn.execute(_HAS_MOVABLE_WORK, {"from_user": from_user, "to_user": None}).scalar_one())
+
+    @write
+    def queue_started(self, conn: Connection, from_user: str) -> bool:
+        """Locks `from_user`'s unfinished queue items until the transaction ends; whether any of them has started
+        (an item in progress or waiting, which a running workflow-call tree always has)."""
+        statuses = conn.execute(_LOCK_UNFINISHED_QUEUE_ITEMS, {"from_user": from_user}).scalars().all()
+        return any(status != "pending" for status in statuses)
 
     @write
     def transfer_work(self, conn: Connection, from_user: str, to_user: str) -> SingleUserWorkTransfer:
         """Moves `from_user`'s work to `to_user`, as `movable_work` counts it, with the media references its
-        documents hold. The caller holds `DatabaseLock.ADMIN_ACCOUNTS`."""
+        documents hold. The caller holds `DatabaseLock.ADMIN_ACCOUNTS`, and has checked `queue_started` in the same
+        transaction: a running job reads and saves as its owner."""
         owners = {"from_user": from_user, "to_user": to_user}
         moved: dict[str, int] = {}
         conn.execute(_DROP_SUBSUMED_MEMBERSHIPS, owners)
@@ -358,15 +362,20 @@ class UserQueries(QueryModule):
             keys = list(conn.execute(find, owners).scalars().all())
             moved[kind] = 0
             for chunk in itertools.batched(keys, IN_CHUNK):
-                parameters = {**owners, "keys": list(chunk)}
-                moved[kind] += conn.execute(_MOVE_BY_KEY[kind], parameters).rowcount
-                if kind in _KEYED_REFERENCES:
-                    conn.execute(_MOVE_REFERENCES_BY_KEY, {**parameters, "reference_kind": _KEYED_REFERENCES[kind]})
+                moved[kind] += conn.execute(_MOVE_BY_KEY[kind], {**owners, "keys": list(chunk)}).rowcount
         conflicts = conn.execute(_COUNT_CONFLICTS, owners).one()
         return SingleUserWorkTransfer(
             moved=SingleUserWork(**moved),
             skipped=SingleUserWorkConflicts(**dict(zip(SingleUserWorkConflicts.model_fields, conflicts, strict=True))),
         )
+
+    @write
+    def transfer_client_state(self, conn: Connection, from_user: str, to_user: str) -> int:
+        """Moves `from_user`'s saved interface state to `to_user`, a new account that holds none; how many entries."""
+        owners = {"from_user": from_user, "to_user": to_user}
+        moved = conn.execute(_MOVE_CLIENT_STATE[0], owners).rowcount
+        conn.execute(_MOVE_CLIENT_STATE[1], owners)
+        return moved
 
     @write
     def insert(

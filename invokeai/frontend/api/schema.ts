@@ -246,8 +246,9 @@ export type paths = {
          * @description Move the work of single-user mode from the internal `system` account to the calling administrator; what moved,
          *     and what stayed with `system` because the administrator already uses its key (a wildcard name, say).
          *
-         *     It cannot be undone, and switching back to single-user mode does not return the work. Repeating it moves only
-         *     what `system` received since. Requires admin privileges.
+         *     Nothing moves while a job of `system`'s is running (409): it reads and saves as its owner. Saved interface state
+         *     stays with `system`. It cannot be undone, and switching back to single-user mode does not return the work.
+         *     Repeating it moves only what `system` received since. Requires admin privileges.
          */
         post: operations["transfer_single_user_work_api_v1_auth_single_user_work_transfer_post"];
         delete?: never;
@@ -51912,7 +51913,7 @@ export type components = {
             admin_email?: string | null;
             /**
              * Has Single User Work
-             * @description Whether work made in single-user mode exists that new accounts will not see; only during setup
+             * @description Whether work made in single-user mode exists, which the administrator created at setup receives; only during setup
              * @default false
              */
             has_single_user_work?: boolean;
@@ -52111,12 +52112,6 @@ export type components = {
              */
             fonts?: number;
             /**
-             * Client State
-             * @description Saved interface state entries
-             * @default 0
-             */
-            client_state?: number;
-            /**
              * Queue Items
              * @description Queue items that are not running
              * @default 0
@@ -52129,12 +52124,6 @@ export type components = {
          */
         SingleUserWorkConflicts: {
             /**
-             * Project Workspaces
-             * @description Workspaces in projects where the administrator has one
-             * @default 0
-             */
-            project_workspaces?: number;
-            /**
              * Wildcards
              * @description Wildcards whose name the administrator already uses
              * @default 0
@@ -52146,12 +52135,6 @@ export type components = {
              * @default 0
              */
             fonts?: number;
-            /**
-             * Client State
-             * @description Interface state entries whose key the administrator already has
-             * @default 0
-             */
-            client_state?: number;
         };
         /**
          * SingleUserWorkTransfer

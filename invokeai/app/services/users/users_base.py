@@ -126,8 +126,9 @@ class UserServiceBase(ABC):
 
     @abstractmethod
     def create_admin(self, user_data: UserCreateRequest, strict_password_checking: bool = True) -> UserDTO:
-        """Create an admin user (for initial setup), and give it the work of single-user mode in the same
-        transaction: if that fails, no administrator is created.
+        """Create an admin user (for initial setup), and give it the work of single-user mode, saved interface state
+        included, in the same transaction: if that fails, no administrator is created. While a job of the `system`
+        account's is running, the administrator is created and the work stays with `system`.
 
         Args:
             user_data: User creation data
@@ -182,12 +183,14 @@ class UserServiceBase(ABC):
     def transfer_single_user_work(self, admin_id: str) -> SingleUserWorkTransfer:
         """Move the work the internal `system` account owns from single-user mode to this administrator.
 
-        Bundled content every account sees stays with `system`, as do rows whose per-account key the
-        administrator already uses (reported as skipped), and queue items that are running. Repeating it moves only what is new.
+        Bundled content every account sees stays with `system`, as do saved interface state, rows whose per-account
+        key the administrator already uses (reported as skipped), and finished queue items of a running tree.
+        Repeating it moves only what is new.
 
         Raises:
             PermissionError: If the account is not an active administrator
-            ValueError: If the administrator wrote a conflicting row meanwhile; nothing moved
+            ValueError: If a job of `system`'s is running, or the administrator wrote a conflicting row meanwhile;
+                nothing moved
         """
         pass
 

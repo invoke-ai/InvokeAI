@@ -24,6 +24,8 @@ from invokeai.app.services.users.users_common import (
 )
 from invokeai.backend.util.logging import InvokeAILogger
 
+_logger = InvokeAILogger.get_logger()
+
 
 class UserService(UserServiceBase):
     """User service on the application database."""
@@ -63,7 +65,7 @@ class UserService(UserServiceBase):
         # the database's process-wide lock.
         password_hash = hash_password(user_data.password)
 
-        def insert_user(q: Queries) -> tuple[UserDTO | None, SingleUserWorkTransfer | None]:
+        def insert_user(q: Queries) -> tuple[UserDTO | None, SingleUserWorkTransfer | None, int]:
             if user_data.is_admin:
                 # A setup that runs meanwhile waits here until this transaction ends, then counts its admin.
                 q.locks.acquire(DatabaseLock.ADMIN_ACCOUNTS)
@@ -80,15 +82,29 @@ class UserService(UserServiceBase):
             except UniqueViolation as e:
                 raise ValueError(f"Failed to create user: {e}") from e
             # The first administrator receives the work of single-user mode with the account: a failed transfer
-            # leaves no administrator, and setup open to try again.
-            moved = q.users.transfer_work(SYSTEM_USER_ID, user_id) if require_no_admin else None
-            return q.users.get(user_id), moved
+            # leaves no administrator, and setup open to try again. While a job of `system`'s runs, nothing moves:
+            # the administrator is still created, and the Users page offers the work once the job is done. Interface
+            # state moves regardless: no job reads it, and the Users page never moves it.
+            if not require_no_admin:
+                return q.users.get(user_id), None, 0
+            client_state = q.users.transfer_client_state(SYSTEM_USER_ID, user_id)
+            if q.users.queue_started(SYSTEM_USER_ID):
+                return q.users.get(user_id), None, client_state
+            transfer = q.users.transfer_work(SYSTEM_USER_ID, user_id)
+            return q.users.get(user_id), transfer, client_state
 
-        user, moved = self._queries.run(insert_user)
+        if require_no_admin:
+            _logger.info("Creating the first administrator, who receives the work of single-user mode")
+        user, transfer, client_state = self._queries.run(insert_user)
         if user is None:
             raise RuntimeError("Failed to retrieve created user")
-        if moved is not None:
-            _log_transfer(moved, user.user_id)
+        if transfer is not None:
+            _log_transfer(transfer, user.user_id, client_state)
+        elif require_no_admin:
+            _logger.warning(
+                "A job from single-user mode is running, so its work stays with the system account for now. "
+                "When it finishes, transfer the work from the Users page."
+            )
         return user
 
     def get(self, user_id: str) -> UserDTO | None:
@@ -234,7 +250,7 @@ class UserService(UserServiceBase):
 
     def has_single_user_work(self) -> bool:
         """Whether work made in single-user mode exists that no signed-in account sees."""
-        return any(self._queries.users.movable_work(SYSTEM_USER_ID, None).model_dump().values())
+        return self._queries.users.has_movable_work(SYSTEM_USER_ID)
 
     def single_user_work(self, admin_id: str) -> SingleUserWork:
         """What `transfer_single_user_work` would move to this administrator."""
@@ -250,8 +266,14 @@ class UserService(UserServiceBase):
             admin = q.users.get(admin_id)
             if admin is None or admin.user_id == SYSTEM_USER_ID or not (admin.is_admin and admin.is_active):
                 raise PermissionError("Only an active administrator can receive the work of single-user mode")
+            # A running job reads and saves as `system`: once its media moved, it would fail.
+            if q.users.queue_started(SYSTEM_USER_ID):
+                raise ValueError(
+                    "A job from single-user mode is still running, so nothing was moved. Try again when it finishes."
+                )
             return q.users.transfer_work(SYSTEM_USER_ID, admin_id)
 
+        _logger.info(f"Transferring the work of single-user mode to administrator {admin_id}")
         try:
             moved = self._queries.run(transfer)
         except UniqueViolation as e:
@@ -335,11 +357,11 @@ class UserService(UserServiceBase):
             raise SystemUserProtectedError(SYSTEM_USER_PROTECTED_DETAIL)
 
 
-def _log_transfer(transfer: SingleUserWorkTransfer, admin_id: str) -> None:
-    logger = InvokeAILogger.get_logger()
+def _log_transfer(transfer: SingleUserWorkTransfer, admin_id: str, client_state: int = 0) -> None:
     moved = ", ".join(f"{kind}={count}" for kind, count in transfer.moved.model_dump().items() if count)
+    if client_state:
+        moved = ", ".join(filter(None, (moved, f"client_state={client_state}")))
     skipped = ", ".join(f"{kind}={count}" for kind, count in transfer.skipped.model_dump().items() if count)
-    if moved:
-        logger.info(f"Transferred single-user work to administrator {admin_id}: {moved}")
+    _logger.info(f"Transferred single-user work to administrator {admin_id}: {moved or 'nothing'}")
     if skipped:
-        logger.info(f"Left single-user work with system, administrator {admin_id} using the same keys: {skipped}")
+        _logger.info(f"Left single-user work with system, administrator {admin_id} using the same keys: {skipped}")
