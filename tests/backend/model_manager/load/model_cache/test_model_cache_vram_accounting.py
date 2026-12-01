@@ -1154,7 +1154,7 @@ def _paced_victim(monkeypatch: pytest.MonkeyPatch, cache: ModelCache, pool: _Poo
     monkeypatch.setattr(victim.cached_model, "total_bytes", lambda: total)
     monkeypatch.setattr(victim.cached_model, "cur_vram_bytes", lambda: loaded)
 
-    def move_to_vram(entry, vram_available, max_move_bytes=None):
+    def move_to_vram(entry, vram_available, max_move_bytes=None, working_mem_bytes=None):
         nonlocal loaded
         moved = min(total - loaded, max(0, vram_available), max_move_bytes or total)
         loaded += moved
@@ -1494,7 +1494,11 @@ def test_a_lock_that_stays_short_after_offloading_still_warns(
         cache.put("victim", torch.nn.Linear(256, 256, bias=False), execution_device=torch.device("cuda"))
         victim = cache.get("victim")
         _resident_models(monkeypatch, cache, pool, {"other": 4 * GB})
-        monkeypatch.setattr(cache, "_move_model_to_vram", lambda entry, available, max_move_bytes=None: (0, False))
+        monkeypatch.setattr(
+            cache,
+            "_move_model_to_vram",
+            lambda entry, available, max_move_bytes=None, working_mem_bytes=None: (0, False),
+        )
 
         with caplog.at_level(logging.WARNING, logger="pool_short"):
             cache.lock(victim, 20 * GB)

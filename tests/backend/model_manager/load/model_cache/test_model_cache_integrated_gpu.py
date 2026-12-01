@@ -523,6 +523,74 @@ def test_integrated_cuda_full_load_refusal_keeps_the_cache_entry(mock_logger: Ma
         cache.shutdown()
 
 
+def test_integrated_cuda_full_load_refusal_survives_a_failing_host_sampler(mock_logger: MagicMock):
+    """The host-memory diagnostic runs while the guard is raising. A sampler that fails at that
+    instant must not escape the guard's `_SharedMemoryLoadRefusal` handler into the generic one --
+    which would delete an entry nothing touched and replace the actionable refusal with the
+    sampler's own error."""
+    cache = _make_cuda_cache(mock_logger)
+    try:
+        with _patch_integrated_cuda():
+            cache.put("m", DummyModule())
+            entry = _entry(cache, "m")
+            with patch.object(model_cache_module, "_host_memory_available", side_effect=OSError("sample failed")):
+                with pytest.raises(
+                    torch.OutOfMemoryError,
+                    match=r"host memory could not be sampled.*shares memory with the CPU",
+                ):
+                    cache._move_model_to_vram(entry, vram_available=0)
+
+            assert cache._cached_models.get("m") is entry
+            assert not entry.detached
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_refusal_names_the_vram_cache_cap(mock_logger: MagicMock):
+    """With `max_vram_cache_size_gb` set, that cap -- not the working-memory reservations -- is what
+    `_get_vram_available` may be bound by on an integrated device. A refusal blaming only the
+    reservations sends the user to free RAM they already have free; it must name the cap too."""
+    cache = _make_cuda_cache(mock_logger, max_vram_cache_size_gb=2.0)
+    try:
+        with (
+            _patch_integrated_cuda(),
+            patch.object(model_cache_module, "_host_memory_available", return_value=30 * GB),
+        ):
+            cache.put("m", DummyModule())
+            with pytest.raises(
+                torch.OutOfMemoryError,
+                match=r"30720\.00MB of host memory is free.*`max_vram_cache_size_gb` limits model residency "
+                r"to 2048\.00MB",
+            ):
+                cache._move_model_to_vram(_entry(cache, "m"), vram_available=0)
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_full_load_refusal_names_the_requested_working_memory(mock_logger: MagicMock):
+    """The holdback figure must be the working memory this lock asked for, not the configured
+    default: a caller that requested more than `device_working_mem_gb` sees a refusal priced from
+    the number that actually bound its budget."""
+    cache = _make_cuda_cache(mock_logger, working_mem_gb=1.0)
+    try:
+        with (
+            _patch_integrated_cuda(),
+            patch.object(model_cache_module, "_host_memory_available", return_value=6 * GB),
+        ):
+            cache.put("m", DummyModule())
+            entry = _entry(cache, "m")
+            cache._get_vram_available = MagicMock(return_value=0)  # type: ignore[method-assign]
+
+            with pytest.raises(
+                torch.OutOfMemoryError,
+                match=r"6144\.00MB of host memory is free, of which 4096\.00MB is being held back "
+                r"for working memory",
+            ):
+                cache.lock(entry, 4 * GB)
+    finally:
+        cache.shutdown()
+
+
 def test_relocking_a_resident_integrated_cuda_model_is_not_refused(mock_logger: MagicMock):
     cache = _make_cuda_cache(mock_logger)
     try:

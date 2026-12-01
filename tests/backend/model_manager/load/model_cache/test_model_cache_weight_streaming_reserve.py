@@ -55,7 +55,7 @@ class _FakeVram:
         cache._move_model_to_ram = self._move_to_ram  # type: ignore
         cache._release_allocator_blocks_for_reserve = lambda working_mem_bytes, ledger=None: None  # type: ignore
 
-    def _move_to_vram(self, cache_entry, vram_available, max_move_bytes=None):
+    def _move_to_vram(self, cache_entry, vram_available, max_move_bytes=None, working_mem_bytes=None):
         self.loads.append(vram_available)
         return 0, False
 

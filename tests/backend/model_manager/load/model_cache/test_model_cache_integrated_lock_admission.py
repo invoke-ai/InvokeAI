@@ -113,7 +113,7 @@ def test_integrated_cuda_lock_of_a_no_ram_copy_entry_never_oversells_the_shared_
             # stale (pre-fall) sample cannot quietly pass.
             cache._get_vram_available = MagicMock(side_effect=lambda *_args, **_kwargs: state["free"])  # type: ignore[method-assign]
 
-            def mapped_move(_entry, budget, _max_bytes=None):
+            def mapped_move(_entry, budget, _max_bytes=None, working_mem_bytes=None):
                 landed = min(budget, total - cached.cur_vram_bytes())
                 state["free"] -= landed
                 cached._cur_vram_bytes = (cached._cur_vram_bytes or 0) + landed

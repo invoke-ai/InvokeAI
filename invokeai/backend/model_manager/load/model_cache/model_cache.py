@@ -2386,13 +2386,12 @@ class ModelCache:
         ):
             required_bytes = _minimum_required_vram_bytes(cache_entry.cached_model)
             if required_bytes > max(vram_available, 0):
-                free_host, held_back = self._shared_memory_diagnostic(working_mem_bytes, streaming_reserve)
                 raise torch.OutOfMemoryError(
                     f"Cannot load the minimum required weights for model '{cache_entry.key}' onto "
                     f"{cache_entry.cached_model.compute_device}: they need {required_bytes / MB:.2f}MB but only "
-                    f"{max(vram_available, 0) / MB:.2f}MB is usable: {free_host / MB:.2f}MB of host memory is free, "
-                    f"of which {held_back / MB:.2f}MB is being held back for working memory "
-                    "(`device_working_mem_gb`). The device shares memory with the CPU, so proceeding would "
+                    f"{max(vram_available, 0) / MB:.2f}MB is usable: "
+                    f"{self._shared_memory_diagnostic(working_mem_bytes, streaming_reserve)}. The device shares "
+                    "memory with the CPU, so proceeding would "
                     "exhaust system memory. Free up RAM, use a smaller or more heavily quantized model, or "
                     "lower `device_working_mem_gb`."
                 )
@@ -2429,7 +2428,9 @@ class ModelCache:
             if device_is_integrated_cuda(cache_entry.cached_model.compute_device)
             else vram_available + MB
         )
-        model_bytes_loaded, truncated = self._move_model_to_vram(cache_entry, move_budget, max_move_bytes)
+        model_bytes_loaded, truncated = self._move_model_to_vram(
+            cache_entry, move_budget, max_move_bytes, working_mem_bytes=working_mem_bytes
+        )
         if self._cached_models.get(cache_entry.key) is not cache_entry:
             # A record dropped earlier (see `lock`): no later drop reports the weights this put on the device.
             probe.dropped(self, cache_entry)
@@ -2486,18 +2487,33 @@ class ModelCache:
         default = int(self._execution_device_working_mem_gb * GB)
         return max(working_mem_bytes or default, default)
 
-    def _shared_memory_diagnostic(self, working_mem_bytes: Optional[int], extra_reserve: int = 0) -> tuple[int, int]:
-        """(host memory free, bytes held back from it by reservations) for a shared-memory refusal message.
+    def _shared_memory_diagnostic(self, working_mem_bytes: Optional[int], extra_reserve: int = 0) -> str:
+        """The diagnostic clause of a shared-memory refusal message: what the host has free, and what
+        the cache's reservations hold back from it.
 
         Re-samples the host figure and recomputes what `_get_vram_available` subtracts from it (the
         working-memory reserve, `reserve_vram_gb`, and any `extra_reserve` the caller added on top),
         so a refusal that reports zero usable memory can also name how much of the actually-free RAM
-        the reservations are holding back. Only reached when raising: re-sampling costs nothing next
-        to a message that would otherwise send the user to free memory they still have.
+        the reservations are holding back. When `max_vram_cache_size_gb` is set, name it too: on an
+        integrated device `_get_vram_available` may be bound by that cap rather than by the
+        reservations, and blaming only the reservations sends the user to free RAM they have free.
+        Only reached when raising: re-sampling costs nothing next to that.
+
+        Raise-proof: it runs on the way out of a refusal, and a sampler failing at that instant must
+        not change the refusal raised -- nor escape the guard's `_SharedMemoryLoadRefusal` handler
+        into the generic one, which deletes the cache entry nothing touched.
         """
-        free_host = weight_streaming.PINNED_STORAGES.host_memory_available(_host_memory_available)
         held_back = self._working_mem_reserve(working_mem_bytes) + int(self._reserve_vram_gb * GB) + extra_reserve
-        return free_host, held_back
+        held = f"{held_back / MB:.2f}MB is being held back for working memory (`device_working_mem_gb`)"
+        try:
+            free_host = weight_streaming.PINNED_STORAGES.host_memory_available(_host_memory_available)
+            clause = f"{free_host / MB:.2f}MB of host memory is free, of which {held}"
+        except Exception:
+            clause = f"host memory could not be sampled, but {held}"
+        if self._max_vram_cache_size_gb is not None:
+            cap_bytes = int(self._max_vram_cache_size_gb * GB)
+            clause += f" and `max_vram_cache_size_gb` limits model residency to {cap_bytes / MB:.2f}MB"
+        return clause
 
     def _release_allocator_blocks_for_reserve(
         self, working_mem_bytes: Optional[int], ledger: Optional["OffloadLedger"] = None, *, force: bool = False
@@ -2682,11 +2698,18 @@ class ModelCache:
         )
 
     def _move_model_to_vram(
-        self, cache_entry: CacheRecord, vram_available: int, max_move_bytes: Optional[int] = None
+        self,
+        cache_entry: CacheRecord,
+        vram_available: int,
+        max_move_bytes: Optional[int] = None,
+        *,
+        working_mem_bytes: Optional[int] = None,
     ) -> tuple[int, bool]:
         """Move up to `vram_available` bytes of the model into VRAM (at most `max_move_bytes` of it
         in this call, when set). Returns (bytes_moved, truncated); truncated is only ever True for
-        partial-load models — full-load models move in one indivisible pass."""
+        partial-load models — full-load models move in one indivisible pass. `working_mem_bytes` is
+        the in-flight lock's request, carried only so a shared-memory refusal can price the
+        holdback it actually applied (None: the configured default)."""
         try:
             if isinstance(cache_entry.cached_model, CachedModelWithPartialLoad):
                 return cache_entry.cached_model.partial_load_to_vram_chunk(vram_available, max_bytes=max_move_bytes)
@@ -2716,12 +2739,10 @@ class ModelCache:
                     and (_is_integrated_xpu(device) or device_is_integrated_cuda(device))
                     and model_bytes_needed > vram_available
                 ):
-                    free_host, held_back = self._shared_memory_diagnostic(None)
                     raise _SharedMemoryLoadRefusal(
                         f"Cannot load model '{cache_entry.key}' onto {device}: it needs "
                         f"{model_bytes_needed / MB:.2f}MB but only {max(vram_available, 0) / MB:.2f}MB is usable: "
-                        f"{free_host / MB:.2f}MB of host memory is free, of which {held_back / MB:.2f}MB is being "
-                        "held back for working memory (`device_working_mem_gb`). "
+                        f"{self._shared_memory_diagnostic(working_mem_bytes)}. "
                         f"{device} shares memory with the CPU, and models are loaded onto it in full, "
                         "so proceeding would exhaust system memory. Free up RAM, use a smaller or more "
                         "heavily quantized model, or lower `device_working_mem_gb`."
