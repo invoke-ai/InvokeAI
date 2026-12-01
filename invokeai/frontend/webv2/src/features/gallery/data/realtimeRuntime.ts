@@ -32,8 +32,8 @@ export interface GalleryRealtimeRuntime {
 }
 
 /**
- * Refresh uploads, all of the session user's completions, and reconnects at least minIntervalMs apart. Hidden tabs
- * retain one pending pass until visible. The Query invalidation owner serializes slow refetches.
+ * Refresh uploads, all of the session user's completions, board access changes, and reconnects at least minIntervalMs
+ * apart. Hidden tabs retain one pending pass until visible. The Query invalidation owner serializes slow refetches.
  */
 export const createGalleryRealtimeRuntime = ({
   backend,
@@ -43,6 +43,7 @@ export const createGalleryRealtimeRuntime = ({
   isClientQueueItemOrigin,
   isVisible = () => true,
   minIntervalMs = 1000,
+  onBoardAccessChanged,
   onRevealRequest,
   onVisibilityChange,
 }: {
@@ -58,6 +59,8 @@ export const createGalleryRealtimeRuntime = ({
   onVisibilityChange?: (listener: () => void) => () => void;
   /** Receives the backend item id of each of those completions whose batch asked to be revealed. */
   onRevealRequest?: (queueItemId: number) => void;
+  /** Who may see or do what on the board changed; the boards refresh with the next pass. */
+  onBoardAccessChanged?: (boardId: string) => void;
 }): GalleryRealtimeRuntime => {
   const owner = captureAccountScope();
   const detachers: Array<() => void> = [];
@@ -116,6 +119,13 @@ export const createGalleryRealtimeRuntime = ({
     }
   };
 
+  const handleBoardAccessChanged = (event: { board_id: string }): void => {
+    if (isActive()) {
+      requestInvalidation();
+      onBoardAccessChanged?.(event.board_id);
+    }
+  };
+
   const start = (): void => {
     if (isStarted || !isAccountScopeCurrent(owner)) {
       return;
@@ -131,6 +141,7 @@ export const createGalleryRealtimeRuntime = ({
       backend.on('image_uploaded', requestInvalidation),
       backend.on('video_uploaded', requestInvalidation),
       backend.on('queue_item_status_changed', handleQueueItemStatusChanged),
+      backend.on('board_access_changed', handleBoardAccessChanged),
       backend.onConnectionChange((status) => {
         const isReconnect = previousStatus === 'disconnected' && status === 'connected';
 

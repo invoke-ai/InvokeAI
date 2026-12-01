@@ -194,7 +194,12 @@ test('the HTTP reset contract selects profiles explicitly and restores the start
     );
     assert.equal(projects.length, 40);
     assert.deepEqual(runtimeConfig, {
-      config: { generation_devices: 'auto', image_subfolder_strategy: 'flat', max_queue_history: null },
+      config: {
+        generation_devices: 'auto',
+        image_subfolder_strategy: 'flat',
+        max_queue_history: null,
+        user_directory_search: true,
+      },
       set_fields: [],
     });
 
@@ -855,6 +860,57 @@ test('a project claims only an unshared Library board of the caller’s own', as
     const claimed = await claim(staging.board_id);
     assert.equal(claimed.ok, true);
     assert.equal((await claimed.json()).board_id, staging.board_id);
+  });
+});
+
+test('board members, transfer and the people directory answer as the share dialog expects', async () => {
+  await withRepresentativeBackend(async (backend) => {
+    const call = (path, init) =>
+      fetch(`${backend.origin}${path}`, {
+        ...init,
+        headers: { 'content-type': 'application/json' },
+        ...(init?.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+      });
+    const detailCode = async (response) => (await response.json()).detail.code;
+    await call('/__faults', { body: { intermediatesCaller: 'user', sharedBoards: true }, method: 'POST' });
+    const listed = await getJson(backend, '/api/v1/boards/');
+    const own = listed.find((board) => board.my_role === 'owner' && !board.is_inbox);
+    assert.ok(own.allowed_actions.includes('manage_members') && own.allowed_actions.includes('transfer'));
+    assert.ok(!listed.find((board) => board.is_inbox).allowed_actions.includes('manage_members'));
+
+    const directory = (query) => getJson(backend, `/api/v1/auth/directory?q=${encodeURIComponent(query)}`);
+    assert.deepEqual(
+      (await directory('na')).users.map((user) => user.user_id),
+      ['user-ana', 'user-eli']
+    );
+    await call('/__faults', { body: { userDirectorySearch: false }, method: 'POST' });
+    assert.deepEqual(await directory('Ana'), { exact_email_only: true, users: [] });
+    assert.deepEqual(
+      (await directory('fay.okafor@example.com')).users.map((user) => user.user_id),
+      ['user-fay']
+    );
+
+    const put = (userId, role) =>
+      call(`/api/v1/boards/${own.board_id}/members/${userId}`, { body: { role }, method: 'PUT' });
+    assert.equal((await (await put('user-eli', 'editor')).json()).user.email, 'eli.navarro@example.com');
+    assert.equal(await detailCode(await put('nobody', 'viewer')), 'user_not_found');
+    assert.equal(await detailCode(await put('user-gus', 'viewer')), 'user_inactive');
+
+    // A member who may not manage people sees the others without their emails, and may leave.
+    const shared = await getJson(backend, '/api/v1/boards/shared-editor/members');
+    assert.deepEqual(
+      shared.members.map((member) => member.user.email),
+      ['fixture-user@example.com', null, null]
+    );
+    assert.equal((await call('/api/v1/boards/shared-editor/members/fixture-user', { method: 'DELETE' })).status, 204);
+
+    const transferred = await getJson(backend, `/api/v1/boards/${own.board_id}/transfer`, {
+      body: JSON.stringify({ user_id: 'user-fay' }),
+      headers: { 'content-type': 'application/json' },
+      method: 'POST',
+    });
+    assert.equal(transferred.my_role, 'editor');
+    assert.ok(!transferred.allowed_actions.includes('manage_members'));
   });
 });
 

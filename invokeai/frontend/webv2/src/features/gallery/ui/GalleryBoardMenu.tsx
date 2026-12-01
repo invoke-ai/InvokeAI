@@ -3,7 +3,7 @@ import type {
   GalleryMediaUsageReport,
   GalleryMediaUsageSettledCheck,
 } from '@features/gallery/core/mediaUsage';
-import type { GalleryBoard, GalleryBoardAction, GalleryGeneralAccess } from '@features/gallery/core/types';
+import type { GalleryBoard, GalleryBoardAction } from '@features/gallery/core/types';
 
 import { chakra, Checkbox, HStack, Icon, Input, Menu, Portal, Stack, Text } from '@chakra-ui/react';
 import { canOnBoard, isOwnGalleryBoard } from '@features/gallery/core/boardAccess';
@@ -26,16 +26,143 @@ import {
   PencilIcon,
   SquareArrowDownIcon,
   Trash2Icon,
+  UserPlusIcon,
   UsersIcon,
   type LucideIcon,
 } from 'lucide-react';
-import { useCallback, useId, useMemo, useRef, useState } from 'react';
+import {
+  Component,
+  Suspense,
+  use,
+  useCallback,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
+
+import type * as ShareDialogModule from './sharing/BoardShareDialog';
 
 import { isManagedGalleryBoard, isMovableGalleryBoard } from './galleryBoardGroups';
 import { GalleryMediaUsagePanel } from './GalleryMediaUsagePanel';
 import { getBoardCounts, getGalleryIntendedDestinationId } from './galleryStateView';
 import { useGalleryWidget } from './GalleryWidgetContext';
+
+type ShareDialogProps = ComponentProps<typeof ShareDialogModule.BoardShareDialog>;
+
+interface TrackedPromise<T> extends Promise<T> {
+  reason?: unknown;
+  status?: 'fulfilled' | 'pending' | 'rejected';
+  value?: T;
+}
+
+export interface ShareDialogLoader {
+  hasFailed(): boolean;
+  /** The current load, started on first use. A rejection stays until `retry`, so every read of it throws the same. */
+  load(): Promise<typeof ShareDialogModule>;
+  retry(): Promise<typeof ShareDialogModule>;
+}
+
+/** Settled loads are marked as React's `use` reads them, so a read after loading renders without suspending. */
+export const createShareDialogLoader = (importModule: () => Promise<typeof ShareDialogModule>): ShareDialogLoader => {
+  let current: TrackedPromise<typeof ShareDialogModule> | null = null;
+  const start = () => {
+    const promise: TrackedPromise<typeof ShareDialogModule> = importModule();
+    promise.status = 'pending';
+    // Block bodies: returning the promise itself from a handler would chain an unhandled copy of its rejection.
+    void promise.then(
+      (value) => {
+        Object.assign(promise, { status: 'fulfilled', value });
+      },
+      (reason: unknown) => {
+        Object.assign(promise, { reason, status: 'rejected' });
+      }
+    );
+    current = promise;
+    return promise;
+  };
+  return {
+    hasFailed: () => current?.status === 'rejected',
+    load: () => current ?? start(),
+    retry: start,
+  };
+};
+
+// Loaded the first time someone opens it: sharing is rare next to the board menu's everyday actions.
+const defaultShareDialogLoader = createShareDialogLoader(() => import('./sharing/BoardShareDialog'));
+
+const LoadedBoardShareDialog = ({ loader, ...props }: ShareDialogProps & { loader: ShareDialogLoader }) => {
+  const { BoardShareDialog } = use(loader.load());
+  return <BoardShareDialog {...props} />;
+};
+
+/**
+ * Keeps a dialog that failed to load or crashed beside the board list instead of taking the Gallery down. A failed load
+ * offers Retry for the board it was asked for; a crash offers none, since rendering again would crash again. Dismiss
+ * forgets the request, so nothing opens later unasked.
+ */
+class ShareDialogBoundary extends Component<
+  { children: ReactNode; loader: ShareDialogLoader; onDismiss: () => void },
+  { failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  reset = () => this.setState({ failed: false });
+  render() {
+    return this.state.failed ? (
+      <ShareDialogFailure
+        loader={this.props.loader}
+        retryable={this.props.loader.hasFailed()}
+        onDismiss={this.props.onDismiss}
+        onRetried={this.reset}
+      />
+    ) : (
+      this.props.children
+    );
+  }
+}
+
+const ShareDialogFailure = ({
+  loader,
+  onDismiss,
+  onRetried,
+  retryable,
+}: {
+  loader: ShareDialogLoader;
+  onDismiss: () => void;
+  onRetried: () => void;
+  retryable: boolean;
+}) => {
+  const { t } = useTranslation();
+  const [isRetrying, setIsRetrying] = useState(false);
+  const handleRetry = useCallback(() => {
+    setIsRetrying(true);
+    loader.retry().then(onRetried, () => setIsRetrying(false));
+  }, [loader, onRetried]);
+
+  return (
+    <HStack gap="2" px="2" py="1.5" role="alert" wrap="wrap">
+      <Text color="fg.error" flex="1" fontSize="md" minW="0">
+        {t('widgets.gallery.sharing.dialogLoadFailed')}
+      </Text>
+      {retryable ? (
+        <Button loading={isRetrying} size="md" variant="outline" onClick={handleRetry}>
+          {t('common.retry')}
+        </Button>
+      ) : null}
+      <Button disabled={isRetrying} size="md" variant="ghost" onClick={onDismiss}>
+        {t('common.close')}
+      </Button>
+    </HStack>
+  );
+};
+// Modal from the request onward: while the dialog's module is still on its way, shortcuts must already be off.
+const PENDING_DIALOG = <Dialog.Pending />;
 
 export interface GalleryBoardMenuTarget {
   board: GalleryBoard;
@@ -48,15 +175,22 @@ export const GalleryBoardMenu = ({
   target,
   onBoardRelocated,
   onClose,
+  shareDialogLoader = defaultShareDialogLoader,
 }: {
   target: GalleryBoardMenuTarget | null;
   onBoardRelocated?: (boardId: string) => void;
   onClose: () => void;
+  shareDialogLoader?: ShareDialogLoader;
 }) => {
   const { t } = useTranslation();
   const { actions, boardSharing = false, gallery } = useGalleryWidget();
   const [renameTarget, setRenameTarget] = useState<GalleryBoard | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<GalleryBoard | null>(null);
+  const [shareBoardId, setShareBoardId] = useState<string | null>(null);
+  // Once mounted the dialog stays, so its close animation and its module are paid for once.
+  const [hasRequestedShare, setHasRequestedShare] = useState(false);
+  // Each request starts a fresh boundary: a failure shown for an earlier one does not stand in for it.
+  const [shareRequest, setShareRequest] = useState(0);
   const [renameValue, setRenameValue] = useState('');
   const accessHeaderId = useId();
   const targetRef = useRef(target);
@@ -78,6 +212,12 @@ export const GalleryBoardMenu = ({
   if (deleteTarget !== null && !isStillAllowed(deleteTarget, 'delete')) {
     setDeleteTarget(null);
   }
+  // The dialog follows the listing: changes made in it show at once, and a board the caller can no longer read closes it.
+  const shareBoard = gallery.boards.find((candidate) => candidate.id === shareBoardId) ?? null;
+  if (shareBoardId !== null && shareBoard === null) {
+    setShareBoardId(null);
+  }
+  const canShare = boardSharing && isManagedBoard && board?.access !== undefined;
   const positioning = useMemo(
     () => ({
       getAnchorRect: () => {
@@ -138,6 +278,24 @@ export const GalleryBoardMenu = ({
 
   const handleCancelDelete = useCallback(() => setDeleteTarget(null), []);
 
+  const openShare = useCallback(
+    (boardId: string) => {
+      // Asking again is a fresh attempt at a load that failed before.
+      if (shareDialogLoader.hasFailed()) {
+        void shareDialogLoader.retry().catch(() => {});
+      }
+      setHasRequestedShare(true);
+      setShareRequest((current) => current + 1);
+      setShareBoardId(boardId);
+    },
+    [shareDialogLoader]
+  );
+  const closeShare = useCallback(() => setShareBoardId(null), []);
+  const dismissShareFailure = useCallback(() => {
+    setShareBoardId(null);
+    setHasRequestedShare(false);
+  }, []);
+
   const handleDelete = useCallback(
     (includeMedia: boolean) => {
       if (deleteTarget) {
@@ -186,7 +344,7 @@ export const GalleryBoardMenu = ({
                 {can('rename') && (
                   <BoardRenameMenuItem board={board} onRename={setRenameTarget} onRenameValue={setRenameValue} />
                 )}
-                {boardSharing && can('set_general_access') && <BoardGeneralAccessSubMenu board={board} />}
+                {canShare && <BoardShareMenuItem board={board} onShare={openShare} />}
                 {isMovableGalleryBoard(board, gallery.projectBoardId) && (
                   <BoardMoveSubMenu board={board} onBoardMoved={onBoardRelocated} />
                 )}
@@ -246,6 +404,13 @@ export const GalleryBoardMenu = ({
         onDelete={handleDelete}
         onOpenChange={handleDeleteDialogOpenChange}
       />
+      {hasRequestedShare ? (
+        <ShareDialogBoundary key={shareRequest} loader={shareDialogLoader} onDismiss={dismissShareFailure}>
+          <Suspense fallback={shareBoard ? PENDING_DIALOG : null}>
+            <LoadedBoardShareDialog board={shareBoard} loader={shareDialogLoader} onClose={closeShare} />
+          </Suspense>
+        </ShareDialogBoundary>
+      ) : null}
     </>
   );
 };
@@ -649,6 +814,28 @@ const BoardRenameMenuItem = ({
   );
 };
 
+/** Whoever may manage the board's people shares it; everyone else sees who has access. */
+const BoardShareMenuItem = ({ board, onShare }: { board: GalleryBoard; onShare: (boardId: string) => void }) => {
+  const { t } = useTranslation();
+  const handleClick = useCallback(() => onShare(board.id), [board.id, onShare]);
+
+  return canOnBoard(board, 'manage_members') ? (
+    <BoardMenuItem
+      icon={UserPlusIcon}
+      label={t('widgets.gallery.sharing.share')}
+      value="share-board"
+      onClick={handleClick}
+    />
+  ) : (
+    <BoardMenuItem
+      icon={UsersIcon}
+      label={t('widgets.gallery.sharing.peopleWithAccess')}
+      value="board-people"
+      onClick={handleClick}
+    />
+  );
+};
+
 const BoardArchiveMenuItem = ({
   archived,
   boardId,
@@ -743,93 +930,5 @@ const BoardAccessHeader = ({ board, id }: { board: GalleryBoard; id: string }) =
       </Menu.ItemGroupLabel>
       <Menu.Separator />
     </Menu.ItemGroup>
-  );
-};
-
-const GENERAL_ACCESS_OPTIONS: readonly GalleryGeneralAccess[] = ['restricted', 'viewer', 'contributor'];
-
-const BoardGeneralAccessSubMenu = ({ board }: { board: GalleryBoard }) => {
-  const { t } = useTranslation();
-  const { actions } = useGalleryWidget();
-  const current = board.access?.generalAccess ?? 'restricted';
-  const handleValueChange = useCallback(
-    ({ value }: { value: string }) => {
-      if (value !== current && GENERAL_ACCESS_OPTIONS.includes(value as GalleryGeneralAccess)) {
-        void actions.setBoardGeneralAccess(board.id, value as GalleryGeneralAccess);
-      }
-    },
-    [actions, board.id, current]
-  );
-  const describe = (option: GalleryGeneralAccess) =>
-    option !== 'restricted'
-      ? t(`widgets.gallery.boardAccess.general.${option}Description`)
-      : isOwnGalleryBoard(board)
-        ? t('widgets.gallery.boardAccess.general.restrictedDescription')
-        : t('widgets.gallery.boardAccess.general.restrictedDescriptionOther', {
-            owner: board.ownerName ?? t('widgets.gallery.boardAccess.deletedOwner'),
-          });
-
-  return (
-    <Menu.Root positioning={SUBMENU_POSITIONING}>
-      <Menu.TriggerItem>
-        <HStack gap="2" minW="0" w="full">
-          <Icon as={UsersIcon} boxSize="3.5" color="fg.subtle" flexShrink={0} />
-          <Text flex="1" fontSize="md">
-            {t('widgets.gallery.boardAccess.menu')}
-          </Text>
-          <Text color="fg.muted" fontSize="sm">
-            {t(`widgets.gallery.boardAccess.general.${current}`)}
-          </Text>
-          <Icon as={ChevronRightIcon} boxSize="3" color="fg.subtle" flexShrink={0} />
-        </HStack>
-      </Menu.TriggerItem>
-      <Portal>
-        <Menu.Positioner>
-          <MenuContent maxW="20rem" minW="16rem">
-            <Menu.RadioItemGroup value={current} onValueChange={handleValueChange}>
-              <Menu.ItemGroupLabel color="fg.muted" fontSize="sm" fontWeight="normal" textTransform="none">
-                {t('widgets.gallery.boardAccess.general.label')}
-              </Menu.ItemGroupLabel>
-              {GENERAL_ACCESS_OPTIONS.map((option) => (
-                <GeneralAccessOption
-                  key={option}
-                  description={describe(option)}
-                  label={t(`widgets.gallery.boardAccess.general.${option}`)}
-                  value={option}
-                />
-              ))}
-            </Menu.RadioItemGroup>
-          </MenuContent>
-        </Menu.Positioner>
-      </Portal>
-    </Menu.Root>
-  );
-};
-
-/** Named by its label and described by its consequence, so each is announced distinctly. */
-const GeneralAccessOption = ({
-  description,
-  label,
-  value,
-}: {
-  description: string;
-  label: string;
-  value: GalleryGeneralAccess;
-}) => {
-  const labelId = useId();
-  const descriptionId = useId();
-
-  return (
-    <Menu.RadioItem alignItems="flex-start" aria-describedby={descriptionId} aria-labelledby={labelId} value={value}>
-      <Menu.ItemIndicator mt="1" />
-      <Stack gap="0.5" minW="0">
-        <Menu.ItemText fontSize="md" id={labelId}>
-          {label}
-        </Menu.ItemText>
-        <Text color="fg.muted" fontSize="sm" id={descriptionId} whiteSpace="normal">
-          {description}
-        </Text>
-      </Stack>
-    </Menu.RadioItem>
   );
 };

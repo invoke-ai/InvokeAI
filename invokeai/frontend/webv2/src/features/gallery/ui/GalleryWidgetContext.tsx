@@ -31,6 +31,8 @@ export interface GalleryActions {
   moveBoard: (boardId: string, projectId: string | null, destinationLabel: string) => Promise<void>;
   refresh: () => void;
   renameBoard: (boardId: string, boardName: string) => Promise<void>;
+  /** A refused (403) or missing (404) board says so and refreshes the listing; anything else is reported as an error. */
+  reportBoardError: (boardId: string, error: unknown) => void;
   setBoardGeneralAccess: (boardId: string, generalAccess: GalleryGeneralAccess) => Promise<void>;
   selectBoard: (boardId: string) => void;
   selectItem: (item: GalleryItem, selectionPage?: number) => void;

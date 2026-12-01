@@ -45,6 +45,7 @@ export {
   getGalleryItemStarredFromCaches,
   invalidateGallery,
   invalidateGalleryBoardDestinations,
+  invalidateGalleryBoardMembers,
   invalidateGalleryItems,
   patchGalleryItemCaches,
   getGalleryThumbnailRevision,

@@ -1,4 +1,8 @@
-import { createGalleryRealtimeRuntime, invalidateGallery } from '@features/gallery/queries';
+import {
+  createGalleryRealtimeRuntime,
+  invalidateGallery,
+  invalidateGalleryBoardMembers,
+} from '@features/gallery/queries';
 import { getSessionUserId } from '@features/identity';
 import { isWebv2QueueItemOrigin } from '@features/queue/contracts';
 import { useMountEffect } from '@platform/react/useMountEffect';
@@ -37,6 +41,7 @@ export const GalleryRealtimeRuntime = () => {
       getSessionUserId,
       invalidate: () => invalidateGallery(queryClient),
       isClientQueueItemOrigin: isWebv2QueueItemOrigin,
+      onBoardAccessChanged: (boardId) => void invalidateGalleryBoardMembers(queryClient, boardId),
       onRevealRequest: revealer.request,
       isVisible: () => document.visibilityState === 'visible',
       onVisibilityChange: (listener) => {

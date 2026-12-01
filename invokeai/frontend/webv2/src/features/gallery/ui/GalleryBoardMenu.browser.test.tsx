@@ -11,8 +11,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
 
 import type { GalleryWidgetContextValue } from './GalleryWidgetContext';
+import type * as ShareDialogModule from './sharing/BoardShareDialog';
 
-import { GalleryBoardMenu } from './GalleryBoardMenu';
+import { createShareDialogLoader, GalleryBoardMenu, type ShareDialogLoader } from './GalleryBoardMenu';
 import { GalleryWidgetContext } from './GalleryWidgetContext';
 
 vi.mock('react-i18next', () => ({
@@ -204,6 +205,8 @@ const boardUsageReport: GalleryMediaUsageReport = {
 
 /** The report's code loads lazily on the first settled check; a cold transform under a busy run can take a while. */
 const REPORT_WAIT = { timeout: 5000 };
+/** The share dialog's first import transforms its whole graph (identity's people picker among it) on a cold run. */
+const SHARE_DIALOG_WAIT = { timeout: 15_000 };
 
 const tickDeleteMedia = (dialog: HTMLElement) =>
   act(() => userEvent.click(dialog.querySelector<HTMLElement>('[data-part="label"]')!));
@@ -244,7 +247,7 @@ it('warns when the check failed, still lets the board and its media go, and chec
   let settleRetry: (report: GalleryMediaUsageReport) => void = () => {};
   getBoardMediaUsage
     .mockReset()
-    .mockRejectedValueOnce(new Error('offline'))
+    .mockImplementationOnce(() => Promise.reject(new Error('offline')))
     .mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -395,7 +398,11 @@ it('makes the board the auto-add destination', async () => {
   });
 });
 
-const renderMenuFor = async (menuBoard: GalleryBoard, overrides: Partial<GalleryWidgetContextValue> = {}) => {
+const renderMenuFor = async (
+  menuBoard: GalleryBoard,
+  overrides: Partial<GalleryWidgetContextValue> = {},
+  shareDialogLoader?: ShareDialogLoader
+) => {
   const value = {
     ...context,
     gallery: { ...context.gallery, boards: [menuBoard] },
@@ -406,7 +413,11 @@ const renderMenuFor = async (menuBoard: GalleryBoard, overrides: Partial<Gallery
       <ChakraProvider value={system}>
         <QueryClientProvider client={queryClient}>
           <GalleryWidgetContext value={value}>
-            <GalleryBoardMenu target={{ board: menuBoard, x: 20, y: 20 }} onClose={noop} />
+            <GalleryBoardMenu
+              shareDialogLoader={shareDialogLoader}
+              target={{ board: menuBoard, x: 20, y: 20 }}
+              onClose={noop}
+            />
           </GalleryWidgetContext>
         </QueryClientProvider>
       </ChakraProvider>
@@ -487,12 +498,14 @@ const ALL_ACTIONS: GalleryBoardAction[] = [
   'set_general_access',
   'move',
   'delete',
+  'manage_members',
+  'transfer',
 ];
 
 it('offers a viewer only what they may do, and says whose board it is and whom to ask', async () => {
   await renderMenuFor(withAccess('viewer', ['read']), { boardSharing: true });
 
-  expect(menuItemLabels()).toEqual(['Download board (1 video omitted)']);
+  expect(menuItemLabels()).toEqual(['Download board (1 video omitted)', 'widgets.gallery.sharing.peopleWithAccess']);
   expect(document.body.textContent).toContain('widgets.gallery.boardAccess.header.viewer');
   expect(document.body.textContent).toContain('widgets.gallery.boardAccess.askToAdd');
 });
@@ -506,6 +519,7 @@ it('lets an editor rename and archive someone else’s board, but not move, shar
     'widgets.gallery.autoAddToBoard',
     'Download board (1 video omitted)',
     'widgets.gallery.renameBoard',
+    'widgets.gallery.sharing.peopleWithAccess',
     'widgets.gallery.archiveBoard',
   ]);
   expect(document.body.textContent).toContain('widgets.gallery.boardAccess.header.editor');
@@ -518,5 +532,57 @@ it('gives an admin someone else’s board to manage, but no move into their own 
   const labels = menuItemLabels();
   expect(document.body.textContent).toContain('widgets.gallery.boardAccess.header.admin');
   expect(labels).toContain('Delete board');
+  expect(labels).toContain('widgets.gallery.sharing.share');
   expect(labels).not.toContain('Move to…');
+});
+
+it('lets the owner share the board from a dialog that follows the listing, and offers no sharing with one account', async () => {
+  await renderMenuFor(withAccess('owner', ALL_ACTIONS), { boardSharing: false });
+  expect(menuItemLabels().filter((label) => label?.startsWith('widgets.gallery.sharing'))).toEqual([]);
+
+  await renderMenuFor(withAccess('owner', ALL_ACTIONS), { boardSharing: true });
+  expect(menuItemLabels()).not.toContain('widgets.gallery.sharing.peopleWithAccess');
+  const share = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+    (element) => element.textContent === 'widgets.gallery.sharing.share'
+  )!;
+  await act(() => userEvent.click(share));
+
+  await vi.waitFor(
+    () => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('sharing.title'),
+    SHARE_DIALOG_WAIT
+  );
+
+  // A refetch no longer lists the board (access revoked, or deleted elsewhere): the dialog closes on its own.
+  await renderMenuFor(withAccess('owner', ALL_ACTIONS), {
+    boardSharing: true,
+    gallery: { ...context.gallery, boards: [] },
+  } as never);
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+});
+
+it('keeps a failed load of the share dialog beside the list with Retry, which then opens the dialog', async () => {
+  const importModule = vi
+    .fn<() => Promise<typeof ShareDialogModule>>()
+    .mockImplementationOnce(() => Promise.reject(new Error('offline')))
+    .mockImplementation(() => import('./sharing/BoardShareDialog'));
+  await renderMenuFor(withAccess('owner', ALL_ACTIONS), { boardSharing: true }, createShareDialogLoader(importModule));
+  const share = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
+    (element) => element.textContent === 'widgets.gallery.sharing.share'
+  )!;
+  await act(() => userEvent.click(share));
+
+  await vi.waitFor(() =>
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('widgets.gallery.sharing.dialogLoadFailed')
+  );
+  expect(importModule).toHaveBeenCalledTimes(1);
+  const retry = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="alert"] button')).find(
+    (button) => button.textContent === 'Retry'
+  )!;
+  await act(() => userEvent.click(retry));
+
+  await vi.waitFor(
+    () => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('sharing.title'),
+    SHARE_DIALOG_WAIT
+  );
+  expect(importModule).toHaveBeenCalledTimes(2);
 });

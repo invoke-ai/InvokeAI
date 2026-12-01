@@ -6172,8 +6172,8 @@
           "contributorDescription": "Everyone can view it and add media. They can remove only what they added.",
           "label": "Who can open this board",
           "restricted": "Restricted",
-          "restrictedDescription": "Only you, plus admins.",
-          "restrictedDescriptionOther": "Only {{owner}}, plus admins.",
+          "restrictedDescription": "Only you, the people added here, and admins.",
+          "restrictedDescriptionOther": "Only {{owner}}, the people added here, and admins.",
           "viewer": "Everyone can view",
           "viewerDescription": "Everyone signed in can open it and download its media."
         },
@@ -6185,10 +6185,65 @@
         },
         "gone": "This board no longer exists",
         "lost": "You no longer have access to this board",
-        "menu": "Access",
         "ownerAndAccess": "{{owner}} · {{access}}",
         "stale": "Your access to this board changed",
         "viewer": "Can view"
+      },
+      "sharing": {
+        "addPeople": "Add people",
+        "announce": {
+          "added": "Added {{name}} as {{role}}",
+          "removed": "Removed {{name}}",
+          "roleChanged": "{{name}} is now {{role}}"
+        },
+        "back": "Back",
+        "contributorWarning": "Anyone signed in can add media here, including people not listed above.",
+        "deactivated": "Deactivated",
+        "dialogLoadFailed": "Couldn't open sharing for this board.",
+        "error": {
+          "boardIsInbox": "A project's inbox can't be shared.",
+          "failed": "Couldn't change who has access. Try again.",
+          "memberIsOwner": "{{name}} already owns this board.",
+          "userInactive": "{{name}}'s account is deactivated.",
+          "userNotFound": "That account no longer exists."
+        },
+        "generalHeading": "General access",
+        "leave": "Leave board",
+        "leaveBody": "You'll lose access unless everyone can open it. Only {{owner}} or an admin can add you again.",
+        "leaveTitle": "Leave \"{{name}}\"?",
+        "left": "You left \"{{name}}\"",
+        "loadFailed": "Couldn't load who has access.",
+        "newMemberRole": "Role for people you add",
+        "ownedBy": "Owned by {{owner}}",
+        "owner": "Owner",
+        "peopleHeading": "People with access",
+        "peopleWithAccess": "People with access…",
+        "readOnlyTitle": "People with access to \"{{name}}\"",
+        "removeAccess": "Remove access",
+        "removeAccessFor": "Remove access for {{name}}",
+        "removeDeactivatedBody": "{{name}}'s account is deactivated, so they can't be added back.",
+        "removeDeactivatedTitle": "Remove {{name}}?",
+        "role": {
+          "contributor": "Contributor",
+          "editor": "Editor",
+          "viewer": "Viewer"
+        },
+        "roleFor": "Role for {{name}}",
+        "share": "Share…",
+        "title": "Share \"{{name}}\"",
+        "transfer": "Transfer ownership…",
+        "transferChange": "Change",
+        "transferConfirm": "Transfer ownership",
+        "transferIntro": "Choose who will own \"{{name}}\".",
+        "transferMedia": "Media on it keep their owners.",
+        "transferOwner": "{{name}} becomes the owner and decides who has access.",
+        "transferOwnerStays": "{{owner}} stays on as an editor.",
+        "transferPick": "New owner",
+        "transferProject": "It leaves its project and moves to {{name}}'s Library.",
+        "transferTitle": "Transfer \"{{name}}\"",
+        "transferYouStay": "You stay on as an editor.",
+        "transferred": "{{name}} now owns \"{{board}}\"",
+        "you": "You"
       },
       "boardMoved": "Moved board \"{{name}}\" to {{destination}}",
       "changeBoard": "Move to board",
@@ -7614,7 +7669,7 @@
         "title": "Projects"
       },
       "sharing": {
-        "description": "Choose who can open your boards from their Access menu. Boards others share with you appear under Shared with me.",
+        "description": "Share a board with specific people as viewers, contributors or editors, or open it to everyone. Boards others share with you appear under Shared with me.",
         "title": "Share boards"
       }
     },
