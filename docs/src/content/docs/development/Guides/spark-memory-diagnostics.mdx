@@ -1,0 +1,22 @@
+---
+title: Spark Memory Diagnostics
+lastUpdated: 2026-12-01
+---
+
+On an integrated CUDA machine (Jetson AGX Spark class), model RAM, VRAM and working memory are the same physical RAM,
+so a load refusal, an unexpected eviction, or a cache that sizes itself oddly is usually a question about what the
+machine actually reports — the host's free memory, the CUDA allocation pool, or the Windows commit limit. Three
+scripts measure those figures directly, without loading a model or generating:
+
+- `scripts/report_spark_memory.py` prints the counters the cache's decisions read: host memory (psutil), cgroup
+  limits, Windows performance information, and `nvidia-smi` output, as JSON. No model, no test allocations.
+- `scripts/probe_spark_gpu_allocation.py` probes the live CUDA allocation pool: it touches freshly allocated 1 MiB
+  chunks and stops at explicit safety bounds, reporting what the pool really grants against the device properties.
+  Use it when cache caps computed from device properties and what allocations actually reach disagree.
+- `scripts/benchmark_spark_model_cache_copy.py` is a bounded synthetic benchmark comparing model switching with
+  retained RAM copies of weights (`keep_ram_copy_of_weights: true`) against move-only switching. It downloads no
+  models and starts no server; it is a diagnostic, not a production performance gate. Run it on each Spark target
+  whose switching behavior you are comparing.
+
+The probe reuses the reporter's counter functions, so keep the two in sync when changing either. See
+[Low-VRAM mode](/configuration/optimization/low-vram-mode/) for what the cache does with these figures.
