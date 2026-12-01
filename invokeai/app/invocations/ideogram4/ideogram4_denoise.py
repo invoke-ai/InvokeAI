@@ -120,7 +120,7 @@ def _explicit_mu(mu: float | None) -> float | None:
     title="Denoise - Ideogram 4",
     tags=["image", "ideogram4"],
     category="latents",
-    version="1.3.0",
+    version="1.3.1",
     classification=Classification.Prototype,
 )
 class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
@@ -204,7 +204,11 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
             else None,
         )
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        metadata = build_denoise_metadata(getattr(self, "metadata", None), updates)
+        if _explicit_mu(self.mu) is None:
+            # The node runs the preset's mu, so a mu recorded by an upstream node does not describe this image.
+            metadata.root.pop("ideogram4_mu", None)
+        return metadata
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:

@@ -698,6 +698,15 @@ def test_ernie_ideogram4_krea2_qwen_denoise_build_metadata() -> None:
     assert "ideogram4_mu" not in ideo_node.model_copy(update={"mu": 0.0})._build_metadata().root
     assert ideo_node.model_copy(update={"mu": -0.5})._build_metadata().root["ideogram4_mu"] == -0.5
 
+    # A mu inherited from upstream metadata describes the upstream image, not a node that runs the preset's mu.
+    inherited = MetadataField.model_validate({"ideogram4_mu": 2.0, "positive_prompt": "kept"})
+    for unset_mu in (None, 0.0):
+        unset_md = ideo_node.model_copy(update={"mu": unset_mu, "metadata": inherited})._build_metadata().root
+        assert "ideogram4_mu" not in unset_md
+        assert unset_md["positive_prompt"] == "kept"
+    assert ideo_node.model_copy(update={"mu": 1.0, "metadata": inherited})._build_metadata().root["ideogram4_mu"] == 1.0
+    assert inherited.root["ideogram4_mu"] == 2.0
+
     krea_node = Krea2DenoiseInvocation.model_construct(
         transformer=TransformerField(transformer=tf_id, loras=[LoRAField(lora=lora_1, weight=1.0)]),
         cfg_scale=1.0,

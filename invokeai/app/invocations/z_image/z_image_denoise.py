@@ -86,7 +86,7 @@ def _explicit_shift(shift: float | None) -> float | None:
     title="Denoise - Z-Image",
     tags=["image", "z-image"],
     category="latents",
-    version="1.7.0",
+    version="1.7.1",
     classification=Classification.Prototype,
 )
 class ZImageDenoiseInvocation(BaseInvocation, WithMetadata):
