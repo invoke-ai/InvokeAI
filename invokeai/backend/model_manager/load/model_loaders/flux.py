@@ -103,19 +103,12 @@ from invokeai.backend.model_manager.util.model_util import (
 from invokeai.backend.quantization.bnb_import import bnb_unavailable_message, record_bnb_import_failure
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
-    attach_fp8_scales,
-    cast_state_dict,
-    dequantize_fp8_scaled,
-    extract_comfy_quant_hints,
-    extract_fp8_scaled_layers,
     full_precision_hints_respected,
     load_safetensors_checkpoint,
     parse_quantization_metadata,
     read_safetensors_metadata,
     reject_quantized_side_channel,
-    split_fp8_scaled_layers,
     strip_layer_path_prefix,
-    warn_on_unattached_scales,
 )
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader
 from invokeai.backend.quantization.gguf.utils import TORCH_COMPATIBLE_QTYPES
@@ -123,7 +116,6 @@ from invokeai.backend.quantization.int8_convrot import (
     INT8_TENSORWISE_FORMAT,
     Int8ConvrotLinear,
 )
-from invokeai.backend.quantization.load_plan import reserve_for_load
 from invokeai.backend.quantization.sdnq.detection import is_sdnq_folder
 from invokeai.backend.quantization.sdnq.loaders import (
     cast_unpacked_floats,
@@ -440,19 +432,31 @@ class CLIPSingleFileLoader(ModelLoader):
                 # transformers >=5.6 flattened CLIPTextModel, dropping the `text_model.` prefix the file carries.
                 sd = {key.removeprefix("text_model."): value for key, value in sd.items()}
 
-        reserve_for_load(
-            self._ram_cache.make_room,
+        what = f"CLIP-{config.variant.name}"
+        # No int8 or scaled-fp8 decode here: both are refused rather than loaded as unscaled codes.
+        checkpoint = SingleFileCheckpoint.recover(
             sd,
+            what=what,
+            header_layers={},
+            int8_in_header=False,
+            int8=False,
+            accept_int4=False,
+            nvfp4=False,
+            scaled_fp8=False,
+        )
+        checkpoint.install(
+            model,
             self._torch_dtype,
             keep_fp8=False,
-            model=model,
-            fp8_layers={},
-            nvfp4_payloads={},
+            reserve=self._ram_cache.make_room,
+            # Ignored: `logit_scale` and a CLIP-L projection, which belong to the full CLIP model, and the persistent
+            # `position_ids` older exports carry.
+            load=lambda state_dict: load_state_dict_ignoring_extras(
+                model, state_dict, source=f"single-file {what}", assign=True
+            ),
+            logger=logger,
+            skip_patterns=(),
         )
-        cast_state_dict(sd, self._torch_dtype, keep_fp8=False)
-        # Ignored: `logit_scale` and a CLIP-L projection, which belong to the full CLIP model, and the persistent
-        # `position_ids` older exports carry.
-        load_state_dict_ignoring_extras(model, sd, source=f"single-file CLIP-{config.variant.name}", assign=True)
         return model
 
 
@@ -807,48 +811,45 @@ class T5EncoderSingleFileLoader(ModelLoader):
             for key in [key for key in sd if key.startswith("encoder.embed_tokens.")]:
                 sd["shared." + key.removeprefix("encoder.embed_tokens.")] = sd.pop(key)
 
-        layer_hints = {
-            **extract_comfy_quant_hints(sd),
-            **parse_quantization_metadata(read_safetensors_metadata(model_path, self._logger)),
-        }
-        # Pops every scale and the `scaled_fp8` marker, so what is left loads into a model that knows no fp8.
-        fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
+        what = "T5 encoder"
+        header_layers = parse_quantization_metadata(read_safetensors_metadata(model_path, self._logger))
+        # No int8 decode: every int8 weight is refused, naming a format the header declares for it.
+        checkpoint = SingleFileCheckpoint.recover(
+            sd,
+            what=what,
+            header_layers=header_layers,
+            int8_in_header=True,
+            int8=False,
+            accept_int4=False,
+            nvfp4=False,
+            scaled_fp8=True,
+        )
 
         with accelerate.init_empty_weights():
-            model = T5EncoderModel(infer_t5_encoder_config(sd))
+            model = T5EncoderModel(infer_t5_encoder_config(checkpoint.state_dict))
 
-        # One reservation for the state dict as it will be held, before the fold or the cast widens anything.
-        reserve_for_load(
-            self._ram_cache.make_room,
-            sd,
+        def load(state_dict: dict[str, Any]) -> None:
+            load_state_dict_ignoring_extras(
+                model,
+                state_dict,
+                source="single-file T5 encoder",
+                assign=True,
+                allowed_missing={"encoder.embed_tokens.weight"},
+            )
+            # `assign=True` replaces `shared` without the encoder's tied alias following it.
+            model.encoder.embed_tokens.weight = model.shared.weight
+            make_t5_feed_forward_safe(model)
+
+        kept = checkpoint.install(
+            model,
             model_dtype,
             keep_fp8=keep_fp8,
-            model=model,
-            fp8_layers=fp8_layers if keep_fp8 else {},
-            nvfp4_payloads={},
-        )
-        if keep_fp8:
-            # Folds the layers that cannot stay fp8, so the cast below never drops a scale.
-            fp8_layers = split_fp8_scaled_layers(sd, fp8_layers, model_dtype, model=model)
-        else:
-            dequantize_fp8_scaled(sd, fp8_layers, model_dtype)
-            fp8_layers = {}
-        kept = cast_state_dict(sd, model_dtype, keep_fp8=keep_fp8, model=model)
-
-        load_state_dict_ignoring_extras(
-            model,
-            sd,
-            source="single-file T5 encoder",
-            assign=True,
-            allowed_missing={"encoder.embed_tokens.weight"},
-        )
-        # `assign=True` replaces `shared` without the encoder's tied alias following it.
-        model.encoder.embed_tokens.weight = model.shared.weight
-        make_t5_feed_forward_safe(model)
-
-        if fp8_layers:
-            attached = attach_fp8_scales(model, fp8_layers)
-            warn_on_unattached_scales(self._logger, "T5 encoder", attached, fp8_layers)
+            reserve=self._ram_cache.make_room,
+            load=load,
+            logger=self._logger,
+            # Not the model's own `_keep_in_fp32_modules` (`wo`): this loader never read them.
+            skip_patterns=(),
+        ).fp8_kept
         if kept:
             # Storage only: the fp8 matmul quantizes activations too, and T5's feed-forward outliers make that
             # measurably worse (scaled build vs bf16, worst-token cosine 0.87 -> 0.46) for a speedup a single

@@ -23,6 +23,7 @@ from invokeai.backend.model_manager.configs.clip_embed import (
 from invokeai.backend.model_manager.load.load_default import put_in_eval_mode
 from invokeai.backend.model_manager.load.model_loaders.flux import CLIPSingleFileLoader
 from invokeai.backend.model_manager.taxonomy import ClipVariantType, SubModelType
+from tests.fixtures.quantized_payloads import comfy_quant_marker
 
 TINY = CLIPTextConfig(
     vocab_size=49408,
@@ -100,6 +101,42 @@ def test_clip_g_loads_with_its_projection(loader: CLIPSingleFileLoader, tmp_path
         torch.testing.assert_close(
             model(input_ids=_input_ids()).text_embeds, expected(input_ids=_input_ids()).text_embeds
         )
+
+
+@pytest.mark.parametrize(
+    ("quantize", "message"),
+    [
+        pytest.param(
+            lambda w: {".weight": w.to(torch.float8_e4m3fn), ".weight_scale": torch.tensor(0.5)},
+            "quantization side channel",
+            id="scaled_fp8",
+        ),
+        pytest.param(
+            lambda w: {
+                ".weight": torch.ones_like(w, dtype=torch.int8),
+                ".weight_scale": torch.ones(w.shape[0], 1),
+                ".comfy_quant": comfy_quant_marker({"format": "int8_tensorwise", "convrot": False}),
+            },
+            r"CLIP-G checkpoint has 1 int8 weight\(s\) marked 'int8_tensorwise'.*which CLIP-G does not load",
+            id="int8",
+        ),
+    ],
+)
+def test_a_quantized_file_is_refused_before_room_is_reserved(
+    loader: CLIPSingleFileLoader, tmp_path: Path, quantize, message: str
+) -> None:
+    """Neither scheme is decoded here, not even a marked int8 layer: loaded anyway, the stored codes would become the
+    weights, unscaled."""
+    file_sd = {key: value.half() for key, value in _reference(CLIPTextModelWithProjection).state_dict().items()}
+    layer = "text_model.encoder.layers.0.self_attn.q_proj"
+    file_sd.update({f"{layer}{suffix}": tensor for suffix, tensor in quantize(file_sd[f"{layer}.weight"]).items()})
+    path = tmp_path / "clip_g.safetensors"
+    save_file(file_sd, str(path))
+    config = CLIPEmbed_Checkpoint_G_Config.model_construct(path=str(path), name="clip_g", cpu_only=None)
+
+    with pytest.raises(ValueError, match=message):
+        loader._load_model(config, SubModelType.TextEncoder)
+    loader._ram_cache.make_room.assert_not_called()
 
 
 def test_the_tokenizer_is_the_bundled_one_and_reserves_nothing(loader: CLIPSingleFileLoader, tmp_path: Path) -> None:
