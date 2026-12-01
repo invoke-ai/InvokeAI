@@ -27,51 +27,6 @@ const installMediaFailures = () => {
   );
 };
 
-/**
- * Chromium reports a fetch cancelled by the page's own AbortSignal as `net::ERR_ABORTED`, but drops one cut off by a
- * navigation or page close without any event. Recording who called `abort()` lets an unexpected cancellation name its
- * cause. Tracing never changes what fetch does: anything it cannot read is left untraced.
- */
-const installFetchAbortTrace = () => {
-  const fetch = window.fetch;
-  window.fetch = function (input, init) {
-    try {
-      // Mirrors fetch: a signal named in init, even null, replaces the Request's own.
-      const signal = init && 'signal' in init ? init.signal : input instanceof Request ? input.signal : null;
-      if (signal && !signal.aborted) {
-        // Playwright reports request URLs without the fragment.
-        const url = new URL(input instanceof Request ? input.url : String(input), location.href);
-        url.hash = '';
-        const method = String(init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
-        const onAbort = () => {
-          let reason;
-          try {
-            reason = String(signal.reason);
-          } catch {
-            reason = 'unprintable reason';
-          }
-          void window
-            .__recordBrowserFetchAbort({
-              method,
-              reason,
-              stack: new Error('abort').stack,
-              visibility: document.visibilityState,
-              url: url.href,
-            })
-            .catch(() => {});
-        };
-        signal.addEventListener('abort', onAbort, { once: true });
-        const response = fetch.apply(this, arguments);
-        void response.finally(() => signal.removeEventListener('abort', onAbort)).catch(() => {});
-        return response;
-      }
-    } catch {
-      // Untraceable input; the real fetch reports any error itself.
-    }
-    return fetch.apply(this, arguments);
-  };
-};
-
 /** Strict nominal-journey diagnostics; expected failures are scenario-local predicates. */
 export const observeBrowserDiagnostics = async (page, { expected = () => false, onError = () => {} } = {}) => {
   const errors = [];
@@ -109,25 +64,6 @@ export const observeBrowserDiagnostics = async (page, { expected = () => false, 
     record({ kind: 'media', url, message: `Image failed to decode: ${url}` })
   );
   await page.addInitScript?.(installMediaFailures);
-  // Chromium sends the record before the failure; other engines may not, so pairing works in either order. Pairing
-  // is by URL and method within a short window, so it names a likely cause rather than proving one.
-  const unmatchedAborts = [];
-  const unexplainedFailures = [];
-  const pairingWindowMs = 2_000;
-  const isSameRequest = (abort, event) =>
-    abort.url === event.url && abort.method === event.method && Math.abs(abort.at - event.at) <= pairingWindowMs;
-  // Waived failures never claim their records; keep only recent ones so a long workload stays bounded.
-  const keepRecent = (list, item) => list.push(item) > 100 && list.shift();
-  await page.exposeBinding?.('__recordBrowserFetchAbort', (_source, record) => {
-    const abort = { ...record, at: Date.now() };
-    const index = unexplainedFailures.findIndex((event) => isSameRequest(abort, event));
-    if (index === -1) {
-      keepRecent(unmatchedAborts, abort);
-    } else {
-      unexplainedFailures.splice(index, 1)[0].abort = abort;
-    }
-  });
-  await page.addInitScript?.(installFetchAbortTrace);
   page.on('pageerror', (error) => record({ kind: 'pageerror', message: error.stack ?? error.message }));
   page.on('console', (message) => {
     if (message.type() !== 'error') {
@@ -175,13 +111,6 @@ export const observeBrowserDiagnostics = async (page, { expected = () => false, 
       message: request.failure()?.errorText,
       responseStatus: responseStatuses.get(request),
     };
-    Object.defineProperty(event, 'at', { value: Date.now() });
-    const abortIndex = unmatchedAborts.findIndex((abort) => isSameRequest(abort, event));
-    if (abortIndex !== -1) {
-      event.abort = unmatchedAborts.splice(abortIndex, 1)[0];
-    } else if (/(?:ERR_ABORTED|NS_BINDING_ABORTED|cancelled)/i.test(event.message ?? '')) {
-      keepRecent(unexplainedFailures, event);
-    }
     if (
       !retiredGalleryReads.has(request) ||
       !isExpectedGalleryProjectSwitchAbort(event, { origin: new URL(page.url()).origin })
