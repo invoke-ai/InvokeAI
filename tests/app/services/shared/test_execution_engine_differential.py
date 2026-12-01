@@ -616,6 +616,410 @@ def test_unselected_literal_branch_keeps_dynamic_condition_ancestor_live(
     assert state.results[dynamic_sink_id].value == "dynamic-selected"
 
 
+@pytest.mark.parametrize("force_compatibility_scheduler", [False, True], ids=["generic", "compatibility"])
+def test_connected_fixed_if_preserves_shared_unused_input_for_computed_if(
+    force_compatibility_scheduler: bool,
+) -> None:
+    graph = Graph()
+    graph.add_node(AddInvocation(id="x", a=1, b=1))
+    graph.add_node(AddInvocation(id="y", a=2, b=2))
+    graph.add_node(AddInvocation(id="z", a=3, b=3))
+    graph.add_node(IfInvocation(id="fixed_if", condition=True))
+    graph.add_node(FixedCollectionTestInvocation(id="to_bool"))
+    graph.add_node(IfInvocation(id="computed_if"))
+    graph.add_node(AnyTypeTestInvocation(id="sink"))
+    for source, source_field, destination, destination_field in (
+        ("x", "value", "fixed_if", "true_input"),
+        ("y", "value", "fixed_if", "false_input"),
+        ("fixed_if", "value", "to_bool", "value"),
+        ("to_bool", "condition", "computed_if", "condition"),
+        ("z", "value", "computed_if", "true_input"),
+        ("y", "value", "computed_if", "false_input"),
+        ("computed_if", "value", "sink", "value"),
+    ):
+        graph.add_edge(create_edge(source, source_field, destination, destination_field))
+
+    trace, state = _run_graph(
+        GraphExecutionState(graph=graph), force_compatibility_scheduler=force_compatibility_scheduler
+    )
+
+    assert state.is_complete(), trace
+    sink_id = next(iter(state.source_prepared_mapping["sink"]))
+    assert state.results[sink_id].value == 6
+
+
+@pytest.mark.parametrize("force_compatibility_scheduler", [False, True], ids=["generic", "compatibility"])
+def test_unselected_nested_if_preserves_owner_shared_input_for_sink(
+    force_compatibility_scheduler: bool,
+) -> None:
+    graph = Graph()
+    graph.add_node(AddInvocation(id="x", a=1, b=1))
+    graph.add_node(AddInvocation(id="y", a=2, b=2))
+    graph.add_node(IfInvocation(id="inner_if", condition=False))
+    graph.add_node(IfInvocation(id="outer_if", condition=False))
+    graph.add_node(AnyTypeTestInvocation(id="x_sink"))
+    graph.add_node(AnyTypeTestInvocation(id="sink"))
+    for source, source_field, destination, destination_field in (
+        ("x", "value", "inner_if", "true_input"),
+        ("x", "value", "inner_if", "false_input"),
+        ("x", "value", "x_sink", "value"),
+        ("inner_if", "value", "outer_if", "true_input"),
+        ("y", "value", "outer_if", "false_input"),
+        ("outer_if", "value", "sink", "value"),
+    ):
+        graph.add_edge(create_edge(source, source_field, destination, destination_field))
+
+    trace, state = _run_graph(
+        GraphExecutionState(graph=graph), force_compatibility_scheduler=force_compatibility_scheduler
+    )
+
+    assert state.is_complete(), trace
+    sink_id = next(iter(state.source_prepared_mapping["sink"]))
+    assert state.results[sink_id].value == 4
+
+
+@pytest.mark.parametrize("inner_condition", [True, False], ids=["inner-true", "inner-false"])
+@pytest.mark.parametrize("force_compatibility_scheduler", [False, True], ids=["generic", "compatibility"])
+def test_outer_fixed_if_retires_nested_unused_branch(
+    inner_condition: bool,
+    force_compatibility_scheduler: bool,
+) -> None:
+    graph = Graph()
+    graph.add_node(AddInvocation(id="inner_true", a=1, b=1))
+    graph.add_node(AddInvocation(id="inner_false", a=2, b=2))
+    graph.add_node(AddInvocation(id="outer_false", a=2, b=2))
+    graph.add_node(IfInvocation(id="inner_if", condition=inner_condition))
+    graph.add_node(IfInvocation(id="outer_if", condition=False))
+    graph.add_node(AnyTypeTestInvocation(id="sink"))
+    for source, source_field, destination, destination_field in (
+        ("inner_true", "value", "inner_if", "true_input"),
+        ("inner_false", "value", "inner_if", "false_input"),
+        ("inner_if", "value", "outer_if", "true_input"),
+        ("outer_false", "value", "outer_if", "false_input"),
+        ("outer_if", "value", "sink", "value"),
+    ):
+        graph.add_edge(create_edge(source, source_field, destination, destination_field))
+
+    trace, state = _run_graph(
+        GraphExecutionState(graph=graph), force_compatibility_scheduler=force_compatibility_scheduler
+    )
+
+    assert state.is_complete(), trace
+    assert "inner_if" not in trace
+    assert "inner_true" not in trace
+    sink_id = next(iter(state.source_prepared_mapping["sink"]))
+    assert state.results[sink_id].value == 4
+
+
+def _connected_fixed_if_graph(*, with_disconnected_iterate: bool = False, with_independent_if: bool = False) -> Graph:
+    graph = Graph()
+    graph.add_node(AddInvocation(id="x", a=1, b=1))
+    graph.add_node(AddInvocation(id="p", a=1, b=1))
+    graph.add_node(AddInvocation(id="y", b=2))
+    graph.add_node(AddInvocation(id="z", a=3, b=3))
+    graph.add_node(IfInvocation(id="fixed_if", condition=True))
+    graph.add_node(FixedCollectionTestInvocation(id="to_bool"))
+    graph.add_node(IfInvocation(id="computed_if"))
+    graph.add_node(AnyTypeTestInvocation(id="sink"))
+    for source, source_field, destination, destination_field in (
+        ("p", "value", "y", "a"),
+        ("x", "value", "fixed_if", "true_input"),
+        ("y", "value", "fixed_if", "false_input"),
+        ("fixed_if", "value", "to_bool", "value"),
+        ("to_bool", "condition", "computed_if", "condition"),
+        ("z", "value", "computed_if", "true_input"),
+        ("y", "value", "computed_if", "false_input"),
+        ("computed_if", "value", "sink", "value"),
+    ):
+        graph.add_edge(create_edge(source, source_field, destination, destination_field))
+
+    if with_disconnected_iterate:
+        graph.add_node(CollectionConcatInvocation(id="unrelated_source", first=[1]))
+        graph.add_node(IterateInvocation(id="unrelated_iterate"))
+        graph.add_node(AnyTypeTestInvocation(id="unrelated_body"))
+        graph.add_node(CollectInvocation(id="unrelated_collect"))
+        for source, source_field, destination, destination_field in (
+            ("unrelated_source", "collection", "unrelated_iterate", "collection"),
+            ("unrelated_iterate", "item", "unrelated_body", "value"),
+            ("unrelated_body", "value", "unrelated_collect", "item"),
+        ):
+            graph.add_edge(create_edge(source, source_field, destination, destination_field))
+
+    if with_independent_if:
+        graph.add_node(AddInvocation(id="independent_true", a=4, b=4))
+        graph.add_node(IfInvocation(id="independent_if", condition=True))
+        graph.add_node(AnyTypeTestInvocation(id="independent_sink"))
+        for source, source_field, destination, destination_field in (
+            ("independent_true", "value", "independent_if", "true_input"),
+            ("y", "value", "independent_if", "false_input"),
+            ("independent_if", "value", "independent_sink", "value"),
+        ):
+            graph.add_edge(create_edge(source, source_field, destination, destination_field))
+
+    return graph
+
+
+@pytest.mark.parametrize("force_compatibility_scheduler", [False, True], ids=["generic", "compatibility"])
+@pytest.mark.parametrize(
+    ("with_disconnected_iterate", "with_independent_if"),
+    [(False, False), (True, False), (False, True)],
+    ids=["upstream", "disconnected-iterate", "independent-fixed-if"],
+)
+def test_connected_fixed_if_preserves_upstream_and_eager_routes(
+    force_compatibility_scheduler: bool,
+    with_disconnected_iterate: bool,
+    with_independent_if: bool,
+) -> None:
+    trace, state = _run_graph(
+        GraphExecutionState(
+            graph=_connected_fixed_if_graph(
+                with_disconnected_iterate=with_disconnected_iterate,
+                with_independent_if=with_independent_if,
+            )
+        ),
+        force_compatibility_scheduler=force_compatibility_scheduler,
+    )
+
+    assert state.is_complete(), trace
+    sink_id = next(iter(state.source_prepared_mapping["sink"]))
+    assert state.results[sink_id].value == 6
+    if with_independent_if:
+        independent_sink_id = next(iter(state.source_prepared_mapping["independent_sink"]))
+        assert state.results[independent_sink_id].value == 8
+
+
+def test_long_literal_if_branch_compiles_membership_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    graph = Graph()
+    graph.add_node(IfInvocation(id="if", condition=True))
+    graph.add_node(AddInvocation(id="false_branch", a=1, b=1))
+    branch_ids = ["branch_0"]
+    graph.add_node(AddInvocation(id=branch_ids[0], a=1, b=1))
+    for index in range(1, 64):
+        node_id = f"branch_{index}"
+        graph.add_node(AddInvocation(id=node_id, b=1))
+        graph.add_edge(create_edge(branch_ids[-1], "value", node_id, "a"))
+        branch_ids.append(node_id)
+    graph.add_edge(create_edge(branch_ids[-1], "value", "if", "true_input"))
+    graph.add_edge(create_edge("false_branch", "value", "if", "false_input"))
+    state = GraphExecutionState(graph=graph)
+
+    calls = 0
+    original = graph_module.graph_if_dependencies._get_fresh_if_branch_sources
+
+    def record_branch_compilation(*args: Any, **kwargs: Any) -> set[str]:
+        nonlocal calls
+        calls += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(graph_module.graph_if_dependencies, "_get_fresh_if_branch_sources", record_branch_compilation)
+    for source_id in branch_ids:
+        state._get_source_activation_dependencies(source_id)
+
+    assert calls <= 1
+
+
+def test_long_literal_if_reuses_candidate_status_and_topological_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    graph = Graph()
+    graph.add_node(IfInvocation(id="if", condition=True))
+    graph.add_node(AddInvocation(id="false_branch", a=1, b=1))
+    branch_ids = ["branch_0"]
+    graph.add_node(AddInvocation(id=branch_ids[0], a=1, b=1))
+    for index in range(1, 64):
+        node_id = f"branch_{index}"
+        graph.add_node(AddInvocation(id=node_id, b=1))
+        graph.add_edge(create_edge(branch_ids[-1], "value", node_id, "a"))
+        branch_ids.append(node_id)
+    graph.add_edge(create_edge(branch_ids[-1], "value", "if", "true_input"))
+    graph.add_edge(create_edge("false_branch", "value", "if", "false_input"))
+    state = GraphExecutionState(graph=graph)
+
+    candidate_calls = 0
+    topological_order_calls = 0
+    original_candidate = graph_module.graph_if_dependencies._is_fresh_lazy_if_candidate
+    original_topological_order = graph_module.graph_if_dependencies._get_if_topological_order
+
+    def record_candidate(*args: Any, **kwargs: Any) -> bool:
+        nonlocal candidate_calls
+        candidate_calls += 1
+        return original_candidate(*args, **kwargs)
+
+    def record_topological_order(*args: Any, **kwargs: Any) -> tuple[str, ...] | None:
+        nonlocal topological_order_calls
+        topological_order_calls += 1
+        return original_topological_order(*args, **kwargs)
+
+    monkeypatch.setattr(graph_module.graph_if_dependencies, "_is_fresh_lazy_if_candidate", record_candidate)
+    monkeypatch.setattr(graph_module.graph_if_dependencies, "_get_if_topological_order", record_topological_order)
+    for source_id in branch_ids:
+        state._get_source_activation_dependencies(source_id)
+
+    assert candidate_calls <= 1
+    assert topological_order_calls <= 1
+
+
+def test_long_branch_with_disconnected_iterate_reuses_graph_analysis(monkeypatch: pytest.MonkeyPatch) -> None:
+    graph = Graph()
+    graph.add_node(IfInvocation(id="if", condition=True))
+    graph.add_node(AddInvocation(id="false_branch", a=1, b=1))
+    branch_ids = ["branch_0"]
+    graph.add_node(AddInvocation(id=branch_ids[0], a=1, b=1))
+    for index in range(1, 64):
+        node_id = f"branch_{index}"
+        graph.add_node(AddInvocation(id=node_id, b=1))
+        graph.add_edge(create_edge(branch_ids[-1], "value", node_id, "a"))
+        branch_ids.append(node_id)
+    graph.add_edge(create_edge(branch_ids[-1], "value", "if", "true_input"))
+    graph.add_edge(create_edge("false_branch", "value", "if", "false_input"))
+    graph.add_node(CollectionConcatInvocation(id="unrelated_source", first=[1]))
+    graph.add_node(IterateInvocation(id="unrelated_iterate"))
+    graph.add_node(AnyTypeTestInvocation(id="unrelated_body"))
+    graph.add_node(CollectInvocation(id="unrelated_collect"))
+    for source, source_field, destination, destination_field in (
+        ("unrelated_source", "collection", "unrelated_iterate", "collection"),
+        ("unrelated_iterate", "item", "unrelated_body", "value"),
+        ("unrelated_body", "value", "unrelated_collect", "item"),
+    ):
+        graph.add_edge(create_edge(source, source_field, destination, destination_field))
+    state = GraphExecutionState(graph=graph)
+
+    candidate_calls = 0
+    control_flow_context_calls = 0
+    fresh_if_node_calls = 0
+    original_candidate = graph_module.graph_if_dependencies._is_fresh_lazy_if_candidate
+    original_control_flow_context = graph_module.graph_if_dependencies._has_if_control_flow_context
+    original_fresh_if_nodes = graph_module.graph_if_dependencies._get_fresh_if_nodes
+
+    def record_candidate(*args: Any, **kwargs: Any) -> bool:
+        nonlocal candidate_calls
+        candidate_calls += 1
+        return original_candidate(*args, **kwargs)
+
+    def record_control_flow_context(*args: Any, **kwargs: Any) -> bool:
+        nonlocal control_flow_context_calls
+        control_flow_context_calls += 1
+        return original_control_flow_context(*args, **kwargs)
+
+    def record_fresh_if_nodes(*args: Any, **kwargs: Any) -> tuple[IfInvocation, ...]:
+        nonlocal fresh_if_node_calls
+        fresh_if_node_calls += 1
+        return original_fresh_if_nodes(*args, **kwargs)
+
+    monkeypatch.setattr(graph_module.graph_if_dependencies, "_is_fresh_lazy_if_candidate", record_candidate)
+    monkeypatch.setattr(graph_module.graph_if_dependencies, "_has_if_control_flow_context", record_control_flow_context)
+    monkeypatch.setattr(graph_module.graph_if_dependencies, "_get_fresh_if_nodes", record_fresh_if_nodes)
+    for source_id in branch_ids:
+        state._get_source_activation_dependencies(source_id)
+
+    assert candidate_calls <= 1
+    assert control_flow_context_calls <= 1
+    assert fresh_if_node_calls <= 1
+
+
+def _dynamic_if_with_unrelated_loop_graph(loop_variant: str) -> Graph:
+    graph = Graph()
+    graph.add_node(AddInvocation(id="condition_seed", a=1, b=1))
+    graph.add_node(AddInvocation(id="condition_step", b=1))
+    graph.add_node(FixedCollectionTestInvocation(id="condition"))
+    graph.add_node(AddInvocation(id="true_branch", a=4, b=1))
+    graph.add_node(AnyTypeTestInvocation(id="true_side_effect"))
+    graph.add_node(AnyTypeTestInvocation(id="root_opposite", value=9))
+    graph.add_node(IfInvocation(id="dynamic_if"))
+    graph.add_node(AnyTypeTestInvocation(id="sink"))
+    for source, source_field, destination, destination_field in (
+        ("condition_seed", "value", "condition_step", "a"),
+        ("condition_step", "value", "condition", "value"),
+        ("condition", "condition", "dynamic_if", "condition"),
+        ("true_branch", "value", "dynamic_if", "true_input"),
+        ("true_branch", "value", "true_side_effect", "value"),
+        ("root_opposite", "value", "dynamic_if", "false_input"),
+        ("dynamic_if", "value", "sink", "value"),
+    ):
+        graph.add_edge(create_edge(source, source_field, destination, destination_field))
+
+    if loop_variant == "iterate":
+        graph.add_node(CollectionConcatInvocation(id="loop_source", first=[1]))
+        graph.add_node(IterateInvocation(id="loop_iterate"))
+        graph.add_node(AnyTypeTestInvocation(id="loop_body"))
+        graph.add_node(CollectInvocation(id="loop_collect"))
+        for source, source_field, destination, destination_field in (
+            ("loop_source", "collection", "loop_iterate", "collection"),
+            ("loop_iterate", "item", "loop_body", "value"),
+            ("loop_body", "value", "loop_collect", "item"),
+        ):
+            graph.add_edge(create_edge(source, source_field, destination, destination_field))
+    else:
+        graph.add_node(ForInvocation(id="loop_for", collection=[1]))
+        graph.add_node(AnyTypeTestInvocation(id="loop_body"))
+        graph.add_node(ForReturnInvocation(id="loop_return"))
+        for source, source_field, destination, destination_field in (
+            ("loop_for", "item", "loop_body", "value"),
+            ("loop_body", "value", "loop_return", "output"),
+        ):
+            graph.add_edge(create_edge(source, source_field, destination, destination_field))
+        graph.add_edge(create_loop_linkage("loop_for", "loop_return"))
+
+    return graph
+
+
+@pytest.mark.parametrize("force_compatibility_scheduler", [False, True], ids=["generic", "compatibility"])
+@pytest.mark.parametrize("loop_variant", ["iterate", "for"], ids=["iterate-collect", "for-return"])
+def test_dynamic_if_condition_resolves_before_root_private_opposite_branch(
+    force_compatibility_scheduler: bool,
+    loop_variant: str,
+) -> None:
+    trace, state = _run_graph(
+        GraphExecutionState(graph=_dynamic_if_with_unrelated_loop_graph(loop_variant)),
+        force_compatibility_scheduler=force_compatibility_scheduler,
+    )
+
+    assert state.is_complete(), trace
+    assert trace.index("condition_seed") < trace.index("root_opposite")
+    assert trace.index("condition_step") < trace.index("root_opposite")
+    assert trace.index("condition") < trace.index("root_opposite")
+    sink_id = next(iter(state.source_prepared_mapping["sink"]))
+    assert state.results[sink_id].value == 5
+
+
+@pytest.mark.parametrize("force_compatibility_scheduler", [False, True], ids=["generic", "compatibility"])
+def test_flat_dynamic_if_condition_resolves_before_root_opposite_branch(
+    force_compatibility_scheduler: bool,
+) -> None:
+    graph = Graph()
+    graph.add_node(AddInvocation(id="condition_seed", a=1, b=1))
+    graph.add_node(AddInvocation(id="condition_step", b=1))
+    graph.add_node(FixedCollectionTestInvocation(id="condition"))
+    graph.add_node(AddInvocation(id="true_branch", a=4, b=1))
+    graph.add_node(AnyTypeTestInvocation(id="true_side_effect"))
+    graph.add_node(AnyTypeTestInvocation(id="root_opposite", value=9))
+    graph.add_node(IfInvocation(id="dynamic_if"))
+    graph.add_node(IfInvocation(id="downstream_literal_if", condition=True))
+    graph.add_node(AnyTypeTestInvocation(id="downstream_false", value=10))
+    graph.add_node(AnyTypeTestInvocation(id="sink"))
+    for source, source_field, destination, destination_field in (
+        ("condition_seed", "value", "condition_step", "a"),
+        ("condition_step", "value", "condition", "value"),
+        ("condition", "condition", "dynamic_if", "condition"),
+        ("true_branch", "value", "dynamic_if", "true_input"),
+        ("true_branch", "value", "true_side_effect", "value"),
+        ("root_opposite", "value", "dynamic_if", "false_input"),
+        ("dynamic_if", "value", "downstream_literal_if", "true_input"),
+        ("downstream_false", "value", "downstream_literal_if", "false_input"),
+        ("downstream_literal_if", "value", "sink", "value"),
+    ):
+        graph.add_edge(create_edge(source, source_field, destination, destination_field))
+
+    trace, state = _run_graph(
+        GraphExecutionState(graph=graph), force_compatibility_scheduler=force_compatibility_scheduler
+    )
+
+    assert state.is_complete(), trace
+    assert trace.index("condition_seed") < trace.index("root_opposite")
+    assert trace.index("condition_step") < trace.index("root_opposite")
+    assert trace.index("condition") < trace.index("root_opposite")
+    sink_id = next(iter(state.source_prepared_mapping["sink"]))
+    assert state.results[sink_id].value == 5
+
+
 def _flat_for_graph(
     *,
     with_after: bool = False,

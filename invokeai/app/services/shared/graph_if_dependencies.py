@@ -35,6 +35,12 @@ class _IfGraphAnalysis:
     activation_owner_order: Optional[tuple[tuple[str, str], ...]] = None
     activation_owner_masks_by_source: Optional[dict[str, int]] = None
     connected_if_ids: Optional[frozenset[str]] = None
+    fresh_if_branch_sources_by_key: Optional[dict[tuple[str, str], frozenset[str]]] = None
+    literal_outer_dependencies_by_source: Optional[dict[str, tuple[tuple[str, str], ...]]] = None
+    lazy_if_candidates_resolved: bool = False
+    fresh_if_nodes: Optional[tuple[IfInvocation, ...]] = None
+    if_control_flow_context_by_id: Optional[dict[str, bool]] = None
+    if_control_flow_contexts_resolved: bool = False
 
 
 def _get_if_graph_analysis(state: "GraphExecutionState") -> _IfGraphAnalysis:
@@ -85,12 +91,19 @@ def _get_if_topological_order(analysis: _IfGraphAnalysis) -> Optional[tuple[str,
     return analysis.topological_order
 
 
+def _get_cached_if_topological_order(analysis: _IfGraphAnalysis) -> Optional[tuple[str, ...]]:
+    """Return the graph order without re-entering the cached-order resolver."""
+    if analysis.is_dag is None:
+        return _get_if_topological_order(analysis)
+    return analysis.topological_order
+
+
 def _get_connected_if_ids(analysis: _IfGraphAnalysis) -> frozenset[str]:
     """Return If nodes whose output can affect another If's gate or selected input."""
     if analysis.connected_if_ids is not None:
         return analysis.connected_if_ids
 
-    order = _get_if_topological_order(analysis)
+    order = _get_cached_if_topological_order(analysis)
     if order is None or len(analysis.if_node_ids) < 2:
         analysis.connected_if_ids = frozenset()
         return analysis.connected_if_ids
@@ -124,7 +137,23 @@ def _get_if_ancestors(analysis: _IfGraphAnalysis, node_id: str) -> frozenset[str
     return ancestors
 
 
-def _is_unselected_literal_if_edge(analysis: _IfGraphAnalysis, edge: Edge) -> bool:
+def _get_cached_fresh_if_branch_sources(
+    state: "GraphExecutionState", analysis: _IfGraphAnalysis, if_node_id: str, branch_field: str
+) -> frozenset[str]:
+    """Return one graph-local branch membership set for repeated per-source lookups."""
+    cache = analysis.fresh_if_branch_sources_by_key
+    if cache is None:
+        cache = {}
+        analysis.fresh_if_branch_sources_by_key = cache
+    key = (if_node_id, branch_field)
+    sources = cache.get(key)
+    if sources is None:
+        sources = frozenset(_get_fresh_if_branch_sources(state, if_node_id, branch_field))
+        cache[key] = sources
+    return sources
+
+
+def _is_structurally_unselected_literal_if_edge(analysis: _IfGraphAnalysis, edge: Edge) -> bool:
     destination = analysis.nodes_by_id.get(edge.destination.node_id)
     return (
         isinstance(destination, IfInvocation)
@@ -134,6 +163,47 @@ def _is_unselected_literal_if_edge(analysis: _IfGraphAnalysis, edge: Edge) -> bo
         )
         and edge.destination.field == ("false_input" if destination.condition else "true_input")
     )
+
+
+def _is_unselected_literal_if_edge(analysis: _IfGraphAnalysis, edge: Edge) -> bool:
+    """Return whether an edge enters a branch that the destination If may safely prune."""
+    return _is_structurally_unselected_literal_if_edge(analysis, edge) and analysis.lazy_if_candidates.get(
+        edge.destination.node_id, False
+    )
+
+
+def _ensure_lazy_if_candidate_statuses(state: "GraphExecutionState", analysis: _IfGraphAnalysis) -> None:
+    """Resolve final candidate status before consumers use literal-branch exemptions."""
+    if analysis.lazy_if_candidates_resolved:
+        return
+    order = _get_cached_if_topological_order(analysis) or analysis.if_node_ids
+    for if_node_id in reversed(order):
+        if if_node_id in analysis.if_node_ids:
+            _is_fresh_lazy_if_candidate(state, if_node_id)
+    analysis.lazy_if_candidates_resolved = True
+
+
+def _get_literal_outer_dependencies_by_source(
+    state: "GraphExecutionState", analysis: _IfGraphAnalysis
+) -> dict[str, tuple[tuple[str, str], ...]]:
+    cached = analysis.literal_outer_dependencies_by_source
+    if cached is not None:
+        return cached
+    _ensure_lazy_if_candidate_statuses(state, analysis)
+    by_source: dict[str, list[tuple[str, str]]] = {}
+    for outer_id, outer in analysis.nodes_by_id.items():
+        if (
+            not isinstance(outer, IfInvocation)
+            or state.graph._get_input_edges(outer_id, "condition")
+            or not analysis.lazy_if_candidates.get(outer_id, False)
+        ):
+            continue
+        unselected_field = "false_input" if outer.condition else "true_input"
+        for source_id in _get_cached_fresh_if_branch_sources(state, analysis, outer_id, unselected_field):
+            by_source.setdefault(source_id, []).append((outer_id, unselected_field))
+    cached = {source_id: tuple(owners) for source_id, owners in by_source.items()}
+    analysis.literal_outer_dependencies_by_source = cached
+    return cached
 
 
 def _prune_live_unselected_if_branch_sources(
@@ -179,13 +249,34 @@ def _has_if_control_flow_context(analysis: _IfGraphAnalysis, node_id: str) -> bo
     return bool(control_flow_ids.intersection(related_ids))
 
 
+def _ensure_if_control_flow_contexts(analysis: _IfGraphAnalysis) -> dict[str, bool]:
+    """Resolve control-flow context once for all If nodes in this graph."""
+    if analysis.if_control_flow_contexts_resolved:
+        return analysis.if_control_flow_context_by_id or {}
+    context_by_id = {node_id: _has_if_control_flow_context(analysis, node_id) for node_id in analysis.if_node_ids}
+    analysis.if_control_flow_context_by_id = context_by_id
+    analysis.if_control_flow_contexts_resolved = True
+    return context_by_id
+
+
 def _get_fresh_if_nodes(state: "GraphExecutionState") -> tuple[IfInvocation, ...]:
     analysis = _get_if_graph_analysis(state)
+    if analysis.fresh_if_nodes is not None:
+        return analysis.fresh_if_nodes
     if_node_ids = set(analysis.if_node_ids)
-    topological_order = _get_if_topological_order(analysis)
+    topological_order = _get_cached_if_topological_order(analysis)
     if topological_order is not None:
-        return tuple(analysis.nodes_by_id[node_id] for node_id in topological_order if node_id in if_node_ids)
-    return tuple(sorted((analysis.nodes_by_id[node_id] for node_id in if_node_ids), key=lambda node: node.id))
+        if_nodes = tuple(analysis.nodes_by_id[node_id] for node_id in topological_order if node_id in if_node_ids)
+    else:
+        if_nodes = tuple(sorted((analysis.nodes_by_id[node_id] for node_id in if_node_ids), key=lambda node: node.id))
+    analysis.fresh_if_nodes = if_nodes
+    return if_nodes
+
+
+def _get_cached_fresh_if_nodes(state: "GraphExecutionState", analysis: _IfGraphAnalysis) -> tuple[IfInvocation, ...]:
+    if analysis.fresh_if_nodes is None:
+        _get_fresh_if_nodes(state)
+    return analysis.fresh_if_nodes or ()
 
 
 def _get_flat_activation_owner_masks_by_source(
@@ -195,7 +286,9 @@ def _get_flat_activation_owner_masks_by_source(
     if cached is not None:
         return cached
 
-    if_nodes = _get_fresh_if_nodes(state)
+    _ensure_lazy_if_candidate_statuses(state, analysis)
+
+    if_nodes = _get_cached_fresh_if_nodes(state, analysis)
     owners = tuple((node.id, branch) for node in if_nodes for branch in ("true_input", "false_input"))
     owner_bits = {owner: 1 << index for index, owner in enumerate(owners)}
     analysis.activation_owner_order = owners
@@ -245,7 +338,7 @@ def _get_flat_activation_owner_masks_by_source(
             visited.add(node_id)
             candidate_bits[node_id] = candidate_bits.get(node_id, 0) | bit
             for edge in analysis.output_edges.get(node_id, ()):
-                if edge.destination.node_id == if_node_id and edge.destination.field == branch_field:
+                if edge.destination.node_id == if_node_id:
                     continue
                 if edge.destination.node_id in safe_unselected_branch_sources:
                     pending.append(edge.destination.node_id)
@@ -258,7 +351,11 @@ def _get_flat_activation_owner_masks_by_source(
         if bits:
             for edge in analysis.input_edges.get(node_id, ()):
                 parent_id = edge.source.node_id
-                candidate_bits[parent_id] = candidate_bits.get(parent_id, 0) | bits
+                # An If must not become a candidate dependency of itself. A branch producer can
+                # also feed that If's other branch, and reverse propagation would otherwise put
+                # the owner bit back on the owner after the direct edge is excluded below.
+                owner_bits = sum(endpoint_bits.get((parent_id, branch), 0) for branch in ("true_input", "false_input"))
+                candidate_bits[parent_id] = candidate_bits.get(parent_id, 0) | (bits & ~owner_bits)
     for node_id, bits in extra_candidate_bits.items():
         candidate_bits[node_id] = candidate_bits.get(node_id, 0) | bits
 
@@ -267,6 +364,13 @@ def _get_flat_activation_owner_masks_by_source(
         bits = candidate_bits.get(node_id, 0)
         for edge in analysis.output_edges.get(node_id, ()):
             destination_id = edge.destination.node_id
+            direct_owner_bits = sum(endpoint_bits.get((node_id, branch), 0) for branch in ("true_input", "false_input"))
+            if (
+                bits & direct_owner_bits
+                and isinstance(analysis.nodes_by_id.get(destination_id), IfInvocation)
+                and edge.destination.field in {"true_input", "false_input"}
+            ):
+                continue
             allowed = owned_bits.get(destination_id, 0) | endpoint_bits.get((destination_id, edge.destination.field), 0)
             if _is_unselected_literal_if_edge(analysis, edge):
                 allowed |= bits
@@ -275,6 +379,32 @@ def _get_flat_activation_owner_masks_by_source(
                 break
         if bits:
             owned_bits[node_id] = bits
+
+    # A connected literal If is eager. Its direct branch producers must stay live, even if one
+    # producer also feeds a downstream branch whose gate would otherwise add a cycle.
+    connected_if_ids = _get_connected_if_ids(analysis)
+    for if_node_id in connected_if_ids:
+        if analysis.input_edges.get(if_node_id) and any(
+            edge.destination.field == "condition" for edge in analysis.input_edges[if_node_id]
+        ):
+            continue
+        for edge in analysis.input_edges.get(if_node_id, ()):
+            if edge.destination.field not in {"true_input", "false_input"}:
+                continue
+            source_id = edge.source.node_id
+            source_ancestry = _get_if_ancestors(analysis, source_id) | {source_id}
+            if any(
+                isinstance(analysis.nodes_by_id.get(ancestor_id), IfInvocation)
+                and any(
+                    condition_edge.destination.field == "condition"
+                    for condition_edge in analysis.input_edges.get(ancestor_id, ())
+                )
+                for ancestor_id in source_ancestry
+            ):
+                continue
+            owned_bits.pop(source_id, None)
+            for ancestor_id in _get_if_ancestors(analysis, source_id):
+                owned_bits.pop(ancestor_id, None)
 
     # A nested If cannot run until the dependencies gating its own execution are open. Those
     # prerequisites are implied by either branch gate it owns, so retain only the gate frontier.
@@ -392,17 +522,26 @@ def _can_use_fresh_flat_if_activation(state: "GraphExecutionState") -> bool:
     if analysis.has_iterate_or_collect:
         if _can_use_fresh_mixed_if_iterate_collect(state):
             return True
-        topological_order = _get_if_topological_order(analysis)
+        topological_order = _get_cached_if_topological_order(analysis)
         if topological_order is None:
             return False
-        if any(_has_if_control_flow_context(analysis, if_node_id) for if_node_id in analysis.if_node_ids):
+        if any(_ensure_if_control_flow_contexts(analysis).values()):
             return False
         return True
 
-    return _get_if_topological_order(analysis) is not None
+    return _get_cached_if_topological_order(analysis) is not None
 
 
 def _is_fresh_lazy_if_candidate(state: "GraphExecutionState", if_node_id: str) -> bool:
+    """Return the cached final status for one If, computing it once when needed."""
+    analysis = _get_if_graph_analysis(state)
+    cached = analysis.lazy_if_candidates.get(if_node_id)
+    if cached is not None:
+        return cached
+    return _compute_fresh_lazy_if_candidate(state, if_node_id)
+
+
+def _compute_fresh_lazy_if_candidate(state: "GraphExecutionState", if_node_id: str) -> bool:
     """Return whether this If's unselected branch has no externally visible work."""
     if state._legacy_snapshot_loaded:
         return False
@@ -426,11 +565,11 @@ def _is_fresh_lazy_if_candidate(state: "GraphExecutionState", if_node_id: str) -
         return False
 
     if analysis.has_iterate_or_collect:
-        if _has_if_control_flow_context(analysis, if_node_id):
+        if _ensure_if_control_flow_contexts(analysis).get(if_node_id, False):
             analysis.lazy_if_candidates[if_node_id] = False
             return False
 
-    order = _get_if_topological_order(analysis)
+    order = _get_cached_if_topological_order(analysis)
     if order is None:
         analysis.lazy_if_candidates[if_node_id] = False
         return False
@@ -474,7 +613,14 @@ def _is_fresh_lazy_if_candidate(state: "GraphExecutionState", if_node_id: str) -
                     continue
                 if edge.destination.node_id in branch_sources_of_other_ifs:
                     continue
-                if _is_unselected_literal_if_edge(analysis, edge):
+                if _is_structurally_unselected_literal_if_edge(analysis, edge):
+                    continue
+                if isinstance(
+                    analysis.nodes_by_id.get(edge.destination.node_id), IfInvocation
+                ) and edge.destination.field in {
+                    "true_input",
+                    "false_input",
+                }:
                     continue
                 if edge.destination.node_id == if_node_id and edge.destination.field == branch:
                     continue
@@ -572,12 +718,17 @@ def _get_source_activation_dependencies(
         return state._if_activation_controller().get_source_dependencies(source_node_id, iteration_path)
 
     analysis = _get_if_graph_analysis(state)
+    _ensure_lazy_if_candidate_statuses(state, analysis)
     if analysis.has_iterate_or_collect:
         owners = tuple(
             (if_node.id, branch_field)
-            for if_node in _get_fresh_if_nodes(state)
+            for if_node in _get_cached_fresh_if_nodes(state, analysis)
             for branch_field in ("true_input", "false_input")
-            if source_node_id in _get_fresh_if_branch_sources(state, if_node.id, branch_field)
+            if (
+                analysis.lazy_if_candidates.get(if_node.id, False)
+                or any(edge.destination.field == "condition" for edge in analysis.input_edges.get(if_node.id, ()))
+            )
+            and source_node_id in _get_cached_fresh_if_branch_sources(state, analysis, if_node.id, branch_field)
         )
         dependencies = tuple(
             ActivationDependency(owner_id=if_node_id, branch=branch_field, frame=iteration_path)
@@ -596,5 +747,14 @@ def _get_source_activation_dependencies(
             )
             owner_mask ^= bit
         dependencies = tuple(dependencies_list)
+
+        # A lazy literal outer If can discard a nested If before that nested gate is resolved. Carry
+        # the outer gate alongside nested branch ownership so discarded producers never run eagerly.
+        for outer_id, unselected_field in _get_literal_outer_dependencies_by_source(state, analysis).get(
+            source_node_id, ()
+        ):
+            dependency = ActivationDependency(owner_id=outer_id, branch=unselected_field, frame=iteration_path)
+            if dependency not in dependencies:
+                dependencies = (*dependencies, dependency)
     state._tx_set_mapping(state._if_activation_dependencies_by_source, key, dependencies)
     return dependencies

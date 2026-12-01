@@ -9,8 +9,12 @@ iterator patterns, tracks readiness via indegree (the number of incoming edges t
 executes nodes from class-grouped ready queues. In normal execution, runtime expansion happens in a separate execution
 graph instead of mutating the source graph. Fresh `If` graphs are eager by default: both branch paths are admitted and
 evaluated after the condition gate resolves, while the pending `If` attaches and hydrates only the selected branch
-edge/value. An ordinary `If` runs only its selected private branch when there are no other `If` nodes upstream or
-downstream and no `Iterate`, `Collect`, `For`, `ForReturn`, or saved-workflow calls in the graph. The other lazy
+edge/value. An ordinary `If` runs only its selected private branch when no connected If-to-If path affects an `If`
+condition or selected branch input, no `For`, `ForReturn`, or saved-workflow call exists anywhere in the graph, and no
+`Iterate`/`Collect` lies upstream or downstream in its control-flow context. Disconnected `Iterate`/`Collect` subgraphs
+do not by themselves make an `If` eager. A nested `If`
+and its private producers are also pruned when they are reachable only through a discarded literal branch; shared
+inputs, fan-out, and connected control-flow paths remain live. The other lazy
 case is the exact connected single-axis `Iterate -> If -> Collect` topology of six nodes and seven edges. In that
 mixed shape, one inputless
 collection producer feeds `Iterate`; `Iterate.item` feeds `If.condition` and one direct producer for each branch; each
@@ -800,9 +804,12 @@ Run `C` -> `D:0` -> enqueue `D`. Run `D` -> done.
 - The `condition` input must resolve first.
 - By default, once the frame-local condition gate resolves, both branch paths are admitted and evaluated; the pending
   `If` attaches and hydrates only the selected branch edge/value. Shared ancestors run once and remain shared.
-- Lazy execution applies only to an ordinary `If` with private branch paths, no other `If` upstream or downstream, and no
-  `Iterate`, `Collect`, `For`, `ForReturn`, or saved-workflow calls anywhere in the graph, or to the exact
-  six-node, seven-edge single-axis shape described above.
+- Lazy execution applies to an ordinary `If` with private branch paths, no connected If-to-If path affecting an `If`
+  condition or selected branch input, no `For`, `ForReturn`, or saved-workflow call anywhere in the graph, and no
+  `Iterate`/`Collect` upstream or downstream in its control-flow context, or to the exact six-node, seven-edge
+  single-axis shape described above. Disconnected `Iterate`/`Collect` subgraphs do not disable pruning. A nested `If`
+  and private work reachable only through a discarded literal branch are pruned; an external consumer, shared input,
+  or fan-out keeps the affected work live.
   An external consumer of a branch-private producer makes the whole `If` eager.
 - Legacy snapshots keep their recorded selected-only and skipped-node projection. Fresh eager execution does not create
   skipped nodes. Both scheduler adapters use append-only execution edges; no type-specific branch scheduler performs

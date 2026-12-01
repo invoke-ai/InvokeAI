@@ -242,10 +242,12 @@ This has a few consequences:
 - Unselected paths can perform work or side effects, such as saving a file or calling a provider, before execution
   ends.
 
-In a graph without `Iterate`, `Collect`, `For`, `ForReturn`, or saved-workflow calls, an `If` skips the unselected
-branch when both branch paths are private and no other `If` feeds it or depends on it, directly or indirectly. A
-shared input may feed both branches. If a node specific to one branch also feeds an outside consumer, both branches
-can run.
+Outside the exact single-axis exception below, an `If` can skip the unselected branch when both branch paths are
+private, no connected If-to-If path affects an `If` condition or selected branch input, no `For`, `ForReturn`, or
+saved-workflow node exists anywhere in the graph, and no `Iterate`/`Collect` lies upstream or downstream in its
+control-flow context. Disconnected `Iterate`/`Collect` subgraphs do not by themselves make an `If` eager. A nested
+`If` and private work reachable only through a discarded literal branch are also skipped. Shared inputs, fan-out, or a
+node that feeds an outside consumer keep the affected work live.
 
 Pruning also applies to an exact six-node, seven-edge single-axis `Iterate -> If -> Collect` graph. One inputless
 collection source feeds one `Iterate`; its `item` directly feeds `If.condition` and one producer for each branch; each producer
