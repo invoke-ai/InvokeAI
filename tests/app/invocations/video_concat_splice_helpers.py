@@ -1,4 +1,4 @@
-"""Shared fixtures and helpers of the video-concat splice tests: real FFmpeg encodes textured clips and decodes the joins."""
+"""Shared helpers of the video-concat splice tests: real FFmpeg encodes textured clips and decodes the joins."""
 
 import hashlib
 import struct
