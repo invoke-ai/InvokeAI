@@ -360,6 +360,7 @@ class _ModelLoadReadWriteLock:
         self._readers = 0
         self._writers_waiting = 0
         self._writer_active = False
+        self._writer_thread_id: Optional[int] = None
 
     @contextmanager
     def read_lock(self) -> Generator[None, None, None]:
@@ -385,6 +386,7 @@ class _ModelLoadReadWriteLock:
                 while self._writer_active or self._readers > 0:
                     self._cond.wait()
                 self._writer_active = True
+                self._writer_thread_id = threading.get_ident()
                 acquired = True
             finally:
                 # Decrement even if wait() raises (e.g. an async exception delivered to
@@ -403,7 +405,17 @@ class _ModelLoadReadWriteLock:
         finally:
             with self._cond:
                 self._writer_active = False
+                self._writer_thread_id = None
                 self._cond.notify_all()
+
+    def write_lock_held_by_current_thread(self) -> bool:
+        """True only when the calling thread is the one currently holding the write lock.
+
+        Reads lock state that only the writer itself writes: `_writer_thread_id` is set at acquisition and
+        cleared at release, so no extra locking is needed - while this thread holds the write lock, no other
+        thread can change these fields, and the worst a racing reader can observe is the released (False) state.
+        """
+        return self._writer_active and self._writer_thread_id == threading.get_ident()
 
 
 # Process-global lock guarding the non-thread-safe model load machinery. See _ModelLoadReadWriteLock.

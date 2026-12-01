@@ -766,7 +766,17 @@ class ModelsInterface(InvocationContextInterface):
 
         This is for an out-of-cache load that has already serialized construction and must recheck shared memory
         without dropping the writer lock. The cache call still acquires its own admission and cache locks.
+
+        Raises:
+            RuntimeError: if the calling thread does not hold `MODEL_LOAD_LOCK`'s write lock. Unlike
+                `make_room_in_vram`, this method deliberately takes no lock of its own, so an unprotected
+                caller would race the model-construction monkey-patches.
         """
+        if not MODEL_LOAD_LOCK.write_lock_held_by_current_thread():
+            raise RuntimeError(
+                "make_room_in_vram_with_write_lock: the caller must hold MODEL_LOAD_LOCK's write lock; "
+                "plain make_room_in_vram takes the read lock itself."
+            )
         return self._services.model_manager.load.ram_cache.make_room_in_vram(vram_bytes_needed)
 
     @staticmethod

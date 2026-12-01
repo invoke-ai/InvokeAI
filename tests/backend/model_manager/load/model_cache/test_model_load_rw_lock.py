@@ -29,6 +29,17 @@ def test_readers_can_overlap() -> None:
     assert overlapped, "readers were serialized"
 
 
+def test_write_lock_held_by_current_thread_tracks_the_writer() -> None:
+    """The predicate `ModelsInterface.make_room_in_vram_with_write_lock` guards its contract with: false outside
+    the write lock, true for the holding thread inside it, false again after release."""
+    lock = _ModelLoadReadWriteLock()
+
+    assert not lock.write_lock_held_by_current_thread()
+    with lock.write_lock():
+        assert lock.write_lock_held_by_current_thread()
+    assert not lock.write_lock_held_by_current_thread()
+
+
 def test_writer_does_not_leak_waiting_count_when_wait_raises() -> None:
     """An exception out of `_cond.wait()` must not wedge every future reader."""
     lock = _ModelLoadReadWriteLock()
