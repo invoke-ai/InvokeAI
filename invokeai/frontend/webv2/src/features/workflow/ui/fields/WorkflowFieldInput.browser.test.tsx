@@ -4,7 +4,7 @@ import type { FieldInputTemplate } from '@features/workflow/contracts';
 import { ChakraProvider, Field } from '@chakra-ui/react';
 import { DndContext } from '@dnd-kit/core';
 import { GalleryUiProvider, type GalleryUiAdapter } from '@features/gallery/react';
-import { getWorkflowFieldInvalidReason } from '@features/workflow/utility';
+import { getWorkflowFieldIssue } from '@features/workflow/utility';
 import { toaster } from '@platform/ui';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
@@ -1265,7 +1265,7 @@ const StatefulField = ({
     },
     [echo, onCommit]
   );
-  const invalid = getWorkflowFieldInvalidReason({ isConnected: false, template, value }) !== null;
+  const invalid = getWorkflowFieldIssue({ isConnected: false, template, value }) !== null;
 
   return (
     <Field.Root invalid={invalid}>

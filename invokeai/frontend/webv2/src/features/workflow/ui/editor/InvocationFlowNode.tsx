@@ -32,11 +32,6 @@ import {
   useWorkflowNodeExecutionState,
 } from '@features/workflow/ui/WorkflowUiContext';
 import {
-  areHiDiffusionRatiosAutomatic,
-  getHiDiffusionRatioOrderIssue,
-  getHiDiffusionRatioTemplate,
-  isHiDiffusionNode,
-  isHiDiffusionRatioField,
   CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX,
   cloneWorkflowFieldDefault,
   formatOutputFieldValue,
@@ -47,10 +42,11 @@ import {
   getWorkflowBatchGroupId,
   isWorkflowBatchNodeType,
   getOutputFieldRows,
-  getWorkflowFieldIssue,
   isDirectInputField,
   isExposableField,
   isWorkflowFieldValueDefault,
+  type WorkflowFieldState,
+  type WorkflowNodeFieldStates,
   type WorkflowNodeUpdateStatus,
 } from '@features/workflow/utility';
 import { createDeferredModule } from '@platform/react/deferredModule';
@@ -122,74 +118,32 @@ export const shouldShowCallSavedWorkflowNoExposedFieldsHint = (node: WorkflowInv
 /** Static placeholder bar standing in for text/controls at far zoom. No animation — there may be hundreds. */
 const SkeletonBar = ({ h = '2', w }: { h?: string; w?: string }) => <Box bg="bg.emphasized" h={h} rounded="sm" w={w} />;
 
-const HIDIFFUSION_RATIO_FIELDS = ['hidiffusion_t1_ratio', 'hidiffusion_t2_ratio'] as const;
-/** Invoke's validation reports the ratio order on T2 (buildGraph); the status lists it once, there. */
-const HIDIFFUSION_RATIO_REPORTED_FIELD = 'hidiffusion_t2_ratio';
-
 const EMPTY_FIELD_ISSUES: InvocationNodeFieldIssue[] = [];
 
-const getInvocationNodeFieldIssues = (
+const toNodeFieldIssues = (
   node: WorkflowInvocationNode,
-  inputTemplates: readonly FieldInputTemplate[],
-  connectedFieldNames: ReadonlySet<string>
-): InvocationNodeFieldIssue[] => {
-  let issues: InvocationNodeFieldIssue[] | null = null;
-  const ratioIssue = inputTemplates.some((template) => isHiDiffusionRatioField(template.name))
-    ? getHiDiffusionRatioOrderIssue(node, connectedFieldNames)
-    : null;
+  fieldStates: WorkflowNodeFieldStates | null
+): InvocationNodeFieldIssue[] =>
+  fieldStates && fieldStates.issues.length > 0
+    ? fieldStates.issues.flatMap(({ fieldName, issue, markedFieldNames }) => {
+        const state = fieldStates.fields.get(fieldName);
 
-  for (const template of inputTemplates) {
-    const instance = node.data.inputs[template.name];
-    const label = instance?.label || template.title;
+        return state
+          ? [
+              {
+                issue,
+                label: node.data.inputs[fieldName]?.label || state.nodeTemplate.title,
+                markedFieldNames,
+                template: state.nodeTemplate,
+              },
+            ]
+          : [];
+      })
+    : EMPTY_FIELD_ISSUES;
 
-    // A ratio order problem stands in for the ratios' own checks, as it always has on these rows.
-    if (ratioIssue && isHiDiffusionRatioField(template.name)) {
-      if (template.name === HIDIFFUSION_RATIO_REPORTED_FIELD) {
-        (issues ??= []).push({
-          issue: { kind: 'invalidValue', reason: ratioIssue },
-          label,
-          markedFieldNames: HIDIFFUSION_RATIO_FIELDS,
-          template,
-        });
-      }
-      continue;
-    }
-
-    const issue = getWorkflowFieldIssue({
-      isConnected: connectedFieldNames.has(template.name),
-      template,
-      value: instance?.value,
-    });
-
-    if (issue) {
-      (issues ??= []).push({ issue, label, markedFieldNames: [template.name], template });
-    }
-  }
-
-  return issues ?? EMPTY_FIELD_ISSUES;
-};
-
-const invalidByFlowData = new WeakMap<InvocationFlowNodeType['data'], boolean>();
-
-/** Cached per flow-node data (rebuilt only when its document, template or edges change), so the minimap can ask. */
-export const isInvocationFlowNodeInvalid = (data: InvocationFlowNodeType['data']): boolean => {
-  const cached = invalidByFlowData.get(data);
-
-  if (cached !== undefined) {
-    return cached;
-  }
-
-  const invalid = data.template
-    ? getInvocationNodeFieldIssues(
-        data.documentNode,
-        data.template.inputTemplates,
-        new Set(data.connectedTargetHandles)
-      ).length > 0
-    : data.templateStatus === 'loaded';
-  invalidByFlowData.set(data, invalid);
-
-  return invalid;
-};
+/** A node without a template is invalid only once templates have loaded, so the minimap can ask. */
+export const isInvocationFlowNodeInvalid = (data: InvocationFlowNodeType['data']): boolean =>
+  data.fieldStates ? data.fieldStates.issues.length > 0 : data.templateStatus === 'loaded';
 
 /** Status priority: a live run, a failed run, a run blocker, a version change, then a completed run. */
 export const getInvocationNodeState = ({
@@ -691,6 +645,7 @@ const INPUT_ROW_CSS = {
 const InputFieldActions = ({
   fieldName,
   isExposed,
+  isLocked,
   label,
   node,
   showsControl,
@@ -698,6 +653,7 @@ const InputFieldActions = ({
 }: {
   fieldName: string;
   isExposed: boolean;
+  isLocked: boolean;
   label: string;
   node: WorkflowInvocationNode;
   showsControl: boolean;
@@ -707,7 +663,7 @@ const InputFieldActions = ({
   const { editGraph } = useProjectGraphCommands();
   const instance = node.data.inputs[fieldName];
   const formLabel = isExposed ? t('nodes.removeFieldFromForm', { label }) : t('nodes.addFieldToForm', { label });
-  const isDefault = showsControl && isWorkflowFieldValueDefault(template, instance?.value);
+  const isResetDisabled = isLocked || (showsControl && isWorkflowFieldValueDefault(template, instance?.value));
 
   return (
     <HStack data-node-field-actions="true" flexShrink={0} gap="0" ml="auto">
@@ -720,12 +676,12 @@ const InputFieldActions = ({
       />
       {showsControl ? (
         // As legacy: present but disabled at the default. A disabled button shows no tooltip, so none is mounted.
-        <Tooltip content={t('nodes.resetToDefault')} disabled={isDefault}>
+        <Tooltip content={t('nodes.resetToDefault')} disabled={isResetDisabled}>
           <IconButton
             aria-label={t('nodes.resetFieldToDefault', { label })}
             className="nodrag"
             color="fg.subtle"
-            disabled={isDefault}
+            disabled={isResetDisabled}
             size="xs"
             variant="ghost"
             onClick={() =>
@@ -765,16 +721,15 @@ const InputFieldActions = ({
 };
 
 const InputFieldRow = ({
-  connectedFieldNames,
-  isConnected,
+  fieldState,
   isExposed,
   isSkeleton,
   issue,
   node,
   template,
 }: {
-  connectedFieldNames: ReadonlySet<string>;
-  isConnected: boolean;
+  /** Absent only when the row's template has no judged state; the row then shows no control. */
+  fieldState: WorkflowFieldState | undefined;
   isExposed: boolean;
   issue: InvocationNodeFieldIssue | null;
   isSkeleton: boolean;
@@ -785,11 +740,10 @@ const InputFieldRow = ({
   const { t } = useTranslation();
   const { editGraph } = useProjectGraphCommands();
   const instance = node.data.inputs[template.name];
-  const showsControl = !isConnected && isDirectInputField(template);
+  const isConnected = fieldState?.isConnected ?? false;
+  const showsControl = fieldState !== undefined && !isConnected && isDirectInputField(template);
   const label = instance?.label || template.title;
   const description = getEffectiveWorkflowFieldDescription(instance, template);
-  const ratiosDisabled =
-    isHiDiffusionNode(node.data.type) && isHiDiffusionRatioField(template.name) && areHiDiffusionRatiosAutomatic(node);
   const isInvalid = issue !== null;
   const showInvalid = isInvalid && !isWorkflowImageExport;
   const showsInForm = isExposed && !isWorkflowImageExport;
@@ -918,6 +872,7 @@ const InputFieldRow = ({
             <InputFieldActions
               fieldName={template.name}
               isExposed={isExposed}
+              isLocked={fieldState?.isLocked ?? false}
               label={label}
               node={node}
               showsControl={showsControl}
@@ -929,23 +884,19 @@ const InputFieldRow = ({
           isWorkflowImageExport ? (
             <WorkflowFieldSnapshot
               seedMode={getWorkflowFieldSeedMode(instance)}
-              template={template}
-              value={instance?.value}
+              template={fieldState.template}
+              value={fieldState.value}
             />
           ) : (
             <Box css={NODE_FIELD_WELL_CSS} mt="0.5" w="full" {...{ [WORKFLOW_NODE_FIELD_CONTROL_ATTRIBUTE]: '' }}>
               <WorkflowFieldInput
-                disabled={ratiosDisabled}
+                disabled={fieldState.isLocked}
                 id={`${node.id}-${template.name}-value`}
                 invalid={isInvalid}
                 nodeId={node.id}
                 seedMode={getWorkflowFieldSeedMode(instance)}
-                template={getHiDiffusionRatioTemplate(node, template, connectedFieldNames)}
-                value={
-                  isHiDiffusionNode(node.data.type) && isHiDiffusionRatioField(template.name)
-                    ? (instance?.value ?? 0)
-                    : instance?.value
-                }
+                template={fieldState.template}
+                value={fieldState.value}
                 onChange={(value) =>
                   editGraph({ fieldName: template.name, nodeId: node.id, type: 'setFieldValue', value })
                 }
@@ -955,7 +906,7 @@ const InputFieldRow = ({
               />
             </Box>
           )
-        ) : !isWorkflowImageExport && isConnected && isSeedInputField(template) ? (
+        ) : !isWorkflowImageExport && fieldState?.isConnected && isSeedInputField(fieldState.template) ? (
           <ProvidedByConnectionNote />
         ) : null}
         {/* On screen the reason lives in the status panel and the label's hover. */}
@@ -1178,7 +1129,7 @@ const CompactHiddenHandles = ({
   outputTemplates,
 }: {
   connectedSourceHandles: string[];
-  connectedTargetHandles: string[];
+  connectedTargetHandles: readonly string[];
   inputTemplates: FieldInputTemplate[];
   outputTemplates: FieldOutputTemplate[];
 }) => {
@@ -1250,9 +1201,7 @@ const CompactInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNodeT
   const inputTemplates = templateView?.inputTemplates ?? [];
   const outputTemplates = templateView?.outputTemplates ?? [];
   const title = node.data.label || templateView?.template.title || node.data.type;
-  const fieldIssues = templateView
-    ? getInvocationNodeFieldIssues(node, inputTemplates, new Set(data.connectedTargetHandles))
-    : EMPTY_FIELD_ISSUES;
+  const fieldIssues = toNodeFieldIssues(node, data.fieldStates);
   const { chrome, status } = getInvocationNodeState({
     execution,
     hasFieldIssues: fieldIssues.length > 0,
@@ -1355,14 +1304,13 @@ const ExpandedInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNode
   }
 
   const template = templateView.template;
-  const connectedFieldNames = new Set(data.connectedTargetHandles);
   const exposedFieldNames = new Set(data.exposedFieldNames);
   const inputTemplates = templateView.inputTemplates;
   const outputTemplates = templateView.outputTemplates;
   const outputTemplatesByName = new Map(outputTemplates.map((template) => [template.name, template]));
   const outputRows = getOutputFieldRows(getOutputFieldNamesByScope(outputTemplates));
   const isOpen = node.data.isOpen || isWorkflowImageExport;
-  const fieldIssues = getInvocationNodeFieldIssues(node, inputTemplates, connectedFieldNames);
+  const fieldIssues = toNodeFieldIssues(node, data.fieldStates);
   const issuesByField = new Map(
     fieldIssues.flatMap((fieldIssue) => fieldIssue.markedFieldNames.map((name) => [name, fieldIssue] as const))
   );
@@ -1449,9 +1397,8 @@ const ExpandedInvocationNode = ({ data, selected }: NodeProps<InvocationFlowNode
           {inputTemplates.map((inputTemplate) => (
             <InputFieldRow
               key={inputTemplate.name}
-              connectedFieldNames={connectedFieldNames}
+              fieldState={data.fieldStates?.fields.get(inputTemplate.name)}
               issue={issuesByField.get(inputTemplate.name) ?? null}
-              isConnected={connectedFieldNames.has(inputTemplate.name)}
               isExposed={exposedFieldNames.has(inputTemplate.name)}
               isSkeleton={isZoomedOut}
               node={node}
