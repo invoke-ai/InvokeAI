@@ -871,7 +871,7 @@ Boards are available to every authenticated user; what each caller may do to one
       "general_access": "restricted",
       "board_visibility": "private",
       "my_role": "owner",
-      "allowed_actions": ["read", "add_media", "manage_items", "rename", "set_cover", "archive", "set_general_access", "move", "delete"],
+      "allowed_actions": ["read", "add_media", "manage_items", "rename", "set_cover", "archive", "set_general_access", "move", "delete", "manage_members", "transfer"],
       "admin_override": false,
       "image_count": 0,
       "asset_count": 0,
@@ -891,7 +891,7 @@ Each board describes the caller's access to it:
 - `owner_username` -- the owner's display name. Administrators see the email of an owner without one; other users see `Unknown user`.
 - `project_id` -- shown only to the board's owner and administrators. An image or video DTO's `project_id` likewise names the project it was made in only to that project's owner and to administrators; everyone else reads `null`.
 
-Only a board that does not exist answers `404`. A board the caller cannot open answers `403` with the detail `{"code": "board_unreadable", "message": "Not authorized to access this board"}`, and an action the caller's role does not allow answers `403` with the code `board_action_denied` and the message `Not authorized to change this board`: a refusal can be reversed by the board's owner, so clients must not treat it as the board being gone, and the code tells lost access from a stale role without matching the message. A project's inbox refuses renaming, archiving, moving, deleting and a change of general access with `409`; those follow its project.
+Only a board that does not exist answers `404`. A board the caller cannot open answers `403` with the detail `{"code": "board_unreadable", "message": "Not authorized to access this board"}`, and an action the caller's role does not allow answers `403` with the code `board_action_denied` and the message `Not authorized to change this board`: a refusal can be reversed by the board's owner, so clients must not treat it as the board being gone, and the code tells lost access from a stale role without matching the message. A project's inbox refuses renaming, archiving, moving, deleting, a change of general access, sharing with people and transfer with `409`; those follow its project.
 
 :::caution[Deprecated]
 `board_visibility` is `general_access` under its pre-7.0 name (`private` = `restricted`, `shared` = `viewer`, `public` = `contributor`). It is still returned and accepted on update, but sending it together with `general_access` is refused with `422`. It will be removed in 8.0.
@@ -923,6 +923,57 @@ Only a board that does not exist answers `404`. A board the caller cannot open a
   "owner_username": "Sam"
 }
 ```
+
+#### Board Members
+
+**Endpoint:** `GET /api/v1/boards/{board_id}/members`
+
+Lists the board's owner and the accounts it is shared with, earliest grant first, to anyone who can open the board. When the caller is the board's owner or an administrator, `owner` and every `user` include `email`. Any other caller gets `email` only on their own entry; elsewhere it is `null`, and `display_name` falls back to `Unknown user` for an account without a name. `granted_by` has `email` only when the caller is an administrator or is the granter; otherwise it is `null`. `owner` is `null`, and `granted_by` too, once that account is deleted.
+
+```json
+{
+  "owner": { "user_id": "3c59a0ba-…", "display_name": "Sam", "email": "sam@example.com", "is_active": true },
+  "members": [
+    {
+      "user": { "user_id": "a1f0c2d4-…", "display_name": "Ana", "email": "ana@example.com", "is_active": true },
+      "role": "contributor",
+      "granted_at": "2026-11-30T10:12:00Z",
+      "granted_by": { "user_id": "3c59a0ba-…", "display_name": "Sam", "email": null, "is_active": true }
+    }
+  ]
+}
+```
+
+**Endpoint:** `PUT /api/v1/boards/{board_id}/members/{user_id}` with `{"role": "viewer"}`
+
+Shares the board with an account, or changes its role: `viewer`, `contributor` or `editor`. Needs `manage_members` in `allowed_actions`, which only the owner and administrators have. Answers with the member entry.
+
+**Endpoint:** `DELETE /api/v1/boards/{board_id}/members/{user_id}`
+
+Removes an account from the board's members and answers `204`. Needs `manage_members`, except that a caller may always remove themselves to leave the board: for a board that exists, that answers `204` even when the caller was not a member or already left.
+
+**Endpoint:** `POST /api/v1/boards/{board_id}/transfer` with `{"user_id": "<new owner>"}`
+
+Hands the board to another account and answers with the board as the caller now sees it. Needs `transfer`, which only the owner and administrators have. The board moves to the new owner's Library and the previous owner stays on as an editor, unless that account no longer exists or is the internal `system` account. Its media keep their owners, and its general access does not change.
+
+These routes answer `404` for a board that does not exist, `404` with the `code` `user_not_found` in the detail for an account that does not exist, and `409` with a `code` in the detail for an account that owns the board (`member_is_owner`), a deactivated account (`user_inactive`) and a project's inbox (`board_is_inbox`).
+
+When a board's members or owner change, or its general access changes to a different value, the socket sends `board_access_changed` with `{"board_id": "…"}` to the accounts affected and to everyone who can see the board. Clients re-read the board; the event carries nothing else.
+
+#### Find Accounts to Share With
+
+**Endpoint:** `GET /api/v1/auth/directory?q=<text>&limit=10`
+
+Any signed-in account may search. `limit` is 1 to 20, by default 10. The result never includes the caller, the internal `system` account or deactivated accounts, and it shows each account's email.
+
+```json
+{
+  "exact_email_only": false,
+  "users": [{ "user_id": "a1f0c2d4-…", "display_name": "Ana", "email": "ana@example.com", "is_active": true }]
+}
+```
+
+With the `user_directory_search` setting on (the default), `q` matches part of a display name or email, ignoring case, and needs at least two characters. With it off, `exact_email_only` is `true` and only an account whose email equals `q`, ignoring case, is returned. In single-user mode the list is always empty.
 
 ### Project Endpoints
 

@@ -1,7 +1,7 @@
 ---
 title: Multi-User Guide
 description: Sign in to a shared InvokeAI server, share boards and workflows, and work alongside other users.
-lastUpdated: 2026-11-20
+lastUpdated: 2026-11-30
 sidebar:
   order: 3
 ---
@@ -53,27 +53,45 @@ Your boards are yours, in the Library or in a project. Other users can open one 
 | --- | --- | --- |
 | **Viewer** | Can view | Browse the board, open and download its images and videos, copy them to their own boards, and use them in their own generations. |
 | **Contributor** | Can add | Everything a viewer can, and add their own images and videos. They can remove, star or delete only what they added. |
-| **Editor** | Can edit | Everything a contributor can, and remove or star anyone's items, rename the board, set its cover and archive it. Nothing in the interface grants this role yet. |
-| **Owner** | | Everything, including changing who has access, moving the board between the Library and a project, and deleting it. |
-
-A board's **general access** sets the role every other user gets. Change it from the board's menu (**⋮** on the board, or right-click it): **Access**, then one of:
-
-- <Badge text="Restricted" variant="note" /> The default. Only you and administrators can open the board.
-- <Badge text="Everyone can view" variant="tip" /> Every signed-in user is a viewer.
-- <Badge text="Everyone can contribute" variant="caution" /> Every signed-in user is a contributor.
-
-The change applies at once. You cannot yet give a role to one person at a time. If a database upgraded from v6 held per-person board shares, each of those people became a viewer and sees the board under **Shared with me**, even if its general access is **Restricted**. These per-person roles cannot be listed or removed in the interface yet.
+| **Editor** | Can edit | Everything a contributor can, and remove or star anyone's items, rename the board, set its cover and archive it. |
+| **Owner** | | Everything, including choosing who has access, handing the board to someone else, moving it between the Library and a project, and deleting it. |
 
 Boards others open to you appear in the Gallery under **Shared with me**, with their owner and your role, for example **Ana · Can view**. Searching the board list also finds them by owner name.
+
+#### Sharing a board
+
+Choose **Share…** from the board's menu (**⋮** on the board, or right-click it). Only the board's owner and administrators see it. Every change in the dialog applies at once; there is nothing to save.
+
+- **Add people**: choose the role first, then search for the person. Picking them adds them at once with that role, and the board appears under their **Shared with me**.
+- **People with access**: the owner, then each person you added with their role: **Viewer**, **Contributor** or **Editor**. Change a role here at any time, or choose **Remove access** to take someone off the board.
+- **General access**: the role every other signed-in user gets.
+  - <Badge text="Restricted" variant="note" /> The default. Only you, the people you added and administrators can open the board.
+  - <Badge text="Everyone can view" variant="tip" /> Every signed-in user is a viewer.
+  - <Badge text="Everyone can contribute" variant="caution" /> Every signed-in user is a contributor.
+
+A person's role is the higher of the role you gave them and the general access. Someone you added as a viewer can add media while the board is set to **Everyone can contribute**, and a person you remove from a board everyone can view can still view it.
+
+To find a person, type part of their name or email. If your administrator turned off people search, type their full email address instead. Deactivated accounts cannot be found or added.
+
+#### Seeing who has access and leaving
+
+Everyone else who can open a board finds **People with access…** in its menu: the same list, without the controls to change it. Only the owner and administrators see the members' email addresses; everyone else sees names.
+
+If the owner added you by name, **Leave board** in **People with access…** removes you. If the board's general access opens it to everyone, you keep that access.
+
+#### Transferring a board
+
+**Transfer ownership…** in the **Share…** dialog hands the board to another person. They become its owner and you stay on as an editor. A board in one of your projects moves to the new owner's Library. Images and videos on the board keep their owners. You cannot transfer a board to a deactivated account.
 
 <details>
 <summary>Edge cases</summary>
 
 - **View-only boards.** You cannot add media to a board you can only view: it is not offered when moving media, dropping media on it does nothing, and uploads to it are refused. Its menu says whom to ask for access. If new results would go to it (it is the board named under **Saving to**, or the selected board while **Follow the selected board** is on), they go to your project's **Inbox** instead, marked **Auto**.
-- **Access changes while you work.** The board list catches up at its next refresh: a board you can no longer open leaves it, and new results stop going to it. Until then, changes you make from its menu, moves and uploads are refused with a notice. A board you lose and later regain access to comes back as it was.
+- **Access changes while you work.** When someone changes who can open a board, the board list and the people list update shortly after in the open windows of everyone affected: a board you can no longer open leaves the list, and new results stop going to it. Until the update arrives, changes you make from its menu, moves and uploads are refused with a notice. A board you lose and later regain access to comes back as it was.
 - **Deleting.** Only the person who added an image or video, or an administrator, can delete it permanently. When an owner or editor removes someone else's item from a board, it returns to that person's **Uncategorized** board. Deleting a board with its media deletes only your own media, even for an administrator; other people's items return to their Uncategorized boards. Only an administrator deleting another user's board deletes everything on it.
-- **Projects.** A project's **Inbox** stays restricted, and its access follows the project. Other boards in a project can have any general access, and keep it when they move between the Library and a project.
-- **Administrators** can open and manage every user's boards, and change any board's general access. They find boards that are not shared with them under **Other users' boards**, after **Shared with me**.
+- **Projects.** A project's **Inbox** stays restricted, cannot be shared with people or transferred, and its access follows the project. Other boards in a project can be shared like any board, and keep their access when they move between the Library and a project.
+- **Upgraded from v6.** Per-person board shares from v6 became viewer roles. They are listed under **People with access** in **Share…**, where the owner can change or remove them.
+- **Administrators** can open and manage every user's boards, and open **Share…** on any of them. They find boards that are not shared with them under **Other users' boards**, after **Shared with me**.
 
 </details>
 
@@ -111,7 +129,8 @@ Switching modes does not change who owns what, but it changes who can see it. Th
 | "Your session expired. Sign in again to pick up where you left off." | You were inactive for 24 hours (a week with **Keep me signed in for a week**), your password was changed, or your account was deactivated or deleted. Sign in again; a deactivated account shows "User account is disabled". |
 | No **Models**, **Nodes** or **Users** in the Launchpad | They are for administrators. You can still generate with every installed model; ask an administrator to install or change one. A link to one of these pages opens **Projects**, with a notice that it needs permission you don't have. While no models are installed, **Home** tells you to ask an administrator, and the **Start something** tiles note that generating needs a model. |
 | A board is missing | Open **Filter & sort boards** in the Gallery and turn on **Archived boards** or **Other projects' boards**. Check that you are signed in to the right account. |
-| A shared board disappeared | Its owner changed its access or deleted it. |
+| A shared board disappeared | Its owner changed its general access, removed you from it or deleted it. |
+| I can't find a person to share with | Their account is deactivated, or your administrator turned off people search: type their full email address. |
 | Your job waits in the queue | Other users' jobs are running, or an administrator paused the queue. Your turn comes in rotation. |
 
 To use the API from scripts, see the [Multi-User API Guide](/configuration/multi-user-mode/api-guide/). For other problems, ask your administrator, the [Discord](https://discord.gg/ZmtBAhwWhy) community, or [file an issue](https://github.com/invoke-ai/InvokeAI/issues).
