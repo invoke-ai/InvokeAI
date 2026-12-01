@@ -16,8 +16,10 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch
 )
 from invokeai.backend.patches import layer_patcher as layer_patcher_module
 from invokeai.backend.patches.layer_patcher import LayerPatcher
-from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch
+from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch, patch_tensors
+from invokeai.backend.patches.layers.dora_layer import FactorizedDoRALayer
 from invokeai.backend.patches.layers.flux_control_lora_layer import FluxControlLoRALayer
+from invokeai.backend.patches.layers.lokr_layer import LoKRLayer
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.layers.merged_layer_patch import MergedLayerPatch, Range
 from invokeai.backend.patches.layers.swapped_halves_layer_patch import SwappedHalvesLayerPatch
@@ -832,20 +834,6 @@ def test_sidecar_restoration_holds_model_and_device_allocation_locks(
     """On integrated CUDA, model moves and allocations must wait for sidecars to return to their cache device;
     on a dedicated device neither admission wait exists — only the shared model-load read lock gates them."""
 
-    class BlockingRestoreLoRA(LoRALayer):
-        def __init__(self, restore_started: threading.Event, release_restore: threading.Event):
-            super().__init__(up=torch.ones(4, 2), mid=None, down=torch.ones(2, 4), alpha=None, bias=None)
-            self.restore_started = restore_started
-            self.release_restore = release_restore
-            self.transfer_calls = 0
-
-        def to(self, device=None, dtype=None):
-            self.transfer_calls += 1
-            if self.transfer_calls == 2:
-                self.restore_started.set()
-                assert self.release_restore.wait(timeout=5), "sidecar restoration was not released"
-            return super().to(device=device, dtype=dtype)
-
     model = DummyModuleWithOneLayer(4, 4, device="cpu", dtype=torch.float32)
     apply_custom_layers_to_model(model)
     restore_started = threading.Event()
@@ -853,8 +841,22 @@ def test_sidecar_restoration_holds_model_and_device_allocation_locks(
     move_acquired = threading.Event()
     admission_acquired = threading.Event()
     pin = _PinTracker()
-    patch = ModelPatchRaw({"linear_layer_1": BlockingRestoreLoRA(restore_started, release_restore)})
+    patch = ModelPatchRaw(
+        {"linear_layer_1": LoRALayer(up=torch.ones(4, 2), mid=None, down=torch.ones(2, 4), alpha=None, bias=None)}
+    )
     errors: list[BaseException] = []
+
+    # Restoration rebinds each sidecar's tensors (`restore_tensors`); instrument that seam. Only the
+    # outer sidecar restoration sees placements — the direct-patch finally passes an empty dict here.
+    real_restore = LayerPatcher.restore_tensors
+
+    def blocking_restore(placements: dict) -> None:
+        if placements:
+            restore_started.set()
+            assert release_restore.wait(timeout=5), "sidecar restoration was not released"
+        real_restore(placements)
+
+    monkeypatch.setattr(LayerPatcher, "restore_tensors", staticmethod(blocking_restore))
 
     def apply_patch() -> None:
         try:
@@ -916,22 +918,23 @@ def test_sidecar_restoration_holds_model_and_device_allocation_locks(
 
 
 def test_sidecar_restoration_error_releases_locks_and_cache_pin(monkeypatch):
-    class RaisingRestoreLoRA(LoRALayer):
-        def __init__(self):
-            super().__init__(up=torch.ones(4, 2), mid=None, down=torch.ones(2, 4), alpha=None, bias=None)
-            self.transfer_calls = 0
-
-        def to(self, device=None, dtype=None):
-            self.transfer_calls += 1
-            if self.transfer_calls == 2:
-                raise RuntimeError("restore failed")
-            return super().to(device=device, dtype=dtype)
-
     model = DummyModuleWithOneLayer(4, 4, device="cpu", dtype=torch.float32)
     apply_custom_layers_to_model(model)
     pin = _PinTracker()
-    patch = ModelPatchRaw({"linear_layer_1": RaisingRestoreLoRA()})
+    patch = ModelPatchRaw(
+        {"linear_layer_1": LoRALayer(up=torch.ones(4, 2), mid=None, down=torch.ones(2, 4), alpha=None, bias=None)}
+    )
     monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+
+    real_restore = LayerPatcher.restore_tensors
+
+    def failing_restore(placements: dict) -> None:
+        if placements:
+            real_restore(placements)
+            raise RuntimeError("restore failed")
+        real_restore(placements)
+
+    monkeypatch.setattr(LayerPatcher, "restore_tensors", staticmethod(failing_restore))
 
     with pytest.raises(RuntimeError, match="restore failed"):
         with LayerPatcher.apply_smart_model_patches(
@@ -1058,29 +1061,38 @@ def _swapped_halves_layer(in_features: int, out_features: int) -> SwappedHalvesL
     return SwappedHalvesLayerPatch(_lora_layer(in_features, out_features))
 
 
-def _innermost_loras(layer: BaseLayerPatch) -> list[LoRALayer]:
-    if isinstance(layer, MergedLayerPatch):
-        return [lora for sub_layer in layer.lora_layers for lora in _innermost_loras(sub_layer)]
-    if isinstance(layer, SwappedHalvesLayerPatch):
-        return _innermost_loras(layer.layer)
-    assert isinstance(layer, LoRALayer)
-    return [layer]
+def _factorized_dora_layer(in_features: int, out_features: int) -> FactorizedDoRALayer:
+    # The magnitude is a tensor of the wrapper itself, beside the LoKr sub-patch.
+    lokr = LoKRLayer(
+        w1=torch.ones(2, 2, dtype=torch.float16),
+        w1_a=None,
+        w1_b=None,
+        w2=torch.ones(out_features // 2, in_features // 2, dtype=torch.float16),
+        w2_a=None,
+        w2_b=None,
+        t2=None,
+        alpha=None,
+        bias=None,
+    )
+    return FactorizedDoRALayer(
+        lokr, dora_scale=torch.ones(out_features, 1, dtype=torch.float16), magnitude_is_out_dim=True
+    )
+
+
+def _tensors(patch: ModelPatchRaw) -> list[torch.Tensor]:
+    """Every tensor of every layer and sub-layer, in order."""
+    return [tensor for layer in patch.layers.values() for _, _, tensor in patch_tensors(layer)]
 
 
 def _placements(patch: ModelPatchRaw) -> list[tuple[torch.device, torch.dtype]]:
-    """The (device, dtype) of each innermost LoRA factor, in order, so each sub-layer is checked on its own."""
-    return [
-        (tensor.device, tensor.dtype)
-        for layer in patch.layers.values()
-        for lora in _innermost_loras(layer)
-        for tensor in (lora.up, lora.down)
-    ]
+    """The (device, dtype) of each tensor, in order, so each sub-layer is checked on its own."""
+    return [(tensor.device, tensor.dtype) for tensor in _tensors(patch)]
 
 
 @pytest.mark.parametrize(
     "make_layer",
-    [_lora_layer, _merged_layer, _mixed_dtype_merged_layer, _swapped_halves_layer],
-    ids=["lora", "merged", "mixed_dtype_merged", "swapped_halves"],
+    [_lora_layer, _merged_layer, _mixed_dtype_merged_layer, _swapped_halves_layer, _factorized_dora_layer],
+    ids=["lora", "merged", "mixed_dtype_merged", "swapped_halves", "factorized_dora"],
 )
 @pytest.mark.parametrize("force_sidecar", [False, True], ids=["direct", "sidecar"])
 @pytest.mark.parametrize(
@@ -1102,13 +1114,15 @@ def test_patching_leaves_the_cached_patch_where_it_found_it(
     early-returns, so the cache could not reclaim what it could not see. At a few tens of MB that was
     invisible; at LTX-2's 8.9 GB step-distillation LoRA it is a first-order VRAM consumer.
 
-    Wrapper patches hold their tensors only in sub-patches, so their placement has to be read from
-    there too, or the restore is a no-op that strands the inner layers.
+    A wrapper's tensors can sit in sub-patches (`MergedLayerPatch`, `SwappedHalvesLayerPatch`) or beside
+    them (a weight-decomposed LoKr's magnitude), so every node of the tree is restored, to the identical
+    tensor objects it held.
     """
     model = DummyModuleWithOneLayer(in_features=8, out_features=16, device=device, dtype=torch.bfloat16)
     apply_custom_layers_to_model(model)
     patch = ModelPatchRaw(layers={"linear_layer_1": make_layer(8, 16)})
     before = _placements(patch)
+    before_tensors = _tensors(patch)
     before_bytes = patch.calc_size()
 
     with LayerPatcher.apply_smart_model_patches(
@@ -1123,9 +1137,15 @@ def test_patching_leaves_the_cached_patch_where_it_found_it(
         # it. On CPU the cast is the only move, so this also keeps the restore check below from passing vacuously.
         if force_sidecar:
             assert {placement_device.type for placement_device, _ in _placements(patch)} == {device}
-            assert {placement_dtype for _, placement_dtype in _placements(patch)} == {torch.bfloat16}
+            # The magnitude of a weight-decomposed LoKr stays float32, like the norm it is divided by.
+            magnitudes = {
+                id(layer.dora_scale) for layer in patch.layers.values() if isinstance(layer, FactorizedDoRALayer)
+            }
+            assert {tensor.dtype for tensor in _tensors(patch) if id(tensor) not in magnitudes} == {torch.bfloat16}
+            assert all(tensor.dtype == torch.float32 for tensor in _tensors(patch) if id(tensor) in magnitudes)
 
     assert _placements(patch) == before
+    assert all(now is original for now, original in zip(_tensors(patch), before_tensors, strict=True))
     assert patch.calc_size() == before_bytes
 
 
@@ -1174,7 +1194,7 @@ def test_direct_patching_that_fails_still_returns_the_cached_patch(
     # 12 output rows cannot be reshaped onto the module's 16.
     patch = ModelPatchRaw(layers={"linear_layer_1": make_layer(8, 12)})
     before = _placements(patch)
-    [(leaf, _, _)] = LayerPatcher._leaf_placements(patch.layers["linear_layer_1"])
+    [(leaf, _)] = LayerPatcher.tensor_placements(patch.layers["linear_layer_1"])
     up, down = leaf.up, leaf.down
 
     with pytest.raises(RuntimeError, match="is invalid for input of size"):
