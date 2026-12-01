@@ -6,7 +6,8 @@ the stored dtype). Dropping a mapped view returns nothing to the pool - untouche
 resident and touched ones are clean page cache the host sample already counts as available - so
 the host figure falls by the device bytes as they land, and the demand is the whole move. Torch
 cannot tell a mapped storage from an owned one, so the cache charges every no-RAM-copy entry the
-full amount rather than crediting a class it cannot identify.
+full amount: the eviction ask, the minimum-weight admission and the move budget all see the whole
+move, with no credit for what the entry's storage class might fund.
 """
 
 import logging
@@ -78,12 +79,15 @@ class _HeavyLeaf(torch.nn.Module):
         return x + self.weight
 
 
-def test_integrated_cuda_lock_of_mapped_weights_never_oversells_the_shared_pool(mock_logger: MagicMock):
-    """File-mapped weights free nothing when they move, so the lock must charge the full move.
+def test_integrated_cuda_lock_of_a_no_ram_copy_entry_never_oversells_the_shared_pool(mock_logger: MagicMock):
+    """The move budget stays within what the host sample currently reports, so the bytes the move
+    lands can never exceed what the shared pool can cover.
 
-    The host sample falls by the device bytes as they land (mapped pages are not owned RAM), so
-    the budget handed to the move must stay within what the sample reported: an inflated budget
-    lands more device bytes than the pool can cover and turns the move into a device OOM.
+    The weights here are freshly allocated - an owned entry that would self-fund its move if torch
+    could tell it apart from a file-mapped one - and the move spy models the other half of the
+    ambiguity: a mapped move repays nothing behind itself, so the sample keeps falling as device
+    bytes land. Reducing the charge for either storage class hands the move a budget above the
+    live sample; the guard holds because the cache charges every no-RAM-copy entry the full move.
     """
     with _integrated_cuda():
         model = torch.nn.Sequential(
@@ -126,37 +130,42 @@ def test_integrated_cuda_lock_of_mapped_weights_never_oversells_the_shared_pool(
             cache.shutdown()
 
 
-def test_integrated_cuda_lock_of_owned_weights_is_charged_the_full_size_too(mock_logger: MagicMock):
-    """Owned (RAM-allocated, not mapped) weights would self-fund the move, but torch exposes no way
-    to tell a mapped storage from an owned one, so crediting them would silently misprice every
-    mapped load. The conservative contract charges every no-RAM-copy entry alike: the eviction ask
-    is the full bytes-left-to-move and the move budget never exceeds the sampled availability."""
+def test_integrated_cuda_lock_asks_for_the_full_move_and_evicts_an_idle_neighbour(mock_logger: MagicMock):
+    """The eviction ask is the full bytes-left-to-move, so a model that does not fit in the free
+    pool takes an idle neighbour's room: a charge reduced by any self-funding credit would have
+    left that neighbour alone.
+
+    The neighbour is an ordinary unowned, unlocked admission (its first-use grace retired) with its
+    weights resident; the move itself stands in for the driver-less device.
+    """
     with _integrated_cuda():
+        neighbour = _linear(1024)  # ~4.2MB resident in the pool already
         model = torch.nn.Sequential(
-            _linear(1024),  # ~4.2MB, freshly allocated (owned) float32 weights
-            _linear(512),
-        )
+            _linear(1024),  # ~4.2MB, the largest single module
+            _linear(512),  # ~1.0MB
+        )  # ~5.3MB to move in total
         cache = _make_cache(mock_logger)
         try:
-            cache.put("m", model)
-            entry = cache._cached_models["m"]
-            cached = entry.cached_model
-            total = cached.total_bytes()
+            cache.put("n", neighbour)
+            neighbour_entry = cache._cached_models["n"]
+            neighbour_entry.awaiting_first_use = False
+            neighbour_total = neighbour_entry.cached_model.total_bytes()
+            assert neighbour_total < int(4.5 * MB) < 5.3 * MB
+            neighbour_entry.cached_model._cur_vram_bytes = neighbour_total  # type: ignore[attr-defined]
 
-            free = 1 * MB
-            cache._get_vram_available = MagicMock(return_value=free)  # type: ignore[method-assign]
-            offload = MagicMock(return_value=0)
-            cache._offload_unlocked_models = offload  # type: ignore[method-assign]
-            move = MagicMock(return_value=(0, False))
-            cache._move_model_to_vram = move  # type: ignore[method-assign]
+            cache.put("m", model)
+
+            # Free covers the largest in-flight module but not the whole move: only the uncredited,
+            # full-size ask finds a shortfall here and reaches the eviction.
+            cache._get_vram_available = MagicMock(return_value=int(4.5 * MB))  # type: ignore[method-assign]
+            cache._move_model_to_vram = MagicMock(return_value=(0, False))  # type: ignore[method-assign]
             cache._release_allocator_blocks_for_reserve = MagicMock()  # type: ignore[method-assign]
 
+            entry = cache._cached_models["m"]
             assert cache.lock(entry, None)
 
-            assert offload.call_args.args[0] == total, "the eviction ask was reduced below the model's full size"
-            # The integrated move budget carries no +MB tracking slack (unlike the dedicated-device
-            # branch), so the conservative budget is exactly the sampled availability.
-            assert move.call_args.args[1] == free, "the move budget is not the sampled availability exactly"
+            assert "n" not in cache._cached_models, "the full-size eviction ask left the idle neighbour resident"
+            assert "m" in cache._cached_models
             cache.unlock(entry)
         finally:
             cache.shutdown()
