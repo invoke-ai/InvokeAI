@@ -819,6 +819,17 @@
     "manageIntermediatesNamed": "Manage intermediates of {{name}}",
     "loadFailed": "Unable to load users"
   },
+  "people": {
+    "alreadyHasAccess": "Already has access",
+    "exactHint": "Enter their full email address.",
+    "exactPlaceholder": "Email address",
+    "failed": "Couldn't search for people.",
+    "noExactMatch": "No active account uses that email.",
+    "noMatches": "No one found.",
+    "searchHint": "Type at least 2 characters of a name or email.",
+    "searchPlaceholder": "Name or email",
+    "searching": "Searching…"
+  },
   "fonts": {
     "title": "Fonts",
     "description": "Browse fonts available to this Invoke workspace and add your own files.",
@@ -2497,6 +2508,11 @@
       "restartRequired": "Restart Invoke for changes to take effect.",
       "saveFailed": "Could not save the queue history limit."
     },
+    "userDirectorySearch": {
+      "readFailed": "Could not read the server's people search setting.",
+      "saveFailed": "Could not save the people search setting.",
+      "switchLabel": "Find people by name or email"
+    },
     "databaseMaintenance": {
       "compactDatabase": "Compact database",
       "confirmTitle": "Run database VACUUM?",
@@ -2707,6 +2723,10 @@
       "maxQueueHistory": {
         "label": "Queue history",
         "description": "How many finished queue items the server keeps on startup. Changes require a server restart."
+      },
+      "userDirectorySearch": {
+        "label": "People search",
+        "description": "Let signed-in users find each other by name or email when sharing. When off, a person is found only by their exact email address."
       },
       "workspaceActions": {
         "label": "Data & workspace",

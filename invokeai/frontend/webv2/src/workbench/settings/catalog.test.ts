@@ -150,12 +150,15 @@ describe('settings availability', () => {
       contribution('appearance', [field('motion')]),
       contribution('behavior', [field('autoSwitch')]),
       contribution('preview', [field('antialias')]),
-      contribution('server', [field('devices', { scope: 'server' })]),
+      contribution('server', [
+        field('devices', { scope: 'server' }),
+        field('userDirectorySearch', { scope: 'server' }),
+      ]),
     ],
     [widget(contribution('preview', [field('filmstrip', { scope: 'project' })]))]
   );
-  const shown = (canManageAppConfig: boolean) =>
-    getAvailableSettings(sections, { canManageAppConfig }).map((section) => [
+  const shown = (canManageAppConfig: boolean, canManageUsers = canManageAppConfig) =>
+    getAvailableSettings(sections, { canManageAppConfig, canManageUsers }).map((section) => [
       section.id,
       section.entries.map((entry) => entry.field.id),
     ]);
@@ -165,12 +168,16 @@ describe('settings availability', () => {
       ['appearance', ['motion']],
       ['behavior', ['autoSwitch']],
       ['preview', ['filmstrip', 'antialias']],
-      ['server', ['devices']],
+      ['server', ['devices', 'userDirectorySearch']],
     ]);
   });
 
   it('shows the server section only to accounts that can manage the app configuration', () => {
     expect(shown(false).map(([id]) => id)).toEqual(['appearance', 'behavior', 'preview']);
+  });
+
+  it('keeps people search for user administrators: a single-user server has nobody to find', () => {
+    expect(shown(true, false).at(-1)).toEqual(['server', ['devices']]);
   });
 });
 

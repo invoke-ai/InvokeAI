@@ -166,6 +166,7 @@ export const serverSettings = section('server', 'Server', [
   custom('generationDevices', 'Generation devices', 'server'),
   { ...custom('imageStorage', 'Image storage', 'server'), keywords: 'images folder subfolder layout move recover' },
   custom('maxQueueHistory', 'Queue history', 'server'),
+  { ...custom('userDirectorySearch', 'People search', 'server'), keywords: 'directory users sharing email' },
 ]);
 export const workspaceSettings = section('workspace', 'Data & workspace', [
   custom('workspaceActions', 'Data & workspace', 'none'),

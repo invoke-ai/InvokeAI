@@ -18,3 +18,7 @@ App and Platform transport hand credential to Identity per [ARCHITECTURE.md](../
 ## User management entry
 
 Launchpad imports user management through `features/identity/launchpad`, a deferred public entry. Home and ordinary identity/session consumers do not import the management forms. The route capability guard owns access; the deferred view owns its loading and retry presentation. An import failure uses a document reload on Retry to re-read the deployed entry and module graph; a view render failure retries in place. This entry does not rely on every browser caching failed fetches.
+
+## People directory
+
+`features/identity/people` finds other active accounts to share with (`GET /api/v1/auth/directory`) and owns the admin's `user_directory_search` runtime setting. `PeoplePicker` keys each search by account and by the text as typed, waits briefly before sending it (the next keystroke cancels the unsent read), and learns the server's mode from an empty search: with search off it asks for a complete email address instead of offering search. It loads on demand with its callers, never from `index`.

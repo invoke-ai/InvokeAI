@@ -6,7 +6,7 @@ Owners declare settings; Workbench presents them. Platform UI owns domain-neutra
 
 Workbench composes widget and application contributions into a metadata-only catalog, shared by search, dialog navigation, quick popovers, and command-palette destinations. Features publish contribution metadata through registered public entries; loading metadata must not load their UI or start data queries. Application-owned additions can join a widget section without changing owner of their values. Deferred resources cache code only; field subscriptions exist only while their controls are mounted.
 
-Each field declares a scope: `preference` (account, or install when nobody is signed in), `project` (layered, below), `server` (server configuration, admins only), or `none` (actions, not values). Section placement does not determine storage lifetime. Every surface lists every section this account can edit; only Server needs `canManageAppConfig`.
+Each field declares a scope: `preference` (account, or install when nobody is signed in), `project` (layered, below), `server` (server configuration, admins only), or `none` (actions, not values). Section placement does not determine storage lifetime. Every surface lists every section this account can edit; only Server needs `canManageAppConfig`, and its People search also needs `canManageUsers` (a multi-user admin).
 
 Account preferences (`WorkbenchPreferences`), the saved lists among them (aspect ratios, Generate presets, rebalance presets), are stored as one blob: each write sends the whole of it, and the last writer wins. An older build, or a tab still holding an older snapshot, drops the keys it does not know, or the list as it last read it, on its next preference write.
 
