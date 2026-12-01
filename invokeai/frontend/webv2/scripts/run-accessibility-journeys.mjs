@@ -853,18 +853,20 @@ const runTopbarMenuJourney = async (browser) => {
       [...menu.querySelectorAll('[role="menuitem"]')].map((item) => item.getAttribute('data-value'))
     );
     assert.deepEqual(menuItemValues.slice(0, 3), ['launchpad', 'settings', 'command-palette']);
-    assert.deepEqual(menuItemValues.slice(menuItemValues.indexOf('widgets')), [
+    assert.deepEqual(menuItemValues.slice(menuItemValues.indexOf('queue')), [
+      'queue',
       'widgets',
       'donate',
       'whats-new',
       'documentation',
       'discord',
     ]);
+    const queueItem = appMenu.locator('[role="menuitem"][data-value="queue"]');
     const widgetsItem = appMenu.locator('[role="menuitem"][data-value="widgets"]');
 
     await appMenu.press('End');
     assert.equal(await appMenu.getAttribute('aria-activedescendant'), await discordItem.getAttribute('id'));
-    for (const item of [documentationItem, whatsNewItem, donationItem, widgetsItem]) {
+    for (const item of [documentationItem, whatsNewItem, donationItem, widgetsItem, queueItem]) {
       await appMenu.press('ArrowUp');
       assert.equal(await appMenu.getAttribute('aria-activedescendant'), await item.getAttribute('id'));
     }
