@@ -402,8 +402,12 @@ def test_fit_check_and_writer_use_one_lock_order() -> None:
             raise TimeoutError("integrated CUDA admission lock did not become available")
         preview_admission_acquired.set()
         try:
-            # Under the old admission -> read order, let the writer acquire its lock first. The writer's
-            # bounded admission then times out, so this regression fails without leaving a global lock held.
+            # Today both threads take MODEL_LOAD_LOCK before admission (the preview via the assert
+            # below, the writer via the `with` above), so neither can hold one while waiting for the
+            # other. A preview that admitted before taking its read lock would be here with the lock
+            # unheld; let the writer take its write lock first, and its bounded admission attempt
+            # then reports the crossing as a TimeoutError instead of deadlocking with MODEL_LOAD_LOCK
+            # held for good.
             if _model_load_lock_state() is None:
                 assert qwen_write_acquired.wait(timeout=timeout), "writer did not reach the lock boundary"
             yield

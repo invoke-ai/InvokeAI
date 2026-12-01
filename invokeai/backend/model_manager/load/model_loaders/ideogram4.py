@@ -240,7 +240,9 @@ class Ideogram4DiffusersModel(ModelLoader):
             # buffers without materializing a second dense parameter set.
             with accelerate.init_empty_weights():
                 model = Ideogram4Transformer(Ideogram4Config())
-                # Match the former dense FP8 path: it cast the non-persistent RoPE frequencies too.
+                # Casts the meta-built model, including its non-persistent buffers (the RoPE
+                # frequencies): they are absent from the checkpoint, so this cast, not the
+                # `assign=True` swap-in below, is what gives them the compute dtype.
                 model.to(dtype=compute_dtype)
             with accelerate.init_empty_weights(include_buffers=True):
                 swap_linears_to_fp8(model, sd, compute_dtype=compute_dtype)
