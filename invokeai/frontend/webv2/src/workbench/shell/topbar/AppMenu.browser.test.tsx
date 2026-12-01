@@ -9,7 +9,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
 
-const auth = vi.hoisted(() => ({ multiuser: true }));
+const auth = vi.hoisted(() => ({ admin: true, multiuser: true }));
 vi.mock('@features/identity/session', async (importOriginal) => {
   const original = await importOriginal<typeof SessionModule>();
   const signedIn: SessionModule.AuthSession = {
@@ -34,9 +34,13 @@ vi.mock('@features/identity/session', async (importOriginal) => {
     },
   };
 
+  const signedInMember: SessionModule.AuthSession = { ...signedIn, user: { ...signedIn.user!, is_admin: false } };
   const singleUser: SessionModule.AuthSession = { ...signedIn, multiuserEnabled: false, user: null };
 
-  return { ...original, useAuthSession: () => (auth.multiuser ? signedIn : singleUser) };
+  return {
+    ...original,
+    useAuthSession: () => (auth.multiuser ? (auth.admin ? signedIn : signedInMember) : singleUser),
+  };
 });
 vi.mock('@workbench/WorkbenchContext', async (importOriginal) => ({
   ...(await importOriginal<typeof WorkbenchContextModule>()),
@@ -78,6 +82,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   closeCommandPalette();
+  auth.admin = true;
   auth.multiuser = true;
   await act(() => root.unmount());
   host.remove();
@@ -146,12 +151,20 @@ describe('AppMenu', () => {
     const values = menuItems().map((item) => item.dataset.value);
     expect(values.slice(values.indexOf('widgets') + 1)).toEqual(['whats-new', 'documentation', 'discord']);
     expect(values).not.toContain('sign-out');
-    // Same order as the Launchpad rail; Users only where an admin can manage accounts.
-    expect(values.slice(values.indexOf('projects'), values.indexOf('widgets') + 1)).toEqual(
-      multiuser
-        ? ['projects', 'models', 'nodes', 'queue', 'fonts', 'users', 'widgets']
-        : ['projects', 'models', 'nodes', 'queue', 'fonts', 'widgets']
-    );
     expect(document.querySelector('[role="menu"]')?.textContent).not.toContain('ada@example.com');
+  });
+
+  it.each([
+    ['a multiuser admin', true, true, ['models', 'nodes', 'fonts', 'users']],
+    ['a multiuser non-admin', true, false, ['fonts']],
+    ['single-user mode', false, true, ['models', 'nodes', 'fonts']],
+  ])('lists the Launchpad rail Manage pages %s may open, in the rail order', async (_mode, multiuser, admin, pages) => {
+    auth.multiuser = multiuser;
+    auth.admin = admin;
+    await openMenu();
+
+    const railPages = new Set(['models', 'nodes', 'fonts', 'users']);
+    const values = menuItems().map((item) => item.dataset.value);
+    expect(values.filter((value) => value !== undefined && railPages.has(value))).toEqual(pages);
   });
 });

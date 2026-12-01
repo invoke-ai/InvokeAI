@@ -156,15 +156,6 @@ export const AppMenu = () => {
                   <Menu.ItemText>{t('launchpad.sections.nodes')}</Menu.ItemText>
                 </Menu.Item>
               ) : null}
-              <Menu.Item value="queue" onClick={openQueue}>
-                <Icon as={ListOrderedIcon} boxSize="3.5" />
-                <Menu.ItemText>{t('widgets.labels.queue')}</Menu.ItemText>
-                {queuedCount > 0 ? (
-                  <Badge colorPalette="accent" fontSize="xs" ms="auto" variant="surface">
-                    {queuedCount}
-                  </Badge>
-                ) : null}
-              </Menu.Item>
               <Menu.Item value="fonts" onClick={openFonts}>
                 <Icon as={TypeIcon} boxSize="3.5" />
                 <Menu.ItemText>{t('launchpad.sections.fonts')}</Menu.ItemText>
@@ -175,6 +166,15 @@ export const AppMenu = () => {
                   <Menu.ItemText>{t('launchpad.sections.users')}</Menu.ItemText>
                 </Menu.Item>
               ) : null}
+              <Menu.Item value="queue" onClick={openQueue}>
+                <Icon as={ListOrderedIcon} boxSize="3.5" />
+                <Menu.ItemText>{t('widgets.labels.queue')}</Menu.ItemText>
+                {queuedCount > 0 ? (
+                  <Badge colorPalette="accent" fontSize="xs" ms="auto" variant="surface">
+                    {queuedCount}
+                  </Badge>
+                ) : null}
+              </Menu.Item>
               <Menu.Item value="widgets" onClick={openWidgets}>
                 <Icon as={LayoutGridIcon} boxSize="3.5" />
                 <Menu.ItemText>{t('shell.widgets.menuItem')}</Menu.ItemText>
