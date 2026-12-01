@@ -409,9 +409,12 @@ def test_cpu_path_load_succeeds_when_host_headroom_is_low(tmp_path: Path, monkey
         cache.shutdown()
 
 
-@pytest.mark.parametrize(("model_gib", "refuses"), [(1, False), (3, True)])
+@pytest.mark.parametrize(
+    ("model_gib", "refuses", "submodel_type"),
+    [(1, False, None), (3, True, None), (3, True, SubModelType.TextEncoder)],
+)
 def test_generic_integrated_cold_load_uses_model_size_for_host_admission(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model_gib: int, refuses: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model_gib: int, refuses: bool, submodel_type: SubModelType | None
 ) -> None:
     """The model's own size is the host admission request: against 2 GiB of live headroom a 1 GiB
     cold load is admitted and a 3 GiB one refused. A host of 0 would refuse at any size and prove
@@ -462,13 +465,15 @@ def test_generic_integrated_cold_load_uses_model_size_for_host_admission(
     try:
         if refuses:
             with pytest.raises(MemoryError, match="host memory") as exc_info:
-                loader._load_and_cache(config)
+                loader._load_and_cache(config, submodel_type)
             # The user needs to recognize the refused model: the message carries the record's name,
-            # not the hash-like cache key.
+            # not the hash-like cache key, plus the component being built when one was selected.
             assert config.name in str(exc_info.value)
+            if submodel_type is not None:
+                assert f"{config.name} ({submodel_type.value})" in str(exc_info.value)
             loader._load_model.assert_not_called()  # type: ignore[attr-defined]
         else:
-            record, claim = loader._load_and_cache(config)
+            record, claim = loader._load_and_cache(config, submodel_type)
             assert record.cached_model.model is not None
             loader._load_model.assert_called_once()  # type: ignore[attr-defined]
         # Integrated CUDA samples live headroom for the admission decision either way.

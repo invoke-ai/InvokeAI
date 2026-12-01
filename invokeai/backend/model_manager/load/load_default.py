@@ -576,7 +576,9 @@ class ModelLoader(ModelLoaderBase):
                 # is unknown; pass the effective figure so the refusal message reports the same size.
                 host_need = size_fs if host_bytes_needed is None else host_bytes_needed
                 require_ram_headroom(
-                    self._ram_cache.make_room(size_fs, host_bytes_needed=host_need), host_need, name=config.name
+                    self._ram_cache.make_room(size_fs, host_bytes_needed=host_need),
+                    host_need,
+                    name=f"{config.name} ({submodel_type.value})" if submodel_type is not None else config.name,
                 )
                 ram_after_room = MemorySnapshot.capture().process_ram if log_mem else 0
                 with skip_torch_weight_init():
