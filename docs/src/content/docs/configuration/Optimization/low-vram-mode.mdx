@@ -200,8 +200,10 @@ model_cache_keep_alive_min: 10
 Automatic by default: omit this YAML key or set it to `null`; `auto` is explanatory text, not a valid config value.
 Invoke keeps a RAM copy on devices with separate VRAM, but omits the duplicate shadow on integrated CUDA because both
 copies consume the shared memory pool. Set it to `true` on Spark when faster switching and LoRA patching are worth the
-extra shared-memory pressure. Set it to `false` to force the memory-first behavior on any device. Integrated Intel
-GPUs still ignore the setting and log that choice once.
+extra shared-memory pressure. With it on, when memory runs short Invoke first unloads an idle model's GPU copy and
+keeps its RAM copy; if that is still not enough it drops the idle model, which then loads from disk on its next use.
+Set it to `false` to force the memory-first behavior on any device. Integrated Intel GPUs still ignore the setting and
+log that choice once.
 
 ```yaml
 keep_ram_copy_of_weights: false

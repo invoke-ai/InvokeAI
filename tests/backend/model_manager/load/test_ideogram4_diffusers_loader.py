@@ -606,8 +606,8 @@ def test_an_nf4_transformer_is_admitted_though_host_ram_is_far_below_its_state_d
     """The nf4 state dict is already resident when admission runs -- `load_file` mapped it, and the
     meta-built model only aliases it through `assign=True` -- so the load must be judged on the bytes
     it actually allocates (none), not on its size. On an integrated-CUDA cache whose host RAM is well
-    below the state-dict size, a demand for the full size as free RAM refuses a load that allocates
-    nothing (MemoryError at HEAD)."""
+    below the state-dict size, a demand for the full size as free RAM would refuse a load that
+    allocates nothing."""
     pytest.importorskip("bitsandbytes")
     from invokeai.backend.quantization.bnb_nf4 import InvokeLinearNF4
 

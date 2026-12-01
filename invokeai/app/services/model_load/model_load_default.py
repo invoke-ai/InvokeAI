@@ -54,13 +54,15 @@ class _KeyEdits:
     generation: int = 0
 
 
-# Weight-file suffixes a path loader could read; directories without any of them hold
-# configuration-only siblings (onnx/, scheduler/, feature_extractor/, ...) the loader never opens.
+# Torch weight-file suffixes. A subdirectory without any of them is left out of the estimate: it is a
+# configuration folder (scheduler/, feature_extractor/, ...) or an alternative export beside the torch
+# weights (onnx/) that a torch loader never opens. The cost is that a directory whose nested weights are
+# ONNX only is sized by its root alone.
 _WEIGHT_FILE_SUFFIXES = frozenset({".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf"})
 
 
 def _has_weight_files(directory: Path) -> bool:
-    """Whether the subtree holds at least one weight file a path loader could read."""
+    """Whether the subtree holds at least one torch weight file."""
     for child in directory.iterdir():
         if child.is_file():
             if child.suffix.lower() in _WEIGHT_FILE_SUFFIXES:

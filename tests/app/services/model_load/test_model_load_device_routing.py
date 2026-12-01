@@ -169,8 +169,8 @@ def test_path_load_uses_integrated_cuda_host_admission_only(
 def test_path_load_host_estimate_skips_subdirectories_without_weights(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The path-load host estimate must cover only what a path loader could read: a sibling `onnx/`
-    dir (like `scheduler/` or `feature_extractor/`) is snapshot baggage the loader never opens, and
+    """The path-load host estimate leaves out subdirectories without torch weight files: a sibling
+    `onnx/` dir (like `scheduler/` or `feature_extractor/`) is not what a torch loader opens, and
     counting it inflates — and can falsely refuse — the integrated-CUDA admission figure."""
     from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
     from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
@@ -182,9 +182,8 @@ def test_path_load_host_estimate_skips_subdirectories_without_weights(
     root_weights.write_bytes(b"\x00" * 1024)
     onnx_dir = model_dir / "onnx"
     onnx_dir.mkdir()
-    # Sparse: only st_size matters to the walk; allocating 10GiB of bytes would OOM a CI worker.
-    with (onnx_dir / "decoder_model.onnx").open("wb") as onnx_file:
-        onnx_file.truncate(10 * gib)
+    # Only st_size matters to the walk, so a few KiB is enough to tell a counted folder from a skipped one.
+    (onnx_dir / "decoder_model.onnx").write_bytes(b"\x00" * 4096)
 
     cache = ModelCache(
         execution_device_working_mem_gb=1,

@@ -872,8 +872,10 @@ def test_sidecar_restoration_holds_model_and_device_allocation_locks(monkeypatch
         except BaseException as error:
             errors.append(error)
 
+    # Each waiter takes one lock only, so each proves its own: a cache move that also took the
+    # allocation lock would be held up by that one even if the restore dropped the model lock.
     def move_cached_model() -> None:
-        with MODEL_LOAD_LOCK.read_lock(), cuda_device_allocation_lock(torch.device("cuda:0")):
+        with MODEL_LOAD_LOCK.read_lock():
             move_acquired.set()
 
     def allocate() -> None:

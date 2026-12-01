@@ -7,6 +7,7 @@ integrated-GPU probe stubbed, so no Intel hardware is required.
 """
 
 import gc
+import itertools
 import logging
 import threading
 import weakref
@@ -236,15 +237,23 @@ def test_integrated_cuda_partial_load_refuses_when_required_weights_do_not_fit_a
         cache.shutdown()
 
 
-def test_integrated_cuda_min_weights_refusal_names_the_working_memory_holdback(mock_logger: MagicMock):
+@pytest.mark.parametrize(
+    ("requested_working_mem", "held_back_mb"),
+    [(None, "3072"), (4 * GB, "4096")],
+    ids=["configured-default", "lock-request"],
+)
+def test_integrated_cuda_min_weights_refusal_names_the_working_memory_holdback(
+    mock_logger: MagicMock, requested_working_mem: int | None, held_back_mb: str
+):
     """A min-weights shortfall that comes from the working-memory reserve must not read as "only
-    0.00MB is available": the host RAM is free, the `device_working_mem_gb` reservation is holding
-    it back, and the refusal has to name both figures or the user hunts for memory they still have."""
+    0.00MB is available": the host RAM is free, the working-memory reservation is holding it back,
+    and the refusal has to name both figures or the user hunts for memory they still have. The
+    holdback is the one this lock applied: a request above `device_working_mem_gb` is priced as asked."""
     cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, working_mem_gb=3.0)
     try:
         with (
             _patch_integrated_cuda(),
-            patch.object(model_cache_module, "_host_memory_available", return_value=3 * GB),
+            patch.object(model_cache_module, "_host_memory_available", return_value=int(held_back_mb) * 2**20),
         ):
             cache.put("m", DummyModule())
             entry = _entry(cache, "m")
@@ -252,11 +261,11 @@ def test_integrated_cuda_min_weights_refusal_names_the_working_memory_holdback(m
             with pytest.raises(
                 torch.OutOfMemoryError,
                 match=(
-                    r"only 0\.00MB is usable.*3072\.00MB of host memory is free, of which 3072\.00MB "
-                    r"is being held back for working memory"
+                    rf"only 0\.00MB is usable: {held_back_mb}\.00MB of host memory is free, with "
+                    rf"{held_back_mb}\.00MB held back for working memory \(`device_working_mem_gb`\)\. .*Free up RAM"
                 ),
             ):
-                cache.lock(entry, None)
+                cache.lock(entry, requested_working_mem)
 
             assert cache._cached_models["m"] is entry
     finally:
@@ -455,14 +464,18 @@ def _entry(cache: ModelCache, key: str):
 
 def test_oversized_model_on_an_integrated_gpu_raises_instead_of_being_oom_killed(mock_logger: MagicMock):
     """A shared-memory device cannot survive overshooting: the kernel SIGKILLs the process, so
-    there is no exception to catch and nothing actionable in the log. Refuse up front instead."""
+    there is no exception to catch and nothing actionable in the log. Refuse up front instead, as
+    exactly `torch.OutOfMemoryError` (the queue reports the class name as the item's error type),
+    and keep the entry: nothing was moved."""
     cache = _make_cache("xpu:0", mock_logger)
     try:
         with _patch_integrated(True):
             cache.put("m", DummyModule())
             entry = _entry(cache, "m")
-            with pytest.raises(torch.OutOfMemoryError, match="shares memory with the CPU"):
+            with pytest.raises(torch.OutOfMemoryError, match="shares memory with the CPU") as refusal:
                 cache._move_model_to_vram(entry, vram_available=0)
+            assert type(refusal.value) is torch.OutOfMemoryError
+            assert cache._cached_models.get("m") is entry
     finally:
         cache.shutdown()
 
@@ -473,7 +486,7 @@ def test_relocking_a_resident_model_on_an_integrated_gpu_is_not_refused(mock_log
     A resident model's weights occupy the same DRAM that vram_available is read from, so once
     loaded, any model bigger than what is left will always have total > available. lock() runs
     on every use, and full_load_to_vram() is a no-op for a resident model -- comparing the total
-    would refuse the re-lock and evict a healthy model on every other generation.
+    would refuse the re-lock of a healthy model on every other generation.
     """
     cache = _make_cache("xpu:0", mock_logger)
     try:
@@ -504,7 +517,10 @@ def test_oversized_model_on_integrated_cuda_raises_before_full_load(mock_logger:
 def test_integrated_cuda_full_load_refusal_keeps_the_cache_entry(mock_logger: MagicMock):
     """The shared-memory guard refuses before moving anything, so the model is not in a bad state:
     unlike a failed mid-move load, the entry must stay cached (as the partial-load min-weights
-    refusal already keeps its entry) for a later retry once RAM frees up."""
+    refusal already keeps its entry) for a later retry once RAM frees up.
+
+    The refusal is exactly `torch.OutOfMemoryError`: the queue reports the exception's class name
+    as the item's error type, and the UI shows its out-of-memory help for that name only."""
     cache = _make_cuda_cache(mock_logger)
     try:
         with _patch_integrated_cuda():
@@ -513,9 +529,10 @@ def test_integrated_cuda_full_load_refusal_keeps_the_cache_entry(mock_logger: Ma
             cache._offload_unlocked_models = MagicMock(return_value=0)  # type: ignore[method-assign]
             cache._get_vram_available = MagicMock(return_value=0)  # type: ignore[method-assign]
 
-            with pytest.raises(torch.OutOfMemoryError, match="shares memory with the CPU"):
+            with pytest.raises(torch.OutOfMemoryError, match="shares memory with the CPU") as refusal:
                 cache.lock(entry, None)
 
+            assert type(refusal.value) is torch.OutOfMemoryError
             assert cache._cached_models.get("m") is entry
             assert not entry.detached
             assert not entry.is_locked
@@ -525,9 +542,8 @@ def test_integrated_cuda_full_load_refusal_keeps_the_cache_entry(mock_logger: Ma
 
 def test_integrated_cuda_full_load_refusal_survives_a_failing_host_sampler(mock_logger: MagicMock):
     """The host-memory diagnostic runs while the guard is raising. A sampler that fails at that
-    instant must not escape the guard's `_SharedMemoryLoadRefusal` handler into the generic one --
-    which would delete an entry nothing touched and replace the actionable refusal with the
-    sampler's own error."""
+    instant must not replace the actionable refusal with the sampler's own error, and the entry
+    nothing touched stays cached."""
     cache = _make_cuda_cache(mock_logger)
     try:
         with _patch_integrated_cuda():
@@ -546,10 +562,10 @@ def test_integrated_cuda_full_load_refusal_survives_a_failing_host_sampler(mock_
         cache.shutdown()
 
 
-def test_integrated_cuda_refusal_names_the_vram_cache_cap(mock_logger: MagicMock):
-    """With `max_vram_cache_size_gb` set, that cap -- not the working-memory reservations -- is what
-    `_get_vram_available` may be bound by on an integrated device. A refusal blaming only the
-    reservations sends the user to free RAM they already have free; it must name the cap too."""
+def test_integrated_cuda_refusal_names_the_vram_cache_cap_when_it_binds(mock_logger: MagicMock):
+    """With 30GB free and a 2GB `max_cache_vram_gb`, the cap -- not free RAM -- is what binds the
+    budget. The refusal names the cap by the key the user sets, and its advice is to raise the cap:
+    "free up RAM" would send the user after memory they already have free."""
     cache = _make_cuda_cache(mock_logger, max_vram_cache_size_gb=2.0)
     try:
         with (
@@ -557,10 +573,77 @@ def test_integrated_cuda_refusal_names_the_vram_cache_cap(mock_logger: MagicMock
             patch.object(model_cache_module, "_host_memory_available", return_value=30 * GB),
         ):
             cache.put("m", DummyModule())
+            with pytest.raises(torch.OutOfMemoryError) as refusal:
+                cache._move_model_to_vram(_entry(cache, "m"), vram_available=0)
+
+        message = str(refusal.value)
+        assert "30720.00MB of host memory is free" in message
+        assert "`max_cache_vram_gb` limits the cache, working memory included, to 2048.00MB" in message
+        assert "Raise or unset `max_cache_vram_gb`" in message
+        assert "Free up RAM" not in message
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_refusal_leaves_out_a_vram_cache_cap_that_does_not_bind(mock_logger: MagicMock):
+    """A 64GB cap on a host with 2GB free limits nothing: free RAM is what is short, so the refusal
+    says to free RAM and does not point the user at a setting that would change nothing. Free RAM
+    moves between reads (here by a page each time), and that must not make the cap look binding."""
+    cache = _make_cuda_cache(mock_logger, max_vram_cache_size_gb=64.0)
+    try:
+        with (
+            _patch_integrated_cuda(),
+            patch.object(model_cache_module, "_host_memory_available", side_effect=itertools.count(2 * GB, 4096)),
+        ):
+            cache.put("m", DummyModule())
+            with pytest.raises(torch.OutOfMemoryError) as refusal:
+                cache._move_model_to_vram(_entry(cache, "m"), vram_available=0)
+
+        message = str(refusal.value)
+        assert "max_cache_vram_gb" not in message
+        assert "Free up RAM" in message
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_xpu_refusal_names_a_set_vram_cache_cap(mock_logger: MagicMock):
+    """Off integrated CUDA a set `max_cache_vram_gb` is the whole budget, whatever RAM is free, so
+    a refusal there always names it: freeing RAM cannot change the outcome."""
+    cache = _make_cache("xpu:0", mock_logger)
+    cache._max_vram_cache_size_gb = 1.0
+    try:
+        with (
+            _patch_integrated(True),
+            patch.object(model_cache_module, "_host_memory_available", return_value=30 * GB),
+        ):
+            cache.put("m", DummyModule())
+            with pytest.raises(torch.OutOfMemoryError) as refusal:
+                cache._move_model_to_vram(_entry(cache, "m"), vram_available=0)
+
+        message = str(refusal.value)
+        assert "`max_cache_vram_gb` limits the cache, working memory included, to 1024.00MB" in message
+        assert "Raise or unset `max_cache_vram_gb`" in message
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_refusal_names_reserve_vram_gb_apart_from_working_memory(mock_logger: MagicMock):
+    """`reserve_vram_gb` is held back on top of the working memory and is a setting of its own: the
+    refusal prices each under its own name, so lowering either is an informed choice."""
+    cache = _make_cuda_cache(mock_logger, working_mem_gb=3.0)
+    cache._reserve_vram_gb = 2.0
+    try:
+        with (
+            _patch_integrated_cuda(),
+            patch.object(model_cache_module, "_host_memory_available", return_value=5 * GB),
+        ):
+            cache.put("m", DummyModule())
             with pytest.raises(
                 torch.OutOfMemoryError,
-                match=r"30720\.00MB of host memory is free.*`max_vram_cache_size_gb` limits model residency "
-                r"to 2048\.00MB",
+                match=(
+                    r"5120\.00MB of host memory is free, with 3072\.00MB held back for working memory "
+                    r"\(`device_working_mem_gb`\) and 2048\.00MB for `reserve_vram_gb`\."
+                ),
             ):
                 cache._move_model_to_vram(_entry(cache, "m"), vram_available=0)
     finally:
@@ -583,8 +666,7 @@ def test_integrated_cuda_full_load_refusal_names_the_requested_working_memory(mo
 
             with pytest.raises(
                 torch.OutOfMemoryError,
-                match=r"6144\.00MB of host memory is free, of which 4096\.00MB is being held back "
-                r"for working memory",
+                match=r"6144\.00MB of host memory is free, with 4096\.00MB held back for working memory",
             ):
                 cache.lock(entry, 4 * GB)
     finally:
@@ -788,29 +870,174 @@ def test_integrated_cuda_pressure_offloads_live_handle_with_cpu_shadow(mock_logg
         cache.shutdown()
 
 
+def _idle_entry_with_ram_copy(cache: ModelCache, key: str, *, on_device: bool, model: torch.nn.Module | None = None):
+    cache.put(key, model if model is not None else DummyModule())
+    entry = _entry(cache, key)
+    entry.awaiting_first_use = False
+    assert not entry.live_handles
+    assert entry.cached_model.get_cpu_state_dict() is not None
+    entry.cached_model._is_in_vram = on_device
+    return entry
+
+
 def test_integrated_cuda_pressure_offloads_idle_entry_with_cpu_shadow(mock_logger: MagicMock):
     """An idle entry whose cache already owns a complete CPU shadow is fully redundant on the
-    device: unload its weights in place and keep the entry cached, as main did. Dropping it forces
-    a rebuild from disk even though the cache still holds every weight."""
+    device: when unloading its device weights covers the request, the entry stays cached. Dropping
+    it would force a rebuild from disk even though the cache still holds every weight."""
     cache = _make_cuda_cache(mock_logger, keep_ram_copy=True)
     try:
         with _patch_integrated_cuda():
-            cache.put("idle", DummyModule())
-            entry = _entry(cache, "idle")
-            entry.awaiting_first_use = False
-            assert not entry.live_handles
-            assert entry.cached_model.get_cpu_state_dict() is not None
+            entry = _idle_entry_with_ram_copy(cache, "idle", on_device=True)
             size = entry.cached_model.total_bytes()
-            entry.cached_model._is_in_vram = True
 
             with patch.object(TorchDevice, "empty_cache", return_value=EmptyCacheOutcome.RAN):
-                freed = cache._offload_unlocked_models(size, vram_available_fn=lambda: 0)
+                freed = cache._offload_unlocked_models(
+                    size, vram_available_fn=lambda: size - entry.cached_model.cur_vram_bytes()
+                )
 
         assert "idle" in cache._cached_models
         assert not entry.detached
         assert entry.cached_model.cur_vram_bytes() == 0
         assert entry.cached_model.get_cpu_state_dict() is not None
         assert freed == size
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_pressure_drops_idle_ram_copies_when_unloading_them_is_not_enough(mock_logger: MagicMock):
+    """A RAM copy occupies the pool the device allocates from. When unloading every idle entry's
+    device weights still leaves the request short, idle entries are dropped, smallest first and
+    only as many as the request needs: keeping their copies would refuse a load the pool can serve."""
+    cache = _make_cuda_cache(mock_logger, keep_ram_copy=True)
+    try:
+        with _patch_integrated_cuda():
+            large = _idle_entry_with_ram_copy(cache, "large", on_device=True, model=torch.nn.Linear(256, 256))
+            small = _idle_entry_with_ram_copy(cache, "small", on_device=False)
+            large_size, small_size = large.cached_model.total_bytes(), small.cached_model.total_bytes()
+            assert small_size < large_size
+            del large, small
+
+            # One pool: every cached model's RAM copy and every device byte comes out of it.
+            def available() -> int:
+                entries = cache._cached_models.values()
+                held = sum(e.cached_model.total_bytes() + e.cached_model.cur_vram_bytes() for e in entries)
+                return 2 * large_size + small_size - held
+
+            with patch.object(TorchDevice, "empty_cache", return_value=EmptyCacheOutcome.RAN):
+                assert available() == 0
+                # Unloading the large model's device copy returns `large_size`; dropping either entry covers the rest.
+                cache._offload_unlocked_models(large_size + small_size, vram_available_fn=available)
+
+        assert set(cache._cached_models) == {"large"}
+        assert _entry(cache, "large").cached_model.cur_vram_bytes() == 0
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_pressure_unloads_what_is_left_on_the_device_before_dropping(mock_logger: MagicMock):
+    """An unload can show up as less free memory than the bytes it moved, leaving the request short
+    with part of the entry still on the device. Those bytes go before anything is dropped: when
+    unloading them covers the request, every entry stays cached, a smaller idle one included."""
+    cache = _make_cuda_cache(mock_logger, keep_ram_copy=True)
+    try:
+        with _patch_integrated_cuda():
+            entry = _idle_entry_with_ram_copy(cache, "idle", on_device=True)
+            smaller = _idle_entry_with_ram_copy(cache, "smaller", on_device=False, model=torch.nn.Linear(2, 2))
+            size = entry.cached_model.total_bytes()
+            assert smaller.cached_model.total_bytes() < size
+            on_device = {"bytes": size}
+            entry.cached_model.cur_vram_bytes = lambda: on_device["bytes"]  # type: ignore[method-assign]
+
+            def unload(unloaded: object, bytes_to_free: int, **_kwargs: object) -> int:
+                if unloaded is not entry:
+                    return 0
+                freed = min(bytes_to_free, on_device["bytes"])
+                on_device["bytes"] -= freed
+                return freed
+
+            cache._move_model_to_ram = MagicMock(side_effect=unload)  # type: ignore[method-assign]
+            request = size // 2
+
+            # Half of what an unload moved shows up as free: the first unload of `request` bytes leaves the
+            # request short, and only the entry's whole device copy covers it.
+            with patch.object(TorchDevice, "empty_cache", return_value=EmptyCacheOutcome.RAN):
+                cache._offload_unlocked_models(request, vram_available_fn=lambda: (size - on_device["bytes"]) // 2)
+
+        assert set(cache._cached_models) == {"idle", "smaller"}
+        assert on_device["bytes"] == 0
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_pressure_keeps_an_idle_ram_copy_a_live_handle_would_keep_alive(mock_logger: MagicMock):
+    """Dropping an entry whose handle is still alive frees nothing: the handle keeps the weights.
+    Such an entry is unloaded from the device and stays cached however short the request remains."""
+    cache = _make_cuda_cache(mock_logger, keep_ram_copy=True)
+    try:
+        with _patch_integrated_cuda():
+            entry = _idle_entry_with_ram_copy(cache, "held", on_device=True)
+            loaded = LoadedModelWithoutConfig(entry, cache)
+            loaded._end_first_use_window()
+            assert entry.live_handles
+
+            with patch.object(TorchDevice, "empty_cache", return_value=EmptyCacheOutcome.RAN):
+                cache._offload_unlocked_models(10 * entry.cached_model.total_bytes(), vram_available_fn=lambda: 0)
+
+        assert cache._cached_models.get("held") is entry
+        assert not entry.detached
+        assert entry.cached_model.cur_vram_bytes() == 0
+        del loaded
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_pressure_keeps_idle_ram_copies_when_only_the_vram_cap_is_short(mock_logger: MagicMock):
+    """`max_cache_vram_gb` counts device bytes, which a RAM copy does not hold. With the pool roomy
+    and the cap the only thing short, dropping idle RAM copies would empty the cache for nothing."""
+    cache = _make_cuda_cache(mock_logger, keep_ram_copy=True, max_vram_cache_size_gb=2.0)
+    try:
+        with (
+            _patch_integrated_cuda(),
+            patch.object(model_cache_module, "_host_memory_available", return_value=30 * GB),
+            patch.object(TorchDevice, "empty_cache", return_value=EmptyCacheOutcome.RAN),
+        ):
+            entry = _idle_entry_with_ram_copy(cache, "idle", on_device=False)
+            # 1GB of the 2GB cap is working memory: a 4GB request is short of the cap, not of the 29GB pool.
+            assert cache._get_vram_available(None) < 4 * GB < cache._get_vram_available(None, honor_cap=False)
+
+            cache._offload_unlocked_models(4 * GB)
+
+        assert cache._cached_models.get("idle") is entry
+        assert not entry.detached
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_pressure_under_a_vram_cap_drops_ram_copies_only_while_the_pool_is_short(
+    mock_logger: MagicMock,
+):
+    """Under `max_cache_vram_gb` the budget is the smaller of the cap's room and the pool's. A request
+    beyond the cap can never be met, but while the pool is the smaller of the two a dropped RAM copy
+    still raises the budget; once the pool has caught up with the cap, the rest stay cached."""
+    cache = _make_cuda_cache(mock_logger, keep_ram_copy=True, max_vram_cache_size_gb=2.0)
+    try:
+        with _patch_integrated_cuda():
+            first = _idle_entry_with_ram_copy(cache, "first", on_device=False)
+            _idle_entry_with_ram_copy(cache, "second", on_device=False)
+            size = first.cached_model.total_bytes()
+            del first
+
+            # 1GB of the 2GB cap is working memory, so the cap leaves 1GB. The pool is one RAM copy short of that.
+            def host_free() -> int:
+                return 2 * GB - size * (len(cache._cached_models) - 1)
+
+            with (
+                patch.object(model_cache_module, "_host_memory_available", side_effect=host_free),
+                patch.object(TorchDevice, "empty_cache", return_value=EmptyCacheOutcome.RAN),
+            ):
+                cache._offload_unlocked_models(4 * GB)
+
+        assert len(cache._cached_models) == 1
     finally:
         cache.shutdown()
 
@@ -1534,8 +1761,9 @@ def test_cuda_device_allocation_lock_scope_matches_memory_topology(monkeypatch, 
     assert acquired.is_set()
 
 
-def test_integrated_cuda_pressure_preserves_locked_and_first_use_entries(mock_logger: MagicMock):
-    cache = _make_cuda_cache(mock_logger, keep_ram_copy=False)
+@pytest.mark.parametrize("keep_ram_copy", [False, True])
+def test_integrated_cuda_pressure_preserves_locked_and_first_use_entries(mock_logger: MagicMock, keep_ram_copy: bool):
+    cache = _make_cuda_cache(mock_logger, keep_ram_copy=keep_ram_copy)
     try:
         with _patch_integrated_cuda():
             cache.put("locked", DummyModule())

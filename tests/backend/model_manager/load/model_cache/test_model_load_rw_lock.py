@@ -31,13 +31,22 @@ def test_readers_can_overlap() -> None:
 
 def test_write_lock_held_by_current_thread_tracks_the_writer() -> None:
     """The predicate `ModelsInterface.make_room_in_vram_with_write_lock` guards its contract with: false outside
-    the write lock, true for the holding thread inside it, false again after release."""
+    the write lock, true for the holding thread inside it, false again after release. It is about the calling
+    thread, not about whether anyone writes: a thread that holds nothing reads false while another one writes."""
     lock = _ModelLoadReadWriteLock()
+    seen_by_other_thread: list[bool] = []
+
+    def other_thread() -> None:
+        seen_by_other_thread.append(lock.write_lock_held_by_current_thread())
 
     assert not lock.write_lock_held_by_current_thread()
     with lock.write_lock():
         assert lock.write_lock_held_by_current_thread()
+        thread = threading.Thread(target=other_thread)
+        thread.start()
+        thread.join(timeout=10)
     assert not lock.write_lock_held_by_current_thread()
+    assert seen_by_other_thread == [False]
 
 
 def test_writer_does_not_leak_waiting_count_when_wait_raises() -> None:
