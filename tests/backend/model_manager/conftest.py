@@ -1,0 +1,23 @@
+import pytest
+
+
+@pytest.fixture
+def stable_host_headroom(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the host-RAM sampler the integrated-CUDA admission reads to a healthy figure.
+
+    Files that drive the real model cache opt in (module-level
+    `pytestmark = pytest.mark.usefixtures("stable_host_headroom")`): on an integrated-CUDA
+    machine every lock admission reads live host RAM - right in production, ambient in a test -
+    so a box that happens to be out of RAM refuses a 10KB test model there while the same
+    tests pass everywhere else. The budget arithmetic has its own unit tests; pinning the
+    sampler keeps the guard reachable but deterministic, and the pinned figure is the test's
+    device selection, like every other headroom fixture.
+    """
+    from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+    from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import (
+        weight_streaming as weight_streaming_module,
+    )
+
+    healthy = 64 * 1024**3
+    monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: healthy)
+    monkeypatch.setattr(weight_streaming_module, "_host_memory_available", lambda: healthy)

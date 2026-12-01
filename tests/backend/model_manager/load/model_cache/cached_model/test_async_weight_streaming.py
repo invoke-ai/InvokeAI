@@ -39,6 +39,8 @@ from tests.backend.quantization.gguf.test_ggml_tensor import quantize_tensor
 
 requires_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="Requires CUDA.")
 
+pytestmark = pytest.mark.usefixtures("stable_host_headroom")
+
 DEVICE = torch.device("cuda")
 DIM, HIDDEN = 512, 2048  # bf16 weights of 2 MiB: above the staging limit, so they stream only when registered.
 _LOGGER = weight_streaming.logger.name

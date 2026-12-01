@@ -24,23 +24,7 @@ from tests.backend.model_manager.load.model_cache.cached_model.utils import Dumm
 
 requires_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="Requires CUDA.")
 
-
-@pytest.fixture(autouse=True)
-def _stable_host_headroom(monkeypatch: pytest.MonkeyPatch):
-    """These locks stream real micro-models through the real cache, and on an
-    integrated-CUDA machine admission reads live host RAM: a box that happens to be
-    out of RAM refuses a 10KB model here while the same tests pass everywhere else
-    (right in production, ambient in a test). The budget arithmetic has its own unit
-    tests; pin the OS sampler to a healthy figure so the guard stays reachable but
-    deterministic."""
-    from invokeai.backend.model_manager.load.model_cache import model_cache as mc
-    from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import (
-        weight_streaming as weight_streaming_module,
-    )
-
-    healthy = 64 * 1024**3
-    monkeypatch.setattr(mc, "_host_memory_available", lambda: healthy)
-    monkeypatch.setattr(weight_streaming_module, "_host_memory_available", lambda: healthy)
+pytestmark = pytest.mark.usefixtures("stable_host_headroom")
 
 
 def _mock_logger() -> MagicMock:
