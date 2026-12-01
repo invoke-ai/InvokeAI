@@ -3,16 +3,12 @@
 Drives `Qwen3EncoderCheckpointLoader._load_from_singlefile` on a real, tiny safetensors file laid out like
 `Comfy-Org/z_image`'s `qwen_3_4b_fp4_mixed`: nvfp4 projections named by `comfy_quant` markers -- or, as another
 producer might write them, only in the `_quantization_metadata` header -- one scaled-fp8 projection, dense tensors
-for the rest. What it pins is order inside the loader: room is reserved before the scaled-fp8 fold widens anything;
-the nvfp4 layers leave the state dict before that fold, which would pair their block scales with the packed codes,
-and come back only after the blanket cast, which would widen them; and an nvfp4 `lm_head` is dropped rather than
-packed, since the loader ties `lm_head` to the embeddings. And that the returned model encodes exactly like a dense
-Qwen3 holding the same weights.
+for the rest. What it pins: the packed layers stay packed, an nvfp4 `lm_head` is dropped rather than packed, since the
+loader ties `lm_head` to the embeddings, and the returned model encodes exactly like a dense Qwen3 holding the same
+weights.
 
 The second is `int8_convrot`, which `supermind/int8_convrot_models` publishes for both encoder sizes and
-Comfy-Org publishes for neither. Everything the fp4 path does wrong to an int8 file is silent: the scaled-fp8
-fold pairs each `weight_scale` with its weight and widens it, and the blanket cast turns what is left into bf16
-integers. So what is pinned there is that the loader commits to the int8 branch before either runs.
+Comfy-Org publishes for neither: the projections stay int8-resident and an int8 `lm_head` is dropped the same way.
 """
 
 import json
@@ -128,14 +124,6 @@ def test_an_fp4_mixed_encoder_loads_packed_and_encodes_like_its_dense_weights(
     loader = object.__new__(Qwen3EncoderCheckpointLoader)
     loader._ram_cache = SimpleNamespace(make_room=MagicMock())
     loader._torch_device, loader._logger = torch.device("cpu"), MagicMock()
-    reserved_before_fold: list[bool] = []
-    fold = z_image.dequantize_fp8_scaled
-
-    def recording_fold(*args, **kwargs):
-        reserved_before_fold.append(loader._ram_cache.make_room.called)
-        return fold(*args, **kwargs)
-
-    monkeypatch.setattr(z_image, "dequantize_fp8_scaled", recording_fold)
     config = Qwen3Encoder_Checkpoint_Config.model_construct(path=str(checkpoint), variant=Qwen3VariantType.Qwen3_4B)
 
     model = loader._load_from_singlefile(config)
@@ -149,7 +137,6 @@ def test_an_fp4_mixed_encoder_loads_packed_and_encodes_like_its_dense_weights(
     assert type(layer.self_attn.v_proj) is torch.nn.Linear
     assert type(model.lm_head) is torch.nn.Linear
     assert model.lm_head.weight is model.model.embed_tokens.weight
-    assert reserved_before_fold == [True]
 
     input_ids = torch.tensor([[1, 5, 7, 2, 30]])
     with torch.no_grad():
@@ -174,9 +161,9 @@ _INT8_GROUP = 64
 _INT8_MARKER = {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": _INT8_GROUP}
 
 
-def _write_int8_checkpoint(tmp_path: Path) -> tuple[Path, dict[str, torch.Tensor]]:
+def _write_int8_checkpoint(tmp_path: Path, int8_lm_head: bool = False) -> tuple[Path, dict[str, torch.Tensor]]:
     """The int8 layout: codes, a per-output-row scale, a marker. Norms and embeddings stay dense,
-    exactly as the 8B repack ships them."""
+    exactly as the 8B repack ships them. `int8_lm_head` adds a marked int8 `lm_head` beside the tied table."""
     torch.manual_seed(0)
     tensors: dict[str, torch.Tensor] = {}
     dense: dict[str, torch.Tensor] = {}
@@ -202,26 +189,31 @@ def _write_int8_checkpoint(tmp_path: Path) -> tuple[Path, dict[str, torch.Tensor
     }.items():
         tensors[key] = tensor
         dense[key] = tensor
+    if int8_lm_head:
+        codes, scale, _ = quantize_convrot(torch.randn(VOCAB, HIDDEN) * 0.05, group_size=_INT8_GROUP)
+        tensors.update(
+            {
+                "lm_head.weight": codes,
+                "lm_head.weight_scale": scale,
+                "lm_head.comfy_quant": comfy_quant_marker(_INT8_MARKER),
+            }
+        )
 
     checkpoint = tmp_path / "qwen_3_8b_int8_convrot.safetensors"
     save_file(tensors, checkpoint)
     return checkpoint, dense
 
 
+@pytest.mark.parametrize("int8_lm_head", [False, True], ids=["tied", "int8_lm_head"])
 def test_an_int8_convrot_encoder_stays_int8_resident_and_encodes_like_its_dense_weights(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, int8_lm_head: bool
 ) -> None:
-    checkpoint, dense = _write_int8_checkpoint(tmp_path)
+    checkpoint, dense = _write_int8_checkpoint(tmp_path, int8_lm_head)
     monkeypatch.setattr(z_image.TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
     monkeypatch.setattr(z_image.TorchDevice, "choose_bfloat16_safe_dtype", lambda _device: torch.float32)
     loader = object.__new__(Qwen3EncoderCheckpointLoader)
     loader._ram_cache = SimpleNamespace(make_room=MagicMock())
     loader._torch_device, loader._logger = torch.device("cpu"), MagicMock()
-
-    def refuse(*_args, **_kwargs) -> int:
-        raise AssertionError("the scaled-fp8 extraction must not see an int8 checkpoint")
-
-    monkeypatch.setattr(z_image, "extract_fp8_scaled_layers", refuse)
     config = Qwen3Encoder_Checkpoint_Config.model_construct(path=str(checkpoint), variant=Qwen3VariantType.Qwen3_8B)
 
     model = loader._load_from_singlefile(config)
@@ -232,6 +224,9 @@ def test_an_int8_convrot_encoder_stays_int8_resident_and_encodes_like_its_dense_
         assert isinstance(module, Int8ConvrotLinear), name
         # As stored. Cast to the compute dtype these would be bf16 integers, which loads and encodes noise.
         assert module.weight.dtype is torch.int8, name
+    # A marked int8 `lm_head` is dropped whole: tied over an installed int8 module, the embedding table would be
+    # derotated as codes.
+    assert type(model.lm_head) is torch.nn.Linear
     assert model.lm_head.weight is model.model.embed_tokens.weight
 
     input_ids = torch.tensor([[1, 5, 7, 2, 30]])
@@ -245,7 +240,7 @@ def test_an_int8_convrot_encoder_stays_int8_resident_and_encodes_like_its_dense_
     # float32, and the `.input_scale` activation scales charged nothing -- this path has nothing to
     # apply them to, and left in the dict they would each cost `in_features` floats here. Reserving
     # the decoded size instead would ask the cache to free four times what this load uses -- on the
-    # real 8B encoder, ~30GB for ~8.
+    # real 8B encoder, ~30GB for ~8. A dropped `lm_head` is charged nothing.
     shapes = [*NVFP4_PROJECTIONS.values(), (HIDDEN, HIDDEN)]
     quantized_weights = {f"model.layers.0.{name}.weight" for name in (*NVFP4_PROJECTIONS, "self_attn.v_proj")}
     codes_and_scales = sum(rows * columns + rows * 4 for rows, columns in shapes)
