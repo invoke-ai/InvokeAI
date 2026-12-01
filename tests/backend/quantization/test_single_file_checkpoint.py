@@ -258,7 +258,14 @@ def _attached(model: torch.nn.Module) -> list[str]:
 
 def _recover(sd: dict[str, Any], *, header: dict[str, Any] | None = None, **kwargs: Any) -> SingleFileCheckpoint:
     header = header or {}
-    options: dict[str, Any] = {"int8_in_header": True, "accept_int4": True, "nvfp4": True, **kwargs}
+    options: dict[str, Any] = {
+        "int8_in_header": True,
+        "int8": True,
+        "accept_int4": True,
+        "nvfp4": True,
+        "scaled_fp8": True,
+        **kwargs,
+    }
     return SingleFileCheckpoint.recover(sd, what="Tiny", header_layers=header, **options)
 
 
@@ -306,13 +313,21 @@ def _decoded(module: torch.nn.Module) -> torch.Tensor:
     return module.weight.float() * (scale.reshape(-1, 1) if scale.numel() > 1 else scale)
 
 
+# A family that decodes no scaled fp8 still loads every format without a scale: dense, raw fp8 and int8.
+CASES = [(fmt, True) for fmt in FORMATS] + [(fmt, False) for fmt in ("dense", "raw_fp8", "int8_tensorwise_convrot")]
+
+
 @pytest.mark.parametrize("keep", [True, False], ids=["keep", "fold"])
-@pytest.mark.parametrize("fmt", list(FORMATS))
-def test_each_format_loads_to_its_reference_with_one_reservation(fmt: str, keep: bool, caplog) -> None:
+@pytest.mark.parametrize(
+    ("fmt", "scaled_fp8"), CASES, ids=[fmt if scaled else f"{fmt}-no_scaled_fp8" for fmt, scaled in CASES]
+)
+def test_each_format_loads_to_its_reference_with_one_reservation(
+    fmt: str, scaled_fp8: bool, keep: bool, caplog
+) -> None:
     built = FORMATS[fmt](keep)
     stored = built.sd
 
-    run = _install(_recover(stored, header=built.header), keep=keep)
+    run = _install(_recover(stored, header=built.header, scaled_fp8=scaled_fp8), keep=keep)
 
     for name, expect in built.expect.items():
         module = run.model.get_submodule(name)
@@ -527,6 +542,9 @@ def test_a_header_int8_entry_is_refused_where_the_family_does_not_read_int8_ther
         _recover(sd, header={"proj": {"format": "int8_tensorwise"}}, int8_in_header=False)
 
 
+NO_INT8 = {"int8": False, "accept_int4": False}
+
+
 def _unmarked_int8() -> dict[str, Any]:
     sd = _dense()
     sd["proj.weight"], sd["proj.weight_scale"], _ = _per_row_int8(sd["proj.weight"])
@@ -546,8 +564,18 @@ def _int8_beside_scaled_fp8() -> dict[str, Any]:
         (_unmarked_int8, {}, "no readable int8_tensorwise marker"),
         (_int8_beside_scaled_fp8, {}, "mixing convrot layers with scaled fp8"),
         (lambda: _int4(False).sd, {"accept_int4": False}, "marked 'convrot_w4a4'"),
+        (lambda: _scaled_fp8(False).sd, {"scaled_fp8": False}, "Tiny checkpoint carries a quantization side channel"),
+        (lambda: _int8(convrot=True)(False).sd, NO_INT8, "2 int8 weight\\(s\\) marked 'int8_tensorwise'"),
+        (_unmarked_int8, NO_INT8, "no readable int8_tensorwise marker"),
     ],
-    ids=["unmarked_int8", "int8_with_scaled_fp8", "int4_not_accepted"],
+    ids=[
+        "unmarked_int8",
+        "int8_with_scaled_fp8",
+        "int4_not_accepted",
+        "scaled_fp8_not_decoded",
+        "marked_int8_not_decoded",
+        "unmarked_int8_not_decoded",
+    ],
 )
 def test_a_checkpoint_it_cannot_decode_is_refused_before_any_room_is_reserved(build, options, refusal) -> None:
     reserved: list[int] = []
@@ -565,3 +593,39 @@ def test_a_checkpoint_it_cannot_decode_is_refused_before_any_room_is_reserved(bu
             skip_patterns=SKIP,
         )
     assert reserved == []
+
+
+@pytest.mark.parametrize("build", [_dense_case, _scaled_fp8], ids=["dense", "scaled_fp8"])
+def test_a_stray_int8_marker_is_ignored_where_the_family_decodes_no_int8(build) -> None:
+    """Beside a weight that is not int8 the marker decodes nothing; it must not switch the int8 scheme on."""
+    plain, marked = build(True).sd, build(True).sd
+    marked["proj.comfy_quant"] = comfy_quant_marker({"format": "int8_tensorwise"})
+
+    runs = [_install(_recover(sd, **NO_INT8), keep=True) for sd in (plain, marked)]
+
+    assert runs[0].reserved == runs[1].reserved
+    expected, actual = runs[0].model.state_dict(), runs[1].model.state_dict()
+    assert expected.keys() == actual.keys()
+    for key, tensor in expected.items():
+        assert actual[key].dtype is tensor.dtype and torch.equal(actual[key].float(), tensor.float()), key
+    assert torch.equal(_decoded(runs[1].model.proj), _decoded(runs[0].model.proj))
+
+
+def test_int8_without_the_int8_capability_cannot_accept_int4() -> None:
+    with pytest.raises(ValueError, match="accept_int4 needs int8"):
+        _recover(_dense(), int8=False, accept_int4=True)
+
+
+def test_a_scale_beside_a_weight_that_is_not_float8_is_dropped_unapplied() -> None:
+    sd = _dense()
+    dense_bytes = sum(tensor.nelement() * DTYPE.itemsize for tensor in sd.values())
+    expected = _bf16(sd["proj.weight"])
+    sd["proj.weight_scale"] = torch.tensor(0.5)
+    sd["proj.comfy_quant"] = comfy_quant_marker({"format": "float8_e4m3fn"})
+
+    checkpoint = _recover(sd)
+    assert checkpoint.fp8_layers == {}
+    run = _install(checkpoint, keep=True)
+
+    assert torch.equal(run.model.proj.weight.float(), expected)
+    assert run.reserved == [dense_bytes]

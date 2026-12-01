@@ -956,8 +956,10 @@ class FluxCheckpointModel(ModelLoader):
             what="FLUX",
             header_layers=header_layers,
             int8_in_header=True,
+            int8=True,
             accept_int4=False,
             nvfp4=False,
+            scaled_fp8=True,
             consumed_by=model,
         )
         installed = checkpoint.install(
@@ -1287,8 +1289,10 @@ class Flux2CheckpointModel(ModelLoader):
             what="FLUX.2",
             header_layers=header_layers,
             int8_in_header=True,
+            int8=True,
             accept_int4=False,
             nvfp4=False,
+            scaled_fp8=True,
             convert=KeyConversion(
                 state_dict=lambda bfl: convert_flux2_bfl_to_diffusers(bfl, module_map=flux2_modules),
                 layers=lambda entries: {

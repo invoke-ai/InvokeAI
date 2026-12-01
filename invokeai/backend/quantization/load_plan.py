@@ -2,13 +2,14 @@
 
 A single-file load recovers a quantization side channel out of its state dict -- scaled-fp8 scales
 via `extract_fp8_scaled_layers`, nvfp4 packed payloads via `pop_nvfp4_layers` -- and then asks the
-RAM cache for room. Those were separate steps, and the number was assembled at each seam:
-`predict_cast_state_dict_size(...)` plus, where the loader remembered, `predict_nvfp4_install_size(...)`.
-Fourteen call sites of the first and seven of the second, across eight loaders.
+RAM cache for room for the state dict, the payloads and the scales together. This function makes that
+one reservation. `single_file_checkpoint.SingleFileCheckpoint.install` calls it for every loader built
+on that sequence; the Wan and Mistral encoder loaders, which assemble the steps themselves, call it
+directly.
 
-The gap is structural rather than careless. `predict_cast_state_dict_size` answers about the *state
-dict*, exactly and by contract -- bytes it will occupy once the split and the cast have run. The
-extraction has already popped the scale keys out of that dict, so that function cannot count them and
+The scales are the term a prediction over the dict cannot see. `predict_cast_state_dict_size` answers
+about the *state dict*, exactly and by contract -- bytes it will occupy once the split and the cast have
+run. The extraction has already popped the scale keys out of that dict, so that function cannot count them and
 must not: tying the two together breaks the equality its own cells pin, because whether a scale
 survives the split depends on whether its layer stayed fp8.
 
@@ -27,8 +28,6 @@ caller wanted the decomposition -- they all want the reservation made.
 reserve=...)` next door. That is not only for tests: it keeps `backend/quantization` from acquiring an
 import edge into `backend/model_manager/load/model_cache`, which nothing in this package has today.
 
-A loader using `single_file_checkpoint.SingleFileCheckpoint` does not call this directly: there the reservation is a
-step of a sequence that has already recovered the side channels, so it can be neither skipped nor moved.
 """
 
 from collections.abc import Callable, Iterable, Mapping

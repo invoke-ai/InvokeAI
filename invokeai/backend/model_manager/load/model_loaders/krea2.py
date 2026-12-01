@@ -659,8 +659,10 @@ class Krea2CheckpointModel(ModelLoader):
             what="Krea-2",
             header_layers=header_layers,
             int8_in_header=True,
+            int8=True,
             accept_int4=True,
             nvfp4=True,
+            scaled_fp8=True,
             convert=_native_conversion(self._logger) if _is_native_krea2_format(sd) else None,
         )
 

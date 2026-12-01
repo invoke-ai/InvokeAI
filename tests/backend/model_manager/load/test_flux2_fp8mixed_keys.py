@@ -62,7 +62,14 @@ def test_learned_scale_parameters_are_not_treated_as_metadata() -> None:
 
 def _recovered(sd: dict[str, torch.Tensor]) -> SingleFileCheckpoint:
     return SingleFileCheckpoint.recover(
-        sd, what="FLUX.2", header_layers={}, int8_in_header=True, accept_int4=False, nvfp4=False
+        sd,
+        what="FLUX.2",
+        header_layers={},
+        int8_in_header=True,
+        int8=True,
+        accept_int4=False,
+        nvfp4=False,
+        scaled_fp8=True,
     )
 
 

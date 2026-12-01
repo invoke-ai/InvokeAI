@@ -6,7 +6,8 @@ the contract, and each step's reason lives in the helper it calls:
 
 ``SingleFileCheckpoint.recover`` -- before the family reads anything it builds the model from off the dict: pop nvfp4
 payloads, convert keys to the model's, read int8 markers, refuse unmarked int8 weights, decide the scheme, recover fp8
-scales.
+scales. Each format is a capability the family declares; a format it does not decode is refused here, before anything
+is reserved.
 
 ``SingleFileCheckpoint.install`` -- once the model is built: reserve RAM for everything the load will hold, fold or
 keep, cast, install packed layers, load, drop the dict's references, attach scales.
@@ -31,6 +32,7 @@ from invokeai.backend.quantization.fp8_scaled import (
     dequantize_fp8_scaled,
     extract_comfy_quant_hints,
     extract_fp8_scaled_layers,
+    reject_quantized_side_channel,
     split_fp8_scaled_layers,
     warn_on_unattached_scales,
 )
@@ -56,8 +58,9 @@ class KeyConversion:
     ``state_dict`` returns the converted dict with every ``.comfy_quant``, weight scale and input scale beside the
     weight it belongs to, split with it where a fused projection is split. It runs first, so ``layers`` and
     ``payloads`` may read what it recorded. ``layers`` re-keys per-layer header entries the same way, one-to-many where
-    the conversion splits. ``payloads`` re-keys, or splits, the nvfp4 payloads popped before the conversion; it is None
-    only for a family that does not decode nvfp4.
+    the conversion splits, and may drop entries the family never reads. ``payloads`` re-keys, splits or otherwise
+    transforms the nvfp4 payloads popped before the conversion; it is None only for a family that does not decode
+    nvfp4.
     """
 
     state_dict: Callable[[dict[str, Any]], dict[str, Any]]
@@ -124,8 +127,10 @@ class SingleFileCheckpoint:
         what: str,
         header_layers: Mapping[str, Any],
         int8_in_header: bool,
+        int8: bool,
         accept_int4: bool,
         nvfp4: bool,
+        scaled_fp8: bool,
         consumed_by: torch.nn.Module | None = None,
         convert: KeyConversion | None = None,
     ) -> "SingleFileCheckpoint":
@@ -134,10 +139,20 @@ class SingleFileCheckpoint:
         ``what`` names the architecture in refusals and warnings. ``header_layers`` are the safetensors header's
         per-layer entries in ``sd``'s key space as passed (``{}`` without a header): they name nvfp4 layers and supply
         fp8 hints, winning over per-layer ``.comfy_quant`` hints. ``int8_in_header`` says whether they may also name
-        int8/int4 layers; without it the unmarked-int8 refusal says the header was not read. ``nvfp4`` says whether
-        the family decodes nvfp4 at all. ``consumed_by`` narrows the unmarked-int8 refusal to weights that model
-        consumes. ``convert`` runs right after the nvfp4 pop; everything after it reads the model's key space.
+        int8/int4 layers; without it the unmarked-int8 refusal says the header was not read.
+
+        The format capabilities: ``int8`` says whether the family decodes ComfyUI ``int8_tensorwise`` at all; without
+        it no marker is read (a stray one stays in the dict for the fp8 hint reader or the side-channel refusal) and
+        every int8 weight is refused. ``accept_int4`` adds the packed int4 layouts and needs ``int8``. ``nvfp4`` says
+        whether the family decodes nvfp4. ``scaled_fp8`` says whether it decodes ComfyUI scaled fp8; with it, a scale
+        beside a weight that is not float8 is dropped rather than applied, and without it a file that is not int8 and
+        still carries scales or markers is refused.
+
+        ``consumed_by`` narrows the unmarked-int8 refusal to weights that model consumes. ``convert`` runs right after
+        the nvfp4 pop; everything after it reads the model's key space.
         """
+        if accept_int4 and not int8:
+            raise ValueError(f"{what}: packed int4 layers install through the int8 path, so accept_int4 needs int8.")
         if nvfp4 and convert is not None and convert.payloads is None:
             raise ValueError(f"{what}: a family that decodes nvfp4 must say how its conversion re-keys the payloads.")
         nvfp4_payloads = pop_nvfp4_layers(sd, header_layers=header_layers) if nvfp4 else {}
@@ -148,13 +163,18 @@ class SingleFileCheckpoint:
                 nvfp4_payloads = convert.payloads(nvfp4_payloads)
 
         int8_header = header_layers if int8_in_header else None
-        int8_layers = extract_int8_convrot_markers(sd, accept_int4=accept_int4, header_layers=int8_header)
+        int8_layers = (
+            extract_int8_convrot_markers(sd, accept_int4=accept_int4, header_layers=int8_header) if int8 else {}
+        )
         reject_unmarked_int8_weights(sd, int8_layers, what, consumed_by, header_layers=int8_header)
         fp8_layers: dict[str, Fp8ScaledLayer] = {}
         if int8_layers:
             _replace_contents(sd, drop_unconsumed_quantization_sidecars(sd))
-        else:
+        elif scaled_fp8:
             fp8_layers = extract_fp8_scaled_layers(sd, layer_hints={**extract_comfy_quant_hints(sd), **header_layers})
+        else:
+            # Not in the int8 scheme, whose layers carry `.weight_scale` too.
+            reject_quantized_side_channel(sd, f"{what} checkpoint")
 
         checkpoint = cls.__new__(cls)
         checkpoint.state_dict = sd
