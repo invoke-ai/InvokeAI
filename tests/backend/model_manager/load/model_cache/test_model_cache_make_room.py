@@ -2,6 +2,7 @@
 
 import logging
 import threading
+import weakref
 from unittest.mock import MagicMock
 
 import pytest
@@ -228,6 +229,41 @@ def test_make_room_sweep_stops_after_one_drop_when_an_empty_cache_shows_it_cover
         assert result.models_cleared == 1
         assert result.ram_headroom_satisfied
         assert {"idle2", "idle3", "idle4"} <= set(cache._cached_models)
+    finally:
+        cache.shutdown()
+
+
+def test_make_room_host_sample_rises_when_the_evicted_model_actually_dies(monkeypatch: pytest.MonkeyPatch):
+    """The sweep must actually free what it dropped: anything that keeps the last-scanned entry's
+    wrapper alive in the making-room frame (a loop local outliving its loop) keeps the model's pages
+    mapped, so a sample that tracks the model's real lifetime — as a live host sample does — never
+    rises and the request is refused after evicting. One idle model and a request its eviction
+    covers: cleared 1 must imply satisfied."""
+    cache = _make_cache()
+    try:
+        cache._ram_cache_size_bytes = 64 * GB
+        model = DummyModule()
+        model_ref = weakref.ref(model)
+        cache.put("idle", model)
+        del model
+        model_bytes = cache._cached_models["idle"].cached_model.total_bytes()
+        _assume_integrated_cuda(cache, monkeypatch)
+        monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
+
+        base = 10 * model_bytes
+        request = base + model_bytes // 2
+
+        def host_available() -> int:
+            # The dropped model's pages return to the pool only once it is actually destroyed.
+            return base if model_ref() is not None else base + model_bytes
+
+        monkeypatch.setattr(model_cache_module, "_host_memory_available", host_available)
+
+        result = cache.make_room(1, host_bytes_needed=request)
+
+        assert result.models_cleared == 1
+        assert result.ram_headroom_satisfied, "the host sample never saw the evicted model's bytes freed"
+        assert "idle" not in cache._cached_models
     finally:
         cache.shutdown()
 

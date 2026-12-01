@@ -3451,6 +3451,24 @@ class ModelCache:
             and not cache_entry.admission_in_flight
         )
 
+    def _evictable_host_bytes_for_ceiling(self) -> int:
+        """What dropping every entry `make_room` may evict could return to the shared host pool:
+        each entry's counted weights, plus — for a device-resident entry that also holds a
+        cache-owned CPU copy (`keep_ram_copy_of_weights`) — its device bytes too, since on this
+        shared-memory device both copies are host pages. A helper rather than an inline loop so the
+        entry references cannot outlive the estimate as frame locals: a leaked one would keep a
+        dropped model's pages mapped and understate every later host sample in the sweep."""
+        evictable_bytes = 0
+        for key in self._cache_stack:
+            cache_entry = self._cached_models[key]
+            if not self._is_evictable_by_make_room(cache_entry):
+                continue
+            cached_model = cache_entry.cached_model
+            evictable_bytes += cached_model.total_bytes()
+            if cached_model.get_cpu_state_dict() is not None:
+                evictable_bytes += cached_model.cur_vram_bytes()
+        return evictable_bytes
+
     @synchronized
     def make_room(
         self, bytes_needed: int, *, host_bytes_needed: int | None = None, force: bool = False
@@ -3510,17 +3528,7 @@ class ModelCache:
         # deliberately untouched.
         if check_host_memory and (self._ram_budget is None or not self._ram_budget.peer_caches(exclude=self)):
             host_available = weight_streaming.PINNED_STORAGES.host_memory_available(_host_memory_available)
-            evictable_bytes = 0
-            for key in self._cache_stack:
-                cache_entry = self._cached_models[key]
-                if not self._is_evictable_by_make_room(cache_entry):
-                    continue
-                cached_model = cache_entry.cached_model
-                evictable_bytes += cached_model.total_bytes()
-                if cached_model.get_cpu_state_dict() is not None:
-                    # A device-resident entry that also holds a cache-owned CPU copy (`keep_ram_copy_of_weights`)
-                    # gives up both on eviction, and on this shared-memory device both are host pages.
-                    evictable_bytes += cached_model.cur_vram_bytes()
+            evictable_bytes = self._evictable_host_bytes_for_ceiling()
             reclaimable = self._get_reclaimable_allocator_bytes()
             if (
                 not reclaimable
