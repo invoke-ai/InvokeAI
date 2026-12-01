@@ -7,7 +7,7 @@ import torch
 import invokeai.backend.model_manager.load.model_loaders.lora as lora_loader_module
 import invokeai.backend.patches.layers.lora_layer_base as lora_layer_base
 from invokeai.backend.model_manager.load.model_loaders.lora import LoRALoader
-from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
 from invokeai.backend.patches.layers.dora_layer import DoRALayer, FactorizedDoRALayer
 from invokeai.backend.patches.layers.loha_layer import LoHALayer
 from invokeai.backend.patches.layers.lokr_layer import LoKRLayer
@@ -30,11 +30,11 @@ def test_loader_keeps_the_magnitudes_of_weight_decomposed_lokr_and_loha_layers(t
     monkeypatch.setattr(lora_loader_module, "load_file", lambda *_args, **_kwargs: state_dict)
     loader = LoRALoader.__new__(LoRALoader)
     loader._logger = MagicMock(spec=Logger)
-    loader._model_base = BaseModelType.StableDiffusion1
     loader._torch_dtype = torch.float32
     config = SimpleNamespace(
         path=tmp_path / "factorized-dora.safetensors",
         name="factorized-dora",
+        type=ModelType.LoRA,
         base=BaseModelType.StableDiffusion1,
         format=ModelFormat.LyCORIS,
     )
@@ -63,11 +63,11 @@ def test_a_peft_magnitude_vector_on_a_lokr_is_not_mapped_for_sd1_and_sdxl(tmp_pa
     monkeypatch.setattr(lora_layer_base.logger, "warning", warning)
     loader = LoRALoader.__new__(LoRALoader)
     loader._logger = MagicMock(spec=Logger)
-    loader._model_base = BaseModelType.StableDiffusion1
     loader._torch_dtype = torch.float32
     config = SimpleNamespace(
         path=tmp_path / "peft-lokr.safetensors",
         name="peft-lokr",
+        type=ModelType.LoRA,
         base=BaseModelType.StableDiffusion1,
         format=ModelFormat.LyCORIS,
     )
