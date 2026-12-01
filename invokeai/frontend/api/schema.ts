@@ -21814,6 +21814,10 @@ export type components = {
         /**
          * Multiply Image Channel
          * @description Scale a specific color channel of an image.
+         *
+         *     LAB channels are computed from sRGB in floating point with a D50 white point. A/B are signed (0 is neutral), so
+         *     scaling moves colors toward or away from neutral. Inverting maps L* to 100 - L* and a*\/b* to -1 - value. LAB
+         *     results can differ slightly from versions before 1.2.4, which rounded LAB values to 8 bits before converting back.
          */
         ImageChannelMultiplyInvocation: {
             /**
@@ -21876,6 +21880,10 @@ export type components = {
         /**
          * Offset Image Channel
          * @description Add or subtract a value from a specific color channel of an image.
+         *
+         *     LAB channels are computed from sRGB in floating point with a D50 white point. The Luminosity offset is in 0..255
+         *     units across the full L* range, and A/B offsets are in signed a*\/b* units (0 is neutral). LAB results can differ
+         *     slightly from versions before 1.2.4, which rounded LAB values to 8 bits before converting back.
          */
         ImageChannelOffsetInvocation: {
             /**

@@ -54041,7 +54041,7 @@
         "category": "image",
         "class": "invocation",
         "classification": "stable",
-        "description": "Scale a specific color channel of an image.",
+        "description": "Scale a specific color channel of an image.\n\nLAB channels are computed from sRGB in floating point with a D50 white point. A/B are signed (0 is neutral), so\nscaling moves colors toward or away from neutral. Inverting maps L* to 100 - L* and a*/b* to -1 - value. LAB\nresults can differ slightly from versions before 1.2.4, which rounded LAB values to 8 bits before converting back.",
         "node_pack": "invokeai",
         "properties": {
           "board": {
@@ -54200,7 +54200,7 @@
         ],
         "title": "Multiply Image Channel",
         "type": "object",
-        "version": "1.2.3",
+        "version": "1.2.4",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
@@ -54209,7 +54209,7 @@
         "category": "image",
         "class": "invocation",
         "classification": "stable",
-        "description": "Add or subtract a value from a specific color channel of an image.",
+        "description": "Add or subtract a value from a specific color channel of an image.\n\nLAB channels are computed from sRGB in floating point with a D50 white point. The Luminosity offset is in 0..255\nunits across the full L* range, and A/B offsets are in signed a*/b* units (0 is neutral). LAB results can differ\nslightly from versions before 1.2.4, which rounded LAB values to 8 bits before converting back.",
         "node_pack": "invokeai",
         "properties": {
           "board": {
@@ -54357,7 +54357,7 @@
         ],
         "title": "Offset Image Channel",
         "type": "object",
-        "version": "1.2.3",
+        "version": "1.2.4",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
