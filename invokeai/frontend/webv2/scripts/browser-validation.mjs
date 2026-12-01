@@ -27,6 +27,38 @@ const installMediaFailures = () => {
   );
 };
 
+/**
+ * Chromium reports a fetch cancelled by the page's own AbortSignal as `net::ERR_ABORTED`, but drops one cut off by a
+ * navigation or page close without any event. Recording who called `abort()` lets an unexpected cancellation name its
+ * cause. The listener is added before the fetch's own, so the report is sent before the request is cancelled.
+ */
+const installFetchAbortTrace = () => {
+  const fetch = window.fetch;
+  window.fetch = function (input, init) {
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    if (!signal || signal.aborted) {
+      return fetch.apply(this, arguments);
+    }
+    const url = new URL(input instanceof Request ? input.url : String(input), location.href).href;
+    const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+    const onAbort = () => {
+      void window
+        .__recordBrowserFetchAbort({
+          method,
+          reason: String(signal.reason),
+          stack: new Error('abort').stack,
+          visibility: document.visibilityState,
+          url,
+        })
+        .catch(() => {});
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    const response = fetch.apply(this, arguments);
+    void response.finally(() => signal.removeEventListener('abort', onAbort)).catch(() => {});
+    return response;
+  };
+};
+
 /** Strict nominal-journey diagnostics; expected failures are scenario-local predicates. */
 export const observeBrowserDiagnostics = async (page, { expected = () => false, onError = () => {} } = {}) => {
   const errors = [];
@@ -64,6 +96,21 @@ export const observeBrowserDiagnostics = async (page, { expected = () => false, 
     record({ kind: 'media', url, message: `Image failed to decode: ${url}` })
   );
   await page.addInitScript?.(installMediaFailures);
+  // Abort records and failures pair in either arrival order; each record explains one failed request.
+  const unmatchedAborts = [];
+  const unexplainedFailures = [];
+  const isSameRequest = (abort, event) => abort.url === event.url && abort.method === event.method;
+  // Waived failures never claim their records; keep only recent ones so a long workload stays bounded.
+  const keepRecent = (list, item) => list.push(item) > 100 && list.shift();
+  await page.exposeBinding?.('__recordBrowserFetchAbort', (_source, abort) => {
+    const index = unexplainedFailures.findIndex((event) => isSameRequest(abort, event));
+    if (index === -1) {
+      keepRecent(unmatchedAborts, abort);
+    } else {
+      unexplainedFailures.splice(index, 1)[0].abort = abort;
+    }
+  });
+  await page.addInitScript?.(installFetchAbortTrace);
   page.on('pageerror', (error) => record({ kind: 'pageerror', message: error.stack ?? error.message }));
   page.on('console', (message) => {
     if (message.type() !== 'error') {
@@ -110,7 +157,14 @@ export const observeBrowserDiagnostics = async (page, { expected = () => false, 
       method: request.method?.(),
       message: request.failure()?.errorText,
       responseStatus: responseStatuses.get(request),
+      pageClosed: page.isClosed?.(),
     };
+    const abortIndex = unmatchedAborts.findIndex((abort) => isSameRequest(abort, event));
+    if (abortIndex !== -1) {
+      event.abort = unmatchedAborts.splice(abortIndex, 1)[0];
+    } else if (/(?:ERR_ABORTED|NS_BINDING_ABORTED|cancelled)/i.test(event.message ?? '')) {
+      keepRecent(unexplainedFailures, event);
+    }
     if (
       !retiredGalleryReads.has(request) ||
       !isExpectedGalleryProjectSwitchAbort(event, { origin: new URL(page.url()).origin })

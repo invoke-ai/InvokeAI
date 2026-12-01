@@ -112,6 +112,42 @@ test('nominal diagnostics attribute only the mock socket 404 and reject failed m
   await assert.rejects(() => diagnostics.assertHealthy(), /decode failed/);
 });
 
+test('an in-page abort names its caller on the request it cancelled, whichever report arrives first', async () => {
+  const page = new EventEmitter();
+  let recordAbort;
+  page.exposeBinding = (name, callback) => {
+    if (name === '__recordBrowserFetchAbort') {
+      recordAbort = (abort) => callback({}, abort);
+    }
+  };
+  page.isClosed = () => false;
+  const diagnostics = await observeBrowserDiagnostics(page);
+  const failed = (url, method, errorText = 'net::ERR_ABORTED') => ({
+    url: () => url,
+    method: () => method,
+    failure: () => ({ errorText }),
+  });
+  const hold = 'http://localhost/api/v1/intermediates/holds/lease';
+  const abort = (url, method, stack) => ({ method, reason: 'AbortError', stack, url, visibility: 'visible' });
+
+  recordAbort(abort(hold, 'PUT', 'before'));
+  recordAbort(abort(hold, 'DELETE', 'other method'));
+  page.emit('requestfailed', failed(hold, 'PUT'));
+  page.emit('requestfailed', failed(hold, 'PUT'));
+  recordAbort(abort(hold, 'PUT', 'after'));
+  page.emit('requestfailed', failed('http://localhost/assets/app.js', 'GET', 'net::ERR_CONNECTION_REFUSED'));
+  recordAbort(abort('http://localhost/assets/app.js', 'GET', 'unrelated'));
+
+  assert.deepEqual(
+    diagnostics.errors.map((event) => [event.method, event.pageClosed, event.abort?.stack]),
+    [
+      ['PUT', false, 'before'],
+      ['PUT', false, 'after'],
+      ['GET', false, undefined],
+    ]
+  );
+});
+
 test('retirement checks detect induced retained portals and sustained growth while allowing a stable plateau', () => {
   assertRetirement([{ portals: 0 }, { portals: 0 }], { portals: 0 });
   assert.throws(() => assertRetirement([{ portals: 0 }, { portals: 1 }], { portals: 0 }), /Retained portals/);
