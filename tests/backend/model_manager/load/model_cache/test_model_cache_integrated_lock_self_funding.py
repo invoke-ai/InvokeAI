@@ -1,14 +1,16 @@
-"""Locking an integrated-CUDA model whose weights already own bytes in the shared pool.
+"""Integrated-CUDA lock admission charges an entry's full bytes-left-to-move, even without a RAM copy.
 
-With no RAM copy, moving the model's weights onto the device frees the CPU copies behind the
-move (see `_load_state_dict_with_jit_device_conversion`): the pool's net demand for the whole
-move is the single largest module in flight, not the model's whole byte count. Asking the full
-figure evicts idle neighbours the move never needed, partial-loads a model that fits, and the
-minimum-weight admission can refuse one that fits.
+A no-RAM-copy entry may own its CPU tensors or merely view them: many loads leave parameters as
+views of the safetensors file mapping (single-file loads with `assign=True`, `from_pretrained` at
+the stored dtype). Dropping a mapped view returns nothing to the pool - untouched pages were never
+resident and touched ones are clean page cache the host sample already counts as available - so
+the host figure falls by the device bytes as they land, and the demand is the whole move. Torch
+cannot tell a mapped storage from an owned one, so the cache charges every no-RAM-copy entry the
+full amount rather than crediting a class it cannot identify.
 """
 
 import logging
-from contextlib import ExitStack
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -20,11 +22,6 @@ from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_w
 )
 from invokeai.backend.model_manager.load.model_cache.model_cache import MB, ModelCache
 from invokeai.backend.util.devices import TorchDevice
-from tests.backend.model_manager.load.model_cache.cached_model.utils import DummyModule
-
-# The tests drive real device tensors through the real move code, so they need a CUDA device; on
-# driver-less boxes the cache itself cannot be constructed.
-pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="Requires CUDA.")
 
 
 @pytest.fixture
@@ -34,16 +31,21 @@ def mock_logger():
     return logger
 
 
-def _patch_integrated_cuda():
-    return (
+@contextmanager
+def _integrated_cuda():
+    """The integrated-CUDA classification and device-property stubs, so a driver-less lane runs."""
+    patches = (
         patch("invokeai.backend.util.devices.device_is_integrated", return_value=True),
         patch(
-            "invokeai.backend.model_manager.load.model_cache.model_cache.device_is_integrated_cuda", return_value=True
+            "invokeai.backend.model_manager.load.model_cache.model_cache.device_is_integrated_cuda",
+            return_value=True,
         ),
         patch("torch.version.hip", None),
         patch.object(torch.cuda, "get_device_properties", return_value=SimpleNamespace(total_memory=8 * 2**30)),
         patch.object(TorchDevice, "cuda_mem_get_info", classmethod(lambda cls, device: (7 * 2**30, 8 * 2**30))),
     )
+    with patches[0], patches[1], patches[2], patches[3], patches[4]:
+        yield
 
 
 def _make_cache(logger: MagicMock) -> ModelCache:
@@ -66,8 +68,7 @@ def _linear(n: int) -> torch.nn.Linear:
 
 class _HeavyLeaf(torch.nn.Module):
     """A module `apply_custom_layers_to_model` does not patch: its raw parameter is a required
-    (never-streamed) weight the cache must move onto the device. Each leaf is one module, so the
-    required weights are not a single in-flight module by themselves."""
+    (never-streamed) weight the cache must move onto the compute device."""
 
     def __init__(self, n: int) -> None:
         super().__init__()
@@ -77,167 +78,109 @@ class _HeavyLeaf(torch.nn.Module):
         return x + self.weight
 
 
-def _largest_module_bytes(cached: CachedModelWithPartialLoad) -> int:
-    state_dict = cached.model.state_dict()
-    return max(
-        sum(
-            cached._state_dict_bytes[key]
-            for key in module_keys
-            if state_dict[key].device.type != cached.compute_device.type
+def test_integrated_cuda_lock_of_mapped_weights_never_oversells_the_shared_pool(mock_logger: MagicMock):
+    """File-mapped weights free nothing when they move, so the lock must charge the full move.
+
+    The host sample falls by the device bytes as they land (mapped pages are not owned RAM), so
+    the budget handed to the move must stay within what the sample reported: an inflated budget
+    lands more device bytes than the pool can cover and turns the move into a device OOM.
+    """
+    with _integrated_cuda():
+        model = torch.nn.Sequential(
+            _linear(1024),  # ~4.2MB of float32 weights
+            _linear(512),  # ~1.0MB
         )
-        for module_keys in cached._state_dict_keys_by_module_prefix.values()
-    )
-
-
-def test_integrated_cuda_lock_of_self_funding_model_does_not_evict_idle_neighbour_or_partial_loads(
-    mock_logger: MagicMock,
-):
-    """205MB room, a 256MB model built on the CPU (no RAM copy): the move self-funds, so a smaller
-    idle entry must stay and the model must lock fully (the reviewer's first simulation)."""
-    cache = _make_cache(mock_logger)
-    try:
-        with _entered(_patch_integrated_cuda()):
-            model = torch.nn.Sequential(
-                _linear(5792),  # ~134MB of float32 weights
-                _linear(8192),  # ~268MB: the largest single module
-                _linear(4096),  # ~67MB
-                _linear(64),  # negligible
-            )
+        cache = _make_cache(mock_logger)
+        try:
             cache.put("m", model)
-            cache.put("idle", DummyModule())
             entry = cache._cached_models["m"]
-            idle = cache._cached_models["idle"]
-            idle.awaiting_first_use = False
             cached = entry.cached_model
             assert isinstance(cached, CachedModelWithPartialLoad)
             assert cached.get_cpu_state_dict() is None
             total = cached.total_bytes()
-            largest = _largest_module_bytes(cached)
-            assert largest < total
+            largest = 1024 * 1024 * 4 + 1024 * 4  # the ~4.2MB first module's weights + bias
 
-            # Shared-pool free, above one module in flight but below the model's full byte count.
-            vram_available = largest + 2 * MB
-            assert vram_available < total
-            cache._get_vram_available = MagicMock(return_value=vram_available)  # type: ignore[method-assign]
-            move = MagicMock(return_value=(total, False))
-            cache._move_model_to_vram = move  # type: ignore[method-assign]
+            # Free above one in-flight module but below the whole move: a mapped move repays nothing
+            # behind itself, so any budget above what the sample reports can land more than the pool
+            # can cover.
+            state = {"free": int(4.5 * MB)}
+            assert largest <= state["free"] < total
+            # Every sample reads the live figure the move-spy writes down to, so a decision made on a
+            # stale (pre-fall) sample cannot quietly pass.
+            cache._get_vram_available = MagicMock(side_effect=lambda *_args, **_kwargs: state["free"])  # type: ignore[method-assign]
+
+            def mapped_move(_entry, budget, _max_bytes=None):
+                landed = min(budget, total - cached.cur_vram_bytes())
+                state["free"] -= landed
+                cached._cur_vram_bytes = (cached._cur_vram_bytes or 0) + landed
+                return landed, False
+
+            cache._move_model_to_vram = MagicMock(side_effect=mapped_move)  # type: ignore[method-assign]
             cache._release_allocator_blocks_for_reserve = MagicMock()  # type: ignore[method-assign]
 
             assert cache.lock(entry, None)
 
-            assert "idle" in cache._cached_models, "a self-funding lock evicted an idle neighbour it did not need"
-            move.assert_called_once()
-            budget = move.call_args.args[1]
-            assert budget >= total, f"move budget {budget} partial-loads a model the shared pool can hold"
+            assert state["free"] >= 0, f"the move oversold the shared pool by {-state['free']} bytes"
             cache.unlock(entry)
-    finally:
-        cache.shutdown()
+        finally:
+            cache.shutdown()
 
 
-def test_integrated_cuda_lock_does_not_refuse_a_fitting_model_via_minimum_required_weights(
-    mock_logger: MagicMock,
-):
-    """The minimum-weight admission must count the CPU bytes the move frees behind it: a model
-    whose weights all must run, larger than free memory but self-funding, still locks (the
-    reviewer's second simulation, the `_minimum_required_vram_bytes` variant)."""
-    cache = _make_cache(mock_logger)
-    try:
-        with _entered(_patch_integrated_cuda()):
-            model = torch.nn.Sequential(
-                _HeavyLeaf(8192),  # ~268MB required weight: the largest single module
-                _HeavyLeaf(5792),  # ~134MB required weight
-                _HeavyLeaf(4096),  # ~67MB required weight
-            )
+def test_integrated_cuda_lock_of_owned_weights_is_charged_the_full_size_too(mock_logger: MagicMock):
+    """Owned (RAM-allocated, not mapped) weights would self-fund the move, but torch exposes no way
+    to tell a mapped storage from an owned one, so crediting them would silently misprice every
+    mapped load. The conservative contract charges every no-RAM-copy entry alike: the eviction ask
+    is the full bytes-left-to-move and the move budget never exceeds the sampled availability."""
+    with _integrated_cuda():
+        model = torch.nn.Sequential(
+            _linear(1024),  # ~4.2MB, freshly allocated (owned) float32 weights
+            _linear(512),
+        )
+        cache = _make_cache(mock_logger)
+        try:
             cache.put("m", model)
             entry = cache._cached_models["m"]
             cached = entry.cached_model
-            assert isinstance(cached, CachedModelWithPartialLoad)
             total = cached.total_bytes()
-            largest = _largest_module_bytes(cached)
 
-            vram_available = largest + 2 * MB
-            assert vram_available < total
-            cache._get_vram_available = MagicMock(return_value=vram_available)  # type: ignore[method-assign]
-            move = MagicMock(return_value=(total, False))
-            cache._move_model_to_vram = move  # type: ignore[method-assign]
-            cache._release_allocator_blocks_for_reserve = MagicMock()  # type: ignore[method-assign]
-
-            assert cache.lock(entry, None)
-            move.assert_called_once()
-            budget = move.call_args.args[1]
-            assert budget >= total
-            cache.unlock(entry)
-    finally:
-        cache.shutdown()
-
-
-def test_integrated_cuda_lock_does_not_inflate_the_move_budget_when_one_module_does_not_fit(
-    mock_logger: MagicMock,
-):
-    """The credit buys a move only if the pool can hold its single in-flight module outright: with no
-    evictable neighbour and free memory below the largest module, the budget must stay at the
-    measured availability (pre-fix) so the move selects nothing and degrades gracefully instead of
-    OOMing (or hanging on WDDM) mid-transfer."""
-    cache = _make_cache(mock_logger)
-    try:
-        with _entered(_patch_integrated_cuda()):
-            model = torch.nn.Sequential(
-                _linear(5792),  # ~134MB of float32 weights
-                _linear(8192),  # ~268MB: the largest single module
-                _linear(4096),  # ~67MB
-            )
-            cache.put("m", model)
-            entry = cache._cached_models["m"]
-            cached = entry.cached_model
-            assert isinstance(cached, CachedModelWithPartialLoad)
-            largest = _largest_module_bytes(cached)
-
-            # Nothing else in the cache to evict: the sweep cannot meet even the in-flight-peak ask.
-            vram_available = 0
-            cache._get_vram_available = MagicMock(return_value=vram_available)  # type: ignore[method-assign]
+            free = 1 * MB
+            cache._get_vram_available = MagicMock(return_value=free)  # type: ignore[method-assign]
+            offload = MagicMock(return_value=0)
+            cache._offload_unlocked_models = offload  # type: ignore[method-assign]
             move = MagicMock(return_value=(0, False))
             cache._move_model_to_vram = move  # type: ignore[method-assign]
             cache._release_allocator_blocks_for_reserve = MagicMock()  # type: ignore[method-assign]
 
             assert cache.lock(entry, None)
 
-            move.assert_called_once()
-            budget = move.call_args.args[1]
-            assert budget <= vram_available + MB, (
-                f"move budget {budget / MB:.0f}MB inflates a pool with {vram_available / MB:.0f}MB free "
-                f"below its largest module ({largest / MB:.0f}MB)"
-            )
+            assert offload.call_args.args[0] == total, "the eviction ask was reduced below the model's full size"
+            # The integrated move budget carries no +MB tracking slack (unlike the dedicated-device
+            # branch), so the conservative budget is exactly the sampled availability.
+            assert move.call_args.args[1] == free, "the move budget is not the sampled availability exactly"
             cache.unlock(entry)
-    finally:
-        cache.shutdown()
+        finally:
+            cache.shutdown()
 
 
-def test_integrated_cuda_lock_still_refuses_when_the_required_module_itself_does_not_fit(
-    mock_logger: MagicMock,
-):
-    """The minimum-weight admission must not credit when free memory is below the largest module:
-    a required module bigger than the free pool OOMs the move regardless of what the rest of the
-    model self-funds, so the uncapped figure must refuse."""
-    cache = _make_cache(mock_logger)
-    try:
-        with _entered(_patch_integrated_cuda()):
-            model = torch.nn.Sequential(
-                _HeavyLeaf(5792),  # ~134MB required weight: the largest single module
-                _linear(4096),  # ~67MB, streamable
-                _linear(4096),  # ~67MB, streamable
-                _linear(4096),  # ~67MB, streamable
-            )
+def test_integrated_cuda_lock_refuses_when_required_weights_exceed_the_free_pool(mock_logger: MagicMock):
+    """Weights that must be on the compute device and do not fit in what the pool has free are
+    refused before anything moves, whatever the entry's storage class could fund."""
+    with _integrated_cuda():
+        model = torch.nn.Sequential(
+            _HeavyLeaf(1024),  # ~4.2MB required weight
+            _HeavyLeaf(512),  # ~1.0MB required weight
+            _linear(512),  # ~1.0MB, streamable
+        )
+        cache = _make_cache(mock_logger)
+        try:
             cache.put("m", model)
             entry = cache._cached_models["m"]
             cached = entry.cached_model
             total = cached.total_bytes()
-            largest = _largest_module_bytes(cached)
-            # Free memory: below the largest module, above the required one's share alone minus
-            # what the buggy credit adds; the model as a whole would otherwise fit the credit.
-            vram_available = 100 * MB
-            assert largest > vram_available
-            assert largest < total
-            cache._get_vram_available = MagicMock(return_value=vram_available)  # type: ignore[method-assign]
+
+            free = int(4.5 * MB)
+            assert free < total
+            cache._get_vram_available = MagicMock(return_value=free)  # type: ignore[method-assign]
             move = MagicMock(return_value=(0, False))
             cache._move_model_to_vram = move  # type: ignore[method-assign]
 
@@ -245,13 +188,5 @@ def test_integrated_cuda_lock_still_refuses_when_the_required_module_itself_does
                 cache.lock(entry, None)
             move.assert_not_called()
             assert "m" in cache._cached_models
-    finally:
-        cache.shutdown()
-
-
-def _entered(patches):
-    """Enter every patch of the `_patch_integrated_cuda` tuple as one context."""
-    stack = ExitStack()
-    for p in patches:
-        stack.enter_context(p)
-    return stack
+        finally:
+            cache.shutdown()
