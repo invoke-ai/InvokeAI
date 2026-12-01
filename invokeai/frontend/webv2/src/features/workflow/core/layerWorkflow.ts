@@ -11,6 +11,7 @@ import type {
 import { compileProjectGraph, getProjectGraphReadiness, type WorkflowSeedAssignment } from './buildGraph';
 import { getResolvedWorkflowEdgesIndexed } from './connectors';
 import { createWorkflowGraphIndex } from './graphIndex';
+import { getNodeInputTemplate, getNodeInputTemplates } from './inputTemplates';
 import { formatWorkflowReadinessReason } from './readinessIssues';
 import { isInvocationNode } from './types';
 
@@ -135,9 +136,7 @@ export const getLayerWorkflowInputs = (
       continue;
     }
 
-    for (const field of sortInputFields(
-      Object.values({ ...template.inputs, ...candidate.data.dynamicInputTemplates })
-    )) {
+    for (const field of sortInputFields(getNodeInputTemplates(candidate, template))) {
       if (!isSingleImageField(field) || connectedInputs.has(`${candidate.id}:${field.name}`)) {
         continue;
       }
@@ -238,8 +237,7 @@ export const buildLayerWorkflowGraph = (options: BuildLayerWorkflowGraphOptions)
     (candidate): candidate is WorkflowInvocationNode => candidate.id === input.nodeId && isInvocationNode(candidate)
   );
   const inputTemplate = inputNode
-    ? (inputNode.data.dynamicInputTemplates?.[input.fieldName] ??
-      templates[inputNode.data.type]?.inputs[input.fieldName])
+    ? getNodeInputTemplate(inputNode, templates[inputNode.data.type], input.fieldName)
     : undefined;
 
   if (!inputNode || !inputTemplate) {
