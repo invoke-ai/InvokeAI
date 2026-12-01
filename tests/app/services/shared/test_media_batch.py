@@ -3,6 +3,7 @@
 Each test runs for both media kinds: the outcome rules are one contract (`media_batch`), whichever store is behind it.
 """
 
+import os
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -11,6 +12,8 @@ from typing import Optional, Union
 
 import pytest
 from PIL import Image
+from sqlalchemy import event
+from sqlalchemy.engine import Connection, ExecutionContext
 
 from invokeai.app.services.image_files.image_files_disk import DiskImageFileStorage
 from invokeai.app.services.image_moves.image_moves_default import ImageMoveService
@@ -18,6 +21,7 @@ from invokeai.app.services.image_records.image_records_common import ImageCatego
 from invokeai.app.services.images.images_default import ImageService
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.shared import media_batch
+from invokeai.app.services.shared.database.errors import LockTimeoutError
 from invokeai.app.services.shared.media_batch import MediaBatchOutcome
 from invokeai.app.services.urls.urls_default import LocalUrlService
 from invokeai.app.services.video_files.video_files_disk import DiskVideoFileStorage
@@ -30,12 +34,13 @@ class Media:
 
     service: Union[ImageService, VideoService]
     records: object
-    files: object
+    files: Union[DiskImageFileStorage, DiskVideoFileStorage]
     seed: Callable[[str, Optional[str]], None]
+    seed_record: Callable[[str], None]
     starred: Callable[[str], bool]
     exists: Callable[[str], bool]
     paths: Callable[[str], list[Path]]
-    staging_dirs: Callable[[], list[Path]]
+    journals: Callable[[], list[Path]]
 
 
 def _image_media(invoker: Invoker, tmp_path: Path) -> Media:
@@ -46,7 +51,7 @@ def _image_media(invoker: Invoker, tmp_path: Path) -> Media:
     services.images.start(invoker)
     records = services.image_records
 
-    def seed(name: str, board_id: Optional[str]) -> None:
+    def seed_record(name: str) -> None:
         records.save(
             image_name=name,
             image_origin=ResourceOrigin.INTERNAL,
@@ -55,6 +60,9 @@ def _image_media(invoker: Invoker, tmp_path: Path) -> Media:
             height=8,
             has_workflow=False,
         )
+
+    def seed(name: str, board_id: Optional[str]) -> None:
+        seed_record(name)
         files.save(image=Image.new("RGB", (8, 8)), image_name=name)
         if board_id is not None:
             services.board_image_records.add_image_to_board(board_id=board_id, image_name=name)
@@ -64,10 +72,11 @@ def _image_media(invoker: Invoker, tmp_path: Path) -> Media:
         records=records,
         files=files,
         seed=seed,
+        seed_record=seed_record,
         starred=lambda name: records.get(name).starred,
         exists=records.exists,
         paths=lambda name: [files.get_path(name), files.get_path(name, thumbnail=True)],
-        staging_dirs=lambda: list(files.image_root.glob(".delete_*")),
+        journals=lambda: list(files.image_root.glob(".delete_*")),
     )
 
 
@@ -81,7 +90,7 @@ def _video_media(invoker: Invoker, tmp_path: Path) -> Media:
     services.videos.start(invoker)
     records = services.video_records
 
-    def seed(name: str, board_id: Optional[str]) -> None:
+    def seed_record(name: str) -> None:
         records.save(
             video_name=name,
             video_origin=ResourceOrigin.INTERNAL,
@@ -92,6 +101,9 @@ def _video_media(invoker: Invoker, tmp_path: Path) -> Media:
             fps=8.0,
             has_workflow=False,
         )
+
+    def seed(name: str, board_id: Optional[str]) -> None:
+        seed_record(name)
         for path in (files.get_path(name), files.get_path(name, thumbnail=True)):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"\x00" * 16)
@@ -103,10 +115,11 @@ def _video_media(invoker: Invoker, tmp_path: Path) -> Media:
         records=records,
         files=files,
         seed=seed,
+        seed_record=seed_record,
         starred=lambda name: records.get(name).starred,
         exists=records.exists,
         paths=lambda name: [files.get_path(name), files.get_path(name, thumbnail=True)],
-        staging_dirs=lambda: list(root.glob(".delete_*")),
+        journals=lambda: list(root.glob(".delete_*")),
     )
 
 
@@ -209,7 +222,7 @@ class TestDeleteMany:
         )
         assert _gone(media, "on-board") and _gone(media, "loose")
         assert deleted == ["on-board", "loose"]
-        assert media.staging_dirs() == []
+        assert media.journals() == []
 
     def test_a_name_without_a_record_is_vanished(self, media: Media):
         media.seed("kept", None)
@@ -228,30 +241,16 @@ class TestDeleteMany:
         assert outcome == MediaBatchOutcome(done=["a", "b"], vanished=[], failed=[], affected_boards=["none"])
         assert deleted == ["a", "b"]
 
-    def test_files_that_cannot_be_staged_keep_their_record_and_the_rest_are_deleted(
-        self, media: Media, monkeypatch: pytest.MonkeyPatch
-    ):
-        for name in ("first", "stuck", "last"):
-            media.seed(name, None)
-        deleted = _record_deletions(media)
-        real_replace = Path.replace
+    def test_an_invalid_file_path_keeps_its_record_and_the_rest_are_deleted(self, media: Media):
+        invalid = "invalid/name"
+        media.seed_record(invalid)
+        media.seed("ok", None)
 
-        def replace(path: Path, target: Path) -> Path:
-            if path.name.startswith("stuck"):
-                raise OSError("device busy")
-            return real_replace(path, target)
+        outcome = media.service.delete_many([invalid, "ok"])
 
-        monkeypatch.setattr(Path, "replace", replace)
-
-        outcome = media.service.delete_many(["first", "stuck", "last"])
-
-        assert outcome == MediaBatchOutcome(
-            done=["first", "last"], vanished=[], failed=["stuck"], affected_boards=["none"]
-        )
-        assert _intact(media, "stuck")
-        assert _gone(media, "first") and _gone(media, "last")
-        assert deleted == ["first", "last"]
-        assert media.staging_dirs() == []
+        assert outcome == MediaBatchOutcome(done=["ok"], vanished=[], failed=[invalid], affected_boards=["none"])
+        assert media.exists(invalid)
+        assert _gone(media, "ok")
 
     def test_an_unreadable_record_is_failed_and_left_alone(self, media: Media, monkeypatch: pytest.MonkeyPatch):
         media.seed("unreadable", None)
@@ -270,56 +269,90 @@ class TestDeleteMany:
         assert outcome == MediaBatchOutcome(done=["ok"], vanished=[], failed=["unreadable"], affected_boards=["none"])
         assert _intact(media, "unreadable")
 
-    def test_a_failed_record_transaction_restores_its_unit_and_later_units_still_run(
-        self, media: Media, monkeypatch: pytest.MonkeyPatch
+    def test_a_failed_record_transaction_leaves_live_files_in_place_and_later_units_still_run(
+        self, media: Media, mock_invoker: Invoker, monkeypatch: pytest.MonkeyPatch
     ):
         monkeypatch.setattr(media_batch, "DELETE_UNIT_SIZE", 2)
         for name in ("a", "b", "c"):
             media.seed(name, None)
         deleted = _record_deletions(media)
-        real_delete_many = media.records.delete_many  # type: ignore[attr-defined]
+        files_at_delete: list[bool] = []
 
-        def delete_many(names: list[str]) -> None:
-            if "a" in names:
-                raise RuntimeError("database is locked")
+        def fail_first_delete(
+            conn: Connection,
+            cursor: object,
+            statement: str,
+            parameters: object,
+            context: ExecutionContext,
+            executemany: bool,
+        ) -> None:
+            if context.isdelete and not files_at_delete:
+                # Raise after the SQL DELETE so the real transaction rolls back its changes.
+                files_at_delete.append(all(path.is_file() for name in ("a", "b") for path in media.paths(name)))
+                raise LockTimeoutError("failed before commit")
+
+        engine = mock_invoker.services.database.engine
+        event.listen(engine, "after_cursor_execute", fail_first_delete)
+        try:
+            outcome = media.service.delete_many(["a", "b", "c"])
+        finally:
+            event.remove(engine, "after_cursor_execute", fail_first_delete)
+
+        assert outcome == MediaBatchOutcome(done=["c"], vanished=[], failed=["a", "b"], affected_boards=["none"])
+        assert files_at_delete == [True]
+        assert _intact(media, "a") and _intact(media, "b")
+        assert _gone(media, "c")
+        assert deleted == ["c"]
+        assert media.journals() == []
+
+    def test_an_unacknowledged_record_commit_keeps_the_journal_for_recovery(
+        self, media: Media, mock_invoker: Invoker, monkeypatch: pytest.MonkeyPatch
+    ):
+        media.seed("a", None)
+        records = media.records
+        real_delete_many = records.delete_many  # type: ignore[attr-defined]
+
+        def delete_then_disconnect(names: list[str]) -> None:
             real_delete_many(names)
+            raise ConnectionError("connection lost during commit")
 
-        monkeypatch.setattr(media.records, "delete_many", delete_many)
+        monkeypatch.setattr(records, "delete_many", delete_then_disconnect)
+
+        outcome = media.service.delete_many(["a"])
+
+        assert outcome == MediaBatchOutcome(done=[], vanished=[], failed=["a"], affected_boards=[])
+        assert not media.exists("a") and all(path.is_file() for path in media.paths("a"))
+        assert len(media.journals()) == 1
+
+        media.files.start(mock_invoker)
+
+        assert _gone(media, "a")
+        assert media.journals() == []
+
+    def test_a_failed_journal_write_preserves_the_unit_and_later_units_still_run(
+        self, media: Media, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(media_batch, "DELETE_UNIT_SIZE", 2)
+        for name in ("a", "b", "c"):
+            media.seed(name, None)
+        real_fsync = os.fsync
+        failed = False
+
+        def fail_first_fsync(fd: int) -> None:
+            nonlocal failed
+            if not failed:
+                failed = True
+                raise OSError("journal I/O error")
+            real_fsync(fd)
+
+        monkeypatch.setattr(os, "fsync", fail_first_fsync)
 
         outcome = media.service.delete_many(["a", "b", "c"])
 
         assert outcome == MediaBatchOutcome(done=["c"], vanished=[], failed=["a", "b"], affected_boards=["none"])
         assert _intact(media, "a") and _intact(media, "b")
         assert _gone(media, "c")
-        assert deleted == ["c"]
-        assert media.staging_dirs() == []
-
-    def test_a_failed_restore_does_not_stop_the_others(self, media: Media, monkeypatch: pytest.MonkeyPatch):
-        media.seed("a", None)
-        media.seed("b", None)
-
-        def delete_many(names: list[str]) -> None:
-            raise RuntimeError("database is locked")
-
-        monkeypatch.setattr(media.records, "delete_many", delete_many)
-        real_rollback = media.files.rollback_delete  # type: ignore[attr-defined]
-        calls: list[object] = []
-
-        def rollback(token: object) -> None:
-            calls.append(token)
-            if len(calls) == 1:
-                raise OSError("device busy")
-            real_rollback(token)
-
-        monkeypatch.setattr(media.files, "rollback_delete", rollback)
-
-        outcome = media.service.delete_many(["a", "b"])
-
-        assert outcome == MediaBatchOutcome(done=[], vanished=[], failed=["a", "b"], affected_boards=[])
-        assert _intact(media, "b")
-        # "a" keeps its record, and its staged files stay in their staging directory for startup recovery.
-        assert media.exists("a")
-        assert len(media.staging_dirs()) == 1
+        assert media.journals() == []
 
     def test_a_record_another_process_deleted_after_the_read_is_done_with_its_board(
         self, media: Media, board_id: str, monkeypatch: pytest.MonkeyPatch
@@ -339,20 +372,34 @@ class TestDeleteMany:
 
         assert outcome == MediaBatchOutcome(done=["raced"], vanished=[], failed=[], affected_boards=[board_id])
         assert _gone(media, "raced")
-        assert media.staging_dirs() == []
+        assert media.journals() == []
 
-    def test_a_purge_failure_still_reports_the_deleted_record_done(self, media: Media, monkeypatch: pytest.MonkeyPatch):
-        media.seed("a", None)
+    def test_a_purge_failure_reports_done_and_leaves_a_journal_for_recovery(
+        self, media: Media, mock_invoker: Invoker, monkeypatch: pytest.MonkeyPatch
+    ):
+        media.seed("stuck", None)
+        media.seed("ok", None)
+        stuck = set(media.paths("stuck"))
+        real_unlink = Path.unlink
 
-        def commit_delete(token: object) -> None:
-            raise OSError("staging directory busy")
+        def unlink(path: Path, missing_ok: bool = False) -> None:
+            if path in stuck:
+                raise PermissionError("file in use")
+            real_unlink(path, missing_ok=missing_ok)
 
-        monkeypatch.setattr(media.files, "commit_delete", commit_delete)
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "unlink", unlink)
+            outcome = media.service.delete_many(["stuck", "ok"])
 
-        outcome = media.service.delete_many(["a"])
+        assert outcome == MediaBatchOutcome(done=["stuck", "ok"], vanished=[], failed=[], affected_boards=["none"])
+        assert not media.exists("stuck") and all(path.is_file() for path in stuck)
+        assert _gone(media, "ok")
+        assert len(media.journals()) == 1
 
-        assert outcome == MediaBatchOutcome(done=["a"], vanished=[], failed=[], affected_boards=["none"])
-        assert not media.exists("a")
+        media.files.start(mock_invoker)
+
+        assert _gone(media, "stuck")
+        assert media.journals() == []
 
     def test_a_raising_deletion_listener_changes_nothing_else(self, media: Media, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setattr(media_batch, "DELETE_UNIT_SIZE", 2)
@@ -376,23 +423,32 @@ class TestDeleteMany:
     def test_each_unit_holds_the_deletion_lock_and_releases_it_before_the_next(
         self, media: Media, mock_invoker: Invoker, monkeypatch: pytest.MonkeyPatch
     ):
-        monkeypatch.setattr(media_batch, "DELETE_UNIT_SIZE", 2)
-        for name in ("a", "b", "c"):
+        names = [f"item-{index}" for index in range(17)]
+        for name in names:
             media.seed(name, None)
         lock = _install_probed_lock(media, mock_invoker)
-        free_while_staging: list[bool] = []
-        real_stage = media.files.stage_delete  # type: ignore[attr-defined]
+        journal_sizes: list[int] = []
+        lock_free_checks: list[bool] = []
+        real_begin = media.files.begin_delete
+        real_commit = media.files.commit_delete
 
-        def stage_delete(*args: object, **kwargs: object) -> object:
-            free_while_staging.append(lock.free_for_another_thread())
-            return real_stage(*args, **kwargs)
+        def begin_delete(entries: list[tuple[str, str]]) -> object:
+            journal_sizes.append(len(entries))
+            lock_free_checks.append(lock.free_for_another_thread())
+            return real_begin(entries)
 
-        monkeypatch.setattr(media.files, "stage_delete", stage_delete)
+        def commit_delete(token: object) -> None:
+            lock_free_checks.append(lock.free_for_another_thread())
+            real_commit(token)
 
-        outcome = media.service.delete_many(["a", "b", "c"])
+        monkeypatch.setattr(media.files, "begin_delete", begin_delete)
+        monkeypatch.setattr(media.files, "commit_delete", commit_delete)
 
-        assert outcome.done == ["a", "b", "c"]
-        assert free_while_staging == [False, False, False]
+        outcome = media.service.delete_many(names)
+
+        assert outcome.done == names
+        assert journal_sizes == [16, 1]
+        assert lock_free_checks == [False, False, False, False]
         # One full release per unit, each leaving the lock free for another thread.
         assert lock.free_after_each_release == [True, True]
 

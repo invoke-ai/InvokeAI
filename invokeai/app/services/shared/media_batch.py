@@ -7,12 +7,14 @@ Every batch here follows the same outcome rules:
 - A name with no record when the service reaches it is ``vanished``: a skip, never an error.
 - No per-name problem raises; it is classified instead.
 
-Batch delete stages files before deleting records, so a record never outlives its files and a failed record delete
-restores them. It works in units of ``DELETE_UNIT_SIZE`` names, each under the kind's deletion lock and in one record
-transaction, so a huge batch neither holds the lock for minutes nor needs one unbounded transaction:
+Batch delete writes one durable purge journal per unit of ``DELETE_UNIT_SIZE`` names. Each unit holds the kind's
+deletion lock across the journal, one record transaction, and the purge. Files stay in place until the records
+are gone:
 
-- A name whose record or files cannot be read or staged is ``failed``; its record and files stay untouched.
-- A failed record transaction restores the unit's files and fails the unit's staged names; later units still run.
+- A name whose record or file paths cannot be read is ``failed``; its record and files stay untouched.
+- A failed journal write or record transaction fails the unit's prepared names; later units still run.
+- When a record transaction may have committed despite an error, startup recovery resolves its journal.
+- A failed purge leaves the unit's journal for startup recovery. Its names are ``done`` because their records are gone.
 - A name another process deleted after this batch read it is ``done``: the postcondition holds, and its board is
   reported as read before the delete.
 """
@@ -22,7 +24,11 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Any, Optional
 
-DELETE_UNIT_SIZE = 100
+from invokeai.app.services.shared.database.errors import IntegrityViolation, TransientDatabaseError
+
+# Image saves and subfolder moves share the delete lock. Bound the work they can wait behind while amortizing
+# the cost of a durable journal and a record transaction.
+DELETE_UNIT_SIZE = 16
 
 
 @dataclass(frozen=True)
@@ -32,8 +38,8 @@ class MediaBatchOutcome:
     vanished: list[str]
     """No record when the service reached the name."""
     failed: list[str]
-    """The record is still there and the operation did not complete: a delete left record and files in place; an
-    update may already have been written before a later step failed."""
+    """The operation could not confirm success. A delete leaves files in place for surviving records or for
+    recovery. An update may already have been written before a later step failed."""
     affected_boards: list[str]
     """The board of each done name, ``"none"`` for uncategorized, each listed once."""
 
@@ -63,23 +69,23 @@ def update_by_names(
 
 
 @dataclass(frozen=True)
-class StagedDeleteAdapter:
+class BatchDeleteAdapter:
     """One media kind's stores, as `delete_by_names` uses them."""
 
     kind: str
     not_found: type[Exception]
     lock: Callable[[], AbstractContextManager[Any]]
     read: Callable[[str], tuple[str, Optional[str]]]
-    """The name's subfolder and board id; raises ``not_found`` when it has no record."""
-    stage: Callable[[str, str], object]
+    """Reads the name's subfolder and board id and validates its file paths; raises ``not_found`` for no record."""
+    begin: Callable[[list[tuple[str, str]]], object]
     delete_records: Callable[[list[str]], None]
-    rollback: Callable[[object], None]
+    abandon: Callable[[object], None]
     commit: Callable[[object], None]
     notify_deleted: Callable[[str], None]
     log_error: Callable[[str], None]
 
 
-def delete_by_names(names: Iterable[str], adapter: StagedDeleteAdapter) -> MediaBatchOutcome:
+def delete_by_names(names: Iterable[str], adapter: BatchDeleteAdapter) -> MediaBatchOutcome:
     """Delete each name's record and files, unit by unit (see the module docstring)."""
     unique = list(dict.fromkeys(names))
     status: dict[str, str] = {}
@@ -96,8 +102,8 @@ def delete_by_names(names: Iterable[str], adapter: StagedDeleteAdapter) -> Media
     )
 
 
-def _delete_unit(unit: list[str], adapter: StagedDeleteAdapter, status: dict[str, str], boards: dict[str, str]) -> None:
-    staged: list[tuple[str, object]] = []
+def _delete_unit(unit: list[str], adapter: BatchDeleteAdapter, status: dict[str, str], boards: dict[str, str]) -> None:
+    entries: list[tuple[str, str]] = []
     for name in unit:
         try:
             subfolder, board_id = adapter.read(name)
@@ -106,39 +112,40 @@ def _delete_unit(unit: list[str], adapter: StagedDeleteAdapter, status: dict[str
             continue
         except Exception as error:
             status[name] = "failed"
-            adapter.log_error(f"Failed to read {adapter.kind} record {name}; keeping it: {error}")
+            adapter.log_error(f"Failed to prepare {adapter.kind} {name} for deletion; keeping it: {error}")
             continue
-        try:
-            token = adapter.stage(name, subfolder)
-        except Exception as error:
-            status[name] = "failed"
-            adapter.log_error(f"Failed to delete {adapter.kind} file {name}; keeping record: {error}")
-            continue
-        staged.append((name, token))
+        entries.append((name, subfolder))
         boards[name] = board_id or "none"
 
-    if not staged:
+    if not entries:
+        return
+    names = [name for name, _ in entries]
+    try:
+        token = adapter.begin(entries)
+    except Exception as error:
+        status.update(dict.fromkeys(names, "failed"))
+        adapter.log_error(f"Failed to journal {len(names)} {adapter.kind} deletions; keeping records: {error}")
         return
     try:
-        adapter.delete_records([name for name, _ in staged])
+        adapter.delete_records(names)
     except Exception as error:
-        adapter.log_error(f"Failed to delete {len(staged)} {adapter.kind} records; restoring their files: {error}")
-        for name, token in staged:
-            status[name] = "failed"
+        status.update(dict.fromkeys(names, "failed"))
+        adapter.log_error(f"Failed to delete {len(names)} {adapter.kind} records; keeping files: {error}")
+        # A lost connection can hide a successful commit. Only discard the journal after a known rollback.
+        if isinstance(error, (IntegrityViolation, TransientDatabaseError)):
             try:
-                adapter.rollback(token)
-            except Exception as rollback_error:
-                adapter.log_error(f"Failed to restore staged {adapter.kind} files for {name}: {rollback_error}")
+                adapter.abandon(token)
+            except Exception as cleanup_error:
+                adapter.log_error(f"Failed to discard the {adapter.kind} delete journal: {cleanup_error}")
         return
 
-    for name, _ in staged:
-        status[name] = "done"
-    for _, token in staged:
-        try:
-            adapter.commit(token)
-        except Exception as cleanup_error:
-            adapter.log_error(f"Failed to purge staged {adapter.kind} files: {cleanup_error}")
-    for name, _ in staged:
+    status.update(dict.fromkeys(names, "done"))
+    try:
+        adapter.commit(token)
+    except Exception as cleanup_error:
+        adapter.log_error(f"Failed to purge deleted {adapter.kind} files: {cleanup_error}")
+
+    for name in names:
         try:
             adapter.notify_deleted(name)
         except Exception as listener_error:

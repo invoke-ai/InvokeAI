@@ -1199,23 +1199,15 @@ class TestFailedSaveCleanup:
 
 
 class TestConcurrentBatchDeleteAgainstRealRecords:
-    """delete_many() stages, because its per-item contract needs a pre-flight move.
-    Two deletes racing for one image must not strand it (adversarial review, PR #9361)."""
+    """A record-first batch must still purge files restored by a competing legacy staged delete."""
 
-    def test_committing_an_empty_token_still_purges_the_files(self, wired, monkeypatch) -> None:
-        """The loser moved the files aside; the winner staged nothing and removed the record.
-
-        The winner's commit is the only thing standing between the loser's restore and a permanent
-        orphan: by the time the loser rolls back, the record is still there, so its own re-check
-        tells it to keep the files it just put back.
-        """
+    def test_batch_purges_files_restored_before_the_record_delete(self, wired, monkeypatch) -> None:
         svc, records, storage = wired
         invoker = svc._ImageService__invoker  # type: ignore
         _seed_record(records, "img.png", is_intermediate=False)
         _save_image_file(storage, "img.png")
         invoker.services.board_image_records.get_board_for_image.return_value = None
 
-        # The competing request wins the race to the files, so this delete stages an empty token.
         competing = storage.stage_delete("img.png", "")
         real_delete_many = records.delete_many
 

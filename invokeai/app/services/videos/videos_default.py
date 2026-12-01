@@ -19,8 +19,8 @@ from invokeai.app.services.shared.intermediate_delete import (
     delete_journaled_intermediates,
 )
 from invokeai.app.services.shared.media_batch import (
+    BatchDeleteAdapter,
     MediaBatchOutcome,
-    StagedDeleteAdapter,
     delete_by_names,
     update_by_names,
 )
@@ -443,18 +443,20 @@ class VideoService(VideoServiceABC):
         def read(name: str) -> tuple[str, Optional[str]]:
             # Board first: a record deleted between the two reads is then vanished, never reported off its board.
             board_id = boards.get_board_for_video(name)
-            return records.get(name).video_subfolder, board_id
+            subfolder = records.get(name).video_subfolder
+            files.validate_delete_paths(name, subfolder)
+            return subfolder, board_id
 
         return delete_by_names(
             video_names,
-            StagedDeleteAdapter(
+            BatchDeleteAdapter(
                 kind="video",
                 not_found=VideoRecordNotFoundException,
                 lock=lambda: self._delete_lock,
                 read=read,
-                stage=lambda name, subfolder: files.stage_delete(name, video_subfolder=subfolder),
+                begin=files.begin_delete,
                 delete_records=records.delete_many,
-                rollback=files.rollback_delete,
+                abandon=files.abandon_delete,
                 commit=files.commit_delete,
                 notify_deleted=self._on_deleted,
                 log_error=self.__invoker.services.logger.error,

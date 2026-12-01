@@ -32,8 +32,8 @@ from invokeai.app.services.shared.intermediate_delete import (
     delete_journaled_intermediates,
 )
 from invokeai.app.services.shared.media_batch import (
+    BatchDeleteAdapter,
     MediaBatchOutcome,
-    StagedDeleteAdapter,
     delete_by_names,
     update_by_names,
 )
@@ -588,20 +588,21 @@ class ImageService(ImageServiceABC):
         def read(name: str) -> tuple[str, Optional[str]]:
             # Board first: a record deleted between the two reads is then vanished, never reported off its board.
             board_id = boards.get_board_for_image(name)
-            return records.get(name).image_subfolder, board_id
+            subfolder = records.get(name).image_subfolder
+            files.validate_delete_paths(name, subfolder)
+            return subfolder, board_id
 
-        # The mutation lock spans each unit's record reads through its purges and rollbacks, so a subfolder move
-        # cannot relocate files between a record read and its stage or commit.
+        # A subfolder move cannot relocate files between the record reads and the purge.
         return delete_by_names(
             image_names,
-            StagedDeleteAdapter(
+            BatchDeleteAdapter(
                 kind="image",
                 not_found=ImageRecordNotFoundException,
                 lock=self._image_mutation_lock,
                 read=read,
-                stage=lambda name, subfolder: files.stage_delete(name, image_subfolder=subfolder),
+                begin=files.begin_delete,
                 delete_records=records.delete_many,
-                rollback=files.rollback_delete,
+                abandon=files.abandon_delete,
                 commit=files.commit_delete,
                 notify_deleted=self.notify_deleted,
                 log_error=self.__invoker.services.logger.error,

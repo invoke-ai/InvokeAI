@@ -1490,9 +1490,8 @@ def test_completed_nested_child_keeps_media_while_its_root_is_active(
     assert completed.progress.deleted_images == completed.progress.deleted_videos == 1
 
 
-@pytest.mark.parametrize("bulk", [False, True])
 def test_video_cleanup_cannot_purge_files_during_staged_deletion(
-    invoker: Invoker, service: IntermediatesService, monkeypatch: pytest.MonkeyPatch, bulk: bool
+    invoker: Invoker, service: IntermediatesService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from concurrent.futures import ThreadPoolExecutor, TimeoutError
     from threading import Event
@@ -1516,18 +1515,12 @@ def test_video_cleanup_cannot_purge_files_during_staged_deletion(
 
     monkeypatch.setattr(Path, "replace", pause_thumbnail_move)
 
-    def delete_video():
-        if bulk:
-            assert invoker.services.videos.delete_many(["racy.mp4"]).done == ["racy.mp4"]
-        else:
-            invoker.services.videos.delete("racy.mp4")
-
     def cleanup():
         cleanup_started.set()
         return _run(service, ALICE, _owner("alice"))[1]
 
     with ThreadPoolExecutor(max_workers=2) as executor:
-        deletion = executor.submit(delete_video)
+        deletion = executor.submit(invoker.services.videos.delete, "racy.mp4")
         try:
             assert staging_paused.wait(10)
             clearing = executor.submit(cleanup)

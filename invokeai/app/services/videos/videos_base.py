@@ -167,7 +167,7 @@ class VideoServiceABC(ABC):
 
     @abstractmethod
     def delete_many(self, video_names: list[str]) -> MediaBatchOutcome:
-        """Deletes these videos' records and files in staged units, classifying every name (see `media_batch`)."""
+        """Deletes these videos' records and files in journaled units, classifying every name (see `media_batch`)."""
         pass
 
     @abstractmethod

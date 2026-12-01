@@ -184,7 +184,7 @@ class ImageServiceABC(ABC):
 
     @abstractmethod
     def delete_many(self, image_names: list[str]) -> MediaBatchOutcome:
-        """Deletes these images' records and files in staged units, classifying every name (see `media_batch`)."""
+        """Deletes these images' records and files in journaled units, classifying every name (see `media_batch`)."""
         pass
 
     @abstractmethod
