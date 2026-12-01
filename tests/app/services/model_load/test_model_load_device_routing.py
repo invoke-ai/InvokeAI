@@ -182,7 +182,9 @@ def test_path_load_host_estimate_skips_subdirectories_without_weights(
     root_weights.write_bytes(b"\x00" * 1024)
     onnx_dir = model_dir / "onnx"
     onnx_dir.mkdir()
-    (onnx_dir / "decoder_model.onnx").write_bytes(b"\x00" * (10 * gib))
+    # Sparse: only st_size matters to the walk; allocating 10GiB of bytes would OOM a CI worker.
+    with (onnx_dir / "decoder_model.onnx").open("wb") as onnx_file:
+        onnx_file.truncate(10 * gib)
 
     cache = ModelCache(
         execution_device_working_mem_gb=1,
