@@ -380,6 +380,8 @@ class ModelLoadService(ModelLoadServiceBase):
         model_path: Path,
         loader: Optional[Callable[[Path], AnyModel]] = None,
         part_of: Optional[tuple[str, str]] = None,
+        *,
+        estimate_host_bytes: Callable[[Path], int] | None = None,
     ) -> LoadedModelWithoutConfig:
         # Resolve the calling thread's cache once so the whole load uses a single device's cache.
         ram_cache = self.ram_cache
@@ -450,12 +452,8 @@ class ModelLoadService(ModelLoadServiceBase):
             # would evict idle models that the smaller built model never needed room for (and
             # would still evict when construction then fails), so cap eviction stays in put(),
             # sized by the model that was actually built.
-            # The estimate charges the whole file even to loaders that read only part of it (for
-            # example, a LoRA loader that selects its tensors from a larger checkpoint). That
-            # over-estimate is accepted as conservative: it only risks refusing an integrated-CUDA
-            # load early, never over-committing host memory.
             if ram_cache.host_admission_applies():
-                path_bytes = _estimate_path_size(model_path)
+                path_bytes = (estimate_host_bytes or _estimate_path_size)(model_path)
                 require_ram_headroom(
                     ram_cache.make_room(0, host_bytes_needed=path_bytes),
                     path_bytes,

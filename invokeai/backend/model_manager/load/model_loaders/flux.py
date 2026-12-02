@@ -104,7 +104,7 @@ from invokeai.backend.quantization.bnb_import import bnb_unavailable_message, re
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
     Fp8ScaledLayer,
-    admit_mxfp8_scale_decode,
+    admit_fp8_scale_extraction,
     attach_fp8_scales,
     can_stay_quantized,
     cast_state_dict,
@@ -858,7 +858,7 @@ class T5EncoderSingleFileLoader(ModelLoader):
             **extract_comfy_quant_hints(sd),
             **parse_quantization_metadata(read_safetensors_metadata(model_path, self._logger)),
         }
-        admit_mxfp8_scale_decode(sd, layer_hints, self._ram_cache.make_room)
+        admit_fp8_scale_extraction(sd, layer_hints, self._ram_cache.make_room)
         # Pops every scale and the `scaled_fp8` marker, so what is left loads into a model that knows no fp8.
         fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
 
@@ -1032,7 +1032,7 @@ class FluxCheckpointModel(ModelLoader):
         fp8_layers: dict[str, Fp8ScaledLayer] = {}
         if not int8_markers:
             layer_hints = {**extract_comfy_quant_hints(sd), **header_hints}
-            admit_mxfp8_scale_decode(sd, layer_hints, self._ram_cache.make_room)
+            admit_fp8_scale_extraction(sd, layer_hints, self._ram_cache.make_room)
             fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
 
         # The `match` above admits only the transformer, so that is the submodel the cast will be
@@ -1227,20 +1227,9 @@ class FluxDiffusersModel(GenericDiffusersLoader):
 
         # We force bfloat16 for FLUX models. This is required for correct inference.
         dtype = self._decision(config, submodel_type).dtype
-        try:
-            result: AnyModel = load_class.from_pretrained(
-                model_path,
-                torch_dtype=dtype,
-                variant=variant,
-                local_files_only=True,
-            )
-        except OSError as e:
-            if variant and "no file named" in str(
-                e
-            ):  # try without the variant, just in case user's preferences changed
-                result = load_class.from_pretrained(model_path, torch_dtype=dtype, local_files_only=True)
-            else:
-                raise e
+        result = self._load_pretrained_variant(
+            load_class, model_path, variant, torch_dtype=dtype, local_files_only=True
+        )
 
         result = self._apply_fp8_layerwise_casting(result, config, submodel_type)
         return result
@@ -1277,26 +1266,9 @@ class Flux2DiffusersModel(GenericDiffusersLoader):
         # from diffusers Flux2Transformer2DModel.
         dtype = self._decision(config, submodel_type).dtype
         with SilenceWarnings():
-            try:
-                result: AnyModel = load_class.from_pretrained(
-                    model_path,
-                    torch_dtype=dtype,
-                    variant=variant,
-                    local_files_only=True,
-                    low_cpu_mem_usage=False,
-                )
-            except OSError as e:
-                if variant and "no file named" in str(
-                    e
-                ):  # try without the variant, just in case user's preferences changed
-                    result = load_class.from_pretrained(
-                        model_path,
-                        torch_dtype=dtype,
-                        local_files_only=True,
-                        low_cpu_mem_usage=False,
-                    )
-                else:
-                    raise e
+            result = self._load_pretrained_variant(
+                load_class, model_path, variant, torch_dtype=dtype, local_files_only=True, low_cpu_mem_usage=False
+            )
 
         # For Klein models without guidance_embeds, zero out the guidance_embedder weights
         # that were randomly initialized by diffusers. This prevents noise from affecting
@@ -1460,7 +1432,7 @@ class Flux2CheckpointModel(ModelLoader):
                 renamed: hints for name, hints in layer_hints.items() for renamed in (flux2_modules.get(name) or [name])
             }
 
-            admit_mxfp8_scale_decode(converted_sd, layer_hints, self._ram_cache.make_room)
+            admit_fp8_scale_extraction(converted_sd, layer_hints, self._ram_cache.make_room)
             fp8_layers = extract_fp8_scaled_layers(converted_sd, layer_hints=layer_hints)
 
             if not keep_fp8:

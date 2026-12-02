@@ -31,7 +31,11 @@ from invokeai.backend.model_manager.configs.wan_t5_encoder import WanT5Encoder_G
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
-from invokeai.backend.model_manager.model_on_disk import safetensors_meta_state_dict
+from invokeai.backend.model_manager.model_on_disk import (
+    read_safetensors_header,
+    safetensors_meta_state_dict,
+    safetensors_payload_bytes,
+)
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
     BaseModelType,
@@ -57,10 +61,10 @@ from invokeai.backend.quantization.fp8_scaled import (
     extract_comfy_quant_hints,
     extract_fp8_scaled_layers,
     fold_transient_bytes,
+    fp8_scale_extraction_host_bytes,
     is_castable_float,
     is_scale_metadata_key,
     iter_weight_scale_pairs,
-    mxfp8_scale_decode_host_bytes,
     parse_quantization_metadata,
     read_safetensors_metadata,
     reject_undecoded_mx_scale,
@@ -125,29 +129,18 @@ class WanDiffusersModel(GenericDiffusersLoader):
         variant = repo_variant.value if repo_variant else None
         model_path = model_path / submodel_type.value
 
-        def _load_with_variant_fallback(dtype_kwarg: dict[str, torch.dtype]) -> AnyModel:
-            # Some Wan repos ship without a fp16 variant suffix on every submodel.
-            # If the requested variant isn't on disk, fall back to the default weights.
-            try:
-                return load_class.from_pretrained(
-                    model_path,
-                    **dtype_kwarg,
-                    variant=variant,
-                    local_files_only=True,
-                )
-            except OSError as e:
-                if variant and "no file named" in str(e):
-                    return load_class.from_pretrained(model_path, **dtype_kwarg, local_files_only=True)
-                raise
-
         # bfloat16 across the board: matches Diffusers WanPipeline reference and
         # avoids the fp16 instability seen in the Wan VAE.
         dtype = self._decision(config, submodel_type).dtype
         try:
-            result: AnyModel = _load_with_variant_fallback({"dtype": dtype})
+            result: AnyModel = self._load_pretrained_variant(
+                load_class, model_path, variant, dtype=dtype, local_files_only=True
+            )
         except TypeError:
             # Older diffusers releases use torch_dtype instead of dtype.
-            result = _load_with_variant_fallback({"torch_dtype": dtype})
+            result = self._load_pretrained_variant(
+                load_class, model_path, variant, torch_dtype=dtype, local_files_only=True
+            )
         _copy_tensors_left_on_the_mapping(result, dtype)
 
         # This override exists to force bfloat16, and in doing so it replaced the parent's whole
@@ -473,7 +466,7 @@ def _converted_read_bytes(
             weight_scale = side_channel[scale_keys[0]]
             scales = {name: side_channel[name] for name in scale_keys}
             stored_scales = sum(t.nbytes for t in scales.values())
-            scale_decode = mxfp8_scale_decode_host_bytes({key: tensor, **scales}, {path: hints.get(path, {})})
+            scale_decode = fp8_scale_extraction_host_bytes({key: tensor, **scales}, {path: hints.get(path, {})})
             peak = max(peak, held + tensor.nbytes + stored_scales + scale_decode)
             if keep_fp8 and survives_split_and_cast(key, tensor, model, skip_patterns, Fp8ScaledLayer(weight_scale)):
                 # Extraction normalizes the weight scale and one eligible input scalar to float32. The last
@@ -572,6 +565,16 @@ class WanCheckpointModel(ModelLoader):
 
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
     _bfloat16_safe = True
+
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        if submodel_type is SubModelType.Transformer:
+            header = read_safetensors_header(model_path)
+            selected = CheckpointPrefix.detect(header).strip(header)
+            selected = {key: entry for key, entry in selected.items() if not _is_benign_extra_key(key)}
+            return safetensors_payload_bytes(model_path, selected)
+        return super().get_size_fs(config, model_path, submodel_type)
 
     def _load_model(
         self,

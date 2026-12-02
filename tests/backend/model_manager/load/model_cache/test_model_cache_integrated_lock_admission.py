@@ -199,3 +199,20 @@ def test_integrated_cuda_lock_refuses_when_required_weights_exceed_the_free_pool
             assert "m" in cache._cached_models
         finally:
             cache.shutdown()
+
+
+def test_integrated_cuda_refuses_before_copying_non_persistent_buffers(mock_logger: MagicMock):
+    with _integrated_cuda():
+        model = torch.nn.Sequential(_linear(4))
+        model.register_buffer("scale", torch.ones(16), persistent=False)
+        cache = _make_cache(mock_logger)
+        try:
+            cache.put("m", model)
+            entry = cache._cached_models["m"]
+            with patch.object(cache, "_get_vram_available", return_value=model.scale.nbytes - 1):
+                with pytest.raises(torch.OutOfMemoryError, match="minimum required weights"):
+                    cache.lock(entry, None)
+            assert model.scale.device.type == "cpu"
+            assert cache.get("m") is entry
+        finally:
+            cache.shutdown()

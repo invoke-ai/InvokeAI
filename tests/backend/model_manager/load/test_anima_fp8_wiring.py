@@ -187,7 +187,7 @@ def test_mxfp8_decode_headroom_is_checked_before_extraction(monkeypatch, tmp_pat
     monkeypatch.setattr(loader_module.TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
     monkeypatch.setattr(loader_module.TorchDevice, "choose_anima_inference_dtype", lambda _device: torch.float32)
     monkeypatch.setattr(
-        "invokeai.backend.quantization.fp8_scaled.mxfp8_scale_decode_host_bytes", lambda _sd, _hints: 1234
+        "invokeai.backend.quantization.fp8_scaled.fp8_scale_extraction_host_bytes", lambda _sd, _hints: 1234
     )
 
     loader = object.__new__(AnimaCheckpointModel)

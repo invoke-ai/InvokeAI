@@ -859,6 +859,8 @@ class ModelsInterface(InvocationContextInterface):
         model_path: Path,
         loader: Optional[Callable[[Path], AnyModel]] = None,
         part_of: Optional[tuple[str, str]] = None,
+        *,
+        estimate_host_bytes: Callable[[Path], int] | None = None,
     ) -> LoadedModelWithoutConfig:
         """
         Load the model file located at the indicated path
@@ -872,6 +874,8 @@ class ModelsInterface(InvocationContextInterface):
             path: A model Path
             loader: A Callable that expects a Path and returns a dict[str|int, Any]
             part_of: (model key, part name) for a part of an installed model, dropped along with that model.
+            estimate_host_bytes: Optional function that estimates a custom loader's peak new host allocation from
+                the path. Called only on a cache miss when host-memory admission applies.
 
         Returns:
             A LoadedModelWithoutConfig object.
@@ -879,7 +883,7 @@ class ModelsInterface(InvocationContextInterface):
 
         self._util.signal_progress(f"Loading model {model_path.name}")
         return self._services.model_manager.load.load_model_from_path(
-            model_path=model_path, loader=loader, part_of=part_of
+            model_path=model_path, loader=loader, part_of=part_of, estimate_host_bytes=estimate_host_bytes
         )
 
     def load_remote_model(

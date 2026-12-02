@@ -22,7 +22,7 @@ from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import 
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.model_manager.util.qwen3_vl import drop_qwen3vl_visual_tower
 from invokeai.backend.quantization.fp8_scaled import (
-    admit_mxfp8_scale_decode,
+    admit_fp8_scale_extraction,
     attach_fp8_scales,
     cast_state_dict,
     dequantize_fp8_scaled,
@@ -131,18 +131,9 @@ class QwenImage21DiffusersModel(GenericDiffusersLoader):
         else:
             load_class = self.get_hf_load_class(model_path, submodel_type)
 
-        try:
-            result: AnyModel = load_class.from_pretrained(
-                model_path / submodel_type.value, torch_dtype=dtype, variant=variant, local_files_only=True
-            )
-        except OSError as e:
-            if variant and "no file named" in str(e):
-                # The user's repo-variant preference may have changed since install.
-                result = load_class.from_pretrained(
-                    model_path / submodel_type.value, torch_dtype=dtype, local_files_only=True
-                )
-            else:
-                raise
+        result = self._load_pretrained_variant(
+            load_class, model_path / submodel_type.value, variant, torch_dtype=dtype, local_files_only=True
+        )
 
         if submodel_type is SubModelType.TextEncoder:
             # Text prompts never reach the vision tower; edits load it as `VisionEncoder` and attach it while they
@@ -253,7 +244,7 @@ class QwenImage21CheckpointModel(ModelLoader):
             sd = drop_unconsumed_quantization_sidecars(sd)
         else:
             layer_hints = {**extract_comfy_quant_hints(sd), **header_layers}
-            admit_mxfp8_scale_decode(sd, layer_hints, self._ram_cache.make_room)
+            admit_fp8_scale_extraction(sd, layer_hints, self._ram_cache.make_room)
             fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
             keep_fp8 = self._keep_fp8_weights(config, SubModelType.Transformer)
 

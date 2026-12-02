@@ -123,7 +123,7 @@ def test_make_room_does_not_infer_host_headroom_from_idle_eviction(monkeypatch: 
 @pytest.mark.parametrize("attach_single_cache_budget", [False, True])
 @pytest.mark.parametrize(
     "allocator_setup",
-    ["native", "keep_ram_copy", "expandable_segments", "cuda_malloc_async"],
+    ["native", "native_split", "native_split_cpu_only", "keep_ram_copy", "expandable_segments", "cuda_malloc_async"],
 )
 def test_make_room_refuses_an_impossible_host_request_without_emptying_the_idle_cache(
     monkeypatch: pytest.MonkeyPatch,
@@ -156,8 +156,8 @@ def test_make_room_refuses_an_impossible_host_request_without_emptying_the_idle_
         # 12GB headroom + 10GB evictable < a 25GB host request: eviction cannot satisfy admission.
         host_available = [12 * GB]
         monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: host_available[0])
-        # Hardware sample pinned to zero so the ceiling check is deterministic on any box.
-        monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
+        monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device=None: 0)
+        monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device=None: 0)
         monkeypatch.setattr(
             model_cache_module, "expandable_segments_enabled", lambda: allocator_setup == "expandable_segments"
         )
@@ -175,11 +175,14 @@ def test_make_room_refuses_an_impossible_host_request_without_emptying_the_idle_
                 return EmptyCacheOutcome.RAN
 
             monkeypatch.setattr(TorchDevice, "empty_cache", classmethod(lambda _cls, **_kwargs: empty_keep_cache()))
-        if allocator_setup in ("expandable_segments", "cuda_malloc_async"):
-            # The allocator holds 13GB it is not using; the sweep's `empty_cache()` returns it to
-            # the host pool there, so 12+10+13GB covers the request.
-            monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device=None: 13 * GB)
-            monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device=None: 0)
+        if allocator_setup in ("native_split", "native_split_cpu_only", "expandable_segments", "cuda_malloc_async"):
+            # A native segment with inactive splits can be returned once its last live block goes.
+            # Expandable segments and cudaMallocAsync may likewise return unused allocator pages.
+            monkeypatch.setattr(torch.cuda, "memory_reserved", lambda device=None: 18 * GB)
+            monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device=None: 5 * GB)
+            monkeypatch.setattr(torch.cuda, "memory_stats", lambda *_: {"inactive_split_bytes.all.current": 13 * GB})
+            if allocator_setup != "native_split_cpu_only":
+                cache._cached_models["idle2"].cached_model.cur_vram_bytes = lambda: 5 * GB
 
             def empty_cache() -> EmptyCacheOutcome:
                 monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 25 * GB)
@@ -189,7 +192,7 @@ def test_make_room_refuses_an_impossible_host_request_without_emptying_the_idle_
 
         result = cache.make_room(25 * GB)
 
-        if allocator_setup == "native":
+        if allocator_setup in ("native", "native_split_cpu_only"):
             assert not result.ram_headroom_satisfied
             assert result.models_cleared == 0
             assert result.bytes_freed == 0

@@ -72,7 +72,7 @@ from invokeai.backend.model_manager.util.llamacpp_keys import (
 from invokeai.backend.quantization.fp8_scaled import (
     TRANSFORMER_KEY_PREFIXES,
     Fp8ScaledLayer,
-    admit_mxfp8_scale_decode,
+    admit_fp8_scale_extraction,
     attach_fp8_scales,
     cast_state_dict,
     dequantize_fp8_scaled,
@@ -1362,7 +1362,7 @@ class MistralEncoderCheckpointLoader(ModelLoader):
         fp8_layers: dict[str, Any] = {}
         if keep_fp8:
             layer_hints = {**extract_comfy_quant_hints(sd), **header_hints}
-            admit_mxfp8_scale_decode(sd, layer_hints, self._ram_cache.make_room)
+            admit_fp8_scale_extraction(sd, layer_hints, self._ram_cache.make_room)
             fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
 
         # Ministral 3B is a different architecture, not a smaller Mistral Small 3: YaRN RoPE and a

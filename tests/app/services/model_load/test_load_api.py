@@ -3,6 +3,7 @@ from unittest.mock import MagicMock
 
 import pytest
 import torch
+from safetensors.torch import save_file
 
 from invokeai.app.invocations.model import ModelIdentifierField
 from invokeai.app.services.invocation_services import InvocationServices
@@ -12,6 +13,7 @@ from invokeai.app.services.shared.invocation_context import (
     InvocationContextData,
     build_invocation_context,
 )
+from invokeai.backend.minimax_h3.adaln_overlay import MiniMaxH3AdaLNOverlay
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalModelCapabilities
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
 from invokeai.backend.model_manager.load.model_cache.model_cache import CacheClearResult
@@ -94,7 +96,7 @@ def test_download_and_load(mock_context: InvocationContext) -> None:
     assert loaded_model_1.model is loaded_model_2.model  # should be cached copy
 
 
-@pytest.mark.parametrize("path_kind", ["file", "directory"])
+@pytest.mark.parametrize("path_kind", ["file", "directory", "overlay"])
 def test_load_from_path_refuses_before_loader_when_host_headroom_is_insufficient(
     mock_context: InvocationContext,
     mm2_model_manager: ModelManagerServiceBase,
@@ -102,16 +104,34 @@ def test_load_from_path_refuses_before_loader_when_host_headroom_is_insufficient
     monkeypatch,
     path_kind: str,
 ) -> None:
+    estimate_host_bytes = None
     if path_kind == "file":
         model_path = tmp_path / "model.safetensors"
         model_path.write_bytes(b"weights")
         expected_size = model_path.stat().st_size
-    else:
+    elif path_kind == "directory":
         model_path = tmp_path / "nested" / "model"
         model_path.mkdir(parents=True)
         (model_path / "weights").mkdir()
         (model_path / "weights" / "part.safetensors").write_bytes(b"weights")
         expected_size = (model_path / "weights" / "part.safetensors").stat().st_size
+    else:
+        # The overlay path is a cache key. Only block 1, the final projection and the curve table
+        # in the underlying checkpoint are read; even the largest tensor in this file is skipped.
+        checkpoint = tmp_path / "h3.safetensors"
+        weights = {
+            "blocks.0.adaln_proj.linear.weight": torch.empty(128),
+            "blocks.0.adaln_proj.linear.bias": torch.empty(8),
+            "blocks.1.adaln_proj.linear.weight": torch.empty(16, dtype=torch.bfloat16),
+            "blocks.1.adaln_proj.linear.bias": torch.empty(4),
+            "final_layer.adaln_proj.linear.weight": torch.empty(8),
+            "final_layer.adaln_proj.linear.bias": torch.empty(2),
+            "adaln_t_table": torch.empty(12),
+        }
+        save_file(weights, checkpoint)
+        model_path = MiniMaxH3AdaLNOverlay.selection_path(checkpoint, 1, 49, True)
+        estimate_host_bytes = MiniMaxH3AdaLNOverlay.estimate_host_bytes
+        expected_size = 16 * 2 + (4 + 8 + 2 + 12) * 4
     loader = MagicMock(return_value={"weights": torch.ones(1)})
     make_room = MagicMock(
         return_value=CacheClearResult(
@@ -129,7 +149,7 @@ def test_load_from_path_refuses_before_loader_when_host_headroom_is_insufficient
     monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
 
     with pytest.raises(MemoryError, match="Insufficient host memory"):
-        mock_context.models.load_local_model(model_path, loader)
+        mock_context.models.load_local_model(model_path, loader, estimate_host_bytes=estimate_host_bytes)
 
     loader.assert_not_called()
     # The estimate is a host-admission request, not a cache-cap request: cap eviction stays in put().

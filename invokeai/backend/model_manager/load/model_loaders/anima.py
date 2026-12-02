@@ -26,6 +26,7 @@ from invokeai.backend.model_manager.configs.main import (
 from invokeai.backend.model_manager.load.fp8_capability import NotApplicable
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
+from invokeai.backend.model_manager.model_on_disk import read_safetensors_header, safetensors_payload_bytes
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
     BaseModelType,
@@ -35,7 +36,7 @@ from invokeai.backend.model_manager.taxonomy import (
 )
 from invokeai.backend.quantization.fp8_scaled import (
     Fp8ScaledLayer,
-    admit_mxfp8_scale_decode,
+    admit_fp8_scale_extraction,
     attach_fp8_scales,
     cast_state_dict,
     dequantize_fp8_scaled,
@@ -71,6 +72,10 @@ from invokeai.backend.util.state_dict_loading import (
 logger = InvokeAILogger.get_logger(__name__)
 
 
+def _transformer_entries(entries: dict) -> dict:
+    return filter_non_model_keys(strip_anima_bundle_prefix(entries))
+
+
 @ModelLoaderRegistry.register(base=BaseModelType.Anima, type=ModelType.Main, format=ModelFormat.Checkpoint)
 class AnimaCheckpointModel(ModelLoader):
     """Class to load Anima transformer models from single-file checkpoints.
@@ -81,6 +86,13 @@ class AnimaCheckpointModel(ModelLoader):
     """
 
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
+
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        if submodel_type is SubModelType.Transformer and model_path.suffix.lower() != ".gguf":
+            return safetensors_payload_bytes(model_path, _transformer_entries(read_safetensors_header(model_path)))
+        return super().get_size_fs(config, model_path, submodel_type)
 
     def _select_model_dtype(
         self, config: AnyModelConfig, submodel_type: Optional[SubModelType], device: torch.device
@@ -129,7 +141,7 @@ class AnimaCheckpointModel(ModelLoader):
         # buffers and exporter metadata that aren't model weights, are dropped by name before any payload is read.
         sd = load_safetensors_checkpoint(
             model_path,
-            select=lambda names: filter_non_model_keys(strip_anima_bundle_prefix(names)),
+            select=_transformer_entries,
         )
 
         # Strip the transformer-key prefix (`net.` or bundled `model.diffusion_model.`).
@@ -177,7 +189,7 @@ class AnimaCheckpointModel(ModelLoader):
                 **extract_comfy_quant_hints(sd),
                 **strip_layer_path_prefix(header_hints),
             }
-            admit_mxfp8_scale_decode(sd, layer_hints, self._ram_cache.make_room)
+            admit_fp8_scale_extraction(sd, layer_hints, self._ram_cache.make_room)
             fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
 
         # Build at the checkpoint's own depth: 28 blocks for the official release, more for the

@@ -80,13 +80,9 @@ class ErnieImageDiffusersModel(GenericDiffusersLoader):
             return result
 
         dtype = self._decision(config, submodel_type).dtype
-        try:
-            result = load_class.from_pretrained(model_path, torch_dtype=dtype, variant=variant, local_files_only=True)
-        except OSError as e:
-            if variant and "no file named" in str(e):
-                result = load_class.from_pretrained(model_path, torch_dtype=dtype, local_files_only=True)
-            else:
-                raise
+        result = self._load_pretrained_variant(
+            load_class, model_path, variant, torch_dtype=dtype, local_files_only=True
+        )
 
         return self._apply_fp8_layerwise_casting(result, config, submodel_type)
 

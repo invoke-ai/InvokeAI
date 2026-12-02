@@ -1,6 +1,7 @@
 import threading
 import weakref
 from contextlib import contextmanager
+from itertools import chain
 from typing import Iterator
 
 import torch
@@ -11,11 +12,13 @@ from invokeai.backend.model_manager.load.model_cache.tensor_aliases import (
     StorageKey,
     analyze_state_dict,
     move_shared,
+    storage_key,
 )
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import weight_streaming
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules.custom_module_mixin import (
     CustomModuleMixin,
 )
+from invokeai.backend.util.calc_tensor_size import calc_tensor_size
 from invokeai.backend.util.logging import InvokeAILogger
 
 _NF4_SERIALIZED_STATE_SUFFIX = ".quant_state.bitsandbytes__nf4"
@@ -260,21 +263,88 @@ class CachedModelWithPartialLoad:
             state_dict_keys_by_module_prefix[module_name].append(key)
         return state_dict_keys_by_module_prefix
 
-    def _move_non_persistent_buffers_to_device(self, device: torch.device):
-        """Move the non-persistent buffers to the target device. These buffers are not included in the state dict,
-        so we need to move them manually.
-        """
-        # HACK(ryand): Typically, non-persistent buffers are moved when calling module.to(device). We don't move entire
-        # modules, because we manage the devices of individual tensors using the state dict. Since non-persistent
-        # buffers are not included in the state dict, we need to handle them manually. The only way to do this is by
-        # using private torch.nn.Module attributes.
+    def _non_persistent_buffers(self) -> Iterator[tuple[torch.nn.Module, str, torch.Tensor]]:
         for module in self._model.modules():
-            for name, buffer in module.named_buffers():
-                if name in module._non_persistent_buffers_set:
-                    if buffer.device.type != device.type or (
-                        device.index is not None and buffer.device.index != device.index
-                    ):
-                        module._buffers[name] = buffer.to(device, copy=True)
+            for name in module._non_persistent_buffers_set:
+                buffer = module._buffers.get(name)
+                if buffer is not None:
+                    yield module, name, buffer
+
+    def _non_persistent_buffer_moves(self, device: torch.device) -> Iterator[tuple[torch.nn.Module, str, torch.Tensor]]:
+        for module, name, buffer in self._non_persistent_buffers():
+            if buffer.device.type != device.type or (device.index is not None and buffer.device.index != device.index):
+                yield module, name, buffer
+
+    def non_persistent_eviction_bytes(self, device: torch.device) -> tuple[int, int]:
+        """Additional shared-pool and device bytes a whole-record drop can release.
+
+        Count each backing allocation once even for differently shaped views. State-dict weights
+        and their CPU shadows are already priced separately by the cache.
+        """
+
+        def allocation(tensor: torch.Tensor) -> torch.UntypedStorage | int:
+            try:
+                return tensor.untyped_storage()
+            except (NotImplementedError, RuntimeError):
+                # Packed tensor subclasses can own their data outside the PyTorch storage API.
+                return id(tensor)
+
+        remaining: dict[torch.UntypedStorage | int, int] = {}
+        on_device: set[torch.UntypedStorage | int] = set()
+        for _, _, buffer in self._non_persistent_buffers():
+            resident = buffer.device.type == device.type and (device.index is None or buffer.device == device)
+            if not resident and buffer.device.type != "cpu":
+                continue
+            storage = allocation(buffer)
+            remaining[storage] = calc_tensor_size(buffer) if isinstance(storage, int) else storage.nbytes()
+            if resident:
+                on_device.add(storage)
+        if remaining:
+            # Read the live tensors directly. Serializing some quantized modules to a state dict
+            # allocates their metadata, which is undesirable while deciding what to evict.
+            for key, weight in chain(
+                self._model.named_parameters(remove_duplicate=False), self._model.named_buffers(remove_duplicate=False)
+            ):
+                counted = self._state_dict_bytes.get(key, 0)
+                if not counted:
+                    continue
+                live = allocation(weight)
+                if live in remaining:
+                    remaining[live] = max(0, remaining[live] - counted)
+                if self._cpu_state_dict is not None and key in self._cpu_state_dict:
+                    shadow = allocation(self._cpu_state_dict[key])
+                    if shadow != live and shadow in remaining:
+                        remaining[shadow] = max(0, remaining[shadow] - counted)
+        return sum(remaining.values()), sum(remaining[s] for s in on_device)
+
+    def non_persistent_bytes_to_load(self) -> int:
+        """Device copies outside the state dict, including the scales of FP8 layers."""
+        return sum(
+            {
+                storage_key(buffer): buffer.nbytes
+                for _, _, buffer in self._non_persistent_buffer_moves(self._compute_device)
+            }.values()
+        )
+
+    def _move_non_persistent_buffers_to_device(self, device: torch.device) -> None:
+        moved: dict[StorageKey, torch.Tensor] = {}
+        for module, name, buffer in self._non_persistent_buffer_moves(device):
+            module._buffers[name] = move_shared(buffer, device, moved)
+
+    def _required_load(self, state_dict: dict[str, torch.Tensor]) -> tuple[set[str], int]:
+        """Mandatory state-dict keys and the additional device bytes that their transfer requires."""
+        keys: set[str] = set()
+        nbytes = 0
+        for key in self._keys_in_modules_that_do_not_support_autocast:
+            off_device = self._group_off_device_keys(state_dict, key, self._compute_device)
+            if off_device:
+                nbytes += sum(self._state_dict_bytes[k] for k in off_device if k not in keys)
+                keys.update(self._aliases.get(key, (key,)))
+        return keys, nbytes
+
+    def required_weight_bytes_to_load(self) -> int:
+        _, required_bytes = self._required_load(self._model.state_dict())
+        return required_bytes
 
     def _set_autocast_enabled_in_all_modules(self, enabled: bool):
         """Set autocast_enabled flag in all modules that support device autocasting."""
@@ -491,7 +561,7 @@ class CachedModelWithPartialLoad:
 
     def full_load_to_vram(self) -> int:
         """Load all weights into VRAM."""
-        return self.partial_load_to_vram(self.total_bytes())
+        return self.partial_load_to_vram(self.total_bytes() + self.non_persistent_bytes_to_load())
 
     def full_unload_from_vram(self) -> int:
         """Unload all weights from VRAM."""
@@ -616,7 +686,7 @@ class CachedModelWithPartialLoad:
         """Load more weights into VRAM without exceeding vram_bytes_to_load.
 
         Returns:
-            The number of bytes loaded into VRAM.
+            The number of resident state-dict weight bytes added.
         """
         vram_bytes_loaded, _truncated = self.partial_load_to_vram_chunk(vram_bytes_to_load, max_bytes=None)
         return vram_bytes_loaded
@@ -632,7 +702,7 @@ class CachedModelWithPartialLoad:
         reaches exactly the state a single uncapped call would have reached.
 
         Returns:
-            (vram_bytes_loaded, truncated): `truncated` is True iff the scan stopped because
+            (resident state-dict weight bytes added, truncated): `truncated` is True iff the scan stopped because
             `max_bytes` was reached while more weights would otherwise have been selected — i.e.
             another call can make further progress toward the same `vram_bytes_to_load` budget.
         """
@@ -641,25 +711,11 @@ class CachedModelWithPartialLoad:
             # loops until settled.
             raise ValueError(f"max_bytes must be positive when set; got {max_bytes}.")
 
-        vram_bytes_loaded = 0
         truncated = False
-
         cur_state_dict = self._model.state_dict()
-
-        # Identify the keys that will be loaded into VRAM.
-        keys_to_load: set[str] = set()
-
-        # First, process the keys that *must* be loaded into VRAM. The pacing cap does not apply to
-        # these: a pass must never end with the model in a state that cannot run.
-        for key in self._keys_in_modules_that_do_not_support_autocast:
-            off_device_keys = self._group_off_device_keys(cur_state_dict, key, self._compute_device)
-            if not off_device_keys:
-                continue
-
-            vram_bytes_loaded += sum(
-                self._state_dict_bytes[group_key] for group_key in off_device_keys if group_key not in keys_to_load
-            )
-            keys_to_load.update(self._aliases.get(key, (key,)))
+        keys_to_load, required_weight_bytes = self._required_load(cur_state_dict)
+        buffer_bytes = self.non_persistent_bytes_to_load()
+        vram_bytes_loaded = required_weight_bytes + buffer_bytes
 
         if vram_bytes_loaded > vram_bytes_to_load:
             logger = InvokeAILogger.get_logger()
@@ -707,7 +763,7 @@ class CachedModelWithPartialLoad:
                 self._load_state_dict_with_device_conversion(cur_state_dict, keys_to_load, self._compute_device)
 
             if self._cur_vram_bytes is not None:
-                self._cur_vram_bytes += vram_bytes_loaded
+                self._cur_vram_bytes += vram_bytes_loaded - buffer_bytes
 
             if fully_loaded and not truncated:
                 self._set_autocast_enabled_in_all_modules(False)
@@ -716,14 +772,14 @@ class CachedModelWithPartialLoad:
                 # autocast wrappers must stay enabled so the model stays runnable either way.
                 self._set_autocast_enabled_in_all_modules(True)
 
-            # Move all non-persistent buffers to the compute device. These are a weird edge case and do not participate
-            # in the vram_bytes_loaded tracking.
+            # These buffers share the transfer budget above, but are outside the resident
+            # state-dict weights that partial_unload_from_vram can offload.
             self._move_non_persistent_buffers_to_device(self._compute_device)
 
         if keys_to_load:
             self._pins_stale = True
 
-        return vram_bytes_loaded, truncated
+        return vram_bytes_loaded - buffer_bytes, truncated
 
     @torch.no_grad()
     def partial_unload_from_vram(

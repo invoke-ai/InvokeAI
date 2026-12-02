@@ -1081,6 +1081,31 @@ def test_integrated_cuda_pressure_keeps_an_idle_ram_copy_a_live_handle_would_kee
         cache.shutdown()
 
 
+@pytest.mark.parametrize("outcome", [EmptyCacheOutcome.DEFERRED, EmptyCacheOutcome.REFUSED])
+def test_integrated_cuda_trim_credit_cannot_spend_the_same_cap_room_twice(mock_logger, outcome):
+    cache = _make_cuda_cache(mock_logger, max_vram_cache_size_gb=12.0, working_mem_gb=0)
+    try:
+        with _patch_integrated_cuda():
+            entries = [_idle_entry_with_ram_copy(cache, key, on_device=True) for key in ("first", "second")]
+            for entry in entries:
+                entry.cached_model._total_bytes = 6 * GB
+            with (
+                patch.object(model_cache_module, "_host_memory_available", return_value=30 * GB),
+                patch.object(model_cache_module, "expandable_segments_enabled", return_value=True),
+                patch.object(
+                    cache, "_get_vram_in_use", side_effect=lambda: sum(e.cached_model.cur_vram_bytes() for e in entries)
+                ),
+                patch.object(torch.cuda, "memory_reserved", return_value=12 * GB),
+                patch.object(TorchDevice, "empty_cache", return_value=outcome),
+            ):
+                assert cache._get_vram_available(None) == 0
+                cache._offload_unlocked_models(10 * GB, all_or_nothing=True)
+                assert cache._get_vram_available(None) >= 10 * GB
+                assert set(cache._cached_models) == {"first", "second"}
+    finally:
+        cache.shutdown()
+
+
 @pytest.mark.parametrize("keep_ram_copy", [False, True])
 def test_integrated_cuda_pressure_keeps_cpu_resident_entries_when_only_the_vram_cap_is_short(
     mock_logger: MagicMock, keep_ram_copy: bool
@@ -2379,5 +2404,143 @@ def test_no_keep_ram_copy_notice_on_a_discrete_card(mock_logger: MagicMock):
         with _patch_integrated(False):
             cache.put("m", DummyModule())
         assert not [m for m in _logged_messages(mock_logger) if "keep_ram_copy_of_weights" in m]
+    finally:
+        cache.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("admission", "buffer_device", "request_mib", "should_evict"),
+    [
+        ("host", "cuda:0", 3, True),
+        ("host", "cpu", 3, True),
+        ("host", "cuda:0", 6, False),
+        ("device", "cuda:0", 3, True),
+        ("device", "cpu", 3, False),
+    ],
+)
+def test_integrated_cuda_admission_counts_unique_buffers_released_by_a_whole_record(
+    mock_logger, admission, buffer_device, request_mib, should_evict
+):
+    from torch._subclasses.fake_tensor import FakeTensorMode
+
+    mib = 2**20
+    cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, keep_ram_copy=False, working_mem_gb=0)
+    try:
+        with _patch_integrated_cuda():
+            model = torch.nn.Linear(512, 512, bias=False)  # 1 MiB of CPU weights
+            cache.put("m", model, prefetch=True)
+            model = cache._cached_models["m"].cached_model.model
+            with FakeTensorMode():
+                scale = torch.empty(4 * mib, dtype=torch.uint8, device=buffer_device)
+                model.register_buffer("scale", scale, persistent=False)
+                model.register_buffer("scale_view", scale.view(-1, 2), persistent=False)
+            del model, scale
+            available = 0
+
+            def release():
+                nonlocal available
+                if "m" not in cache._cached_models:
+                    available = 4 * mib
+                return EmptyCacheOutcome.RAN
+
+            with (
+                patch.object(model_cache_module, "_host_memory_available", side_effect=lambda: available),
+                patch.object(torch.cuda, "memory_reserved", return_value=0),
+                patch.object(torch.cuda, "memory_allocated", return_value=0),
+                patch.object(TorchDevice, "empty_cache", side_effect=release),
+            ):
+                if admission == "host":
+                    result = cache.make_room(0, host_bytes_needed=request_mib * mib)
+                    assert result.ram_headroom_satisfied == should_evict
+                else:
+                    assert cache._has_offloadable_vram() == (buffer_device == "cuda:0")
+                    with patch.object(
+                        cache, "_integrated_cuda_budget_limits", side_effect=lambda *_: (10 * mib, available)
+                    ):
+                        cache._max_vram_cache_size_gb = 1.0
+                        freed = cache._offload_unlocked_models(request_mib * mib, all_or_nothing=True)
+                    assert freed == (4 * mib if should_evict else 0)
+            assert ("m" not in cache._cached_models) == should_evict
+    finally:
+        cache.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("cap_gb", "request_gb", "already_reclaimable_gb", "segment_owner", "outcome"),
+    [
+        (None, 3, 0, "idle", "loaded"),
+        (3, 3, 0, "idle", "loaded"),
+        (2, 3, 0, "idle", "kept"),
+        (None, 8, 2, "idle", "kept"),
+        (None, 3, 0, "other", "kept"),
+        (None, 3, 0, "both", "evicted-but-short"),
+    ],
+    ids=[
+        "physical",
+        "cap-fits",
+        "cap-too-small",
+        "reclaimable-already-counted",
+        "cpu-only-entry",
+        "segment-still-pinned",
+    ],
+)
+def test_integrated_full_model_lock_can_reclaim_a_native_segment(
+    mock_logger, cap_gb, request_gb, already_reclaimable_gb, segment_owner, outcome
+):
+    cache = _make_cuda_cache(mock_logger, max_vram_cache_size_gb=cap_gb, keep_ram_copy=False, working_mem_gb=0)
+    try:
+        with _patch_integrated_cuda():
+            cache.put("idle", torch.nn.Linear(1, 1), prefetch=True)
+            idle = cache._cached_models["idle"].cached_model
+            idle._is_in_vram = segment_owner != "other"
+            idle._total_bytes = GB
+            del idle
+            cache.put("target", torch.nn.Linear(1, 1))
+            target = cache._cached_models["target"]
+            target.cached_model._total_bytes = request_gb * GB
+
+            # Each owner holds a 1 GiB live block. The 3 GiB of inactive splits can return only
+            # after the last owner goes. CPU-only idle entries hold no block in this segment.
+            def live_bytes():
+                idle_live = segment_owner != "other" and "idle" in cache._cached_models
+                return (int(idle_live) + int(segment_owner != "idle")) * GB
+
+            segment_bytes = live_bytes() + 3 * GB
+            reserved = segment_bytes + already_reclaimable_gb * GB
+            host_free = GB
+
+            def release():
+                nonlocal reserved, host_free
+                if live_bytes() == 0:
+                    host_free += reserved
+                    reserved = 0
+                return EmptyCacheOutcome.RAN
+
+            with (
+                patch.object(cache, "_uses_cuda_async_pool", return_value=False),
+                patch.object(model_cache_module, "expandable_segments_enabled", return_value=False),
+                patch.object(torch.cuda, "memory_reserved", side_effect=lambda _device: reserved),
+                patch.object(torch.cuda, "memory_allocated", side_effect=lambda _device: live_bytes()),
+                patch.object(
+                    torch.cuda,
+                    "memory_stats",
+                    side_effect=lambda _device: {
+                        "inactive_split_bytes.all.current": segment_bytes - live_bytes() if live_bytes() else 0
+                    },
+                ),
+                patch.object(model_cache_module, "_host_memory_available", side_effect=lambda: host_free),
+                patch.object(TorchDevice, "empty_cache", side_effect=release),
+                patch.object(target.cached_model.model, "to") as move,
+            ):
+                if outcome == "loaded":
+                    assert cache.lock(target, None)
+                    cache.unlock(target)
+                    assert target.cached_model.is_in_vram()
+                    move.assert_called_once_with(cache.execution_device)
+                else:
+                    with pytest.raises(torch.OutOfMemoryError, match="shares memory"):
+                        cache.lock(target, None)
+                    move.assert_not_called()
+            assert ("idle" in cache._cached_models) == (outcome == "kept")
     finally:
         cache.shutdown()

@@ -118,32 +118,25 @@ def test_gguf_adaln_conversion_is_admitted_before_decode_and_concat(
         assert make_room.call_args_list[0].kwargs == {"host_bytes_needed": conversion_peak_bytes}
 
 
-def test_mxfp8_decode_headroom_is_checked_before_extraction(monkeypatch) -> None:
+def test_fp16_scale_normalization_is_admitted_before_extraction(monkeypatch) -> None:
     state_dict = to_native(tiny_flux3_model(flow_map=True))
-    monkeypatch.setattr(
-        "invokeai.backend.quantization.fp8_scaled.mxfp8_scale_decode_host_bytes", lambda _sd, _hints: 1234
-    )
+    layer = "single_blocks.0.q_proj"
+    weight = state_dict[f"{layer}.weight"].to(torch.float8_e4m3fn)
+    state_dict[f"{layer}.weight"] = weight
+    state_dict[f"{layer}.weight_scale"] = torch.ones(weight.shape[0], dtype=torch.float16)
     make_room = MagicMock(return_value=SimpleNamespace(ram_headroom_satisfied=False))
-    extracted = False
-    original_extract = flux3_loaders.extract_fp8_scaled_layers
-
-    def observe_extract(*args, **kwargs):
-        nonlocal extracted
-        extracted = True
-        return original_extract(*args, **kwargs)
-
-    monkeypatch.setattr(flux3_loaders, "extract_fp8_scaled_layers", observe_extract)
+    monkeypatch.setattr(flux3_loaders, "extract_fp8_scaled_layers", lambda *args, **kwargs: pytest.fail("extracted"))
 
     with pytest.raises(MemoryError, match="Insufficient host memory"):
         flux3_loaders.flux3_transformer_from_single_file(state_dict, torch.float32, reserve=make_room)
 
-    assert extracted is False
-    make_room.assert_called_once_with(0, host_bytes_needed=1234)
+    make_room.assert_called_once_with(0, host_bytes_needed=weight.shape[0] * 4)
 
 
-def test_uncached_flux3_loader_accepts_the_host_decode_check(monkeypatch) -> None:
+def test_uncached_flux3_loader_skips_host_estimation(monkeypatch) -> None:
     monkeypatch.setattr(
-        "invokeai.backend.quantization.fp8_scaled.mxfp8_scale_decode_host_bytes", lambda _sd, _hints: 1234
+        "invokeai.backend.quantization.fp8_scaled.fp8_scale_extraction_host_bytes",
+        lambda *_: pytest.fail("estimated a load outside the cache"),
     )
 
     model = flux3_loaders.flux3_transformer_from_single_file(to_native(tiny_flux3_model(flow_map=True)), torch.float32)

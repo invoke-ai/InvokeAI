@@ -462,12 +462,9 @@ def _usable_input_scale(scale: torch.Tensor | None) -> torch.Tensor | None:
     for input of size N` at load time -- the one malformed side-channel in this module that neither
     skipped nor explained itself.
     """
-    if scale is None:
+    if scale is None or scale.numel() != 1:
         return None
-    scale = scale.float()
-    if scale.numel() != 1:
-        return None
-    scale = scale.reshape(())
+    scale = scale.float().reshape(())
     if not torch.isfinite(scale) or scale <= 0 or scale.item() == 1.0:
         return None
     return scale
@@ -602,26 +599,34 @@ def decode_mx_block_scales(
     return torch.exp2((exponents - _E8M0_BIAS).to(torch.float32))
 
 
-def mxfp8_scale_decode_host_bytes(sd: Mapping[str, Any], layer_hints: Mapping[str, Any]) -> int:
-    """Return the extra host bytes needed while extraction expands MXFP8 scale grids.
-
-    The compact grids are already covered by the checkpoint reservation. Extraction retains each decoded
-    float32 grid and briefly materializes the largest grid's decode temporaries.
-    """
+def fp8_scale_extraction_host_bytes(sd: Mapping[str, Any], layer_hints: Mapping[str, Any]) -> int:
+    """Extra bytes for float32 weight/input scales held by extraction and the largest MX decode transient."""
     decoded_bytes = 0
     largest_grid_bytes = 0
-    for path, hints in layer_hints.items():
-        if not isinstance(hints, Mapping) or hints.get("format") != MXFP8_FORMAT:
+    # Extraction keeps the last spelling of a weight scale for each layer.
+    for weight_key, scale_key in dict(iter_weight_scale_pairs(sd)).items():
+        weight = sd[weight_key]
+        if getattr(weight, "dtype", None) not in FP8_WEIGHT_DTYPES:
             continue
-        weight = sd.get(f"{path}.weight")
-        scale = sd.get(f"{path}.weight_scale")
-        if scale is None:
-            scale = sd.get(f"{path}.scale_weight")
+        scale = sd[scale_key]
+        path = weight_key.removesuffix(".weight")
+        if any(
+            isinstance(input_scale := sd.get(path + suffix), torch.Tensor)
+            and input_scale.numel() == 1
+            and input_scale.dtype != torch.float32
+            for suffix in INPUT_SCALE_SUFFIXES
+        ):
+            decoded_bytes += torch.float32.itemsize
+        if scale.dtype not in _MX_SCALE_DTYPES:
+            if scale.dtype != torch.float32:
+                decoded_bytes += scale.numel() * torch.float32.itemsize
+            continue
+        hints = layer_hints.get(path, {})
         if (
-            getattr(weight, "dtype", None) not in FP8_WEIGHT_DTYPES
-            or getattr(scale, "dtype", None) not in _MX_SCALE_DTYPES
-            or getattr(scale, "dim", lambda: 0)() != 2
-            or getattr(weight, "dim", lambda: 0)() != 2
+            not isinstance(hints, Mapping)
+            or hints.get("format") != MXFP8_FORMAT
+            or scale.dim() != 2
+            or weight.dim() != 2
             or scale.shape[0] != weight.shape[0]
         ):
             continue
@@ -646,14 +651,15 @@ def mxfp8_scale_decode_host_bytes(sd: Mapping[str, Any], layer_hints: Mapping[st
     )
 
 
-def admit_mxfp8_scale_decode(
+def admit_fp8_scale_extraction(
     sd: Mapping[str, Any], layer_hints: Mapping[str, Any], reserve: HostMemoryReserver | None
-) -> int:
-    """Reserve the temporary host peak before extraction expands MXFP8 scale grids."""
-    host_bytes_needed = mxfp8_scale_decode_host_bytes(sd, layer_hints)
-    if reserve is not None and host_bytes_needed:
+) -> None:
+    """Reserve peak host memory before extraction normalizes scales or decodes an MXFP8 grid."""
+    if reserve is None:
+        return
+    host_bytes_needed = fp8_scale_extraction_host_bytes(sd, layer_hints)
+    if host_bytes_needed:
         require_ram_headroom(reserve(0, host_bytes_needed=host_bytes_needed), host_bytes_needed)
-    return host_bytes_needed
 
 
 def _normalize_weight_scale(scale: torch.Tensor) -> torch.Tensor:

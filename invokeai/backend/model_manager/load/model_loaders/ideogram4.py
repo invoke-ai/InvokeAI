@@ -45,7 +45,7 @@ from invokeai.backend.model_manager.util.qwen3_vl import (
 )
 from invokeai.backend.quantization.fp8_scaled import (
     Fp8ScaledLayer,
-    admit_mxfp8_scale_decode,
+    admit_fp8_scale_extraction,
     attach_fp8_scales,
     cast_state_dict,
     dequantize_fp8_scaled,
@@ -470,7 +470,7 @@ class Ideogram4CheckpointModel(ModelLoader):
                 **parse_quantization_metadata(read_safetensors_metadata(model_path, self._logger)),
             }
 
-            admit_mxfp8_scale_decode(sd, layer_hints, self._ram_cache.make_room)
+            admit_fp8_scale_extraction(sd, layer_hints, self._ram_cache.make_room)
             fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
             # Two consumers want these packed and either is enough: the fp8 matmul, which runs on
             # them directly, and FP8 Storage asked of this model. Asking only the matmul -- which is

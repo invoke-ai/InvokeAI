@@ -36,7 +36,7 @@ from invokeai.backend.model_manager.util.qwen3_vl import drop_qwen3vl_visual_tow
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
     Fp8ScaledLayer,
-    admit_mxfp8_scale_decode,
+    admit_fp8_scale_extraction,
     attach_fp8_scales,
     cast_state_dict,
     dequantize_fp8_scaled,
@@ -205,28 +205,12 @@ class QwenImageDiffusersModel(GenericDiffusersLoader):
         # We force bfloat16 for Qwen Image Edit models.
         # Use `dtype` (newer) with fallback to `torch_dtype` (older diffusers).
         dtype = self._decision(config, submodel_type).dtype
-        dtype_kwarg = {"dtype": dtype}
         try:
-            result: AnyModel = load_class.from_pretrained(
-                model_path,
-                **dtype_kwarg,
-                variant=variant,
-                local_files_only=True,
-            )
+            result = self._load_pretrained_variant(load_class, model_path, variant, dtype=dtype, local_files_only=True)
         except TypeError:
-            # Older diffusers uses torch_dtype instead of dtype
-            dtype_kwarg = {"torch_dtype": dtype}
-            result = load_class.from_pretrained(
-                model_path,
-                **dtype_kwarg,
-                variant=variant,
-                local_files_only=True,
+            result = self._load_pretrained_variant(
+                load_class, model_path, variant, torch_dtype=dtype, local_files_only=True
             )
-        except OSError as e:
-            if variant and "no file named" in str(e):
-                result = load_class.from_pretrained(model_path, **dtype_kwarg, local_files_only=True)
-            else:
-                raise e
 
         result = self._apply_fp8_layerwise_casting(result, config, submodel_type)
         return result
@@ -354,7 +338,7 @@ class QwenImageCheckpointModel(ModelLoader):
         else:
             # ComfyUI 'scaled fp8': an fp8 weight plus its `weight_scale`, named in the header or by a per-layer marker.
             layer_hints = {**extract_comfy_quant_hints(sd), **header_layers}
-            admit_mxfp8_scale_decode(sd, layer_hints, self._ram_cache.make_room)
+            admit_fp8_scale_extraction(sd, layer_hints, self._ram_cache.make_room)
             fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
             # Kept fp8 only when something uses them: the fp8 matmul, or fp8 storage the user asked of this model. For
             # storage the checkpoint's own scale is exact, where the layerwise cast of a folded weight has none.
@@ -604,7 +588,7 @@ class QwenVLEncoderCheckpointLoader(ModelLoader):
             # model's modules. Pops every scale and marker, and refuses an unparsed scale spelling beside an fp8
             # weight rather than casting it unscaled.
             layer_hints = {**extract_comfy_quant_hints(sd), **_remap_qwen_vl_checkpoint_keys(header_layers)}
-            admit_mxfp8_scale_decode(sd, layer_hints, self._ram_cache.make_room)
+            admit_fp8_scale_extraction(sd, layer_hints, self._ram_cache.make_room)
             fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
             # Text encoders have no FP8 Storage setting, so the device decides (`_storage_format`), as for the other
             # encoders: float8 where the device can hold it or multiply in it, folded into the compute dtype elsewhere.

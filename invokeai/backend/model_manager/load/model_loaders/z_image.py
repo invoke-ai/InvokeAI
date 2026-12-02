@@ -49,7 +49,7 @@ from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
     QKV_SPLIT_SIDECHANNEL_SUFFIXES,
     Fp8ScaledLayer,
-    admit_mxfp8_scale_decode,
+    admit_fp8_scale_extraction,
     attach_fp8_scales,
     cast_state_dict,
     dequantize_fp8_scaled,
@@ -285,19 +285,7 @@ class ZImageDiffusersModel(GenericDiffusersLoader):
         repo_variant = config.repo_variant if isinstance(config, Diffusers_Config_Base) else None
         variant = repo_variant.value if repo_variant else None
 
-        try:
-            result: AnyModel = load_class.from_pretrained(
-                submodel_path,
-                torch_dtype=dtype,
-                variant=variant,
-            )
-        except OSError as e:
-            if variant and "no file named" in str(
-                e
-            ):  # try without the variant, just in case user's preferences changed
-                result = load_class.from_pretrained(submodel_path, torch_dtype=dtype)
-            else:
-                raise e
+        result = self._load_pretrained_variant(load_class, submodel_path, variant, torch_dtype=dtype)
 
         result = self._apply_fp8_layerwise_casting(result, config, submodel_type)
         return result
@@ -655,7 +643,7 @@ class ZImageCheckpointModel(ModelLoader):
             # deleted those scales and cast the weight — silently producing a weight off by
             # 1/weight_scale — and had no way to tell such a checkpoint from a raw fp8 one.
             layer_hints = {**extract_comfy_quant_hints(sd), **header_hints}
-            admit_mxfp8_scale_decode(sd, layer_hints, self._ram_cache.make_room)
+            admit_fp8_scale_extraction(sd, layer_hints, self._ram_cache.make_room)
             fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
 
             # Handle memory management and dtype conversion. Casting fp8 weights here would discard
@@ -1314,7 +1302,7 @@ class Qwen3EncoderCheckpointLoader(ModelLoader):
             # Pops every scale and marker, so what is left loads into a model that knows no fp8. An unparsed scale
             # spelling beside an fp8 weight is refused here rather than cast unscaled.
             layer_hints = {**extract_comfy_quant_hints(sd), **header_layers}
-            admit_mxfp8_scale_decode(sd, layer_hints, self._ram_cache.make_room)
+            admit_fp8_scale_extraction(sd, layer_hints, self._ram_cache.make_room)
             fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
             # `lm_head` is tied to the embeddings below, which replaces whatever it was loaded with.
             fp8_layers.pop("lm_head", None)

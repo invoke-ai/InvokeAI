@@ -187,7 +187,7 @@ def test_mxfp8_decode_headroom_is_checked_before_extraction(monkeypatch: pytest.
     loader = _loader()
     loader._ram_cache.make_room = MagicMock(return_value=SimpleNamespace(ram_headroom_satisfied=False))
     monkeypatch.setattr(
-        "invokeai.backend.quantization.fp8_scaled.mxfp8_scale_decode_host_bytes", lambda _sd, _hints: 1234
+        "invokeai.backend.quantization.fp8_scaled.fp8_scale_extraction_host_bytes", lambda _sd, _hints: 1234
     )
     extracted = False
     original_extract = z_image.extract_fp8_scaled_layers

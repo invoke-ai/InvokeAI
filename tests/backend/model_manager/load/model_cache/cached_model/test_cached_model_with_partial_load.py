@@ -851,3 +851,33 @@ def test_partial_load_retry_after_failure_accounts_actual_residency(monkeypatch:
     cached_model.full_load_to_vram()
 
     assert cached_model.cur_vram_bytes() == cached_model.total_bytes()
+
+
+def test_partial_load_budgets_shared_non_persistent_buffers_before_optional_weights():
+    model = torch.nn.Sequential(torch.nn.Linear(4, 4, bias=False))
+    apply_custom_layers_to_model(model)
+    scale = torch.ones(16)
+    model.register_buffer("scale", scale, persistent=False)
+    model[0].register_buffer("scale", scale, persistent=False)
+    cached_model = CachedModelWithPartialLoad(model, torch.device("meta"))
+
+    moved, _ = cached_model.partial_load_to_vram_chunk(scale.nbytes, None)
+    assert moved == 0
+    assert model[0].weight.device.type == "cpu"
+    assert model.scale.is_meta and model.scale is model[0].scale
+
+    assert cached_model.partial_load_to_vram_chunk(model[0].weight.nbytes, None) == (model[0].weight.nbytes, False)
+    assert model[0].weight.is_meta
+
+
+def test_eviction_counts_only_buffer_storage_beyond_live_weights_and_their_shadows():
+    backing = torch.zeros(16)
+    model = torch.nn.Module()
+    model.register_parameter("weight", torch.nn.Parameter(backing[:8]))
+    model.register_buffer("extended_view", backing, persistent=False)
+    cached = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=True)
+    model.weight = torch.nn.Parameter(model.weight.to("meta"))
+    model.register_buffer("weight_alias", model.weight.detach(), persistent=False)
+
+    # The CPU view extends beyond the retained weight shadow. The device buffer aliases the live weight exactly.
+    assert cached.non_persistent_eviction_bytes(torch.device("meta")) == (backing[8:].nbytes, 0)

@@ -49,7 +49,7 @@ from invokeai.backend.model_manager.util.qwen3_vl import (
 )
 from invokeai.backend.quantization.fp8_scaled import (
     INPUT_SCALE_SUFFIXES,
-    admit_mxfp8_scale_decode,
+    admit_fp8_scale_extraction,
     attach_fp8_scales,
     cast_state_dict,
     count_fp8_weights,
@@ -434,6 +434,7 @@ def _load_qwen3vl_visual_tower(
         )
     else:
         # Whole keys were renamed, so each `.weight_scale` still sits beside its `.weight`.
+        admit_fp8_scale_extraction(sd, {}, reserve)
         fp8_layers = extract_fp8_scaled_layers(sd)
         reserve_for_load(
             reserve,
@@ -540,19 +541,7 @@ class Krea2DiffusersModel(GenericDiffusersLoader):
             te_config = _normalize_qwen3vl_rope_config(AutoConfig.from_pretrained(model_path, local_files_only=True))
             extra_kwargs["config"] = te_config
 
-        try:
-            result: AnyModel = load_class.from_pretrained(
-                model_path,
-                torch_dtype=dtype,
-                variant=variant,
-                **extra_kwargs,
-            )
-        except OSError as e:
-            if variant and "no file named" in str(e):
-                # try without the variant, just in case the user's preferences changed
-                result = load_class.from_pretrained(model_path, torch_dtype=dtype, **extra_kwargs)
-            else:
-                raise e
+        result = self._load_pretrained_variant(load_class, model_path, variant, torch_dtype=dtype, **extra_kwargs)
 
         if submodel_type is SubModelType.TextEncoder:
             # The bundled encoder is the same Qwen3-VL as the standalone one, and this is the path a
@@ -699,9 +688,7 @@ class Krea2CheckpointModel(ModelLoader):
                     )
                 layer_hints = {path_map.get(name, name): hints for name, hints in layer_hints.items()}
 
-            # MXFP8 extraction widens compact scale grids before the regular reservation below can account for
-            # them. Admit that decode peak first; the file-sized reservation already covers the compact source grids.
-            admit_mxfp8_scale_decode(sd, layer_hints, self._ram_cache.make_room)
+            admit_fp8_scale_extraction(sd, layer_hints, self._ram_cache.make_room)
             # ComfyUI 'scaled fp8' checkpoints (fp8 weight + .weight_scale, optionally .input_scale).
             fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
             keep_fp8 = self._keep_fp8_weights(config, SubModelType.Transformer)
@@ -1245,7 +1232,7 @@ class Qwen3VLEncoderCheckpointLoader(_Qwen3VLEncoderSingleFileLoader[Qwen3VLEnco
             sd = _remap_qwen3vl_singlefile_keys(sd)
             layer_hints = {qwen3vl_target_key(path): hints for path, hints in layer_hints.items()}
 
-            admit_mxfp8_scale_decode(sd, layer_hints, self._ram_cache.make_room)
+            admit_fp8_scale_extraction(sd, layer_hints, self._ram_cache.make_room)
             # ComfyUI 'scaled fp8' (fp8 weight + .weight_scale). Only the language-model linears are
             # quantized in the checkpoints seen so far.
             fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)

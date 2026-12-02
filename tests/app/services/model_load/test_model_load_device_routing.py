@@ -126,7 +126,8 @@ def test_path_load_uses_integrated_cuda_host_admission_only(
     cache._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
     # Hermetic ceiling: on a worker that ran real-CUDA tests first, allocator blocks make the request
     # plausibly satisfiable by eviction (by design) and the up-front refusal would not fire.
-    cache._get_reclaimable_allocator_bytes = lambda: 0  # type: ignore[method-assign]
+    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda _device: 0)
+    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda _device: 0)
     host_available = MagicMock(return_value=0)
     monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
     monkeypatch.setattr(model_cache_module, "_host_memory_available", host_available)

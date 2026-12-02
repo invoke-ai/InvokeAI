@@ -107,6 +107,10 @@ class _LoadedModel:
         finally:
             self._released.append(self._key)
 
+    def working_mem_for_residency(self, max_resident_bytes: int) -> int:
+        free = TorchDevice.integrated_cuda_memory_free(self.compute_device)
+        return free - max(0, max_resident_bytes - self.resident_weight_bytes)
+
     def hold_resident_bytes(self, max_resident_bytes: int) -> int:
         # The cache's trim: required weights stay behind. Its reserve for streaming is the cache's to test.
         excess = self.resident_weight_bytes - max_resident_bytes
@@ -455,13 +459,7 @@ def _drive(
     )
     if integrated_cuda:
         assert host_headroom is not None
-        cuda_allocated = 2 * GIB
-        monkeypatch.setattr(
-            TorchDevice,
-            "memory_available_to_process",
-            classmethod(lambda _cls, _device: host_headroom + cuda_allocated),
-        )
-        monkeypatch.setattr(torch.cuda, "memory_allocated", lambda _device: cuda_allocated)
+        monkeypatch.setattr(TorchDevice, "integrated_cuda_memory_free", staticmethod(lambda _device: host_headroom))
     emptied: list[str] = []
     monkeypatch.setattr(TorchDevice, "empty_cache", staticmethod(lambda: emptied.append("empty_cache")))
 
@@ -588,30 +586,40 @@ def test_a_card_just_above_the_threshold_is_left_alone(monkeypatch) -> None:
 def test_integrated_cuda_low_host_headroom_caps_residency_even_with_a_large_device_total(monkeypatch) -> None:
     """Integrated CUDA shares host RAM, so a large CUDA total must not make the pair look safe."""
     host_headroom = 14 * GIB
-    _cond, uncond, calls, _emptied = _drive(
+    cold = _Residency(device="cuda", weight_bytes=BRANCH_BYTES)
+    _cond, _uncond, calls, _emptied = _drive(
         monkeypatch,
         total_vram=128 * GIB,
+        uncond=cold,
         integrated_cuda=True,
         host_headroom=host_headroom,
     )
 
-    target = host_headroom - 3 * GIB - RESERVATION
-    assert uncond.unloaded == [(BRANCH_BYTES - target, True)]
-    assert calls[1] == ("uncond", host_headroom - target)
+    assert calls[1] == ("uncond", RESERVATION + 3 * GIB)
 
 
-def test_integrated_cuda_with_room_for_the_pair_keeps_both_resident(monkeypatch) -> None:
-    """Adequate current host headroom leaves the pair uncapped even when CUDA total is irrelevant."""
+@pytest.mark.parametrize("resident_bytes", [BRANCH_BYTES, BRANCH_BYTES - GIB])
+def test_integrated_cuda_with_room_for_the_missing_weights_keeps_the_warm_branch(monkeypatch, resident_bytes) -> None:
+    warm = _Residency(device="cuda", weight_bytes=BRANCH_BYTES, resident_weight_bytes=resident_bytes)
     _cond, uncond, calls, emptied = _drive(
         monkeypatch,
         total_vram=128 * GIB,
         integrated_cuda=True,
-        host_headroom=20 * GIB,
+        uncond=warm,
+        host_headroom=RESERVATION + 3 * GIB + GIB,
     )
 
     assert uncond.unloaded == []
     assert emptied == []
     assert calls == [("cond", RESERVATION), ("uncond", RESERVATION)]
+
+
+def test_integrated_cuda_under_pressure_trims_only_the_warm_branch_shortfall(monkeypatch) -> None:
+    _cond, uncond, calls, _emptied = _drive(
+        monkeypatch, total_vram=128 * GIB, integrated_cuda=True, host_headroom=RESERVATION + GIB
+    )
+    assert uncond.unloaded == [(2 * GIB, True)]
+    assert calls[1] == ("uncond", RESERVATION + GIB)
 
 
 def test_a_branch_already_below_the_target_is_not_touched(monkeypatch) -> None:

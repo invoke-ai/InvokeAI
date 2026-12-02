@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from functools import wraps
 from itertools import chain
 from logging import Logger
-from typing import Any, Callable, Collection, Dict, Generator, List, NamedTuple, Optional, Protocol
+from typing import Any, Callable, Collection, Dict, Generator, Iterable, List, NamedTuple, Optional, Protocol
 
 import psutil
 import torch
@@ -610,17 +610,6 @@ def cuda_device_allocation_lock(device: torch.device) -> Generator[None, None, N
             yield
     else:
         yield
-
-
-def _minimum_required_vram_bytes(cached_model: CachedModelWithPartialLoad) -> int:
-    """Return the still-off-device bytes that non-autocast modules require to run."""
-    state_dict = cached_model.model.state_dict()
-    keys_to_load: set[str] = set()
-    for key in cached_model._keys_in_modules_that_do_not_support_autocast:
-        if state_dict[key].device.type == cached_model.compute_device.type:
-            continue
-        keys_to_load.update(cached_model._aliases.get(key, (key,)))
-    return sum(cached_model._state_dict_bytes[key] for key in keys_to_load)
 
 
 # Stages of an integrated-CUDA offload, in the order `_offload_unlocked_models` walks them.
@@ -2337,6 +2326,10 @@ class ModelCache:
         model_cur_vram_bytes = cache_entry.cached_model.cur_vram_bytes()
         model_total_bytes = cache_entry.cached_model.total_bytes()
         model_vram_needed = model_total_bytes - model_cur_vram_bytes
+        buffer_bytes_needed = 0
+        if isinstance(cache_entry.cached_model, CachedModelWithPartialLoad):
+            buffer_bytes_needed = cache_entry.cached_model.non_persistent_bytes_to_load()
+            model_vram_needed += buffer_bytes_needed
 
         vram_available = self._get_vram_available(working_mem_bytes)
         self._logger.debug(
@@ -2389,7 +2382,7 @@ class ModelCache:
         if device_is_integrated_cuda(cache_entry.cached_model.compute_device) and isinstance(
             cache_entry.cached_model, CachedModelWithPartialLoad
         ):
-            required_bytes = _minimum_required_vram_bytes(cache_entry.cached_model)
+            required_bytes = cache_entry.cached_model.required_weight_bytes_to_load() + buffer_bytes_needed
             if required_bytes > max(vram_available, 0):
                 detail, advice = self._shared_memory_diagnostic(working_mem_bytes, streaming_reserve)
                 raise torch.OutOfMemoryError(
@@ -2694,9 +2687,18 @@ class ModelCache:
         return released_free
 
     def _has_offloadable_vram(self) -> bool:
-        """Whether an unlocked cache entry still has weights on the device."""
-        return any(
+        """Whether an offload or integrated whole-entry drop can release device memory."""
+        if any(
             not entry.is_locked and entry.cached_model.cur_vram_bytes() > 0 for entry in self._cached_models.values()
+        ):
+            return True
+        return device_is_integrated_cuda(self._execution_device) and any(
+            not entry.is_locked
+            and not entry.in_first_use_window
+            and not entry.live_handles
+            and isinstance(entry.cached_model, CachedModelWithPartialLoad)
+            and entry.cached_model.non_persistent_eviction_bytes(self._execution_device)[1] > 0
+            for entry in self._cached_models.values()
         )
 
     @staticmethod
@@ -2915,7 +2917,9 @@ class ModelCache:
             self._execution_device, after_pending_pins=weight_streaming.PINNED_STORAGES.host_memory_available
         )
 
-    def _integrated_cuda_budget_limits(self, working_mem_bytes: Optional[int], capped: bool) -> tuple[int, int]:
+    def _integrated_cuda_budget_limits(
+        self, working_mem_bytes: Optional[int], capped: bool, trim_credit: int = 0
+    ) -> tuple[int, int]:
         """Room under the host pool and device-only constraints, from one sample of each."""
         host, device = TorchDevice.integrated_cuda_memory_limits(
             self._execution_device, after_pending_pins=weight_streaming.PINNED_STORAGES.host_memory_available
@@ -2925,6 +2929,9 @@ class ModelCache:
             - self._working_mem_reserve(working_mem_bytes)
             - int(self._reserve_vram_gb * GB)
         )
+        # A pending allocator trim can improve the physical limits. Freeing the weights already
+        # improved the cache cap, so apply that cap after crediting the trim.
+        adjustment += trim_credit
         device += adjustment
         if capped:
             device = min(device, self._get_vram_cap_room(working_mem_bytes))
@@ -2959,6 +2966,13 @@ class ModelCache:
         return self._get_vram_cap_room(working_mem_bytes) <= self._get_vram_available(
             working_mem_bytes, honor_cap=False
         )
+
+    def _inactive_cuda_split_bytes(self) -> int:
+        """Bytes held in free blocks of partially occupied native CUDA segments."""
+        try:
+            return int(torch.cuda.memory_stats(self._execution_device).get("inactive_split_bytes.all.current", 0))
+        except RuntimeError:
+            return 0
 
     def _get_reclaimable_allocator_bytes(self) -> int:
         """Bytes the torch caching allocator holds for this device but is not using, excluding
@@ -3229,14 +3243,14 @@ class ModelCache:
         host_room, device_room = 0, sys.maxsize
         measure = self._get_vram_available if honor_cap else self._get_physical_vram_available
 
-        def measure_available() -> int:
+        def measure_available(trim_credit: int = 0) -> int:
             nonlocal host_room, device_room
             if integrated_cuda and (capped or sys.platform == "win32"):
                 # Compare both constraints from the same sample that drives the shortfall.
                 # CPU-only weights can improve only the host/commit side of this budget.
-                host_room, device_room = self._integrated_cuda_budget_limits(working_mem_bytes, capped)
+                host_room, device_room = self._integrated_cuda_budget_limits(working_mem_bytes, capped, trim_credit)
                 return min(host_room, device_room)
-            return measure(working_mem_bytes)
+            return measure(working_mem_bytes) + trim_credit
 
         self._logger.debug(
             f"Offloading unlocked models with goal of making room for {vram_bytes_required / MB:.2f}MB of VRAM."
@@ -3304,7 +3318,7 @@ class ModelCache:
 
         def shortfall() -> int:
             # We do not fully trust the count of bytes freed, so this measures again each time.
-            short = vram_bytes_required - (measure_available() + deferred_credit() + vram_bytes_refused)
+            short = vram_bytes_required - measure_available(deferred_credit() + vram_bytes_refused)
             if short <= 0 and trim_deferred_offload():
                 short = vram_bytes_required - measure_available()
             return short
@@ -3393,8 +3407,6 @@ class ModelCache:
                             f"Unloaded {cache_entry.key} from VRAM to free {(cache_entry_bytes_freed / MB):.0f} MB."
                         )
                         if empty_cache_per_offload:
-                            # An integrated device's budget is the shared host pool, not the cap: a deferred or
-                            # refused trim is still credited, unlike the dedicated-device capped-budget path.
                             outcome = TorchDevice.empty_cache()
                             if outcome is EmptyCacheOutcome.RAN:
                                 released()
@@ -3408,12 +3420,24 @@ class ModelCache:
                 # model the handle still owns. Explicit invalidation can still detach it.
                 if cache_entry.live_handles:
                     continue
-                cache_entry_bytes_freed = cache_entry.cached_model.cur_vram_bytes()
+                entry_pool_bytes, cache_entry_bytes_freed = self._integrated_eviction_bytes(cache_entry)
                 if all_or_nothing:
                     if remaining_pool_bytes is None:
-                        remaining_pool_bytes, remaining_device_bytes = self._idle_integrated_cuda_bytes()
-                    if vram_bytes_shortfall > remaining_pool_bytes or (
-                        vram_bytes_required > device_room + remaining_device_bytes
+                        remaining_pool_bytes, remaining_device_bytes = self._integrated_eviction_ceiling(
+                            entry
+                            for entry in self._cached_models.values()
+                            if not entry.is_locked and not entry.in_first_use_window and not entry.live_handles
+                        )
+                    required_device_room = vram_bytes_required - remaining_device_bytes
+                    missing = max(vram_bytes_shortfall - remaining_pool_bytes, required_device_room - device_room)
+                    # A device entry can be the last live block in a native segment. Only its
+                    # inactive splits are missing from the measured physical budget. A segment
+                    # release cannot grow the cap. The caller measures again after the drop.
+                    if missing > 0 and (
+                        remaining_device_bytes <= 0
+                        or empty_cache_per_offload
+                        or (capped and required_device_room > self._get_vram_cap_room(working_mem_bytes))
+                        or missing > self._inactive_cuda_split_bytes()
                     ):
                         break
                     if cache_entry_bytes_freed == 0 and device_room < vram_bytes_required:
@@ -3424,9 +3448,7 @@ class ModelCache:
                         continue
                     # A mapped weight may return fewer pages than its size. Recheck the next
                     # measured shortfall against only the entries we can still drop.
-                    remaining_pool_bytes -= cache_entry.cached_model.total_bytes()
-                    if has_ram_copy:
-                        remaining_pool_bytes -= cache_entry_bytes_freed
+                    remaining_pool_bytes -= entry_pool_bytes
                     remaining_device_bytes -= cache_entry_bytes_freed
                 if cache_entry_bytes_freed == 0 and device_room <= host_room:
                     # Only the cap or CUDA pool is short; a CPU-only entry cannot increase either.
@@ -3505,17 +3527,24 @@ class ModelCache:
             TorchDevice.empty_cache()
         return vram_bytes_freed
 
-    def _idle_integrated_cuda_bytes(self) -> tuple[int, int]:
-        """Maximum pool and device bytes evicting all unowned entries could return."""
+    def _integrated_eviction_bytes(self, entry: CacheRecord) -> tuple[int, int]:
+        """Upper bounds on shared-pool and device bytes released by dropping the whole entry."""
+        cached = entry.cached_model
+        device_bytes = cached.cur_vram_bytes()
+        pool_bytes = cached.total_bytes() + (device_bytes if cached.get_cpu_state_dict() is not None else 0)
+        if isinstance(cached, CachedModelWithPartialLoad):
+            buffer_pool, buffer_device = cached.non_persistent_eviction_bytes(self._execution_device)
+            pool_bytes += buffer_pool
+            device_bytes += buffer_device
+        return pool_bytes, device_bytes
+
+    def _integrated_eviction_ceiling(self, entries: Iterable[CacheRecord]) -> tuple[int, int]:
+        """Maximum pool and device bytes the caller's eligible whole-entry drops could return."""
         pool_bytes = device_bytes = 0
-        for entry in self._cached_models.values():
-            if entry.is_locked or entry.in_first_use_window or entry.live_handles:
-                continue
-            resident = entry.cached_model.cur_vram_bytes()
-            device_bytes += resident
-            pool_bytes += entry.cached_model.total_bytes()
-            if entry.cached_model.get_cpu_state_dict() is not None:
-                pool_bytes += resident
+        for entry in entries:
+            pool, device = self._integrated_eviction_bytes(entry)
+            pool_bytes += pool
+            device_bytes += device
         return pool_bytes, device_bytes
 
     def _force_trim(self, ledger: "OffloadLedger") -> bool:
@@ -3638,24 +3667,6 @@ class ModelCache:
             and not cache_entry.admission_in_flight
         )
 
-    def _evictable_host_bytes_for_ceiling(self) -> int:
-        """What dropping every entry `make_room` may evict could return to the shared host pool:
-        each entry's counted weights, plus — for a device-resident entry that also holds a
-        cache-owned CPU copy (`keep_ram_copy_of_weights`) — its device bytes too, since on this
-        shared-memory device both copies are host pages. A helper rather than an inline loop so the
-        entry references cannot outlive the estimate as frame locals: a leaked one would keep a
-        dropped model's pages mapped and understate every later host sample in the sweep."""
-        evictable_bytes = 0
-        for key in self._cache_stack:
-            cache_entry = self._cached_models[key]
-            if not self._is_evictable_by_make_room(cache_entry):
-                continue
-            cached_model = cache_entry.cached_model
-            evictable_bytes += cached_model.total_bytes()
-            if cached_model.get_cpu_state_dict() is not None:
-                evictable_bytes += cached_model.cur_vram_bytes()
-        return evictable_bytes
-
     def host_admission_applies(self) -> bool:
         """Whether this cache's host-RAM admission can act: the gate `_make_room_internal` applies, exposed so
         callers can skip host-only estimation it would discard."""
@@ -3720,23 +3731,28 @@ class ModelCache:
         # deliberately untouched.
         if check_host_memory and (self._ram_budget is None or not self._ram_budget.peer_caches(exclude=self)):
             host_available = weight_streaming.PINNED_STORAGES.host_memory_available(_host_memory_available)
-            evictable_bytes = self._evictable_host_bytes_for_ceiling()
-            reclaimable = self._get_reclaimable_allocator_bytes()
-            if (
-                not reclaimable
-                and self._execution_device.type == "cuda"
-                and (expandable_segments_enabled() or self._uses_cuda_async_pool())
-            ):
-                # This ceiling counts what the sweep's post-eviction `empty_cache()` can put back: under
-                # expandable segments it unmaps freed pages, under cudaMallocAsync the pool trim returns
-                # its unused chunks. `_get_reclaimable_allocator_bytes()` withholds that figure from a
-                # per-allocation budget only because intra-segment holes may not serve a large contiguous
-                # allocation; the ceiling asks whether any eviction sequence can cover the request.
-                reclaimable = max(
-                    0,
-                    int(torch.cuda.memory_reserved(self._execution_device))
-                    - int(torch.cuda.memory_allocated(self._execution_device)),
+            shortfall = host_bytes_needed - host_available
+            evictable_bytes = device_bytes = 0
+            if shortfall > 0:
+                evictable_bytes, device_bytes = self._integrated_eviction_ceiling(
+                    self._cached_models[key]
+                    for key in self._cache_stack
+                    if self._is_evictable_by_make_room(self._cached_models[key])
                 )
+            reclaimable = 0
+            if 0 < evictable_bytes < shortfall and self._execution_device.type == "cuda":
+                # Evicting the final live block in a native segment can return its inactive splits too.
+                # Use an upper bound here and the measured host headroom after eviction for admission.
+                try:
+                    reserved = torch.cuda.memory_reserved(self._execution_device)
+                    unused = reserved - torch.cuda.memory_allocated(self._execution_device)
+                    if not device_bytes and not (expandable_segments_enabled() or self._uses_cuda_async_pool()):
+                        # Dropping CPU-only entries cannot empty a partially occupied native segment.
+                        unused -= self._inactive_cuda_split_bytes()
+                    reclaimable = max(0, unused)
+                except RuntimeError:
+                    # Without a ceiling, only the measured post-eviction headroom can decide.
+                    reclaimable = shortfall
             if evictable_bytes > 0 and host_available + evictable_bytes + reclaimable < host_bytes_needed:
                 self._logger.debug(
                     f"Refusing {host_bytes_needed / MB:.2f}MB of host admission without evicting: "
@@ -3782,7 +3798,7 @@ class ModelCache:
                 self._logger.debug(
                     f"Dropping {model_key} from RAM cache to free {(cache_entry.cached_model.total_bytes() / MB):.2f}MB."
                 )
-                device_bytes_freed = cache_entry.cached_model.cur_vram_bytes()
+                device_bytes_freed = self._integrated_eviction_bytes(cache_entry)[1] if check_host_memory else 0
                 ram_bytes_freed += self._delete_cache_entry(cache_entry)
                 del cache_entry
                 models_cleared += 1

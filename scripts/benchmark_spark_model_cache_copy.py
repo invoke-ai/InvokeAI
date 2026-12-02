@@ -77,7 +77,12 @@ def _run_child(repo_root: Path, device_index: int, width: int, switches: int, ke
 
     from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
     from invokeai.backend.util import wddm
-    from invokeai.backend.util.devices import TorchDevice, device_has_dedicated_vram, device_is_integrated
+    from invokeai.backend.util.devices import (
+        TorchDevice,
+        _host_memory_available,
+        device_has_dedicated_vram,
+        device_is_integrated,
+    )
 
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA is unavailable in this Python environment")
@@ -89,10 +94,18 @@ def _run_child(repo_root: Path, device_index: int, width: int, switches: int, ke
         raise RuntimeError(f"expected integrated CUDA; is_integrated={integrated!r}, dedicated={dedicated!r}")
 
     model_bytes = width * width * 4
-    preflight = TorchDevice.memory_available_to_process(device)
-    minimum_headroom = 3 * model_bytes + 512 * MB
-    if preflight < minimum_headroom:
-        raise RuntimeError(f"need {minimum_headroom} bytes of headroom; observed {preflight}")
+    # Both models start on the CPU, then one device copy coexists with them. On Windows the CUDA
+    # carveout can still be free when physical RAM is exhausted, and commit covers both allocations.
+    shared_free, device_free = TorchDevice.integrated_cuda_memory_limits(device)
+    host_free = _host_memory_available() if sys.platform == "win32" else shared_free
+    for resource, free, required in (
+        ("host RAM", host_free, 2 * model_bytes),
+        ("shared memory", shared_free, 3 * model_bytes),
+        ("CUDA memory", device_free, model_bytes),
+    ):
+        if free < required + 512 * MB:
+            raise RuntimeError(f"need {required + 512 * MB} bytes of {resource} headroom; observed {free}")
+    preflight = min(shared_free, device_free) + torch.cuda.memory_allocated(device)
 
     cache = ModelCache(
         execution_device_working_mem_gb=0.0,
@@ -186,6 +199,7 @@ def _run_child(repo_root: Path, device_index: int, width: int, switches: int, ke
             "is_integrated": integrated,
             "device_has_dedicated_vram": dedicated,
             "preflight_memory_available_to_process_bytes": preflight,
+            "preflight_host_available_bytes": host_free,
             "after_put": after_put,
             "after_switch": after_switch,
             "cuda_peak_allocated_bytes": torch.cuda.max_memory_allocated(device),

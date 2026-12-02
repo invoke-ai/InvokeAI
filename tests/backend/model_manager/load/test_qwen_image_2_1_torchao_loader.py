@@ -188,7 +188,7 @@ def test_mxfp8_decode_admission_precedes_scale_extraction(monkeypatch, tmp_path)
         return original_extract(*args, **kwargs)
 
     monkeypatch.setattr(
-        "invokeai.backend.quantization.fp8_scaled.mxfp8_scale_decode_host_bytes", lambda _sd, _hints: 1234
+        "invokeai.backend.quantization.fp8_scaled.fp8_scale_extraction_host_bytes", lambda _sd, _hints: 1234
     )
     monkeypatch.setattr(qwen_image_2_1, "extract_fp8_scaled_layers", observe_extract)
 

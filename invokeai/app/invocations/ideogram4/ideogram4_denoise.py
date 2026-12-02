@@ -410,20 +410,19 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
             return primary.conditional, primary.unconditional
 
         # Told to the cache *before* the lock, so the branch settles near its target instead of
-        # loading whole and being pushed back. It lands near rather than on it: the cache budgets
-        # from `free + reclaimable-allocator-bytes - working_mem` and spends that on the weights the
-        # model is still *missing*, neither of which this arithmetic models. Measured on the
-        # reference card the lock overshoots by a steady 0.23 GiB, cold and warm alike, which the
-        # correction after the validation below takes off again.
+        # loading whole and being pushed back. On integrated CUDA, the cache translates the total
+        # residency target into a reservation using the same budget as the lock. On a dedicated
+        # card, the estimate from driver-free memory can differ from the allocator's budget.
+        # The correction after validation trims any overshoot.
         target = self._second_branch_residency_target(context, conditional_info, unconditional_info, reservation)
         second_reservation = reservation
         if target is not None:
             device = unconditional_info.compute_device
             if device_is_integrated_cuda(device):
-                free_bytes = TorchDevice.memory_available_to_process(device) - torch.cuda.memory_allocated(device)
+                second_reservation = max(reservation, unconditional_info.working_mem_for_residency(target))
             else:
                 free_bytes, _total = torch.cuda.mem_get_info(device)
-            second_reservation = max(reservation, free_bytes - target)
+                second_reservation = max(reservation, free_bytes - target)
 
         unconditional_cached, unconditional = stack.enter_context(
             unconditional_info.model_on_device(working_mem_bytes=second_reservation)
@@ -539,9 +538,9 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
 
         The target is derived, not chosen: on a discrete CUDA/ROCm device, whatever is left once
         the system's share, the reservation the cache will really apply, and the *other* branch
-        are subtracted from the device. Integrated NVIDIA CUDA instead uses current host headroom,
-        which already reflects the first branch, so only the system share and reservation are
-        subtracted. That keeps the cost proportional to how badly the pair overflows, and it makes
+        are subtracted from the device. Integrated NVIDIA CUDA uses current allocation headroom
+        plus the bytes already resident in the second branch, then subtracts the system share and
+        reservation. That keeps the cost proportional to how badly the pair overflows, and it makes
         `device_working_mem_gb` the knob for it -- raising the reserve lowers the target one for one,
         with no second setting to discover. Measured on the reference card at 1024x1024, 8 steps:
 
@@ -581,8 +580,13 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
         # took everything.
         effective_reservation = max(reservation, int(context.config.get().device_working_mem_gb * 2**30))
         if device_is_integrated_cuda(device):
-            free_headroom = TorchDevice.memory_available_to_process(device) - torch.cuda.memory_allocated(device)
-            room = free_headroom - IDEOGRAM4_LEAVE_FREE_FOR_THE_SYSTEM_BYTES - effective_reservation
+            free_headroom = TorchDevice.integrated_cuda_memory_free(device)
+            room = (
+                second_branch.resident_weight_bytes
+                + free_headroom
+                - IDEOGRAM4_LEAVE_FREE_FOR_THE_SYSTEM_BYTES
+                - effective_reservation
+            )
         else:
             _free, total = torch.cuda.mem_get_info(device)
             room = total - IDEOGRAM4_LEAVE_FREE_FOR_THE_SYSTEM_BYTES - effective_reservation - first_branch.weight_bytes

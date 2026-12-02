@@ -48,7 +48,7 @@ from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
 from invokeai.backend.quantization.fp8_scaled import (
     COMFY_QUANT_SUFFIX,
     Fp8ScaledLayer,
-    admit_mxfp8_scale_decode,
+    admit_fp8_scale_extraction,
     attach_fp8_scales,
     cast_state_dict,
     count_fp8_weights,
@@ -196,7 +196,7 @@ def flux3_transformer_from_single_file(
         )
         log.info(f"FLUX.3: kept {len(int8_layers)} of {len(int8_markers)} layer(s) in int8 (int8_tensorwise, {how}).")
     else:
-        admit_mxfp8_scale_decode(sd, layer_hints, reserve)
+        admit_fp8_scale_extraction(sd, layer_hints, reserve)
         fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
         reserve_for_load(
             make_room,
@@ -255,6 +255,13 @@ class Flux3DiffusersModel(ModelLoader):
         if submodel_type is SubModelType.Tokenizer:
             return calc_tokenizer_size_by_fs(model_path, "text_encoder")
         return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if submodel_type is SubModelType.Tokenizer:
+            return calc_tokenizer_size_by_fs(model_path, "text_encoder", include_runtime_overhead=True)
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
         if not isinstance(config, Main_Diffusers_Flux3_Config):
