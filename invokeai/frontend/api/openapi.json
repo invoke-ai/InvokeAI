@@ -55098,7 +55098,7 @@
         "tags": ["image", "hue"],
         "title": "Adjust Image Hue",
         "type": "object",
-        "version": "1.2.2",
+        "version": "1.2.3",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
