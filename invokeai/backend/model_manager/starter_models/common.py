@@ -225,18 +225,6 @@ kandinsky_image_sr_int8 = StarterModel(
     format=ModelFormat.Checkpoint,
     dependencies=[flux_vae],
 )
-
-kandinsky_image_sr_fp8 = StarterModel(
-    source_urls=["https://huggingface.co/visualbruno/Kandinsky-ImageSR-2.0"],
-    name="Kandinsky ImageSR 2.0 (FP8)",
-    base=BaseModelType.Any,
-    source="https://huggingface.co/visualbruno/Kandinsky-ImageSR-2.0/resolve/main/kandinsky_image_sr_2.0_fp8.safetensors",
-    description="Community FP8 conversion of the Kandinsky ImageSR 2.0 transformer, for 2x/4x upscaling at every "
-    "creativity level (1x enhancement only at the four highest). Uses the FLUX.1 VAE. ~4.0GB",
-    type=ModelType.KandinskyImageSR,
-    format=ModelFormat.Checkpoint,
-    dependencies=[flux_vae],
-)
 # endregion
 
 qwen_vl_encoder_fp8 = StarterModel(
