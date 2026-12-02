@@ -11,6 +11,7 @@ move, with no credit for what the entry's storage class might fund.
 """
 
 import logging
+import sys
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -18,6 +19,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import torch
 
+from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
@@ -130,7 +132,10 @@ def test_integrated_cuda_lock_of_a_no_ram_copy_entry_never_oversells_the_shared_
             cache.shutdown()
 
 
-def test_integrated_cuda_lock_asks_for_the_full_move_and_evicts_an_idle_neighbour(mock_logger: MagicMock):
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+def test_integrated_cuda_lock_asks_for_the_full_move_and_evicts_an_idle_neighbour(
+    mock_logger: MagicMock, monkeypatch: pytest.MonkeyPatch, platform: str
+):
     """The eviction ask is the full bytes-left-to-move, so a model that does not fit in the free
     pool takes an idle neighbour's room: a charge reduced by any self-funding credit would have
     left that neighbour alone.
@@ -138,6 +143,7 @@ def test_integrated_cuda_lock_asks_for_the_full_move_and_evicts_an_idle_neighbou
     The neighbour is an ordinary unowned, unlocked admission (its first-use grace retired) with its
     weights resident; the move itself stands in for the driver-less device.
     """
+    monkeypatch.setattr(model_cache_module.sys, "platform", platform)
     with _integrated_cuda():
         neighbour = _linear(1024)  # ~4.2MB resident in the pool already
         model = torch.nn.Sequential(
@@ -156,8 +162,9 @@ def test_integrated_cuda_lock_asks_for_the_full_move_and_evicts_an_idle_neighbou
             cache.put("m", model)
 
             # Free covers the largest in-flight module but not the whole move: only the uncredited,
-            # full-size ask finds a shortfall here and reaches the eviction.
-            cache._get_vram_available = MagicMock(return_value=int(4.5 * MB))  # type: ignore[method-assign]
+            # full-size ask finds a shortfall here and reaches the eviction. Both platforms' offload
+            # measurements read this host/device pair.
+            cache._integrated_cuda_budget_limits = MagicMock(return_value=(int(4.5 * MB), sys.maxsize))  # type: ignore[method-assign]
             cache._move_model_to_vram = MagicMock(return_value=(0, False))  # type: ignore[method-assign]
             cache._release_allocator_blocks_for_reserve = MagicMock()  # type: ignore[method-assign]
 
