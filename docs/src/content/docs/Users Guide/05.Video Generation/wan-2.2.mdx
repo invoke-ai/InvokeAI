@@ -63,7 +63,7 @@ The UMT5-XXL encoder also comes as a GGUF file: **Wan T5 Encoder (UMT5-XXL, GGUF
 
 #### GGUF text encoder RAM on CPU
 
-When the UMT5-XXL GGUF encoder runs on CPU, including with `cpu_only`, it holds unpacked weights in float32. For Q8_0, the linear weights stay quantized and resident encoder weights grow from about 7 GB to 9 GB. For F16 and BF16 GGUFs, all weights are unpacked and resident encoder weights grow from about 11 GB to 23 GB.
+On CPU, either with **Run on CPU** or without an accelerator, the UMT5-XXL GGUF encoder holds its unpacked weights in float32. Resident weights use about 9 GB for Q8_0 and about 23 GB for F16, BF16, and F32 GGUFs. When the encoder runs in bfloat16 on an accelerator, the same weights use about 7 GB and 11 GB, respectively. Loading also needs temporary workspace. If RAM is limited, prefer Q8_0. If the system has enough RAM, increase `max_cache_ram_gb` to give the model cache more room.
 
 These estimates come from the standard UMT5-XXL tensor shapes. They exclude loading workspace and other models. The starter model's ~6 GB figure is its download size.
 

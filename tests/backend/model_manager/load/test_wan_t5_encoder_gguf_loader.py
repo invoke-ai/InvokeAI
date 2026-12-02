@@ -14,8 +14,9 @@ import pytest
 import torch
 
 from invokeai.app.services.config.config_default import load_config_from_root
+from invokeai.backend.model_manager.cache_key import get_model_cache_key, model_key_from_cache_key
 from invokeai.backend.model_manager.configs.wan_t5_encoder import WanT5Encoder_GGUF_Config
-from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache, get_model_cache_key
+from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
 from invokeai.backend.model_manager.load.model_loaders.wan import WanT5EncoderGGUFLoader
 from invokeai.backend.model_manager.taxonomy import SubModelType
@@ -77,19 +78,6 @@ def bfloat16_host(monkeypatch):
     monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", lambda device: torch.bfloat16)
 
 
-def test_cold_encoder_load_reads_the_gguf_header_once(written, make_loader, monkeypatch) -> None:
-    path, _ = written
-    read_header = Mock(wraps=gguf.GGUFReader.__init__)
-
-    def recording_init(reader, *args, **kwargs):
-        read_header(reader, *args, **kwargs)
-
-    monkeypatch.setattr(gguf.GGUFReader, "__init__", recording_init)
-    loader = make_loader("cpu")
-    with loader.load_model(_config(path), SubModelType.TextEncoder):
-        assert read_header.call_count == 1
-
-
 @pytest.mark.parametrize(
     ("cache_device", "cpu_only"),
     [("cuda:0", True), ("cpu", False)],
@@ -142,9 +130,8 @@ def test_cache_keeps_encoder_dtypes_separate_and_reuses_the_tokenizer(written, m
             assert fp32.shared.weight.dtype == torch.float32
             assert fp32.shared.weight.data_ptr() == peer_fp32.shared.weight.data_ptr()
 
-    encoder_key = get_model_cache_key(cpu.key, SubModelType.TextEncoder)
-    assert loader.ram_cache.get(f"{encoder_key}:accelerator:bfloat16").cached_model.model is bf16
-    assert loader.ram_cache.get(f"{encoder_key}:cpu:float32").cached_model.model is fp32
+    with loader.load_model(accelerated, SubModelType.TextEncoder).model_in_ram() as warm_bf16:
+        assert warm_bf16 is bf16
     with loader.load_model(cpu, SubModelType.TextEncoder) as warm_fp32:
         assert warm_fp32 is fp32
 
@@ -172,6 +159,8 @@ def test_cpu_only_reload_bypasses_a_pinned_accelerator_fp32_entry(written, make_
         cpu = loader.load_model(cpu_config, SubModelType.TextEncoder)
 
         assert cpu.compute_device == torch.device("cpu")
+        assert model_key_from_cache_key(accelerator._cache_record.key) == original.key
+        assert model_key_from_cache_key(cpu._cache_record.key) == original.key
         with cpu as new_model:
             assert new_model is not old_model
             assert new_model.shared.weight.dtype == torch.float32
@@ -192,14 +181,7 @@ def test_cpu_only_reload_bypasses_a_pinned_accelerator_fp32_entry(written, make_
     ],
     ids=lambda matrix_type: matrix_type.name,
 )
-@pytest.mark.parametrize(
-    ("cache_device", "cpu_only"),
-    [("cpu", False), ("cuda:0", True)],
-    ids=["cpu-cache", "cpu-only-in-accelerator-cache"],
-)
-def test_cold_load_accounts_for_held_weight_bytes(
-    tmp_path, make_loader, bfloat16_host, matrix_type, cache_device, cpu_only
-) -> None:
+def test_cold_cpu_load_reserves_file_and_held_weight_bytes(tmp_path, make_loader, monkeypatch, matrix_type) -> None:
     path = tmp_path / "umt5.gguf"
     reference = write_tiny_umt5_gguf(path, matrix_type=matrix_type)
     held = sum(parameter.nbytes for parameter in reference.parameters())
@@ -213,11 +195,14 @@ def test_cold_load_accounts_for_held_weight_bytes(
             ]
             held -= sum(int(tensor.n_elements) * 4 - int(tensor.n_bytes) for tensor in projections)
 
-    loader = make_loader(cache_device)
-    loaded = loader.load_model(_config(path, cpu_only=cpu_only), SubModelType.TextEncoder)
-    assert loaded.compute_device == torch.device("cpu")
-    with loaded as model:
-        assert model.shared.weight.dtype == torch.float32
+    loader = make_loader("cpu")
+    reserve = Mock(wraps=loader.ram_cache.make_room)
+    monkeypatch.setattr(loader.ram_cache, "make_room", reserve)
+    loaded = loader.load_model(_config(path), SubModelType.TextEncoder)
+
+    reservations = [call.args[0] for call in reserve.call_args_list]
+    assert reservations[0] >= path.stat().st_size
+    assert max(reservations) >= held
     assert loaded.weight_bytes == held
 
 

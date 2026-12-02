@@ -8,6 +8,7 @@ import torch
 from safetensors.torch import load_file
 
 from invokeai.app.services.config import InvokeAIAppConfig
+from invokeai.backend.krea2.control_lora import krea2_control_lora_from_state_dict
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.load.load_default import ModelLoader
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
@@ -22,7 +23,6 @@ from invokeai.backend.model_manager.taxonomy import (
     SubModelType,
 )
 from invokeai.backend.patches.lora_conversions.anima_lora_conversion_utils import lora_model_from_anima_state_dict
-from invokeai.backend.patches.lora_conversions.dora_magnitude_keys import DORA_MAGNITUDE_SUFFIX_TO_VALUE_KEY
 from invokeai.backend.patches.lora_conversions.ernie_image_lora_conversion_utils import (
     lora_model_from_ernie_image_state_dict,
 )
@@ -70,6 +70,10 @@ from invokeai.backend.patches.lora_conversions.krea2_lora_conversion_utils impor
     lora_model_from_krea2_state_dict,
 )
 from invokeai.backend.patches.lora_conversions.ltx2_lora_conversion_utils import lora_model_from_ltx2_state_dict
+from invokeai.backend.patches.lora_conversions.lycoris_flat_lora_constants import lycoris_flat_family
+from invokeai.backend.patches.lora_conversions.lycoris_flat_lora_conversion_utils import (
+    lora_model_from_lycoris_flat_state_dict,
+)
 from invokeai.backend.patches.lora_conversions.minimax_h3_lora_conversion_utils import (
     lora_model_from_minimax_h3_state_dict,
 )
@@ -90,25 +94,6 @@ from invokeai.backend.patches.lora_conversions.sdxl_lora_conversion_utils import
 from invokeai.backend.patches.lora_conversions.wan_lora_conversion_utils import lora_model_from_wan_state_dict
 from invokeai.backend.patches.lora_conversions.z_image_lora_conversion_utils import lora_model_from_z_image_state_dict
 
-_DORA_MAGNITUDE_SUFFIXES = (*DORA_MAGNITUDE_SUFFIX_TO_VALUE_KEY, ".dora_magnitude")
-_FACTORIZED_LAYER_SUFFIXES = (".hada_w1_a", ".lokr_w1", ".lokr_w1_a")
-
-
-def _layer_prefixes_with_suffixes(state_dict: dict[str, torch.Tensor], suffixes: tuple[str, ...]) -> set[str]:
-    prefixes: set[str] = set()
-    for key in state_dict:
-        for suffix in suffixes:
-            if key.endswith(suffix):
-                prefixes.add(key[: -len(suffix)])
-                break
-    return prefixes
-
-
-def _count_factorized_layers_with_dora_magnitude(state_dict: dict[str, torch.Tensor]) -> int:
-    magnitude_layers = _layer_prefixes_with_suffixes(state_dict, _DORA_MAGNITUDE_SUFFIXES)
-    factorized_layers = _layer_prefixes_with_suffixes(state_dict, _FACTORIZED_LAYER_SUFFIXES)
-    return len(magnitude_layers & factorized_layers)
-
 
 @ModelLoaderRegistry.register(base=BaseModelType.Flux, type=ModelType.LoRA, format=ModelFormat.OMI)
 @ModelLoaderRegistry.register(base=BaseModelType.StableDiffusionXL, type=ModelType.LoRA, format=ModelFormat.OMI)
@@ -116,6 +101,7 @@ def _count_factorized_layers_with_dora_magnitude(state_dict: dict[str, torch.Ten
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.LoRA, format=ModelFormat.LyCORIS)
 @ModelLoaderRegistry.register(base=BaseModelType.Flux, type=ModelType.ControlLoRa, format=ModelFormat.LyCORIS)
 @ModelLoaderRegistry.register(base=BaseModelType.Flux, type=ModelType.ControlLoRa, format=ModelFormat.Diffusers)
+@ModelLoaderRegistry.register(base=BaseModelType.Krea2, type=ModelType.ControlLoRa, format=ModelFormat.LyCORIS)
 class LoRALoader(ModelLoader):
     """Class to load LoRA models."""
 
@@ -161,10 +147,13 @@ class LoRALoader(ModelLoader):
         ]:
             state_dict = convert_from_omi(state_dict, config.base)  # type: ignore
 
-        factorized_dora_layers = _count_factorized_layers_with_dora_magnitude(state_dict)
-
+        # SimpleTuner's LyCORIS flattens the model's own module names behind `lycoris_` (#10174); map them back and
+        # hand each family its own converter. State dicts this layout does not claim (SD 3's flat spelling, which
+        # `lora_model_from_sd3_state_dict` resolves already, and every other format) fall through to the dispatch.
+        if lycoris_flat_family(state_dict) is not None:
+            model = lora_model_from_lycoris_flat_state_dict(state_dict, base=self._model_base)
         # Apply state_dict key conversions, if necessary.
-        if self._model_base == BaseModelType.StableDiffusionXL:
+        elif self._model_base == BaseModelType.StableDiffusionXL:
             state_dict = convert_sdxl_keys_to_diffusers_format(state_dict)
             model = lora_model_from_sd_state_dict(state_dict=state_dict)
         elif self._model_base in (BaseModelType.Flux, BaseModelType.Flux2):
@@ -248,6 +237,8 @@ class LoRALoader(ModelLoader):
         elif self._model_base == BaseModelType.QwenImage21:
             # ComfyUI, diffusers/PEFT or Kohya keys; ComfyUI's fused gate_up is split for diffusers.
             model = lora_model_from_qwen_image_21_state_dict(state_dict=state_dict)
+        elif self._model_base == BaseModelType.Krea2 and config.type is ModelType.ControlLoRa:
+            model = krea2_control_lora_from_state_dict(state_dict)
         elif self._model_base == BaseModelType.Krea2:
             # Krea-2 LoRAs use diffusers PEFT format targeting the Krea2 transformer (and optionally
             # the Qwen3-VL text encoder). alpha=None → alpha=rank (common diffusers default).
@@ -285,12 +276,6 @@ class LoRALoader(ModelLoader):
             model = lora_model_from_sd3_state_dict(state_dict=state_dict)
         else:
             raise ValueError(f"Unsupported LoRA base model: {self._model_base}")
-
-        if factorized_dora_layers:
-            self._logger.warning(
-                f"LoRA '{config.name}' contains {factorized_dora_layers} LoKr/LoHa layers with unsupported DoRA "
-                "magnitudes; applying those layers as plain LoKr/LoHa."
-            )
 
         model.to(dtype=self._torch_dtype)
         return model

@@ -18,6 +18,7 @@ from typing import Any, Callable, Iterable, Mapping, Optional
 
 import torch
 
+from invokeai.backend.model_manager.cache_key import CPU_FLOAT32_STORAGE_VARIANT
 from invokeai.backend.model_manager.checkpoint_prefix import CheckpointPrefix
 from invokeai.backend.model_manager.configs.base import Checkpoint_Config_Base, Diffusers_Config_Base
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
@@ -92,6 +93,8 @@ class WanDiffusersModel(GenericDiffusersLoader):
     class for each submodel via the parent loader's ``get_hf_load_class``.
     """
 
+    _fixed_dtype = torch.bfloat16
+
     def _load_model(
         self,
         config: AnyModelConfig,
@@ -138,12 +141,13 @@ class WanDiffusersModel(GenericDiffusersLoader):
 
         # bfloat16 across the board: matches Diffusers WanPipeline reference and
         # avoids the fp16 instability seen in the Wan VAE.
+        dtype = self._decision(config, submodel_type).dtype
         try:
-            result: AnyModel = _load_with_variant_fallback({"dtype": torch.bfloat16})
+            result: AnyModel = _load_with_variant_fallback({"dtype": dtype})
         except TypeError:
             # Older diffusers releases use torch_dtype instead of dtype.
-            result = _load_with_variant_fallback({"torch_dtype": torch.bfloat16})
-        _copy_tensors_left_on_the_mapping(result, torch.bfloat16)
+            result = _load_with_variant_fallback({"torch_dtype": dtype})
+        _copy_tensors_left_on_the_mapping(result, dtype)
 
         # This override exists to force bfloat16, and in doing so it replaced the parent's whole
         # `_load_model` -- including the cast at `GenericDiffusersLoader._load_model`, which every
@@ -546,10 +550,14 @@ class WanCheckpointModel(ModelLoader):
     ``float8_e4m3fn`` weights with no scales (cast the same way as any other non-bf16 dtype). ComfyUI
     ``int8_tensorwise`` (convrot) builds keep their marked layers in int8 as ``Int8ConvrotLinear`` and dequantize
     them per forward; layers the model reads outside a matmul (``condition_embedder``) are widened at load instead.
+    FP8 Storage leaves an int8 build as loaded.
 
     Like the GGUF loader, one file is one expert; A14B pairing happens at the
     WanModelLoaderInvocation layer.
     """
+
+    _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
+    _bfloat16_safe = True
 
     def _load_model(
         self,
@@ -577,8 +585,7 @@ class WanCheckpointModel(ModelLoader):
         logger = InvokeAILogger.get_logger(self.__class__.__name__)
 
         model_path = Path(config.path)
-        target_device = TorchDevice.choose_torch_device()
-        model_dtype = TorchDevice.choose_bfloat16_safe_dtype(target_device)
+        model_dtype = self._decision(config, SubModelType.Transformer).dtype
 
         # Everything up to the read -- the prefix, what is dropped, how the file is quantized, the reservation -- is
         # decided on the header's `meta` tensors, so a bundled VAE or text encoder is never read and the cache makes
@@ -827,16 +834,6 @@ class WanT5EncoderLoader(ModelLoader):
         )
 
 
-def _umt5_compute_dtype(device: torch.device) -> torch.dtype:
-    """Use the T5 device dtype, promoting float16 to float32 for UMT5.
-
-    UMT5's feed-forward activations overflow float16; transformers guards a float16 load by keeping
-    ``wo`` in float32, which a packed ``wo`` cannot be.
-    """
-    dtype = t5_dtype_for_device(device)
-    return torch.float32 if dtype == torch.float16 else dtype
-
-
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.WanT5Encoder, format=ModelFormat.GGUFQuantized)
 class WanT5EncoderGGUFLoader(ModelLoader):
     """Loader for a UMT5-XXL encoder in one llama.cpp GGUF file (``city96/umt5-xxl-encoder-gguf``).
@@ -849,24 +846,32 @@ class WanT5EncoderGGUFLoader(ModelLoader):
     built from the file's metadata.
     """
 
-    def _encoder_execution_device(self, config: AnyModelConfig) -> torch.device:
-        return self._get_execution_device(config, SubModelType.TextEncoder) or self._ram_cache.execution_device
+    def _get_execution_device(
+        self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None
+    ) -> Optional[torch.device]:
+        device = super()._get_execution_device(config, submodel_type)
+        if submodel_type is SubModelType.TextEncoder:
+            return device or self._ram_cache.execution_device
+        return device
 
-    def _encoder_dtype(self, device: torch.device) -> torch.dtype:
-        # Reuse the device dtype for both the cache key and the GGUF weights.
-        decisions: dict[torch.device, torch.dtype] = self.__dict__.setdefault("_encoder_dtype_decisions", {})
-        if device not in decisions:
-            decisions[device] = _umt5_compute_dtype(device)
-        return decisions[device]
+    def _select_model_dtype(
+        self, config: AnyModelConfig, submodel_type: Optional[SubModelType], device: torch.device
+    ) -> torch.dtype:
+        if submodel_type is not SubModelType.TextEncoder:
+            return super()._select_model_dtype(config, submodel_type, device)
+        # UMT5's feed-forward activations overflow float16. Transformers protects a float16 load
+        # by keeping ``wo`` in float32, which a packed ``wo`` cannot be.
+        dtype = t5_dtype_for_device(device)
+        return torch.float32 if dtype == torch.float16 else dtype
 
     def _cache_key_variant(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> str:
         if submodel_type is not SubModelType.TextEncoder:
             return ""
-        device = self._encoder_execution_device(config)
+        decision = self._decision(config, submodel_type)
         # A pinned accelerator entry can survive a cpu_only edit even when both targets use FP32.
-        target = "cpu" if device.type == "cpu" else "accelerator"
-        dtype = str(self._encoder_dtype(device)).removeprefix("torch.")
-        return f"{target}:{dtype}"
+        if decision.device.type == "cpu":
+            return CPU_FLOAT32_STORAGE_VARIANT
+        return f"full-{str(decision.dtype).removeprefix('torch.')}"
 
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
@@ -898,7 +903,7 @@ class WanT5EncoderGGUFLoader(ModelLoader):
         import accelerate
         from transformers import UMT5Config, UMT5EncoderModel
 
-        compute_dtype = self._encoder_dtype(self._encoder_execution_device(config))
+        compute_dtype = self._decision(config, SubModelType.TextEncoder).dtype
         sd = convert_llamacpp_t5_keys(gguf_sd_loader(Path(config.path), compute_dtype=compute_dtype))
 
         with accelerate.init_empty_weights():

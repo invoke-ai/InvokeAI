@@ -106,12 +106,21 @@ def _effective_guidance_schedule(
     return (polish_gw,) * polish_count + (main_gw,) * main_count
 
 
+def _explicit_mu(mu: float | None) -> float | None:
+    """The mu override the user set, or None when the node uses the sampler preset's.
+
+    Negative mu is valid, so only exactly 0 reads as unset: the workflow editor sends 0 for an optional float field the
+    user left alone. Both the schedule and the recorded metadata read the mu through here.
+    """
+    return mu if mu is not None and mu != 0.0 else None
+
+
 @invocation(
     "ideogram4_denoise",
     title="Denoise - Ideogram 4",
     tags=["image", "ideogram4"],
     category="latents",
-    version="1.3.0",
+    version="1.3.1",
     classification=Classification.Prototype,
 )
 class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
@@ -157,7 +166,8 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
         default=None,
         ge=-4.0,
         le=4.0,
-        description="Override the logit-normal schedule mean (resolution-adjusted internally). Empty = use the preset.",
+        description="Override the logit-normal schedule mean (resolution-adjusted internally). "
+        "Empty or 0 = use the preset (0 cannot be set as an override).",
     )
 
     def _build_metadata(self) -> MetadataField:
@@ -182,7 +192,7 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
             updates["ideogram4_steps"] = self.steps
         if self.guidance_scale is not None:
             updates["ideogram4_guidance_scale"] = self.guidance_scale
-        if self.mu is not None:
+        if _explicit_mu(self.mu) is not None:
             updates["ideogram4_mu"] = self.mu
         if getattr(self, "unconditional_transformer", None) is not None:
             updates["ideogram4_unconditional_model"] = self.unconditional_transformer.transformer
@@ -194,7 +204,11 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
             else None,
         )
 
-        return build_denoise_metadata(getattr(self, "metadata", None), updates)
+        metadata = build_denoise_metadata(getattr(self, "metadata", None), updates)
+        if _explicit_mu(self.mu) is None:
+            # The node runs the preset's mu, so a mu recorded by an upstream node does not describe this image.
+            metadata.root.pop("ideogram4_mu", None)
+        return metadata
 
     @torch.no_grad()
     def invoke(self, context: InvocationContext) -> LatentsMetaOutput:
@@ -203,7 +217,9 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
 
         # Apply optional advanced overrides on top of the preset.
         num_steps = self.steps if self.steps is not None else preset.num_steps
-        mu = self.mu if self.mu is not None else preset.mu
+        mu = _explicit_mu(self.mu)
+        if mu is None:
+            mu = preset.mu
         guidance_schedule = _effective_guidance_schedule(
             preset.guidance_schedule, preset.num_steps, num_steps, self.guidance_scale
         )
@@ -589,13 +605,13 @@ class Ideogram4DenoiseInvocation(BaseInvocation, WithMetadata):
         load can slip into a paced lock's gap. Without this the guarantee would be approximate; with
         it the reservation saves the transfer and this only ever trims what is left over.
 
-        `keep_required_weights_in_vram` leaves behind the tensors a streamed forward cannot fetch
-        per layer, such as quantization scales.
+        `hold_resident_bytes` leaves behind the tensors a streamed forward cannot fetch per layer,
+        such as quantization scales, and keeps the VRAM that streaming the rest in needs (see
+        `async_weight_streaming`) within `target`.
         """
-        excess = second_branch.resident_weight_bytes - target
-        if excess <= 0:
+        freed = second_branch.hold_resident_bytes(target)
+        if freed <= 0:
             return
-        freed = second_branch.unload_from_vram(excess, keep_required_weights_in_vram=True)
         # The cache moves the weights to RAM but does not return the blocks to the driver, so
         # without this the bytes stay in torch's reserve -- invisible to the display, which is who
         # the room was made for.
