@@ -13,7 +13,14 @@ import type {
 } from './types';
 
 import { getDefaultGenerateSettings, type SupportedGenerateBase } from './baseGenerationPolicies';
-import { compileGenerateGraph, getFamilyGraphBuilder, GRAPH_BUILDERS, resolveGenerateSeed } from './graph';
+import {
+  buildImageToImagePipeline,
+  compileGenerateGraph,
+  getFamilyGraphBuilder,
+  GRAPH_BUILDERS,
+  type ImageToImagePipelineBase,
+  resolveGenerateSeed,
+} from './graph';
 import {
   fullyFilledSettingsFor,
   generateGraphCases,
@@ -765,6 +772,73 @@ describe('getFamilyGraphBuilder', () => {
   });
 });
 
+describe('buildImageToImagePipeline', () => {
+  // What only another feature asks for: a partial pass, its own output node, tiled VAE ends and SD's tiled denoise.
+  it.each([
+    ['sd-1', 'tiled_multi_diffusion_denoise_latents', true],
+    ['sdxl', 'tiled_multi_diffusion_denoise_latents', true],
+    ['flux', 'flux_denoise', true],
+    ['flux2', 'flux2_denoise', true],
+    ['z-image', 'z_image_denoise', true],
+    // `anima_l2i` has no tiling switch: it tiles on its own.
+    ['anima', 'anima_denoise', false],
+    ['krea-2', 'krea2_denoise', true],
+    ['qwen-image', 'qwen_image_denoise', true],
+    ['moss-image', 'moss_image_denoise', true],
+  ] as const satisfies readonly (readonly [ImageToImagePipelineBase, string, boolean])[])(
+    'builds the %s pass the input asks for',
+    (base, denoiseType, decodeTiles) => {
+      const { shape } = generateGraphCases.find((testCase) => testCase.base === base)!;
+      const { model, settings } = satisfiedSettingsFor(base, shape);
+      const sd = base === 'sd-1' || base === 'sdxl';
+      const pipeline = buildImageToImagePipeline({
+        denoiseSize: { height: 768, width: 1024 },
+        denoisingStart: 0.4,
+        model,
+        multiDiffusion: sd ? { tileOverlap: 64, tileSize: 512 } : null,
+        output: { id: 'pass_output', isIntermediate: true },
+        settings,
+        useCpuNoise: true,
+        vaeTileSize: 640,
+      });
+      const { nodes } = pipeline.graph;
+
+      expect(pipeline.output).toBe(nodes.pass_output);
+      expect(nodes.canvas_output).toBeUndefined();
+      expect(nodes.pass_output).toMatchObject({ is_intermediate: true, use_cache: false });
+      expect(pipeline.denoise).toMatchObject({ denoising_end: 1, denoising_start: 0.4, type: denoiseType });
+      if (decodeTiles) {
+        expect(nodes.pass_output).toMatchObject({ tile_size: 640, tiled: true });
+      } else {
+        expect(nodes.pass_output).not.toHaveProperty('tiled');
+      }
+      if (sd) {
+        expect(pipeline.denoise).toMatchObject({ tile_height: 512, tile_overlap: 64, tile_width: 512 });
+        // The tiled denoise takes one conditioning per side, so there are no collectors to graft onto.
+        expect(pipeline.conditioning).toBeNull();
+      }
+    }
+  );
+
+  it('refuses a family without an image-to-image pipeline', () => {
+    const { shape } = generateGraphCases.find((testCase) => testCase.base === 'wan')!;
+    const { model, settings } = satisfiedSettingsFor('wan', shape);
+
+    expect(() =>
+      buildImageToImagePipeline({
+        denoiseSize: { height: 768, width: 1024 },
+        denoisingStart: 0,
+        model,
+        multiDiffusion: null,
+        output: { id: 'pass_output', isIntermediate: false },
+        settings,
+        useCpuNoise: false,
+        vaeTileSize: null,
+      })
+    ).toThrow(/no image-to-image pipeline/);
+  });
+});
+
 describe('family graph facts', () => {
   const projectSettings = { useCpuNoise: true, useNsfwChecker: false, useWatermark: false };
   const build = (model: MainModelConfig, settings: GenerateSettings) =>
@@ -1305,6 +1379,43 @@ describe('ERNIE-Image graphs', () => {
     expect(withoutCfg.nodes.neg_cond).toBeUndefined();
     expect(getEdge(withoutCfg, 'denoise_latents', 'negative_conditioning')).toBeUndefined();
     expect(withoutCfg.nodes.denoise_latents?.guidance_scale).toBe(1);
+  });
+});
+
+describe('ERNIE-Image loader components', () => {
+  const ernie = (format: string): MainModelConfig =>
+    ({ base: 'ernie-image', format, key: `ernie-${format}`, name: 'ERNIE-Image', type: 'main' }) as MainModelConfig;
+  const picks = {
+    mistralEncoderModel: {
+      base: 'any',
+      key: 'ministral',
+      name: 'Ministral 3B',
+      type: 'mistral_encoder',
+      variant: 'ministral3_3b',
+    },
+    vae: { base: 'flux2', key: 'flux2-vae', name: 'FLUX.2 VAE', type: 'vae' },
+  } as unknown as Partial<GenerateSettings>;
+  const coreMetadata = (graph: ReturnType<typeof compile>) => getNodeByType(graph, 'core_metadata');
+
+  // `ErnieImageModelLoaderInvocation` takes both from the pipeline of a Diffusers main and ignores the fields, so the
+  // graph and the image record must not name models that did not run.
+  it('sends and records no standalone encoder or VAE for a Diffusers main', () => {
+    const graph = compile(ernie('diffusers'), picks);
+
+    expect(graph.nodes.model_loader?.text_encoder_model).toBeUndefined();
+    expect(graph.nodes.model_loader?.vae_model).toBeUndefined();
+    expect(coreMetadata(graph)).not.toHaveProperty('mistral_encoder');
+    expect(coreMetadata(graph)).not.toHaveProperty('vae');
+  });
+
+  it('sends and records the standalone encoder and VAE a single-file main loads', () => {
+    const graph = compile(ernie('checkpoint'), picks);
+
+    expect(graph.nodes.model_loader).toMatchObject({
+      text_encoder_model: picks.mistralEncoderModel,
+      vae_model: picks.vae,
+    });
+    expect(coreMetadata(graph)).toMatchObject({ mistral_encoder: picks.mistralEncoderModel, vae: picks.vae });
   });
 });
 

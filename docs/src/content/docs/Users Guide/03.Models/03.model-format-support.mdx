@@ -36,8 +36,8 @@ reader's error; if the file is incomplete or corrupt, download it again.
 |---|---|---|---|---|---|---|---|---|---|---|
 | [SD 1.x / 2.x](/users-guide/models/local-models/stable-diffusion-1-2/), [SDXL](/users-guide/models/local-models/sdxl/) | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | R | ✗ | ✗ |
 | [SD 3](/users-guide/models/local-models/sd-3/) | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ (transformer only: T5, CLIP-L, CLIP-G and VAE installed separately) | ✗ | ✗ |
-| [FLUX.1](/users-guide/models/local-models/flux-1/) | ✓ | ✓ | ✓ | ✓ | L | ✗ | ✓ | ✓ | ✓ | ✓ |
-| [FLUX.2](/users-guide/models/local-models/flux-2/) | ✓ | ✓ | ✓ | ✓ | L | ✗ | ✓ | ✓ | ✓ | inside the Diffusers folder (FLUX.2 [dev]) |
+| [FLUX.1](/users-guide/models/local-models/flux-1/) | ✓ | ✓ | ✓ | ✓ | L | R | ✓ | ✓ | ✓ | ✓ |
+| [FLUX.2](/users-guide/models/local-models/flux-2/) | ✓ | ✓ | ✓ | ✓ | L | R | ✓ | ✓ | ✓ | inside the Diffusers folder (FLUX.2 [dev]) |
 | [FLUX.3](/users-guide/models/local-models/flux-3/) | ✓ | ✓ | ✓ | ✓ | R | ✓ | – | ✓ | – | – |
 | [CogView4](/users-guide/models/local-models/cogview4/) | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | [Z-Image](/users-guide/models/local-models/z-image/) | ✓ | ✓ | ✓ | ✓ | L | ✓ | ✓ | ✓ | ✓ | ✗ |
@@ -301,6 +301,10 @@ Qwen-Image LoRAs, LoKR and LoHA files also load in ComfyUI's `diffusion_model.` 
 `lora_transformer_transformer_blocks_…` layouts, when they train the blocks' modulation or MLP layers; see the
 [family page](/users-guide/models/local-models/qwen-image/#lora).
 
+Krea-2 LoRAs also load in ComfyUI's `diffusion_model.` layout, including full (`diff`) layers and `diff_b` bias
+deltas, and in the fal trainer's PEFT layout (`base_model.model.` followed by the native module names); see the
+[family page](/users-guide/models/local-models/krea-2/#lora).
+
 Qwen-Image LoRAs also patch the Qwen2.5-VL encoder when the file has text-encoder layers; see the same page.
 
 A Krea-2 Control LoRA is one `.safetensors` file in the layout of
@@ -313,6 +317,15 @@ projection is not recognized as one. See the [family page](/users-guide/models/l
 On Z-Image, Qwen-Image, Anima and MOSS-Image, DoRA in the `lora_A`/`lora_B` layout (`dora_scale`, PEFT
 `lora_magnitude_vector`, ai-toolkit `.magnitude`) applies with its magnitude. DoRA works wherever the transformer weight can be dequantized (GGUF, SDNQ, int8/int4-convrot, nvfp4, fp8), but not
 on bitsandbytes NF4/LLM.int8 bases.
+
+LyCORIS LoKr and LoHa layers that carry a DoRA magnitude (`dora_wd`, "DoKr" and "DoHa") apply it wherever the file
+loads as LoKr or LoHa: the magnitude normalizes the weight with the update added, as it does for a low-rank DoRA, on
+the same weight formats. The exception is bitsandbytes NF4 and LLM.int8, where such a layer applies without its
+magnitude, as a plain LoKr or LoHa, and a warning says so once. DoKr and DoHa files are refused at install by the
+families whose LoRA column above refuses DoRA files, and by FLUX.3, MOSS-Image and Qwen-Image-2.1, which accept
+low-rank DoRA only. On a fused FLUX.2 QKV projection an output-axis magnitude splits exactly; an
+input-axis one cannot be split across Q, K and V, so that layer applies as a plain LoKr or LoHa and the conversion
+logs one warning with the count of such layers.
 
 Anima's Diffusers PEFT LoRAs share their layer names with other transformers (LTX-2, LTX-Video, CogView4, PixArt,
 Sana and others). A file whose attention widths are not Anima's is not recognized as Anima. If no other supported
