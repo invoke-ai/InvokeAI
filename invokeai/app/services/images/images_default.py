@@ -25,12 +25,17 @@ from invokeai.app.services.image_records.image_records_common import (
 from invokeai.app.services.images.images_base import ImageServiceABC
 from invokeai.app.services.images.images_common import ImageDTO, image_record_to_dto
 from invokeai.app.services.invoker import Invoker
-from invokeai.app.services.shared.bulk_media_delete import StagedMediaDeleteAdapter, delete_media_by_names
 from invokeai.app.services.shared.intermediate_delete import (
     IntermediateDeleteGuard,
     IntermediateDeleteResult,
     JournaledDeleteAdapter,
     delete_journaled_intermediates,
+)
+from invokeai.app.services.shared.media_batch import (
+    BatchDeleteAdapter,
+    MediaBatchOutcome,
+    delete_by_names,
+    update_by_names,
 )
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
 
@@ -338,12 +343,23 @@ class ImageService(ImageServiceABC):
             image_dto = self.get_dto(image_name)
             self._on_changed(image_dto)
             return image_dto
+        except ImageRecordNotFoundException:
+            # The UPDATE matches no row without raising; the read-back is what finds the image gone.
+            self.__invoker.services.logger.debug(f"Image record not found: {image_name}")
+            raise
         except ImageRecordSaveException:
             self.__invoker.services.logger.error("Failed to update image record")
             raise
         except Exception as e:
             self.__invoker.services.logger.error("Problem updating image record")
             raise e
+
+    def set_starred(self, image_names: list[str], starred: bool) -> MediaBatchOutcome:
+        return update_by_names(
+            image_names,
+            lambda name: self.update(name, ImageRecordChanges(starred=starred)).board_id,
+            ImageRecordNotFoundException,
+        )
 
     def get_pil_image(self, image_name: str) -> PILImageType:
         try:
@@ -564,51 +580,34 @@ class ImageService(ImageServiceABC):
                 self.__invoker.services.logger.error("Problem deleting image record and file")
                 raise e
 
-    def delete_images_on_board(self, board_id: str, user_id: Optional[str] = None) -> tuple[list[str], list[str]]:
-        # The mutation lock spans the enumeration through the purges and rollbacks so a subfolder
-        # move cannot relocate files between a record read and its stage or commit.
-        with self._image_mutation_lock():
-            # When ``user_id`` is set the lookup filters to images owned by that user so the
-            # cascade doesn't destroy other users' contributions to a public/shared board.
-            image_names = self.__invoker.services.board_image_records.get_all_board_image_names_for_board(
-                board_id,
-                categories=None,
-                is_intermediate=None,
-                user_id=user_id,
-            )
-            return self.delete_images_by_names(image_names)
+    def delete_many(self, image_names: list[str]) -> MediaBatchOutcome:
+        records = self.__invoker.services.image_records
+        files = self.__invoker.services.image_files
+        boards = self.__invoker.services.board_image_records
 
-    def delete_images_by_names(self, image_names: list[str]) -> tuple[list[str], list[str]]:
-        """Delete exactly these images, returning ``(deleted, failed)``.
+        def read(name: str) -> tuple[str, Optional[str]]:
+            # Board first: a record deleted between the two reads is then vanished, never reported off its board.
+            board_id = boards.get_board_for_image(name)
+            subfolder = records.get(name).image_subfolder
+            files.validate_delete_paths(name, subfolder)
+            return subfolder, board_id
 
-        Split from ``delete_images_on_board`` so a caller that must decide whether the board may go
-        *before* destroying anything can enumerate first and delete second. Records whose file
-        delete fails keep their record on purpose and come back as failures.
-        """
-        # The mutation lock spans the per-image record reads through the purges and rollbacks so a
-        # subfolder move cannot relocate files between a record read and its stage or commit.
-        with self._image_mutation_lock():
-            try:
-                records = self.__invoker.services.image_records
-                files = self.__invoker.services.image_files
-                return delete_media_by_names(
-                    image_names,
-                    StagedMediaDeleteAdapter(
-                        kind="image",
-                        stage=lambda name: files.stage_delete(name, image_subfolder=records.get(name).image_subfolder),
-                        delete_records=records.delete_many,
-                        rollback=files.rollback_delete,
-                        commit=files.commit_delete,
-                        notify_deleted=self.notify_deleted,
-                        log_error=self.__invoker.services.logger.error,
-                    ),
-                )
-            except ImageFileDeleteException:
-                self.__invoker.services.logger.error("Failed to delete image files")
-                raise
-            except Exception as e:
-                self.__invoker.services.logger.error(f"Problem deleting image records and files: {str(e)}")
-                raise e
+        # A subfolder move cannot relocate files between the record reads and the purge.
+        return delete_by_names(
+            image_names,
+            BatchDeleteAdapter(
+                kind="image",
+                not_found=ImageRecordNotFoundException,
+                lock=self._image_mutation_lock,
+                read=read,
+                begin=files.begin_delete,
+                delete_records=records.delete_many,
+                abandon=files.abandon_delete,
+                commit=files.commit_delete,
+                notify_deleted=self.notify_deleted,
+                log_error=self.__invoker.services.logger.error,
+            ),
+        )
 
     def delete_intermediates_by_names(
         self, image_names: list[str], guard: Optional[IntermediateDeleteGuard] = None

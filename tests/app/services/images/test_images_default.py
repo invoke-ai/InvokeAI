@@ -1,8 +1,8 @@
 """Tests for ImageService (images_default.py).
 
-Covers subfolder forwarding for all strategies, the delete_images_on_board
-silent-failure contract (Points 2 & 3 from PR review), and the transactional
-staged-deletion contracts of delete() and delete_intermediates_by_names().
+Covers subfolder forwarding for all strategies and the transactional staged-deletion contracts of delete(),
+delete_many() and delete_intermediates_by_names(). The batch outcome rules shared with videos are covered in
+tests/app/services/shared/test_media_batch.py.
 """
 
 import errno
@@ -460,82 +460,6 @@ class TestDeleteForwardsSubfolder:
         invoker.services.image_files.commit_delete.assert_called_once_with(
             invoker.services.image_files.begin_delete.return_value, image_names=["img1.png", "img2.png"]
         )
-
-
-# ── Point 3: delete_images_on_board silent-failure contract ──
-
-
-class TestDeleteImagesOnBoardContract:
-    """A file-delete failure must preserve the corresponding database record."""
-
-    def test_record_preserved_when_file_delete_fails(self, image_service: ImageService):
-        invoker = image_service._ImageService__invoker  # type: ignore
-        invoker.services.board_image_records.get_all_board_image_names_for_board.return_value = [
-            "good.png",
-            "bad.png",
-        ]
-
-        # First image record lookup succeeds, second fails
-        good_record = _make_record(image_name="good.png", image_subfolder="general")
-        bad_record = _make_record(image_name="bad.png", image_subfolder="bad/path")
-
-        invoker.services.image_records.get.side_effect = [good_record, bad_record]
-        # File staging succeeds for first, fails for second
-        invoker.services.image_files.stage_delete.side_effect = [object(), Exception("disk error")]
-
-        deleted, failed = image_service.delete_images_on_board("board-1")
-
-        invoker.services.image_records.delete_many.assert_called_once_with(["good.png"])
-        assert deleted == ["good.png"]
-        assert failed == ["bad.png"]
-
-    def test_file_cleanup_failure_does_not_raise(self, image_service: ImageService):
-        """File cleanup errors are swallowed, not propagated."""
-        invoker = image_service._ImageService__invoker  # type: ignore
-        invoker.services.board_image_records.get_all_board_image_names_for_board.return_value = ["img.png"]
-
-        record = _make_record(image_name="img.png", image_subfolder="sub")
-        invoker.services.image_records.get.return_value = record
-        invoker.services.image_files.stage_delete.side_effect = Exception("permission denied")
-
-        deleted, failed = image_service.delete_images_on_board("board-1")
-
-        invoker.services.image_records.delete_many.assert_called_once_with([])
-        assert deleted == []
-        assert failed == ["img.png"]
-
-    def test_record_lookup_failure_does_not_block_others(self, image_service: ImageService):
-        """If getting the record for one image fails, other images are still processed."""
-        invoker = image_service._ImageService__invoker  # type: ignore
-        invoker.services.board_image_records.get_all_board_image_names_for_board.return_value = [
-            "missing.png",
-            "ok.png",
-        ]
-
-        ok_record = _make_record(image_name="ok.png", image_subfolder="")
-        invoker.services.image_records.get.side_effect = [Exception("not found"), ok_record]
-
-        deleted, failed = image_service.delete_images_on_board("board-1")
-
-        # File staging was attempted for the second image only
-        invoker.services.image_files.stage_delete.assert_called_once_with("ok.png", image_subfolder="")
-        invoker.services.image_records.delete_many.assert_called_once_with(["ok.png"])
-        assert deleted == ["ok.png"]
-        assert failed == ["missing.png"]
-
-    def test_database_failure_restores_staged_files(self, image_service: ImageService):
-        invoker = image_service._ImageService__invoker  # type: ignore
-        invoker.services.board_image_records.get_all_board_image_names_for_board.return_value = ["img.png"]
-        invoker.services.image_records.get.return_value = _make_record(image_name="img.png", image_subfolder="general")
-        token = object()
-        invoker.services.image_files.stage_delete.return_value = token
-        invoker.services.image_records.delete_many.side_effect = RuntimeError("database unavailable")
-
-        with pytest.raises(RuntimeError, match="database unavailable"):
-            image_service.delete_images_on_board("board-1")
-
-        invoker.services.image_files.rollback_delete.assert_called_once_with(token)
-        invoker.services.image_files.commit_delete.assert_not_called()
 
 
 # ── Transactional staged deletion (single image and intermediates) ──
@@ -1274,24 +1198,16 @@ class TestFailedSaveCleanup:
         assert _staging_dirs(storage) == []
 
 
-class TestConcurrentBoardDeleteAgainstRealRecords:
-    """delete_images_on_board() still stages, because its per-item contract needs a pre-flight move.
-    Two of them racing for one image must not strand it (adversarial review, PR #9361)."""
+class TestConcurrentBatchDeleteAgainstRealRecords:
+    """A record-first batch must still purge files restored by a competing legacy staged delete."""
 
-    def test_committing_an_empty_token_still_purges_the_files(self, wired, monkeypatch) -> None:
-        """The loser moved the files aside; the winner staged nothing and removed the record.
-
-        The winner's commit is the only thing standing between the loser's restore and a permanent
-        orphan: by the time the loser rolls back, the record is still there, so its own re-check
-        tells it to keep the files it just put back.
-        """
+    def test_batch_purges_files_restored_before_the_record_delete(self, wired, monkeypatch) -> None:
         svc, records, storage = wired
         invoker = svc._ImageService__invoker  # type: ignore
         _seed_record(records, "img.png", is_intermediate=False)
         _save_image_file(storage, "img.png")
-        invoker.services.board_image_records.get_all_board_image_names_for_board.return_value = ["img.png"]
+        invoker.services.board_image_records.get_board_for_image.return_value = None
 
-        # The competing request wins the race to the files, so this delete stages an empty token.
         competing = storage.stage_delete("img.png", "")
         real_delete_many = records.delete_many
 
@@ -1303,10 +1219,9 @@ class TestConcurrentBoardDeleteAgainstRealRecords:
 
         monkeypatch.setattr(records, "delete_many", competitor_rolls_back_then_delete)
 
-        deleted, failed = svc.delete_images_on_board("board-1")
+        outcome = svc.delete_many(["img.png"])
 
-        assert deleted == ["img.png"]
-        assert failed == []
+        assert (outcome.done, outcome.failed) == (["img.png"], [])
         with pytest.raises(ImageRecordNotFoundException):
             records.get("img.png")
         assert not storage.get_path("img.png").exists()

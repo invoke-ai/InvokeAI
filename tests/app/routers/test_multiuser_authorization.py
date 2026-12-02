@@ -11,7 +11,7 @@ These tests verify the security fixes for:
 import logging
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, create_autospec
 
 import pytest
 from fastapi import status
@@ -25,6 +25,7 @@ from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.project_records.project_records_default import ProjectRecordsStorage
 from invokeai.app.services.session_queue.session_queue_common import SessionQueueItem, SessionQueueItemSummary
 from invokeai.app.services.shared.database.database import Database
+from invokeai.app.services.shared.media_batch import MediaBatchOutcome
 from invokeai.app.services.users.users_common import UserCreateRequest
 from invokeai.app.services.workflow_records.workflow_records_default import WorkflowRecordsStorage
 from tests.fixtures.sqlite_database import sqlite_cursor, sqlite_cursor_of
@@ -1428,15 +1429,18 @@ class TestImageMutationAuth:
             "deleted.png",
             "stuck.png",
         ]
-        monkeypatch.setattr(
-            mock_invoker.services.images,
-            "delete",
-            MagicMock(side_effect=[None, OSError("file busy")]),
+        delete_many = create_autospec(
+            mock_invoker.services.images.delete_many,
+            return_value=MediaBatchOutcome(
+                done=["deleted.png"], vanished=[], failed=["stuck.png"], affected_boards=["none"]
+            ),
         )
+        monkeypatch.setattr(mock_invoker.services.images, "delete_many", delete_many)
 
         response = client.delete("/api/v1/images/uncategorized", headers=_auth(user1_token))
 
         assert response.status_code == status.HTTP_200_OK
+        delete_many.assert_called_once_with(["deleted.png", "stuck.png"])
         assert response.json()["deleted_images"] == ["deleted.png"]
         assert response.json()["failed_images"] == ["stuck.png"]
 
@@ -1648,7 +1652,12 @@ class TestImageMutationAuth:
         assert body["failed_images"] == []
 
     def test_non_owner_cannot_batch_delete_image(
-        self, client: TestClient, mock_invoker: Invoker, user1_token: str, user2_token: str
+        self,
+        client: TestClient,
+        mock_invoker: Invoker,
+        monkeypatch: pytest.MonkeyPatch,
+        user1_token: str,
+        user2_token: str,
     ):
         """Batch delete tolerates foreign items by skipping them in-loop and returning the
         per-item delete list to the client. Previously the route re-raised the first 403,
@@ -1658,6 +1667,11 @@ class TestImageMutationAuth:
         user1 = mock_invoker.services.users.get_by_email("user1@test.com")
         assert user1 is not None
         _save_image(mock_invoker, "user1-batch-del", user1.user_id)
+        delete_many = create_autospec(
+            mock_invoker.services.images.delete_many,
+            return_value=MediaBatchOutcome(done=[], vanished=[], failed=[], affected_boards=[]),
+        )
+        monkeypatch.setattr(mock_invoker.services.images, "delete_many", delete_many)
 
         r = client.post(
             "/api/v1/images/delete",
@@ -1666,9 +1680,9 @@ class TestImageMutationAuth:
         )
         assert r.status_code == status.HTTP_200_OK
         body = r.json()
-        # Auth failure must not advertise the foreign image as deleted, and the underlying
-        # record must still exist.
+        # Auth failure must not advertise the foreign image as deleted, and the image must never reach the service.
         assert body["deleted_images"] == []
+        delete_many.assert_called_once_with([])
         mock_invoker.services.image_records.get("user1-batch-del")
 
     def test_non_owner_cannot_delete_image_from_a_board_everyone_can_contribute_to(
