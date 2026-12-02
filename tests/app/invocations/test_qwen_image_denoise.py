@@ -277,6 +277,7 @@ class _TinyQwenImageTransformer:
     """Stands in for `QwenImageTransformer2DModel`: the config the node reads before it sets the schedule."""
 
     config = SimpleNamespace(patch_size=2, out_channels=16)
+    transformer_blocks = torch.nn.ModuleList()
 
 
 def _run_to_scheduler(monkeypatch, model_path: Path, width: int, height: int, shift: float | None = None) -> float:
