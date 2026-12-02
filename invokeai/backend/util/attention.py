@@ -925,8 +925,9 @@ def _diffusers_attention_dispatch() -> str:
 
     Diffusers models do not call `F.scaled_dot_product_attention` directly -- they go through
     `dispatch_attention_fn`, which honours the `DIFFUSERS_ATTN_BACKEND` environment variable and the
-    `attention_backend()` context manager. Only the default `native` backend hands the call to
-    torch; the others pin a specific kernel, and `_native_math` pins the materializing one. A
+    `attention_backend()` context manager. The default `native` backend, and `aiter_sage_hub` for
+    calls its kernel cannot serve, hand the call to torch; the others pin a specific kernel, and
+    `_native_math` pins the materializing one. A
     torch-level probe alone would report "fused" for a user who has forced math.
 
     Read live on every estimate, never cached: the active backend is mutable process state, and a
@@ -961,8 +962,8 @@ def _diffusers_attention_dispatch() -> str:
         return _DISPATCH_TORCH
     if "math" in name:
         return _DISPATCH_MATH
-    # Every other backend diffusers offers -- flash, sage, xformers, flex, aiter, the pinned
-    # `_native_*` kernels -- exists precisely to avoid materializing the score matrix.
+    # Every other backend diffusers offers -- flash, sage, xformers, flex, `aiter_fa2_hub`, the
+    # pinned `_native_*` kernels -- exists precisely to avoid materializing the score matrix.
     return _DISPATCH_FUSED
 
 
