@@ -1,5 +1,6 @@
 import type { ModelInstallDownloadPart, ModelInstallJob } from '@features/models/core/types';
 
+import { getModelSourceHref } from '@features/models/core/taxonomy';
 import { getInstallSourceLabel, type InstallDownloadProgress } from '@features/models/data/installsStore';
 
 /** Row-level status: backend statuses folded into what the queue shows and offers actions for. */
@@ -34,6 +35,25 @@ export const isUnauthorizedFailure = (job: ModelInstallJob): boolean =>
   UNAUTHORIZED_TEXT.test(job.error ?? '') ||
   (job.error_traceback ?? '').includes('GatedRepoError');
 
+// 403 means the token was accepted but the account lacks access to the gated repo; 401 means no valid token.
+const ACCESS_DENIED_TEXT = /^forbidden\b|\b403 client error\b|\bnot in the authorized list\b/i;
+const TOKEN_REQUIRED_TEXT = /^unauthorized\b|\b401 client error\b/i;
+
+export type UnauthorizedKind = 'token' | 'access';
+
+/**
+ * Tells "add a token" (401) apart from "request access" (403) for a failure `isUnauthorizedFailure` accepted. The error
+ * message decides; the traceback is only consulted when the message names neither status.
+ */
+export const getUnauthorizedKind = (job: ModelInstallJob): UnauthorizedKind =>
+  ACCESS_DENIED_TEXT.test(job.error ?? '')
+    ? 'access'
+    : TOKEN_REQUIRED_TEXT.test(job.error ?? '')
+      ? 'token'
+      : ACCESS_DENIED_TEXT.test(job.error_traceback ?? '')
+        ? 'access'
+        : 'token';
+
 export const getInstallRowStatus = (job: ModelInstallJob): InstallRowStatus => {
   switch (job.status) {
     case 'downloading':
@@ -62,6 +82,12 @@ export const isSettledRowStatus = (status: InstallRowStatus): boolean =>
 
 export const isHuggingFaceSource = (job: ModelInstallJob): boolean =>
   typeof job.source === 'object' && job.source.type === 'hf';
+
+/** The Hugging Face repo page of an HF-sourced job, or null for other sources. */
+export const getHuggingFaceRepoUrl = (job: ModelInstallJob): string | null =>
+  typeof job.source === 'object' && job.source.type === 'hf' && job.source.repo_id
+    ? getModelSourceHref(job.source.repo_id, 'hf_repo_id')
+    : null;
 
 /** The `source` string the install endpoint accepts, so a settled job can be resubmitted as-is. */
 export const getInstallJobSourceString = (job: ModelInstallJob): string => {

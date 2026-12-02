@@ -10,7 +10,9 @@ import {
   getInstallJobDisplayName,
   getInstallJobSourceLabel,
   getInstallJobSourceString,
+  getHuggingFaceRepoUrl,
   getInstallRowStatus,
+  getUnauthorizedKind,
   getProblemDownloadParts,
   resolveInstallProgress,
   summarizeInstallQueue,
@@ -51,6 +53,56 @@ describe('install row status', () => {
     expect(
       getInstallRowStatus(job({ error: 'No such file: /models/gated/model-401.safetensors', id: 1, status: 'error' }))
     ).toBe('failed');
+  });
+});
+
+describe('unauthorized kind', () => {
+  const hf = { repo_id: 'org/repo', type: 'hf' } as const;
+  const failed = (overrides: Partial<ModelInstallJob>) => job({ id: 1, source: hf, status: 'error', ...overrides });
+
+  it('asks for a token on 401 and when the backend gives no detail', () => {
+    expect(getUnauthorizedKind(failed({ error: 'Unauthorized', error_reason: 'HTTPError' }))).toBe('token');
+    expect(
+      getUnauthorizedKind(failed({ error: '401 Client Error: Unauthorized for url', error_reason: 'HfHubHTTPError' }))
+    ).toBe('token');
+    expect(getUnauthorizedKind(failed({ error: 'boom', error_traceback: 'GatedRepoError' }))).toBe('token');
+  });
+
+  it('asks for access on 403, including the gated "not in the authorized list" text', () => {
+    expect(getUnauthorizedKind(failed({ error: 'Forbidden', error_reason: 'HTTPError' }))).toBe('access');
+    expect(
+      getUnauthorizedKind(failed({ error: '403 Client Error: Forbidden for url', error_reason: 'HfHubHTTPError' }))
+    ).toBe('access');
+    expect(
+      getUnauthorizedKind(
+        failed({
+          error: 'Access to model org/repo is restricted and you are not in the authorized list.',
+          error_reason: 'GatedRepoError',
+        })
+      )
+    ).toBe('access');
+    expect(getUnauthorizedKind(failed({ error: 'x', error_traceback: 'GatedRepoError: 403 Client Error' }))).toBe(
+      'access'
+    );
+  });
+
+  it('lets the error message win over the traceback, which only fills in a missing status', () => {
+    expect(getUnauthorizedKind(failed({ error: 'Unauthorized', error_traceback: 'HTTPError: 403 Client Error' }))).toBe(
+      'token'
+    );
+    expect(
+      getUnauthorizedKind(failed({ error: 'x', error_traceback: 'GatedRepoError: you are not in the authorized list' }))
+    ).toBe('access');
+  });
+
+  it('classifies non-HF sources the same way and only links HF repos', () => {
+    const url = failed({ error: 'Forbidden', source: 'https://example/m.safetensors' });
+    expect(getUnauthorizedKind(url)).toBe('access');
+    expect(getHuggingFaceRepoUrl(url)).toBeNull();
+    expect(getHuggingFaceRepoUrl(failed({}))).toBe('https://huggingface.co/org/repo');
+    expect(getHuggingFaceRepoUrl(failed({ source: { ...hf, subfolder: 'a/b.safetensors', variant: 'fp16' } }))).toBe(
+      'https://huggingface.co/org/repo'
+    );
   });
 });
 
