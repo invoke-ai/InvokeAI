@@ -107,6 +107,11 @@ class ImageFileStorageBase(ABC):
         pass
 
     @abstractmethod
+    def validate_delete_paths(self, image_name: str, image_subfolder: str = "") -> None:
+        """Raises if any file path for the image is invalid."""
+        pass
+
+    @abstractmethod
     def begin_delete(self, images: Sequence[tuple[str, str]]) -> object:
         """Durably records the intent to purge the (image_name, image_subfolder) pairs' files.
 
