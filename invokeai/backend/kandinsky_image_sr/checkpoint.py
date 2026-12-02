@@ -5,6 +5,11 @@ Diffusers folder, and carry its `config.json` as JSON under `TRANSFORMER_CONFIG_
 `general.architecture == GGUF_ARCHITECTURE`, and in the safetensors metadata. That config is the only source of the
 model's shape, so both sides build the transformer from it and hold the file to that model's state dict.
 
+The FP8 single file is another layout, the one of the ComfyUI-Kandinsky-Image-SR-2-0 nodes' file: it carries its
+config under `TABLE_LAYOUT_CONFIG_KEY` and holds each block's modulation as one table of all nine (shift, scale, gate) rows per timestep, with the output
+modulation baked as well. `transformer_config_from_table_layout` and `translate_table_layout` turn it into the
+transformer's own config and tensor names.
+
 A config is checked in full before anything is built from it, so that one which would only fail inside the forward,
 or one that would take long to build (a few bytes can declare a million blocks), is refused with its reason.
 """
@@ -23,6 +28,8 @@ from invokeai.backend.kandinsky_image_sr.transformer import KandinskyImageSRBake
 
 GGUF_ARCHITECTURE = "kandinsky-imagesr"
 TRANSFORMER_CONFIG_KEY = f"{GGUF_ARCHITECTURE}.transformer_config"
+TABLE_LAYOUT_CONFIG_KEY = "kandinsky_image_sr_config"
+TABLE_LAYOUT_QUANTIZATION = "float8_e4m3fn"
 
 _CONFIG_FIELDS = frozenset(inspect.signature(KandinskyImageSRBakedTransformer3DModel.__init__).parameters) - {"self"}
 _POSITIVE_INT_FIELDS = (
@@ -37,14 +44,19 @@ _POSITIVE_INT_FIELDS = (
 # `Kandinsky5RoPE3D` tabulates this many positions per axis.
 _ROPE_POSITIONS = 128
 _BLOCK_KEY = re.compile(r"visual_transformer_blocks\.(\d+)\.")
+_TABLE_LAYOUT_MODULATION = re.compile(r"(visual_transformer_blocks\.\d+)\.visual_modulation\.table")
+# The output modulation is baked only by the table layout, which says so itself: no `config.json` or embedded config
+# may, as `from_pretrained` would then load a model with an empty output table without failing.
+_FILE_CONFIG_FIELDS = _CONFIG_FIELDS - {"baked_out_modulation"}
 
 
-def transformer_config(raw: Mapping[str, Any]) -> dict[str, Any]:
+def transformer_config(raw: Mapping[str, Any], *, baked_out_modulation: bool = False) -> dict[str, Any]:
     """A transformer config (a `config.json`, or the JSON a quantized file embeds) as constructor arguments.
 
-    Every field has to be present: the constructor's defaults are the reference's, which describe a model no release
-    ships, so a missing field would build the wrong one rather than fail. Diffusers' `_`-prefixed bookkeeping is
-    dropped.
+    Every field but `baked_out_modulation` has to be present: the constructor's defaults are the reference's, which
+    describe a model no release ships, so a missing field would build the wrong one rather than fail. That one is not
+    a field of the file's config (it is unknown there) but the caller's say, true only for the table layout. Diffusers'
+    `_`-prefixed bookkeeping is dropped.
 
     Raises:
         ValueError: A field is missing or unknown, a value has the wrong type or shape, or the values describe a model
@@ -58,10 +70,11 @@ def transformer_config(raw: Mapping[str, Any]) -> dict[str, Any]:
             f"the transformer is quantized with diffusers' {method or 'unknown'} quantization, which is not supported. "
             "Install the bf16 folder, the GGUF or the INT8 ConvRot build instead."
         )
-    missing = sorted(_CONFIG_FIELDS - config.keys())
-    unknown = sorted(config.keys() - _CONFIG_FIELDS)
+    missing = sorted(_FILE_CONFIG_FIELDS - config.keys())
+    unknown = sorted(config.keys() - _FILE_CONFIG_FIELDS)
     if missing or unknown:
         raise ValueError(f"not a Kandinsky ImageSR transformer config (missing {missing}, unknown {unknown})")
+    config["baked_out_modulation"] = baked_out_modulation
 
     for name in _POSITIVE_INT_FIELDS:
         _positive_int(config[name], name)
@@ -100,16 +113,77 @@ def transformer_config_from_metadata(metadata: Mapping[str, Any]) -> dict[str, A
     Raises:
         ValueError: The file embeds none, or not a valid one.
     """
-    raw = metadata.get(TRANSFORMER_CONFIG_KEY)
+    return transformer_config(_embedded_json(metadata, TRANSFORMER_CONFIG_KEY))
+
+
+def is_table_layout(metadata: Mapping[str, Any]) -> bool:
+    """Whether a safetensors file's metadata says it is in the table layout (`TABLE_LAYOUT_CONFIG_KEY`)."""
+    return TABLE_LAYOUT_CONFIG_KEY in metadata
+
+
+def transformer_config_from_table_layout(metadata: Mapping[str, Any]) -> dict[str, Any]:
+    """The transformer config of a table-layout file, from the JSON it embeds under `TABLE_LAYOUT_CONFIG_KEY`.
+
+    The layout names its baking `baked_modulation` and its quantization `weight_quantization`; the transformer reads
+    both as baked block and output modulation, and takes the quantization from the tensors.
+
+    Raises:
+        ValueError: The file embeds none, or not a valid one; it is not baked (a build that computes its modulation at
+            run time, such as the bf16 sibling of the FP8 file); or it is quantized other than as float8_e4m3fn.
+    """
+    raw = _embedded_json(metadata, TABLE_LAYOUT_CONFIG_KEY)
+    if raw.get("baked_modulation") is not True:
+        raise ValueError(
+            "this build computes its modulation at run time (baked_modulation is not true), which InvokeAI cannot "
+            "run. Install the FP8 file with baked modulation (kandinsky_image_sr_2.0_fp8.safetensors), the "
+            "kandinskylab/Kandinsky-ImageSR-2.0 folder, or its GGUF or INT8 ConvRot build instead."
+        )
+    quantization = raw.get("weight_quantization", TABLE_LAYOUT_QUANTIZATION)
+    if quantization != TABLE_LAYOUT_QUANTIZATION:
+        raise ValueError(f"weight_quantization {quantization!r} is not supported, only {TABLE_LAYOUT_QUANTIZATION!r}")
+    config = {key: value for key, value in raw.items() if key not in ("baked_modulation", "weight_quantization")}
+    config["baked_visual_modulation"] = True
+    return transformer_config(config, baked_out_modulation=True)
+
+
+def translate_table_layout(state_dict: Mapping[str, Any], config: Mapping[str, Any]) -> dict[str, Any]:
+    """The tensors of a table-layout file under the transformer's names, as a new dict of the same tensors.
+
+    Each block's `visual_modulation.table` holds, per timestep, the self-attention, cross-attention and feed-forward
+    (shift, scale, gate) rows in that order. The transformer's `visual_modulation_table` keeps the first and the last
+    third: its cross-attention is the baked `xattn_bias_table`. Works on the meta tensors identification reads from the
+    header as on real ones.
+
+    Raises:
+        ValueError: A table is not three `model_dim`-wide thirds per timestep, or a block holds both names.
+    """
+    width = 9 * config["model_dim"]
+    translated: dict[str, Any] = {}
+    for key, tensor in state_dict.items():
+        match = _TABLE_LAYOUT_MODULATION.fullmatch(key) if isinstance(key, str) else None
+        if match is None:
+            translated[key] = tensor
+            continue
+        if tensor.dim() != 2 or tensor.shape[-1] != width:
+            raise ValueError(f"{key!r} is {tuple(tensor.shape)}, not one {width}-wide row (9 x model_dim) per timestep")
+        self_attention, _, feed_forward = tensor.chunk(3, dim=-1)
+        translated[f"{match.group(1)}.visual_modulation_table"] = torch.cat((self_attention, feed_forward), dim=-1)
+    if len(translated) != len(state_dict):
+        raise ValueError("a block holds its modulation under both the table layout's name and the transformer's")
+    return translated
+
+
+def _embedded_json(metadata: Mapping[str, Any], key: str) -> dict[str, Any]:
+    raw = metadata.get(key)
     if not isinstance(raw, str):
-        raise ValueError(f"the file carries no {TRANSFORMER_CONFIG_KEY} entry")
+        raise ValueError(f"the file carries no {key} entry")
     try:
         parsed = json.loads(raw)
     except ValueError as e:
-        raise ValueError(f"its {TRANSFORMER_CONFIG_KEY} entry is not JSON ({e})") from None
+        raise ValueError(f"its {key} entry is not JSON ({e})") from None
     if not isinstance(parsed, dict):
-        raise ValueError(f"its {TRANSFORMER_CONFIG_KEY} entry is not a JSON object")
-    return transformer_config(parsed)
+        raise ValueError(f"its {key} entry is not a JSON object")
+    return parsed
 
 
 def keeps_float32(state_dict_key: str) -> bool:

@@ -3,8 +3,8 @@
 The forward runs one latent tile, so its activations depend on the tile's tokens alone: `k_token` bytes per token,
 shipped with the point it was measured on in `invokeai/backend/working_memory/data/kandinsky_image_sr.json`. The
 analytic terms go on top: the score matrix SDPA materializes where the build has no fused kernel for the tile's
-attention, the largest layer partial loading streams to the device for its forward, and the dequantized copy of the
-widest packed Linear of a GGUF or INT8 build.
+attention, the largest layer partial loading streams to the device for its forward, the dequantized copy of the
+widest packed Linear of a GGUF or INT8 build, and the widened copies of the largest float8 layer of the FP8 build.
 """
 
 from collections.abc import Mapping
@@ -16,6 +16,7 @@ from invokeai.backend.kandinsky_image_sr.transformer import KandinskyImageSRBake
 from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
 from invokeai.backend.util.attention import sdpa_score_matrix_bytes
 from invokeai.backend.util.calc_tensor_size import largest_module_bytes
+from invokeai.backend.util.fp8 import peak_fp8_cast_transient_bytes
 from invokeai.backend.working_memory.estimate import FeatureValue, WorkingMemoryEstimate, WorkingMemoryTerm
 from invokeai.backend.working_memory.fit import Line, off_line_reasons
 from invokeai.backend.working_memory.spec import EstimatorSpec, register
@@ -34,6 +35,10 @@ def _terms(features: Mapping[str, FeatureValue], values: Mapping[str, float]) ->
         WorkingMemoryTerm("streamed_layer", cast(int, features["streamed_layer_bytes"]), True),
         # Analytic: the dequantized copy of the largest packed Linear of a quantized build, zero for a dense one.
         WorkingMemoryTerm("dequant_transient", cast(int, features["dequant_bytes"]), True),
+        # Analytic: the compute-dtype copies of the largest float8 layer, which a kept fp8 checkpoint dequantizes with
+        # its scale per forward (two copies); zero for a build with no float8 weight. Absent from the points
+        # measured before it was priced, all of them bf16 forwards without one.
+        WorkingMemoryTerm("fp8_cast_transient", cast(int, features.get("fp8_cast_bytes", 0)), True),
     )
 
 
@@ -83,5 +88,6 @@ def estimate_transformer_working_memory(
         ),
         "streamed_layer_bytes": largest_module_bytes(transformer),
         "dequant_bytes": peak_dequant_transient_bytes(transformer, _DTYPE),
+        "fp8_cast_bytes": peak_fp8_cast_transient_bytes(transformer, _DTYPE),
     }
     return KANDINSKY_IMAGE_SR_TRANSFORMER_SPEC.estimate(features, device)

@@ -17,6 +17,7 @@ from invokeai.app.invocations.kandinsky_image_sr.kandinsky_image_sr_upscale impo
 )
 from invokeai.app.invocations.model import ModelIdentifierField, VAEField
 from invokeai.backend.kandinsky_image_sr.working_memory import KANDINSKY_IMAGE_SR_TRANSFORMER_SPEC
+from invokeai.backend.model_manager.load import load_default
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
 from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
 from invokeai.backend.util.attention import SDPA_MATH_BYTES_PER_SCORE_ELEMENT
@@ -24,7 +25,7 @@ from invokeai.backend.util.calc_tensor_size import largest_module_bytes
 from invokeai.backend.working_memory.coefficients import shipped_coefficients
 from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate
 from invokeai.backend.working_memory.platform import Platform
-from tests.backend.kandinsky_image_sr.checkpoint_fixtures import load_transformer, write_gguf
+from tests.backend.kandinsky_image_sr.checkpoint_fixtures import load_transformer, write_gguf, write_table_layout
 
 
 def identifier(name: str, model_type: ModelType) -> ModelIdentifierField:
@@ -128,4 +129,33 @@ def test_the_transformer_reserves_its_forward_the_streamed_layer_the_dequantized
     assert dequantized > 0
     score_matrix = 2 * tokens * tokens * SDPA_MATH_BYTES_PER_SCORE_ELEMENT if materializes else 0
     expected = int(per_token * tokens) + largest_module_bytes(transformer) + dequantized + score_matrix
+    assert requested["working_memory"].reservation_bytes == expected
+
+
+def test_a_transformer_kept_in_fp8_also_reserves_the_widened_copies_of_its_largest_layer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda device, logger=None: True)
+    path = tmp_path / "tiny.safetensors"
+    write_table_layout(path)
+    transformer = load_transformer(path)
+    requested: dict[str, WorkingMemoryEstimate] = {}
+
+    @contextmanager
+    def model_on_device(**kwargs: WorkingMemoryEstimate) -> Iterator[tuple[None, torch.nn.Module]]:
+        requested.update(kwargs)
+        yield None, transformer
+
+    loaded = SimpleNamespace(model=transformer, compute_device=torch.device("cuda"), model_on_device=model_on_device)
+    with _sdpa_materializes(False), _transformer_phase(loaded, 0.1):
+        pass
+
+    tokens = 4
+    per_token = shipped_coefficients(KANDINSKY_IMAGE_SR_TRANSFORMER_SPEC, Platform("cudnn", "native", "linux")).values[
+        "k_token"
+    ]
+    # The widest block Linear (the feed-forward's 128 x 64), widened to bf16 twice: itself and its product with the scale.
+    widest = max(p.numel() for p in transformer.parameters() if p.dtype is torch.float8_e4m3fn)
+    assert widest == 128 * 64
+    expected = int(per_token * tokens) + largest_module_bytes(transformer) + 2 * widest * 2
     assert requested["working_memory"].reservation_bytes == expected

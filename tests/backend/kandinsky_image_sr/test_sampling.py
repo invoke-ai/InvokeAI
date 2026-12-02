@@ -1,10 +1,12 @@
 import json
+import re
 from pathlib import Path
 
 import pytest
 import torch
 
 from invokeai.backend.kandinsky_image_sr.sampling import (
+    CREATIVITY_TIMESTEPS,
     DEFAULT_CREATIVITY,
     MAX_CREATIVITY,
     UPSCALE_FACTORS,
@@ -95,3 +97,21 @@ def test_padding_replicates_the_last_row_and_column_and_records_the_original_siz
     assert torch.equal(padded[:, :, :2, :3], image)
     assert torch.equal(padded[:, :, 3, :3], image[:, :, 1, :])
     assert torch.equal(padded[:, :, :2, 3], image[:, :, :, 2])
+
+
+@pytest.mark.parametrize(
+    ("baked", "message"),
+    [
+        # The FP8 file: the union of the x2 and x4 rows and the x1 rows they share, plus x1's 0.1.
+        (
+            [t for factor in (2, 4) for t in CREATIVITY_TIMESTEPS[factor]] + [0.1],
+            "It bakes x1 at creativity 5-8, x2 at every creativity level, x4 at every creativity level.",
+        ),
+        ([0.07, 0.244, 0.38], "It bakes x1 at creativity 5, x2 at creativity 0, x4 at creativity 4, 8."),
+        ([0.2, 0.25], "It bakes none of the creativity levels."),
+    ],
+)
+def test_an_unbaked_timestep_names_what_the_model_can_run(baked: list[float], message: str) -> None:
+    with pytest.raises(ValueError, match=re.escape(message)) as error:
+        resolve_timestep(1, 0, baked)
+    assert "x1, creativity 0" in str(error.value)

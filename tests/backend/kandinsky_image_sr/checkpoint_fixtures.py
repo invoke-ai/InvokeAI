@@ -7,6 +7,11 @@ int8 with a float32 `weight_scale` and a `comfy_quant` marker each, and the rest
 stores one float32 weight as Q8_0 (`QUANTIZED_FLOAT32_WEIGHT`), which no release does, so that a loader decoding it
 through bf16 shows.
 
+The FP8 file is in the table layout of the ComfyUI-Kandinsky-Image-SR-2-0 nodes: the config under its own metadata key (`kandinsky_image_sr_config`, with
+`baked_modulation` and `weight_quantization`), each block's modulation as one `[timesteps, 9 * model_dim]` table, the
+output modulation baked into `out_layer.modulation.table`, and the block Linears in float8_e4m3fn with a scalar float32
+`weight_scale` and a `comfy_quant` marker each.
+
 Every width is a multiple of 32 (the Q8_0 block) and of the 64-wide rotation groups. Every tensor is random, so no
 zero-initialised table can make a comparison vacuous.
 """
@@ -23,6 +28,7 @@ from safetensors.torch import save_file
 
 from invokeai.backend.kandinsky_image_sr.checkpoint import (
     GGUF_ARCHITECTURE,
+    TABLE_LAYOUT_CONFIG_KEY,
     TRANSFORMER_CONFIG_KEY,
     keeps_float32,
 )
@@ -52,6 +58,18 @@ TINY_CONFIG = {
     "baked_latent_size": 4,
     "baked_visual_modulation": True,
 }
+
+BAKED_OUT_CONFIG = {**TINY_CONFIG, "baked_out_modulation": True}
+"""`TINY_CONFIG` as the FP8 file's transformer: the output modulation baked as well."""
+
+TABLE_LAYOUT_CONFIG = {
+    **{key: value for key, value in TINY_CONFIG.items() if key != "baked_visual_modulation"},
+    "baked_modulation": True,
+    "weight_quantization": "float8_e4m3fn",
+}
+"""The config as the FP8 file embeds it."""
+
+FP8_MARKER = {"format": "float8_e4m3fn", "full_precision_matrix_mult": True}
 
 CONVROT_GROUP_SIZE = 64
 
@@ -151,13 +169,56 @@ def write_int8(
     return tensors
 
 
-def load_transformer(path: Path) -> KandinskyImageSRBakedTransformer3DModel:
-    """A tiny GGUF or safetensors file through the loader its format takes, outside the model cache."""
-    gguf_file = path.suffix == ".gguf"
-    loader = object.__new__(KandinskyImageSRGGUFLoader if gguf_file else KandinskyImageSRCheckpointLoader)
+def table_layout_state_dict(config: dict = BAKED_OUT_CONFIG, marker: dict = FP8_MARKER) -> dict[str, torch.Tensor]:
+    """The FP8 file's tensors for `config` (a baked-output one): random float8 block Linears with a scalar scale and a
+    marker each, the float32 modules in float32, the rest in bf16, and every block's modulation as a `[timesteps,
+    9 * model_dim]` table of bf16-representable values whose three thirds differ."""
+    generator = torch.Generator().manual_seed(2)
+    quantized = quantizable_weights(config)
+    model_dim = config["model_dim"]
+    state_dict: dict[str, torch.Tensor] = {}
+    for name, tensor in tiny_state_dict(config).items():
+        if name in quantized:
+            layer = name.removesuffix(".weight")
+            state_dict[name] = (4 * torch.randn(tensor.shape, generator=generator)).to(torch.float8_e4m3fn)
+            state_dict[f"{layer}.weight_scale"] = torch.tensor(0.01 + 0.01 * torch.rand((), generator=generator).item())
+            state_dict[f"{layer}.comfy_quant"] = torch.tensor(list(json.dumps(marker).encode()), dtype=torch.uint8)
+        elif name.endswith(".visual_modulation_table"):
+            rows = len(config["baked_timesteps"])
+            table = torch.randn(rows, 9 * model_dim, generator=generator).to(torch.bfloat16).to(torch.float32)
+            state_dict[name.removesuffix("_table") + ".table"] = table
+        else:
+            state_dict[name] = tensor if keeps_float32(name) else tensor.to(torch.bfloat16)
+    return state_dict
+
+
+def write_table_layout(
+    path: Path, state_dict: dict[str, torch.Tensor] | None = None, *, metadata: dict[str, str] | None = None
+) -> dict[str, torch.Tensor]:
+    """Write the FP8 file's layout with the embedded config (or `metadata`); return the tensors written."""
+    tensors = table_layout_state_dict() if state_dict is None else state_dict
+    save_file(
+        tensors,
+        str(path),
+        metadata={TABLE_LAYOUT_CONFIG_KEY: json.dumps(TABLE_LAYOUT_CONFIG)} if metadata is None else metadata,
+    )
+    return tensors
+
+
+def make_loader(path: Path) -> KandinskyImageSRGGUFLoader | KandinskyImageSRCheckpointLoader:
+    """The loader `path`'s format takes, built without a model cache or an app: its decisions run on the CPU."""
+    loader = object.__new__(KandinskyImageSRGGUFLoader if path.suffix == ".gguf" else KandinskyImageSRCheckpointLoader)
     loader._logger = MagicMock()
     loader._ram_cache = MagicMock()
-    config_class = KandinskyImageSR_GGUF_Config if gguf_file else KandinskyImageSR_Checkpoint_Config
-    model = loader._load_model(config_class.model_construct(path=str(path), name="tiny"), SubModelType.Transformer)
+    loader._torch_device = torch.device("cpu")
+    loader._torch_dtype = torch.bfloat16
+    return loader
+
+
+def load_transformer(path: Path) -> KandinskyImageSRBakedTransformer3DModel:
+    """A tiny GGUF or safetensors file through the loader its format takes, outside the model cache."""
+    config_class = KandinskyImageSR_GGUF_Config if path.suffix == ".gguf" else KandinskyImageSR_Checkpoint_Config
+    config = config_class.model_construct(path=str(path), name="tiny")
+    model = make_loader(path)._load_model(config, SubModelType.Transformer)
     assert isinstance(model, KandinskyImageSRBakedTransformer3DModel)
     return model

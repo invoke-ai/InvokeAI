@@ -27005,12 +27005,12 @@ export type components = {
             image?: components["schemas"]["ImageField"] | null;
             /**
              * Kandinsky ImageSR Model
-             * @description The Kandinsky ImageSR model: the Diffusers folder, or a GGUF or INT8 ConvRot transformer.
+             * @description The Kandinsky ImageSR model: the Diffusers folder, or a single-file transformer (GGUF, INT8 ConvRot or FP8).
              * @default null
              */
             model?: components["schemas"]["ModelIdentifierField"] | null;
             /**
-             * @description A FLUX.1 VAE. Required by the GGUF and INT8 ConvRot builds, which hold only the transformer; a Diffusers model uses its own VAE unless one is connected here.
+             * @description A FLUX.1 VAE. Required by the single-file builds, which hold only the transformer; a Diffusers model uses its own VAE unless one is connected here.
              * @default null
              */
             vae?: components["schemas"]["VAEField"] | null;
@@ -27036,7 +27036,9 @@ export type components = {
         };
         /**
          * KandinskyImageSR_Checkpoint_Config
-         * @description A single-file Kandinsky ImageSR transformer, such as the INT8 ConvRot build. Pair it with a FLUX.1 VAE.
+         * @description A single-file Kandinsky ImageSR transformer in safetensors: the INT8 ConvRot build, or the FP8 build
+         *     (float8_e4m3fn weights with per-layer scales, baked modulation tables; x2 and x4 at every creativity level, x1 at
+         *     creativity 5 to 8). Pair it with a FLUX.1 VAE.
          */
         KandinskyImageSR_Checkpoint_Config: {
             /**

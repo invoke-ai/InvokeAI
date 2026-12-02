@@ -58,12 +58,12 @@ class KandinskyImageSRUpscaleInvocation(BaseInvocation, WithMetadata, WithBoard)
     image: ImageField = InputField(description="The image to upscale.")
     model: ModelIdentifierField = InputField(
         title="Kandinsky ImageSR Model",
-        description="The Kandinsky ImageSR model: the Diffusers folder, or a GGUF or INT8 ConvRot transformer.",
+        description="The Kandinsky ImageSR model: the Diffusers folder, or a single-file transformer (GGUF, INT8 ConvRot or FP8).",
         ui_model_type=ModelType.KandinskyImageSR,
     )
     vae: VAEField | None = InputField(
         default=None,
-        description="A FLUX.1 VAE. Required by the GGUF and INT8 ConvRot builds, which hold only the transformer; a "
+        description="A FLUX.1 VAE. Required by the single-file builds, which hold only the transformer; a "
         "Diffusers model uses its own VAE unless one is connected here.",
         input=Input.Connection,
     )

@@ -240,17 +240,23 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
 
 ## Upscalers
 
-| Upscaler | Diffusers | Single file (bf16) | int8 | GGUF | TorchAO FP8 |
-|---|---|---|---|---|---|
-| Kandinsky ImageSR 2.0 | ✓ | – | ✓ | ✓ | R |
+| Upscaler | Diffusers | Single file (bf16) | fp8 scaled | int8 | GGUF | TorchAO FP8 |
+|---|---|---|---|---|---|---|
+| Kandinsky ImageSR 2.0 | ✓ | R | ✓ (x1 limited) | ✓ | ✓ | R |
 
 - Kandinsky ImageSR runs in the **Kandinsky ImageSR Upscale** workflow node. The Diffusers folder brings its own
-  FLUX.1 VAE; the GGUF and INT8 builds hold only the transformer and need a FLUX.1 VAE connected to the node. The
+  FLUX.1 VAE; the GGUF, INT8 and FP8 builds hold only the transformer and need a FLUX.1 VAE connected to the node. The
   transformer runs in bf16 whatever `precision` is set to, since its baked tables only run that way.
 - The single files are recognized by the transformer config they embed (`kandinsky-imagesr.transformer_config`; a
-  GGUF also declares `general.architecture` `kandinsky-imagesr`) and must hold exactly the transformer it describes. A
-  GGUF of that architecture whose config is missing or invalid, or a file whose config or tensors do not fit, is
-  refused (**R**). A safetensors file without the embedded config is not recognized.
+  GGUF also declares `general.architecture` `kandinsky-imagesr`; the FP8 file embeds `kandinsky_image_sr_config`) and
+  must hold exactly the transformer it describes. A GGUF of that architecture whose config is missing or invalid, or a
+  file whose config or tensors do not fit, is refused (**R**). A safetensors file without the embedded config is not
+  recognized.
+- **fp8 scaled** means the community FP8 file from `visualbruno/Kandinsky-ImageSR-2.0`: float8_e4m3fn weights with a
+  scale each, and its modulation baked per timestep. It bakes x2 and x4 at every creativity level but x1 only at
+  creativity 5 to 8; the node says so when another level is asked for. Its weights stay in fp8 where the device
+  supports it and are widened to bf16 otherwise. The bf16 file of the same repository computes its modulation at run
+  time and is refused (**R**), like any file in the FP8 file's layout that is not baked or not float8_e4m3fn.
 - **int8** means the published INT8 ConvRot build (`int8_tensorwise`); other quantization markers, int4 included, are
   refused (**R**). **GGUF** covers the llama.cpp types; ComfyUI-GGUF's `Q8_CR` and `Q4_CR` are refused (**R**).
 - Only the baked releases load: a transformer whose config is not baked (`baked_visual_modulation` false or absent)

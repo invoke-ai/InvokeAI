@@ -47,10 +47,36 @@ def resolve_timestep(upscale_factor: int, creativity: int, baked_timesteps: Sequ
     timestep = CREATIVITY_TIMESTEPS[upscale_factor][creativity]
     if not any(abs(timestep - float(baked)) <= TIMESTEP_TOLERANCE for baked in baked_timesteps):
         raise ValueError(
-            f"timestep {timestep} (x{upscale_factor}, creativity {creativity}) is not baked into this model; "
-            f"available values: {[float(baked) for baked in baked_timesteps]}"
+            f"timestep {timestep} (x{upscale_factor}, creativity {creativity}) is not baked into this model. "
+            f"It bakes {_baked_levels(baked_timesteps)}."
         )
     return timestep
+
+
+def _baked_levels(baked_timesteps: Sequence[float]) -> str:
+    """Which upscale factors and creativity levels a model's baked timesteps cover, such as "x1 at creativity 5-8, x2
+    at every creativity level, x4 at every creativity level"."""
+    parts = []
+    for factor, timesteps in CREATIVITY_TIMESTEPS.items():
+        levels = [
+            level
+            for level, timestep in enumerate(timesteps)
+            if any(abs(timestep - float(baked)) <= TIMESTEP_TOLERANCE for baked in baked_timesteps)
+        ]
+        if not levels:
+            continue
+        if len(levels) == len(timesteps):
+            parts.append(f"x{factor} at every creativity level")
+        else:
+            runs: list[list[int]] = []
+            for level in levels:
+                if runs and level == runs[-1][1] + 1:
+                    runs[-1][1] = level
+                else:
+                    runs.append([level, level])
+            spans = ", ".join(str(first) if first == last else f"{first}-{last}" for first, last in runs)
+            parts.append(f"x{factor} at creativity {spans}")
+    return ", ".join(parts) or "none of the creativity levels"
 
 
 def tile_positions(length: int, tile: int, stride: int) -> list[int]:

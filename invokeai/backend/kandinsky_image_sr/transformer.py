@@ -9,6 +9,10 @@ Kept: the baked path, under the class, parameter and state-dict names the releas
 takes the flow timestep as a float and derives the RoPE positions from the latent's shape, where the reference
 pipeline passed both in.
 
+Extension: a build may bake the output modulation too (`baked_out_modulation`): `out_layer.modulation` is then a
+table of its results per baked timestep, `out_layer.modulation.table`, instead of the Linear that computes them from
+`time_embed_table`. The table holds what that Linear computes live under bf16 autocast, so the forward is the same.
+
 Original license:
 
 MIT License
@@ -90,6 +94,17 @@ class KandinskyImageSRBakedBlock(nn.Module):
         return (visual_embed.float() + gate.float() * visual_out.float()).type_as(visual_embed)
 
 
+class KandinskyImageSRBakedOutModulation(nn.Module):
+    """The output layer's modulation for each baked timestep, in place of the Linear that computes it."""
+
+    def __init__(self, num_timesteps: int, out_dim: int) -> None:
+        super().__init__()
+        self.register_buffer("table", torch.zeros(num_timesteps, out_dim, dtype=torch.float32))
+
+    def forward(self, timestep_index: torch.Tensor) -> torch.Tensor:
+        return self.table.index_select(0, timestep_index)
+
+
 class KandinskyImageSRBakedTransformer3DModel(ModelMixin, ConfigMixin):
     """Kandinsky 5 ImageSR DiT with its zero-text conditioning baked for a fixed set of timesteps.
 
@@ -115,6 +130,7 @@ class KandinskyImageSRBakedTransformer3DModel(ModelMixin, ConfigMixin):
         baked_timesteps: tuple[float, ...] | list[float] = (0.15, 0.244),
         baked_latent_size: int = 128,
         baked_visual_modulation: bool = False,
+        baked_out_modulation: bool = False,
     ) -> None:
         super().__init__()
         # The defaults are the reference's, so a config that does not say it is baked is refused here.
@@ -144,6 +160,10 @@ class KandinskyImageSRBakedTransformer3DModel(ModelMixin, ConfigMixin):
             ]
         )
         self.out_layer = Kandinsky5OutLayer(model_dim, time_dim, out_visual_dim, patch_size)
+        if baked_out_modulation:
+            # `Kandinsky5OutLayer.forward` only evaluates `modulation(time_embed)`, so it takes the index instead.
+            self.out_layer.modulation = KandinskyImageSRBakedOutModulation(len(self.baked_timesteps), 2 * model_dim)
+        # Unused when the output modulation is baked; the files that bake it still carry the table.
         self.register_buffer("time_embed_table", torch.zeros(len(self.baked_timesteps), time_dim, dtype=torch.float32))
 
     def baked_timestep_index(self, timestep: float) -> int:
@@ -181,7 +201,12 @@ class KandinskyImageSRBakedTransformer3DModel(ModelMixin, ConfigMixin):
 
         table_device = self.time_embed_table.device
         timestep_index = torch.tensor([self.baked_timestep_index(timestep)], device=table_device)
-        time_embed = self.time_embed_table.index_select(0, timestep_index)
+        # What the output layer's modulation takes: the time embedding, or the row index of a baked modulation.
+        modulation_input = (
+            timestep_index
+            if self.config.baked_out_modulation
+            else self.time_embed_table.index_select(0, timestep_index)
+        )
         visual_embed = self.visual_embeddings(hidden_states)
         visual_shape = visual_embed.shape[:-1]
         positions = tuple(torch.arange(size, device=hidden_states.device) for size in visual_shape[1:])
@@ -192,7 +217,7 @@ class KandinskyImageSRBakedTransformer3DModel(ModelMixin, ConfigMixin):
             visual_embed = block(visual_embed, visual_rope, timestep_index)
 
         visual_embed = fractal_unflatten(visual_embed, visual_shape, block_mask=False)
-        return self.out_layer(visual_embed, None, time_embed)
+        return self.out_layer(visual_embed, None, modulation_input)
 
 
 def _is_bf16_autocast_enabled(device_type: str) -> bool:

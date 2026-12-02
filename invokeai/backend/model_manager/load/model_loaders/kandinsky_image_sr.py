@@ -2,7 +2,7 @@
 
 - Diffusers folder: `transformer` (the vendored baked transformer) and `vae` (the FLUX.1 `AutoencoderKL`). The
   generic loader cannot resolve the transformer: `model_index.json` names kandinskylab's own package for it.
-- GGUF and INT8 ConvRot single files: the transformer only, built from the config the file embeds
+- GGUF, INT8 ConvRot and FP8 single files: the transformer only, built from the config the file embeds
   (`kandinsky_image_sr/checkpoint.py`). Their VAE is a separately installed FLUX.1 VAE.
 
 The transformer is held in bf16, except the modules its class keeps in float32 (the output modulation and the
@@ -11,15 +11,18 @@ only under bf16 autocast, so no other dtype would run.
 """
 
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import torch
 from diffusers import AutoencoderKL
 
 from invokeai.backend.kandinsky_image_sr.checkpoint import (
     build_empty_transformer,
+    is_table_layout,
     keeps_float32,
     transformer_config_from_metadata,
+    transformer_config_from_table_layout,
+    translate_table_layout,
 )
 from invokeai.backend.kandinsky_image_sr.transformer import KandinskyImageSRBakedTransformer3DModel
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
@@ -32,7 +35,16 @@ from invokeai.backend.model_manager.load.load_default import ModelLoader, _model
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
-from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint
+from invokeai.backend.quantization.fp8_scaled import (
+    attach_fp8_scales,
+    cast_state_dict,
+    dequantize_fp8_scaled,
+    extract_comfy_quant_hints,
+    extract_fp8_scaled_layers,
+    load_safetensors_checkpoint,
+    split_fp8_scaled_layers,
+    warn_on_unattached_scales,
+)
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_at_load
 from invokeai.backend.quantization.int8_convrot import (
@@ -40,6 +52,7 @@ from invokeai.backend.quantization.int8_convrot import (
     install_int8_convrot_layers,
     reject_unmarked_int8_weights,
 )
+from invokeai.backend.quantization.load_plan import reserve_for_load
 from invokeai.backend.util.devices import TorchDevice
 
 _ARCHITECTURE = "Kandinsky ImageSR"
@@ -57,6 +70,9 @@ class _KandinskyImageSRLoader(ModelLoader):
 
     def _cache_key_variant(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> str:
         # The VAE's dtype depends on the device; only devices that build the same weights share a CPU copy.
+        if submodel_type in self._fp8_checkpoint_submodels:
+            # Kept in fp8 or folded into bf16, by what the device supports.
+            return super()._cache_key_variant(config, submodel_type)
         return str(self._decision(config, submodel_type).dtype).removeprefix("torch.")
 
 
@@ -108,7 +124,16 @@ class KandinskyImageSRGGUFLoader(_KandinskyImageSRLoader):
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.KandinskyImageSR, format=ModelFormat.Checkpoint)
 class KandinskyImageSRCheckpointLoader(_KandinskyImageSRLoader):
     """Loads a single-file Kandinsky ImageSR transformer: the INT8 ConvRot build keeps its block Linears in int8 as
-    `Int8ConvrotLinear`; dense tensors take the transformer's dtypes."""
+    `Int8ConvrotLinear`, the FP8 build keeps them in float8 with their scales; dense tensors take the transformer's
+    dtypes."""
+
+    _default_submodel_type = SubModelType.Transformer
+    # The FP8 build is a standalone model whose type has no FP8 Storage setting, so it is kept in fp8 as the
+    # standalone encoders are: whenever the device supports fp8 storage, folded into bf16 otherwise. The build
+    # exists to halve the memory, and every layer carries `full_precision_matrix_mult`, so the fp8 matmul would
+    # not run faster on it. Both flags only act on fp8 weights; the INT8 build's are unchanged.
+    _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
+    _encoder_fp8_storage = True
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
         if not isinstance(config, KandinskyImageSR_Checkpoint_Config):
@@ -117,7 +142,10 @@ class KandinskyImageSRCheckpointLoader(_KandinskyImageSRLoader):
             )
         _raise_unless_transformer(submodel_type)
         model_path = Path(config.path)
-        model_config = transformer_config_from_metadata(ModelOnDisk(model_path).metadata())
+        metadata = ModelOnDisk(model_path).metadata()
+        if is_table_layout(metadata):
+            return self._load_table_layout(config, model_path, metadata)
+        model_config = transformer_config_from_metadata(metadata)
         sd = load_safetensors_checkpoint(model_path)
         model = build_empty_transformer(model_config, sd.keys())
         markers = extract_int8_convrot_markers(sd)
@@ -140,6 +168,47 @@ class KandinskyImageSRCheckpointLoader(_KandinskyImageSRLoader):
         )
         sd.update({key: tensor.to(torch.float32) for key, tensor in float32.items()})
         model.load_state_dict(sd, strict=True, assign=True)
+        return model
+
+    def _load_table_layout(
+        self, config: KandinskyImageSR_Checkpoint_Config, model_path: Path, metadata: dict[str, Any]
+    ) -> AnyModel:
+        """The FP8 file: its tensors under the transformer's names, the scaled layers kept in float8 where the
+        device supports it and folded into bf16 otherwise."""
+        model_config = transformer_config_from_table_layout(metadata)
+        sd = translate_table_layout(load_safetensors_checkpoint(model_path), model_config)
+        model = build_empty_transformer(model_config, sd.keys())
+        fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=extract_comfy_quant_hints(sd))
+        # Already float32 in the file, and the cast below would round them through bf16.
+        float32 = {key: sd.pop(key) for key in [key for key in sd if keeps_float32(key)]}
+        float32_bytes = sum(tensor.nelement() * 4 for tensor in float32.values())
+        scaled = len(fp8_layers)
+        keep_fp8 = self._keep_fp8_weights(config, SubModelType.Transformer)
+        skip_patterns = _model_declared_skip_patterns(model)
+        reserve_for_load(
+            # The tables are out of `sd` by now; they stay resident at float32.
+            lambda needed: self._ram_cache.make_room(needed + float32_bytes),
+            sd,
+            torch.bfloat16,
+            keep_fp8=keep_fp8,
+            model=model,
+            skip_patterns=skip_patterns,
+            fp8_layers=fp8_layers,
+            nvfp4_payloads={},
+        )
+        if not keep_fp8:
+            dequantize_fp8_scaled(sd, fp8_layers, torch.bfloat16)
+            fp8_layers = {}
+        fp8_layers = split_fp8_scaled_layers(sd, fp8_layers, torch.bfloat16, model=model, skip_patterns=skip_patterns)
+        cast_state_dict(sd, torch.bfloat16, keep_fp8=keep_fp8, model=model, skip_patterns=skip_patterns)
+        sd.update({key: tensor.to(torch.float32) for key, tensor in float32.items()})
+        model.load_state_dict(sd, strict=True, assign=True)
+        attached = attach_fp8_scales(model, fp8_layers)
+        warn_on_unattached_scales(self._logger, _ARCHITECTURE, attached, fp8_layers)
+        if attached:
+            self._logger.info(f"{_ARCHITECTURE}: kept {attached} layer(s) in fp8, dequantized per forward")
+        elif scaled:
+            self._logger.info(f"{_ARCHITECTURE}: folded {scaled} fp8 layer(s) into bf16 (this device cannot store fp8)")
         return model
 
 

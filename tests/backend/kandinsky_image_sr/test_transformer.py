@@ -19,7 +19,7 @@ from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_w
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
 )
-from tests.backend.kandinsky_image_sr.checkpoint_fixtures import TINY_CONFIG, tiny_state_dict
+from tests.backend.kandinsky_image_sr.checkpoint_fixtures import BAKED_OUT_CONFIG, TINY_CONFIG, tiny_state_dict
 
 
 def tiny_model(dtype: torch.dtype = torch.float32) -> KandinskyImageSRBakedTransformer3DModel:
@@ -91,16 +91,20 @@ def test_a_bf16_load_keeps_the_tables_and_output_modulation_in_float32(tmp_path)
     torch.testing.assert_close(loaded.time_embed_table, tiny_state_dict()["time_embed_table"], rtol=0, atol=0)
 
 
-def test_partial_loading_puts_the_tables_on_the_compute_device_even_without_a_weight_budget() -> None:
+@pytest.mark.parametrize("baked_out", [False, True], ids=["release-layout", "baked-output"])
+def test_partial_loading_puts_the_tables_on_the_compute_device_even_without_a_weight_budget(baked_out: bool) -> None:
     """The forward reads the tables with `index_select`, outside any layer the model cache streams, so they have to
     be resident on the compute device whenever the Linears are not. The meta device stands in for an accelerator."""
     model = tiny_model(torch.bfloat16)
+    if baked_out:
+        model = baked_out_counterpart(model, one_row_at_a_time(model).float())
     apply_custom_layers_to_model(model)
     CachedModelWithPartialLoad(model, torch.device("meta")).partial_load_to_vram(0)
 
     on_device = {name for name, tensor in model.state_dict().items() if tensor.is_meta}
     assert {"time_embed_table", "visual_transformer_blocks.1.xattn_bias_table"} <= on_device
     assert "visual_transformer_blocks.1.visual_modulation_table" in on_device
+    assert ("out_layer.modulation.table" in on_device) is baked_out
     assert "visual_transformer_blocks.1.self_attention.to_query.weight" not in on_device
     assert model.visual_rope_embeddings.args_0.is_meta
 
@@ -137,3 +141,47 @@ def test_a_baked_block_computes_what_the_kandinsky5_decoder_block_computes_for_t
 
     expected = reference(visual, zero_text, time_embed, rope, None)
     torch.testing.assert_close(baked(visual, rope, torch.tensor([0])), expected, rtol=1e-5, atol=1e-5)
+
+
+def baked_out_counterpart(release: KandinskyImageSRBakedTransformer3DModel, table: torch.Tensor):
+    """The release-layout model's weights in the baked-output model: its modulation Linear replaced by `table`."""
+    model = KandinskyImageSRBakedTransformer3DModel.from_config(BAKED_OUT_CONFIG)
+    state_dict = {k: v for k, v in release.state_dict().items() if not k.startswith("out_layer.modulation.")}
+    model.load_state_dict({**state_dict, "out_layer.modulation.table": table}, assign=True)
+    return model.eval()
+
+
+def one_row_at_a_time(release: KandinskyImageSRBakedTransformer3DModel) -> torch.Tensor:
+    """The output modulation of every baked timestep, each as the forward computes it (BLAS does not promise that a
+    one-row and a many-row matmul accumulate alike)."""
+    rows = release.time_embed_table
+    return torch.cat([release.out_layer.modulation(rows[index : index + 1]) for index in range(len(rows))])
+
+
+def test_a_baked_output_modulation_gives_the_output_layer_what_the_modulation_linear_computes() -> None:
+    release = tiny_model()
+    with torch.no_grad():
+        table = one_row_at_a_time(release)
+        baked = baked_out_counterpart(release, table)
+        visual_embed = torch.randn(1, 1, 4, 4, 64, generator=torch.Generator().manual_seed(5))
+        for index in range(len(TINY_CONFIG["baked_timesteps"])):
+            expected = release.out_layer(visual_embed, None, release.time_embed_table[index : index + 1])
+            actual = baked.out_layer(visual_embed, None, torch.tensor([index]))
+            torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    # A different row changes the output, so the index does select.
+    assert not torch.equal(
+        baked.out_layer(visual_embed, None, torch.tensor([0])), baked.out_layer(visual_embed, None, torch.tensor([1]))
+    )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="CPU bf16 GEMM faults on part of the hosted Windows fleet")
+def test_a_baked_output_modulation_leaves_the_forward_unchanged() -> None:
+    release = tiny_model(torch.bfloat16)
+    with torch.no_grad(), torch.autocast("cpu", dtype=torch.bfloat16):
+        # What the live forward computes: the modulation Linear under bf16 autocast, widened where it is used.
+        table = one_row_at_a_time(release).float()
+        baked = baked_out_counterpart(release, table)
+        for timestep in TINY_CONFIG["baked_timesteps"]:
+            torch.testing.assert_close(
+                baked(hidden_states(), timestep), release(hidden_states(), timestep), rtol=0, atol=0
+            )

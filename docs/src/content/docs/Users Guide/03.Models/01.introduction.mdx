@@ -26,7 +26,7 @@ Invoke generates with models: local models that run on your own hardware, and ex
     **ControlNets**, **T2I Adapters** and **Control LoRAs** guide where things go, for example by copying a pose. **IP Adapters** and **FLUX Redux** take a reference image.
   </Card>
   <Card title="Upscalers" icon="up-arrow">
-    Enlarge images. The Model Manager lists Spandrel upscalers such as Real-ESRGAN as **Image-to-Image** models. Kandinsky ImageSR, a one-step diffusion upscaler that also enhances images at their own size, runs in the **Kandinsky ImageSR Upscale** workflow node.
+    Enlarge images. The Model Manager lists Spandrel upscalers such as Real-ESRGAN as **Image-to-Image** models. Kandinsky ImageSR, a one-step diffusion upscaler that also enhances images at their own size, runs in the **Kandinsky ImageSR Upscale** workflow node. It comes as a Diffusers folder, a GGUF, an INT8 ConvRot file or a community FP8 file; the FP8 file enhances images at their own size (1x) only at creativity 5 to 8.
   </Card>
   <Card title="Support models" icon="setting">
     **VAEs** and text encoders, usually installed together with the main model that needs them. **LLaVA OneVision** describes images, and **Text LLMs** expand short prompts.

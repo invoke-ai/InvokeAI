@@ -1,8 +1,9 @@
 """Identification of Kandinsky ImageSR models: each layout is claimed by its own config and by nothing else.
 
-The stripped fixtures of the released Diffusers folder and GGUF (`tests/model_identification/stripped_models`) pin
-the real layouts. The INT8 ConvRot build is identified by the markers it carries, which a stripped file does not
-keep, so it is checked on tiny real files in the release's layout (`checkpoint_fixtures.py`).
+The stripped fixtures of the released Diffusers folder, the GGUF and the FP8 file
+(`tests/model_identification/stripped_models`) pin the real layouts. The INT8 ConvRot build is identified by the
+markers it carries, which a stripped file does not keep, so it is checked on tiny real files in the release's layout
+(`checkpoint_fixtures.py`), as are the FP8 file's refusals. Identification reads no FP8 marker's contents.
 """
 
 import json
@@ -24,13 +25,16 @@ from invokeai.backend.model_manager.configs.kandinsky_image_sr import (
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
 from invokeai.backend.model_manager.taxonomy import ModelFormat, ModelType
 from tests.backend.kandinsky_image_sr.checkpoint_fixtures import (
+    TABLE_LAYOUT_CONFIG,
     TINY_CONFIG,
     embedded_config,
     int8_state_dict,
     quantizable_weights,
+    table_layout_state_dict,
     tiny_state_dict,
     write_gguf,
     write_int8,
+    write_table_layout,
 )
 from tests.model_identification.stripped_model_on_disk import StrippedModelOnDisk
 
@@ -117,6 +121,13 @@ def test_an_int8_convrot_file_in_the_releases_layout_is_identified(tmp_path: Pat
     assert [type(m) for m in result.all_matches] == [KandinskyImageSR_Checkpoint_Config]
 
 
+def test_an_fp8_file_in_the_builds_layout_is_identified(tmp_path: Path) -> None:
+    path = tmp_path / "tiny.safetensors"
+    write_table_layout(path)
+    result = identify(path)
+    assert [type(m) for m in result.all_matches] == [KandinskyImageSR_Checkpoint_Config]
+
+
 def test_a_gguf_of_another_architecture_is_not_claimed(tmp_path: Path) -> None:
     path = tmp_path / "other.gguf"
     write_gguf(path, architecture="flux")
@@ -174,6 +185,7 @@ def test_a_damaged_kandinsky_file_is_refused_with_the_reason(tmp_path: Path, dam
         ({"patch_size": [2, 2, 2]}, "does not patch a single frame"),
         ({"baked_timesteps": []}, "baked_timesteps must be a non-empty list"),
         ({"out_visual_dim": 4}, "in_visual_dim and out_visual_dim differ"),
+        ({"baked_out_modulation": True}, r"unknown ['baked_out_modulation']"),
     ],
 )
 def test_an_embedded_config_is_checked_before_anything_is_built_from_it(
@@ -239,6 +251,13 @@ def test_a_diffusers_folder_with_an_unbaked_transformer_is_refused(tmp_path: Pat
         )
 
 
+def test_a_diffusers_folder_cannot_bake_the_output_modulation(tmp_path: Path) -> None:
+    # `from_pretrained` would load such a model with a zero output table instead of failing.
+    folder = _pipeline_folder(tmp_path, {**TINY_CONFIG, "baked_out_modulation": True})
+    with pytest.raises(InvalidMatchError, match=r"unknown \['baked_out_modulation'\]"):
+        KandinskyImageSR_Diffusers_Config.from_model_on_disk(ModelOnDisk(folder), dict(OVERRIDES))
+
+
 TORCHAO = {"quantization_config": {"quant_method": "torchao", "quant_type": {"default": {"_type": "Float8"}}}}
 
 
@@ -255,3 +274,61 @@ def test_a_torchao_quantized_transformer_is_refused_by_name(tmp_path: Path) -> N
     )
     with pytest.raises(InvalidMatchError, match="transformer folder, which cannot be installed: .*torchao"):
         KandinskyImageSR_Diffusers_Config.from_model_on_disk(ModelOnDisk(transformer), dict(OVERRIDES))
+
+
+def _fp8_layer() -> str:
+    return sorted(quantizable_weights({**TINY_CONFIG, "baked_out_modulation": True}))[0].removesuffix(".weight")
+
+
+def _damage_fp8(tensors: dict[str, torch.Tensor], metadata: dict[str, str], damage: str) -> None:
+    layer = _fp8_layer()
+    match damage:
+        case "unbaked sibling":
+            unbaked = {key: value for key, value in TABLE_LAYOUT_CONFIG.items() if key != "baked_modulation"}
+            metadata["kandinsky_image_sr_config"] = json.dumps(unbaked)
+        case "unknown quantization":
+            metadata["kandinsky_image_sr_config"] = json.dumps({**TABLE_LAYOUT_CONFIG, "weight_quantization": "int8"})
+        case "both metadata keys":
+            metadata["kandinsky-imagesr.transformer_config"] = embedded_config()
+        case "wrong table width":
+            key = "visual_transformer_blocks.0.visual_modulation.table"
+            tensors[key] = tensors[key][:, : 8 * TINY_CONFIG["model_dim"]].contiguous()
+        case "missing scale":
+            del tensors[f"{layer}.weight_scale"]
+        case "weight not float8":
+            tensors[f"{layer}.weight"] = tensors[f"{layer}.weight"].to(torch.bfloat16)
+        case "float8 without marker and scale":
+            del tensors[f"{layer}.comfy_quant"], tensors[f"{layer}.weight_scale"]
+        case "integer tensor":
+            tensors["time_embed_table"] = tensors["time_embed_table"].to(torch.int32)
+        case "drop a block tensor":
+            del tensors["visual_transformer_blocks.1.self_attention.query_norm.weight"]
+        case _:
+            raise AssertionError(damage)
+
+
+@pytest.mark.parametrize(
+    ("damage", "message"),
+    [
+        ("unbaked sibling", "computes its modulation at run time"),
+        ("unknown quantization", "weight_quantization 'int8' is not supported"),
+        ("both metadata keys", "carries both"),
+        ("wrong table width", "not one 576-wide row"),
+        ("missing scale", "lacks its"),
+        ("weight not float8", "has a quantization marker but is torch.bfloat16"),
+        ("float8 without marker and scale", "stored as torch.float8_e4m3fn, without a marker and a scale"),
+        ("integer tensor", "stored as torch.int32"),
+        ("drop a block tensor", "missing tensor"),
+    ],
+)
+def test_a_damaged_fp8_file_is_refused_with_the_reason(tmp_path: Path, damage: str, message: str) -> None:
+    """Recognized by its embedded config, so refused rather than left to another config or installed as unknown."""
+    tensors = table_layout_state_dict()
+    metadata = {"kandinsky_image_sr_config": json.dumps(TABLE_LAYOUT_CONFIG)}
+    _damage_fp8(tensors, metadata, damage)
+    path = tmp_path / "damaged.safetensors"
+    write_table_layout(path, tensors, metadata=metadata)
+
+    result = identify(path)
+    assert result.config is None
+    assert [message in str(e) for e in result.invalid_matches] == [True]
