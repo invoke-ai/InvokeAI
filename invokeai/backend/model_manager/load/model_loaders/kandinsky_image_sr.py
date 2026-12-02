@@ -206,7 +206,16 @@ class KandinskyImageSRCheckpointLoader(_KandinskyImageSRLoader):
         attached = attach_fp8_scales(model, fp8_layers)
         warn_on_unattached_scales(self._logger, _ARCHITECTURE, attached, fp8_layers)
         if attached:
-            self._logger.info(f"{_ARCHITECTURE}: kept {attached} layer(s) in fp8, dequantized per forward")
+            on_tensor_cores = 0
+            if self._decision(config, SubModelType.Transformer).fp8_compute:
+                # With fp8_compute, `CustomLinear` multiplies in fp8 the layers no full-precision hint holds back.
+                on_tensor_cores = sum(
+                    getattr(module, "_fp8_full_precision_matmul", True) is False for module in model.modules()
+                )
+            self._logger.info(
+                f"{_ARCHITECTURE}: kept {attached} layer(s) in fp8: {on_tensor_cores} on the fp8 tensor cores, "
+                f"{attached - on_tensor_cores} dequantized per forward"
+            )
         elif scaled:
             self._logger.info(f"{_ARCHITECTURE}: folded {scaled} fp8 layer(s) into bf16 (this device cannot store fp8)")
         return model
