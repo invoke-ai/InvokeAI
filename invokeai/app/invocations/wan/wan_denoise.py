@@ -72,20 +72,6 @@ LoRAIteratorFactory = Callable[[], Iterable[PatchSpec]]
 WAN_MAX_RESIDENT_TRANSFORMER_BYTES = 2 * 2**30
 
 
-def _get_wan_transformer_working_mem_bytes(device: torch.device, *, enabled: bool) -> int | None:
-    """Reserve all but 2 GiB of available memory so partial-load Wan weights target about 2 GiB resident."""
-    if not enabled or device.type != "cuda":
-        return None
-
-    if device_is_integrated_cuda(device):
-        total_vram = TorchDevice.memory_available_to_process(device) - torch.cuda.memory_allocated(device)
-    else:
-        total_vram = torch.cuda.get_device_properties(device).total_memory
-    if total_vram <= WAN_MAX_RESIDENT_TRANSFORMER_BYTES:
-        return None
-    return total_vram - WAN_MAX_RESIDENT_TRANSFORMER_BYTES
-
-
 def _resolve_variant(context: InvocationContext, transformer_field: WanTransformerField) -> WanVariantType:
     """Look up the Wan variant from the main model config that produced this transformer."""
     config = context.models.get_config(transformer_field.transformer)
@@ -206,8 +192,7 @@ class _ExpertSwapper:
         inference_dtype: torch.dtype,
         high_lora_factory: LoRAIteratorFactory | None = None,
         low_lora_factory: LoRAIteratorFactory | None = None,
-        working_mem_bytes: int | None = None,
-        max_resident_model_bytes: int | None = None,
+        optimize_memory: bool = False,
         *,
         variant: WanVariantType,
         latent_shape: torch.Size,
@@ -219,8 +204,7 @@ class _ExpertSwapper:
         self._inference_dtype = inference_dtype
         self._high_lora_factory = high_lora_factory
         self._low_lora_factory = low_lora_factory
-        self._working_mem_bytes = working_mem_bytes
-        self._max_resident_model_bytes = max_resident_model_bytes
+        self._optimize_memory = optimize_memory
         self._variant = variant
         self._latent_shape = latent_shape
         self._token_timesteps = token_timesteps
@@ -280,7 +264,18 @@ class _ExpertSwapper:
         info = self._context.models.load(model_id)
         supports_partial_loading = getattr(info, "supports_partial_loading", None)
         lora_factory = self._high_lora_factory if label == self.HIGH else self._low_lora_factory
-        if self._working_mem_bytes is None or supports_partial_loading is False:
+        device = TorchDevice.choose_torch_device()
+        target_residency = self._optimize_memory and device.type == "cuda"
+        integrated = target_residency and device_is_integrated_cuda(device)
+        residency_reserve = 0
+        if target_residency and not integrated:
+            residency_reserve = (
+                torch.cuda.get_device_properties(device).total_memory - WAN_MAX_RESIDENT_TRANSFORMER_BYTES
+            )
+
+        if residency_reserve > 0 and supports_partial_loading is not False:
+            device_ctx = info.model_on_device(working_mem_bytes=residency_reserve)
+        else:
             # This expert's forward, its quantization transients and LoRA sidecars included, read from the unlocked
             # model; the cache floors it at `device_working_mem_gb`.
             estimate = estimate_wan_denoise_working_memory(
@@ -290,12 +285,17 @@ class _ExpertSwapper:
                 token_timesteps=self._token_timesteps,
                 loras=[] if lora_factory is None else [spec[0] for spec in lora_factory()],
                 model_format=info.config.format,
-                device=TorchDevice.choose_torch_device(),
+                device=device,
                 dtype=self._inference_dtype,
             )
-            device_ctx = info.model_on_device(working_memory=estimate)
-        else:
-            device_ctx = info.model_on_device(working_mem_bytes=self._working_mem_bytes)
+            if integrated and supports_partial_loading is not False:
+                # Loading the expert and its LoRAs can consume shared RAM. Sample after both loads and reserve
+                # all but the additional weights needed to reach the residency target on this lock.
+                residency_reserve = info.working_mem_for_residency(WAN_MAX_RESIDENT_TRANSFORMER_BYTES)
+            if supports_partial_loading is not False and residency_reserve > estimate.reservation_bytes:
+                device_ctx = info.model_on_device(working_mem_bytes=residency_reserve)
+            else:
+                device_ctx = info.model_on_device(working_memory=estimate)
         cached_weights, model = device_ctx.__enter__()
 
         # Stash the device-context state immediately. If anything below fails (most
@@ -309,7 +309,7 @@ class _ExpertSwapper:
         self._active_device_ctx = device_ctx
         self._active_model = model
 
-        if self._max_resident_model_bytes is not None:
+        if integrated or residency_reserve > 0:
             if supports_partial_loading is False:
                 if not self._warned_partial_loading_unavailable:
                     self._context.logger.warning(
@@ -318,7 +318,8 @@ class _ExpertSwapper:
                     )
                     self._warned_partial_loading_unavailable = True
             else:
-                if info.hold_resident_bytes(self._max_resident_model_bytes) > 0:
+                self._context.logger.info("Wan memory optimization: targeting 2 GiB of resident transformer weights")
+                if info.hold_resident_bytes(WAN_MAX_RESIDENT_TRANSFORMER_BYTES) > 0:
                     TorchDevice.empty_cache()
 
         # Apply LoRA patches for this expert. Quantized transformers (GGUF, or an int8 checkpoint whose Linears
@@ -699,12 +700,6 @@ class WanDenoiseInvocation(BaseInvocation, WithMetadata):
             return self._lora_iterator(context, low_loras)
 
         optimize_memory = context.config.get().wan_memory_optimization
-        working_mem_bytes = _get_wan_transformer_working_mem_bytes(device, enabled=optimize_memory)
-        if working_mem_bytes is not None:
-            context.logger.info(
-                "Wan memory optimization: targeting about 2 GiB of resident transformer weights when partial "
-                "loading is available"
-            )
         with ExitStack() as exit_stack:
             swapper = _ExpertSwapper(
                 context=context,
@@ -713,10 +708,7 @@ class WanDenoiseInvocation(BaseInvocation, WithMetadata):
                 inference_dtype=inference_dtype,
                 high_lora_factory=high_lora_factory if high_loras else None,
                 low_lora_factory=low_lora_factory if low_loras else None,
-                working_mem_bytes=working_mem_bytes,
-                max_resident_model_bytes=(
-                    WAN_MAX_RESIDENT_TRANSFORMER_BYTES if working_mem_bytes is not None else None
-                ),
+                optimize_memory=optimize_memory,
                 variant=variant,
                 latent_shape=latents.shape,
             )

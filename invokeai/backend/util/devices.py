@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from enum import Enum
 from functools import wraps
 from pathlib import Path
-from typing import Dict, Literal, Optional, Protocol, Union
+from typing import Callable, Dict, Literal, Optional, Protocol, Union
 
 import psutil
 import torch
@@ -787,6 +787,38 @@ class TorchDevice:
         return free, total
 
     @classmethod
+    def integrated_cuda_memory_limits(
+        cls, device: torch.device, *, after_pending_pins: Callable[[Callable[[], int]], int] | None = None
+    ) -> tuple[int, int]:
+        """Independent host and device limits on a new integrated-CUDA allocation, in bytes.
+
+        Pending page registrations consume the Linux host pool or Windows commit. Windows also
+        limits allocation to the CUDA-reported pool, which includes the dedicated carveout. An
+        unreported limit is unconstrained.
+        """
+        if sys.platform != "win32":
+            host = (
+                _host_memory_available() if after_pending_pins is None else after_pending_pins(_host_memory_available)
+            )
+            return host, sys.maxsize
+
+        free, _ = cls.cuda_mem_get_info(device)
+
+        def commit_headroom() -> int:
+            commit = _windows_commit_available()
+            return sys.maxsize if commit is None else commit
+
+        commit = commit_headroom() if after_pending_pins is None else after_pending_pins(commit_headroom)
+        return commit, free
+
+    @classmethod
+    def integrated_cuda_memory_free(
+        cls, device: torch.device, *, after_pending_pins: Callable[[Callable[[], int]], int] | None = None
+    ) -> int:
+        """Room for a new integrated-CUDA allocation, excluding the memory already allocated by torch."""
+        return min(cls.integrated_cuda_memory_limits(device, after_pending_pins=after_pending_pins))
+
+    @classmethod
     def memory_available_to_process(cls, device: torch.device) -> int:
         """What this process can hold on a GPU `device`, what it holds there included.
 
@@ -799,16 +831,11 @@ class TorchDevice:
         from it. Raises ValueError for a device that is not a GPU.
         """
         if device.type == "cuda":
-            if device_is_integrated_cuda(device) and sys.platform != "win32":
-                return _host_memory_available() + torch.cuda.memory_allocated(device)
-            free, _ = cls.cuda_mem_get_info(device)
-            allocated = torch.cuda.memory_allocated(device)
-            available = free + allocated
             if device_is_integrated_cuda(device):
-                commit_available = _windows_commit_available()
-                if commit_available is not None:
-                    available = min(available, commit_available + allocated)
-            return available
+                free = cls.integrated_cuda_memory_free(device)
+            else:
+                free, _ = cls.cuda_mem_get_info(device)
+            return free + torch.cuda.memory_allocated(device)
         if device.type == "xpu" and device_has_dedicated_vram(device):
             free, _ = cls.xpu_mem_get_info(device)
             return free + torch.xpu.memory_allocated(device)

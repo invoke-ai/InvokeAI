@@ -51,13 +51,16 @@ from invokeai.backend.quantization.fp8_scaled import (
     INPUT_SCALE_SUFFIXES,
     Fp8ScaledLayer,
     attach_fp8_scales,
+    can_stay_quantized,
     cast_state_dict,
     dequantize_fp8_scaled,
     extract_comfy_quant_hints,
     extract_fp8_scaled_layers,
     fold_transient_bytes,
+    is_castable_float,
     is_scale_metadata_key,
     iter_weight_scale_pairs,
+    mxfp8_scale_decode_host_bytes,
     parse_quantization_metadata,
     read_safetensors_metadata,
     reject_undecoded_mx_scale,
@@ -76,9 +79,9 @@ from invokeai.backend.quantization.int8_convrot import (
     reject_unmarked_int8_weights,
     resolve_quantized_module_paths,
 )
-from invokeai.backend.quantization.load_plan import reserve_for_load
 from invokeai.backend.quantization.nvfp4 import reject_nvfp4_layers_a_plain_fold_cannot_decode
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.ram import require_ram_headroom
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
 
 
@@ -446,42 +449,55 @@ class WanGGUFCheckpointModel(ModelLoader):
         return model
 
 
-def _planned_fp8_layers(
-    layer_keys: Mapping[str, list[str]], side_channel: Mapping[str, torch.Tensor]
-) -> dict[str, Fp8ScaledLayer]:
-    """The scaled layers as the header describes them, for a reservation made before any scale is read.
+def _converted_read_bytes(
+    sd: Mapping[str, torch.Tensor],
+    layer_keys: Mapping[str, list[str]],
+    side_channel: Mapping[str, torch.Tensor],
+    hints: Mapping[str, Mapping[str, Any]],
+    dtype: torch.dtype,
+    *,
+    keep_fp8: bool,
+    model: torch.nn.Module,
+    skip_patterns: Iterable[str],
+) -> tuple[int, int]:
+    """Cache target and host peak of `_read_converted`, in its actual pread order.
 
-    Each scale is a float32 ``meta`` tensor in its stored layout, which is all `reserve_for_load` reads of a layer: the
-    layout decides whether the split keeps it fp8 (`is_matmul_usable_scale` answers the same for the stored and the
-    normalized shape), and float32 is the width `extract_fp8_scaled_layers` gives every scale, a decoded MXFP8 grid
-    included. A one-element input scale is counted even where the extraction drops it as an uncalibrated placeholder:
-    four bytes over rather than under.
+    Each owned source survives until its fold or cast has produced a replacement. Only completed
+    outputs remain live across reads. A kept scale is counted at its normalized float32 width.
     """
-    planned: dict[str, Fp8ScaledLayer] = {}
-    for path, (scale_key, *input_keys) in layer_keys.items():
-        inputs = [side_channel[key] for key in input_keys if side_channel[key].numel() == 1]
-        planned[path] = Fp8ScaledLayer(
-            weight_scale=side_channel[scale_key].to(torch.float32),
-            input_scale=inputs[0].to(torch.float32).reshape(()) if inputs else None,
-        )
-    return planned
-
-
-def _fold_in_flight_bytes(sd: Mapping[str, torch.Tensor], folded_scales: Mapping[str, torch.Tensor]) -> int:
-    """The most a fold holds at once beyond the state dict a reservation sizes, from the header's ``meta`` tensors.
-
-    The layers fold one at a time, each as it is read, so this is the largest single layer's: its scale at the float32
-    width the fold multiplies by (a decoded MXFP8 grid included), and the fold's own transient. The stored weight in
-    flight is not counted, as for any tensor the read casts. Neither is the MXFP8 decode, which holds a few copies of
-    the grid before the fold and stays below the fold's transient for any layer under about 400M weights.
-    """
-    return max(
-        (
-            scale.numel() * torch.float32.itemsize + fold_transient_bytes(sd[f"{path}.weight"], scale)
-            for path, scale in folded_scales.items()
-        ),
-        default=0,
-    )
+    held = peak = largest_fold = 0
+    for key, tensor in sd.items():
+        path = key.removesuffix(".weight")
+        scale_keys = layer_keys.get(path) if key.endswith(".weight") else None
+        if scale_keys:
+            weight_scale = side_channel[scale_keys[0]]
+            scales = {name: side_channel[name] for name in scale_keys}
+            stored_scales = sum(t.nbytes for t in scales.values())
+            scale_decode = mxfp8_scale_decode_host_bytes({key: tensor, **scales}, {path: hints.get(path, {})})
+            peak = max(peak, held + tensor.nbytes + stored_scales + scale_decode)
+            if keep_fp8 and survives_split_and_cast(key, tensor, model, skip_patterns, Fp8ScaledLayer(weight_scale)):
+                # Extraction normalizes the weight scale and one eligible input scalar to float32. The last
+                # input-scale spelling wins when both are present. A scalar placeholder may be dropped after reading.
+                scale_elements = weight_scale.numel()
+                if len(scale_keys) > 1 and side_channel[scale_keys[-1]].numel() == 1:
+                    scale_elements += 1
+                held += tensor.nbytes + scale_elements * torch.float32.itemsize
+                peak = max(peak, held + stored_scales)
+            else:
+                scratch = weight_scale.numel() * torch.float32.itemsize + fold_transient_bytes(tensor, weight_scale)
+                largest_fold = max(largest_fold, scratch)
+                held += tensor.numel() * dtype.itemsize
+                peak = max(peak, held + tensor.nbytes + scratch)
+        elif (
+            tensor.dtype != dtype
+            and is_castable_float(tensor)
+            and not (keep_fp8 and can_stay_quantized(key, tensor, model, skip_patterns))
+        ):
+            held += tensor.numel() * dtype.itemsize
+            peak = max(peak, held + tensor.nbytes)
+        else:
+            held += tensor.nbytes
+    return held + largest_fold, max(held, peak)
 
 
 def _read_converted(
@@ -702,39 +718,17 @@ class WanCheckpointModel(ModelLoader):
                     ]
                     for path, scale_key in weight_scales.items()
                 }
-                # Which layers stay fp8, decided as the split will decide it.
-                planned = _planned_fp8_layers({p: layer_keys[p] for p in fp8_scaled}, side_channel) if keep_fp8 else {}
-                kept = {
-                    path: layer
-                    for path, layer in planned.items()
-                    if survives_split_and_cast(f"{path}.weight", sd[f"{path}.weight"], model, skip_patterns, layer)
-                }
-                folded = [path for path in weight_scales if path not in kept]
-                # One reservation, before the first read: kept layers at their stored width with their float32 scales,
-                # which stay resident, everything else at the compute dtype, and the largest fold in flight. Folded
-                # weights are planned at the compute dtype they end at, so only the kept layers' scales are charged in
-                # full: a folded layer's scale lives only through its own fold.
-                in_flight = _fold_in_flight_bytes(sd, {path: side_channel[weight_scales[path]] for path in folded})
-                planned_sd = {
-                    **sd,
-                    **{
-                        f"{path}.weight": torch.empty(sd[f"{path}.weight"].shape, dtype=model_dtype, device="meta")
-                        for path in folded
-                    },
-                }
-                reserve_for_load(
-                    lambda planned_bytes, *, host_bytes_needed: self._ram_cache.make_room(
-                        planned_bytes + in_flight, host_bytes_needed=host_bytes_needed + in_flight
-                    ),
-                    planned_sd,
+                cache_bytes, host_bytes = _converted_read_bytes(
+                    sd,
+                    layer_keys,
+                    side_channel,
+                    hints,
                     model_dtype,
                     keep_fp8=keep_fp8,
                     model=model,
-                    fp8_layers=kept,
-                    nvfp4_payloads={},
                     skip_patterns=skip_patterns,
                 )
-                del planned_sd
+                require_ram_headroom(self._ram_cache.make_room(cache_bytes, host_bytes_needed=host_bytes), host_bytes)
                 fp8_layers = _read_converted(
                     sd,
                     read,

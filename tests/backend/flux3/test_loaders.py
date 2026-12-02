@@ -52,14 +52,24 @@ def test_diffusers_tokenizer_size_uses_text_encoder_assets(tmp_path) -> None:
     assert size == len(b"tokenizer assets")
 
 
-@pytest.mark.parametrize("has_headroom", [False, True], ids=["concat-only-headroom", "enough-headroom"])
-def test_gguf_adaln_conversion_is_admitted_before_decode_and_concat(monkeypatch, tmp_path, has_headroom: bool) -> None:
+@pytest.mark.parametrize(
+    ("storage", "peak_copies"),
+    [
+        (gguf.GGMLQuantizationType.F32, 1),
+        (gguf.GGMLQuantizationType.F16, 2),
+        (gguf.GGMLQuantizationType.Q5_1, 1 + HOST_DEQUANT_PEAK_COPIES),
+    ],
+)
+@pytest.mark.parametrize("has_headroom", [False, True], ids=["one-byte-short", "exact-peak"])
+def test_gguf_adaln_conversion_is_admitted_before_decode_and_concat(
+    monkeypatch, tmp_path, storage: gguf.GGMLQuantizationType, peak_copies: int, has_headroom: bool
+) -> None:
     native = to_native(tiny_flux3_model(flow_map=True))
     path = tmp_path / "flux3_image_klein_sd_test.gguf"
     writer = gguf.GGUFWriter(str(path), "flux")
     adaln_key = "final_layer.image.adaLN_modulation.1.weight"
     for name, tensor in native.items():
-        quantization_type = gguf.GGMLQuantizationType.Q5_1 if name == adaln_key else gguf.GGMLQuantizationType.BF16
+        quantization_type = storage if name == adaln_key else gguf.GGMLQuantizationType.F32
         raw = gguf.quants.quantize(tensor.detach().to(torch.float32).numpy(), quantization_type)
         writer.add_tensor(name, raw, raw_shape=raw.shape, raw_dtype=quantization_type)
     writer.write_header_to_file()
@@ -71,8 +81,8 @@ def test_gguf_adaln_conversion_is_admitted_before_decode_and_concat(monkeypatch,
         flux3_loaders.TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _device: torch.float32)
     )
     output_bytes = native[adaln_key].numel() * torch.float32.itemsize
-    conversion_peak_bytes = max(output_bytes * (1 + HOST_DEQUANT_PEAK_COPIES), 2 * output_bytes)
-    available_bytes = 2**40 if has_headroom else 2 * output_bytes
+    conversion_peak_bytes = output_bytes * peak_copies
+    available_bytes = conversion_peak_bytes if has_headroom else conversion_peak_bytes - 1
     make_room = MagicMock(
         side_effect=lambda _cache_bytes, *, host_bytes_needed: SimpleNamespace(
             ram_headroom_satisfied=host_bytes_needed <= available_bytes

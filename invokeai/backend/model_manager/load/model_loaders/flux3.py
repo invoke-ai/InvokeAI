@@ -64,6 +64,7 @@ from invokeai.backend.quantization.fp8_scaled import (
 )
 from invokeai.backend.quantization.gguf.ggml_tensor import HOST_DEQUANT_PEAK_COPIES, GGMLTensor
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_at_load
+from invokeai.backend.quantization.gguf.utils import TORCH_COMPATIBLE_QTYPES
 from invokeai.backend.quantization.int8_convrot import (
     drop_unconsumed_quantization_sidecars,
     extract_int8_convrot_markers,
@@ -365,12 +366,18 @@ class Flux3GGUFCheckpointModel(ModelLoader):
         model = _build_transformer(sd)
         adaln = sd.get("final_layer.image.adaLN_modulation.1.weight")
         if adaln is not None:
-            output_elements = adaln.tensor_shape.numel() if isinstance(adaln, GGMLTensor) else adaln.numel()
-            output_bytes = output_elements * compute_dtype.itemsize
-            # The GGML decode contract includes its output plus six whole-result temporaries. The subsequent cat
-            # overlaps only the decoded result, so compare both peaks instead of adding non-overlapping phases.
-            decode_bytes = output_bytes * (1 + HOST_DEQUANT_PEAK_COPIES) if isinstance(adaln, GGMLTensor) else 0
-            conversion_bytes = max(decode_bytes, 2 * output_bytes)
+            if isinstance(adaln, GGMLTensor):
+                output_bytes = adaln.tensor_shape.numel() * compute_dtype.itemsize
+                if adaln._ggml_quantization_type in TORCH_COMPATIBLE_QTYPES:
+                    # The row swap allocates one cat result; only a preceding dtype cast allocates a second copy.
+                    conversion_bytes = output_bytes if adaln.quantized_data.dtype == compute_dtype else 2 * output_bytes
+                else:
+                    conversion_bytes = output_bytes * (1 + HOST_DEQUANT_PEAK_COPIES)
+            else:
+                # For plain weights, conversion swaps the stored rows first, then casts the result.
+                conversion_bytes = adaln.nbytes + (
+                    adaln.numel() * compute_dtype.itemsize if adaln.dtype != compute_dtype else 0
+                )
             if conversion_bytes:
                 require_ram_headroom(self._ram_cache.make_room(0, host_bytes_needed=conversion_bytes), conversion_bytes)
         sd = convert_flux3_native_to_diffusers(sd)

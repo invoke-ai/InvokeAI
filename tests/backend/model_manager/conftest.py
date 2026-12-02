@@ -21,3 +21,8 @@ def stable_host_headroom(monkeypatch: pytest.MonkeyPatch) -> None:
     healthy = 64 * 1024**3
     monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: healthy)
     monkeypatch.setattr(weight_streaming_module, "_host_memory_available", lambda: healthy)
+
+    def memory_limits(device, *, after_pending_pins=None):
+        return (healthy if after_pending_pins is None else after_pending_pins(lambda: healthy)), healthy
+
+    monkeypatch.setattr(model_cache_module.TorchDevice, "integrated_cuda_memory_limits", staticmethod(memory_limits))

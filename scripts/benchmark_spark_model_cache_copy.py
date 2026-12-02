@@ -17,6 +17,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -26,12 +28,26 @@ GB = 2**30
 MB = 2**20
 
 
-def _get_current_record(cache: Any, name: str, create_model: Any) -> Any:
+@contextmanager
+def _timed_model_switch(
+    cache: Any, name: str, create_model: Callable[[], Any], synchronize: Callable[[], None]
+) -> Iterator[tuple[Any, bool, float, float]]:
+    """Hold the model and measure time to readiness, including any reconstruction on a cache miss."""
+    synchronize()
+    switch_started = time.perf_counter()
     try:
-        return cache.get(name)
+        record = cache.get(name)
     except IndexError:
         cache.put(name, create_model())
-        return cache.get(name)
+        record = cache.get(name)
+    lock_started = time.perf_counter()
+    settled = cache.lock(record, working_mem_bytes=0)
+    try:
+        synchronize()
+        ready = time.perf_counter()
+        yield record, settled, ready - switch_started, ready - lock_started
+    finally:
+        cache.unlock(record)
 
 
 def _build_synthetic_model(torch: Any, width: int, seed: int) -> Any:
@@ -102,18 +118,13 @@ def _run_child(repo_root: Path, device_index: int, width: int, switches: int, ke
         copy_flags: dict[str, bool] = {}
         model_stats: dict[str, dict[str, int | bool]] = {}
 
-        def lock_and_run(name: str) -> tuple[float, dict[str, Any]]:
-            record = _get_current_record(
+        def lock_and_run(name: str) -> dict[str, Any]:
+            with _timed_model_switch(
                 cache,
                 name,
                 lambda: _build_synthetic_model(torch, width, model_seeds[name]),
-            )
-            torch.cuda.synchronize(device)
-            started = time.perf_counter()
-            settled = cache.lock(record, working_mem_bytes=0)
-            try:
-                torch.cuda.synchronize(device)
-                elapsed = time.perf_counter() - started
+                lambda: torch.cuda.synchronize(device),
+            ) as (record, settled, switch_seconds, lock_seconds):
                 if not settled:
                     failures.append(f"lock for {name} did not settle")
                 with torch.inference_mode():
@@ -153,12 +164,11 @@ def _run_child(repo_root: Path, device_index: int, width: int, switches: int, ke
                         "target": name,
                         "target_resident_bytes": target_resident,
                         "other_resident_bytes": other_resident,
-                        "lock_seconds": elapsed,
+                        "lock_seconds": lock_seconds,
+                        "switch_seconds": switch_seconds,
                     }
                 )
-                return elapsed, snapshot
-            finally:
-                cache.unlock(record)
+                return snapshot
 
         # Warm-up makes the measured sequence represent switching, not first CUDA setup.
         lock_and_run("synthetic-a")
@@ -168,7 +178,8 @@ def _run_child(repo_root: Path, device_index: int, width: int, switches: int, ke
         expected_flag = keep_ram_copy
         if set(copy_flags.values()) != {expected_flag}:
             failures.append(f"CPU copy flags {copy_flags} did not match requested {expected_flag}")
-        times = [item[0] for item in measurements]
+        times = [snapshot["switch_seconds"] for snapshot in measurements]
+        lock_times = [snapshot["lock_seconds"] for snapshot in measurements]
         return {
             "keep_ram_copy": keep_ram_copy,
             "device_name": properties.name,
@@ -179,9 +190,11 @@ def _run_child(repo_root: Path, device_index: int, width: int, switches: int, ke
             "after_switch": after_switch,
             "cuda_peak_allocated_bytes": torch.cuda.max_memory_allocated(device),
             "cuda_peak_reserved_bytes": torch.cuda.max_memory_reserved(device),
-            "switch_lock_seconds": times,
-            "median_switch_lock_seconds": statistics.median(times),
-            "measurements": [item[1] for item in measurements],
+            "switch_seconds": times,
+            "median_switch_seconds": statistics.median(times),
+            "switch_lock_seconds": lock_times,
+            "median_switch_lock_seconds": statistics.median(lock_times),
+            "measurements": measurements,
             "models": model_stats,
             "failures": failures,
             "output_sha256": output_hashes,
@@ -259,8 +272,8 @@ def main() -> int:
     move_only = children["false"]
     retained_delta = retained["after_switch"]["host_available_bytes"] - retained["after_put"]["host_available_bytes"]
     move_only_delta = move_only["after_switch"]["host_available_bytes"] - move_only["after_put"]["host_available_bytes"]
-    retained_time = retained["median_switch_lock_seconds"]
-    move_only_time = move_only["median_switch_lock_seconds"]
+    retained_time = retained["median_switch_seconds"]
+    move_only_time = move_only["median_switch_seconds"]
     output_hashes_match = retained["output_sha256"] == move_only["output_sha256"]
     failures = [] if output_hashes_match else ["inference output hashes differ between copy modes"]
     report = {

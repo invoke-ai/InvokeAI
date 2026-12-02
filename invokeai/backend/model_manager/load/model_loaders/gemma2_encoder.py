@@ -44,6 +44,10 @@ _GEMMA_GGUF_KEY_MAP = {
 }
 _GEMMA_BLK_PATTERN = re.compile(r"^blk\.(\d+)\.(.+)$")
 
+# Transformers' GGUF metadata reader builds per-token Python/NumPy objects alongside the fast tokenizer.
+# A cold parse of a 256,000-entry Gemma-2 vocabulary peaked at 743 MiB above baseline on Linux.
+_GEMMA2_GGUF_TOKENIZER_HOST_BYTES = 1 << 30
+
 
 def _convert_gemma_llamacpp_to_pytorch(sd: dict[str, Any]) -> dict[str, Any]:
     """Map a llama.cpp Gemma-2 GGUF state dict to Gemma2Model (decoder-only) parameter names.
@@ -139,6 +143,13 @@ class Gemma2EncoderGGUFLoader(ModelLoader):
             # The tokenizer is serialized in the GGUF metadata; it does not read the weight payload.
             return 0
         return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if submodel_type is SubModelType.Tokenizer:
+            return _GEMMA2_GGUF_TOKENIZER_HOST_BYTES
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     def _load_model(
         self,

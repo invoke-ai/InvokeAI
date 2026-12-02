@@ -30,7 +30,8 @@ with the checkout's environment.
 - `scripts/benchmark_spark_model_cache_copy.py` is a bounded synthetic benchmark comparing model switching with
   retained RAM copies of weights (`keep_ram_copy_of_weights: true`) against move-only switching. It downloads no
   models and starts no server; it is a diagnostic, not a production performance gate. Run it on each Spark target
-  whose switching behavior you are comparing.
+  whose switching behavior you are comparing. The switch time includes rebuilding an evicted synthetic model and
+  ends when its weights are ready on the GPU. The report also gives the time spent in the cache lock for each switch.
 
   ```sh
   uv run --no-sync python scripts/benchmark_spark_model_cache_copy.py

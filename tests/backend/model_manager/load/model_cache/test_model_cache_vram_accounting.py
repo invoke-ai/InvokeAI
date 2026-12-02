@@ -36,6 +36,11 @@ def _default_to_discrete_cuda(monkeypatch: pytest.MonkeyPatch):
     original_memory_available = TorchDevice.memory_available_to_process
     original_has_dedicated_vram = model_cache_module.device_has_dedicated_vram
 
+    def integrated_limits(device, *, after_pending_pins=None):
+        sample = model_cache_module._host_memory_available
+        return (sample() if after_pending_pins is None else after_pending_pins(sample)), sys.maxsize
+
+    monkeypatch.setattr(TorchDevice, "integrated_cuda_memory_limits", staticmethod(integrated_limits))
     monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
 
     def has_dedicated_vram(device: torch.device) -> bool:

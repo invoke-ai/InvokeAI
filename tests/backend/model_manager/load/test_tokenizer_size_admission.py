@@ -76,6 +76,36 @@ def test_tokenizer_only_single_file_does_not_size_checkpoint(loader_cls: type, c
     assert loader.get_size_fs(SimpleNamespace(), checkpoint, SubModelType.TextEncoder) == checkpoint.stat().st_size
 
 
+def test_gemma2_gguf_tokenizer_refuses_low_headroom_before_parsing(monkeypatch, tmp_path):
+    from invokeai.backend.model_manager.configs.gemma2_encoder import Gemma2Encoder_GGUF_Config
+    from invokeai.backend.model_manager.load.model_loaders.gemma2_encoder import AutoTokenizer
+
+    checkpoint = _file_of_size(tmp_path / "gemma2.gguf", 4096)
+    config = Gemma2Encoder_GGUF_Config.model_construct(path=str(checkpoint), name="gemma2", key="gemma2")
+    loader = _loader(Gemma2EncoderGGUFLoader)
+    loader._get_model_path = lambda model_config: Path(model_config.path)
+    loader._logger = MagicMock()
+    loader._app_config = SimpleNamespace(log_memory_usage=False)
+    loader.config_check = None
+    # A GGUF header and token strings fit in this budget, but cold construction of the full vocabulary does not.
+    loader._ram_cache = SimpleNamespace(
+        get_with_first_use_claim=MagicMock(side_effect=IndexError),
+        shared_cpu_weights=None,
+        execution_device=torch.device("cpu"),
+        host_admission_applies=lambda: True,
+        make_room=lambda _size, *, host_bytes_needed: SimpleNamespace(
+            ram_headroom_satisfied=host_bytes_needed <= 64 * 2**20
+        ),
+    )
+    parser = MagicMock()
+    monkeypatch.setattr(AutoTokenizer, "from_pretrained", parser)
+
+    with pytest.raises(MemoryError, match="host memory.*gemma2"):
+        loader._load_and_cache(config, SubModelType.Tokenizer)
+
+    parser.assert_not_called()
+
+
 @pytest.mark.parametrize("loader_cls", [Qwen3EncoderCheckpointLoader, Qwen3EncoderGGUFLoader, Qwen3EncoderSDNQLoader])
 def test_qwen3_tokenizer_sizes_bundled_compressed_assets(
     loader_cls: type, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

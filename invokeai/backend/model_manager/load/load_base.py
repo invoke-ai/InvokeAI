@@ -391,6 +391,10 @@ class LoadedModelWithoutConfig:
         self._pin_streamed_weights_of_a_trimmed_lock(freed)
         return freed
 
+    def working_mem_for_residency(self, max_resident_bytes: int) -> int:
+        """Size a pre-lock working-memory request for a target weight residency under this cache's current budget."""
+        return self._cache.working_mem_for_residency(self._cache_record, max_resident_bytes)
+
     def hold_resident_bytes(self, max_resident_bytes: int) -> int:
         """Trim the locked model to at most ``max_resident_bytes`` of resident weights, leaving room within that for the
         copies in flight when what it moved to RAM streams (`async_weight_streaming`). Returns the bytes moved. For a

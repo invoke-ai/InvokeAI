@@ -35,6 +35,8 @@ def _make_cache() -> ModelCache:
 def _assume_integrated_cuda(cache: ModelCache, monkeypatch: pytest.MonkeyPatch) -> None:
     cache._execution_device = CUDA0
     monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+    # These host-admission tests run on CPU CI, including Windows where reserve trims query the CUDA pool.
+    monkeypatch.setattr(TorchDevice, "cuda_mem_get_info", staticmethod(lambda _device: (8 * GB, 16 * GB)))
 
 
 def test_held_record_survives_sibling_admissions_until_it_locks():

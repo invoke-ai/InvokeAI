@@ -10,6 +10,7 @@ runner. End-to-end tests against real Wan checkpoints are gated behind
 from __future__ import annotations
 
 import gc
+import sys
 import weakref
 from collections import Counter
 from contextlib import contextmanager
@@ -28,10 +29,15 @@ from invokeai.app.invocations.model import ModelIdentifierField, VAEField, WanTr
 from invokeai.app.invocations.wan.wan_denoise import (
     WanDenoiseInvocation,
     _ExpertSwapper,
-    _get_wan_transformer_working_mem_bytes,
 )
 from invokeai.app.invocations.wan.wan_ref_image_encoder import WanRefImageEncoderInvocation
 from invokeai.app.invocations.wan.wan_video_denoise import WanVideoDenoiseInvocation
+from invokeai.backend.model_manager.load.load_base import LoadedModel
+from invokeai.backend.model_manager.load.model_cache.cache_record import CacheRecord
+from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
+    CachedModelWithPartialLoad,
+)
+from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType, WanVariantType
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
@@ -319,34 +325,101 @@ class TestWanDenoiseShapes:
         # Step callback invoked once per step.
         assert ctx.util.sd_step_callback.call_count == 4
 
-    def test_memory_optimization_reserves_vram_for_streamed_transformer_weights(self, monkeypatch) -> None:
-        total_vram = 24 * 2**30
-        monkeypatch.setattr(
-            torch.cuda,
-            "get_device_properties",
-            lambda _device: MagicMock(total_memory=total_vram, is_integrated=False),
+    @pytest.mark.parametrize(
+        ("cap_gib", "low_headroom_gib"),
+        [(None, 2), (None, 11), (12, 32)],
+        ids=["forward-limited", "warm-expert", "cache-cap"],
+    )
+    def test_expert_swapper_prices_shared_memory_after_each_expert_and_lora_load(
+        self, monkeypatch: pytest.MonkeyPatch, cap_gib: int | None, low_headroom_gib: int
+    ) -> None:
+        gib = 2**30
+        device = torch.device("cuda:0")
+        monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: device)
+        monkeypatch.setattr(TorchDevice, "empty_cache", lambda: None)
+        monkeypatch.setattr("invokeai.app.invocations.wan.wan_denoise.device_is_integrated_cuda", lambda _: True)
+        host_free = 60 * gib
+        cache = ModelCache(
+            execution_device=device,
+            execution_device_working_mem_gb=3,
+            enable_partial_loading=True,
+            keep_ram_copy_of_weights=False,
+            max_ram_cache_size_gb=32,
+            max_vram_cache_size_gb=cap_gib,
+            reserve_vram_gb=1,
         )
-
-        working_mem_bytes = _get_wan_transformer_working_mem_bytes(torch.device("cuda"), enabled=True)
-
-        assert working_mem_bytes == 22 * 2**30
-
-    def test_memory_optimization_uses_current_host_headroom_on_integrated_cuda(self, monkeypatch) -> None:
-        monkeypatch.setattr(torch.version, "hip", None)
-        monkeypatch.setattr("invokeai.app.invocations.wan.wan_denoise.device_is_integrated_cuda", lambda _device: True)
         monkeypatch.setattr(
-            "invokeai.app.invocations.wan.wan_denoise.TorchDevice.memory_available_to_process",
-            classmethod(lambda _cls, _device: 28 * 2**30),
+            "invokeai.backend.model_manager.load.model_cache.model_cache.device_is_integrated_cuda", lambda _: True
         )
-        monkeypatch.setattr(torch.cuda, "memory_allocated", lambda _device: 4 * 2**30)
-        monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _device: MagicMock(total_memory=64 * 2**30))
+        monkeypatch.setattr(TorchDevice, "integrated_cuda_memory_limits", lambda _, **kwargs: (host_free, sys.maxsize))
+        monkeypatch.setattr(cache, "_get_reclaimable_allocator_bytes", lambda: 0)
 
-        # 28 GiB available to the process minus 4 GiB allocated = 24 GiB host headroom.
-        assert _get_wan_transformer_working_mem_bytes(torch.device("cuda"), enabled=True) == 22 * 2**30
+        forward_estimate = MagicMock(reservation_bytes=3 * gib)
+        monkeypatch.setattr(
+            "invokeai.app.invocations.wan.wan_denoise.estimate_wan_denoise_working_memory",
+            lambda *args, **kwargs: forward_estimate,
+        )
+        cached_model = MagicMock(spec=CachedModelWithPartialLoad, compute_device=device)
+        cached_model.model = _ZeroTransformer()
+        loaded = LoadedModel(MagicMock(), CacheRecord("wan", cached_model), cache)
+        on_device = MagicMock()
+        on_device.return_value.__enter__.return_value = (None, cached_model.model)
+        monkeypatch.setattr(loaded, "model_on_device", on_device)
+        trim = MagicMock(return_value=0)
+        monkeypatch.setattr(loaded, "hold_resident_bytes", trim)
+        monkeypatch.setattr(loaded, "unload_from_vram", lambda _: None)
+        monkeypatch.setattr(cache, "_get_vram_in_use", lambda: cached_model.cur_vram_bytes())
 
-    def test_memory_optimization_does_not_change_cpu_or_disabled_loading(self) -> None:
-        assert _get_wan_transformer_working_mem_bytes(torch.device("cpu"), enabled=True) is None
-        assert _get_wan_transformer_working_mem_bytes(torch.device("cuda"), enabled=False) is None
+        loras_loaded = False
+
+        def load(label: str):
+            nonlocal host_free, loras_loaded
+            loras_loaded = False
+            # The high expert consumes 27 GiB during its CPU cast; the low expert has 1 GiB already on device.
+            host_free = (33 if label == "high" else low_headroom_gib) * gib
+            cached_model.cur_vram_bytes.return_value = (0 if label == "high" else 1) * gib
+            return loaded
+
+        def load_loras():
+            nonlocal host_free, loras_loaded
+            if not loras_loaded:
+                host_free -= gib
+                loras_loaded = True
+            return []
+
+        context = MagicMock()
+        context.models.load.side_effect = load
+        swapper = _ExpertSwapper(
+            context=context,
+            high_model="high",
+            low_model="low",
+            inference_dtype=torch.bfloat16,
+            variant=WanVariantType.T2V_A14B,
+            latent_shape=_LATENT_SHAPE,
+            high_lora_factory=load_loras,
+            low_lora_factory=load_loras,
+            optimize_memory=True,
+        )
+        try:
+            with patch("invokeai.app.invocations.wan.wan_denoise.LayerPatcher.apply_smart_model_patches"):
+                swapper.get(_ExpertSwapper.HIGH)
+                # 32 GiB remain after the cold loads. A 12 GiB cap bounds that budget, and 1 GiB is reserved.
+                reserve = (9 if cap_gib else 29) * gib
+                on_device.assert_called_with(working_mem_bytes=reserve)
+                assert cache._get_vram_available(reserve) == 2 * gib
+                swapper.get(_ExpertSwapper.LOW)
+                if low_headroom_gib == 2:
+                    # 1 GiB remains after the loads. The lock must still make room for the 3 GiB forward.
+                    on_device.assert_called_with(working_memory=forward_estimate)
+                else:
+                    # The warm expert needs just 1 GiB more to reach 2 GiB; it already counts against the cap.
+                    reserve = (9 if cap_gib else 8) * gib
+                    on_device.assert_called_with(working_mem_bytes=reserve)
+                    assert cache._get_vram_available(reserve) == gib
+                assert trim.call_count == 2
+        finally:
+            swapper.close()
+            cache.shutdown()
 
     def test_expert_swapper_passes_aggressive_working_memory_to_model_cache(
         self, monkeypatch: pytest.MonkeyPatch
@@ -366,7 +439,10 @@ class TestWanDenoiseShapes:
         loaded.model_on_device.return_value = device_context
         context = MagicMock()
         context.models.load.return_value = loaded
-        working_mem_bytes = 22 * 2**30
+        monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: torch.device("cuda:0"))
+        monkeypatch.setattr(
+            torch.cuda, "get_device_properties", lambda _: MagicMock(total_memory=24 * 2**30, is_integrated=False)
+        )
         swapper = _ExpertSwapper(
             context=context,
             high_model=MagicMock(),
@@ -374,8 +450,7 @@ class TestWanDenoiseShapes:
             inference_dtype=torch.bfloat16,
             variant=WanVariantType.T2V_A14B,
             latent_shape=_LATENT_SHAPE,
-            working_mem_bytes=working_mem_bytes,
-            max_resident_model_bytes=2 * 2**30,
+            optimize_memory=True,
         )
 
         try:
@@ -383,7 +458,7 @@ class TestWanDenoiseShapes:
         finally:
             swapper.close()
 
-        loaded.model_on_device.assert_called_once_with(working_mem_bytes=working_mem_bytes)
+        loaded.model_on_device.assert_called_once_with(working_mem_bytes=22 * 2**30)
         loaded.hold_resident_bytes.assert_called_once_with(2 * 2**30)
         # One flush when the swapper closes, one more for the weights the trim moved to RAM.
         assert len(emptied) == 2
@@ -418,8 +493,6 @@ class TestWanDenoiseShapes:
             inference_dtype=torch.bfloat16,
             variant=WanVariantType.T2V_A14B,
             latent_shape=_LATENT_SHAPE,
-            working_mem_bytes=None,
-            max_resident_model_bytes=2 * 2**30,
         )
 
         try:
@@ -497,7 +570,10 @@ class TestWanDenoiseShapes:
         loaded.model_on_device.return_value = device_context
         context = MagicMock()
         context.models.load.return_value = loaded
-        working_mem_bytes = 22 * 2**30
+        monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: torch.device("cuda:0"))
+        monkeypatch.setattr(
+            torch.cuda, "get_device_properties", lambda _: MagicMock(total_memory=24 * 2**30, is_integrated=False)
+        )
         swapper = _ExpertSwapper(
             context=context,
             high_model=MagicMock(),
@@ -505,8 +581,7 @@ class TestWanDenoiseShapes:
             inference_dtype=torch.bfloat16,
             variant=WanVariantType.T2V_A14B,
             latent_shape=_LATENT_SHAPE,
-            working_mem_bytes=working_mem_bytes,
-            max_resident_model_bytes=2 * 2**30,
+            optimize_memory=True,
         )
 
         try:
@@ -514,11 +589,20 @@ class TestWanDenoiseShapes:
         finally:
             swapper.close()
 
-        loaded.model_on_device.assert_called_once_with(working_mem_bytes=working_mem_bytes)
+        loaded.model_on_device.assert_called_once_with(working_mem_bytes=22 * 2**30)
         loaded.hold_resident_bytes.assert_called_once_with(2 * 2**30)
         assert len(emptied) == 1, "nothing moved to RAM: only the flush of closing the swapper"
 
-    def test_expert_swapper_skips_residency_trim_without_partial_loading(self) -> None:
+    def test_expert_swapper_skips_residency_trim_without_partial_loading(self, monkeypatch) -> None:
+        forward_estimate = MagicMock(reservation_bytes=3 * 2**30)
+        monkeypatch.setattr(TorchDevice, "choose_torch_device", lambda: torch.device("cuda:0"))
+        monkeypatch.setattr(
+            torch.cuda, "get_device_properties", lambda _: MagicMock(total_memory=24 * 2**30, is_integrated=False)
+        )
+        monkeypatch.setattr(
+            "invokeai.app.invocations.wan.wan_denoise.estimate_wan_denoise_working_memory",
+            lambda *args, **kwargs: forward_estimate,
+        )
         transformer = _ZeroTransformer()
         loaded = MagicMock()
         loaded.supports_partial_loading = False
@@ -535,8 +619,7 @@ class TestWanDenoiseShapes:
             inference_dtype=torch.bfloat16,
             variant=WanVariantType.T2V_A14B,
             latent_shape=_LATENT_SHAPE,
-            working_mem_bytes=22 * 2**30,
-            max_resident_model_bytes=2 * 2**30,
+            optimize_memory=True,
         )
 
         try:
@@ -545,11 +628,7 @@ class TestWanDenoiseShapes:
             swapper.close()
 
         # Not the aggressive budget: without partial loading the expert asks for its forward's own estimate.
-        ((), kwargs) = loaded.model_on_device.call_args
-        assert kwargs["working_memory"].reservation_bytes == _reserved_for(
-            WanVariantType.T2V_A14B, tuple(_LATENT_SHAPE), dtype=torch.bfloat16
-        )
-        loaded.model_on_device.assert_called_once()
+        loaded.model_on_device.assert_called_once_with(working_memory=forward_estimate)
         loaded.hold_resident_bytes.assert_not_called()
         context.logger.warning.assert_called_once()
 

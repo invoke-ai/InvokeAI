@@ -488,6 +488,29 @@ class TestHeaderFirstRead:
         assert [event for event in events if event[0] == "reserve"] == [("reserve", bf16_size)]
         assert all(t.dtype == torch.bfloat16 for t in model.state_dict().values())
 
+    @pytest.mark.parametrize("enough_room", [False, True])
+    def test_final_raw_fp8_cast_needs_room_for_its_source(self, tmp_path: Path, enough_room: bool) -> None:
+        reference = _tiny_model().to(torch.bfloat16)
+        sd = reference.state_dict()
+        # Safetensors writes this single FP8 tensor after all the BF16 tensors; the destination and its source
+        # must fit together even though the finished model occupies only the BF16 bytes.
+        key = "proj_out.weight"
+        sd[key] = sd[key].to(torch.float8_e4m3fn)
+        path = tmp_path / "wan22-raw-fp8.safetensors"
+        save_file(sd, path)
+        held_bytes = sum(t.numel() * torch.bfloat16.itemsize for t in sd.values())
+        headroom = held_bytes + sd[key].nbytes - (0 if enough_room else 1)
+        loader = _make_loader()
+        loader._ram_cache.make_room.side_effect = lambda _size, *, host_bytes_needed: SimpleNamespace(
+            ram_headroom_satisfied=host_bytes_needed <= headroom
+        )
+        if enough_room:
+            model = _load(path, loader=loader)
+            torch.testing.assert_close(model.proj_out.weight, sd[key].to(torch.bfloat16))
+        else:
+            with pytest.raises(MemoryError, match="Insufficient host memory"):
+                _load(path, loader=loader)
+
     def test_each_tensor_is_cast_before_the_next_is_read(self, tmp_path: Path) -> None:
         """The peak stays the finished state dict plus the tensor in flight, never the whole fp16 source."""
         _, path = self._all_in_one(tmp_path)
@@ -498,7 +521,7 @@ class TestHeaderFirstRead:
         assert not set().union(*alive_at_read)
 
     def test_scaled_fp8_room_is_the_folded_size_and_its_metadata_is_never_read(self, tmp_path: Path) -> None:
-        reference = _tiny_model()
+        reference = _tiny_model().to(torch.bfloat16)
         sd = {k: v.clone() for k, v in reference.state_dict().items()}
         target = "blocks.0.attn1.to_q.weight"
         sd[target] = torch.full_like(sd[target], 0.5).to(torch.float8_e4m3fn)
@@ -515,7 +538,10 @@ class TestHeaderFirstRead:
         in_flight = 2 * 128 * 128 * torch.float32.itemsize + 128 * torch.float32.itemsize
         planned_bytes = sum(v.numel() * torch.bfloat16.itemsize for v in reference.state_dict().values())
         assert events[0] == ("reserve", planned_bytes + in_flight)
-        assert loader._ram_cache.make_room.call_args.kwargs == {"host_bytes_needed": planned_bytes + in_flight}
+        # The pread FP8 codes are still live during the last fold, alongside the result and scratch.
+        assert loader._ram_cache.make_room.call_args.kwargs["host_bytes_needed"] == (
+            planned_bytes + sd[target].nbytes + in_flight
+        )
         read = {key for kind, key in events if kind == "read"}
         assert read == set(reference.state_dict()) | {"blocks.0.attn1.to_q.scale_weight"}
         # Only the fp8 weight is still alive while its scale is read; it is folded right after.
