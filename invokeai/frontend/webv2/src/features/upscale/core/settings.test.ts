@@ -12,6 +12,8 @@ import {
 } from '@features/models/core/architectureCapabilities.testing';
 import { describe, expect, it } from 'vitest';
 
+import type { UpscaleWidgetValues } from './types';
+
 import {
   clearDeletedUpscaleInput,
   createDefaultUpscaleWidgetValues,
@@ -22,10 +24,12 @@ import {
   getUpscaleValidationIssues,
   getUpscaleValidationReasons,
   normalizeUpscaleWidgetValues,
+  readsUpscalePrompt,
   spandrelAutoscaleDimension,
   upscaleDenoiseDimension,
   isTileControlNetCandidate,
   selectUpscaleMainModel,
+  selectUpscaleSrModel,
   syncUpscaleWidgetValuesWithModels,
   UPSCALE_PRESETS,
   upscaleSchedulerOptions,
@@ -128,7 +132,7 @@ describe('upscale settings', () => {
     expect(
       getUpscaleOutputDimensions(
         { height: 101, width: 203 },
-        { mode: 'refine', model: MODELS[0] as never, scale: 2.5, upscaleModel: null }
+        { mode: 'refine', model: MODELS[0] as never, scale: 2.5, srFactor: 4, upscaleModel: null }
       )
     ).toEqual({
       height: 248,
@@ -437,6 +441,7 @@ describe('upscale model-only mode', () => {
     expect(normalizeUpscaleWidgetValues({})?.mode).toBe('refine');
     expect(normalizeUpscaleWidgetValues({ mode: 'upscale-only' })?.mode).toBe('refine');
     expect(normalizeUpscaleWidgetValues({ mode: 'model-only' })?.mode).toBe('model-only');
+    expect(normalizeUpscaleWidgetValues({ mode: 'sr-model' })?.mode).toBe('sr-model');
   });
 
   it('is ready with an image and an upscaler alone, even before the served table loads', () => {
@@ -470,9 +475,152 @@ describe('upscale model-only mode', () => {
     expect(resolveUpscaleSubmissionValues(values, { promptDraft: draft, sourceImageName: undefined })).toBeNull();
   });
 
-  it('fixes the iteration count only for Model only, saved values included', () => {
+  it('fixes the iteration count only for the one-model modes, saved values included', () => {
     expect(isUpscaleBatchCountFixed({ batchCount: 3, mode: 'model-only' })).toBe(true);
+    expect(isUpscaleBatchCountFixed({ batchCount: 3, mode: 'sr-model' })).toBe(true);
     expect(isUpscaleBatchCountFixed({ batchCount: 3, mode: 'refine' })).toBe(false);
     expect(isUpscaleBatchCountFixed({ batchCount: 3 })).toBe(false);
+  });
+});
+
+describe('upscale SR model mode', () => {
+  const srModel = (key: string, format: string) => ({
+    ...model(key, 'kandinsky_image_sr', 'any', `Kandinsky ImageSR ${format}`),
+    format,
+    type: 'kandinsky_image_sr' as const,
+  });
+  const fluxVae = { ...model('flux-vae', 'vae', 'flux'), type: 'vae' as const };
+  const flux2Vae = { ...model('flux2-vae', 'vae', 'flux2'), type: 'vae' as const };
+  const image = { height: 101, image_name: 'source.png', width: 203 };
+  const srValues = (overrides: Partial<UpscaleWidgetValues> = {}): UpscaleWidgetValues => ({
+    ...createDefaultUpscaleWidgetValues(),
+    inputImage: image,
+    mode: 'sr-model',
+    srModel: srModel('sr', 'diffusers'),
+    ...overrides,
+  });
+
+  it('opens values saved before SR model at the node defaults, and drops a saved model of another type', () => {
+    expect(normalizeUpscaleWidgetValues({ mode: 'model-only' })).toMatchObject({
+      srCreativity: 4,
+      srFactor: 4,
+      srModel: null,
+      srVae: null,
+    });
+    expect(
+      normalizeUpscaleWidgetValues({ srModel: model('spandrel', 'spandrel_image_to_image', 'any') })?.srModel
+    ).toBe(null);
+  });
+
+  it('runs a Diffusers folder on its own VAE and a transformer-only build only with a FLUX.1 VAE, without the served table', () => {
+    resetArchitectureCapabilities();
+
+    try {
+      const gguf = srModel('sr-gguf', 'gguf_quantized');
+
+      expect(getUpscaleValidationReasons(srValues({ model: null, upscaleModel: null, vae: null }))).toEqual([]);
+      expect(getUpscaleValidationReasons(srValues({ srModel: gguf }))).toEqual([
+        'Kandinsky ImageSR gguf_quantized holds only the transformer and needs a FLUX.1 VAE.',
+      ]);
+      expect(getUpscaleValidationReasons(srValues({ srModel: gguf, srVae: flux2Vae }))).toEqual([
+        'flux2-vae is not a FLUX.1 VAE.',
+      ]);
+      expect(getUpscaleValidationReasons(srValues({ srModel: gguf, srVae: fluxVae }))).toEqual([]);
+      expect(getUpscaleValidationReasons(srValues({ srModel: null }))).toEqual([
+        'Upscale needs a Kandinsky ImageSR model.',
+      ]);
+    } finally {
+      seedArchitectureCapabilities();
+    }
+  });
+
+  it('judges the VAE need by the installed record, and blocks a model or VAE that was uninstalled', () => {
+    // Stored as Diffusers, re-identified since as a GGUF build.
+    const stored = srModel('sr', 'diffusers');
+    const installed = [srModel('sr', 'gguf_quantized'), fluxVae];
+
+    expect(getUpscaleValidationReasons(srValues({ srModel: stored }), installed)).toEqual([
+      'Kandinsky ImageSR gguf_quantized holds only the transformer and needs a FLUX.1 VAE.',
+    ]);
+    expect(getUpscaleValidationReasons(srValues({ srModel: stored, srVae: fluxVae }), [installed[0]!])).toEqual([
+      'flux-vae is no longer installed.',
+    ]);
+    expect(getUpscaleValidationReasons(srValues({ srModel: stored }), [fluxVae])).toEqual([
+      'Kandinsky ImageSR diffusers is no longer installed.',
+    ]);
+  });
+
+  it('accepts Scale 1, 2 or 4 and Creativity 0 to 8 in whole steps', () => {
+    expect(getUpscaleValidationReasons(srValues({ srCreativity: 0, srFactor: 1 }))).toEqual([]);
+    expect(getUpscaleValidationReasons(srValues({ srCreativity: 8, srFactor: 2 }))).toEqual([]);
+    expect(getUpscaleValidationReasons(srValues({ srCreativity: 2.5, srFactor: 3 }))).toEqual([
+      'Scale must be 1, 2 or 4.',
+      'Creativity must be a whole number between 0 and 8.',
+    ]);
+    expect(getUpscaleValidationReasons(srValues({ srCreativity: 9 }))).toEqual([
+      'Creativity must be a whole number between 0 and 8.',
+    ]);
+  });
+
+  it('sizes the result at the factor exactly, and refuses a canvas larger than an image may be', () => {
+    const at = (width: number, height: number, srFactor: number) =>
+      srValues({ inputImage: { height, image_name: 'source.png', width }, srFactor });
+
+    expect(getUpscaleOutputDimensions(image, srValues({ srFactor: 4 }))).toEqual({ height: 404, width: 812 });
+    expect(getUpscaleOutputDimensions(image, srValues({ srFactor: 1 }))).toEqual({ height: 101, width: 203 });
+    // 9456² = 89,415,936 fits under PIL's 89,478,485; 9460² does not.
+    expect(getUpscaleValidationReasons(at(2364, 2364, 4))).toEqual([]);
+    expect(getUpscaleValidationReasons(at(2365, 2365, 4))).toEqual([
+      'A 9,460 × 9,460 result is larger than the 89,478,485 pixels an image may have. Use a lower scale or a smaller input.',
+    ]);
+    // A 400 × 88,000 result, but the 100 px side is padded to one 256 px input tile: a 1,024 × 88,000 canvas.
+    expect(getUpscaleValidationReasons(at(100, 22_000, 4))).toEqual([
+      'Sides shorter than one tile (1024 px ÷ Scale) are padded, so at 4× the model works on a 1,024 × 88,000 ' +
+        'canvas, larger than the 89,478,485 pixels an image may have. Use a lower scale or a smaller input.',
+    ]);
+    expect(getUpscaleValidationReasons(at(100, 22_000, 2))).toEqual([]);
+    // At 1× a lower scale is no way out.
+    expect(getUpscaleValidationReasons(at(9460, 9460, 1))).toEqual([
+      'A 9,460 × 9,460 result is larger than the 89,478,485 pixels an image may have. Use a smaller input.',
+    ]);
+  });
+
+  it('refreshes the SR model from the catalog and picks a FLUX.1 VAE only for a build that needs one', () => {
+    const gguf = srModel('sr-gguf', 'gguf_quantized');
+    const diffusers = srModel('sr-diffusers', 'diffusers');
+    const catalog = [flux2Vae, fluxVae, gguf, diffusers];
+
+    expect(
+      syncUpscaleWidgetValuesWithModels(srValues({ srModel: { ...gguf, name: 'Old name' }, srVae: null }), catalog)
+    ).toMatchObject({ srModel: { key: 'sr-gguf', name: gguf.name }, srVae: { key: 'flux-vae' } });
+    expect(syncUpscaleWidgetValuesWithModels(srValues({ srModel: diffusers, srVae: null }), catalog).srVae).toBeNull();
+    // A pick the Diffusers folder does not read stays for the next transformer-only build.
+    expect(syncUpscaleWidgetValuesWithModels(srValues({ srModel: diffusers, srVae: fluxVae }), catalog).srVae).toBe(
+      fluxVae
+    );
+    expect(
+      syncUpscaleWidgetValuesWithModels(srValues({ srModel: srModel('gone', 'diffusers') }), catalog).srModel
+    ).toBe(gguf);
+  });
+
+  it('stores the FLUX.1 VAE with a picked transformer-only build, so the stored values Invoke checks are ready', () => {
+    const gguf = srModel('sr-gguf', 'gguf_quantized');
+    const catalog = [flux2Vae, fluxVae, gguf];
+    const picked = { ...srValues({ srVae: null }), ...selectUpscaleSrModel(srValues({ srVae: null }), gguf, catalog) };
+
+    expect(picked.srVae).toBe(fluxVae);
+    expect(getUpscaleValidationReasons(picked, catalog)).toEqual([]);
+    expect(selectUpscaleSrModel(srValues(), srModel('sr', 'diffusers'), catalog).srVae).toBeNull();
+  });
+
+  it('runs an SR model submission once, with no prompt and a fixed seed, for the input its metadata was read from', () => {
+    const draft = { negativePrompt: 'blur', negativePromptEnabled: true, positivePrompt: 'the Generate draft' };
+    const values = srValues({ batchCount: 3, seedMode: 'increment' });
+
+    expect(readsUpscalePrompt(values as unknown as Record<string, unknown>)).toBe(false);
+    expect(resolveUpscaleSubmissionValues(values, { promptDraft: draft, sourceImageName: 'source.png' })).toMatchObject(
+      { batchCount: 1, negativePrompt: '', positivePrompt: '', seedMode: 'fixed' }
+    );
+    expect(resolveUpscaleSubmissionValues(values, { promptDraft: draft, sourceImageName: 'earlier.png' })).toBeNull();
   });
 });

@@ -4,6 +4,7 @@ import type {
   ImageWithDims,
   MainModelConfig,
   ModelIdentifierConfig,
+  VaeModelConfig,
   VaePrecision,
 } from '@features/generation/contracts';
 import type { ImageToImagePipelineBase } from '@features/generation/graph';
@@ -47,7 +48,13 @@ import {
 import { hasArchitectureCapabilities, isFluxFillModel } from '@features/models/architectures';
 import { isSeedMode, SEED_MAX } from '@platform/core/seed';
 
-import type { SpandrelModelConfig, TileControlNetModelConfig, UpscaleMode, UpscaleWidgetValues } from './types';
+import type {
+  SpandrelModelConfig,
+  SrModelConfig,
+  TileControlNetModelConfig,
+  UpscaleMode,
+  UpscaleWidgetValues,
+} from './types';
 
 /** A text encoder the widget can be asked for; each is its own persisted field. */
 export type UpscaleComponentField =
@@ -475,6 +482,48 @@ export const isSpandrelModelConfig = (value: unknown): value is SpandrelModelCon
 export const isTileControlNetModelConfig = (value: unknown): value is TileControlNetModelConfig =>
   isModelIdentifierConfig(value) && value.type === 'controlnet';
 
+export const isSrModelConfig = (value: unknown): value is SrModelConfig =>
+  isModelIdentifierConfig(value) && value.type === 'kandinsky_image_sr';
+
+/** `kandinsky_image_sr_upscale` decodes a transformer-only build with a connected VAE and refuses to run without. */
+export const srModelNeedsVae = (model: Pick<SrModelConfig, 'format'>): boolean => model.format !== 'diffusers';
+
+/** The node works in the FLUX.1 latent space; FLUX.2's VAE is base `flux2`. */
+export const isFlux1Vae = (value: unknown): value is VaeModelConfig => isVaeModelConfig(value) && value.base === 'flux';
+
+export const SR_FACTORS = [1, 2, 4] as const;
+export const SR_CREATIVITY_MIN = 0;
+export const SR_CREATIVITY_MAX = 8;
+const DEFAULT_SR_FACTOR = 4;
+const DEFAULT_SR_CREATIVITY = 4;
+/** PIL's `MAX_IMAGE_PIXELS`: the node refuses a larger canvas, which would warn as a decompression bomb. */
+const SR_MAX_CANVAS_PIXELS = 89_478_485;
+/** The node's output tile; it pads an input to at least one input tile (`SR_TILE_SIZE / factor`) per side. */
+const SR_TILE_SIZE = 1024;
+
+export const isSrFactor = (value: number): value is (typeof SR_FACTORS)[number] =>
+  (SR_FACTORS as readonly number[]).includes(value);
+
+/** What the node runs on: the result, enlarged to one tile per side where the input is smaller. */
+const getSrCanvasSize = (
+  image: Pick<ImageWithDims, 'width' | 'height'>,
+  factor: number
+): { width: number; height: number } => ({
+  height: Math.max(image.height, SR_TILE_SIZE / factor) * factor,
+  width: Math.max(image.width, SR_TILE_SIZE / factor) * factor,
+});
+
+const pickSrVae = (
+  stored: unknown,
+  models: readonly ModelConfig[],
+  srModel: SrModelConfig | null
+): VaeModelConfig | null =>
+  isFlux1Vae(stored)
+    ? stored
+    : srModel && srModelNeedsVae(srModel)
+      ? ((models.find(isFlux1Vae) as VaeModelConfig | undefined) ?? null)
+      : null;
+
 export const isTileControlNetCandidate = (
   value: unknown,
   model: Pick<MainModelConfig, 'base'> | null
@@ -561,6 +610,7 @@ const stepsAfterModelChange = (
 export const createDefaultUpscaleWidgetValues = (models: readonly ModelConfig[] = []): UpscaleWidgetValues => {
   const model = (models.find(isSupportedUpscaleMainModel) as MainModelConfig | undefined) ?? null;
   const components = upscaleComponentsFor(model);
+  const srModel = (models.find(isSrModelConfig) as SrModelConfig | undefined) ?? null;
 
   return {
     ...pickComponents({}, models, model),
@@ -581,6 +631,10 @@ export const createDefaultUpscaleWidgetValues = (models: readonly ModelConfig[] 
     scheduler: 'kdpm_2',
     seed: 0,
     seedMode: 'random',
+    srCreativity: DEFAULT_SR_CREATIVITY,
+    srFactor: DEFAULT_SR_FACTOR,
+    srModel,
+    srVae: pickSrVae(null, models, srModel),
     steps: stepsAfterModelChange(null, model, DEFAULT_UPSCALE_STEPS),
     structure: 0,
     tileControlnetModel: pickTileControlNet(null, models, model),
@@ -592,8 +646,15 @@ export const createDefaultUpscaleWidgetValues = (models: readonly ModelConfig[] 
   };
 };
 
-/** Anything but Model only, a missing value included, is Refine: projects saved before modes existed refine. */
-const normalizeUpscaleMode = (value: unknown): UpscaleMode => (value === 'model-only' ? 'model-only' : 'refine');
+/** Anything else is Refine, including the missing value of projects saved before modes existed. */
+const normalizeUpscaleMode = (value: unknown): UpscaleMode =>
+  value === 'model-only' || value === 'sr-model' ? value : 'refine';
+
+/**
+ * Model only and SR model run one deterministic model on the input: no prompt, seed or iterations, and the result
+ * carries the input's metadata.
+ */
+const runsOneModel = (mode: UpscaleMode): boolean => mode !== 'refine';
 
 /** Heals partial persisted values without clamping user input; validation reports ranges. */
 export const normalizeUpscaleWidgetValues = (value: unknown): UpscaleWidgetValues | null => {
@@ -660,6 +721,10 @@ export const normalizeUpscaleWidgetValues = (value: unknown): UpscaleWidgetValue
           ? 'random'
           : 'fixed'
         : defaults.seedMode,
+    srCreativity: isFiniteNumber(value.srCreativity) ? value.srCreativity : defaults.srCreativity,
+    srFactor: isFiniteNumber(value.srFactor) ? value.srFactor : defaults.srFactor,
+    srModel: isSrModelConfig(value.srModel) ? value.srModel : null,
+    srVae: isVaeModelConfig(value.srVae) ? value.srVae : null,
     steps: isFiniteNumber(value.steps) ? value.steps : defaults.steps,
     structure: isFiniteNumber(value.structure) ? value.structure : defaults.structure,
     t5EncoderModel: isComponentModelOfType(value.t5EncoderModel, 't5_encoder') ? value.t5EncoderModel : null,
@@ -709,6 +774,11 @@ export const syncUpscaleWidgetValuesWithModels = (
       : upscaleComponentsFor(model).vae
         ? pickCompatibleVae(null, models, model)
         : null;
+  const storedSrModel = values.srModel ? modelsByKey.get(values.srModel.key) : undefined;
+  const srModel: SrModelConfig | null = isSrModelConfig(storedSrModel)
+    ? storedSrModel
+    : ((models.find(isSrModelConfig) as SrModelConfig | undefined) ?? null);
+  const srVae = pickSrVae(values.srVae ? modelsByKey.get(values.srVae.key) : undefined, models, srModel);
   const loras = model
     ? values.loras.flatMap((lora) => {
         const installed = modelsByKey.get(lora.model.key);
@@ -727,13 +797,27 @@ export const syncUpscaleWidgetValuesWithModels = (
     values.tileControlnetModel === tileControlnetModel &&
     UPSCALE_COMPONENT_FIELDS.every((field) => values[field] === components[field]) &&
     values.vae === vae &&
+    values.srModel === srModel &&
+    values.srVae === srVae &&
     loras.length === values.loras.length &&
     loras.every((lora, index) => lora.model === values.loras[index]?.model)
   ) {
     return values;
   }
 
-  return { ...values, ...components, cfgScale, loras, model, steps, tileControlnetModel, upscaleModel, vae };
+  return {
+    ...values,
+    ...components,
+    cfgScale,
+    loras,
+    model,
+    srModel,
+    srVae,
+    steps,
+    tileControlnetModel,
+    upscaleModel,
+    vae,
+  };
 };
 
 export const selectUpscaleMainModel = (
@@ -750,6 +834,17 @@ export const selectUpscaleMainModel = (
         cfgScale: guidanceAfterModelChange(values.model, synced.model, values.cfgScale),
         steps: stepsAfterModelChange(values.model, synced.model, values.steps),
       };
+};
+
+/** Stores the VAE the panel shows for the pick: Invoke's readiness reads stored values, not the panel's sync. */
+export const selectUpscaleSrModel = (
+  values: Pick<UpscaleWidgetValues, 'srVae'>,
+  srModel: SrModelConfig,
+  models: readonly ModelConfig[]
+): Pick<UpscaleWidgetValues, 'srModel' | 'srVae'> => {
+  const storedVae = values.srVae ? models.find((model) => model.key === values.srVae?.key) : undefined;
+
+  return { srModel, srVae: pickSrVae(storedVae, models, srModel) };
 };
 
 export type UpscaleSection = 'advanced' | 'generation' | 'source';
@@ -801,12 +896,98 @@ const getModelOnlyValidationIssues = (
   return issues;
 };
 
+const PIXEL_COUNT_FORMATTER = new Intl.NumberFormat('en-US');
+
+/** Null when the node can run the image at the factor; the canvas is named only where padding makes it the larger. */
+export const getSrCanvasIssue = (image: Pick<ImageWithDims, 'width' | 'height'>, factor: number): string | null => {
+  const canvas = getSrCanvasSize(image, factor);
+
+  if (canvas.width * canvas.height <= SR_MAX_CANVAS_PIXELS) {
+    return null;
+  }
+
+  const size = `${PIXEL_COUNT_FORMATTER.format(canvas.width)} × ${PIXEL_COUNT_FORMATTER.format(canvas.height)}`;
+  const padded = canvas.width !== image.width * factor || canvas.height !== image.height * factor;
+  const subject = padded
+    ? `Sides shorter than one tile (${SR_TILE_SIZE} px ÷ Scale) are padded, ` +
+      `so at ${factor}× the model works on a ${size} canvas,`
+    : `A ${size} result is`;
+  const limit = `${PIXEL_COUNT_FORMATTER.format(SR_MAX_CANVAS_PIXELS)} pixels an image may have`;
+  // At 1× only the input can shrink, as the node itself advises.
+  const advice = factor === 1 ? 'Use a smaller input.' : 'Use a lower scale or a smaller input.';
+
+  return `${subject} larger than the ${limit}. ${advice}`;
+};
+
+/** SR model needs an image, an installed SR model, a FLUX.1 VAE where the build lacks one, and a canvas PIL opens. */
+const getSrModelValidationIssues = (
+  values: UpscaleWidgetValues,
+  models?: readonly ModelConfig[]
+): UpscaleValidationIssue[] => {
+  const issues: UpscaleValidationIssue[] = [];
+  const installedByKey = models ? new Map(models.map((model) => [model.key, model])) : null;
+  const { inputImage, srCreativity, srFactor, srVae } = values;
+
+  if (!inputImage) {
+    issues.push({ message: 'Upscale needs an input image. Upload one or send one from Gallery.', section: 'source' });
+  }
+  if (!isSrFactor(srFactor)) {
+    issues.push({ message: 'Scale must be 1, 2 or 4.', section: 'source' });
+  } else if (inputImage) {
+    const canvasIssue = getSrCanvasIssue(inputImage, srFactor);
+
+    if (canvasIssue) {
+      issues.push({ message: canvasIssue, section: 'source' });
+    }
+  }
+  if (!Number.isInteger(srCreativity) || srCreativity < SR_CREATIVITY_MIN || srCreativity > SR_CREATIVITY_MAX) {
+    issues.push({
+      message: `Creativity must be a whole number between ${SR_CREATIVITY_MIN} and ${SR_CREATIVITY_MAX}.`,
+      section: 'source',
+    });
+  }
+
+  if (!values.srModel) {
+    issues.push({ message: 'Upscale needs a Kandinsky ImageSR model.', section: 'source' });
+
+    return issues;
+  }
+
+  const installed = installedByKey?.get(values.srModel.key);
+
+  if (installedByKey && !installed) {
+    issues.push({ message: `${values.srModel.name} is no longer installed.`, section: 'source' });
+  } else if (installed && !isSrModelConfig(installed)) {
+    issues.push({ message: `${values.srModel.name} is not an installed Kandinsky ImageSR model.`, section: 'source' });
+  }
+
+  // The installed record's format decides, so a re-identified install is judged as it is now.
+  const srModel = isSrModelConfig(installed) ? installed : values.srModel;
+
+  if (!srModelNeedsVae(srModel)) {
+    return issues;
+  }
+
+  if (!srVae) {
+    issues.push({ message: `${srModel.name} holds only the transformer and needs a FLUX.1 VAE.`, section: 'source' });
+  } else if (installedByKey && !installedByKey.has(srVae.key)) {
+    issues.push({ message: `${srVae.name} is no longer installed.`, section: 'source' });
+  } else if (!isFlux1Vae(installedByKey?.get(srVae.key) ?? srVae)) {
+    issues.push({ message: `${srVae.name} is not a FLUX.1 VAE.`, section: 'source' });
+  }
+
+  return issues;
+};
+
 export const getUpscaleValidationIssues = (
   values: UpscaleWidgetValues,
   models?: readonly ModelConfig[]
 ): UpscaleValidationIssue[] => {
   if (values.mode === 'model-only') {
     return getModelOnlyValidationIssues(values, models);
+  }
+  if (values.mode === 'sr-model') {
+    return getSrModelValidationIssues(values, models);
   }
 
   // Without the served table, VAEs read incompatible and schedulers fall back, so other reasons would mislead.
@@ -1041,11 +1222,17 @@ export const getModelOnlyUpscaleFactors = (model: SpandrelModelConfig): number[]
   return [...presets, nativeScale].sort((a, b) => a - b);
 };
 
-/** Refine: input times Scale, floored to the pass grid. Model only: Spandrel's frame, or the input for a 1x model. */
+/**
+ * Refine: input times Scale, floored to the pass grid. Model only: Spandrel's frame, or the input for a 1x model. SR
+ * model: input times its factor exactly; the node crops its padding off.
+ */
 export const getUpscaleOutputDimensions = (
   image: Pick<ImageWithDims, 'width' | 'height'>,
-  values: Pick<UpscaleWidgetValues, 'mode' | 'model' | 'scale' | 'upscaleModel'>
+  values: Pick<UpscaleWidgetValues, 'mode' | 'model' | 'scale' | 'srFactor' | 'upscaleModel'>
 ): { width: number; height: number } => {
+  if (values.mode === 'sr-model') {
+    return { height: image.height * values.srFactor, width: image.width * values.srFactor };
+  }
   if (values.mode === 'model-only') {
     const scale = getSpandrelNativeScale(values.upscaleModel) === 1 ? 1 : values.scale;
 
@@ -1063,19 +1250,24 @@ export const getUpscaleOutputDimensions = (
   };
 };
 
-/** Refine reads the prompt Upscale shares with Generate; Model only reads none, so nothing wraps or expands it. */
+/** Refine reads the prompt Upscale shares with Generate; the other modes read none, so nothing wraps or expands it. */
 export const readsUpscalePrompt = (values: Record<string, unknown>): boolean =>
-  normalizeUpscaleMode(values.mode) === 'refine';
+  !runsOneModel(normalizeUpscaleMode(values.mode));
 
-/** Model only runs the upscaler alone, which gives the same image every time, so iterations would only repeat it. */
+/** One model alone gives the same image every time, so iterations would only repeat it. */
 export const isUpscaleBatchCountFixed = (values: Record<string, unknown>): boolean =>
-  normalizeUpscaleMode(values.mode) === 'model-only';
+  runsOneModel(normalizeUpscaleMode(values.mode));
+
+/** Model only and SR model copy the input's metadata into the result; Refine records its own. */
+export const readsUpscaleSourceMetadata = (values: Pick<UpscaleWidgetValues, 'mode'>): boolean =>
+  runsOneModel(values.mode);
 
 /** The metadata read must be of the current input, or the result would carry another image's metadata. */
 export const isUpscaleSourceMetadataCurrent = (values: UpscaleWidgetValues, sourceImageName: string | undefined) =>
-  values.mode !== 'model-only' || (values.inputImage !== null && sourceImageName === values.inputImage.image_name);
+  !readsUpscaleSourceMetadata(values) ||
+  (values.inputImage !== null && sourceImageName === values.inputImage.image_name);
 
-/** Null when Model only's metadata was read for another image. Model only carries no prompt, a fixed seed, one run. */
+/** Null when the source metadata was read for another image. One model alone has no prompt, a fixed seed, one run. */
 export const resolveUpscaleSubmissionValues = (
   values: UpscaleWidgetValues,
   {
@@ -1090,7 +1282,7 @@ export const resolveUpscaleSubmissionValues = (
     return null;
   }
 
-  if (values.mode === 'model-only') {
+  if (runsOneModel(values.mode)) {
     return { ...values, batchCount: 1, negativePrompt: '', positivePrompt: '', seedMode: 'fixed' };
   }
 
@@ -1110,7 +1302,7 @@ export const getUpscaleSubmissionSource = (
   positivePrompt: values.positivePrompt,
   seed: values.seed,
   seedMode: values.seedMode,
-  ...(values.mode === 'model-only'
+  ...(runsOneModel(values.mode)
     ? { dynamicPromptsEnabled: false, promptTemplate: null }
     : {
         dynamicPromptsEnabled: promptDraft.dynamicPromptsEnabled,

@@ -120,3 +120,24 @@ export const valuesForCase = ({ main, patch }: (typeof CASES)[number]) => {
 
   return { installed, values };
 };
+
+const srModel = (format: string) =>
+  model(`kandinsky-sr-${format}`, 'kandinsky_image_sr', 'any', { format }) as UpscaleWidgetValues['srModel'];
+const FLUX_VAE = INSTALLED.find(({ key }) => key === 'flux-vae') as UpscaleWidgetValues['srVae'];
+
+/**
+ * SR model at each Scale and both Creativity bounds: a Diffusers folder on its own VAE, and the GGUF and INT8 ConvRot
+ * builds, which hold only the transformer, on a FLUX.1 VAE.
+ */
+export const SR_CASES: { label: string; patch: Partial<UpscaleWidgetValues> }[] = [
+  { label: 'diffusers', patch: { srCreativity: 4, srFactor: 4, srModel: srModel('diffusers'), srVae: null } },
+  { label: 'gguf', patch: { srCreativity: 8, srFactor: 2, srModel: srModel('gguf_quantized'), srVae: FLUX_VAE } },
+  { label: 'int8-convrot', patch: { srCreativity: 0, srFactor: 1, srModel: srModel('checkpoint'), srVae: FLUX_VAE } },
+];
+
+export const srValuesForCase = ({ patch }: (typeof SR_CASES)[number]): UpscaleWidgetValues => ({
+  ...createDefaultUpscaleWidgetValues(INSTALLED),
+  inputImage: { height: 101, image_name: 'input.png', width: 203 },
+  mode: 'sr-model',
+  ...patch,
+});

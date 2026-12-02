@@ -22,13 +22,14 @@ import {
 import { getDenoisingStartClipping } from '@features/generation/settings';
 
 import type { UpscaleTileControlNet } from './settings';
-import type { CompiledUpscaleGraph, SpandrelModelConfig, UpscaleWidgetValues } from './types';
+import type { CompiledUpscaleGraph, SpandrelModelConfig, SrModelConfig, UpscaleWidgetValues } from './types';
 
 import {
   activeUpscaleComponents,
   coerceUpscaleScheduler,
   getSpandrelNativeScale,
   getUpscaleValidationReasons,
+  srModelNeedsVae,
   upscaleArchitectureFor,
   upscaleDenoiseDimension,
   upscaleDenoiseGrid,
@@ -281,9 +282,45 @@ export interface ModelOnlyUpscaleRequest {
 }
 
 /**
- * The upscaler alone. Source metadata sits on the output node as a literal: a `core_metadata` node would
- * validate old keys against today's fields and overwrite the source's `metadata_version`.
+ * A graph of one upscale node. The queue's generate submission writes the batch's prompts and seed into the string and
+ * integer nodes; nothing in the graph reads them.
  */
+const createOneModelUpscaleGraph = (): BackendGraphContract => {
+  const graph: BackendGraphContract = { edges: [], id: 'upscale-graph', nodes: {} };
+
+  addNode(graph, { id: 'positive_prompt', type: 'string' });
+  addNode(graph, { id: 'negative_prompt', type: 'string' });
+  addNode(graph, { id: 'seed', type: 'integer' });
+
+  return graph;
+};
+
+/**
+ * The source's metadata with this upscale's keys. It sits on the output node as a literal: a `core_metadata` node
+ * would validate old keys against today's fields and overwrite the source's `metadata_version`. The `upscale_` keys
+ * name the upscale that made an image, so a source's own go, whichever mode wrote them; keys of the source's
+ * generation stay, a Refine record's `creativity` included.
+ */
+const recordUpscaleOnSourceMetadata = (
+  sourceMetadata: Record<string, unknown> | null,
+  image: ImageWithDims,
+  upscale: Record<`upscale_${string}`, unknown>
+): Record<string, unknown> => ({
+  ...Object.fromEntries(Object.entries(sourceMetadata ?? {}).filter(([key]) => !key.startsWith('upscale_'))),
+  upscale_initial_image: { height: image.height, image_name: image.image_name, width: image.width },
+  ...upscale,
+});
+
+const toCompiledOneModelUpscale = (graph: BackendGraphContract, modelName: string): CompiledUpscaleGraph => ({
+  backendGraph: graph,
+  graph: toGraphContract(graph, `${modelName} upscale`),
+  negativePromptNodeId: 'negative_prompt',
+  outputNodeId: 'upscale_output',
+  positivePromptNodeId: 'positive_prompt',
+  seedNodeId: 'seed',
+});
+
+/** The upscaler alone. */
 export const compileModelOnlyUpscaleGraph = ({
   destination,
   image,
@@ -291,33 +328,18 @@ export const compileModelOnlyUpscaleGraph = ({
   sourceMetadata,
   upscaleModel,
 }: ModelOnlyUpscaleRequest): CompiledUpscaleGraph => {
-  const graph: BackendGraphContract = { edges: [], id: 'upscale-graph', nodes: {} };
-  // The queue's generate submission writes the batch's prompts and seed into these; nothing in this graph reads them.
-  addNode(graph, { id: 'positive_prompt', type: 'string' });
-  addNode(graph, { id: 'negative_prompt', type: 'string' });
-  addNode(graph, { id: 'seed', type: 'integer' });
-
+  const graph = createOneModelUpscaleGraph();
   const upscaleScale = scale === 'native' ? getSpandrelNativeScale(upscaleModel) : scale;
-  // A source that was itself upscaled names its own upscale; none of those keys may survive into this one.
-  const {
-    upscale_initial_image: _initialImage,
-    upscale_model: _model,
-    upscale_scale: _scale,
-    ...copiedMetadata
-  } = sourceMetadata ?? {};
-  const metadata = {
-    ...copiedMetadata,
-    upscale_initial_image: { height: image.height, image_name: image.image_name, width: image.width },
-    upscale_model: toModelIdentifier(upscaleModel),
-    ...(upscaleScale === null ? {} : { upscale_scale: upscaleScale }),
-  };
 
   addNode(graph, {
     id: 'upscale_output',
     image: { image_name: image.image_name },
     image_to_image_model: toModelIdentifier(upscaleModel),
     is_intermediate: destination === 'canvas',
-    metadata,
+    metadata: recordUpscaleOnSourceMetadata(sourceMetadata, image, {
+      upscale_model: toModelIdentifier(upscaleModel),
+      ...(upscaleScale === null ? {} : { upscale_scale: upscaleScale }),
+    }),
     // Matches the Refine graph's first pass; only an upscaler of unknown native scale runs a plain pass.
     ...(upscaleScale === null
       ? { type: 'spandrel_image_to_image' }
@@ -326,17 +348,55 @@ export const compileModelOnlyUpscaleGraph = ({
     use_cache: false,
   });
 
-  return {
-    backendGraph: graph,
-    graph: toGraphContract(graph, `${upscaleModel.name} upscale`),
-    negativePromptNodeId: 'negative_prompt',
-    outputNodeId: 'upscale_output',
-    positivePromptNodeId: 'positive_prompt',
-    seedNodeId: 'seed',
-  };
+  return toCompiledOneModelUpscale(graph, upscaleModel.name);
 };
 
-/** `sourceMetadata` is read only in Model only mode. */
+/** The SR model alone. A transformer-only build decodes with the VAE; a Diffusers folder with its own. */
+const compileSrModelUpscaleGraph = (
+  {
+    inputImage,
+    srCreativity,
+    srFactor,
+    srModel,
+    srVae,
+  }: Pick<UpscaleWidgetValues, 'srCreativity' | 'srFactor' | 'srVae'> & {
+    inputImage: ImageWithDims;
+    srModel: SrModelConfig;
+  },
+  destination: ResultDestination,
+  sourceMetadata: Record<string, unknown> | null
+): CompiledUpscaleGraph => {
+  const graph = createOneModelUpscaleGraph();
+  const vae = srModelNeedsVae(srModel) ? srVae : null;
+  const output = addNode(graph, {
+    creativity: srCreativity,
+    id: 'upscale_output',
+    image: { image_name: inputImage.image_name },
+    is_intermediate: destination === 'canvas',
+    // Not `creativity` or `vae`: Refine's Creativity has another scale, and Generate recall reads `vae`.
+    metadata: recordUpscaleOnSourceMetadata(sourceMetadata, inputImage, {
+      upscale_creativity: srCreativity,
+      upscale_model: toModelIdentifier(srModel),
+      upscale_scale: srFactor,
+      // A Diffusers folder decodes with its own VAE, which `upscale_model` names.
+      ...(vae ? { upscale_vae: toModelIdentifier(vae) } : {}),
+    }),
+    model: toModelIdentifier(srModel),
+    type: 'kandinsky_image_sr_upscale',
+    upscale_factor: srFactor,
+    use_cache: false,
+  });
+
+  if (vae) {
+    const vaeLoader = addNode(graph, { id: 'sr_vae_loader', type: 'vae_loader', vae_model: toModelIdentifier(vae) });
+
+    addEdge(graph, vaeLoader, 'vae', output, 'vae');
+  }
+
+  return toCompiledOneModelUpscale(graph, srModel.name);
+};
+
+/** `sourceMetadata` is read only in Model only and SR model modes. */
 export const compileUpscaleGraph = (
   settings: UpscaleWidgetValues,
   destination: ResultDestination,
@@ -362,6 +422,16 @@ export const compileUpscaleGraph = (
       sourceMetadata,
       upscaleModel: settings.upscaleModel,
     });
+  }
+
+  if (settings.mode === 'sr-model') {
+    const { inputImage, srModel } = settings;
+
+    if (!inputImage || !srModel) {
+      throw new Error('Upscale settings are incomplete.');
+    }
+
+    return compileSrModelUpscaleGraph({ ...settings, inputImage, srModel }, destination, sourceMetadata);
   }
 
   const { inputImage, model, upscaleModel } = settings;

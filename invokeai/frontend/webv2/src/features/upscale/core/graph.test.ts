@@ -169,9 +169,12 @@ describe('model-only upscale graph', () => {
     model: { key: 'legacy-main', model_name: 'old shape' },
     positive_prompt: 'a lighthouse',
     seed: 42,
+    // An SR model result as the source: its upscale keys must not survive into this upscale.
+    upscale_creativity: 3,
     upscale_initial_image: { height: 1, image_name: 'older.png', width: 1 },
     upscale_model: { key: 'older-upscaler' },
     upscale_scale: 8,
+    upscale_vae: { key: 'older-vae' },
     width: 768,
   };
 
@@ -274,6 +277,112 @@ describe('model-only upscale graph', () => {
     });
     expect(metadata(null)).not.toHaveProperty('upscale_scale');
     expect(metadata(null)).toMatchObject({ positive_prompt: 'a lighthouse', upscale_model: UPSCALER_ID });
+  });
+});
+
+describe('SR model upscale graph', () => {
+  const image = { height: 101, image_name: 'input.png', width: 203 };
+  const srModel = (format: string) => ({
+    ...model(`sr-${format}`, 'kandinsky_image_sr', 'any', `Kandinsky ImageSR ${format}`),
+    format,
+    type: 'kandinsky_image_sr' as const,
+  });
+  const fluxVae = { ...model('flux-vae', 'vae', 'flux', 'FLUX.1 VAE'), type: 'vae' as const };
+  const srValues = (overrides: Partial<UpscaleWidgetValues> = {}): UpscaleWidgetValues => ({
+    ...createDefaultUpscaleWidgetValues(),
+    inputImage: image,
+    mode: 'sr-model',
+    srCreativity: 6,
+    srFactor: 2,
+    srModel: srModel('diffusers'),
+    ...overrides,
+  });
+  const compile = (values: UpscaleWidgetValues, sourceMetadata: Record<string, unknown> | null = null) =>
+    compileUpscaleGraph(values, 'gallery', { useCpuNoise: false }, 'cuda', sourceMetadata).backendGraph;
+
+  it('runs the SR model alone at its scale and creativity, a Diffusers folder on its own VAE', () => {
+    for (const destination of ['gallery', 'canvas'] as const) {
+      const compiled = compileUpscaleGraph(srValues(), destination, { useCpuNoise: false }, 'cuda', null);
+      const { edges, nodes } = compiled.backendGraph;
+
+      expect(Object.keys(nodes).sort()).toEqual(['negative_prompt', 'positive_prompt', 'seed', 'upscale_output']);
+      expect(edges).toEqual([]);
+      expect(compiled.outputNodeId).toBe('upscale_output');
+      expect(nodes.upscale_output).toMatchObject({
+        creativity: 6,
+        image: { image_name: 'input.png' },
+        is_intermediate: destination === 'canvas',
+        model: {
+          base: 'any',
+          hash: 'sr-diffusers-hash',
+          key: 'sr-diffusers',
+          name: 'Kandinsky ImageSR diffusers',
+          type: 'kandinsky_image_sr',
+        },
+        type: 'kandinsky_image_sr_upscale',
+        upscale_factor: 2,
+        use_cache: false,
+      });
+    }
+  });
+
+  it('wires the FLUX.1 VAE into a transformer-only build, and not a leftover pick into a Diffusers folder', () => {
+    const gguf = compile(srValues({ srModel: srModel('gguf_quantized'), srVae: fluxVae }));
+
+    expect(gguf.nodes.sr_vae_loader).toMatchObject({ type: 'vae_loader', vae_model: { key: 'flux-vae' } });
+    expect(hasEdge(gguf.edges, 'sr_vae_loader', 'vae', 'upscale_output', 'vae')).toBe(true);
+    expect(Object.values(compile(srValues({ srVae: fluxVae })).nodes).map(({ type }) => type)).not.toContain(
+      'vae_loader'
+    );
+    expect(() => compile(srValues({ srModel: srModel('checkpoint'), srVae: null }))).toThrow(
+      'Kandinsky ImageSR checkpoint holds only the transformer and needs a FLUX.1 VAE.'
+    );
+  });
+
+  it("records the SR upscale on the source's metadata under its own keys, replacing an earlier upscale's", () => {
+    // A Refine result, upscaled again by an SR model: its `creativity` is the Refine pass's, kept as the source's.
+    const source = {
+      creativity: -5,
+      positive_prompt: 'a lighthouse',
+      rand_device: 'cuda',
+      upscale_creativity: 3,
+      upscale_initial_image: { height: 1, image_name: 'older.png', width: 1 },
+      upscale_model: { key: 'older-upscaler' },
+      upscale_scale: 8,
+      upscale_vae: { key: 'older-vae' },
+    };
+    const upscale = {
+      upscale_creativity: 6,
+      upscale_initial_image: { height: 101, image_name: 'input.png', width: 203 },
+      upscale_scale: 2,
+    };
+
+    expect(compile(srValues(), source).nodes.upscale_output?.metadata).toEqual({
+      creativity: -5,
+      positive_prompt: 'a lighthouse',
+      rand_device: 'cuda',
+      ...upscale,
+      upscale_model: {
+        base: 'any',
+        hash: 'sr-diffusers-hash',
+        key: 'sr-diffusers',
+        name: 'Kandinsky ImageSR diffusers',
+        type: 'kandinsky_image_sr',
+      },
+    });
+    expect(
+      compile(srValues({ srModel: srModel('gguf_quantized'), srVae: fluxVae }), null).nodes.upscale_output?.metadata
+    ).toEqual({
+      ...upscale,
+      upscale_model: {
+        base: 'any',
+        hash: 'sr-gguf_quantized-hash',
+        key: 'sr-gguf_quantized',
+        name: 'Kandinsky ImageSR gguf_quantized',
+        type: 'kandinsky_image_sr',
+      },
+      upscale_vae: { base: 'flux', hash: 'flux-vae-hash', key: 'flux-vae', name: 'FLUX.1 VAE', type: 'vae' },
+    });
   });
 });
 

@@ -54,10 +54,12 @@ import {
   getUpscaleOutputDimensions,
   getUpscaleValidationIssues,
   isSpandrelModelConfig,
+  isSrModelConfig,
   isSupportedUpscaleMainModel,
   isTileControlNetCandidate,
   normalizeUpscaleWidgetValues,
   selectUpscaleMainModel,
+  selectUpscaleSrModel,
   upscaleArchitectureFor,
   syncUpscaleWidgetValuesWithModels,
   UPSCALE_CREATIVITY_MAX,
@@ -90,6 +92,7 @@ import { useTranslation } from 'react-i18next';
 import { areInputImagesEquivalent, valuesAreEqual } from './upscaleComparators';
 import { UpscalePromptFields } from './UpscaleFormFields';
 import { UpscaleImageField } from './UpscaleImageField';
+import { UpscaleSrModelFields } from './UpscaleSrModelFields';
 import { UPSCALE_SECTION_IDS, useUpscaleUi, useUpscaleUiActions } from './UpscaleUiContext';
 
 /** Keep props stable across project patches so memoized form sections do not rerender for unrelated field edits. */
@@ -103,6 +106,12 @@ const VAE_PRECISION_COLLECTION = createListCollection({
 const LARGE_OUTPUT_MEGAPIXELS = 50;
 const DIMENSION_FORMATTER = new Intl.NumberFormat();
 const MEGAPIXEL_FORMATTER = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+
+const MODE_HELP: Record<UpscaleMode, string> = {
+  'model-only': 'widgets.upscale.modeModelOnlyHelp',
+  refine: 'widgets.upscale.modeRefineHelp',
+  'sr-model': 'widgets.upscale.modeSrModelHelp',
+};
 
 const SPANDREL_MODEL_TYPES: readonly ModelTaxonomyType[] = ['spandrel_image_to_image'];
 const MAIN_MODEL_TYPES: readonly ModelTaxonomyType[] = ['main'];
@@ -248,7 +257,7 @@ const useModelOnlyPlanNote = (nativeScale: number | null, scale: number): string
 /** The result's size. Refine floors it to the served grid; the revision is an argument for the reason `getFieldErrors` gives. */
 const getOutputDimensions = (
   inputImage: NonNullable<UpscaleWidgetValues['inputImage']>,
-  values: Pick<UpscaleWidgetValues, 'mode' | 'model' | 'scale' | 'upscaleModel'>,
+  values: Pick<UpscaleWidgetValues, 'mode' | 'model' | 'scale' | 'srFactor' | 'upscaleModel'>,
   _capabilitiesRevision: number
 ) => getUpscaleOutputDimensions(inputImage, values);
 
@@ -258,21 +267,27 @@ const UpscaleOutputPreflight = memo(
     inputImage,
     mode,
     model,
-    scale,
+    scale: spandrelScale,
+    srFactor,
     upscaleModel,
-  }: Pick<UpscaleWidgetValues, 'inputImage' | 'mode' | 'model' | 'scale' | 'upscaleModel'> & {
+  }: Pick<UpscaleWidgetValues, 'inputImage' | 'mode' | 'model' | 'scale' | 'srFactor' | 'upscaleModel'> & {
     capabilitiesRevision: number;
   }) {
     const { t } = useTranslation();
     // Refine's detail pass resizes to Scale whatever the upscaler does, so only Model only explains the upscaler.
     const nativeScale = mode === 'model-only' ? getSpandrelNativeScale(upscaleModel) : null;
+    const scale = mode === 'sr-model' ? srFactor : spandrelScale;
     const planNote = useModelOnlyPlanNote(nativeScale, scale);
 
     if (!inputImage) {
       return null;
     }
 
-    const output = getOutputDimensions(inputImage, { mode, model, scale, upscaleModel }, capabilitiesRevision);
+    const output = getOutputDimensions(
+      inputImage,
+      { mode, model, scale: spandrelScale, srFactor, upscaleModel },
+      capabilitiesRevision
+    );
     const outputMegapixels = (output.width * output.height) / 1_000_000;
     const isLargeOutput = outputMegapixels >= LARGE_OUTPUT_MEGAPIXELS;
 
@@ -369,7 +384,11 @@ const UpscaleOutputPreflight = memo(
             pt="2"
             textWrap="pretty"
           >
-            {t('widgets.upscale.largeOutputDescription')}
+            {t(
+              mode === 'refine'
+                ? 'widgets.upscale.largeOutputDescriptionRefine'
+                : 'widgets.upscale.largeOutputDescription'
+            )}
           </Text>
         ) : null}
       </Stack>
@@ -378,6 +397,7 @@ const UpscaleOutputPreflight = memo(
   (previous, next) =>
     previous.capabilitiesRevision === next.capabilitiesRevision &&
     previous.scale === next.scale &&
+    previous.srFactor === next.srFactor &&
     previous.mode === next.mode &&
     // The grid is served per base and variant, so another model of both changes nothing.
     previous.model?.base === next.model?.base &&
@@ -569,6 +589,15 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
     [models, patch, t, values]
   );
 
+  const selectSrModel = useCallback(
+    (model: ModelConfig | null) => {
+      if (isSrModelConfig(model)) {
+        patchValues((current) => selectUpscaleSrModel(current, model, models));
+      }
+    },
+    [models, patchValues]
+  );
+
   /** An edit that leaves the list unchanged writes nothing. */
   const patchLoras = useCallback(
     (edit: (current: UpscaleWidgetValues) => GenerateLora[]) =>
@@ -632,7 +661,7 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
       creativity: (creativity: number) => patch({ creativity }),
       inputImage: (inputImage: UpscaleWidgetValues['inputImage']) => patch({ inputImage }),
       mode: (mode: string) => {
-        if (mode === 'refine' || mode === 'model-only') {
+        if (mode === 'refine' || mode === 'model-only' || mode === 'sr-model') {
           patch({ mode });
         }
       },
@@ -704,11 +733,13 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
       [
         { label: t('widgets.upscale.modeRefine'), value: 'refine' },
         { label: t('widgets.upscale.modeModelOnly'), value: 'model-only' },
+        { label: t('widgets.upscale.modeSrModel'), value: 'sr-model' },
       ] satisfies { label: string; value: UpscaleMode }[],
     [t]
   );
-  // Model only keeps the Refine settings as they are, hidden, so switching back restores them.
+  // The other modes keep the Refine settings as they are, hidden, so switching back restores them.
   const isRefine = values.mode === 'refine';
+  const isSrModel = values.mode === 'sr-model';
   // Folded, Detail guidance still summarizes the shared prompt's template and expansion count.
   const promptExpansion = useDynamicPrompts(
     getEffectivePrompts(promptDraft).positivePrompt,
@@ -747,51 +778,66 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
             mode={values.mode}
             model={values.model}
             scale={values.scale}
+            srFactor={values.srFactor}
             upscaleModel={values.upscaleModel}
           />
-          <Field
-            error={
-              values.upscaleModel
-                ? undefined
-                : hasSpandrelModels === false
-                  ? t('widgets.upscale.spandrelModelNotInstalled')
-                  : t('widgets.upscale.spandrelModelRequired')
-            }
-            helpText={
-              !values.upscaleModel
-                ? undefined
-                : isNativeScaleUnknown
-                  ? t('widgets.upscale.nativeScaleUnknown')
-                  : t('widgets.upscale.spandrelModelHelp')
-            }
-            hint="upscaleModel"
-            label={t('widgets.upscale.spandrelModel')}
-          >
-            <ModelSelect
-              installAction
-              invalid={!values.upscaleModel}
-              modelTypes={SPANDREL_MODEL_TYPES}
-              placeholder={t('widgets.upscale.selectSpandrelModel')}
-              value={values.upscaleModel?.key ?? null}
-              onChange={set.spandrelModel}
+          {isSrModel ? (
+            <UpscaleSrModelFields
+              inputImage={values.inputImage}
+              srCreativity={values.srCreativity}
+              srFactor={values.srFactor}
+              srModel={values.srModel}
+              srVae={values.srVae}
+              onPatch={patch}
+              onSelectModel={selectSrModel}
             />
-          </Field>
-          {isNativeScaleUnknown && values.upscaleModel && openInModelManager ? (
-            <OpenUpscalerInModelManager modelKey={values.upscaleModel.key} onOpen={openInModelManager} />
-          ) : null}
-          <ScrubberField
-            error={errors.scale}
-            formatValue={formatScale}
-            helpText={t('widgets.upscale.scaleHelp')}
-            hint="upscaleScale"
-            label={t('widgets.upscale.scale')}
-            marks={SCALE_MARKS}
-            max={UPSCALE_SCALE_MAX}
-            min={UPSCALE_SCALE_MIN}
-            step={0.5}
-            value={values.scale}
-            onChange={set.scale}
-          />
+          ) : (
+            <>
+              <Field
+                error={
+                  values.upscaleModel
+                    ? undefined
+                    : hasSpandrelModels === false
+                      ? t('widgets.upscale.spandrelModelNotInstalled')
+                      : t('widgets.upscale.spandrelModelRequired')
+                }
+                helpText={
+                  !values.upscaleModel
+                    ? undefined
+                    : isNativeScaleUnknown
+                      ? t('widgets.upscale.nativeScaleUnknown')
+                      : t('widgets.upscale.spandrelModelHelp')
+                }
+                hint="upscaleModel"
+                label={t('widgets.upscale.spandrelModel')}
+              >
+                <ModelSelect
+                  installAction
+                  invalid={!values.upscaleModel}
+                  modelTypes={SPANDREL_MODEL_TYPES}
+                  placeholder={t('widgets.upscale.selectSpandrelModel')}
+                  value={values.upscaleModel?.key ?? null}
+                  onChange={set.spandrelModel}
+                />
+              </Field>
+              {isNativeScaleUnknown && values.upscaleModel && openInModelManager ? (
+                <OpenUpscalerInModelManager modelKey={values.upscaleModel.key} onOpen={openInModelManager} />
+              ) : null}
+              <ScrubberField
+                error={errors.scale}
+                formatValue={formatScale}
+                helpText={t('widgets.upscale.scaleHelp')}
+                hint="upscaleScale"
+                label={t('widgets.upscale.scale')}
+                marks={SCALE_MARKS}
+                max={UPSCALE_SCALE_MAX}
+                min={UPSCALE_SCALE_MIN}
+                step={0.5}
+                value={values.scale}
+                onChange={set.scale}
+              />
+            </>
+          )}
           {isRefine ? (
             <SegmentGroup.Root
               aria-label={t('widgets.upscale.presetsLabel')}
@@ -1091,12 +1137,13 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
     </Stack>
   );
 
-  // The mode sits above the gate: Model only needs no served table, so it stays usable while it loads or fails.
+  // The mode sits above the gate: Model only and SR model need no served table, so they stay usable while it loads or
+  // fails.
   return (
     <GenerationSectionPanel id={instance?.id}>
       <Stack gap={0} minW={0}>
         <Box px="2" pt="3" pb="3">
-          <Field helpText={t('widgets.upscale.modeHelp')} label={t('widgets.upscale.mode')}>
+          <Field helpText={t(MODE_HELP[values.mode])} label={t('widgets.upscale.mode')}>
             <SegmentedControl
               ariaLabel={t('widgets.upscale.mode')}
               options={modeOptions}

@@ -34,10 +34,20 @@ import {
   seedArchitectureCapabilities,
 } from '@features/models/core/architectureCapabilities.testing';
 import { compileUpscaleGraph } from '@features/upscale/core/graph';
-import { CASES as UPSCALE_CASES, valuesForCase } from '@features/upscale/core/upscaleGraphCoverage.testing';
+import {
+  CASES as UPSCALE_CASES,
+  SR_CASES,
+  srValuesForCase,
+  valuesForCase,
+} from '@features/upscale/core/upscaleGraphCoverage.testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { buildImageRecallSettings, getImageRecallCapabilities, type ImageRecallKind } from './imageRecall';
+import {
+  buildImageRecallSettings,
+  getImageRecallCapabilities,
+  type ImageRecallKind,
+  recordsLoaderSelections,
+} from './imageRecall';
 import { compileGenerateRecordCase, generateRecordCases, PROJECT_SETTINGS } from './imageRecordCases.testing';
 
 const sdxlModel: MainModelConfig = { base: 'sdxl', key: 'sdxl-model', name: 'SDXL', type: 'main' };
@@ -3157,6 +3167,19 @@ describe('recall onto a panel holding unused standalone components', () => {
       expect(panel.qwenVLEncoderModel && panel.vae).toBeTruthy();
       expect(values.qwenVLEncoderModel).toBeNull();
       expect(values.vae).toBeNull();
+    });
+
+    it("judges an SR model result's loaders as its copied source's record would, not by its own Creativity", () => {
+      const srRecord = (source: Record<string, unknown>) =>
+        compileUpscaleGraph(srValuesForCase(SR_CASES[0]!), 'gallery', { useCpuNoise: true }, 'cpu', source).backendGraph
+          .nodes.upscale_output!.metadata;
+
+      // Names a model and a noise device, but no graph run wrote it.
+      expect(recordsLoaderSelections(srRecord({ model: { key: sdxlModel.key }, rand_device: 'cuda' }))).toBe(false);
+      // A Refine record keeps its own `creativity`.
+      expect(
+        recordsLoaderSelections(srRecord({ creativity: 0, model: { key: sdxlModel.key }, rand_device: 'cuda' }))
+      ).toBe(true);
     });
   });
 });

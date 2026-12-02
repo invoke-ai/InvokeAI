@@ -766,6 +766,55 @@ describe('model-only upscale submissions', () => {
   });
 });
 
+describe('SR model upscale submissions', () => {
+  it('queues the SR model alone, once, on a FLUX.1 VAE, at its scale and with the input metadata', () => {
+    const models = [
+      { ...createUpscaleModel('kandinsky-sr', 'kandinsky_image_sr', 'any'), format: 'gguf_quantized' },
+      createUpscaleModel('flux-vae', 'vae', 'flux'),
+    ];
+    const input = { height: 64, image_name: 'input.png', width: 48 };
+    const sourceMetadata = { positive_prompt: 'a lighthouse', seed: 42 };
+    let state = workbenchReducer(createInitialWorkbenchState(), {
+      type: 'patchWidgetValues',
+      values: {
+        ...createDefaultUpscaleWidgetValues(models),
+        batchCount: 3,
+        inputImage: input,
+        mode: 'sr-model',
+        srFactor: 2,
+      },
+      widgetId: 'upscale',
+    });
+
+    state = workbenchReducer(state, {
+      backendSupportsCancellation: true,
+      models,
+      route: { destination: 'gallery', destinationLocked: false, sourceId: 'upscale', sourceLocked: false },
+      projectId: state.activeProjectId,
+      type: 'submitResolvedInvocationSnapshot',
+      upscaleSourceMetadata: { imageName: input.image_name, metadata: sourceMetadata },
+    });
+
+    const snapshot = getActiveProject(state).queue.items[0]?.snapshot;
+    const submission = snapshot?.backendSubmission;
+    const nodes = submission?.kind === 'invalid' ? {} : (submission?.graph.nodes ?? {});
+
+    expect(Object.values(nodes).map((node) => node.type)).toEqual([
+      'string',
+      'string',
+      'integer',
+      'kandinsky_image_sr_upscale',
+      'vae_loader',
+    ]);
+    expect(nodes.upscale_output).toMatchObject({
+      metadata: { ...sourceMetadata, upscale_creativity: 4, upscale_scale: 2, upscale_vae: { key: 'flux-vae' } },
+      upscale_factor: 2,
+    });
+    expect(submission).toMatchObject({ batchCount: 1, kind: 'generate', positivePrompt: '' });
+    expect(snapshot?.presentation).toEqual({ batchCount: 1, height: 128, width: 96 });
+  });
+});
+
 describe('workbench hydration invariants', () => {
   it('preserves saved status placements and does not re-enable a removed shortcuts widget on hydration', () => {
     const initial = createInitialWorkbenchState();

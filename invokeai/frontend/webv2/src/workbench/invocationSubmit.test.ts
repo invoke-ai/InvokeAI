@@ -817,6 +817,19 @@ describe('submitResolvedInvocation for Upscale', () => {
     source_type: 'path',
     type: 'spandrel_image_to_image',
   } as const;
+  const srModel = {
+    base: 'any',
+    file_size: 1,
+    format: 'diffusers',
+    hash: 'kandinsky-sr-hash',
+    key: 'kandinsky-sr',
+    name: 'Kandinsky ImageSR 2.0',
+    path: 'kandinsky-sr',
+    source: 'kandinsky-sr',
+    source_type: 'path',
+    type: 'kandinsky_image_sr',
+  } as const;
+  const models = [upscaler, srModel];
   const upscaleRoute: InvocationRoute = {
     destination: 'gallery',
     destinationLocked: false,
@@ -828,11 +841,11 @@ describe('submitResolvedInvocation for Upscale', () => {
     galleryMock.metadata.mockReset();
   });
 
-  const submit = async (mode: 'refine' | 'model-only') => {
+  const submit = async (mode: 'refine' | 'model-only' | 'sr-model') => {
     const state = workbenchReducer(createInitialWorkbenchState(), {
       type: 'patchWidgetValues',
       values: {
-        ...createDefaultUpscaleWidgetValues([upscaler]),
+        ...createDefaultUpscaleWidgetValues(models),
         inputImage: { height: 64, image_name: 'input.png', width: 64 },
         mode,
       },
@@ -848,29 +861,32 @@ describe('submitResolvedInvocation for Upscale', () => {
       formatCanvasInvocationFailure,
       formatUpscaleMetadataFailure,
       scopedDefaults: {},
-      models: [upscaler],
+      models,
       owner: captureAccountScope(),
       prepareCanvasInvocation: vi.fn(),
       project,
-      route: resolveInvocationRoute(project, 'global', upscaleRoute, [upscaler]),
+      route: resolveInvocationRoute(project, 'global', upscaleRoute, models),
     });
 
     return { notify, submitResolved };
   };
 
-  it("reads a Model only input's metadata once and dispatches it with the image it was read for", async () => {
-    galleryMock.metadata.mockResolvedValue({ positive_prompt: 'a lighthouse' });
+  it.each(['model-only', 'sr-model'] as const)(
+    "reads a %s input's metadata once and dispatches it with the image it was read for",
+    async (mode) => {
+      galleryMock.metadata.mockResolvedValue({ positive_prompt: 'a lighthouse' });
 
-    const { notify, submitResolved } = await submit('model-only');
+      const { notify, submitResolved } = await submit(mode);
 
-    expect(galleryMock.metadata).toHaveBeenCalledTimes(1);
-    expect(galleryMock.metadata.mock.calls[0]?.[0]).toBe('input.png');
-    expect(notify).not.toHaveBeenCalled();
-    expect(submitResolved).toHaveBeenCalledTimes(1);
-    expect(submitResolved.mock.calls[0]?.[0]).toMatchObject({
-      upscaleSourceMetadata: { imageName: 'input.png', metadata: { positive_prompt: 'a lighthouse' } },
-    });
-  });
+      expect(galleryMock.metadata).toHaveBeenCalledTimes(1);
+      expect(galleryMock.metadata.mock.calls[0]?.[0]).toBe('input.png');
+      expect(notify).not.toHaveBeenCalled();
+      expect(submitResolved).toHaveBeenCalledTimes(1);
+      expect(submitResolved.mock.calls[0]?.[0]).toMatchObject({
+        upscaleSourceMetadata: { imageName: 'input.png', metadata: { positive_prompt: 'a lighthouse' } },
+      });
+    }
+  );
 
   it('dispatches an image the server has no metadata for with none to copy', async () => {
     galleryMock.metadata.mockRejectedValue(new ApiError('{"detail":"Image not found"}', 404));
