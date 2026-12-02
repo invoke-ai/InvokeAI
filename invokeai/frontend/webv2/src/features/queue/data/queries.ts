@@ -155,7 +155,7 @@ const withEventCounts = (counts: QueueCounts, event: QueueCounts, includePersona
     : {}),
 });
 
-/** The viewer's own counts wait for the read: whose item it is is not known here. */
+/** Without an authoritative personal-count snapshot, shift only aggregate counts and reconcile personal counts via HTTP. */
 const shiftCounts = (
   counts: QueueCounts,
   from: QueueItemReadModel['status'],
@@ -248,7 +248,9 @@ export const applyQueueItemStatusToReadModels = (queryClient: QueryClient, chang
     }
   }
 
-  const viewerUserId = captureAccountScope().accountId;
+  // The local account lifecycle uses 'single-user', but the backend owns its queue items as 'system'.
+  const accountId = captureAccountScope().accountId;
+  const viewerUserId = accountId === 'single-user' ? 'system' : accountId;
   const knownItems = readQueueReadModels(queryClient)
     .flatMap(([, model]) => (model ? [model.current, model.next, ...model.items] : []))
     .filter((candidate): candidate is QueueItemReadModel => candidate?.id === change.item.id);

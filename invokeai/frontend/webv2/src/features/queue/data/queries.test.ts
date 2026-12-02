@@ -460,13 +460,18 @@ describe('applyQueueItemStatusChange', () => {
     ).toBe(before);
   });
 
-  it.each([5, 0])("updates the viewer's personal counts immediately on completion with %i pending", (pending) => {
-    accountLifecycle.activate('viewer');
+  it.each([
+    { viewer: 'viewer', owner: 'viewer', pending: 5 },
+    { viewer: 'viewer', owner: 'viewer', pending: 0 },
+    { viewer: 'single-user', owner: 'system', pending: 5 },
+    { viewer: 'single-user', owner: 'system', pending: 0 },
+  ])('updates personal counts for $viewer with $pending pending on completion', ({ viewer, owner, pending }) => {
+    accountLifecycle.activate(viewer);
 
     try {
       const client = new QueryClient();
       const scope = {};
-      const running = item(1, 'in_progress', { userId: 'viewer' });
+      const running = item(1, 'in_progress', { userId: owner });
       const before = model(
         { current: running, items: [running], scope },
         {
@@ -518,6 +523,20 @@ describe('applyQueueItemStatusChange', () => {
       reason: 'another user',
       viewer: 'viewer',
       owner: 'someone-else',
+      sequence: 3,
+      personal: { userInProgress: 0, userPending: 2 },
+    },
+    {
+      reason: 'non-system owner in single-user mode',
+      viewer: 'single-user',
+      owner: 'someone-else',
+      sequence: 3,
+      personal: { userInProgress: 0, userPending: 2 },
+    },
+    {
+      reason: 'system owner in multi-user mode',
+      viewer: 'viewer',
+      owner: 'system',
       sequence: 3,
       personal: { userInProgress: 0, userPending: 2 },
     },
