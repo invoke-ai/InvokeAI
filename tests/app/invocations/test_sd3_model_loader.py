@@ -4,7 +4,7 @@ A Diffusers main brings everything. Inside its pipeline CLIP-G is the `text_enco
 its own is a model whose encoder is its `TextEncoder`, and the CLIP loaders know no other, so asking it for
 `TextEncoder2` failed every generation that selected one.
 
-A GGUF main holds only the transformer, so every other part, each tokenizer included, comes from its component.
+A single-file main loads only the transformer, so every other part, each tokenizer included, comes from its component.
 """
 
 from types import SimpleNamespace
@@ -52,8 +52,9 @@ def test_a_separately_selected_clip_g_is_asked_for_its_own_text_encoder() -> Non
     assert output.clip_g.tokenizer.key == "sd3.5-medium"
 
 
-def test_a_gguf_main_takes_every_other_part_from_its_components() -> None:
-    output = _invoke(ModelFormat.GGUFQuantized, **COMPONENTS)
+@pytest.mark.parametrize("format", [ModelFormat.GGUFQuantized, ModelFormat.Checkpoint])
+def test_a_single_file_main_takes_every_other_part_from_its_components(format: ModelFormat) -> None:
+    output = _invoke(format, **COMPONENTS)
 
     def source(field: ModelIdentifierField) -> tuple[str, SubModelType | None]:
         return field.key, field.submodel_type
@@ -69,8 +70,9 @@ def test_a_gguf_main_takes_every_other_part_from_its_components() -> None:
     assert source(output.vae.vae) == ("sd3_vae", SubModelType.VAE)
 
 
-def test_a_gguf_main_without_its_components_names_every_missing_one() -> None:
+@pytest.mark.parametrize("format", [ModelFormat.GGUFQuantized, ModelFormat.Checkpoint])
+def test_a_single_file_main_without_its_components_names_every_missing_one(format: ModelFormat) -> None:
     with pytest.raises(
         ValueError, match=r"its CLIP L Encoder, CLIP G Encoder and VAE must be selected on Main Model - SD3"
     ):
-        _invoke(ModelFormat.GGUFQuantized, t5_encoder_model=COMPONENTS["t5_encoder_model"])
+        _invoke(format, t5_encoder_model=COMPONENTS["t5_encoder_model"])

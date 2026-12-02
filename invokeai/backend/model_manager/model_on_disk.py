@@ -54,8 +54,10 @@ if hasattr(torch, "float8_e8m0fnu"):
     SAFETENSORS_DTYPES["F8_E8M0"] = torch.float8_e8m0fnu
 
 
-def read_safetensors_header(path: Path) -> dict[str, Any]:
+def read_safetensors_header(path: Path, *, max_header_bytes: int | None = None) -> dict[str, Any]:
     """Read a safetensors file's JSON header: dtype, shape and data offsets per tensor key, without `__metadata__`.
+
+    If provided, max_header_bytes caps the read before allocating the header buffer.
 
     Raises:
         OSError: The file could not be read.
@@ -65,6 +67,8 @@ def read_safetensors_header(path: Path) -> dict[str, Any]:
     not_safetensors = f"{path} is not a safetensors file"
     with open(path, "rb") as f:
         header_length = int.from_bytes(f.read(8), "little")
+        if max_header_bytes is not None and header_length > max_header_bytes:
+            raise ValueError(f"{not_safetensors}: its header exceeds {max_header_bytes} bytes")
         # Any 8 bytes decode to a length; for a file that is not safetensors that length is garbage, and reading it
         # would try to allocate it.
         if header_length > os.fstat(f.fileno()).st_size - 8:

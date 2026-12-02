@@ -1368,6 +1368,36 @@ class Main_Diffusers_SD3_Config(Diffusers_Config_Base, Main_Config_Base, Config_
         return submodels
 
 
+class Main_Checkpoint_SD3_Config(Checkpoint_Config_Base, Main_Config_Base, Config_Base):
+    """A dense SD3 MMDiT safetensors checkpoint, loaded as a transformer only."""
+
+    base: Literal[BaseModelType.StableDiffusion3] = Field(default=BaseModelType.StableDiffusion3)
+    format: Literal[ModelFormat.Checkpoint] = Field(default=ModelFormat.Checkpoint)
+    variant: SD3VariantType | None = Field(default=None)
+
+    @classmethod
+    def from_model_on_disk(cls, mod: ModelOnDisk, override_fields: dict[str, Any]) -> Self:
+        from invokeai.backend.sd3.safetensors_checkpoint import (
+            build_sd3_checkpoint_transformer,
+            open_sd3_checkpoint,
+        )
+
+        raise_if_not_file(mod)
+        raise_for_override_fields(cls, override_fields)
+
+        try:
+            with open_sd3_checkpoint(mod.path) as checkpoint:
+                if checkpoint is None:
+                    raise NotAMatchError("file does not look like a native SD3 MMDiT safetensors checkpoint")
+                header, _ = checkpoint
+                model = build_sd3_checkpoint_transformer(header.tensors)
+        except ValueError as e:
+            raise InvalidMatchError(f"this SD3 safetensors transformer cannot be loaded: {e}") from None
+
+        variant = override_fields.pop("variant", None) or sd3_variant_from_width(model.inner_dim)
+        return cls(**override_fields, variant=variant)
+
+
 class Main_GGUF_SD3_Config(Checkpoint_Config_Base, Main_Config_Base, Config_Base):
     """Model config for GGUF-quantized SD3 transformers (single-file).
 

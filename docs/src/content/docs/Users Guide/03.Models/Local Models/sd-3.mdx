@@ -1,6 +1,6 @@
 ---
 title: Stable Diffusion 3.5
-description: Generate images with Stability AI's Stable Diffusion 3.5 Medium and Large models, as Diffusers pipelines or GGUF transformers, including LoRAs, text encoder options and PiD super-resolution decoding.
+description: Generate images with Stability AI's Stable Diffusion 3.5 Medium and Large models, as Diffusers pipelines, native safetensors or GGUF transformers, including LoRAs, text encoder options and PiD super-resolution decoding.
 lastUpdated: 2026-10-21
 sidebar:
   order: 12
@@ -42,7 +42,7 @@ Both Diffusers models are **starter models** in the Model Manager. Search for **
 
 Each Diffusers folder contains everything the model needs: the transformer, both CLIP encoders, the T5
 encoder and the VAE. SD3 main models also install as [GGUF transformers](#gguf-transformers), which hold
-the transformer only. Single-file (safetensors) SD3 main models are not recognized.
+the transformer only. You can also install [native safetensors checkpoints](#native-safetensors-checkpoints).
 
 :::note[Gated downloads]
 If the download fails with a permission error, open the model's HuggingFace page, accept its license
@@ -68,6 +68,13 @@ about half the VRAM. A standalone T5 encoder (single-file, Diffusers folder or G
 The CLIP encoders can also be the single files ComfyUI uses, `clip_l` and `clip_g`; with a Diffusers
 model, SD 3 then still tokenizes with the main model's tokenizers.
 
+### Native safetensors checkpoints
+
+Install the original MMDiT `.safetensors` file by URL or local path in the Model Manager. This includes Stability AI's
+SD3.5 Medium, Large and Large Turbo, and SD3 Medium. The transformer can be stored in FP16, BF16 or FP32.
+InvokeAI reads the transformer weights and skips any bundled VAE or text encoders. Install and select the
+[four separate components](#separate-components-for-single-files) to generate.
+
 ### GGUF transformers
 
 Quantized GGUF builds of SD3.5 Medium, Large and Large Turbo install like any other model file: paste
@@ -78,9 +85,10 @@ their URL or path into the Model Manager. Two kinds load:
 - **stable-diffusion.cpp conversions**, such as `second-state/stable-diffusion-3.5-medium-GGUF`, which
   bundle the VAE beside the transformer. InvokeAI reads only the transformer.
 
-A GGUF brings no text encoders and no VAE, and there are no starter models for SD3 GGUFs, so install all
-four components separately and select each one in the **Components** section. Generate stays disabled
-until all four are set. Paste these sources into the Model Manager:
+### Separate components for single files
+
+For either a native safetensors or a GGUF transformer, install T5, CLIP-L, CLIP-G and the VAE separately.
+Select all four in the **Components** section to enable Generate. Paste these sources into the Model Manager:
 
 | Component  | Source                                                                                                                                                         | Gated |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
@@ -100,13 +108,13 @@ starter models use. A single-file SD3 VAE
 from elsewhere works too, if its name or folder says SD3 (such as `sd3_vae.safetensors`); otherwise change
 its **Base** to SD 3.x after installing it.
 
-With a GGUF, each CLIP encoder also brings its own tokenizer. CLIP-G pads the prompt the way SD3's own
+With a single-file transformer, each CLIP encoder also brings its own tokenizer. CLIP-G pads the prompt the way SD3's own
 CLIP-G tokenizer does, so its conditioning matches the Diffusers pipeline's.
 
 ## Generation settings
 
 When you select an SD3 model, InvokeAI applies these defaults. A model whose name, or file or folder
-name, contains "turbo" gets the Large Turbo column, a Diffusers model as well as a GGUF:
+name, contains "turbo" gets the Large Turbo column in all three formats:
 
 | Setting    | Default     | Large Turbo |
 | ---------- | ----------- | ----------- |
@@ -118,7 +126,7 @@ The default steps and CFG follow the SD3.5 Medium model card's example; the Larg
 Stability's step count and guidance for SD3.5 Large Turbo.
 
 SD3 samples on Stability's noise schedule, shifted by 3.0 toward high noise. A Diffusers model uses the
-shift in its own `scheduler` folder; a GGUF build has none and uses 3.0, the value of every SD3 and SD3.5
+shift in its own `scheduler` folder. A single-file transformer uses 3.0, the value of every SD3 and SD3.5
 release. Image-to-image and inpainting start at a noise level set by the denoising strength and run the
 shifted steps below it, so a low strength runs fewer steps than the step count. A scheduler that sets
 `use_dynamic_shifting` gets its shift from the image size as in Diffusers, capped at the config's largest image size.
@@ -180,7 +188,7 @@ pass. Two decoders are available as starter models: **PiD Decoder SD3 (2K)** and
 
 The SD3 nodes are **Main Model - SD3**, **Prompt - SD3**, **Denoise - SD3**, **Image to Latents - SD3**
 and **Latents to Image - SD3**. **Latents to Image - SD3 + PiD (4x SR)** decodes with PiD instead of the
-VAE. With a GGUF main model, **Main Model - SD3** needs all four of its component inputs, T5, CLIP L,
+VAE. With a single-file main model, **Main Model - SD3** needs all four of its component inputs, T5, CLIP L,
 CLIP G and VAE, and fails with a message naming the missing ones.
 
 The **T5Encoder** input of **Prompt - SD3** is optional. SD3 was trained with text-encoder dropout, so
