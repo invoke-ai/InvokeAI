@@ -1,6 +1,6 @@
 """Small shared contracts for host-RAM admission."""
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import Any, Protocol
 
 import torch
@@ -43,11 +43,14 @@ def state_dict_cast_bytes(
     *,
     in_place: bool,
     source_tensors_mapped: bool | Collection[int] | None = False,
+    retained_source_tensors: Iterable[torch.Tensor] = (),
 ) -> tuple[int, int]:
     """Return final state-dict bytes and peak extra bytes for a dtype cast.
 
     A mapped source is reclaimable file-backed storage, not owned RAM. A collection identifies the mapped
     storages by pointer so a state dict assembled from mixed mmap/pread readers is accounted per storage.
+    `retained_source_tensors` are aliases left in the state dict after this cast; they keep shared backing storage
+    alive without adding cast destinations.
     """
     target_bytes = sum(
         tensor.nelement() * (dtype.itemsize if tensor.is_floating_point() else tensor.element_size())
@@ -64,13 +67,14 @@ def state_dict_cast_bytes(
     source_counts: dict[int, int] = {}
     source_bytes: dict[int, int] = {}
     source_mapped: dict[int, bool] = {}
-    for tensor in sd.values():
-        if not isinstance(tensor, torch.Tensor) or tensor.is_meta:
-            continue
-        storage_id = _tensor_storage_id(tensor)
-        source_counts[storage_id] = source_counts.get(storage_id, 0) + 1
-        source_bytes[storage_id] = tensor.untyped_storage().nbytes()
-        source_mapped[storage_id] = _source_is_mapped(tensor, source_tensors_mapped)
+    for tensors in (sd.values(), retained_source_tensors):
+        for tensor in tensors:
+            if not isinstance(tensor, torch.Tensor) or tensor.is_meta:
+                continue
+            storage_id = _tensor_storage_id(tensor)
+            source_counts[storage_id] = source_counts.get(storage_id, 0) + 1
+            source_bytes[storage_id] = tensor.untyped_storage().nbytes()
+            source_mapped[storage_id] = _source_is_mapped(tensor, source_tensors_mapped)
 
     delta = 0
     peak = 0

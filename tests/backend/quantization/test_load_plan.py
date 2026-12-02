@@ -555,6 +555,101 @@ class TestTheDictAndThePayloads:
 
         assert asked == [(16, {"host_bytes_needed": 8})]
 
+    def test_raw_fp8_cast_keeps_shared_storage_live_for_an_uncast_alias(self) -> None:
+        fused = torch.zeros(8, 8, dtype=torch.float8_e4m3fn)
+        sd = {
+            "widen.weight": fused[:4],
+            "keep.weight": fused[4:],
+            "last.weight": torch.zeros(4, 8, dtype=torch.float8_e4m3fn),
+        }
+        del fused
+        model = torch.nn.Module()
+        for name in ("widen", "keep", "last"):
+            model.add_module(name, torch.nn.Linear(8, 4, bias=False))
+        asked: list[tuple[int, dict[str, int]]] = []
+
+        def reserve(bytes_needed: int, **kwargs: int) -> None:
+            asked.append((bytes_needed, kwargs))
+
+        needed = reserve_for_load(
+            reserve,
+            sd,
+            torch.bfloat16,
+            keep_fp8=True,
+            model=model,
+            fp8_layers={},
+            nvfp4_payloads={},
+            skip_patterns=("widen", "last"),
+        )
+
+        assert needed == 160
+        assert asked == [(needed, {"host_bytes_needed": 128})]
+
+    def test_same_dtype_alias_does_not_count_as_a_cast_source_release(self) -> None:
+        fused = torch.zeros(4, 8, dtype=torch.float8_e4m3fn)
+        sd = {"cast.weight": fused, "same.weight": fused.view(torch.bfloat16).reshape(2, 8)}
+        nvfp4_tensors, _ = nvfp4_signed_tensors("lin", torch.ones(128, 64, dtype=torch.bool))
+        sd.update(nvfp4_tensors)
+        payloads = pop_nvfp4_layers(sd, {"lin": {"format": "nvfp4"}})
+        model = torch.nn.Module()
+        model.add_module("cast", torch.nn.Linear(8, 4, bias=False))
+        model.add_module("same", torch.nn.Linear(8, 2, bias=False))
+        model.add_module("lin", torch.nn.Linear(64, 128, bias=False))
+        asked: list[tuple[int, dict[str, int]]] = []
+
+        def reserve(bytes_needed: int, **kwargs: int) -> None:
+            asked.append((bytes_needed, kwargs))
+
+        needed = reserve_for_load(
+            reserve,
+            sd,
+            torch.bfloat16,
+            keep_fp8=True,
+            model=model,
+            fp8_layers={},
+            nvfp4_payloads=payloads,
+            skip_patterns=("cast",),
+            modelopt_nvfp4_relayout=True,
+        )
+
+        payload = payloads["lin"]
+        relayout_peak = max(3 * payload.weight.nbytes, payload.weight.nbytes + payload.weight_scale.nbytes)
+        assert needed == 96 + payload.nbytes()
+        assert asked == [(needed, {"host_bytes_needed": 64 + relayout_peak})]
+
+    def test_folded_alias_is_released_before_the_remaining_casts(self) -> None:
+        fused = torch.zeros(1024 * 1024, dtype=torch.float8_e4m3fn)
+        sd = {
+            "fold.weight": torch.as_strided(fused, (1, 4), (4, 1)),
+            "cast.weight": torch.as_strided(fused, (1, 4), (4, 1), storage_offset=4),
+            "large.weight": torch.zeros(1024 * 1024, dtype=torch.float16),
+            "fold.weight_scale": torch.ones(1, 2),
+        }
+        del fused
+        layers = extract_fp8_scaled_layers(sd)
+        model = torch.nn.Module()
+        model.add_module("fold", torch.nn.Linear(4, 1, bias=False))
+        model.add_module("cast", torch.nn.Linear(4, 1, bias=False))
+        asked: list[tuple[int, dict[str, int]]] = []
+
+        def reserve(bytes_needed: int, **kwargs: int) -> None:
+            asked.append((bytes_needed, kwargs))
+
+        needed = reserve_for_load(
+            reserve,
+            sd,
+            torch.bfloat16,
+            keep_fp8=True,
+            model=model,
+            fp8_layers=layers,
+            nvfp4_payloads={},
+            skip_patterns=("cast",),
+        )
+
+        expected_host = 1024 * 1024 + 2 * (4 * torch.bfloat16.itemsize)
+        assert needed == 2 * 1024 * 1024 + 24
+        assert asked == [(needed, {"host_bytes_needed": expected_host})]
+
     def test_fold_peak_follows_the_layer_mapping_order(self) -> None:
         first = quantize_scaled_fp8(torch.zeros(2, 8, dtype=torch.float32))
         second = quantize_scaled_fp8(torch.zeros(8, 8, dtype=torch.float32))

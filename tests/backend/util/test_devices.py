@@ -184,10 +184,10 @@ def test_host_memory_available_credits_reclaim_before_clamping_over_limit_usage(
         "/proc/self/cgroup": "0::/user.slice/invokeai",
         "/sys/fs/cgroup/user.slice/invokeai/memory.max": "100",
         "/sys/fs/cgroup/user.slice/invokeai/memory.current": "130",
-        "/sys/fs/cgroup/user.slice/invokeai/memory.stat": "inactive_file 40\n",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.stat": "inactive_file 40\nfile_dirty 0\nfile_writeback 0\n",
         "/sys/fs/cgroup/user.slice/memory.max": "200",
         "/sys/fs/cgroup/user.slice/memory.current": "120",
-        "/sys/fs/cgroup/user.slice/memory.stat": "inactive_file 0\n",
+        "/sys/fs/cgroup/user.slice/memory.stat": "inactive_file 0\nfile_dirty 0\nfile_writeback 0\n",
     }
     monkeypatch.setattr(devices_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=1000))
     monkeypatch.setattr(devices_module.sys, "platform", "linux")
@@ -202,17 +202,22 @@ def test_host_memory_available_credits_reclaim_before_clamping_over_limit_usage(
     assert devices_module._host_memory_available() == 10
 
 
-def test_host_memory_available_credits_inactive_file_at_each_finite_ancestor(monkeypatch):
+@pytest.mark.parametrize(
+    ("child_current", "expected"),
+    [(550, 100), (100, 145)],
+    ids=["child-binds", "parent-binds"],
+)
+def test_host_memory_available_credits_inactive_file_at_each_finite_ancestor(monkeypatch, child_current, expected):
     files = {
         "/proc/self/cgroup": "0::/user.slice/invokeai",
         "/sys/fs/cgroup/user.slice/invokeai/memory.max": "600",
-        "/sys/fs/cgroup/user.slice/invokeai/memory.current": "550",
-        "/sys/fs/cgroup/user.slice/invokeai/memory.stat": "anon 450\ninactive_file 50\n",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.current": str(child_current),
+        "/sys/fs/cgroup/user.slice/invokeai/memory.stat": f"anon {child_current - 50}\ninactive_file 50\nfile_dirty 0\nfile_writeback 0\n",
         "/sys/fs/cgroup/user.slice/memory.max": "700",
-        "/sys/fs/cgroup/user.slice/memory.current": "650",
-        "/sys/fs/cgroup/user.slice/memory.stat": "file 300\ninactive_file 200\n",
+        "/sys/fs/cgroup/user.slice/memory.current": "680",
+        "/sys/fs/cgroup/user.slice/memory.stat": "file 300\ninactive_file 200\nfile_dirty 50\nfile_writeback 25\n",
     }
-    monkeypatch.setattr(devices_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=90))
+    monkeypatch.setattr(devices_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=1000))
     monkeypatch.setattr(devices_module.sys, "platform", "linux")
 
     def read_text(path):
@@ -222,7 +227,50 @@ def test_host_memory_available_credits_inactive_file_at_each_finite_ancestor(mon
             raise OSError from exc
 
     monkeypatch.setattr(devices_module.Path, "read_text", read_text)
-    assert devices_module._host_memory_available() == 90
+    assert devices_module._host_memory_available() == expected
+
+
+def test_host_memory_available_does_not_credit_dirty_or_writeback_file_pages(monkeypatch):
+    files = {
+        "/proc/self/cgroup": "0::/user.slice/invokeai",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.max": "600",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.current": "500",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.stat": "inactive_file 50\nfile_dirty 30\nfile_writeback 20\n",
+        "/sys/fs/cgroup/user.slice/memory.max": "700",
+        "/sys/fs/cgroup/user.slice/memory.current": "680",
+        "/sys/fs/cgroup/user.slice/memory.stat": "inactive_file 200\nfile_dirty 50\nfile_writeback 25\n",
+    }
+    monkeypatch.setattr(devices_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=500))
+    monkeypatch.setattr(devices_module.sys, "platform", "linux")
+
+    def read_text(path):
+        try:
+            return files[path.as_posix()]
+        except KeyError as exc:
+            raise OSError from exc
+
+    monkeypatch.setattr(devices_module.Path, "read_text", read_text)
+    assert devices_module._host_memory_available() == 100
+
+
+def test_host_memory_available_withholds_reclaim_credit_when_dirty_counters_are_missing(monkeypatch):
+    files = {
+        "/proc/self/cgroup": "0::/user.slice/invokeai",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.max": "100",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.current": "90",
+        "/sys/fs/cgroup/user.slice/invokeai/memory.stat": "inactive_file 40\nfile_dirty 0\n",
+    }
+    monkeypatch.setattr(devices_module.psutil, "virtual_memory", lambda: SimpleNamespace(available=1000))
+    monkeypatch.setattr(devices_module.sys, "platform", "linux")
+
+    def read_text(path):
+        try:
+            return files[path.as_posix()]
+        except KeyError as exc:
+            raise OSError from exc
+
+    monkeypatch.setattr(devices_module.Path, "read_text", read_text)
+    assert devices_module._host_memory_available() == 10
 
 
 def test_host_memory_available_ignores_malformed_memory_stat(monkeypatch):

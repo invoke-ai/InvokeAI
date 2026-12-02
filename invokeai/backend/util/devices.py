@@ -107,7 +107,16 @@ def _host_memory_available() -> int:
                         stats[key] = int(value)
                     inactive_file = stats.get("inactive_file")
                     if inactive_file is not None and inactive_file >= 0:
-                        reclaimable = min(inactive_file, current)
+                        dirty_file = stats.get("file_dirty")
+                        writeback_file = stats.get("file_writeback")
+                        if (
+                            dirty_file is not None
+                            and writeback_file is not None
+                            and dirty_file >= 0
+                            and writeback_file >= 0
+                        ):
+                            # These cgroup-wide counters may overlap inactive_file, so subtract conservatively.
+                            reclaimable = min(max(0, inactive_file - dirty_file - writeback_file), current)
                 except (OSError, ValueError):
                     pass
 

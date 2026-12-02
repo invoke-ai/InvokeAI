@@ -189,11 +189,37 @@ def reserve_for_load(
         and key not in fold_sd
         and key not in folded_keys
     }
+    retained_source_tensors = tuple(
+        tensor
+        for key, tensor in state_dict.items()
+        if key not in cast_sd
+        and key not in fold_sd
+        and key not in folded_keys
+        and isinstance(tensor, torch.Tensor)
+        and not tensor.is_meta
+    )
+    retained_storage_ids = {tensor.untyped_storage().data_ptr() for tensor in retained_source_tensors}
+    retained_storage_ids.update(
+        tensor.untyped_storage().data_ptr()
+        for tensor in cast_sd.values()
+        if isinstance(tensor, torch.Tensor) and not tensor.is_meta and getattr(tensor, "dtype", None) == dtype
+    )
+    retained_cast_source_bytes = sum(
+        tensor.nelement() * tensor.element_size()
+        for tensor in cast_sd.values()
+        if isinstance(tensor, torch.Tensor)
+        and not tensor.is_meta
+        and tensor.is_floating_point()
+        and getattr(tensor, "dtype", None) != dtype
+        if _source_is_mapped(tensor, source_tensors_mapped) is False
+        and tensor.untyped_storage().data_ptr() in retained_storage_ids
+    )
     cast_target_bytes, cast_peak = state_dict_cast_bytes(
         cast_sd,
         dtype,
         in_place=True,
         source_tensors_mapped=source_tensors_mapped,
+        retained_source_tensors=retained_source_tensors,
     )
     source_bytes = sum(
         tensor.nelement() * tensor.element_size()
@@ -222,7 +248,7 @@ def reserve_for_load(
         if _source_is_mapped(payload.weight, source_tensors_mapped)
     )
     cast_source_bytes = sum(tensor.nelement() * tensor.element_size() for tensor in cast_sd.values())
-    cast_delta = cast_target_bytes - cast_source_bytes
+    cast_delta = cast_target_bytes - cast_source_bytes + retained_cast_source_bytes
     folded_source_release_bytes = (
         sum(
             tensor.nelement() * tensor.element_size()
@@ -276,12 +302,15 @@ def reserve_for_load(
         cast_phase_peak = max(fold_peak, post_fold_delta + mapped_cast_bytes)
         cast_phase_delta = post_fold_delta + mapped_cast_bytes
     elif mapped_sources:
-        cast_delta = sum(
-            tensor.nelement() * dtype.itemsize - tensor.nelement() * tensor.element_size()
-            for tensor in cast_sd.values()
-            if is_castable_float(tensor)
-            and getattr(tensor, "dtype", None) != dtype
-            and not _source_is_mapped(tensor, source_tensors_mapped)
+        cast_delta = (
+            sum(
+                tensor.nelement() * dtype.itemsize - tensor.nelement() * tensor.element_size()
+                for tensor in cast_sd.values()
+                if is_castable_float(tensor)
+                and getattr(tensor, "dtype", None) != dtype
+                and not _source_is_mapped(tensor, source_tensors_mapped)
+            )
+            + retained_cast_source_bytes
         )
         cast_phase_peak = max(fold_peak, post_fold_delta + cast_peak)
         cast_phase_delta = post_fold_delta + cast_delta + mapped_cast_bytes - released_side_channel_bytes
