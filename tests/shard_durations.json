@@ -698,7 +698,7 @@
     "tests/backend/model_manager/load/test_clip_diffusers_loader.py": 0.6,
     "tests/backend/model_manager/load/test_clip_single_file_loader.py": 0.6,
     "tests/backend/model_manager/load/test_device_dtype_sharing.py": 0.3,
-    "tests/backend/model_manager/load/test_diffusers_042_compatibility.py": 4.5,
+    "tests/backend/model_manager/load/test_diffusers_compatibility.py": 4.5,
     "tests/backend/model_manager/load/test_ernie_image_checkpoint_loader.py": 0.2,
     "tests/backend/model_manager/load/test_ernie_image_gguf_loader.py": 0.5,
     "tests/backend/model_manager/load/test_flux1_int8_convrot_keys.py": 0.1,
