@@ -154,20 +154,16 @@ from typing import Final, Optional, cast
 import torch
 
 from invokeai.backend.krea2.reference_edit import reference_kv_cache_bytes
-from invokeai.backend.patches.layer_patcher import LayerPatcher
-from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch
-from invokeai.backend.patches.layers.dora_layer import DoRALayer
-from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.lora_conversions.krea2_lora_constants import KREA2_LORA_TRANSFORMER_PREFIX
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
-from invokeai.backend.patches.sidecar_working_memory import sidecar_module_update_bytes
-from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear, peak_dequant_transient_bytes
+from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
 from invokeai.backend.util.attention import sdpa_score_matrix_bytes
 from invokeai.backend.util.calc_tensor_size import largest_module_bytes, module_bytes
 from invokeai.backend.util.fp8 import peak_fp8_cast_transient_bytes
 from invokeai.backend.working_memory.estimate import FeatureValue, WorkingMemoryEstimate, WorkingMemoryTerm
 from invokeai.backend.working_memory.fit import Line, off_line_reasons
 from invokeai.backend.working_memory.platform import platform_for
+from invokeai.backend.working_memory.sidecar_residual import sidecar_residual_bytes, transient_bytes
 from invokeai.backend.working_memory.spec import EstimatorSpec, register
 
 _MIB: Final = 2**20
@@ -184,8 +180,6 @@ _CAPTION_EXCESS_BYTES_PER_TOKEN: Final[Mapping[str, int]] = {
 _STYLE_ACTIVATION_SHARE: Final = 0.35
 _STYLE_ACTIVATION_BYTES_PER_TOKEN: Final = _MIB // 2
 _STYLE_ACTIVATION_BASE_BYTES: Final = 3 * _GIB // 2
-_RESIDUAL_BYTES_PER_ELEMENT: Final = torch.float32.itemsize
-"""A sidecar residual weight is built in at most float32, then cast to the input's dtype."""
 _DTYPE_NAMES: Final[Mapping[torch.dtype, str]] = {torch.bfloat16: "bf16", torch.float16: "fp16", torch.float32: "fp32"}
 """The dtypes `TorchDevice.choose_bfloat16_safe_dtype` runs the transformer in."""
 _COEFFICIENTS: Final = frozenset(f"{part}_denoise_{dtype}" for part in ("k", "b") for dtype in _DTYPE_NAMES.values())
@@ -288,65 +282,14 @@ KREA2_DENOISE_SPEC = register(
 )
 
 
-def _transient_bytes(module: torch.nn.Module, dtype: torch.dtype) -> int:
-    """The dequantization and fp8 cast transients of one leaf layer's forward."""
-    return peak_dequant_transient_bytes(module, dtype) + peak_fp8_cast_transient_bytes(module, dtype)
-
-
 def _peak_layer_bytes(transformer: torch.nn.Module, dtype: torch.dtype, weights_resident: bool) -> int:
     """The most one layer of `transformer` needs while it runs: its streamed copy (none for resident weights) plus,
     for a leaf layer, its dequantization and fp8 cast transients."""
     peak = 0
     for module in transformer.modules():
         streamed = 0 if weights_resident else module_bytes(module)
-        transient = _transient_bytes(module, dtype) if next(module.children(), None) is None else 0
+        transient = transient_bytes(module, dtype) if next(module.children(), None) is None else 0
         peak = max(peak, streamed + transient)
-    return peak
-
-
-def _sidecar_residual_bytes(
-    transformer: torch.nn.Module,
-    patches: Sequence[ModelPatchRaw],
-    dtype: torch.dtype,
-    weights_resident: bool,
-    block_rows: int,
-) -> int:
-    """The largest per-forward workspace a module's dense sidecar patches need."""
-    targets: dict[torch.nn.Module, tuple[str, list[BaseLayerPatch]]] = {}
-    for patch in patches:
-        flattened = not any("." in key for key in patch.layers)
-        for key, layer in patch.layers.items():
-            if isinstance(layer, LoRALayer) or not key.startswith(KREA2_LORA_TRANSFORMER_PREFIX):
-                continue
-            try:
-                path, module = LayerPatcher._get_submodule(
-                    transformer, key[len(KREA2_LORA_TRANSFORMER_PREFIX) :], layer_key_is_flattened=flattened
-                )
-            except AttributeError:
-                continue
-            targets.setdefault(module, (path, []))[1].append(layer)
-
-    peak = 0
-    for module, (path, layers) in targets.items():
-        weight = getattr(module, "weight", None)
-        if not isinstance(weight, torch.Tensor):
-            continue
-        transient = _transient_bytes(module, dtype)
-        if weights_resident and not transient:
-            # A resident dense layer is patched directly before denoising, so it needs no per-forward workspace.
-            continue
-        streamed = 0 if weights_resident else module_bytes(module)
-        residual = transient + math.prod(weight.shape) * (_RESIDUAL_BYTES_PER_ELEMENT + dtype.itemsize)
-        if (
-            path.startswith("transformer_blocks.")
-            and isinstance(module, (torch.nn.Linear, DequantizingLinear))
-            and any(isinstance(layer, DoRALayer) for layer in layers)
-        ):
-            # Krea-2's bias-only diff_b still forms a zero weight residual and can coexist with DoRA.
-            residual = sidecar_module_update_bytes(
-                module, layers, rows=block_rows, dtype=dtype, unsupported_workspace=(residual, dtype.itemsize)
-            )
-        peak = max(peak, streamed + residual)
     return peak
 
 
@@ -427,7 +370,14 @@ def estimate_krea2_denoise_working_memory(
         "fp8_cast_transient_bytes": peak_fp8_cast_transient_bytes(blocks, dtype),
         "peak_layer_bytes": _peak_layer_bytes(transformer, dtype, weights_resident),
         "model_dequant_transient_bytes": peak_dequant_transient_bytes(transformer, dtype),
-        "sidecar_residual_bytes": _sidecar_residual_bytes(transformer, patches, dtype, weights_resident, tokens),
+        "sidecar_residual_bytes": sidecar_residual_bytes(
+            transformer,
+            patches,
+            KREA2_LORA_TRANSFORMER_PREFIX,
+            dtype,
+            weights_resident,
+            rows_for_path=lambda path: tokens if path.startswith("transformer_blocks.") else None,
+        ),
         "regional_mask_bytes": regional_mask_bytes,
         "reference_kv_bytes": reference_kv_cache_bytes(
             num_layers=len(blocks),

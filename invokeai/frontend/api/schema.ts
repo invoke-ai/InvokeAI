@@ -21236,7 +21236,7 @@ export type components = {
             guidance_scale?: number | null;
             /**
              * Mu
-             * @description Override the logit-normal schedule mean (resolution-adjusted internally). Empty = use the preset.
+             * @description Override the logit-normal schedule mean (resolution-adjusted internally). Empty or 0 = use the preset (0 cannot be set as an override).
              * @default null
              */
             mu?: number | null;
@@ -21814,6 +21814,10 @@ export type components = {
         /**
          * Multiply Image Channel
          * @description Scale a specific color channel of an image.
+         *
+         *     LAB channels are computed from sRGB in floating point with a D50 white point. A/B are signed (0 is neutral), so
+         *     scaling moves colors toward or away from neutral. Inverting maps L* to 100 - L* and a*\/b* to -1 - value. LAB
+         *     results can differ slightly from versions before 1.2.4, which rounded LAB values to 8 bits before converting back.
          */
         ImageChannelMultiplyInvocation: {
             /**
@@ -21876,6 +21880,10 @@ export type components = {
         /**
          * Offset Image Channel
          * @description Add or subtract a value from a specific color channel of an image.
+         *
+         *     LAB channels are computed from sRGB in floating point with a D50 white point. The Luminosity offset is in 0..255
+         *     units across the full L* range, and A/B offsets are in signed a*\/b* units (0 is neutral). LAB results can differ
+         *     slightly from versions before 1.2.4, which rounded LAB values to 8 bits before converting back.
          */
         ImageChannelOffsetInvocation: {
             /**
@@ -48240,7 +48248,7 @@ export type components = {
             seed?: number;
             /**
              * Shift
-             * @description Override the sigma schedule shift. When set, uses a fixed shift (e.g. 3.0 for Lightning LoRAs) instead of the default dynamic shifting. Leave unset for the base model's default schedule, which is resolution-dependent up to the area of the scheduler fit's end (about 1448x1448, 2.1 megapixels, for the stock config) and held above it.
+             * @description Override the sigma schedule shift. A positive value uses that fixed shift (e.g. 3.0 for Lightning LoRAs) instead of the default dynamic shifting. Empty, 0 or a negative value uses the base model's default schedule, which is resolution-dependent up to the area of the scheduler fit's end (about 1448x1448, 2.1 megapixels, for the stock config) and held above it.
              * @default null
              */
             shift?: number | null;
@@ -61969,7 +61977,7 @@ export type components = {
             vae?: components["schemas"]["VAEField"] | null;
             /**
              * Shift
-             * @description Override the timestep shift for the sigma schedule. Leave blank to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.
+             * @description Override the timestep shift for the sigma schedule. Leave blank or set 0 to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.
              * @default null
              */
             shift?: number | null;
@@ -62107,7 +62115,7 @@ export type components = {
             vae?: components["schemas"]["VAEField"] | null;
             /**
              * Shift
-             * @description Override the timestep shift for the sigma schedule. Leave blank to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.
+             * @description Override the timestep shift for the sigma schedule. Leave blank or set 0 to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.
              * @default null
              */
             shift?: number | null;

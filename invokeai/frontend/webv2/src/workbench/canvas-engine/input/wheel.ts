@@ -1,8 +1,9 @@
 /**
- * Mouse wheel: plain wheel zooms around the cursor, resting on snap points; ctrl+wheel sizes brush/eraser and is
- * otherwise swallowed. Trackpad: plain wheel pans on both axes for every tool; ctrl+wheel, how browsers deliver a
- * pinch, zooms continuously around the cursor. `scrollInput` picks one, or `auto` judges each event (`wheelDevice.ts`);
- * a two-axis event or a pinch proves a trackpad.
+ * Ctrl+wheel or Cmd/meta+wheel sizes the brush/eraser on any device, as the legacy canvas did, and is otherwise
+ * swallowed: one step per notch, or per 50px of smooth scrolling in one direction within a stream. A pinch, which
+ * browsers deliver as ctrl+wheel without Control held, zooms continuously around the cursor in every mode. Mouse wheel:
+ * plain wheel zooms around the cursor, resting on snap points. Trackpad: plain wheel pans on both axes for every tool.
+ * `scrollInput` picks one, or `auto` judges each event (`wheelDevice.ts`); a two-axis event or a pinch proves a trackpad.
  */
 
 import type { ScalarStore, ScrollInput } from '@workbench/canvas-engine/engineStores';
@@ -22,7 +23,7 @@ export interface WheelHandlerDeps {
   getActiveTool(): Tool | undefined;
   /** Steps the active brush/eraser diameter by one notch (`+1` grow, `-1` shrink). */
   stepActiveBrushSize(direction: 1 | -1): void;
-  /** Inverts ctrl+wheel brush sizing (default false: wheel-up grows); a user preference read fresh per event. */
+  /** Inverts ctrl/cmd+wheel brush sizing (default false: wheel-up grows); a user preference read fresh per event. */
   getInvertBrushSizeScroll(): boolean;
   getScrollInput(): ScrollInput;
   /** The physical Control key; a pinch's ctrl+wheel arrives with it `up` or, right after window focus, `unknown`. */
@@ -54,6 +55,9 @@ const PINCH_ZOOM_GAIN = 0.01;
 /** Bounds a ctrl+mouse-wheel notch (~100px, e^1 unbounded) while leaving pinch steps untouched. */
 const MAX_PINCH_ZOOM_STEP = 1.25;
 
+/** Smooth-scroll distance per size step: half a 100px Chromium notch. */
+const BRUSH_SIZE_SCROLL_STEP_PX = 50;
+
 const pinchZoomFactor = (deltaY: number): number =>
   Math.min(MAX_PINCH_ZOOM_STEP, Math.max(1 / MAX_PINCH_ZOOM_STEP, Math.exp(-deltaY * PINCH_ZOOM_GAIN)));
 
@@ -61,6 +65,7 @@ export const createWheelInput = (deps: WheelHandlerDeps): WheelInputHandlers => 
   const classify = createWheelDeviceClassifier();
   // Null while the pinch belongs to a touch that is already drawing.
   let gestureStartZoom: number | null = null;
+  let brushSizeScroll = 0;
 
   const screenAnchor = (event: { clientX: number; clientY: number }): Vec2 => {
     const rect = deps.getInputElement()?.getBoundingClientRect();
@@ -86,6 +91,26 @@ export const createWheelInput = (deps: WheelHandlerDeps): WheelInputHandlers => 
     return deps.trackpadDetected.get();
   };
 
+  const sizeBrush = (sample: WheelSample): void => {
+    const tool = deps.getActiveTool();
+    if ((tool?.id !== 'brush' && tool?.id !== 'eraser') || sample.deltaY === 0) {
+      return;
+    }
+    let steps = Math.sign(sample.deltaY);
+    if (sample.kind === 'smooth') {
+      if (!sample.continuesStream || Math.sign(brushSizeScroll) !== Math.sign(sample.deltaY)) {
+        brushSizeScroll = 0;
+      }
+      brushSizeScroll += sample.deltaY;
+      steps = Math.trunc(brushSizeScroll / BRUSH_SIZE_SCROLL_STEP_PX);
+      brushSizeScroll -= steps * BRUSH_SIZE_SCROLL_STEP_PX;
+    }
+    const direction = steps < 0 !== deps.getInvertBrushSizeScroll() ? 1 : -1;
+    for (let i = 0; i < Math.abs(steps); i++) {
+      deps.stepActiveBrushSize(direction);
+    }
+  };
+
   return {
     onPinchGestureChange: (event) => {
       event.preventDefault();
@@ -106,30 +131,25 @@ export const createWheelInput = (deps: WheelHandlerDeps): WheelInputHandlers => 
       if (!event.ctrlKey) {
         deps.onWheelWithoutControl();
       }
-      const sample = classify(event, deps.viewport.getViewportSize(), deps.getControlKeyState());
+      const controlKey = deps.getControlKeyState();
+      const sample = classify(event, deps.viewport.getViewportSize(), controlKey);
+      const trackpad = routesAsTrackpad(sample);
+      const pinch = event.ctrlKey && controlKey !== 'down' && (trackpad || sample.pinch);
+
+      if ((event.metaKey || event.ctrlKey) && !pinch) {
+        sizeBrush(sample);
+        return;
+      }
+
       const anchor = screenAnchor(event);
-
-      if (routesAsTrackpad(sample)) {
-        if (event.ctrlKey) {
-          deps.viewport.zoomAtPoint(deps.viewport.getZoom() * pinchZoomFactor(sample.deltaY), anchor);
-        } else {
-          // Content follows the fingers, as native scrolling moves a page.
-          deps.viewport.panBy({ x: -sample.deltaX, y: -sample.deltaY });
-        }
-        deps.invalidate({ view: true });
-        return;
+      if (pinch) {
+        deps.viewport.zoomAtPoint(deps.viewport.getZoom() * pinchZoomFactor(sample.deltaY), anchor);
+      } else if (trackpad) {
+        // Content follows the fingers, as native scrolling moves a page.
+        deps.viewport.panBy({ x: -sample.deltaX, y: -sample.deltaY });
+      } else {
+        deps.viewport.wheelZoom(sample.deltaY, anchor);
       }
-
-      if (event.ctrlKey) {
-        const tool = deps.getActiveTool();
-        if ((tool?.id === 'brush' || tool?.id === 'eraser') && sample.deltaY !== 0) {
-          const grow = sample.deltaY < 0;
-          deps.stepActiveBrushSize(grow !== deps.getInvertBrushSizeScroll() ? 1 : -1);
-        }
-        return;
-      }
-
-      deps.viewport.wheelZoom(sample.deltaY, anchor);
       deps.invalidate({ view: true });
     },
   };
