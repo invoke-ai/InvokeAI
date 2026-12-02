@@ -472,7 +472,9 @@ def _indirectly_connected_sibling_if_graph() -> Graph:
 
 
 @pytest.mark.parametrize("force_compatibility_scheduler", [False, True])
-def test_if_on_unselected_branch_of_literal_if_is_pruned(force_compatibility_scheduler: bool) -> None:
+def test_literal_if_keeps_live_consumer_while_pruning_nested_unused_edge(
+    force_compatibility_scheduler: bool,
+) -> None:
     graph = Graph()
     graph.add_node(BooleanInvocation(id="first_condition", value=True))
     graph.add_node(AddInvocation(id="first_true", a=1, b=1))
@@ -497,6 +499,9 @@ def test_if_on_unselected_branch_of_literal_if_is_pruned(force_compatibility_sch
     assert "second_true" in trace
     assert "second_if" in trace
     assert "sink" in trace
+    assert "first_false" not in trace
+    first_sink_id = next(iter(state.source_prepared_mapping["first_sink"]))
+    assert state.results[first_sink_id].value == 2
 
 
 @pytest.mark.parametrize("force_compatibility_scheduler", [False, True], ids=["generic", "compatibility"])
@@ -786,6 +791,42 @@ def test_connected_fixed_if_preserves_upstream_and_eager_routes(
     if with_independent_if:
         independent_sink_id = next(iter(state.source_prepared_mapping["independent_sink"]))
         assert state.results[independent_sink_id].value == 8
+
+
+@pytest.mark.parametrize("force_compatibility_scheduler", [False, True], ids=["generic", "compatibility"])
+def test_connected_fixed_if_keeps_dynamic_condition_before_private_upstream(
+    force_compatibility_scheduler: bool,
+) -> None:
+    graph = Graph()
+    graph.add_node(AddInvocation(id="x", a=1, b=1))
+    graph.add_node(IfInvocation(id="fixed_if", condition=True))
+    graph.add_node(AddInvocation(id="condition_seed", a=1, b=1))
+    graph.add_node(AddInvocation(id="condition_step", b=1))
+    graph.add_node(FixedCollectionTestInvocation(id="condition"))
+    graph.add_node(IfInvocation(id="dynamic_if"))
+    graph.add_node(AnyTypeTestInvocation(id="dynamic_false", value="fallback"))
+    graph.add_node(AnyTypeTestInvocation(id="sink"))
+    for source, source_field, destination, destination_field in (
+        ("x", "value", "fixed_if", "true_input"),
+        ("fixed_if", "value", "dynamic_if", "true_input"),
+        ("condition_seed", "value", "condition_step", "a"),
+        ("condition_step", "value", "condition", "value"),
+        ("condition", "condition", "dynamic_if", "condition"),
+        ("dynamic_false", "value", "dynamic_if", "false_input"),
+        ("dynamic_if", "value", "sink", "value"),
+    ):
+        graph.add_edge(create_edge(source, source_field, destination, destination_field))
+
+    trace, state = _run_graph(
+        GraphExecutionState(graph=graph), force_compatibility_scheduler=force_compatibility_scheduler
+    )
+
+    assert state.is_complete(), trace
+    assert trace.index("condition_seed") < trace.index("x")
+    assert trace.index("condition_step") < trace.index("x")
+    assert trace.index("condition") < trace.index("x")
+    sink_id = next(iter(state.source_prepared_mapping["sink"]))
+    assert state.results[sink_id].value == 2
 
 
 def test_long_literal_if_branch_compiles_membership_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -10314,6 +10355,49 @@ def test_independent_if_prunes_when_unrelated_iterate_collect_exists(force_compa
     assert trace.count("second_false") == 1
     unrelated_collect_id = next(iter(state.source_prepared_mapping["unrelated_collect"]))
     assert state.results[unrelated_collect_id].collection == [1]
+
+
+@pytest.mark.parametrize("force_compatibility_scheduler", [False, True], ids=["generic", "compatibility"])
+def test_disconnected_flat_if_component_prunes_with_unrelated_loop_component(
+    force_compatibility_scheduler: bool,
+) -> None:
+    graph = Graph()
+    graph.add_node(AddInvocation(id="x", a=1, b=2))
+    graph.add_node(IfInvocation(id="first_if", condition=True))
+    graph.add_node(AnyTypeTestInvocation(id="first_true", value=11))
+    graph.add_node(AnyTypeTestInvocation(id="first_sink"))
+    graph.add_node(IfInvocation(id="second_if", condition=True))
+    graph.add_node(AnyTypeTestInvocation(id="second_true", value=22))
+    graph.add_node(AnyTypeTestInvocation(id="second_sink"))
+    graph.add_node(CollectionConcatInvocation(id="loop_source", first=[3, 4]))
+    graph.add_node(IterateInvocation(id="iterate"))
+    graph.add_node(IfInvocation(id="loop_if", condition=True))
+    graph.add_node(CollectInvocation(id="loop_collect"))
+    for source, source_field, destination, destination_field in (
+        ("x", "value", "first_if", "false_input"),
+        ("first_true", "value", "first_if", "true_input"),
+        ("first_if", "value", "first_sink", "value"),
+        ("x", "value", "second_if", "false_input"),
+        ("second_true", "value", "second_if", "true_input"),
+        ("second_if", "value", "second_sink", "value"),
+        ("loop_source", "collection", "iterate", "collection"),
+        ("iterate", "item", "loop_if", "true_input"),
+        ("loop_if", "value", "loop_collect", "item"),
+    ):
+        graph.add_edge(create_edge(source, source_field, destination, destination_field))
+
+    trace, state = _run_graph(
+        GraphExecutionState(graph=graph), force_compatibility_scheduler=force_compatibility_scheduler
+    )
+
+    assert state.is_complete(), trace
+    assert "x" not in trace
+    assert trace.count("first_true") == 1
+    assert trace.count("second_true") == 1
+    assert trace.count("loop_if") == 2
+    assert _source_values(state, "first_sink") == {(): 11}
+    assert _source_values(state, "second_sink") == {(): 22}
+    assert _source_values(state, "loop_collect") == {(): [3, 4]}
 
 
 @pytest.mark.parametrize(
