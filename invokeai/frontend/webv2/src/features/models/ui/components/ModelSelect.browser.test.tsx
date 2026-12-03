@@ -90,6 +90,42 @@ describe('ModelSelect loading states', () => {
     await expect.poll(() => document.querySelector('[role="option"]')?.textContent).toContain('SDXL Main');
   });
 
+  it('lists the purpose of each option only when asked, and the whole description otherwise', async () => {
+    const described = { ...model, description: 'Soft edges such as hair. 1024 px, Swin-L.' } as ModelConfig;
+    setModelsSnapshotForTests({ error: null, models: [described], status: 'loaded' });
+    const renderPicker = async (showPurpose: boolean) => {
+      await act(() => {
+        root.render(
+          <ChakraProvider value={system}>
+            <ModelsUiProvider adapter={MODELS_UI_ADAPTER}>
+              <ModelSelect
+                modelTypes={MAIN_MODEL_TYPES}
+                showManagerButton={false}
+                showPurpose={showPurpose}
+                value={null}
+                onChange={vi.fn()}
+              />
+            </ModelsUiProvider>
+          </ChakraProvider>
+        );
+      });
+      await act(() => host.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')?.click());
+      await expect.poll(() => document.querySelector('[role="option"]')).not.toBeNull();
+      return document.querySelector('[role="option"]')?.textContent ?? '';
+    };
+
+    const plain = await renderPicker(false);
+    expect(plain).toContain('Soft edges such as hair. 1024 px, Swin-L.');
+
+    await act(() => root.unmount());
+    document.querySelectorAll('[data-scope="popover"]').forEach((element) => element.remove());
+    root = createRoot(host);
+
+    const purposeOnly = await renderPicker(true);
+    expect(purposeOnly).toContain('Soft edges such as hair.');
+    expect(purposeOnly).not.toContain('1024 px');
+  });
+
   it('shows the label of a slot whose empty value is meaningful instead of the empty-library message', async () => {
     setModelsSnapshotForTests({ error: null, models: [model], status: 'loaded' });
 

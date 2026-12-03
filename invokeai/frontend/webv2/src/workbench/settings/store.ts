@@ -3,6 +3,7 @@ import type {
   ProjectSortId,
   ProjectsViewId,
   ScopedDefaults,
+  SelectObjectPromptModelPreference,
   StoredAspectRatioPreset,
   StoredGeneratePreset,
   StoredRebalancePreset,
@@ -74,6 +75,7 @@ export const DEFAULT_PREFERENCES: WorkbenchPreferences = {
   reduceMotion: false,
   scopedDefaults: {},
   selectObjectAutoUpdate: DEFAULT_SELECT_OBJECT_AUTO_UPDATE,
+  selectObjectPromptModel: 'segment-anything-2-large',
   showPromptSyntaxHighlighting: true,
   showFocusRegionHighlight: true,
   startupDestination: 'launchpad',
@@ -314,6 +316,18 @@ const normalizeAspectRatioPresetRecords = (values: unknown): StoredAspectRatioPr
   return kept.length === values.length ? (values as StoredAspectRatioPreset[]) : kept;
 };
 
+const isNonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
+
+const isSelectObjectPromptModel = (value: unknown): value is SelectObjectPromptModelPreference =>
+  value === 'segment-anything-2-large' ||
+  value === 'segment-anything-huge' ||
+  (isPlainRecord(value) &&
+    value.type === 'sam3' &&
+    isNonEmptyString(value.key) &&
+    isNonEmptyString(value.name) &&
+    isNonEmptyString(value.base) &&
+    isNonEmptyString(value.hash));
+
 const CANVAS_TOOL_MEMORY_KEYS = ['brush', 'eraser', 'shape', 'text'] as const;
 
 /** Known tools only, so the synced blob cannot grow; a valid record keeps its identity. */
@@ -491,6 +505,9 @@ export const normalizeWorkbenchPreferences = (preferences?: WorkbenchPreferences
     typeof preferences?.selectObjectAutoUpdate === 'boolean'
       ? preferences.selectObjectAutoUpdate
       : DEFAULT_PREFERENCES.selectObjectAutoUpdate,
+  selectObjectPromptModel: isSelectObjectPromptModel(preferences?.selectObjectPromptModel)
+    ? preferences.selectObjectPromptModel
+    : DEFAULT_PREFERENCES.selectObjectPromptModel,
   showFocusRegionHighlight:
     typeof preferences?.showFocusRegionHighlight === 'boolean'
       ? preferences.showFocusRegionHighlight

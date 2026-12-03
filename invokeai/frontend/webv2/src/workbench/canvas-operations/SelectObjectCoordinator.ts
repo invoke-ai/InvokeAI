@@ -8,6 +8,7 @@ import type {
   SelectObjectSessionPreview,
 } from '@workbench/canvas-operations/contracts';
 
+import { DEFAULT_SAM_MODEL, isSameSamModel } from '@workbench/canvas-operations/samGraph';
 import { DEFAULT_SELECT_OBJECT_AUTO_UPDATE } from '@workbench/settings/contracts';
 
 import { createSelectObjectSession } from './selectObjectSession';
@@ -55,7 +56,9 @@ export const createSelectObjectOperationCoordinator = (
               includePoints: state.input.includePoints.map((point) => ({ ...point })),
               type: 'visual',
             }
-          : { prompt: state.input.prompt, type: 'prompt' },
+          : state.input.type === 'automatic'
+            ? { model: state.input.model, type: 'automatic' }
+            : { prompt: state.input.prompt, type: 'prompt' },
       invert: state.invert,
       isolatedPreview: state.isolatedPreview,
       model: state.model,
@@ -65,6 +68,52 @@ export const createSelectObjectOperationCoordinator = (
     });
     deps.invalidateOverlay();
   };
+
+  /**
+   * While automatic mode has no model it takes the default one: at start, on a mode switch, when the model library
+   * changes and when processing is asked for. The picker cannot be cleared, so a chosen model is never replaced.
+   */
+  const fillDefaultBirefnetModel = (): void => {
+    const input = session?.getSnapshot().input;
+    const model = input?.type === 'automatic' && input.model === null ? deps.defaultBirefnetModel?.() : null;
+    if (model) {
+      session?.update({ input: { model, type: 'automatic' } });
+    }
+  };
+
+  /** True once a model was set explicitly this session; the remembered one is then never adopted over it. */
+  let modelPicked = false;
+
+  /**
+   * A prompt-mode session that began before the model library loaded fell back to the default model. Once models
+   * arrive it takes the remembered one, unless the person picked a model meanwhile.
+   */
+  const adoptRememberedPromptModel = (): void => {
+    const state = session?.getSnapshot();
+    const model = deps.promptModel?.();
+    if (state?.input.type === 'prompt' && !modelPicked && model && !isSameSamModel(model, state.model)) {
+      session?.update({ model });
+      syncStore();
+    }
+  };
+
+  /** A SAM 3 model uninstalled mid-session drops to the default model; the remembered preference stays as it was. */
+  const dropUninstalledModel = (): void => {
+    const state = session?.getSnapshot();
+    const model = state && deps.availableModel ? deps.availableModel(state.model) : null;
+    if (state && model && !isSameSamModel(model, state.model)) {
+      session?.update({ model });
+      syncStore();
+    }
+  };
+
+  const onModelsChanged = (): void => {
+    fillDefaultBirefnetModel();
+    dropUninstalledModel();
+    adoptRememberedPromptModel();
+  };
+
+  let modelsUnsubscribe: (() => void) | null = null;
 
   const revokeCommit = (): void => {
     commitToken += 1;
@@ -132,9 +181,12 @@ export const createSelectObjectOperationCoordinator = (
     unsubscribe = null;
     controllerUnsubscribe?.();
     controllerUnsubscribe = null;
+    modelsUnsubscribe?.();
+    modelsUnsubscribe = null;
     startContext = null;
     publishedGuard = null;
     pointLabel = 'include';
+    modelPicked = false;
     revokeCommit();
     deps.clearPreview();
     deps.controller.cancel();
@@ -189,7 +241,7 @@ export const createSelectObjectOperationCoordinator = (
   };
 
   return {
-    start: (layerId) => {
+    start: (layerId, inputType) => {
       const prepared = deps.prepareStart(layerId);
       if (prepared.status !== 'ready') {
         return prepared.status;
@@ -228,6 +280,12 @@ export const createSelectObjectOperationCoordinator = (
         operation,
       });
       const installed = session;
+      if (inputType === 'automatic') {
+        installed.update({ input: { model: deps.defaultBirefnetModel?.() ?? null, type: 'automatic' } });
+      } else if (inputType === 'prompt') {
+        installed.update({ inputType, model: deps.promptModel?.() ?? DEFAULT_SAM_MODEL });
+      }
+      modelsUnsubscribe = deps.subscribeModels?.(onModelsChanged) ?? null;
       unsubscribe = installed.subscribe(() => {
         if (
           commitOwner?.session === installed &&
@@ -253,12 +311,24 @@ export const createSelectObjectOperationCoordinator = (
       if (!session) {
         return 'stale';
       }
-      const { pointLabel: nextPointLabel, ...sessionChanges } = changes;
+      const { pointLabel: nextPointLabel, ...requestedChanges } = changes;
       const state = session.getSnapshot();
+      if ('model' in requestedChanges) {
+        modelPicked = true;
+      }
+      // Entering prompt mode adopts the remembered prompt model (it may be a SAM 3 model, which visual mode cannot use).
+      const enteringPrompt =
+        (requestedChanges.inputType ?? requestedChanges.input?.type) === 'prompt' && state.input.type !== 'prompt';
+      const sessionChanges =
+        enteringPrompt && !('model' in requestedChanges)
+          ? { ...requestedChanges, model: deps.promptModel?.() ?? state.model }
+          : requestedChanges;
       const processingChanged =
         ('input' in sessionChanges && sessionChanges.input !== state.input) ||
         (sessionChanges.inputType !== undefined && sessionChanges.inputType !== state.input.type) ||
-        ('model' in sessionChanges && sessionChanges.model !== state.model) ||
+        ('model' in sessionChanges &&
+          sessionChanges.model !== undefined &&
+          !isSameSamModel(sessionChanges.model, state.model)) ||
         ('invert' in sessionChanges && sessionChanges.invert !== state.invert) ||
         ('applyPolygonRefinement' in sessionChanges &&
           sessionChanges.applyPolygonRefinement !== state.applyPolygonRefinement);
@@ -269,10 +339,12 @@ export const createSelectObjectOperationCoordinator = (
         pointLabel = nextPointLabel;
       }
       session.update(sessionChanges);
+      fillDefaultBirefnetModel();
       syncStore();
       return 'updated';
     },
     process: () => {
+      fillDefaultBirefnetModel();
       invalidateCommit();
       return session?.process() ?? Promise.resolve('stale');
     },

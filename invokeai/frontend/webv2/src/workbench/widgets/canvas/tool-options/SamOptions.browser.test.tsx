@@ -1,6 +1,7 @@
 import type { CanvasOperationCapability, SamSessionSnapshot } from '@workbench/canvas-operations/api';
 
 import { ChakraProvider } from '@chakra-ui/react';
+import { ensureModelsLoaded, setModelsSnapshotForTests } from '@features/models/data/modelsStore';
 import { system } from '@theme/system';
 import { attachCanvasOperations } from '@workbench/canvas-operations/operationAccess';
 import { createOperationSection } from '@workbench/widgets/layers/panes/OperationSection';
@@ -12,6 +13,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
 import { selectObjectOperationForm } from './SamOptions';
+
+const { patchWorkbenchPreferences } = vi.hoisted(() => ({ patchWorkbenchPreferences: vi.fn(() => Promise.resolve()) }));
+vi.mock('@workbench/settings/store', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  patchWorkbenchPreferences,
+}));
 
 const SamSection = createOperationSection(selectObjectOperationForm);
 
@@ -47,6 +54,8 @@ describe('Select Object retry focus', () => {
   let container: HTMLDivElement | null = null;
 
   afterEach(() => {
+    setModelsSnapshotForTests({ error: null, models: [], status: 'idle' });
+    patchWorkbenchPreferences.mockClear();
     act(() => root?.unmount());
     container?.remove();
     root = null;
@@ -204,5 +213,71 @@ describe('Select Object retry focus', () => {
     await succeed();
 
     await expect.element(prompt).toHaveFocus();
+  });
+
+  it('explains automatic mode, offers a model with its purpose instead of Invert', async () => {
+    const model = { base: 'any', hash: 'h', key: 'bg-1', name: 'BiRefNet General', type: 'birefnet' } as const;
+    setModelsSnapshotForTests({
+      error: null,
+      models: [{ ...model, description: 'Soft edges such as hair. 1024 px, Swin-L.' } as never],
+      status: 'loaded',
+    });
+    const { set } = await renderFailedSession();
+    await expect.element(page.getByText('Invert')).toBeVisible();
+    expect(page.getByText('Cuts out the main subject', { exact: false }).query()).toBeNull();
+
+    act(() => set({ input: { model, type: 'automatic' } }));
+
+    await expect.element(page.getByText('Cuts out the main subject', { exact: false })).toBeVisible();
+    await expect.element(page.getByText('Model', { exact: true })).toBeVisible();
+    await expect.element(page.getByText('Soft edges such as hair.')).toBeVisible();
+    expect(page.getByText('1024 px').query()).toBeNull();
+    expect(page.getByText('Invert').query()).toBeNull();
+  });
+
+  const SAM3_MODEL = { base: 'any', hash: 'h3', key: 'sam3-1', name: 'sam3', type: 'sam3' };
+
+  /** An earlier test's picker may still have a library fetch in flight, which would overwrite the seeded models. */
+  const seedModels = async (models: never[]) => {
+    setModelsSnapshotForTests({ status: 'loaded' });
+    await ensureModelsLoaded();
+    setModelsSnapshotForTests({ error: null, models, status: 'loaded' });
+  };
+
+  /** The group remembers being open between tests, so only open it when it is closed. */
+  const openSettings = async () => {
+    if (!page.getByText('Refine edges').query()) {
+      await userEvent.click(page.getByRole('button', { name: 'Settings' }));
+    }
+  };
+
+  it('points to the gated SAM 3 install in prompt mode while none is installed, and not in visual mode', async () => {
+    await seedModels([]);
+    const { set } = await renderFailedSession();
+    await openSettings();
+
+    await expect.element(page.getByText(/request it on Hugging Face/)).toBeVisible();
+
+    act(() => set({ input: { bbox: null, excludePoints: [], includePoints: [], type: 'visual' } }));
+    expect(page.getByText(/request it on Hugging Face/).query()).toBeNull();
+  });
+
+  it('lists an installed SAM 3 model in prompt mode only and remembers the pick', async () => {
+    await seedModels([SAM3_MODEL] as never[]);
+    const { operations, set } = await renderFailedSession();
+    await openSettings();
+
+    expect(page.getByText(/request it on Hugging Face/).query()).toBeNull();
+    await userEvent.click(page.getByRole('combobox', { name: 'Model' }));
+    await userEvent.click(page.getByRole('option', { name: 'SAM 3', exact: true }));
+
+    const model = { base: 'any', hash: 'h3', key: 'sam3-1', name: 'sam3', type: 'sam3' };
+    expect(operations.updateSelectObjectSession).toHaveBeenCalledWith({ model });
+    expect(patchWorkbenchPreferences).toHaveBeenCalledExactlyOnceWith({ selectObjectPromptModel: model });
+
+    act(() => set({ input: { bbox: null, excludePoints: [], includePoints: [], type: 'visual' } }));
+    await userEvent.click(page.getByRole('combobox', { name: 'Model' }));
+    expect(page.getByRole('option', { name: 'SAM 3', exact: true }).query()).toBeNull();
+    await expect.element(page.getByRole('option', { name: 'SAM Huge' })).toBeVisible();
   });
 });

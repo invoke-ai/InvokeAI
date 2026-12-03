@@ -568,11 +568,11 @@ const LayerMenu = ({
   // Operations present their controls in the Properties pane, so starting one must bring that pane into view.
   const revealProperties = useRevealLayerProperties();
   const startSelectObject = useCallback(
-    (layerId: string) => {
+    (layerId: string, inputType?: 'automatic') => {
       if (!engine) {
         throw makeStatusError('not-ready');
       }
-      const result = getCanvasOperations(engine).startSelectObject(layerId);
+      const result = getCanvasOperations(engine).startSelectObject(layerId, inputType);
       if (result !== 'started') {
         throw makeStatusError(result);
       }

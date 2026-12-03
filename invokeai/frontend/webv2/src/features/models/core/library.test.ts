@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ModelConfig } from './types';
 
 import {
+  getModelPurpose,
   collectBases,
   collectBasesForDisplay,
   collectTypes,
@@ -340,5 +341,19 @@ describe('sort fields', () => {
         null
       ).map((m) => m.key)
     ).toEqual(['c', 'b', 'a', 'd']);
+  });
+});
+
+describe('getModelPurpose', () => {
+  it.each([
+    ['Soft edges such as hair, fur and glass. 1024 px, Swin-L.', 'Soft edges such as hair, fur and glass.'],
+    ['  Smaller and faster.  ', 'Smaller and faster.'],
+    ['No full stop', 'No full stop'],
+    ['Runs at 1.5x speed. Extra.', 'Runs at 1.5x speed.'],
+    ['', ''],
+    [null, ''],
+    [undefined, ''],
+  ])('reads %j as %j', (description, purpose) => {
+    expect(getModelPurpose(description)).toBe(purpose);
   });
 });
