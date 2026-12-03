@@ -2369,6 +2369,30 @@ describe('Diffusers main that supplied its own VAE', () => {
     }
   );
 
+  it.each(BUNDLED_CASES)(
+    'reports no cleared pick for a %s record recalled onto a panel that holds none',
+    (base, variant, slots) => {
+      const shape = { label: 'diffusers', overrides: { format: 'diffusers', ...variant } };
+      const { model, settings } = satisfiedSettingsFor(base, shape);
+      const recorded = {
+        ...settings,
+        componentSourceModel: null,
+        ...Object.fromEntries(slots.map((key) => [key, null])),
+      };
+      const original = compileGenerateGraph(recorded, model, 'gallery', projectSettings);
+      const result = buildImageRecallSettings({
+        mayBeWorkflowRun: false,
+        currentValues: createValues(recorded),
+        image,
+        kind: 'all',
+        metadata: coreMetadata(original.backendGraph),
+        ...recallCatalogFor(model, recorded),
+      });
+
+      expect(result?.cleared).toEqual([]);
+    }
+  );
+
   it.each([
     ['z-image', 'flux', null],
     ['qwen-image', 'qwen-image', null],
@@ -3062,7 +3086,7 @@ describe('recall onto a panel holding unused standalone components', () => {
       const catalog = recallCatalogFor(model, settings);
       const hasEncoder = installed === 'all' || installed === 'vaeMissing';
       const hasVae = installed === 'all' || installed === 'encoderMissing';
-      const values = buildImageRecallSettings({
+      const result = buildImageRecallSettings({
         mayBeWorkflowRun: false,
         currentValues: createValues({ ...panel, model, modelKey: model.key }),
         image,
@@ -3074,9 +3098,18 @@ describe('recall onto a panel holding unused standalone components', () => {
         ],
         supportedModels: [model],
         vaeModels: hasVae ? catalog.vaeModels : [],
-      })!.values;
+      })!;
 
-      return { metadata, model, panel, recorded: settings, source, values, encoder };
+      return {
+        cleared: result.cleared,
+        metadata,
+        model,
+        panel,
+        recorded: settings,
+        source,
+        values: result.values,
+        encoder,
+      };
     };
 
     it.each(
@@ -3102,11 +3135,12 @@ describe('recall onto a panel holding unused standalone components', () => {
         (['all', 'remix'] as const).map((kind) => [base, kind] as const)
       )
     )('still clears the source of a %s panel on %s once the recorded encoder and VAE are restored', (base, kind) => {
-      const { encoder, recorded, values } = recall(base, 'all', kind);
+      const { cleared, encoder, recorded, values } = recall(base, 'all', kind);
 
       expect(values[encoder]?.key).toBe(recorded[encoder]!.key);
       expect(values.vae?.key).toBe(recorded.vae!.key);
       expect(values.componentSourceModel).toBeNull();
+      expect(cleared).toEqual(['componentSourceModel']);
     });
   });
 

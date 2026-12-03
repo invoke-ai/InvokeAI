@@ -908,10 +908,11 @@ describe('executeImageRecall', () => {
         projectId: 'project-1',
       });
 
+      expect(add).toHaveBeenCalledTimes(1);
       expect(add).toHaveBeenCalledWith(
         expect.objectContaining({
-          kind: 'info',
-          message: "The image used its model's own components, so these picks were cleared: VAE.",
+          kind: 'success',
+          message: expect.stringContaining('Recall cleared picks the image did not use: VAE.'),
         })
       );
     });
@@ -953,11 +954,9 @@ describe('executeImageRecall', () => {
         const { commands, setSettings } = createCommands();
 
         galleryApi.galleryImages.workflow.mockResolvedValue({ graph: '{}', workflow });
-        galleryApi.galleryImages.metadata.mockResolvedValue({
-          ...record,
-          rand_device: undefined,
-          vae_precision: 'fp16',
-        });
+        const { rand_device: _randDevice, ...unmarked } = record;
+
+        galleryApi.galleryImages.metadata.mockResolvedValue({ ...unmarked, vae_precision: 'fp16' });
         await executeImageRecall({
           queryClient,
           t,

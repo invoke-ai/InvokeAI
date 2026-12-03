@@ -634,23 +634,25 @@ export const executeImageRecall = async ({
     if (result.fields.length > 0) {
       commands.generation.setSettings(result.values, projectId);
     }
+    // A cleared pick is often in the collapsed Advanced section, where the user would not see it go.
+    const clearedMessage =
+      result.cleared.length > 0
+        ? t('widgets.gallery.itemActions.recall.componentsCleared', {
+            labels: result.cleared.map((slot) => t(`widgets.generate.switchSubjects.${slot}`)),
+          })
+        : null;
     commands.notifications.add({
       kind: 'success',
-      message: canvasApplied
-        ? t('widgets.gallery.itemActions.recall.canvasRecalled')
-        : getImageRecallMessage(result.fields, t),
+      message: [
+        canvasApplied
+          ? t('widgets.gallery.itemActions.recall.canvasRecalled')
+          : getImageRecallMessage(result.fields, t),
+        clearedMessage,
+      ]
+        .filter((message) => message !== null)
+        .join(' '),
       title: getImageRecallTitle(kind, t),
     });
-    // A cleared pick is often in the collapsed Advanced section, where the user would not see it go.
-    if (result.cleared.length > 0) {
-      commands.notifications.add({
-        kind: 'info',
-        message: t('widgets.gallery.itemActions.recall.componentsCleared', {
-          labels: result.cleared.map((slot) => t(`widgets.generate.switchSubjects.${slot}`)),
-        }),
-        title: getImageRecallTitle(kind, t),
-      });
-    }
     if (skipMessage) {
       commands.notifications.add({
         kind: 'info',

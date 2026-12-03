@@ -21,6 +21,7 @@ import type {
 import {
   addReferenceImages,
   getAutoFlux2ComponentSourceModel,
+  getFlux2ComponentSource,
   pickFallbackGenerateModel,
   coerceSchedulerForGraph,
   getComponentPolicyContext,
@@ -1857,6 +1858,10 @@ describe('a stored FLUX.2 component source', () => {
         [smaller, first]
       )?.key
     ).toBe(first.key);
+    // The builder sends the pick its loader would reject as none, so a source without the encoder is not sent either.
+    expect(
+      getFlux2ComponentSource(model, { ...settings, componentSourceModel: smaller, qwen3EncoderModel: wrongSize })
+    ).toBeUndefined();
   });
 
   it('is replaced when it cannot give the encoder the model needs', () => {

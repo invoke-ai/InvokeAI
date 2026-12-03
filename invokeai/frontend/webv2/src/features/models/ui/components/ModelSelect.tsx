@@ -287,6 +287,10 @@ export const ModelSelect = ({
   // A model whose files are gone is listed but cannot be used: where a label is given, it shows that instead.
   const missingText =
     value && loadStatus === 'loaded' && (!selectedModel || selectedModel.is_missing) ? missingLabel : undefined;
+  // What the trigger shows when no model does. Truncated, so it doubles as the hover text.
+  const triggerText =
+    missingText ??
+    (isEmpty ? (emptyLabel ?? emptyMessage) : (placeholder ?? t('models.scopeSelect', { scope: scopeLabel })));
 
   const renderOption = useCallback(
     (model: ModelConfig, state: PickerOptionState) => (
@@ -380,13 +384,10 @@ export const ModelSelect = ({
                   flex={insideLabel ? '1' : undefined}
                   minW="0"
                   textAlign={insideLabel ? 'end' : undefined}
-                  title={missingText ?? (isEmpty ? emptyLabel : undefined)}
+                  title={triggerText}
                   truncate
                 >
-                  {missingText ??
-                    (isEmpty
-                      ? (emptyLabel ?? emptyMessage)
-                      : (placeholder ?? t('models.scopeSelect', { scope: scopeLabel })))}
+                  {triggerText}
                 </Text>
               )}
               {canClear || isEmptyAndInert ? null : <Icon as={ChevronDownIcon} boxSize="3" flexShrink={0} />}

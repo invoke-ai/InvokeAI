@@ -121,6 +121,31 @@ describe('ModelSelect loading states', () => {
       .toContain('scopeNoCompatibleInstalled');
   });
 
+  it('gives the placeholder it truncates as hover text, with compatible models installed', async () => {
+    setModelsSnapshotForTests({ error: null, models: [model], status: 'loaded' });
+
+    await act(() => {
+      root.render(
+        <ChakraProvider value={system}>
+          <ModelsUiProvider adapter={MODELS_UI_ADAPTER}>
+            <ModelSelect
+              modelTypes={MAIN_MODEL_TYPES}
+              placeholder="From Some pipeline"
+              showManagerButton={false}
+              value={null}
+              onChange={vi.fn()}
+            />
+          </ModelsUiProvider>
+        </ChakraProvider>
+      );
+    });
+
+    const shown = [...host.querySelectorAll<HTMLElement>('[aria-haspopup="listbox"] span')].find(
+      (element) => element.textContent === 'From Some pipeline'
+    );
+    expect(shown?.title).toBe('From Some pipeline');
+  });
+
   const renderPicker = async (props: Partial<Parameters<typeof ModelSelect>[0]> = {}) => {
     await act(() => {
       root.render(

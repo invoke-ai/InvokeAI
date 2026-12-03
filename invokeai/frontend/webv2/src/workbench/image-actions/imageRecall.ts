@@ -605,11 +605,12 @@ const isGenerationRecord = (metadata: unknown): boolean => getString(metadata, '
  * A record whose writer named every standalone component its loaders received, so one it leaves out went unused: a
  * graph run's record (a generation record, or a Refine upscale, which writes no `generation_mode` but always
  * `creativity`) that also carries `rand_device`. webv2's Generate and Upscale graphs always write it, as do the
- * legacy frontend's SD-1 and SDXL builders; a Model only upscale copies its source's keys but not this one, since the
- * copy cannot tell whether the source was a workflow run. Other writers name the model but
- * not every component: a Canvas save records only the panel's model and VAE, a denoise node that a workflow wires
- * straight to its decoder writes `generation_mode` and `model` but none of the loader's components, and the legacy
- * SD 3 and Z-Image builders left some out. None of them writes `rand_device`. A workflow opened from a Generate graph
+ * legacy frontend's SD-1 and SDXL builders; a Model only upscale made since the copy drops it keeps none, since
+ * the copy cannot tell whether its source was a workflow run (older ones still carry their source's, so for them the
+ * record vouches for a run it may not describe). Other writers name the model but not every component: a Canvas
+ * save records only the panel's model and VAE, a denoise node that a workflow wires straight to its decoder writes
+ * `generation_mode` and `model` but none of the loader's components, and the legacy SD 3 and Z-Image builders left
+ * some out. None of them writes `rand_device`. A workflow opened from a Generate graph
  * keeps that graph's metadata node, `rand_device` included, while the user picks components on its loader, so a record
  * of a run that embeds a workflow is no evidence either (`mayBeWorkflowRun`).
  */
