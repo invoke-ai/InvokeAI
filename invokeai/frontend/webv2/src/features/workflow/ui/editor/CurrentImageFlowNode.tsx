@@ -13,13 +13,17 @@ import {
 } from '@features/gallery/contracts';
 import { useGalleryItemContextMenu } from '@features/gallery/react';
 import { getGalleryItemDragData, getGalleryItemDragId } from '@features/gallery/utility';
-import { getAutoSwitchFollowedLive, getQueueActiveSessions } from '@features/queue/contracts';
+import {
+  getAutoSwitchFollowedLive,
+  getDeterminateProgressPercent,
+  getQueueActiveSessions,
+} from '@features/queue/contracts';
 import {
   useActiveProgressTargets,
   useFollowedProgressTargets,
   useFramedProgressTargets,
-  useQueueItemProgress,
   useQueueItemProgressImage,
+  useQueueItemSlotProgress,
 } from '@features/queue/react';
 import {
   CURRENT_IMAGE_DEFAULT_HEIGHT,
@@ -165,23 +169,16 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
   const { liveSession, trackedSession } = useMemo(() => resolveCurrentImageActiveSession(sessions), [sessions]);
   const hasRunningSession = useMemo(() => sessions.some((session) => session.state === 'running'), [sessions]);
 
-  const slotProgressImage = useQueueItemProgressImage(liveSession?.queueItemId ?? '', liveSession?.itemIndex ?? 0);
-  const projectProgressImage = liveSession ? slotProgressImage : null;
-  const activeProgress = useQueueItemProgress(trackedSession?.queueItemId ?? '');
-  const progressPercentage =
-    trackedSession && activeProgress?.slotPercentages
-      ? (activeProgress.slotPercentages[trackedSession.itemIndex] ?? null)
-      : null;
+  const projectProgressImage = useQueueItemProgressImage(liveSession?.queueItemId ?? '', liveSession?.itemIndex ?? 0);
+  const slotProgress = useQueueItemSlotProgress(trackedSession?.queueItemId ?? '', trackedSession?.itemIndex ?? 0);
 
   const displayedItemKey = useMemo(() => (displayedItem ? toGalleryItemKey(displayedItem) : null), [displayedItem]);
   const hasLiveFrame = Boolean(projectProgressImage);
   const isGenerating = hasLiveFrame || hasRunningSession;
   const isWaiting = !isGenerating && isWorkflowRunning;
   const isShowingVideo = !hasLiveFrame && displayedItem?.kind === 'video';
-  const progressPercent =
-    isGenerating && typeof progressPercentage === 'number' && progressPercentage > 0
-      ? Math.round(Math.min(100, Math.max(0, progressPercentage * 100)))
-      : null;
+  const rawProgressPercent = trackedSession ? getDeterminateProgressPercent(slotProgress?.percentage) : null;
+  const progressPercent = rawProgressPercent !== null ? Math.min(100, rawProgressPercent) : null;
 
   const videoDragRef = useMemo<GalleryItemRef | null>(
     () => (!hasLiveFrame && displayedItem?.kind === 'video' ? toGalleryItemRef(displayedItem) : null),

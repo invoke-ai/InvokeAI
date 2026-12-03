@@ -526,19 +526,6 @@ class TestFusedAndInt8Checkpoints:
         torch.testing.assert_close(forward(model), forward(with_state_dict(meant)), rtol=1e-4, atol=1e-5)
         loader._ram_cache.make_room.assert_called_once()
 
-    def test_an_int8_weight_without_its_marker_is_refused_not_cast_as_codes(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        stored, _ = int8_convrot_state_dict(tiny_reference())
-        del stored["layers.0.proj.o.comfy_quant"]
-        path = tmp_path / "moss-int8-unmarked.safetensors"
-        save_file(stored, str(path))
-
-        with pytest.raises(
-            ValueError, match=r"no readable int8_tensorwise marker, e\.g\. \['layers\.0\.proj\.o\.weight'\]"
-        ):
-            self._load(monkeypatch, path)
-
     def test_fp8_storage_leaves_an_int8_build_as_the_build_stores_it(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
@@ -606,11 +593,26 @@ class TestTorchaoFp8Checkpoint:
         monkeypatch.setattr(
             loader_module.TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _device: dtype)
         )
-        loader._should_use_fp8 = lambda _config, _submodel=None: keep_fp8
-        if fp8_compute_only:
-            loader._keep_fp8_weights = lambda _config, _submodel=None: True
-        config = Main_Checkpoint_MossImage_Config.model_construct(path=str(path), name="moss")
+        monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_args: True)
+        monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda _device: fp8_compute_only)
+        config = Main_Checkpoint_MossImage_Config.model_construct(
+            path=str(path), name="moss", default_settings=MainModelDefaultSettings(fp8_storage=keep_fp8)
+        )
         return loader._load_model(config, SubModelType.Transformer), loader, loaded
+
+    @pytest.mark.parametrize(
+        ("storage", "compute", "expected"),
+        [(False, False, "full-float32"), (False, True, "fp8-float32"), (True, False, "fp8-float32-layerwise")],
+    )
+    def test_checkpoint_cache_identity_matches_the_loaded_fp8_format(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, storage: bool, compute: bool, expected: str
+    ) -> None:
+        path, _, _ = self._file(tmp_path)
+        model, loader, _ = self._load(monkeypatch, path, keep_fp8=storage, fp8_compute_only=compute)
+        config = loader._load_decision.config
+        key = loader._get_cache_key(config, SubModelType.Transformer)
+        assert key.endswith(f":transformer:storage={expected}")
+        assert (model.layers[0].proj["k"].weight.dtype is torch.float8_e4m3fn) == (storage or compute)
 
     @pytest.mark.parametrize("prefix", ["", "model.diffusion_model."])
     def test_with_fp8_storage_the_file_keeps_its_fp8_layers_and_the_dense_remainder_stays_dense(

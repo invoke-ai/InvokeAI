@@ -1,9 +1,8 @@
 """`QwenImageCheckpointModel` keeps Comfy's `int8_tensorwise` builds int8, rotated or not.
 
-An int8 layer ships a `.weight_scale` exactly like a scaled fp8 layer, and the fp8 extraction pops every one of them,
-so the int8 layers have to be claimed first. What these tests pin is the decode (each layer reproduces the weight its
-codes and scale stand for, rotated and not), the single reservation before anything widens, and the refusals: a weight
-no marker explains, a file that also holds scaled fp8, and a layer the model needs dense.
+What these tests pin is the decode (each layer reproduces the weight its codes and scale stand for, rotated and not,
+marked per tensor or only in the header), what the one reservation charges, a layer the model needs dense, the
+completeness check an int8 file gets, and FP8 Storage leaving the build as loaded.
 
 The geometry is the released module names at toy width, with a rotation group of 64 instead of 256.
 """
@@ -28,7 +27,6 @@ from tests.fixtures.quantized_payloads import (
     comfy_quant_marker,
     nvfp4_signed_tensors,
     quantize_convrot,
-    quantize_scaled_fp8,
 )
 
 COMPUTE_DTYPE = torch.bfloat16
@@ -188,7 +186,7 @@ def test_a_build_that_names_its_layers_only_in_the_header_loads(monkeypatch, tmp
 
 def test_a_header_entry_that_does_not_say_whether_the_weight_was_rotated_is_refused(monkeypatch, tmp_path) -> None:
     state_dict, _ = _state_dict(marked=False)
-    run, config = _run(monkeypatch, tmp_path, state_dict, header={path: dict(UNROTATED) for path in LAYERS})
+    run, config = _run(monkeypatch, tmp_path, state_dict, header=dict.fromkeys(LAYERS, UNROTATED))
 
     with pytest.raises(ValueError, match="does not say whether the weight was rotated"):
         run.load(config)
@@ -196,34 +194,32 @@ def test_a_header_entry_that_does_not_say_whether_the_weight_was_rotated_is_refu
     assert run.reserved == []
 
 
-@pytest.mark.parametrize("rotated", [True, False], ids=["rotated", "unrotated"])
-def test_the_reservation_is_one_call_made_before_the_split_and_the_cast_widen_anything(
-    monkeypatch, tmp_path, rotated
-) -> None:
-    from invokeai.backend.quantization import int8_convrot
-
-    state_dict, _ = _state_dict(rotated=rotated)
+@pytest.mark.parametrize("dtype,later_dtype", [(torch.float32, torch.bfloat16), (torch.bfloat16, torch.float32)])
+def test_int8_loading_uses_the_dtype_captured_for_its_cache_key(monkeypatch, tmp_path, dtype, later_dtype) -> None:
+    state_dict, expected = _state_dict()
     run, config = _run(monkeypatch, tmp_path, state_dict)
-    widening_steps: list[tuple[str, int]] = []
-    for name in ("split_int8_convrot_layers", "cast_unquantized"):
+    monkeypatch.setattr(qwen_image.TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _device: dtype))
+    key = run.loader._get_cache_key(config, SubModelType.Transformer)
+    monkeypatch.setattr(qwen_image.TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _device: later_dtype))
 
-        def step(*args, _name=name, _original=getattr(int8_convrot, name), **kwargs):
-            widening_steps.append((_name, len(run.reserved)))
-            return _original(*args, **kwargs)
+    model = run.loader._load_model(config, SubModelType.Transformer)
 
-        monkeypatch.setattr(int8_convrot, name, step)
-
-    run.load(config)
-
-    # Counted by hand: the int8 weights as stored (one byte); the fp32 scales, `[out, 1]` or one scalar per layer; and
-    # the dense remainder at the compute width (the biases, `img_in` and `norm_out.linear`). The markers, the
-    # activation scales and the zero-element key are dropped and cost nothing.
+    assert model.img_in.weight.dtype is dtype
+    torch.testing.assert_close(model.img_in.weight, state_dict["img_in.weight"].to(dtype))
+    for path, weight in expected.items():
+        layer = model.get_submodule(path)
+        assert isinstance(layer, Int8ConvrotLinear), path
+        assert layer.weight.dtype is torch.int8, path
+        assert layer.weight_scale.dtype is torch.float32, path
+        x = torch.arange(64, dtype=torch.float32).reshape(1, 64) / 64
+        bias = state_dict[f"{path}.bias"].to(dtype).float()
+        torch.testing.assert_close(layer(x), torch.nn.functional.linear(x, weight, bias), rtol=1e-4, atol=1e-4)
+    # Packed codes and fp32 column scales are fixed; only the dense remainder follows the captured dtype.
     int8 = sum(out * inp for out, inp in LAYERS.values())
-    scales = (sum(out for out, _ in LAYERS.values()) if rotated else len(LAYERS)) * 4
-    biases = sum(out for out, _ in LAYERS.values())
-    dense = biases + (128 * 64 + 128) + (128 * 64 + 128)
-    assert run.reserved == [int8 + scales + dense * COMPUTE_DTYPE.itemsize]
-    assert widening_steps == [("split_int8_convrot_layers", 1), ("cast_unquantized", 1)]
+    scales = sum(out for out, _ in LAYERS.values()) * 4
+    dense = sum(out for out, _ in LAYERS.values()) + 2 * (128 * 64 + 128)
+    assert run.reserved == [int8 + scales + dense * dtype.itemsize]
+    assert run.loader._get_cache_key(config, SubModelType.Transformer) == key
 
 
 def test_fp8_storage_leaves_an_int8_build_as_loaded(monkeypatch, tmp_path) -> None:
@@ -262,40 +258,6 @@ def test_a_marked_layer_the_model_needs_dense_is_widened_with_its_scale_applied(
     assert widened.weight.dtype is COMPUTE_DTYPE
     torch.testing.assert_close(widened.weight.float(), payload.dequantized, rtol=0.02, atol=0.02)
     _assert_decodes(model, expected, state_dict)
-
-
-def test_an_int8_weight_without_a_marker_is_refused_before_the_cache_is_evicted(monkeypatch, tmp_path) -> None:
-    state_dict, _ = _state_dict(marked=False)
-    run, config = _run(monkeypatch, tmp_path, state_dict)
-
-    with pytest.raises(ValueError, match="no readable int8_tensorwise marker"):
-        run.load(config)
-
-    assert run.reserved == []
-
-
-def test_a_marker_without_a_format_is_refused(monkeypatch, tmp_path) -> None:
-    """Files marked only `{"convrot": true}` say nothing about how their codes are scaled."""
-    state_dict, _ = _state_dict()
-    for path in LAYERS:
-        state_dict[f"{path}.comfy_quant"] = comfy_quant_marker({"convrot": True})
-    run, config = _run(monkeypatch, tmp_path, state_dict)
-
-    with pytest.raises(ValueError, match=r"int8 weight\(s\) with no readable int8_tensorwise marker"):
-        run.load(config)
-
-    assert run.reserved == []
-
-
-def test_a_file_mixing_int8_with_scaled_fp8_is_refused(monkeypatch, tmp_path) -> None:
-    """Inside the int8 branch the fp8 pipeline is skipped, so an fp8 layer would be cast without its scale."""
-    state_dict, _ = _state_dict()
-    payload = quantize_scaled_fp8(torch.randn(128, 64))
-    state_dict["img_in.weight"] = payload.codes
-    state_dict["img_in.weight_scale"] = payload.scale
-
-    with pytest.raises(ValueError, match="float8 weight scale"):
-        _load(monkeypatch, tmp_path, state_dict)
 
 
 def test_a_layer_whose_tensors_are_missing_is_refused(monkeypatch, tmp_path) -> None:

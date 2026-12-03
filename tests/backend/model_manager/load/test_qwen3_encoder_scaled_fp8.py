@@ -22,6 +22,7 @@ from safetensors.torch import save_file
 from transformers import Qwen3Config, Qwen3ForCausalLM
 
 from invokeai.backend.model_manager.configs.qwen3_encoder import Qwen3Encoder_Checkpoint_Config
+from invokeai.backend.model_manager.load import load_default
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules import custom_linear
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
@@ -29,6 +30,7 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch
 from invokeai.backend.model_manager.load.model_loaders import z_image
 from invokeai.backend.model_manager.load.model_loaders.z_image import Qwen3EncoderCheckpointLoader
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType, Qwen3VariantType, SubModelType
+from invokeai.backend.quantization import single_file_checkpoint
 from invokeai.backend.quantization.block_scale_tiles import block_scale_grid
 from invokeai.backend.util.logging import InvokeAILogger
 from tests.fixtures.quantized_payloads import comfy_quant_marker
@@ -160,8 +162,10 @@ def _decide(
     """The session runs on `device`; only a CUDA device passes the gates that are switched on."""
     monkeypatch.setattr(z_image.TorchDevice, "choose_torch_device", lambda: torch.device(device))
     monkeypatch.setattr(z_image.TorchDevice, "choose_bfloat16_safe_dtype", lambda _device: torch.float32)
-    monkeypatch.setattr(z_image, "should_keep_fp8_weights", lambda d: matmul and d.type == "cuda")
-    monkeypatch.setattr(z_image, "_device_supports_fp8_storage", lambda d, _logger=None: storage and d.type == "cuda")
+    monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda d: matmul and d.type == "cuda")
+    monkeypatch.setattr(
+        load_default, "_device_supports_fp8_storage", lambda d, _logger=None: storage and d.type == "cuda"
+    )
 
 
 def _loader() -> Qwen3EncoderCheckpointLoader:
@@ -186,9 +190,9 @@ def test_a_device_that_holds_float8_keeps_the_projections_scaled_and_encodes_lik
     checkpoint = _write(tmp_path, evidence)
     _decide(monkeypatch, matmul=reason == "fp8_compute", storage=reason == "fp8_storage")
     attached: list[tuple[int, int]] = []
-    warn = z_image.warn_on_unattached_scales
+    warn = single_file_checkpoint.warn_on_unattached_scales
     monkeypatch.setattr(
-        z_image,
+        single_file_checkpoint,
         "warn_on_unattached_scales",
         lambda logger, what, count, layers: (attached.append((count, len(layers))), warn(logger, what, count, layers)),
     )
@@ -374,10 +378,29 @@ def test_the_cache_key_and_the_stored_format_come_from_one_capability_decision(
     checkpoint = _write(tmp_path)
     _decide(monkeypatch)
     loader = _loader()
-    assert loader._cache_key_variant(_config(checkpoint), SubModelType.TextEncoder) == "float32"
+    config = _config(checkpoint)
+    assert loader._cache_key_variant(config, SubModelType.TextEncoder) == "full-float32"
 
     _decide(monkeypatch, storage=True)
-    model = loader._load_from_singlefile(_config(checkpoint))
+    model = loader._load_from_singlefile(config)
+
+    assert all(param.dtype is torch.float32 for param in model.parameters())
+
+
+def test_cpu_only_encoder_uses_cpu_dtype_for_key_and_weights(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    checkpoint = _write(tmp_path)
+    _decide(monkeypatch, storage=True)
+    monkeypatch.setattr(
+        z_image.TorchDevice,
+        "choose_bfloat16_safe_dtype",
+        lambda device: torch.float32 if device.type == "cpu" else torch.bfloat16,
+    )
+    loader = _loader()
+    config = _config(checkpoint, cpu_only=True)
+    assert loader._cache_key_variant(config, SubModelType.TextEncoder) == "full-float32"
+    monkeypatch.setattr(z_image.TorchDevice, "choose_bfloat16_safe_dtype", lambda _device: torch.float16)
+
+    model = loader._load_from_singlefile(config)
 
     assert all(param.dtype is torch.float32 for param in model.parameters())
 
@@ -416,8 +439,10 @@ def test_device_caches_share_weights_only_with_a_device_that_builds_the_same_for
 
     checkpoint = _write(tmp_path)
     monkeypatch.setattr(z_image.TorchDevice, "choose_bfloat16_safe_dtype", lambda _device: torch.float32)
-    monkeypatch.setattr(z_image, "should_keep_fp8_weights", lambda _device: False)
-    monkeypatch.setattr(z_image, "_device_supports_fp8_storage", lambda d, _logger=None: d == torch.device("cuda:0"))
+    monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda _device: False)
+    monkeypatch.setattr(
+        load_default, "_device_supports_fp8_storage", lambda d, _logger=None: d == torch.device("cuda:0")
+    )
     config = Qwen3Encoder_Checkpoint_Config.model_construct(
         key="qwen3",
         path=checkpoint.path.name,

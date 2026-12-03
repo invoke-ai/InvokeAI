@@ -7,7 +7,6 @@ import { ChakraProvider } from '@chakra-ui/react';
 import { GalleryUiProvider, type GalleryUiAdapter } from '@features/gallery/react';
 import { activeProgressTargetStore } from '@features/queue/data/activeProgressTargetStore';
 import { progressImageStore } from '@features/queue/data/progressImageStore';
-import { queueItemProgressStore } from '@features/queue/data/progressStore';
 import { createQueueCoordinator } from '@features/queue/runtime/coordinator';
 import { WorkflowUiProvider } from '@features/workflow/ui/WorkflowUiContext';
 import { buildCurrentImageNode, createProjectGraph } from '@features/workflow/utility';
@@ -195,6 +194,7 @@ const createCoordinatorHarness = (itemIds: number[], onBackendItemComplete?: () 
       return () => set.delete(listener);
     },
     onConnectionChange: () => () => {},
+    readActiveItemIds: vi.fn().mockResolvedValue({ executingRootItemIds: [], itemIds: [] }),
     readProgressPreviews: vi.fn().mockResolvedValue([]),
   };
   const coordinator = createQueueCoordinator(
@@ -220,7 +220,6 @@ const createCoordinatorHarness = (itemIds: number[], onBackendItemComplete?: () 
 const resetQueueStores = (): void => {
   activeProgressTargetStore.clear();
   progressImageStore.clear();
-  queueItemProgressStore.clearAll?.();
 };
 
 const nextFrame = () =>
@@ -335,8 +334,8 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
           session_id: 'session-1',
         });
       });
-      expect(host.querySelector('[data-testid="current-image-progress-badge"]')?.textContent).toBe('');
-      expect(host.querySelector('[data-testid="current-image-progress-badge"] .chakra-spinner')).not.toBeNull();
+      // Upstream #10373 contract: slot progress persists across invocation_started transitions.
+      expect(host.querySelector('[data-testid="current-image-progress-badge"]')?.textContent).toBe('88%');
 
       await act(() => {
         emit('queue_item_status_changed', { item_id: 601, status: 'pending', status_sequence: 1 });
@@ -351,14 +350,10 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
 
       await act(() => {
         activeProgressTargetStore.set({ itemIndex: 1, queueItemId: 'other-project-run' });
-        queueItemProgressStore.set('other-project-run', {
-          activeItemIndex: 1,
-          completedItemCount: 0,
-          message: 'Other project',
-          percentage: 0.55,
-          slotPercentages: { 1: 0.55 },
-          totalItemCount: 1,
-        });
+        progressImageStore.setProgress(
+          { message: 'Other project', percentage: 0.55 },
+          { itemIndex: 1, queueItemId: 'other-project-run' }
+        );
       });
       expect(host.querySelector('[data-node-status-indicator="true"]')?.textContent).toBe(
         i18n.t('common.status.waiting')
@@ -401,6 +396,88 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
       );
     } finally {
       releaseRouting();
+      coordinator.dispose();
+    }
+  });
+
+  it('shows per-slot progress instead of aggregated batch progress when slots run concurrently', async () => {
+    const { coordinator, emit } = createCoordinatorHarness([701, 702]);
+    const slot1Frame = 'data:image/png;base64,c2xvdDE=';
+    const slot2Frame = 'data:image/png;base64,c2xvdDI=';
+
+    try {
+      coordinator.connect();
+      await coordinator.submitGenerate('batch-concurrent', {
+        batchCount: 2,
+        destination: 'gallery',
+        graph: { edges: [], id: 'g', nodes: {} },
+        origin: 'webv2:p:project-a:q:batch-concurrent',
+      } as never);
+
+      await renderNode(
+        createProjectAdapter({
+          queueItems: [makeQueueItem('batch-concurrent', [701, 702])],
+        })
+      );
+
+      await act(() => {
+        emit('queue_item_status_changed', {
+          batch_id: 'batch-test',
+          batch_status: { completed: 0, failed: 0, in_progress: 2, pending: 0, total: 2 },
+          item_id: 701,
+          status: 'in_progress',
+          status_sequence: 1,
+        });
+        emit('queue_item_status_changed', {
+          batch_id: 'batch-test',
+          batch_status: { completed: 0, failed: 0, in_progress: 2, pending: 0, total: 2 },
+          item_id: 702,
+          status: 'in_progress',
+          status_sequence: 1,
+        });
+      });
+      expect(activeProgressTargetStore.hasObservedConcurrency('batch-concurrent')).toBe(true);
+
+      await act(() => {
+        emit('invocation_progress', {
+          image: { dataURL: slot1Frame, height: 2, width: 2 },
+          invocation_source_id: 'denoise',
+          item_id: 701,
+          message: 'Denoising 1',
+          percentage: 0.42,
+          revision: 1,
+          session_id: 'session-1',
+        });
+        emit('invocation_progress', {
+          image: { dataURL: slot2Frame, height: 2, width: 2 },
+          invocation_source_id: 'denoise',
+          item_id: 702,
+          message: 'Denoising 2',
+          percentage: 0.76,
+          revision: 1,
+          session_id: 'session-2',
+        });
+      });
+
+      expect(host.querySelector('img')?.getAttribute('src')).toBe(slot2Frame);
+      expect(host.querySelector('[data-testid="current-image-progress-badge"]')?.textContent).toBe('76%');
+
+      await act(async () => {
+        emit('queue_item_status_changed', {
+          batch_id: 'batch-test',
+          batch_status: { completed: 1, failed: 0, in_progress: 1, pending: 0, total: 2 },
+          item_id: 702,
+          status: 'completed',
+          status_sequence: 2,
+        });
+        await Promise.resolve();
+      });
+
+      await vi.waitFor(() => {
+        expect(host.querySelector('img')?.getAttribute('src')).toBe(slot1Frame);
+        expect(host.querySelector('[data-testid="current-image-progress-badge"]')?.textContent).toBe('42%');
+      });
+    } finally {
       coordinator.dispose();
     }
   });

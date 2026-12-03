@@ -19,8 +19,10 @@ import torch
 from transformers import Qwen3VLConfig, Qwen3VLModel
 
 from invokeai.backend.model_manager.configs.qwen3_vl_encoder import Qwen3VLEncoder_Checkpoint_Config
+from invokeai.backend.model_manager.load import load_default
 from invokeai.backend.model_manager.load.model_loaders import krea2
 from invokeai.backend.model_manager.load.model_loaders.krea2 import Qwen3VLEncoderCheckpointLoader
+from invokeai.backend.quantization import fp8_scaled
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
 from tests.fixtures.loader_seams import Seam, prepare
@@ -162,10 +164,10 @@ def _prepare(
     """The loader over a real file holding `state_dict` and `metadata`, so the header it reads is the file's own."""
     path = tmp_path / "qwen3vl_8b_nvfp4.safetensors"
     safetensors.torch.save_file({key: value.contiguous() for key, value in state_dict.items()}, path, metadata)
-    run = prepare(SEAM, monkeypatch, observe=("dequantize_fp8_scaled", "split_fp8_scaled_layers"))
+    run = prepare(SEAM, monkeypatch)
     run.loader._load_te_config = lambda _config: _te_config()
-    monkeypatch.setattr(krea2, "should_keep_fp8_weights", lambda _device: matmul)
-    monkeypatch.setattr(krea2, "_device_supports_fp8_storage", lambda *_args: storage)
+    monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda _device: matmul)
+    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_args: storage)
     return run, Qwen3VLEncoder_Checkpoint_Config.model_construct(path=str(path), name="encoder")
 
 
@@ -207,12 +209,36 @@ def test_named_nvfp4_layers_stay_packed_beside_a_folded_embedding(
     assert torch.equal(embedding, expected["model.embed_tokens.dequantized"].to(COMPUTE_DTYPE))
     assert not any("FP8 layerwise casting enabled" in message for message in _logged(run))
 
-    # One reservation, before the fold and the split widen anything. Counted by hand: the packed layers as held,
-    # the folded embedding and the norms at bf16, and the embedding's scalar scale. The LM head is in none of it:
-    # this model has none, and folding it first would only be paid for and thrown away.
+    # One reservation, counted by hand: the packed layers as held, the folded embedding and the norms at bf16, and
+    # the embedding's scalar scale. The LM head is in none of it: this model has none, and folding it first would
+    # only be paid for and thrown away.
     packed = sum(_packed_bytes(rows, columns) for rows, columns in PROJECTIONS.values())
     assert run.reserved == [packed + DENSE_ELEMENTS * COMPUTE_DTYPE.itemsize + 4]
-    assert run.order and all(reserved == 1 for _step, reserved in run.order), run.order
+
+
+def test_a_hint_named_only_in_the_header_reaches_the_kept_layer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The header names its layers in the file's keys (`model.layers.*`), so it is re-keyed with the weights: left as
+    it is, a `full_precision_matrix_mult` written only there would match no module and the layer would run in fp8."""
+    monkeypatch.setattr(fp8_scaled, "_full_precision_hints_override", True)
+    state_dict = _dense_checkpoint()
+    marked, plain = "model.layers.0.self_attn.q_proj", "model.layers.0.self_attn.k_proj"
+    for path in (marked, plain):
+        payload = quantize_scaled_fp8(state_dict[f"{path}.weight"].float())
+        state_dict[f"{path}.weight"] = payload.codes
+        state_dict[f"{path}.weight_scale"] = payload.scale
+    header = {marked: {"format": "float8_e4m3fn", "full_precision_matrix_mult": True}}
+    run, config = _prepare(
+        monkeypatch, tmp_path, state_dict, {"_quantization_metadata": json.dumps({"layers": header})}, matmul=True
+    )
+
+    model = run.load(config)
+
+    for path, full_precision in ((marked, True), (plain, False)):
+        module = model.get_submodule(_transformers_path(path))
+        assert module.weight.dtype is torch.float8_e4m3fn, path
+        assert module._fp8_full_precision_matmul is full_precision, path
 
 
 @pytest.mark.parametrize("marker", [{}, {"full_precision_matrix_mult": False}], ids=["empty", "format_less"])
