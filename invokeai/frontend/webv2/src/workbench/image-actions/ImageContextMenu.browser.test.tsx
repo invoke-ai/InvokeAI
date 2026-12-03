@@ -90,13 +90,15 @@ vi.mock('@workbench/WorkbenchContext', () => ({
 // Keys stand in for copy; the one interpolated value a test reads, an upscale factor, is shown as the locale does.
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, options?: { key?: string; scale?: number }) =>
+    t: (key: string, options?: { key?: string; name?: string; scale?: number }) =>
       // The hint renders beside its label as written, short; a key there would widen the menu past the viewport.
       key === 'widgets.gallery.itemMenu.compareShortcut'
         ? `${String(options?.key)}+click`
-        : options?.scale === undefined
-          ? key
-          : `${options.scale}×${key.endsWith('.factorNative') ? ' (native)' : ''}`,
+        : key.endsWith('removeBackground.withModel')
+          ? `With ${options?.name}`
+          : options?.scale === undefined
+            ? key
+            : `${options.scale}×${key.endsWith('.factorNative') ? ' (native)' : ''}`,
   }),
 }));
 
@@ -380,7 +382,8 @@ describe('ImageContextMenu PBR maps', () => {
 
 describe('ImageContextMenu Remove background', () => {
   const REMOVE = 'widgets.gallery.itemActions.removeBackground.label';
-  const birefnet = (key: string, name: string) => ({
+  const birefnet = (key: string, name: string, description?: string) => ({
+    ...(description === undefined ? {} : { description }),
     base: 'any' as const,
     file_size: 1,
     format: 'checkpoint' as const,
@@ -421,6 +424,7 @@ describe('ImageContextMenu Remove background', () => {
       const actions = await openMenu([birefnet('general', 'BiRefNet General')], 'loaded', variant);
 
       expect(entries()).toHaveLength(1);
+      expect(getMenuItem(REMOVE).textContent).toContain('With BiRefNet General');
       await interact(() => getMenuItem(REMOVE).click());
 
       expect(actions.removeBackground).toHaveBeenCalledExactlyOnceWith(
@@ -431,7 +435,10 @@ describe('ImageContextMenu Remove background', () => {
   );
 
   it('lists several models by name in a submenu', async () => {
-    const actions = await openMenu([birefnet('portrait', 'Portrait'), birefnet('general', 'General')]);
+    const actions = await openMenu([
+      birefnet('portrait', 'Portrait', 'Soft edges such as hair, fur and glass. 1024 px, Swin-L.'),
+      birefnet('general', 'General', '   '),
+    ]);
 
     const triggers = Array.from(document.querySelectorAll('[role="menuitem"]')).filter(
       (candidate) => candidate.textContent?.trim() === REMOVE
@@ -439,9 +446,14 @@ describe('ImageContextMenu Remove background', () => {
     expect(triggers).toHaveLength(1);
     await hoverItem(getMenuItem(REMOVE));
     await settleUntil(() => document.querySelector('[data-value="remove-background-general"]') !== null, 'the submenu');
-    expect(Array.from(entries()).map((entry) => entry.textContent?.trim())).toEqual(['General', 'Portrait']);
+    // Sorted by name; a description's first sentence says what the model is for, and none shows nothing.
+    expect(Array.from(entries()).map((entry) => entry.textContent?.trim())).toEqual([
+      'General',
+      'PortraitSoft edges such as hair, fur and glass.',
+    ]);
+    expect(document.body.textContent).toContain('widgets.gallery.itemActions.removeBackground.modelGroup');
 
-    await pickItem('Portrait');
+    await pickItem('PortraitSoft edges such as hair, fur and glass.');
     expect(actions.removeBackground).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ imageName: 'portrait.png' }),
       expect.objectContaining({ key: 'portrait' })

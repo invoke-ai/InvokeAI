@@ -604,7 +604,7 @@ export const RemoveBackgroundMenuItem = ({
   const { t } = useTranslation();
   const models = useModelsSelector(selectInstalledBackgroundRemovers);
   const modelsStatus = useModelsSelector(selectModelsStatus);
-  const hint = guided ? t('widgets.gallery.itemActions.removeBackground.hint') : undefined;
+  const guidedHint = guided ? t('widgets.gallery.itemActions.removeBackground.hint') : undefined;
   const label = t('widgets.gallery.itemActions.removeBackground.label');
 
   useMountEffect(() => {
@@ -614,7 +614,7 @@ export const RemoveBackgroundMenuItem = ({
   if (models.length === 0) {
     return (
       <MenuActionItem
-        hint={hint}
+        hint={guidedHint}
         icon={EraserIcon}
         label={label}
         unavailableReason={
@@ -634,7 +634,8 @@ export const RemoveBackgroundMenuItem = ({
     return (
       <RemoveBackgroundModelItem
         actions={actions}
-        hint={hint}
+        // Naming the model beats the generic guided hint: the label already says what the entry does.
+        hint={t('widgets.gallery.itemActions.removeBackground.withModel', { name: models[0]!.name })}
         icon={EraserIcon}
         image={image}
         label={label}
@@ -645,20 +646,28 @@ export const RemoveBackgroundMenuItem = ({
   }
 
   return (
-    <ContextSubMenu hint={hint} icon={EraserIcon} label={label}>
-      {models.map((model) => (
-        <RemoveBackgroundModelItem
-          key={model.key}
-          actions={actions}
-          image={image}
-          label={model.name}
-          model={model}
-          value={`remove-background-${model.key}`}
-        />
-      ))}
+    <ContextSubMenu hint={guidedHint} icon={EraserIcon} label={label}>
+      <Menu.ItemGroup>
+        <Menu.ItemGroupLabel>{t('widgets.gallery.itemActions.removeBackground.modelGroup')}</Menu.ItemGroupLabel>
+        {models.map((model) => (
+          <RemoveBackgroundModelItem
+            key={model.key}
+            actions={actions}
+            hint={getFirstSentence(model.description)}
+            image={image}
+            label={model.name}
+            model={model}
+            value={`remove-background-${model.key}`}
+          />
+        ))}
+      </Menu.ItemGroup>
     </ContextSubMenu>
   );
 };
+
+/** What a model is for, as its description's first sentence; nothing when it has none. */
+const getFirstSentence = (description: string | null | undefined): string | undefined =>
+  description?.trim().split(/(?<=[.!?])\s+/)[0] || undefined;
 
 const RemoveBackgroundModelItem = ({
   actions,

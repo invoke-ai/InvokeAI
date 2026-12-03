@@ -6362,11 +6362,13 @@
           "failed": "Could not remove the background",
           "hint": "Cut out the subject with soft edges",
           "label": "Remove background",
+          "modelGroup": "With model",
           "noModels": "Install a background removal model in the Model Manager first.",
           "queued": "Removing background",
           "queuedMessage": "The cut-out of {{name}} is queued.",
           "removed": "Background removal removed from the queue",
-          "removedMessage": "The queue item removing the background of {{name}} was removed from the queue."
+          "removedMessage": "The queue item removing the background of {{name}} was removed from the queue.",
+          "withModel": "With {{name}}"
         },
         "delete": {
           "failure_one": "Could not delete {{count}} item.",
