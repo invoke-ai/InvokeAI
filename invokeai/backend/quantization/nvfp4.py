@@ -313,28 +313,33 @@ def find_nvfp4_layers(
 def reject_unsupported_nvfp4_layers(
     sd: Mapping[str, Any], header_layers: Mapping[str, Any], what: str, *, consumed_by: torch.nn.Module | None = None
 ) -> None:
-    """Refuse packed nvfp4 weights before a loader that cannot decode them strips their scales."""
-    packed = []
+    """Refuse packed nvfp4 weights before a loader that cannot decode them strips their scales.
+
+    A packed layer without a global scale whose marker or header entry declares another format is refused under that
+    format's name.
+    """
+    packed: dict[str, str] = {}
     for key, weight in sd.items():
         if not isinstance(key, str) or not key.endswith(".weight") or getattr(weight, "dtype", None) is not torch.uint8:
             continue
         # A stale scale or format hint beside a dense weight is not a packed payload.
         path = key.removesuffix(".weight")
-        entry = header_layers.get(path)
         marker = sd.get(f"{path}{COMFY_QUANT_SUFFIX}")
-        if (
-            any(f"{path}{suffix}" in sd for suffix in (WEIGHT_SCALE_2_SUFFIX, *WEIGHT_SCALE_SUFFIXES))
-            or (isinstance(entry, Mapping) and entry.get("format") == NVFP4_FORMAT)
-            or (marker is not None and parse_comfy_quant_marker(marker).get("format") == NVFP4_FORMAT)
-        ):
-            packed.append(path)
+        entries = (parse_comfy_quant_marker(marker) if marker is not None else None, header_layers.get(path))
+        declared = [e["format"] for e in entries if isinstance(e, Mapping) and isinstance(e.get("format"), str)]
+        # A global scale is nvfp4's own; a block scale alone may belong to another packed format.
+        if NVFP4_FORMAT in declared or f"{path}{WEIGHT_SCALE_2_SUFFIX}" in sd:
+            packed[path] = NVFP4_FORMAT
+        elif any(f"{path}{suffix}" in sd for suffix in WEIGHT_SCALE_SUFFIXES):
+            packed[path] = declared[0] if declared else NVFP4_FORMAT
     if packed and consumed_by is not None:
         consumed = {name for name, _ in consumed_by.named_modules()}
-        packed = [path for path in packed if path in consumed]
+        packed = {path: fmt for path, fmt in packed.items() if path in consumed}
     if packed:
+        formats = ", ".join(sorted(set(packed.values())))
         raise ValueError(
-            f"{what} checkpoint carries {len(packed)} nvfp4 layer(s) (e.g. {', '.join(sorted(packed)[:3])}) "
-            "and this loader does not support nvfp4. Use a supported build of this checkpoint."
+            f"{what} checkpoint carries {len(packed)} {formats} layer(s) (e.g. {', '.join(sorted(packed)[:3])}) "
+            f"and this loader does not support {formats}. Use a supported build of this checkpoint."
         )
 
 

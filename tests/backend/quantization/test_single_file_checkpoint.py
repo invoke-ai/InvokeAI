@@ -514,6 +514,16 @@ def test_a_family_without_nvfp4_support_refuses_packed_layers_before_conversion(
     assert sd.keys() == keys
 
 
+def test_a_packed_layer_marked_with_another_format_is_refused_under_that_format() -> None:
+    sd = _dense()
+    sd["proj.weight"] = torch.zeros(4, 8, dtype=torch.uint8)
+    sd["proj.weight_scale"] = torch.ones(4, 1)
+    sd["proj.comfy_quant"] = comfy_quant_marker({"format": "int4_tensorwise", "convrot": False})
+
+    with pytest.raises(ValueError, match="Tiny checkpoint carries 1 int4_tensorwise layer.*does not support int4"):
+        _recover(sd, accept_int4=False, nvfp4=False)
+
+
 def test_the_recovered_layers_are_read_only() -> None:
     checkpoint = _recover(_scaled_fp8(True).sd)
 
