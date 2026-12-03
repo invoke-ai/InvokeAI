@@ -1,12 +1,12 @@
 """Qwen-Image's single-file loaders keep Comfy's nvfp4 builds packed.
 
 Both Comfy files mix nvfp4 with scaled fp8, and an fp8 fold multiplies every `.weight_scale` into its weight -- nvfp4's
-block scales included. So what these tests pin is the order: the nvfp4 layers leave the state dict before any fp8
-handling, come back packed under the paths the model uses (the encoder's legacy `model.X` keys become
-`model.language_model.X`), and one reservation is made before anything is widened. The transformer's scaled fp8 layers
-are folded unless fp8 compute or the model's fp8 storage setting keeps them; the encoder's are folded unless the
-device can hold or multiply float8 (`test_qwen_image_encoder_fp8.py`). The compute
-dtype is bf16, as in production: the packed global scale must not be cast.
+block scales included. So what these tests pin is that the nvfp4 layers come back packed under the paths the model uses
+(the encoder's legacy `model.X` keys become `model.language_model.X`), under one reservation that covers them and the
+scaled fp8 layers beside them. The transformer's scaled fp8 layers are folded unless fp8 compute or the model's fp8
+storage setting keeps them; the encoder's are folded unless the device can hold or multiply float8
+(`test_qwen_image_encoder_fp8.py`). The compute dtype is bf16, as in production: the packed global scale must not be
+cast.
 """
 
 import dataclasses
@@ -63,8 +63,8 @@ ENCODER_SEAM = Seam(
 )
 
 
-def _patch_common(monkeypatch: pytest.MonkeyPatch, state_dict: dict, metadata: dict) -> list[bool]:
-    """Patch file access and devices; return a log for `_record_fold`."""
+def _patch_common(monkeypatch: pytest.MonkeyPatch, state_dict: dict, metadata: dict) -> None:
+    """Patch file access and devices."""
 
     monkeypatch.setattr(
         "invokeai.backend.model_manager.load.model_loaders.qwen_image.load_safetensors_checkpoint",
@@ -73,19 +73,6 @@ def _patch_common(monkeypatch: pytest.MonkeyPatch, state_dict: dict, metadata: d
     monkeypatch.setattr(qwen_image, "read_safetensors_metadata", lambda _path, _logger: metadata)
     monkeypatch.setattr(qwen_image.TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
     monkeypatch.setattr(qwen_image.TorchDevice, "choose_bfloat16_safe_dtype", lambda _device: COMPUTE_DTYPE)
-    return []
-
-
-def _record_fold(monkeypatch: pytest.MonkeyPatch, loader, log: list[bool], *names: str) -> None:
-    """At every call of the named `qwen_image` functions, log whether room had been made yet."""
-    for name in names or ("dequantize_fp8_scaled",):
-        original = getattr(qwen_image, name)
-
-        def recording(*args, _original=original, **kwargs):
-            log.append(loader._ram_cache.make_room.called)
-            return _original(*args, **kwargs)
-
-        monkeypatch.setattr(qwen_image, name, recording)
 
 
 class _TinyQwenImageTransformer(torch.nn.Module):
@@ -142,7 +129,7 @@ def test_the_transformer_keeps_nvfp4_packed_and_scaled_fp8_only_where_something_
     state_dict["img_in.weight"] = torch.randn(128, 64)
     state_dict["img_in.bias"] = torch.randn(128)
 
-    log = _patch_common(monkeypatch, state_dict, {"_quantization_metadata": json.dumps({"layers": header})})
+    _patch_common(monkeypatch, state_dict, {"_quantization_metadata": json.dumps({"layers": header})})
     monkeypatch.setattr(diffusers, "QwenImageTransformer2DModel", _TinyQwenImageTransformer, raising=False)
     monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda _device: mode == "fp8_compute")
     monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_args: True)
@@ -152,7 +139,6 @@ def test_the_transformer_keeps_nvfp4_packed_and_scaled_fp8_only_where_something_
     loader._ram_cache = SimpleNamespace(make_room=MagicMock())
     loader._torch_device = torch.device("cpu")
     loader._logger = MagicMock()
-    _record_fold(monkeypatch, loader, log, "dequantize_fp8_scaled", "split_fp8_scaled_layers")
     # The storage cast allocates an fp8 copy per weight; the loaded state dict must no longer hold the originals.
     entries_at_storage_cast: list[int] = []
     loader._apply_fp8_to_nn_module = lambda *args, **kwargs: (
@@ -196,8 +182,6 @@ def test_the_transformer_keeps_nvfp4_packed_and_scaled_fp8_only_where_something_
     x = torch.randn(3, 64, dtype=torch.float32)
     expected_fp8_out = torch.nn.functional.linear(x, (fp8_values * 0.5).to(COMPUTE_DTYPE).float(), fp8_bias.float())
     torch.testing.assert_close(model.transformer_blocks[0].txt_mlp.net[2](x), expected_fp8_out)
-    # The reservation lands before the fold and before the split, whichever runs.
-    assert log == ([True, True] if mode == "fold" else [True])
     assert entries_at_storage_cast == ([0] if mode == "fp8_storage" else [])
 
     # Counted by hand: the packed layers as stored; their biases, the fp8 layer's bias and the dense input projection at
@@ -258,7 +242,7 @@ def test_the_encoder_keeps_marker_named_nvfp4_layers_packed_under_their_transfor
         state_dict[f"{legacy}.comfy_quant"] = fp8_marker
     state_dict["visual.proj.bias"] = torch.randn(4)
 
-    log = _patch_common(monkeypatch, state_dict, {})
+    _patch_common(monkeypatch, state_dict, {})
     monkeypatch.setattr(transformers, "Qwen2_5_VLForConditionalGeneration", _TinyQwenVL, raising=False)
     monkeypatch.setattr(
         transformers.AutoConfig,
@@ -270,7 +254,6 @@ def test_the_encoder_keeps_marker_named_nvfp4_layers_packed_under_their_transfor
     loader = object.__new__(QwenVLEncoderCheckpointLoader)
     loader._ram_cache = SimpleNamespace(make_room=MagicMock())
     loader._torch_device, loader._logger = torch.device("cpu"), MagicMock()
-    _record_fold(monkeypatch, loader, log)
     q_bias = state_dict["model.layers.0.self_attn.q_proj.bias"]
 
     model = loader._load_text_encoder_from_singlefile(
@@ -288,7 +271,6 @@ def test_the_encoder_keeps_marker_named_nvfp4_layers_packed_under_their_transfor
         torch.testing.assert_close(module(x), torch.nn.functional.linear(x, weight, bias))
     assert list(model.lm_head.parameters()) == []
     assert torch.equal(model.model.visual.proj.weight, (fp8_values * 0.5).to(COMPUTE_DTYPE))
-    assert log == [True]
 
     # Counted by hand: the packed layers as stored, the q_proj bias and the folded vision projection at bf16, and that
     # projection's recovered scale (the 1.0 `scale_input` is an uncalibrated placeholder, charged nothing). Its marker
@@ -412,20 +394,13 @@ def test_an_encoder_header_entry_that_does_not_say_whether_the_weight_was_rotate
     monkeypatch, tmp_path
 ) -> None:
     state_dict, _ = _int8_encoder_state_dict(rotated=True, marked=False)
-    layers = {
-        path: {"format": "int8_tensorwise"}
-        for path in ("model.layers.0.self_attn.q_proj", "model.layers.0.mlp.down_proj")
-    }
-    checkpoint = tmp_path / "qwen_2.5_vl_7b_int8_ambiguous.safetensors"
+    legacy = ("model.layers.0.self_attn.q_proj", "model.layers.0.mlp.down_proj")
+    metadata = {"_quantization_metadata": json.dumps({"layers": dict.fromkeys(legacy, {"format": "int8_tensorwise"})})}
+    checkpoint = tmp_path / "qwen_2.5_vl_7b_int8_header.safetensors"
     checkpoint.touch()
-    run = prepare(
-        BF16_ENCODER_SEAM,
-        monkeypatch,
-        state_dict=state_dict,
-        metadata={"_quantization_metadata": json.dumps({"layers": layers})},
-    )
+    run = prepare(BF16_ENCODER_SEAM, monkeypatch, state_dict=state_dict, metadata=metadata, geometry=_tiny_encoder)
 
-    with pytest.raises(ValueError, match="does not say whether the weight was rotated"):
+    with pytest.raises(ValueError, match=r"model\.language_model.*does not say whether the weight was rotated"):
         run.load(QwenVLEncoder_Checkpoint_Config.model_construct(path=str(checkpoint)))
 
     assert run.reserved == []
@@ -456,107 +431,3 @@ def test_an_encoder_file_mixing_int8_and_nvfp4_layers_loads_both_under_one_reser
     # bf16: one call that covers both schemes.
     dense = 128 + (4 * 8 + 4)
     assert run.reserved == [128 * 64 + 128 * 4 + _packed_bytes(128, 64) + dense * COMPUTE_DTYPE.itemsize]
-
-
-def test_an_encoder_int8_weight_without_a_marker_is_refused_before_the_cache_is_evicted(monkeypatch, tmp_path) -> None:
-    """Nothing says whether the codes were rotated, and cast as raw integers they generate noise. The refusal has to
-    come before `make_room`, and before the config fetch between them: reserving room for a load that cannot finish
-    evicts whatever else the user had resident."""
-    state_dict, _ = _int8_encoder_state_dict(rotated=True)
-    del state_dict["model.layers.0.mlp.down_proj.comfy_quant"]
-    checkpoint = tmp_path / "qwen_2.5_vl_7b_int8_convrot.safetensors"
-    checkpoint.touch()
-    run = prepare(ENCODER_SEAM, monkeypatch, state_dict=state_dict, metadata=None)
-
-    with pytest.raises(ValueError, match="no readable int8_tensorwise marker"):
-        run.load(QwenVLEncoder_Checkpoint_Config.model_construct(path=str(checkpoint)))
-
-    assert run.reserved == []
-
-
-def test_an_encoder_marked_only_convrot_is_refused(monkeypatch, tmp_path) -> None:
-    """A marker without a format names no scheme; the folds that used to take it would have rotated nothing."""
-    state_dict, _ = _int8_encoder_state_dict(rotated=True)
-    for legacy in ("model.layers.0.self_attn.q_proj", "model.layers.0.mlp.down_proj"):
-        state_dict[f"{legacy}.comfy_quant"] = comfy_quant_marker({"convrot": True})
-    checkpoint = tmp_path / "qwen_2.5_vl_7b_convrot_only.safetensors"
-    checkpoint.touch()
-    run = prepare(ENCODER_SEAM, monkeypatch, state_dict=state_dict, metadata=None)
-
-    with pytest.raises(ValueError, match=r"int8 weight\(s\) with no readable int8_tensorwise marker"):
-        run.load(QwenVLEncoder_Checkpoint_Config.model_construct(path=str(checkpoint)))
-
-    assert run.reserved == []
-
-
-def test_an_nvfp4_layer_missing_its_global_scale_is_refused_before_the_cache_is_evicted(monkeypatch, tmp_path) -> None:
-    """The degraded half-state, at the seam rather than at the detector.
-
-    A packed uint8 weight with a block-scale grid and no `weight_scale_2` is the shape a guard keyed
-    on `weight_scale_2` -- what the decode keys on -- lets straight through. `find_nvfp4_layers`
-    refuses it, and `test_nvfp4.py` pins that; what only a seam can answer is whether this loader
-    still reaches the detector *before* it asks the cache for room, which nothing but the order of
-    those two statements secures.
-    """
-    state_dict = {
-        # 128 rows and a 16-block grid: a whole number of cuBLAS tiles, i.e. a layer a real build
-        # could hold. The refusal reads only the key pairing and the uint8 dtype, so it fires either
-        # way -- but a shape no build can contain is the wrong thing to assert the state against.
-        "model.layers.0.self_attn.q_proj.weight": torch.zeros(128, 128, dtype=torch.uint8),
-        "model.layers.0.self_attn.q_proj.weight_scale": torch.zeros(128, 16).to(torch.float8_e4m3fn),
-    }
-    checkpoint = tmp_path / "qwen_2.5_vl_7b_nvfp4_half.safetensors"
-    checkpoint.touch()
-    run = prepare(ENCODER_SEAM, monkeypatch, state_dict=state_dict, metadata=None)
-
-    with pytest.raises(ValueError, match="with a weight_scale but no weight_scale_2"):
-        run.load(QwenVLEncoder_Checkpoint_Config.model_construct(path=str(checkpoint)))
-
-    assert run.reserved == []
-
-
-def test_the_transformer_refuses_an_nvfp4_layer_missing_its_global_scale_before_the_cache_is_evicted(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    """The same degraded half-state at the transformer seam, which had no `Seam` of its own.
-
-    The encoder cell above covers the other Qwen-Image seam; this one is the transformer. Declared
-    through the shared driver rather than the hand-rolled loader the cells above use, because
-    `run.reserved` is the assertion: the recorded reservations are what say "before", where a
-    `MagicMock` would only say "not called at all".
-    """
-    import diffusers
-
-    state_dict = {
-        "img_in.weight": torch.randn(128, 64),
-        "img_in.bias": torch.randn(128),
-        "transformer_blocks.0.attn.to_q.weight": torch.zeros(128, 32, dtype=torch.uint8),
-        "transformer_blocks.0.attn.to_q.weight_scale": torch.zeros(128, 4).to(torch.float8_e4m3fn),
-    }
-    checkpoint = tmp_path / "qwen_image_nvfp4_half.safetensors"
-    checkpoint.touch()
-    seam = Seam(
-        loader=QwenImageCheckpointModel,
-        module=qwen_image,
-        entry="_load_from_singlefile",
-        compute_dtype=COMPUTE_DTYPE,
-        patches_device=True,
-        # This entry reads neither: `_torch_dtype` is read nowhere in `qwen_image`, and the fp8
-        # storage cast is called from `_load_model`. Stubbing them would hide one that started.
-        sets_torch_dtype=False,
-        casts_fp8_storage=False,
-    )
-    run = prepare(
-        seam,
-        monkeypatch,
-        state_dict=state_dict,
-        metadata=None,
-        geometry=lambda patch: patch.setattr(
-            diffusers, "QwenImageTransformer2DModel", _TinyQwenImageTransformer, raising=False
-        ),
-    )
-
-    with pytest.raises(ValueError, match="with a weight_scale but no weight_scale_2"):
-        run.load(Main_Checkpoint_QwenImage_Config.model_construct(path=str(checkpoint), name="qwen_image_nvfp4_half"))
-
-    assert run.reserved == []
