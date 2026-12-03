@@ -315,6 +315,13 @@ const Sam3InstallHint = () => {
   );
 };
 
+/**
+ * A SAM 3 model reads "SAM 3" like the built-ins when its record name is only a spelling of that ("sam3" from an
+ * in-place install's folder name, "SAM_3"); any other name is kept after it so distinct installs stay apart.
+ */
+export const getSam3ModelLabel = (recordName: string, sam3Label: string): string =>
+  recordName.toLowerCase().replace(/[\s_.-]/g, '') === 'sam3' ? sam3Label : `${sam3Label} · ${recordName}`;
+
 const samModelValue = (model: SamModel): string => (isSam3Model(model) ? model.key : model);
 
 /** Set-once session settings: model, refinement, preview behavior. */
@@ -334,7 +341,12 @@ const SamSettingsGroup = ({ engine }: ToolFormProps) => {
         items: [
           { label: t('widgets.layers.selectObject.modelSam2Large'), value: 'segment-anything-2-large' },
           { label: t('widgets.layers.selectObject.modelHuge'), value: 'segment-anything-huge' },
-          ...(isPrompt ? sam3Models.map((model) => ({ label: model.name, value: model.key })) : []),
+          ...(isPrompt
+            ? sam3Models.map((model) => ({
+                label: getSam3ModelLabel(model.name, t('widgets.layers.selectObject.modelSam3')),
+                value: model.key,
+              }))
+            : []),
         ],
       }),
     [isPrompt, sam3Models, t]

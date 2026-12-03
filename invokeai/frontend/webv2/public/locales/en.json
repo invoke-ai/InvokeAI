@@ -5684,6 +5684,7 @@
         "model": "Model",
         "modelHuge": "SAM Huge",
         "modelSam2Large": "SAM 2 Large",
+        "modelSam3": "SAM 3",
         "mode": "Select by",
         "prompt": "Prompt",
         "promptGuidance": "Describe the object you want to select.",

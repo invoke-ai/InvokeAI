@@ -235,7 +235,7 @@ describe('Select Object retry focus', () => {
     expect(page.getByText('Invert').query()).toBeNull();
   });
 
-  const SAM3_MODEL = { base: 'any', hash: 'h3', key: 'sam3-1', name: 'SAM 3 Test', type: 'sam3' };
+  const SAM3_MODEL = { base: 'any', hash: 'h3', key: 'sam3-1', name: 'sam3', type: 'sam3' };
 
   /** An earlier test's picker may still have a library fetch in flight, which would overwrite the seeded models. */
   const seedModels = async (models: never[]) => {
@@ -269,15 +269,15 @@ describe('Select Object retry focus', () => {
 
     expect(page.getByText(/request it on Hugging Face/).query()).toBeNull();
     await userEvent.click(page.getByRole('combobox', { name: 'Model' }));
-    await userEvent.click(page.getByRole('option', { name: 'SAM 3 Test' }));
+    await userEvent.click(page.getByRole('option', { name: 'SAM 3', exact: true }));
 
-    const model = { base: 'any', hash: 'h3', key: 'sam3-1', name: 'SAM 3 Test', type: 'sam3' };
+    const model = { base: 'any', hash: 'h3', key: 'sam3-1', name: 'sam3', type: 'sam3' };
     expect(operations.updateSelectObjectSession).toHaveBeenCalledWith({ model });
     expect(patchWorkbenchPreferences).toHaveBeenCalledExactlyOnceWith({ selectObjectPromptModel: model });
 
     act(() => set({ input: { bbox: null, excludePoints: [], includePoints: [], type: 'visual' } }));
     await userEvent.click(page.getByRole('combobox', { name: 'Model' }));
-    expect(page.getByRole('option', { name: 'SAM 3 Test' }).query()).toBeNull();
+    expect(page.getByRole('option', { name: 'SAM 3', exact: true }).query()).toBeNull();
     await expect.element(page.getByRole('option', { name: 'SAM Huge' })).toBeVisible();
   });
 });
