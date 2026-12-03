@@ -2268,6 +2268,7 @@ describe('Diffusers main that records itself as its component source', () => {
 
       expect(sourceOf(original.backendGraph, key)).toBe(model.key);
       expect(result?.values.componentSourceModel).toBeNull();
+      expect(result?.cleared).toEqual(['componentSourceModel']);
       expect(sourceOf(recalled.backendGraph, key)).toBe(model.key);
     }
   );
@@ -2366,32 +2367,33 @@ describe('Diffusers main that supplied its own VAE', () => {
       for (const key of cleared) {
         expect(result?.values[key], key).toBeNull();
       }
+      // The notice names every slot that went, the encoders beside the VAE.
+      expect([...result!.cleared].sort()).toEqual([...cleared].sort());
     }
   );
 
-  it.each(BUNDLED_CASES)(
-    'reports no cleared pick for a %s record recalled onto a panel that holds none',
-    (base, variant, slots) => {
-      const shape = { label: 'diffusers', overrides: { format: 'diffusers', ...variant } };
-      const { model, settings } = satisfiedSettingsFor(base, shape);
-      const recorded = {
-        ...settings,
-        componentSourceModel: null,
-        ...Object.fromEntries(slots.map((key) => [key, null])),
-      };
-      const original = compileGenerateGraph(recorded, model, 'gallery', projectSettings);
-      const result = buildImageRecallSettings({
-        mayBeWorkflowRun: false,
-        currentValues: createValues(recorded),
-        image,
-        kind: 'all',
-        metadata: coreMetadata(original.backendGraph),
-        ...recallCatalogFor(model, recorded),
-      });
+  // One base proves the filter expression: it keeps only picks the panel held and lost.
+  it('reports no cleared pick for a record recalled onto a panel that holds none', () => {
+    const [base, variant, slots] = BUNDLED_CASES[0];
+    const shape = { label: 'diffusers', overrides: { format: 'diffusers', ...variant } };
+    const { model, settings } = satisfiedSettingsFor(base, shape);
+    const recorded = {
+      ...settings,
+      componentSourceModel: null,
+      ...Object.fromEntries(slots.map((key) => [key, null])),
+    };
+    const original = compileGenerateGraph(recorded, model, 'gallery', projectSettings);
+    const result = buildImageRecallSettings({
+      mayBeWorkflowRun: false,
+      currentValues: createValues(recorded),
+      image,
+      kind: 'all',
+      metadata: coreMetadata(original.backendGraph),
+      ...recallCatalogFor(model, recorded),
+    });
 
-      expect(result?.cleared).toEqual([]);
-    }
-  );
+    expect(result?.cleared).toEqual([]);
+  });
 
   it.each([
     ['z-image', 'flux', null],

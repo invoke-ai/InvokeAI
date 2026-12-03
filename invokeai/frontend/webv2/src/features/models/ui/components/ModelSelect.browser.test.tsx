@@ -121,6 +121,22 @@ describe('ModelSelect loading states', () => {
       .toContain('scopeNoCompatibleInstalled');
   });
 
+  it('disables a required picker with no compatible model installed', async () => {
+    setModelsSnapshotForTests({ error: null, models: [model], status: 'loaded' });
+
+    await act(() => {
+      root.render(
+        <ChakraProvider value={system}>
+          <ModelsUiProvider adapter={MODELS_UI_ADAPTER}>
+            <ModelSelect modelTypes={CONTROLNET_TYPES} showManagerButton={false} value={null} onChange={vi.fn()} />
+          </ModelsUiProvider>
+        </ChakraProvider>
+      );
+    });
+
+    expect(host.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')!.disabled).toBe(true);
+  });
+
   it('gives the placeholder it truncates as hover text, with compatible models installed', async () => {
     setModelsSnapshotForTests({ error: null, models: [model], status: 'loaded' });
 

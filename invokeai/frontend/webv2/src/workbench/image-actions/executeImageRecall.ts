@@ -46,6 +46,7 @@ import {
   getImageRecallMessage,
   readMetadataReferenceImages,
   getImageRecallTitle,
+  hasRecallableVaeSettings,
   isImageRecallKindAvailable,
   type ImageRecallKind,
   type ImageRecallSkip,
@@ -89,7 +90,8 @@ const getSkippedConceptMessage = ({ name, reason }: ImageRecallSkip, t: TFunctio
  * Whether the image ran from a workflow, which only the embedded workflow itself says: `has_workflow` is set for every
  * image that stores its graph, so it cannot tell. A workflow's loader takes components that its metadata node never
  * names. Asked only where it decides something (`dependsOnWorkflowRun`), through the read Image Details shares, and
- * answered for the safe side when the read fails, so the panel keeps its picks.
+ * answered for the safe side when the read fails, so the panel keeps its picks and the decode settings are held back
+ * (`unreadable`, so the notice can say so).
  */
 const readMayBeWorkflowRun = async (
   queryClient: QueryClient,
@@ -97,15 +99,18 @@ const readMayBeWorkflowRun = async (
   supportedModels: GenerateModelConfig[],
   imageName: string,
   owner: AccountScope
-): Promise<boolean> => {
+): Promise<{ mayBeWorkflowRun: boolean; unreadable: boolean }> => {
   if (!dependsOnWorkflowRun(metadata, supportedModels)) {
-    return false;
+    return { mayBeWorkflowRun: false, unreadable: false };
   }
 
   try {
-    return (await fetchGalleryImageWorkflow(queryClient, owner, imageName)).workflow !== null;
+    return {
+      mayBeWorkflowRun: (await fetchGalleryImageWorkflow(queryClient, owner, imageName)).workflow !== null,
+      unreadable: false,
+    };
   } catch {
-    return true;
+    return { mayBeWorkflowRun: true, unreadable: true };
   }
 };
 
@@ -428,7 +433,7 @@ export const executeImageRecall = async ({
     const workflowRun =
       kind === 'all' || kind === 'remix'
         ? readMayBeWorkflowRun(queryClient, metadata, supportedModels, image.imageName, owner)
-        : Promise.resolve(false);
+        : Promise.resolve({ mayBeWorkflowRun: false, unreadable: false });
     const referenceRecord = kind === 'all' || kind === 'remix' ? readMetadataReferenceImages(metadata) : null;
     let referenceAssets = new Map<string, GalleryImage>();
     let referenceLookupFailed = false;
@@ -453,7 +458,7 @@ export const executeImageRecall = async ({
       }
       referenceLookupFailed = true;
     }
-    const mayBeWorkflowRun = await workflowRun;
+    const { mayBeWorkflowRun, unreadable: workflowUnreadable } = await workflowRun;
     const hydratedReferences = referenceRecord ? readMetadataReferenceImages(metadata, referenceAssets) : null;
     const recordedReferences = hydratedReferences?.images ?? null;
     const availableReferenceNames = new Set(referenceAssets.keys());
@@ -619,6 +624,9 @@ export const executeImageRecall = async ({
           })
         : null,
       skippedRefiner ? getSkippedRefinerMessage(skippedRefiner, t) : null,
+      workflowUnreadable && hasRecallableVaeSettings(metadata, result.values.model)
+        ? t('widgets.gallery.itemActions.recall.decodeSettingsHeldBack')
+        : null,
     ].filter((message) => message !== null);
     const skipMessage = skipMessages.length > 0 ? skipMessages.join(' ') : null;
 

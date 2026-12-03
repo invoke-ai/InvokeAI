@@ -1014,6 +1014,53 @@ describe('executeImageRecall', () => {
 
       expect((await recallVae())?.key).toBe(vae.key);
     });
+
+    it('says the decode settings were held back when the workflow cannot be read', async () => {
+      galleryApi.galleryImages.workflow.mockRejectedValue(new ApiError('Conflict', 409));
+      const english = await createRecallTranslator('en');
+      const { add, commands, setSettings } = createCommands();
+      const { rand_device: _randDevice, ...unmarked } = record;
+
+      galleryApi.galleryImages.metadata.mockResolvedValue({ ...unmarked, vae_precision: 'fp16' });
+      await executeImageRecall({
+        queryClient,
+        t: english,
+        commands,
+        getGenerateValues: () => ({ modelKey: model.key }),
+        image,
+        kind: 'remix',
+        models: [model],
+        projectId: 'project-1',
+      });
+
+      // SDXL's model default: the recorded precision was not applied.
+      expect((setSettings.mock.calls[0]![0] as GenerateWidgetValues).vaePrecision).toBe('fp32');
+      expect(add).toHaveBeenCalledWith({
+        kind: 'info',
+        message:
+          "The image's VAE precision or color compensation was not restored because its workflow could not be read.",
+        title: 'Some image data was not recalled',
+      });
+    });
+
+    it('adds no notice when the workflow read fails for a record without decode settings', async () => {
+      galleryApi.galleryImages.workflow.mockRejectedValue(new ApiError('Conflict', 409));
+      const { add, commands } = createCommands();
+
+      galleryApi.galleryImages.metadata.mockResolvedValue(record);
+      await executeImageRecall({
+        queryClient,
+        t: await createRecallTranslator('en'),
+        commands,
+        getGenerateValues: () => ({ modelKey: model.key, vae }),
+        image,
+        kind: 'remix',
+        models: [model, vae],
+        projectId: 'project-1',
+      });
+
+      expect(add).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('in a fresh project whose model stores default components', () => {

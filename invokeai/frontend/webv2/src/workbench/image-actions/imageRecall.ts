@@ -163,7 +163,10 @@ export interface ImageRecallSkip {
 export interface ImageRecallResult {
   /** The component settings recall set from the image, an explicit empty one included; a pick it rejected is not. */
   appliedComponents: DefaultComponentSlot['setting'][];
-  /** The standalone picks recall emptied because the image's own supplier filled them; the panel held one before. */
+  /**
+   * The standalone picks recall emptied because the image supplies them itself (its main bundles them, or its record
+   * names the slot explicitly empty, or it ran without them); the panel held one before.
+   */
   cleared: (DefaultComponentSlot['setting'] | 'vae')[];
   fields: RecalledField[];
   skipped: ImageRecallSkip[];
@@ -486,6 +489,10 @@ const getMetadataVaeSettings = (
     ...(colorCompensation !== null && policy.colorCompensationVisible ? { colorCompensation } : {}),
   };
 };
+
+/** Whether the record holds decode settings the panel of `model` would restore. */
+export const hasRecallableVaeSettings = (metadata: unknown, model: GenerateModelConfig): boolean =>
+  Object.keys(getMetadataVaeSettings(metadata, model)).length > 0;
 
 const getPromptPatch = (
   metadata: unknown,
@@ -1827,7 +1834,7 @@ export const buildImageRecallSettings = ({
     // After the transition, which can refill a slot: only a pick still gone counts as cleared.
     const vaeCleared = suppliedByRecord.includes('vae') && getRecordedVaeKey(metadata, values.model) === null;
 
-    cleared = [...clearedSettings, ...(vaeCleared ? (['vae'] as const) : [])].filter(
+    cleared = [...recordedSettings, ...clearedSettings, ...(vaeCleared ? (['vae'] as const) : [])].filter(
       (slot) => currentValues[slot] && !values[slot]
     );
 

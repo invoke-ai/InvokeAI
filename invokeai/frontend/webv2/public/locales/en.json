@@ -6471,6 +6471,7 @@
           "canvasImagesTemporary": "Canvas was recalled, but some restored paint images are still temporary. Keep the project open or save it before closing to protect them from intermediate cleanup.",
           "canvasRecalled": "Canvas layers and available settings recalled. Replaced canvases remain available in History restore points.",
           "canvasPartial": "Some canvas metadata could not be restored: {{items}}. Existing work was preserved.",
+          "decodeSettingsHeldBack": "The image's VAE precision or color compensation was not restored because its workflow could not be read.",
           "referenceImagesPartial": "Some recorded reference images are unavailable or unsupported. Existing references were kept when none could be restored.",
           "canvasReasons": {
             "record-too-large": "the canvas record exceeds the metadata size limit",
