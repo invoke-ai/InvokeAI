@@ -189,6 +189,7 @@ from invokeai.backend.model_manager.configs.qwen_vl_encoder import (
     QwenVLEncoder_Diffusers_Config,
     QwenVLEncoder_GGUF_Config,
 )
+from invokeai.backend.model_manager.configs.sam3 import SAM3_Diffusers_Config
 from invokeai.backend.model_manager.configs.siglip import SigLIP_Diffusers_Config
 from invokeai.backend.model_manager.configs.spandrel import Spandrel_Checkpoint_Config
 from invokeai.backend.model_manager.configs.t2i_adapter import (
@@ -707,6 +708,7 @@ AnyModelConfig = Annotated[
         Annotated[SigLIP_Diffusers_Config, SigLIP_Diffusers_Config.get_tag()],
         Annotated[BiRefNet_Diffusers_Config, BiRefNet_Diffusers_Config.get_tag()],
         Annotated[BiRefNet_Checkpoint_Config, BiRefNet_Checkpoint_Config.get_tag()],
+        Annotated[SAM3_Diffusers_Config, SAM3_Diffusers_Config.get_tag()],
         Annotated[FLUXRedux_Checkpoint_Config, FLUXRedux_Checkpoint_Config.get_tag()],
         Annotated[LTX2DurationHead_Checkpoint_Config, LTX2DurationHead_Checkpoint_Config.get_tag()],
         Annotated[LlavaOnevision_Diffusers_Config, LlavaOnevision_Diffusers_Config.get_tag()],

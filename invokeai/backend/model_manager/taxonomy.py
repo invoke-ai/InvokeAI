@@ -120,6 +120,7 @@ class ModelType(str, Enum):
     LTX2DurationHead = "ltx2_duration_head"
     TinyAutoencoder = "tiny_autoencoder"
     BiRefNet = "birefnet"
+    SAM3 = "sam3"
     Unknown = "unknown"
 
 
