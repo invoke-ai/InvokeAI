@@ -1,7 +1,7 @@
 ---
 title: Model Format Support
 description: Which file formats and quantizations InvokeAI loads for every model family, text encoder, VAE and adapter.
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-02
 sidebar:
   order: 3
 ---
@@ -237,6 +237,21 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
   built-in preview decoder), `taehv1_5` and the "super" TAEHV decoders. They install as unknown models.
 - A Diffusers `AutoencoderTiny` folder (for example the `madebyollin/taesdxl` repository as a whole) installs as a
   VAE and is not used for previews. Install the single file instead.
+
+## Segmentation
+
+| Model | Hugging Face folder | Single file | GGUF and quantized |
+|---|---|---|---|
+| SAM 3 (`facebook/sam3`) | ✓ | ✗ | ✗ |
+
+SAM 3 is the one segmentation model installed through the Model Manager; the Segment Anything 1 and 2 and Grounding
+DINO tools download their models on first use. The **Segment Anything 3** node in the workflow editor uses SAM 3. A
+SAM 3 folder is recognized by its `config.json` (a `Sam3VideoModel` or `Sam3Model`) and is installed only when it also
+holds its processor and tokenizer files and a safetensors file with every detector tensor. The video tracker's tensors
+in the same file are ignored. A folder without weights, such as the `facebook/sam3.1` repository, which ships only a
+`.pt` checkpoint, is refused at install with a message that points to `facebook/sam3`. The `sam3.pt` file of
+`facebook/sam3` is not downloaded. The model is gated: request access on its Hugging Face page, wait for Meta's
+approval, then add your HuggingFace token under **API Keys** in the Model Manager.
 
 ## LoRAs and adapters
 
