@@ -212,10 +212,15 @@ class Ideogram4DiffusersModel(ModelLoader):
                 self._ram_cache.make_room(reserved_bytes, host_bytes_needed=additional_bytes), additional_bytes
             )
             # Weight-only fp8 (e4m3): dequantizes to compute dtype at forward time; runs on any device.
-            model = Ideogram4Transformer(Ideogram4Config())
-            model.to(compute_dtype)
-            swap_linears_to_fp8(model, sd, compute_dtype=compute_dtype)
-            load_fp8_state_dict(model, sd, device=torch.device("cpu"), dtype=compute_dtype)
+            with accelerate.init_empty_weights():
+                model = Ideogram4Transformer(Ideogram4Config())
+                # RoPE buffers are absent from the checkpoint and need the compute dtype before assignment.
+                model.to(dtype=compute_dtype)
+            with accelerate.init_empty_weights(include_buffers=True):
+                swap_linears_to_fp8(model, sd, compute_dtype=compute_dtype)
+            for key in raw_fp8_tensors:
+                sd[key] = sd[key].to(dtype=compute_dtype)
+            load_fp8_state_dict(model, sd, device=torch.device("cpu"), dtype=compute_dtype, assign=True)
             model.eval()
             return model
 
@@ -306,9 +311,9 @@ class Ideogram4DiffusersModel(ModelLoader):
             # assign=True fills the meta params directly.
             with accelerate.init_empty_weights():
                 model: torch.nn.Module = AutoModel.from_config(cfg)
-                # `required=False`: the architecture comes from the folder's config.json, so an
-                # encoder without a vision tower is a shape this loader may legitimately meet.
-                drop_qwen3vl_visual_tower(model, required=False)
+            # The folder's config can describe an encoder without a vision tower.
+            drop_qwen3vl_visual_tower(model, required=False)
+            with accelerate.init_empty_weights(include_buffers=True):
                 swap_linears_to_fp8(model, sd, compute_dtype=compute_dtype)
             load_fp8_state_dict(model, sd, device=torch.device("cpu"), dtype=compute_dtype, assign=True, strict=False)
             _verify_encoder_fully_materialized(model, context="Ideogram 4 fp8 text encoder")

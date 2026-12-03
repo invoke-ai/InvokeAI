@@ -21,6 +21,7 @@ from invokeai.backend.model_manager.load.model_loaders import flux3 as flux3_loa
 from invokeai.backend.model_manager.load.model_loaders.flux3 import Flux3CheckpointModel, Flux3GGUFCheckpointModel
 from invokeai.backend.model_manager.load.model_util import calc_tokenizer_size_by_fs
 from invokeai.backend.model_manager.taxonomy import Flux3VariantType, SubModelType
+from invokeai.backend.quantization import single_file_checkpoint
 from invokeai.backend.quantization.gguf.ggml_tensor import HOST_DEQUANT_PEAK_COPIES, GGMLTensor
 from tests.backend.flux3.flux3_fixture import (
     flux3_model_from_native,
@@ -125,7 +126,9 @@ def test_fp16_scale_normalization_is_admitted_before_extraction(monkeypatch) -> 
     state_dict[f"{layer}.weight"] = weight
     state_dict[f"{layer}.weight_scale"] = torch.ones(weight.shape[0], dtype=torch.float16)
     make_room = MagicMock(return_value=SimpleNamespace(ram_headroom_satisfied=False))
-    monkeypatch.setattr(flux3_loaders, "extract_fp8_scaled_layers", lambda *args, **kwargs: pytest.fail("extracted"))
+    monkeypatch.setattr(
+        single_file_checkpoint, "extract_fp8_scaled_layers", lambda *args, **kwargs: pytest.fail("extracted")
+    )
 
     with pytest.raises(MemoryError, match="Insufficient host memory"):
         flux3_loaders.flux3_transformer_from_single_file(state_dict, torch.float32, reserve=make_room)
