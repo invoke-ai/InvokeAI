@@ -20,6 +20,9 @@ from typing import Any
 
 import torch
 
+from invokeai.backend.patches.lora_conversions.attention_widths import attention_in_features
+from invokeai.backend.patches.lora_conversions.qwen_image_lora_constants import QWEN_IMAGE_ONLY_MODULE_RE
+
 QWEN_IMAGE_21_LORA_TRANSFORMER_PREFIX = "lora_transformer-"
 # The norm diffs, kept apart so the denoise node can merge them while the Linears run as sidecars.
 QWEN_IMAGE_21_LORA_NORM_PREFIX = "lora_transformer_norm-"
@@ -208,7 +211,8 @@ def _magnitude_fits(layer: dict[str, Any], out_features: int, in_features: int) 
 
     PEFT's and ai-toolkit's magnitude is one per output row, `(out,)` or `(out, 1)`: rows, as the fused gate_up's
     split cuts it along its first dimension. LyCORIS's `dora_scale` is per output row only in the shapes
-    `DoRALayer._dora_scale_is_out_dim` reads as such; any other is one per input column, `(1, in)` or `(in,)`.
+    `DoRALayer._dora_scale_is_out_dim` reads as such, a 1-D `(out,)` of a non-square layer among them; any other is one
+    per input column, `(1, in)` or `(in,)`.
     """
     if "dora_magnitude" in layer:
         shape = _shape(layer["dora_magnitude"])
@@ -218,7 +222,7 @@ def _magnitude_fits(layer: dict[str, Any], out_features: int, in_features: int) 
         from invokeai.backend.patches.layers.dora_layer import DoRALayer
 
         scale = layer["dora_scale"]
-        if isinstance(scale, torch.Tensor) and DoRALayer._dora_scale_is_out_dim(scale, out_features):
+        if isinstance(scale, torch.Tensor) and DoRALayer._dora_scale_is_out_dim(scale, out_features, in_features):
             return True
         return _shape(scale) in {(1, in_features), (in_features,)}
     return True
@@ -270,3 +274,41 @@ def unsupported_keys(state_dict: dict[str | int, Any]) -> list[str]:
         if not applies:
             unsupported.update(key for spellings in values.values() for key in spellings)
     return sorted(unsupported)
+
+
+_QWEN_IMAGE21_HIDDEN_SIZE = 4096
+# Qwen-Image-2.1's gated MLP, by any of its names: diffusers' `gate_layer`/`proj`/`out`, ComfyUI's fused `gate_up`,
+# dotted or Kohya-flattened. Qwen-Image's MLP is `img_mlp.net.0.proj`/`img_mlp.net.2`, which none of these match.
+_QWEN_IMAGE21_MLP_MARKERS = (
+    "img_mlp.gate_up.",
+    "img_mlp.gate_layer.",
+    "img_mlp.proj.",
+    "img_mlp.out.",
+    "img_mlp_gate_up",
+    "img_mlp_gate_layer",
+    "img_mlp_proj",
+    "img_mlp_out",
+)
+
+
+def has_qwen_image21_lora_keys(state_dict: dict[str | int, Any]) -> bool:
+    """True if the state dict is a Qwen-Image-2.1 LoRA, whose module names otherwise overlap Qwen-Image's.
+
+    Its gated MLP (`gate_layer`, `proj` and `out` in diffusers/PEFT, ComfyUI's fused `gate_up`, and their Kohya
+    spellings) is Qwen-Image-2.1's alone. An attention-only LoRA -- PEFT's usual `to_q/to_k/to_v` targets, or
+    `to_out.0` -- names nothing Qwen-Image lacks, so its width decides: the projections read 4096 features here
+    and 3072 in Qwen-Image, so a 4096 one is never Qwen-Image's. A low-rank, LoHA or full layer states that width.
+    A LoKR layer's is a product of factor sizes, which can come to 4096 without any layer being that wide, so it
+    counts unless the file names a module only Qwen-Image has.
+
+    It tells the family apart, not whether the layers are whole: a 2.1 LoRA with a broken layer, or with a text
+    encoder's layer beside it, is still not Qwen-Image's; `unsupported_keys` refuses it as a 2.1 one.
+    """
+    if any(isinstance(key, str) and any(m in key for m in _QWEN_IMAGE21_MLP_MARKERS) for key in state_dict):
+        return True
+    direct, factored = attention_in_features(state_dict)
+    if _QWEN_IMAGE21_HIDDEN_SIZE in direct.values():
+        return True
+    return _QWEN_IMAGE21_HIDDEN_SIZE in factored.values() and not any(
+        isinstance(key, str) and QWEN_IMAGE_ONLY_MODULE_RE.search(key) for key in state_dict
+    )
