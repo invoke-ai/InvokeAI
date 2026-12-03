@@ -240,6 +240,14 @@ def _utc(moment: datetime) -> datetime:
     return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
 
 
+def _stored_time_or_none(text: str) -> Optional[datetime]:
+    """The stored creation time, or None when the text cannot be read as one (it is not the writers' form)."""
+    try:
+        return _utc(datetime.fromisoformat(text))
+    except (ValueError, OverflowError):
+        return None
+
+
 def _board_snapshot_or_none(
     result: Optional[tuple[str, Sequence[Sequence[Any]], Sequence[Sequence[Any]]]],
 ) -> Optional[ProjectBoardSnapshotDTO]:
@@ -260,7 +268,7 @@ def _board_snapshot_or_none(
                 category=category,
                 starred=starred,
                 # Stored as UTC text without a zone; the DTO states it.
-                created_at=_utc(datetime.fromisoformat(created_at)),
+                created_at=_stored_time_or_none(created_at),
             )
         )
     return ProjectBoardSnapshotDTO(boards=list(snapshots.values()))

@@ -256,6 +256,21 @@ describe('toInvkBoards', () => {
       },
     ]);
   });
+
+  it('leaves out the time of an item whose stored time the server could not read', () => {
+    const [board] = toInvkBoards([
+      {
+        archived: false,
+        board_id: 'b1',
+        is_inbox: true,
+        items: [{ category: 'general', created_at: null, kind: 'image', name: 'odd.png', starred: false }],
+        name: 'Project',
+      },
+    ]);
+
+    expect(board?.items[0]).toEqual({ category: 'general', kind: 'image', name: 'odd.png', starred: false });
+    expect(board?.items[0]).not.toHaveProperty('createdAt');
+  });
 });
 
 describe('buildInvkBoardSnapshot', () => {
@@ -278,6 +293,11 @@ describe('buildInvkBoardSnapshot', () => {
       ]),
     ]);
 
+    expect(snapshot.boards[0]?.items.map((entry) => entry.createdAt)).toEqual([
+      '2020-05-06T08:00:00Z',
+      '2020-05-06T08:00:00.123000Z',
+      '2020-05-06T08:00:05.1Z',
+    ]);
     expect(parseInvkBoardSnapshot(JSON.parse(JSON.stringify(snapshot)))).toEqual(snapshot);
   });
 

@@ -45541,10 +45541,9 @@ export type components = {
             starred: boolean;
             /**
              * Created At
-             * Format: date-time
-             * @description When the item was created, in UTC; it orders the gallery
+             * @description When the item was created, in UTC; it orders the gallery. Absent when the stored time is unreadable
              */
-            created_at: string;
+            created_at?: string | null;
         };
         /**
          * ProjectBoardSnapshotBoardDTO

@@ -270,7 +270,10 @@ class ProjectBoardItemDTO(BaseModel):
     kind: Literal["image", "video"] = Field(description="Which namespace the name belongs to")
     name: str = Field(description="The server-assigned image or video name")
     starred: bool = Field(description="Whether the item is starred")
-    created_at: datetime = Field(description="When the item was created, in UTC; it orders the gallery")
+    created_at: Optional[datetime] = Field(
+        default=None,
+        description="When the item was created, in UTC; it orders the gallery. Absent when the stored time is unreadable",
+    )
 
 
 class ProjectBoardSnapshotBoardDTO(BaseModel):

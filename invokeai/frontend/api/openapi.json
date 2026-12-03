@@ -106484,14 +106484,21 @@
             "description": "Whether the item is starred"
           },
           "created_at": {
-            "type": "string",
-            "format": "date-time",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Created At",
-            "description": "When the item was created, in UTC; it orders the gallery"
+            "description": "When the item was created, in UTC; it orders the gallery. Absent when the stored time is unreadable"
           }
         },
         "type": "object",
-        "required": ["category", "kind", "name", "starred", "created_at"],
+        "required": ["category", "kind", "name", "starred"],
         "title": "ProjectBoardItemDTO",
         "description": "One visible item on a project's board."
       },

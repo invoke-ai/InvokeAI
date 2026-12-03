@@ -187,7 +187,7 @@ export const toInvkBoards = (boards: readonly ProjectBoardSnapshotBoardDTO[]): I
     isInbox: board.is_inbox,
     items: board.items.map((item) => ({
       category: item.category,
-      createdAt: item.created_at,
+      ...(item.created_at ? { createdAt: item.created_at } : {}),
       kind: item.kind,
       name: item.name,
       starred: item.starred,
