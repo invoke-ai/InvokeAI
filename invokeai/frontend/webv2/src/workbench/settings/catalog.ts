@@ -124,7 +124,11 @@ export const searchSettings = (
 
 export interface SettingsAvailability {
   canManageAppConfig: boolean;
+  canManageUsers: boolean;
 }
+
+/** Server settings that exist only with several accounts, for admins of them. */
+const USER_ADMIN_SETTING_IDS: ReadonlySet<string> = new Set(['userDirectorySearch']);
 
 /**
  * The settings this account can edit. Everything else is editable everywhere: a per-project setting edits the open
@@ -132,8 +136,15 @@ export interface SettingsAvailability {
  */
 export const getAvailableSettings = (
   sections: readonly SettingsSection[],
-  { canManageAppConfig }: SettingsAvailability
-): SettingsSection[] => sections.filter((section) => section.id !== 'server' || canManageAppConfig);
+  { canManageAppConfig, canManageUsers }: SettingsAvailability
+): SettingsSection[] =>
+  sections
+    .filter((section) => section.id !== 'server' || canManageAppConfig)
+    .map((section) =>
+      canManageUsers || !section.entries.some((entry) => USER_ADMIN_SETTING_IDS.has(entry.field.id))
+        ? section
+        : { ...section, entries: section.entries.filter((entry) => !USER_ADMIN_SETTING_IDS.has(entry.field.id)) }
+    );
 
 export interface SettingsBrowseState {
   activeId: string;

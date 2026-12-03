@@ -1113,6 +1113,17 @@
       "validation": {}
     },
     {
+      "category": "MULTIUSER",
+      "default": true,
+      "description": "Let signed-in accounts find each other by part of a display name or email when sharing a board. When False, an account is only found by its exact email.",
+      "env_var": "INVOKEAI_USER_DIRECTORY_SEARCH",
+      "literal_values": [],
+      "name": "user_directory_search",
+      "required": false,
+      "type": "<class 'bool'>",
+      "validation": {}
+    },
+    {
       "category": "IMAGE INDEX",
       "default": true,
       "description": "Maintain a semantic embedding index of gallery images and videos, used by the image map and semantic search features.",

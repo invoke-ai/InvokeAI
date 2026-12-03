@@ -1,6 +1,6 @@
 import asyncio
-from collections.abc import Collection
-from typing import Any
+from collections.abc import Collection, Iterable
+from typing import Any, Optional
 
 from fastapi import FastAPI
 from pydantic import BaseModel
@@ -12,6 +12,7 @@ from invokeai.app.services.auth.token_service import verify_token
 from invokeai.app.services.config.config_default import get_config
 from invokeai.app.services.events.events_common import (
     BatchEnqueuedEvent,
+    BoardAccessChangedEvent,
     BulkDownloadCompleteEvent,
     BulkDownloadErrorEvent,
     BulkDownloadEventBase,
@@ -150,6 +151,7 @@ USER_EVENTS = {UserAccessChangedEvent}
 IMAGE_INDEX_EVENTS = {ImageIndexStatusEvent, ImageIndexUpdatedEvent, ImageMapProjectionReadyEvent}
 INTERMEDIATES_EVENTS = {IntermediatesOperationChangedEvent}
 MEDIA_EVENTS = {ImageUploadedEvent, VideoUploadedEvent}
+BOARD_EVENTS = {BoardAccessChangedEvent}
 
 MODEL_INSTALL_EVENTS = (
     ModelInstallDownloadStartedEvent,
@@ -261,6 +263,7 @@ class SocketIO:
         register_events(IMAGE_INDEX_EVENTS, self._handle_image_index_event)
         register_events(INTERMEDIATES_EVENTS, self._handle_intermediates_event)
         register_events(MEDIA_EVENTS, self._handle_media_event)
+        register_events(BOARD_EVENTS, self._handle_board_access_event)
         register_events(USER_EVENTS, self._handle_user_access_changed)
 
     async def _handle_connect(self, sid: str, environ: dict, auth: dict | None) -> bool:
@@ -1271,39 +1274,52 @@ class SocketIO:
         rooms = [f"user:{event_data.user_id}", "admin"]
         await self._sio.emit(event=event_name, data=payload, room=rooms)
 
-    async def _handle_media_event(self, event: FastAPIEvent[MediaUploadedEventBase]) -> None:
-        """Route an upload to the clients whose gallery can show it.
-
-        The board access service says who sees the board: everyone, when its general access is not restricted, or
-        else its owner and members. The uploader and admins, who see every board, always get it, and so does
-        everyone involved when the media landed on no board or on one deleted meanwhile.
-        """
-        event_name, event_data = event
-        payload = event_data.model_dump(mode="json")
-
-        if not self._is_multiuser_enabled():
-            await self._sio.emit(event=event_name, data=payload, room="admin")
-            return
-
+    async def _emit_to_board_audience(
+        self, event_name: str, payload: dict[str, Any], board_id: Optional[str], user_ids: Iterable[str]
+    ) -> None:
+        """Emit to the clients that may see the board, in multiuser mode: everyone, when the board access service
+        says its general access is not restricted, or else its owner and members. Admins, who see every board, and
+        `user_ids` always get it; when there is no board, the board is gone or its audience cannot be read, only
+        they do, so nobody is told of a board they may not see."""
         from invokeai.app.api.dependencies import ApiDependencies
 
         audience = None
-        if event_data.board_id is not None:
+        if board_id is not None:
             try:
-                audience = await run_in_threadpool(
-                    ApiDependencies.invoker.services.board_access.audience, event_data.board_id
-                )
+                audience = await run_in_threadpool(ApiDependencies.invoker.services.board_access.audience, board_id)
             except Exception:
-                # The uploader and admins still hear of it; nobody else is told of a board they may not see.
-                logger.exception(f"Could not tell who sees board {event_data.board_id}; announcing the upload narrowly")
+                logger.exception(f"Could not tell who sees board {board_id}; announcing {event_name} narrowly")
         if audience is not None and audience.everyone:
             await self._sio.emit(event=event_name, data=payload)
             return
 
-        rooms = [f"user:{event_data.user_id}", "admin"]
+        rooms = [*(f"user:{user_id}" for user_id in user_ids), "admin"]
         if audience is not None:
             rooms.extend(f"user:{user_id}" for user_id in audience.user_ids)
         await self._sio.emit(event=event_name, data=payload, room=list(dict.fromkeys(rooms)))
+
+    async def _handle_media_event(self, event: FastAPIEvent[MediaUploadedEventBase]) -> None:
+        """Route an upload to the clients whose gallery can show it: the board's audience and the uploader."""
+        event_name, event_data = event
+        payload = event_data.model_dump(mode="json")
+        if not self._is_multiuser_enabled():
+            await self._sio.emit(event=event_name, data=payload, room="admin")
+            return
+        await self._emit_to_board_audience(event_name, payload, event_data.board_id, [event_data.user_id])
+
+    async def _handle_board_access_event(self, event: FastAPIEvent[BoardAccessChangedEvent]) -> None:
+        """Tell the clients that may hold the board that its access changed: its audience now, and the accounts
+        whose own access changed, who may just have lost it. A general access change can take access from anyone,
+        so everyone hears of it."""
+        event_name, event_data = event
+        payload = event_data.model_dump(mode="json")
+        if not self._is_multiuser_enabled():
+            await self._sio.emit(event=event_name, data=payload, room="admin")
+            return
+        if event_data.everyone:
+            await self._sio.emit(event=event_name, data=payload)
+            return
+        await self._emit_to_board_audience(event_name, payload, event_data.board_id, event_data.affected_user_ids)
 
     async def _handle_bulk_image_download_event(self, event: FastAPIEvent[BulkDownloadEventBase]) -> None:
         event_name, event_data = event

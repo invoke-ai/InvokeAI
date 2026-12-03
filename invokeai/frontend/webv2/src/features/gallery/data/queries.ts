@@ -47,6 +47,7 @@ import {
   getGalleryVideoMetadata,
   hydrateGalleryDateBoardItemPage,
   isDateBoardId,
+  listGalleryBoardMembers,
   listGalleryBoards,
   listGalleryDateBoardItemNames,
   listGalleryDateBoards,
@@ -216,6 +217,8 @@ export const galleryKeys = {
   boardsForAccount: (owner: AccountScope) => [...galleryKeys.boardsRoot(), getAccountKey(owner)] as const,
   boards: (owner: AccountScope, query: CanonicalGalleryBoardsQuery) =>
     [...galleryKeys.boardsForAccount(owner), query] as const,
+  boardMembers: (owner: AccountScope, boardId: string) =>
+    [...galleryKeys.all, 'board-members', getAccountKey(owner), boardId] as const,
   itemsRoot: () => [...galleryKeys.all, 'items'] as const,
   itemListsRoot: () => [...galleryKeys.itemsRoot(), 'list'] as const,
   itemListsForAccount: (owner: AccountScope) => [...galleryKeys.itemListsRoot(), getAccountKey(owner)] as const,
@@ -1105,6 +1108,22 @@ export const galleryBoardsOptions = (query: GalleryBoardsQuery = {}) => {
     },
     queryKey: galleryKeys.boards(owner, canonicalQuery),
     staleTime: 60_000,
+  });
+};
+
+export const galleryBoardMembersOptions = (boardId: string) => {
+  const owner = captureAccountScope();
+
+  return queryOptions({
+    queryFn: async ({ signal }) => {
+      const members = await listGalleryBoardMembers(boardId, AbortSignal.any([signal, owner.signal]));
+
+      assertAccountScopeCurrent(owner);
+
+      return members;
+    },
+    queryKey: galleryKeys.boardMembers(owner, boardId),
+    staleTime: 30_000,
   });
 };
 

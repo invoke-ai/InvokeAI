@@ -11,7 +11,11 @@ import type {
 import type { GallerySemanticQuery } from '@features/gallery/core/semanticImageQuery';
 import type {
   GalleryBoard,
+  GalleryBoardMember,
+  GalleryBoardMembers,
   GalleryGeneralAccess,
+  GalleryMemberRole,
+  GalleryPerson,
   GalleryBoardDeletionResult,
   GalleryBoardOrderBy,
   GalleryDeletionResult,
@@ -41,6 +45,7 @@ import {
 import {
   absolutizeApiUrl,
   ApiError,
+  apiFetch,
   apiFetchJson,
   apiFetchRaw,
   HttpRequestIdentityExpiredError,
@@ -51,6 +56,9 @@ import { getGalleryImageThumbnailUrl } from './imageUrls';
 import { getGalleryVideoThumbnailUrl } from './videoUrls';
 
 type BackendBoardDTO = components['schemas']['BoardDTO'];
+type BackendUserRefDTO = components['schemas']['UserRef'];
+type BackendBoardMemberDTO = components['schemas']['BoardMemberDTO'];
+type BackendBoardMembersDTO = components['schemas']['BoardMembersDTO'];
 
 export { ALL_READABLE_BOARDS_ID, isDateBoardId };
 
@@ -1115,6 +1123,64 @@ export const updateGalleryBoard = async (
 
   return mapBoard(body);
 };
+
+const mapPerson = (user: BackendUserRefDTO): GalleryPerson => ({
+  displayName: user.display_name,
+  email: user.email ?? null,
+  isActive: user.is_active,
+  userId: user.user_id,
+});
+
+const mapBoardMember = (member: BackendBoardMemberDTO): GalleryBoardMember => ({
+  person: mapPerson(member.user),
+  role: member.role,
+});
+
+const boardPath = (boardId: string) => `/api/v1/boards/${encodeURIComponent(boardId)}`;
+
+export const listGalleryBoardMembers = async (boardId: string, signal?: AbortSignal): Promise<GalleryBoardMembers> => {
+  const body = await apiFetchJson<BackendBoardMembersDTO>(`${boardPath(boardId)}/members`, { signal });
+
+  return { members: body.members.map(mapBoardMember), owner: body.owner ? mapPerson(body.owner) : null };
+};
+
+/** Adds the person, or changes their role. */
+export const setGalleryBoardMember = async (
+  boardId: string,
+  userId: string,
+  role: GalleryMemberRole,
+  signal?: AbortSignal
+): Promise<GalleryBoardMember> =>
+  mapBoardMember(
+    await apiFetchJson<BackendBoardMemberDTO>(`${boardPath(boardId)}/members/${encodeURIComponent(userId)}`, {
+      body: JSON.stringify({ role }),
+      method: 'PUT',
+      signal,
+    })
+  );
+
+/** Idempotent; a member may remove themselves. */
+export const removeGalleryBoardMember = async (
+  boardId: string,
+  userId: string,
+  signal?: AbortSignal
+): Promise<void> => {
+  await apiFetch(`${boardPath(boardId)}/members/${encodeURIComponent(userId)}`, { method: 'DELETE', signal });
+};
+
+/** The board as the caller sees it afterwards: the previous owner stays on as an editor. */
+export const transferGalleryBoard = async (
+  boardId: string,
+  userId: string,
+  signal?: AbortSignal
+): Promise<GalleryBoard> =>
+  mapBoard(
+    await apiFetchJson<BackendBoardDTO>(`${boardPath(boardId)}/transfer`, {
+      body: JSON.stringify({ user_id: userId }),
+      method: 'POST',
+      signal,
+    })
+  );
 
 export const deleteGalleryBoard = async (
   boardId: string,

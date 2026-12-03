@@ -1,13 +1,15 @@
+from datetime import datetime
 from typing import Optional
 
-from pydantic import Field
+from pydantic import BaseModel, Field
 
-from invokeai.app.services.board_access.board_access_common import BoardAction, BoardRole
+from invokeai.app.services.board_access.board_access_common import BoardAction, BoardRole, MemberRole
 from invokeai.app.services.board_records.board_records_common import (
     VISIBILITY_BY_GENERAL_ACCESS,
     BoardRecord,
     BoardVisibility,
 )
+from invokeai.app.services.users.users_common import UserRef
 
 
 class BoardDTO(BoardRecord):
@@ -62,6 +64,22 @@ class BoardDTO(BoardRecord):
     the project is deleted. Derived by joining `projects.board_id`, never stored on `boards`; the
     board's membership (`project_id`) is the stored fact, and an inbox is always a member of its
     own project."""
+
+
+class BoardMemberDTO(BaseModel):
+    """An account a board is shared with."""
+
+    user: UserRef = Field(description="The member")
+    role: MemberRole = Field(description="The member's role on the board")
+    granted_at: datetime = Field(description="When the account was added, or its role last changed")
+    granted_by: Optional[UserRef] = Field(description="Who last granted the role; null once that account is deleted")
+
+
+class BoardMembersDTO(BaseModel):
+    """Who a board belongs to and who it is shared with."""
+
+    owner: Optional[UserRef] = Field(description="The board's owner; null when the account no longer exists")
+    members: list[BoardMemberDTO] = Field(description="The accounts the board is shared with, earliest grant first")
 
 
 def board_record_to_dto(

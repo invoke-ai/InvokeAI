@@ -1,11 +1,24 @@
 from typing import Optional
 
-from invokeai.app.services.board_access.board_access_common import BoardAccess, BoardRole, BoardViewer, role_of
-from invokeai.app.services.board_records.board_records_common import BoardChanges, BoardRecord, BoardRecordOrderBy
+from invokeai.app.services.board_access.board_access_common import (
+    BoardAccess,
+    BoardAction,
+    BoardRole,
+    BoardViewer,
+    MemberRole,
+    role_of,
+)
+from invokeai.app.services.board_records.board_records_common import (
+    BoardChanges,
+    BoardMemberRecord,
+    BoardRecord,
+    BoardRecordOrderBy,
+)
 from invokeai.app.services.boards.boards_base import BoardServiceABC
-from invokeai.app.services.boards.boards_common import BoardDTO, board_record_to_dto
+from invokeai.app.services.boards.boards_common import BoardDTO, BoardMemberDTO, BoardMembersDTO, board_record_to_dto
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
+from invokeai.app.services.users.users_common import UserDTO, UserRef, user_ref
 
 
 class BoardService(BoardServiceABC):
@@ -75,14 +88,68 @@ class BoardService(BoardServiceABC):
         return self._describe([dto], viewer)[0]
 
     def update(self, board_id: str, changes: BoardChanges, viewer: BoardViewer) -> BoardDTO:
-        self.__invoker.services.board_records.update(board_id, changes)
+        _, general_access_changed = self.__invoker.services.board_records.update(board_id, changes, viewer)
+        if general_access_changed:
+            self.__invoker.services.events.emit_board_access_changed(board_id, everyone=True)
         # Re-read through `get_dto` rather than shaping the update's own return: it is the one
         # place that resolves cover, counts and the inbox flag together, and an update that
         # dropped the flag would tell the gallery a project's inbox is an ordinary board.
         return self.get_dto(board_id, viewer)
 
-    def delete_if_unclaimed(self, board_id: str) -> bool:
-        return self.__invoker.services.board_records.delete_if_unclaimed(board_id)
+    def get_members(self, board_id: str, viewer: BoardViewer) -> BoardMembersDTO:
+        services = self.__invoker.services
+        access, owner_id = services.board_access.get_with_owner(board_id, viewer.user_id, viewer.is_admin)
+        members = services.board_records.get_members(board_id)
+        users = services.users.get_many([owner_id, *self._member_user_ids(members)])
+        reveal = access.role_allows(BoardAction.ManageMembers)
+        owner = users.get(owner_id)
+        return BoardMembersDTO(
+            owner=self._ref(owner, viewer, reveal) if owner is not None else None,
+            # A member whose account was deleted since the members were read is no longer one.
+            members=[self._member_dto(member, users, viewer, reveal) for member in members if member.user_id in users],
+        )
+
+    def set_member(self, board_id: str, user_id: str, role: MemberRole, viewer: BoardViewer) -> BoardMemberDTO:
+        member = self.__invoker.services.board_records.set_member(board_id, user_id, role, viewer)
+        self.__invoker.services.events.emit_board_access_changed(board_id, affected_user_ids=[user_id])
+        users = self.__invoker.services.users.get_many(self._member_user_ids([member]))
+        # Only an actor who may manage the members gets here.
+        return self._member_dto(member, users, viewer, reveal=True)
+
+    def remove_member(self, board_id: str, user_id: str, viewer: BoardViewer) -> None:
+        if self.__invoker.services.board_records.remove_member(board_id, user_id, viewer):
+            self.__invoker.services.events.emit_board_access_changed(board_id, affected_user_ids=[user_id])
+
+    def transfer(self, board_id: str, user_id: str, viewer: BoardViewer) -> BoardDTO:
+        previous_owner_id = self.__invoker.services.board_records.transfer(board_id, user_id, viewer)
+        self.__invoker.services.events.emit_board_access_changed(
+            board_id, affected_user_ids=[previous_owner_id, user_id]
+        )
+        return self.get_dto(board_id, viewer)
+
+    @staticmethod
+    def _member_user_ids(members: list[BoardMemberRecord]) -> list[str]:
+        granters = [member.granted_by for member in members if member.granted_by is not None]
+        return [*(member.user_id for member in members), *granters]
+
+    @staticmethod
+    def _ref(user: UserDTO, viewer: BoardViewer, reveal: bool) -> UserRef:
+        return user_ref(user, viewer_id=viewer.user_id, viewer_is_admin=viewer.is_admin, reveal_email=reveal)
+
+    def _member_dto(
+        self, member: BoardMemberRecord, users: dict[str, UserDTO], viewer: BoardViewer, reveal: bool
+    ) -> BoardMemberDTO:
+        granter = users.get(member.granted_by) if member.granted_by is not None else None
+        return BoardMemberDTO(
+            user=self._ref(users[member.user_id], viewer, reveal),
+            role=member.role,
+            granted_at=member.granted_at,
+            # The granter may be an admin or a previous owner who is not on the board.
+            granted_by=self._ref(granter, viewer, reveal=False) if granter is not None else None,
+        )
+
+    def delete_if_unclaimed(self, board_id: str, viewer: BoardViewer) -> bool:
+        return self.__invoker.services.board_records.delete_if_unclaimed(board_id, viewer)
 
     def get_many(
         self,
@@ -154,11 +221,7 @@ class BoardService(BoardServiceABC):
             )
             access = BoardAccess(role=role, is_admin=viewer.is_admin, is_inbox=dto.is_inbox)
             owner = owners.get(dto.user_id)
-            owner_username = None
-            if owner is not None:
-                # An email only for admins and the owner themselves.
-                sees_email = viewer.is_admin or owner.user_id == viewer.user_id
-                owner_username = owner.display_name or (owner.email if sees_email else "Unknown user")
+            owner_username = self._ref(owner, viewer, reveal=False).display_name if owner is not None else None
             sees_project = viewer.is_admin or role is BoardRole.Owner
             described.append(
                 dto.model_copy(

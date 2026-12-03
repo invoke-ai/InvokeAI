@@ -8,6 +8,7 @@ from invokeai.app.services.board_records.board_records_default import BoardRecor
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.shared.pagination import SQLiteDirection
 from invokeai.backend.util.logging import InvokeAILogger
+from tests.fixtures.board_actors import AS_ADMIN
 from tests.fixtures.sqlite_database import create_mock_sqlite_database
 
 
@@ -51,7 +52,7 @@ def test_sql_injection_payload_in_delete_does_not_delete_other_rows() -> None:
     payload = f"{first.board_id}' OR '1'='1"
     # `delete_if_unclaimed` is the only deletion there is; the unconditional `delete` beside it had
     # no callers and bypassed the project guard, so it went.
-    assert storage.delete_if_unclaimed(payload) is False
+    assert storage.delete_if_unclaimed(payload, AS_ADMIN) is False
 
     remaining = storage.get_many(
         order_by=BoardRecordOrderBy.CreatedAt,

@@ -28,6 +28,7 @@ from invokeai.app.services.users.users_common import UserCreateRequest
 from invokeai.app.services.video_records.video_records_common import VideoRecordNotFoundException
 from invokeai.app.services.videos.videos_common import VideoDTO
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
+from tests.fixtures.board_actors import AS_ADMIN
 
 MP4_BYTES = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 12
 
@@ -780,7 +781,7 @@ class TestGalleryImagePlacement:
 
 def _create_board(invoker: Invoker, owner_id: str, visibility: BoardVisibility) -> str:
     board = invoker.services.board_records.save("Board", owner_id)
-    invoker.services.board_records.update(board.board_id, BoardChanges(board_visibility=visibility))
+    invoker.services.board_records.update(board.board_id, BoardChanges(board_visibility=visibility), AS_ADMIN)
     return board.board_id
 
 

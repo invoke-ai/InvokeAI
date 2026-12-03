@@ -33,6 +33,7 @@ import {
   listGalleryDateBoardItemNames,
   listGalleryItemNames,
   imageMakeCanvasAssetChanges,
+  listGalleryBoardMembers,
   listGalleryBoards,
   listGalleryItems,
   listPaletteImages,
@@ -93,6 +94,34 @@ describe('deleteGalleryBoard outcomes', () => {
     expect(mocks.apiFetchJson).toHaveBeenCalledWith('/api/v1/boards/board-1?include_images=false', {
       method: 'DELETE',
       signal: undefined,
+    });
+  });
+});
+
+describe('listGalleryBoardMembers', () => {
+  beforeEach(() => mocks.apiFetchJson.mockReset());
+
+  it('maps the owner and each member, keeping an email only where the server shows it', async () => {
+    const ref = (user_id: string, email: string | null, is_active = true) => ({
+      display_name: user_id.toUpperCase(),
+      email,
+      is_active,
+      user_id,
+    });
+    mocks.apiFetchJson.mockResolvedValue({
+      members: [
+        { granted_at: '2026-01-02T00:00:00Z', granted_by: ref('ana', null), role: 'editor', user: ref('me', 'me@x') },
+        { granted_at: '2026-01-03T00:00:00Z', granted_by: null, role: 'viewer', user: ref('gus', null, false) },
+      ],
+      owner: ref('ana', null),
+    });
+
+    await expect(listGalleryBoardMembers('board-1')).resolves.toEqual({
+      members: [
+        { person: { displayName: 'ME', email: 'me@x', isActive: true, userId: 'me' }, role: 'editor' },
+        { person: { displayName: 'GUS', email: null, isActive: false, userId: 'gus' }, role: 'viewer' },
+      ],
+      owner: { displayName: 'ANA', email: null, isActive: true, userId: 'ana' },
     });
   });
 });

@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Optional, Union
 
 from fastapi import Body, HTTPException, Path, Query
@@ -8,19 +10,25 @@ from invokeai.app.api.auth_dependencies import CurrentUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.routers._access import assert_board_changes as _assert_board_changes
 from invokeai.app.api.routers._access import assert_board_read_access as _assert_board_read_access
+from invokeai.app.api.routers._access import board_access_refusal
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.services.board_access.board_access_common import (
+    BoardAccessDeniedError,
     BoardAction,
     BoardViewer,
+    MemberRole,
 )
 from invokeai.app.services.board_records.board_records_common import (
     BoardChanges,
+    BoardMemberIsOwnerException,
+    BoardMemberUserInactiveException,
+    BoardMemberUserNotFoundException,
     BoardRecordInboxException,
     BoardRecordNotFoundException,
     BoardRecordOrderBy,
     BoardRecordProjectNotFoundException,
 )
-from invokeai.app.services.boards.boards_common import BoardDTO
+from invokeai.app.services.boards.boards_common import BoardDTO, BoardMemberDTO, BoardMembersDTO
 from invokeai.app.services.image_records.image_records_common import ImageCategory
 from invokeai.app.services.shared.pagination import MAX_PAGE_SIZE, OffsetPaginatedResults, SQLiteDirection
 
@@ -100,23 +108,6 @@ def _viewer(current_user: CurrentUserOrDefault) -> BoardViewer:
     return BoardViewer(user_id=current_user.user_id, is_admin=current_user.is_admin)
 
 
-def _actions_for(changes: BoardChanges) -> list[BoardAction]:
-    """The board actions a change takes, one per field it sets."""
-    actions: list[BoardAction] = []
-    if changes.board_name is not None:
-        actions.append(BoardAction.Rename)
-    if changes.cover_image_name is not None:
-        actions.append(BoardAction.SetCover)
-    if changes.archived is not None:
-        actions.append(BoardAction.Archive)
-    if changes.general_access is not None:
-        actions.append(BoardAction.SetGeneralAccess)
-    if changes.moves_board:
-        actions.append(BoardAction.Move)
-    # An update that names no field still writes the board: it takes an editor, as any change does.
-    return actions or [BoardAction.Rename]
-
-
 @boards_router.patch(
     "/{board_id}",
     operation_id="update_board",
@@ -140,12 +131,17 @@ def update_board(
     so those changes are refused for it — for admins too; its cover is still fair game. The storage decides
     that in one transaction.
     """
-    _assert_board_changes(board_id, current_user, _actions_for(changes))
+    _assert_board_changes(board_id, current_user, changes.required_actions())
 
     try:
         return ApiDependencies.invoker.services.boards.update(
             board_id=board_id, changes=changes, viewer=_viewer(current_user)
         )
+    except BoardAccessDeniedError as error:
+        # The caller's access changed after the check above, decided again under the board's lock.
+        raise board_access_refusal(error)
+    except BoardRecordNotFoundException:
+        raise HTTPException(status_code=404, detail="Board not found")
     except BoardRecordInboxException:
         raise HTTPException(
             status_code=409,
@@ -198,7 +194,14 @@ def delete_board(
             user_id=enumerate_user_id,
         )
 
-        if not ApiDependencies.invoker.services.boards.delete_if_unclaimed(board_id=board_id):
+        try:
+            deleted = ApiDependencies.invoker.services.boards.delete_if_unclaimed(
+                board_id=board_id, viewer=_viewer(current_user)
+            )
+        except BoardAccessDeniedError as error:
+            # Decided again under the board's lock: a transfer may have committed since the check above.
+            raise board_access_refusal(error)
+        if not deleted:
             # The access check above found the board, so it is either an inbox now or it vanished
             # in between. Ask again rather than trusting the DTO, which predates any concurrent claim.
             if board_id in ApiDependencies.invoker.services.board_records.get_inbox_board_ids([board_id]):
@@ -312,3 +315,104 @@ def list_all_board_image_names(
         ]
 
     return image_names
+
+
+class SetBoardMemberRequest(BaseModel, extra="forbid"):
+    role: MemberRole = Field(description="The member's role. The owner's role is not one: transfer the board instead.")
+
+
+class TransferBoardRequest(BaseModel, extra="forbid"):
+    user_id: str = Field(description="The account to hand the board to")
+
+
+def _refusal(status_code: int, code: str, message: str) -> HTTPException:
+    return HTTPException(status_code=status_code, detail={"code": code, "message": message})
+
+
+@contextmanager
+def _sharing_refusals() -> Iterator[None]:
+    """Answers what the storage refuses, deciding under the board's lock, for the member and transfer routes."""
+    try:
+        yield
+    except BoardRecordNotFoundException:
+        raise HTTPException(status_code=404, detail="Board not found")
+    except BoardAccessDeniedError as error:
+        raise board_access_refusal(error)
+    except BoardRecordInboxException:
+        raise _refusal(409, "board_is_inbox", "This board is the project's inbox, which is shared with no one")
+    except BoardMemberUserNotFoundException:
+        raise _refusal(404, "user_not_found", "User not found")
+    except BoardMemberIsOwnerException:
+        raise _refusal(409, "member_is_owner", "This account owns the board")
+    except BoardMemberUserInactiveException:
+        raise _refusal(409, "user_inactive", "This account is deactivated")
+
+
+@boards_router.get("/{board_id}/members", operation_id="list_board_members", response_model=BoardMembersDTO)
+def list_board_members(
+    current_user: CurrentUserOrDefault,
+    board_id: str = Path(description="The id of the board"),
+) -> BoardMembersDTO:
+    """Lists the board's owner and the accounts it is shared with, to anyone who may read it. Emails are shown to
+    those who may manage the members, and on the caller's own entry."""
+    _assert_board_read_access(board_id, current_user)
+    with _sharing_refusals():
+        return ApiDependencies.invoker.services.boards.get_members(board_id, _viewer(current_user))
+
+
+@boards_router.put(
+    "/{board_id}/members/{user_id}",
+    operation_id="set_board_member",
+    response_model=BoardMemberDTO,
+    responses={404: {"description": "No such board or account"}, 409: {"description": "The account cannot be added"}},
+)
+def set_board_member(
+    current_user: CurrentUserOrDefault,
+    board_id: str = Path(description="The id of the board"),
+    user_id: str = Path(description="The account to share the board with"),
+    request: SetBoardMemberRequest = Body(description="The member's role"),
+) -> BoardMemberDTO:
+    """Shares the board with an account, or changes its role: the owner's, or an admin's, to do. Refused with a
+    409 for the account that owns the board (`member_is_owner`), a deactivated account (`user_inactive`), and a
+    project's inbox (`board_is_inbox`)."""
+    _assert_board_changes(board_id, current_user, [BoardAction.ManageMembers])
+    with _sharing_refusals():
+        return ApiDependencies.invoker.services.boards.set_member(
+            board_id, user_id, request.role, _viewer(current_user)
+        )
+
+
+@boards_router.delete("/{board_id}/members/{user_id}", operation_id="remove_board_member", status_code=204)
+def remove_board_member(
+    current_user: CurrentUserOrDefault,
+    board_id: str = Path(description="The id of the board"),
+    user_id: str = Path(description="The account to remove from the board's members"),
+) -> None:
+    """Removes an account from the board's members, if it is one. The owner and admins may remove anyone, and
+    anyone may leave: removing oneself answers 204 for any board that exists, so leaving twice is harmless. The
+    storage decides both under the board's lock."""
+    with _sharing_refusals():
+        ApiDependencies.invoker.services.boards.remove_member(board_id, user_id, _viewer(current_user))
+
+
+@boards_router.post(
+    "/{board_id}/transfer",
+    operation_id="transfer_board",
+    response_model=BoardDTO,
+    responses={
+        404: {"description": "No such board or account"},
+        409: {"description": "The board cannot be handed over"},
+    },
+)
+def transfer_board(
+    current_user: CurrentUserOrDefault,
+    board_id: str = Path(description="The id of the board"),
+    request: TransferBoardRequest = Body(description="The new owner"),
+) -> BoardDTO:
+    """Hands the board to another account: the owner's, or an admin's, to do. The board moves to the new owner's
+    Library, and the previous owner stays on as an editor. Its media keep their owners and its general access is
+    unchanged. Refused with a 409 for the current owner (`member_is_owner`), a deactivated account
+    (`user_inactive`), and a project's inbox (`board_is_inbox`)."""
+    _assert_board_changes(board_id, current_user, [BoardAction.Transfer])
+    with _sharing_refusals():
+        return ApiDependencies.invoker.services.boards.transfer(board_id, request.user_id, _viewer(current_user))

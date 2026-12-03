@@ -236,6 +236,12 @@ describe('feature public-interface registry', () => {
       { rule: 'feature-private-interface' },
     ]);
     expect(checkDependency('workbench/shell/View.tsx', '@features/identity')).toEqual([]);
+    expect(checkDependency('features/gallery/ui/sharing/BoardShareDialog.tsx', '@features/identity/people')).toEqual(
+      []
+    );
+    expect(checkDependency('features/gallery/ui/View.tsx', '@features/identity/ui/PeoplePicker')).toMatchObject([
+      { rule: 'feature-public-interface' },
+    ]);
     expect(checkDependency('workbench/palette/paletteProviders.ts', '@features/workflow/queries')).toEqual([]);
     expect(checkDependency('workbench/palette/paletteProviders.ts', '@features/workflow/paletteSearch')).toEqual([]);
     expect(checkDependency('workbench/palette/paletteProviders.ts', '@features/gallery/paletteSearch')).toEqual([]);

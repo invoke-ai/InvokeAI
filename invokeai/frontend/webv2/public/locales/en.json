@@ -819,6 +819,17 @@
     "manageIntermediatesNamed": "Manage intermediates of {{name}}",
     "loadFailed": "Unable to load users"
   },
+  "people": {
+    "alreadyHasAccess": "Already has access",
+    "exactHint": "Enter their full email address.",
+    "exactPlaceholder": "Email address",
+    "failed": "Couldn't search for people.",
+    "noExactMatch": "No active account uses that email.",
+    "noMatches": "No one found.",
+    "searchHint": "Type at least 2 characters of a name or email.",
+    "searchPlaceholder": "Name or email",
+    "searching": "Searching…"
+  },
   "fonts": {
     "title": "Fonts",
     "description": "Browse fonts available to this Invoke workspace and add your own files.",
@@ -2497,6 +2508,11 @@
       "restartRequired": "Restart Invoke for changes to take effect.",
       "saveFailed": "Could not save the queue history limit."
     },
+    "userDirectorySearch": {
+      "readFailed": "Could not read the server's people search setting.",
+      "saveFailed": "Could not save the people search setting.",
+      "switchLabel": "Find people by name or email"
+    },
     "databaseMaintenance": {
       "compactDatabase": "Compact database",
       "confirmTitle": "Run database VACUUM?",
@@ -2707,6 +2723,10 @@
       "maxQueueHistory": {
         "label": "Queue history",
         "description": "How many finished queue items the server keeps on startup. Changes require a server restart."
+      },
+      "userDirectorySearch": {
+        "label": "People search",
+        "description": "Let signed-in users find each other by name or email when sharing. When off, a person is found only by their exact email address."
       },
       "workspaceActions": {
         "label": "Data & workspace",
@@ -6152,8 +6172,8 @@
           "contributorDescription": "Everyone can view it and add media. They can remove only what they added.",
           "label": "Who can open this board",
           "restricted": "Restricted",
-          "restrictedDescription": "Only you, plus admins.",
-          "restrictedDescriptionOther": "Only {{owner}}, plus admins.",
+          "restrictedDescription": "Only you, the people added here, and admins.",
+          "restrictedDescriptionOther": "Only {{owner}}, the people added here, and admins.",
           "viewer": "Everyone can view",
           "viewerDescription": "Everyone signed in can open it and download its media."
         },
@@ -6165,10 +6185,65 @@
         },
         "gone": "This board no longer exists",
         "lost": "You no longer have access to this board",
-        "menu": "Access",
         "ownerAndAccess": "{{owner}} · {{access}}",
         "stale": "Your access to this board changed",
         "viewer": "Can view"
+      },
+      "sharing": {
+        "addPeople": "Add people",
+        "announce": {
+          "added": "Added {{name}} as {{role}}",
+          "removed": "Removed {{name}}",
+          "roleChanged": "{{name}} is now {{role}}"
+        },
+        "back": "Back",
+        "contributorWarning": "Anyone signed in can add media here, including people not listed above.",
+        "deactivated": "Deactivated",
+        "dialogLoadFailed": "Couldn't open sharing for this board.",
+        "error": {
+          "boardIsInbox": "A project's inbox can't be shared.",
+          "failed": "Couldn't change who has access. Try again.",
+          "memberIsOwner": "{{name}} already owns this board.",
+          "userInactive": "{{name}}'s account is deactivated.",
+          "userNotFound": "That account no longer exists."
+        },
+        "generalHeading": "General access",
+        "leave": "Leave board",
+        "leaveBody": "You'll lose access unless everyone can open it. Only {{owner}} or an admin can add you again.",
+        "leaveTitle": "Leave \"{{name}}\"?",
+        "left": "You left \"{{name}}\"",
+        "loadFailed": "Couldn't load who has access.",
+        "newMemberRole": "Role for people you add",
+        "ownedBy": "Owned by {{owner}}",
+        "owner": "Owner",
+        "peopleHeading": "People with access",
+        "peopleWithAccess": "People with access…",
+        "readOnlyTitle": "People with access to \"{{name}}\"",
+        "removeAccess": "Remove access",
+        "removeAccessFor": "Remove access for {{name}}",
+        "removeDeactivatedBody": "{{name}}'s account is deactivated, so they can't be added back.",
+        "removeDeactivatedTitle": "Remove {{name}}?",
+        "role": {
+          "contributor": "Contributor",
+          "editor": "Editor",
+          "viewer": "Viewer"
+        },
+        "roleFor": "Role for {{name}}",
+        "share": "Share…",
+        "title": "Share \"{{name}}\"",
+        "transfer": "Transfer ownership…",
+        "transferChange": "Change",
+        "transferConfirm": "Transfer ownership",
+        "transferIntro": "Choose who will own \"{{name}}\".",
+        "transferMedia": "Media on it keep their owners.",
+        "transferOwner": "{{name}} becomes the owner and decides who has access.",
+        "transferOwnerStays": "{{owner}} stays on as an editor.",
+        "transferPick": "New owner",
+        "transferProject": "It leaves its project and moves to {{name}}'s Library.",
+        "transferTitle": "Transfer \"{{name}}\"",
+        "transferYouStay": "You stay on as an editor.",
+        "transferred": "{{name}} now owns \"{{board}}\"",
+        "you": "You"
       },
       "boardMoved": "Moved board \"{{name}}\" to {{destination}}",
       "changeBoard": "Move to board",
@@ -7594,7 +7669,7 @@
         "title": "Projects"
       },
       "sharing": {
-        "description": "Choose who can open your boards from their Access menu. Boards others share with you appear under Shared with me.",
+        "description": "Share a board with specific people as viewers, contributors or editors, or open it to everyone. Boards others share with you appear under Shared with me.",
         "title": "Share boards"
       }
     },

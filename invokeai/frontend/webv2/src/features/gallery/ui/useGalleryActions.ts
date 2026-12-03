@@ -385,6 +385,7 @@ export const useGalleryActions = ({
           recordBoardError(boardId, error);
         }
       },
+      reportBoardError: (boardId, error) => recordBoardError(boardId, error),
       setBoardGeneralAccess: async (boardId, generalAccess) => {
         const owner = captureAccountScope();
         const rollback = patchGalleryBoardCaches(queryClient, boardId, { generalAccess });

@@ -14,6 +14,7 @@ from invokeai.app.api.auth_dependencies import CurrentUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.services.board_access.board_access_common import (
     BoardAccess,
+    BoardAccessDeniedError,
     BoardAction,
     ItemAccessDeniedError,
     ItemAction,
@@ -42,17 +43,24 @@ def _require(
         )
     except BoardRecordNotFoundException:
         raise HTTPException(status_code=404, detail="Board not found")
-    if not access.allows(BoardAction.Read):
-        raise HTTPException(
+    try:
+        access.require(board_id, actions, inbox_left_to_storage=inbox_left_to_storage)
+    except BoardAccessDeniedError as error:
+        raise board_access_refusal(error)
+    return access
+
+
+def board_access_refusal(error: BoardAccessDeniedError) -> HTTPException:
+    """The 403 for a refused board action (see `_require`): `board_unreadable` when the caller may not read the
+    board at all, else `board_action_denied`."""
+    if error.action is BoardAction.Read:
+        return HTTPException(
             status_code=403, detail={"code": "board_unreadable", "message": "Not authorized to access this board"}
         )
-    allows = access.role_allows if inbox_left_to_storage else access.allows
-    if not all(allows(action) for action in actions):
-        raise HTTPException(
-            status_code=403,
-            detail={"code": "board_action_denied", "message": "Not authorized to change this board"},
-        )
-    return access
+    return HTTPException(
+        status_code=403,
+        detail={"code": "board_action_denied", "message": "Not authorized to change this board"},
+    )
 
 
 def assert_board_changes(

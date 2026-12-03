@@ -5,7 +5,12 @@ import type {
   GalleryItemRef,
   GalleryItemsPage,
 } from '@features/gallery/core/items';
-import type { GalleryBoard, GalleryGeneralAccess } from '@features/gallery/core/types';
+import type {
+  GalleryBoard,
+  GalleryBoardMember,
+  GalleryBoardMembers,
+  GalleryGeneralAccess,
+} from '@features/gallery/core/types';
 import type { AccountScope } from '@platform/state/accountLifecycle';
 import type { InfiniteData, Query, QueryClient, QueryKey } from '@tanstack/react-query';
 
@@ -613,6 +618,60 @@ export const patchGalleryBoardCaches = (
       (entry) => client.setQueryData(entry.queryKey, entry.before)
     );
 };
+
+const withMember = (
+  data: GalleryBoardMembers,
+  userId: string,
+  member: GalleryBoardMember | null
+): GalleryBoardMembers => {
+  const index = data.members.findIndex((candidate) => candidate.person.userId === userId);
+  const members =
+    index === -1
+      ? [...data.members, ...(member ? [member] : [])]
+      : data.members.flatMap((candidate, position) => (position === index ? (member ? [member] : []) : [candidate]));
+
+  return { ...data, members };
+};
+
+const findMember = (data: GalleryBoardMembers | undefined, userId: string) =>
+  data?.members.find((candidate) => candidate.person.userId === userId) ?? null;
+
+/**
+ * Puts one member (null removes them) into a cached member list. The rollback restores only that member, and only while
+ * the list still holds what this patch put there, so concurrent changes to other members survive it.
+ */
+export const patchGalleryBoardMembersCache = async (
+  client: QueryClient,
+  boardId: string,
+  userId: string,
+  member: GalleryBoardMember | null
+): Promise<() => void> => {
+  const queryKey = galleryKeys.boardMembers(captureAccountScope(), boardId);
+  // A read already under way predates the change and would undo it on landing.
+  await client.cancelQueries({ exact: true, queryKey });
+  const before = client.getQueryData<GalleryBoardMembers>(queryKey);
+
+  if (!before) {
+    return () => {};
+  }
+
+  const previous = findMember(before, userId);
+  client.setQueryData<GalleryBoardMembers>(queryKey, withMember(before, userId, member));
+
+  return () => {
+    const current = client.getQueryData<GalleryBoardMembers>(queryKey);
+
+    if (current && findMember(current, userId)?.role === member?.role) {
+      client.setQueryData<GalleryBoardMembers>(queryKey, withMember(current, userId, previous));
+    }
+  };
+};
+
+export const invalidateGalleryBoardMembers = (
+  client: QueryClient,
+  boardId: string,
+  owner: AccountScope = captureAccountScope()
+): Promise<void> => client.invalidateQueries({ queryKey: galleryKeys.boardMembers(owner, boardId) });
 
 const getGalleryWindowSpan = (
   data: InfiniteData<GalleryItemsPage, number>

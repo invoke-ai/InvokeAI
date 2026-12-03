@@ -23,9 +23,10 @@ from sqlalchemy import (
     update,
 )
 
-from invokeai.app.services.board_access.board_access_common import GeneralAccess
+from invokeai.app.services.board_access.board_access_common import GeneralAccess, MemberRole
 from invokeai.app.services.board_records.board_records_common import (
     BoardChanges,
+    BoardMemberRecord,
     BoardRecord,
     BoardRecordOrderBy,
 )
@@ -106,6 +107,34 @@ _RELEASE_OWNED = (
     .values(project_id=None)
 )
 _DELETE_MEMBERS = delete(boards).where(*_OTHER_MEMBERS)
+_TRANSFER = (
+    update(boards)
+    .where(boards.c.board_id == bindparam("target_board_id"))
+    .values(user_id=bindparam("new_owner_id"), project_id=None)
+)
+_MEMBER_COLUMNS = (
+    board_members.c.user_id,
+    board_members.c.role,
+    board_members.c.granted_by,
+    board_members.c.granted_at,
+)
+_MEMBERS = (
+    select(*_MEMBER_COLUMNS)
+    .where(board_members.c.board_id == bindparam("board_id"))
+    .order_by(board_members.c.granted_at, board_members.c.user_id)
+)
+_THE_MEMBER = (
+    board_members.c.board_id == bindparam("target_board_id"),
+    board_members.c.user_id == bindparam("target_user_id"),
+)
+_MEMBER = select(board_members.c.role, board_members.c.granted_by, board_members.c.granted_at).where(*_THE_MEMBER)
+_INSERT_MEMBER = insert(board_members)
+_SET_MEMBER_ROLE = (
+    update(board_members)
+    .where(*_THE_MEMBER)
+    .values(role=bindparam("new_role"), granted_by=bindparam("new_granted_by"), granted_at=bindparam("new_granted_at"))
+)
+_DELETE_MEMBER = delete(board_members).where(*_THE_MEMBER)
 
 
 def _board(row: Sequence[Any]) -> BoardRecord:
@@ -141,6 +170,13 @@ def _board_or_none(row: Optional[Sequence[Any]]) -> Optional[BoardRecord]:
 
 def _board_and_project_id(row: Optional[Sequence[Any]]) -> Optional[tuple[BoardRecord, Optional[str]]]:
     return (_board(row[:-1]), row[-1]) if row is not None else None
+
+
+def _members(rows: Sequence[Sequence[Any]]) -> list[BoardMemberRecord]:
+    return [
+        BoardMemberRecord(user_id=user_id, role=MemberRole(role), granted_by=granted_by, granted_at=granted_at)
+        for user_id, role, granted_by, granted_at in rows
+    ]
 
 
 def _boards(rows: Sequence[Sequence[Any]]) -> list[BoardRecord]:
@@ -315,6 +351,64 @@ class BoardQueries(QueryModule):
                 for row in conn.execute(_MEMBER_ROLES, {"board_ids": list(chunk), "user_id": user_id}).all()
             )
         return roles
+
+    @mapped(_members)
+    @read
+    def members(self, conn: Connection, board_id: str) -> Sequence[Row[Any]]:
+        """The accounts the board is shared with, longest-standing grant first."""
+        return conn.execute(_MEMBERS, {"board_id": board_id}).all()
+
+    @read
+    def member(self, conn: Connection, board_id: str, user_id: str) -> Optional[tuple[str, Optional[str], str]]:
+        """The account's role on the board, who granted it and when; None when it is not a member."""
+        row: Optional[Sequence[Any]] = conn.execute(
+            _MEMBER, {"target_board_id": board_id, "target_user_id": user_id}
+        ).first()
+        if row is None:
+            return None
+        role, granted_by, granted_at = row
+        return role, granted_by, granted_at
+
+    @write
+    def insert_member(
+        self, conn: Connection, board_id: str, user_id: str, *, role: str, granted_by: str, granted_at: str
+    ) -> None:
+        conn.execute(
+            _INSERT_MEMBER,
+            {
+                "board_id": board_id,
+                "user_id": user_id,
+                "role": role,
+                "granted_by": granted_by,
+                "granted_at": granted_at,
+            },
+        )
+
+    @write
+    def set_member_role(
+        self, conn: Connection, board_id: str, user_id: str, *, role: str, granted_by: str, granted_at: str
+    ) -> None:
+        conn.execute(
+            _SET_MEMBER_ROLE,
+            {
+                "target_board_id": board_id,
+                "target_user_id": user_id,
+                "new_role": role,
+                "new_granted_by": granted_by,
+                "new_granted_at": granted_at,
+            },
+        )
+
+    @write
+    def delete_member(self, conn: Connection, board_id: str, user_id: str) -> bool:
+        """Removes the account from the board's members; whether it was one."""
+        return conn.execute(_DELETE_MEMBER, {"target_board_id": board_id, "target_user_id": user_id}).rowcount > 0
+
+    @write
+    def transfer(self, conn: Connection, board_id: str, new_owner_id: str) -> None:
+        """Hands the board to another account and moves it to the Library: its project is the old owner's. The
+        caller holds the board's lock."""
+        conn.execute(_TRANSFER, {"target_board_id": board_id, "new_owner_id": new_owner_id})
 
     @read
     def is_shared(self, conn: Connection, board_id: str) -> bool:

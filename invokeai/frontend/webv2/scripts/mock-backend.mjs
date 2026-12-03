@@ -73,7 +73,8 @@ const ARCHITECTURE_CAPABILITIES = JSON.parse(
 
 /**
  * POST /__faults overrides until POST /__reset: capabilities, `intermediatesCaller` (user/multiuser-admin enable auth),
- * `sharedBoards`, `imageMoves` (idle/needs-recovery/failed/instant) and calibration (mock-working-memory.mjs).
+ * `sharedBoards`, `userDirectorySearch` (false: the directory finds only exact emails), `imageMoves`
+ * (idle/needs-recovery/failed/instant) and calibration (mock-working-memory.mjs).
  */
 const CAPABILITY_FAULTS = new Set(['ok', 'error', 'empty']);
 const INTERMEDIATES_CALLERS = new Set(['admin', 'user', 'multiuser-admin']);
@@ -204,11 +205,66 @@ const BOARD_ACTION_MINIMUM_ROLE = {
   set_general_access: 'owner',
   move: 'owner',
   delete: 'owner',
+  manage_members: 'owner',
+  transfer: 'owner',
 };
-/** A project's inbox is managed through its project, by everyone, admins included. */
-const INBOX_MANAGED_ACTIONS = new Set(['rename', 'archive', 'set_general_access', 'move', 'delete']);
+/** A project's inbox is managed through its project, by everyone, admins included, and shared with no one. */
+const INBOX_MANAGED_ACTIONS = new Set([
+  'rename',
+  'archive',
+  'set_general_access',
+  'move',
+  'delete',
+  'manage_members',
+  'transfer',
+]);
+const MEMBER_ROLES = new Set(['viewer', 'contributor', 'editor']);
 
-const OTHER_USER_NAMES = { 'user-ana': 'Ana', 'user-ben': 'Ben', 'user-cleo': 'Cleo', 'user-dee': 'Dee' };
+/** The other accounts; Gus is deactivated, so the directory never finds him and he can only be removed. */
+const MOCK_ACCOUNTS = {
+  'user-ana': { display_name: 'Ana', email: 'ana@example.com', is_active: true },
+  'user-ben': { display_name: 'Ben', email: 'ben@example.com', is_active: true },
+  'user-cleo': { display_name: 'Cleo', email: 'cleo@example.com', is_active: true },
+  'user-dee': { display_name: 'Dee', email: 'dee@example.com', is_active: true },
+  'user-eli': { display_name: 'Eli Navarro', email: 'eli.navarro@example.com', is_active: true },
+  'user-fay': { display_name: 'Fay Okafor', email: 'fay.okafor@example.com', is_active: true },
+  'user-gus': { display_name: 'Gus Lindqvist', email: 'gus@example.com', is_active: false },
+};
+
+const accountFor = (userId) =>
+  userId === MOCK_USER_ID
+    ? { display_name: 'Fixture User', email: 'fixture-user@example.com', is_active: true }
+    : MOCK_ACCOUNTS[userId];
+
+/** Mirrors `user_ref`: the email only where the viewer may see it, and always on the viewer's own entry. */
+const userRef = (userId, revealEmail) => {
+  const account = accountFor(userId);
+  return {
+    display_name: account?.display_name ?? 'Unknown user',
+    email: account && (revealEmail || userId === MOCK_USER_ID) ? account.email : null,
+    is_active: account?.is_active ?? false,
+    user_id: userId,
+  };
+};
+
+/** Fixture grants keep the mutation clock still, so seeding them shifts no other timestamp. */
+const FIXTURE_GRANTED_AT = '2026-01-02T00:00:00.000Z';
+
+const grantMember = (state, boardId, userId, role, { grantedAt = timestamp(state), grantedBy = MOCK_USER_ID } = {}) => {
+  const members = state.boardMembers.get(boardId) ?? new Map();
+  // Re-granting the role a member has changes nothing, its grant time included.
+  if (members.get(userId)?.role !== role) {
+    members.set(userId, { granted_at: grantedAt, granted_by: grantedBy, role });
+  }
+  state.boardMembers.set(boardId, members);
+};
+
+const memberDto = (userId, member, revealEmail) => ({
+  granted_at: member.granted_at,
+  granted_by: member.granted_by === null ? null : userRef(member.granted_by, revealEmail),
+  role: member.role,
+  user: userRef(userId, revealEmail),
+});
 
 const SHARED_BOARD_FIXTURES = [
   {
@@ -235,8 +291,18 @@ const seedSharedBoards = (state) => {
       updated_at: '2026-01-02T00:00:00.000Z',
     });
     if (memberRole) {
-      state.boardMembers.set(board.board_id, new Map([[MOCK_USER_ID, memberRole]]));
+      grantMember(state, board.board_id, MOCK_USER_ID, memberRole, {
+        grantedAt: FIXTURE_GRANTED_AT,
+        grantedBy: board.user_id,
+      });
     }
+  }
+  // Someone else's board the caller edits, shared with two more people, one of them since deactivated.
+  for (const [userId, role] of [
+    ['user-ben', 'contributor'],
+    ['user-gus', 'viewer'],
+  ]) {
+    grantMember(state, 'shared-editor', userId, role, { grantedAt: FIXTURE_GRANTED_AT, grantedBy: 'user-ana' });
   }
 };
 
@@ -245,7 +311,7 @@ const boardAccessFor = (state, faults, board, { ignoreInbox = false } = {}) => {
   const isAdmin = isAdminCaller(faults);
   const candidates = [
     ...(ownerId === MOCK_USER_ID ? ['owner'] : []),
-    ...[state.boardMembers.get(board.board_id)?.get(MOCK_USER_ID)].filter(Boolean),
+    ...[state.boardMembers.get(board.board_id)?.get(MOCK_USER_ID)?.role].filter(Boolean),
     ...((board.general_access ?? 'restricted') === 'restricted' ? [] : [board.general_access]),
   ];
   const role = candidates.sort((left, right) => BOARD_ROLE_RANK[right] - BOARD_ROLE_RANK[left])[0] ?? null;
@@ -464,7 +530,7 @@ const createState = (profile, clock) => {
     intermediatesPreviews: new Map(),
     queueItems: new Map(fixture.queueItems.map((item) => [item.item_id, clone(item)])),
     deliveryClaims: new Map(),
-    runtimeConfig: { generation_devices: 'auto', max_queue_history: null },
+    runtimeConfig: { generation_devices: 'auto', max_queue_history: null, user_directory_search: true },
     invocationCache: { enabled: true, hits: 0, max_size: 1000, misses: 0, size: 0 },
     videos: new Map(fixture.videos.map((video) => [video.video_name, clone(video)])),
     wildcards: createWildcards(profile === 'empty' ? 0 : SEEDED_WILDCARD_NAMES.length),
@@ -1139,7 +1205,7 @@ const boardDto = (state, board, faults) => {
     board_visibility: { contributor: 'public', restricted: 'private', viewer: 'shared' }[generalAccess],
     general_access: generalAccess,
     my_role: access.role,
-    owner_username: ownerId === MOCK_USER_ID ? 'Fixture User' : (OTHER_USER_NAMES[ownerId] ?? 'Unknown user'),
+    owner_username: accountFor(ownerId)?.display_name ?? 'Unknown user',
     user_id: ownerId,
     asset_count: images.filter((image) => image.image_category !== 'general').length,
     cover_image_name: cover?.kind === 'image' ? cover.name : null,
@@ -1384,6 +1450,9 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           if (body.sharedBoards === true && !state.boards.has(SHARED_BOARD_FIXTURES[0].board_id)) {
             seedSharedBoards(state);
           }
+          if (typeof body.userDirectorySearch === 'boolean') {
+            state.runtimeConfig.user_directory_search = body.userDirectorySearch;
+          }
 
           if (requested !== undefined && requested !== null) {
             if (!CAPABILITY_FAULTS.has(requested)) {
@@ -1458,14 +1527,10 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         if (body.general_access !== undefined) {
           board.general_access = body.general_access;
         }
-        if (body.member_role !== undefined) {
-          const members = state.boardMembers.get(board.board_id) ?? new Map();
-          if (body.member_role === null) {
-            members.delete(MOCK_USER_ID);
-          } else {
-            members.set(MOCK_USER_ID, body.member_role);
-          }
-          state.boardMembers.set(board.board_id, members);
+        if (body.member_role === null) {
+          state.boardMembers.get(board.board_id)?.delete(MOCK_USER_ID);
+        } else if (body.member_role !== undefined) {
+          grantMember(state, board.board_id, MOCK_USER_ID, body.member_role, { grantedAt: FIXTURE_GRANTED_AT });
         }
         return json(200, { ok: true });
       }
@@ -1481,6 +1546,29 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           multiuser_enabled: isMultiuserCaller(faults),
           setup_required: false,
           strict_password_checking: false,
+        });
+      }
+
+      if (method === 'GET' && path === '/api/v1/auth/directory') {
+        const exactEmailOnly = state.runtimeConfig.user_directory_search === false;
+        const query = (url.searchParams.get('q') ?? '').trim().toLowerCase();
+        const limit = Number(url.searchParams.get('limit') ?? 10);
+        if (!Number.isInteger(limit) || limit < 1 || limit > 20) {
+          return json(422, { detail: 'limit must be between 1 and 20' });
+        }
+        const candidates = isMultiuserCaller(faults)
+          ? Object.entries(MOCK_ACCOUNTS).filter(([, account]) => account.is_active)
+          : [];
+        const found = exactEmailOnly
+          ? candidates.filter(([, account]) => query !== '' && account.email.toLowerCase() === query)
+          : query.length < 2
+            ? []
+            : candidates.filter(([, account]) =>
+                [account.display_name, account.email].some((value) => value.toLowerCase().includes(query))
+              );
+        return json(200, {
+          exact_email_only: exactEmailOnly,
+          users: found.slice(0, limit).map(([userId]) => userRef(userId, true)),
         });
       }
 
@@ -1605,6 +1693,9 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
               return json(422, { detail: 'max_queue_history must be a non-negative integer or null' });
             }
           }
+          if ('user_directory_search' in body && typeof body.user_directory_search !== 'boolean') {
+            return json(422, { detail: 'user_directory_search must be a boolean' });
+          }
           if ('image_subfolder_strategy' in body) {
             if (!IMAGE_STORAGE_LAYOUTS.has(body.image_subfolder_strategy)) {
               return json(422, { detail: 'image_subfolder_strategy must be one of flat, date, type, hash' });
@@ -1617,6 +1708,9 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           }
           if ('max_queue_history' in body) {
             state.runtimeConfig.max_queue_history = body.max_queue_history;
+          }
+          if ('user_directory_search' in body) {
+            state.runtimeConfig.user_directory_search = body.user_directory_search;
           }
 
           return json(200, runtimeConfig());
@@ -2804,6 +2898,95 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
 
           return json(201, boardDto(state, board, faults));
         }
+      }
+
+      // Mirrors the members and transfer routes: the caller's role first, then the storage's refusals.
+      const sharingMatch = /^\/api\/v1\/boards\/([^/]+)\/(?:members(?:\/([^/]+))?|(transfer))$/.exec(path);
+      if (sharingMatch) {
+        const boardId = decodeURIComponent(sharingMatch[1]);
+        const userId = sharingMatch[2] === undefined ? null : decodeURIComponent(sharingMatch[2]);
+        const isTransfer = sharingMatch[3] !== undefined;
+        const board = state.boards.get(boardId);
+        if (!board) {
+          return json(404, { detail: 'Board not found' });
+        }
+        const members = state.boardMembers.get(boardId) ?? new Map();
+        // Leaving answers 204 for any existing board, member or not; an inbox never has members to remove.
+        if (method === 'DELETE' && userId === MOCK_USER_ID) {
+          members.delete(userId);
+          response.writeHead(204);
+          return response.end();
+        }
+        const access = boardAccessFor(state, faults, board, { ignoreInbox: true });
+        if (!access.readable) {
+          return json(...BOARD_UNREADABLE);
+        }
+        const ownerId = board.user_id ?? MOCK_USER_ID;
+        const canManage = access.allows('manage_members');
+        const isInbox = inboxProjectIdForBoard(state, boardId) !== null;
+        const inboxRefusal = [
+          409,
+          {
+            detail: {
+              code: 'board_is_inbox',
+              message: "This board is the project's inbox, which is shared with no one",
+            },
+          },
+        ];
+
+        if (method === 'GET' && userId === null && !isTransfer) {
+          return json(200, {
+            members: [...members].map(([memberId, member]) => memberDto(memberId, member, canManage)),
+            owner: accountFor(ownerId) ? userRef(ownerId, canManage) : null,
+          });
+        }
+        if (method === 'DELETE' && userId !== null) {
+          if (!canManage) {
+            return json(...BOARD_ACTION_FORBIDDEN);
+          }
+          members.delete(userId);
+          response.writeHead(204);
+          return response.end();
+        }
+
+        if (isTransfer ? method !== 'POST' : method !== 'PUT' || userId === null) {
+          return json(405, { detail: 'Method Not Allowed' });
+        }
+        const body = await readJsonBody(request);
+        const targetId = isTransfer ? body.user_id : userId;
+        // A transfer leaves the previous owner an editor; a member's role is the request's.
+        const role = isTransfer ? 'editor' : body.role;
+        if (!access.allows(isTransfer ? 'transfer' : 'manage_members')) {
+          return json(...BOARD_ACTION_FORBIDDEN);
+        }
+        if (!MEMBER_ROLES.has(role)) {
+          return json(422, { detail: 'role must be viewer, contributor or editor' });
+        }
+        if (isInbox) {
+          return json(...inboxRefusal);
+        }
+        const target = typeof targetId === 'string' ? accountFor(targetId) : undefined;
+        if (!target) {
+          return json(404, { detail: { code: 'user_not_found', message: 'User not found' } });
+        }
+        if (targetId === ownerId) {
+          return json(409, { detail: { code: 'member_is_owner', message: 'This account owns the board' } });
+        }
+        if (!target.is_active) {
+          return json(409, { detail: { code: 'user_inactive', message: 'This account is deactivated' } });
+        }
+        if (!isTransfer) {
+          grantMember(state, boardId, targetId, role);
+          return json(200, memberDto(targetId, state.boardMembers.get(boardId).get(targetId), canManage));
+        }
+        // The board leaves its project for the new owner's Library.
+        members.delete(targetId);
+        state.boardMembers.set(boardId, members);
+        grantMember(state, boardId, ownerId, role);
+        board.user_id = targetId;
+        board.project_id = null;
+        board.updated_at = timestamp(state);
+        return json(200, boardDto(state, board, faults));
       }
 
       const boardMatch = /^\/api\/v1\/boards\/([^/]+)$/.exec(path);

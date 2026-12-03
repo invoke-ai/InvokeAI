@@ -29,6 +29,7 @@ import {
   patchWorkbenchPreferences,
   useWorkbenchPreferenceSelector,
 } from './store';
+import { UserDirectorySearchSettings } from './UserDirectorySearchSettings';
 
 const THEME_GRID_COLUMNS = { base: 2, md: 3 };
 const DEVELOPER_GRID_COLUMNS = { base: 1, md: 2 };
@@ -282,6 +283,9 @@ const CustomSettingField = ({ field, onReveal }: SettingFieldProps) => {
       break;
     case 'maxQueueHistory':
       editor = <MaxQueueHistorySettings />;
+      break;
+    case 'userDirectorySearch':
+      editor = <UserDirectorySearchSettings />;
       break;
     case 'hotkeys':
       // The hotkey editor owns its heading and fills the dialog's allocated height.

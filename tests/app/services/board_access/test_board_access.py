@@ -27,6 +27,7 @@ from invokeai.app.services.shared.database.schema.images import images
 from invokeai.app.services.shared.database.schema.projects import projects
 from invokeai.app.services.shared.database.schema.users import users
 from invokeai.app.services.shared.pagination import SQLiteDirection
+from tests.fixtures.board_actors import AS_ADMIN
 
 OWNER, OTHER = "owner", "other"
 
@@ -85,7 +86,7 @@ def _grant(database: Database, board_id: str, role: BoardRole) -> None:
 
 
 def _set_general_access(invoker: Invoker, board_id: str, general_access: GeneralAccess) -> None:
-    invoker.services.board_records.update(board_id, BoardChanges(general_access=general_access))
+    invoker.services.board_records.update(board_id, BoardChanges(general_access=general_access), AS_ADMIN)
 
 
 @pytest.mark.parametrize(

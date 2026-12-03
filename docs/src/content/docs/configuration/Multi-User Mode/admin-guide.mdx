@@ -1,7 +1,7 @@
 ---
 title: Multi-User Administrator Guide
 description: Set up the first administrator, manage accounts, and keep a shared InvokeAI server safe.
-lastUpdated: 2026-11-20
+lastUpdated: 2026-11-30
 sidebar:
   order: 4
 ---
@@ -21,7 +21,7 @@ There are two roles. Any number of accounts can be administrators.
 | Manage accounts (Launchpad **Users**) | Yes | No |
 | Server settings and maintenance (**Settings → Server**, database and gallery maintenance) | Yes | No |
 | Queue | Sees every item in full, cancels anyone's, pauses and resumes the queue | Sees their own items in full and other users' with details hidden; cancels only their own |
-| Boards | Opens and manages every user's boards | Their own, and boards others share with them |
+| Boards | Opens and manages every user's boards, including who has access and who owns them | Their own, and boards others share with them |
 | Library workflows | Sees every user's workflows | Their own and public ones |
 
 Roles are read from the database on every request, so promoting or demoting someone takes effect on their next action. See [When changes take effect](#when-changes-take-effect).
@@ -162,7 +162,7 @@ The first v7 start converts board sharing and projects in place, and logs a warn
 - **A project id held by more than one account.** Project ids are now unique across accounts. The oldest project keeps its id; each other one gets a new id, and the log names the account's id and the new project id. The project's document, boards, media, queue items and the account's open projects follow it. A browser tab still open on that project knows it by its old id, so its unsynced edits come back as a project-deleted conflict: export them first if you want them, then reopen the project from the Launchpad.
 - **Boards in a project that no longer exists**, for example boards of an account deleted before the upgrade. They move out of the project, and the log says how many.
 
-Board visibility becomes general access: private boards become **Restricted**, shared boards **Everyone can view**, and public boards **Everyone can contribute**, so every user can add media to them and remove only what they added. Any per-person shares stored in the old `shared_boards` table become **Viewer** roles for those people, and the boards appear under their **Shared with me**. The interface cannot list or remove these per-person roles; changing the board's general access does not remove them either. Administrators find boards that other users have not opened to them under **Other users' boards** in the Gallery, and can manage them from their menus as before, except that only a board's owner can move it between the Library and their projects.
+Board visibility becomes general access: private boards become **Restricted**, shared boards **Everyone can view**, and public boards **Everyone can contribute**, so every user can add media to them and remove only what they added. Any per-person shares stored in the old `shared_boards` table become **Viewer** roles for those people, and the boards appear under their **Shared with me**. They are listed under **People with access** in the board's **Share…** dialog, where the owner or an administrator can change or remove them; changing the board's general access does not remove them. Administrators find boards that other users have not opened to them under **Other users' boards** in the Gallery, and can manage them from their menus as before, except that only a board's owner can move it between the Library and their projects.
 
 ## Manage users
 
@@ -291,10 +291,10 @@ Two accounts are protected everywhere: you cannot delete, deactivate or demote t
 
 **Kept, without an owner:** the user's boards (moved out of their projects), images, videos, Library workflows, queue items and style presets. Boards keep their general access, so a board open to everyone stays open; the rest of the media is visible only to administrators. The files stay in `outputs/`.
 
-To keep someone's work, move it or share it before you delete them. To remove it, delete it from the Gallery first. To only block access, deactivate the account instead.
+To keep someone's work, transfer their boards to another person or share them before you delete them. To remove it, delete it from the Gallery first. To only block access, deactivate the account instead.
 :::
 
-When someone leaves, deactivate their account first, hand over anything others need, and delete it later, or never: a deactivated account keeps everything and cannot sign in.
+When someone leaves, deactivate their account first, hand over anything others need, and delete it later, or never: a deactivated account keeps everything and cannot sign in. To hand over a board, open **Share…** from its menu in the Gallery and choose **Transfer ownership…**. The new owner gets the board in their Library; images and videos on it keep their owners.
 
 Images left behind can be reviewed and deleted from the Gallery. To clean up image files and records that no longer match, see [Gallery maintenance](/users-guide/gallery/image-storage-maintenance/#gallery-maintenance).
 
@@ -317,7 +317,7 @@ Turns between users apply only in multi-user mode. In single-user mode jobs run 
 
 As an administrator, the queue shows everyone's jobs in full, and each item's details name the user who queued it. You can cancel or clear anyone's jobs and pause or resume the queue. There is no filter by user.
 
-Under **Settings → Server**, administrators can also choose **Generation devices** and the **Queue history** limit (finished items kept at startup; blank keeps all, `0` keeps none). Both take effect after a restart.
+Under **Settings → Server**, administrators can also choose **Generation devices** and the **Queue history** limit (finished items kept at startup; blank keeps all, `0` keeps none). Both take effect after a restart. **People search** is there too; see [People search](#people-search).
 
 ## Security
 
@@ -326,6 +326,7 @@ Under **Settings → Server**, administrators can also choose **Generation devic
 | [Passwords](#passwords) | Turn on `strict_password_checking` to require strong passwords. |
 | [Sessions](#sessions) | A sign-in lasts 24 hours after the last change, or a week. Changing a password ends the account's other sessions. |
 | [Signing key](#signing-key) | Anyone with a copy of the database can sign in as any user. Protect backups. |
+| [People search](#people-search) | Signed-in users can find each other's names and email addresses when sharing a board. Turn it off to require the exact email. |
 | [Model downloads](#model-downloads) | The server refuses to download from private-network addresses. |
 | [Node filesystem access](#node-filesystem-access) | Nodes that read or write files stay inside directories you designate. **Prompts from File** is for administrators only. |
 | [HTTPS and internet access](#https-and-internet-access) | Use HTTPS beyond `localhost`. Prefer a VPN to exposing InvokeAI to the internet. |
@@ -384,6 +385,16 @@ To rotate the key, which signs everyone out:
 4. Start InvokeAI. Everyone signs in again.
 
 </Steps>
+
+### People search
+
+Users find the people they share a board with in the board's **Share…** dialog. By default, any signed-in user can search the active accounts by part of a display name or email, so everyone on the server can find every other user's name and email address.
+
+To stop that, turn off **People search** under **Settings → Server**; the switch applies at once. You can also set `user_directory_search: false` in `invokeai.yaml`, which takes effect at the next start. With search off, a person is found only by typing their exact email address, so users can share only with people whose address they already know. Typing an address still shows whether an account with that address exists.
+
+Either way, search never lists deactivated accounts or the person searching, and a deactivated account cannot be added to a board or made its owner. In a board's **People with access** list, only the board's owner and administrators see the members' email addresses; other people on the board see names.
+
+Administrators can open **Share…** on every board: add and remove people, change their roles and the board's general access, and transfer it to another person. A project's Inbox is the exception for everyone: it cannot be shared with people or transferred.
 
 ### Model downloads
 

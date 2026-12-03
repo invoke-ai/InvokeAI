@@ -42,6 +42,7 @@ from invokeai.app.services.shared.database.schema.image_index import image_embed
 from invokeai.app.services.users.users_common import UserCreateRequest
 from invokeai.app.services.video_records.video_records_default import VideoRecordStorage
 from invokeai.app.services.videos.videos_default import VideoService
+from tests.fixtures.board_actors import AS_ADMIN
 
 MODEL_ID = "test-model-hash"
 DIM = 4
@@ -2121,7 +2122,7 @@ def test_multiuser_video_on_a_shared_board_is_readable(multiuser, mock_invoker: 
 
     _seed_embedded_video(mock_invoker, "shared1.mp4", user_id=user1_id)
     board = mock_invoker.services.board_records.save("Shared", user1_id).board_id
-    mock_invoker.services.board_records.update(board, BoardChanges(board_visibility=BoardVisibility.Shared))
+    mock_invoker.services.board_records.update(board, BoardChanges(board_visibility=BoardVisibility.Shared), AS_ADMIN)
     mock_invoker.services.board_video_records.add_video_to_board(board, "shared1.mp4")
 
     response = client.get("/api/v1/image_map/search", params={"video_name": "shared1.mp4"}, headers=user2_headers)

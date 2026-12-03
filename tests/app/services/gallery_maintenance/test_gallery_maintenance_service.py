@@ -36,6 +36,7 @@ from invokeai.app.services.shared.database.schema.image_index import image_embed
 from invokeai.app.services.shared.database.schema.image_moves import image_subfolder_move_items
 from invokeai.app.services.video_records.video_records_default import VideoRecordStorage
 from invokeai.app.util import no_replace
+from tests.fixtures.board_actors import AS_ADMIN
 
 
 class _ImageMutationGate:
@@ -140,7 +141,7 @@ def test_remove_missing_archives_thumbnail_and_cascades_all_image_relations(main
     thumbnail_path.write_bytes(b"recoverable thumbnail")
 
     board = invoker.services.board_records.save("Archived board", "user-a")
-    invoker.services.board_records.update(board.board_id, BoardChanges(archived=True))
+    invoker.services.board_records.update(board.board_id, BoardChanges(archived=True), AS_ADMIN)
     invoker.services.board_image_records.add_image_to_board(board.board_id, "missing.png")
     invoker.services.board_image_records.add_image_to_board(board.board_id, "archived-board-kept.png")
     _embedding(invoker.services, "image", "missing.png", "model-a")

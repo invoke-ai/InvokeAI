@@ -28,6 +28,7 @@ describe('gallery realtime runtime', () => {
     }),
   };
   const invalidate = vi.fn();
+  const onBoardAccessChanged = vi.fn();
   let sessionUserId: string | null = 'alice';
   let visible = true;
   let visibilityHandler: (() => void) | null = null;
@@ -41,6 +42,7 @@ describe('gallery realtime runtime', () => {
       getSessionUserId,
       invalidate,
       isClientQueueItemOrigin: (origin) => origin === CLIENT_ORIGIN,
+      onBoardAccessChanged,
       onRevealRequest,
       isVisible: () => visible,
       onVisibilityChange: (handler) => {
@@ -80,6 +82,7 @@ describe('gallery realtime runtime', () => {
     backend.on.mockClear();
     backend.onConnectionChange.mockClear();
     invalidate.mockReset();
+    onBoardAccessChanged.mockReset();
     onRevealRequest.mockReset();
   });
 
@@ -94,7 +97,7 @@ describe('gallery realtime runtime', () => {
     handlers.get('image_uploaded')?.({ image_name: 'b.png' } as never);
     handlers.get('video_uploaded')?.({ video_name: 'c.mp4' } as never);
 
-    expect(backend.on).toHaveBeenCalledTimes(3);
+    expect(backend.on).toHaveBeenCalledTimes(4);
     expect(backend.onConnectionChange).toHaveBeenCalledTimes(1);
     expect(invalidate).not.toHaveBeenCalled();
 
@@ -108,6 +111,22 @@ describe('gallery realtime runtime', () => {
 
     expect(detachers.every((detach) => detach.mock.calls.length === 1)).toBe(true);
     expect(invalidate).toHaveBeenCalledTimes(1);
+  });
+
+  it("refetches that board's members at once and the boards with the next pass when its access changes", () => {
+    const runtime = createRuntime();
+
+    runtime.start();
+    handlers.get('board_access_changed')?.({ board_id: 'board-1', timestamp: 1 } as never);
+
+    expect(onBoardAccessChanged).toHaveBeenCalledExactlyOnceWith('board-1');
+    expect(invalidate).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(250);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+
+    runtime.dispose();
+    handlers.get('board_access_changed')?.({ board_id: 'board-2', timestamp: 2 } as never);
+    expect(onBoardAccessChanged).toHaveBeenCalledTimes(1);
   });
 
   it('holds passes a minimum interval apart under a stream of uploads and still runs a trailing pass', () => {

@@ -162,7 +162,7 @@ class GenerationDeviceOption(BaseModel):
 
 
 class UpdateAppGenerationSettingsRequest(BaseModel):
-    """Writable generation-related app settings."""
+    """Writable runtime app settings."""
 
     image_subfolder_strategy: IMAGE_SUBFOLDER_STRATEGY | None = Field(
         default=None,
@@ -177,6 +177,11 @@ class UpdateAppGenerationSettingsRequest(BaseModel):
     generation_devices: Union[Literal["auto"], list[str]] | None = Field(
         default=None,
         description="Devices to use for parallel generation. `auto` uses every available GPU; provide an explicit list (e.g. `[cuda:0, cuda:1]`) to use specific devices. Takes effect after restarting InvokeAI.",
+        json_schema_extra=_remove_nullable_default_from_schema,
+    )
+    user_directory_search: bool | None = Field(
+        default=None,
+        description="Let accounts find each other by part of a name or email; when false, only by exact email.",
         json_schema_extra=_remove_nullable_default_from_schema,
     )
 
@@ -205,6 +210,8 @@ class UpdateAppGenerationSettingsRequest(BaseModel):
             raise ValueError("image_subfolder_strategy may not be null")
         if "generation_devices" in self.model_fields_set and self.generation_devices is None:
             raise ValueError("generation_devices may not be null")
+        if "user_directory_search" in self.model_fields_set and self.user_directory_search is None:
+            raise ValueError("user_directory_search may not be null")
         return self
 
 

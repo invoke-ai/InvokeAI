@@ -91,7 +91,31 @@ export type GalleryBoardAction =
   | 'archive'
   | 'set_general_access'
   | 'move'
-  | 'delete';
+  | 'delete'
+  | 'manage_members'
+  | 'transfer';
+
+/** A role given to one person; the owner's is not one. */
+export type GalleryMemberRole = Exclude<GalleryBoardRole, 'owner'>;
+
+/** Another account as the server shows it to the caller; `email` only where the caller may see it. */
+export interface GalleryPerson {
+  userId: string;
+  displayName: string;
+  email: string | null;
+  isActive: boolean;
+}
+
+export interface GalleryBoardMember {
+  person: GalleryPerson;
+  role: GalleryMemberRole;
+}
+
+/** Who a board belongs to (null once that account is deleted) and whom it is shared with, earliest first. */
+export interface GalleryBoardMembers {
+  owner: GalleryPerson | null;
+  members: GalleryBoardMember[];
+}
 
 export interface GalleryBoardAccess {
   /** The caller's own role, for display; null when only admin rights give access. Gate on `actions`. */
