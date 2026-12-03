@@ -364,6 +364,7 @@ const SamSettingsGroup = ({ engine }: ToolFormProps) => {
                 : picked === 'segment-anything-2-large' || picked === 'segment-anything-huge'
                   ? picked
                   : null;
+              // Only prompt-mode picks are remembered: visual mode always uses the built-in models.
               if (model && operations.updateSelectObjectSession({ model }) === 'updated' && isPrompt) {
                 void patchWorkbenchPreferences({ selectObjectPromptModel: model });
               }

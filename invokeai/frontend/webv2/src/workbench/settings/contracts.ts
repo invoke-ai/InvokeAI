@@ -12,7 +12,7 @@ export type { ProjectSortId, ProjectsViewId } from '@workbench/launchpad/project
 
 export type { WorkbenchLanguage } from '@platform/i18n/languages';
 
-/** Select Object's prompt-mode model: a built-in Segment Anything model or an installed SAM 3 model as the graph carries it. */
+/** Mirrors `SamModel` (`Sam3ModelIdentifier`) in canvas-operations, which settings cannot import. Select Object's prompt-mode model: a built-in Segment Anything model or an installed SAM 3 model as the graph carries it. */
 export type SelectObjectPromptModelPreference =
   | 'segment-anything-2-large'
   | 'segment-anything-huge'

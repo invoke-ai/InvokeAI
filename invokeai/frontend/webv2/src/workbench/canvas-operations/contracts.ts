@@ -214,6 +214,8 @@ export interface CanvasSelectObjectCoordinatorDeps {
   defaultBirefnetModel?(): BirefnetModelIdentifier | null;
   /** The model prompt mode starts with or switches to: the remembered choice, if it is still available. */
   promptModel?(): SamModel;
+  /** The model itself while it is available, else the default one (a SAM 3 model that is no longer installed). */
+  availableModel?(model: SamModel): SamModel;
   /** Fires when the model library changes, so a session that found no BiRefNet model picks one up once it loads. */
   subscribeModels?(listener: () => void): () => void;
   prepareStart(layerId: string): SelectObjectStartContext;

@@ -242,6 +242,11 @@ export const createCanvasEngine = (options: CanvasEngineOptions): CanvasEngine =
     defaultBirefnetModel: () => pickDefaultBirefnetModel(getModelsSnapshot().models),
     subscribeModels,
     readAutoUpdatePreference: readSelectObjectAutoUpdate,
+    // Until the library has loaded nothing can be called uninstalled.
+    availableModel: (model) => {
+      const snapshot = getModelsSnapshot();
+      return snapshot.status === 'loaded' ? resolvePromptSamModel(model, snapshot.models) : model;
+    },
     promptModel: () =>
       resolvePromptSamModel(readSelectObjectPromptModel?.() ?? DEFAULT_SAM_MODEL, getModelsSnapshot().models),
     publishPreview: (preview) => host.publishSamPreview(preview),

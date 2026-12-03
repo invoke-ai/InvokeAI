@@ -125,6 +125,29 @@ describe('Select Object image processing', () => {
     expect(options.graph.nodes['sam-segment']).toMatchObject({ model, prompt: 'dog', type: 'sam3_segment' });
   });
 
+  it('reports a mask that matched nothing like any other result: no empty-result state exists, for SAM 1/2 or SAM 3', async () => {
+    // The graph's output is an image the size of the layer (fully transparent, or fully kept when inverted);
+    // the frontend has no way to tell, so a prompt that finds nothing yields a ready, blank preview.
+    const runGraph = vi.fn((_options: object) =>
+      Promise.resolve({ height: 12, imageName: 'blank.png', origin: 'test', width: 16 })
+    );
+    const source = { guard, height: 12, imageName: 'source.png', rect, width: 16 };
+    const sam3 = { base: 'any', hash: 'h3', key: 'sam3-1', name: 'SAM 3', type: 'sam3' as const };
+
+    for (const model of ['segment-anything-2-large', sam3] as const) {
+      await expect(
+        processSelectObjectSource({
+          applyPolygonRefinement: false,
+          input: { prompt: 'zebra', type: 'prompt' },
+          invert: true,
+          model,
+          runGraph,
+          source,
+        })
+      ).resolves.toMatchObject({ image: { imageName: 'blank.png' }, status: 'ready' });
+    }
+  });
+
   it('rejects automatic input without a model before any graph is built', async () => {
     const runGraph = vi.fn();
     await expect(

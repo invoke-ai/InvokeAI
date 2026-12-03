@@ -97,8 +97,19 @@ export const createSelectObjectOperationCoordinator = (
     }
   };
 
+  /** A SAM 3 model uninstalled mid-session drops to the default model; the remembered preference stays as it was. */
+  const dropUninstalledModel = (): void => {
+    const state = session?.getSnapshot();
+    const model = state && deps.availableModel ? deps.availableModel(state.model) : null;
+    if (state && model && !isSameSamModel(model, state.model)) {
+      session?.update({ model });
+      syncStore();
+    }
+  };
+
   const onModelsChanged = (): void => {
     fillDefaultBirefnetModel();
+    dropUninstalledModel();
     adoptRememberedPromptModel();
   };
 

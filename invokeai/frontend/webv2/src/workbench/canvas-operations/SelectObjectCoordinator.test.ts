@@ -26,7 +26,8 @@ const createCoordinator = (
   readAutoUpdatePreference: () => boolean,
   defaultBirefnetModel?: CanvasSelectObjectCoordinatorDeps['defaultBirefnetModel'],
   subscribeModels?: CanvasSelectObjectCoordinatorDeps['subscribeModels'],
-  promptModel?: CanvasSelectObjectCoordinatorDeps['promptModel']
+  promptModel?: CanvasSelectObjectCoordinatorDeps['promptModel'],
+  availableModel?: CanvasSelectObjectCoordinatorDeps['availableModel']
 ) => {
   const stores = createCanvasOperationStores();
   const deps: CanvasSelectObjectCoordinatorDeps = {
@@ -37,6 +38,7 @@ const createCoordinator = (
     commitMask: vi.fn(),
     controller: createCanvasOperationController({ isGuardCurrent: (candidate) => candidate === guard }),
     defaultBirefnetModel,
+    availableModel,
     promptModel,
     subscribeModels,
     decodePreview: vi.fn(),
@@ -191,6 +193,32 @@ describe('createSelectObjectOperationCoordinator', () => {
     notify();
     expect(picked.stores.samSession.get()?.model).toBe('segment-anything-huge');
     picked.coordinator.cancel();
+  });
+
+  it('drops a SAM 3 model uninstalled mid-session to SAM 2 and leaves a still-installed one alone', () => {
+    const sam3 = { base: 'any', hash: 'h3', key: 'sam3-1', name: 'SAM 3', type: 'sam3' as const };
+    let installed = true;
+    const listeners = new Set<() => void>();
+    const { coordinator, stores } = createCoordinator(
+      () => false,
+      undefined,
+      (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      () => (installed ? sam3 : 'segment-anything-2-large'),
+      (model) => (typeof model === 'object' && !installed ? 'segment-anything-2-large' : model)
+    );
+    coordinator.start(layer.id, 'prompt');
+    expect(stores.samSession.get()?.model).toEqual(sam3);
+
+    listeners.forEach((listener) => listener());
+    expect(stores.samSession.get()?.model).toEqual(sam3);
+
+    installed = false;
+    listeners.forEach((listener) => listener());
+    expect(stores.samSession.get()?.model).toBe('segment-anything-2-large');
+    coordinator.cancel();
   });
 
   it('starts on visual input, restores each input type across switches, and Reset empties both', () => {
