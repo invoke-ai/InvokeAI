@@ -178,6 +178,8 @@ export type GenerateReferenceImageConfig =
   /** For ai-toolkit edit LoRAs: up to three, in list order, never beside a style reference. */
   | { type: 'krea2_edit_reference_image'; image: GenerateReferenceImageAsset | null }
   | { type: 'qwen_image_2_1_reference_image'; image: GenerateReferenceImageAsset | null }
+  /** Wan 2.2 I2V-A14B's reference frame, VAE-encoded by `wan_ref_image_encoder`. One only. */
+  | { type: 'wan_reference_image'; image: GenerateReferenceImageAsset | null }
   | { type: 'external_reference_image'; image: GenerateReferenceImageAsset | null };
 
 export interface GenerateReferenceImage {

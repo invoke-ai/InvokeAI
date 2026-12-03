@@ -1264,8 +1264,9 @@ const getMetadataConcepts = (
   return { loras, skipped };
 };
 
-/** Legacy-UI Krea-2 generation graphs used a style reference without recording `ref_images`. */
-const LEGACY_UNRECORDED_REFERENCE_BASE = 'krea-2';
+/** Legacy-UI Krea-2 (style) and Wan I2V (reference frame) generation graphs used a reference without recording
+ * `ref_images`. webv2 always records the list for both, so only legacy records reach this. */
+const LEGACY_UNRECORDED_REFERENCE_BASES: ReadonlySet<string> = new Set(['krea-2', 'wan']);
 
 const boundReferenceEntries = (entries: unknown[]): unknown[] =>
   entries.length > 10000 ? [...entries.slice(0, 10000), null] : entries;
@@ -1842,7 +1843,7 @@ export const buildImageRecallSettings = ({
       isGenerationRecord(metadata) &&
       Number.parseInt(getString(metadata, 'app_version') ?? '', 10) >= 6 &&
       takesReferenceImages(values.model) &&
-      values.model.base !== LEGACY_UNRECORDED_REFERENCE_BASE
+      !LEGACY_UNRECORDED_REFERENCE_BASES.has(values.model.base)
         ? []
         : null);
     // Only the base decides; an encoder without a vision tower is flagged by validation, not recalled away.

@@ -513,7 +513,7 @@ export const isSupportedGenerateModel = <T extends { base: string; type: string 
   (model.type === 'main' && isSupportedGenerateBase(model.base)) ||
   (model.type === 'external_image_generator' && model.base === 'external');
 
-/** Wan I2V-A14B denoises only from a reference frame, which Generate has no input for. */
+/** Wan I2V-A14B denoises only from a reference frame (a `wan_reference_image`). */
 const needsReferenceFrame = (model: ModelConfig): boolean => model.base === 'wan' && model.variant === 'i2v_a14b';
 
 /** Unconditional Ideogram branches stay resolvable but unselectable; Wan's other expert can span the schedule. */
@@ -2306,6 +2306,10 @@ const getFamilyDefaultReferenceImageConfig = (
     return { image, type: 'qwen_image_2_1_reference_image' };
   }
 
+  if (modelBase === 'wan') {
+    return { image, type: 'wan_reference_image' };
+  }
+
   const adapterModel = findDefaultIpAdapter(models, modelBase);
 
   return {
@@ -2336,6 +2340,8 @@ const getReferenceImageConfigSupported = (
     case 'qwen_image_2_1_reference_image':
       // The encoder decides whether they run (see `isReferenceImageSupported`); the type fits the base alone.
       return model.type !== 'external_image_generator' && model.base === 'qwen-image-2-1';
+    case 'wan_reference_image':
+      return model.type !== 'external_image_generator' && needsReferenceFrame(model);
     case 'flux_kontext_reference_image':
       return (
         isFluxMainModel(model) &&
@@ -3468,13 +3474,18 @@ const getModelFamilyValidationIssues = (model: MainModelConfig, settings: Genera
     );
   }
 
-  // The I2V-A14B transformer needs a reference-frame condition, which the Generate graph has no input for.
-  if (needsReferenceFrame(model)) {
+  // The I2V-A14B transformer needs a reference-frame condition: `wan_denoise` rejects the graph without one. An
+  // enabled reference without an image is reported by the reference-image checks.
+  if (
+    needsReferenceFrame(model) &&
+    !settings.referenceImages.some(
+      (referenceImage) => referenceImage.isEnabled && referenceImage.config.type === 'wan_reference_image'
+    )
+  ) {
     issues.push(
       createUntranslatedGenerationIssue(
-        'Wan 2.2 I2V models need a reference frame. Pick a T2V or TI2V model, or use the Video panel or the ' +
-          'Image to Image - Wan 2.2 workflow.',
-        MODEL_TARGET
+        'Wan 2.2 I2V models need a reference frame. Add a reference image, or pick a T2V or TI2V model.',
+        REFERENCE_IMAGES_TARGET
       )
     );
   }

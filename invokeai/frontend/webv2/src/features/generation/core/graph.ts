@@ -2375,16 +2375,33 @@ const buildWanGraph = (
   addEdge(graph, negCond, 'conditioning', denoise, 'negative_conditioning');
   addEdge(graph, seed, 'value', denoise, 'seed');
   addEdge(graph, denoise, 'latents', output, 'latents');
+
+  // I2V-A14B denoises from a reference frame encoded at the denoise size; validation admits it on no other variant.
+  const [reference] = getEnabledReferenceImages(settings.referenceImages, 'wan_reference_image');
+  if (reference?.config.image) {
+    const refEncoder = addNode(graph, {
+      height: denoise.height,
+      id: 'ref_image_encoder',
+      image: toImageField(reference.config.image),
+      type: 'wan_ref_image_encoder',
+      width: denoise.width,
+    });
+    addEdge(graph, modelLoader, 'vae', refEncoder, 'vae');
+    addEdge(graph, refEncoder, 'ref_image', denoise, 'ref_image');
+  }
+
   addMetadata(graph, output, settings, model, 'wan_txt2img', projectSettings, {
     wan_guidance_scale_low_noise: settings.wanGuidanceScaleLowNoise ?? null,
   });
+  addReferenceImageMetadata(graph, settings);
 
   return {
     conditioning: null,
     denoise,
     denoiseSize: { height: denoise.height, width: denoise.width },
     graph,
-    latents: { encodeType: 'wan_i2l', vae: { field: 'vae', node: modelLoader } },
+    // The reference frame replaces canvas init latents for I2V, as in the legacy UI: no canvas img2img/inpaint.
+    latents: model.variant === 'i2v_a14b' ? null : { encodeType: 'wan_i2l', vae: { field: 'vae', node: modelLoader } },
     layoutPrompt: null,
   };
 };

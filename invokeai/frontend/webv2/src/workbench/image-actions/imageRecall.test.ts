@@ -1555,6 +1555,32 @@ describe('legacy records', () => {
       expect(result?.fields).toContain('referenceImages');
     });
 
+    it('keeps the current Wan I2V reference frame when a legacy Wan record omits it', () => {
+      // The legacy UI's Wan I2V graph used a reference frame but recorded no `ref_images`.
+      const wanI2v: MainModelConfig = {
+        base: 'wan',
+        key: 'wan-i2v',
+        name: 'Wan I2V',
+        type: 'main',
+        variant: 'i2v_a14b',
+      };
+      const frame = normalizeReferenceImages([
+        {
+          config: { image: { height: 512, image_name: 'frame.png', width: 512 }, type: 'wan_reference_image' },
+          id: 'frame',
+          isEnabled: true,
+        },
+      ]);
+      const result = recall(
+        { app_version: '6.12.0', generation_mode: 'wan_i2v', model: { key: wanI2v.key }, positive_prompt: 'legacy' },
+        { model: wanI2v, modelKey: wanI2v.key, referenceImages: frame },
+        [wanI2v]
+      );
+
+      expect(result?.values.referenceImages).toEqual(frame);
+      expect(result?.fields).not.toContain('referenceImages');
+    });
+
     it('leaves the current references when the recorded list cannot be read', () => {
       // v6.3–6.10 recorded Kontext references as a list nested inside `ref_images`.
       const nested = [[{ config: { image: { image_name: 'kontext.png' }, type: 'flux_kontext' }, id: 'kontext' }]];
