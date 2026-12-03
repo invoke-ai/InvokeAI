@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, create_autospec
 
 import pytest
 from fastapi import BackgroundTasks, status
@@ -14,12 +14,15 @@ from invokeai.app.api.routers._limits import MAX_IMAGE_BATCH_SIZE
 from invokeai.app.api_app import app
 from invokeai.app.invocations.fields import MetadataField
 from invokeai.app.services.auth.token_service import TokenData
+from invokeai.app.services.bulk_download.bulk_download_default import ORPHAN_AFTER_SECONDS
 from invokeai.app.services.image_files.image_files_common import ImageFileNotFoundException
 from invokeai.app.services.image_records.image_records_common import ImageNamesResult, ImageRecordNotFoundException
 from invokeai.app.services.images.images_common import ImageDTO
+from invokeai.app.services.images.images_default import ImageService
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.errors import LockTimeoutError
+from invokeai.app.services.shared.media_batch import MediaBatchOutcome
 from invokeai.app.services.shared.pagination import MAX_PAGE_SIZE, OffsetPaginatedResults
 
 
@@ -190,6 +193,7 @@ def test_get_bulk_download_image(tmp_path: Path, monkeypatch: Any, mock_invoker:
     mock_file.write_text("contents")
 
     monkeypatch.setattr(mock_invoker.services.bulk_download, "get_path", lambda x: str(mock_file))
+    mock_invoker.services.bulk_download.register("test.zip", "system")
     mock_deps = MockApiDependencies(mock_invoker)
     monkeypatch.setattr("invokeai.app.api.routers.images.ApiDependencies", mock_deps)
     monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", mock_deps)
@@ -205,19 +209,44 @@ def test_get_bulk_download_image(tmp_path: Path, monkeypatch: Any, mock_invoker:
     assert response.content == b"contents"
 
 
-def test_get_bulk_download_image_not_found(monkeypatch: Any, mock_invoker: Invoker, client: TestClient) -> None:
-    mock_deps = MockApiDependencies(mock_invoker)
-    monkeypatch.setattr("invokeai.app.api.routers.images.ApiDependencies", mock_deps)
-    monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", mock_deps)
+def test_get_unknown_bulk_download_is_gone(monkeypatch: Any, mock_invoker: Invoker, client: TestClient) -> None:
+    prepare_download_images_test(monkeypatch, mock_invoker)
 
-    def mock_add_task(*args, **kwargs):
-        return None
+    response = client.get("/api/v1/images/download/test.zip")
 
-    monkeypatch.setattr(BackgroundTasks, "add_task", mock_add_task)
+    assert response.status_code == 410
+
+
+def test_bulk_download_polled_right_after_request_is_not_ready(
+    monkeypatch: Any, mock_invoker: Invoker, client: TestClient
+) -> None:
+    # The job never runs here, as when the client polls before the background task starts.
+    prepare_download_images_test(monkeypatch, mock_invoker)
+    client.post("/api/v1/images/download", json={"image_names": ["test.png"]})
 
     response = client.get("/api/v1/images/download/test.zip")
 
     assert response.status_code == 404
+
+
+def test_polling_a_bulk_download_keeps_it_from_being_claimed(
+    monkeypatch: Any, mock_invoker: Invoker, client: TestClient
+) -> None:
+    now = [1000.0]
+    monkeypatch.setattr("invokeai.app.services.bulk_download.bulk_download_default.monotonic", lambda: now[0])
+    prepare_download_images_test(monkeypatch, mock_invoker)
+    client.post("/api/v1/images/download", json={"image_names": ["test.png"]})
+
+    claim = "/api/v1/images/download/claim"
+
+    now[0] += ORPHAN_AFTER_SECONDS + 1
+    assert client.post(claim).json() == {"bulk_download_item_names": []}  # never polled
+    assert client.get("/api/v1/images/download/test.zip").status_code == 404
+    assert client.post(claim).json() == {"bulk_download_item_names": []}
+
+    now[0] += ORPHAN_AFTER_SECONDS + 1
+    assert client.post(claim).json() == {"bulk_download_item_names": ["test.zip"]}
+    assert client.post(claim).json() == {"bulk_download_item_names": []}
 
 
 def prepare_created_range_test(monkeypatch: Any, mock_invoker: Invoker) -> tuple[MagicMock, MagicMock]:
@@ -337,6 +366,7 @@ def test_get_bulk_download_image_image_deleted_after_response(
     mock_file.write_text("contents")
 
     monkeypatch.setattr(mock_invoker.services.bulk_download, "get_path", lambda x: str(mock_file))
+    mock_invoker.services.bulk_download.register("test.zip", "system")
     mock_deps = MockApiDependencies(mock_invoker)
     monkeypatch.setattr("invokeai.app.api.routers.images.ApiDependencies", mock_deps)
     monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", mock_deps)
@@ -344,6 +374,25 @@ def test_get_bulk_download_image_image_deleted_after_response(
     client.get("/api/v1/images/download/test.zip")
 
     assert not (tmp_path / "test.zip").exists()
+
+
+def test_bulk_download_being_served_is_gone_and_unclaimable(
+    tmp_path: Path, monkeypatch: Any, mock_invoker: Invoker, client: TestClient
+) -> None:
+    now = [1000.0]
+    monkeypatch.setattr("invokeai.app.services.bulk_download.bulk_download_default.monotonic", lambda: now[0])
+    mock_file: Path = tmp_path / "test.zip"
+    mock_file.write_text("contents")
+    prepare_download_images_test(monkeypatch, mock_invoker)  # also holds back the delete-after-serve task
+    monkeypatch.setattr(mock_invoker.services.bulk_download, "get_path", lambda x: str(mock_file))
+    mock_invoker.services.bulk_download.register("test.zip", "system")
+
+    assert client.get("/api/v1/images/download/test.zip").status_code == 200
+
+    # The transfer may still be streaming past the lease: nobody may claim or fetch it again.
+    now[0] += ORPHAN_AFTER_SECONDS + 1
+    assert client.post("/api/v1/images/download/claim").json() == {"bulk_download_item_names": []}
+    assert client.get("/api/v1/images/download/test.zip").status_code == 410
 
 
 # ── Transactional single-image deletion (DELETE /api/v1/images/i/{image_name}) ──
@@ -535,9 +584,9 @@ def test_delete_image_db_failure_is_reported_and_restores_files(
 def prepare_image_batch_test(monkeypatch: Any, mock_invoker: Invoker) -> MagicMock:
     """Wires the image router to a MagicMock image service with maintenance inactive.
 
-    Returns the mock service so tests can script per-name update outcomes.
+    Returns the mock service so tests can script outcomes; it is autospecced, so calls must match real signatures.
     """
-    images_service = MagicMock()
+    images_service = create_autospec(ImageService, instance=True)
     monkeypatch.setattr(mock_invoker.services, "images", images_service)
     mock_invoker.services.image_moves = MagicMock()
     mock_invoker.services.image_moves.is_maintenance_active.return_value = False
@@ -565,204 +614,113 @@ def non_admin_user():
 
 
 @pytest.mark.parametrize(
-    ("route", "updated_key"),
-    [("star", "starred_images"), ("unstar", "unstarred_images")],
+    ("route", "updated_key", "starred"),
+    [("star", "starred_images", True), ("unstar", "unstarred_images", False)],
 )
-def test_star_unstar_reports_failures_and_keeps_partial_successes(
+def test_star_unstar_acts_only_on_authorized_names_and_maps_the_outcome(
     monkeypatch: Any,
     mock_invoker: Invoker,
     client: TestClient,
     non_admin_user: None,
     route: str,
     updated_key: str,
+    starred: bool,
 ) -> None:
-    """A foreign name is skipped, a storage failure is reported, and the rest still apply.
-
-    Both used to abort the whole batch on the first foreign name (discarding the images
-    that HAD been updated) and to silently swallow storage failures, so the client cached
-    a star that never reached the DB.
-    """
+    """A foreign name is dropped before the service sees it, as is one whose authorization cannot be decided, which
+    is reported failed; the service's outcome maps onto the response, and a vanished name lands in no list."""
     images_service = prepare_image_batch_test(monkeypatch, mock_invoker)
-    owners = {"ok.png": "request-user", "broken.png": "request-user", "foreign.png": "someone-else"}
-    monkeypatch.setattr(
-        mock_invoker.services.image_records, "get_user_id", MagicMock(side_effect=lambda name: owners.get(name))
+
+    def get_user_id(image_name: str) -> str:
+        if image_name == "undecided.png":
+            raise RuntimeError("database is locked")
+        return "someone-else" if image_name == "foreign.png" else "request-user"
+
+    monkeypatch.setattr(mock_invoker.services.image_records, "get_user_id", MagicMock(side_effect=get_user_id))
+    images_service.set_starred.return_value = MediaBatchOutcome(
+        done=["ok.png"], vanished=["vanished.png"], failed=["broken.png"], affected_boards=["board-1"]
     )
 
-    def update(image_name: str, changes: Any) -> MagicMock:
-        del changes
-        if image_name == "broken.png":
-            raise RuntimeError("storage is on fire")
-        dto = MagicMock()
-        dto.board_id = "board-1"
-        return dto
-
-    images_service.update.side_effect = update
-
-    response = client.post(f"/api/v1/images/{route}", json={"image_names": ["ok.png", "broken.png", "foreign.png"]})
+    response = client.post(
+        f"/api/v1/images/{route}",
+        json={"image_names": ["ok.png", "foreign.png", "undecided.png", "broken.png", "vanished.png", "ok.png"]},
+    )
 
     assert response.status_code == 200
-    body = response.json()
-    assert body[updated_key] == ["ok.png"]
-    # The genuine failure is reported; the foreign name is an intentional skip and must
-    # not be toasted as a failure.
-    assert body["failed_images"] == ["broken.png"]
-    assert body["affected_boards"] == ["board-1"]
+    images_service.set_starred.assert_called_once_with(["ok.png", "broken.png", "vanished.png"], starred=starred)
+    assert response.json() == {
+        updated_key: ["ok.png"],
+        "failed_images": ["broken.png", "undecided.png"],
+        "affected_boards": ["board-1"],
+    }
 
 
-@pytest.mark.parametrize(
-    ("route", "updated_key"),
-    [("star", "starred_images"), ("unstar", "unstarred_images")],
-)
-def test_star_unstar_skips_names_deleted_mid_batch(
-    monkeypatch: Any,
-    mock_invoker: Invoker,
-    client: TestClient,
-    route: str,
-    updated_key: str,
-) -> None:
-    """A name deleted by a concurrent session is a skip, not a storage failure.
-
-    Reported as an admin, because that is the only caller for which this is reachable: for
-    anyone else `get_user_id` returns None for a missing record and the ownership check
-    already answers 403. It is also the default single-user path, so this WAS the common
-    case -- the name landed in failed_images and toasted "1 image could not be updated"
-    for an image the user no longer had.
-    """
-    images_service = prepare_image_batch_test(monkeypatch, mock_invoker)
-
-    def update(image_name: str, changes: Any) -> MagicMock:
-        del changes
-        if image_name == "vanished.png":
-            raise ImageRecordNotFoundException
-        dto = MagicMock()
-        dto.board_id = "board-1"
-        return dto
-
-    images_service.update.side_effect = update
-
-    response = client.post(f"/api/v1/images/{route}", json={"image_names": ["ok.png", "vanished.png"]})
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body[updated_key] == ["ok.png"]
-    assert body["failed_images"] == []
-
-
-@pytest.mark.parametrize("raise_from", ["get_dto", "delete"])
-def test_delete_skips_names_deleted_mid_batch(
-    monkeypatch: Any, mock_invoker: Invoker, client: TestClient, raise_from: str
-) -> None:
-    """Same for /delete: the caller asked for the image to be gone, and it is.
-
-    Parametrized over both raise sites because the race window spans them: the loop reads the
-    DTO for its board id and only then deletes, and ImageService.delete re-reads the record, so
-    a name can vanish after the first read succeeds. The two sites answer differently on
-    purpose, and the difference is what this asserts — see the branch below.
-    """
-    images_service = prepare_image_batch_test(monkeypatch, mock_invoker)
-
-    def get_dto(image_name: str) -> MagicMock:
-        if image_name == "vanished.png" and raise_from == "get_dto":
-            raise ImageRecordNotFoundException
-        dto = MagicMock()
-        # Distinct boards on purpose: sharing one would let the surviving image supply the
-        # vanished one's board, and the assertion below could not tell whether it was reported.
-        dto.board_id = "board-2" if image_name == "vanished.png" else "board-1"
-        return dto
-
-    def delete(image_name: str) -> None:
-        if image_name == "vanished.png" and raise_from == "delete":
-            raise ImageRecordNotFoundException
-
-    images_service.get_dto.side_effect = get_dto
-    images_service.delete.side_effect = delete
-
-    response = client.post("/api/v1/images/delete", json={"image_names": ["ok.png", "vanished.png"]})
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["failed_images"] == []
-    if raise_from == "delete":
-        # Read a line earlier, so the record verifiably existed and a concurrent session removed
-        # it: the requested postcondition holds and must reach the client cleanup path as a
-        # confirmed deletion. Order is intentionally unspecified — the route accumulates a set.
-        assert set(body["deleted_images"]) == {"ok.png", "vanished.png"}
-        # Reported with its board. Every board-scoped tag getDeleteImagesTags publishes comes
-        # from affected_boards, and it ignores deleted_images by design, so dropping the board
-        # here leaves its counts stale while the name is reported gone.
-        assert set(body["affected_boards"]) == {"board-1", "board-2"}
-    else:
-        # The read itself failed, so nothing established the record ever existed. That matters
-        # because assert_image_owner returns immediately for an admin — the default single-user
-        # identity — without touching storage, so a name that never existed reaches this path.
-        # Reporting it deleted would answer for something the caller never had.
-        assert body["deleted_images"] == ["ok.png"]
-        assert set(body["affected_boards"]) == {"board-1"}
-
-
-def test_delete_does_not_report_a_name_that_never_existed(
-    monkeypatch: Any, mock_invoker: Invoker, client: TestClient
-) -> None:
-    """The admin path specifically: the ownership check is a no-op that proves nothing."""
-    images_service = prepare_image_batch_test(monkeypatch, mock_invoker)
-
-    def get_dto(image_name: str) -> MagicMock:
-        raise ImageRecordNotFoundException
-
-    images_service.get_dto.side_effect = get_dto
-
-    response = client.post("/api/v1/images/delete", json={"image_names": ["never-existed.png"]})
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["deleted_images"] == []
-    assert body["failed_images"] == []
-
-
-def test_delete_still_reports_a_genuine_storage_failure(
-    monkeypatch: Any, mock_invoker: Invoker, client: TestClient
-) -> None:
-    """The not-found skip must stay narrow -- a real deletion failure is still reported.
-
-    This is the half of the storage-error story the route owns. The other half is at the
-    storage layer: image_records.get() used to re-raise every sqlite3.Error as
-    ImageRecordNotFoundException, so a locked or corrupt database was indistinguishable from a
-    concurrent delete and the skip would have answered 200 with two empty lists and no toast at
-    all. See test_image_records_get_does_not_disguise_a_storage_error_as_not_found.
-    """
-    images_service = prepare_image_batch_test(monkeypatch, mock_invoker)
-    dto = MagicMock()
-    dto.board_id = "board-1"
-    images_service.get_dto.return_value = dto
-
-    def delete(image_name: str) -> None:
-        if image_name == "broken.png":
-            raise RuntimeError("storage is on fire")
-
-    images_service.delete.side_effect = delete
-
-    response = client.post("/api/v1/images/delete", json={"image_names": ["ok.png", "broken.png"]})
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["deleted_images"] == ["ok.png"]
-    assert body["failed_images"] == ["broken.png"]
-
-
-@pytest.mark.parametrize("route", ["star", "unstar"])
-def test_star_unstar_dedupes_repeated_names(
+@pytest.mark.parametrize("route", ["list", "uncategorized"])
+def test_delete_acts_only_on_authorized_names_and_maps_the_outcome(
     monkeypatch: Any, mock_invoker: Invoker, client: TestClient, non_admin_user: None, route: str
 ) -> None:
+    """Both delete batches drop a foreign name and report an undecidable one as failed, neither reaching the service;
+    the service's outcome maps onto the response, and a vanished name lands in no list."""
     images_service = prepare_image_batch_test(monkeypatch, mock_invoker)
-    monkeypatch.setattr(mock_invoker.services.image_records, "get_user_id", MagicMock(return_value="request-user"))
-    dto = MagicMock()
-    dto.board_id = "board-1"
-    images_service.update.return_value = dto
+    names = ["ok.png", "foreign.png", "undecided.png", "broken.png", "vanished.png"]
+    board_images = MagicMock()
+    board_images.get_all_board_image_names_for_board.return_value = names
+    monkeypatch.setattr(mock_invoker.services, "board_images", board_images)
 
-    response = client.post(f"/api/v1/images/{route}", json={"image_names": ["a.png", "a.png", "a.png"]})
+    def get_user_id(image_name: str) -> str:
+        if image_name == "undecided.png":
+            raise RuntimeError("database is locked")
+        return "someone-else" if image_name == "foreign.png" else "request-user"
+
+    monkeypatch.setattr(mock_invoker.services.image_records, "get_user_id", MagicMock(side_effect=get_user_id))
+    images_service.delete_many.return_value = MediaBatchOutcome(
+        done=["ok.png"], vanished=["vanished.png"], failed=["broken.png"], affected_boards=["board-1"]
+    )
+
+    if route == "list":
+        response = client.post("/api/v1/images/delete", json={"image_names": [*names, "ok.png"]})
+    else:
+        response = client.delete("/api/v1/images/uncategorized")
+        # Listed for the caller only: Delete allows a non-admin nothing else.
+        assert board_images.get_all_board_image_names_for_board.call_args.kwargs["user_id"] == "request-user"
 
     assert response.status_code == 200
-    assert images_service.update.call_count == 1
+    images_service.delete_many.assert_called_once_with(["ok.png", "broken.png", "vanished.png"])
+    assert response.json() == {
+        "deleted_images": ["ok.png"],
+        "failed_images": ["broken.png", "undecided.png"],
+        "affected_boards": ["board-1"],
+    }
+
+
+def test_uncategorized_delete_lists_every_account_for_an_admin(
+    monkeypatch: Any, mock_invoker: Invoker, client: TestClient
+) -> None:
+    images_service = prepare_image_batch_test(monkeypatch, mock_invoker)
+    board_images = MagicMock()
+    board_images.get_all_board_image_names_for_board.return_value = ["theirs.png"]
+    monkeypatch.setattr(mock_invoker.services, "board_images", board_images)
+    images_service.delete_many.return_value = MediaBatchOutcome(
+        done=["theirs.png"], vanished=[], failed=[], affected_boards=["none"]
+    )
+
+    response = client.delete("/api/v1/images/uncategorized")
+
+    assert response.status_code == 200
+    assert board_images.get_all_board_image_names_for_board.call_args.kwargs["user_id"] is None
+    images_service.delete_many.assert_called_once_with(["theirs.png"])
+
+
+@pytest.mark.parametrize("route", ["delete", "star", "unstar"])
+def test_batch_refuses_a_foreign_name_before_answering_maintenance(
+    monkeypatch: Any, mock_invoker: Invoker, client: TestClient, non_admin_user: None, route: str
+) -> None:
+    """During maintenance a batch still authorizes every name first, so a foreign one answers 403, not 409."""
+    prepare_image_maintenance_test(monkeypatch, mock_invoker)
+    monkeypatch.setattr(mock_invoker.services.image_records, "get_user_id", MagicMock(return_value="other-user"))
+
+    response = client.post(f"/api/v1/images/{route}", json={"image_names": ["test.png"]})
+
+    assert response.status_code == 403
 
 
 @pytest.mark.parametrize(
@@ -853,6 +811,7 @@ def test_every_image_names_body_is_bounded(client: TestClient) -> None:
         "/api/v1/images/copy",
         "/api/v1/images/delete",
         "/api/v1/images/download",
+        "/api/v1/images/gone",
         "/api/v1/images/images_by_names",
         "/api/v1/images/star",
         "/api/v1/images/unstar",
@@ -949,3 +908,23 @@ def test_image_workflow_file_missing_answers_404(monkeypatch: Any, mock_invoker:
     monkeypatch.setattr(mock_invoker.services.images, "get_workflow", MagicMock(side_effect=ImageFileNotFoundException))
 
     assert client.get("/api/v1/images/i/test.png/workflow").status_code == 404
+
+
+def test_gone_lists_only_positively_absent_names(monkeypatch: Any, mock_invoker: Invoker, client: TestClient) -> None:
+    """A storage error is "could not look", never "gone": it must not prune a client's references."""
+    prepare_image_batch_test(monkeypatch, mock_invoker)
+
+    def exists(image_name: str) -> bool:
+        if image_name == "unreadable.png":
+            raise LockTimeoutError("database is locked")
+        return image_name == "present.png"
+
+    monkeypatch.setattr(mock_invoker.services.image_records, "exists", MagicMock(side_effect=exists))
+
+    response = client.post(
+        "/api/v1/images/gone",
+        json={"image_names": ["present.png", "deleted.png", "unreadable.png", "deleted.png"]},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == ["deleted.png"]

@@ -1,7 +1,7 @@
 ---
 title: FLUX.3
 description: Generate and edit images with FLUX.3 Image Klein (step-distilled) and Klein Base, including editing with up to ten reference images, LoRAs, layout boxes from Canvas regional guidance and the GGUF, single-file and quantized builds.
-lastUpdated: 2026-11-06
+lastUpdated: 2026-11-15
 sidebar:
   order: 6
 ---
@@ -126,10 +126,9 @@ extra pass over the weights on every load.
   Diffusers-named file that is not a torchao export is not recognized.
 
 FP8 Storage does not apply to the int8 and nvfp4 builds: their quantized layers are smaller already, and the layers
-they keep in bf16 stay bf16. The Model Manager can still show the toggle as on for an nvfp4 build, because installing
-switches it on for any file holding fp8 numbers, and nvfp4's block scales are fp8. It has no effect there. Other
-quantized files, such as AWQ or bitsandbytes exports or nvfp4 files from other tools, are refused at install with a
-message saying why.
+they keep in bf16 stay bf16. The toggle still shows for these builds and may be on; it has no
+effect there. Other quantized files, such as AWQ or bitsandbytes exports or nvfp4 files from other tools, are refused
+at install with a message saying why.
 
 ## Reference images
 
@@ -152,8 +151,9 @@ are always encoded in 512 px tiles. Tiling keeps memory bounded but changes the 
 ## LoRAs
 
 FLUX.3 LoRAs install like any other and appear under **Concepts** in the Generate panel. Install the LoRA's
-`.safetensors` file, for example by pasting its download URL into the Model Manager, or a Diffusers LoRA folder
-(`pytorch_lora_weights.safetensors`). A LoRA may name the transformer's layers in either of two ways:
+`.safetensors` file, for example by pasting its download URL into the Model Manager, or a
+[Diffusers LoRA folder](/users-guide/models/model-format-support/#loras-and-adapters). A LoRA may name the
+transformer's layers in either of two ways:
 
 - diffusers' module names: under `transformer.`, as diffusers' and SimpleTuner's trainers save a pipeline's LoRA;
   without a prefix, as diffusers saves the transformer's own adapter (`save_lora_adapter`) and PEFT a model's state

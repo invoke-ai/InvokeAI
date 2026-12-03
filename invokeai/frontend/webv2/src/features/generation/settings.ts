@@ -54,7 +54,11 @@ export {
   coerceSchedulerForGraph,
   createReferenceImageId,
   getCompatibleReferenceImages,
+  getComponentSlotsSuppliedByRecord,
+  getSourceSuppliableSlots,
   getDefaultGenerateSettings,
+  getDenoisingStartClipping,
+  type StepClipping,
   addReferenceImages,
   getDefaultComponentSlotPolicies,
   isDefaultVaeLoaded,
@@ -68,6 +72,7 @@ export {
   getGenerateInvocationIssues,
   getGenerationModelAvailabilityReasons,
   getGenerationUiPolicy,
+  getNegativePromptUsage,
   getPromptHistoryRecallPatch,
   getReferenceImageRoom,
   getSchedulerOptions,
@@ -96,7 +101,7 @@ export {
   type GenerationIssue,
   type GenerationIssueFix,
 } from './core/generationIssues';
-export { DEFAULT_COMPONENT_SLOTS, type DefaultComponentSlot } from './core/componentDefaults';
+export { DEFAULT_COMPONENT_SLOTS, type DefaultComponentSlot, getComponentSlot } from './core/componentSlots';
 export {
   describeExternalCanvasRefusal,
   GEMINI_TEMPERATURE_MAX,
@@ -126,6 +131,7 @@ export {
   isFlux2Qwen3EncoderForModel,
   isMossImageQwen35Encoder,
   isQwen3Vl4bEncoder,
+  isSelfContainedSDNQFlux1Pipeline,
   isVaeAcceptedByBase,
   isVaeCompatibleWithGenerateModel,
   isZImageQwen3Encoder,

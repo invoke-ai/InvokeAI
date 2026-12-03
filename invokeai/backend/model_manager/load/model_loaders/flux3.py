@@ -15,6 +15,7 @@ also takes the published quantized builds: BFL's per-row scaled fp8 (`variants/f
 key names. The file says which it is.
 """
 
+import dataclasses
 from collections.abc import Callable, Mapping
 from logging import Logger
 from pathlib import Path
@@ -46,35 +47,19 @@ from invokeai.backend.model_manager.util.qwen3_vl import drop_qwen3vl_visual_tow
 from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
 from invokeai.backend.quantization.fp8_scaled import (
     COMFY_QUANT_SUFFIX,
-    Fp8ScaledLayer,
-    attach_fp8_scales,
-    cast_state_dict,
-    clone_unreplaced_tensors,
     count_fp8_weights,
-    dequantize_fp8_scaled,
-    extract_comfy_quant_hints,
-    extract_fp8_scaled_layers,
+    load_safetensors_checkpoint,
     read_safetensors_metadata,
-    split_fp8_scaled_layers,
     translate_torchao_fp8_layers,
-    warn_on_unattached_scales,
 )
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_at_load
 from invokeai.backend.quantization.int8_convrot import (
-    drop_unconsumed_quantization_sidecars,
-    extract_int8_convrot_markers,
-    install_int8_convrot_layers,
     parse_comfy_quant_marker,
 )
 from invokeai.backend.quantization.int8_matmul import is_int8_compute_enabled
-from invokeai.backend.quantization.load_plan import reserve_for_load
-from invokeai.backend.quantization.nvfp4 import (
-    install_nvfp4_layers,
-    is_modelopt_nvfp4,
-    pop_nvfp4_layers,
-    relayout_modelopt_nvfp4_payloads,
-)
+from invokeai.backend.quantization.nvfp4 import NVFP4Payload, is_modelopt_nvfp4
+from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
@@ -108,6 +93,26 @@ def _reserve_nothing(_bytes: int) -> None:
     """The reservation of a load that happens outside the RAM cache."""
 
 
+def _flux3_conversion(*, native: bool, modelopt: bool) -> KeyConversion:
+    """Black Forest Labs' names to diffusers', carrying the side channel; a file already in diffusers' names (the
+    torchao build) is left alone, since its rows are in diffusers' order and the conversion would act on names it does
+    not have. The packed nvfp4 layers are always re-keyed, and a ModelOpt export's marked as such once they are in their
+    final rows."""
+
+    def payloads(popped: dict[str, NVFP4Payload]) -> dict[str, NVFP4Payload]:
+        converted = convert_flux3_nvfp4_payloads(popped)
+        if not modelopt:
+            return converted
+        # Marked once in their final rows; the install re-lays each out, after the reservation that counts the copy.
+        return {path: dataclasses.replace(payload, modelopt_layout=True) for path, payload in converted.items()}
+
+    return KeyConversion(
+        state_dict=convert_flux3_native_to_diffusers if native else (lambda sd: sd),
+        layers=convert_flux3_layer_entries if native else dict,
+        payloads=payloads,
+    )
+
+
 def flux3_transformer_from_single_file(
     sd: dict,
     dtype: torch.dtype,
@@ -134,8 +139,11 @@ def flux3_transformer_from_single_file(
     (`flux3/checkpoint_quantization.py`).
     """
     log = logger or _logger
-    make_room = reserve or _reserve_nothing
-    sd = CheckpointPrefix.detect(sd).strip(sd)
+    stripped = CheckpointPrefix.detect(sd).strip(sd)
+    if stripped is not sd:
+        # The caller still holds `sd`; emptied, it cannot keep the sources alive through the cast.
+        sd.clear()
+    sd = stripped
     header_layers = flux3_header_layers(metadata, sd)
     markers = {
         key[: -len(COMFY_QUANT_SUFFIX)]: parse_comfy_quant_marker(value)
@@ -145,77 +153,51 @@ def flux3_transformer_from_single_file(
     reject_unloadable_quantization(sd, header_layers, markers)
     # unsloth's torchao FP8 build, renamed to the scaled-fp8 form everything below reads.
     translate_torchao_fp8_layers(sd)
-    # BFL's nvfp4 build: its layers are named in `header_layers` now and re-laid out once room is reserved for them.
-    modelopt = is_modelopt_nvfp4(metadata, sd)
 
     # Shaped before the nvfp4 layers leave the state dict: `mlp_in`, whose rows give the feedforward width, is one.
     model = _build_transformer(sd)
-    nvfp4_payloads = convert_flux3_nvfp4_payloads(pop_nvfp4_layers(sd, header_layers))
-    # Before the fp8 hints, which take every `.comfy_quant` marker out of the state dict, the int8 ones included.
-    int8_markers = extract_int8_convrot_markers(sd)
-    layer_hints: dict[str, Any] = {}
-    if int8_markers:
-        sd = drop_unconsumed_quantization_sidecars(sd)
-    else:
-        layer_hints = {**extract_comfy_quant_hints(sd), **header_layers}
-    if not is_flux3_diffusers_layout(sd):
-        # A file in diffusers' names (the torchao build) is left alone: its rows are in diffusers' order, and the
-        # native conversion would act on names it does not have.
-        sd = convert_flux3_native_to_diffusers(sd)
-        int8_markers = convert_flux3_layer_entries(int8_markers)
-        layer_hints = convert_flux3_layer_entries(layer_hints)
+    checkpoint = SingleFileCheckpoint.recover(
+        sd,
+        what="FLUX.3",
+        header_layers=header_layers,
+        int8_in_header=False,
+        int8=True,
+        accept_int4=False,
+        nvfp4=True,
+        scaled_fp8=True,
+        convert=_flux3_conversion(native=not is_flux3_diffusers_layout(sd), modelopt=is_modelopt_nvfp4(metadata, sd)),
+    )
 
-    skip_patterns = _model_declared_skip_patterns(model)
-    fp8_layers: dict[str, Fp8ScaledLayer] = {}
-    if int8_markers:
-        # No int8 build carries nvfp4 or scaled fp8 layers beside them; `reject_unloadable_quantization` refused that.
-        int8_layers = install_int8_convrot_layers(
-            model, sd, int8_markers, dtype, architecture="FLUX.3", reserve=make_room, skip_patterns=skip_patterns
+    def load(state_dict: dict[str, Any]) -> None:
+        load_state_dict_ignoring_extras(
+            model, state_dict, source="FLUX.3 single-file checkpoint", assign=True, allow_missing=True
         )
+        reject_incomplete_load(model, what="FLUX.3 single-file checkpoint")
+
+    installed = checkpoint.install(
+        model,
+        dtype,
+        keep_fp8=keep_fp8,
+        reserve=reserve or _reserve_nothing,
+        load=load,
+        logger=log,
+        skip_patterns=_model_declared_skip_patterns(model),
+    )
+    if installed.int8_marked:
         how = (
             "multiplied in int8 where int8 Compute's kernels cover them, dequantized per forward elsewhere"
             if is_int8_compute_enabled()
             else "dequantized per forward"
         )
-        log.info(f"FLUX.3: kept {len(int8_layers)} of {len(int8_markers)} layer(s) in int8 (int8_tensorwise, {how}).")
-    else:
-        fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
-        reserve_for_load(
-            make_room,
-            sd,
-            dtype,
-            keep_fp8=keep_fp8,
-            model=model,
-            skip_patterns=skip_patterns,
-            fp8_layers=fp8_layers,
-            nvfp4_payloads=nvfp4_payloads,
+        log.info(
+            f"FLUX.3: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 "
+            f"(int8_tensorwise, {how})."
         )
-        mapped = dict(sd) if fp8_layers and not keep_fp8 else None
-        if fp8_layers and not keep_fp8:
-            # Kept, they would be dequantized on every forward to save memory nobody asked to save.
-            dequantize_fp8_scaled(sd, fp8_layers, dtype)
-            fp8_layers = {}
-        # The scaled layers the cast would widen are folded with their scale first: `norm_out.linear`, and any
-        # layer whose scale `scaled_mm` cannot apply.
-        fp8_layers = split_fp8_scaled_layers(sd, fp8_layers, dtype, model=model, skip_patterns=skip_patterns)
-        cast_state_dict(sd, dtype, keep_fp8=keep_fp8, model=model, skip_patterns=skip_patterns)
-        if mapped is not None:
-            # Tensors the fold and cast left as they were are slices of the file mapping and would pin it, uncounted.
-            # Only on this path: kept fp8 codes stay mapped, as copying them would defeat the keep.
-            clone_unreplaced_tensors(sd, mapped)
-            mapped.clear()
-        if nvfp4_payloads:
-            if modelopt:
-                # After the reservation: the copies it makes are what the reservation counts for the packed layers.
-                relayout_modelopt_nvfp4_payloads(nvfp4_payloads)
-            packed = install_nvfp4_layers(model, sd, nvfp4_payloads, dtype, skip_patterns)
-            log.info(f"FLUX.3: kept {packed} of {len(nvfp4_payloads)} nvfp4 layer(s) packed (dequantized per forward).")
-
-    load_state_dict_ignoring_extras(model, sd, source="FLUX.3 single-file checkpoint", assign=True, allow_missing=True)
-    reject_incomplete_load(model, what="FLUX.3 single-file checkpoint")
-    sd.clear()
-    if fp8_layers:
-        warn_on_unattached_scales(log, "FLUX.3", attach_fp8_scales(model, fp8_layers), fp8_layers)
+    if installed.nvfp4_marked:
+        log.info(
+            f"FLUX.3: kept {installed.nvfp4_packed} of {installed.nvfp4_marked} nvfp4 layer(s) packed "
+            "(dequantized per forward)."
+        )
     _keep_qk_norms_in_fp32(model)
     return model
 
@@ -223,6 +205,15 @@ def flux3_transformer_from_single_file(
 @ModelLoaderRegistry.register(base=BaseModelType.Flux3, type=ModelType.Main, format=ModelFormat.Diffusers)
 class Flux3DiffusersModel(ModelLoader):
     """Loads the submodels of a FLUX.3 Diffusers folder."""
+
+    _bfloat16_safe = True
+
+    def _select_model_dtype(
+        self, config: AnyModelConfig, submodel_type: Optional[SubModelType], device: torch.device
+    ) -> torch.dtype:
+        if submodel_type is SubModelType.VAE:
+            return TorchDevice.dtype_avoiding_float16(self._torch_dtype, device)
+        return super()._select_model_dtype(config, submodel_type, device)
 
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
@@ -240,7 +231,7 @@ class Flux3DiffusersModel(ModelLoader):
             raise ValueError("A submodel type must be provided when loading a FLUX.3 Diffusers model.")
 
         model_path = Path(config.path)
-        dtype = TorchDevice.choose_bfloat16_safe_dtype(TorchDevice.choose_torch_device())
+        dtype = self._decision(config, submodel_type).dtype
 
         match submodel_type:
             case SubModelType.Transformer:
@@ -253,9 +244,7 @@ class Flux3DiffusersModel(ModelLoader):
             case SubModelType.VAE:
                 from diffusers import AutoencoderKLFlux2
 
-                return AutoencoderKLFlux2.from_pretrained(
-                    model_path / "vae", torch_dtype=self._torch_dtype_avoiding_float16(), local_files_only=True
-                )
+                return AutoencoderKLFlux2.from_pretrained(model_path / "vae", torch_dtype=dtype, local_files_only=True)
             case SubModelType.TextEncoder:
                 encoder_path = model_path / "text_encoder"
                 encoder_config = normalize_qwen3vl_rope_config(
@@ -284,22 +273,23 @@ class Flux3CheckpointModel(ModelLoader):
     """Loads a FLUX.3 transformer from a single file: bf16 (BFL `model.safetensors`, or its ComfyUI repackage), or one
     of the quantized builds `flux3_transformer_from_single_file` reads."""
 
+    _bfloat16_safe = True
+    _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
+
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
         if not isinstance(config, Main_Checkpoint_Flux3_Config):
             raise ValueError(f"Unexpected config type {type(config).__name__} for the FLUX.3 single-file loader.")
         if submodel_type is not SubModelType.Transformer:
             raise ValueError("A single-file FLUX.3 model holds only the transformer.")
 
-        from safetensors.torch import load_file
-
         model_path = Path(config.path)
-        model_dtype = TorchDevice.choose_bfloat16_safe_dtype(TorchDevice.choose_torch_device())
+        decision = self._decision(config, SubModelType.Transformer)
         model = flux3_transformer_from_single_file(
-            load_file(model_path),
-            model_dtype,
+            load_safetensors_checkpoint(model_path),
+            decision.dtype,
             self._ram_cache.make_room,
             metadata=read_safetensors_metadata(model_path, self._logger),
-            keep_fp8=self._keep_fp8_weights(config, SubModelType.Transformer),
+            keep_fp8=decision.keep_checkpoint_fp8,
             logger=self._logger,
         )
         if any(isinstance(module, DequantizingLinear) for module in model.modules()):
@@ -323,13 +313,19 @@ class Flux3CheckpointModel(ModelLoader):
 class Flux3GGUFCheckpointModel(ModelLoader):
     """Loads a GGUF-quantized FLUX.3 transformer; the GGML tensors stay packed and dequantize per forward."""
 
+    _bfloat16_safe = True
+
+    def _cache_key_variant(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> str:
+        # Packed GGUF weights also carry a compute dtype; only matching devices can share their CPU copy.
+        return str(self._decision(config, submodel_type).dtype).removeprefix("torch.")
+
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
         if not isinstance(config, Main_GGUF_Flux3_Config):
             raise ValueError(f"Unexpected config type {type(config).__name__} for the FLUX.3 GGUF loader.")
         if submodel_type is not SubModelType.Transformer:
             raise ValueError("A GGUF FLUX.3 model holds only the transformer.")
 
-        compute_dtype = TorchDevice.choose_bfloat16_safe_dtype(TorchDevice.choose_torch_device())
+        compute_dtype = self._decision(config, SubModelType.Transformer).dtype
         sd = gguf_sd_loader(Path(config.path), compute_dtype=compute_dtype)
         sd = CheckpointPrefix.detect(sd).strip(sd)
 

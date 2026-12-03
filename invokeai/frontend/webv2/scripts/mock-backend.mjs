@@ -328,6 +328,7 @@ const STARTER_MODEL = {
   is_installed: false,
   name: 'Fixture Starter',
   source: 'https://example.invalid/fixture-starter.safetensors',
+  source_urls: ['https://example.invalid/models/fixture-starter'],
   type: 'main',
 };
 
@@ -347,7 +348,17 @@ const STARTER_MODELS_RESPONSE = {
   starter_bundles: {
     'sd-1': { models: [STARTER_MODEL], name: 'Stable Diffusion 1.5' },
     sdxl: {
-      models: [{ ...STARTER_MODEL, base: 'sdxl', name: 'Fixture Starter XL' }],
+      models: [
+        {
+          ...STARTER_MODEL,
+          base: 'sdxl',
+          name: 'Fixture Starter XL',
+          source_urls: [
+            'https://example.invalid/models/fixture-starter-xl',
+            'https://example.invalid/models/fixture-starter-xl-quantized',
+          ],
+        },
+      ],
       name: 'SDXL',
     },
   },
@@ -434,6 +445,8 @@ const createState = (profile, clock) => {
     ]),
     externalProviders: createExternalProviderConfigs(fixture.models),
     images: new Map(fixture.images.map((image) => [image.image_name, clone(image)])),
+    /** The generation metadata `GET /images/i/{name}/metadata` serves per image name; only `POST /__image-metadata` seeds entries. */
+    imageMetadata: new Map(),
     imageStorage: createImageStorage(),
     models,
     modelProbes: new Map(),
@@ -1347,6 +1360,19 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         return json(200, { keys: entries.map(({ record }) => record.key), ok: true });
       }
 
+      if (method === 'POST' && path === '/__image-metadata') {
+        // Test seam: the generation metadata an image's record serves, which the fixtures leave empty.
+        const body = await readJsonBody(request);
+        if (!state.images.has(body.image_name)) {
+          return json(404, { detail: 'Image not found' });
+        }
+        if (!body.metadata || typeof body.metadata !== 'object' || Array.isArray(body.metadata)) {
+          return json(400, { detail: 'metadata must be an object' });
+        }
+        state.imageMetadata.set(body.image_name, clone(body.metadata));
+        return json(200, { ok: true });
+      }
+
       if (path === '/__faults') {
         if (method === 'POST') {
           const body = await readJsonBody(request);
@@ -1451,6 +1477,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
       if (method === 'GET' && path === '/api/v1/auth/status') {
         return json(200, {
           admin_email: null,
+          has_single_user_work: false,
           multiuser_enabled: isMultiuserCaller(faults),
           setup_required: false,
           strict_password_checking: false,
@@ -2193,19 +2220,52 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
               )
           );
         }
+        if (action === 'active_ids' && method === 'GET') {
+          // Match the production status-indexed active-id read, within the requested origin scope.
+          const idsForStatus = (status) =>
+            scopedItems
+              .filter((item) => item.status === status)
+              .map((item) => item.item_id)
+              .sort((left, right) => right - left);
+          const isScoped = url.searchParams.has('origin_prefix');
+          const executingRoots = new Set(
+            isScoped
+              ? scopedItems
+                  .filter((item) => item.status === 'in_progress')
+                  .map((item) => item.root_item_id ?? item.item_id)
+              : []
+          );
+          const waitingIds = idsForStatus('waiting');
+          const requiredWaitingIds = waitingIds.filter((id) => executingRoots.has(id));
+          const ordinaryWaitingIds = waitingIds
+            .filter((id) => !executingRoots.has(id))
+            .slice(0, Math.max(0, 50 - requiredWaitingIds.length));
+          const ids = [
+            ...idsForStatus('in_progress'),
+            ...[...requiredWaitingIds, ...ordinaryWaitingIds].sort((left, right) => right - left),
+          ];
+          return json(200, {
+            executing_root_item_ids: isScoped ? [...executingRoots].sort((left, right) => left - right) : null,
+            item_ids: ids,
+            total_count: ids.length,
+          });
+        }
         if (action === 'item_ids' || action === 'list') {
           const descending = url.searchParams.get('order_dir')?.toUpperCase() !== 'ASC';
-          const itemIds = scopedItems.map((item) => item.item_id).sort((left, right) => left - right);
+          const itemIds = [...scopedItems]
+            .sort(
+              (left, right) =>
+                (descending
+                  ? right.created_at.localeCompare(left.created_at)
+                  : left.created_at.localeCompare(right.created_at)) || left.item_id - right.item_id
+            )
+            .map((item) => item.item_id);
           // Like the backend: a limit returns the head of the order, and total_count is then the number returned.
           const limit = action === 'item_ids' ? url.searchParams.get('limit') : null;
 
           if (limit !== null && !(/^\d+$/.test(limit) && Number(limit) >= 1 && Number(limit) <= 1000)) {
             return json(422, { detail: 'limit must be an integer from 1 to 1000' });
           }
-          if (descending) {
-            itemIds.reverse();
-          }
-
           const returned = limit === null ? itemIds : itemIds.slice(0, Number(limit));
 
           return json(200, { item_ids: returned, total_count: returned.length });
@@ -2927,6 +2987,11 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         return json(201, image);
       }
 
+      // Bulk downloads are not modeled, so no account has archives to resume.
+      if (method === 'POST' && path === '/api/v1/images/download/claim') {
+        return json(200, { bulk_download_item_names: [] });
+      }
+
       if (method === 'POST' && (path === '/api/v1/images/star' || path === '/api/v1/images/unstar')) {
         const body = await readJsonBody(request);
         const names = Array.isArray(body.image_names) ? [...new Set(body.image_names)] : [];
@@ -3087,7 +3152,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
 
       const imageMetadataMatch = /^\/api\/v1\/images\/i\/([^/]+)\/metadata$/.exec(path);
       if (method === 'GET' && imageMetadataMatch) {
-        return json(200, {});
+        return json(200, state.imageMetadata.get(decodeURIComponent(imageMetadataMatch[1])) ?? {});
       }
 
       const imageMatch = /^\/api\/v1\/images\/i\/([^/]+)$/.exec(path);

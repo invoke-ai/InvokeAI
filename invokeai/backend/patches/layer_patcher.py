@@ -8,8 +8,9 @@ import torch
 from transformers import CLIPTextModel
 
 from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK
-from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch, sub_patches
+from invokeai.backend.patches.layers.base_layer_patch import BaseLayerPatch, patch_tensors
 from invokeai.backend.patches.layers.flux_control_lora_layer import FluxControlLoRALayer
+from invokeai.backend.patches.layers.fused_input_dora_layer import FusedInputDoRALayer, UnsupportedFusedInputDoRABase
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 from invokeai.backend.patches.pad_with_zeros import pad_with_zeros
 from invokeai.backend.util import InvokeAILogger
@@ -43,10 +44,10 @@ class LayerPatcher:
         original_weights = OriginalWeightsStorage(cached_weights)
         # original_modules are stored for unpatching layers that are wrapped.
         original_modules: dict[str, torch.nn.Module] = {}
-        # Where each sidecar-applied leaf patch's tensors lived before they were moved onto the device,
-        # so the `finally` can put them back. Keyed by identity: one patch object can be applied to many
-        # modules, and only its first, pre-move placement is the one to restore.
-        patch_placements: dict[int, tuple[BaseLayerPatch, torch.device, torch.dtype]] = {}
+        # The tensors each sidecar-applied patch held before they were moved onto the device, so the `finally`
+        # can put them back. Keyed by identity: one patch object can be applied to many modules, and only its
+        # first, pre-move tensors are the ones to restore.
+        patch_placements: dict[int, tuple[BaseLayerPatch, dict[str, torch.Tensor]]] = {}
         cache_pins = ExitStack()
         # Storage shared with another parameter or buffer, as of before the first patch of this scope.
         shared_storage: set[int] = set()
@@ -116,8 +117,7 @@ class LayerPatcher:
                 # Return every sidecar-applied patch to where it came from. `clear_patches()` only
                 # drops the module's reference; without this the tensors stay on the device, inside
                 # an object the model cache owns and believes is in RAM.
-                for leaf, leaf_device, leaf_dtype in patch_placements.values():
-                    leaf.to(device=leaf_device, dtype=leaf_dtype)
+                LayerPatcher.restore_tensors(patch_placements)
             finally:
                 cache_pins.close()
 
@@ -130,7 +130,7 @@ class LayerPatcher:
         patch_weight: float,
         original_weights: OriginalWeightsStorage,
         original_modules: dict[str, torch.nn.Module],
-        patch_placements: dict[int, tuple[BaseLayerPatch, torch.device, torch.dtype]],
+        patch_placements: dict[int, tuple[BaseLayerPatch, dict[str, torch.Tensor]]],
         dtype: torch.dtype,
         force_direct_patching: bool,
         force_sidecar_patching: bool,
@@ -162,7 +162,45 @@ class LayerPatcher:
 
         prefix_len = len(prefix)
 
+        # Bind all projections before changing any of this adapter's weights. The temporary split
+        # patches own the norm; the CPU-cached adapter remains independent of model and generation.
+        layers: dict[str, BaseLayerPatch] = {}
         for layer_key, layer in patch.layers.items():
+            if layer_key.startswith(prefix) and isinstance(layer, FusedInputDoRALayer):
+                # A fused input-axis norm cannot be calculated from a partial group. Check lookup separately
+                # from bind so an AttributeError in the numerical code is not mistaken for a missing target.
+                missing_key = None
+                for key in layer.keys:
+                    try:
+                        model.get_submodule(key)
+                    except AttributeError:
+                        missing_key = f"{prefix}{key}"
+                        break
+                if missing_key is not None:
+                    if not (suppress_warning_layers and suppress_warning_layers.search(missing_key)):
+                        logger = InvokeAILogger.get_logger(LayerPatcher.__name__)
+                        logger.warning("Failed to find module for LoRA layer key: %s", missing_key)
+                    continue
+                base_dtypes = tuple(
+                    dtype
+                    if LayerPatcher._uses_sidecar(
+                        model.get_submodule(key), force_direct_patching, force_sidecar_patching
+                    )
+                    else None
+                    for key in layer.keys
+                )
+                try:
+                    bound = layer.bind(model, base_dtypes)
+                except UnsupportedFusedInputDoRABase as error:
+                    logger = InvokeAILogger.get_logger(LayerPatcher.__name__)
+                    logger.warning("Skipping fused input-axis DoRA group '%s': %s", layer_key, error)
+                    continue
+                for key, split_layer in bound:
+                    layers[f"{prefix}{key}"] = split_layer
+            else:
+                layers[layer_key] = layer
+
+        for layer_key, layer in layers.items():
             if not layer_key.startswith(prefix):
                 continue
 
@@ -189,25 +227,7 @@ class LayerPatcher:
             # and that the caller will set force_sidecar_patching=True if the layer is quantized.
             # TODO(ryand): Handle the case where we are running without a GPU. Should we set a config flag that allows
             # forcing full patching even on the CPU?
-            use_sidecar_patching = False
-            if force_direct_patching and force_sidecar_patching:
-                raise ValueError("Cannot force both direct and sidecar patching.")
-            elif force_sidecar_patching:
-                use_sidecar_patching = True
-            elif LayerPatcher._is_any_part_of_layer_fp8(module):
-                # FP8 weights (e.g. a model loaded with fp8_storage layerwise casting) cannot be
-                # directly patched: _apply_model_layer_patch does an in-place add on the model weight,
-                # and CUDA has no add kernel for float8 ("ufunc_add_CUDA not implemented for
-                # Float8_e4m3fn"). Sidecar patching dequantizes to the compute dtype before any math,
-                # so it works regardless of the storage dtype. This takes precedence over
-                # force_direct_patching, since direct patching is simply not possible on fp8 weights.
-                use_sidecar_patching = True
-            elif force_direct_patching:
-                use_sidecar_patching = False
-            elif module.get_num_patches() > 0:
-                use_sidecar_patching = True
-            elif LayerPatcher._is_any_part_of_layer_on_cpu(module):
-                use_sidecar_patching = True
+            use_sidecar_patching = LayerPatcher._uses_sidecar(module, force_direct_patching, force_sidecar_patching)
 
             if use_sidecar_patching:
                 LayerPatcher._apply_model_layer_wrapper_patch(
@@ -228,6 +248,16 @@ class LayerPatcher:
                     original_weights=original_weights,
                     shared_storage=shared_storage,
                 )
+
+    @staticmethod
+    def _uses_sidecar(module: torch.nn.Module, force_direct: bool, force_sidecar: bool) -> bool:
+        if force_direct and force_sidecar:
+            raise ValueError("Cannot force both direct and sidecar patching.")
+        if force_sidecar or LayerPatcher._is_any_part_of_layer_fp8(module):
+            return True
+        if force_direct:
+            return False
+        return module.get_num_patches() > 0 or LayerPatcher._is_any_part_of_layer_on_cpu(module)
 
     @staticmethod
     def _storage_ptr(tensor: torch.Tensor) -> int:
@@ -305,11 +335,9 @@ class LayerPatcher:
         # be significantly faster for 16-bit CPU tensors being moved to a CUDA device than doing the
         # same thing in a single call to '.to(...)'.
         #
-        # `patch` is the model cache's own object, not a copy, and `BaseLayerPatch.to()` rebinds its
-        # tensors in place -- so whatever is done here outlives the patch and is what the cache is
-        # left holding. Both moves are undone in the `finally` below, also on the early return and
-        # when a move, `get_parameters` or the weight update raises.
-        leaf_placements = LayerPatcher._leaf_placements(patch)
+        # to() rebinds a patch's tensors. Keep the original references so that restoring a
+        # cache-owned patch or a shallow application copy needs no transfers or new buffers.
+        original_tensors = LayerPatcher.tensor_placements(patch)
         try:
             patch.to(device=device)
             patch.to(dtype=torch.float32)
@@ -369,27 +397,28 @@ class LayerPatcher:
                 else:
                     module_param.data = module_param.data + param_weight_converted
         finally:
-            # Back exactly as it came: returning the device but leaving the float32 promotion doubled the
-            # cached record's size for the rest of the process, while the cache went on billing the size
-            # it measured at `put()`.
-            for leaf, leaf_device, leaf_dtype in leaf_placements:
-                leaf.to(device=leaf_device, dtype=leaf_dtype)
+            LayerPatcher.restore_tensors(dict(enumerate(original_tensors)))
 
     @staticmethod
-    def _leaf_placements(patch: BaseLayerPatch) -> list[tuple[BaseLayerPatch, torch.device, torch.dtype]]:
-        """The device and dtype each leaf patch's tensors currently sit on, so they can be put back.
+    def tensor_placements(patch: BaseLayerPatch) -> list[tuple[BaseLayerPatch, dict[str, torch.Tensor]]]:
+        """The tensors every node of a patch tree holds, node by node, so they can be put back.
 
-        Patches carry their tensors in subclass-specific attributes rather than as registered
-        parameters, so a leaf's placement is read from its first real tensor instead of from
-        `nn.Module` state. Wrapper patches (`MergedLayerPatch`, `SwappedHalvesLayerPatch`) hold only
-        sub-patches, alone or in a list or tuple, and those need not share a dtype; so the leaves
-        under them are recorded and restored one by one. Leaves without tensors have nothing to restore.
+        Patches carry their tensors in subclass-specific attributes rather than as registered parameters, and a
+        node may hold tensors beside sub-patches (a weight-decomposed LoKr's magnitude), so every node that holds
+        a tensor is recorded, not only the leaves. `BaseLayerPatch.to()` rebinds these attributes; keeping the
+        originals lets `restore_tensors` rebind them back with no transfer, and without the `to()` of a wrapper
+        recasting its sub-patches, which need not share a dtype.
         """
-        wrapped = sub_patches(patch)
-        if wrapped:
-            return [leaf for sub_patch in wrapped for leaf in LayerPatcher._leaf_placements(sub_patch)]
-        tensor = next((value for value in vars(patch).values() if isinstance(value, torch.Tensor)), None)
-        return [] if tensor is None else [(patch, tensor.device, tensor.dtype)]
+        holders: dict[int, tuple[BaseLayerPatch, dict[str, torch.Tensor]]] = {}
+        for owner, name, tensor in patch_tensors(patch):
+            holders.setdefault(id(owner), (owner, {}))[1][name] = tensor
+        return list(holders.values())
+
+    @staticmethod
+    def restore_tensors(placements: dict[int, tuple[BaseLayerPatch, dict[str, torch.Tensor]]]) -> None:
+        """Rebind each recorded patch's attributes to the tensors `tensor_placements` found."""
+        for holder, tensors in placements.values():
+            vars(holder).update(tensors)
 
     @staticmethod
     @torch.no_grad()
@@ -415,8 +444,8 @@ class LayerPatcher:
         # device. The record is RAM-pinned, so `cur_vram_bytes()` reports zero for it and
         # `full_unload_from_vram()` early-returns -- the cache cannot reclaim what it cannot see.
         # Recorded here and restored in the `finally`.
-        for leaf_placement in LayerPatcher._leaf_placements(patch):
-            patch_placements.setdefault(id(leaf_placement[0]), leaf_placement)
+        for placement in LayerPatcher.tensor_placements(patch):
+            patch_placements.setdefault(id(placement[0]), placement)
         patch.to(device=device, dtype=dtype)
 
         if module_to_patch_key not in original_modules:

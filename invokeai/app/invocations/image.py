@@ -27,11 +27,13 @@ from invokeai.app.services.shared.invocation_context import InvocationContext
 from invokeai.app.util.misc import SEED_MAX
 from invokeai.app.util.path_safety import is_plain_filename, resolve_contained_path
 from invokeai.backend.image_util.color_conversion import (
+    lab_from_srgb,
     linear_srgb_from_oklab,
     linear_srgb_from_oklch,
     linear_srgb_from_srgb,
     oklab_from_linear_srgb,
     oklch_from_oklab,
+    srgb_from_lab,
     srgb_from_linear_srgb,
 )
 from invokeai.backend.image_util.invisible_watermark import InvisibleWatermark
@@ -230,7 +232,7 @@ class ImagePasteInvocation(BaseInvocation, WithMetadata, WithBoard):
     title="Mask from Alpha",
     tags=["image", "mask"],
     category="mask",
-    version="1.2.2",
+    version="1.3.0",
 )
 class MaskFromAlphaInvocation(BaseInvocation, WithMetadata, WithBoard):
     """Extracts the alpha channel of an image as a mask."""
@@ -241,7 +243,17 @@ class MaskFromAlphaInvocation(BaseInvocation, WithMetadata, WithBoard):
     def invoke(self, context: InvocationContext) -> ImageOutput:
         image = context.images.get_pil(self.image.image_name)
 
-        image_mask = image.split()[-1]
+        if image.mode == "1":
+            # A one-bit image is already a black and white mask. Use it as an L image so that it inverts correctly.
+            image_mask = image.convert("L")
+        elif image.mode != "P" and len(image.getbands()) == 1:
+            # A grayscale image (L, I, I;16 or F) is already a mask, so use it as is.
+            image_mask = image
+        else:
+            # Converting gives an image without an alpha channel a fully opaque one. Its last band is a color or
+            # palette channel, not alpha.
+            image_mask = image.convert("RGBA").getchannel("A")
+
         if self.invert:
             image_mask = ImageOps.invert(image_mask)
 
@@ -853,7 +865,7 @@ class ColorCorrectInvocation(BaseInvocation, WithMetadata, WithBoard):
     title="Adjust Image Hue",
     tags=["image", "hue"],
     category="image",
-    version="1.2.2",
+    version="1.2.3",
 )
 class ImageHueAdjustmentInvocation(BaseInvocation, WithMetadata, WithBoard):
     """Adjusts the Hue of an image."""
@@ -863,6 +875,7 @@ class ImageHueAdjustmentInvocation(BaseInvocation, WithMetadata, WithBoard):
 
     def invoke(self, context: InvocationContext) -> ImageOutput:
         pil_image = context.images.get_pil(self.image.image_name)
+        alpha_channel = _extract_alpha_channel(pil_image)
 
         # Convert image to HSV color space
         hsv_image = numpy.array(pil_image.convert("HSV"))
@@ -870,11 +883,16 @@ class ImageHueAdjustmentInvocation(BaseInvocation, WithMetadata, WithBoard):
         # Convert hue from 0..360 to 0..256
         hue = int(256 * ((self.hue % 360) / 360))
 
-        # Increment each hue and wrap around at 255
-        hsv_image[:, :, 0] = (hsv_image[:, :, 0] + hue) % 256
+        # Increment each hue and wrap around at 255. The shift is 0..255, so it fits in uint8 and the
+        # in-place addition wraps at 256 on both numpy 1 and 2.
+        hsv_image[:, :, 0] += hue
 
         # Convert back to PIL format and to original color mode
         pil_image = Image.fromarray(hsv_image, mode="HSV").convert("RGBA")
+
+        # HSV has no alpha channel, so restore the original one
+        if alpha_channel is not None:
+            pil_image.putalpha(alpha_channel)
 
         image_dto = context.images.save(image=pil_image)
 
@@ -962,6 +980,26 @@ CHANNEL_FORMATS = {
     "Cr (YCbCr)": ("YCbCr", 2),
 }
 
+# LAB channels are edited in floating point with our own sRGB <-> CIELAB conversion. D50 is the reference white of PIL's
+# LAB mode, which these nodes used before. L* is in 0..100; a* and b* are signed, with 0 as neutral.
+LAB_CHANNEL_RANGES = {0: (0.0, 100.0), 1: (-128.0, 127.0), 2: (-128.0, 127.0)}
+
+
+def _lab_from_rgba_image(image: Image.Image) -> torch.Tensor:
+    """Convert an RGBA image to a 3xHxW float32 CIELAB (D50) tensor, ignoring alpha."""
+    rgb = numpy.array(image.convert("RGB"))
+    srgb = torch.from_numpy(rgb).permute(2, 0, 1).to(torch.float32) / 255.0
+    return lab_from_srgb(srgb, reference_illuminant="D50")
+
+
+def _rgba_image_from_lab(lab: torch.Tensor, alpha: Image.Image) -> Image.Image:
+    """Convert a 3xHxW CIELAB (D50) tensor to an 8-bit RGBA image with the given alpha channel."""
+    adjusted_srgb = srgb_from_lab(lab, reference_illuminant="D50")
+    pixels = (adjusted_srgb.clamp(0.0, 1.0) * 255.0).round().to(torch.uint8)
+    pil_image = Image.fromarray(pixels.permute(1, 2, 0).numpy(), mode="RGB").convert("RGBA")
+    pil_image.putalpha(alpha)
+    return pil_image
+
 
 @invocation(
     "img_channel_offset",
@@ -983,10 +1021,14 @@ CHANNEL_FORMATS = {
         "value",
     ],
     category="image",
-    version="1.2.3",
+    version="1.2.4",
 )
 class ImageChannelOffsetInvocation(BaseInvocation, WithMetadata, WithBoard):
-    """Add or subtract a value from a specific color channel of an image."""
+    """Add or subtract a value from a specific color channel of an image.
+
+    LAB channels are computed from sRGB in floating point with a D50 white point. The Luminosity offset is in 0..255
+    units across the full L* range, and A/B offsets are in signed a*/b* units (0 is neutral). LAB results can differ
+    slightly from versions before 1.2.4, which rounded LAB values to 8 bits before converting back."""
 
     image: ImageField = InputField(description="The image to adjust")
     channel: COLOR_CHANNELS = InputField(description="Which channel to adjust")
@@ -998,6 +1040,15 @@ class ImageChannelOffsetInvocation(BaseInvocation, WithMetadata, WithBoard):
         # extract the channel and mode from the input and reference tuple
         mode = CHANNEL_FORMATS[self.channel][0]
         channel_number = CHANNEL_FORMATS[self.channel][1]
+
+        if mode == "LAB":
+            lab = _lab_from_rgba_image(image)
+            channel_min, channel_max = LAB_CHANNEL_RANGES[channel_number]
+            # The lightness offset keeps its 0..255 units, while L* spans 0..100
+            offset_units = 100.0 / 255.0 if channel_number == 0 else 1.0
+            lab[channel_number] = (lab[channel_number] + self.offset * offset_units).clamp(channel_min, channel_max)
+            image_dto = context.images.save(image=_rgba_image_from_lab(lab, image.getchannel("A")))
+            return ImageOutput.build(image_dto)
 
         # Convert PIL image to new format
         converted_image = numpy.array(image.convert(mode)).astype(int)
@@ -1047,10 +1098,14 @@ class ImageChannelOffsetInvocation(BaseInvocation, WithMetadata, WithBoard):
         "value",
     ],
     category="image",
-    version="1.2.3",
+    version="1.2.4",
 )
 class ImageChannelMultiplyInvocation(BaseInvocation, WithMetadata, WithBoard):
-    """Scale a specific color channel of an image."""
+    """Scale a specific color channel of an image.
+
+    LAB channels are computed from sRGB in floating point with a D50 white point. A/B are signed (0 is neutral), so
+    scaling moves colors toward or away from neutral. Inverting maps L* to 100 - L* and a*/b* to -1 - value. LAB
+    results can differ slightly from versions before 1.2.4, which rounded LAB values to 8 bits before converting back."""
 
     image: ImageField = InputField(description="The image to adjust")
     channel: COLOR_CHANNELS = InputField(description="Which channel to adjust")
@@ -1063,6 +1118,15 @@ class ImageChannelMultiplyInvocation(BaseInvocation, WithMetadata, WithBoard):
         # extract the channel and mode from the input and reference tuple
         mode = CHANNEL_FORMATS[self.channel][0]
         channel_number = CHANNEL_FORMATS[self.channel][1]
+
+        if mode == "LAB":
+            lab = _lab_from_rgba_image(image)
+            channel_min, channel_max = LAB_CHANNEL_RANGES[channel_number]
+            lab[channel_number] = (lab[channel_number] * self.scale).clamp(channel_min, channel_max)
+            if self.invert_channel:
+                lab[channel_number] = channel_min + channel_max - lab[channel_number]
+            image_dto = context.images.save(image=_rgba_image_from_lab(lab, image.getchannel("A")))
+            return ImageOutput.build(image_dto)
 
         # Convert PIL image to new format
         converted_image = numpy.array(image.convert(mode)).astype(float)

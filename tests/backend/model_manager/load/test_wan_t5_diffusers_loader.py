@@ -11,15 +11,22 @@ import torch
 from safetensors.torch import load_file, save_file
 from transformers import UMT5Config, UMT5EncoderModel
 
-from invokeai.backend.model_manager.configs.wan_t5_encoder import WanT5Encoder_WanT5Encoder_Config
+from invokeai.backend.model_manager.cache_key import model_key_from_cache_key
+from invokeai.backend.model_manager.configs.wan_t5_encoder import (
+    WanT5Encoder_GGUF_Config,
+    WanT5Encoder_WanT5Encoder_Config,
+)
 from invokeai.backend.model_manager.load.load_default import ModelLoader
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
-from invokeai.backend.model_manager.load.model_loaders.wan import WanT5EncoderLoader
+from invokeai.backend.model_manager.load.model_loaders.wan import WanT5EncoderGGUFLoader, WanT5EncoderLoader
 from invokeai.backend.model_manager.taxonomy import SubModelType
+from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
+from tests.backend.model_manager.load.test_wan_tokenizer import _write_serialized_umt5_tokenizer
+from tests.backend.model_manager.load.umt5_gguf_fixture import EOS_ID, PIECE_IDS, write_tiny_umt5_gguf
 
 ENCODER = SubModelType.TextEncoder
 
@@ -47,7 +54,7 @@ def _config(path: Path, cpu_only: bool | None = None) -> WanT5Encoder_WanT5Encod
 
 
 class _CpuHostedCache(ModelCache):
-    """Expose the selected device while keeping model storage and test forwards on CPU."""
+    """Expose a simulated execution target while keeping the storage device on CPU."""
 
     selected_device: torch.device
 
@@ -129,7 +136,7 @@ def test_shared_cache_does_not_adopt_weights_of_another_dtype(
     results = {}
     for role in order:
         config = _config(Path("."), cpu_only=role == "cpu")
-        with loaders[role].load_model(config, ENCODER) as model:
+        with loaders[role].load_model(config, ENCODER).model_in_ram() as model:
             results[role] = {p.dtype for p in model.parameters()}
     assert results == {"cpu": {torch.float32}, "accelerator": {torch.bfloat16}}
 
@@ -155,7 +162,9 @@ def test_precision_follows_the_model_override_or_selected_cache(
     choose = MagicMock(return_value=torch.bfloat16)
     monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(choose))
     loader = _loader(tmp_path, cache_device, loader_device=loader_device)
-    with loader.load_model(_config(Path("."), cpu_only), ENCODER) as model:
+    loaded = loader.load_model(_config(Path("."), cpu_only), ENCODER)
+    assert loaded.compute_device == torch.device("cpu" if cpu_only else cache_device)
+    with loaded.model_in_ram() as model:
         assert {p.dtype for p in model.parameters()} == {dtype}
 
 
@@ -249,7 +258,7 @@ def test_binary_estimate_uses_file_size_and_device_dtype(
     torch.save(stored.state_dict(), weights)
     loader = _loader(tmp_path, device)
     reserve = loader.ram_cache.make_room = MagicMock(wraps=loader.ram_cache.make_room)
-    with loader.load_model(_config(Path(".")), ENCODER) as model:
+    with loader.load_model(_config(Path(".")), ENCODER).model_in_ram() as model:
         expected_dtype = torch.float32 if device == "cpu" else torch.bfloat16
         assert {p.dtype for p in model.parameters()} == {expected_dtype}
         torch.testing.assert_close(model.shared.weight, stored.shared.weight.to(expected_dtype), rtol=0, atol=0)
@@ -267,7 +276,7 @@ def test_safetensors_estimate_uses_target_dtype_not_storage_dtype(
     monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _: torch.bfloat16))
     loader = _loader(tmp_path, device)
     reserve = loader.ram_cache.make_room = MagicMock(wraps=loader.ram_cache.make_room)
-    with loader.load_model(_config(Path(".")), ENCODER) as model:
+    with loader.load_model(_config(Path(".")), ENCODER).model_in_ram() as model:
         dtype = torch.float32 if device == "cpu" else torch.bfloat16
         assert {p.dtype for p in model.parameters()} == {dtype}
         reserve.assert_called_once_with(sum(t.numel() for t in state.values()) * dtype.itemsize)
@@ -277,7 +286,7 @@ def test_accelerator_without_bfloat16_uses_float32(tmp_path: Path, monkeypatch: 
     _write_encoder(tmp_path)
     monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _: torch.float16))
     loader = _loader(tmp_path, "mps")
-    with loader.load_model(_config(Path(".")), ENCODER) as model:
+    with loader.load_model(_config(Path(".")), ENCODER).model_in_ram() as model:
         assert {p.dtype for p in model.parameters()} == {torch.float32}
 
 
@@ -291,10 +300,93 @@ def test_cpu_override_does_not_reuse_float32_accelerator_record(
     configs = [_config(Path("."), cpu_only=cpu_first), _config(Path("."), cpu_only=not cpu_first)]
     models = []
     for config in configs:
-        with loader.load_model(config, ENCODER) as model:
+        loaded = loader.load_model(config, ENCODER)
+        assert loaded.compute_device == torch.device("cpu" if config.cpu_only else "mps")
+        with loaded.model_in_ram() as model:
             models.append(model)
             assert {p.dtype for p in model.parameters()} == {torch.float32}
     assert models[0] is not models[1]
+
+
+@pytest.mark.parametrize(
+    ("target", "safe_dtype", "folder_variant", "gguf_variant"),
+    [
+        ("cpu", torch.bfloat16, "wan-folder-cpu", "full-float32-cpu"),
+        ("cuda:0", torch.bfloat16, "wan-folder-bfloat16", "full-bfloat16"),
+        ("mps", torch.float16, "wan-folder-float32", "full-float32"),
+    ],
+)
+def test_format_repoint_bypasses_pinned_folder_encoder(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    target: str,
+    safe_dtype: torch.dtype,
+    folder_variant: str,
+    gguf_variant: str,
+) -> None:
+    folder = tmp_path / "folder"
+    _write_encoder(folder)
+    gguf_path = tmp_path / "encoder.gguf"
+    write_tiny_umt5_gguf(gguf_path)
+    monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _: safe_dtype))
+    folder_loader = _loader(tmp_path, target)
+    cache = folder_loader.ram_cache
+    gguf_loader = WanT5EncoderGGUFLoader(folder_loader._app_config, folder_loader._logger, cache)
+    original = _config(folder)
+    original.key = "owner:wan"
+    repointed = WanT5Encoder_GGUF_Config.model_construct(key=original.key, name=original.name, path=str(gguf_path))
+
+    with folder_loader.load_model(original, ENCODER).model_in_ram() as old_model:
+        assert cache.drop_model(original.key) == 0
+        with gguf_loader.load_model(repointed, ENCODER).model_in_ram() as new_model:
+            assert new_model is not old_model
+            assert isinstance(new_model.encoder.block[0].layer[1].DenseReluDense.wi_0.weight, GGMLTensor)
+            folder_key = folder_loader._get_cache_key(original, ENCODER)
+            gguf_key = gguf_loader._get_cache_key(repointed, ENCODER)
+            assert folder_key == f"{original.key}:{ENCODER.value}:storage={folder_variant}"
+            assert gguf_key == f"{original.key}:{ENCODER.value}:storage={gguf_variant}"
+            assert model_key_from_cache_key(folder_key) == model_key_from_cache_key(gguf_key) == original.key
+            assert cache.get(folder_key).is_stale
+            assert cache.get(gguf_key).cached_model.model is new_model
+
+    with pytest.raises(IndexError):
+        cache.get(folder_key)
+
+
+@pytest.mark.parametrize("target", ["cpu", "cuda:0"])
+def test_format_repoint_bypasses_pinned_folder_tokenizer(tmp_path: Path, target: str) -> None:
+    tokenizer = SubModelType.Tokenizer
+    folder = tmp_path / "folder"
+    tokenizer_dir = folder / "tokenizer"
+    tokenizer_dir.mkdir(parents=True)
+    _write_serialized_umt5_tokenizer(tokenizer_dir)
+    gguf_path = tmp_path / "encoder.gguf"
+    write_tiny_umt5_gguf(gguf_path)
+    folder_loader = _loader(tmp_path, target)
+    cache = folder_loader.ram_cache
+    gguf_loader = WanT5EncoderGGUFLoader(folder_loader._app_config, folder_loader._logger, cache)
+    original = _config(folder)
+    original.key = "owner:wan"
+    repointed = WanT5Encoder_GGUF_Config.model_construct(key=original.key, name=original.name, path=str(gguf_path))
+
+    with folder_loader.load_model(original, tokenizer).model_in_ram() as old_tokenizer:
+        assert old_tokenizer("music").input_ids == [4, 1]
+        assert cache.drop_model(original.key) == 0
+        with gguf_loader.load_model(repointed, tokenizer).model_in_ram() as new_tokenizer:
+            assert new_tokenizer is not old_tokenizer
+            assert new_tokenizer("a cat").input_ids == [PIECE_IDS["▁a"], PIECE_IDS["▁cat"], EOS_ID]
+            folder_key = folder_loader._get_cache_key(original, tokenizer)
+            gguf_key = gguf_loader._get_cache_key(repointed, tokenizer)
+            assert folder_key == f"{original.key}:tokenizer:storage=wan-folder-tokenizer"
+            assert gguf_key == f"{original.key}:tokenizer"
+            cpu_only = original.model_copy(update={"cpu_only": True})
+            assert folder_loader._get_cache_key(cpu_only, tokenizer) == folder_key
+            assert model_key_from_cache_key(folder_key) == model_key_from_cache_key(gguf_key) == original.key
+            assert cache.get(folder_key).is_stale
+            assert cache.get(gguf_key).cached_model.model is new_tokenizer
+
+    with pytest.raises(IndexError):
+        cache.get(folder_key)
 
 
 def test_dtype_decision_is_stable_through_cache_admission(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -304,7 +396,7 @@ def test_dtype_decision_is_stable_through_cache_admission(tmp_path: Path, monkey
     loader = _loader(tmp_path, "mps")
     config = _config(Path("."))
     key = loader._cache_key_variant(config, ENCODER)
-    with loader.load_model(config, ENCODER) as model:
+    with loader.load_model(config, ENCODER).model_in_ram() as model:
         assert {p.dtype for p in model.parameters()} == {torch.float32}
     assert loader._cache_key_variant(config, ENCODER) == key
     choose.assert_called_once_with(torch.device("mps"))
@@ -348,7 +440,7 @@ def test_binary_accelerator_float32_fallback_reserves_for_widened_weights(
     monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", staticmethod(lambda _: torch.float16))
     loader = _loader(tmp_path, "mps")
     reserve = loader.ram_cache.make_room = MagicMock(wraps=loader.ram_cache.make_room)
-    with loader.load_model(_config(Path(".")), ENCODER) as model:
+    with loader.load_model(_config(Path(".")), ENCODER).model_in_ram() as model:
         assert {p.dtype for p in model.parameters()} == {torch.float32}
         reserve.assert_called_once_with(weights.stat().st_size * 2)
         assert reserve.call_args.args[0] >= _retained_bytes(model)

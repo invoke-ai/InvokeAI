@@ -15,17 +15,24 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import accelerate
+import pytest
+import safetensors.torch
 import torch
 
 from invokeai.backend.anima.anima_transformer import AnimaTransformer
 from invokeai.backend.anima.checkpoint_layout import ANIMA_TRANSFORMER_CONFIG
 from invokeai.backend.model_manager.configs.main import Main_Checkpoint_Anima_Config, MainModelDefaultSettings
+from invokeai.backend.model_manager.load import load_default
 from invokeai.backend.model_manager.load.load_default import (
     _FP8_DEFAULT_SKIP_PATTERNS,
     _FP8_SUPPORTED_PYTORCH_LAYERS,
 )
 from invokeai.backend.model_manager.load.model_loaders.anima import AnimaCheckpointModel
 from invokeai.backend.model_manager.taxonomy import SubModelType
+from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int8ConvrotLinear
+from tests.fixtures.loader_seams import assert_fp8_storage_declined, logged_info
+from tests.fixtures.quantized_payloads import comfy_quant_marker, quantize_convrot
+from tests.fixtures.safetensors_files import record_reads, served_checkpoint
 
 # Every cast-eligible module in the real Anima graph that the declared patterns protect. Pinned
 # exhaustively rather than as a substring check, so both a rename (entries disappear) and an
@@ -104,7 +111,6 @@ def test_single_file_loader_applies_fp8_layerwise_casting(monkeypatch, tmp_path)
     `tests/backend/model_manager` and `tests/backend/anima` suites green — nothing else observes
     it — so the dead toggle can come straight back with CI passing.
     """
-    import safetensors.torch
 
     import invokeai.backend.anima.anima_transformer as anima_transformer_module
 
@@ -118,7 +124,10 @@ def test_single_file_loader_applies_fp8_layerwise_casting(monkeypatch, tmp_path)
     )
 
     monkeypatch.setattr(anima_transformer_module, "AnimaTransformer", _TinyAnimaTransformer)
-    monkeypatch.setattr(safetensors.torch, "load_file", lambda _path: {"weight": torch.ones(2, 2)})
+    monkeypatch.setattr(
+        "invokeai.backend.model_manager.load.model_loaders.anima.load_safetensors_checkpoint",
+        served_checkpoint({"weight": torch.ones(2, 2)}),
+    )
     # The stand-in state dict has no DiT blocks to read a depth from, and the tiny model takes no config.
     monkeypatch.setattr(
         "invokeai.backend.model_manager.load.model_loaders.anima.anima_transformer_config", lambda _sd: {}
@@ -151,3 +160,192 @@ def test_single_file_loader_applies_fp8_layerwise_casting(monkeypatch, tmp_path)
     assert isinstance(model, _TinyAnimaTransformer)
     assert torch.equal(model.weight, torch.ones(2, 2))
     assert cast_calls == [(config, SubModelType.Transformer)]
+
+
+class _TinyInt8AnimaTransformer(torch.nn.Module):
+    """One layer an int8 build quantizes beside one it leaves dense, under the names its markers use."""
+
+    def __init__(self, **_kwargs) -> None:
+        super().__init__()
+        self.proj = torch.nn.Linear(CONVROT_GROUP_SIZE, 4, bias=False)
+        self.embed = torch.nn.Linear(8, 4)
+
+
+def test_fp8_storage_leaves_an_int8_build_as_loaded(monkeypatch, tmp_path) -> None:
+    """The int8 layer stays int8 and the dense one keeps the compute dtype: the build is the same tensor for tensor
+    as the load without FP8 Storage."""
+    import invokeai.backend.anima.anima_transformer as anima_transformer_module
+
+    quantized = quantize_convrot(torch.randn(4, CONVROT_GROUP_SIZE))
+    dense = {"embed.weight": torch.randn(4, 8), "embed.bias": torch.randn(4)}
+    state_dict = {
+        "proj.weight": quantized.codes,
+        "proj.weight_scale": quantized.scale,
+        "proj.comfy_quant": comfy_quant_marker(
+            {"format": "int8_tensorwise", "convrot": True, "convrot_groupsize": CONVROT_GROUP_SIZE}
+        ),
+        **dense,
+    }
+    checkpoint_path = tmp_path / "anima_int8.safetensors"
+    safetensors.torch.save_file(state_dict, str(checkpoint_path))
+    monkeypatch.setattr(anima_transformer_module, "AnimaTransformer", _TinyInt8AnimaTransformer)
+    monkeypatch.setattr(
+        "invokeai.backend.model_manager.load.model_loaders.anima.anima_transformer_config", lambda _sd: {}
+    )
+    monkeypatch.setattr(
+        "invokeai.backend.model_manager.load.model_loaders.anima.TorchDevice.choose_torch_device",
+        lambda: torch.device("cpu"),
+    )
+    monkeypatch.setattr(
+        "invokeai.backend.model_manager.load.model_loaders.anima.TorchDevice.choose_anima_inference_dtype",
+        lambda _device: torch.bfloat16,
+    )
+    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_args: True)
+
+    def load(fp8_storage: bool):
+        config = Main_Checkpoint_Anima_Config.model_construct(
+            path=str(checkpoint_path),
+            name="anima_int8",
+            default_settings=MainModelDefaultSettings(fp8_storage=fp8_storage),
+        )
+        loader = object.__new__(AnimaCheckpointModel)
+        loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+        loader._torch_device = torch.device("cpu")
+        loader._torch_dtype = torch.bfloat16
+        loader._logger = MagicMock()
+        return loader._load_from_singlefile(config), loader
+
+    plain, _ = load(False)
+    model, loader = load(True)
+
+    assert isinstance(model.proj, Int8ConvrotLinear)
+    assert model.proj.weight.dtype is torch.int8
+    assert model.embed.weight.dtype is torch.bfloat16
+    assert_fp8_storage_declined(model, plain, logged_info(loader._logger), "anima_int8")
+
+
+class _TinyFp8AnimaTransformer(torch.nn.Module):
+    """Two layers a scaled fp8 build quantizes beside one it leaves dense."""
+
+    def __init__(self, **_kwargs) -> None:
+        super().__init__()
+        self.proj = torch.nn.Linear(8, 4, bias=False)
+        self.other = torch.nn.Linear(8, 4, bias=False)
+        self.embed = torch.nn.Linear(8, 4)
+
+
+@pytest.mark.parametrize("keep", [True, False], ids=["kept", "folded"])
+def test_a_scaled_fp8_build_keeps_or_folds_its_layers_and_reads_the_net_prefixed_header(
+    monkeypatch, tmp_path, keep: bool
+) -> None:
+    """The header names layers `net.`-prefixed like the keys, so its `full_precision_matrix_mult` flag reaches the
+    layer only once both are stripped."""
+    import json
+
+    import invokeai.backend.anima.anima_transformer as anima_transformer_module
+    from invokeai.backend.quantization import fp8_scaled
+
+    torch.manual_seed(3)
+    codes = {path: torch.randint(-8, 9, (4, 8)).float() for path in ("proj", "other")}
+    scales = {"proj": 0.5, "other": 0.25}
+    dense = {"embed.weight": torch.randn(4, 8), "embed.bias": torch.randn(4)}
+    tensors = {f"net.{key}": value for key, value in dense.items()}
+    for path, value in codes.items():
+        tensors[f"net.{path}.weight"] = value.to(torch.float8_e4m3fn)
+        tensors[f"net.{path}.weight_scale"] = torch.tensor(scales[path])
+    header = {
+        "net.proj": {"format": "float8_e4m3fn", "full_precision_matrix_mult": True},
+        "net.other": {"format": "float8_e4m3fn"},
+    }
+    checkpoint_path = tmp_path / "anima_fp8_scaled.safetensors"
+    safetensors.torch.save_file(
+        tensors, str(checkpoint_path), metadata={"_quantization_metadata": json.dumps({"layers": header})}
+    )
+    monkeypatch.setattr(anima_transformer_module, "AnimaTransformer", _TinyFp8AnimaTransformer)
+    monkeypatch.setattr(
+        "invokeai.backend.model_manager.load.model_loaders.anima.anima_transformer_config", lambda _sd: {}
+    )
+    monkeypatch.setattr(
+        "invokeai.backend.model_manager.load.model_loaders.anima.TorchDevice.choose_torch_device",
+        lambda: torch.device("cpu"),
+    )
+    monkeypatch.setattr(
+        "invokeai.backend.model_manager.load.model_loaders.anima.TorchDevice.choose_anima_inference_dtype",
+        lambda _device: torch.float32,
+    )
+    monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda _device: keep)
+    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_args: False)
+    monkeypatch.setattr(fp8_scaled, "_full_precision_hints_override", True)
+    loader = object.__new__(AnimaCheckpointModel)
+    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._apply_fp8_layerwise_casting = lambda model, _config, _submodel: model
+    loader._torch_device = torch.device("cpu")
+    loader._logger = MagicMock()
+
+    model = loader._load_from_singlefile(
+        Main_Checkpoint_Anima_Config.model_construct(
+            path=str(checkpoint_path), name="anima_fp8", default_settings=MainModelDefaultSettings()
+        )
+    )
+
+    for path in codes:
+        layer = model.get_submodule(path)
+        if keep:
+            assert layer.weight.dtype is torch.float8_e4m3fn, path
+            assert torch.equal(layer.weight.float(), codes[path]), path
+            assert layer.weight_scale.item() == scales[path], path
+        else:
+            assert torch.equal(layer.weight, codes[path] * scales[path]), path
+            assert getattr(layer, "weight_scale", None) is None, path
+    if keep:
+        assert model.proj._fp8_full_precision_matmul is True
+        assert model.other._fp8_full_precision_matmul is False
+    assert torch.equal(model.embed.weight, dense["embed.weight"])
+    # The fp8 codes at one byte when kept and at the float32 compute width when folded, the dense layer at float32,
+    # and the two recovered float32 scalar scales.
+    linear = 2 * 4 * 8
+    loader._ram_cache.make_room.assert_called_once_with(linear * (1 if keep else 4) + (4 * 8 + 4) * 4 + 2 * 4)
+
+
+def test_an_all_in_ones_vae_text_encoder_and_exporter_metadata_are_never_read(monkeypatch, tmp_path) -> None:
+    """A ComfyUI bundle carries the VAE and text encoder under namespaces of their own, and exporters add sampling
+    schedules and derived buffers. Read through ``pread`` they would cost their size in process memory only to be
+    dropped."""
+    import invokeai.backend.anima.anima_transformer as anima_transformer_module
+
+    transformer = {"model.diffusion_model.weight": torch.ones(2, 2).to(torch.float8_e4m3fn)}
+    elsewhere = {
+        "first_stage_model.decoder.conv.weight": torch.ones(8, 8),
+        "cond_stage_model.layers.0.weight": torch.ones(8, 8),
+        "model.diffusion_model.pos_embedder.seq": torch.arange(4.0),
+        "model.diffusion_model.blocks.0.rope.inv_freq": torch.ones(4),
+        "model_sampling.sigmas": torch.ones(4),
+    }
+    checkpoint_path = tmp_path / "anima.safetensors"
+    safetensors.torch.save_file({**transformer, **elsewhere}, str(checkpoint_path))
+    monkeypatch.setattr(anima_transformer_module, "AnimaTransformer", _TinyAnimaTransformer)
+    monkeypatch.setattr(
+        "invokeai.backend.model_manager.load.model_loaders.anima.anima_transformer_config", lambda _sd: {}
+    )
+    monkeypatch.setattr(
+        "invokeai.backend.model_manager.load.model_loaders.anima.TorchDevice.choose_torch_device",
+        lambda: torch.device("cpu"),
+    )
+    monkeypatch.setattr(
+        "invokeai.backend.model_manager.load.model_loaders.anima.TorchDevice.choose_anima_inference_dtype",
+        lambda _device: torch.float32,
+    )
+    loader = object.__new__(AnimaCheckpointModel)
+    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._apply_fp8_layerwise_casting = lambda model, _config, _submodel: model
+    loader._torch_device = torch.device("cpu")
+    loader._logger = MagicMock()
+    log = record_reads(monkeypatch)
+
+    loader._load_from_singlefile(
+        Main_Checkpoint_Anima_Config.model_construct(
+            path=str(checkpoint_path), default_settings=MainModelDefaultSettings()
+        )
+    )
+
+    assert set(log.tensors) == set(transformer)

@@ -74,7 +74,8 @@ FOREIGN_TRANSFORMERS = {
     "pixart-sigma": (1152, 1152, 1152),
     "sana-600m": (1152, 1152, 1152),
     "sana-1600m": (2240, 2240, 2240),
-    # Self-attention is as wide as Anima's; only the text context tells them apart.
+    # LTX-Video 2B: self-attention is as wide as Anima's; only the text context tells them apart. (The 13B is 4096
+    # wide, like LTX-2's video stream; see lora_family_corpus.py.)
     "ltx-video": (2048, 2048, 2048),
 }
 
@@ -108,9 +109,7 @@ def test_attention_that_reads_the_wrong_width_names_the_layer(tmp_path) -> None:
     save_file(_lora_layers("transformer.", _foreign_layers(*FOREIGN_TRANSFORMERS["ltx-video"])), path)
 
     with pytest.raises(NotAMatchError, match=r"attn2\.to_k reads 2048 features; Anima's reads 1024"):
-        LoRA_LyCORIS_Anima_Config._validate_looks_like_lora(ModelOnDisk(path))
-    with pytest.raises(NotAMatchError, match=r"attn2\.to_k"):
-        LoRA_LyCORIS_Anima_Config._get_base_or_raise(ModelOnDisk(path))
+        LoRA_LyCORIS_Anima_Config.from_model_on_disk(ModelOnDisk(path), {})
 
 
 def test_sd35_medium_lora_is_identified_as_sd3_not_anima(tmp_path) -> None:
@@ -164,7 +163,7 @@ def test_sd_unet_transformer_block_is_not_identified_as_anima(tmp_path) -> None:
     save_file(state_dict, path)
 
     with pytest.raises(NotAMatchError):
-        LoRA_LyCORIS_Anima_Config._validate_looks_like_lora(ModelOnDisk(path))
+        LoRA_LyCORIS_Anima_Config.from_model_on_disk(ModelOnDisk(path), {})
 
 
 def test_diffusers_flux_ff_net_is_not_identified_as_anima(tmp_path) -> None:
@@ -178,7 +177,7 @@ def test_diffusers_flux_ff_net_is_not_identified_as_anima(tmp_path) -> None:
     save_file(state_dict, path)
 
     with pytest.raises(NotAMatchError):
-        LoRA_LyCORIS_Anima_Config._validate_looks_like_lora(ModelOnDisk(path))
+        LoRA_LyCORIS_Anima_Config.from_model_on_disk(ModelOnDisk(path), {})
 
 
 def test_transformer_prefixed_ltx2_lora_is_not_identified_as_anima(tmp_path) -> None:
@@ -192,7 +191,7 @@ def test_transformer_prefixed_ltx2_lora_is_not_identified_as_anima(tmp_path) -> 
     save_file(state_dict, path)
 
     with pytest.raises(NotAMatchError):
-        LoRA_LyCORIS_Anima_Config._validate_looks_like_lora(ModelOnDisk(path))
+        LoRA_LyCORIS_Anima_Config.from_model_on_disk(ModelOnDisk(path), {})
 
 
 def test_kohya_anima_lora_still_identifies_as_anima(tmp_path) -> None:
