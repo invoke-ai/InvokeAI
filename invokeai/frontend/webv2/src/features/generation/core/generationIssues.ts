@@ -1,4 +1,4 @@
-import type { GenerateComponentValueKey } from './baseGenerationPolicies';
+import type { GenerateComponentValueKey } from './componentSlots';
 import type { GenerateSettings } from './types';
 
 /**
