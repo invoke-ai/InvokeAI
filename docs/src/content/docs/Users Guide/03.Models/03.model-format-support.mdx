@@ -256,6 +256,10 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
 | MOSS-Image | ✓ (diffusers/PEFT, ComfyUI/ai-toolkit and kohya files and Diffusers folders; LyCORIS LoKr and LoHa and DoRA too, as noted on the family page) | ✗ | |
 | CogView4 | ✗ | ✗ | |
 
+For supported Diffusers LoRA folders, InvokeAI uses `pytorch_lora_weights.safetensors` for both identification
+and loading. If that file is absent, it uses `pytorch_lora_weights.bin`. Both names refer to files at the top level
+of the folder. Copied weights in `checkpoint-*/` subfolders are ignored.
+
 FLUX.1 and FLUX.2 also accept ComfyUI/OneTrainer PEFT LoRAs whose module names start with `diffusion_model.`.
 Per-layer `.alpha` values in these `diffusion_model.` files set the LoRA scale.
 

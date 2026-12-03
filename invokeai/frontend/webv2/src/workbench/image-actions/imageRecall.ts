@@ -17,6 +17,7 @@ import {
   DEFAULT_COMPONENT_SLOTS,
   type DefaultComponentSlot,
   cloneGenerateWidgetValues,
+  getComponentSlot,
   isIdeogram4SamplerPreset,
   deriveAspectRatioId,
   getCompatibleReferenceImages,
@@ -952,35 +953,19 @@ const getMetadataFlux3PromptUpsampler = (
   return getString(metadata, 'generation_mode')?.startsWith('flux3_') ? { flux3PromptUpsamplerEnabled: false } : {};
 };
 
-/** The component source is not recalled by its slot key: only its per-family names below recall it. */
 type RecalledComponentSetting = DefaultComponentSlot['setting'];
 
 interface RecalledComponent {
   metadataKey: string;
   setting: RecalledComponentSetting;
-  isMainModel?: true;
+  holds: DefaultComponentSlot['holds'];
 }
 
-/**
- * Remix silently drops a key missing here. The first recorded key wins for a shared setting. Slots a model stores
- * defaults for share their metadata key with them; the component source is recorded under per-family names, listed
- * first.
- */
-const RECALLED_COMPONENTS: readonly RecalledComponent[] = [
-  ...DEFAULT_COMPONENT_SLOTS.filter((slot) => slot.setting !== 'componentSourceModel').map(
-    ({ isMainModel, persistenceKey, setting }) => ({
-      ...(isMainModel ? { isMainModel } : {}),
-      metadataKey: persistenceKey,
-      setting,
-    })
-  ),
-  // After the encoders: the model selection keeps a stored FLUX.2 source only beside the encoder it leaves to a
-  // standalone pick, and each entry is judged beside the ones before it.
-  { isMainModel: true, metadataKey: 'mistral_source', setting: 'componentSourceModel' },
-  { isMainModel: true, metadataKey: 'qwen3_source', setting: 'componentSourceModel' },
-  { isMainModel: true, metadataKey: 'qwen_image_component_source', setting: 'componentSourceModel' },
-  { isMainModel: true, metadataKey: 'wan_component_source', setting: 'componentSourceModel' },
-];
+/** Remix silently drops a metadata key missing here. In slot table order: each is judged beside the ones before it. */
+const RECALLED_COMPONENTS: readonly RecalledComponent[] = DEFAULT_COMPONENT_SLOTS.flatMap(
+  ({ holds, recallKeys, persistenceKey, setting }) =>
+    (recallKeys ?? [persistenceKey]).map((metadataKey) => ({ holds, metadataKey, setting }))
+);
 
 /**
  * Settings no model supplies while empty that graph-run records name whenever the base's loader used them: a record
@@ -1052,7 +1037,7 @@ const getRecalledComponent = (
   component: RecalledComponent,
   models: readonly ComponentModelConfig[]
 ): ComponentModelConfig | null | undefined =>
-  component.isMainModel
+  component.holds === 'main'
     ? getMetadataMainModel(metadata, component.metadataKey, models)
     : getMetadataComponent(metadata, component.metadataKey, models);
 
@@ -1729,9 +1714,7 @@ export const buildImageRecallSettings = ({
         return getSourceSuppliableSlots(effectiveModel.base).some(isRecordedButUnrestored);
       }
 
-      const parent = DEFAULT_COMPONENT_SLOTS.find(
-        (slot) => slot.persistenceKey === DEFAULT_COMPONENT_SLOTS.find((entry) => entry.setting === setting)?.dependsOn
-      )?.setting;
+      const parent = getComponentSlot(setting).dependsOn;
 
       return parent !== undefined && recordsComponent(parent) && !fittingSettings.includes(parent);
     };

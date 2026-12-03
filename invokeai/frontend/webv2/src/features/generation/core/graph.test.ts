@@ -1017,6 +1017,13 @@ describe('Krea-2, Ideogram 4 and Wan graphs', () => {
     });
   });
 
+  it.each([null, 0])('records no Ideogram 4 mu for an unset or zero mu (%s)', (ideogram4Mu) => {
+    // The backend reads 0 as the preset mu, so a recorded 0 would recall as an override that was never applied.
+    const graph = compile(ideogram4Model, { ideogram4Mu });
+
+    expect(getNodeByType(graph, 'core_metadata')).not.toHaveProperty('ideogram4_mu');
+  });
+
   it('sends and records explicit Ideogram 4 overrides', () => {
     const graph = compile(ideogram4Model, {
       ideogram4GuidanceScale: 6,

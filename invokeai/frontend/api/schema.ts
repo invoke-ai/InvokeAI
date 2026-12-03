@@ -1841,6 +1841,28 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/images/download/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Claim Orphaned Bulk Downloads
+         * @description Claims the caller's own bulk downloads whose polling client went away, such as ones prepared across a sign-in.
+         *
+         *     Each claimed item must be fetched soon; a second call returns it again only after its lease lapses.
+         */
+        post: operations["claim_orphaned_bulk_downloads"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/images/download/{bulk_download_item_name}": {
         parameters: {
             query?: never;
@@ -21236,7 +21258,7 @@ export type components = {
             guidance_scale?: number | null;
             /**
              * Mu
-             * @description Override the logit-normal schedule mean (resolution-adjusted internally). Empty = use the preset.
+             * @description Override the logit-normal schedule mean (resolution-adjusted internally). Empty or 0 = use the preset (0 cannot be set as an override).
              * @default null
              */
             mu?: number | null;
@@ -44459,6 +44481,14 @@ export type components = {
              */
             type: "openai_image_generation";
         };
+        /** OrphanedBulkDownloads */
+        OrphanedBulkDownloads: {
+            /**
+             * Bulk Download Item Names
+             * @description The caller's bulk download items now claimed for fetching
+             */
+            bulk_download_item_names: string[];
+        };
         /**
          * OrphanedModelInfo
          * @description Information about an orphaned model directory.
@@ -48249,7 +48279,7 @@ export type components = {
             seed?: number;
             /**
              * Shift
-             * @description Override the sigma schedule shift. When set, uses a fixed shift (e.g. 3.0 for Lightning LoRAs) instead of the default dynamic shifting. Leave unset for the base model's default schedule, which is resolution-dependent up to the area of the scheduler fit's end (about 1448x1448, 2.1 megapixels, for the stock config) and held above it.
+             * @description Override the sigma schedule shift. A positive value uses that fixed shift (e.g. 3.0 for Lightning LoRAs) instead of the default dynamic shifting. Empty, 0 or a negative value uses the base model's default schedule, which is resolution-dependent up to the area of the scheduler fit's end (about 1448x1448, 2.1 megapixels, for the stock config) and held above it.
              * @default null
              */
             shift?: number | null;
@@ -61978,7 +62008,7 @@ export type components = {
             vae?: components["schemas"]["VAEField"] | null;
             /**
              * Shift
-             * @description Override the timestep shift for the sigma schedule. Leave blank to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.
+             * @description Override the timestep shift for the sigma schedule. Leave blank or set 0 to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.
              * @default null
              */
             shift?: number | null;
@@ -62116,7 +62146,7 @@ export type components = {
             vae?: components["schemas"]["VAEField"] | null;
             /**
              * Shift
-             * @description Override the timestep shift for the sigma schedule. Leave blank to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.
+             * @description Override the timestep shift for the sigma schedule. Leave blank or set 0 to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.
              * @default null
              */
             shift?: number | null;
@@ -66116,6 +66146,26 @@ export interface operations {
             };
         };
     };
+    claim_orphaned_bulk_downloads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrphanedBulkDownloads"];
+                };
+            };
+        };
+    };
     get_bulk_download_item: {
         parameters: {
             query?: never;
@@ -66137,8 +66187,15 @@ export interface operations {
                     "application/zip": unknown;
                 };
             };
-            /** @description Image not found */
+            /** @description The bulk download item is not ready yet */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The bulk download item does not exist, failed, or was already fetched */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
