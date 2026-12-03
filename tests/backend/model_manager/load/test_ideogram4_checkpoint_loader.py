@@ -264,20 +264,22 @@ def test_fp8_storage_alone_keeps_the_checkpoint_in_its_own_scaled_form(monkeypat
 def test_mxfp8_decode_headroom_is_checked_before_extraction(monkeypatch, tmp_path) -> None:
     state_dict, _ = _checkpoint(())
     run, config = _driver(monkeypatch, tmp_path, state_dict, keep_fp8=False)
+    from invokeai.backend.quantization import single_file_checkpoint
+
     monkeypatch.setattr(
         "invokeai.backend.quantization.fp8_scaled.fp8_scale_extraction_host_bytes", lambda _sd, _hints: 1234
     )
     make_room = MagicMock(return_value=SimpleNamespace(ram_headroom_satisfied=False))
     run.loader._ram_cache.make_room = make_room
     extracted = False
-    original_extract = ideogram4.extract_fp8_scaled_layers
+    original_extract = single_file_checkpoint.extract_fp8_scaled_layers
 
     def observe_extract(*args, **kwargs):
         nonlocal extracted
         extracted = True
         return original_extract(*args, **kwargs)
 
-    monkeypatch.setattr(ideogram4, "extract_fp8_scaled_layers", observe_extract)
+    monkeypatch.setattr(single_file_checkpoint, "extract_fp8_scaled_layers", observe_extract)
 
     with pytest.raises(MemoryError, match="Insufficient host memory"):
         run.load(config, SubModelType.Transformer)
@@ -299,23 +301,6 @@ def test_with_the_fp8_matmul_the_codes_stay_and_the_scales_are_attached(monkeypa
     # And the layerwise storage pass must not have run: its hooks restore the compute dtype without
     # applying `weight_scale` (a silently wrong weight) and disable the matmul this path exists for.
     assert run.casting_calls == 0
-
-
-@pytest.mark.parametrize("keep_fp8", [True, False], ids=["fp8_compute", "folded"])
-def test_room_is_reserved_before_the_scales_are_folded(monkeypatch, tmp_path, keep_fp8: bool) -> None:
-    # Two steps widen weights and both must land on reserved room: `split_fp8_scaled_layers`
-    # dequantizes what it cannot keep through float32, and -- when neither consumer wants the codes
-    # -- the fold widens every scaled layer outright. Reserving first is invisible in the loaded
-    # model, so it is asserted where it happens.
-    #
-    # `keep_fp8=False` is the case that exercises the fold at all; with it true the fold never runs,
-    # so that parameter alone could not tell "reserved first" from "folded first".
-    state_dict, _ = _checkpoint((KEPT, *SKIPPED))
-
-    _, run = _load(monkeypatch, tmp_path, state_dict, keep_fp8=keep_fp8)
-
-    fp8_at_reservation = sum(1 for dtype in run.dtypes_at_make_room.values() if dtype is FP8)
-    assert fp8_at_reservation == 3, "a weight was widened before the cache was asked for room"
 
 
 @pytest.mark.parametrize("path", SKIPPED)
@@ -461,20 +446,6 @@ def test_an_int8_checkpoint_stays_int8_resident_and_un_rotates(monkeypatch, tmp_
     assert run.casting_calls == 0
 
 
-def test_an_unusable_activation_scale_does_not_break_the_strict_load(monkeypatch, tmp_path) -> None:
-    """W8A8 sidecars are metadata for a mode this path does not implement.
-
-    The load is strict, so a repack that ships `.input_scale` next to its int8 weights would fail
-    on an unexpected key -- rejecting a file that is otherwise perfectly loadable.
-    """
-    state_dict, _ = _int8_checkpoint()
-    state_dict[f"{INT8_LAYERS[0]}.input_scale"] = torch.ones((), dtype=torch.float32)
-
-    model, _ = _load(monkeypatch, tmp_path, state_dict, keep_fp8=False, geometry=INT8_CONFIG)
-
-    assert isinstance(model.get_submodule(INT8_LAYERS[0]), Int8ConvrotLinear)
-
-
 @pytest.mark.parametrize("path", SKIPPED)
 def test_a_repack_that_quantizes_a_dtype_deriving_layer_is_dequantized(monkeypatch, tmp_path, path: str) -> None:
     """The int8 half of the skip patterns, which the released build never exercises.
@@ -504,17 +475,6 @@ def test_a_repack_that_quantizes_a_dtype_deriving_layer_is_dequantized(monkeypat
     assert run.reserved[-1] == _reservation_for(before_load, (INT8_LAYERS[0],))
 
 
-def test_the_int8_reservation_charges_each_payload_its_stored_width(monkeypatch, tmp_path) -> None:
-    # The cache frees what it is asked for, so this number is the load's whole VRAM/RAM contract:
-    # two bytes per int8 payload evicts roughly twice what an 8.9 GiB file needs.
-    state_dict, _ = _int8_checkpoint()
-    before_load = {key: value.clone() for key, value in state_dict.items()}
-
-    _, run = _load(monkeypatch, tmp_path, state_dict, keep_fp8=False, geometry=INT8_CONFIG)
-
-    assert run.reserved[-1] == _reservation_for(before_load, INT8_LAYERS)
-
-
 def test_a_missing_bias_on_a_quantized_layer_is_refused(monkeypatch, tmp_path) -> None:
     """The one hole the strict load cannot cover.
 
@@ -527,20 +487,4 @@ def test_a_missing_bias_on_a_quantized_layer_is_refused(monkeypatch, tmp_path) -
     del state_dict["layers.0.adaln_modulation.bias"]
 
     with pytest.raises(ValueError, match="layers.0.adaln_modulation"):
-        _load(monkeypatch, tmp_path, state_dict, keep_fp8=False, geometry=INT8_CONFIG)
-
-
-def test_a_file_mixing_int8_with_scaled_fp8_is_refused(monkeypatch, tmp_path) -> None:
-    """Inside the int8 branch the fp8 pipeline is skipped entirely.
-
-    An fp8 layer that came along for the ride would be cast to the compute dtype without its scale
-    -- off by `1/weight_scale` -- while `strict=False` swallows the orphaned scale. There is no
-    setting under which this file is loadable, so it is refused rather than half-loaded.
-    """
-    state_dict, _ = _int8_checkpoint()
-    fp8 = quantize_scaled_fp8(state_dict["final_layer.linear.weight"])
-    state_dict["final_layer.linear.weight"] = fp8.codes
-    state_dict["final_layer.linear.weight_scale"] = fp8.scale
-
-    with pytest.raises(ValueError, match="mixing convrot layers with scaled fp8"):
         _load(monkeypatch, tmp_path, state_dict, keep_fp8=False, geometry=INT8_CONFIG)

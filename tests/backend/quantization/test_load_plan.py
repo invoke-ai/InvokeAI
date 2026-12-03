@@ -11,6 +11,7 @@ whether a given loader passes the right mappings is pinned at the seams, in
 `test_ideogram4_checkpoint_loader.py` and `test_qwen_image_nvfp4_loader.py`.
 """
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -297,6 +298,7 @@ class TestTheDictAndThePayloads:
         tensors, _ = nvfp4_signed_tensors("lin", torch.randint(0, 2, (128, 64), dtype=torch.bool))
         sd = dict(tensors)
         payloads = pop_nvfp4_layers(sd, {"lin": {"format": "nvfp4"}})
+        payloads = {path: replace(payload, modelopt_layout=True) for path, payload in payloads.items()}
         asked: list[tuple[int, dict[str, int]]] = []
 
         def reserve(bytes_needed: int, **kwargs: int) -> None:
@@ -310,7 +312,6 @@ class TestTheDictAndThePayloads:
             model=_linear_model(64, 128),
             fp8_layers={},
             nvfp4_payloads=payloads,
-            modelopt_nvfp4_relayout=True,
         )
 
         payload = payloads["lin"]
@@ -321,6 +322,7 @@ class TestTheDictAndThePayloads:
         tensors, _ = nvfp4_signed_tensors("lin", torch.randint(0, 2, (128, 64), dtype=torch.bool))
         sd = {"dense.weight": torch.zeros(2048, dtype=torch.float16), **tensors}
         payloads = pop_nvfp4_layers(sd, {"lin": {"format": "nvfp4"}})
+        payloads = {path: replace(payload, modelopt_layout=True) for path, payload in payloads.items()}
         asked: list[tuple[int, dict[str, int]]] = []
 
         def reserve(bytes_needed: int, **kwargs: int) -> None:
@@ -334,7 +336,6 @@ class TestTheDictAndThePayloads:
             model=_linear_model(64, 128),
             fp8_layers={},
             nvfp4_payloads=payloads,
-            modelopt_nvfp4_relayout=True,
         )
 
         payload = payloads["lin"]
@@ -350,6 +351,8 @@ class TestTheDictAndThePayloads:
         }
         sd = {key: tensor for tensors in payload_tensors.values() for key, tensor in tensors.items()}
         payloads = pop_nvfp4_layers(sd, {path: {"format": "nvfp4"} for path in payload_tensors})
+        # Install both packed layers before decoding the last so their re-laid copies are still live.
+        payloads = {path: replace(payloads[path], modelopt_layout=True) for path in payload_tensors}
         model = torch.nn.Module()
         for path in payload_tensors:
             model.add_module(path, torch.nn.Linear(64, 128, bias=False))
@@ -368,7 +371,6 @@ class TestTheDictAndThePayloads:
             nvfp4_payloads=payloads,
             skip_patterns=("decoded",),
             source_tensors_mapped=True,
-            modelopt_nvfp4_relayout=True,
         )
 
         payload_bytes = sum(payload.weight.nbytes + payload.weight_scale.nbytes for payload in payloads.values())
@@ -591,6 +593,7 @@ class TestTheDictAndThePayloads:
         nvfp4_tensors, _ = nvfp4_signed_tensors("lin", torch.ones(128, 64, dtype=torch.bool))
         sd.update(nvfp4_tensors)
         payloads = pop_nvfp4_layers(sd, {"lin": {"format": "nvfp4"}})
+        payloads = {path: replace(payload, modelopt_layout=True) for path, payload in payloads.items()}
         model = torch.nn.Module()
         model.add_module("cast", torch.nn.Linear(8, 4, bias=False))
         model.add_module("same", torch.nn.Linear(8, 2, bias=False))
@@ -609,7 +612,6 @@ class TestTheDictAndThePayloads:
             fp8_layers={},
             nvfp4_payloads=payloads,
             skip_patterns=("cast",),
-            modelopt_nvfp4_relayout=True,
         )
 
         payload = payloads["lin"]

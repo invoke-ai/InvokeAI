@@ -22,31 +22,16 @@ from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import 
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.model_manager.util.qwen3_vl import drop_qwen3vl_visual_tower
 from invokeai.backend.quantization.fp8_scaled import (
-    admit_fp8_scale_extraction,
-    attach_fp8_scales,
-    cast_state_dict,
-    dequantize_fp8_scaled,
-    extract_comfy_quant_hints,
-    extract_fp8_scaled_layers,
     load_safetensors_checkpoint,
     parse_quantization_metadata,
     read_safetensors_metadata,
     safetensors_backend,
-    split_fp8_scaled_layers,
     strip_layer_path_prefix,
     translate_torchao_fp8_layers,
-    warn_on_unattached_scales,
 )
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_at_load
-from invokeai.backend.quantization.int8_convrot import (
-    drop_unconsumed_quantization_sidecars,
-    extract_int8_convrot_markers,
-    install_int8_convrot_layers,
-    reject_unmarked_int8_weights,
-    resolve_quantized_module_paths,
-)
-from invokeai.backend.quantization.load_plan import reserve_for_load
-from invokeai.backend.quantization.nvfp4 import pop_nvfp4_layers
+from invokeai.backend.quantization.nvfp4 import find_nvfp4_layers
+from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
 from invokeai.backend.qwen_image_2_1.checkpoint_layout import (
     count_transformer_blocks,
     split_fused_gate_up,
@@ -226,86 +211,66 @@ class QwenImage21CheckpointModel(ModelLoader):
         sd = CheckpointPrefix.detect(sd).strip(sd)
         # unsloth's torchao FP8 build, renamed to the ComfyUI scaled-fp8 form everything below reads.
         translate_torchao_fp8_layers(sd)
-        header_layers = split_fused_layer_names(
-            strip_layer_path_prefix(parse_quantization_metadata(read_safetensors_metadata(model_path, self._logger)))
+        header_layers = strip_layer_path_prefix(
+            parse_quantization_metadata(read_safetensors_metadata(model_path, self._logger))
         )
-        if pop_nvfp4_layers(dict(sd), header_layers=header_layers):
+        if find_nvfp4_layers(sd, split_fused_layer_names(header_layers)):
             raise ValueError(
                 f"{model_path.name} is an nvfp4 checkpoint, which Qwen-Image-2.1 does not load yet. "
                 "Use the bf16, fp8 or int8 build, or a GGUF."
             )
-        sd = split_fused_gate_up(sd)
+        # The fused `img_mlp.gate_up` is split with its sidecars, so every quantized layer names a diffusers Linear.
+        checkpoint = SingleFileCheckpoint.recover(
+            sd,
+            reserve=self._ram_cache.make_room,
+            what="Qwen-Image-2.1",
+            header_layers=header_layers,
+            int8_in_header=False,
+            int8=True,
+            accept_int4=False,
+            nvfp4=False,
+            scaled_fp8=True,
+            convert=KeyConversion(state_dict=split_fused_gate_up, layers=split_fused_layer_names, payloads=None),
+        )
+        keep_fp8 = self._keep_fp8_weights(config, SubModelType.Transformer)
 
-        int8_markers = extract_int8_convrot_markers(sd)
-        reject_unmarked_int8_weights(sd, int8_markers, "Qwen-Image-2.1")
-        fp8_layers: dict[str, Any] = {}
-        keep_fp8 = False
-        if int8_markers:
-            sd = drop_unconsumed_quantization_sidecars(sd)
-        else:
-            layer_hints = {**extract_comfy_quant_hints(sd), **header_layers}
-            admit_fp8_scale_extraction(sd, layer_hints, self._ram_cache.make_room)
-            fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
-            keep_fp8 = self._keep_fp8_weights(config, SubModelType.Transformer)
+        model = _build_transformer(checkpoint.state_dict)
 
-        model = _build_transformer(sd)
-        skip_patterns = _model_declared_skip_patterns(model)
-
-        kept = 0
-        if int8_markers:
-            quantized = install_int8_convrot_layers(
-                model,
-                sd,
-                resolve_quantized_module_paths(int8_markers, {}),
-                model_dtype,
-                architecture="Qwen-Image-2.1",
-                reserve=self._ram_cache.make_room,
-                skip_patterns=skip_patterns,
-                source_tensors_mapped=source_tensors_mapped,
+        def load(state_dict: dict[str, Any]) -> None:
+            load_state_dict_ignoring_extras(
+                model, state_dict, source="Qwen-Image-2.1 single-file checkpoint", assign=True, allow_missing=True
             )
+            reject_incomplete_load(model, what="Qwen-Image-2.1 single-file checkpoint")
+
+        installed = checkpoint.install(
+            model,
+            model_dtype,
+            source_tensors_mapped=source_tensors_mapped,
+            keep_fp8=keep_fp8,
+            reserve=self._ram_cache.make_room,
+            load=load,
+            logger=self._logger,
+            skip_patterns=_model_declared_skip_patterns(model),
+        )
+
+        if installed.int8_marked:
             self._logger.info(
-                f"Qwen-Image-2.1: kept {len(quantized)} of {len(int8_markers)} layer(s) in int8 "
+                f"Qwen-Image-2.1: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 "
                 "(int8_tensorwise checkpoint, dequantized per forward)"
             )
-        else:
-            # Reserve before the fold or split below widens anything.
-            reserve_for_load(
-                self._ram_cache.make_room,
-                sd,
-                model_dtype,
-                keep_fp8=keep_fp8,
-                model=model,
-                skip_patterns=skip_patterns,
-                fp8_layers=fp8_layers,
-                nvfp4_payloads={},
-                source_tensors_mapped=source_tensors_mapped,
-            )
-            if fp8_layers and not keep_fp8:
-                dequantize_fp8_scaled(sd, fp8_layers, model_dtype)
-                fp8_layers = {}
-            fp8_layers = split_fp8_scaled_layers(sd, fp8_layers, model_dtype, model=model, skip_patterns=skip_patterns)
-            kept = cast_state_dict(sd, model_dtype, keep_fp8=keep_fp8, model=model, skip_patterns=skip_patterns)
-
-        load_state_dict_ignoring_extras(
-            model, sd, source="Qwen-Image-2.1 single-file checkpoint", assign=True, allow_missing=True
-        )
-        reject_incomplete_load(model, what="Qwen-Image-2.1 single-file checkpoint")
-        # `assign=True` aliased every parameter to its `sd` tensor; drop the dict before any fp8 cast allocates.
-        sd.clear()
-
-        if fp8_layers:
-            attached = attach_fp8_scales(model, fp8_layers)
+        if installed.fp8_layers:
             self._logger.info(
-                f"Qwen-Image-2.1: kept {attached} layer(s) in fp8 (scaled fp8 checkpoint, kept for {self._fp8_kept_reason()})"
+                f"Qwen-Image-2.1: kept {installed.fp8_attached} layer(s) in fp8 (scaled fp8 checkpoint, kept for "
+                f"{self._fp8_kept_reason()})"
             )
-            warn_on_unattached_scales(self._logger, "Qwen-Image-2.1", attached, fp8_layers)
             # Already fp8: the layerwise cast would undo the scales, so it must not run.
             return model
-        if kept:
+        if installed.fp8_kept:
             self._logger.info(
-                f"Qwen-Image-2.1: kept {kept} raw fp8 weight(s) quantized (no weight_scale in the checkpoint)."
+                f"Qwen-Image-2.1: kept {installed.fp8_kept} raw fp8 weight(s) quantized (no weight_scale in the "
+                "checkpoint)."
             )
-        if int8_markers:
+        if installed.int8_marked:
             return model
         return self._apply_fp8_layerwise_casting(model, config, SubModelType.Transformer)
 

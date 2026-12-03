@@ -119,7 +119,8 @@ def safetensors_backend(path: Path | str) -> Literal["pread", "mmap"]:
     Only those float8 weights trigger it. A file without one keeps the lazy mmap load, and so keeps pinning its file
     through whatever dtype-matching tensors a loader leaves as views: that covers the empty ``scaled_fp8`` marker, a
     file whose only float8 tensors are nvfp4 block scales (``.weight_scale``), and the modelopt nvfp4 FLUX.3 builds,
-    whose bf16 tensors (see ``relayout_modelopt_nvfp4_payloads``) stay views of the file.
+    whose bf16 tensors stay views of the file (their packed layers are re-laid out at install, see
+    ``nvfp4.in_comfyui_layout``).
     """
     from invokeai.backend.model_manager.model_on_disk import read_safetensors_header
 

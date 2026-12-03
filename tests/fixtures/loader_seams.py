@@ -36,6 +36,7 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
+from invokeai.backend.quantization import single_file_checkpoint
 from invokeai.backend.util.devices import TorchDevice
 from tests.fixtures.safetensors_files import served_checkpoint
 
@@ -122,7 +123,7 @@ def prepare(
     exercise ``read_safetensors_metadata`` for real. Seven loaders call it and almost every test
     stubs it out; of the seams driven here today only the Mistral encoder writes a real file.
 
-    ``observe`` names module-level steps of the loader to wrap, so that :attr:`SeamRun.order` says
+    ``observe`` names module-level steps of the loader or its shared checkpoint sequence to wrap, so that :attr:`SeamRun.order` says
     how much room had been reserved by the time each one ran.
     """
     run = SeamRun(seam=seam, loader=None)
@@ -151,14 +152,19 @@ def prepare(
         loader._apply_fp8_layerwise_casting = apply_casting
     run.loader = loader
 
-    reserve_for_load = getattr(seam.module, "reserve_for_load", None)
-    if reserve_for_load is not None:
+    step_hosts = [seam.module]
+    if getattr(seam.module, "SingleFileCheckpoint", None) is single_file_checkpoint.SingleFileCheckpoint:
+        step_hosts.append(single_file_checkpoint)
+    for host in step_hosts:
+        for name in ("reserve_for_load", "install_int8_convrot_layers"):
+            reserve_step = getattr(host, name, None)
+            if reserve_step is not None:
 
-        def recording_reservation(*args: Any, **kwargs: Any) -> Any:
-            run.reservation_kwargs.append(kwargs)
-            return reserve_for_load(*args, **kwargs)
+                def recording_reservation(*args: Any, _reserve=reserve_step, **kwargs: Any) -> Any:
+                    run.reservation_kwargs.append(kwargs)
+                    return _reserve(*args, **kwargs)
 
-        monkeypatch.setattr(seam.module, "reserve_for_load", recording_reservation)
+                monkeypatch.setattr(host, name, recording_reservation)
 
     if state_dict is not None:
         has_helper = hasattr(seam.module, "load_safetensors_checkpoint")
@@ -178,13 +184,14 @@ def prepare(
     geometry(monkeypatch)
 
     for name in observe:
-        original = getattr(seam.module, name)
+        host = next((candidate for candidate in step_hosts if hasattr(candidate, name)), seam.module)
+        original = getattr(host, name)
 
         def step(*args, _name=name, _original=original, **kwargs):
             run.order.append((_name, len(run.reserved)))
             return _original(*args, **kwargs)
 
-        monkeypatch.setattr(seam.module, name, step)
+        monkeypatch.setattr(host, name, step)
 
     return run
 

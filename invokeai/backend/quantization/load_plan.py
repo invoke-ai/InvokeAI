@@ -2,13 +2,14 @@
 
 A single-file load recovers a quantization side channel out of its state dict -- scaled-fp8 scales
 via `extract_fp8_scaled_layers`, nvfp4 packed payloads via `pop_nvfp4_layers` -- and then asks the
-RAM cache for room. Those were separate steps, and the number was assembled at each seam:
-`predict_cast_state_dict_size(...)` plus, where the loader remembered, `predict_nvfp4_install_size(...)`.
-Fourteen call sites of the first and seven of the second, across eight loaders.
+RAM cache for room for the state dict, the payloads and the scales together. This function makes that
+one reservation. `single_file_checkpoint.SingleFileCheckpoint.install` calls it for every loader built
+on that sequence; the Wan and Mistral encoder loaders, which assemble the steps themselves, call it
+directly.
 
-The gap is structural rather than careless. `predict_cast_state_dict_size` answers about the *state
-dict*, exactly and by contract -- bytes it will occupy once the split and the cast have run. The
-extraction has already popped the scale keys out of that dict, so that function cannot count them and
+The scales are the term a prediction over the dict cannot see. `predict_cast_state_dict_size` answers
+about the *state dict*, exactly and by contract -- bytes it will occupy once the split and the cast have
+run. The extraction has already popped the scale keys out of that dict, so that function cannot count them and
 must not: tying the two together breaks the equality its own cells pin, because whether a scale
 survives the split depends on whether its layer stayed fp8.
 
@@ -26,6 +27,7 @@ caller wanted the decomposition -- they all want the reservation made.
 `reserve` is a callable rather than the cache itself, matching `install_int8_convrot_layers(...,
 reserve=...)` next door. That is not only for tests: it keeps `backend/quantization` from acquiring an
 import edge into `backend/model_manager/load/model_cache`, which nothing in this package has today.
+
 """
 
 from collections.abc import Collection, Iterable, Mapping
@@ -43,7 +45,6 @@ from invokeai.backend.quantization.fp8_scaled import (
 )
 from invokeai.backend.quantization.nvfp4 import (
     NVFP4Payload,
-    predict_modelopt_nvfp4_relayout_host_size,
     predict_nvfp4_install_host_size,
     predict_nvfp4_install_size,
 )
@@ -81,7 +82,6 @@ def reserve_for_load(
     nvfp4_payloads: Mapping[str, NVFP4Payload],
     skip_patterns: Iterable[str] = (),
     source_tensors_mapped: bool | Collection[int] | None = False,
-    modelopt_nvfp4_relayout: bool = False,
     extra_host_bytes: int = 0,
     folded_keys: Collection[str] = (),
     folded_output_bytes: int = 0,
@@ -287,7 +287,6 @@ def reserve_for_load(
             nvfp4_payloads,
             dtype,
             patterns,
-            payloads_relaid_out=modelopt_nvfp4_relayout and bool(source_tensors_mapped),
         )
         if model is not None
         else 0
@@ -317,18 +316,12 @@ def reserve_for_load(
     else:
         cast_phase_peak = post_fold_delta + cast_peak
         cast_phase_delta = post_fold_delta + cast_delta - released_side_channel_bytes
-    later_install_peak = max(
-        nvfp4_host_bytes,
-        predict_modelopt_nvfp4_relayout_host_size(nvfp4_payloads, source_tensors_mapped=source_tensors_mapped)
-        if modelopt_nvfp4_relayout
-        else 0,
-    )
     host_bytes_needed = max(
         0,
         needed - source_bytes - mapped_nvfp4_source_bytes,
         fold_peak,
         cast_phase_peak,
-        cast_phase_delta + later_install_peak,
+        cast_phase_delta + nvfp4_host_bytes,
         extra_host_bytes,
     )
     require_ram_headroom(reserve(needed, host_bytes_needed=host_bytes_needed), host_bytes_needed)

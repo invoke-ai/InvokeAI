@@ -11,11 +11,8 @@ import type {
   GenerateSettings,
   MainModelConfig,
 } from '@features/generation/contracts';
-import type {
-  ComponentSlotPolicy,
-  GenerateComponentValueKey,
-  SupportedGenerateBase,
-} from '@features/generation/core/baseGenerationPolicies';
+import type { ComponentSlotPolicy, SupportedGenerateBase } from '@features/generation/core/baseGenerationPolicies';
+import type { GenerateComponentValueKey } from '@features/generation/core/componentSlots';
 
 import {
   getComponentPolicyContext,

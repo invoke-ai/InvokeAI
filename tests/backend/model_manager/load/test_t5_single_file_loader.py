@@ -13,7 +13,7 @@ from unittest.mock import MagicMock
 
 import pytest
 import torch
-from safetensors.torch import save_file
+from safetensors.torch import load_file, save_file
 from transformers import T5Config, T5EncoderModel
 
 from invokeai.backend.model_manager.configs.t5_encoder import T5Encoder_Checkpoint_Config
@@ -26,6 +26,7 @@ from invokeai.backend.model_manager.load.model_loaders.flux import T5EncoderSing
 from invokeai.backend.model_manager.taxonomy import SubModelType
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
+from tests.fixtures.quantized_payloads import comfy_quant_marker
 from tests.fixtures.safetensors_files import record_reads
 
 FP8 = torch.float8_e4m3fn
@@ -193,8 +194,9 @@ def test_a_kept_load_holds_linear_weights_in_fp8_and_encodes_the_same(
 def test_keeping_fp8_reserves_less_than_folding(
     loader: T5EncoderSingleFileLoader, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    reference = _tiny_reference()
     path = tmp_path / "t5xxl.safetensors"
-    _write_scaled_fp8(_tiny_reference(), path)
+    _write_scaled_fp8(reference, path)
 
     reserved = {}
     for keep in (False, True):
@@ -206,6 +208,57 @@ def test_keeping_fp8_reserves_less_than_folding(
         reserved[keep] = loader._ram_cache.make_room.call_args.args[0]
 
     assert 0 < reserved[True] < reserved[False]
+    # Folding holds every tensor once at the compute dtype (float32 on the CPU; the duplicate embedding is never
+    # read), plus the float32 scalar scale of each Linear, held until the fold consumes it.
+    elements = sum(t.nelement() for key, t in reference.state_dict().items() if key != "encoder.embed_tokens.weight")
+    scales = sum(1 for key in reference.state_dict() if _is_linear_weight(key))
+    assert reserved[False] == (elements + scales) * torch.float32.itemsize
+
+
+def test_a_stray_int8_marker_beside_a_float_weight_changes_nothing(
+    loader: T5EncoderSingleFileLoader, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """With no int8 decode, an `int8_tensorwise` marker on a weight that is not int8 is a hint about nothing: the file
+    loads exactly as it does without it, rather than switching to an int8 scheme that refuses it."""
+    _keep_fp8(monkeypatch, False)
+    reference = _tiny_reference()
+    plain, marked = tmp_path / "t5xxl.safetensors", tmp_path / "t5xxl_marked.safetensors"
+    _write_scaled_fp8(reference, plain)
+    file_sd = load_file(str(plain))
+    file_sd["encoder.block.0.layer.0.SelfAttention.q.comfy_quant"] = comfy_quant_marker(
+        {"format": "int8_tensorwise", "convrot": False}
+    )
+    save_file(file_sd, str(marked))
+
+    loaded = {}
+    for path in (plain, marked):
+        loader._ram_cache = MagicMock()
+        loaded[path] = (_load_encoder(loader, path).state_dict(), loader._ram_cache.make_room.call_args.args[0])
+
+    (plain_sd, plain_reserved), (marked_sd, marked_reserved) = loaded[plain], loaded[marked]
+    assert marked_reserved == plain_reserved
+    assert marked_sd.keys() == plain_sd.keys()
+    for key, value in plain_sd.items():
+        assert torch.equal(marked_sd[key], value), key
+
+
+def test_an_int8_file_is_refused_before_room_is_reserved(
+    loader: T5EncoderSingleFileLoader, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """There is no int8 decode for T5, and an unrotated int8_tensorwise layer folds without error: refused, not
+    loaded as its raw codes."""
+    _keep_fp8(monkeypatch, False)
+    file_sd = {key: value.half() for key, value in _comfy_state_dict(_tiny_reference()).items()}
+    layer = "encoder.block.0.layer.0.SelfAttention.q"
+    file_sd[f"{layer}.weight"] = torch.ones_like(file_sd[f"{layer}.weight"], dtype=torch.int8)
+    file_sd[f"{layer}.weight_scale"] = torch.ones(file_sd[f"{layer}.weight"].shape[0], 1)
+    file_sd[f"{layer}.comfy_quant"] = comfy_quant_marker({"format": "int8_tensorwise", "convrot": False})
+    path = tmp_path / "t5xxl_int8.safetensors"
+    save_file(file_sd, str(path))
+
+    with pytest.raises(ValueError, match=r"marked 'int8_tensorwise'.*which T5 encoder does not load"):
+        _load_encoder(loader, path)
+    loader._ram_cache.make_room.assert_not_called()
 
 
 def test_the_tokenizer_is_the_bundled_one_and_sizes_its_assets(

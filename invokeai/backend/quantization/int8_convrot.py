@@ -679,10 +679,9 @@ def reject_int8_layers_a_plain_fold_cannot_decode(sd: Mapping[str, Any], what: s
 
     Read from the *per-tensor* marker only. The safetensors header names formats as well, but
     Comfy-Org's header entries carry neither ``convrot`` nor the group size beside per-tensor markers
-    that do (see ``flux.py``, where the per-layer marker wins for that reason), so a header entry is
-    not evidence that a layer is safe to fold — consulting one would let a header-named rotated build
-    straight through. Every caller here still has the markers
-    in ``sd``: the two folds run before anything pops them, and the Mistral seam checks ahead of
+    that do (see :func:`marker_from_header_entry`), so a header entry is not evidence that a layer is safe to
+    fold — consulting one would let a header-named rotated build straight through. Every caller here still has the
+    markers in ``sd``: the two folds run before anything pops them, and the Mistral seam checks ahead of
     ``extract_fp8_scaled_layers`` for the same reason.
 
     Narrower than :func:`reject_unmarked_int8_weights` in two ways, because it runs before a model

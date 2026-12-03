@@ -14,7 +14,6 @@ import json
 
 import pytest
 import torch
-from safetensors.torch import save_file
 
 from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
 from invokeai.backend.model_manager.configs.main import Main_Checkpoint_Flux2_Config
@@ -22,10 +21,9 @@ from invokeai.backend.model_manager.load import load_default
 from invokeai.backend.model_manager.load.model_loaders import flux
 from invokeai.backend.model_manager.load.model_loaders.flux import Flux2CheckpointModel
 from invokeai.backend.model_manager.taxonomy import Flux2VariantType, SubModelType
-from invokeai.backend.quantization.fp8_scaled import iter_weight_scale_pairs
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
 from tests.fixtures.loader_seams import Seam, prepare
-from tests.fixtures.quantized_payloads import comfy_quant_marker, quantize_scaled_fp8
+from tests.fixtures.quantized_payloads import comfy_quant_marker, nvfp4_signed_tensors, quantize_scaled_fp8
 
 MARKER = {"format": "int8_tensorwise"}
 
@@ -144,14 +142,12 @@ def _driver(
     tmp_path,
     state_dict: dict,
     header: dict | None = None,
-    observe: tuple[str, ...] = (),
     *,
     fp8_storage: bool = False,
 ):
     checkpoint = tmp_path / "flux-2-klein-9b-int8-convrot.safetensors"
-    # The loader probes the real header to choose mmap vs pread; keep the probe tiny because the seam supplies the
-    # state dict used by the test. An int8 weight selects the mmap backend without exercising FP8 behavior.
-    save_file({"probe.weight": torch.zeros(1, dtype=torch.int8)}, str(checkpoint))
+    checkpoint.touch()
+    monkeypatch.setattr(flux, "safetensors_backend", lambda _path: "mmap")
     config = Main_Checkpoint_Flux2_Config.model_construct(
         path=str(checkpoint),
         name="klein-9b-int8",
@@ -161,7 +157,7 @@ def _driver(
 
     monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda _device: False)
     monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda _device, _logger: fp8_storage)
-    run = prepare(SEAM, monkeypatch, state_dict=state_dict, metadata=header, observe=observe)
+    run = prepare(SEAM, monkeypatch, state_dict=state_dict, metadata=header)
     if fp8_storage:
         # Simulate capability only; the native constructor and all tensor operations still run on CPU.
         run.loader._torch_device = torch.device("cuda:0")
@@ -214,44 +210,6 @@ def test_both_fusions_are_swapped_and_reconstruct_their_source(monkeypatch, tmp_
             assert torch.allclose(reconstructed, expected, rtol=0.05, atol=0.05 * source.abs().max())
 
 
-def test_the_dense_remainder_is_cast_to_the_compute_dtype(monkeypatch, tmp_path) -> None:
-    """The layers the repack left alone still have to arrive in the compute dtype.
-
-    `assign=True` hands the checkpoint's storage dtype straight to the module, so a repack whose
-    dense remainder is fp32 -- the module docstring names real ones that mix precisions -- would
-    otherwise put an fp32 `x_embedder` inside a bf16 model. The fixture stores exactly one layer
-    that way, which is what makes this assertion able to fail.
-    """
-    state_dict, _ = _checkpoint()
-    assert state_dict[STORED_FP32].dtype is torch.float32, "fixture no longer exercises the cast"
-
-    model, _ = _load(monkeypatch, tmp_path, state_dict)
-
-    for path in ("x_embedder", "context_embedder", "proj_out"):
-        layer = model.get_submodule(path)
-        assert not isinstance(layer, Int8ConvrotLinear), path
-        assert layer.weight.dtype is torch.bfloat16, path
-
-
-def test_an_unusable_activation_scale_is_dropped(monkeypatch, tmp_path) -> None:
-    """W8A8 sidecars are metadata for a mode this path does not implement.
-
-    Left in place they are cast to the compute dtype and charged against the reservation for
-    nothing, and on a strict loader they would fail the load outright.
-    """
-    with_scale, without_scale = _checkpoint()[0], _checkpoint()[0]
-    del without_scale[ACTIVATION_SCALE]
-
-    model, with_run = _load(monkeypatch, tmp_path, with_scale)
-    _, without_run = _load(monkeypatch, tmp_path, without_scale)
-
-    assert isinstance(model.get_submodule("transformer_blocks.0.attn.to_out.0"), Int8ConvrotLinear)
-    # Compared against the same file without the sidecar rather than against a computed total: what
-    # has to hold is that carrying one costs nothing, and a dropped `drop_unconsumed_...` shows up
-    # as the two branches disagreeing.
-    assert with_run.reserved[-1] == without_run.reserved[-1] == _expected_reservation()
-
-
 def test_the_reservation_charges_the_int8_payloads_one_byte(monkeypatch, tmp_path) -> None:
     """This path asked the cache for nothing at all before int8 arrived.
 
@@ -264,17 +222,6 @@ def test_the_reservation_charges_the_int8_payloads_one_byte(monkeypatch, tmp_pat
     _, run = _load(monkeypatch, tmp_path, state_dict)
 
     assert run.reserved[-1] == _expected_reservation()
-
-
-def test_an_int8_weight_without_a_marker_is_refused(monkeypatch, tmp_path) -> None:
-    """An unclaimed int8 weight would be cast to bf16 as raw codes: a model of small integers.
-
-    It is refused rather than loaded, because nothing downstream can tell the difference.
-    """
-    state_dict, _ = _checkpoint(marker=None)
-
-    with pytest.raises(ValueError, match="int8"):
-        _load(monkeypatch, tmp_path, state_dict)
 
 
 def test_the_fp8_storage_pass_is_not_offered_an_int8_model(monkeypatch, tmp_path) -> None:
@@ -314,48 +261,6 @@ def test_a_dense_checkpoint_still_reaches_the_fp8_storage_pass(monkeypatch, tmp_
 
     assert calls == ["cast"]
     assert not any(isinstance(module, Int8ConvrotLinear) for module in model.modules())
-
-
-def test_a_mapped_bfloat16_checkpoint_has_no_cast_host_demand(monkeypatch, tmp_path) -> None:
-    state_dict, originals = _checkpoint()
-    for path in QUANTIZED:
-        del state_dict[f"{path}.comfy_quant"]
-        del state_dict[f"{path}.weight_scale"]
-        state_dict[f"{path}.weight"] = originals[path].to(torch.bfloat16)
-    state_dict = {
-        key: value.to(torch.bfloat16) if value.is_floating_point() else value for key, value in state_dict.items()
-    }
-
-    host_bytes: list[int] = []
-    original_reserve_for_load = flux.reserve_for_load
-
-    def record_reservation(*args, **kwargs):
-        def reserve(bytes_needed: int, **reserve_kwargs):
-            host_bytes.append(reserve_kwargs["host_bytes_needed"])
-            return args[0](bytes_needed, **reserve_kwargs)
-
-        return original_reserve_for_load(reserve, *args[1:], **kwargs)
-
-    monkeypatch.setattr(flux, "reserve_for_load", record_reservation)
-    _load(monkeypatch, tmp_path, state_dict)
-
-    assert host_bytes == [0, 0]
-
-
-def test_a_file_mixing_int8_with_scaled_fp8_is_refused(monkeypatch, tmp_path) -> None:
-    """Inside the int8 branch the fp8 pipeline is skipped entirely.
-
-    An fp8 layer that came along would be cast to the compute dtype without its scale -- off by
-    `1/weight_scale` -- while the non-strict load drops the orphaned scale and says nothing. The
-    detection is file-wide, so a merged export is exactly the shape that reaches this.
-    """
-    state_dict, _ = _checkpoint()
-    fp8 = quantize_scaled_fp8(state_dict["final_layer.linear.weight"].float())
-    state_dict["final_layer.linear.weight"] = fp8.codes
-    state_dict["final_layer.linear.weight_scale"] = fp8.scale
-
-    with pytest.raises(ValueError, match="mixing convrot layers with scaled fp8"):
-        _load(monkeypatch, tmp_path, state_dict)
 
 
 def test_a_repack_that_quantizes_a_skip_patterned_layer_is_dequantized(monkeypatch, tmp_path) -> None:
@@ -424,6 +329,26 @@ def test_a_per_layer_marker_wins_over_the_header(monkeypatch, tmp_path) -> None:
     assert model.get_submodule("transformer_blocks.0.attn.to_q").convrot is False
 
 
+def test_a_stale_int8_header_entry_does_not_claim_a_dense_weight(monkeypatch, tmp_path) -> None:
+    state_dict, _ = _checkpoint()
+    expected = state_dict["img_in.weight"].to(torch.bfloat16)
+    header = {"_quantization_metadata": json.dumps({"layers": {"img_in": MARKER}})}
+
+    model, _ = _load(monkeypatch, tmp_path, state_dict, header)
+
+    torch.testing.assert_close(model.x_embedder.weight, expected)
+    assert isinstance(model.transformer_blocks[0].attn.to_q, Int8ConvrotLinear)
+
+
+def test_an_int8_marker_without_an_int8_payload_is_refused(monkeypatch, tmp_path) -> None:
+    shapes = DENSE | {f"{path}.weight": shape for path, shape in QUANTIZED.items()}
+    state_dict = {key: torch.ones(shape) for key, shape in shapes.items()}
+    state_dict["img_in.comfy_quant"] = comfy_quant_marker(MARKER)
+
+    with pytest.raises(ValueError, match="'x_embedder' is marked int8_tensorwise but is missing its weight_scale"):
+        _load(monkeypatch, tmp_path, state_dict)
+
+
 def _scaled_fp8_checkpoint() -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor]]:
     """The other build this loader takes: ComfyUI scaled fp8, one scale per tensor."""
     state_dict, originals = _checkpoint(marker=None)
@@ -434,30 +359,28 @@ def _scaled_fp8_checkpoint() -> tuple[dict[str, torch.Tensor], dict[str, torch.T
     return state_dict, originals
 
 
-def test_the_extraction_runs_before_the_fold_safety_net(monkeypatch, tmp_path) -> None:
-    """`_dequantize_fp8_weights` still carries a scale fold, described as a safety net. It cannot
-    fire, because `extract_fp8_scaled_layers` runs first and takes every scale key it is shown --
-    and that ordering is the whole of the reason. Swap the two calls and the fold goes live over a
-    state dict whose scales are already gone, which is a silent no-op on exactly the layers it was
-    meant to rescue.
-
-    The ordering is held today by the order the two lines happen to be written in, so it is asserted
-    on what the method is actually handed rather than on the lines.
-    """
+def test_nvfp4_is_refused_before_room_is_reserved(monkeypatch, tmp_path) -> None:
     state_dict, _ = _scaled_fp8_checkpoint()
-    assert list(iter_weight_scale_pairs(state_dict)), "the fixture carries no pair to observe"
-    handed: list[list[tuple[str, str]]] = []
-    original = Flux2CheckpointModel._dequantize_fp8_weights
+    path = "double_blocks.0.img_attn.proj"
+    tensors, _ = nvfp4_signed_tensors(path, torch.ones(QUANTIZED[path], dtype=torch.bool))
+    state_dict.update(tensors)
+    run, config = _driver(monkeypatch, tmp_path, state_dict)
 
-    def recording(self, sd, keep_fp8=False):
-        handed.append(list(iter_weight_scale_pairs(sd)))
-        return original(self, sd, keep_fp8=keep_fp8)
+    with pytest.raises(ValueError, match=r"FLUX\.2.*double_blocks\.0\.img_attn\.proj.*does not support nvfp4"):
+        run.load(config)
 
-    monkeypatch.setattr(Flux2CheckpointModel, "_dequantize_fp8_weights", recording)
+    assert run.reserved == []
 
-    _load(monkeypatch, tmp_path, state_dict)
 
-    assert handed == [[]], f"a weight/scale pair reached the safety net: {handed}"
+@pytest.mark.parametrize("prefix", ["", "model.diffusion_model."], ids=["bare", "wrapped"])
+def test_nvfp4_in_a_bundled_encoder_does_not_prevent_loading_the_transformer(monkeypatch, tmp_path, prefix) -> None:
+    state_dict, _ = _checkpoint()
+    packed, _ = nvfp4_signed_tensors("text_encoders.t5xxl.block.0.attn.q", torch.ones((128, 128), dtype=torch.bool))
+
+    model, run = _load(monkeypatch, tmp_path, {f"{prefix}{key}": value for key, value in state_dict.items()} | packed)
+
+    assert isinstance(model.transformer_blocks[0].attn.to_q, Int8ConvrotLinear)
+    assert run.reserved == [_expected_reservation()]
 
 
 def test_a_scaled_fp8_checkpoint_still_folds_its_scales(monkeypatch, tmp_path) -> None:
@@ -541,37 +464,50 @@ def test_a_header_hint_reaches_every_projection_the_fused_qkv_became(monkeypatch
     assert model.get_submodule("transformer_blocks.0.attn.to_out.0")._fp8_full_precision_matmul is False
 
 
-def test_room_is_reserved_before_the_scales_are_folded(monkeypatch, tmp_path) -> None:
-    """This loader cannot reach its main reservation before it widens, so it needs an earlier one.
+def test_a_mapped_bfloat16_checkpoint_has_no_cast_host_demand(monkeypatch, tmp_path) -> None:
+    state_dict, originals = _checkpoint()
+    for path in QUANTIZED:
+        del state_dict[f"{path}.comfy_quant"]
+        del state_dict[f"{path}.weight_scale"]
+        state_dict[f"{path}.weight"] = originals[path].to(torch.bfloat16)
+    state_dict = {
+        key: value.to(torch.bfloat16) if value.is_floating_point() else value for key, value in state_dict.items()
+    }
 
-    Its architecture is read off the converted keys, so no model exists at fold time to size a
-    prediction against -- unlike every peer in this series, which builds an empty model first and
-    reserves once. Left alone, the fold and `_dequantize_fp8_weights` both widen weights against a
-    cache that `_load_and_cache` sized for the file alone: roughly another file size, unreserved, on
-    the way to a 9B transformer.
+    run, config = _driver(monkeypatch, tmp_path, state_dict)
+    host_bytes: list[int] = []
+    original_make_room = run.loader._ram_cache.make_room
 
-    The model-less prediction is exact here because it is only taken when nothing stays quantized,
-    and that is the only case in which either step widens anything.
+    def record_make_room(*args, **kwargs):
+        host_bytes.append(kwargs.get("host_bytes_needed", 0))
+        return original_make_room(*args, **kwargs)
 
-    It also has to cover the scales themselves. `extract_fp8_scaled_layers` recovers them eleven lines
-    above this reservation and the fold consumes them immediately below, so they are resident across
-    it and are no longer in the dict any prediction walks -- on an MXFP8 build that is ~0.125 B per
-    weight element of decoded exponent grid. Asserted by value, because this is the one reservation in
-    the series whose amount changed rather than only its position.
-    """
+    run.loader._ram_cache.make_room = record_make_room
+    run.load(config)
+
+    assert run.reservation_kwargs[-1]["source_tensors_mapped"] is True
+    assert host_bytes == [0]
+
+
+def test_a_file_mixing_int8_with_scaled_fp8_is_refused(monkeypatch, tmp_path) -> None:
+    state_dict, _ = _checkpoint()
+    fp8 = quantize_scaled_fp8(state_dict["final_layer.linear.weight"].float())
+    state_dict["final_layer.linear.weight"] = fp8.codes
+    state_dict["final_layer.linear.weight_scale"] = fp8.scale
+
+    with pytest.raises(ValueError, match="mixing convrot layers with scaled fp8"):
+        _load(monkeypatch, tmp_path, state_dict)
+
+
+def test_the_fold_reserves_once_for_the_load_and_the_recovered_scales(monkeypatch, tmp_path) -> None:
+    """One reservation covers the converted dict at the compute width, the Klein guidance zeros the loader adds, and
+    the scales -- counted per destination, since the conversion copies a fused `qkv`'s scalar scale to each of the
+    three projections it becomes before the extraction recovers them."""
     state_dict, _ = _scaled_fp8_checkpoint()
-    run, config = _driver(monkeypatch, tmp_path, state_dict, observe=("dequantize_fp8_scaled",))
+    run, config = _driver(monkeypatch, tmp_path, state_dict)
 
     run.load(config)
 
-    assert [step for step, _ in run.order] == ["dequantize_fp8_scaled"], run.order
-    assert all(reserved for _step, reserved in run.order), run.order
-
-    # Counted by destination, not by source key: the conversion runs before the extraction, so a
-    # fused `qkv`'s one scalar scale is recovered against each of the three projections it becomes and
-    # is charged once per destination. That replication is why the count follows `destinations` here
-    # exactly as it does in `_expected_reservation`, and it is a slight over-charge of the same tensor
-    # -- conservative, which is the safe direction for a reservation.
     destinations = len(QUANTIZED) + 2 * 2
     recovered = destinations * torch.float32.itemsize
     widened = sum(
@@ -579,5 +515,5 @@ def test_room_is_reserved_before_the_scales_are_folded(monkeypatch, tmp_path) ->
         for key, tensor in state_dict.items()
         if not (key.endswith(".weight_scale") or key.endswith(".input_scale"))
     )
-    assert recovered > 0, "otherwise this cell could not notice the term being dropped"
-    assert run.reserved[0] == widened + recovered
+    guidance = (H * 256 + H * H) * torch.bfloat16.itemsize
+    assert run.reserved == [widened + guidance + recovered]

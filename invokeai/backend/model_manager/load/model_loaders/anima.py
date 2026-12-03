@@ -35,32 +35,16 @@ from invokeai.backend.model_manager.taxonomy import (
     SubModelType,
 )
 from invokeai.backend.quantization.fp8_scaled import (
-    Fp8ScaledLayer,
-    admit_fp8_scale_extraction,
-    attach_fp8_scales,
-    cast_state_dict,
-    dequantize_fp8_scaled,
-    extract_comfy_quant_hints,
-    extract_fp8_scaled_layers,
     full_precision_hints_respected,
     load_safetensors_checkpoint,
     parse_quantization_metadata,
     read_safetensors_metadata,
     reject_quantized_side_channel,
     safetensors_backend,
-    split_fp8_scaled_layers,
     strip_layer_path_prefix,
-    warn_on_unattached_scales,
 )
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, gguf_tensor_bytes, unpack_ggml_at_load
-from invokeai.backend.quantization.int8_convrot import (
-    drop_unconsumed_quantization_sidecars,
-    extract_int8_convrot_markers,
-    install_int8_convrot_layers,
-    reject_unmarked_int8_weights,
-    resolve_quantized_module_paths,
-)
-from invokeai.backend.quantization.load_plan import reserve_for_load
+from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.state_dict_loading import (
@@ -85,14 +69,14 @@ class AnimaCheckpointModel(ModelLoader):
     the AnimaTransformer model with the correct architecture parameters.
     """
 
-    _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
-
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:
         if submodel_type is SubModelType.Transformer and model_path.suffix.lower() != ".gguf":
             return safetensors_payload_bytes(model_path, _transformer_entries(read_safetensors_header(model_path)))
         return super().get_size_fs(config, model_path, submodel_type)
+
+    _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     def _select_model_dtype(
         self, config: AnyModelConfig, submodel_type: Optional[SubModelType], device: torch.device
@@ -149,135 +133,79 @@ class AnimaCheckpointModel(ModelLoader):
 
         _keep, model_dtype = self._storage_format(config, SubModelType.Transformer)
 
-        # Two ComfyUI side-channel formats share the `weight` + `weight_scale` layout, and a checkpoint
-        # carries one or the other (Anima-2.9B ships an `int8_tensorwise` build beside its bf16 one).
-        # The int8 markers come out first: the fp8 path below reads `.comfy_quant` as layer hints and
-        # would take an int8 weight for an unscaled one. The rejection sits outside the branch so an
-        # int8 weight whose marker is missing or unreadable is refused instead of cast as raw codes.
-        int8_markers = extract_int8_convrot_markers(sd)
-        reject_unmarked_int8_weights(sd, int8_markers, "Anima")
-
         metadata = read_safetensors_metadata(model_path, logger)
+        # Anima-2.9B ships an `int8_tensorwise` build beside its bf16 one, its markers per tensor. The header names
+        # layers in the checkpoint's own scheme -- `net.`-prefixed on every Anima redistribution measured -- while the
+        # scales are read after `strip_anima_bundle_prefix`; unstripped, its per-layer flags would match nothing. No key
+        # conversion: Anima keeps `q_proj`/`k_proj`/`v_proj` separate, so a sibling scale travels with its weight.
+        checkpoint = SingleFileCheckpoint.recover(
+            sd,
+            what="Anima",
+            header_layers=strip_layer_path_prefix(parse_quantization_metadata(metadata)),
+            int8_in_header=False,
+            int8=True,
+            accept_int4=False,
+            nvfp4=False,
+            scaled_fp8=True,
+            reserve=self._ram_cache.make_room,
+        )
+        keep_fp8 = self._keep_fp8_weights(config, SubModelType.Transformer)
+
         # Anima-3.8B bundles a semantic connector whose hyperparameters live in the header. Without
         # it in the model the connector's tensors would fall to `strict=False` and the 52-block DiT
         # would generate from the native adapter alone, which its new blocks were not trained on.
         semantic_connector = None
-        if any(key.startswith(ANIMA_V2_CONNECTOR_KEY_PREFIX) for key in sd):
+        if any(key.startswith(ANIMA_V2_CONNECTOR_KEY_PREFIX) for key in checkpoint.state_dict):
             semantic_connector = AnimaSemanticConnectorConfig.from_metadata(metadata)
-
-        keep_fp8 = False
-        fp8_layers: dict[str, Fp8ScaledLayer] = {}
-        if int8_markers:
-            sd = drop_unconsumed_quantization_sidecars(sd)
-            # The prefix strip is the only key rewrite, so the markers already name the model's modules.
-            quantized = resolve_quantized_module_paths(int8_markers, key_map={})
-        else:
-            # ComfyUI 'scaled fp8': an fp8 weight plus a `weight_scale`. `filter_non_model_keys` above
-            # keeps those keys, and `load_state_dict` below rejects the checkpoint outright over them --
-            # 500 unexpected keys on a plain scaled export, 749 on one that also ships `comfy_quant`
-            # markers. Such a checkpoint therefore does not load at all today.
-            #
-            # Anima keeps `q_proj`/`k_proj`/`v_proj` separate and the only key rewrite is a prefix strip,
-            # so a sibling scale travels with its weight and nothing has to be split.
-            keep_fp8 = self._keep_fp8_weights(config, SubModelType.Transformer)
-            header_hints = parse_quantization_metadata(metadata)
-            # The header names layers in the checkpoint's own scheme -- `net.`-prefixed on every Anima
-            # redistribution measured -- while the scales are read after `strip_anima_bundle_prefix`
-            # has run. Without this the per-layer flags, `full_precision_matrix_mult` above all, match
-            # nothing and are silently ignored.
-            layer_hints = {
-                **extract_comfy_quant_hints(sd),
-                **strip_layer_path_prefix(header_hints),
-            }
-            admit_fp8_scale_extraction(sd, layer_hints, self._ram_cache.make_room)
-            fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
 
         # Build at the checkpoint's own depth: 28 blocks for the official release, more for the
         # depth-expanded finetunes (Anima-2.9B: 40, Anima-3.8B: 52).
         with accelerate.init_empty_weights():
-            model = AnimaTransformer(**anima_transformer_config(sd), semantic_connector=semantic_connector)
+            model = AnimaTransformer(
+                **anima_transformer_config(checkpoint.state_dict), semantic_connector=semantic_connector
+            )
         if semantic_connector is not None:
             logger.info(f"Anima: {len(model.blocks)}-block transformer with a bundled Qwen3.5 semantic connector")
 
-        skip_patterns = _model_declared_skip_patterns(model)
-        if int8_markers:
-            quantized = install_int8_convrot_layers(
-                model,
-                sd,
-                quantized,
-                model_dtype,
-                architecture="Anima",
-                reserve=self._ram_cache.make_room,
-                skip_patterns=skip_patterns,
-                source_tensors_mapped=source_tensors_mapped,
-            )
+        def load(state_dict: dict[str, Any]) -> None:
+            load_result = model.load_state_dict(state_dict, assign=True, strict=False)
+            log_unexpected_keys("Anima transformer checkpoint", load_result.unexpected_keys)
+            # AnimaTransformer's only buffers are non-persistent, so `missing_keys` cannot see an unfilled tensor.
+            reject_incomplete_load(model, what="Anima transformer checkpoint")
+
+        installed = checkpoint.install(
+            model,
+            model_dtype,
+            keep_fp8=keep_fp8,
+            reserve=self._ram_cache.make_room,
+            load=load,
+            logger=logger,
+            skip_patterns=_model_declared_skip_patterns(model),
+            source_tensors_mapped=source_tensors_mapped,
+        )
+
+        if installed.int8_marked:
             logger.info(
-                f"Anima: kept {len(quantized)} of {len(int8_markers)} layer(s) in int8 "
+                f"Anima: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 "
                 "(int8_tensorwise checkpoint, dequantized per forward)"
             )
-            kept = 0
-        else:
-            # Reserve before anything below widens a weight -- the fold and the split both do, and
-            # reserving afterwards lets either peak land on a cache that was only ever sized for the
-            # file. `scaled_layers` is what keeps the prediction honest where the weights are kept: the
-            # split also widens layers whose scale layout `scaled_mm` cannot apply, and without the
-            # mapping the prediction would charge those 1 byte/element and arrive at 2. Where they are
-            # not kept the prediction charges every float at `model_dtype`, folded yet or not, so the
-            # number is the same on either side of the fold -- what changes is when the room exists.
-            # Building the model first costs nothing: `init_empty_weights` leaves every param on meta.
-            reserve_for_load(
-                self._ram_cache.make_room,
-                sd,
-                model_dtype,
-                keep_fp8=keep_fp8,
-                model=model,
-                skip_patterns=skip_patterns,
-                fp8_layers=fp8_layers,
-                nvfp4_payloads={},
-                source_tensors_mapped=source_tensors_mapped,
-            )
-
-            if fp8_layers and not keep_fp8:
-                # Neither the matmul nor FP8 Storage asked for them, so keeping them quantized would
-                # dequantize on every forward to save memory nobody wanted saved. Fold the scale in.
-                dequantize_fp8_scaled(sd, fp8_layers, model_dtype)
-                fp8_layers = {}
-
-            # Layers the cast would dequantize anyway are folded here too, scale applied, so the cast
-            # never strips a scale that can no longer be put back.
-            fp8_layers = split_fp8_scaled_layers(sd, fp8_layers, model_dtype, model=model, skip_patterns=skip_patterns)
-            kept = cast_state_dict(sd, model_dtype, keep_fp8=keep_fp8, model=model, skip_patterns=skip_patterns)
-
-        load_result = model.load_state_dict(sd, assign=True, strict=False)
-        log_unexpected_keys("Anima transformer checkpoint", load_result.unexpected_keys)
-        # `missing_keys` alone cannot police completeness here: AnimaTransformer's only three buffers
-        # are registered `persistent=False`, so they never appear in it (the old warning claiming
-        # otherwise was misleading). Sweep for tensors the checkpoint left on the meta device instead
-        # — that is the failure worth catching, and it is what the removed unexpected-key
-        # `RuntimeError` was really standing in for.
-        reject_incomplete_load(model, what="Anima transformer checkpoint")
-
-        # Without this the `fp8_storage` toggle is shown for Anima models but does nothing. When
-        # nothing stayed packed, the state dict was cast to a single `model_dtype` above, so the
-        # layerwise cast has one unambiguous compute dtype to restore to; when something did stay
-        # packed, the cast bails out on its own rather than upcast a scaled weight without applying
-        # its scale or cast the dense remainder of an int8 build. AnimaTransformer is a plain nn.Module, so this
-        # takes the hook-based path in `_apply_fp8_to_nn_module`.
+        fp8_layers = installed.fp8_layers
         if fp8_layers:
-            attached = attach_fp8_scales(model, fp8_layers)
             logger.info(
-                f"Anima: kept {attached} layer(s) in fp8 (scaled fp8 checkpoint, kept for {self._fp8_kept_reason()})"
+                f"Anima: kept {installed.fp8_attached} layer(s) in fp8 (scaled fp8 checkpoint, kept for "
+                f"{self._fp8_kept_reason()})"
             )
-            warn_on_unattached_scales(logger, "Anima", attached, fp8_layers)
             marked = sum(1 for layer in fp8_layers.values() if layer.full_precision_matmul)
             if marked and full_precision_hints_respected():
                 logger.info(
                     f"Anima: {marked} of {len(fp8_layers)} layer(s) are marked full_precision_matrix_mult "
                     "and will dequantize per forward."
                 )
-        elif kept:
-            logger.info(f"Anima: kept {kept} raw fp8 weight(s) quantized ({self._fp8_kept_reason()}).")
+        elif installed.fp8_kept:
+            logger.info(f"Anima: kept {installed.fp8_kept} raw fp8 weight(s) quantized ({self._fp8_kept_reason()}).")
 
+        # Without this the `fp8_storage` toggle is shown for Anima models but does nothing. The cast bails out on its
+        # own where something stayed quantized; AnimaTransformer is a plain nn.Module, so it takes the hook-based path.
         model = self._apply_fp8_layerwise_casting(model, config, SubModelType.Transformer)
         return model
 

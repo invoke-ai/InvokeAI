@@ -44,31 +44,16 @@ from invokeai.backend.model_manager.util.qwen3_vl import (
     drop_qwen3vl_visual_tower_keys,
 )
 from invokeai.backend.quantization.fp8_scaled import (
-    Fp8ScaledLayer,
-    admit_fp8_scale_extraction,
-    attach_fp8_scales,
-    cast_state_dict,
-    dequantize_fp8_scaled,
-    extract_comfy_quant_hints,
-    extract_fp8_scaled_layers,
     full_precision_hints_respected,
     load_safetensors_checkpoint,
     parse_quantization_metadata,
     read_safetensors_metadata,
     reject_quantized_side_channel,
     safetensors_backend,
-    split_fp8_scaled_layers,
-    warn_on_unattached_scales,
 )
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_at_load
-from invokeai.backend.quantization.int8_convrot import (
-    drop_unconsumed_quantization_sidecars,
-    extract_int8_convrot_markers,
-    install_int8_convrot_layers,
-    reject_int8_layers_a_plain_fold_cannot_decode,
-    reject_unmarked_int8_weights,
-)
-from invokeai.backend.quantization.load_plan import reserve_for_load
+from invokeai.backend.quantization.int8_convrot import reject_int8_layers_a_plain_fold_cannot_decode
+from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.ram import require_ram_headroom, state_dict_cast_bytes
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, log_unexpected_keys
@@ -133,6 +118,7 @@ class Ideogram4DiffusersModel(ModelLoader):
             raise Exception("A submodel type must be provided when loading Ideogram 4 main pipelines.")
 
         model_path = Path(config.path)
+
         match submodel_type:
             case SubModelType.Transformer:
                 return self._load_transformer_pair(model_path)
@@ -192,9 +178,6 @@ class Ideogram4DiffusersModel(ModelLoader):
 
         if is_bnb4bit_state_dict(sd):
             reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
-            # `host_bytes_needed=0`: the state dict above is already resident (safetensors mmap) and the
-            # meta-built model aliases it through `assign=True`, so this path allocates no new host
-            # bytes. The cap-side sizing (`reserved_bytes`) still asks the cache to evict room for it.
             require_ram_headroom(self._ram_cache.make_room(reserved_bytes, host_bytes_needed=0), reserved_bytes)
             # Here rather than at the top: bitsandbytes is not installed on macOS, and importing it
             # up front failed every load through this method there, fp8 and unquantized included.
@@ -213,50 +196,31 @@ class Ideogram4DiffusersModel(ModelLoader):
             reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
             additional_bytes = sum(
                 tensor.nelement()
-                * (torch.float32.itemsize if tensor_key.endswith(".weight_scale") else compute_dtype.itemsize)
-                for tensor_key, tensor in sd.items()
+                * (torch.float32.itemsize if key.endswith(".weight_scale") else compute_dtype.itemsize)
+                for key, tensor in sd.items()
                 if tensor.is_floating_point()
                 and tensor.dtype != torch.float8_e4m3fn
-                and tensor.dtype != (torch.float32 if tensor_key.endswith(".weight_scale") else compute_dtype)
+                and tensor.dtype != (torch.float32 if key.endswith(".weight_scale") else compute_dtype)
             )
-            scaled_fp8_weights = {
-                tensor_key: tensor
-                for tensor_key, tensor in sd.items()
-                if tensor_key.endswith(".weight")
-                and tensor.dtype == torch.float8_e4m3fn
-                and f"{tensor_key}_scale" in sd
-            }
             raw_fp8_tensors = {
-                tensor_key: tensor
-                for tensor_key, tensor in sd.items()
-                if tensor.dtype == torch.float8_e4m3fn and tensor_key not in scaled_fp8_weights
+                key: tensor
+                for key, tensor in sd.items()
+                if tensor.dtype == torch.float8_e4m3fn and not (key.endswith(".weight") and f"{key}_scale" in sd)
             }
             additional_bytes += sum(tensor.nelement() * compute_dtype.itemsize for tensor in raw_fp8_tensors.values())
             require_ram_headroom(
                 self._ram_cache.make_room(reserved_bytes, host_bytes_needed=additional_bytes), additional_bytes
             )
-            # Build on meta so packed FP8 checkpoints do not first allocate a dense float32 model. The prepared
-            # state dict supplies the non-FP8 tensors at compute dtype and assign=True preserves non-persistent
-            # buffers without materializing a second dense parameter set.
-            with accelerate.init_empty_weights():
-                model = Ideogram4Transformer(Ideogram4Config())
-                # Casts the meta-built model, including its non-persistent buffers (the RoPE
-                # frequencies): they are absent from the checkpoint, so this cast, not the
-                # `assign=True` swap-in below, is what gives them the compute dtype.
-                model.to(dtype=compute_dtype)
-            with accelerate.init_empty_weights(include_buffers=True):
-                swap_linears_to_fp8(model, sd, compute_dtype=compute_dtype)
-            for tensor_key in raw_fp8_tensors:
-                sd[tensor_key] = sd[tensor_key].to(dtype=compute_dtype)
-            load_fp8_state_dict(model, sd, device=torch.device("cpu"), dtype=compute_dtype, assign=True)
+            # Weight-only fp8 (e4m3): dequantizes to compute dtype at forward time; runs on any device.
+            model = Ideogram4Transformer(Ideogram4Config())
+            model.to(compute_dtype)
+            swap_linears_to_fp8(model, sd, compute_dtype=compute_dtype)
+            load_fp8_state_dict(model, sd, device=torch.device("cpu"), dtype=compute_dtype)
             model.eval()
             return model
 
         # Unquantized fallback.
         reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
-        # ``assign=True`` aliases the checkpoint tensors into the empty model, then ``to`` creates
-        # converted model tensors while this local state dict remains alive. Account for the full
-        # converted output, not the smaller in-place cast peak.
         _, additional_bytes = state_dict_cast_bytes(sd, compute_dtype, in_place=False)
         require_ram_headroom(
             self._ram_cache.make_room(reserved_bytes, host_bytes_needed=additional_bytes), additional_bytes
@@ -315,24 +279,20 @@ class Ideogram4DiffusersModel(ModelLoader):
         reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
         is_bnb_nf4 = "quantization_config" in raw_cfg and bool(raw_cfg["quantization_config"].get("load_in_4bit"))
         if is_bnb_nf4:
-            # Zero new host bytes for the reason the transformer's nf4 branch gives: the mapped state
-            # dict is aliased into the meta-built model, not re-allocated.
             require_ram_headroom(self._ram_cache.make_room(reserved_bytes, host_bytes_needed=0), reserved_bytes)
         elif keeps_fp8:
             additional_bytes = sum(
                 tensor.nelement()
-                * (torch.float32.itemsize if tensor_key.endswith(".weight_scale") else compute_dtype.itemsize)
-                for tensor_key, tensor in sd.items()
+                * (torch.float32.itemsize if key.endswith(".weight_scale") else compute_dtype.itemsize)
+                for key, tensor in sd.items()
                 if tensor.is_floating_point()
                 and tensor.dtype != torch.float8_e4m3fn
-                and tensor.dtype != (torch.float32 if tensor_key.endswith(".weight_scale") else compute_dtype)
+                and tensor.dtype != (torch.float32 if key.endswith(".weight_scale") else compute_dtype)
             )
             require_ram_headroom(
                 self._ram_cache.make_room(reserved_bytes, host_bytes_needed=additional_bytes), additional_bytes
             )
         else:
-            # ``assign=True`` aliases the checkpoint tensors into the empty model, then ``to`` creates
-            # converted model tensors while this local state dict remains alive.
             _, additional_bytes = state_dict_cast_bytes(sd, compute_dtype, in_place=False)
             require_ram_headroom(
                 self._ram_cache.make_room(reserved_bytes, host_bytes_needed=additional_bytes), additional_bytes
@@ -346,10 +306,9 @@ class Ideogram4DiffusersModel(ModelLoader):
             # assign=True fills the meta params directly.
             with accelerate.init_empty_weights():
                 model: torch.nn.Module = AutoModel.from_config(cfg)
-            # `required=False`: the architecture comes from the folder's config.json, so an
-            # encoder without a vision tower is a shape this loader may legitimately meet.
-            drop_qwen3vl_visual_tower(model, required=False)
-            with accelerate.init_empty_weights(include_buffers=True):
+                # `required=False`: the architecture comes from the folder's config.json, so an
+                # encoder without a vision tower is a shape this loader may legitimately meet.
+                drop_qwen3vl_visual_tower(model, required=False)
                 swap_linears_to_fp8(model, sd, compute_dtype=compute_dtype)
             load_fp8_state_dict(model, sd, device=torch.device("cpu"), dtype=compute_dtype, assign=True, strict=False)
             _verify_encoder_fully_materialized(model, context="Ideogram 4 fp8 text encoder")
@@ -449,123 +408,62 @@ class Ideogram4CheckpointModel(ModelLoader):
 
         sd: dict[str, torch.Tensor] = load_safetensors_checkpoint(model_path)
 
-        # Which of the two ComfyUI side channels this file carries is decided once, and int8 first:
-        # an int8 layer ships a `.weight_scale` too, so probing for scales without ruling int8 out
-        # would take the whole checkpoint down the fp8 path -- scaled, but never un-rotated, which
-        # loads cleanly and generates noise.
-        int8_markers = extract_int8_convrot_markers(sd)
-        # Outside the branch on purpose (see the helper): an int8 weight whose marker is missing or
-        # unparseable would otherwise be cast to the compute dtype as raw codes and load silently.
-        reject_unmarked_int8_weights(sd, int8_markers, "Ideogram 4")
-
-        fp8_layers: dict[str, Fp8ScaledLayer] = {}
-        keep_fp8 = False
-        if not int8_markers:
-            # Per-layer `.comfy_quant` markers are popped out of `sd` here; the header carries the
-            # same flags on some repacks and wins where both are present. Read before anything
-            # consumes the weights: `extract_fp8_scaled_layers` drops what is left of the side
-            # channel.
-            layer_hints = {
-                **extract_comfy_quant_hints(sd),
-                **parse_quantization_metadata(read_safetensors_metadata(model_path, self._logger)),
-            }
-
-            admit_fp8_scale_extraction(sd, layer_hints, self._ram_cache.make_room)
-            fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
-            # Two consumers want these packed and either is enough: the fp8 matmul, which runs on
-            # them directly, and FP8 Storage asked of this model. Asking only the matmul -- which is
-            # what this did -- makes the storage path *lossy* on a scaled checkpoint: the fold below
-            # widens the weights to the compute dtype and drops their scales, and the layerwise cast
-            # at the end of this method then re-encodes that result as *unscaled* fp8, for the byte
-            # count the file already had. Measured on FLUX.2 Klein 4B, ~3% of the weights flush to
-            # zero that way.
-            keep_fp8 = self._keep_fp8_weights(config, SubModelType.Transformer)
+        # The keys are this model's and the header names them unprefixed: no conversion, no strip. The int8 build
+        # marks every layer per tensor; the header carries scaled-fp8 flags on some repacks and wins over the markers.
+        checkpoint = SingleFileCheckpoint.recover(
+            sd,
+            what="Ideogram 4",
+            header_layers=parse_quantization_metadata(read_safetensors_metadata(model_path, self._logger)),
+            int8_in_header=False,
+            int8=True,
+            accept_int4=False,
+            nvfp4=False,
+            scaled_fp8=True,
+            reserve=self._ram_cache.make_room,
+        )
+        # Two consumers want scaled fp8 kept and either is enough: the fp8 matmul, and FP8 Storage asked of this
+        # model. Folding for storage alone would leave the layerwise cast to re-encode the result as *unscaled* fp8.
+        keep_fp8 = self._keep_fp8_weights(config, SubModelType.Transformer)
 
         with accelerate.init_empty_weights():
             model: torch.nn.Module = Ideogram4Transformer(Ideogram4Config())
 
-        # `input_proj` and `t_embedding` must not stay quantized in either scheme -- the model
-        # derives its activation dtype from their weights, and neither float8 nor int8 is a dtype
-        # torch computes in (see `Ideogram4Transformer._skip_layerwise_casting_patterns`). The
-        # released int8 build leaves both dense anyway; this holds for a repack that does not.
-        skip_patterns = _model_declared_skip_patterns(model)
+        installed = checkpoint.install(
+            model,
+            model_dtype,
+            keep_fp8=keep_fp8,
+            reserve=self._ram_cache.make_room,
+            # Strict: the released files are key-for-key this model, so a missing or extra key means a
+            # different checkpoint, not a benign naming difference.
+            load=lambda state_dict: model.load_state_dict(state_dict, strict=True, assign=True),
+            logger=self._logger,
+            # `input_proj` and `t_embedding` must not stay quantized in either scheme: the model derives its
+            # activation dtype from their weights (see `Ideogram4Transformer._skip_layerwise_casting_patterns`).
+            skip_patterns=_model_declared_skip_patterns(model),
+            source_tensors_mapped=source_tensors_mapped,
+        )
 
-        if int8_markers:
-            # W8A8 activation scales and any marker of another format: meaningless on this path,
-            # which dequantizes the weight and computes in `model_dtype`. They are dropped rather
-            # than tolerated because the load below is strict -- and because they would otherwise be
-            # cast and counted against the reservation for nothing.
-            # Rebinding is safe here where z_image filters in place: `sd` is the only reference to
-            # the dict, and the `sd.clear()` after the load acts on whatever `sd` names then -- the
-            # same dict `load_state_dict(assign=True)` aliased its parameters from.
-            sd = drop_unconsumed_quantization_sidecars(sd)
-
-            quantized = install_int8_convrot_layers(
-                model,
-                sd,
-                int8_markers,
-                model_dtype,
-                architecture="Ideogram 4",
-                reserve=self._ram_cache.make_room,
-                skip_patterns=skip_patterns,
-                source_tensors_mapped=source_tensors_mapped,
-            )
-            kept = 0
-        else:
-            # Reserve before anything below widens a weight: the fold widens every scaled layer and
-            # the split dequantizes the ones it cannot keep through float32, so a reservation made
-            # afterwards lets either peak land on a cache that was only ever sized for the file.
-            # Where the weights are not kept the prediction charges every float at `model_dtype`,
-            # folded yet or not, so the number is the same on either side of the fold -- what changes
-            # is when the room exists.
-            reserve_for_load(
-                self._ram_cache.make_room,
-                sd,
-                model_dtype,
-                keep_fp8=keep_fp8,
-                model=model,
-                skip_patterns=skip_patterns,
-                fp8_layers=fp8_layers,
-                nvfp4_payloads={},
-                source_tensors_mapped=source_tensors_mapped,
-            )
-            if fp8_layers and not keep_fp8:
-                # Neither consumer asked. Fold the scales in: staying quantized would halve VRAM but
-                # dequantize on every forward, which is a cost nobody asked to pay.
-                dequantize_fp8_scaled(sd, fp8_layers, model_dtype)
-                fp8_layers = {}
-            fp8_layers = split_fp8_scaled_layers(sd, fp8_layers, model_dtype, model=model, skip_patterns=skip_patterns)
-            kept = cast_state_dict(sd, model_dtype, keep_fp8=keep_fp8, model=model, skip_patterns=skip_patterns)
-
-        # Strict: the released files are key-for-key this model, so a missing or extra key means a
-        # different checkpoint, not a benign naming difference.
-        model.load_state_dict(sd, strict=True, assign=True)
-        # `assign=True` aliases every parameter to its `sd` tensor; dropping the dict's references
-        # keeps the originals from staying reachable beside any fp8 copy made below.
-        sd.clear()
-
-        if int8_markers:
-            # No setting behind this one and nothing to fall back to: `Int8ConvrotLinear` holds the
-            # stored codes and dequantizes per forward, so an 8.9 GiB file stays 8.9 GiB resident on
-            # every device. What it does not get is int8 *compute*.
+        if installed.int8_marked:
+            # `Int8ConvrotLinear` holds the stored codes and dequantizes per forward, so an 8.9 GiB file stays
+            # 8.9 GiB resident on every device. What it does not get is int8 *compute*.
             self._logger.info(
-                f"Ideogram 4: kept {len(quantized)} layer(s) in int8 (int8_tensorwise checkpoint, "
+                f"Ideogram 4: kept {len(installed.int8_layers)} layer(s) in int8 (int8_tensorwise checkpoint, "
                 "dequantized per forward)"
             )
             return model
 
-        if kept and not fp8_layers:
+        fp8_layers = installed.fp8_layers
+        if installed.fp8_kept and not fp8_layers:
             self._logger.info(
-                f"Ideogram 4: kept {kept} raw fp8 weight(s) quantized (no weight_scale in the checkpoint), "
-                f"kept for {self._fp8_kept_reason()}"
+                f"Ideogram 4: kept {installed.fp8_kept} raw fp8 weight(s) quantized (no weight_scale in the "
+                f"checkpoint), kept for {self._fp8_kept_reason()}"
             )
 
         if fp8_layers:
-            attached = attach_fp8_scales(model, fp8_layers)
             self._logger.info(
-                f"Ideogram 4: kept {attached} layer(s) in fp8 (scaled fp8 checkpoint, kept for {self._fp8_kept_reason()})"
+                f"Ideogram 4: kept {installed.fp8_attached} layer(s) in fp8 (scaled fp8 checkpoint, kept for "
+                f"{self._fp8_kept_reason()})"
             )
-            warn_on_unattached_scales(self._logger, "Ideogram 4", attached, fp8_layers)
             marked = sum(1 for layer in fp8_layers.values() if layer.full_precision_matmul)
             # Only where the matmul is what runs. Kept for FP8 Storage alone, *every* layer
             # dequantizes per forward, so the hint decides nothing and the advice below would send a

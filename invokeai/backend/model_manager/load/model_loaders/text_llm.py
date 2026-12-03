@@ -35,19 +35,8 @@ from invokeai.backend.model_manager.load.model_util import (
     calc_tokenizer_size_by_fs,
 )
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
-from invokeai.backend.quantization.fp8_scaled import (
-    cast_state_dict,
-    load_safetensors_checkpoint,
-    reject_quantized_side_channel,
-    safetensors_backend,
-)
-from invokeai.backend.quantization.int8_convrot import (
-    drop_unconsumed_quantization_sidecars,
-    extract_int8_convrot_markers,
-    install_int8_convrot_layers,
-    reject_unmarked_int8_weights,
-)
-from invokeai.backend.quantization.load_plan import reserve_for_load
+from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint, safetensors_backend
+from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
 from invokeai.backend.qwen3_5.qwen3_5_vl import (
     QWEN3_5_VL_LANGUAGE_MODEL_PREFIX,
     build_qwen3_5_vl_processor,
@@ -270,11 +259,19 @@ def qwen3_5_vl_from_state_dict(
         del sd[key]
     _log_dropped_mtp(logger, what, len(dropped))
 
-    markers = extract_int8_convrot_markers(sd)
-    # Outside the int8 branch, so an int8 weight whose marker is missing or unreadable is refused, not cast as codes.
-    reject_unmarked_int8_weights(sd, markers, "Qwen3.5")
+    # A scaled fp8 or nvfp4 build would load its codes without their scales here, so its side channel is refused.
+    checkpoint = SingleFileCheckpoint.recover(
+        sd,
+        what="Qwen3.5",
+        header_layers={},
+        int8_in_header=False,
+        int8=True,
+        accept_int4=False,
+        nvfp4=False,
+        scaled_fp8=False,
+    )
 
-    variant = get_qwen3_5_variant(sd, QWEN3_5_VL_LANGUAGE_MODEL_PREFIX)
+    variant = get_qwen3_5_variant(checkpoint.state_dict, QWEN3_5_VL_LANGUAGE_MODEL_PREFIX)
     if variant is None:
         raise ValueError(f"{what} holds no Qwen3.5 language model of a known width under model.language_model.")
     with accelerate.init_empty_weights():
@@ -282,39 +279,19 @@ def qwen3_5_vl_from_state_dict(
     # The config alone knows one end-of-turn token; the release stops at both.
     model.generation_config = qwen3_5_vl_generation_config()
 
-    skip_patterns = _model_declared_skip_patterns(model)
-    if markers:
-        sd = drop_unconsumed_quantization_sidecars(sd)
-        kept = install_int8_convrot_layers(
-            model,
-            sd,
-            markers,
-            dtype,
-            architecture="Qwen3.5",
-            reserve=reserve,
-            skip_patterns=(*skip_patterns, *_DEQUANTIZED_ON_LOAD),
-            source_tensors_mapped=source_tensors_mapped,
-        )
+    installed = checkpoint.install(
+        model,
+        dtype,
+        source_tensors_mapped=source_tensors_mapped,
+        keep_fp8=False,
+        reserve=reserve,
+        load=lambda state_dict: load_state_dict_ignoring_extras(model, state_dict, source=what, assign=True),
+        logger=logger,
+        skip_patterns=(*_model_declared_skip_patterns(model), *_DEQUANTIZED_ON_LOAD),
+    )
+    if installed.int8_marked:
         logger.info(
-            f"{what}: kept {len(kept)} of {len(markers)} layer(s) in int8 (int8_tensorwise checkpoint, dequantized "
-            "per forward); the embedding and the LM head are widened on load."
+            f"{what}: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 (int8_tensorwise "
+            "checkpoint, dequantized per forward); the embedding and the LM head are widened on load."
         )
-    else:
-        # A scaled fp8 or nvfp4 build would load its codes without their scales on this path.
-        reject_quantized_side_channel(sd, what)
-        reserve_for_load(
-            reserve,
-            sd,
-            dtype,
-            keep_fp8=False,
-            model=model,
-            skip_patterns=skip_patterns,
-            fp8_layers={},
-            nvfp4_payloads={},
-            source_tensors_mapped=source_tensors_mapped,
-        )
-        cast_state_dict(sd, dtype, keep_fp8=False, model=model, skip_patterns=skip_patterns)
-
-    load_state_dict_ignoring_extras(model, sd, source=what, assign=True)
-    sd.clear()
     return model

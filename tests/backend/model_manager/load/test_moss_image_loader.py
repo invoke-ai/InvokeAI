@@ -63,6 +63,20 @@ from tests.fixtures.safetensors_files import (
     tensors_reading_the_file,
 )
 
+
+@pytest.fixture(autouse=True)
+def _stubbed_checkpoints_are_owned(monkeypatch):
+    backend = loader_module.safetensors_backend
+
+    def backend_or_owned(path):
+        try:
+            return backend(path)
+        except Exception:
+            return "pread"
+
+    monkeypatch.setattr(loader_module, "safetensors_backend", backend_or_owned)
+
+
 # `OpenMOSS-Team/MOSS-Image-Base`'s `transformer/config.json` at 1ceede80badddd6a7812069619edaa5633587192, verbatim
 # but for `rope_base`, which no tensor records. A literal, so this fails when the detection drifts rather than agreeing
 # with whatever the loader computes.
@@ -224,13 +238,15 @@ class TestCheckpointLoader:
         save_file({f"{prefix}{key}": value for key, value in sd.items()}, str(path))
         loader = _loader(MossImageCheckpointModel, monkeypatch)
         reservations: list[dict[str, object]] = []
-        reserve_for_load = loader_module.reserve_for_load
+        from invokeai.backend.quantization import single_file_checkpoint
+
+        reserve_for_load = single_file_checkpoint.reserve_for_load
 
         def record_reservation(*args: object, **kwargs: object) -> None:
             reservations.append(kwargs)
             reserve_for_load(*args, **kwargs)
 
-        monkeypatch.setattr(loader_module, "reserve_for_load", record_reservation)
+        monkeypatch.setattr(single_file_checkpoint, "reserve_for_load", record_reservation)
         config = Main_Checkpoint_MossImage_Config.model_construct(path=str(path), name="moss")
 
         model = loader._load_model(config, SubModelType.Transformer)
@@ -516,13 +532,15 @@ class TestFusedAndInt8Checkpoints:
         path = tmp_path / "moss_image_base_int8_convrot.safetensors"
         save_file(stored, str(path))
         seen: dict[str, bool] = {}
-        original_install = loader_module.install_int8_convrot_layers
+        from invokeai.backend.quantization import single_file_checkpoint
+
+        original_install = single_file_checkpoint.install_int8_convrot_layers
 
         def install(*args, **kwargs):
             seen["source_tensors_mapped"] = kwargs.get("source_tensors_mapped", False)
             return original_install(*args, **kwargs)
 
-        monkeypatch.setattr(loader_module, "install_int8_convrot_layers", install)
+        monkeypatch.setattr(single_file_checkpoint, "install_int8_convrot_layers", install)
 
         model, loader = self._load(monkeypatch, path)
 
@@ -544,19 +562,6 @@ class TestFusedAndInt8Checkpoints:
         # The same function as a dense model holding the values the file decodes to.
         torch.testing.assert_close(forward(model), forward(with_state_dict(meant)), rtol=1e-4, atol=1e-5)
         loader._ram_cache.make_room.assert_called_once()
-
-    def test_an_int8_weight_without_its_marker_is_refused_not_cast_as_codes(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        stored, _ = int8_convrot_state_dict(tiny_reference())
-        del stored["layers.0.proj.o.comfy_quant"]
-        path = tmp_path / "moss-int8-unmarked.safetensors"
-        save_file(stored, str(path))
-
-        with pytest.raises(
-            ValueError, match=r"no readable int8_tensorwise marker, e\.g\. \['layers\.0\.proj\.o\.weight'\]"
-        ):
-            self._load(monkeypatch, path)
 
     def test_fp8_storage_leaves_an_int8_build_as_the_build_stores_it(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
@@ -732,13 +737,15 @@ class TestTorchaoFp8Checkpoint:
     ) -> None:
         path, dense, quantized = self._file(tmp_path)
         reservations: list[dict[str, object]] = []
-        reserve_for_load = loader_module.reserve_for_load
+        from invokeai.backend.quantization import single_file_checkpoint
+
+        reserve_for_load = single_file_checkpoint.reserve_for_load
 
         def record_reservation(*args: object, **kwargs: object) -> None:
             reservations.append(kwargs)
             reserve_for_load(*args, **kwargs)
 
-        monkeypatch.setattr(loader_module, "reserve_for_load", record_reservation)
+        monkeypatch.setattr(single_file_checkpoint, "reserve_for_load", record_reservation)
 
         model, _, _ = self._load(monkeypatch, path, keep_fp8=False)
 

@@ -113,7 +113,7 @@ def test_single_file_loader_applies_fp8_layerwise_casting(monkeypatch, tmp_path)
     """
 
     import invokeai.backend.anima.anima_transformer as anima_transformer_module
-    import invokeai.backend.model_manager.load.model_loaders.anima as loader_module
+    import invokeai.backend.quantization.single_file_checkpoint as checkpoint_module
 
     checkpoint_path = tmp_path / "anima.safetensors"
     # The loader seam replaces the payload, but ownership selection still reads the real header.
@@ -144,13 +144,13 @@ def test_single_file_loader_applies_fp8_layerwise_casting(monkeypatch, tmp_path)
     )
 
     reservations: list[dict[str, object]] = []
-    reserve_for_load = loader_module.reserve_for_load
+    reserve_for_load = checkpoint_module.reserve_for_load
 
     def record_reservation(*args: object, **kwargs: object) -> None:
         reservations.append(kwargs)
         reserve_for_load(*args, **kwargs)
 
-    monkeypatch.setattr(loader_module, "reserve_for_load", record_reservation)
+    monkeypatch.setattr(checkpoint_module, "reserve_for_load", record_reservation)
 
     cast_calls: list[tuple[object, object]] = []
 
@@ -177,6 +177,7 @@ def test_single_file_loader_applies_fp8_layerwise_casting(monkeypatch, tmp_path)
 def test_mxfp8_decode_headroom_is_checked_before_extraction(monkeypatch, tmp_path) -> None:
     import invokeai.backend.anima.anima_transformer as anima_transformer_module
     import invokeai.backend.model_manager.load.model_loaders.anima as loader_module
+    import invokeai.backend.quantization.single_file_checkpoint as checkpoint_module
 
     checkpoint_path = tmp_path / "anima_mxfp8.safetensors"
     safetensors.torch.save_file({"_fixture": torch.ones(1)}, checkpoint_path)
@@ -202,7 +203,7 @@ def test_mxfp8_decode_headroom_is_checked_before_extraction(monkeypatch, tmp_pat
         extracted = True
         return {}
 
-    monkeypatch.setattr(loader_module, "extract_fp8_scaled_layers", observe_extract)
+    monkeypatch.setattr(checkpoint_module, "extract_fp8_scaled_layers", observe_extract)
     with pytest.raises(MemoryError, match="Insufficient host memory"):
         loader._load_from_singlefile(config)
 
@@ -214,6 +215,7 @@ def test_single_file_loader_passes_mapped_source_to_int8_installer(monkeypatch, 
     """The int8 installer must receive the same already-mapped source contract as reservation."""
     import invokeai.backend.anima.anima_transformer as anima_transformer_module
     import invokeai.backend.model_manager.load.model_loaders.anima as loader_module
+    import invokeai.backend.quantization.single_file_checkpoint as checkpoint_module
 
     checkpoint_path = tmp_path / "anima.safetensors"
     safetensors.torch.save_file({"weight": torch.ones(2, 2)}, checkpoint_path)
@@ -222,8 +224,12 @@ def test_single_file_loader_passes_mapped_source_to_int8_installer(monkeypatch, 
     monkeypatch.setattr(loader_module, "anima_transformer_config", lambda _sd: {})
     monkeypatch.setattr(loader_module.TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
     monkeypatch.setattr(loader_module.TorchDevice, "choose_anima_inference_dtype", lambda _device: torch.float32)
-    monkeypatch.setattr(loader_module, "extract_int8_convrot_markers", lambda _sd: {"weight": {"format": "int8"}})
-    monkeypatch.setattr(loader_module, "reject_unmarked_int8_weights", lambda *_args: None)
+    monkeypatch.setattr(
+        checkpoint_module,
+        "extract_int8_convrot_markers",
+        lambda _sd, **_kwargs: {"weight": {"format": "int8"}},
+    )
+    monkeypatch.setattr(checkpoint_module, "reject_unmarked_int8_weights", lambda *_args, **_kwargs: None)
 
     install_calls: list[dict[str, object]] = []
 
@@ -231,7 +237,7 @@ def test_single_file_loader_passes_mapped_source_to_int8_installer(monkeypatch, 
         install_calls.append(kwargs)
         return quantized
 
-    monkeypatch.setattr(loader_module, "install_int8_convrot_layers", _record_install)
+    monkeypatch.setattr(checkpoint_module, "install_int8_convrot_layers", _record_install)
     loader = object.__new__(AnimaCheckpointModel)
     loader._ram_cache = SimpleNamespace(make_room=MagicMock())
     loader._apply_fp8_layerwise_casting = lambda model, _config, _submodel: model
@@ -305,6 +311,94 @@ def test_fp8_storage_leaves_an_int8_build_as_loaded(monkeypatch, tmp_path) -> No
     assert model.proj.weight.dtype is torch.int8
     assert model.embed.weight.dtype is torch.bfloat16
     assert_fp8_storage_declined(model, plain, logged_info(loader._logger), "anima_int8")
+
+
+class _TinyFp8AnimaTransformer(torch.nn.Module):
+    """Two layers a scaled fp8 build quantizes beside one it leaves dense."""
+
+    def __init__(self, **_kwargs) -> None:
+        super().__init__()
+        self.proj = torch.nn.Linear(8, 4, bias=False)
+        self.other = torch.nn.Linear(8, 4, bias=False)
+        self.embed = torch.nn.Linear(8, 4)
+
+
+@pytest.mark.parametrize("keep", [True, False], ids=["kept", "folded"])
+def test_a_scaled_fp8_build_keeps_or_folds_its_layers_and_reads_the_net_prefixed_header(
+    monkeypatch, tmp_path, keep: bool
+) -> None:
+    """The header names layers `net.`-prefixed like the keys, so its `full_precision_matrix_mult` flag reaches the
+    layer only once both are stripped."""
+    import json
+
+    import invokeai.backend.anima.anima_transformer as anima_transformer_module
+    from invokeai.backend.quantization import fp8_scaled
+
+    torch.manual_seed(3)
+    codes = {path: torch.randint(-8, 9, (4, 8)).float() for path in ("proj", "other")}
+    scales = {"proj": 0.5, "other": 0.25}
+    dense = {"embed.weight": torch.randn(4, 8), "embed.bias": torch.randn(4)}
+    tensors = {f"net.{key}": value for key, value in dense.items()}
+    for path, value in codes.items():
+        tensors[f"net.{path}.weight"] = value.to(torch.float8_e4m3fn)
+        tensors[f"net.{path}.weight_scale"] = torch.tensor(scales[path])
+    header = {
+        "net.proj": {"format": "float8_e4m3fn", "full_precision_matrix_mult": True},
+        "net.other": {"format": "float8_e4m3fn"},
+    }
+    checkpoint_path = tmp_path / "anima_fp8_scaled.safetensors"
+    safetensors.torch.save_file(
+        tensors, str(checkpoint_path), metadata={"_quantization_metadata": json.dumps({"layers": header})}
+    )
+    monkeypatch.setattr(anima_transformer_module, "AnimaTransformer", _TinyFp8AnimaTransformer)
+    monkeypatch.setattr(
+        "invokeai.backend.model_manager.load.model_loaders.anima.anima_transformer_config", lambda _sd: {}
+    )
+    monkeypatch.setattr(
+        "invokeai.backend.model_manager.load.model_loaders.anima.TorchDevice.choose_torch_device",
+        lambda: torch.device("cpu"),
+    )
+    monkeypatch.setattr(
+        "invokeai.backend.model_manager.load.model_loaders.anima.TorchDevice.choose_anima_inference_dtype",
+        lambda _device: torch.float32,
+    )
+    monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda _device: keep)
+    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_args: False)
+    monkeypatch.setattr(fp8_scaled, "_full_precision_hints_override", True)
+    loader = object.__new__(AnimaCheckpointModel)
+    loader._ram_cache = SimpleNamespace(make_room=MagicMock())
+    loader._apply_fp8_layerwise_casting = lambda model, _config, _submodel: model
+    loader._torch_device = torch.device("cpu")
+    loader._logger = MagicMock()
+
+    model = loader._load_from_singlefile(
+        Main_Checkpoint_Anima_Config.model_construct(
+            path=str(checkpoint_path), name="anima_fp8", default_settings=MainModelDefaultSettings()
+        )
+    )
+
+    for path in codes:
+        layer = model.get_submodule(path)
+        if keep:
+            assert layer.weight.dtype is torch.float8_e4m3fn, path
+            assert torch.equal(layer.weight.float(), codes[path]), path
+            assert layer.weight_scale.item() == scales[path], path
+        else:
+            assert torch.equal(layer.weight, codes[path] * scales[path]), path
+            assert getattr(layer, "weight_scale", None) is None, path
+    if keep:
+        assert model.proj._fp8_full_precision_matmul is True
+        assert model.other._fp8_full_precision_matmul is False
+    assert torch.equal(model.embed.weight, dense["embed.weight"])
+    # The fp8 codes at one byte when kept and at the float32 compute width when folded, the dense layer at float32,
+    # and the two recovered float32 scalar scales.
+    linear = 2 * 4 * 8
+    calls = loader._ram_cache.make_room.call_args_list
+    assert calls[-1].args == (linear * (1 if keep else 4) + (4 * 8 + 4) * 4 + 2 * 4,)
+    if keep:
+        assert calls[-1].kwargs["host_bytes_needed"] == 0
+    else:
+        assert calls[-1].kwargs["host_bytes_needed"] > 0
 
 
 def test_an_all_in_ones_vae_text_encoder_and_exporter_metadata_are_never_read(monkeypatch, tmp_path) -> None:

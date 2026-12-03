@@ -154,6 +154,15 @@ def unwrap_state_dict(checkpoint: dict[Any, Any]) -> StateDict:
     return checkpoint.get("state_dict", checkpoint)
 
 
+def diffusers_lora_weight_file(folder: Path) -> Path | None:
+    """The weights that LoRA identification and loading read from a Diffusers folder."""
+    for suffix in ("safetensors", "bin"):
+        weights = folder / f"pytorch_lora_weights.{suffix}"
+        if weights.is_file():
+            return weights
+    return None
+
+
 def _is_sdnq_safetensors(path: Path) -> bool:
     """Check if a safetensors file contains SDNQ-quantized weights by checking for weight+scale pairs."""
     try:

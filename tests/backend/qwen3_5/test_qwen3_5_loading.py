@@ -26,6 +26,7 @@ from invokeai.backend.model_manager.load.model_loaders.qwen3_5_encoder import (
     load_qwen3_5_text_encoder,
 )
 from invokeai.backend.model_manager.taxonomy import ModelType, Qwen35VariantType, SubModelType
+from invokeai.backend.quantization import single_file_checkpoint
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
 from invokeai.backend.qwen3_5.qwen3_5_encoder import (
     _TOKENIZER_DIR,
@@ -134,13 +135,13 @@ def test_a_multimodal_export_loads_its_language_model_and_never_reads_the_vision
     tmp_path: Path, loader, tensors_read: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     reservations: list[dict[str, object]] = []
-    reserve_for_load = loader_module.reserve_for_load
+    reserve_for_load = single_file_checkpoint.reserve_for_load
 
     def record_reservation(*args: object, **kwargs: object) -> None:
         reservations.append(kwargs)
         reserve_for_load(*args, **kwargs)
 
-    monkeypatch.setattr(loader_module, "reserve_for_load", record_reservation)
+    monkeypatch.setattr(single_file_checkpoint, "reserve_for_load", record_reservation)
 
     weights = _reference(final_norm=True).state_dict()
     path = tmp_path / "qwen3_5_9b.safetensors"
@@ -417,6 +418,20 @@ def test_an_int8_layer_without_an_int8_tensorwise_marker_is_refused(tmp_path: Pa
     with pytest.raises(ValueError, match="no readable int8_tensorwise marker"):
         load_qwen3_5_text_encoder(loader, [path], _config(), final_norm=True, keep_fp8=False, what="test")
     loader._ram_cache.make_room.assert_not_called()
+
+
+def test_an_unmarked_int8_weight_for_an_unused_module_is_ignored(tmp_path: Path, loader) -> None:
+    weights = _reference(final_norm=True).state_dict()
+    path = tmp_path / "qwen3.5_9b.safetensors"
+    save_file(
+        {f"{_PREFIX}{key}": value for key, value in weights.items()}
+        | {f"{_PREFIX}layers.0.mlp.training_projection.weight": torch.zeros(32, 32, dtype=torch.int8)},
+        path,
+    )
+
+    model = load_qwen3_5_text_encoder(loader, [path], _config(), final_norm=True, keep_fp8=False, what="test")
+
+    _assert_loaded(model, weights)
 
 
 def test_a_w4a8_layer_is_refused_naming_its_format(tmp_path: Path, loader) -> None:

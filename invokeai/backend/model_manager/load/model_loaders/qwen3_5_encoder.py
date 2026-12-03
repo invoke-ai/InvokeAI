@@ -26,14 +26,8 @@ from invokeai.backend.model_manager.load.model_util import (
     calc_tokenizer_size_by_fs,
 )
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
-from invokeai.backend.quantization.fp8_scaled import cast_state_dict, reject_quantized_side_channel, safetensors_backend
-from invokeai.backend.quantization.int8_convrot import (
-    drop_unconsumed_quantization_sidecars,
-    extract_int8_convrot_markers,
-    install_int8_convrot_layers,
-    reject_unmarked_int8_weights,
-)
-from invokeai.backend.quantization.load_plan import reserve_for_load
+from invokeai.backend.quantization.fp8_scaled import safetensors_backend
+from invokeai.backend.quantization.single_file_checkpoint import SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.state_dict_loading import log_unexpected_keys, reject_incomplete_load
 
@@ -135,51 +129,44 @@ def load_qwen3_5_text_encoder(
 
     if model_dtype is None:
         model_dtype = TorchDevice.choose_bfloat16_safe_dtype(TorchDevice.choose_torch_device())
-    skip_patterns = _model_declared_skip_patterns(model)
-    markers = extract_int8_convrot_markers(sd)
-    # Outside the int8 branch, so an int8 weight whose marker is missing is refused, not cast as codes.
-    reject_unmarked_int8_weights(sd, markers, "Qwen3.5", model)
-    kept = 0
-    if markers:
-        sd = drop_unconsumed_quantization_sidecars(sd)
-        int8_layers = install_int8_convrot_layers(
-            model,
-            sd,
-            markers,
-            model_dtype,
-            architecture="Qwen3.5",
-            reserve=loader.ram_cache.make_room,
-            skip_patterns=skip_patterns,
-            source_tensors_mapped=mapped_storage_ids,
-        )
+    # Anima-3.8B's encoder ships raw fp8 projections (no scale), which the cast handles exactly; a scaled or nvfp4
+    # build would load *wrong* here rather than fail, so its side channel is refused.
+    checkpoint = SingleFileCheckpoint.recover(
+        sd,
+        what="Qwen3.5",
+        header_layers={},
+        int8_in_header=False,
+        int8=True,
+        accept_int4=False,
+        nvfp4=False,
+        scaled_fp8=False,
+        consumed_by=model,
+    )
+
+    def load(state_dict: dict[str, torch.Tensor]) -> None:
+        result = model.load_state_dict(state_dict, strict=False, assign=True)
+        log_unexpected_keys(what, result.unexpected_keys)
+        reject_incomplete_load(model, what=what)
+
+    installed = checkpoint.install(
+        model,
+        model_dtype,
+        source_tensors_mapped=mapped_storage_ids,
+        keep_fp8=keep_fp8,
+        reserve=loader.ram_cache.make_room,
+        load=load,
+        logger=loader._logger,
+        skip_patterns=_model_declared_skip_patterns(model),
+    )
+    if installed.int8_marked:
         loader._logger.info(
-            f"{what}: kept {len(int8_layers)} of {len(markers)} layer(s) in int8 (int8_tensorwise checkpoint, "
-            "dequantized per forward); the embedding is widened on load."
+            f"{what}: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 (int8_tensorwise "
+            "checkpoint, dequantized per forward); the embedding is widened on load."
         )
-    else:
-        # Anima-3.8B's encoder ships raw fp8 projections (no scale), which the cast below handles
-        # exactly. A scaled or nvfp4 build would load *wrong* here rather than fail, so refuse it.
-        reject_quantized_side_channel(sd, what)
-        reserve_for_load(
-            loader.ram_cache.make_room,
-            sd,
-            model_dtype,
-            keep_fp8=keep_fp8,
-            model=model,
-            skip_patterns=skip_patterns,
-            fp8_layers={},
-            nvfp4_payloads={},
-            source_tensors_mapped=mapped_storage_ids,
+    if installed.fp8_kept:
+        loader._logger.info(
+            f"Qwen3.5 encoder: kept {installed.fp8_kept} raw fp8 weight(s) quantized ({loader._fp8_kept_reason()})."
         )
-        kept = cast_state_dict(sd, model_dtype, keep_fp8=keep_fp8, model=model, skip_patterns=skip_patterns)
-
-    result = model.load_state_dict(sd, strict=False, assign=True)
-    log_unexpected_keys(what, result.unexpected_keys)
-    reject_incomplete_load(model, what=what)
-    sd.clear()
-
-    if kept:
-        loader._logger.info(f"Qwen3.5 encoder: kept {kept} raw fp8 weight(s) quantized ({loader._fp8_kept_reason()}).")
     return model.eval()
 
 
