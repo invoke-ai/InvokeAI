@@ -118,13 +118,16 @@ export const LoginScreen = () => {
             onChange={handlePasswordChange}
           />
         </Field>
-        <Checkbox.Root checked={form.values.rememberMe} onCheckedChange={handleRememberMeChange}>
-          <Checkbox.HiddenInput />
-          <Checkbox.Control />
-          <Checkbox.Label color="fg.muted" fontWeight="400">
-            {t('auth.keepSignedIn')}
-          </Checkbox.Label>
-        </Checkbox.Root>
+        {/* The login route resolves auth status first; without a known lifetime there is nothing honest to offer. */}
+        {session.rememberMeDays === null ? null : (
+          <Checkbox.Root checked={form.values.rememberMe} onCheckedChange={handleRememberMeChange}>
+            <Checkbox.HiddenInput />
+            <Checkbox.Control />
+            <Checkbox.Label color="fg.muted" fontWeight="400">
+              {t('auth.keepSignedIn', { count: session.rememberMeDays })}
+            </Checkbox.Label>
+          </Checkbox.Root>
+        )}
         <Button loading={form.isSubmitting} size="lg" type="submit" variant="solid">
           {t('auth.signIn')}
         </Button>

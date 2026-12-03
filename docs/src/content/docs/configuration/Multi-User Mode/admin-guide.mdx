@@ -324,7 +324,7 @@ Under **Settings → Server**, administrators can also choose **Generation devic
 | Topic | In short |
 | --- | --- |
 | [Passwords](#passwords) | Turn on `strict_password_checking` to require strong passwords. |
-| [Sessions](#sessions) | A sign-in lasts 24 hours after the last change, or a week. Changing a password ends the account's other sessions. |
+| [Sessions](#sessions) | A sign-in lasts 24 hours after the last change, or 7 days by default with "Keep me signed in" (`remember_me_token_days`). Changing a password ends the account's other sessions. |
 | [Signing key](#signing-key) | Anyone with a copy of the database can sign in as any user. Protect backups. |
 | [Model downloads](#model-downloads) | The server refuses to download from private-network addresses. |
 | [Node filesystem access](#node-filesystem-access) | Nodes that read or write files stay inside directories you designate. **Prompts from File** is for administrators only. |
@@ -336,7 +336,9 @@ Set `strict_password_checking: true` to require at least 8 characters with an up
 
 ### Sessions
 
-A sign-in lasts 24 hours from the last change a user makes, or 7 days with **Keep me signed in for a week**. The session is a signed token (JWT) kept in the browser. Each action that changes something renews it; browsing alone does not.
+A sign-in lasts 24 hours from the last change a user makes, or 7 days with **Keep me signed in for 7 days**. The session is a signed token (JWT) kept in the browser. Each action that changes something renews it; browsing alone does not.
+
+Set `remember_me_token_days` (1–3650) to change the "Keep me signed in" lifetime; the checkbox shows the configured number of days. The new value applies after a restart, and existing sessions pick it up at their next renewal. Because each change renews the session, a large value means an active user effectively never signs in again.
 
 Signing out deletes the token from that browser, but the server does not revoke it: to end every session of an account, change its password. Every request checks the account in the database, so the changes below apply without waiting for the token to expire.
 

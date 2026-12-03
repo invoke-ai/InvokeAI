@@ -1,6 +1,7 @@
 """Integration tests for authentication router endpoints."""
 
 import os
+import time
 from pathlib import Path
 from typing import Any, Callable
 from unittest.mock import MagicMock
@@ -131,8 +132,84 @@ def test_login_with_remember_me(monkeypatch: Any, mock_invoker: Invoker, client:
 
     assert response.status_code == 200
     json_response = response.json()
-    # Remember me should give 7 days = 604800 seconds
+    # Remember me defaults to 7 days = 604800 seconds
     assert json_response["expires_in"] == 604800
+
+
+def test_login_with_remember_me_honors_configured_lifetime(
+    monkeypatch: Any, mock_invoker: Invoker, client: TestClient
+) -> None:
+    """A configured remember_me_token_days sets the token's exp and the media cookie's Max-Age."""
+    import jwt
+
+    from invokeai.app.services.auth.token_service import ALGORITHM, get_jwt_secret
+
+    monkeypatch.setattr("invokeai.app.api.routers.auth.ApiDependencies", MockApiDependencies(mock_invoker))
+    mock_invoker.services.configuration.remember_me_token_days = 30
+    setup_test_user(mock_invoker, "remember30@example.com", "TestPass123")
+
+    before = time.time()
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"email": "remember30@example.com", "password": "TestPass123", "remember_me": True},
+    )
+    after = time.time()
+
+    assert response.status_code == 200
+    thirty_days = 30 * 86400
+    token = response.json()["token"]
+    assert response.json()["expires_in"] == thirty_days
+    exp = jwt.decode(token, get_jwt_secret(), algorithms=[ALGORITHM])["exp"]
+    assert before + thirty_days - 1 <= exp <= after + thirty_days + 1
+    assert f"Max-Age={thirty_days}" in response.headers["set-cookie"]
+
+
+def test_password_change_replacement_token_keeps_configured_remember_me_lifetime(
+    monkeypatch: Any, mock_invoker: Invoker, client: TestClient
+) -> None:
+    """The token handed back after a password change keeps the configured remember-me lifetime."""
+    import jwt
+
+    from invokeai.app.services.auth.token_service import ALGORITHM, get_jwt_secret
+
+    monkeypatch.setattr("invokeai.app.api.routers.auth.ApiDependencies", MockApiDependencies(mock_invoker))
+    monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(mock_invoker))
+    mock_invoker.services.configuration.remember_me_token_days = 30
+    setup_test_user(mock_invoker, "rotate30@example.com", "TestPass123")
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "rotate30@example.com", "password": "TestPass123", "remember_me": True},
+    )
+    assert login.status_code == 200
+
+    before = time.time()
+    response = client.patch(
+        "/api/v1/auth/me",
+        json={"current_password": "TestPass123", "new_password": "BrandNewPass456"},
+        headers={"Authorization": f"Bearer {login.json()['token']}"},
+    )
+    after = time.time()
+
+    assert response.status_code == 200
+    thirty_days = 2592000
+    exp = jwt.decode(response.headers["X-Refreshed-Token"], get_jwt_secret(), algorithms=[ALGORITHM])["exp"]
+    assert before + thirty_days - 1 <= exp <= after + thirty_days + 1
+    assert f"Max-Age={thirty_days}" in response.headers["set-cookie"]
+
+
+@pytest.mark.parametrize("multiuser", [True, False], ids=["multiuser", "single-user"])
+def test_status_reports_configured_remember_me_lifetime(
+    monkeypatch: Any, mock_invoker: Invoker, client: TestClient, multiuser: bool
+) -> None:
+    """The login screen reads the remember-me lifetime before anyone is signed in."""
+    monkeypatch.setattr("invokeai.app.api.routers.auth.ApiDependencies", MockApiDependencies(mock_invoker))
+    mock_invoker.services.configuration.multiuser = multiuser
+    mock_invoker.services.configuration.remember_me_token_days = 30
+
+    response = client.get("/api/v1/auth/status")
+
+    assert response.status_code == 200
+    assert response.json()["remember_me_days"] == 30
 
 
 def test_login_invalid_password(monkeypatch: Any, mock_invoker: Invoker, client: TestClient) -> None:

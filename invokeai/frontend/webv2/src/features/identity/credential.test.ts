@@ -127,6 +127,7 @@ const authRoutes = (request: SentRequest): Response => {
         multiuser_enabled: true,
         setup_required: false,
         strict_password_checking: false,
+        remember_me_days: 7,
       });
     case '/api/v1/auth/login':
       return json({ expires_in: 86400, token: 'token-a', user });
