@@ -1017,6 +1017,13 @@ describe('Krea-2, Ideogram 4 and Wan graphs', () => {
     });
   });
 
+  it.each([null, 0])('records no Ideogram 4 mu for an unset or zero mu (%s)', (ideogram4Mu) => {
+    // The backend reads 0 as the preset mu, so a recorded 0 would recall as an override that was never applied.
+    const graph = compile(ideogram4Model, { ideogram4Mu });
+
+    expect(getNodeByType(graph, 'core_metadata')).not.toHaveProperty('ideogram4_mu');
+  });
+
   it('sends and records explicit Ideogram 4 overrides', () => {
     const graph = compile(ideogram4Model, {
       ideogram4GuidanceScale: 6,
@@ -1379,6 +1386,43 @@ describe('ERNIE-Image graphs', () => {
     expect(withoutCfg.nodes.neg_cond).toBeUndefined();
     expect(getEdge(withoutCfg, 'denoise_latents', 'negative_conditioning')).toBeUndefined();
     expect(withoutCfg.nodes.denoise_latents?.guidance_scale).toBe(1);
+  });
+});
+
+describe('ERNIE-Image loader components', () => {
+  const ernie = (format: string): MainModelConfig =>
+    ({ base: 'ernie-image', format, key: `ernie-${format}`, name: 'ERNIE-Image', type: 'main' }) as MainModelConfig;
+  const picks = {
+    mistralEncoderModel: {
+      base: 'any',
+      key: 'ministral',
+      name: 'Ministral 3B',
+      type: 'mistral_encoder',
+      variant: 'ministral3_3b',
+    },
+    vae: { base: 'flux2', key: 'flux2-vae', name: 'FLUX.2 VAE', type: 'vae' },
+  } as unknown as Partial<GenerateSettings>;
+  const coreMetadata = (graph: ReturnType<typeof compile>) => getNodeByType(graph, 'core_metadata');
+
+  // `ErnieImageModelLoaderInvocation` takes both from the pipeline of a Diffusers main and ignores the fields, so the
+  // graph and the image record must not name models that did not run.
+  it('sends and records no standalone encoder or VAE for a Diffusers main', () => {
+    const graph = compile(ernie('diffusers'), picks);
+
+    expect(graph.nodes.model_loader?.text_encoder_model).toBeUndefined();
+    expect(graph.nodes.model_loader?.vae_model).toBeUndefined();
+    expect(coreMetadata(graph)).not.toHaveProperty('mistral_encoder');
+    expect(coreMetadata(graph)).not.toHaveProperty('vae');
+  });
+
+  it('sends and records the standalone encoder and VAE a single-file main loads', () => {
+    const graph = compile(ernie('checkpoint'), picks);
+
+    expect(graph.nodes.model_loader).toMatchObject({
+      text_encoder_model: picks.mistralEncoderModel,
+      vae_model: picks.vae,
+    });
+    expect(coreMetadata(graph)).toMatchObject({ mistral_encoder: picks.mistralEncoderModel, vae: picks.vae });
   });
 });
 

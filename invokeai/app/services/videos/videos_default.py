@@ -13,13 +13,18 @@ from invokeai.app.services.image_records.image_records_common import (
     ResourceOrigin,
 )
 from invokeai.app.services.invoker import Invoker
-from invokeai.app.services.shared.bulk_media_delete import StagedMediaDeleteAdapter, delete_media_by_names
 from invokeai.app.services.shared.database.types import backdated_moment
 from invokeai.app.services.shared.intermediate_delete import (
     IntermediateDeleteGuard,
     IntermediateDeleteResult,
     JournaledDeleteAdapter,
     delete_journaled_intermediates,
+)
+from invokeai.app.services.shared.media_batch import (
+    BatchDeleteAdapter,
+    MediaBatchOutcome,
+    delete_by_names,
+    update_by_names,
 )
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
 from invokeai.app.services.video_files.video_files_common import (
@@ -247,12 +252,23 @@ class VideoService(VideoServiceABC):
             video_dto = self.get_dto(video_name)
             self._on_changed(video_dto)
             return video_dto
+        except VideoRecordNotFoundException:
+            # The UPDATE matches no row without raising; the read-back is what finds the video gone.
+            self.__invoker.services.logger.debug(f"Video record not found: {video_name}")
+            raise
         except VideoRecordSaveException:
             self.__invoker.services.logger.error("Failed to update video record")
             raise
         except Exception as e:
             self.__invoker.services.logger.error("Problem updating video record")
             raise e
+
+    def set_starred(self, video_names: list[str], starred: bool) -> MediaBatchOutcome:
+        return update_by_names(
+            video_names,
+            lambda name: self.update(name, VideoRecordChanges(starred=starred)).board_id,
+            VideoRecordNotFoundException,
+        )
 
     def get_record(self, video_name: str) -> VideoRecord:
         try:
@@ -274,7 +290,7 @@ class VideoService(VideoServiceABC):
                 board_id=self.__invoker.services.board_video_records.get_board_for_video(video_name),
             )
         except VideoRecordNotFoundException:
-            self.__invoker.services.logger.error("Video record not found")
+            self.__invoker.services.logger.debug(f"Video record not found: {video_name}")
             raise
         except Exception as e:
             self.__invoker.services.logger.error("Problem getting video DTO")
@@ -403,14 +419,6 @@ class VideoService(VideoServiceABC):
                 self.__invoker.services.logger.error("Problem deleting video record and file")
                 raise e
 
-    def delete_videos_on_board(self, board_id: str, user_id: Optional[str] = None) -> tuple[list[str], list[str]]:
-        # When ``user_id`` is set the lookup filters to videos owned by that user so the
-        # cascade doesn't destroy other users' contributions to a public/shared board.
-        video_names = self.__invoker.services.board_video_records.get_all_board_video_names_for_board(
-            board_id, categories=None, is_intermediate=None, user_id=user_id
-        )
-        return self.delete_videos_by_names(video_names)
-
     def delete_intermediates_by_names(
         self, video_names: list[str], guard: Optional[IntermediateDeleteGuard] = None
     ) -> IntermediateDeleteResult:
@@ -434,34 +442,33 @@ class VideoService(VideoServiceABC):
                 ),
             )
 
-    def delete_videos_by_names(self, video_names: list[str]) -> tuple[list[str], list[str]]:
-        """Delete exactly these videos, returning ``(deleted, failed)``.
+    def delete_many(self, video_names: list[str]) -> MediaBatchOutcome:
+        records = self.__invoker.services.video_records
+        files = self.__invoker.services.video_files
+        boards = self.__invoker.services.board_video_records
 
-        Split from ``delete_videos_on_board`` so a caller that must decide whether the board may go
-        *before* destroying anything can enumerate first and delete second.
-        """
-        with self._delete_lock:
-            try:
-                records = self.__invoker.services.video_records
-                files = self.__invoker.services.video_files
-                return delete_media_by_names(
-                    video_names,
-                    StagedMediaDeleteAdapter(
-                        kind="video",
-                        stage=lambda name: files.stage_delete(name, video_subfolder=records.get(name).video_subfolder),
-                        delete_records=records.delete_many,
-                        rollback=files.rollback_delete,
-                        commit=files.commit_delete,
-                        notify_deleted=self._on_deleted,
-                        log_error=self.__invoker.services.logger.error,
-                    ),
-                )
-            except VideoFileDeleteException:
-                self.__invoker.services.logger.error("Failed to delete video files")
-                raise
-            except Exception as e:
-                self.__invoker.services.logger.error(f"Problem deleting video records and files: {str(e)}")
-                raise e
+        def read(name: str) -> tuple[str, Optional[str]]:
+            # Board first: a record deleted between the two reads is then vanished, never reported off its board.
+            board_id = boards.get_board_for_video(name)
+            subfolder = records.get(name).video_subfolder
+            files.validate_delete_paths(name, subfolder)
+            return subfolder, board_id
+
+        return delete_by_names(
+            video_names,
+            BatchDeleteAdapter(
+                kind="video",
+                not_found=VideoRecordNotFoundException,
+                lock=lambda: self._delete_lock,
+                read=read,
+                begin=files.begin_delete,
+                delete_records=records.delete_many,
+                abandon=files.abandon_delete,
+                commit=files.commit_delete,
+                notify_deleted=self._on_deleted,
+                log_error=self.__invoker.services.logger.error,
+            ),
+        )
 
     def get_video_names(
         self,
