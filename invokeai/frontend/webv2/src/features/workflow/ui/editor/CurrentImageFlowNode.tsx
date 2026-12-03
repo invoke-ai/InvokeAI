@@ -2,7 +2,7 @@ import type { GalleryItem, GalleryItemRef, GeneratedImageContract } from '@featu
 import type { QueueActiveSession } from '@features/queue/contracts';
 import type { NodeProps } from '@xyflow/react';
 
-import { Box, Flex, HStack, Icon, ProgressCircle, Spinner, Text } from '@chakra-ui/react';
+import { Box, Flex, HStack, Icon, ProgressCircle, Spinner, Text, VisuallyHidden } from '@chakra-ui/react';
 import { useDraggable } from '@dnd-kit/core';
 import {
   getSelectedGalleryItemFromValues,
@@ -39,7 +39,7 @@ import {
 import { useProjectGraphCommands } from '@features/workflow/ui/useProjectGraphCommands';
 import { useWorkflowProjectSelector } from '@features/workflow/ui/WorkflowUiContext';
 import { canCopyImage } from '@platform/browser/clipboard';
-import { useMountEffect } from '@platform/react/useMountEffect';
+import { shallowEqual } from '@platform/state/selectors';
 import { Button } from '@platform/ui/Button';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import { ResizeCorner, trackResizeDrag, usePointerDrag } from '@platform/ui/ResizeHandle';
@@ -73,9 +73,7 @@ import type { CurrentImageFlowNode as CurrentImageFlowNodeType } from './flowAda
 const KEYBOARD_RESIZE_STEP_PX = 32;
 /** Ignore sub-3px pointer jitter (such as the first click of a double-click) before committing a resize. */
 const RESIZE_DRAG_THRESHOLD_PX = 3;
-/** Fallback timeout to release a held post-drag preview if the graph commit is rejected. */
-const COMMIT_PREVIEW_FALLBACK_MS = 500;
-/** Below this width, collapse the dimension pill to an icon and hide status text so the title stays readable. */
+/** Below this width, collapse the dimension pill to an icon and hide status text visually so the title stays readable. */
 const COMPACT_HEADER_WIDTH = 280;
 /** Switch VideoPlayer to compact controls when the box is too tight for full transport + volume + fullscreen. */
 const COMPACT_VIDEO_MIN_WIDTH = 280;
@@ -89,25 +87,25 @@ interface DisplayedGalleryMedia {
   menuTarget: GalleryItem | GalleryItemRef;
 }
 
-interface ResizePreview {
+interface NodeDimensions {
   height: number;
-  phase: 'committing' | 'dragging';
   width: number;
 }
 
 /**
- * Pick the displayed live frame via the queue feature's shared auto-switch policy (`getAutoSwitchFollowedLive`), while
- * tracking percentage only on an actively running session so a settling slot never shows stale progress under
- * "Generating" while a sibling slot is starting.
+ * Pick the displayed live frame via the queue feature's shared auto-switch policy (`getAutoSwitchFollowedLive`).
+ * Track percentage only on that live session while it is running (never overlay another slot's percentage onto a
+ * settling frame), falling back to a running session only when no live frame session is followed.
  */
 const resolveCurrentImageActiveSession = (
   sessions: readonly QueueActiveSession[]
 ): { liveSession: QueueActiveSession | null; trackedSession: QueueActiveSession | null } => {
   const liveSession = getAutoSwitchFollowedLive('progress', sessions, null);
-  const trackedSession =
-    (liveSession?.state === 'running' ? liveSession : null) ??
-    sessions.filter((session) => session.state === 'running').at(-1) ??
-    null;
+  const trackedSession = liveSession
+    ? liveSession.state === 'running'
+      ? liveSession
+      : null
+    : (sessions.filter((session) => session.state === 'running').at(-1) ?? null);
   return { liveSession, trackedSession };
 };
 
@@ -129,26 +127,12 @@ const resolveDisplayedGalleryMedia = (values: Record<string, unknown>): Displaye
   return { item, menuTarget: toGalleryItemRef(item) };
 };
 
-const isSameDisplayedGalleryItem = (a: GalleryItem | null, b: GalleryItem | null): boolean => {
-  if (a === b) {
-    return true;
-  }
-  if (a === null || b === null) {
-    return false;
-  }
-  const aRecord = a as unknown as Record<string, unknown>;
-  const bRecord = b as unknown as Record<string, unknown>;
-  const aKeys = Object.keys(aRecord);
-  const bKeys = Object.keys(bRecord);
-  return aKeys.length === bKeys.length && aKeys.every((key) => Object.is(aRecord[key], bRecord[key]));
-};
-
 const isSameDisplayedGalleryMedia = (a: DisplayedGalleryMedia | null, b: DisplayedGalleryMedia | null): boolean =>
   a === b ||
   (a !== null &&
     b !== null &&
     isFullGalleryItem(a.menuTarget) === isFullGalleryItem(b.menuTarget) &&
-    isSameDisplayedGalleryItem(a.item, b.item));
+    shallowEqual(a.item, b.item));
 
 const isTargetInFullscreen = (target: EventTarget | null): boolean =>
   target instanceof Node && Boolean(target.ownerDocument?.fullscreenElement?.contains(target));
@@ -207,31 +191,21 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
     displayedItem?.kind === 'video' && displayedItemKey ? `${displayedItemKey}:${displayedItem.fullUrl}` : null;
 
   const node = data.documentNode;
-  const savedWidth = clampCurrentImageWidth(node.data.width);
-  const savedHeight = clampCurrentImageHeight(node.data.height);
-  const [resizePreview, setResizePreview] = useState<ResizePreview | null>(null);
-  const commitFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Select saved size from the synchronous project store so drag release commits and clears preview in one batch.
+  const savedSize = useWorkflowProjectSelector((project) => {
+    const currentNode = project.projectGraph.nodes.find((candidate) => candidate.id === node.id);
+    const sourceNode = currentNode?.type === 'current_image' ? currentNode : node;
+    return {
+      height: clampCurrentImageHeight(sourceNode.data.height),
+      width: clampCurrentImageWidth(sourceNode.data.width),
+    };
+  });
+  const savedWidth = savedSize.width;
+  const savedHeight = savedSize.height;
+  const [dragPreview, setDragPreview] = useState<NodeDimensions | null>(null);
 
-  const clearCommitFallback = useCallback(() => {
-    if (commitFallbackTimerRef.current !== null) {
-      clearTimeout(commitFallbackTimerRef.current);
-      commitFallbackTimerRef.current = null;
-    }
-  }, []);
-
-  useMountEffect(() => clearCommitFallback);
-
-  // Release the held post-drag preview as soon as the transition-committed size lands so a later Undo never resurrects it.
-  if (
-    resizePreview?.phase === 'committing' &&
-    savedWidth === resizePreview.width &&
-    savedHeight === resizePreview.height
-  ) {
-    setResizePreview(null);
-  }
-
-  const displayWidth = resizePreview?.width ?? savedWidth;
-  const displayHeight = resizePreview?.height ?? savedHeight;
+  const displayWidth = dragPreview?.width ?? savedWidth;
+  const displayHeight = dragPreview?.height ?? savedHeight;
   const isCustomSize = displayWidth !== CURRENT_IMAGE_DEFAULT_WIDTH || displayHeight !== CURRENT_IMAGE_DEFAULT_HEIGHT;
   const isCompactHeader = displayWidth < COMPACT_HEADER_WIDTH;
   const videoPlayerSize =
@@ -259,15 +233,14 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
       event.stopPropagation();
       activeDragRef.current?.abort();
       activeDragRef.current = null;
-      clearCommitFallback();
-      setResizePreview(null);
+      setDragPreview(null);
       editGraph(
         { height: undefined, nodeId: node.id, type: 'setCurrentImageNodeSize', width: undefined },
         { projectId, workflowId }
       );
       resizeHandleRef.current?.focus();
     },
-    [clearCommitFallback, editGraph, node.id, projectId, workflowId]
+    [editGraph, node.id, projectId, workflowId]
   );
 
   const handleResizePointerDown = useCallback(
@@ -277,7 +250,6 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
       }
       event.stopPropagation();
       activeDragRef.current?.abort();
-      clearCommitFallback();
 
       const handle = event.currentTarget;
       const target = { projectId, workflowId };
@@ -295,25 +267,15 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
             return;
           }
           activeDragRef.current = null;
+          setDragPreview(null);
           if (
             reason !== 'release' ||
             !hasCrossedThreshold ||
             (liveWidth === savedWidth && liveHeight === savedHeight)
           ) {
-            setResizePreview(null);
             return;
           }
 
-          // Hold the preview until the committed size arrives through WorkflowEditorView's transition (with a fallback
-          // in case the commit is rejected).
-          setResizePreview({ height: liveHeight, phase: 'committing', width: liveWidth });
-          clearCommitFallback();
-          commitFallbackTimerRef.current = setTimeout(() => {
-            commitFallbackTimerRef.current = null;
-            setResizePreview((prev) =>
-              prev?.phase === 'committing' && prev.width === liveWidth && prev.height === liveHeight ? null : prev
-            );
-          }, COMMIT_PREVIEW_FALLBACK_MS);
           editGraph({ height: liveHeight, nodeId: node.id, type: 'setCurrentImageNodeSize', width: liveWidth }, target);
         },
         onMove: (deltaX, deltaY) => {
@@ -326,10 +288,8 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
           hasCrossedThreshold = true;
           liveWidth = clampCurrentImageWidth(startWidth + deltaX / zoom);
           liveHeight = clampCurrentImageHeight(startHeight + deltaY / zoom);
-          setResizePreview((prev) =>
-            prev?.phase === 'dragging' && prev.width === liveWidth && prev.height === liveHeight
-              ? prev
-              : { height: liveHeight, phase: 'dragging', width: liveWidth }
+          setDragPreview((prev) =>
+            prev?.width === liveWidth && prev.height === liveHeight ? prev : { height: liveHeight, width: liveWidth }
           );
         },
       });
@@ -349,7 +309,6 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
       );
     },
     [
-      clearCommitFallback,
       displayHeight,
       displayWidth,
       editGraph,
@@ -382,8 +341,7 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
       event.stopPropagation();
       activeDragRef.current?.abort();
       activeDragRef.current = null;
-      clearCommitFallback();
-      setResizePreview(null);
+      setDragPreview(null);
       const nextWidth = clampCurrentImageWidth(target[0]);
       const nextHeight = clampCurrentImageHeight(target[1]);
       if (nextWidth !== savedWidth || nextHeight !== savedHeight) {
@@ -393,17 +351,7 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
         );
       }
     },
-    [
-      clearCommitFallback,
-      displayHeight,
-      displayWidth,
-      editGraph,
-      node.id,
-      projectId,
-      savedHeight,
-      savedWidth,
-      workflowId,
-    ]
+    [displayHeight, displayWidth, editGraph, node.id, projectId, savedHeight, savedWidth, workflowId]
   );
 
   const title = node.data.label || t('widgets.workflow.addNodeDialog.currentImageTitle');
@@ -462,7 +410,7 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
   const copyUnavailableReason = !canCopyImage()
     ? t('common.copyUnavailable')
     : !canCopyVideoFrame
-      ? t('widgets.preview.copyCurrentFrameNotReady')
+      ? t('common.videoPlayer.copyCurrentFrameNotReady')
       : undefined;
   const resetSizeLabel = t('widgets.workflow.currentImageResetSize', {
     height: displayHeight,
@@ -486,16 +434,22 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
       <Flex {...getWorkflowNodeHeaderProps({ endsWithButton: endsWithHeaderButton })} flexShrink={0} gap="1.5">
         <MiddleTruncate data-testid="current-image-node-title" flex="1" fontWeight="600" minW="0" text={title} />
         <HStack className="nodrag nopan" flexShrink={0} gap="1" ms="auto">
-          {!isCompactHeader ? (
-            isGenerating ? (
+          {isGenerating ? (
+            isCompactHeader ? (
+              <VisuallyHidden data-node-status-indicator="true">{t('widgets.workflow.generating')}</VisuallyHidden>
+            ) : (
               <Text color="brand.solid" data-node-status-indicator="true" fontSize="xs">
                 {t('widgets.workflow.generating')}
               </Text>
-            ) : isWaiting ? (
+            )
+          ) : isWaiting ? (
+            isCompactHeader ? (
+              <VisuallyHidden data-node-status-indicator="true">{t('common.status.waiting')}</VisuallyHidden>
+            ) : (
               <Text color="fg.muted" data-node-status-indicator="true" fontSize="xs">
                 {t('common.status.waiting')}
               </Text>
-            ) : null
+            )
           ) : null}
           {isShowingVideo ? (
             <WorkflowNodeHeaderButton

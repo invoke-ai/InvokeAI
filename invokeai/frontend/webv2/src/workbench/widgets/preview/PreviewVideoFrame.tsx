@@ -1,11 +1,9 @@
 import type { GalleryItemKey } from '@features/gallery';
-import type { VideoFrameCopyResult } from '@platform/ui/video-player/videoFrameCopyKeys';
 
 import { getAuthSession, refreshProtectedMediaCookie } from '@features/identity';
 import { useMountEffect } from '@platform/react/useMountEffect';
-import { useVideoErrorRecovery, VideoFailureOverlay } from '@platform/ui/video-player/VideoFailureOverlay';
+import { useVideoMediaHandlers, VideoFailureOverlay } from '@platform/ui/video-player/VideoFailureOverlay';
 import {
-  copyVideoFrame,
   FIRST_FRAME_SEEK_SECONDS,
   isVideoFrameCopyAvailable,
   seekVideo,
@@ -30,6 +28,7 @@ import {
   getVideoSpanPlaybackRequest,
   isVideoSpanPlaybackFresh,
   publishVideoSpanPlaybackState,
+  VIDEO_SPAN_PLAYBACK_TTL_MS,
   type VideoSpanPlaybackRequest,
 } from './spanPlaybackRequest';
 
@@ -52,9 +51,6 @@ interface VideoSpan {
 /** Allows slight seek undershoot at span start; the player's own wraps must not retire the span. */
 const SPAN_SEEK_TOLERANCE_SECONDS = 0.05;
 
-/** How long a span waits for an element that could not act on it yet. */
-const PARKED_SPAN_TTL_MS = 15_000;
-
 /** Must stay a passive effect rendered after `VideoPlayer`, so it runs after the player binds its window. */
 const SpanPlaybackStart = ({ onStart }: { onStart: () => void }) => {
   useMountEffect(() => {
@@ -64,7 +60,7 @@ const SpanPlaybackStart = ({ onStart }: { onStart: () => void }) => {
   return null;
 };
 
-export interface PreviewVideoPlayerProps {
+interface PreviewVideoPlayerProps {
   frameHeight: number;
   frameWidth: number;
   isControlsTargetRef: RefObject<((target: Element) => boolean) | null>;
@@ -79,7 +75,7 @@ export interface PreviewVideoPlayerProps {
 }
 
 /** Lazy inner player loaded inside PreviewFrame's eager video shell on first video display. */
-export const PreviewVideoPlayer = ({
+const PreviewVideoPlayer = ({
   frameHeight,
   frameWidth,
   isControlsTargetRef,
@@ -93,10 +89,23 @@ export const PreviewVideoPlayer = ({
   videoControllerRef,
 }: PreviewVideoPlayerProps) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const { handleError, hasFailed, retry } = useVideoErrorRecovery({
-    getAccountEpoch,
-    refreshCookie: refreshProtectedMediaCookie,
-  });
+  const reportCopyAvailability = useCallback(
+    (isAvailable: boolean) => onCopyAvailabilityChange?.(source.itemKey, isAvailable),
+    [onCopyAvailabilityChange, source.itemKey]
+  );
+  const isSourceCurrent = useCallback(
+    () => !isItemCurrent || isItemCurrent(source.itemKey),
+    [isItemCurrent, source.itemKey]
+  );
+  const { copyCurrentFrame, handleRetry, handleVideoError, hasFailed, publishCopyAvailability } = useVideoMediaHandlers(
+    {
+      getAccountEpoch,
+      isExtraCurrent: isSourceCurrent,
+      onCopyAvailabilityChange: reportCopyAvailability,
+      refreshCookie: refreshProtectedMediaCookie,
+      videoRef,
+    }
+  );
 
   useMountEffect(() => {
     isControlsTargetRef.current = isVideoPlayerControlsTarget;
@@ -105,9 +114,6 @@ export const PreviewVideoPlayer = ({
     };
   });
 
-  const publishCopyAvailability = useCallback(() => {
-    onCopyAvailabilityChange?.(source.itemKey, isVideoFrameCopyAvailable(videoRef.current));
-  }, [onCopyAvailabilityChange, source.itemKey]);
   // The video can hold focus (its native controls, and the context menu key opens Preview's menu from it), so it hands
   // focus on when a later render removes it.
   const setVideoRef = useCallback(
@@ -131,17 +137,6 @@ export const PreviewVideoPlayer = ({
     },
     [onCopyAvailabilityChange, source.itemKey]
   );
-  const copyCurrentFrame = useCallback((): Promise<VideoFrameCopyResult> => {
-    const video = videoRef.current;
-    const accountEpoch = getAccountEpoch();
-    const itemKey = source.itemKey;
-
-    return copyVideoFrame(
-      video,
-      () =>
-        videoRef.current === video && getAccountEpoch() === accountEpoch && (!isItemCurrent || isItemCurrent(itemKey))
-    );
-  }, [isItemCurrent, source.itemKey]);
   const isCopyAvailable = useCallback(() => isVideoFrameCopyAvailable(videoRef.current), []);
   // The span a request armed, which the player plays as its playback window.
   const [span, setSpan] = useState<VideoSpan | null>(null);
@@ -189,7 +184,7 @@ export const PreviewVideoPlayer = ({
       // The deadline belongs to the gesture, not to this attempt: minting a fresh one on every re-park would let
       // hide/show cycles on a clip that never loads extend it indefinitely, which is the one thing the deadline exists
       // to stop.
-      const deadline = expiresAt ?? Date.now() + PARKED_SPAN_TTL_MS;
+      const deadline = expiresAt ?? Date.now() + VIDEO_SPAN_PLAYBACK_TTL_MS;
 
       // Defer seeks until metadata and element attachment exist; resume from loadedmetadata or remount.
       if (!video || video.readyState < HTMLMediaElement.HAVE_METADATA) {
@@ -223,9 +218,9 @@ export const PreviewVideoPlayer = ({
 
     pendingSpanStartRef.current = null;
 
-    // On show this runs before the show effect consumes a request made while hidden; tokens only grow, so a pending
-    // request newer than the held start supersedes it, and starting first would play the old span for a moment.
-    const latestToken = Math.max(getVideoSpanPlaybackRequest()?.token ?? 0, pendingSpanRequestRef.current?.token ?? 0);
+    // On show this runs before the show effect consumes a newer global request made while hidden; tokens only grow, so
+    // a request newer than the held start supersedes it, and starting first would play the old span for a moment.
+    const latestToken = getVideoSpanPlaybackRequest()?.token ?? 0;
 
     if (!pending || !video || Date.now() > pending.expiresAt || latestToken > pending.token) {
       return;
@@ -235,7 +230,7 @@ export const PreviewVideoPlayer = ({
     // Autoplay policy can refuse an unmuted play().
     void video.play().catch(() => {});
     publishSpanState();
-  }, [pendingSpanRequestRef, publishSpanState]);
+  }, [publishSpanState]);
   // Retire spans only when seeks land outside them; own-seek markers fail for no-op or delayed seeks.
   const handleSeeking = useCallback(() => {
     const current = spanRef.current;
@@ -267,7 +262,11 @@ export const PreviewVideoPlayer = ({
   useMountEffect(() => {
     const handleConsumedRequest = (request: VideoSpanPlaybackRequest): void => {
       if (isVideoSpanPlaybackFresh(request.requestedAt)) {
-        playSpan({ endSeconds: request.endSeconds, startSeconds: request.startSeconds }, request.token);
+        playSpan(
+          { endSeconds: request.endSeconds, startSeconds: request.startSeconds },
+          request.token,
+          request.requestedAt + VIDEO_SPAN_PLAYBACK_TTL_MS
+        );
       }
     };
 
@@ -312,11 +311,6 @@ export const PreviewVideoPlayer = ({
     }),
     [copyCurrentFrame, isCopyAvailable, source.itemKey]
   );
-  const handleVideoError = useCallback(() => {
-    publishCopyAvailability();
-    const video = videoRef.current;
-    handleError(video, () => videoRef.current === video && (!isItemCurrent || isItemCurrent(source.itemKey)));
-  }, [handleError, isItemCurrent, publishCopyAvailability, source.itemKey]);
   // Seek slightly after metadata to clear the browser's show-poster flag and display native-resolution frame zero;
   // removing poster alone leaves black. This fetches extra media ranges. Skip when playback already began or the
   // playhead moved.
@@ -350,10 +344,6 @@ export const PreviewVideoPlayer = ({
     // Some browsers throw if the seekable range is not populated yet; the poster stays up.
     seekVideo(video, FIRST_FRAME_SEEK_SECONDS);
   }, [playSpan]);
-  const handleRetry = useCallback(() => {
-    retry(videoRef.current);
-    publishCopyAvailability();
-  }, [publishCopyAvailability, retry]);
   const failure = useMemo(
     () =>
       hasFailed ? (

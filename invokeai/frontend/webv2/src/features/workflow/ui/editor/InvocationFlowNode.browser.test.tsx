@@ -1580,7 +1580,6 @@ describe('CurrentImageFlowNode', () => {
     await act(() => userEvent.click(menuButton()!));
     expect(openItemContextMenu.mock.lastCall![0]).toMatchObject({ x: button.left, y: button.bottom });
 
-    // Right-clicking the displayed image opens the shared media menu at the pointer.
     openItemContextMenu.mockClear();
     const imageEl = host.querySelector<HTMLImageElement>('.react-flow__node img')!;
     await act(() => {
@@ -1672,7 +1671,6 @@ describe('CurrentImageFlowNode', () => {
       expect.objectContaining({ item: selectedVideo, ref: { kind: 'video', name: 'clip.mp4' }, x: 80, y: 90 })
     );
 
-    // Right-clicking the video drag grip opens the same media menu rather than falling through to workflow-node actions.
     openItemContextMenu.mockClear();
     nodeMenuOpened.mockClear();
     const grip = host.querySelector<HTMLElement>('[data-testid="current-image-media-drag-grip"]')!;
@@ -1686,7 +1684,6 @@ describe('CurrentImageFlowNode', () => {
       expect.objectContaining({ item: selectedVideo, ref: { kind: 'video', name: 'clip.mp4' }, x: 95, y: 40 })
     );
 
-    // Metadata updates (starred, boardId) refresh the full item passed to the menu without a refetch.
     openItemContextMenu.mockClear();
     const starredVideo = { ...selectedVideo, boardId: 'board-2', hasWorkflow: true, starred: true };
     await act(() => project.setGalleryValues({ selectedImage: starredVideo }));
@@ -1697,7 +1694,6 @@ describe('CurrentImageFlowNode', () => {
       expect.objectContaining({ item: starredVideo, ref: { kind: 'video', name: 'clip.mp4' }, x: 84, y: 92 })
     );
 
-    // In fullscreen, right-clicking the video preserves the browser menu and stops ReactFlow's node menu from firing.
     openItemContextMenu.mockClear();
     onNodeContextMenu.mockClear();
     nodeMenuOpened.mockClear();
@@ -1726,7 +1722,6 @@ describe('CurrentImageFlowNode', () => {
       }
     }
 
-    // Outside the media surface (node resize handle), right-click still reaches workflow-node actions.
     nodeMenuOpened.mockClear();
     const resizeHandle = host.querySelector<HTMLElement>('[data-testid="current-image-node-resize-handle"]')!;
     await act(() => {

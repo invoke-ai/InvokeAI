@@ -387,23 +387,78 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
       });
 
       expect(host.querySelector('img')?.getAttribute('src')).toBe(attempt2Frame);
-      expect(host.querySelector('[data-testid="current-image-progress-badge"]')?.textContent).toBe('24%');
+      // Settling slot 601 keeps its frame clean without overlaying slot 602's percentage onto it.
+      expect(host.querySelector('[data-testid="current-image-progress-badge"]')?.textContent).toBe('');
+      expect(host.querySelector('[data-testid="current-image-progress-badge"] .chakra-spinner')).not.toBeNull();
+
+      // Once slot 601 finishes settling, slot 602 becomes active and shows its 24% progress.
+      await act(async () => {
+        releaseRouting();
+        await Promise.resolve();
+      });
+      await vi.waitFor(() =>
+        expect(host.querySelector('[data-testid="current-image-progress-badge"]')?.textContent).toBe('24%')
+      );
     } finally {
       releaseRouting();
       coordinator.dispose();
     }
   });
 
-  it('updates rendered size, size pill, and ARIA live during zoom-aware drag and holds preview until commit', async () => {
-    const editGraph = vi.fn();
-    const adapter = createProjectAdapter({
+  it('updates rendered size, size pill, and ARIA live during zoom-aware drag and commits synchronously without snap-back', async () => {
+    let liveGraph: ProjectGraphState = currentImageGraph;
+    const listeners = new Set<() => void>();
+    const editGraph = vi.fn((action: { height?: number; nodeId: string; type: string; width?: number }) => {
+      if (action.type === 'setCurrentImageNodeSize') {
+        liveGraph = {
+          ...liveGraph,
+          nodes: liveGraph.nodes.map((n) =>
+            n.id === action.nodeId && n.type === 'current_image'
+              ? { ...n, data: { ...n.data, height: action.height, width: action.width } }
+              : n
+          ),
+        };
+        for (const listener of listeners) {
+          listener();
+        }
+      }
+    });
+    let currentSnapshot = {
+      activeWorkflow: { document: liveGraph },
+      activeWorkflowId: liveGraph.id,
+      galleryValues: {},
+      id: 'project-a',
+      isWorkflowRunning: false,
+      projectGraph: liveGraph,
+      queueItems: [] as readonly QueueItem[],
+      workflowValues: {},
+      workflows: [{ document: liveGraph }],
+    };
+    const syncAdapter = createProjectAdapter({
       editGraph,
       isWorkflowRunning: false,
       projectId: 'project-a',
       queueItems: [],
     });
+    syncAdapter.project = {
+      getSnapshot: () => {
+        if (currentSnapshot.projectGraph !== liveGraph) {
+          currentSnapshot = {
+            ...currentSnapshot,
+            activeWorkflow: { document: liveGraph },
+            projectGraph: liveGraph,
+            workflows: [{ document: liveGraph }],
+          };
+        }
+        return currentSnapshot;
+      },
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    } as unknown as WorkflowUiAdapter['project'];
 
-    await renderNode(adapter, { zoom: 0.5 });
+    await renderNode(syncAdapter, { zoom: 0.5 });
 
     const shell = host.querySelector<HTMLElement>('[data-workflow-node-shell="true"]')!;
     const handle = host.querySelector<HTMLElement>('[data-testid="current-image-node-resize-handle"]')!;
@@ -440,6 +495,7 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
       i18n.t('widgets.floating.resizeValue', { height: 400, width: 440 })
     );
 
+    // Even before ReactFlow re-renders `data.documentNode`, the synchronous project store keeps 440x400 with zero snap-back.
     await act(() => {
       window.dispatchEvent(
         new PointerEvent('pointerup', { bubbles: true, buttons: 0, clientX: 160, clientY: 140, pointerId: 1 })
@@ -450,77 +506,36 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
       { height: 400, nodeId: currentImageNode.id, type: 'setCurrentImageNodeSize', width: 440 },
       { projectId: 'project-a', workflowId: currentImageGraph.id }
     );
-    await nextFrame();
-    await nextFrame();
     expect(getComputedStyle(shell).width).toBe('440px');
     expect(getComputedStyle(shell).height).toBe('400px');
 
-    const committedGraph: ProjectGraphState = {
-      ...currentImageGraph,
-      nodes: [{ ...currentImageNode, data: { ...currentImageNode.data, height: 400, width: 440 } }],
-    };
-    await renderNode(
-      createProjectAdapter({
-        editGraph,
-        graph: committedGraph,
-        isWorkflowRunning: false,
-        projectId: 'project-a',
-        queueItems: [],
-      }),
-      { graph: committedGraph, zoom: 0.5 }
-    );
-    expect(getComputedStyle(shell).width).toBe('440px');
-    expect(getComputedStyle(shell).height).toBe('400px');
+    // Immediate keyboard step right after drag release starts from the committed 440x400 size (no stale commit window).
+    await act(() => {
+      handle.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'ArrowRight' }));
+    });
+    expect(getComputedStyle(shell).width).toBe('472px');
 
-    await renderNode(adapter, { graph: currentImageGraph, zoom: 0.5 });
+    // Dragging back to the initial 320x320 size commits cleanly right away.
+    await act(() => {
+      handle.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          button: 0,
+          buttons: 1,
+          clientX: 200,
+          clientY: 200,
+          pointerId: 2,
+        })
+      );
+      window.dispatchEvent(
+        new PointerEvent('pointermove', { bubbles: true, buttons: 1, clientX: 124, clientY: 160, pointerId: 2 })
+      );
+      window.dispatchEvent(
+        new PointerEvent('pointerup', { bubbles: true, buttons: 0, clientX: 124, clientY: 160, pointerId: 2 })
+      );
+    });
     expect(getComputedStyle(shell).width).toBe('320px');
     expect(getComputedStyle(shell).height).toBe('320px');
-  });
-
-  it('releases the held post-drag preview after the fallback timer when a commit is rejected', async () => {
-    const editGraph = vi.fn();
-    const adapter = createProjectAdapter({
-      editGraph,
-      isWorkflowRunning: false,
-      projectId: 'project-a',
-      queueItems: [],
-    });
-
-    await renderNode(adapter, { zoom: 0.5 });
-
-    const shell = host.querySelector<HTMLElement>('[data-workflow-node-shell="true"]')!;
-    const handle = host.querySelector<HTMLElement>('[data-testid="current-image-node-resize-handle"]')!;
-
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      await act(() => {
-        handle.dispatchEvent(
-          new PointerEvent('pointerdown', {
-            bubbles: true,
-            button: 0,
-            buttons: 1,
-            clientX: 100,
-            clientY: 100,
-            pointerId: 10,
-          })
-        );
-        window.dispatchEvent(
-          new PointerEvent('pointermove', { bubbles: true, buttons: 1, clientX: 150, clientY: 130, pointerId: 10 })
-        );
-      });
-      await act(() => {
-        window.dispatchEvent(
-          new PointerEvent('pointerup', { bubbles: true, buttons: 0, clientX: 150, clientY: 130, pointerId: 10 })
-        );
-      });
-      expect(getComputedStyle(shell).width).toBe('420px');
-      await act(() => {
-        vi.advanceTimersByTime(500);
-      });
-      expect(getComputedStyle(shell).width).toBe('320px');
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   it('ignores sub-threshold pointer jitter, cancels on Escape, and aborts cleanly on unmount', async () => {
@@ -722,12 +737,16 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
       const shell = host.querySelector<HTMLElement>('[data-workflow-node-shell="true"]')!;
       expect(Math.round(shell.getBoundingClientRect().width)).toBe(200);
       expect(Math.round(shell.getBoundingClientRect().height)).toBe(160);
-      expect(host.querySelector('[data-node-status-indicator="true"]')).toBeNull();
+      const waitingIndicator = host.querySelector<HTMLElement>('[data-node-status-indicator="true"]')!;
+      expect(waitingIndicator.textContent).toBe(i18n.t('common.status.waiting'));
+      expect(Math.round(waitingIndicator.getBoundingClientRect().width)).toBeLessThanOrEqual(1);
 
       await act(() => {
         emit('queue_item_status_changed', { item_id: 911, status: 'in_progress', status_sequence: 1 });
       });
-      expect(host.querySelector('[data-node-status-indicator="true"]')).toBeNull();
+      const generatingIndicator = host.querySelector<HTMLElement>('[data-node-status-indicator="true"]')!;
+      expect(generatingIndicator.textContent).toBe(i18n.t('widgets.workflow.generating'));
+      expect(Math.round(generatingIndicator.getBoundingClientRect().width)).toBeLessThanOrEqual(1);
       expect(
         host.querySelector<HTMLElement>('[data-testid="current-image-node-title"]')!.getBoundingClientRect().width
       ).toBeGreaterThanOrEqual(48);
@@ -759,7 +778,7 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
       const secureCopyButton = host.querySelector<HTMLButtonElement>('[data-testid="current-image-copy-video-frame"]')!;
       expect(secureCopyButton.getAttribute('aria-disabled')).toBe('true');
       expect(document.getElementById(secureCopyButton.getAttribute('aria-describedby')!)?.textContent).toBe(
-        i18n.t('widgets.preview.copyCurrentFrameNotReady')
+        i18n.t('common.videoPlayer.copyCurrentFrameNotReady')
       );
 
       const secureVideo = host.querySelector('video')!;
@@ -778,7 +797,9 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
           await Promise.resolve();
         });
         await vi.waitFor(() => expect(testMocks.copyImage).toHaveBeenCalledOnce());
-        expect(adapter.notifications.success).toHaveBeenCalledWith(i18n.t('widgets.preview.copyCurrentFrameSuccess'));
+        expect(adapter.notifications.success).toHaveBeenCalledWith(
+          i18n.t('common.videoPlayer.copyCurrentFrameSuccess')
+        );
       } finally {
         drawImageSpy.mockRestore();
       }

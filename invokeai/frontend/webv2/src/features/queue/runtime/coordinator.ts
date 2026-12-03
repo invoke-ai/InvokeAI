@@ -199,14 +199,12 @@ interface RunProgressState {
 }
 
 interface WaitState {
-  activePercentageItemId: number | null;
   frameGates: Map<number, { revision: number | null; sessionId: string }>;
   hasOwnFrame: boolean;
   hasWorkflowCall: boolean;
-  itemPercentages: Map<number, number | null>;
   localQueueItemId: string;
   origin: QueueRunOrigin | null;
-  parentByItemId: Map<number, number>;
+  pinnedItemId: number | null;
   settle: (outcome: TerminalOutcome) => void;
 }
 
@@ -274,119 +272,25 @@ export const createQueueCoordinator = (
       }
     }
   };
-  const recordChildParent = (
-    wait: WaitState,
-    rootBackendItemId: number,
-    event: { item_id: number; parent_item_id?: number | null }
-  ): void => {
-    if (event.item_id === rootBackendItemId) {
-      return;
-    }
-    wait.parentByItemId.delete(event.item_id);
-    wait.parentByItemId.set(event.item_id, event.parent_item_id ?? rootBackendItemId);
-
-    while (wait.parentByItemId.size > FRAME_GATES_PER_WAIT_LIMIT) {
-      const oldestId = wait.parentByItemId.keys().next().value;
-      if (oldestId === undefined) {
-        break;
-      }
-      wait.parentByItemId.delete(oldestId);
-    }
-  };
-  const isDescendantItem = (
-    wait: WaitState,
-    rootBackendItemId: number,
-    candidateId: number,
-    ancestorId: number
-  ): boolean => {
-    if (candidateId === ancestorId || candidateId === rootBackendItemId) {
-      return false;
-    }
-    if (ancestorId === rootBackendItemId) {
-      return true;
-    }
-    const visited = new Set<number>();
-    let current = wait.parentByItemId.get(candidateId);
-    while (current !== undefined && !visited.has(current)) {
-      if (current === ancestorId) {
-        return true;
-      }
-      visited.add(current);
-      current = wait.parentByItemId.get(current);
-    }
-    return false;
-  };
-  const setBoundedItemPercentage = (wait: WaitState, itemId: number, percentage: number | null): void => {
-    wait.itemPercentages.delete(itemId);
-    wait.itemPercentages.set(itemId, percentage);
-
-    while (wait.itemPercentages.size > FRAME_GATES_PER_WAIT_LIMIT) {
-      let evicted = false;
-      for (const candidateId of wait.itemPercentages.keys()) {
-        if (candidateId !== wait.activePercentageItemId) {
-          wait.itemPercentages.delete(candidateId);
-          evicted = true;
-          break;
-        }
-      }
-      if (!evicted) {
-        break;
-      }
-    }
-  };
-  const syncSlotPercentage = (wait: WaitState, rootBackendItemId: number): boolean => {
-    const state = runProgress.get(wait.localQueueItemId);
-    if (!state || !state.backendItemIds.includes(rootBackendItemId)) {
-      return false;
-    }
-
-    const slotIndex = getProgressImageTarget(wait.localQueueItemId, rootBackendItemId).itemIndex;
-
-    if (wait.activePercentageItemId === null) {
-      return state.slotPercentages.delete(slotIndex);
-    }
-
-    const next = wait.itemPercentages.get(wait.activePercentageItemId) ?? null;
-    const hadKey = state.slotPercentages.has(slotIndex);
-    const previous = state.slotPercentages.get(slotIndex);
-    if (hadKey && previous === next) {
-      return false;
-    }
-
-    state.slotPercentages.set(slotIndex, next);
-    return true;
-  };
-  const clearChildTracking = (itemId: number): void => {
-    for (const [rootBackendItemId, wait] of waits.entries()) {
-      const removedGate = wait.frameGates.delete(itemId);
-      const removedPercentage = wait.itemPercentages.delete(itemId);
-      const parentId = wait.parentByItemId.get(itemId);
-      const removedParent = wait.parentByItemId.delete(itemId);
-
-      if (removedPercentage && wait.activePercentageItemId === itemId) {
-        let nextActiveId: number | null = null;
-        for (const [candidateId, candidatePct] of wait.itemPercentages.entries()) {
-          if (candidatePct !== null) {
-            nextActiveId = candidateId;
-            break;
-          }
-        }
-        if (nextActiveId === null) {
-          if (parentId !== undefined && wait.itemPercentages.has(parentId)) {
-            nextActiveId = parentId;
-          } else {
-            nextActiveId = wait.itemPercentages.keys().next().value ?? null;
-          }
-        }
-        wait.activePercentageItemId = nextActiveId;
-        if (syncSlotPercentage(wait, rootBackendItemId)) {
-          publishRunProgress(wait.localQueueItemId);
-        }
-      }
-
-      if (removedGate || removedPercentage || removedParent) {
+  const clearFrameGate = (itemId: number): void => {
+    for (const wait of waits.values()) {
+      if (wait.frameGates.delete(itemId)) {
         return;
       }
+    }
+  };
+  const releasePinnedItem = (itemId: number): void => {
+    for (const [rootBackendItemId, wait] of waits.entries()) {
+      if (wait.pinnedItemId !== itemId) {
+        continue;
+      }
+      wait.pinnedItemId = null;
+      const state = runProgress.get(wait.localQueueItemId);
+      const slotIndex = state ? state.backendItemIds.indexOf(rootBackendItemId) + 1 : 0;
+      if (state && slotIndex > 0 && state.slotPercentages.delete(slotIndex)) {
+        publishRunProgress(wait.localQueueItemId);
+      }
+      return;
     }
   };
   /** Covers a fast generation finishing between `enqueue_batch` resolving and the run registering. */
@@ -557,10 +461,12 @@ export const createQueueCoordinator = (
         if (wait) {
           const target = getProgressImageTarget(wait.localQueueItemId, backendItemId);
           activeProgressTarget.set(target);
-          recordChildParent(wait, backendItemId, nodeEvent.event);
-          setBoundedItemPercentage(wait, nodeEvent.event.item_id, null);
-          if (wait.activePercentageItemId === nodeEvent.event.item_id && syncSlotPercentage(wait, backendItemId)) {
-            publishRunProgress(wait.localQueueItemId);
+          if (wait.pinnedItemId === nodeEvent.event.item_id) {
+            const state = runProgress.get(wait.localQueueItemId);
+            if (state && state.slotPercentages.get(target.itemIndex) !== null) {
+              state.slotPercentages.set(target.itemIndex, null);
+              publishRunProgress(wait.localQueueItemId);
+            }
           }
         }
         nodeExecution.started(routedEvent);
@@ -700,9 +606,6 @@ export const createQueueCoordinator = (
     }
 
     wait.frameGates.clear();
-    wait.itemPercentages.clear();
-    wait.parentByItemId.clear();
-    wait.activePercentageItemId = null;
     waits.delete(backendItemId);
     settleNodes(backendItemId, outcome);
     const progressTarget = getProgressImageTarget(wait.localQueueItemId, backendItemId);
@@ -761,35 +664,6 @@ export const createQueueCoordinator = (
     wait.settle(outcome);
   };
 
-  const resetRequeuedSlotProgress = (localQueueItemId: string, backendItemId: number): void => {
-    const wait = waits.get(backendItemId);
-    if (wait) {
-      wait.itemPercentages.clear();
-      wait.parentByItemId.clear();
-      wait.activePercentageItemId = null;
-    }
-
-    const state = runProgress.get(localQueueItemId);
-
-    if (!state) {
-      return;
-    }
-
-    const slotIndex = state.backendItemIds.indexOf(backendItemId) + 1;
-    const removedSlotPercentage = slotIndex > 0 && state.slotPercentages.delete(slotIndex);
-    const clearedActive = state.activeBackendItemId === backendItemId;
-
-    if (clearedActive) {
-      state.activeBackendItemId = undefined;
-      state.message = '';
-      state.percentage = null;
-    }
-
-    if (clearedActive || removedSlotPercentage) {
-      publishRunProgress(localQueueItemId);
-    }
-  };
-
   const settleFromQueueItem = (queueItem: QueueBackendItem): void => {
     const wait = waits.get(queueItem.id);
     if (wait) {
@@ -799,7 +673,6 @@ export const createQueueCoordinator = (
       } else if ((queueItem.status === 'pending' || queueItem.status === 'waiting') && !wait.hasWorkflowCall) {
         wait.hasOwnFrame = false;
         activeProgressTarget.clear(target);
-        resetRequeuedSlotProgress(wait.localQueueItemId, queueItem.id);
       }
     }
     if (isTerminalBackendStatus(queueItem.status)) {
@@ -828,13 +701,11 @@ export const createQueueCoordinator = (
 
     return new Promise<TerminalOutcome>((settle) => {
       waits.set(backendItemId, {
-        activePercentageItemId: null,
         frameGates: new Map(),
         hasOwnFrame: false,
-        itemPercentages: new Map(),
         ...context,
         localQueueItemId,
-        parentByItemId: new Map(),
+        pinnedItemId: null,
         settle,
       });
       replayBufferedEvents(backendItemId);
@@ -971,10 +842,8 @@ export const createQueueCoordinator = (
         if (wait && !wait.hasWorkflowCall) {
           wait.hasOwnFrame = false;
           activeProgressTarget.clear(getProgressImageTarget(wait.localQueueItemId, event.item_id));
-          resetRequeuedSlotProgress(wait.localQueueItemId, event.item_id);
-        } else if (!wait) {
-          clearChildTracking(event.item_id);
         }
+        releasePinnedItem(event.item_id);
         wait?.frameGates.clear();
       }
 
@@ -983,7 +852,8 @@ export const createQueueCoordinator = (
 
     // Root settlement clears its own gates; only child statuses need the cross-wait lookup.
     if (!waits.has(event.item_id)) {
-      clearChildTracking(event.item_id);
+      clearFrameGate(event.item_id);
+      releasePinnedItem(event.item_id);
     }
 
     if (!isTrackedEvent(event)) {
@@ -1005,7 +875,8 @@ export const createQueueCoordinator = (
       if (waits.has(itemId)) {
         settleWait(itemId, { status: 'canceled' });
       } else {
-        clearChildTracking(itemId);
+        clearFrameGate(itemId);
+        releasePinnedItem(itemId);
       }
     }
   };
@@ -1094,16 +965,12 @@ export const createQueueCoordinator = (
       state.activeBackendItemId = backendItemId;
       state.message = event.message;
       state.percentage = event.percentage;
-      recordChildParent(wait, backendItemId, event);
-      setBoundedItemPercentage(wait, event.item_id, event.percentage);
-      // A saved-workflow descendant supersedes its waiting ancestor; sibling children never steal the pin.
-      if (
-        wait.activePercentageItemId === null ||
-        isDescendantItem(wait, backendItemId, event.item_id, wait.activePercentageItemId)
-      ) {
-        wait.activePercentageItemId = event.item_id;
+      if (wait.pinnedItemId === null) {
+        wait.pinnedItemId = event.item_id;
       }
-      syncSlotPercentage(wait, backendItemId);
+      if (wait.pinnedItemId === event.item_id) {
+        state.slotPercentages.set(target.itemIndex, event.percentage);
+      }
       publishRunProgress(wait.localQueueItemId);
     } else {
       progress.set(wait.localQueueItemId, { message: event.message, percentage: event.percentage });
@@ -1117,9 +984,7 @@ export const createQueueCoordinator = (
     }
 
     for (const wait of waits.values()) {
-      wait.itemPercentages.clear();
-      wait.parentByItemId.clear();
-      wait.activePercentageItemId = null;
+      wait.pinnedItemId = null;
     }
     for (const state of runProgress.values()) {
       state.activeBackendItemId = undefined;
@@ -1466,9 +1331,6 @@ export const createQueueCoordinator = (
       if (wait?.localQueueItemId === localQueueItemId) {
         waits.delete(backendItemId);
         wait.frameGates.clear();
-        wait.itemPercentages.clear();
-        wait.parentByItemId.clear();
-        wait.activePercentageItemId = null;
         settleNodes(backendItemId, { status: 'canceled' });
         wait.settle({ status: 'canceled' });
       }

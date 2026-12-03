@@ -1,4 +1,4 @@
-export type VideoFrameCopyFailureReason =
+type VideoFrameCopyFailureReason =
   | 'clipboard-failed'
   | 'draw-failed'
   | 'encode-failed'
@@ -9,10 +9,10 @@ export type VideoFrameCopyFailureReason =
 export type VideoFrameCopyResult = { ok: true } | { ok: false; reason: VideoFrameCopyFailureReason };
 
 export const VIDEO_FRAME_COPY_FAILURE_KEYS: Record<VideoFrameCopyFailureReason, string> = {
-  'clipboard-failed': 'widgets.preview.copyCurrentFrameWriteFailed',
-  'draw-failed': 'widgets.preview.copyCurrentFrameDrawFailed',
-  'encode-failed': 'widgets.preview.copyCurrentFrameEncodeFailed',
-  'not-ready': 'widgets.preview.copyCurrentFrameNotReady',
-  stale: 'widgets.preview.copyCurrentFrameStale',
-  unsupported: 'widgets.preview.copyCurrentFrameUnsupported',
+  'clipboard-failed': 'common.videoPlayer.copyCurrentFrameWriteFailed',
+  'draw-failed': 'common.videoPlayer.copyCurrentFrameDrawFailed',
+  'encode-failed': 'common.videoPlayer.copyCurrentFrameEncodeFailed',
+  'not-ready': 'common.videoPlayer.copyCurrentFrameNotReady',
+  stale: 'common.videoPlayer.copyCurrentFrameStale',
+  unsupported: 'common.videoPlayer.copyCurrentFrameUnsupported',
 };

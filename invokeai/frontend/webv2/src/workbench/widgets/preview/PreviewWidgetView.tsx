@@ -101,7 +101,7 @@ export const getVideoFrameCopyNotice = (
   translate: (key: string) => string
 ): { kind: 'error' | 'success'; title: string } =>
   result.ok
-    ? { kind: 'success', title: translate('widgets.preview.copyCurrentFrameSuccess') }
+    ? { kind: 'success', title: translate('common.videoPlayer.copyCurrentFrameSuccess') }
     : { kind: 'error', title: translate(VIDEO_FRAME_COPY_FAILURE_KEYS[result.reason]) };
 
 const EMPTY_BOARDS: GalleryBoard[] = [];

@@ -6,10 +6,9 @@ import { getGalleryItemDragData, getGalleryItemDragId } from '@features/gallery/
 import { getAuthSession, refreshProtectedMediaCookie } from '@features/identity';
 import { useWorkflowNotifications } from '@features/workflow/ui/WorkflowUiContext';
 import { Tooltip } from '@platform/ui/Tooltip';
-import { useVideoErrorRecovery, VideoFailureOverlay } from '@platform/ui/video-player/VideoFailureOverlay';
+import { useVideoMediaHandlers, VideoFailureOverlay } from '@platform/ui/video-player/VideoFailureOverlay';
 import { VIDEO_FRAME_COPY_FAILURE_KEYS } from '@platform/ui/video-player/videoFrameCopyKeys';
 import {
-  copyVideoFrame,
   FIRST_FRAME_SEEK_SECONDS,
   isVideoFrameCopyAvailable,
   seekVideo,
@@ -25,7 +24,7 @@ export interface CurrentImageVideoController {
   copyCurrentFrame(): Promise<void>;
 }
 
-export interface CurrentImageVideoSurfaceProps {
+interface CurrentImageVideoSurfaceProps {
   controllerRef: Ref<CurrentImageVideoController>;
   item: GalleryVideoItem;
   nodeId: string;
@@ -47,14 +46,22 @@ const CurrentImageVideoSurfaceComponent = ({
   const { t } = useTranslation();
   const notifications = useWorkflowNotifications();
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
-  const { handleError, hasFailed, retry } = useVideoErrorRecovery({
+  const reportCopyAvailability = useCallback(
+    (isAvailable: boolean) => onCopyAvailabilityChange(surfaceKey, isAvailable),
+    [onCopyAvailabilityChange, surfaceKey]
+  );
+  const {
+    copyCurrentFrame: copyFrame,
+    handleRetry,
+    handleVideoError,
+    hasFailed,
+    publishCopyAvailability,
+  } = useVideoMediaHandlers({
     getAccountEpoch,
+    onCopyAvailabilityChange: reportCopyAvailability,
     refreshCookie: refreshProtectedMediaCookie,
+    videoRef: localVideoRef,
   });
-
-  const publishCopyAvailability = useCallback(() => {
-    onCopyAvailabilityChange(surfaceKey, isVideoFrameCopyAvailable(localVideoRef.current));
-  }, [onCopyAvailabilityChange, surfaceKey]);
 
   const setVideoElementRef = useCallback(
     (element: HTMLVideoElement | null) => {
@@ -68,28 +75,17 @@ const CurrentImageVideoSurfaceComponent = ({
   );
 
   const copyCurrentFrame = useCallback(async () => {
-    const video = localVideoRef.current;
-    const accountEpoch = getAccountEpoch();
-    const result = await copyVideoFrame(
-      video,
-      () => localVideoRef.current === video && getAccountEpoch() === accountEpoch
-    );
+    const result = await copyFrame();
 
     if (result.ok) {
-      notifications.success(t('widgets.preview.copyCurrentFrameSuccess'));
+      notifications.success(t('common.videoPlayer.copyCurrentFrameSuccess'));
       return;
     }
 
     notifications.error(t(VIDEO_FRAME_COPY_FAILURE_KEYS[result.reason]));
-  }, [notifications, t]);
+  }, [copyFrame, notifications, t]);
 
   useImperativeHandle(controllerRef, () => ({ copyCurrentFrame }), [copyCurrentFrame]);
-
-  const handleVideoError = useCallback(() => {
-    publishCopyAvailability();
-    const video = localVideoRef.current;
-    handleError(video, () => localVideoRef.current === video);
-  }, [handleError, publishCopyAvailability]);
 
   const handleLoadedMetadata = useCallback(() => {
     publishCopyAvailability();
@@ -103,10 +99,9 @@ const CurrentImageVideoSurfaceComponent = ({
     (event: MouseEvent<HTMLButtonElement>) => {
       event.preventDefault();
       event.stopPropagation();
-      retry(localVideoRef.current);
-      publishCopyAvailability();
+      handleRetry();
     },
-    [publishCopyAvailability, retry]
+    [handleRetry]
   );
 
   const failureOverlay = useMemo(
@@ -182,5 +177,4 @@ const CurrentMediaDragGrip = ({ itemRef, nodeId }: { itemRef: GalleryItemRef; no
   );
 };
 
-export const CurrentImageVideoSurface = memo(CurrentImageVideoSurfaceComponent);
-export default CurrentImageVideoSurface;
+export default memo(CurrentImageVideoSurfaceComponent);
