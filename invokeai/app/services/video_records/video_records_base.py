@@ -107,7 +107,7 @@ class VideoRecordStorageBase(ABC):
         project_id: Optional[str] = None,
         created_at: Optional[datetime] = None,
     ) -> datetime:
-        """Saves a video record, created now unless `created_at` says when (see `backdated_timestamp_text`)."""
+        """Saves a video record, created now unless `created_at`, a UTC moment, says when."""
         pass
 
     @abstractmethod

@@ -40,11 +40,12 @@ from invokeai.app.api.routers._access import (
 from invokeai.app.api.routers._access import (
     assert_video_read_access as _assert_video_read_access,
 )
-from invokeai.app.api.routers._limits import MAX_COPY_BATCH_SIZE, MAX_VIDEO_BATCH_SIZE, validate_upload_created_at
+from invokeai.app.api.routers._limits import MAX_COPY_BATCH_SIZE, MAX_VIDEO_BATCH_SIZE
 from invokeai.app.api.routers.images import WorkflowAndGraphResponse
 from invokeai.app.invocations.fields import MetadataField, MetadataFieldValidator
 from invokeai.app.services.board_access.board_access_common import ItemAction
 from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin, is_gallery_category
+from invokeai.app.services.shared.created_at import InvalidCreatedAtError
 from invokeai.app.services.shared.pagination import MAX_PAGE_SIZE, OffsetPaginatedResults, SQLiteDirection
 from invokeai.app.services.video_files.video_files_common import VideoFileNotFoundException
 from invokeai.app.services.video_records.video_records_common import (
@@ -552,6 +553,8 @@ async def ingest_uploaded_video(
                     created_at=created_at,
                 )
             )
+        except InvalidCreatedAtError as error:
+            raise HTTPException(status_code=422, detail=str(error))
         except Exception:
             ApiDependencies.invoker.services.logger.error(traceback.format_exc())
             raise HTTPException(status_code=500, detail="Failed to create video")
@@ -607,7 +610,6 @@ async def upload_video(
     ),
 ) -> VideoDTO:
     """Uploads a video for the current user."""
-    validate_upload_created_at(created_at, is_intermediate)
     video_dto = await ingest_uploaded_video(
         request,
         current_user,

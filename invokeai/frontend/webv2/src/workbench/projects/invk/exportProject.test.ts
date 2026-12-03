@@ -378,7 +378,7 @@ describe('board membership', () => {
           name: 'My project',
         },
       ],
-      version: 3,
+      version: 2,
     });
   });
 

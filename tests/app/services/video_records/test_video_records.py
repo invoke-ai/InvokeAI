@@ -9,7 +9,7 @@ and /v1/videos/names, a non-admin caller saw every user's videos.
 
 import json
 from collections.abc import Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 import pytest
@@ -121,36 +121,13 @@ class TestGetVideoNamesOmittedBoardIdMultiuser:
 
 
 class TestCreatedAt:
-    def test_a_stated_creation_time_is_stored_in_utc_and_returned(self, store: VideoRecordStorage) -> None:
-        zoned = store.save(
-            **_SAVE_ARGS, video_name="zoned.mp4", created_at=datetime.fromisoformat("2020-05-06T10:00:00+02:00")
-        )
-        naive = store.save(**_SAVE_ARGS, video_name="naive.mp4", created_at=datetime(2020, 5, 6, 10, 0, 0, 123456))
-
-        assert zoned.isoformat(sep=" ", timespec="milliseconds") == "2020-05-06 08:00:00.000"
-        assert naive.isoformat(sep=" ", timespec="milliseconds") == "2020-05-06 10:00:00.123"
-        assert store.get("zoned.mp4").created_at == "2020-05-06 08:00:00.000"
-
-    def test_a_creation_time_in_the_future_is_clamped_to_now(self, store: VideoRecordStorage) -> None:
-        before = datetime.now(timezone.utc).replace(tzinfo=None)
+    def test_a_stated_moment_is_stored_as_given_and_returned(self, store: VideoRecordStorage) -> None:
         saved = store.save(
-            **_SAVE_ARGS, video_name="future.mp4", created_at=datetime.now(timezone.utc) + timedelta(days=30)
+            **_SAVE_ARGS, video_name="stated.mp4", created_at=datetime(2020, 5, 6, 8, 0, 0, 123456, tzinfo=timezone.utc)
         )
 
-        assert before - timedelta(seconds=1) <= saved <= datetime.now(timezone.utc).replace(tzinfo=None)
-
-    def test_a_video_saved_without_a_creation_time_was_created_now(self, store: VideoRecordStorage) -> None:
-        before = datetime.now(timezone.utc).replace(tzinfo=None)
-        saved = store.save(**_SAVE_ARGS, video_name="now.mp4")
-
-        assert before - timedelta(seconds=1) <= saved <= datetime.now(timezone.utc).replace(tzinfo=None)
-
-    def test_backdated_videos_sort_by_their_stated_time(self, store: VideoRecordStorage) -> None:
-        for name, day in (("b.mp4", 2), ("a.mp4", 3), ("c.mp4", 1)):
-            store.save(**_SAVE_ARGS, video_name=name, created_at=datetime(2020, 1, day, tzinfo=timezone.utc))
-
-        names = store.get_video_names(starred_first=False, order_dir=SQLiteDirection.Descending)
-        assert names.video_names == ["a.mp4", "b.mp4", "c.mp4"]
+        assert saved.isoformat(sep=" ", timespec="milliseconds") == "2020-05-06 08:00:00.123"
+        assert store.get("stated.mp4").created_at == "2020-05-06 08:00:00.123"
 
 
 class TestDeterministicOrdering:

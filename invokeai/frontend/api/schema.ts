@@ -1768,7 +1768,7 @@ export type paths = {
          *
          *     The pixels never leave the server, and never leave the disk either: `images.copy` clones the
          *     record and copies the file byte for byte, so the embedded metadata, workflow and graph travel
-         *     without being parsed and rewritten. Category and origin travel; the originating session and
+         *     without being parsed and rewritten. Category, origin and creation time travel; the originating session and
          *     node do not. Starring is not copied — callers that want it use `POST /images/star`, the same
          *     path an import uses.
          *

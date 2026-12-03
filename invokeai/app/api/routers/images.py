@@ -32,7 +32,7 @@ from invokeai.app.api.routers._access import (
     partition_image_action,
     redact_project_ids,
 )
-from invokeai.app.api.routers._limits import MAX_COPY_BATCH_SIZE, MAX_IMAGE_BATCH_SIZE, validate_upload_created_at
+from invokeai.app.api.routers._limits import MAX_COPY_BATCH_SIZE, MAX_IMAGE_BATCH_SIZE
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.invocations.fields import MetadataField
 from invokeai.app.services.board_access.board_access_common import ItemAction
@@ -53,6 +53,7 @@ from invokeai.app.services.images.images_common import (
     UnstarredImagesResult,
 )
 from invokeai.app.services.intermediates.intermediates_base import IntermediatesCaller
+from invokeai.app.services.shared.created_at import InvalidCreatedAtError
 from invokeai.app.services.shared.pagination import MAX_PAGE_SIZE, OffsetPaginatedResults, SQLiteDirection
 from invokeai.app.util.controlnet_utils import heuristic_resize_fast
 from invokeai.backend.image_util.util import np_to_pil, pil_to_np
@@ -139,7 +140,6 @@ async def upload_image(
     await asyncio.to_thread(_assert_board_write_access, board_id, current_user)
     await asyncio.to_thread(assert_project_owned, project_id, current_user)
 
-    validate_upload_created_at(created_at, is_intermediate)
     await asyncio.to_thread(assert_image_move_maintenance_inactive)
     if not file.content_type or not file.content_type.startswith("image"):
         raise HTTPException(status_code=415, detail="Not an image")
@@ -214,6 +214,8 @@ async def upload_image(
             project_id=project_id,
             created_at=created_at,
         )
+    except InvalidCreatedAtError as error:
+        raise HTTPException(status_code=422, detail=str(error))
     except Exception:
         ApiDependencies.invoker.services.logger.error(traceback.format_exc())
         raise HTTPException(status_code=500, detail="Failed to create image")
@@ -692,7 +694,7 @@ def copy_images_to_board(
 
     The pixels never leave the server, and never leave the disk either: `images.copy` clones the
     record and copies the file byte for byte, so the embedded metadata, workflow and graph travel
-    without being parsed and rewritten. Category and origin travel; the originating session and
+    without being parsed and rewritten. Category, origin and creation time travel; the originating session and
     node do not. Starring is not copied — callers that want it use `POST /images/star`, the same
     path an import uses.
 

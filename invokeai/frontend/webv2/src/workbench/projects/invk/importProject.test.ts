@@ -45,7 +45,7 @@ const boardItem = (overrides: Partial<InvkBoardItem> = {}): InvkBoardItem => ({
 const inboxBoard = (items: InvkBoardItem[]) => ({ archived: false, isInbox: true, items, name: 'My project' });
 
 const boardEntry = (items: InvkBoardItem[] = [boardItem()]) =>
-  JSON.stringify({ boards: [inboxBoard(items)], version: 3 });
+  JSON.stringify({ boards: [inboxBoard(items)], version: 2 });
 
 const archiveFile = async (entries: Record<string, string | Uint8Array>): Promise<File> => {
   const blob = await writeArchive(
@@ -154,42 +154,16 @@ describe('readInvkArchive', () => {
     expect(contents.boardSnapshot?.boards[0]?.items.map((item) => item.name)).toEqual(['z.png', 'a.mp4']);
   });
 
-  it('still reads a version 2 board, whose items carry no creation time', async () => {
-    const contents = await readInvkArchive(
-      await boardArchive({
-        'board.json': JSON.stringify({
-          boards: [inboxBoard([{ category: 'general', kind: 'image', name: 'a.png', starred: false }])],
-          version: 2,
-        }),
-      })
-    );
-
-    expect(contents.boardSnapshot?.boards[0]?.items).toEqual([
-      { category: 'general', kind: 'image', name: 'a.png', starred: false },
-    ]);
-  });
-
   it('reads an empty board without inventing anything', async () => {
     const contents = await readInvkArchive(await boardArchive({ 'board.json': boardEntry([]) }));
 
-    expect(contents.boardSnapshot).toEqual({ boards: [inboxBoard([])], version: 3 });
+    expect(contents.boardSnapshot).toEqual({ boards: [inboxBoard([])], version: 2 });
   });
 
   it.each([
     ['unparseable', 'not json'],
-    ['a duplicate descriptor', JSON.stringify({ boards: [inboxBoard([boardItem(), boardItem()])], version: 3 })],
-    ['an unsafe name', JSON.stringify({ boards: [inboxBoard([boardItem({ name: '../escape.png' })])], version: 3 })],
-    [
-      'an item without a creation time',
-      JSON.stringify({
-        boards: [inboxBoard([{ category: 'general', kind: 'image', name: 'a.png', starred: false }])],
-        version: 3,
-      }),
-    ],
-    [
-      'an unparseable creation time',
-      JSON.stringify({ boards: [inboxBoard([boardItem({ createdAt: 'soon' })])], version: 3 }),
-    ],
+    ['a duplicate descriptor', JSON.stringify({ boards: [inboxBoard([boardItem(), boardItem()])], version: 2 })],
+    ['an unsafe name', JSON.stringify({ boards: [inboxBoard([boardItem({ name: '../escape.png' })])], version: 2 })],
   ])('reports a board enumeration that is %s as damaged', async (_case, contents) => {
     await expect(readInvkArchive(await boardArchive({ 'board.json': contents }))).rejects.toMatchObject({
       reason: 'damaged',

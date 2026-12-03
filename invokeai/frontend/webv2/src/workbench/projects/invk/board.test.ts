@@ -52,21 +52,21 @@ describe('parseInvkBoardSnapshot', () => {
       item({ kind: 'video', name: 'e.mp4' }),
     ];
 
-    expect(parseInvkBoardSnapshot({ boards: [inbox(items)], version: 3 }).boards[0]?.items).toHaveLength(5);
+    expect(parseInvkBoardSnapshot({ boards: [inbox(items)], version: 2 }).boards[0]?.items).toHaveLength(5);
   });
 
   it('canonicalizes item order so exports of the same board compare equal', () => {
     const shuffled = [item({ kind: 'video', name: 'z.mp4' }), item({ name: 'b.png' }), item({ name: 'a.png' })];
 
     expect(
-      parseInvkBoardSnapshot({ boards: [inbox(shuffled)], version: 3 }).boards[0]?.items.map((entry) => entry.name)
+      parseInvkBoardSnapshot({ boards: [inbox(shuffled)], version: 2 }).boards[0]?.items.map((entry) => entry.name)
     ).toEqual(['a.png', 'b.png', 'z.mp4']);
   });
 
   it('puts the inbox first whatever order the file lists the boards in', () => {
     const parsed = parseInvkBoardSnapshot({
       boards: [member([item({ name: 'm.png' })], 'Site plan refs', true), inbox([item()])],
-      version: 3,
+      version: 2,
     });
 
     expect(parsed.boards.map((board) => [board.name, board.isInbox, board.archived])).toEqual([
@@ -80,27 +80,27 @@ describe('parseInvkBoardSnapshot', () => {
   it('reads a version 1 entry as a lone inbox, its items without a time', () => {
     expect(parseInvkBoardSnapshot({ items: [legacy(item({ name: 'b.png' })), legacy(item())], version: 1 })).toEqual({
       boards: [{ archived: false, isInbox: true, items: [legacy(item()), legacy(item({ name: 'b.png' }))], name: '' }],
-      version: 3,
+      version: 2,
     });
   });
 
-  it('reads a version 2 entry, its items without a time', () => {
+  it('reads a version 2 entry whose items carry no time, as every file written before the time existed', () => {
     expect(
       parseInvkBoardSnapshot({
         boards: [inbox([legacy(item())]), member([legacy(item({ name: 'm.png' }))])],
         version: 2,
       })
-    ).toEqual({ boards: [inbox([legacy(item())]), member([legacy(item({ name: 'm.png' }))])], version: 3 });
+    ).toEqual({ boards: [inbox([legacy(item())]), member([legacy(item({ name: 'm.png' }))])], version: 2 });
   });
 
-  it('keeps the time of a version 3 item', () => {
-    expect(parseInvkBoardSnapshot({ boards: [inbox([item()])], version: 3 }).boards[0]?.items[0]?.createdAt).toBe(
+  it('keeps the time of an item that has one', () => {
+    expect(parseInvkBoardSnapshot({ boards: [inbox([item()])], version: 2 }).boards[0]?.items[0]?.createdAt).toBe(
       '2026-03-04T05:06:07.123Z'
     );
   });
 
-  it('refuses a version 3 item without a time, or with one that is not a UTC timestamp', () => {
-    expectRefusal({ boards: [inbox([legacy(item())])], version: 3 });
+  it('refuses an item whose time is not a real UTC timestamp, and one without a time is fine', () => {
+    expect(() => parseInvkBoardSnapshot({ boards: [inbox([legacy(item())])], version: 2 })).not.toThrow();
 
     for (const createdAt of [
       '',
@@ -111,38 +111,41 @@ describe('parseInvkBoardSnapshot', () => {
       '2026-03-04T05:06:07',
       '2026-03-04T05:06:07+02:00',
       '2026-13-45T25:61:61Z',
+      // Dates `Date` would roll forward, which the server refuses.
+      '2026-02-30T00:00:00Z',
+      '2026-03-04T24:00:00Z',
     ]) {
-      expectRefusal({ boards: [inbox([item({ createdAt })])], version: 3 });
+      expectRefusal({ boards: [inbox([item({ createdAt })])], version: 2 });
     }
   });
 
   it('treats an image and a video of the same name as different items', () => {
     const items = [item({ name: 'twin' }), item({ kind: 'video', name: 'twin' })];
 
-    expect(parseInvkBoardSnapshot({ boards: [inbox(items)], version: 3 }).boards[0]?.items).toHaveLength(2);
+    expect(parseInvkBoardSnapshot({ boards: [inbox(items)], version: 2 }).boards[0]?.items).toHaveLength(2);
   });
 
   it('accepts an empty inbox', () => {
-    expect(parseInvkBoardSnapshot({ boards: [inbox([])], version: 3 })).toEqual({
+    expect(parseInvkBoardSnapshot({ boards: [inbox([])], version: 2 })).toEqual({
       boards: [inbox([])],
-      version: 3,
+      version: 2,
     });
   });
 
   it('refuses a duplicate descriptor, on one board or across two', () => {
-    expectRefusal({ boards: [inbox([item(), item()])], version: 3 });
-    expectRefusal({ boards: [inbox([item()]), member([item()])], version: 3 });
+    expectRefusal({ boards: [inbox([item(), item()])], version: 2 });
+    expectRefusal({ boards: [inbox([item()]), member([item()])], version: 2 });
   });
 
   it('refuses a file without exactly one inbox', () => {
-    expectRefusal({ boards: [member([])], version: 3 });
-    expectRefusal({ boards: [inbox([]), inbox([])], version: 3 });
-    expectRefusal({ boards: [], version: 3 });
+    expectRefusal({ boards: [member([])], version: 2 });
+    expectRefusal({ boards: [inbox([]), inbox([])], version: 2 });
+    expectRefusal({ boards: [], version: 2 });
   });
 
   /** The server allows a blank board name, so an export can carry one; refusing it would break the round-trip. */
   it('keeps a blank name on a board other than the inbox', () => {
-    expect(parseInvkBoardSnapshot({ boards: [inbox([]), member([], '  ')], version: 3 }).boards[1]?.name).toBe('  ');
+    expect(parseInvkBoardSnapshot({ boards: [inbox([]), member([], '  ')], version: 2 }).boards[1]?.name).toBe('  ');
   });
 
   it('caps the items of all boards together, not each board alone', () => {
@@ -150,27 +153,27 @@ describe('parseInvkBoardSnapshot', () => {
       Array.from({ length: count }, (_, index) => item({ name: `${prefix}${String(index)}.png` }));
 
     expect(
-      parseInvkBoardSnapshot({ boards: [inbox(items(10_000, 'a')), member(items(10_000, 'b'))], version: 3 }).boards
+      parseInvkBoardSnapshot({ boards: [inbox(items(10_000, 'a')), member(items(10_000, 'b'))], version: 2 }).boards
     ).toHaveLength(2);
-    expectRefusal({ boards: [inbox(items(10_001, 'a')), member(items(10_000, 'b'))], version: 3 });
+    expectRefusal({ boards: [inbox(items(10_001, 'a')), member(items(10_000, 'b'))], version: 2 });
   });
 
   /** A name with a separator would either escape `images/` or fail to round-trip through the ZIP. */
   it.each(['dir/a.png', 'dir\\a.png', '..', '.', '', 'a\0b.png'])('refuses the unsafe name %o', (name) => {
-    expectRefusal({ boards: [inbox([item({ name })])], version: 3 });
+    expectRefusal({ boards: [inbox([item({ name })])], version: 2 });
   });
 
   it('refuses a category the gallery does not show', () => {
     // `other` is the canvas's private category — it is never board membership.
-    expectRefusal({ boards: [inbox([item({ category: 'other' as never })])], version: 3 });
+    expectRefusal({ boards: [inbox([item({ category: 'other' as never })])], version: 2 });
   });
 
   /** The server allows 300 characters, which can be 600 UTF-16 units; a name it accepted must round-trip. */
   it('measures a board name in characters', () => {
     expect(
-      parseInvkBoardSnapshot({ boards: [inbox([]), member([], '😀'.repeat(300))], version: 3 }).boards[1]?.name
+      parseInvkBoardSnapshot({ boards: [inbox([]), member([], '😀'.repeat(300))], version: 2 }).boards[1]?.name
     ).toBe('😀'.repeat(300));
-    expectRefusal({ boards: [inbox([]), member([], '😀'.repeat(301))], version: 3 });
+    expectRefusal({ boards: [inbox([]), member([], '😀'.repeat(301))], version: 2 });
   });
 
   /** A few kilobytes must not be able to ask the importer for an unbounded number of creates and moves. */
@@ -179,20 +182,30 @@ describe('parseInvkBoardSnapshot', () => {
       Array.from({ length: count }, (_, index) => member([], `Board ${String(index)}`));
 
     expect(
-      parseInvkBoardSnapshot({ boards: [inbox([]), ...members(INVK_MAX_BOARDS - 1)], version: 3 }).boards
+      parseInvkBoardSnapshot({ boards: [inbox([]), ...members(INVK_MAX_BOARDS - 1)], version: 2 }).boards
     ).toHaveLength(INVK_MAX_BOARDS);
-    expectRefusal({ boards: [inbox([]), ...members(INVK_MAX_BOARDS)], version: 3 });
+    expectRefusal({ boards: [inbox([]), ...members(INVK_MAX_BOARDS)], version: 2 });
   });
 
   it('refuses an unknown kind, a malformed known version, and an unknown key', () => {
-    expectRefusal({ boards: [inbox([item({ kind: 'audio' as never })])], version: 3 });
-    expectRefusal({ items: [], version: 3 });
-    expectRefusal({ boards: [inbox([])], extra: true, version: 3 });
-    expectRefusal({ boards: [{ ...inbox([]), extra: true }], version: 3 });
+    expectRefusal({ boards: [inbox([item({ kind: 'audio' as never })])], version: 2 });
+    expectRefusal({ items: [], version: 2 });
+    expectRefusal({ boards: [inbox([])], extra: true, version: 2 });
+    expectRefusal({ boards: [{ ...inbox([]), extra: true }], version: 2 });
+  });
+
+  /** The compatibility invariant: an older build reads a newer optional item field by dropping it. */
+  it('drops an unknown key on an item, which is what lets an optional item field stay in version 2', () => {
+    const parsed = parseInvkBoardSnapshot({
+      boards: [inbox([{ ...legacy(item()), future: 'field' } as never])],
+      version: 2,
+    });
+
+    expect(parsed.boards[0]?.items).toEqual([legacy(item())]);
   });
 
   it('tells a newer version apart from a damaged file', () => {
-    expectRefusal({ boards: [inbox([])], version: 4 }, 'unsupported-version');
+    expectRefusal({ boards: [inbox([])], version: 3 }, 'unsupported-version');
     expectRefusal({ version: 'two' });
   });
 
@@ -201,7 +214,7 @@ describe('parseInvkBoardSnapshot', () => {
       boards: [
         { archived: false, isInbox: true, items: [{ category: 'general', kind: 'image', name: 'a.png' }], name: 'P' },
       ],
-      version: 3,
+      version: 2,
     });
   });
 });
@@ -246,14 +259,13 @@ describe('toInvkBoards', () => {
 });
 
 describe('buildInvkBoardSnapshot', () => {
-  it('refuses an item without the time the source created it, which a version 3 file requires', () => {
-    expect(() => buildInvkBoardSnapshot([inbox([legacy(item())])])).toThrowError(/does not fit board\.json/u);
-  });
+  it('writes an item whose time the reader would refuse without it, rather than failing the export', () => {
+    // A row from before 1970 (the CLI importer records a file's modification time), and forms the server never answers.
+    for (const createdAt of ['1969-12-31T23:59:59Z', '2026-03-04 05:06:07.123', '2026-02-30T00:00:00Z', 'soon']) {
+      const snapshot = buildInvkBoardSnapshot([inbox([item({ createdAt }), item({ name: 'ok.png' })])]);
 
-  it('refuses a time it would write in a form the reader refuses, without calling the file damaged', () => {
-    for (const createdAt of ['2026-03-04 05:06:07.123', '1969-12-31T23:59:59Z', 'soon']) {
-      expect(() => buildInvkBoardSnapshot([inbox([item({ createdAt })])])).toThrowError(/does not fit board\.json/u);
-      expect(() => buildInvkBoardSnapshot([inbox([item({ createdAt })])])).not.toThrowError(InvkFormatError);
+      expect(snapshot.boards[0]?.items).toEqual([legacy(item()), item({ name: 'ok.png' })]);
+      expect(parseInvkBoardSnapshot(JSON.parse(JSON.stringify(snapshot)))).toEqual(snapshot);
     }
   });
 
@@ -284,7 +296,7 @@ describe('buildInvkBoardSnapshot', () => {
 
     expect(snapshot).toEqual({
       boards: [inbox([item({ name: 'a.png' }), item({ name: 'b.png' })]), member([item({ name: 'm.png' })])],
-      version: 3,
+      version: 2,
     });
     expect(items[0]!.name).toBe('b.png');
   });

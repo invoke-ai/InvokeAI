@@ -5,7 +5,7 @@ get_many()/get_image_names() enforce per-user ownership isolation, and how inter
 """
 
 from collections.abc import Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 import pytest
@@ -176,36 +176,13 @@ class TestSave:
             "alice",
         )
 
-    def test_a_stated_creation_time_is_stored_in_utc_and_returned(self, store: ImageRecordStorage) -> None:
-        zoned = store.save(
-            **_SAVE_ARGS, image_name="zoned.png", created_at=datetime.fromisoformat("2020-05-06T10:00:00+02:00")
-        )
-        naive = store.save(**_SAVE_ARGS, image_name="naive.png", created_at=datetime(2020, 5, 6, 10, 0, 0, 123456))
-
-        assert zoned.isoformat(sep=" ", timespec="milliseconds") == "2020-05-06 08:00:00.000"
-        assert naive.isoformat(sep=" ", timespec="milliseconds") == "2020-05-06 10:00:00.123"
-        assert store.get("zoned.png").created_at == "2020-05-06 08:00:00.000"
-
-    def test_a_creation_time_in_the_future_is_clamped_to_now(self, store: ImageRecordStorage) -> None:
-        before = datetime.now(timezone.utc).replace(tzinfo=None)
+    def test_a_stated_moment_is_stored_as_given_and_returned(self, store: ImageRecordStorage) -> None:
         saved = store.save(
-            **_SAVE_ARGS, image_name="future.png", created_at=datetime.now(timezone.utc) + timedelta(days=30)
+            **_SAVE_ARGS, image_name="stated.png", created_at=datetime(2020, 5, 6, 8, 0, 0, 123456, tzinfo=timezone.utc)
         )
 
-        assert before - timedelta(seconds=1) <= saved <= datetime.now(timezone.utc).replace(tzinfo=None)
-
-    def test_an_image_saved_without_a_creation_time_was_created_now(self, store: ImageRecordStorage) -> None:
-        before = datetime.now(timezone.utc).replace(tzinfo=None)
-        saved = store.save(**_SAVE_ARGS, image_name="now.png")
-
-        assert before - timedelta(seconds=1) <= saved <= datetime.now(timezone.utc).replace(tzinfo=None)
-
-    def test_backdated_images_sort_by_their_stated_time(self, store: ImageRecordStorage) -> None:
-        for name, day in (("b.png", 2), ("a.png", 3), ("c.png", 1)):
-            store.save(**_SAVE_ARGS, image_name=name, created_at=datetime(2020, 1, day, tzinfo=timezone.utc))
-
-        names = store.get_image_names(starred_first=False, order_dir=SQLiteDirection.Descending)
-        assert names.image_names == ["a.png", "b.png", "c.png"]
+        assert saved.isoformat(sep=" ", timespec="milliseconds") == "2020-05-06 08:00:00.123"
+        assert store.get("stated.png").created_at == "2020-05-06 08:00:00.123"
 
     def test_an_image_without_an_owner_belongs_to_the_system(self, store: ImageRecordStorage) -> None:
         _save(store, "unowned.png")

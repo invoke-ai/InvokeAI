@@ -39,6 +39,7 @@ from invokeai.app.services.image_records.image_records_common import (
 )
 from invokeai.app.services.image_records.image_records_default import ImageRecordStorage
 from invokeai.app.services.images.images_default import ImageService
+from invokeai.app.services.shared.created_at import InvalidCreatedAtError
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.errors import LockTimeoutError
 from invokeai.app.services.shared.database.startup import init_database
@@ -143,6 +144,42 @@ def test_create_records_the_stated_creation_time_and_files_under_its_date(tmp_pa
     assert records.get(dto.image_name).created_at == "2020-05-07 04:30:00.000"
     assert records.get(dto.image_name).image_subfolder == "2020/05/07"
     assert storage.get_path(dto.image_name, image_subfolder="2020/05/07").exists()
+    mover = ImageMoveService(db, image_files=storage, config=config, logger=InvokeAILogger.get_logger())
+    assert mover.count_images_needing_move() == 0
+
+
+def test_create_refuses_a_stated_time_on_an_intermediate_before_writing_anything(tmp_path: Path) -> None:
+    service, records, storage, _config, _db = _build_real_image_service(tmp_path, "flat")
+
+    with Image.new("RGB", (2, 2)) as image, pytest.raises(InvalidCreatedAtError):
+        service.create(
+            image,
+            ResourceOrigin.EXTERNAL,
+            ImageCategory.GENERAL,
+            is_intermediate=True,
+            created_at=datetime(2020, 5, 6),
+        )
+
+    assert not records.exists("uploaded.png")
+    assert not storage.get_path("uploaded.png").exists()
+
+
+def test_copy_keeps_the_source_creation_time_and_files_under_its_date(tmp_path: Path) -> None:
+    service, records, storage, config, db = _build_real_image_service(tmp_path, "date")
+    with Image.new("RGB", (2, 2)) as image:
+        source = service.create(
+            image,
+            ResourceOrigin.EXTERNAL,
+            ImageCategory.GENERAL,
+            created_at=datetime.fromisoformat("2020-05-06T23:30:00-05:00"),
+        )
+    service._ImageService__invoker.services.names.create_image_name.return_value = "copy.png"  # type: ignore[attr-defined]
+
+    copy = service.copy(source.image_name)
+
+    assert records.get(copy.image_name).created_at == "2020-05-07 04:30:00.000"
+    assert records.get(copy.image_name).image_subfolder == "2020/05/07"
+    assert storage.get_path(copy.image_name, image_subfolder="2020/05/07").exists()
     mover = ImageMoveService(db, image_files=storage, config=config, logger=InvokeAILogger.get_logger())
     assert mover.count_images_needing_move() == 0
 

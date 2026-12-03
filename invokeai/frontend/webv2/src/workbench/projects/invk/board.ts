@@ -8,9 +8,10 @@ import { InvkFormatError } from './format';
 /**
  * The independently versioned board entry includes unreferenced media. Validate it strictly before uploading anything.
  *
- * Version 3 carries every board of the project: the inbox first, then the boards made inside it, and for each item
- * when the source created it, so an import can keep the gallery order. Version 2 is the same without the time; version 1
- * carried the inbox alone, as a flat item list. Both are still read, as items with no time.
+ * Version 2 carries every board of the project: the inbox first, then the boards made inside it. An item may carry when
+ * the source created it, so an import can keep the gallery order; item objects ignore unknown fields, so a reader that
+ * predates the time imports the file without it. Version 1 carried the inbox alone, as a flat item list, and no times;
+ * it is still read, as a project with no other boards.
  */
 
 export type InvkMediaKind = 'image' | 'video';
@@ -18,7 +19,7 @@ export type InvkMediaCategory = 'general' | 'control' | 'mask' | 'user';
 
 export interface InvkBoardItem {
   category: InvkMediaCategory;
-  /** When the source created the item, ISO 8601 in UTC. Absent from a version 1 or 2 file. */
+  /** When the source created the item, ISO 8601 in UTC. Absent from a version 1 file and from an item with no valid time. */
   createdAt?: string;
   kind: InvkMediaKind;
   name: string;
@@ -36,7 +37,7 @@ export interface InvkBoard {
 }
 
 export interface InvkBoardSnapshot {
-  version: 3;
+  version: 2;
   /** The inbox first, then the project's other boards in the order the source listed them. */
   boards: InvkBoard[];
 }
@@ -59,6 +60,9 @@ const zMediaName = z
   })
   .refine((name) => name !== '.' && name !== '..', { message: 'must name a file' });
 
+// Not `.strict()`, deliberately: an older build reading a file with an optional item field a newer one added (such as
+// `createdAt`) must still import it, which relies on item objects dropping unknown keys. The entry and the boards stay
+// strict, so a change to them still takes a new version.
 const zBoardItem = z.object({
   category: z.enum(['general', 'control', 'mask', 'user']),
   kind: z.enum(['image', 'video']),
@@ -70,10 +74,18 @@ const zBoardItem = z.object({
 const zCreatedAt = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/, 'must be an ISO 8601 UTC timestamp')
-  // The server refuses a time before 1970, so no source can have one.
-  .refine((value) => Date.parse(value) >= 0, { message: 'must be a real timestamp, not before 1970' });
+  .refine(
+    (value) => {
+      const moment = Date.parse(value);
 
-const zBoardItemV3 = zBoardItem.extend({ createdAt: zCreatedAt });
+      // Not before 1970, which the server refuses. And a round trip, because `Date` rolls an impossible time
+      // (February 30th, 24:00) forward, which the server refuses too.
+      return !Number.isNaN(moment) && moment >= 0 && new Date(moment).toISOString().slice(0, 19) === value.slice(0, 19);
+    },
+    { message: 'must be a real timestamp from 1970 on' }
+  );
+
+const zBoardItemV2 = zBoardItem.extend({ createdAt: zCreatedAt.optional() });
 
 const zBoardSnapshotV1 = z
   .object({
@@ -81,18 +93,17 @@ const zBoardSnapshotV1 = z
     items: z.array(zBoardItem).max(INVK_MAX_ENTRIES),
     version: z.literal(1),
   })
-  // Reject unknown fields rather than silently discard future semantics.
+  // Reject unknown entry fields rather than silently discard future semantics.
   .strict();
 
-const zBoardOf = <Item extends z.ZodTypeAny>(item: Item) =>
-  z
-    .object({
-      archived: z.boolean(),
-      isInbox: z.boolean(),
-      items: z.array(item).max(INVK_MAX_ENTRIES),
-      name: z.string().refine((name) => boardNameLength(name) <= MAX_BOARD_NAME_LENGTH, 'Board name is too long'),
-    })
-    .strict();
+const zBoard = z
+  .object({
+    archived: z.boolean(),
+    isInbox: z.boolean(),
+    items: z.array(zBoardItemV2).max(INVK_MAX_ENTRIES),
+    name: z.string().refine((name) => boardNameLength(name) <= MAX_BOARD_NAME_LENGTH, 'Board name is too long'),
+  })
+  .strict();
 
 /**
  * Boards an archive may name. Each one costs the importer a create and a move, so a file must not be able to ask for an
@@ -102,20 +113,13 @@ export const INVK_MAX_BOARDS = 1000;
 
 const zBoardSnapshotV2 = z
   .object({
-    boards: z.array(zBoardOf(zBoardItem)).min(1).max(INVK_MAX_BOARDS),
+    boards: z.array(zBoard).min(1).max(INVK_MAX_BOARDS),
     version: z.literal(2),
   })
   .strict();
 
-const zBoardSnapshotV3 = z
-  .object({
-    boards: z.array(zBoardOf(zBoardItemV3)).min(1).max(INVK_MAX_BOARDS),
-    version: z.literal(3),
-  })
-  .strict();
-
-const zBoardSnapshot = z.union([zBoardSnapshotV1, zBoardSnapshotV2, zBoardSnapshotV3]);
-const KNOWN_VERSIONS: ReadonlySet<number> = new Set([1, 2, 3]);
+const zBoardSnapshot = z.union([zBoardSnapshotV1, zBoardSnapshotV2]);
+const KNOWN_VERSIONS: ReadonlySet<number> = new Set([1, 2]);
 
 /** Sort by kind then name. Images and videos are separate namespaces, so one name can be both. */
 const compareItems = (left: InvkBoardItem, right: InvkBoardItem): number =>
@@ -172,7 +176,7 @@ export const parseInvkBoardSnapshot = (data: unknown): InvkBoardSnapshot => {
       ...board,
       items: [...board.items].sort(compareItems),
     })),
-    version: 3,
+    version: 2,
   };
 };
 
@@ -191,6 +195,13 @@ export const toInvkBoards = (boards: readonly ProjectBoardSnapshotBoardDTO[]): I
     name: board.name,
   }));
 
+/**
+ * The item as the reader accepts it. A time the reader would refuse (a legacy row from before 1970, say) is left out,
+ * so one odd item costs its place in the order, not the export.
+ */
+const withValidTime = ({ createdAt, ...item }: InvkBoardItem): InvkBoardItem =>
+  createdAt !== undefined && zCreatedAt.safeParse(createdAt).success ? { ...item, createdAt } : item;
+
 /** Build the entry from a server snapshot. Sorting here is what makes exports byte-comparable. */
 export const buildInvkBoardSnapshot = (boards: readonly InvkBoard[]): InvkBoardSnapshot => {
   if (boards.length > INVK_MAX_BOARDS) {
@@ -200,25 +211,13 @@ export const buildInvkBoardSnapshot = (boards: readonly InvkBoard[]): InvkBoardS
     );
   }
 
-  // Check what is written against what the reader accepts, so a change in the server's format fails the export rather
-  // than a later import. Not an `InvkFormatError`: those say an archive is damaged, and none exists yet.
-  for (const item of boards.flatMap((board) => board.items)) {
-    const checked = zBoardItemV3.safeParse(item);
-
-    if (!checked.success) {
-      throw new Error(
-        `The project's board item ${item.name} does not fit board.json: ${checked.error.issues[0]?.message ?? 'malformed'}`
-      );
-    }
-  }
-
   return {
     boards: [...boards.filter((board) => board.isInbox), ...boards.filter((board) => !board.isInbox)].map((board) => ({
       archived: board.archived,
       isInbox: board.isInbox,
-      items: [...board.items].sort(compareItems),
+      items: board.items.map(withValidTime).sort(compareItems),
       name: board.name,
     })),
-    version: 3,
+    version: 2,
   };
 };

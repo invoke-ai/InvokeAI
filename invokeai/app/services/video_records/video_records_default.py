@@ -6,7 +6,7 @@ from invokeai.app.services.image_records.image_records_common import ImageCatego
 from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.queries import Queries
 from invokeai.app.services.shared.database.queries.locks import DatabaseLock
-from invokeai.app.services.shared.database.types import backdated_timestamp_text
+from invokeai.app.services.shared.database.types import timestamp_text
 from invokeai.app.services.shared.intermediate_delete import IntermediateDeleteGuard
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
 from invokeai.app.services.video_records.video_records_base import VideoRecordStorageBase
@@ -129,7 +129,7 @@ class VideoRecordStorage(VideoRecordStorageBase):
         project_id: Optional[str] = None,
         created_at: Optional[datetime] = None,
     ) -> datetime:
-        created_text = backdated_timestamp_text(created_at) if created_at is not None else None
+        created_text = timestamp_text(created_at) if created_at is not None else None
 
         def insert(q: Queries) -> Optional[str]:
             q.videos.insert(

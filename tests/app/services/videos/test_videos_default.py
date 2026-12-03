@@ -3,13 +3,14 @@
 The batch delete and star outcomes shared with images are covered in tests/app/services/shared/test_media_batch.py.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
 from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin
+from invokeai.app.services.shared.created_at import InvalidCreatedAtError
 from invokeai.app.services.video_records.video_records_common import VideoRecord
 from invokeai.app.services.videos.videos_default import VideoService
 from invokeai.app.util.misc import get_iso_timestamp
@@ -70,13 +71,35 @@ class TestCreate:
         assert saved["created_at"] == datetime(2020, 5, 7, 4, 30, tzinfo=timezone.utc)
         assert saved["video_subfolder"] == "2020/05/07"
 
-    def test_a_future_creation_time_is_clamped_before_it_is_recorded(self, video_service: VideoService):
-        saved = self._create(video_service, "flat", created_at=datetime.now(timezone.utc) + timedelta(days=30))
+    def test_an_intermediate_with_a_stated_time_is_refused_before_anything_is_written(
+        self, video_service: VideoService
+    ):
+        invoker = video_service._VideoService__invoker  # type: ignore[attr-defined]
 
-        assert saved["created_at"] <= datetime.now(timezone.utc)
+        with pytest.raises(InvalidCreatedAtError):
+            self._create(video_service, "flat", is_intermediate=True, created_at=datetime(2020, 5, 6))
+
+        invoker.services.video_records.save.assert_not_called()
+        invoker.services.video_files.save.assert_not_called()
 
     def test_no_creation_time_is_passed_on_when_none_is_stated(self, video_service: VideoService):
         assert self._create(video_service, "flat")["created_at"] is None
+
+    def test_a_copy_keeps_the_creation_time_of_its_source(self, video_service: VideoService):
+        invoker = video_service._VideoService__invoker  # type: ignore[attr-defined]
+        invoker.services.configuration.image_subfolder_strategy = "date"
+        invoker.services.names.create_video_name.return_value = "copy.mp4"
+        invoker.services.video_records.get.return_value = _make_record().model_copy(
+            update={"created_at": "2020-05-06 23:30:00.000"}
+        )
+        video_service.get_dto = MagicMock()  # type: ignore[method-assign]
+        video_service._on_changed = MagicMock()  # type: ignore[method-assign]
+
+        video_service.copy("abc.mp4")
+
+        saved = invoker.services.video_records.save.call_args.kwargs
+        assert saved["created_at"] == datetime(2020, 5, 6, 23, 30, tzinfo=timezone.utc)
+        assert saved["video_subfolder"] == "2020/05/06"
 
 
 class TestDeleteAtomicity:
@@ -99,6 +122,7 @@ class TestCopy:
     ) -> None:
         """The service owns fidelity and compensation, so no caller can leak or consume an identity."""
         record = MagicMock(
+            created_at="2020-05-06 08:00:00.000",
             duration=2.5,
             fps=24.0,
             height=480,

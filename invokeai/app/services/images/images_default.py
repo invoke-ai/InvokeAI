@@ -26,7 +26,7 @@ from invokeai.app.services.image_records.image_records_common import (
 from invokeai.app.services.images.images_base import ImageServiceABC
 from invokeai.app.services.images.images_common import ImageDTO, image_record_to_dto
 from invokeai.app.services.invoker import Invoker
-from invokeai.app.services.shared.database.types import backdated_moment
+from invokeai.app.services.shared.created_at import resolve_created_at, source_created_at
 from invokeai.app.services.shared.intermediate_delete import (
     IntermediateDeleteGuard,
     IntermediateDeleteResult,
@@ -97,7 +97,7 @@ class ImageService(ImageServiceABC):
         # Compute subfolder based on configured strategy
         strategy_name = self.__invoker.services.configuration.image_subfolder_strategy
         strategy = create_subfolder_strategy(strategy_name)
-        stated_created_at = backdated_moment(created_at) if created_at is not None else None
+        stated_created_at = resolve_created_at(created_at, is_intermediate)
         image_subfolder = strategy.get_subfolder(
             image_name, image_category, is_intermediate or False, created_at=stated_created_at
         )
@@ -253,7 +253,8 @@ class ImageService(ImageServiceABC):
 
         New identity, same picture: the record is cloned and the file copied byte for byte, so
         embedded metadata, workflow and graph travel as file chunks rather than being re-derived.
-        The copy is never intermediate, and starring is not copied.
+        The copy is never intermediate, and starring is not copied. It keeps the source's creation time, so it sorts
+        where the source did.
 
         Board attachment is checked *before* the file is written, where the video twin writes first
         and withdraws on failure. The orders differ because `create` — which the video path reuses —
@@ -278,7 +279,8 @@ class ImageService(ImageServiceABC):
             image_name = self.__invoker.services.names.create_image_name()
             strategy_name = self.__invoker.services.configuration.image_subfolder_strategy
             strategy = create_subfolder_strategy(strategy_name)
-            image_subfolder = strategy.get_subfolder(image_name, record.image_category, False)
+            created_at = source_created_at(record.created_at)
+            image_subfolder = strategy.get_subfolder(image_name, record.image_category, False, created_at=created_at)
 
             record_saved = False
             file_copied = False
@@ -294,6 +296,7 @@ class ImageService(ImageServiceABC):
                     metadata=metadata.model_dump_json() if metadata is not None else None,
                     user_id=user_id,
                     image_subfolder=image_subfolder,
+                    created_at=created_at,
                 )
                 record_saved = True
 

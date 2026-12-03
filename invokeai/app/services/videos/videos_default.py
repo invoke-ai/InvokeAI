@@ -13,7 +13,7 @@ from invokeai.app.services.image_records.image_records_common import (
     ResourceOrigin,
 )
 from invokeai.app.services.invoker import Invoker
-from invokeai.app.services.shared.database.types import backdated_moment
+from invokeai.app.services.shared.created_at import resolve_created_at, source_created_at
 from invokeai.app.services.shared.intermediate_delete import (
     IntermediateDeleteGuard,
     IntermediateDeleteResult,
@@ -89,7 +89,7 @@ class VideoService(VideoServiceABC):
 
         strategy_name = self.__invoker.services.configuration.image_subfolder_strategy
         strategy = create_subfolder_strategy(strategy_name)
-        stated_created_at = backdated_moment(created_at) if created_at is not None else None
+        stated_created_at = resolve_created_at(created_at, is_intermediate)
         video_subfolder = strategy.get_subfolder(
             video_name, video_category, is_intermediate or False, created_at=stated_created_at
         )
@@ -233,6 +233,8 @@ class VideoService(VideoServiceABC):
             first_frame=first_frame,
             # The source path belongs to this service; a copy may never consume it.
             move_source=False,
+            # The copy sorts where the source did.
+            created_at=source_created_at(record.created_at),
         )
 
         if board_id is not None and created.board_id != board_id:
