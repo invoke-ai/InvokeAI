@@ -6,7 +6,8 @@ import type {
 /* oxlint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-array-as-prop */
 import type { KeyboardEvent } from 'react';
 
-import { createListCollection, Input, Text, VisuallyHidden } from '@chakra-ui/react';
+import { Box, createListCollection, Input, Text, VisuallyHidden } from '@chakra-ui/react';
+import { ModelSelect } from '@features/models/react';
 import { isImeComposing } from '@platform/browser/imeComposition';
 import { Button } from '@platform/ui/Button';
 import { Select } from '@platform/ui/Select';
@@ -14,6 +15,7 @@ import {
   getCanvasOperations,
   isSamDocumentInputValid,
   isSamRunError,
+  toBirefnetModelIdentifier,
   type CanvasOperationCapability,
   type SamSessionErrorCode,
   type SamSessionSnapshot,
@@ -61,6 +63,7 @@ const SAM_ERROR_TRANSLATION_KEYS: Record<SamSessionErrorCode, string> = {
   empty: 'widgets.layers.selectObject.errorEmpty',
   invalid: 'widgets.layers.selectObject.errorInvalid',
   locked: 'widgets.layers.selectObject.errorLocked',
+  'no-model': 'widgets.layers.selectObject.errorNoModel',
   'no-output': 'widgets.layers.selectObject.errorNoOutput',
   'not-ready': 'widgets.layers.selectObject.errorNotReady',
   'output-dimension': 'widgets.layers.selectObject.errorOutputDimension',
@@ -70,6 +73,8 @@ const SAM_ERROR_TRANSLATION_KEYS: Record<SamSessionErrorCode, string> = {
   unreadable: 'widgets.layers.selectObject.errorUnreadable',
   upload: 'widgets.layers.selectObject.errorUpload',
 };
+
+const BIREFNET_MODEL_TYPES = ['birefnet'] as const;
 
 const SAVE_TARGETS: readonly SelectObjectSaveTarget[] = [
   'selection',
@@ -159,11 +164,33 @@ const SamInputSettings = ({ engine }: ToolFormProps) => {
         options={[
           { label: t('widgets.layers.selectObject.visual'), value: 'visual' },
           { label: t('widgets.layers.selectObject.promptMode'), value: 'prompt' },
+          { label: t('widgets.layers.selectObject.automaticMode'), value: 'automatic' },
         ]}
         value={input.type}
         onValueChange={(inputType) => operations.updateSelectObjectSession({ inputType })}
       />
-      {input.type === 'prompt' ? (
+      {input.type === 'automatic' ? (
+        <PropertyControlRow label={t('widgets.layers.selectObject.birefnetModel')}>
+          <Box gridColumn="2 / -1" minW="0">
+            <ModelSelect
+              disabled={disabled}
+              installAction
+              invalid={!input.model}
+              modelTypes={BIREFNET_MODEL_TYPES}
+              placeholder={t('widgets.layers.selectObject.birefnetModel')}
+              value={input.model?.key ?? null}
+              onChange={(model) =>
+                operations.updateSelectObjectSession({
+                  input: {
+                    model: model ? toBirefnetModelIdentifier(model) : null,
+                    type: 'automatic',
+                  },
+                })
+              }
+            />
+          </Box>
+        </PropertyControlRow>
+      ) : input.type === 'prompt' ? (
         <PropertyControlRow label={t('widgets.layers.selectObject.prompt')} labelId={promptLabelId}>
           <Input
             aria-labelledby={promptLabelId}
@@ -223,12 +250,14 @@ const SamInputSettings = ({ engine }: ToolFormProps) => {
           </PropertyControlRow>
         </>
       )}
-      <PropertySwitchRow
-        checked={session.invert}
-        disabled={disabled}
-        label={t('widgets.layers.selectObject.invert')}
-        onCheckedChange={(invert) => operations.updateSelectObjectSession({ invert })}
-      />
+      {input.type === 'automatic' ? null : (
+        <PropertySwitchRow
+          checked={session.invert}
+          disabled={disabled}
+          label={t('widgets.layers.selectObject.invert')}
+          onCheckedChange={(invert) => operations.updateSelectObjectSession({ invert })}
+        />
+      )}
     </>
   );
 };
@@ -255,29 +284,34 @@ const SamSettingsGroup = ({ engine }: ToolFormProps) => {
   const eligibility = getSamActionEligibility(session);
   const settingsLocked = !eligibility.canEditInputs;
   const processingLocked = settingsLocked || isSamProcessingStatus(session.status);
+  const isSam = session.input.type !== 'automatic';
   return (
     <>
-      <PropertyControlRow label={t('widgets.layers.selectObject.model')} labelId={modelLabelId}>
-        <Select
-          collection={modelCollection}
+      {isSam ? (
+        <PropertyControlRow label={t('widgets.layers.selectObject.model')} labelId={modelLabelId}>
+          <Select
+            collection={modelCollection}
+            disabled={processingLocked}
+            gridColumn="2 / -1"
+            ids={{ label: modelLabelId }}
+            value={[session.model]}
+            onValueChange={({ value }) => {
+              const model = value[0];
+              if (model === 'segment-anything-2-large' || model === 'segment-anything-huge') {
+                operations.updateSelectObjectSession({ model });
+              }
+            }}
+          />
+        </PropertyControlRow>
+      ) : null}
+      {isSam ? (
+        <PropertySwitchRow
+          checked={session.applyPolygonRefinement}
           disabled={processingLocked}
-          gridColumn="2 / -1"
-          ids={{ label: modelLabelId }}
-          value={[session.model]}
-          onValueChange={({ value }) => {
-            const model = value[0];
-            if (model === 'segment-anything-2-large' || model === 'segment-anything-huge') {
-              operations.updateSelectObjectSession({ model });
-            }
-          }}
+          label={t('widgets.layers.selectObject.refine')}
+          onCheckedChange={(value) => toggleSamSetting(operations, 'applyPolygonRefinement', value)}
         />
-      </PropertyControlRow>
-      <PropertySwitchRow
-        checked={session.applyPolygonRefinement}
-        disabled={processingLocked}
-        label={t('widgets.layers.selectObject.refine')}
-        onCheckedChange={(value) => toggleSamSetting(operations, 'applyPolygonRefinement', value)}
-      />
+      ) : null}
       <PropertySwitchRow
         checked={session.autoProcess}
         disabled={settingsLocked}

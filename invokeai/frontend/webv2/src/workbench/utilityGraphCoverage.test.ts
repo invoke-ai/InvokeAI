@@ -32,20 +32,39 @@ const samGraphs = (): Operations => {
   } as const;
   const inputs = { prompt: { prompt: 'a cat', type: 'prompt' }, visual } as const;
 
-  return Object.fromEntries(
-    (['visual', 'prompt'] as const).map((mode) => [
-      `select-object:${mode}`,
-      SAM_MODELS.flatMap((model) =>
-        [false, true].flatMap((invert) =>
-          [false, true].map(
-            (applyPolygonRefinement) =>
-              buildSamGraph({ applyPolygonRefinement, imageName: 'source.png', input: inputs[mode], invert, model })
-                .graph
+  const birefnet = {
+    base: 'any',
+    hash: 'birefnet-hash',
+    key: 'birefnet',
+    name: 'BiRefNet',
+    type: 'birefnet',
+  } as const;
+
+  return {
+    'select-object:birefnet': [
+      buildSamGraph({
+        applyPolygonRefinement: false,
+        imageName: 'source.png',
+        input: { model: birefnet, type: 'automatic' },
+        invert: false,
+        model: SAM_MODELS[0],
+      }).graph,
+    ],
+    ...Object.fromEntries(
+      (['visual', 'prompt'] as const).map((mode) => [
+        `select-object:${mode}`,
+        SAM_MODELS.flatMap((model) =>
+          [false, true].flatMap((invert) =>
+            [false, true].map(
+              (applyPolygonRefinement) =>
+                buildSamGraph({ applyPolygonRefinement, imageName: 'source.png', input: inputs[mode], invert, model })
+                  .graph
+            )
           )
-        )
-      ),
-    ])
-  );
+        ),
+      ])
+    ),
+  };
 };
 
 /** Each filter at its defaults, then with every enum option and flipped boolean, plain and over a transparent layer. */

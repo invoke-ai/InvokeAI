@@ -192,6 +192,14 @@ describe('layer context action registry', () => {
     ]);
   });
 
+  it('starts Select Object in automatic mode for Remove background', () => {
+    const effects = makeEffects();
+
+    getLayerContextActionDefinition('remove-background').handler(makeRuntimeContext(rasterLayer, { effects }));
+
+    expect(effects.startSelectObject).toHaveBeenCalledWith(rasterLayer.id, 'automatic');
+  });
+
   it('dispatches parameterized registry handlers through injected effects', () => {
     const effects = makeEffects();
     const context = makeRuntimeContext(rasterLayer, { effects });
@@ -296,6 +304,7 @@ describe('getLayerContextActions', () => {
       'extract-masked-area',
       'filter',
       'select-object',
+      'remove-background',
       'run-workflow',
       'use-as-control-layer',
       'intersect',
@@ -361,6 +370,7 @@ describe('getLayerContextActions', () => {
       'add-regenerate-region',
       'filter',
       'select-object',
+      'remove-background',
       'run-workflow',
       'crop-to-bbox',
       'convert-to-control',

@@ -72,6 +72,54 @@ describe('Select Object image processing', () => {
     expect(runGraph).not.toHaveBeenCalled();
   });
 
+  it('queues the BiRefNet graph at the front, ignoring a leftover invert, and leaves Segment Anything on the normal queue', async () => {
+    const runGraph = vi.fn((_options: object) =>
+      Promise.resolve({ height: 12, imageName: 'cut.png', origin: 'test', width: 16 })
+    );
+    const source = { guard, height: 12, imageName: 'source.png', rect, width: 16 };
+
+    await expect(
+      processSelectObjectSource({
+        applyPolygonRefinement: false,
+        input: {
+          model: { base: 'any', hash: 'h1', key: 'bg-1', name: 'BiRefNet General', type: 'birefnet' as const },
+          type: 'automatic',
+        },
+        invert: true,
+        model: 'segment-anything-2-large',
+        runGraph,
+        source,
+      })
+    ).resolves.toMatchObject({ image: { imageName: 'cut.png' }, status: 'ready' });
+    expect(runGraph).toHaveBeenCalledWith(expect.objectContaining({ outputNodeId: 'birefnet-output', prepend: true }));
+
+    runGraph.mockClear();
+    await processSelectObjectSource({
+      applyPolygonRefinement: false,
+      input: { prompt: 'cat', type: 'prompt' },
+      invert: false,
+      model: 'segment-anything-2-large',
+      runGraph,
+      source,
+    });
+    expect(runGraph.mock.calls[0]?.[0]).not.toHaveProperty('prepend');
+  });
+
+  it('rejects automatic input without a model before any graph is built', async () => {
+    const runGraph = vi.fn();
+    await expect(
+      processSelectObjectSource({
+        applyPolygonRefinement: false,
+        input: { model: null, type: 'automatic' },
+        invert: false,
+        model: 'segment-anything-2-large',
+        runGraph,
+        source: { guard, height: 12, imageName: 'source.png', rect, width: 16 },
+      })
+    ).resolves.toEqual({ status: 'invalid-input' });
+    expect(runGraph).not.toHaveBeenCalled();
+  });
+
   it('rejects a prepared source whose threaded upload dimensions no longer match its bbox', async () => {
     const runGraph = vi.fn();
     await expect(

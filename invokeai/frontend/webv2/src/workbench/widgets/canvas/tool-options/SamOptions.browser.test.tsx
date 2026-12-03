@@ -205,4 +205,14 @@ describe('Select Object retry focus', () => {
 
     await expect.element(prompt).toHaveFocus();
   });
+
+  it('offers a model instead of Invert in automatic mode', async () => {
+    const { set } = await renderFailedSession();
+    await expect.element(page.getByText('Invert')).toBeVisible();
+
+    act(() => set({ input: { model: null, type: 'automatic' } }));
+
+    await expect.element(page.getByText('BiRefNet').first()).toBeVisible();
+    expect(page.getByText('Invert').query()).toBeNull();
+  });
 });
