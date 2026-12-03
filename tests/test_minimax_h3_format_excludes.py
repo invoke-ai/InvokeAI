@@ -1,12 +1,15 @@
 """`ruff format` skips the vendored MiniMax-H3 files and nothing else in their package.
 
 The vendored files are kept identical to upstream (see `invokeai/backend/minimax_h3/__init__.py`), while
-the first-party modules beside them must stay formatted. A directory glob would silently exempt both.
+the first-party modules beside them must stay formatted. A directory or glob exclude could silently exempt
+both, so `[tool.ruff.format].exclude` may only list literal files, and the top-level `[tool.ruff]`
+excludes must not hide any module in the package.
 """
 
+import subprocess
+import sys
 import tomllib
-from fnmatch import fnmatch
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -31,19 +34,30 @@ def _format_excludes() -> list[str]:
         return tomllib.load(f)["tool"]["ruff"]["format"]["exclude"]
 
 
-def _is_excluded(path: str, pattern: str) -> bool:
-    """True if `pattern` names the file, its basename, or a directory above it."""
-    parts = path.split("/")
-    candidates = parts + ["/".join(parts[:depth]) for depth in range(2, len(parts) + 1)]
-    return any(fnmatch(candidate, pattern.rstrip("/")) for candidate in candidates)
+def test_each_format_exclude_is_a_literal_file() -> None:
+    # Not modelling ruff's glob syntax: any pattern, directory or `./` spelling is rejected outright.
+    not_literal = [
+        entry
+        for entry in _format_excludes()
+        if entry != PurePosixPath(entry).as_posix() or ".." in entry.split("/") or not (REPO_ROOT / entry).is_file()
+    ]
+    assert not not_literal, f"list each excluded file by its path from the repository root: {not_literal}"
 
 
-def test_each_vendored_file_is_excluded_by_name() -> None:
-    assert VENDORED <= set(_format_excludes())
+def test_only_the_vendored_files_in_the_package_are_excluded_from_formatting() -> None:
+    assert {entry for entry in _format_excludes() if entry.startswith(f"{PACKAGE}/")} == VENDORED
 
 
-def test_no_other_module_in_the_package_is_excluded() -> None:
-    excludes = _format_excludes()
-    modules = [p.relative_to(REPO_ROOT).as_posix() for p in (REPO_ROOT / PACKAGE).rglob("*.py")]
-    excluded = {module for module in modules if any(_is_excluded(module, pattern) for pattern in excludes)}
-    assert excluded == VENDORED
+def test_no_module_in_the_package_is_hidden_from_ruff() -> None:
+    # Ask ruff which files it finds, so that top-level `exclude` / `extend-exclude` follow its own rules.
+    # It must search from "." because a path named on the command line bypasses the excludes.
+    result = subprocess.run(
+        [sys.executable, "-m", "ruff", "check", "--show-files", "--no-cache", "."],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    found = {Path(line).resolve() for line in result.stdout.splitlines()}
+    hidden = sorted(p.name for p in (REPO_ROOT / PACKAGE).rglob("*.py") if p.resolve() not in found)
+    assert not hidden, f"excluded from ruff altogether: {hidden}"
