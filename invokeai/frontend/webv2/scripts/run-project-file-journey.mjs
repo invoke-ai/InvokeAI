@@ -777,16 +777,22 @@ const runUnloadRecovery = async ({ browser, contexts, errors, imported }) => {
   };
   const rename = (name) => renameActiveWorkflow(page, name);
 
+  // Installing a route turns on request interception, and Chromium can then report a request that started just before
+  // (the hold lease's PUT) as `net::ERR_ABORTED` even though the page got its response. So the route is in place before the
+  // page loads, and saves are held only while `holdingSaves` is set. Held saves are never answered: the page goes away
+  // with the request still open, so nothing is logged.
+  let holdingSaves = false;
+  await page.route('**/api/v1/projects/**', (route) =>
+    holdingSaves && route.request().method() === 'PUT' ? new Promise(() => {}) : route.fallback()
+  );
   await openEditor();
-  // Never answered: the page goes away with the request still open, so nothing is logged.
-  const holdProjectSaves = (route) => (route.request().method() === 'PUT' ? new Promise(() => {}) : route.fallback());
-  await page.route('**/api/v1/projects/**', holdProjectSaves);
+  holdingSaves = true;
   await rename('Unload navigate');
   await withBrowserNavigation(page, () =>
     page.goto(`${origin}/manifest.webmanifest`, { waitUntil: 'domcontentloaded' })
   );
   assert.equal(await isRecoverable(page, 'Unload navigate'), true, 'browser recovery holds the rename after unload');
-  await page.unroute('**/api/v1/projects/**', holdProjectSaves);
+  holdingSaves = false;
   await openEditor();
   assert.equal(await currentWorkflowName(), 'Unload navigate');
 

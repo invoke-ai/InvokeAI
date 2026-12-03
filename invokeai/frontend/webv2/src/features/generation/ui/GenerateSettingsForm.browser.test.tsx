@@ -7,6 +7,7 @@ import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext } from '@dnd-kit/core';
 import { getDefaultGenerateSettings } from '@features/generation/core/baseGenerationPolicies';
 import { wildcardsQueryOptions } from '@features/generation/data/wildcards';
+import { promptTemplatesQueryOptions } from '@features/generation/queries';
 import { flushGenerateDrafts } from '@features/generation/react';
 import { ensureArchitectureCapabilitiesLoaded } from '@features/models/architecturesStore';
 import { architectureCapabilitiesFixture } from '@features/models/core/architectureCapabilities.testing';
@@ -855,6 +856,44 @@ describe('GenerateSettingsForm prompt changes past the prompt text', () => {
     expect(storedValues().getSnapshot()).toMatchObject({
       negativePrompt: 'blurry',
       positivePrompt: 'a fox in deep snow',
+    });
+  });
+
+  it('merges a template into both prompts, keeping negative typing the debounce still holds', async () => {
+    const template = {
+      hasImage: false,
+      id: 'cinematic',
+      isDefault: false,
+      isPublic: false,
+      name: 'Cinematic',
+      negativePrompt: '{prompt}, lowres',
+      positivePrompt: '{prompt}, film grain',
+      userId: 'user-1',
+    };
+    queryClient.setQueryData(promptTemplatesQueryOptions().queryKey, [template]);
+    storedValues().patchSnapshot({ negativePrompt: 'blurry', promptTemplate: template });
+    await renderAdapter(buildAdapter());
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+    const negativePrompt = host!.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="widgets.generate.negativePrompt"]'
+    )!;
+    await act(() => userEvent.fill(negativePrompt, 'blurry, grainy'));
+    expect(storedValues().getSnapshot().negativePrompt).toBe('blurry');
+
+    await act(() => userEvent.click(buttonNamed('widgets.generate.promptTemplates.title')));
+    await act(() =>
+      userEvent.click(
+        [...document.querySelectorAll<HTMLButtonElement>('[data-scope="popover"][data-part="content"] button')].find(
+          (button) => button.textContent === 'widgets.generate.promptTemplates.mergeIntoPrompt'
+        )!
+      )
+    );
+
+    expect(storedValues().getSnapshot()).toMatchObject({
+      negativePrompt: 'blurry, grainy, lowres',
+      positivePrompt: 'a lighthouse, film grain',
+      promptTemplate: null,
     });
   });
 });

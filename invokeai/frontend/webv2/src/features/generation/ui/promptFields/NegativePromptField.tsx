@@ -134,7 +134,8 @@ export const NegativePromptField = ({
     () => (
       <HStack gap="0.5">
         <AddPromptTriggerButton
-          isOpen={triggerPicker.isOpen || isViewingMerged}
+          isDisabled={isViewingMerged}
+          isOpen={triggerPicker.isOpen}
           onOpenPromptTriggerPicker={triggerPicker.open}
         />
         <RemoveNegativePromptButton
@@ -182,7 +183,8 @@ export const NegativePromptField = ({
         value={templateChunks ? templateChunks.join('') : draftValue}
         onBlur={autocomplete.close}
         onChange={handlePromptChange}
-        onClick={isViewingMerged ? exitViewMode : handlePromptClick}
+        onClick={handlePromptClick}
+        onExitMergedView={exitViewMode}
         onKeyDown={handlePromptKeyDown}
         onResizeEnd={onResizeEnd}
       />
