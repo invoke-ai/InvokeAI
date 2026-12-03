@@ -681,7 +681,8 @@ The setup screen then shows the **Your earlier work comes with you** notice. Onc
 **Endpoint:** `POST /api/v1/auth/setup`
 
 **Description:** Create initial administrator account (only works if no admin exists). The new administrator receives
-the work of single-user mode in the same transaction.
+the work of single-user mode in the same transaction. While a job of single-user mode runs, only saved interface state
+moves; the rest waits for the [transfer](#single-user-work).
 
 **Request:**
 
@@ -794,8 +795,8 @@ Rows whose key the administrator already uses are not counted, since a transfer 
 
 **Endpoint:** `POST /api/v1/auth/single-user-work/transfer`
 
-**Description:** Move that work to the calling administrator. `invoke-usermod --return-to-single-user` moves an
-account's work back to `system` before a switch to single-user mode. A repeat moves only what `system` received since.
+**Description:** Move that work to the calling administrator. `invoke-usermod --email <email> --return-to-single-user`
+moves an account's work back to `system` before a switch to single-user mode. A repeat moves only what `system` received since.
 The response gives what moved, in the shape above, and what stayed with `system` because the administrator already uses
 its key: a wildcard name or a private font's file. Saved interface state stays with `system`.
 

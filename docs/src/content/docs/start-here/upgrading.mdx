@@ -61,7 +61,7 @@ Nothing you did in v7 after that start is in the backup. Images you generated in
 v6 lists the models you installed in v7 as orphaned, and its **Sync Models** in the Model Manager offers to delete them. Keep them if you may go back to v7: the v7 database you set aside, `invokeai.db.v7`, still uses them.
 :::
 
-v7 adds `multiuser: true` to an `invokeai.yaml` that has no `multiuser` line, and v6.13 and later read it. So if you worked without an account before, they now ask you to sign in or create an administrator too. To work without accounts there, set `multiuser: false` and keep the server [local only](/configuration/multi-user-mode/admin-guide/#single-user-mode). If an administrator already received your earlier work, first run `invoke-usermod --email <your email> --return-to-single-user`, then set `multiuser: false`: single-user mode lists only the work of the internal `system` account. v6.12 and earlier refuse to start with that file: copy `invokeai.yaml.bak`, which v7 saved next to it at its first start, to `invokeai.yaml`.
+v7 adds `multiuser: true` to an `invokeai.yaml` that has no `multiuser` line, and v6.13 and later read it. So if you worked without an account before, they now ask you to sign in or create an administrator too. To work without accounts there, set `multiuser: false` and keep the server [local only](/configuration/multi-user-mode/admin-guide/#single-user-mode). v6.12 and earlier refuse to start with that file: copy `invokeai.yaml.bak`, which v7 saved next to it at its first start, to `invokeai.yaml`.
 
 ### MySQL and MariaDB
 

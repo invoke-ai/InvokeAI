@@ -225,12 +225,12 @@ def test_an_administrator_takes_what_system_owns_and_a_repeat_moves_nothing(
     work = _single_user_work(database)
 
     pending = users.single_user_work(second)
-    moved = users.transfer_single_user_work(second).moved
+    moved = users.transfer_single_user_work(second)[0].moved
 
     assert moved == pending
     assert moved.projects == moved.boards - 1 == moved.images == moved.queue_items == 1
     assert _owner(database, projects, "project_id", work["project"]) == second
-    assert users.transfer_single_user_work(first).moved == SingleUserWork()
+    assert users.transfer_single_user_work(first)[0].moved == SingleUserWork()
     assert users.single_user_work(first) == SingleUserWork()
 
 
@@ -256,7 +256,7 @@ def test_where_the_administrator_already_uses_a_key_both_rows_are_kept(database:
     expected = SingleUserWork(wildcards=1, fonts=1)
 
     assert users.single_user_work(admin) == expected
-    transfer = users.transfer_single_user_work(admin)
+    transfer, _ = users.transfer_single_user_work(admin)
     assert transfer.moved == expected
     assert transfer.skipped == SingleUserWorkConflicts(wildcards=1, fonts=1)
 
@@ -270,7 +270,7 @@ def test_where_the_administrator_already_uses_a_key_both_rows_are_kept(database:
     assert users.single_user_work(admin) == SingleUserWork()
 
 
-def test_an_existing_administrator_does_not_take_saved_interface_state(database: Database, users: UserService) -> None:
+def test_only_the_cli_transfer_takes_saved_interface_state(database: Database, users: UserService) -> None:
     admin = _account(users, "admin@test.com", is_admin=True)
     _rows(database, client_state, user_id=SYSTEM_USER_ID, key="panel", value='{"image_name": "img"}')
     _rows(
@@ -283,13 +283,18 @@ def test_an_existing_administrator_does_not_take_saved_interface_state(database:
         media_name="img",
     )
 
-    # Nothing is reported waiting, at setup or for the administrator, and nothing moves.
+    # Nothing is reported waiting, at setup or for the administrator, and the Users page's transfer moves nothing.
     assert not users.has_single_user_work()
     assert users.single_user_work(admin) == SingleUserWork()
-    users.transfer_single_user_work(admin)
+    assert users.transfer_single_user_work(admin)[1] == (0, 0)
 
     assert _owner(database, client_state, "key", "panel") == SYSTEM_USER_ID
     assert _owner(database, media_references, "owner_id", "panel") == SYSTEM_USER_ID
+
+    # The CLI's does, with the media references it holds.
+    assert users.transfer_single_user_work(admin, with_client_state=True)[1] == (1, 0)
+    assert _owner(database, client_state, "key", "panel") == admin
+    assert _owner(database, media_references, "owner_id", "panel") == admin
 
 
 def test_the_administrator_is_no_longer_a_member_of_a_board_it_receives(database: Database, users: UserService) -> None:
@@ -312,7 +317,7 @@ def test_pending_and_finished_queue_items_move(database: Database, users: UserSe
         _queue_item(database, "completed", parent_item_id=root, root_item_id=root),
     )
 
-    assert users.transfer_single_user_work(admin).moved.queue_items == 3
+    assert users.transfer_single_user_work(admin)[0].moved.queue_items == 3
     for item_id in items:
         assert _owner(database, session_queue, "item_id", item_id) == admin
 
@@ -336,7 +341,7 @@ def test_nothing_moves_while_a_job_of_systems_runs(database: Database, users: Us
         conn.execute(
             session_queue.update().where(session_queue.c.item_id.in_((root, child))).values(status="completed")
         )
-    assert users.transfer_single_user_work(admin).moved.queue_items == 4
+    assert users.transfer_single_user_work(admin)[0].moved.queue_items == 4
     for item_id in (root, child, done_child, work["queued"]):
         assert _owner(database, session_queue, "item_id", item_id) == admin
 
@@ -427,7 +432,7 @@ def test_workspaces_and_workflows_take_their_media_references_along(database: Da
             owner_kind="workflow", user_id=SYSTEM_USER_ID, owner_id=owner_id, references=MediaReferences(images={"w"})
         )
 
-    transfer = users.transfer_single_user_work(admin)
+    transfer, _ = users.transfer_single_user_work(admin)
 
     assert transfer.moved.project_workspaces == 1
     assert _owner(database, project_workspaces, "project_id", moving) == admin

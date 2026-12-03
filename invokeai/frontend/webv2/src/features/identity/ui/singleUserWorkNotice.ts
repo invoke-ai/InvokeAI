@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 
 import { getSingleUserWork, type SingleUserWork } from '@features/identity/data/api';
+import { getAuthSession } from '@features/identity/session';
 import { captureAccountScope } from '@platform/state/accountLifecycle';
 import { ACTION_TOAST_DURATION_MS, createActionToast } from '@platform/ui/toaster';
 import { queryOptions } from '@tanstack/react-query';
@@ -62,6 +63,10 @@ export const announceSingleUserWork = async (
     return;
   }
   const scope = captureAccountScope();
+  // The account may have changed while this module loaded: the scope is the new account's.
+  if (getAuthSession().user?.user_id !== userId) {
+    return;
+  }
   try {
     if (pendingKinds(await getSingleUserWork(scope.signal)).length === 0) {
       return;

@@ -181,10 +181,13 @@ class UserServiceBase(ABC):
         pass
 
     @abstractmethod
-    def transfer_single_user_work(self, admin_id: str) -> SingleUserWorkTransfer:
+    def transfer_single_user_work(
+        self, admin_id: str, with_client_state: bool = False
+    ) -> tuple[SingleUserWorkTransfer, ClientStateTransfer]:
         """Move the work the internal `system` account owns from single-user mode to this administrator.
 
-        Bundled content every account sees stays with `system`, as do saved interface state, rows whose per-account
+        Saved interface state moves only `with_client_state` (the CLI): an open tab of the administrator's rewrites
+        it. Bundled content every account sees stays with `system`, as do rows whose per-account
         key the administrator already uses (reported as skipped), and finished queue items of a running tree.
         Repeating it moves only what is new.
 

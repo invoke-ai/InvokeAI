@@ -431,12 +431,13 @@ def transfer_single_user_work(current_user: AdminUser) -> SingleUserWorkTransfer
     and what stayed with `system` because the administrator already uses its key (a wildcard name, say).
 
     Nothing moves while a job of `system`'s is running (409): it reads and saves as its owner. Saved interface state
-    stays with `system`. Before switching back to single-user mode, `invoke-usermod --return-to-single-user` returns an
-    account's work to `system`. Repeating it moves only what `system` received since. Requires admin privileges.
+    stays with `system`. Before switching back to single-user mode, `invoke-usermod --email <email>
+    --return-to-single-user` returns an account's work to `system`. Repeating it moves only what `system` received
+    since. Requires admin privileges.
     """
     _require_multiuser()
     try:
-        return ApiDependencies.invoker.services.users.transfer_single_user_work(current_user.user_id)
+        return ApiDependencies.invoker.services.users.transfer_single_user_work(current_user.user_id)[0]
     except PermissionError as e:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
     except ValueError as e:

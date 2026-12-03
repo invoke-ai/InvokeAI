@@ -8,7 +8,7 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
-from sqlalchemy import insert
+from sqlalchemy import insert, select
 
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.fonts.fonts_common import FontScope
@@ -16,6 +16,7 @@ from invokeai.app.services.fonts.fonts_default import FontService
 from invokeai.app.services.image_files.image_files_base import ImageFileStorageBase
 from invokeai.app.services.project_records.project_records_default import ProjectRecordsStorage
 from invokeai.app.services.shared.database.errors import LockTimeoutError
+from invokeai.app.services.shared.database.schema.client_state import client_state
 from invokeai.app.services.shared.database.schema.session_queue import session_queue
 from invokeai.app.services.shared.database.schema.wildcards import wildcards
 from invokeai.app.services.shared.database.startup import init_database
@@ -99,7 +100,7 @@ def test_the_commands_use_the_database_the_install_configures(tmp_path: Path, mo
 
 @pytest.fixture
 def work_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """An install whose `system` account owns a project and a wildcard from single-user mode."""
+    """An install whose `system` account owns a project, a wildcard and interface state from single-user mode."""
     config = InvokeAIAppConfig(use_memory_db=False, db_dir=tmp_path / "databases")
     config._root = tmp_path
     db = init_database(config, logging.getLogger("user-management-work-tests"), Mock(spec=ImageFileStorageBase))
@@ -107,6 +108,7 @@ def work_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     ProjectRecordsStorage(db).create(SYSTEM_USER_ID, "Earlier", {})
     with db.begin(write=True) as conn:
         conn.execute(insert(wildcards), {"id": "colors", "name": "colors", "user_id": SYSTEM_USER_ID})
+        conn.execute(insert(client_state), {"user_id": SYSTEM_USER_ID, "key": "panel", "value": "{}"})
     return db, UserService(db)
 
 
@@ -151,6 +153,9 @@ def test_useradd_can_give_the_new_administrator_the_work_of_single_user_mode(
     admin = users.get_by_email("cli-admin@test.com")
     assert admin is not None and _projects(db, admin.user_id) == 1
     assert _projects(db, SYSTEM_USER_ID) == 0
+    # Unlike the Users page, the command line also moves interface state: no tab of the new account rewrites it.
+    with db.begin(write=False) as conn:
+        assert conn.execute(select(client_state.c.user_id)).scalar_one() == admin.user_id
 
 
 def test_useradd_creates_the_administrator_when_the_transfer_is_refused(
@@ -172,7 +177,7 @@ def test_useradd_says_the_administrator_exists_when_the_transfer_fails_otherwise
 ) -> None:
     _, users = work_fixture
 
-    def busy(*_: Any) -> None:
+    def busy(*_: Any, **__: Any) -> None:
         raise LockTimeoutError("lock wait timeout")
 
     monkeypatch.setattr(UserService, "transfer_single_user_work", busy)

@@ -101,13 +101,13 @@ def _failure_reason(error: Exception) -> str:
 def _transfer_single_user_work(user_service: Any, admin_id: str) -> bool:
     """Give an administrator the work of single-user mode, as the Users page's **Transfer to me** does."""
     try:
-        transfer = user_service.transfer_single_user_work(admin_id)
+        transfer, client_state = user_service.transfer_single_user_work(admin_id, with_client_state=True)
     except Exception as e:
         # Whatever went wrong, the account may already exist: the caller says so, and how to transfer later.
         print(f"❌ The work of single-user mode was not transferred: {_failure_reason(e)}")
         return False
     print("✅ Transferred the work of single-user mode.")
-    _print_transfer(transfer)
+    _print_transfer(transfer, client_state)
     return True
 
 

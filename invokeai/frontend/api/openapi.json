@@ -256,7 +256,7 @@
       "post": {
         "tags": ["authentication"],
         "summary": "Transfer Single User Work",
-        "description": "Move the work of single-user mode from the internal `system` account to the calling administrator; what moved,\nand what stayed with `system` because the administrator already uses its key (a wildcard name, say).\n\nNothing moves while a job of `system`'s is running (409): it reads and saves as its owner. Saved interface state\nstays with `system`. Before switching back to single-user mode, `invoke-usermod --return-to-single-user` returns an\naccount's work to `system`. Repeating it moves only what `system` received since. Requires admin privileges.",
+        "description": "Move the work of single-user mode from the internal `system` account to the calling administrator; what moved,\nand what stayed with `system` because the administrator already uses its key (a wildcard name, say).\n\nNothing moves while a job of `system`'s is running (409): it reads and saves as its owner. Saved interface state\nstays with `system`. Before switching back to single-user mode, `invoke-usermod --email <email>\n--return-to-single-user` returns an account's work to `system`. Repeating it moves only what `system` received\nsince. Requires admin privileges.",
         "operationId": "transfer_single_user_work_api_v1_auth_single_user_work_transfer_post",
         "responses": {
           "200": {

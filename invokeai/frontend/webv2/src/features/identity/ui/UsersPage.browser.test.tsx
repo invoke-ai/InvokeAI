@@ -2,6 +2,7 @@ import type * as ApiModule from '@features/identity/data/api';
 import type * as SessionModule from '@features/identity/session';
 
 import { ChakraProvider } from '@chakra-ui/react';
+import { ApiError } from '@platform/transport/http';
 import { AppToaster, toaster } from '@platform/ui/toaster';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { system } from '@theme/system';
@@ -44,7 +45,7 @@ const directory = vi.hoisted(() => ({ loads: [] as (() => Promise<unknown>)[] })
 /** What the internal system account owns; a transfer moves all of it. */
 const systemWork = vi.hoisted(() => ({
   boards: 0,
-  fails: false,
+  fails: null as Error | null,
   projects: 0,
   reads: 0,
   transfers: 0,
@@ -59,8 +60,8 @@ vi.mock('@features/identity/data/api', async (importOriginal) => ({
   listUsers: () => (directory.loads.shift() ?? (() => Promise.resolve([admin])))(),
   transferSingleUserWork: () => {
     systemWork.transfers += 1;
-    if (systemWork.fails) {
-      return Promise.reject(new Error('Transfer refused'));
+    if (systemWork.fails !== null) {
+      return Promise.reject(systemWork.fails);
     }
     const moved = { boards: systemWork.boards, projects: systemWork.projects };
     systemWork.boards = systemWork.projects = 0;
@@ -82,7 +83,7 @@ let root: Root;
 
 beforeEach(() => {
   signedIn.user = admin;
-  Object.assign(systemWork, { boards: 0, fails: false, projects: 0, reads: 0, transfers: 0, wildcardsInUse: 0 });
+  Object.assign(systemWork, { boards: 0, fails: null, projects: 0, reads: 0, transfers: 0, wildcardsInUse: 0 });
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -166,7 +167,7 @@ describe('UsersPage', () => {
 
   it('closes the dialog without waiting for the rest of the app to reload', async () => {
     // A failed transfer keeps the banner, and with it the dialog, mounted.
-    Object.assign(systemWork, { fails: true, projects: 1 });
+    Object.assign(systemWork, { fails: new Error('Transfer refused'), projects: 1 });
     let otherLoads = 0;
     const Other = () => {
       // Its first load answers; a reload after the transfer never does.
@@ -202,7 +203,7 @@ describe('UsersPage', () => {
   });
 
   it('keeps the banner and reports the error when a transfer fails', async () => {
-    Object.assign(systemWork, { fails: true, projects: 1 });
+    Object.assign(systemWork, { fails: new Error('Transfer refused'), projects: 1 });
     await renderPage();
 
     const banner = page.getByRole('region', { name: 'users.singleUserWork.title' });
@@ -212,6 +213,21 @@ describe('UsersPage', () => {
     await expect.element(page.getByText('Transfer refused')).toBeVisible();
     await expect.element(page.getByText('users.singleUserWork.couldNotTransfer')).toBeVisible();
     await expect.element(banner).toBeVisible();
+  });
+
+  it('explains a refused transfer in the interface language, not the server text', async () => {
+    Object.assign(systemWork, {
+      fails: new ApiError('A job from single-user mode is still running', 409),
+      projects: 1,
+    });
+    await renderPage();
+
+    const banner = page.getByRole('region', { name: 'users.singleUserWork.title' });
+    await banner.getByRole('button', { name: 'users.singleUserWork.transfer' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'users.singleUserWork.transfer' }).click();
+
+    await expect.element(page.getByText('users.singleUserWork.conflict')).toBeVisible();
+    expect(host.textContent).not.toContain('still running');
   });
 
   it('shows no banner when nothing is waiting', async () => {

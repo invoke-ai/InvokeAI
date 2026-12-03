@@ -1,7 +1,7 @@
 import { Alert, List, Stack, Text } from '@chakra-ui/react';
 import { transferSingleUserWork, type SingleUserWorkTransfer } from '@features/identity/data/api';
 import { useIdentityNotify } from '@features/identity/ui/useIdentityNotify';
-import { getApiErrorMessage } from '@platform/transport/http';
+import { ApiError, getApiErrorMessage } from '@platform/transport/http';
 import { Button } from '@platform/ui/Button';
 import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
 import { Dialog } from '@platform/ui/Dialog';
@@ -44,7 +44,10 @@ export const SingleUserWorkBanner = () => {
     } catch (error) {
       notify.error(
         t('users.singleUserWork.couldNotTransfer'),
-        getApiErrorMessage(error, t('users.backendRejectedRequest'))
+        // 409: a job from single-user mode is running, or the work changed meanwhile.
+        error instanceof ApiError && error.status === 409
+          ? t('users.singleUserWork.conflict')
+          : getApiErrorMessage(error, t('users.backendRejectedRequest'))
       );
     }
     // Any list this account reads may have gained rows: projects, boards, gallery, wildcards, fonts, templates, queue.

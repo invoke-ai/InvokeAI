@@ -814,6 +814,7 @@
     "singleUserWork": {
       "confirmBody": "Move this work from the internal system account to your account:",
       "confirmTitle": "Transfer earlier work to you?",
+      "conflict": "Nothing was moved: a job from single-user mode is still running, or the work changed meanwhile. Try again when the queue is idle.",
       "couldNotTransfer": "Couldn't transfer earlier work",
       "description": "Work made in single-user mode belongs to the internal system account, which no one can sign in as. Transfer it to your account to use it.",
       "kinds": {
@@ -843,7 +844,7 @@
       "nothingLeft": "Nothing left to transfer",
       "notice": "Work from single-user mode belongs to the internal system account. You can transfer it to your account on the Users page.",
       "openUsers": "Open Users",
-      "returnLater": "To switch back to single-user mode later, first return it with invoke-usermod --return-to-single-user.",
+      "returnLater": "To switch back to single-user mode later, first return it with invoke-usermod --email <your email> --return-to-single-user.",
       "skipped": {
         "fonts_one": "{{count, number}} font stayed with the system account: you already have the same font file.",
         "fonts_other": "{{count, number}} fonts stayed with the system account: you already have the same font files.",
