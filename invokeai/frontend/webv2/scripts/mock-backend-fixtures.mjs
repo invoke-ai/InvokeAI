@@ -668,6 +668,14 @@ export const MODEL_SEED_SETS = Object.freeze({
       }),
     },
   ],
+  // Background removal: `birefnet` lists two models in the Remove background submenu, `birefnet-single` runs the one directly.
+  birefnet: [
+    { record: seedModel({ key: 'seed-birefnet-general', name: 'BiRefNet General', type: 'birefnet' }) },
+    { record: seedModel({ key: 'seed-birefnet-portrait', name: 'BiRefNet Portrait', type: 'birefnet' }) },
+  ],
+  'birefnet-single': [
+    { record: seedModel({ key: 'seed-birefnet-general', name: 'BiRefNet General', type: 'birefnet' }) },
+  ],
   'control-sdxl': [
     controlSeed('controlnet-depth-sdxl-1.0', 'sdxl', 'depth_anything_image_processor'),
     controlSeed('controlnet-zoe-depth-sdxl', 'sdxl', 'depth_anything_depth_estimation'),

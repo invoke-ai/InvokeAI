@@ -6354,6 +6354,20 @@
           "removed": "PBR maps removed from the queue",
           "removedMessage": "The queue item generating maps for {{name}} was removed from the queue."
         },
+        "removeBackground": {
+          "canceled": "Background removal canceled",
+          "canceledMessage": "The queue item removing the background of {{name}} was canceled.",
+          "completed": "Background removed",
+          "completedMessage": "The cut-out of {{name}} was added to the gallery.",
+          "failed": "Could not remove the background",
+          "hint": "Cut out the subject with soft edges",
+          "label": "Remove background",
+          "noModels": "Install a background removal model in the Model Manager first.",
+          "queued": "Removing background",
+          "queuedMessage": "The cut-out of {{name}} is queued.",
+          "removed": "Background removal removed from the queue",
+          "removedMessage": "The queue item removing the background of {{name}} was removed from the queue."
+        },
         "delete": {
           "failure_one": "Could not delete {{count}} item.",
           "failure_other": "Could not delete {{count}} items.",

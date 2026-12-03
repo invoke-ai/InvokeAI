@@ -799,6 +799,92 @@ describe('generate PBR maps', () => {
   });
 });
 
+describe('remove background', () => {
+  const image: GalleryImage = {
+    boardId: 'none',
+    height: 512,
+    imageCategory: 'general',
+    imageName: 'portrait.png',
+    imageUrl: '/full/portrait.png',
+    queuedAt: '2026-07-30T00:00:00.000Z',
+    sourceQueueItemId: 'backend-gallery',
+    starred: false,
+    thumbnailUrl: '/thumb/portrait.png',
+    width: 512,
+  };
+  const model = { base: 'any', hash: 'h', key: 'birefnet-1', name: 'BiRefNet General', type: 'birefnet' } as never;
+
+  it('queues one birefnet_remove_background graph ahead of the queue, then refreshes the gallery when it completes', async () => {
+    let resolve!: () => void;
+    const settled = new Promise<void>((res) => {
+      resolve = res;
+    });
+    mocks.getSnapshot.mockImplementation(() => {
+      const project = makeMockProject('project-1', { autoAddBoardId: 'board-cutouts' });
+
+      return { activeProject: project, projects: [project] };
+    });
+    mocks.submitUtilityGraph.mockResolvedValueOnce({ itemIds: [7], origin: 'utility:1', settled });
+
+    await act(async () => {
+      await actionsRef.current?.removeBackground(image, model);
+    });
+
+    expect(mocks.submitUtilityGraph).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        prepend: true,
+        signal: expect.any(AbortSignal),
+        graph: expect.objectContaining({
+          nodes: {
+            birefnet_remove_background: expect.objectContaining({
+              board: { board_id: 'board-cutouts' },
+              image: { image_name: 'portrait.png' },
+              is_intermediate: false,
+              model: expect.objectContaining({ key: 'birefnet-1', type: 'birefnet' }),
+              type: 'birefnet_remove_background',
+            }),
+          },
+        }),
+      })
+    );
+    expect(mocks.notificationsAdd).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ kind: 'success', title: 'widgets.gallery.itemActions.removeBackground.queued' })
+    );
+    expect(mocks.invalidateGallery).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolve();
+      await settled;
+    });
+
+    expect(mocks.invalidateGallery).toHaveBeenCalledTimes(1);
+    expect(mocks.notificationsAdd).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'success', title: 'widgets.gallery.itemActions.removeBackground.completed' })
+    );
+  });
+
+  it('reports a failed run without refreshing the gallery', async () => {
+    let reject!: (error: unknown) => void;
+    const settled = new Promise<void>((_res, rej) => {
+      reject = rej;
+    });
+    mocks.submitUtilityGraph.mockResolvedValueOnce({ itemIds: [8], origin: 'utility:2', settled });
+
+    await act(async () => {
+      await actionsRef.current?.removeBackground(image, model);
+    });
+    await act(async () => {
+      reject(new Error('model failed'));
+      await settled.catch(() => undefined);
+    });
+
+    expect(mocks.invalidateGallery).not.toHaveBeenCalled();
+    expect(mocks.notificationsAdd).toHaveBeenLastCalledWith(
+      expect.objectContaining({ kind: 'error', title: 'widgets.gallery.itemActions.removeBackground.failed' })
+    );
+  });
+});
+
 describe('video workflow loading', () => {
   const video = {
     boardId: 'none',

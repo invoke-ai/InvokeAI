@@ -134,6 +134,7 @@ const createActions = (deleteItems: ImageActions['deleteItems']): ImageActions =
   openItemInPreview: vi.fn(),
   openImageInPreview: vi.fn(),
   recallImageData: vi.fn(() => Promise.resolve()),
+  removeBackground: vi.fn(() => Promise.resolve()),
   loadVideoWorkflow: vi.fn(() => Promise.resolve()),
   recallVideoData: vi.fn(() => Promise.resolve()),
   selectForCompare: vi.fn(),
@@ -374,6 +375,104 @@ describe('ImageContextMenu PBR maps', () => {
     expect(actions.generatePbrMaps).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ imageName: 'texture.png' })
     );
+  });
+});
+
+describe('ImageContextMenu Remove background', () => {
+  const REMOVE = 'widgets.gallery.itemActions.removeBackground.label';
+  const birefnet = (key: string, name: string) => ({
+    base: 'any' as const,
+    file_size: 1,
+    format: 'checkpoint' as const,
+    hash: `${key}-hash`,
+    key,
+    name,
+    path: key,
+    source: key,
+    source_type: 'path' as const,
+    type: 'birefnet' as const,
+  });
+  const entries = () => document.querySelectorAll<HTMLElement>('[data-value^="remove-background"]');
+  const openMenu = async (
+    models: ReturnType<typeof birefnet>[],
+    status: ModelsSnapshot['status'] = 'loaded',
+    variant?: ImageContextMenuVariant
+  ) => {
+    setModelsSnapshotForTests({ models: models as ModelsSnapshot['models'], status });
+    const actions = createActions(vi.fn());
+    await renderItemMenu(
+      actions,
+      { itemRefs: [{ kind: 'image', name: 'portrait.png' }], items: [item('image', 'portrait.png')], x: 20, y: 20 },
+      undefined,
+      undefined,
+      variant
+    );
+
+    return actions;
+  };
+
+  afterEach(() => {
+    setModelsSnapshotForTests({ models: [], status: 'idle' });
+  });
+
+  it.each<[ImageContextMenuVariant | undefined]>([[undefined], ['housekeeping']])(
+    'runs the only installed model directly, once per menu (variant %s)',
+    async (variant) => {
+      const actions = await openMenu([birefnet('general', 'BiRefNet General')], 'loaded', variant);
+
+      expect(entries()).toHaveLength(1);
+      await interact(() => getMenuItem(REMOVE).click());
+
+      expect(actions.removeBackground).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ imageName: 'portrait.png' }),
+        expect.objectContaining({ key: 'general', type: 'birefnet' })
+      );
+    }
+  );
+
+  it('lists several models by name in a submenu', async () => {
+    const actions = await openMenu([birefnet('portrait', 'Portrait'), birefnet('general', 'General')]);
+
+    const triggers = Array.from(document.querySelectorAll('[role="menuitem"]')).filter(
+      (candidate) => candidate.textContent?.trim() === REMOVE
+    );
+    expect(triggers).toHaveLength(1);
+    await hoverItem(getMenuItem(REMOVE));
+    await settleUntil(() => document.querySelector('[data-value="remove-background-general"]') !== null, 'the submenu');
+    expect(Array.from(entries()).map((entry) => entry.textContent?.trim())).toEqual(['General', 'Portrait']);
+
+    await pickItem('Portrait');
+    expect(actions.removeBackground).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ imageName: 'portrait.png' }),
+      expect.objectContaining({ key: 'portrait' })
+    );
+  });
+
+  it.each([
+    ['loaded', 'widgets.gallery.itemActions.removeBackground.noModels'],
+    ['error', 'models.couldNotLoad'],
+    ['loading', 'models.loadingModels'],
+  ] as const)('is unavailable without a model while the library is %s', async (status, reason) => {
+    const actions = await openMenu([], status);
+
+    expect(getMenuItem(REMOVE).textContent).toContain(reason);
+    await interact(() => getMenuItem(REMOVE).click());
+    expect(actions.removeBackground).not.toHaveBeenCalled();
+  });
+
+  it('is left out for a video', async () => {
+    setModelsSnapshotForTests({
+      models: [birefnet('general', 'General')] as ModelsSnapshot['models'],
+      status: 'loaded',
+    });
+    await renderItemMenu(createActions(vi.fn()), {
+      itemRefs: [{ kind: 'video', name: 'clip.mp4' }],
+      items: [item('video', 'clip.mp4')],
+      x: 20,
+      y: 20,
+    });
+
+    expect(entries()).toHaveLength(0);
   });
 });
 

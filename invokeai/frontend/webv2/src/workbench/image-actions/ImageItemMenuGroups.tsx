@@ -1,5 +1,5 @@
 import type { GalleryImage, GalleryVideoItem } from '@features/gallery';
-import type { ModelsSnapshot } from '@features/models';
+import type { ModelConfig, ModelsSnapshot } from '@features/models';
 import type { SpandrelModelConfig } from '@features/upscale';
 import type { VideoConditioningRole } from '@features/video';
 import type { GalleryCanvasImportDestination } from '@workbench/canvas-operations/api';
@@ -21,6 +21,7 @@ import {
   AsteriskIcon,
   AudioLinesIcon,
   ClapperboardIcon,
+  EraserIcon,
   FileImageIcon,
   FilmIcon,
   ImageIcon,
@@ -200,6 +201,7 @@ const SingleImageHandOffItems = ({
         onSelect={handleEditOnCanvas}
       />
       <UpscaleSubMenu guided={guided} image={image} onSendToUpscale={handleSendToUpscale} />
+      <RemoveBackgroundMenuItem actions={actions} guided={guided} image={image} />
       <MenuActionItem
         hint={guided ? t('widgets.gallery.itemMenu.sendToVideoHint') : undefined}
         icon={ClapperboardIcon}
@@ -580,6 +582,105 @@ const selectInstalledUpscalers = (snapshot: ModelsSnapshot): SpandrelModelConfig
     .sort((a, b) => a.name.localeCompare(b.name));
 
 const selectModelsStatus = (snapshot: ModelsSnapshot): ModelsSnapshot['status'] => snapshot.status;
+
+const selectInstalledBackgroundRemovers = (snapshot: ModelsSnapshot): ModelConfig[] =>
+  snapshot.models.filter((model) => model.type === 'birefnet').sort((a, b) => a.name.localeCompare(b.name));
+
+const doNothing = () => {};
+
+/**
+ * Cuts the subject out of the image. One installed BiRefNet model runs directly, several are listed by name, and with
+ * none the entry says where to get one. Shown once per menu, so a menu holding the Continue group leaves it out elsewhere.
+ */
+export const RemoveBackgroundMenuItem = ({
+  actions,
+  guided = false,
+  image,
+}: {
+  actions: ImageActions;
+  guided?: boolean;
+  image: GalleryImage;
+}) => {
+  const { t } = useTranslation();
+  const models = useModelsSelector(selectInstalledBackgroundRemovers);
+  const modelsStatus = useModelsSelector(selectModelsStatus);
+  const hint = guided ? t('widgets.gallery.itemActions.removeBackground.hint') : undefined;
+  const label = t('widgets.gallery.itemActions.removeBackground.label');
+
+  useMountEffect(() => {
+    void ensureModelsLoaded();
+  });
+
+  if (models.length === 0) {
+    return (
+      <MenuActionItem
+        hint={hint}
+        icon={EraserIcon}
+        label={label}
+        unavailableReason={
+          modelsStatus === 'loaded'
+            ? t('widgets.gallery.itemActions.removeBackground.noModels')
+            : modelsStatus === 'error'
+              ? t('models.couldNotLoad')
+              : t('models.loadingModels')
+        }
+        value="remove-background"
+        onSelect={doNothing}
+      />
+    );
+  }
+
+  if (models.length === 1) {
+    return (
+      <RemoveBackgroundModelItem
+        actions={actions}
+        hint={hint}
+        icon={EraserIcon}
+        image={image}
+        label={label}
+        model={models[0]!}
+        value="remove-background"
+      />
+    );
+  }
+
+  return (
+    <ContextSubMenu hint={hint} icon={EraserIcon} label={label}>
+      {models.map((model) => (
+        <RemoveBackgroundModelItem
+          key={model.key}
+          actions={actions}
+          image={image}
+          label={model.name}
+          model={model}
+          value={`remove-background-${model.key}`}
+        />
+      ))}
+    </ContextSubMenu>
+  );
+};
+
+const RemoveBackgroundModelItem = ({
+  actions,
+  hint,
+  icon,
+  image,
+  label,
+  model,
+  value,
+}: {
+  actions: ImageActions;
+  hint?: string;
+  icon?: LucideIcon;
+  image: GalleryImage;
+  label: string;
+  model: ModelConfig;
+  value: string;
+}) => {
+  const handleSelect = useCallback(() => void actions.removeBackground(image, model), [actions, image, model]);
+
+  return <MenuActionItem hint={hint} icon={icon} label={label} value={value} onSelect={handleSelect} />;
+};
 
 /** The items below Send to Upscale upscale at once into the gallery, leaving the widget as it is. */
 const UpscaleSubMenu = ({
