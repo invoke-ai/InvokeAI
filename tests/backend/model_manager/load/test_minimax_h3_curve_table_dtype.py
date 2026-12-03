@@ -52,8 +52,8 @@ def test_a_bf16_head_loads_float32(tmp_path, source_key: str, module: str) -> No
     precision loss went unnoticed."""
     torch.manual_seed(0)
     sd = _tiny_remote_code_state_dict()
-    for suffix in ("weight", "bias"):
-        sd[f"{source_key}.{suffix}"] = sd[f"{source_key}.{suffix}"].to(torch.bfloat16)
+    for key in [k for k in sd if k.startswith((f"{source_key}.", "blocks.0."))]:
+        sd[key] = sd[key].to(torch.bfloat16)
     path = tmp_path / "minimax_h3_pruned.safetensors"
     save_file(sd, str(path))
 
@@ -64,3 +64,6 @@ def test_a_bf16_head_loads_float32(tmp_path, source_key: str, module: str) -> No
     assert head.bias.dtype == torch.float32
     torch.testing.assert_close(head.weight, sd[f"{source_key}.weight"].to(torch.float32), rtol=0, atol=0)
     # The block stack is not an island: it keeps the file's dtype.
+    # The block stack is not an island: it keeps the file's dtype.
+    assert model.transformer_blocks[0].norm1.weight.dtype == torch.bfloat16
+    assert model.transformer_blocks[0].attn.to_q.weight.dtype == torch.bfloat16
