@@ -391,33 +391,33 @@ describe('Generate widget value snapshots', () => {
 
   const SLOT_MODELS = {
     component: {
-      otherKind: { name: 'No base', type: 't5_encoder' },
+      rejected: { name: 'No base', type: 't5_encoder' },
       own: { base: 'any', name: 'T5', type: 't5_encoder' },
     },
     main: {
-      otherKind: { base: 'sdxl', name: 'A VAE', type: 'vae' },
+      rejected: { base: 'sdxl', name: 'A VAE', type: 'vae' },
       own: { base: 'sdxl', name: 'Main', type: 'main' },
     },
-    vae: { otherKind: { base: 'sdxl', name: 'A main', type: 'main' }, own: { base: 'sdxl', name: 'VAE', type: 'vae' } },
+    vae: { rejected: { base: 'sdxl', name: 'A main', type: 'main' }, own: { base: 'sdxl', name: 'VAE', type: 'vae' } },
   } as const;
 
   const slotPicks = COMPONENT_SLOTS.map(({ holds, setting }) => {
     const stored = { ...SLOT_MODELS[holds].own, key: 'picked' };
 
     return {
-      otherKind: { ...SLOT_MODELS[holds].otherKind, key: 'picked' },
+      rejected: { ...SLOT_MODELS[holds].rejected, key: 'picked' },
       setting,
       stored,
       withPick: { ...values, [setting]: stored } as GenerateWidgetValues,
     };
   });
 
-  it('keeps a persisted slot pick of its kind and drops one of another kind', () => {
-    for (const { otherKind, setting, stored } of slotPicks) {
+  it('keeps a persisted slot pick and drops a malformed one or, for a main or VAE slot, one of another kind', () => {
+    for (const { rejected, setting, stored } of slotPicks) {
       expect(normalizeGenerateSettings({ ...legacyStoredValues, [setting]: stored })?.[setting], setting).toEqual(
         stored
       );
-      expect(normalizeGenerateSettings({ ...legacyStoredValues, [setting]: otherKind })?.[setting], setting).toBeNull();
+      expect(normalizeGenerateSettings({ ...legacyStoredValues, [setting]: rejected })?.[setting], setting).toBeNull();
     }
   });
 
@@ -430,13 +430,13 @@ describe('Generate widget value snapshots', () => {
     }
   });
 
-  it("takes the catalog's record of every slot pick, unless that record is of another kind", () => {
-    for (const { otherKind, setting, stored, withPick } of slotPicks) {
+  it("takes the catalog's record of every slot pick, unless that record is malformed or, for a main or VAE slot, of another kind", () => {
+    for (const { rejected, setting, stored, withPick } of slotPicks) {
       const current = { ...stored, name: 'Current' };
 
       expect(syncGenerateWidgetValuesWithModels(withPick, [current])[setting], setting).toBe(current);
       expect(syncGenerateWidgetValuesWithModels(withPick, [{ ...stored }]), setting).toBe(withPick);
-      expect(syncGenerateWidgetValuesWithModels(withPick, [otherKind]), setting).toBe(withPick);
+      expect(syncGenerateWidgetValuesWithModels(withPick, [rejected]), setting).toBe(withPick);
     }
   });
 });

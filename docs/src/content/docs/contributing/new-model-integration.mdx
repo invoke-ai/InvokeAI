@@ -872,7 +872,7 @@ Paths below are relative to `invokeai/frontend/webv2/src/features/generation/cor
    - A **new** settings key is one row in `COMPONENT_SLOTS` (`src/features/generation/core/componentSlots.ts`). The `GenerateSettings` field, its default, persistence, cloning, catalog refresh, the policy context, the Components section's selection and recall all come from that row:
      - `setting`: the `GenerateSettings` key.
      - `label`: the English name issue text uses, as `widgets.generate.switchSubjects` words it.
-     - `holds`: `component`, `main` or `vae`, the kind of model the slot stores. It types the field, and a persisted or catalog model of another kind is not taken.
+     - `holds`: `component`, `main` or `vae`, the kind of model the slot stores. It types the field. A malformed persisted or catalog record is not taken, nor, for a `main` or `vae` slot, one of another kind.
      - `persistenceKey`: the slot's name in `default_settings.components` and in the generation record. Without one the Model Manager offers no default and recall reads nothing for it.
      - `recallKeys`: the record keys recall reads instead of `persistenceKey` (the component source, which each family records under its own name).
      - `dependsOn`: the slot it exists beside (the vision tower beside its encoder). Stored defaults drop it with that one, and recall keeps the panel's pick while it keeps the panel's parent.
