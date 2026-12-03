@@ -7,6 +7,7 @@ import type {
 import type { KeyboardEvent } from 'react';
 
 import { Box, createListCollection, Input, Text, VisuallyHidden } from '@chakra-ui/react';
+import { getModelPurpose, useModelsSelector } from '@features/models';
 import { ModelSelect } from '@features/models/react';
 import { isImeComposing } from '@platform/browser/imeComposition';
 import { Button } from '@platform/ui/Button';
@@ -131,6 +132,19 @@ export const getSamActionEligibility = (session: SamSessionSnapshot): SamActionE
   };
 };
 
+/** What the chosen model is for, from its description, so "BiRefNet" is never a bare name. */
+const BirefnetPurpose = ({ modelKey }: { modelKey: string | null }) => {
+  const description = useModelsSelector((snapshot) =>
+    modelKey ? (snapshot.modelsByKey.get(modelKey)?.description ?? null) : null
+  );
+  const purpose = getModelPurpose(description);
+  return purpose ? (
+    <Text color="fg.muted" fontSize="sm" mt="1">
+      {purpose}
+    </Text>
+  ) : null;
+};
+
 const PointCount = ({ children }: { children: string }) => (
   <Text as="span" fontVariantNumeric="tabular-nums">
     {children}
@@ -170,6 +184,11 @@ const SamInputSettings = ({ engine }: ToolFormProps) => {
         onValueChange={(inputType) => operations.updateSelectObjectSession({ inputType })}
       />
       {input.type === 'automatic' ? (
+        <Text color="fg.muted" fontSize="sm">
+          {t('widgets.layers.selectObject.automaticGuidance')}
+        </Text>
+      ) : null}
+      {input.type === 'automatic' ? (
         <PropertyControlRow label={t('widgets.layers.selectObject.birefnetModel')}>
           <Box gridColumn="2 / -1" minW="0">
             <ModelSelect
@@ -177,6 +196,7 @@ const SamInputSettings = ({ engine }: ToolFormProps) => {
               installAction
               invalid={!input.model}
               modelTypes={BIREFNET_MODEL_TYPES}
+              showPurpose
               placeholder={t('widgets.layers.selectObject.birefnetModel')}
               value={input.model?.key ?? null}
               onChange={(model) =>
@@ -188,6 +208,7 @@ const SamInputSettings = ({ engine }: ToolFormProps) => {
                 })
               }
             />
+            <BirefnetPurpose modelKey={input.model?.key ?? null} />
           </Box>
         </PropertyControlRow>
       ) : input.type === 'prompt' ? (

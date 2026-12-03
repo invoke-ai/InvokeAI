@@ -5649,12 +5649,13 @@
         "unsupported": "This layer content cannot be filtered."
       },
       "selectObject": {
+        "automaticGuidance": "Cuts out the main subject automatically, no points or prompt needed.",
         "automaticMode": "Automatic",
         "autoProcess": "Auto-update preview",
         "bbox": "Box",
         "bboxActive": "Set",
         "bboxInactive": "Drag on the canvas",
-        "birefnetModel": "BiRefNet",
+        "birefnetModel": "Model",
         "clearBox": "Clear box",
         "errorCommitFailed": "Select Object could not apply or save the result.",
         "errorDecode": "The object preview could not be decoded.",

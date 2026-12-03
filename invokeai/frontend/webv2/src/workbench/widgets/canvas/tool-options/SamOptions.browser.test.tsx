@@ -1,6 +1,7 @@
 import type { CanvasOperationCapability, SamSessionSnapshot } from '@workbench/canvas-operations/api';
 
 import { ChakraProvider } from '@chakra-ui/react';
+import { setModelsSnapshotForTests } from '@features/models/data/modelsStore';
 import { system } from '@theme/system';
 import { attachCanvasOperations } from '@workbench/canvas-operations/operationAccess';
 import { createOperationSection } from '@workbench/widgets/layers/panes/OperationSection';
@@ -206,13 +207,23 @@ describe('Select Object retry focus', () => {
     await expect.element(prompt).toHaveFocus();
   });
 
-  it('offers a model instead of Invert in automatic mode', async () => {
+  it('explains automatic mode, offers a model with its purpose instead of Invert', async () => {
+    const model = { base: 'any', hash: 'h', key: 'bg-1', name: 'BiRefNet General', type: 'birefnet' } as const;
+    setModelsSnapshotForTests({
+      error: null,
+      models: [{ ...model, description: 'Soft edges such as hair. 1024 px, Swin-L.' } as never],
+      status: 'loaded',
+    });
     const { set } = await renderFailedSession();
     await expect.element(page.getByText('Invert')).toBeVisible();
+    expect(page.getByText('Cuts out the main subject', { exact: false }).query()).toBeNull();
 
-    act(() => set({ input: { model: null, type: 'automatic' } }));
+    act(() => set({ input: { model, type: 'automatic' } }));
 
-    await expect.element(page.getByText('BiRefNet').first()).toBeVisible();
+    await expect.element(page.getByText('Cuts out the main subject', { exact: false })).toBeVisible();
+    await expect.element(page.getByText('Model', { exact: true })).toBeVisible();
+    await expect.element(page.getByText('Soft edges such as hair.')).toBeVisible();
+    expect(page.getByText('1024 px').query()).toBeNull();
     expect(page.getByText('Invert').query()).toBeNull();
   });
 });

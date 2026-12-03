@@ -19,6 +19,7 @@ import {
 } from '@chakra-ui/react';
 import { getModelBaseColorPalette, getModelBaseLabel, getModelBaseLongLabel } from '@features/models/core/baseIdentity';
 import { getModelPickerGroups, getQualifyingType, hasModelPickerCandidates } from '@features/models/core/library';
+import { getModelPurpose } from '@features/models/core/modelPurpose';
 import { getModelTypeLabel, getModelTypePluralLabel } from '@features/models/core/taxonomy';
 import { getModelImageUrl } from '@features/models/data/api';
 import { ensureModelsLoaded, useModelsSelector } from '@features/models/data/modelsStore';
@@ -117,6 +118,7 @@ export const ModelSelect = ({
   relatedTo = null,
   scopeLabel: scopeLabelOverride,
   showManagerButton = true,
+  showPurpose = false,
   size = 'md',
   value,
 }: {
@@ -156,6 +158,8 @@ export const ModelSelect = ({
   /** Plural noun for the offered models in empty/search copy; defaults to the model type's plural label. */
   scopeLabel?: string;
   showManagerButton?: boolean;
+  /** Lists each option's purpose (the first sentence of its description) under its name instead of the whole description. */
+  showPurpose?: boolean;
   size?: 'md' | 'lg' | 'xl';
   value: string | null;
 }) => {
@@ -288,6 +292,7 @@ export const ModelSelect = ({
     (model: ModelConfig, state: PickerOptionState) => (
       <ModelOptionContent
         enableDescription={enableModelDescriptions}
+        showPurpose={showPurpose}
         isRelated={relatedKeys.has(model.key)}
         relatedToName={relatedToName}
         model={model}
@@ -296,7 +301,7 @@ export const ModelSelect = ({
         type={effectiveType(model)}
       />
     ),
-    [effectiveType, enableModelDescriptions, hasMixedTypes, relatedKeys, relatedToName]
+    [effectiveType, enableModelDescriptions, hasMixedTypes, relatedKeys, relatedToName, showPurpose]
   );
 
   return (
@@ -608,11 +613,13 @@ const ModelOptionContent = ({
   isRelated,
   model,
   relatedToName,
+  showPurpose,
   showType,
   state,
   type,
 }: {
   enableDescription: boolean;
+  showPurpose: boolean;
   isRelated: boolean;
   model: ModelConfig;
   relatedToName: string | null;
@@ -624,6 +631,7 @@ const ModelOptionContent = ({
   const linkedLabel =
     relatedToName === null ? t('models.linkedModel') : t('models.linkedToModel', { name: relatedToName });
   const showDetail = !state.isCompact;
+  const purpose = showPurpose ? getModelPurpose(model.description) : '';
 
   return (
     <HStack gap="2" minW="0" textAlign="left" w="full">
@@ -655,9 +663,9 @@ const ModelOptionContent = ({
             </Badge>
           ) : null}
         </HStack>
-        {showDetail && enableDescription && model.description ? (
+        {showDetail && (showPurpose ? purpose : enableDescription && model.description) ? (
           <Text color="fg.subtle" fontSize="xs" lineClamp={2}>
-            {model.description}
+            {showPurpose ? purpose : model.description}
           </Text>
         ) : null}
       </Stack>
