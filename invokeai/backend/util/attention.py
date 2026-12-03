@@ -906,6 +906,9 @@ def _describe_bypass(pinned: SDPBackend, reason: tuple[Any, ...]) -> str:
 _DISPATCH_TORCH = "torch"
 _DISPATCH_FUSED = "fused"
 _DISPATCH_MATH = "math"
+# `native` hands every call to torch. `aiter_sage_hub` (diffusers 0.43) serves only bf16 calls with head dim 128, equal
+# q/k/v shapes, no mask, no causal flag and no GQA, and sends the rest to native SDPA, where torch decides.
+_DIFFUSERS_BACKENDS_FALLING_BACK_TO_TORCH = frozenset({"native", "aiter_sage_hub"})
 
 
 @lru_cache(maxsize=1)
@@ -922,8 +925,9 @@ def _diffusers_attention_dispatch() -> str:
 
     Diffusers models do not call `F.scaled_dot_product_attention` directly -- they go through
     `dispatch_attention_fn`, which honours the `DIFFUSERS_ATTN_BACKEND` environment variable and the
-    `attention_backend()` context manager. Only the default `native` backend hands the call to
-    torch; the others pin a specific kernel, and `_native_math` pins the materializing one. A
+    `attention_backend()` context manager. The default `native` backend, and `aiter_sage_hub` for
+    calls its kernel cannot serve, hand the call to torch; the others pin a specific kernel, and
+    `_native_math` pins the materializing one. A
     torch-level probe alone would report "fused" for a user who has forced math.
 
     Read live on every estimate, never cached: the active backend is mutable process state, and a
@@ -931,12 +935,12 @@ def _diffusers_attention_dispatch() -> str:
     lookup exists to catch. It is a dict lookup against an already-imported module, priced once per
     invocation.
 
-    Reading the process-wide backend also covers per-model overrides, which is why the estimate does
-    not need the model in hand (it is priced before the model is loaded). `set_attention_backend()`
-    stamps the choice onto the model's attention processors *and* calls
-    `_AttentionBackendRegistry.set_active_backend()` -- deliberately, "so that it propagates
-    gracefully throughout". `reset_attention_backend()` clears only the processors, leaving the
-    registry pinned, which errs towards over-reserving rather than under-reserving.
+    Only the process-wide backend is read: `sdpa_score_matrix_bytes` is never handed the model. A
+    per-model `ModelMixin.set_attention_backend()` is therefore not visible here, since diffusers 0.43
+    stamps that choice onto the model's attention processors only, no longer onto the registry.
+    InvokeAI never calls it (its `attention_backend` setting acts on `F.scaled_dot_product_attention`,
+    not on this dispatcher), so only third-party code that forces a materializing backend on one model,
+    or wraps one forward in `attention_backend()`, can under-reserve.
 
     Returns ``_DISPATCH_TORCH`` when torch decides, ``_DISPATCH_FUSED`` for a backend that never
     materializes the score matrix, or ``_DISPATCH_MATH`` when one is built -- including when we
@@ -954,12 +958,12 @@ def _diffusers_attention_dispatch() -> str:
         _warn_unknown_diffusers_dispatch()
         return _DISPATCH_MATH
 
-    if name == "native":
+    if name in _DIFFUSERS_BACKENDS_FALLING_BACK_TO_TORCH:
         return _DISPATCH_TORCH
     if "math" in name:
         return _DISPATCH_MATH
-    # Every other backend diffusers offers -- flash, sage, xformers, flex, aiter, the pinned
-    # `_native_*` kernels -- exists precisely to avoid materializing the score matrix.
+    # Every other backend diffusers offers -- flash, sage, xformers, flex, `aiter_fa2_hub`, the
+    # pinned `_native_*` kernels -- exists precisely to avoid materializing the score matrix.
     return _DISPATCH_FUSED
 
 
