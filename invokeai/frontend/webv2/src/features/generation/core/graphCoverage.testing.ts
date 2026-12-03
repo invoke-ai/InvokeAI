@@ -1,12 +1,7 @@
 /** Settings fixtures that satisfy every base's required components, shared by graph and recall coverage. */
 
-import type {
-  ComponentPolicyContext,
-  ComponentSlotPolicy,
-  GenerateComponentValueKey,
-  ReferenceVisionComponents,
-  SupportedGenerateBase,
-} from './baseGenerationPolicies';
+import type { ComponentSlotPolicy, ReferenceVisionComponents, SupportedGenerateBase } from './baseGenerationPolicies';
+import type { GenerateComponentValueKey } from './componentSlots';
 import type {
   ComponentModelConfig,
   ExternalImageGeneratorModelConfig,
@@ -22,7 +17,7 @@ import type {
 
 import {
   addReferenceImages,
-  GENERATE_COMPONENT_VALUE_KEYS,
+  getComponentPolicyContext,
   getComponentSectionPolicy,
   getDefaultGenerateSettings,
   getGenerationDimensions,
@@ -33,6 +28,7 @@ import {
   SUPPORTED_GENERATE_BASES,
 } from './baseGenerationPolicies';
 import { isVaeCompatibleWithGenerateModel } from './componentCompatibility';
+import { GENERATE_COMPONENT_VALUE_KEYS } from './componentSlots';
 import { getIsPidSupportedBase } from './pid';
 import { clampDimension, deriveAspectRatioId } from './settings';
 
@@ -131,22 +127,6 @@ export const candidatesForSlot = (slot: ComponentSlotPolicy): ModelIdentifierCon
   return candidates;
 };
 
-export const buildContext = (
-  model: MainModelConfig,
-  settings: GenerateSettings,
-  slots: readonly ComponentSlotPolicy[]
-): ComponentPolicyContext => {
-  // Derive keys from slots so new slots enter coverage automatically.
-  const keys = new Set<GenerateComponentValueKey>(slots.map((slot) => slot.key));
-  const selectedComponents = {} as ComponentPolicyContext['selectedComponents'];
-
-  for (const key of keys) {
-    selectedComponents[key] = settings[key] as never;
-  }
-
-  return { model, settings, selectedComponents };
-};
-
 /** Fill to a fixed point: selecting a component source can change required slots. */
 const satisfyRequiredComponents = (
   model: MainModelConfig,
@@ -157,7 +137,7 @@ const satisfyRequiredComponents = (
 
   for (let pass = 0; pass < 5; pass++) {
     const { slots } = getComponentSectionPolicy(model, settings);
-    const context = buildContext(model, settings, slots);
+    const context = getComponentPolicyContext(model, settings);
     let changed = false;
 
     for (const slot of slots) {
@@ -211,7 +191,8 @@ export const satisfiedSettingsFor = (base: SupportedGenerateBase, shape: ModelSh
   const slot = getComponentSectionPolicy(model, settings).slots.find(
     (candidate) => candidate.key === 'qwen3VLVisionTowerModel'
   );
-  const tower = slot && candidatesForSlot(slot).find((c) => slot.filter?.(c, buildContext(model, settings, [slot])));
+  const tower =
+    slot && candidatesForSlot(slot).find((c) => slot.filter?.(c, getComponentPolicyContext(model, settings)));
 
   return tower
     ? {
@@ -233,7 +214,7 @@ export const fullyFilledSettingsFor = (base: SupportedGenerateBase, shape: Model
 
   for (let pass = 0; pass < 5; pass++) {
     const { slots } = getComponentSectionPolicy(model, settings);
-    const context = buildContext(model, settings, slots);
+    const context = getComponentPolicyContext(model, settings);
     let changed = false;
 
     for (const slot of slots) {
@@ -285,7 +266,7 @@ export const tunedSettingsFor = (base: SupportedGenerateBase, shape: ModelShape)
   const upsamplerModel =
     upsamplerSlot &&
     candidatesForSlot(upsamplerSlot).find((c) =>
-      upsamplerSlot.filter?.(c, buildContext(model, upsamplerOn, [upsamplerSlot]))
+      upsamplerSlot.filter?.(c, getComponentPolicyContext(model, upsamplerOn))
     );
 
   return {
