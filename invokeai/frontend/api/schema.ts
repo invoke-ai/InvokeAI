@@ -45926,8 +45926,9 @@ export type components = {
          * Prompt Template
          * @description Applies a Style Preset template to positive and negative prompts.
          *
-         *     Select a Style Preset and provide positive/negative prompts. The node replaces
-         *     {prompt} placeholders in the template with your input prompts.
+         *     Select a Style Preset and provide positive/negative prompts. As in Generate, the first
+         *     {prompt} placeholder in the template is replaced with your input prompt, and a template
+         *     without one is added after your prompt.
          */
         PromptTemplateInvocation: {
             /**
@@ -45954,13 +45955,13 @@ export type components = {
             style_preset?: components["schemas"]["StylePresetField"] | null;
             /**
              * Positive Prompt
-             * @description The positive prompt to insert into the template's {prompt} placeholder
+             * @description The positive prompt to insert at the template's {prompt} placeholder, or before a template without one
              * @default
              */
             positive_prompt?: string;
             /**
              * Negative Prompt
-             * @description The negative prompt to insert into the template's {prompt} placeholder
+             * @description The negative prompt to insert at the template's {prompt} placeholder, or before a template without one
              * @default
              */
             negative_prompt?: string;
