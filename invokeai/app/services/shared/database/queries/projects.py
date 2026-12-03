@@ -241,7 +241,7 @@ def _utc(moment: datetime) -> datetime:
 
 
 def _stored_time_or_none(text: str) -> Optional[datetime]:
-    """The stored creation time, or None when the text cannot be read as one (it is not the writers' form)."""
+    """The stored creation time, or None when the text cannot be read as one (text the app did not write)."""
     try:
         return _utc(datetime.fromisoformat(text))
     except (ValueError, OverflowError):
