@@ -47,6 +47,7 @@ import {
   GaugeIcon,
   HazeIcon,
   ImageIcon,
+  ImageMinusIcon,
   ImagePlusIcon,
   LockIcon,
   LockOpenIcon,
@@ -108,6 +109,7 @@ export type LayerContextActionId =
   | 'extract-masked-area'
   | 'filter'
   | 'select-object'
+  | 'remove-background'
   | 'run-workflow'
   | 'use-as-control-layer'
   | 'intersect'
@@ -183,7 +185,7 @@ export interface LayerContextActionEffects {
   removeFromGroup(): void;
   openRename(): void;
   openRunWorkflow(): void;
-  startSelectObject(layerId: string): void;
+  startSelectObject(layerId: string, inputType?: 'automatic'): void;
   startFilter(layerId: string): void;
   transform(): void;
   fitToBbox(): void;
@@ -721,6 +723,18 @@ export const LAYER_CONTEXT_ACTION_DEFINITIONS: readonly LayerContextActionDefini
     isVisible: hasFilterableLayerContent,
     labelKey: 'widgets.layers.actions.selectObject',
     order: 41,
+    section: 'primary',
+    supportedLayerTypes: RASTER_AND_CONTROL,
+  },
+  {
+    defaultLabel: 'Remove background',
+    handler: ({ effects, layer }) => effects.startSelectObject(layer.id, 'automatic'),
+    icon: ImageMinusIcon,
+    id: 'remove-background',
+    isEnabled: hasMutablePixels,
+    isVisible: hasFilterableLayerContent,
+    labelKey: 'widgets.layers.actions.removeBackground',
+    order: 41.5,
     section: 'primary',
     supportedLayerTypes: RASTER_AND_CONTROL,
   },

@@ -1917,6 +1917,12 @@
                       "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
                     },
                     {
+                      "$ref": "#/components/schemas/BiRefNet_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BiRefNet_Checkpoint_Config"
+                    },
+                    {
                       "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
                     },
                     {
@@ -2525,6 +2531,12 @@
                       "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
                     },
                     {
+                      "$ref": "#/components/schemas/BiRefNet_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BiRefNet_Checkpoint_Config"
+                    },
+                    {
                       "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
                     },
                     {
@@ -3131,6 +3143,12 @@
                     },
                     {
                       "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BiRefNet_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BiRefNet_Checkpoint_Config"
                     },
                     {
                       "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
@@ -3783,6 +3801,12 @@
                     },
                     {
                       "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BiRefNet_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BiRefNet_Checkpoint_Config"
                     },
                     {
                       "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
@@ -4462,6 +4486,12 @@
                     },
                     {
                       "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BiRefNet_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BiRefNet_Checkpoint_Config"
                     },
                     {
                       "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
@@ -6016,6 +6046,12 @@
                     },
                     {
                       "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BiRefNet_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BiRefNet_Checkpoint_Config"
                     },
                     {
                       "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
@@ -22211,6 +22247,12 @@
             "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
           },
           {
+            "$ref": "#/components/schemas/BiRefNet_Diffusers_Config"
+          },
+          {
+            "$ref": "#/components/schemas/BiRefNet_Checkpoint_Config"
+          },
+          {
             "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
           },
           {
@@ -23295,6 +23337,492 @@
           "total"
         ],
         "title": "BatchStatus"
+      },
+      "BiRefNetOutput": {
+        "class": "output",
+        "description": "The image with its background made transparent, and the alpha channel as a mask",
+        "properties": {
+          "image": {
+            "$ref": "#/components/schemas/ImageField",
+            "description": "The output image",
+            "field_kind": "output",
+            "ui_hidden": false
+          },
+          "width": {
+            "description": "The width of the image in pixels",
+            "field_kind": "output",
+            "title": "Width",
+            "type": "integer",
+            "ui_hidden": false
+          },
+          "height": {
+            "description": "The height of the image in pixels",
+            "field_kind": "output",
+            "title": "Height",
+            "type": "integer",
+            "ui_hidden": false
+          },
+          "type": {
+            "const": "birefnet_remove_background_output",
+            "default": "birefnet_remove_background_output",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          },
+          "mask": {
+            "$ref": "#/components/schemas/ImageField",
+            "description": "The soft alpha channel of the output image, as a grayscale mask",
+            "field_kind": "output",
+            "ui_hidden": false
+          }
+        },
+        "required": ["output_meta", "image", "width", "height", "type", "mask", "type"],
+        "title": "BiRefNetOutput",
+        "type": "object"
+      },
+      "BiRefNetRemoveBackgroundInvocation": {
+        "category": "image",
+        "class": "invocation",
+        "classification": "stable",
+        "description": "Cut the foreground out of an image with a BiRefNet model: the output is the image with a soft alpha channel.",
+        "node_pack": "invokeai",
+        "properties": {
+          "board": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoardField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The board to save the image to",
+            "field_kind": "internal",
+            "input": "direct",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetadataField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional metadata to be saved with the image",
+            "field_kind": "internal",
+            "input": "connection",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The image to remove the background of",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "BiRefNet background removal model",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true,
+            "title": "BiRefNet Model",
+            "ui_model_type": ["birefnet"]
+          },
+          "resolution": {
+            "default": 0,
+            "description": "The side, in pixels, the image is resized to for the model, from 256 to 4096 in steps of 32. 0 takes the one the model was trained at (1024, or 2048 for the HR releases).",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": 0,
+            "orig_required": false,
+            "title": "Resolution",
+            "type": "integer"
+          },
+          "type": {
+            "const": "birefnet_remove_background",
+            "default": "birefnet_remove_background",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["image", "background", "mask", "segmentation", "birefnet"],
+        "title": "Remove Background (BiRefNet)",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/BiRefNetOutput"
+        }
+      },
+      "BiRefNet_Checkpoint_Config": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "A unique key for this model."
+          },
+          "hash": {
+            "type": "string",
+            "title": "Hash",
+            "description": "The hash of the model file(s)."
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "Path to the model on the filesystem. Relative paths are relative to the Invoke root directory."
+          },
+          "file_size": {
+            "type": "integer",
+            "title": "File Size",
+            "description": "The size of the model in bytes."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name of the model."
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "Model description"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "The original source of the model (path, URL or repo_id)."
+          },
+          "source_type": {
+            "$ref": "#/components/schemas/ModelSourceType",
+            "description": "The type of source"
+          },
+          "source_api_response": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Api Response",
+            "description": "The original API response from the source, as stringified JSON."
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url",
+            "description": "User-editable URL for the model (e.g. download page or model page)."
+          },
+          "source_urls": {
+            "items": {
+              "type": "string",
+              "pattern": "^https?://[^\\s/?#]+(?:[/?#][^\\s]*)?$"
+            },
+            "type": "array",
+            "title": "Source Urls",
+            "description": "Web pages about the model, set by starters and installs. Users edit source_url instead."
+          },
+          "cover_image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Image",
+            "description": "Url for image to preview model"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/ModelRole"
+            },
+            "type": "array",
+            "title": "Roles",
+            "description": "Other model types this model serves as, besides `type`. Derived from its files at identification; re-identify to refresh."
+          },
+          "base": {
+            "type": "string",
+            "const": "any",
+            "title": "Base",
+            "default": "any"
+          },
+          "type": {
+            "type": "string",
+            "const": "birefnet",
+            "title": "Type",
+            "default": "birefnet"
+          },
+          "resolution": {
+            "type": "integer",
+            "multipleOf": 32.0,
+            "maximum": 4096.0,
+            "minimum": 256.0,
+            "title": "Resolution",
+            "description": "The side, in pixels, the model is run at by default: the one it was trained at.",
+            "default": 1024
+          },
+          "config_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Config Path",
+            "description": "Path to the config for this model, if any."
+          },
+          "format": {
+            "type": "string",
+            "const": "checkpoint",
+            "title": "Format",
+            "default": "checkpoint"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "hash",
+          "path",
+          "file_size",
+          "name",
+          "description",
+          "source",
+          "source_type",
+          "source_api_response",
+          "source_url",
+          "source_urls",
+          "cover_image",
+          "roles",
+          "base",
+          "type",
+          "resolution",
+          "config_path",
+          "format"
+        ],
+        "title": "BiRefNet_Checkpoint_Config",
+        "description": "A single-file BiRefNet."
+      },
+      "BiRefNet_Diffusers_Config": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "A unique key for this model."
+          },
+          "hash": {
+            "type": "string",
+            "title": "Hash",
+            "description": "The hash of the model file(s)."
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "Path to the model on the filesystem. Relative paths are relative to the Invoke root directory."
+          },
+          "file_size": {
+            "type": "integer",
+            "title": "File Size",
+            "description": "The size of the model in bytes."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name of the model."
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "Model description"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "The original source of the model (path, URL or repo_id)."
+          },
+          "source_type": {
+            "$ref": "#/components/schemas/ModelSourceType",
+            "description": "The type of source"
+          },
+          "source_api_response": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Api Response",
+            "description": "The original API response from the source, as stringified JSON."
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url",
+            "description": "User-editable URL for the model (e.g. download page or model page)."
+          },
+          "source_urls": {
+            "items": {
+              "type": "string",
+              "pattern": "^https?://[^\\s/?#]+(?:[/?#][^\\s]*)?$"
+            },
+            "type": "array",
+            "title": "Source Urls",
+            "description": "Web pages about the model, set by starters and installs. Users edit source_url instead."
+          },
+          "cover_image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Image",
+            "description": "Url for image to preview model"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/ModelRole"
+            },
+            "type": "array",
+            "title": "Roles",
+            "description": "Other model types this model serves as, besides `type`. Derived from its files at identification; re-identify to refresh."
+          },
+          "base": {
+            "type": "string",
+            "const": "any",
+            "title": "Base",
+            "default": "any"
+          },
+          "type": {
+            "type": "string",
+            "const": "birefnet",
+            "title": "Type",
+            "default": "birefnet"
+          },
+          "resolution": {
+            "type": "integer",
+            "multipleOf": 32.0,
+            "maximum": 4096.0,
+            "minimum": 256.0,
+            "title": "Resolution",
+            "description": "The side, in pixels, the model is run at by default: the one it was trained at.",
+            "default": 1024
+          },
+          "format": {
+            "type": "string",
+            "const": "diffusers",
+            "title": "Format",
+            "default": "diffusers"
+          },
+          "repo_variant": {
+            "$ref": "#/components/schemas/ModelRepoVariant",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "hash",
+          "path",
+          "file_size",
+          "name",
+          "description",
+          "source",
+          "source_type",
+          "source_api_response",
+          "source_url",
+          "source_urls",
+          "cover_image",
+          "roles",
+          "base",
+          "type",
+          "resolution",
+          "format",
+          "repo_variant"
+        ],
+        "title": "BiRefNet_Diffusers_Config",
+        "description": "A BiRefNet Hugging Face folder."
       },
       "BlankImageInvocation": {
         "category": "image",
@@ -48690,6 +49218,9 @@
                   "$ref": "#/components/schemas/AtlasCloudImageGenerationInvocation"
                 },
                 {
+                  "$ref": "#/components/schemas/BiRefNetRemoveBackgroundInvocation"
+                },
+                {
                   "$ref": "#/components/schemas/BlankImageInvocation"
                 },
                 {
@@ -49849,6 +50380,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/AnimaModelLoaderOutput"
+                },
+                {
+                  "$ref": "#/components/schemas/BiRefNetOutput"
                 },
                 {
                   "$ref": "#/components/schemas/BooleanCollectionOutput"
@@ -59649,6 +60183,9 @@
                 "$ref": "#/components/schemas/AtlasCloudImageGenerationInvocation"
               },
               {
+                "$ref": "#/components/schemas/BiRefNetRemoveBackgroundInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/BlankImageInvocation"
               },
               {
@@ -60806,6 +61343,9 @@
                 "$ref": "#/components/schemas/AnimaModelLoaderOutput"
               },
               {
+                "$ref": "#/components/schemas/BiRefNetOutput"
+              },
+              {
                 "$ref": "#/components/schemas/BooleanCollectionOutput"
               },
               {
@@ -61400,6 +61940,9 @@
               },
               {
                 "$ref": "#/components/schemas/AtlasCloudImageGenerationInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/BiRefNetRemoveBackgroundInvocation"
               },
               {
                 "$ref": "#/components/schemas/BlankImageInvocation"
@@ -62628,6 +63171,9 @@
           "atlascloud_image_generation": {
             "$ref": "#/components/schemas/ImageCollectionOutput"
           },
+          "birefnet_remove_background": {
+            "$ref": "#/components/schemas/BiRefNetOutput"
+          },
           "blank_image": {
             "$ref": "#/components/schemas/ImageOutput"
           },
@@ -63738,6 +64284,7 @@
           "apply_mask_to_image",
           "apply_tensor_mask_to_image",
           "atlascloud_image_generation",
+          "birefnet_remove_background",
           "blank_image",
           "boolean",
           "boolean_collection",
@@ -64214,6 +64761,9 @@
               },
               {
                 "$ref": "#/components/schemas/AtlasCloudImageGenerationInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/BiRefNetRemoveBackgroundInvocation"
               },
               {
                 "$ref": "#/components/schemas/BlankImageInvocation"
@@ -65546,6 +66096,9 @@
               },
               {
                 "$ref": "#/components/schemas/AtlasCloudImageGenerationInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/BiRefNetRemoveBackgroundInvocation"
               },
               {
                 "$ref": "#/components/schemas/BlankImageInvocation"
@@ -99231,6 +99784,12 @@
                 "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
               },
               {
+                "$ref": "#/components/schemas/BiRefNet_Diffusers_Config"
+              },
+              {
+                "$ref": "#/components/schemas/BiRefNet_Checkpoint_Config"
+              },
+              {
                 "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
               },
               {
@@ -100085,6 +100644,12 @@
                     "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
                   },
                   {
+                    "$ref": "#/components/schemas/BiRefNet_Diffusers_Config"
+                  },
+                  {
+                    "$ref": "#/components/schemas/BiRefNet_Checkpoint_Config"
+                  },
+                  {
                     "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
                   },
                   {
@@ -100869,6 +101434,12 @@
                 "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
               },
               {
+                "$ref": "#/components/schemas/BiRefNet_Diffusers_Config"
+              },
+              {
+                "$ref": "#/components/schemas/BiRefNet_Checkpoint_Config"
+              },
+              {
                 "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
               },
               {
@@ -101462,6 +102033,12 @@
               },
               {
                 "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
+              },
+              {
+                "$ref": "#/components/schemas/BiRefNet_Diffusers_Config"
+              },
+              {
+                "$ref": "#/components/schemas/BiRefNet_Checkpoint_Config"
               },
               {
                 "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
@@ -102101,6 +102678,7 @@
           "pid_decoder",
           "ltx2_duration_head",
           "tiny_autoencoder",
+          "birefnet",
           "unknown"
         ],
         "title": "ModelType",
@@ -102653,6 +103231,12 @@
                 },
                 {
                   "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
+                },
+                {
+                  "$ref": "#/components/schemas/BiRefNet_Diffusers_Config"
+                },
+                {
+                  "$ref": "#/components/schemas/BiRefNet_Checkpoint_Config"
                 },
                 {
                   "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"

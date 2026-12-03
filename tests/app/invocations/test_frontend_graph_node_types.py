@@ -6,11 +6,14 @@ schema, so a node type or field that moves, is renamed, or loses its module impo
 suite sees that on its own: the frontend only knows the strings it emits, and the backend only knows
 the invocations it has.
 
-The contracts in between are `generateGraphNodeTypes.json`, `videoGraphNodeTypes.json` and
-`upscaleGraphNodeTypes.json`, written by `graphCoverage.test.ts`, `videoGraphCoverage.test.ts` and
-`upscaleGraphCoverage.test.ts` (regenerate with `vitest -u`). Each records every node type, every
-edge field, and every *literal* input value — the ones webv2 writes straight onto a node, with no
-edge to record them — that its compiler produces for every supported architecture. This module
+The contracts in between are `generateGraphNodeTypes.json`, `videoGraphNodeTypes.json`,
+`upscaleGraphNodeTypes.json` and `utilityGraphNodeTypes.json`, written by `graphCoverage.test.ts`,
+`videoGraphCoverage.test.ts`, `upscaleGraphCoverage.test.ts` and `utilityGraphCoverage.test.ts`
+(regenerate with `vitest -u`). Each records every node type, every edge field, and every *literal*
+input value — the ones webv2 writes straight onto a node, with no edge to record them — that its
+compiler produces for every supported architecture. The utility contract covers the graphs Canvas
+and the gallery run outside any panel (Select Object, control filters and detection, transform
+resampling, PBR maps) and indexes them by operation instead of architecture. This module
 checks all of them against the real registry.
 
 The literal values are checked against the field's own annotation, not merely against its name. That
@@ -30,12 +33,14 @@ from invokeai.app.invocations.baseinvocation import BaseInvocation, InvocationRe
 from invokeai.app.services.shared.graph import *  # noqa: F401 F403 -- imports all invocations, populating the registry
 from invokeai.app.services.shared.graph import are_connection_types_compatible
 
-_WEBV2 = Path(__file__).parents[3] / "invokeai" / "frontend" / "webv2" / "src" / "features"
+_WEBV2_SRC = Path(__file__).parents[3] / "invokeai" / "frontend" / "webv2" / "src"
+_WEBV2 = _WEBV2_SRC / "features"
 
 CONTRACT_PATHS = {
     "generate": _WEBV2 / "generation" / "core" / "__snapshots__" / "generateGraphNodeTypes.json",
     "video": _WEBV2 / "video" / "core" / "__snapshots__" / "videoGraphNodeTypes.json",
     "upscale": _WEBV2 / "upscale" / "core" / "__snapshots__" / "upscaleGraphNodeTypes.json",
+    "utility": _WEBV2_SRC / "workbench" / "__snapshots__" / "utilityGraphNodeTypes.json",
 }
 
 CONTRACTS: dict[str, dict[str, Any]] = {
@@ -100,18 +105,19 @@ def test_every_connection_the_panel_compiles_is_one_the_queue_will_accept(contra
     )
 
 
-# The number of architectures each panel supports. A contract that silently stopped being
-# regenerated would make every assertion below vacuous, so the count is pinned: a new architecture
-# updates this number and the fixture in the same commit.
-SUPPORTED_BASE_COUNTS = {"generate": 17, "video": 3, "upscale": 9}
+# The number of architectures each panel supports (for utility: operations, i.e. Select Object visual and
+# prompt, one per control filter, PBR maps, transform resampling). A contract that silently stopped
+# being regenerated would make every assertion below vacuous, so the count is pinned: a new
+# architecture updates this number and the fixture in the same commit.
+SUPPORTED_BASE_COUNTS = {"generate": 17, "video": 3, "upscale": 9, "utility": 23}
 
 # Floors separating "the fixture records literals" from "it records a fraction of them". Set just
 # under the current numbers (generate: 83 node types carrying 400 scalar values; video: 25 carrying
-# 142; upscale: 62 carrying 258) rather than far below them: a recording bug that dropped most of the
-# values while keeping the names would otherwise leave every annotation check below passing over a
-# short list. They are not per-architecture expectations, so removing an architecture means lowering
-# them deliberately.
-LITERAL_FLOORS = {"generate": (80, 385), "video": (23, 135), "upscale": (60, 245)}
+# 142; upscale: 62 carrying 258; utility: 31 carrying 155) rather than far below them: a recording
+# bug that dropped most of the values while keeping the names would otherwise leave every annotation
+# check below passing over a short list. They are not per-architecture expectations, so removing an
+# architecture means lowering them deliberately.
+LITERAL_FLOORS = {"generate": (80, 385), "video": (23, 135), "upscale": (60, 245), "utility": (29, 150)}
 
 
 @pytest.mark.parametrize("contract", sorted(CONTRACTS), ids=lambda contract: contract)

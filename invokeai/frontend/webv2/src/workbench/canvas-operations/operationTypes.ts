@@ -14,6 +14,8 @@ export type SamModel = 'segment-anything-2-large' | 'segment-anything-huge';
 export type SamPointLabel = 'include' | 'exclude';
 export type SamSessionErrorCode =
   | 'invalid'
+  /** Automatic mode has no BiRefNet model to run. */
+  | 'no-model'
   | 'not-ready'
   /** The layer's Clarity, Texture or Dehaze could not run on the source, so it was not used without them. */
   | 'adjustment-too-large'
@@ -36,11 +38,29 @@ export interface SamSessionError {
   code: SamSessionErrorCode;
   detail?: string;
 }
+/** A BiRefNet model as the graph's `ModelIdentifierField` carries it. */
+export interface BirefnetModelIdentifier {
+  base: string;
+  hash: string;
+  key: string;
+  name: string;
+  type: 'birefnet';
+}
+/** `automatic` removes the background with BiRefNet: no points or prompt, only a model. */
 export type SamInput =
+  | { type: 'automatic'; model: BirefnetModelIdentifier | null }
   | { type: 'prompt'; prompt: string }
   | { type: 'visual'; includePoints: readonly Vec2[]; excludePoints: readonly Vec2[]; bbox?: Rect | null };
 export type SamSessionInput =
   | SamVisualInput
+  | {
+      type: 'automatic';
+      model: BirefnetModelIdentifier | null;
+      prompt?: never;
+      includePoints?: never;
+      excludePoints?: never;
+      bbox?: never;
+    }
   | { type: 'prompt'; prompt: string; includePoints?: never; excludePoints?: never; bbox?: never };
 export interface SamSessionSnapshot {
   sourceRect: Rect;
