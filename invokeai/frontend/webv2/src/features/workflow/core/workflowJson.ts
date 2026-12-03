@@ -212,6 +212,70 @@ export interface ParsedWorkflow {
   warnings: string[];
 }
 
+const setOwnRecordValue = <T>(record: Record<string, T>, key: string, value: T): void => {
+  Object.defineProperty(record, key, { configurable: true, enumerable: true, value, writable: true });
+};
+
+interface FormTreeRepairs {
+  cycles: number;
+  duplicates: number;
+}
+
+const normalizeFormTree = (form: WorkflowForm): FormTreeRepairs => {
+  const repairs: FormTreeRepairs = { cycles: 0, duplicates: 0 };
+  const getElement = (id: string) => (Object.hasOwn(form.elements, id) ? form.elements[id] : undefined);
+  const claimed = new Set<string>([form.rootElementId]);
+  const root = getElement(form.rootElementId);
+  if (root && root.parentId !== undefined) {
+    delete root.parentId;
+  }
+
+  const walk = (elementId: string, ancestors: Set<string>) => {
+    const element = getElement(elementId);
+    if (!isFormContainerElement(element)) {
+      return;
+    }
+    ancestors.add(elementId);
+    const nextChildren: string[] = [];
+    for (const childId of element.data.children) {
+      if (ancestors.has(childId)) {
+        repairs.cycles += 1;
+        continue;
+      }
+      if (claimed.has(childId)) {
+        repairs.duplicates += 1;
+        continue;
+      }
+      nextChildren.push(childId);
+      const child = getElement(childId);
+      if (child) {
+        claimed.add(childId);
+        child.parentId = elementId;
+        walk(childId, ancestors);
+      }
+    }
+    if (nextChildren.length !== element.data.children.length) {
+      element.data.children = nextChildren;
+    }
+    ancestors.delete(elementId);
+  };
+
+  walk(form.rootElementId, new Set());
+
+  // Unreachable subtrees keep their authored shape: walk them from their own roots first, then break orphan-only cycles.
+  const referenced = new Set(
+    Object.values(form.elements).flatMap((element) => (isFormContainerElement(element) ? element.data.children : []))
+  );
+  const unclaimed = Object.keys(form.elements).filter((id) => !claimed.has(id));
+  for (const elementId of [...unclaimed.filter((id) => !referenced.has(id)), ...unclaimed]) {
+    if (!claimed.has(elementId)) {
+      claimed.add(elementId);
+      walk(elementId, new Set());
+    }
+  }
+  return repairs;
+};
+
 const parseForm = (
   rawForm: z.infer<typeof zWorkflowJson>['form'],
   exposedFields: Array<z.infer<typeof zFieldIdentifier>>,
@@ -227,13 +291,13 @@ const parseForm = (
       const parsed = zFormElement.safeParse(rawElement);
 
       if (parsed.success) {
-        elements[id] = parsed.data as WorkflowFormElement;
+        setOwnRecordValue(elements, id, parsed.data as WorkflowFormElement);
       } else {
         warnings.push(`Skipped an unrecognized form element (${id}).`);
       }
     }
 
-    const root = elements[rawForm.rootElementId];
+    const root = Object.hasOwn(elements, rawForm.rootElementId) ? elements[rawForm.rootElementId] : undefined;
 
     if (root?.type === 'container') {
       form = { elements, rootElementId: rawForm.rootElementId };
@@ -261,6 +325,14 @@ const parseForm = (
         root.data.children.push(element.id);
       }
     }
+  }
+
+  const repairs = normalizeFormTree(form);
+  if (repairs.cycles > 0) {
+    warnings.push('Removed a cyclic reference in the workflow form.');
+  }
+  if (repairs.duplicates > 0) {
+    warnings.push('Removed a duplicate reference in the workflow form.');
   }
 
   for (const element of Object.values(form.elements)) {

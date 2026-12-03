@@ -56,10 +56,48 @@ const numericTemplate: InvocationTemplate = {
   version: '1.0.0',
 };
 
+const denoiseHiDiffusionTemplate: InvocationTemplate = {
+  ...numericTemplate,
+  inputs: {
+    hidiffusion: {
+      ...numericInput('hidiffusion', 'HiDiffusion', 0),
+      default: false,
+      type: { batch: false, cardinality: 'SINGLE', name: 'BooleanField' },
+    },
+    hidiffusion_auto_ratios: {
+      ...numericInput('hidiffusion_auto_ratios', 'Auto Ratios', 0),
+      default: false,
+      type: { batch: false, cardinality: 'SINGLE', name: 'BooleanField' },
+    },
+    hidiffusion_raunet: {
+      ...numericInput('hidiffusion_raunet', 'RAUNet', 0),
+      default: true,
+      type: { batch: false, cardinality: 'SINGLE', name: 'BooleanField' },
+    },
+    hidiffusion_t1_ratio: {
+      ...numericInput('hidiffusion_t1_ratio', 'T1 ratio', 0.4),
+      maximum: 1,
+      minimum: 0,
+      type: { batch: false, cardinality: 'SINGLE', name: 'FloatField' },
+    },
+    hidiffusion_t2_ratio: {
+      ...numericInput('hidiffusion_t2_ratio', 'T2 ratio', 0.2),
+      maximum: 1,
+      minimum: 0,
+      type: { batch: false, cardinality: 'SINGLE', name: 'FloatField' },
+    },
+  },
+  title: 'Denoise Latents',
+  type: 'denoise_latents',
+};
+
 const TEMPLATES_SNAPSHOT = {
   error: null,
   status: 'loaded' as const,
-  templates: { [numericTemplate.type]: numericTemplate },
+  templates: {
+    [denoiseHiDiffusionTemplate.type]: denoiseHiDiffusionTemplate,
+    [numericTemplate.type]: numericTemplate,
+  },
 };
 
 vi.mock('@features/workflow/react', async (importOriginal) => ({
@@ -696,5 +734,193 @@ describe('native workflow-form accordion', () => {
     expect(titleInput).not.toBeNull();
     await act(() => userEvent.type(titleInput, 'Advanced settings'));
     expect(viewHost.textContent).toContain('Advanced settings');
+  });
+
+  it('flags a folded section with a HiDiffusion T2 > T1 ratio order issue', async () => {
+    const node = buildInvocationNode(denoiseHiDiffusionTemplate, { x: 0, y: 0 });
+    node.id = 'denoise';
+    node.data.inputs.hidiffusion = { label: '', name: 'hidiffusion', value: true };
+    node.data.inputs.hidiffusion_auto_ratios = { label: '', name: 'hidiffusion_auto_ratios', value: false };
+    node.data.inputs.hidiffusion_raunet = { label: '', name: 'hidiffusion_raunet', value: true };
+    node.data.inputs.hidiffusion_t1_ratio = { label: '', name: 'hidiffusion_t1_ratio', value: 0.2 };
+    node.data.inputs.hidiffusion_t2_ratio = { label: '', name: 'hidiffusion_t2_ratio', value: 0.8 };
+    const hiDiffGraph: ProjectGraphState = {
+      ...createProjectGraph('hidiffusion-section'),
+      form: {
+        elements: {
+          root: { data: { children: ['sec'], layout: 'column' }, id: 'root', type: 'container' },
+          sec: {
+            data: { children: ['ratio'], content: 'HiDiffusion' },
+            id: 'sec',
+            parentId: 'root',
+            type: 'collapsible',
+          },
+          ratio: {
+            data: {
+              fieldIdentifier: { fieldName: 'hidiffusion_t2_ratio', nodeId: 'denoise' },
+              showDescription: false,
+              showShuffle: false,
+            },
+            id: 'ratio',
+            parentId: 'sec',
+            type: 'node-field',
+          },
+        },
+        rootElementId: 'root',
+      },
+      nodes: [node],
+    };
+    snapshot = {
+      ...snapshot,
+      projectGraph: hiDiffGraph,
+      workflowValues: { formSectionsOpen: { [hiDiffGraph.id]: { sec: false } } },
+    };
+
+    await renderForm(hiDiffGraph);
+    await expect.element(page.getByText('Needs attention')).toBeVisible();
+  });
+
+  it('navigates and toggles section triggers with arrow, Home, and End keys', async () => {
+    await renderForm();
+    const inputLocator = page.getByRole('button', { name: /Input section/ });
+    const input = inputLocator.element() as HTMLButtonElement;
+    const output = page.getByRole('button', { name: 'Output section' }).element() as HTMLButtonElement;
+    const finalSection = page.getByRole('button', { name: 'Final section' }).element() as HTMLButtonElement;
+
+    input.focus();
+    await act(() => userEvent.keyboard('{ArrowDown}'));
+    expect(document.activeElement).toBe(output);
+
+    await act(() => userEvent.keyboard('{ArrowUp}'));
+    expect(document.activeElement).toBe(input);
+
+    await act(() => userEvent.keyboard('{End}'));
+    expect(document.activeElement).toBe(finalSection);
+
+    await act(() => userEvent.keyboard('{Home}'));
+    expect(document.activeElement).toBe(input);
+
+    await act(() => userEvent.keyboard('{ArrowLeft}'));
+    await expect.element(inputLocator).toHaveAttribute('aria-expanded', 'false');
+
+    await act(() => userEvent.keyboard('{ArrowRight}'));
+    await expect.element(inputLocator).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('avoids double hairlines after a closed single-item-row section and before a divider', async () => {
+    const hairlineGraph: ProjectGraphState = {
+      ...createProjectGraph('hairline-section'),
+      form: {
+        elements: {
+          root: {
+            data: { children: ['rowWrap', 'afterHeading', 'beforeDivider', 'div'], layout: 'column' },
+            id: 'root',
+            type: 'container',
+          },
+          rowWrap: {
+            data: { children: ['wrappedSec'], layout: 'row' },
+            id: 'rowWrap',
+            parentId: 'root',
+            type: 'container',
+          },
+          wrappedSec: {
+            data: { children: ['t1'], content: 'Wrapped' },
+            id: 'wrappedSec',
+            parentId: 'rowWrap',
+            type: 'collapsible',
+          },
+          t1: { data: { content: 'Inside wrapped' }, id: 't1', parentId: 'wrappedSec', type: 'text' },
+          afterHeading: {
+            data: { content: 'Following heading' },
+            id: 'afterHeading',
+            parentId: 'root',
+            type: 'heading',
+          },
+          beforeDivider: {
+            data: { children: ['t2'], content: 'Before divider' },
+            id: 'beforeDivider',
+            parentId: 'root',
+            type: 'collapsible',
+          },
+          t2: { data: { content: 'Inside divider section' }, id: 't2', parentId: 'beforeDivider', type: 'text' },
+          div: { id: 'div', parentId: 'root', type: 'divider' },
+        },
+        rootElementId: 'root',
+      },
+    };
+    snapshot = {
+      ...snapshot,
+      projectGraph: hairlineGraph,
+      workflowValues: { formSectionsOpen: { [hairlineGraph.id]: { beforeDivider: false, wrappedSec: false } } },
+    };
+
+    await renderForm(hairlineGraph);
+    const headingEl = page.getByText('Following heading').element();
+    expect(getComputedStyle(headingEl).borderTopWidth).toBe('0px');
+
+    const beforeDividerRoot = page
+      .getByRole('button', { name: 'Before divider' })
+      .element()
+      .closest('.workflow-form-section')!;
+    expect(getComputedStyle(beforeDividerRoot).borderBottomWidth).toBe('0px');
+  });
+
+  it('skips nested section triggers immediately when folding an outer section via ArrowLeft then ArrowDown', async () => {
+    const nestedGraph: ProjectGraphState = {
+      ...createProjectGraph('nested-keyboard-section'),
+      form: {
+        elements: {
+          root: { data: { children: ['outer', 'next'], layout: 'column' }, id: 'root', type: 'container' },
+          outer: {
+            data: { children: ['inner'], content: 'Outer section' },
+            id: 'outer',
+            parentId: 'root',
+            type: 'collapsible',
+          },
+          inner: {
+            data: { children: ['t1'], content: 'Inner section' },
+            id: 'inner',
+            parentId: 'outer',
+            type: 'collapsible',
+          },
+          t1: { data: { content: 'Inner text' }, id: 't1', parentId: 'inner', type: 'text' },
+          next: {
+            data: { children: ['t2'], content: 'Next section' },
+            id: 'next',
+            parentId: 'root',
+            type: 'collapsible',
+          },
+          t2: { data: { content: 'Next text' }, id: 't2', parentId: 'next', type: 'text' },
+        },
+        rootElementId: 'root',
+      },
+    };
+    snapshot = { ...snapshot, projectGraph: nestedGraph, workflowValues: {} };
+
+    await renderForm(nestedGraph);
+    const outerTrigger = page.getByRole('button', { name: 'Outer section' }).element() as HTMLButtonElement;
+    const nextTrigger = page.getByRole('button', { name: 'Next section' }).element() as HTMLButtonElement;
+
+    outerTrigger.focus();
+    await act(() => userEvent.keyboard('{ArrowLeft}{ArrowDown}'));
+    expect(document.activeElement).toBe(nextTrigger);
+  });
+
+  it('falls back to the default section name when a collapsible title contains only whitespace', async () => {
+    const wsGraph: ProjectGraphState = {
+      ...createProjectGraph('whitespace-title'),
+      form: {
+        elements: {
+          root: { data: { children: ['ws'], layout: 'column' }, id: 'root', type: 'container' },
+          ws: { data: { children: ['t1'], content: '   ' }, id: 'ws', parentId: 'root', type: 'collapsible' },
+          t1: { data: { content: 'Body' }, id: 't1', parentId: 'ws', type: 'text' },
+        },
+        rootElementId: 'root',
+      },
+    };
+    snapshot = { ...snapshot, projectGraph: wsGraph, workflowValues: {} };
+
+    await renderForm(wsGraph);
+    await expect.element(page.getByRole('button', { name: 'Section' })).toBeVisible();
   });
 });

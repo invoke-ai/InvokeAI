@@ -47,39 +47,22 @@ from invokeai.backend.model_manager.util.llamacpp_keys import (
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
     QKV_SPLIT_SIDECHANNEL_SUFFIXES,
-    Fp8ScaledLayer,
-    attach_fp8_scales,
-    cast_state_dict,
-    dequantize_fp8_scaled,
-    extract_comfy_quant_hints,
-    extract_fp8_scaled_layers,
     full_precision_hints_respected,
     load_safetensors_checkpoint,
     parse_quantization_metadata,
     read_safetensors_metadata,
     reject_quantized_side_channel,
-    split_fp8_scaled_layers,
     split_qkv_sidechannel,
     strip_layer_path_prefix,
-    warn_on_unattached_scales,
 )
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader
-from invokeai.backend.quantization.int8_convrot import (
-    drop_unconsumed_quantization_sidecars,
-    extract_int8_convrot_markers,
-    install_int8_convrot_layers,
-    reject_unmarked_int8_weights,
-)
-from invokeai.backend.quantization.load_plan import reserve_for_load
 from invokeai.backend.quantization.nvfp4 import (
     NVFP4Payload,
-    install_nvfp4_layers,
-    pop_nvfp4_layers,
-    predict_nvfp4_install_size,
     split_nvfp4_rows,
 )
 from invokeai.backend.quantization.sdnq.detection import is_sdnq_folder
 from invokeai.backend.quantization.sdnq.loaders import raise_on_incomplete_sdnq_load, sdnq_sd_loader
+from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
 from invokeai.backend.qwen3.qwen3_tokenizer import load_bundled_qwen3_tokenizer
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras
@@ -124,6 +107,51 @@ def _remap_nvfp4_payloads(payloads: dict[str, NVFP4Payload]) -> dict[str, NVFP4P
         targets = path_map.get(name, [name])
         remapped.update(zip(targets, split_nvfp4_rows(name, payload, len(targets)), strict=True))
     return remapped
+
+
+# The ZImageTransformer2DModel's own keys. Merged checkpoints (e.g. LoRA-baked models) may bundle text encoder
+# weights (text_encoders.*) beside them; those are dropped before the scales are read, so a bundled encoder's scale
+# keys are not recovered as transformer layers that resolve to nothing.
+_Z_IMAGE_PREFIXES = (
+    "all_x_embedder.",
+    "all_final_layer.",
+    "layers.",
+    "noise_refiner.",
+    "context_refiner.",
+    "t_embedder.",
+    "cap_embedder.",
+    "rope_embedder.",
+)
+_Z_IMAGE_EXACT = frozenset({"x_pad_token", "cap_pad_token"})
+
+
+def _z_image_conversion() -> KeyConversion:
+    """The native layout's conversion (when the file is native), then the drop of non-transformer keys.
+
+    The native layout has keys like ``x_embedder.weight`` instead of ``all_x_embedder.2-1.weight``. The converter
+    carries the side channel through the fused-QKV split itself; header entries and nvfp4 payloads are re-keyed by
+    probing it, since they name checkpoint paths.
+    """
+    native = False
+
+    def state_dict(sd: dict[str, Any]) -> dict[str, Any]:
+        nonlocal native
+        native = any(k.startswith("x_embedder.") for k in sd.keys() if isinstance(k, str))
+        converted = _convert_z_image_gguf_to_diffusers(sd) if native else sd
+        return {k: v for k, v in converted.items() if k.startswith(_Z_IMAGE_PREFIXES) or k in _Z_IMAGE_EXACT}
+
+    def layers(entries: Any) -> dict[str, Any]:
+        if not native:
+            return dict(entries)
+        path_map = _remap_z_image_layer_paths(entries.keys())
+        return {target: hints for name, hints in entries.items() for target in path_map.get(name, [name])}
+
+    def payloads(popped: dict[str, NVFP4Payload]) -> dict[str, NVFP4Payload]:
+        remapped = _remap_nvfp4_payloads(popped) if native else popped
+        # A bundled encoder's nvfp4 layers go the same way as its dense keys.
+        return {path: payload for path, payload in remapped.items() if path.startswith(_Z_IMAGE_PREFIXES)}
+
+    return KeyConversion(state_dict=state_dict, layers=layers, payloads=payloads)
 
 
 def _pad_token_row(key: str, value: torch.Tensor) -> torch.Tensor:
@@ -506,34 +534,25 @@ class ZImageCheckpointModel(ModelLoader):
         sd = CheckpointPrefix.detect(sd).strip(sd)
 
         # Use the same dtype snapshot that selected the shared-weight cache key.
-        _keep, model_dtype = self._storage_format(config, SubModelType.Transformer)
+        keep_fp8, model_dtype = self._storage_format(config, SubModelType.Transformer)
 
-        # Per-layer hints from the safetensors header and/or the per-tensor `.comfy_quant` markers:
-        # `full_precision_matrix_mult` for scaled fp8, and for nvfp4 the evidence that a layer follows
-        # ComfyUI's conventions. The header names layers in the checkpoint's own scheme, so it is remapped
-        # below; the markers ride along through the key conversion instead. The names in the header still
-        # carry the checkpoint prefix stripped off `sd` above.
+        # Per-layer hints from the safetensors header: `full_precision_matrix_mult` for scaled fp8, and for nvfp4
+        # the evidence that a layer follows ComfyUI's conventions. Named in the checkpoint's own scheme, prefix
+        # stripped like `sd` above.
         header_hints = strip_layer_path_prefix(
             parse_quantization_metadata(read_safetensors_metadata(model_path, self._logger))
         )
-
-        # Out of the state dict before anything below reads the quantization side channel: the scaled-fp8
-        # extraction pops every `weight_scale` and drops the ones whose weight is not float8, nvfp4's block
-        # scales included, and the casts would widen the packed payload.
-        nvfp4_payloads = pop_nvfp4_layers(sd, header_layers=header_hints)
-
-        # Check if the state dict is in original format (not diffusers format)
-        # Original format has keys like "x_embedder.weight" instead of "all_x_embedder.2-1.weight"
-        needs_conversion = any(k.startswith("x_embedder.") for k in sd.keys() if isinstance(k, str))
-
-        if needs_conversion:
-            # Convert from original format to diffusers format
-            sd = _convert_z_image_gguf_to_diffusers(sd)
-            path_map = _remap_z_image_layer_paths(header_hints.keys())
-            header_hints = {
-                target: hints for name, hints in header_hints.items() for target in path_map.get(name, [name])
-            }
-            nvfp4_payloads = _remap_nvfp4_payloads(nvfp4_payloads)
+        checkpoint = SingleFileCheckpoint.recover(
+            sd,
+            what="Z-Image",
+            header_layers=header_hints,
+            int8_in_header=False,
+            int8=True,
+            accept_int4=False,
+            nvfp4=True,
+            scaled_fp8=True,
+            convert=_z_image_conversion(),
+        )
 
         # Create an empty model with the default Z-Image config
         # Z-Image-Turbo uses these default parameters from diffusers
@@ -556,28 +575,6 @@ class ZImageCheckpointModel(ModelLoader):
                 axes_lens=[1024, 512, 512],
             )
 
-        # Filter out keys that don't belong to the ZImageTransformer2DModel.
-        # Merged checkpoints (e.g. LoRA-baked models) may bundle text encoder weights
-        # (text_encoders.*) or other non-transformer keys alongside the transformer weights.
-        # This runs *before* the scales are extracted so a bundled encoder's own scale keys are
-        # dropped here rather than being recovered as transformer layers that resolve to nothing.
-        valid_prefixes = (
-            "all_x_embedder.",
-            "all_final_layer.",
-            "layers.",
-            "noise_refiner.",
-            "context_refiner.",
-            "t_embedder.",
-            "cap_embedder.",
-            "rope_embedder.",
-        )
-        valid_exact = {"x_pad_token", "cap_pad_token"}
-        keys_to_remove = [k for k in sd.keys() if not (k.startswith(valid_prefixes) or k in valid_exact)]
-        for k in keys_to_remove:
-            del sd[k]
-        # A bundled encoder's nvfp4 layers go the same way.
-        nvfp4_payloads = {path: payload for path, payload in nvfp4_payloads.items() if path.startswith(valid_prefixes)}
-
         # Honor the model's own precision-sensitive list on every path below. Z-Image declares
         # ["t_embedder", "cap_embedder"] because `ZImageTimestepEmbedder.forward` reads
         # `self.mlp[0].weight.dtype` to pick the dtype it casts its activations to, and a quantized
@@ -585,115 +582,29 @@ class ZImageCheckpointModel(ModelLoader):
         # activations fp8 and the forward dies in `x.abs()`; an `Int8ConvrotLinear` or `NVFP4Linear`
         # reports an integer dtype, the forward falls through to a `compute_dtype` attribute these
         # modules do not have, and the timestep branch silently runs in float32 into a bf16 model.
-        skip_patterns = _model_declared_skip_patterns(model)
-        # What the nvfp4 layers will occupy, packed or decoded. Both branches reserve it together with the
-        # rest of the state dict: a reservation makes that much room, it does not add to an earlier one.
-        nvfp4_bytes = predict_nvfp4_install_size(model, nvfp4_payloads, model_dtype, skip_patterns)
+        installed = checkpoint.install(
+            model,
+            model_dtype,
+            keep_fp8=keep_fp8,
+            reserve=self._ram_cache.make_room,
+            load=lambda state_dict: load_state_dict_ignoring_extras(
+                model, state_dict, source="Z-Image transformer checkpoint", assign=True
+            ),
+            logger=self._logger,
+            skip_patterns=_model_declared_skip_patterns(model),
+        )
 
-        # Two ComfyUI side-channel formats reach this loader, and a checkpoint carries one or the
-        # other: `comfy_quant` names its format per layer, and `int8_tensorwise` never appears in a
-        # file that also ships fp8 weight scales. Deciding once, up front, keeps the two casts from
-        # having to understand each other -- `cast_unquantized` treats int8 payloads as opaque,
-        # `cast_state_dict` reasons about fp8 matmul eligibility, and neither is correct for the
-        # other's tensors.
-        int8_markers = extract_int8_convrot_markers(sd)
-
-        # Outside the branch on purpose -- see the helper, which explains why.
-        reject_unmarked_int8_weights(sd, int8_markers, "Z-Image")
-
-        if int8_markers:
-            # Markers are read *after* the key conversion above, which carries them (and their
-            # scales) through the fused-QKV split onto the module names the model actually has --
-            # so no re-keying is needed here.
-            #
-            # Filtered in place rather than rebound: the `sd.clear()` below has to reach the same
-            # dict the checkpoint was read into, or the originals stay alive through it and peak
-            # RAM overshoots the `make_room()` reservation (see
-            # test_state_dict_is_released_before_the_fp8_cast).
-            kept_sd = drop_unconsumed_quantization_sidecars(sd)
-            sd.clear()
-            sd.update(kept_sd)
-            del kept_sd
-
-            # The nvfp4 layers taken out above are held beside the int8 ones, so the single
-            # reservation has to cover both.
-            quantized = install_int8_convrot_layers(
-                model,
-                sd,
-                int8_markers,
-                model_dtype,
-                architecture="Z-Image",
-                reserve=self._ram_cache.make_room,
-                skip_patterns=skip_patterns,
-                extra_reserved_bytes=nvfp4_bytes,
-            )
-            # What did not stay int8 was widened to the compute dtype, so a load that kept far fewer
-            # layers than the file marked is the explanation for a resident size twice what the file
-            # suggests. Every other int8 loader reports this; this one did not.
+        if installed.int8_marked:
+            # What did not stay int8 was widened to the compute dtype, which explains a resident size twice what
+            # the file suggests.
             self._logger.info(
-                f"Z-Image: kept {len(quantized)} of {len(int8_markers)} layer(s) in int8 "
+                f"Z-Image: kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 "
                 "(int8_tensorwise checkpoint, dequantized per forward)"
             )
-            # The fp8 reporting below is keyed on these; an int8 checkpoint keeps neither.
-            fp8_layers: dict[str, Any] = {}
-            kept = 0
-        else:
-            # ComfyUI 'scaled fp8' (fp8 weight + .weight_scale/.scale_weight). Until now the loader
-            # deleted those scales and cast the weight — silently producing a weight off by
-            # 1/weight_scale — and had no way to tell such a checkpoint from a raw fp8 one.
-            layer_hints = {**extract_comfy_quant_hints(sd), **header_hints}
-            fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
-
-            # Handle memory management and dtype conversion. Casting fp8 weights here would discard
-            # the VRAM saving before the model is even built -- and the tensor cores too, where the
-            # fp8 matmul is what kept them. FP8 Storage counts as a consumer alongside the matmul:
-            # the checkpoint's own scale is exact, where a layerwise cast of a folded weight has none.
-            #
-            # The fold itself stays below the reservation rather than moving up here: the prediction
-            # takes `scaled_layers=fp8_layers` and would see an empty mapping, charging the layers the
-            # split still widens 1 byte/element instead of 2.
-            keep_fp8 = self._keep_fp8_weights(config, SubModelType.Transformer)
-
-            # Reserve before anything below widens a weight, not after: without fp8 compute the fold right
-            # after this widens every scaled layer, and `split_fp8_scaled_layers` dequantizes its unusable
-            # subset through fp32 -- reserving afterwards lets either peak land on an unreserved cache.
-            # Without fp8 compute the prediction charges every float at `model_dtype`, folded yet or not.
-            # With it, `scaled_layers` is what keeps the prediction honest: the split also widens layers
-            # whose scale layout `scaled_mm` cannot apply, and without the mapping the prediction would
-            # charge those 1 byte/element and arrive at 2.
-            reserve_for_load(
-                self._ram_cache.make_room,
-                sd,
-                model_dtype,
-                keep_fp8=keep_fp8,
-                model=model,
-                skip_patterns=skip_patterns,
-                fp8_layers=fp8_layers,
-                nvfp4_payloads=nvfp4_payloads,
-            )
-
-            if fp8_layers and not keep_fp8:
-                # Legacy behavior, but now with the scale actually applied: fold it into the weight.
-                dequantize_fp8_scaled(sd, fp8_layers, model_dtype)
-                fp8_layers = {}
-
-            # Scaled layers that the cast would dequantize anyway are folded here, scale applied, so
-            # `cast_state_dict` never strips a scale it cannot put back.
-
-            fp8_layers = split_fp8_scaled_layers(sd, fp8_layers, model_dtype, model=model, skip_patterns=skip_patterns)
-            kept = cast_state_dict(
-                sd,
-                model_dtype,
-                keep_fp8=keep_fp8,
-                model=model,
-                skip_patterns=skip_patterns,
-            )
-
-        if nvfp4_payloads:
-            packed = install_nvfp4_layers(model, sd, nvfp4_payloads, model_dtype, skip_patterns)
-            decoded = len(nvfp4_payloads) - packed
+        if installed.nvfp4_marked:
+            decoded = installed.nvfp4_marked - installed.nvfp4_packed
             self._logger.info(
-                f"Z-Image: kept {packed} nvfp4 layer(s) packed"
+                f"Z-Image: kept {installed.nvfp4_packed} nvfp4 layer(s) packed"
                 + (
                     f" and decoded {decoded} to {model_dtype} (precision-sensitive or not a Linear)."
                     if decoded
@@ -701,20 +612,12 @@ class ZImageCheckpointModel(ModelLoader):
                 )
             )
 
-        load_state_dict_ignoring_extras(model, sd, source="Z-Image transformer checkpoint", assign=True)
-        # `assign=True` aliases every param to its `sd` tensor, so the dict keeps the whole model
-        # alive a second time. The FP8 cast below allocates the fp8 copy per param while the
-        # `model_dtype` original is still reachable through `sd`, pushing peak RAM to ~1.5x what
-        # `make_room()` reserved above (~17.4GB actual vs ~11.5GB reserved for Z-Image). Dropping
-        # the dict's references lets each original free as soon as its param is cast.
-        sd.clear()
-
+        fp8_layers = installed.fp8_layers
         if fp8_layers:
-            attached = attach_fp8_scales(model, fp8_layers)
             self._logger.info(
-                f"Z-Image: kept {attached} layer(s) in fp8 (scaled fp8 checkpoint, kept for {self._fp8_kept_reason()})"
+                f"Z-Image: kept {installed.fp8_attached} layer(s) in fp8 (scaled fp8 checkpoint, kept for "
+                f"{self._fp8_kept_reason()})"
             )
-            warn_on_unattached_scales(self._logger, "Z-Image", attached, fp8_layers)
             marked = sum(1 for layer in fp8_layers.values() if layer.full_precision_matmul)
             if marked and full_precision_hints_respected():
                 self._logger.info(
@@ -722,9 +625,9 @@ class ZImageCheckpointModel(ModelLoader):
                     "and will dequantize per forward. Set fp8_compute_full_precision_hints=false to run "
                     "them on the fp8 tensor cores instead."
                 )
-        elif kept:
+        elif installed.fp8_kept:
             self._logger.info(
-                f"Z-Image: kept {kept} raw fp8 weight(s) quantized (no weight_scale in the checkpoint); "
+                f"Z-Image: kept {installed.fp8_kept} raw fp8 weight(s) quantized (no weight_scale in the checkpoint); "
                 "they will run on the fp8 tensor cores with unit scaling."
             )
 
@@ -883,7 +786,9 @@ class ZImageSDNQCheckpointModel(ModelLoader):
         from diffusers import AutoencoderKL
 
         vae_dir = resolve_submodel_path(config, SubModelType.VAE, Path(config.path) / "vae")
-        return AutoencoderKL.from_pretrained(vae_dir, local_files_only=True)
+        # The dtype `ZImageDiffusersModel` gives every component of a Diffusers pipeline.
+        dtype = TorchDevice.choose_bfloat16_safe_dtype(TorchDevice.choose_torch_device())
+        return AutoencoderKL.from_pretrained(vae_dir, torch_dtype=dtype, local_files_only=True)
 
     def _load_from_singlefile(
         self,
@@ -1118,43 +1023,25 @@ class Qwen3EncoderCheckpointLoader(ModelLoader):
         sd = load_safetensors_checkpoint(model_path)
         original_key_count = len(sd)
 
-        # Three ComfyUI side channels reach this loader and a file carries one of them. int8 is
-        # decided first because it is the one the others cannot be told apart from by structure: an
-        # int8 layer ships a `.weight_scale` too, so the scaled-fp8 extraction further down would pair
-        # every int8 code tensor with its scale and drop or fold it as fp8, and the cast after that would
-        # turn what survived into bf16 integers. Neither raises.
-        int8_markers = extract_int8_convrot_markers(sd)
-
-        # Outside the branch on purpose -- see the helper. An int8 weight whose marker is missing or
-        # unparseable is the case that has no structural signature at all.
-        reject_unmarked_int8_weights(sd, int8_markers, "Qwen3 encoder")
-
-        if "lm_head" in int8_markers:
-            # Same reason the nvfp4 payloads drop it below, but the int8 codes are still in `sd` and
-            # so the whole layer has to go: `tie_weights` assigns the embedding Parameter straight
-            # over an installed `Int8ConvrotLinear`'s buffers, leaving a module that derotates a
-            # bf16 embedding table. Dropping only the marker would instead leave the codes for the
-            # cast to widen into bf16 integers. Either way nothing raises.
-            del int8_markers["lm_head"]
-            for suffix in ("weight", "weight_scale"):
-                sd.pop(f"lm_head.{suffix}", None)
-
-        # Comfy's fp4_mixed encoders keep most projections in nvfp4, beside scaled fp8. Take those out before
-        # anything below reads the side channel: the fp8 extraction pops every `weight_scale`, nvfp4's block
-        # scales included, and the cast further down would widen the packed codes.
+        # `lm_head` is tied to the embeddings below, which replaces whatever it would be loaded with. Dropped whole
+        # before the side channel is read: `tie_weights` would assign the embedding Parameter straight over an
+        # installed `Int8ConvrotLinear`'s or `NVFP4Linear`'s buffers, and a scale left behind would be charged and
+        # attached to nothing.
+        for key in [k for k in sd if isinstance(k, str) and k.startswith("lm_head.")]:
+            del sd[key]
+        # Comfy's fp4_mixed encoders keep most projections in nvfp4, beside scaled fp8; the header names them.
         header_layers = parse_quantization_metadata(read_safetensors_metadata(model_path, logger))
-        nvfp4_payloads = pop_nvfp4_layers(sd, header_layers=header_layers)
-        # `lm_head` is tied to the embeddings below, which replaces the weight a packed module would hold.
-        nvfp4_payloads.pop("lm_head", None)
-
-        if int8_markers:
-            # After the nvfp4 pop, not before it: this strips every remaining `.comfy_quant`, and a
-            # marker is one of the two things `pop_nvfp4_layers` accepts as naming an nvfp4 layer.
-            # Stripped first, a mixed file whose nvfp4 layers are named only by markers is refused
-            # as an unnamed-layout foreign file. What is left to drop here is `.input_scale` (W8A8
-            # activation scales, which this path has nothing to apply), which would otherwise be
-            # cast and charged to the reservation.
-            sd = drop_unconsumed_quantization_sidecars(sd)
+        header_layers.pop("lm_head", None)
+        checkpoint = SingleFileCheckpoint.recover(
+            sd,
+            what="Qwen3 encoder",
+            header_layers=header_layers,
+            int8_in_header=False,
+            int8=True,
+            accept_int4=False,
+            nvfp4=True,
+            scaled_fp8=True,
+        )
 
         # Count the number of layers by looking at layer keys
         layer_count = 0
@@ -1208,8 +1095,8 @@ class Qwen3EncoderCheckpointLoader(ModelLoader):
 
             def output_rows(path: str) -> int | None:
                 # A packed layer's weight has left `sd`; its payload knows the rows.
-                if path in nvfp4_payloads:
-                    return nvfp4_payloads[path].out_features
+                if path in checkpoint.nvfp4_payloads:
+                    return checkpoint.nvfp4_payloads[path].out_features
                 weight = sd.get(f"{path}.weight")
                 return None if weight is None else weight.shape[0]
 
@@ -1256,114 +1143,77 @@ class Qwen3EncoderCheckpointLoader(ModelLoader):
         # reservation, which depends on its modules: they decide which nvfp4 layers stay packed.
         with accelerate.init_empty_weights():
             model = Qwen3ForCausalLM(qwen_config)
-        skip_patterns = _model_declared_skip_patterns(model)
 
-        fp8_layers: dict[str, Fp8ScaledLayer] = {}
-
-        if int8_markers:
-            # The projections stay int8-resident, which is the whole point of the build: 8.8 GiB on
-            # disk stays 8.8 GiB, against the 15.3 GiB the bf16 release occupies. The reservation,
-            # the split and the cast all have to agree on which layers those are, which is what the
-            # shared install is for.
-            nvfp4_bytes = predict_nvfp4_install_size(model, nvfp4_payloads, model_dtype, skip_patterns)
-            kept = install_int8_convrot_layers(
-                model,
-                sd,
-                int8_markers,
-                model_dtype,
-                architecture="Qwen3 encoder",
-                reserve=self._ram_cache.make_room,
-                skip_patterns=skip_patterns,
-                extra_reserved_bytes=nvfp4_bytes,
-            )
-            logger.info(f"Kept {len(kept)} of {len(int8_markers)} layer(s) in int8 (dequantized per forward)")
-        else:
-            # Pops every scale and marker, so what is left loads into a model that knows no fp8. An unparsed scale
-            # spelling beside an fp8 weight is refused here rather than cast unscaled.
-            fp8_layers = extract_fp8_scaled_layers(sd, layer_hints={**extract_comfy_quant_hints(sd), **header_layers})
-            # `lm_head` is tied to the embeddings below, which replaces whatever it was loaded with.
-            fp8_layers.pop("lm_head", None)
-            sd.pop("lm_head.weight", None)
-
-            # Text encoders have no FP8 Storage setting, so the device decides (`_storage_format`), as for the other
-            # encoders: float8 where the device can hold it or multiply in it, folded into the compute dtype elsewhere.
-            source_is_fp8 = bool(fp8_layers) or any(
-                getattr(tensor, "dtype", None) in FP8_WEIGHT_DTYPES for tensor in sd.values()
-            )
-            keep_fp8 = source_is_fp8 and device_keeps_fp8
-
-            # One reservation, before the fold or the split widens a weight: `make_room` makes that much room rather
-            # than adding to an earlier one.
-            reserve_for_load(
-                self._ram_cache.make_room,
-                sd,
-                model_dtype,
-                keep_fp8=keep_fp8,
-                model=model,
-                skip_patterns=skip_patterns,
-                fp8_layers=fp8_layers,
-                nvfp4_payloads=nvfp4_payloads,
-            )
-            if fp8_layers and not keep_fp8:
-                dequantize_fp8_scaled(sd, fp8_layers, model_dtype)
-                logger.info(f"Qwen3 encoder: folded {len(fp8_layers)} scaled fp8 layer(s) into {model_dtype}.")
-                fp8_layers = {}
-            # Layers the cast would widen anyway (embeddings, block-wise scales) are folded here with their scale
-            # applied, so the cast never drops one.
-            fp8_layers = split_fp8_scaled_layers(sd, fp8_layers, model_dtype, model=model, skip_patterns=skip_patterns)
-            cast_state_dict(sd, model_dtype, keep_fp8=keep_fp8, model=model, skip_patterns=skip_patterns)
-
+        # Text encoders have no FP8 Storage setting, so the device decides (`_storage_format`), as for the other
+        # encoders: float8 where the device can hold it or multiply in it, folded into the compute dtype elsewhere.
+        source_is_fp8 = bool(checkpoint.fp8_layers) or any(
+            getattr(tensor, "dtype", None) in FP8_WEIGHT_DTYPES for tensor in sd.values()
+        )
+        keep_fp8 = source_is_fp8 and device_keeps_fp8
+        if checkpoint.fp8_layers and not keep_fp8:
+            logger.info(f"Qwen3 encoder: folded {len(checkpoint.fp8_layers)} scaled fp8 layer(s) into {model_dtype}.")
         logger.info(f"Loaded state dict with {len(sd)} keys (originally {original_key_count})")
 
-        if nvfp4_payloads:
-            packed = install_nvfp4_layers(model, sd, nvfp4_payloads, model_dtype, skip_patterns)
-            logger.info(f"Kept {packed} of {len(nvfp4_payloads)} nvfp4 layer(s) packed.")
+        def load(state_dict: dict[str, Any]) -> None:
+            # assign=True replaces meta tensors with real ones from state dict
+            load_state_dict_ignoring_extras(
+                model, state_dict, source="Qwen3 text encoder checkpoint", assign=True, allow_missing=True
+            )
 
-        # Load the text model weights from checkpoint
-        # assign=True replaces meta tensors with real ones from state dict
-        load_state_dict_ignoring_extras(
-            model, sd, source="Qwen3 text encoder checkpoint", assign=True, allow_missing=True
+            # Handle tied weights: lm_head shares weight with embed_tokens when tie_word_embeddings=True
+            # This doesn't work automatically with init_empty_weights, so we need to manually tie them
+            if qwen_config.tie_word_embeddings:
+                model.tie_weights()
+
+            # Re-initialize any remaining meta tensor buffers (like rotary embeddings inv_freq)
+            # These are computed from config, not loaded from checkpoint
+            for name, buffer in list(model.named_buffers()):
+                if buffer.is_meta:
+                    # Get parent module and buffer name
+                    parts = name.rsplit(".", 1)
+                    if len(parts) == 2:
+                        parent = model.get_submodule(parts[0])
+                        buffer_name = parts[1]
+                    else:
+                        parent = model
+                        buffer_name = name
+
+                    # Re-initialize the buffer based on expected shape and dtype
+                    # For rotary embeddings, this is inv_freq which is computed from config
+                    if buffer_name == "inv_freq":
+                        # Compute inv_freq from config (same logic as Qwen3RotaryEmbedding.__init__)
+                        # NB: transformers 5.x moved rope_theta into the rope_parameters/rope_scaling dict
+                        rope_params = (
+                            getattr(qwen_config, "rope_parameters", None)
+                            or getattr(qwen_config, "rope_scaling", None)
+                            or {}
+                        )
+                        base = rope_params.get("rope_theta") or getattr(qwen_config, "rope_theta", 1000000.0)
+                        inv_freq = 1.0 / (base ** (torch.arange(0, head_dim, 2, dtype=torch.float32) / head_dim))
+                        parent.register_buffer(buffer_name, inv_freq.to(model_dtype), persistent=False)
+                    else:
+                        # For other buffers, log warning
+                        logger.warning(f"Re-initializing unknown meta buffer: {name}")
+
+        # The int8 projections stay int8-resident, which is the whole point of the build: 8.8 GiB on disk stays
+        # 8.8 GiB, against the 15.3 GiB the bf16 release occupies. Scaled fp8 layers keep their float8 weights and
+        # `CustomLinear` applies the scales per forward.
+        installed = checkpoint.install(
+            model,
+            model_dtype,
+            keep_fp8=keep_fp8,
+            reserve=self._ram_cache.make_room,
+            load=load,
+            logger=logger,
+            skip_patterns=_model_declared_skip_patterns(model),
         )
+        if installed.int8_marked:
+            logger.info(
+                f"Kept {len(installed.int8_layers)} of {installed.int8_marked} layer(s) in int8 (dequantized per forward)"
+            )
+        if installed.nvfp4_marked:
+            logger.info(f"Kept {installed.nvfp4_packed} of {installed.nvfp4_marked} nvfp4 layer(s) packed.")
 
-        # Handle tied weights: lm_head shares weight with embed_tokens when tie_word_embeddings=True
-        # This doesn't work automatically with init_empty_weights, so we need to manually tie them
-        if qwen_config.tie_word_embeddings:
-            model.tie_weights()
-
-        # Re-initialize any remaining meta tensor buffers (like rotary embeddings inv_freq)
-        # These are computed from config, not loaded from checkpoint
-        for name, buffer in list(model.named_buffers()):
-            if buffer.is_meta:
-                # Get parent module and buffer name
-                parts = name.rsplit(".", 1)
-                if len(parts) == 2:
-                    parent = model.get_submodule(parts[0])
-                    buffer_name = parts[1]
-                else:
-                    parent = model
-                    buffer_name = name
-
-                # Re-initialize the buffer based on expected shape and dtype
-                # For rotary embeddings, this is inv_freq which is computed from config
-                if buffer_name == "inv_freq":
-                    # Compute inv_freq from config (same logic as Qwen3RotaryEmbedding.__init__)
-                    # NB: transformers 5.x moved rope_theta into the rope_parameters/rope_scaling dict
-                    rope_params = (
-                        getattr(qwen_config, "rope_parameters", None)
-                        or getattr(qwen_config, "rope_scaling", None)
-                        or {}
-                    )
-                    base = rope_params.get("rope_theta") or getattr(qwen_config, "rope_theta", 1000000.0)
-                    inv_freq = 1.0 / (base ** (torch.arange(0, head_dim, 2, dtype=torch.float32) / head_dim))
-                    parent.register_buffer(buffer_name, inv_freq.to(model_dtype), persistent=False)
-                else:
-                    # For other buffers, log warning
-                    logger.warning(f"Re-initializing unknown meta buffer: {name}")
-
-        if fp8_layers:
-            # The scales go on the modules that kept their float8 weights; `CustomLinear` applies them per forward.
-            attached = attach_fp8_scales(model, fp8_layers)
-            warn_on_unattached_scales(logger, "Qwen3 encoder", attached, fp8_layers)
         # Storage only, as for T5: the fp8 matmul quantizes the activations too, and one encoder pass per prompt gains
         # nothing from it while outliers in the activations cost conditioning accuracy. Raw fp8 weights included.
         kept = 0

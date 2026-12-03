@@ -37,8 +37,6 @@ import { getConnectorDeletionSpliceConnections } from './connectors';
 import { isHiDiffusionNode, isHiDiffusionRatioField, normalizeHiDiffusionInputs } from './fields';
 import { isFormContainerElement, isInvocationNode, isNotesNode, withFormContainerChildren } from './types';
 
-export { isFormContainerElement };
-
 const now = (): string => new Date().toISOString();
 
 export const createWorkflowId = (prefix: string): string => createItemId(prefix);
@@ -263,14 +261,18 @@ const getRootContainer = (form: WorkflowForm): ContainerFormElement => {
   return recovered.elements[recovered.rootElementId] as ContainerFormElement;
 };
 
-const collectDescendantIds = (form: WorkflowForm, elementId: string): string[] => {
+const collectDescendantIds = (form: WorkflowForm, elementId: string, visited: Set<string> = new Set()): string[] => {
+  if (visited.has(elementId)) {
+    return [];
+  }
+  visited.add(elementId);
   const element = form.elements[elementId];
 
   if (!isFormContainerElement(element)) {
     return [elementId];
   }
 
-  return [elementId, ...element.data.children.flatMap((childId) => collectDescendantIds(form, childId))];
+  return [elementId, ...element.data.children.flatMap((childId) => collectDescendantIds(form, childId, visited))];
 };
 
 const appendToRoot = (form: WorkflowForm, element: WorkflowFormElement): WorkflowForm => {

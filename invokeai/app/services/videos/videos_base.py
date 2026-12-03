@@ -7,6 +7,7 @@ from PIL import Image
 from invokeai.app.invocations.fields import MetadataField
 from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin
 from invokeai.app.services.shared.intermediate_delete import IntermediateDeleteGuard, IntermediateDeleteResult
+from invokeai.app.services.shared.media_batch import MediaBatchOutcome
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
 from invokeai.app.services.video_records.video_records_common import (
     VideoNamesResult,
@@ -91,6 +92,11 @@ class VideoServiceABC(ABC):
         pass
 
     @abstractmethod
+    def set_starred(self, video_names: list[str], starred: bool) -> MediaBatchOutcome:
+        """Stars or unstars each video through `update`, classifying every name (see `media_batch`)."""
+        pass
+
+    @abstractmethod
     def get_record(self, video_name: str) -> VideoRecord:
         """Gets a video record."""
         pass
@@ -160,29 +166,8 @@ class VideoServiceABC(ABC):
         pass
 
     @abstractmethod
-    def delete_videos_by_names(self, video_names: list[str]) -> tuple[list[str], list[str]]:
-        """Deletes exactly these videos; returns ``(deleted_names, failed_names)``.
-
-        For callers that must decide whether the deletion may proceed *before* destroying
-        anything, and so enumerate the names themselves. Same per-video failure semantics as
-        ``delete_videos_on_board``.
-        """
-        pass
-
-    @abstractmethod
-    def delete_videos_on_board(self, board_id: str, user_id: Optional[str] = None) -> tuple[list[str], list[str]]:
-        """Deletes all videos on a board; returns ``(deleted_names, failed_names)``.
-
-        When ``user_id`` is provided, only videos owned by that user are deleted (other users'
-        contributions to a public/shared board are preserved). Pass ``None`` for the admin
-        path to delete every video on the board regardless of uploader.
-
-        Videos whose backing file deletion fails are intentionally retained (their DB records
-        survive and cascade to "uncategorized" via the board_videos FK), so the returned lists
-        are the authoritative ``deleted_videos``/``failed_videos`` for the caller's response —
-        callers must not reconstruct failures by diffing their own board listing, which races
-        with concurrent moves/deletes.
-        """
+    def delete_many(self, video_names: list[str]) -> MediaBatchOutcome:
+        """Deletes these videos' records and files in journaled units, classifying every name (see `media_batch`)."""
         pass
 
     @abstractmethod

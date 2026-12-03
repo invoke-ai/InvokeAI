@@ -4,6 +4,7 @@ import type {
   WorkflowForm,
   WorkflowFormElement,
 } from '@features/workflow/contracts';
+import type { KeyboardEvent } from 'react';
 
 import { Box, Collapsible, Flex, Icon, Separator, Stack, Text } from '@chakra-ui/react';
 import { useInvocationTemplatesSelector } from '@features/workflow/react';
@@ -18,8 +19,8 @@ import { ChevronRightIcon, CircleAlertIcon } from 'lucide-react';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { getFormSectionOpenState, updateFormSectionOpenState } from './formSections';
-import { getInvalidFormFieldIds, sectionHasInvalidField } from './formSectionStatus';
+import { getFormSectionOpenState, isFormSectionOpen, updateFormSectionOpenState } from './formSections';
+import { getInvalidNodeFieldElementIds, sectionHasInvalidField } from './formSectionStatus';
 import { LinkifiedText } from './LinkifiedText';
 import { NodeFieldControl } from './NodeFieldControl';
 
@@ -32,13 +33,13 @@ type FormViewContext = {
 
 type FormLayout = 'row' | 'column';
 
-// Match Generate and Video collapsible trays (hairlines between folded rows) while keeping 10 px standalone spacing.
+// Mirrors GenerateCollapsibleSection tray styling across the feature boundary (tested for visual parity).
 const ROOT_INSET = '1';
 const ROOT_HEADING_STYLES = {
   '&:not(:first-child)': { borderTopWidth: '1px', mx: `-${ROOT_INSET}`, pt: '3', px: ROOT_INSET },
   // An authored divider or a closed collapsible section above already drew the line. With equal specificity, this must
   // follow the rule above.
-  '[data-form-divider] + &, .workflow-form-section[data-state="closed"] + &': {
+  '[data-form-divider] + &, &[data-after-closed-section]': {
     borderTopWidth: 0,
     mx: 0,
     pt: 0,
@@ -97,7 +98,7 @@ export const LinearFormView = ({ projectGraph }: { projectGraph: ProjectGraphSta
   const root = projectGraph.form.elements[projectGraph.form.rootElementId];
   const layout = root?.type === 'container' ? root.data.layout : 'column';
   const invalidFieldIds = useMemo(
-    () => getInvalidFormFieldIds(projectGraph, templates, templatesStatus),
+    () => getInvalidNodeFieldElementIds(projectGraph, templatesStatus, templates),
     [projectGraph, templates, templatesStatus]
   );
   const openSections = useMemo(
@@ -130,10 +131,11 @@ export const LinearFormView = ({ projectGraph }: { projectGraph: ProjectGraphSta
     () => ({ projectGraph, invalidFieldIds, openSections, onSectionOpenChange }),
     [projectGraph, invalidFieldIds, openSections, onSectionOpenChange]
   );
+  const rootAncestors = useMemo(() => new Set([projectGraph.form.rootElementId]), [projectGraph.form.rootElementId]);
 
   if (rootChildren.length === 0) {
     return (
-      // Same inset and color as the Edit tab's empty state and as this view once it has fields.
+      // Match panel empty-state text color with comfortable padding when no fields are present.
       <Stack gap="2" p="3">
         <Text color="fg.muted" fontSize="xs">
           {t('widgets.workflow.formView.empty')}
@@ -146,28 +148,38 @@ export const LinearFormView = ({ projectGraph }: { projectGraph: ProjectGraphSta
   }
 
   return (
-    <Stack direction={layout} gap="2.5" px={ROOT_INSET} py="3" minW="0">
-      <ViewChildren context={context} elements={rootChildren} isRootGroup layout={layout} />
+    <Stack data-workflow-form-view="" direction={layout} gap="2.5" minW="0" px={ROOT_INSET} py="3">
+      <ViewChildren ancestors={rootAncestors} context={context} elements={rootChildren} isRootGroup layout={layout} />
     </Stack>
   );
 };
 
 const ViewChildren = ({
+  ancestors,
   context,
   elements,
+  hasNextDivider = false,
   hasNextSection = false,
   isRootGroup = false,
   layout,
+  prevSectionClosed = false,
   prevSectionOpen = false,
 }: {
+  ancestors: ReadonlySet<string>;
   context: FormViewContext;
   elements: readonly WorkflowFormElement[];
+  hasNextDivider?: boolean;
   hasNextSection?: boolean;
   isRootGroup?: boolean;
   layout: FormLayout;
+  prevSectionClosed?: boolean;
   prevSectionOpen?: boolean;
 }) =>
   elements.map((element, index) => {
+    if (ancestors.has(element.id)) {
+      return null;
+    }
+
     const previousSection =
       layout === 'column' ? getEdgeSection(elements[index - 1], 'end', context.projectGraph.form) : null;
     const currentSection = layout === 'column' ? getEdgeSection(element, 'start', context.projectGraph.form) : null;
@@ -175,16 +187,29 @@ const ViewChildren = ({
       layout === 'column' ? getEdgeSection(elements[index + 1], 'start', context.projectGraph.form) : null;
     const isAdjacentSection = previousSection !== null && currentSection !== null;
     const isPreviousSectionOpen =
-      previousSection !== null ? (context.openSections[previousSection.id] ?? true) : index === 0 && prevSectionOpen;
+      previousSection !== null
+        ? isFormSectionOpen(context.openSections, previousSection.id)
+        : index === 0 && prevSectionOpen;
+    const isAfterClosedSection =
+      previousSection !== null
+        ? !isFormSectionOpen(context.openSections, previousSection.id)
+        : index === 0 && prevSectionClosed;
     const continuesToSection = nextSection !== null || (index === elements.length - 1 && hasNextSection);
+    const isFollowedByDivider =
+      layout === 'column' &&
+      (startsWithDivider(elements[index + 1], context.projectGraph.form) ||
+        (index === elements.length - 1 && hasNextDivider));
 
     return (
       <ViewElement
         key={element.id}
+        ancestors={ancestors}
         context={context}
         continuesToSection={continuesToSection}
         element={element}
         isAdjacentSection={isAdjacentSection}
+        isAfterClosedSection={isAfterClosedSection}
+        isFollowedByDivider={isFollowedByDivider}
         isPreviousSectionOpen={isPreviousSectionOpen}
         isRoot={isRootGroup}
         layout={layout}
@@ -195,9 +220,10 @@ const ViewChildren = ({
 const getEdgeSection = (
   element: WorkflowFormElement | undefined,
   edge: 'start' | 'end',
-  form: WorkflowForm
+  form: WorkflowForm,
+  visited: Set<string> = new Set()
 ): CollapsibleFormElement | null => {
-  if (!element) {
+  if (!element || visited.has(element.id)) {
     return null;
   }
   if (element.type === 'collapsible') {
@@ -206,27 +232,56 @@ const getEdgeSection = (
   if (element.type !== 'container') {
     return null;
   }
+  visited.add(element.id);
   // Layout-only wrappers do not break visual adjacency; multi-item rows have no single vertical edge.
   const children = getFormChildren(form, element.id);
   if (element.data.layout === 'row' && children.length !== 1) {
     return null;
   }
-  return getEdgeSection(edge === 'start' ? children[0] : children.at(-1), edge, form);
+  return getEdgeSection(edge === 'start' ? children[0] : children.at(-1), edge, form, visited);
+};
+
+const startsWithDivider = (
+  element: WorkflowFormElement | undefined,
+  form: WorkflowForm,
+  visited: Set<string> = new Set()
+): boolean => {
+  if (!element || visited.has(element.id)) {
+    return false;
+  }
+  if (element.type === 'divider') {
+    return true;
+  }
+  if (element.type !== 'container') {
+    return false;
+  }
+  visited.add(element.id);
+  const children = getFormChildren(form, element.id);
+  if (element.data.layout === 'row' && children.length !== 1) {
+    return false;
+  }
+  return startsWithDivider(children[0], form, visited);
 };
 
 const ViewElement = ({
+  ancestors,
   context,
   continuesToSection,
   element,
   isAdjacentSection,
+  isAfterClosedSection,
+  isFollowedByDivider,
   isPreviousSectionOpen,
   isRoot,
   layout,
 }: {
+  ancestors: ReadonlySet<string>;
   context: FormViewContext;
   continuesToSection: boolean;
   element: WorkflowFormElement;
   isAdjacentSection: boolean;
+  isAfterClosedSection: boolean;
+  isFollowedByDivider: boolean;
   isPreviousSectionOpen: boolean;
   isRoot: boolean;
   layout: FormLayout;
@@ -235,16 +290,20 @@ const ViewElement = ({
     case 'collapsible':
       return (
         <FormSection
+          ancestors={ancestors}
           context={context}
           continuesToSection={continuesToSection}
           element={element}
           isAdjacentSection={isAdjacentSection}
+          isFollowedByDivider={isFollowedByDivider}
           isPreviousSectionOpen={isPreviousSectionOpen}
           layout={layout}
         />
       );
     case 'container': {
       const children = getFormChildren(context.projectGraph.form, element.id);
+      const nextAncestors = new Set(ancestors);
+      nextAncestors.add(element.id);
       // A row with one item has the same geometry as a column; inherit `layout` so a wrapped section keeps full width
       // and column hairlines instead of losing borders as a row item.
       const childLayout = element.data.layout === 'row' && children.length === 1 ? layout : element.data.layout;
@@ -258,10 +317,13 @@ const ViewElement = ({
           mt={layout === 'column' && isAdjacentSection ? '-2.5' : undefined}
         >
           <ViewChildren
+            ancestors={nextAncestors}
             context={context}
             elements={children}
+            hasNextDivider={forwardsColumnEdges && isFollowedByDivider}
             hasNextSection={forwardsColumnEdges && continuesToSection}
             layout={childLayout}
+            prevSectionClosed={forwardsColumnEdges && isAfterClosedSection}
             prevSectionOpen={forwardsColumnEdges && isPreviousSectionOpen}
           />
         </Stack>
@@ -272,7 +334,8 @@ const ViewElement = ({
     case 'heading':
       return (
         <Text
-          css={isRoot ? ROOT_HEADING_STYLES : undefined}
+          css={isRoot && layout === 'column' ? ROOT_HEADING_STYLES : undefined}
+          data-after-closed-section={isRoot && isAfterClosedSection ? '' : undefined}
           fontSize="xs"
           fontWeight="semibold"
           letterSpacing="wider"
@@ -288,37 +351,93 @@ const ViewElement = ({
         </LinkifiedText>
       );
     case 'divider':
-      return <Separator data-form-divider mx={isRoot ? `-${ROOT_INSET}` : undefined} />;
+      return <Separator data-form-divider mx={isRoot && layout === 'column' ? `-${ROOT_INSET}` : undefined} />;
   }
 };
 
 const FormSection = ({
+  ancestors,
   context,
   continuesToSection,
   element,
   isAdjacentSection,
+  isFollowedByDivider,
   isPreviousSectionOpen,
   layout,
 }: {
+  ancestors: ReadonlySet<string>;
   context: FormViewContext;
   continuesToSection: boolean;
   element: CollapsibleFormElement;
   isAdjacentSection: boolean;
+  isFollowedByDivider: boolean;
   isPreviousSectionOpen: boolean;
   layout: FormLayout;
 }) => {
   const { t } = useTranslation();
   const children = getFormChildren(context.projectGraph.form, element.id);
-  const open = context.openSections[element.id] ?? true;
+  const nextAncestors = useMemo(() => {
+    const set = new Set(ancestors);
+    set.add(element.id);
+    return set;
+  }, [ancestors, element.id]);
+  const open = isFormSectionOpen(context.openSections, element.id);
   const hasInvalidField = sectionHasInvalidField(children, context.projectGraph, context.invalidFieldIds);
   const onOpenChange = useCallback(
     ({ open: nextOpen }: { open: boolean }) => context.onSectionOpenChange(element.id, nextOpen),
     [context, element.id]
   );
+  // Section headers behave like tree rows: Up/Down/Home/End move between visible headers, Right opens, Left folds.
+  const onTriggerKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLButtonElement>) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+        return;
+      }
+
+      if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+        const shouldOpen = event.key === 'ArrowRight';
+        if (open !== shouldOpen) {
+          context.onSectionOpenChange(element.id, shouldOpen);
+        }
+        event.preventDefault();
+        return;
+      }
+
+      if (!['ArrowDown', 'ArrowUp', 'End', 'Home'].includes(event.key)) {
+        return;
+      }
+
+      const root = event.currentTarget.closest('[data-workflow-form-view]');
+      if (!root) {
+        return;
+      }
+
+      const triggers = [...root.querySelectorAll<HTMLButtonElement>('[data-workflow-section-trigger]')].filter(
+        (trigger) => trigger.closest('[data-part="content"]:is([hidden], [data-state="closed"])') === null
+      );
+      const index = triggers.indexOf(event.currentTarget);
+      if (index === -1) {
+        return;
+      }
+
+      const target =
+        event.key === 'ArrowDown'
+          ? triggers[index + 1]
+          : event.key === 'ArrowUp'
+            ? triggers[index - 1]
+            : event.key === 'Home'
+              ? triggers[0]
+              : triggers.at(-1);
+
+      target?.focus();
+      event.preventDefault();
+    },
+    [context, element.id, open]
+  );
 
   return (
     <Collapsible.Root
-      borderBottomWidth={layout === 'column' && !continuesToSection ? '1px' : undefined}
+      borderBottomWidth={layout === 'column' && !continuesToSection && !isFollowedByDivider ? '1px' : undefined}
       borderTopWidth={layout === 'column' ? '1px' : undefined}
       className="workflow-form-section"
       css={layout === 'column' ? SECTION_STYLES : undefined}
@@ -335,6 +454,7 @@ const FormSection = ({
         bg="bg.subtle"
         color="fg.muted"
         css={TRIGGER_STYLES}
+        data-workflow-section-trigger=""
         display="flex"
         gap={2}
         pb="1px"
@@ -342,6 +462,7 @@ const FormSection = ({
         px="0.5"
         textAlign="start"
         w="full"
+        onKeyDown={onTriggerKeyDown}
       >
         <Flex
           alignItems="center"
@@ -375,7 +496,7 @@ const FormSection = ({
               <ChevronRightIcon size="14" />
             </Collapsible.Indicator>
             <Text as="span" data-section-label="" truncate>
-              {element.data.content || t('widgets.workflow.formView.unnamedSection')}
+              {element.data.content.trim() || t('widgets.workflow.formView.unnamedSection')}
             </Text>
             {hasInvalidField ? <Icon as={CircleAlertIcon} aria-hidden boxSize="3" flexShrink={0} /> : null}
           </Text>
@@ -386,10 +507,10 @@ const FormSection = ({
           ) : null}
         </Flex>
       </Collapsible.Trigger>
-      <Collapsible.Content>
+      <Collapsible.Content isolation="isolate">
         <Box css={FIELDS_STYLES} px="0.5">
           <Stack bg={TRAY_BG} borderTopRadius={SEAM_RADIUS} direction="column" gap="2.5" minW="0" p="2" rounded="l2">
-            <ViewChildren context={context} elements={children} layout="column" />
+            <ViewChildren ancestors={nextAncestors} context={context} elements={children} layout="column" />
           </Stack>
         </Box>
       </Collapsible.Content>

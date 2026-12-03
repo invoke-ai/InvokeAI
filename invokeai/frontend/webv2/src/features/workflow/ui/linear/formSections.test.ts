@@ -1,8 +1,9 @@
-import { createProjectGraph } from '@features/workflow/utility';
+import { createProjectGraph, projectGraphReducer } from '@features/workflow/utility';
 import { describe, expect, it } from 'vitest';
 
-import { getFormSectionOpenState, updateFormSectionOpenState } from './formSections';
-import { getInvalidFormFieldIds } from './formSectionStatus';
+import { pickInnermostFormCollision } from './formBuilderDnd';
+import { getFormSectionOpenState, isFormSectionOpen, updateFormSectionOpenState } from './formSections';
+import { getInvalidNodeFieldElementIds } from './formSectionStatus';
 
 describe('linear workflow form sections', () => {
   it('keeps expansion by stable workflow and collapsible element ids without changing the authored form', () => {
@@ -54,7 +55,38 @@ describe('linear workflow form sections', () => {
       parentId: graph.form.rootElementId,
       type: 'node-field',
     };
-    expect(getInvalidFormFieldIds(graph, {}, 'loading').size).toBe(0);
-    expect(getInvalidFormFieldIds(graph, {}, 'loaded').has('missing')).toBe(true);
+    expect(getInvalidNodeFieldElementIds(graph, 'loading', {}).size).toBe(0);
+    expect(getInvalidNodeFieldElementIds(graph, 'loaded', {}).has('missing')).toBe(true);
+  });
+
+  it.each(['toString', 'constructor', '__proto__'])(
+    'handles prototype-named workflow and section ids safely (%s)',
+    (id) => {
+      expect(isFormSectionOpen(getFormSectionOpenState(undefined, id), id)).toBe(true);
+      const updated = updateFormSectionOpenState(undefined, id, id, false);
+      const state = getFormSectionOpenState(updated, id);
+      expect(isFormSectionOpen(state, id)).toBe(false);
+      expect(typeof isFormSectionOpen(state, 'constructor')).toBe('boolean');
+      expect(isFormSectionOpen(state, id === 'constructor' ? 'toString' : 'constructor')).toBe(true);
+    }
+  );
+
+  it('guards DnD depth and element removal against persisted cyclic forms without freezing or overflowing', () => {
+    const graph = createProjectGraph('cyclic-persisted');
+    graph.form = {
+      elements: {
+        c1: { data: { children: ['r1'], content: 'Section' }, id: 'c1', parentId: 'r1', type: 'collapsible' },
+        h1: { data: { content: 'Leaf' }, id: 'h1', parentId: 'r1', type: 'heading' },
+        r1: { data: { children: ['c1', 'h1'], layout: 'column' }, id: 'r1', parentId: 'c1', type: 'container' },
+        root: { data: { children: ['c1'], layout: 'column' }, id: 'root', type: 'container' },
+      },
+      rootElementId: 'root',
+    };
+
+    expect(pickInnermostFormCollision([{ id: 'edge:h1' }], graph.form)).toBe('edge:h1');
+    const removed = projectGraphReducer(graph, { elementId: 'c1', type: 'removeFormElement' });
+    expect(removed.form.elements.c1).toBeUndefined();
+    expect(removed.form.elements.r1).toBeUndefined();
+    expect(removed.form.elements.h1).toBeUndefined();
   });
 });

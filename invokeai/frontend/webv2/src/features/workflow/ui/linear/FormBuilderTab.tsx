@@ -1,3 +1,12 @@
+import type {
+  CollapsibleFormElement,
+  ContainerFormElement,
+  NodeFieldFormElement,
+  ProjectGraphState,
+  WorkflowForm,
+  WorkflowFormElement,
+} from '@features/workflow/contracts';
+
 import { Box, HStack, Icon, Input, Menu, Portal, Separator, Stack, Text, Textarea } from '@chakra-ui/react';
 /* oxlint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-jsx-as-prop */
 import {
@@ -17,31 +26,14 @@ import {
   type DragMoveEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
-import {
-  isInvocationNode,
-  type CollapsibleFormElement,
-  type ContainerFormElement,
-  type InvocationTemplates,
-  type NodeFieldFormElement,
-  type ProjectGraphState,
-  type WorkflowForm,
-  type WorkflowFormElement,
-} from '@features/workflow/contracts';
 import { isSeedInputField } from '@features/workflow/graph';
-import { useInvocationTemplatesSelector, type InvocationTemplatesSnapshot } from '@features/workflow/react';
+import { useInvocationTemplatesSelector } from '@features/workflow/react';
 import { requestNodeSelection, workflowSelectionStore } from '@features/workflow/ui/editor/selectionStore';
 import { FieldDescriptionPopover } from '@features/workflow/ui/fields/FieldDescriptionPopover';
 import { getWorkflowNodeChromeProps } from '@features/workflow/ui/nodeChrome';
 import { useProjectGraphCommands } from '@features/workflow/ui/useProjectGraphCommands';
 import { useWorkflowHostCommands } from '@features/workflow/ui/WorkflowUiContext';
-import {
-  applyNodeFieldFormSettings,
-  getFormChildren,
-  getNodeFieldFormSettings,
-  getResolvedWorkflowEdges,
-  getWorkflowFieldInvalidReason,
-  isShuffleableField,
-} from '@features/workflow/utility';
+import { getFormChildren, isShuffleableField } from '@features/workflow/utility';
 import { Button, DropZone, IconButton, Tooltip } from '@platform/ui';
 import { MenuContent } from '@platform/ui/Menu';
 import {
@@ -83,6 +75,7 @@ import {
   getFormElementTitleKey,
   type AddableFormElementKey,
 } from './formElementMeta';
+import { getInvalidNodeFieldElementIds } from './formSectionStatus';
 import { NodeFieldControl, useNodeFieldBinding } from './NodeFieldControl';
 import { NodeFieldSettingsPopover } from './NodeFieldSettingsPopover';
 
@@ -218,12 +211,7 @@ const BuilderCardBase = ({
             {title}
           </Text>
           <Box flex="1" />
-          <HStack
-            flexShrink={0}
-            gap="0"
-            onKeyDown={(event) => event.stopPropagation()}
-            onPointerDown={(event) => event.stopPropagation()}
-          >
+          <HStack flexShrink={0} gap="0" onPointerDown={(event) => event.stopPropagation()}>
             {extraActions}
             <Tooltip content={t('widgets.workflow.formBuilder.remove')}>
               <IconButton
@@ -368,12 +356,14 @@ const FieldDescriptionAction = ({
 };
 
 const BuilderElementBase = ({
+  ancestors,
   element,
   hoveredNodeId,
   invalidElementIds,
   projectGraph,
   selectedNodeIds,
 }: {
+  ancestors?: ReadonlySet<string>;
   element: WorkflowFormElement;
   hoveredNodeId: string | null;
   invalidElementIds: Set<string>;
@@ -384,6 +374,12 @@ const BuilderElementBase = ({
   const { widgets } = useWorkflowHostCommands();
   const { editGraph } = useProjectGraphCommands();
   const title = t(getFormElementTitleKey(element));
+  const seenAncestors = ancestors ?? new Set([projectGraph.form.rootElementId]);
+  if (seenAncestors.has(element.id)) {
+    return null;
+  }
+  const childAncestors = new Set(seenAncestors);
+  childAncestors.add(element.id);
 
   switch (element.type) {
     case 'container': {
@@ -415,6 +411,7 @@ const BuilderElementBase = ({
             {getFormChildren(projectGraph.form, element.id).map((child) => (
               <BuilderElement
                 key={child.id}
+                ancestors={childAncestors}
                 element={child}
                 hoveredNodeId={hoveredNodeId}
                 invalidElementIds={invalidElementIds}
@@ -445,6 +442,7 @@ const BuilderElementBase = ({
             {getFormChildren(projectGraph.form, element.id).map((child) => (
               <BuilderElement
                 key={child.id}
+                ancestors={childAncestors}
                 element={child}
                 hoveredNodeId={hoveredNodeId}
                 invalidElementIds={invalidElementIds}
@@ -600,64 +598,6 @@ const AddElementMenu = () => {
       </Portal>
     </Menu.Root>
   );
-};
-
-export const getInvalidNodeFieldElementIds = (
-  projectGraph: ProjectGraphState,
-  templatesStatus: InvocationTemplatesSnapshot['status'],
-  templates: InvocationTemplates
-): Set<string> => {
-  const invalidElementIds = new Set<string>();
-
-  if (templatesStatus !== 'loaded') {
-    return invalidElementIds;
-  }
-
-  const connectedInputKeys = new Set(
-    getResolvedWorkflowEdges(projectGraph.nodes, projectGraph.edges).map(
-      (edge) => `${edge.target}:${edge.targetHandle}`
-    )
-  );
-
-  for (const element of Object.values(projectGraph.form.elements)) {
-    if (element.type !== 'node-field') {
-      continue;
-    }
-
-    const { fieldName, nodeId } = element.data.fieldIdentifier;
-    const node = projectGraph.nodes.find((candidate) => candidate.id === nodeId);
-
-    if (!node || !isInvocationNode(node)) {
-      invalidElementIds.add(element.id);
-      continue;
-    }
-
-    const template = node.data.dynamicInputTemplates?.[fieldName] ?? templates[node.data.type]?.inputs[fieldName];
-
-    if (!template) {
-      invalidElementIds.add(element.id);
-      continue;
-    }
-
-    const isConnected = connectedInputKeys.has(`${nodeId}:${fieldName}`);
-
-    const effectiveTemplate = applyNodeFieldFormSettings(
-      template,
-      getNodeFieldFormSettings(element.data.settings, template)
-    );
-
-    if (
-      getWorkflowFieldInvalidReason({
-        isConnected,
-        template: effectiveTemplate,
-        value: node.data.inputs[fieldName]?.value,
-      }) !== null
-    ) {
-      invalidElementIds.add(element.id);
-    }
-  }
-
-  return invalidElementIds;
 };
 
 export const FormBuilderTab = ({ projectGraph }: { projectGraph: ProjectGraphState }) => {

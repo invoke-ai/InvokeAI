@@ -376,9 +376,10 @@ const getPreviewLayeredPositions = (
 const readForm = (
   document: ProjectGraphState,
   toInput: (id: string, nodeId: string, fieldName: string) => WorkflowPreviewInput | null
-): WorkflowPreviewFormItem[] => {
+): { items: WorkflowPreviewFormItem[]; sectionIds: Set<string> } => {
   const { elements, rootElementId } = document.form;
   const entered = new Set<string>();
+  const sectionIds = new Set<string>();
   const read = (element: WorkflowFormElement | undefined): WorkflowPreviewFormItem | null => {
     switch (element?.type) {
       case 'container':
@@ -389,13 +390,14 @@ const readForm = (
 
         entered.add(element.id);
         const children = element.data.children.map((id) => read(elements[id])).filter((item) => item !== null);
+        const title = element.type === 'collapsible' ? element.data.content.trim() : '';
+        if (element.type === 'collapsible') {
+          sectionIds.add(element.id);
+        }
 
         return {
-          // The library preview is read-only: show each section expanded, retaining its title and inputs.
-          children:
-            element.type === 'collapsible'
-              ? [{ id: `${element.id}:heading`, kind: 'heading', text: element.data.content }, ...children]
-              : children,
+          // The library preview is read-only: show each section expanded, retaining its title (when non-empty) and inputs.
+          children: title ? [{ id: `${element.id}:heading`, kind: 'heading', text: title }, ...children] : children,
           id: element.id,
           kind: 'container',
           layout: element.type === 'container' ? element.data.layout : 'column',
@@ -418,7 +420,7 @@ const readForm = (
   };
   const root = read(elements[rootElementId]);
 
-  return root?.kind === 'container' ? [...root.children] : [];
+  return { items: root?.kind === 'container' ? [...root.children] : [], sectionIds };
 };
 
 const collectInputs = (items: readonly WorkflowPreviewFormItem[], into: WorkflowPreviewInput[] = []) => {
@@ -433,8 +435,11 @@ const collectInputs = (items: readonly WorkflowPreviewFormItem[], into: Workflow
   return into;
 };
 
-/** The form's inputs grouped under the heading before them, in order; groups without inputs drop out. */
-const groupInputs = (items: readonly WorkflowPreviewFormItem[]): WorkflowPreviewInputGroup[] => {
+/** The form's inputs grouped under the heading before them, in order; collapsible titles stay scoped to their section. */
+const groupInputs = (
+  items: readonly WorkflowPreviewFormItem[],
+  sectionIds: ReadonlySet<string>
+): WorkflowPreviewInputGroup[] => {
   const groups: { heading: string | null; labels: string[] }[] = [{ heading: null, labels: [] }];
   const walk = (list: readonly WorkflowPreviewFormItem[]) => {
     for (const item of list) {
@@ -443,7 +448,11 @@ const groupInputs = (items: readonly WorkflowPreviewFormItem[]): WorkflowPreview
       } else if (item.kind === 'input') {
         groups.at(-1)!.labels.push(item.input.label);
       } else if (item.kind === 'container') {
+        const parentHeading = groups.at(-1)!.heading;
         walk(item.children);
+        if (sectionIds.has(item.id) && groups.at(-1)!.heading !== parentHeading) {
+          groups.push({ heading: parentHeading, labels: [] });
+        }
       }
     }
   };
@@ -557,7 +566,7 @@ const buildModel = (
     );
   }
 
-  const form = readForm(document, (id, nodeId, fieldName) => {
+  const previewForm = readForm(document, (id, nodeId, fieldName) => {
     const node = documentNodes.get(nodeId);
 
     if (!node) {
@@ -630,8 +639,9 @@ const buildModel = (
           pills: {},
           positions: authorPositions,
         };
+  const form = previewForm.items;
   const inputs = collectInputs(form);
-  const shared = { form, inputGroups: groupInputs(form), inputs, nodes, structureKey };
+  const shared = { form, inputGroups: groupInputs(form, previewForm.sectionIds), inputs, nodes, structureKey };
 
   const folded = new Map(
     order.flatMap((id) => {
