@@ -232,16 +232,22 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         rope_freq_dim = sd["rope.inv_freq"].shape[0] if "rope.inv_freq" in sd else 16
         sd, quant_markers = convert_minimax_h3_checkpoint_to_diffusers(sd)
 
-        self._ram_cache.make_room(sum(t.nelement() * t.element_size() for t in sd.values()))
+        # The class's float32 islands (patch projections, output heads, the full model's timestep MLP,
+        # the pruned model's AdaLN curve table and projections) must load float32 whatever the file
+        # stores: `assign=True` below keeps the file's dtype. A bf16 curve table makes `torch.lerp`
+        # refuse the first denoise step; bf16 heads run silently at lower precision. Matched by name
+        # component, as diffusers matches the list on the folder path. Quantized layers keep their
+        # int8 payload and scale as stored.
+        model_class = MiniMaxH3PrunedTransformer3DModel if config.pruned else MiniMaxH3Transformer3DModel
+        for key, tensor in sd.items():
+            if (
+                tensor.is_floating_point()
+                and key.rsplit(".", 1)[0] not in quant_markers
+                and any(m in key.split(".") for m in model_class._keep_in_fp32_modules)
+            ):
+                sd[key] = tensor.to(torch.float32)
 
-        # The AdaLN-curve projections are stored f16 but run float32 (see the pruned class). So does
-        # the curve table they read: the class declares it float32 and `_curve_temb` lerps it with a
-        # float32 weight, but `assign=True` below would keep the file's dtype, and community repacks
-        # store it bf16 -- which `torch.lerp` refuses on the first denoise step.
-        if config.pruned:
-            for key in list(sd.keys()):
-                if key == "adaln_t_table" or ".adaln_proj.linear." in key or key.startswith("norm_out.linear."):
-                    sd[key] = sd[key].to(torch.float32)
+        self._ram_cache.make_room(sum(t.nelement() * t.element_size() for t in sd.values()))
 
         # Architecture from tensor shapes; patch_size is not recoverable from shapes and is
         # constant across every released H3 checkpoint.

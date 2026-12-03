@@ -35,3 +35,32 @@ def test_the_curve_table_loads_float32_and_interpolates(tmp_path, table_dtype: t
     temb = model._curve_temb(torch.tensor([0.375]))
     expected = (model.adaln_t_table[1] + model.adaln_t_table[2]) / 2
     torch.testing.assert_close(temb[0], expected)
+
+
+@pytest.mark.parametrize(
+    ("source_key", "module"),
+    [
+        ("video_patch_proj", "proj_in"),
+        ("audio_patch_proj", "audio_proj_in"),
+        ("final_layer.video_out", "proj_out"),
+        ("final_layer.audio_out", "audio_proj_out"),
+    ],
+)
+def test_a_bf16_head_loads_float32(tmp_path, source_key: str, module: str) -> None:
+    """The patch projections and output heads are float32 islands too. A repack storing them bf16
+    loaded fine and ran them bf16 -- each casts its input to its own weight dtype -- so the
+    precision loss went unnoticed."""
+    torch.manual_seed(0)
+    sd = _tiny_remote_code_state_dict()
+    for suffix in ("weight", "bias"):
+        sd[f"{source_key}.{suffix}"] = sd[f"{source_key}.{suffix}"].to(torch.bfloat16)
+    path = tmp_path / "minimax_h3_pruned.safetensors"
+    save_file(sd, str(path))
+
+    model = _load(path)
+
+    head = getattr(model, module)
+    assert head.weight.dtype == torch.float32
+    assert head.bias.dtype == torch.float32
+    torch.testing.assert_close(head.weight, sd[f"{source_key}.weight"].to(torch.float32), rtol=0, atol=0)
+    # The block stack is not an island: it keeps the file's dtype.
