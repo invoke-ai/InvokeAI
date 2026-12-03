@@ -244,6 +244,47 @@ siglip2_base_512 = StarterModel(
     type=ModelType.SigLIP,
 )
 
+# region BiRefNet (background removal)
+birefnet = StarterModel(
+    source_urls=["https://huggingface.co/ZhengPeng7/BiRefNet"],
+    name="BiRefNet",
+    base=BaseModelType.Any,
+    source="ZhengPeng7/BiRefNet",
+    description="General-purpose background removal at 1024 px. The default choice. MIT license. (~0.4GB)",
+    type=ModelType.BiRefNet,
+    format=ModelFormat.Diffusers,
+)
+
+birefnet_hr = StarterModel(
+    source_urls=["https://huggingface.co/ZhengPeng7/BiRefNet_HR"],
+    name="BiRefNet HR",
+    base=BaseModelType.Any,
+    source="ZhengPeng7/BiRefNet_HR",
+    description="General-purpose background removal trained at 2048 px, for large images with fine detail. MIT license. (~0.4GB)",
+    type=ModelType.BiRefNet,
+    format=ModelFormat.Diffusers,
+)
+
+birefnet_matting = StarterModel(
+    source_urls=["https://huggingface.co/ZhengPeng7/BiRefNet-matting"],
+    name="BiRefNet Matting",
+    base=BaseModelType.Any,
+    source="ZhengPeng7/BiRefNet-matting",
+    description="Background removal that keeps soft edges such as hair and glass (matting), at 1024 px. Stored in full precision. MIT license. (~0.9GB)",
+    type=ModelType.BiRefNet,
+    format=ModelFormat.Diffusers,
+)
+
+birefnet_lite = StarterModel(
+    source_urls=["https://huggingface.co/ZhengPeng7/BiRefNet_lite"],
+    name="BiRefNet Lite",
+    base=BaseModelType.Any,
+    source="ZhengPeng7/BiRefNet_lite",
+    description="A smaller and faster background removal model (Swin-T backbone) at 1024 px. MIT license. (~0.2GB)",
+    type=ModelType.BiRefNet,
+    format=ModelFormat.Diffusers,
+)
+
 # region LlavaOnevisionModel (vision-language models for Image-to-Prompt)
 llava_onevision = StarterModel(
     source_urls=["https://huggingface.co/llava-hf/llava-onevision-qwen2-0.5b-ov-hf"],

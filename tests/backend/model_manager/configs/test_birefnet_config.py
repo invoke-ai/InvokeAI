@@ -1,0 +1,351 @@
+"""Identification of BiRefNet models: the Hugging Face folder and the single file, each claimed by its own config
+and by nothing else, and refused when it is a BiRefNet that cannot be loaded."""
+
+import json
+from pathlib import Path
+
+import pytest
+import torch
+
+from invokeai.backend.birefnet.checkpoint import BACKBONES
+from invokeai.backend.model_manager.configs.birefnet import BiRefNet_Checkpoint_Config, BiRefNet_Diffusers_Config
+from invokeai.backend.model_manager.configs.factory import ModelConfigFactory
+from invokeai.backend.model_manager.configs.identification_utils import InvalidMatchError, NotAMatchError
+from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelSourceType, ModelType
+from tests.backend.birefnet.checkpoint_fixtures import (
+    SWIN_S,
+    meta_state_dict,
+    tiny_backbone,  # noqa: F401
+    write_folder_config,
+    write_real,
+    write_stripped,
+)
+from tests.model_identification.stripped_model_on_disk import StrippedModelOnDisk
+
+BIREFNET_CONFIGS = (BiRefNet_Diffusers_Config, BiRefNet_Checkpoint_Config)
+STRIPPED_MODELS = Path(__file__).parents[3] / "model_identification" / "stripped_models"
+# A hash is not what is under test, and hashing reads the whole file.
+OVERRIDES = {"hash": "blake3:test"}
+
+
+def _stripped_fixtures() -> list[tuple[Path, dict]]:
+    fixtures = []
+    for directory in sorted(p for p in STRIPPED_MODELS.iterdir() if p.is_dir()):
+        metadata = json.loads((directory / "__test_metadata__.json").read_text(encoding="utf-8"))
+        path = directory / metadata["file_name"] if metadata.get("file_name") else directory
+        fixtures.append((path, metadata))
+    return fixtures
+
+
+def _is_birefnet(metadata: dict) -> bool:
+    return metadata.get("expected_config_attrs", {}).get("type") == ModelType.BiRefNet.value
+
+
+def _is_stripped(path: Path) -> bool:
+    """Whether a fixture is stored stripped (JSON) rather than whole, as a model identification cannot strip is."""
+    if path.is_dir():
+        return True
+    with open(path, "rb") as file:
+        return file.read(1) == b"{"
+
+
+def _single_file(tmp_path: Path, state_dict: dict[str, torch.Tensor], name: str = "birefnet.safetensors") -> Path:
+    return write_stripped(tmp_path / name, state_dict)
+
+
+def _folder(tmp_path: Path, state_dict: dict[str, torch.Tensor], name: str = "birefnet") -> Path:
+    folder = tmp_path / name
+    write_folder_config(folder)
+    write_stripped(folder / "model.safetensors", state_dict)
+    return folder
+
+
+def _identify(path: Path, **overrides: object):
+    return ModelConfigFactory.from_model_on_disk(
+        StrippedModelOnDisk(path), {**OVERRIDES, **overrides}, allow_unknown=False
+    )
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [(path, metadata["expected_config_attrs"]) for path, metadata in _stripped_fixtures() if _is_birefnet(metadata)],
+)
+def test_the_released_models_match_only_their_own_config(path: Path, expected: dict) -> None:
+    result = ModelConfigFactory.from_model_on_disk(
+        StrippedModelOnDisk(path), {"hash": "blake3:test", "source": "ZhengPeng7/" + path.name}, allow_unknown=False
+    )
+    assert [(m.type, m.format.value, m.base) for m in result.all_matches] == [
+        (ModelType.BiRefNet, expected["format"], BaseModelType.Any)
+    ]
+
+
+def test_no_other_fixture_is_claimed_by_a_birefnet_config() -> None:
+    claimed = []
+    for path, metadata in _stripped_fixtures():
+        if _is_birefnet(metadata):
+            continue
+        mod = StrippedModelOnDisk(path) if _is_stripped(path) else ModelOnDisk(path)
+        for config_class in BIREFNET_CONFIGS:
+            try:
+                config_class.from_model_on_disk(mod, dict(OVERRIDES))
+            except NotAMatchError:
+                continue
+            except Exception as e:
+                claimed.append(
+                    f"{path.parent.name}/{path.name}: {config_class.__name__} raised {type(e).__name__}: {e}"
+                )
+            else:
+                claimed.append(f"{path.parent.name}/{path.name}: {config_class.__name__}")
+    assert claimed == []
+
+
+@pytest.mark.parametrize("backbone", ["swin_v1_t", "swin_v1_l"])
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32])
+@pytest.mark.parametrize("layout", ["file", "folder"])
+def test_every_supported_backbone_and_storage_dtype_is_identified_in_both_layouts(
+    tmp_path: Path, backbone: str, dtype: torch.dtype, layout: str
+) -> None:
+    state_dict = meta_state_dict(BACKBONES[backbone], dtype)
+    path = _single_file(tmp_path, state_dict) if layout == "file" else _folder(tmp_path, state_dict)
+
+    result = _identify(path)
+
+    assert isinstance(result.config, BiRefNet_Checkpoint_Config if layout == "file" else BiRefNet_Diffusers_Config)
+    assert result.config.type is ModelType.BiRefNet and result.config.base is BaseModelType.Any
+    assert result.config.format is (ModelFormat.Checkpoint if layout == "file" else ModelFormat.Diffusers)
+    assert [type(m) for m in result.all_matches] == [type(result.config)]
+
+
+@pytest.mark.parametrize(
+    ("name", "resolution"),
+    [
+        ("ZhengPeng7/BiRefNet_HR", 2048),
+        ("ZhengPeng7/BiRefNet_HR-matting", 2048),
+        ("ZhengPeng7/BiRefNet_HR::model.safetensors", 2048),
+        ("ZhengPeng7/BiRefNet_HR:fp16", 2048),
+        ("BiRefNet HR", 2048),
+        ("BiRefNet-HR (1).safetensors", 2048),
+        ("https://huggingface.co/ZhengPeng7/BiRefNet_HR/resolve/main/model.safetensors", 2048),
+        (r"D:\models\BiRefNet_HR\model.safetensors", 2048),
+        (r"D:\models\HR\BiRefNet.safetensors", 1024),
+        ("https://huggingface.co/ZhengPeng7/BiRefNet/resolve/main/hr/model.safetensors", 1024),
+        ("birefnet_lite-2K", 2048),
+        ("BiRefNet-HR.safetensors", 2048),
+        ("ZhengPeng7/BiRefNet", 1024),
+        ("ZhengPeng7/BiRefNet_lite", 1024),
+        ("ZhengPeng7/BiRefNet-matting", 1024),
+        ("ZhengPeng7/BiRefNet-dynamic", 1024),
+        ("ZhengPeng7/BiRefNet-portrait", 1024),
+        ("chromatic-birefnet", 1024),
+        ("ZhengPeng7/BiRefNet-HRSOD", 1024),
+        ("https://example.com/hr/birefnet.safetensors", 1024),
+        ("https://example.com/2K/BiRefNet", 1024),
+        ("HR-generic-segmenter", 1024),
+        ("", 1024),
+    ],
+)
+def test_the_default_resolution_comes_from_the_name(tmp_path: Path, name: str, resolution: int) -> None:
+    path = _single_file(tmp_path / "x", meta_state_dict(BACKBONES["swin_v1_l"]))
+
+    # A local install's source is a path, whose file and folder name count; anything else is read as one string.
+    source_type = ModelSourceType.Path if "\\" in name else ModelSourceType.HFRepoID
+    assert _identify(path, source=name, source_type=source_type).config.resolution == resolution  # type: ignore[union-attr]
+
+
+def test_a_folder_named_for_the_hr_release_has_its_resolution(tmp_path: Path) -> None:
+    folder = _folder(tmp_path, meta_state_dict(BACKBONES["swin_v1_l"]), name="BiRefNet_HR")
+
+    assert _identify(folder).config.resolution == 2048  # type: ignore[union-attr]
+
+
+def test_an_explicit_resolution_beats_the_name(tmp_path: Path) -> None:
+    path = _single_file(tmp_path, meta_state_dict(BACKBONES["swin_v1_l"]))
+
+    mod = StrippedModelOnDisk(path)
+    fields = ModelConfigFactory.build_common_fields(mod, {**OVERRIDES, "source": "ZhengPeng7/BiRefNet_HR"})
+    config = BiRefNet_Checkpoint_Config.from_model_on_disk(mod, {**fields, "resolution": 1536})
+
+    assert config.resolution == 1536
+
+
+def test_wrapper_prefixes_do_not_stop_a_checkpoint_from_being_identified(tmp_path: Path) -> None:
+    plain = meta_state_dict(BACKBONES["swin_v1_t"])
+    path = _single_file(tmp_path, {f"module.{name}": tensor for name, tensor in plain.items()})
+
+    assert isinstance(_identify(path).config, BiRefNet_Checkpoint_Config)
+
+
+def test_a_real_safetensors_file_is_read_from_its_header(tmp_path: Path, tiny_backbone) -> None:  # noqa: F811
+    path = tmp_path / "tiny.safetensors"
+    write_real(path, tiny_backbone, torch.float16)
+
+    result = ModelConfigFactory.from_model_on_disk(ModelOnDisk(path), dict(OVERRIDES), allow_unknown=False)
+
+    assert [type(m) for m in result.all_matches] == [BiRefNet_Checkpoint_Config]
+
+
+# -- not a BiRefNet: not claimed, so the next config (or Unknown) gets the file ---------------------------------------
+
+
+def test_a_file_that_is_only_a_swin_backbone_is_not_claimed(tmp_path: Path) -> None:
+    backbone = {k: v for k, v in meta_state_dict(BACKBONES["swin_v1_l"]).items() if k.startswith("bb.")}
+    path = _single_file(tmp_path, backbone)
+
+    with pytest.raises(NotAMatchError, match="every part of a BiRefNet"):
+        BiRefNet_Checkpoint_Config.from_model_on_disk(StrippedModelOnDisk(path), dict(OVERRIDES))
+
+
+def test_a_file_that_is_not_safetensors_is_not_claimed(tmp_path: Path) -> None:
+    path = _single_file(tmp_path, meta_state_dict(BACKBONES["swin_v1_t"]), name="birefnet.pth")
+
+    with pytest.raises(NotAMatchError, match="not a safetensors file"):
+        BiRefNet_Checkpoint_Config.from_model_on_disk(StrippedModelOnDisk(path), dict(OVERRIDES))
+
+
+def test_a_folder_of_another_architecture_is_not_claimed(tmp_path: Path) -> None:
+    folder = tmp_path / "other"
+    write_folder_config(folder, architecture="SegformerForSemanticSegmentation")
+    write_stripped(folder / "model.safetensors", meta_state_dict(BACKBONES["swin_v1_t"]))
+
+    with pytest.raises(NotAMatchError, match="invalid class name"):
+        BiRefNet_Diffusers_Config.from_model_on_disk(StrippedModelOnDisk(folder), dict(OVERRIDES))
+
+
+@pytest.mark.parametrize("config_class", BIREFNET_CONFIGS)
+def test_a_layout_is_not_claimed_by_the_config_of_the_other(tmp_path: Path, config_class: type) -> None:
+    state_dict = meta_state_dict(BACKBONES["swin_v1_t"])
+    wrong = (
+        _folder(tmp_path, state_dict)
+        if config_class is BiRefNet_Checkpoint_Config
+        else _single_file(tmp_path, state_dict)
+    )
+
+    with pytest.raises(NotAMatchError):
+        config_class.from_model_on_disk(StrippedModelOnDisk(wrong), dict(OVERRIDES))
+
+
+# -- a BiRefNet that cannot be loaded: refused, not left to the next config ---------------------------------------------
+
+
+def _drop(state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    return {k: v for k, v in state_dict.items() if k != "decoder.conv_ms_spvn_4.weight"}
+
+
+def _extra(state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    return {**state_dict, "refiner.conv.weight": torch.empty(3, 3, device="meta")}
+
+
+def _reshaped(state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    return {**state_dict, "decoder.conv_out1.0.weight": torch.empty(2, 1, 1, 1, dtype=torch.float16, device="meta")}
+
+
+def _integer_weight(state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    weight = state_dict["decoder.conv_out1.0.weight"]
+    return {**state_dict, "decoder.conv_out1.0.weight": torch.empty(weight.shape, dtype=torch.int8, device="meta")}
+
+
+def _float8_weight(state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    weight = state_dict["decoder.conv_out1.0.weight"]
+    return {
+        **state_dict,
+        "decoder.conv_out1.0.weight": torch.empty(weight.shape, dtype=torch.float8_e4m3fn, device="meta"),
+    }
+
+
+def _float_counter(state_dict: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    key = "squeeze_module.0.bn_in.num_batches_tracked"
+    return {**state_dict, key: torch.empty((), dtype=torch.float32, device="meta")}
+
+
+@pytest.mark.parametrize(
+    ("damage", "message"),
+    [
+        (_drop, "missing"),
+        (_extra, "unexpected"),
+        (_reshaped, "decoder.conv_out1.0.weight"),
+        (_integer_weight, "int8"),
+        (_float8_weight, "float8"),
+        (_float_counter, "num_batches_tracked"),
+    ],
+    ids=["missing tensor", "extra tensor", "wrong shape", "integer weight", "float8 weight", "float counter"],
+)
+@pytest.mark.parametrize("layout", ["file", "folder"])
+def test_a_damaged_birefnet_is_refused_with_the_reason(tmp_path: Path, damage, message: str, layout: str) -> None:
+    state_dict = damage(meta_state_dict(BACKBONES["swin_v1_t"]))
+    path = _single_file(tmp_path, state_dict) if layout == "file" else _folder(tmp_path, state_dict)
+
+    config_class = BiRefNet_Checkpoint_Config if layout == "file" else BiRefNet_Diffusers_Config
+    with pytest.raises(InvalidMatchError, match=message):
+        config_class.from_model_on_disk(StrippedModelOnDisk(path), dict(OVERRIDES))
+    # Refused for good: nothing else registers it, not even as unknown.
+    result = _identify(path)
+    assert result.config is None and len(result.invalid_matches) == 1
+
+
+@pytest.mark.parametrize("layout", ["file", "folder"])
+def test_an_unsupported_backbone_is_refused_by_name_and_not_installed_as_unknown(tmp_path: Path, layout: str) -> None:
+    state_dict = meta_state_dict(SWIN_S)
+    path = _single_file(tmp_path, state_dict) if layout == "file" else _folder(tmp_path, state_dict)
+
+    with pytest.raises(InvalidMatchError, match="not supported.*swin_v1_t.*swin_v1_l"):
+        BIREFNET_CONFIGS[layout == "file"].from_model_on_disk(StrippedModelOnDisk(path), dict(OVERRIDES))
+    result = _identify(path)
+    assert result.config is None and len(result.invalid_matches) == 1
+
+
+@pytest.mark.parametrize("weight_files", [0, 2])
+def test_a_folder_needs_exactly_one_safetensors_file(tmp_path: Path, weight_files: int) -> None:
+    folder = tmp_path / "birefnet"
+    write_folder_config(folder)
+    (folder / "pytorch_model.bin").write_bytes(b"not read")
+    for index in range(weight_files):
+        write_stripped(folder / f"model-{index}.safetensors", meta_state_dict(BACKBONES["swin_v1_t"]))
+
+    with pytest.raises(InvalidMatchError, match="exactly one .safetensors"):
+        BiRefNet_Diffusers_Config.from_model_on_disk(StrippedModelOnDisk(folder), dict(OVERRIDES))
+
+
+def test_a_folder_whose_weights_are_not_a_birefnet_is_refused(tmp_path: Path) -> None:
+    folder = _folder(tmp_path, {"unrelated.weight": torch.empty(2, 2, device="meta")})
+
+    with pytest.raises(InvalidMatchError, match="every part of a BiRefNet"):
+        BiRefNet_Diffusers_Config.from_model_on_disk(StrippedModelOnDisk(folder), dict(OVERRIDES))
+
+
+def test_an_override_that_names_another_type_is_not_a_match(tmp_path: Path) -> None:
+    path = _single_file(tmp_path, meta_state_dict(BACKBONES["swin_v1_t"]))
+
+    with pytest.raises(NotAMatchError):
+        BiRefNet_Checkpoint_Config.from_model_on_disk(StrippedModelOnDisk(path), {**OVERRIDES, "type": ModelType.VAE})
+
+
+@pytest.mark.parametrize("folder", ["2K", "HR"])
+def test_a_folder_named_for_a_resolution_that_does_not_name_birefnet_counts_for_nothing(
+    tmp_path: Path, folder: str
+) -> None:
+    path = _single_file(tmp_path / folder, meta_state_dict(BACKBONES["swin_v1_l"]), name="birefnet.safetensors")
+
+    assert _identify(path).config.resolution == 1024  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize("resolution", [100, 1000, 8192])
+def test_a_default_resolution_the_node_could_not_run_is_refused(tmp_path: Path, resolution: int) -> None:
+    path = _single_file(tmp_path, meta_state_dict(BACKBONES["swin_v1_t"]))
+    mod = StrippedModelOnDisk(path)
+    fields = ModelConfigFactory.build_common_fields(mod, OVERRIDES)
+
+    with pytest.raises(NotAMatchError, match="resolution"):
+        BiRefNet_Checkpoint_Config.from_model_on_disk(mod, {**fields, "resolution": resolution})
+
+
+def test_two_names_that_are_one_tensor_are_no_match_for_a_file_and_a_refusal_for_a_folder(tmp_path: Path) -> None:
+    state_dict = meta_state_dict(BACKBONES["swin_v1_t"])
+    state_dict["module.decoder.conv_out1.0.weight"] = state_dict["decoder.conv_out1.0.weight"]
+    file = _single_file(tmp_path / "file", state_dict)
+    folder = _folder(tmp_path / "folder", state_dict)
+
+    with pytest.raises(NotAMatchError, match="same tensor"):
+        BiRefNet_Checkpoint_Config.from_model_on_disk(StrippedModelOnDisk(file), dict(OVERRIDES))
+    with pytest.raises(InvalidMatchError, match="same tensor"):
+        BiRefNet_Diffusers_Config.from_model_on_disk(StrippedModelOnDisk(folder), dict(OVERRIDES))
