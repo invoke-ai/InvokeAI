@@ -1,10 +1,19 @@
 import type { QueueBackendGraph } from '@features/queue/contracts';
 
-import { toModelIdentifier } from '@features/generation/graph';
-
 export const REMOVE_BACKGROUND_NODE_ID = 'birefnet_remove_background';
 
-type BiRefNetModel = Parameters<typeof toModelIdentifier>[0];
+/**
+ * The identifier fields of a model record; the rest of the record stays out of the graph. Built here rather than with
+ * `toModelIdentifier`: importing the generation graph module ties this lazy chunk to a startup chunk and adds an
+ * editor start request (performance gate).
+ */
+interface BiRefNetModel {
+  base: string;
+  hash?: string;
+  key: string;
+  name: string;
+  type: string;
+}
 
 /**
  * One `birefnet_remove_background` node over a gallery image: the cut-out, with soft alpha, is saved to the board at
@@ -28,7 +37,13 @@ export const buildRemoveBackgroundGraph = ({
       ...(boardId !== null && boardId !== 'none' ? { board: { board_id: boardId } } : {}),
       image: { image_name: imageName },
       is_intermediate: false,
-      model: toModelIdentifier(model),
+      model: {
+        base: model.base,
+        key: model.key,
+        name: model.name,
+        type: model.type,
+        ...(typeof model.hash === 'string' ? { hash: model.hash } : {}),
+      },
       resolution: 0,
       use_cache: false,
     },

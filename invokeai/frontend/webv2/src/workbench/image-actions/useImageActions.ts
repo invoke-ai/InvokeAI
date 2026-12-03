@@ -111,7 +111,6 @@ import {
   type ImageRecallKind,
 } from './imageRecall';
 import { buildPbrMapsGraph } from './pbrMapsGraph';
-import { buildRemoveBackgroundGraph } from './removeBackgroundGraph';
 
 export interface ImageActions extends GalleryItemActions {
   canUseAsReferenceImage: boolean;
@@ -317,7 +316,7 @@ export const useImageActions = ({
       imageName,
       keyPrefix,
     }: {
-      buildGraph: (boardId: string | null) => QueueBackendGraph;
+      buildGraph: (boardId: string | null) => QueueBackendGraph | Promise<QueueBackendGraph>;
       imageName: string;
       keyPrefix: string;
     }): Promise<void> => {
@@ -342,7 +341,7 @@ export const useImageActions = ({
 
         // Ahead of queued generations; the account signal ends the watch.
         submission = await submitUtilityGraph({
-          graph: buildGraph(boardId),
+          graph: await buildGraph(boardId),
           hub: socketHub,
           prepend: true,
           signal: owner.signal,
@@ -1217,7 +1216,13 @@ export const useImageActions = ({
         }),
       removeBackground: (image, model) =>
         runUtilityGraphAction({
-          buildGraph: (boardId) => buildRemoveBackgroundGraph({ boardId, imageName: image.imageName, model }),
+          // Loaded on use: a static import would add the builder and its generation-graph dependencies to the startup set.
+          buildGraph: async (boardId) =>
+            (await import('./removeBackgroundGraph')).buildRemoveBackgroundGraph({
+              boardId,
+              imageName: image.imageName,
+              model,
+            }),
           imageName: image.imageName,
           keyPrefix: 'widgets.gallery.itemActions.removeBackground',
         }),
