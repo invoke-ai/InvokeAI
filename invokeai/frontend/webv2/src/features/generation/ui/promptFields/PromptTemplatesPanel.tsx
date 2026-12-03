@@ -23,8 +23,19 @@ import { LoadError } from '@platform/ui/LoadError';
 import { Row } from '@platform/ui/Row';
 import { Scrollable } from '@platform/ui/Scrollable';
 import { Tooltip } from '@platform/ui/Tooltip';
-import { CheckIcon, DownloadIcon, ImageIcon, PencilIcon, PlusIcon, TrashIcon, UploadIcon } from 'lucide-react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import {
+  CheckIcon,
+  DownloadIcon,
+  EyeIcon,
+  ImageIcon,
+  MergeIcon,
+  PencilIcon,
+  PlusIcon,
+  TrashIcon,
+  UploadIcon,
+  XIcon,
+} from 'lucide-react';
+import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 const THUMBNAIL_SIZE = '7';
@@ -50,7 +61,10 @@ interface PromptTemplatesPanelProps {
   activeTemplate: PromptTemplateSnapshot | null;
   /** The applied template is no longer in the catalog — deleted elsewhere. */
   isActiveTemplateMissing: boolean;
+  isViewMode?: boolean;
   onApply: (template: PromptTemplateSnapshot | null) => void;
+  onMerge: () => void;
+  onViewModeChange?: (viewMode: boolean) => void;
   /** Detach a deleted active template without closing the manager. */
   onDetach: () => void;
   onEdit: (template: PromptTemplateRecord) => void;
@@ -66,10 +80,13 @@ export const PromptTemplatesPanel = ({
   activeTemplate,
   catalog,
   isActiveTemplateMissing,
+  isViewMode = false,
   onApply,
   onDetach,
   onCreate,
   onEdit,
+  onMerge,
+  onViewModeChange,
 }: PromptTemplatesPanelProps) => {
   const { t } = useTranslation();
   const { capabilities, notifications } = useGenerationUi();
@@ -128,6 +145,17 @@ export const PromptTemplatesPanel = ({
           {t('widgets.generate.promptTemplates.newTemplate')}
         </Button>
       </PromptPanelHeader>
+
+      {activeTemplate ? (
+        <AppliedTemplate
+          isMissing={isActiveTemplateMissing}
+          isViewMode={isViewMode}
+          name={activeTemplate.name}
+          onClear={clearActiveTemplate}
+          onMerge={onMerge}
+          onViewModeChange={onViewModeChange}
+        />
+      ) : null}
 
       <Input
         aria-label={t('widgets.generate.promptTemplates.search')}
@@ -191,23 +219,10 @@ export const PromptTemplatesPanel = ({
         )}
       </Scrollable>
 
-      {activeTemplate || canManagePromptTemplates ? (
+      {canManagePromptTemplates ? (
         <>
           <Separator />
-          <HStack gap="1" justify="space-between">
-            {canManagePromptTemplates ? <PromptTemplateTransferActions catalog={catalog} /> : <Box />}
-            {activeTemplate ? (
-              <Button size="sm" variant="ghost" onClick={clearActiveTemplate}>
-                {t('widgets.generate.promptTemplates.clearApplied', { name: activeTemplate.name })}
-              </Button>
-            ) : null}
-          </HStack>
-
-          {activeTemplate && isActiveTemplateMissing ? (
-            <Text color="fg.subtle" fontSize="xs">
-              {t('widgets.generate.promptTemplates.appliedMissingHelp', { name: activeTemplate.name })}
-            </Text>
-          ) : null}
+          <PromptTemplateTransferActions catalog={catalog} />
         </>
       ) : null}
 
@@ -219,6 +234,60 @@ export const PromptTemplatesPanel = ({
         onClose={closeDeleteDialog}
         onConfirm={confirmDelete}
       />
+    </Stack>
+  );
+};
+
+/** What the applied template does to the prompt, and the ways out of it. */
+const AppliedTemplate = ({
+  isMissing,
+  isViewMode,
+  name,
+  onClear,
+  onMerge,
+  onViewModeChange,
+}: {
+  isMissing: boolean;
+  isViewMode: boolean;
+  name: string;
+  onClear: () => void;
+  onMerge: () => void;
+  onViewModeChange?: (viewMode: boolean) => void;
+}) => {
+  const { t } = useTranslation();
+  const headingId = useId();
+  const toggleViewMode = useCallback(() => onViewModeChange?.(!isViewMode), [isViewMode, onViewModeChange]);
+
+  return (
+    <Stack aria-labelledby={headingId} bg="bg.emphasized" gap="1.5" p="2" role="group" rounded="control">
+      <Text fontSize="md" fontWeight="600" id={headingId} overflowWrap="anywhere">
+        {t(`widgets.generate.promptTemplates.${isMissing ? 'appliedMissing' : 'applied'}`, { name })}
+      </Text>
+      {isMissing ? (
+        <Text color="fg.subtle" fontSize="xs">
+          {t('widgets.generate.promptTemplates.appliedMissingHelp', { name })}
+        </Text>
+      ) : null}
+      <HStack gap="1" wrap="wrap">
+        {onViewModeChange ? (
+          <Tooltip content={t(`widgets.generate.promptTemplates.${isViewMode ? 'editAuthored' : 'viewMerged'}`)}>
+            <Button size="sm" variant="outline" onClick={toggleViewMode}>
+              {isViewMode ? <PencilIcon /> : <EyeIcon />}
+              {t(`widgets.generate.promptTemplates.${isViewMode ? 'stopPreview' : 'preview'}`)}
+            </Button>
+          </Tooltip>
+        ) : null}
+        <Tooltip content={t('widgets.generate.promptTemplates.mergeIntoPromptHelp')}>
+          <Button size="sm" variant="outline" onClick={onMerge}>
+            <MergeIcon />
+            {t('widgets.generate.promptTemplates.mergeIntoPrompt')}
+          </Button>
+        </Tooltip>
+        <Button size="sm" variant="outline" onClick={onClear}>
+          <XIcon />
+          {t('widgets.generate.promptTemplates.stopUsing')}
+        </Button>
+      </HStack>
     </Stack>
   );
 };

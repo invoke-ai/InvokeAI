@@ -1,4 +1,4 @@
-import type { GenerateComponentValueKey } from '@features/generation/core/baseGenerationPolicies';
+import type { GenerateComponentValueKey } from '@features/generation/core/componentSlots';
 import type {
   GenerateSectionId,
   GenerationIssue,
