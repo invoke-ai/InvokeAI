@@ -32,4 +32,7 @@ def test_the_vendored_network_reproduces_upstreams_logits_for_seeded_weights() -
     assert logits.shape == expected.shape
     # The logits must carry a signal for the comparison to mean anything.
     assert expected.std() > 1e-3
-    torch.testing.assert_close(logits, expected, rtol=1e-3, atol=1e-3 * float(expected.std()))
+    # The golden was computed on one machine; CPU kernels differ by platform (Linux and macOS CI deviate by up to 0.3 %
+    # of the logits' spread, near-zero logits by far more relatively). A changed wiring moves logits by several times
+    # their spread, so a tolerance of 1 % of it still catches every swap the module docstring names.
+    torch.testing.assert_close(logits, expected, rtol=0.0, atol=1e-2 * float(expected.std()))
