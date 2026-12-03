@@ -524,6 +524,13 @@ def test_a_packed_layer_marked_with_another_format_is_refused_under_that_format(
         _recover(sd, accept_int4=False, nvfp4=False)
 
 
+def test_a_family_without_nvfp4_still_decodes_int4() -> None:
+    run = _install(_recover(_int4(True).sd, nvfp4=False), keep=True)
+
+    assert type(run.model.proj) is Int4ConvrotLinear
+    assert set(run.installed.int8_layers) == {"proj"}
+
+
 def test_the_recovered_layers_are_read_only() -> None:
     checkpoint = _recover(_scaled_fp8(True).sd)
 
