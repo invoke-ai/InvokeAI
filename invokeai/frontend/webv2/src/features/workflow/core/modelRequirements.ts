@@ -43,6 +43,7 @@ const MODEL_TYPE_LABELS: Record<string, string> = {
   flux_redux: 'FLUX Redux',
   gemma2_encoder: 'Gemma2 encoder',
   ip_adapter: 'IP Adapter',
+  kandinsky_image_sr: 'Kandinsky ImageSR model',
   llava_onevision: 'LLaVA OneVision',
   lora: 'LoRA',
   main: 'checkpoint',

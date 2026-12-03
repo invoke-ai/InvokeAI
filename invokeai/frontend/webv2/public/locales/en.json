@@ -527,7 +527,7 @@
       "generatorFailed": "The batch generator could not be resolved"
     },
     "iterations": {
-      "fixedModelOnly": "Model only runs once: the upscaler gives the same image every time.",
+      "fixedUpscaleMode": "This upscale mode runs once: its model gives the same image every time.",
       "label": "Iterations",
       "tooltip_one": "{{count}} iteration per invoke",
       "tooltip_other": "{{count}} iterations per invoke"
@@ -1320,6 +1320,20 @@
       "heading": "Structure",
       "paragraphs": [
         "Structure controls how closely the output image will keep to the layout of the original. Low structure allows major changes, while high structure strictly maintains the original composition and layout."
+      ]
+    },
+    "srCreativity": {
+      "heading": "Creativity",
+      "paragraphs": [
+        "How much detail the SR model may invent. At 0 the result stays closest to the input; at 8 it changes the most.",
+        "The model runs without a prompt or seed, so the same image, scale and creativity always give the same result."
+      ]
+    },
+    "srModel": {
+      "heading": "SR Model",
+      "paragraphs": [
+        "A super-resolution diffusion model enlarges the image in a single step, with no main model or prompt. Invoke runs Kandinsky ImageSR 2.0.",
+        "The Diffusers install brings its own VAE. The GGUF and INT8 builds hold only the transformer and need a FLUX.1 VAE."
       ]
     },
     "clipEmbed": {
@@ -3853,7 +3867,8 @@
       "generation": "Generation",
       "inputSize": "Input",
       "largeOutput": "Large output",
-      "largeOutputDescription": "This output may take substantially longer and require more VRAM. Check tile settings before queueing.",
+      "largeOutputDescription": "This output may take substantially longer and require more VRAM.",
+      "largeOutputDescriptionRefine": "This output may take substantially longer and require more VRAM. Check the tile settings under Advanced before queueing.",
       "lorasRemoved": "Removed {{count}} incompatible concept(s).",
       "mainModel": "Main model",
       "mainModelRequired": "Select a supported main model.",
@@ -3890,8 +3905,11 @@
       "mode": "Mode",
       "modeRefine": "Refine",
       "modeModelOnly": "Model only",
+      "modeSrModel": "SR model",
       "inputChanged": "The input image changed while the upscale was being prepared, so nothing was queued. Invoke again.",
-      "modeHelp": "Model only runs the upscaler alone: no main model, prompt or detail pass.",
+      "modeRefineHelp": "Runs the upscaler, then a detail pass with a main model and your prompt.",
+      "modeModelOnlyHelp": "Runs the upscaler alone: no main model, prompt or detail pass.",
+      "modeSrModelHelp": "Runs a super-resolution diffusion model alone, currently Kandinsky ImageSR: no main model, prompt or seed.",
       "nativeScale": "Native scale",
       "nativeScaleValue": "{{scale}}×",
       "nativeScalePasses_one": "Runs {{native}}× once",
@@ -3915,6 +3933,19 @@
       "spandrelModelHelp": "The first-pass upscaler. Choose a model suited to photography, illustration, or linework.",
       "spandrelModelRequired": "Select a Spandrel image-to-image model.",
       "spandrelModelNotInstalled": "No Spandrel image-to-image model is installed.",
+      "srModel": "SR model",
+      "srModelHelp": "Enlarges in one diffusion step and gives the same image every time.",
+      "srModelRequired": "Select a Kandinsky ImageSR model.",
+      "srModelNotInstalled": "No Kandinsky ImageSR model is installed.",
+      "selectSrModel": "Select a Kandinsky ImageSR model…",
+      "srVae": "FLUX.1 VAE",
+      "srVaeHelp": "This build holds only the transformer and decodes with a FLUX.1 VAE.",
+      "srVaeRequired": "Select a FLUX.1 VAE.",
+      "srVaeNotInstalled": "No FLUX.1 VAE is installed.",
+      "srVaeScope": "FLUX.1 VAEs",
+      "selectSrVae": "Select a FLUX.1 VAE…",
+      "srScaleHelp": "Output dimensions are the source dimensions times this. 1× enhances the image at its own size.",
+      "srCreativityHelp": "0 stays closest to the input; 8 changes the most.",
       "steps": "Steps",
       "structure": "Structure",
       "structureHelp": "Higher values preserve the source composition more strictly.",

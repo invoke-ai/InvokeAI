@@ -50,7 +50,7 @@ import { getActiveProjectGraph } from './projectWorkflows';
 import { getWorkbenchPreferences } from './settings/store';
 import { getProjectWidgetValues } from './widgetState';
 
-/** Upscale's Refine prompt is the draft it shares with Generate; Model only reads no prompt. */
+/** Upscale's Refine prompt is the draft it shares with Generate; Model only and SR model read no prompt. */
 const getUpscalePromptDraft = (project: Project): ProjectPromptDraft | null =>
   readsUpscalePrompt(getProjectWidgetValues(project, 'upscale'))
     ? getPromptDraftFromValues(getProjectWidgetValues(project, 'generate'))

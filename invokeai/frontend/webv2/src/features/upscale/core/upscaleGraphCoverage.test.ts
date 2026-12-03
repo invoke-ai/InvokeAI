@@ -9,7 +9,7 @@ import type { UpscaleWidgetValues } from './types';
 
 import { compileModelOnlyUpscaleGraph, compileUpscaleGraph } from './graph';
 import { getUpscaleValidationReasons, UPSCALE_ARCHITECTURES } from './settings';
-import { CASES, INSTALLED, valuesForCase } from './upscaleGraphCoverage.testing';
+import { CASES, INSTALLED, SR_CASES, srValuesForCase, valuesForCase } from './upscaleGraphCoverage.testing';
 
 seedArchitectureCapabilities();
 
@@ -46,6 +46,17 @@ const compileModelOnlyGraphs = (): BackendGraphContract[] => {
   );
 };
 
+/** SR model loads no main model either, so its node types and fields join the contract without a base too. */
+const compileSrModelGraphs = (): BackendGraphContract[] =>
+  SR_CASES.map((testCase) => {
+    const values = srValuesForCase(testCase);
+
+    expect(getUpscaleValidationReasons(values), `SR ${testCase.label} is not satisfiable`).toEqual([]);
+
+    return compileUpscaleGraph(values, 'gallery', { useCpuNoise: true }, 'cpu', { positive_prompt: 'source' })
+      .backendGraph;
+  });
+
 describe('upscale graph coverage', () => {
   it('covers every architecture the widget supports', () => {
     expect([...new Set(CASES.map(({ main }) => main.base))].sort()).toEqual(Object.keys(UPSCALE_ARCHITECTURES).sort());
@@ -73,6 +84,7 @@ describe('upscale graph coverage', () => {
         return graph;
       }),
       ...compileModelOnlyGraphs(),
+      ...compileSrModelGraphs(),
     ];
 
     for (const graph of graphs) {

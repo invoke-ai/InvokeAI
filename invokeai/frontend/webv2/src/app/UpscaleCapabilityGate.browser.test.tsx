@@ -1,11 +1,13 @@
 import type { ModelConfig } from '@features/models';
 import type { ArchitectureCapabilitiesRow } from '@features/models/architectures';
+import type * as ModelsReactModule from '@features/models/react';
 import type { Project } from '@workbench/projectContracts';
 import type { WorkbenchInternalStore } from '@workbench/workbenchStore';
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { GenerationUiProvider, type GenerationUiAdapter } from '@features/generation/ui/GenerationUiContext';
 import { architectureCapabilitiesFixture } from '@features/models/core/architectureCapabilities.testing';
+import { setModelsSnapshotForTests } from '@features/models/data/modelsStore';
 import { createDefaultUpscaleWidgetValues } from '@features/upscale';
 import { UpscaleWidgetView } from '@features/upscale/ui/UpscaleWidgetView';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
@@ -16,6 +18,7 @@ import { createWorkbenchStore } from '@workbench/workbenchStore';
 import { act, useSyncExternalStore } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
 
 import { UpscaleUiAdapterProvider } from './UpscaleUiAdapter';
 
@@ -33,6 +36,16 @@ const modelSnapshot = {
     },
     // Installed before Invoke recorded native scales, and not re-identified since.
     { base: 'any', format: 'checkpoint', hash: 'l', key: 'legacy', name: 'Legacy', type: 'spandrel_image_to_image' },
+    { base: 'any', format: 'diffusers', hash: 'k', key: 'sr', name: 'Kandinsky ImageSR', type: 'kandinsky_image_sr' },
+    {
+      base: 'any',
+      format: 'gguf_quantized',
+      hash: 'g',
+      key: 'sr-gguf',
+      name: 'Kandinsky ImageSR Q8_0',
+      type: 'kandinsky_image_sr',
+    },
+    { base: 'flux', format: 'checkpoint', hash: 'v', key: 'flux-vae', name: 'FLUX.1 VAE', type: 'vae' },
   ] as ModelConfig[],
   status: 'loaded',
 };
@@ -65,20 +78,25 @@ vi.mock('@features/models', async (importOriginal) => ({
   useOpenModelInManager: () => modelManager.open,
 }));
 // The pickers' transport is not under test; the form around them is. The stand-in takes its description from the
-// enclosing field, as ModelSelect's own tests show the picker does.
+// enclosing field, as ModelSelect's own tests show the picker does. A test whose behavior is the pick itself uses the
+// real picker over the seeded models store (`withRealPickers`), without its Model Manager link, which needs the router.
+const pickers = vi.hoisted(() => ({ real: false }));
 vi.mock('@features/models/react', async (importOriginal) => {
   const { useFieldContext } = await import('@chakra-ui/react');
+  const original = await importOriginal<typeof ModelsReactModule>();
+  const StandIn = () => (
+    <button
+      aria-describedby={useFieldContext()?.getInputProps()['aria-describedby']}
+      aria-haspopup="listbox"
+      aria-label="Model picker"
+      type="button"
+    />
+  );
 
   return {
-    ...(await importOriginal<Record<string, unknown>>()),
-    ModelSelect: () => (
-      <button
-        aria-describedby={useFieldContext()?.getInputProps()['aria-describedby']}
-        aria-haspopup="listbox"
-        aria-label="Model picker"
-        type="button"
-      />
-    ),
+    ...original,
+    ModelSelect: (props: Parameters<typeof original.ModelSelect>[0]) =>
+      pickers.real ? <original.ModelSelect {...props} showManagerButton={false} /> : <StandIn />,
   };
 });
 vi.mock('@features/gallery/mediaSlot', async (importOriginal) => ({
@@ -121,6 +139,22 @@ const settle = async (run: () => void = noop) => {
 
 const storedValues = () => getProjectWidgetValues(store.getSnapshot().activeProject, 'upscale');
 
+// The size preview groups digits in the browser's locale.
+const sizeText = (width: number, height: number) =>
+  `${new Intl.NumberFormat().format(width)} × ${new Intl.NumberFormat().format(height)}`;
+
+const withRealPickers = () => {
+  pickers.real = true;
+  setModelsSnapshotForTests({ error: null, models: modelSnapshot.models, status: 'loaded' });
+};
+
+/** The picker trigger in the field with this label. */
+const pickerIn = (label: string) =>
+  [...host.querySelectorAll<HTMLElement>('[aria-haspopup="listbox"]')].find(
+    (picker) =>
+      picker.closest('[data-scope="field"][data-part="root"]')?.querySelector('label')?.textContent?.trim() === label
+  );
+
 beforeEach(() => {
   store = createWorkbenchStore();
   host = document.createElement('div');
@@ -132,6 +166,9 @@ beforeEach(() => {
 afterEach(async () => {
   await act(() => root.unmount());
   host.remove();
+  document.querySelectorAll('[data-scope="popover"]').forEach((element) => element.remove());
+  pickers.real = false;
+  setModelsSnapshotForTests({ error: null, models: [], status: 'idle' });
   // Returns the capability store and the core registry to their unloaded state.
   accountLifecycle.invalidate();
 });
@@ -151,15 +188,57 @@ const renderUpscale = () =>
     )
   );
 
-describe('Upscale Refine and Model only modes', () => {
+describe('Upscale Refine, Model only and SR model modes', () => {
   const sectionLabels = () =>
     ['widgets.upscale.detailGuidance', 'widgets.upscale.generation', 'widgets.upscale.advanced'].filter((label) =>
       [...host.querySelectorAll('button')].some((button) => button.textContent?.startsWith(label))
     );
+  /** A segment of the mode or the SR Scale control, by its text. */
   const pickMode = (label: string) =>
     settle(() =>
       [...host.querySelectorAll<HTMLElement>('[data-part="item"]')].find((item) => item.textContent === label)?.click()
     );
+
+  it('shows only the SR model fields, stores the FLUX.1 VAE a picked transformer-only build needs, and restores Refine', async () => {
+    withRealPickers();
+    getArchitectureCapabilities.mockResolvedValue(architectureCapabilitiesFixture);
+    store.commands.widgets.patchValues('upscale', {
+      ...createDefaultUpscaleWidgetValues(),
+      creativity: 5,
+      inputImage: { height: 800, image_name: 'input.png', width: 1000 },
+      scale: 2,
+    });
+
+    await renderUpscale();
+    await pickMode('widgets.upscale.modeSrModel');
+
+    // The Diffusers folder picked first decodes with its own VAE, at the default 4×.
+    expect(storedValues()).toMatchObject({ creativity: 5, mode: 'sr-model', srModel: { key: 'sr' }, srVae: null });
+    expect(sectionLabels()).toEqual([]);
+    expect(host.textContent).toContain('widgets.upscale.modeSrModelHelp');
+    expect(host.textContent).toContain('widgets.upscale.srModelHelp');
+    expect(host.textContent).not.toContain('widgets.upscale.spandrelModel');
+    expect(host.textContent).not.toContain('widgets.upscale.srVae');
+    expect(host.textContent).toContain(sizeText(4000, 3200));
+
+    await pickMode('2×');
+
+    expect(storedValues()).toMatchObject({ srFactor: 2 });
+    expect(host.textContent).toContain(sizeText(2000, 1600));
+
+    await userEvent.click(pickerIn('widgets.upscale.srModel')!);
+    await userEvent.click(page.getByRole('option', { name: /Kandinsky ImageSR Q8_0/ }));
+
+    // Invoke checks the stored values, so the GGUF build's VAE is stored with it, not only shown.
+    await expect.poll(storedValues).toMatchObject({ srModel: { key: 'sr-gguf' }, srVae: { key: 'flux-vae' } });
+    expect(host.textContent).toContain('widgets.upscale.srVaeHelp');
+
+    await pickMode('widgets.upscale.modeRefine');
+
+    expect(storedValues()).toMatchObject({ creativity: 5, mode: 'refine', scale: 2, srFactor: 2 });
+    expect(sectionLabels()).toHaveLength(3);
+    expect(host.textContent).toContain('widgets.upscale.spandrelModel');
+  });
 
   it('hides what only the detail pass reads in Model only, explains the native scale, and restores Refine as left', async () => {
     getArchitectureCapabilities.mockResolvedValue(architectureCapabilitiesFixture);
@@ -358,6 +437,42 @@ describe('Upscale without the served architecture table', () => {
     // The mode stays reachable above the gate, so the user can go back to Model only.
     expect(host.querySelector('[aria-label="widgets.upscale.mode"]')).not.toBeNull();
     expect(storedValues()).toMatchObject({ mode: 'refine', model: null });
+  });
+
+  it('keeps SR model usable, and names a result too large for an image before it is queued', async () => {
+    store.commands.widgets.patchValues('upscale', {
+      ...createDefaultUpscaleWidgetValues(),
+      inputImage: { height: 3000, image_name: 'input.png', width: 3000 },
+      mode: 'sr-model',
+      srModel: modelSnapshot.models[3] as never,
+    });
+    getArchitectureCapabilities.mockRejectedValue(new Error('Fixture capability outage.'));
+
+    await renderUpscale();
+
+    const scale = host.querySelector<HTMLElement>('[aria-label="widgets.upscale.scale"]')!;
+    const scaleDescription = () =>
+      (scale.getAttribute('aria-describedby') ?? '')
+        .split(' ')
+        .map((id) => document.getElementById(id)?.textContent ?? '')
+        .join(' ');
+
+    expect(host.textContent).not.toContain('widgets.upscale.capabilitiesLoadFailed');
+    // The error is the Scale group's own description, so a screen reader hears it on the segments.
+    expect(scale.getAttribute('aria-invalid')).toBe('true');
+    expect(scaleDescription()).toBe(
+      'A 12,000 × 12,000 result is larger than the 89,478,485 pixels an image may have. Use a lower scale or a smaller input.'
+    );
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(scaleDescription());
+
+    await settle(() =>
+      [...host.querySelectorAll<HTMLElement>('[data-part="item"]')].find((item) => item.textContent === '2×')?.click()
+    );
+
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(scale.hasAttribute('aria-invalid')).toBe(false);
+    expect(scaleDescription()).toBe('widgets.upscale.srScaleHelp');
+    expect(host.textContent).toContain(sizeText(6000, 6000));
   });
 
   it("picks no model until the table loads, then gives the one it picks that model's CFG", async () => {

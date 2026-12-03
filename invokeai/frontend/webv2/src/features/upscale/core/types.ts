@@ -16,12 +16,14 @@ export type SpandrelModelConfig = ModelIdentifierConfig & {
   scale?: number | null;
 };
 export type TileControlNetModelConfig = ModelIdentifierConfig & { type: 'controlnet' };
+/** A Diffusers folder brings its own FLUX.1 VAE; a GGUF or INT8 ConvRot checkpoint holds only the transformer. */
+export type SrModelConfig = ModelIdentifierConfig & { type: 'kandinsky_image_sr' };
 
 /**
- * Refine runs the upscaler and then a detail pass with a main model; Model only runs the upscaler alone. Values saved
- * before modes existed are Refine.
+ * Refine runs the upscaler and then a detail pass with a main model; Model only runs the upscaler alone; SR model runs
+ * a super-resolution diffusion model alone. Values saved before modes existed are Refine.
  */
-export type UpscaleMode = 'refine' | 'model-only';
+export type UpscaleMode = 'refine' | 'model-only' | 'sr-model';
 
 /** Project-persisted settings owned by the Upscale widget. */
 export interface UpscaleWidgetValues {
@@ -60,6 +62,14 @@ export interface UpscaleWidgetValues {
   tileControlnetModel: TileControlNetModelConfig | null;
   tileSize: number;
   tileOverlap: number;
+
+  srModel: SrModelConfig | null;
+  /** Read only for an SR model without its own VAE; kept otherwise, so switching back keeps the pick. */
+  srVae: VaeModelConfig | null;
+  /** 1, 2 or 4; 1 enhances the image at its own size. */
+  srFactor: number;
+  /** 0 to 8, a whole number. */
+  srCreativity: number;
 }
 
 export interface CompiledUpscaleGraph extends CompiledGenerateGraph {

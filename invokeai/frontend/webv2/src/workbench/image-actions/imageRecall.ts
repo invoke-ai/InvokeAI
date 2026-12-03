@@ -601,13 +601,14 @@ const isGenerationRecord = (metadata: unknown): boolean => getString(metadata, '
 /**
  * A record whose writer named every standalone component its loaders received, so one it leaves out went unused: a
  * graph run's record (a generation record, or a Refine upscale, which writes no `generation_mode` but always
- * `creativity`; a Model only upscale copies its source's keys) that also carries `rand_device`. webv2's Generate and
- * Upscale graphs always write it, as do the legacy frontend's SD-1 and SDXL builders. Other writers name the model but
- * not every component: a Canvas save records only the panel's model and VAE, a denoise node that a workflow wires
- * straight to its decoder writes `generation_mode` and `model` but none of the loader's components, and the legacy
- * SD 3 and Z-Image builders left some out. None of them writes `rand_device`. A workflow opened from a Generate graph
- * keeps that graph's metadata node, `rand_device` included, while the user picks components on its loader, so a record
- * of a run that embeds a workflow is no evidence either (`mayBeWorkflowRun`).
+ * `creativity`) that also carries `rand_device`. A Model only or SR model upscale writes neither key and copies its
+ * source's, so it passes exactly when its source does; an SR model records its own Creativity as `upscale_creativity`.
+ * webv2's Generate and Refine graphs always write `rand_device`, as do the legacy frontend's SD-1 and SDXL builders.
+ * Other writers name the model but not every component: a Canvas save records only the panel's model and VAE, a
+ * denoise node that a workflow wires straight to its decoder writes `generation_mode` and `model` but none of the
+ * loader's components, and the legacy SD 3 and Z-Image builders left some out. None of them writes `rand_device`. A
+ * workflow opened from a Generate graph keeps that graph's metadata node, `rand_device` included, while the user picks
+ * components on its loader, so a record of a run that embeds a workflow is no evidence either (`mayBeWorkflowRun`).
  */
 export const recordsLoaderSelections = (metadata: unknown): boolean =>
   (isGenerationRecord(metadata) || getNumber(metadata, 'creativity') !== null) &&

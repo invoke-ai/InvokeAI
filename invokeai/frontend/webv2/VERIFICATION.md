@@ -7,6 +7,7 @@ Paths and commands are relative to this package. This map links user vocabulary 
 - Manual and visual checks: `pnpm dev:mock` ([browser verification](AGENTS.md#browser-verification)). The [mock backend](scripts/mock-backend.mjs) owns reset and fault controls; [fixtures](scripts/mock-backend-fixtures.mjs) own the representative and empty profiles. Reset between scenarios.
 - Model seeds: `POST /__models` with `{"set": "<name>"}` adds a named set, `{"models": [...]}` whole records; an unknown set returns 400. `/__reset` drops them.
   - `anima-lllite`, `spandrel`: adapters and upscalers installed before their channels or scale were recorded; re-identify fills those fields.
+  - `kandinsky-sr`: Kandinsky ImageSR as a Diffusers folder and as a GGUF transformer, with the FLUX.1 VAE the GGUF needs (Upscale's SR model mode).
   - `control-sdxl`: SDXL ControlNets naming their preprocessor in both id forms, a Union, an unpurposed model, and a T2I-Adapter.
   - `control-flux`: FLUX dev with a depth Control LoRA and a Union ControlNet.
   - `control-krea2`: Krea-2 Turbo with a depth Control LoRA.

@@ -15,7 +15,7 @@ import type { ScopedDefaults } from '@workbench/settings/contracts';
 import { ensureGalleryBoardDestinations } from '@features/gallery/queries';
 import { resolveDynamicPrompts } from '@features/generation/prompts';
 import { sanitizeBatchCount } from '@features/generation/settings';
-import { normalizeUpscaleWidgetValues } from '@features/upscale';
+import { normalizeUpscaleWidgetValues, readsUpscaleSourceMetadata } from '@features/upscale';
 import { getWorkflowBatchCapReason } from '@features/workflow/graph';
 import { getInvocationTemplatesSnapshot } from '@features/workflow/react';
 import { planWorkflowBatch } from '@features/workflow/utility';
@@ -50,7 +50,7 @@ const BATCH_NOT_READY_TITLE = { title: 'The batch is not ready', titleKey: 'topb
 /** Settled, never rejected: it may fail while the board listing is still awaited, before anything awaits it. */
 type UpscaleSourceMetadataRead = UpscaleSourceMetadata | { error: unknown; imageName: string };
 
-const readModelOnlyUpscaleSourceMetadata = (
+const readRouteUpscaleSourceMetadata = (
   project: Project,
   route: ResolvedInvocationRoute,
   owner: AccountScope
@@ -60,7 +60,7 @@ const readModelOnlyUpscaleSourceMetadata = (
   }
 
   const values = normalizeUpscaleWidgetValues(getProjectWidgetValues(project, 'upscale'));
-  const imageName = values?.mode === 'model-only' ? values.inputImage?.image_name : undefined;
+  const imageName = values && readsUpscaleSourceMetadata(values) ? values.inputImage?.image_name : undefined;
 
   // Loaded on demand: the reader's gallery transport stays out of the editor's startup graph.
   return imageName
@@ -206,7 +206,7 @@ export const submitResolvedInvocation = async ({
     route.destination === 'gallery' || route.sourceId === 'workflow'
       ? ensureGalleryBoardDestinations(queryClient)
       : null;
-  const pendingUpscaleMetadata = readModelOnlyUpscaleSourceMetadata(project, route, owner);
+  const pendingUpscaleMetadata = readRouteUpscaleSourceMetadata(project, route, owner);
 
   const pendingGenerators = getPendingWorkflowGenerators(workflowDocument, route);
   let workflowGenerators: WorkflowGeneratorResolutions | undefined;

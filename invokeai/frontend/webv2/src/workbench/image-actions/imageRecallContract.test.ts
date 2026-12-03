@@ -24,7 +24,13 @@ import {
 } from '@features/generation/settings';
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { compileModelOnlyUpscaleGraph, compileUpscaleGraph } from '@features/upscale/core/graph';
-import { CASES as UPSCALE_CASES, INSTALLED, valuesForCase } from '@features/upscale/core/upscaleGraphCoverage.testing';
+import {
+  CASES as UPSCALE_CASES,
+  INSTALLED,
+  SR_CASES,
+  srValuesForCase,
+  valuesForCase,
+} from '@features/upscale/core/upscaleGraphCoverage.testing';
 import { areJsonValuesStructurallyEqual } from '@platform/core/json';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
@@ -95,8 +101,8 @@ const IMAGE_RECALL_CONTRACT = {
   },
   model: { restores: ['model', 'modelKey'] },
   rand_device: { ignored: 'Follows the project noise setting (`useCpuNoise`), which Generate does not hold.' },
-  app_version: { ignored: 'Stamped by the backend; a model-only upscale copies it from its source.' },
-  metadata_version: { ignored: 'Stamped by the backend; a model-only upscale copies it from its source.' },
+  app_version: { ignored: 'Stamped by the backend; a Model only or SR model upscale copies it from its source.' },
+  metadata_version: { ignored: 'Stamped by the backend; a Model only or SR model upscale copies it from its source.' },
 
   // Prompts, seed and size.
   positive_prompt: {
@@ -318,6 +324,8 @@ const IMAGE_RECALL_CONTRACT = {
   upscale_initial_image: { ignored: UPSCALE_SETTING },
   upscale_model: { ignored: UPSCALE_SETTING },
   upscale_scale: { ignored: UPSCALE_SETTING },
+  upscale_creativity: { ignored: UPSCALE_SETTING },
+  upscale_vae: { ignored: UPSCALE_SETTING },
 
   // Declared by the backend, written by no image graph.
   ipAdapters: {
@@ -594,15 +602,45 @@ const modelOnlyUpscaleCase = (source: RecallCase): RecallCase => {
   };
 };
 
+/**
+ * SR model copies the source's record as Model only does, and adds what the upscale did. The GGUF build writes every
+ * key an SR result can carry, `upscale_vae` included.
+ */
+const srModelUpscaleCase = (source: RecallCase, srCase: (typeof SR_CASES)[number]): RecallCase => {
+  const values = srValuesForCase(srCase);
+  const { backendGraph } = compileUpscaleGraph(
+    {
+      ...values,
+      inputImage: { height: source.image.height, image_name: source.image.imageName, width: source.image.width },
+    },
+    'gallery',
+    { useCpuNoise: true },
+    'cpu',
+    { ...source.record, app_version: '7.0.0', metadata_version: '1.2.0' }
+  );
+
+  return {
+    ...source,
+    image: imageOf({ height: source.image.height * values.srFactor, width: source.image.width * values.srFactor }),
+    label: `upscale / sr-model ${srCase.label} from ${source.label}`,
+    record: JSON.parse(JSON.stringify(backendGraph.nodes.upscale_output!.metadata)) as Written,
+  };
+};
+
 const buildCases = (): RecallCase[] => {
   const baseline = baselineValues();
   const generate = generateRecordCases().map((testCase) => generateCase(testCase, baseline));
+  const sdxl = generate.find(({ label }) => label === 'sdxl / diffusers')!;
 
   return [
     ...generate,
     ...canvasRecordCases().map((testCase) => canvasCase(testCase, baseline)),
     ...UPSCALE_CASES.map((testCase) => upscaleCase(testCase, baseline)),
-    modelOnlyUpscaleCase(generate.find(({ label }) => label === 'sdxl / diffusers')!),
+    modelOnlyUpscaleCase(sdxl),
+    srModelUpscaleCase(
+      sdxl,
+      SR_CASES.find(({ label }) => label === 'gguf')!
+    ),
   ];
 };
 
