@@ -22,6 +22,7 @@ import torch
 from pydantic import BaseModel, Field
 
 from invokeai.backend.birefnet.checkpoint import (
+    BackboneSpec,
     UnsupportedBackboneError,
     backbone_from_state_dict,
     has_birefnet_layout,
@@ -97,10 +98,13 @@ class BiRefNet_Diffusers_Config(Diffusers_Config_Base, BiRefNet_Config_Base, Con
             raise InvalidMatchError(
                 f"{weight_files[0].name} does not hold every part of a BiRefNet with a Swin backbone"
             )
-        _raise_unless_loadable(weight_files[0], state_dict)
+        spec = _raise_unless_loadable(weight_files[0], state_dict)
 
         override_fields = dict(override_fields)
         resolution = override_fields.pop("resolution", None) or _resolution(mod, override_fields)
+        override_fields["description"] = override_fields.get("description") or _description(
+            mod, override_fields, resolution, spec.name
+        )
         repo_variant = override_fields.pop("repo_variant", None) or cls._get_repo_variant_or_raise(mod)
         return cls(**override_fields, resolution=resolution, repo_variant=repo_variant)
 
@@ -120,10 +124,13 @@ class BiRefNet_Checkpoint_Config(Checkpoint_Config_Base, BiRefNet_Config_Base, C
         state_dict = _state_dict(mod, mod.path, claimed=False)
         if not has_birefnet_layout(state_dict):
             raise NotAMatchError("the file does not hold every part of a BiRefNet with a Swin backbone")
-        _raise_unless_loadable(mod.path, state_dict)
+        spec = _raise_unless_loadable(mod.path, state_dict)
 
         override_fields = dict(override_fields)
         resolution = override_fields.pop("resolution", None) or _resolution(mod, override_fields)
+        override_fields["description"] = override_fields.get("description") or _description(
+            mod, override_fields, resolution, spec.name
+        )
         return cls(**override_fields, resolution=resolution)
 
 
@@ -139,7 +146,7 @@ def _state_dict(mod: ModelOnDisk, path: Path, *, claimed: bool) -> dict[str, tor
         raise NotAMatchError(f"{path.name}: {e}") from None
 
 
-def _raise_unless_loadable(path: Path, state_dict: dict[str, torch.Tensor]) -> None:
+def _raise_unless_loadable(path: Path, state_dict: dict[str, torch.Tensor]) -> BackboneSpec:
     """Refuse weights that are not exactly a supported BiRefNet's state dict: the loader loads strictly."""
     try:
         spec = backbone_from_state_dict(state_dict)
@@ -147,6 +154,37 @@ def _raise_unless_loadable(path: Path, state_dict: dict[str, torch.Tensor]) -> N
         raise InvalidMatchError(f"{path.name} is a BiRefNet, but {e}") from None
     if problem := state_dict_problem(spec, state_dict):
         raise InvalidMatchError(f"{path.name} is not a complete {spec.name} BiRefNet: {problem}")
+    return spec
+
+
+# What each release is for, by the token its name carries; the first token of the list that a name has decides.
+_PURPOSES = (
+    ("matting", "Soft edges such as hair, fur and glass."),
+    ("portrait", "Portraits."),
+    ("dynamic", "Images of varying size."),
+    ("lite", "Smaller and faster."),
+    ("hr", "Large images with fine detail."),
+    ("2k", "Large images with fine detail."),
+)
+GENERAL_PURPOSE = "General-purpose background removal."
+_SEPARATORS = r"[_\-.\s()]"
+
+
+def _purpose(mod: ModelOnDisk, override_fields: dict[str, Any]) -> str:
+    """The sentence naming what the model is for, from the same name evidence and segments as `_resolution`."""
+    for component in name_components(mod, override_fields):
+        for segment in _SEGMENT_SEPARATORS.split(component.lower()):
+            if not _BIREFNET_NAME.search(segment):
+                continue
+            for token, purpose in _PURPOSES:
+                if re.search(rf"(?:^|{_SEPARATORS}){token}(?:$|{_SEPARATORS})", segment):
+                    return purpose
+    return GENERAL_PURPOSE
+
+
+def _description(mod: ModelOnDisk, override_fields: dict[str, Any], resolution: int, backbone: str) -> str:
+    """The purpose, then the facts the weights and the name give: `Portraits. 1024 px, Swin-L.`"""
+    return f"{_purpose(mod, override_fields)} {resolution} px, Swin-{backbone.rsplit('_', 1)[-1].upper()}."
 
 
 def _resolution(mod: ModelOnDisk, override_fields: dict[str, Any]) -> int:

@@ -349,3 +349,60 @@ def test_two_names_that_are_one_tensor_are_no_match_for_a_file_and_a_refusal_for
         BiRefNet_Checkpoint_Config.from_model_on_disk(StrippedModelOnDisk(file), dict(OVERRIDES))
     with pytest.raises(InvalidMatchError, match="same tensor"):
         BiRefNet_Diffusers_Config.from_model_on_disk(StrippedModelOnDisk(folder), dict(OVERRIDES))
+
+
+@pytest.mark.parametrize(
+    ("name", "purpose"),
+    [
+        ("ZhengPeng7/BiRefNet", "General-purpose background removal."),
+        ("ZhengPeng7/BiRefNet-matting", "Soft edges such as hair, fur and glass."),
+        ("ZhengPeng7/BiRefNet_HR-matting", "Soft edges such as hair, fur and glass."),
+        ("ZhengPeng7/BiRefNet-portrait", "Portraits."),
+        ("ZhengPeng7/BiRefNet-dynamic", "Images of varying size."),
+        ("ZhengPeng7/BiRefNet_lite", "Smaller and faster."),
+        ("ZhengPeng7/BiRefNet_lite-2K", "Smaller and faster."),
+        ("ZhengPeng7/BiRefNet_HR", "Large images with fine detail."),
+        ("some-user/background-cutter", "General-purpose background removal."),
+        ("ZhengPeng7/BiRefNet-DIS5K", "General-purpose background removal."),
+    ],
+)
+def test_a_model_without_a_description_gets_its_purpose_from_its_name(tmp_path: Path, name: str, purpose: str) -> None:
+    path = _single_file(tmp_path, meta_state_dict(BACKBONES["swin_v1_l"]))
+
+    description = _identify(path, source=name, source_type=ModelSourceType.HFRepoID).config.description  # type: ignore[union-attr]
+
+    assert description is not None and description.startswith(purpose + " ")
+
+
+@pytest.mark.parametrize(
+    ("backbone", "name", "facts"),
+    [
+        ("swin_v1_l", "ZhengPeng7/BiRefNet-matting", "1024 px, Swin-L."),
+        ("swin_v1_l", "ZhengPeng7/BiRefNet_HR", "2048 px, Swin-L."),
+        ("swin_v1_t", "ZhengPeng7/BiRefNet_lite", "1024 px, Swin-T."),
+    ],
+)
+def test_the_description_ends_with_the_resolution_and_the_backbone(
+    tmp_path: Path, backbone: str, name: str, facts: str
+) -> None:
+    path = _single_file(tmp_path, meta_state_dict(BACKBONES[backbone]))
+
+    description = _identify(path, source=name, source_type=ModelSourceType.HFRepoID).config.description  # type: ignore[union-attr]
+
+    assert description is not None and description.endswith(" " + facts)
+
+
+@pytest.mark.parametrize("layout", ["file", "folder"])
+def test_a_description_that_is_given_is_never_replaced(tmp_path: Path, layout: str) -> None:
+    state_dict = meta_state_dict(BACKBONES["swin_v1_l"])
+    path = _single_file(tmp_path, state_dict) if layout == "file" else _folder(tmp_path, state_dict)
+
+    config = _identify(path, source="ZhengPeng7/BiRefNet-matting", description="My own words").config
+
+    assert config is not None and config.description == "My own words"
+
+
+def test_a_folder_is_described_too(tmp_path: Path) -> None:
+    folder = _folder(tmp_path, meta_state_dict(BACKBONES["swin_v1_t"]), name="BiRefNet_lite")
+
+    assert _identify(folder).config.description == "Smaller and faster. 1024 px, Swin-T."  # type: ignore[union-attr]

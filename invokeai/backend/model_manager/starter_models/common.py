@@ -250,7 +250,7 @@ birefnet = StarterModel(
     name="BiRefNet",
     base=BaseModelType.Any,
     source="ZhengPeng7/BiRefNet",
-    description="General-purpose background removal at 1024 px. The default choice. MIT license. (~0.4GB)",
+    description="General-purpose background removal, the default choice. 1024 px. MIT license. (~0.4GB)",
     type=ModelType.BiRefNet,
     format=ModelFormat.Diffusers,
 )
@@ -260,7 +260,7 @@ birefnet_hr = StarterModel(
     name="BiRefNet HR",
     base=BaseModelType.Any,
     source="ZhengPeng7/BiRefNet_HR",
-    description="General-purpose background removal trained at 2048 px, for large images with fine detail. MIT license. (~0.4GB)",
+    description="Large images with fine detail, at 2048 px. MIT license. (~0.4GB)",
     type=ModelType.BiRefNet,
     format=ModelFormat.Diffusers,
 )
@@ -270,7 +270,7 @@ birefnet_matting = StarterModel(
     name="BiRefNet Matting",
     base=BaseModelType.Any,
     source="ZhengPeng7/BiRefNet-matting",
-    description="Background removal that keeps soft edges such as hair and glass (matting), at 1024 px. Stored in full precision. MIT license. (~0.9GB)",
+    description="Soft edges such as hair, fur and glass. 1024 px, stored in full precision. MIT license. (~0.9GB)",
     type=ModelType.BiRefNet,
     format=ModelFormat.Diffusers,
 )
@@ -280,7 +280,7 @@ birefnet_lite = StarterModel(
     name="BiRefNet Lite",
     base=BaseModelType.Any,
     source="ZhengPeng7/BiRefNet_lite",
-    description="A smaller and faster background removal model (Swin-T backbone) at 1024 px. MIT license. (~0.2GB)",
+    description="Smaller and faster. 1024 px, Swin-T backbone. MIT license. (~0.2GB)",
     type=ModelType.BiRefNet,
     format=ModelFormat.Diffusers,
 )
