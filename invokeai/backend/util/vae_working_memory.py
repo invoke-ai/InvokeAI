@@ -60,7 +60,7 @@ def should_pretile_vae_decode(
     """
     if device.type == "cuda":
         if device_is_integrated_cuda(device):
-            total_bytes = TorchDevice.memory_available_to_process(device) - torch.cuda.memory_allocated(device)
+            total_bytes = TorchDevice.integrated_cuda_memory_free(device)
         else:
             total_bytes = torch.cuda.get_device_properties(device).total_memory
             local = wddm.local_video_memory(device)

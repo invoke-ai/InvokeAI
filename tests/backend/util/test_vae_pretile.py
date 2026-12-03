@@ -47,10 +47,9 @@ def test_an_integrated_cuda_decode_uses_current_host_headroom(monkeypatch: pytes
     monkeypatch.setattr(torch.version, "hip", None)
     monkeypatch.setattr("invokeai.backend.util.vae_working_memory.device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(
-        "invokeai.backend.util.vae_working_memory.TorchDevice.memory_available_to_process",
-        classmethod(lambda _cls, _device: 12 * 2**30),
+        "invokeai.backend.util.vae_working_memory.TorchDevice.integrated_cuda_memory_free",
+        classmethod(lambda _cls, _device: headroom),
     )
-    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda _device: 4 * 2**30)
 
     assert should_pretile_vae_decode(torch.device("cuda"), math.floor(0.9 * headroom)) is False
     assert should_pretile_vae_decode(torch.device("cuda"), math.ceil(0.9 * headroom) + 1) is True

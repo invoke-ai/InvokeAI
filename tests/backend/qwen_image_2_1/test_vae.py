@@ -341,12 +341,10 @@ def test_an_integrated_cuda_default_tile_uses_current_host_headroom(monkeypatch:
     _pin(monkeypatch, "cudnn")
     monkeypatch.setattr(vae_module, "device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(
-        vae_module.TorchDevice, "memory_available_to_process", classmethod(lambda _cls, _device: 20 * GIB)
+        vae_module.TorchDevice, "integrated_cuda_memory_free", classmethod(lambda _cls, _device: 16 * GIB)
     )
-    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda _device: 4 * GIB)
     monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _device: SimpleNamespace(total_memory=64 * GIB))
 
-    # The contract is 20 GiB available to the process minus its 4 GiB allocation: 16 GiB host headroom.
     assert default_tile_size("decode", GPU, 2) == 768
 
 

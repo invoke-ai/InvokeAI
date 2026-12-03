@@ -605,7 +605,7 @@ def cuda_device_allocation_lock(device: torch.device) -> Generator[None, None, N
     Dedicated CUDA/ROCm devices yield without locking: their VRAM is not the host pool, the cache lock already
     serializes the transfers that touch it, and out-of-cache allocations on them stay unserialized.
     """
-    if device.type == "cuda" and device_is_integrated_cuda(device):
+    if device_is_integrated_cuda(device):
         with _INTEGRATED_CUDA_ADMISSION_LOCK:
             yield
     else:
@@ -3740,7 +3740,7 @@ class ModelCache:
                     if self._is_evictable_by_make_room(self._cached_models[key])
                 )
             reclaimable = 0
-            if 0 < evictable_bytes < shortfall and self._execution_device.type == "cuda":
+            if 0 < evictable_bytes < shortfall:
                 # Evicting the final live block in a native segment can return its inactive splits too.
                 # Use an upper bound here and the measured host headroom after eviction for admission.
                 try:

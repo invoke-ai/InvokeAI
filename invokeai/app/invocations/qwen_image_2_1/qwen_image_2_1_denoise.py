@@ -154,7 +154,7 @@ def prefix_cache_fits(cache_bytes: int, device: torch.device) -> bool:
     retain their existing behavior.
     """
     if device_is_integrated_cuda(device):
-        available = TorchDevice.memory_available_to_process(device) - torch.cuda.memory_allocated(device)
+        available = TorchDevice.integrated_cuda_memory_free(device)
         return cache_bytes <= available // 2
     if not device_has_dedicated_vram(device):
         return True

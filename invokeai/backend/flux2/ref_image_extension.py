@@ -90,7 +90,7 @@ def reference_encode_tile_size(
         return REF_ENCODE_TILE_SIZE
     if device.type == "cuda":
         if device_is_integrated_cuda(device):
-            total_memory = TorchDevice.memory_available_to_process(device) - torch.cuda.memory_allocated(device)
+            total_memory = TorchDevice.integrated_cuda_memory_free(device)
         else:
             total_memory = torch.cuda.get_device_properties(device).total_memory
     elif device.type == "xpu":

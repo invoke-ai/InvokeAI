@@ -226,7 +226,7 @@ def default_tile_size(operation: Literal["encode", "decode"], device: torch.devi
     """The largest tile whose estimate takes at most half the available memory budget."""
     if device.type == "cuda":
         if device_is_integrated_cuda(device):
-            total = TorchDevice.memory_available_to_process(device) - torch.cuda.memory_allocated(device)
+            total = TorchDevice.integrated_cuda_memory_free(device)
         else:
             total = torch.cuda.get_device_properties(device).total_memory
     elif device.type == "xpu" and device_has_dedicated_vram(device):

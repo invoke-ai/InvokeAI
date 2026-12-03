@@ -179,9 +179,8 @@ def test_an_integrated_cuda_encode_uses_current_host_headroom(vae, monkeypatch: 
     monkeypatch.setattr(ref_image_extension, "flux2_vae_attention_materializes", lambda *_: False)
     monkeypatch.setattr(ref_image_extension, "device_is_integrated_cuda", lambda _device: True)
     monkeypatch.setattr(
-        ref_image_extension.TorchDevice, "memory_available_to_process", classmethod(lambda _cls, _device: 18 * 2**30)
+        ref_image_extension.TorchDevice, "integrated_cuda_memory_free", classmethod(lambda _cls, _device: 8 * 2**30)
     )
-    monkeypatch.setattr(ref_image_extension.torch.cuda, "memory_allocated", lambda _device: 10 * 2**30)
     monkeypatch.setattr(
         ref_image_extension.torch.cuda,
         "get_device_properties",
