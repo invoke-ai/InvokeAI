@@ -168,6 +168,9 @@ jobs:
               - 'invokeai/frontend/webv2/src/workbench/canvas-engine/render/spatial/__fixtures__/**'
               # test_ideogram4_frontend_bounds.py reads the Ideogram 4 control bounds from here.
               - 'invokeai/frontend/webv2/src/features/generation/core/settings.ts'
+              # test_params_slice_migration_chain.py reads the legacy params slice's version chain.
+              - 'invokeai/frontend/webv1/src/features/controlLayers/store/paramsSlice.ts'
+              - 'invokeai/frontend/webv1/src/features/controlLayers/store/types.ts'
               - 'tests/**'
               # tests/ covers a few of these (e.g. test_check_pins.py, test_docs_json_export.py)
               - 'scripts/**'
