@@ -51,4 +51,3 @@ export {
   type ModelDefaultsRulesSource,
   type ModelDefaultsRulesState,
 } from './ui/ModelsUiContext';
-export { getModelPurpose } from './core/library';

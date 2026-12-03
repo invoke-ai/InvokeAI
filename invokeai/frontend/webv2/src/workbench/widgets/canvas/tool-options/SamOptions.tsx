@@ -7,8 +7,8 @@ import type {
 import type { KeyboardEvent } from 'react';
 
 import { Box, createListCollection, Input, Text, VisuallyHidden } from '@chakra-ui/react';
-import { getModelPurpose, useModelsSelector } from '@features/models';
-import { ModelSelect } from '@features/models/react';
+import { useModelsSelector } from '@features/models';
+import { getModelPurpose, ModelSelect } from '@features/models/react';
 import { isImeComposing } from '@platform/browser/imeComposition';
 import { Button } from '@platform/ui/Button';
 import { Select } from '@platform/ui/Select';
