@@ -17,12 +17,9 @@ import type {
   MainModelConfig,
   VaeModelConfig,
 } from '@features/generation/contracts';
-import type {
-  ComponentSlotPolicy,
-  GenerateComponentValueKey,
-  SupportedGenerateBase,
-} from '@features/generation/core/baseGenerationPolicies';
+import type { ComponentSlotPolicy, SupportedGenerateBase } from '@features/generation/core/baseGenerationPolicies';
 import type { CompileCanvasGraphInput } from '@features/generation/core/canvas/types';
+import type { GenerateComponentValueKey } from '@features/generation/core/componentSlots';
 
 import {
   getComponentPolicyContext,
@@ -34,7 +31,6 @@ import { resolveCanvasProcessingSize } from '@features/generation/core/canvas/ca
 import { getCanvasValidationReasons } from '@features/generation/core/canvas/compileCanvasGraph';
 import { canvasModesFor } from '@features/generation/core/canvas/compileCanvasGraph.testing';
 import {
-  buildContext,
   candidatesForSlot,
   generateGraphCases,
   satisfiedSettingsFor,
@@ -339,7 +335,7 @@ const acceptedCandidates = (
       .sort((left, right) => Number(right.variant === model.variant) - Number(left.variant === model.variant));
   }
 
-  const context = buildContext(model, settings, slots);
+  const context = getComponentPolicyContext(model, settings);
 
   return all.filter((candidate) => !slot.filter || slot.filter(candidate, context));
 };
@@ -640,7 +636,7 @@ const supplierCases = (failures: string[], gateBase: GateBase): Array<{ own: Gat
       for (const source of acceptedCandidates(model, own, 'componentSourceModel').slice(0, 12)) {
         let sourced: GenerateSettings = { ...own, componentSourceModel: source as MainModelConfig };
         const { slots } = getComponentSectionPolicy(model, sourced);
-        const context = buildContext(model, sourced, slots);
+        const context = getComponentPolicyContext(model, sourced);
 
         // What the source supplies is optional now: clear the slots no longer required.
         for (const slot of slots) {

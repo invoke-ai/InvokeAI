@@ -2290,7 +2290,8 @@ const buildIdeogram4Graph = (
     steps: sampling.steps,
     ideogram4_color_palette: settings.ideogram4ColorPalette,
     ideogram4_guidance_scale: settings.ideogram4GuidanceScale ?? null,
-    ideogram4_mu: settings.ideogram4Mu ?? null,
+    // The backend reads exactly 0 as unset and uses the preset's mu, so it records no mu for 0.
+    ...(settings.ideogram4Mu === null || settings.ideogram4Mu === 0 ? {} : { ideogram4_mu: settings.ideogram4Mu }),
     ideogram4_sampler_preset: settings.ideogram4SamplerPreset,
     ideogram4_steps: settings.ideogram4Steps ?? null,
   });

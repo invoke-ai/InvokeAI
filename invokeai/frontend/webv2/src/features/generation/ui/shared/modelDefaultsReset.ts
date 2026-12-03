@@ -14,7 +14,7 @@ import {
   getSettingsWithModelDefaults,
   resolveModelDefaultVae,
 } from '@features/generation/core/baseGenerationPolicies';
-import { DEFAULT_COMPONENT_SLOTS, type DefaultComponentSlot } from '@features/generation/core/componentDefaults';
+import { DEFAULT_COMPONENT_SLOTS, type DefaultComponentSlot } from '@features/generation/core/componentSlots';
 import {
   clampDimension,
   getActiveAspectRatio,
