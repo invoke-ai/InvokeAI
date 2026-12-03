@@ -5,6 +5,7 @@ import type { WidgetViewProps } from '@workbench/widgetContracts';
 import type * as WorkbenchContextModule from '@workbench/WorkbenchContext';
 
 import { ChakraProvider } from '@chakra-ui/react';
+import { setModelsSnapshotForTests } from '@features/models/data/modelsStore';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
@@ -48,6 +49,7 @@ void i18n.use(initReactI18next).init({
                   seed: 'Use seed',
                 },
               },
+              removeBackground: { label: 'Remove background' },
               upscale: { label: 'Upscale' },
               useAsControl: 'Use as control',
             },
@@ -115,6 +117,7 @@ const itemActions = vi.hoisted(() => ({
   canUseAsReferenceVideo: true,
   deriveImageRecallCapabilities: vi.fn(),
   recallImageData: vi.fn(() => Promise.resolve()),
+  removeBackground: vi.fn(() => Promise.resolve()),
   recallVideoData: vi.fn(() => Promise.resolve()),
   selectForCompare: vi.fn(),
   sendImageAsControl: vi.fn(() => Promise.resolve()),
@@ -361,6 +364,8 @@ describe('preview header Edit and Use', () => {
       '# Continue working',
       'Edit on Canvas',
       'Upscale',
+      // Disabled here: the model library is not loaded in this test.
+      'Remove background (disabled)',
       'Send to Video',
       'Add to Canvas as…',
       'widgets.canvas.import.newProjectFromImage',
@@ -381,6 +386,52 @@ describe('preview header Edit and Use', () => {
       [expect.objectContaining({ imageName: 'still.png' })],
       'raster'
     );
+  });
+
+  it('lists several background removal models under Remove background and runs the chosen one', async () => {
+    const birefnet = (key: string, name: string) => ({
+      base: 'any' as const,
+      file_size: 1,
+      format: 'checkpoint' as const,
+      hash: `${key}-hash`,
+      key,
+      name,
+      path: key,
+      source: key,
+      source_type: 'path' as const,
+      type: 'birefnet' as const,
+    });
+    setModelsSnapshotForTests({
+      models: [birefnet('portrait', 'Portrait'), birefnet('general', 'General')],
+      status: 'loaded',
+    });
+    try {
+      state.actionItem = STILL_IMAGE;
+      await render();
+      await settle(() => button('Edit').click());
+
+      const trigger = page.getByRole('menuitem', { name: /^Remove background/ });
+      await trigger.hover();
+      await vi.waitFor(() => expect(page.getByRole('menuitem', { name: 'Portrait' }).elements()).toHaveLength(1));
+      expect(
+        page
+          .getByRole('menuitem')
+          .elements()
+          .map((row) => row.textContent?.trim())
+          .filter((name) => name === 'General' || name === 'Portrait')
+      ).toEqual(['General', 'Portrait']);
+
+      const portrait = page.getByRole('menuitem', { name: 'Portrait' });
+      await portrait.hover();
+      await portrait.click();
+      expect(itemActions.removeBackground).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ imageName: 'still.png' }),
+        expect.objectContaining({ key: 'portrait', type: 'birefnet' })
+      );
+    } finally {
+      setModelsSnapshotForTests({ models: [], status: 'idle' });
+      itemActions.removeBackground.mockClear();
+    }
   });
 
   it('loads what the image can lend only when Use opens, then lists both groups with the viewer keys', async () => {

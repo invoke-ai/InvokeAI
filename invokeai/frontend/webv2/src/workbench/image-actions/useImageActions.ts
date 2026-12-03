@@ -2,6 +2,7 @@ import type { GalleryMediaUsageReport } from '@features/gallery/mediaUsage';
 import type { GalleryItemActionContext, GalleryItemActions } from '@features/gallery/react';
 import type { VaeModelConfig } from '@features/generation/contracts';
 import type { ModelConfig } from '@features/models';
+import type { QueueBackendGraph } from '@features/queue/contracts';
 import type { VideoConditioningRole } from '@features/video';
 import type { WorkbenchSnapshot } from '@workbench/workbenchStore';
 
@@ -130,6 +131,8 @@ export interface ImageActions extends GalleryItemActions {
   moveImagesToBoard: (imageNames: string[], boardId: string) => Promise<void>;
   openImageInPreview: (image: GalleryImage) => void;
   recallImageData: (image: GalleryImage, kind: ImageRecallKind) => Promise<void>;
+  /** Cuts the subject out with the chosen BiRefNet model into a new gallery image. */
+  removeBackground: (image: GalleryImage, model: ModelConfig) => Promise<void>;
   recallVideoData: (item: GalleryVideoItem, kind: VideoRecallKind) => Promise<void>;
   sendToInitialVideo: (item: GalleryVideoItem) => void;
   savePromptAsTemplate: (image: GalleryImage) => Promise<void>;
@@ -304,6 +307,99 @@ export const useImageActions = ({
         projectId,
       });
     const recordSuccess = (title: string, message?: string) => notifications.add({ kind: 'success', message, title });
+    /**
+     * Queues one durable utility graph ahead of the queue into the auto-add board and reports its outcome under
+     * `keyPrefix` (`queued`, `completed`, `canceled`, `removed`, `failed` and their `...Message`).
+     */
+    const runUtilityGraphAction = async ({
+      buildGraph,
+      imageName,
+      keyPrefix,
+    }: {
+      buildGraph: (boardId: string | null) => QueueBackendGraph | Promise<QueueBackendGraph>;
+      imageName: string;
+      keyPrefix: string;
+    }): Promise<void> => {
+      const owner = captureAccountScope();
+      const galleryValues = getLatestWidgetValues('gallery');
+      let submission: UtilityGraphSubmission;
+      const reportFailure = (error: unknown) => {
+        const message = toErrorMessage(error);
+
+        createLogger({ area: 'image-actions', namespace: 'gallery', projectId }, { owner }).error({ error, message });
+        notifications.add({ kind: 'error', message, title: t(`${keyPrefix}.failed`) });
+      };
+
+      try {
+        const pendingBoards = ensureGalleryBoardDestinations(queryClient);
+
+        if (pendingBoards) {
+          await pendingBoards;
+        }
+        assertAccountScopeCurrent(owner);
+        const boardId = getGalleryAutoAddBoardId(galleryValues, (id) => canAddToCachedGalleryBoard(id, queryClient));
+
+        // Ahead of queued generations; the account signal ends the watch.
+        submission = await submitUtilityGraph({
+          graph: await buildGraph(boardId),
+          hub: socketHub,
+          prepend: true,
+          signal: owner.signal,
+        });
+      } catch (error: unknown) {
+        if (isAccountScopeCurrent(owner)) {
+          void invalidateGalleryBoardDestinations(queryClient, owner);
+          reportFailure(error);
+        }
+        return;
+      }
+
+      // Attach settlement before anything can throw, so an aborted watch never rejects unobserved.
+      void submission.settled.then(
+        () => {
+          if (!isAccountScopeCurrent(owner)) {
+            return;
+          }
+
+          void invalidateGallery(queryClient, owner);
+          recordSuccess(t(`${keyPrefix}.completed`), t(`${keyPrefix}.completedMessage`, { name: imageName }));
+        },
+        (error: unknown) => {
+          if (!isAccountScopeCurrent(owner)) {
+            return;
+          }
+          if (error instanceof UtilityQueueError && error.reason === 'canceled') {
+            notifications.add({
+              kind: 'info',
+              message: t(`${keyPrefix}.canceledMessage`, { name: imageName }),
+              title: t(`${keyPrefix}.canceled`),
+            });
+            return;
+          }
+          // Gone without a terminal event (cleared or pruned while offline), so the gallery may hold the result.
+          if (error instanceof UtilityQueueError && error.reason === 'removed') {
+            void invalidateGallery(queryClient, owner);
+            notifications.add({
+              kind: 'info',
+              message: t(`${keyPrefix}.removedMessage`, { name: imageName }),
+              title: t(`${keyPrefix}.removed`),
+            });
+            return;
+          }
+          // An abort only ends the watch; the backend item keeps running.
+          if (!(error instanceof UtilityQueueError && error.reason === 'aborted')) {
+            void invalidateGalleryBoardDestinations(queryClient, owner);
+            reportFailure(error);
+          }
+        }
+      );
+
+      if (!isAccountScopeCurrent(owner)) {
+        return;
+      }
+
+      recordSuccess(t(`${keyPrefix}.queued`), t(`${keyPrefix}.queuedMessage`, { name: imageName }));
+    };
     const getBoardName = (boardId: string) => {
       const board = boards.find((board) => board.id === boardId);
 
@@ -1112,93 +1208,24 @@ export const useImageActions = ({
         }
       },
       downloadImages: (imageNames) => downloadItems(imageNames.map((name) => ({ kind: 'image', name }))),
-      generatePbrMaps: async (image) => {
-        const owner = captureAccountScope();
-        const galleryValues = getLatestWidgetValues('gallery');
-        let submission: UtilityGraphSubmission;
-        const reportFailure = (error: unknown) => {
-          const message = toErrorMessage(error);
-
-          createLogger({ area: 'image-actions', namespace: 'gallery', projectId }, { owner }).error({ error, message });
-          notifications.add({ kind: 'error', message, title: t('widgets.gallery.itemActions.pbrMaps.failed') });
-        };
-
-        try {
-          const pendingBoards = ensureGalleryBoardDestinations(queryClient);
-
-          if (pendingBoards) {
-            await pendingBoards;
-          }
-          assertAccountScopeCurrent(owner);
-          const boardId = getGalleryAutoAddBoardId(galleryValues, (id) => canAddToCachedGalleryBoard(id, queryClient));
-
-          // Ahead of queued generations, as the legacy action was; the account signal ends the watch.
-          submission = await submitUtilityGraph({
-            graph: buildPbrMapsGraph({ boardId, imageName: image.imageName }),
-            hub: socketHub,
-            prepend: true,
-            signal: owner.signal,
-          });
-        } catch (error: unknown) {
-          if (isAccountScopeCurrent(owner)) {
-            void invalidateGalleryBoardDestinations(queryClient, owner);
-            reportFailure(error);
-          }
-          return;
-        }
-
-        // Attach settlement before anything can throw, so an aborted watch never rejects unobserved.
-        void submission.settled.then(
-          () => {
-            if (!isAccountScopeCurrent(owner)) {
-              return;
-            }
-
-            void invalidateGallery(queryClient, owner);
-            recordSuccess(
-              t('widgets.gallery.itemActions.pbrMaps.completed'),
-              t('widgets.gallery.itemActions.pbrMaps.completedMessage', { name: image.imageName })
-            );
-          },
-          (error: unknown) => {
-            if (!isAccountScopeCurrent(owner)) {
-              return;
-            }
-            if (error instanceof UtilityQueueError && error.reason === 'canceled') {
-              notifications.add({
-                kind: 'info',
-                message: t('widgets.gallery.itemActions.pbrMaps.canceledMessage', { name: image.imageName }),
-                title: t('widgets.gallery.itemActions.pbrMaps.canceled'),
-              });
-              return;
-            }
-            // Gone without a terminal event (cleared or pruned while offline), so the gallery may hold its maps.
-            if (error instanceof UtilityQueueError && error.reason === 'removed') {
-              void invalidateGallery(queryClient, owner);
-              notifications.add({
-                kind: 'info',
-                message: t('widgets.gallery.itemActions.pbrMaps.removedMessage', { name: image.imageName }),
-                title: t('widgets.gallery.itemActions.pbrMaps.removed'),
-              });
-              return;
-            }
-            // An abort only ends the watch; the backend item keeps running.
-            if (!(error instanceof UtilityQueueError && error.reason === 'aborted')) {
-              void invalidateGalleryBoardDestinations(queryClient, owner);
-              reportFailure(error);
-            }
-          }
-        );
-
-        if (!isAccountScopeCurrent(owner)) {
-          return;
-        }
-
-        recordSuccess(
-          t('widgets.gallery.itemActions.pbrMaps.queued'),
-          t('widgets.gallery.itemActions.pbrMaps.queuedMessage', { name: image.imageName })
-        );
-      },
+      generatePbrMaps: (image) =>
+        runUtilityGraphAction({
+          buildGraph: (boardId) => buildPbrMapsGraph({ boardId, imageName: image.imageName }),
+          imageName: image.imageName,
+          keyPrefix: 'widgets.gallery.itemActions.pbrMaps',
+        }),
+      removeBackground: (image, model) =>
+        runUtilityGraphAction({
+          // Loaded on use: a static import would add the builder and its generation-graph dependencies to the startup set.
+          buildGraph: async (boardId) =>
+            (await import('./removeBackgroundGraph')).buildRemoveBackgroundGraph({
+              boardId,
+              imageName: image.imageName,
+              model,
+            }),
+          imageName: image.imageName,
+          keyPrefix: 'widgets.gallery.itemActions.removeBackground',
+        }),
       loadImageWorkflow: (image) =>
         executeLoadMediaWorkflow({
           isProjectActive: () => !projectId || queries.isActiveProject(projectId),

@@ -2077,6 +2077,7 @@ const createItemMenuActions = (overrides: Partial<ImageActions>): ImageActions =
   openItemInPreview: vi.fn(),
   openImageInPreview: vi.fn(),
   recallImageData: vi.fn(() => Promise.resolve()),
+  removeBackground: vi.fn(() => Promise.resolve()),
   loadVideoWorkflow: vi.fn(() => Promise.resolve()),
   recallVideoData: vi.fn(() => Promise.resolve()),
   selectForCompare: vi.fn(),

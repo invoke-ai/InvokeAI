@@ -11,6 +11,7 @@ import {
   MOCK_BACKEND_PROFILE_COUNTS,
   MOCK_BACKEND_PROFILE_NAMES,
   MOCK_BACKEND_REPRESENTATIVE_VIDEO_NAME,
+  MODEL_SEED_SETS,
   PROJECT_FILE_BOARD,
   PROJECT_FILE_BOARD_ID,
   validateMockBackendFixture,
@@ -1141,4 +1142,18 @@ test('active IDs retain required waiting roots only for origin-scoped reads', as
   } finally {
     await backend.close();
   }
+});
+
+test('the birefnet seed sets give the Remove background menu its one-model and several-model states', () => {
+  assert.deepEqual(
+    MODEL_SEED_SETS.birefnet.map(({ record }) => [record.type, record.name]),
+    [
+      ['birefnet', 'BiRefNet General'],
+      ['birefnet', 'BiRefNet Portrait'],
+    ]
+  );
+  assert.deepEqual(
+    MODEL_SEED_SETS['birefnet-single'].map(({ record }) => record.type),
+    ['birefnet']
+  );
 });

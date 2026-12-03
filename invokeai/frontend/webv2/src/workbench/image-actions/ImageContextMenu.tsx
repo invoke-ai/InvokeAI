@@ -48,7 +48,7 @@ import type { ImageActions } from './useImageActions';
 
 import { ContextSubMenu, IMAGE_MENU_CONTENT_PROPS } from './ContextSubMenu';
 import { GalleryBoardDestinationGroups } from './GalleryBoardDestinationGroups';
-import { ImageContinueGroup, ImageUseGroups, VideoUseGroups } from './ImageItemMenuGroups';
+import { ImageContinueGroup, ImageUseGroups, RemoveBackgroundMenuItem, VideoUseGroups } from './ImageItemMenuGroups';
 import { useImageRecallCapabilities } from './useImageRecallCapabilities';
 
 export interface LegacyImageContextMenuTarget {
@@ -691,6 +691,8 @@ const SingleImageMenuItems = ({
         value="generate-pbr-maps"
         onClick={handleGeneratePbrMaps}
       />
+      {/* The full menu's Continue group already holds it. */}
+      {variant === 'full' ? null : <RemoveBackgroundMenuItem actions={actions} image={image} />}
       <Menu.Separator borderColor="border.subtle" />
       <FindInGalleryMenuItem itemRef={imageItemRef} />
       <ChangeBoardSubMenu boards={boards} itemBoardIds={imageSourceBoardIds} onMove={handleMove} />
