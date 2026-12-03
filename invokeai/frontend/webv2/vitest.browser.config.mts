@@ -154,7 +154,18 @@ const devicePixelRatioSessions = new Map<string, CDPSession>();
 const emulateDevicePixelRatio: BrowserCommand<[ratio: number | null]> = async ({ context, page, sessionId }, ratio) => {
   const previous = devicePixelRatioSessions.get(sessionId);
   devicePixelRatioSessions.delete(sessionId);
-  await previous?.detach();
+  if (previous !== undefined) {
+    await previous.detach();
+    const viewport = page.viewportSize();
+    if (viewport !== null) {
+      const current = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+      if (current.width !== viewport.width || current.height !== viewport.height) {
+        // Playwright skips identical metrics, so record the actual size before restoring the configured viewport.
+        await page.setViewportSize(current);
+        await page.setViewportSize(viewport);
+      }
+    }
+  }
   if (ratio === null) {
     return;
   }
