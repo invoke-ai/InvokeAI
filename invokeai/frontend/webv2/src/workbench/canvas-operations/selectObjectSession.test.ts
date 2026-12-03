@@ -251,6 +251,44 @@ describe('createSelectObjectSession', () => {
     expect(harness.session.getSnapshot().input).toEqual({ model, type: 'automatic' });
   });
 
+  it('runs a SAM 3 prompt graph and reruns when only the model changes', async () => {
+    const harness = createHarness();
+    const sam3 = { base: 'any', hash: 'h3', key: 'sam3-1', name: 'SAM 3', type: 'sam3' as const };
+
+    await expect(harness.session.process()).resolves.toBe('published');
+    harness.session.update({ model: sam3 });
+    expect(harness.session.getSnapshot()).toMatchObject({ model: sam3, preview: null, status: 'ready' });
+    await expect(harness.session.process()).resolves.toBe('published');
+    await expect(harness.session.process()).resolves.toBe('deduped');
+    harness.session.update({ model: { ...sam3, hash: 'moved' } });
+    await expect(harness.session.process()).resolves.toBe('deduped');
+    harness.session.update({ model: { ...sam3, key: 'sam3-2' } });
+    await expect(harness.session.process()).resolves.toBe('published');
+
+    const graphs = vi.mocked(harness.deps.runGraph).mock.calls.map(([options]) => options.graph);
+    expect(graphs).toHaveLength(3);
+    expect(graphs[0]?.nodes['sam-segment']).toMatchObject({ type: 'segment_anything' });
+    expect(graphs[1]?.nodes['sam-segment']).toMatchObject({ model: sam3, prompt: 'cat', type: 'sam3_segment' });
+  });
+
+  it('keeps SAM 3 out of visual mode: the model drops to SAM 2 there and a SAM 3 pick is replaced', () => {
+    const harness = createHarness();
+    const sam3 = { base: 'any', hash: 'h3', key: 'sam3-1', name: 'SAM 3', type: 'sam3' as const };
+    harness.session.update({ model: sam3 });
+
+    harness.session.update({ inputType: 'visual' });
+    expect(harness.session.getSnapshot().model).toBe('segment-anything-2-large');
+
+    harness.session.update({ model: sam3 });
+    expect(harness.session.getSnapshot().model).toBe('segment-anything-2-large');
+
+    // Automatic mode ignores the model, so it keeps the choice for the way back to prompt mode.
+    harness.session.update({ inputType: 'prompt' });
+    harness.session.update({ model: sam3 });
+    harness.session.update({ inputType: 'automatic' });
+    expect(harness.session.getSnapshot().model).toEqual(sam3);
+  });
+
   it('deduplicates an identical stable input hash after publication', async () => {
     const harness = createHarness();
 

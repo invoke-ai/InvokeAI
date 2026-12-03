@@ -3,6 +3,7 @@ import type {
   CanvasEngineOptions as CoreCanvasEngineOptions,
 } from '@workbench/canvas-engine/engine';
 import type { GenerationCompositeHost } from '@workbench/canvas-operations/generationComposite';
+import type { SamModel } from '@workbench/canvas-operations/operationTypes';
 import type { BackendGraphContract } from '@workbench/graphContracts';
 
 import { galleryDurability } from '@features/gallery';
@@ -19,7 +20,11 @@ import { isUploadProjectNotFound } from '@workbench/canvas-operations/backend/ca
 import { createBoundedCompositeDedupeCache } from '@workbench/canvas-operations/compositeForGeneration';
 import { createControlDetectionCoordinator } from '@workbench/canvas-operations/ControlDetectionCoordinator';
 import { composeForGeneration } from '@workbench/canvas-operations/generationComposite';
-import { pickDefaultBirefnetModel } from '@workbench/canvas-operations/samGraph';
+import {
+  DEFAULT_SAM_MODEL,
+  pickDefaultBirefnetModel,
+  resolvePromptSamModel,
+} from '@workbench/canvas-operations/samGraph';
 import { controlTypeForDetector } from '@workbench/controlTypes';
 
 import type { CanvasOperationCapability, CanvasOperationImplementation, CanvasUtilityGraphResult } from './contracts';
@@ -39,6 +44,8 @@ export interface CanvasEngineOptions extends Omit<
   getMainModelBase?: () => string | null;
   /** The account's Select Object auto-update preference; the widget layer injects the settings read. */
   readSelectObjectAutoUpdate?: () => boolean;
+  /** The last model picked in prompt mode, as stored; installed SAM 3 models are checked when a session reads it. */
+  readSelectObjectPromptModel?: () => SamModel;
   /** Where the account keeps brush, eraser, shape and text options; the engine starts from them and saves changes. */
   toolMemory?: CanvasToolMemoryPort;
   selectObjectDeps?: {
@@ -102,6 +109,7 @@ export const createCanvasEngine = (options: CanvasEngineOptions): CanvasEngine =
     ensureProjectOnServer,
     filterDeps,
     readSelectObjectAutoUpdate,
+    readSelectObjectPromptModel,
     selectObjectDeps,
     toolMemory,
     ...coreOptions
@@ -234,6 +242,8 @@ export const createCanvasEngine = (options: CanvasEngineOptions): CanvasEngine =
     defaultBirefnetModel: () => pickDefaultBirefnetModel(getModelsSnapshot().models),
     subscribeModels,
     readAutoUpdatePreference: readSelectObjectAutoUpdate,
+    promptModel: () =>
+      resolvePromptSamModel(readSelectObjectPromptModel?.() ?? DEFAULT_SAM_MODEL, getModelsSnapshot().models),
     publishPreview: (preview) => host.publishSamPreview(preview),
     replaceSelection: (preview, signal) => host.replaceSelection(preview.guard, preview.image, preview.rect, signal),
     replaceTemporaryRestoreTool: host.replaceTemporaryRestoreTool,

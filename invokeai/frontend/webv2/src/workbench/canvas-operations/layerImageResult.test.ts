@@ -105,6 +105,26 @@ describe('Select Object image processing', () => {
     expect(runGraph.mock.calls[0]?.[0]).not.toHaveProperty('prepend');
   });
 
+  it('runs a SAM 3 model through the SAM 3 node on the normal queue', async () => {
+    const runGraph = vi.fn((_options: object) =>
+      Promise.resolve({ height: 12, imageName: 'cut.png', origin: 'test', width: 16 })
+    );
+    const model = { base: 'any', hash: 'h3', key: 'sam3-1', name: 'SAM 3', type: 'sam3' as const };
+
+    await processSelectObjectSource({
+      applyPolygonRefinement: true,
+      input: { prompt: 'dog', type: 'prompt' },
+      invert: false,
+      model,
+      runGraph,
+      source: { guard, height: 12, imageName: 'source.png', rect, width: 16 },
+    });
+
+    const options = runGraph.mock.calls[0]?.[0] as { graph: { nodes: Record<string, unknown> } };
+    expect(options).not.toHaveProperty('prepend');
+    expect(options.graph.nodes['sam-segment']).toMatchObject({ model, prompt: 'dog', type: 'sam3_segment' });
+  });
+
   it('rejects automatic input without a model before any graph is built', async () => {
     const runGraph = vi.fn();
     await expect(

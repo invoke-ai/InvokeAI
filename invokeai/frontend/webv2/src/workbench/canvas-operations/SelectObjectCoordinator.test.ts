@@ -25,7 +25,8 @@ const guard: LayerExportGuard = { cacheVersion: 1, documentGeneration: 1, layer,
 const createCoordinator = (
   readAutoUpdatePreference: () => boolean,
   defaultBirefnetModel?: CanvasSelectObjectCoordinatorDeps['defaultBirefnetModel'],
-  subscribeModels?: CanvasSelectObjectCoordinatorDeps['subscribeModels']
+  subscribeModels?: CanvasSelectObjectCoordinatorDeps['subscribeModels'],
+  promptModel?: CanvasSelectObjectCoordinatorDeps['promptModel']
 ) => {
   const stores = createCanvasOperationStores();
   const deps: CanvasSelectObjectCoordinatorDeps = {
@@ -36,6 +37,7 @@ const createCoordinator = (
     commitMask: vi.fn(),
     controller: createCanvasOperationController({ isGuardCurrent: (candidate) => candidate === guard }),
     defaultBirefnetModel,
+    promptModel,
     subscribeModels,
     decodePreview: vi.fn(),
     exportSource: vi.fn(),
@@ -124,6 +126,71 @@ describe('createSelectObjectOperationCoordinator', () => {
 
     coordinator.cancel();
     expect(listeners.size).toBe(0);
+  });
+
+  it('adopts the remembered prompt model when entering prompt mode and leaves SAM 3 out of visual mode', () => {
+    const sam3 = { base: 'any', hash: 'h3', key: 'sam3-1', name: 'SAM 3', type: 'sam3' as const };
+    const { coordinator, stores } = createCoordinator(
+      () => false,
+      undefined,
+      undefined,
+      () => sam3
+    );
+    coordinator.start(layer.id);
+    expect(stores.samSession.get()?.model).toBe('segment-anything-2-large');
+
+    coordinator.update({ inputType: 'prompt' });
+    expect(stores.samSession.get()?.model).toEqual(sam3);
+
+    coordinator.update({ inputType: 'visual' });
+    expect(stores.samSession.get()?.model).toBe('segment-anything-2-large');
+
+    // An explicit model in the same update wins over the remembered one.
+    coordinator.update({ inputType: 'prompt', model: 'segment-anything-huge' });
+    expect(stores.samSession.get()?.model).toBe('segment-anything-huge');
+    coordinator.cancel();
+
+    coordinator.start(layer.id, 'prompt');
+    expect(stores.samSession.get()?.model).toEqual(sam3);
+    coordinator.cancel();
+  });
+
+  it('adopts the remembered SAM 3 model once the library loads, but never over an explicit pick', () => {
+    const sam3 = { base: 'any', hash: 'h3', key: 'sam3-1', name: 'SAM 3', type: 'sam3' as const };
+    let remembered: typeof sam3 | 'segment-anything-2-large' = 'segment-anything-2-large';
+    const listeners = new Set<() => void>();
+    const subscribe = (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    };
+    const notify = () => listeners.forEach((listener) => listener());
+
+    const waiting = createCoordinator(
+      () => false,
+      undefined,
+      subscribe,
+      () => remembered
+    );
+    waiting.coordinator.start(layer.id, 'prompt');
+    expect(waiting.stores.samSession.get()?.model).toBe('segment-anything-2-large');
+    remembered = sam3;
+    notify();
+    expect(waiting.stores.samSession.get()?.model).toEqual(sam3);
+    waiting.coordinator.cancel();
+
+    remembered = 'segment-anything-2-large';
+    const picked = createCoordinator(
+      () => false,
+      undefined,
+      subscribe,
+      () => remembered
+    );
+    picked.coordinator.start(layer.id, 'prompt');
+    picked.coordinator.update({ model: 'segment-anything-huge' });
+    remembered = sam3;
+    notify();
+    expect(picked.stores.samSession.get()?.model).toBe('segment-anything-huge');
+    picked.coordinator.cancel();
   });
 
   it('starts on visual input, restores each input type across switches, and Reset empties both', () => {

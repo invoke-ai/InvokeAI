@@ -6,8 +6,11 @@ import {
   buildSamGraph,
   documentToExportLocalSamInput,
   isSamDocumentInputValid,
+  isSam3Model,
+  isSameSamModel,
   isSamInputValid,
   pickDefaultBirefnetModel,
+  resolvePromptSamModel,
 } from './samGraph';
 
 const edge = (
@@ -287,6 +290,77 @@ describe('buildSamGraph', () => {
         type: 'visual',
       })
     ).toBe(false);
+  });
+});
+
+const SAM3 = { base: 'any', hash: 'h3', key: 'sam3-1', name: 'SAM 3', type: 'sam3' } as const;
+
+describe('SAM 3 prompt graph', () => {
+  const options = {
+    applyPolygonRefinement: true,
+    imageName: 'source.png',
+    input: { prompt: '  dog  ', type: 'prompt' },
+    invert: true,
+    model: SAM3,
+  } as const;
+
+  it('segments with the prompt directly, keeps every instance and still applies the mask through the invert node', () => {
+    const { graph, outputNodeId } = buildSamGraph(options);
+
+    expect(outputNodeId).toBe('sam-output');
+    expect(graph.edges).toEqual([
+      edge('sam-source', 'image', 'sam-segment', 'image'),
+      edge('sam-segment', 'mask', 'sam-output', 'mask'),
+    ]);
+    expect(graph.nodes['sam-segment']).toMatchObject({
+      apply_polygon_refinement: true,
+      mask_filter: 'all',
+      model: SAM3,
+      prompt: 'dog',
+      type: 'sam3_segment',
+    });
+    expect(graph.nodes['sam-output']).toMatchObject({ invert: true, type: 'apply_tensor_mask_to_image' });
+    expect(Object.keys(graph.nodes)).toEqual(['sam-source', 'sam-segment', 'sam-output']);
+  });
+
+  it('never builds a visual graph for a SAM 3 model', () => {
+    expect(() =>
+      buildSamGraph({
+        ...options,
+        input: { bbox: null, excludePoints: [], includePoints: [{ x: 1, y: 2 }], type: 'visual' },
+      })
+    ).toThrow();
+  });
+
+  it('still needs a non-empty prompt', () => {
+    expect(() => buildSamGraph({ ...options, input: { prompt: ' ', type: 'prompt' } })).toThrow();
+  });
+
+  it('leaves the SAM 1/2 prompt path on Grounding DINO with the largest mask', () => {
+    const { graph } = buildSamGraph({ ...options, model: 'segment-anything-huge' });
+
+    expect(graph.nodes['sam-segment']).toMatchObject({ mask_filter: 'largest', type: 'segment_anything' });
+    expect(graph.nodes['sam-detect']).toMatchObject({ type: 'grounding_dino' });
+  });
+});
+
+describe('SAM model helpers', () => {
+  const installed = (key: string, type = 'sam3') => ({ base: 'any', hash: `h-${key}`, key, name: key, type });
+
+  it('tells SAM 3 models from the built-ins and compares them by key', () => {
+    expect(isSam3Model(SAM3)).toBe(true);
+    expect(isSam3Model('segment-anything-huge')).toBe(false);
+    expect(isSameSamModel(SAM3, { ...SAM3, hash: 'other' })).toBe(true);
+    expect(isSameSamModel(SAM3, { ...SAM3, key: 'sam3-2' })).toBe(false);
+    expect(isSameSamModel(SAM3, 'segment-anything-huge')).toBe(false);
+    expect(isSameSamModel('segment-anything-huge', 'segment-anything-huge')).toBe(true);
+  });
+
+  it('keeps a remembered model that is still installed and falls back to SAM 2 when it is gone', () => {
+    expect(resolvePromptSamModel(SAM3, [installed('sam3-1')])).toEqual({ ...SAM3, hash: 'h-sam3-1', name: 'sam3-1' });
+    expect(resolvePromptSamModel(SAM3, [installed('other')])).toBe('segment-anything-2-large');
+    expect(resolvePromptSamModel(SAM3, [installed('sam3-1', 'birefnet')])).toBe('segment-anything-2-large');
+    expect(resolvePromptSamModel('segment-anything-huge', [])).toBe('segment-anything-huge');
   });
 });
 

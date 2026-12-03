@@ -10,7 +10,16 @@ import type { LayerTransform } from '@workbench/canvas-engine/transform/transfor
 import type { Rect, Vec2 } from '@workbench/canvas-engine/types';
 export type { SamVisualInput } from '@workbench/canvas-engine/samInteraction';
 
-export type SamModel = 'segment-anything-2-large' | 'segment-anything-huge';
+/** An installed SAM 3 model as the graph's `ModelIdentifierField` carries it. */
+export interface Sam3ModelIdentifier {
+  base: string;
+  hash: string;
+  key: string;
+  name: string;
+  type: 'sam3';
+}
+/** The built-in Segment Anything models, or an installed SAM 3 model (text prompts only). */
+export type SamModel = 'segment-anything-2-large' | 'segment-anything-huge' | Sam3ModelIdentifier;
 export type SamPointLabel = 'include' | 'exclude';
 export type SamSessionErrorCode =
   | 'invalid'

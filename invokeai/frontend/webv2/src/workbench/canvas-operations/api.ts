@@ -44,6 +44,7 @@ export {
 export type { CanvasCompositeExportEngine } from './exportCanvasComposite';
 export type {
   BirefnetModelIdentifier,
+  Sam3ModelIdentifier,
   ControlDetectionError,
   ControlDetectionErrorCode,
   ControlDetectionStatus,
@@ -99,10 +100,15 @@ export {
 export { readLastUsedFilterType, recordLastUsedFilterType } from './filterPreferences';
 export {
   buildSamGraph,
+  DEFAULT_SAM_MODEL,
   documentToExportLocalSamInput,
   isSamDocumentInputValid,
+  isSam3Model,
   isSamInputValid,
+  isSameSamModel,
   pickDefaultBirefnetModel,
+  resolvePromptSamModel,
   toBirefnetModelIdentifier,
+  toSam3ModelIdentifier,
 } from './samGraph';
 export { isSamRunError } from './selectObjectSession';

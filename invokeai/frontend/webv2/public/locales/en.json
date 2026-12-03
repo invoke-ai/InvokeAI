@@ -5690,6 +5690,7 @@
         "promptMode": "Prompt",
         "pointType": "Points",
         "refine": "Refine edges",
+        "sam3Hint": "SAM 3 selects every object that matches the prompt. Access is gated: request it on Hugging Face first, then install SAM 3 in the Model Manager.",
         "saveAs": "Save as",
         "saveAs_control": "Control layer",
         "saveAs_inpaint_mask": "Inpaint mask",

@@ -9,7 +9,12 @@ import type {
 import type { SamSessionError, SamSessionErrorCode } from '@workbench/canvas-operations/operationTypes';
 import type { SamInput, SamModel } from '@workbench/canvas-operations/samGraph';
 
-import { isSamDocumentInputValid } from '@workbench/canvas-operations/samGraph';
+import {
+  DEFAULT_SAM_MODEL,
+  isSam3Model,
+  isSamDocumentInputValid,
+  isSameSamModel,
+} from '@workbench/canvas-operations/samGraph';
 
 import type { SelectObjectPreparedSource, SelectObjectReadyResult } from './layerImageResult';
 
@@ -138,7 +143,7 @@ const defaultState = <T>(autoProcess: boolean): SelectObjectSessionState<T> => (
   input: EMPTY_INPUTS.visual,
   invert: false,
   isolatedPreview: true,
-  model: 'segment-anything-2-large',
+  model: DEFAULT_SAM_MODEL,
   preview: null,
   retrying: false,
   sourceGuard: null,
@@ -161,7 +166,12 @@ const stableInputHash = <T>(state: SelectObjectSessionState<T>): string => {
             ? [state.input.bbox.x, state.input.bbox.y, state.input.bbox.width, state.input.bbox.height]
             : null,
         ];
-  return JSON.stringify([input, state.model, state.invert, state.applyPolygonRefinement]);
+  return JSON.stringify([
+    input,
+    isSam3Model(state.model) ? ['sam3', state.model.key] : state.model,
+    state.invert,
+    state.applyPolygonRefinement,
+  ]);
 };
 
 const errorDetail = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
@@ -600,18 +610,22 @@ export const createSelectObjectSession = <T>(options: CreateSelectObjectSessionO
       if (disposed) {
         return;
       }
-      const changes: Omit<SelectObjectSessionChanges<T>, 'inputType'> = inputType &&
+      let changes: Omit<SelectObjectSessionChanges<T>, 'inputType'> = inputType &&
       inputType !== state.input.type &&
       !('input' in requested)
         ? { ...requested, input: stashedInputs[inputType] ?? EMPTY_INPUTS[inputType] }
         : requested;
+      // Visual input is SAM 1/2 only: a SAM 3 model drops to the default one there (prompt mode brings it back).
+      if ((changes.input ?? state.input).type === 'visual' && isSam3Model(changes.model ?? state.model)) {
+        changes = { ...changes, model: DEFAULT_SAM_MODEL };
+      }
       // Any switch of input type keeps the outgoing input, an explicit cross-type input included.
       if (changes.input && changes.input.type !== state.input.type) {
         stashedInputs = { ...stashedInputs, [state.input.type]: state.input };
       }
       const processingChanged =
         ('input' in changes && changes.input !== state.input) ||
-        ('model' in changes && changes.model !== state.model) ||
+        ('model' in changes && !!changes.model && !isSameSamModel(changes.model, state.model)) ||
         ('invert' in changes && changes.invert !== state.invert) ||
         ('applyPolygonRefinement' in changes && changes.applyPolygonRefinement !== state.applyPolygonRefinement);
       const isolationChanged = 'isolatedPreview' in changes && changes.isolatedPreview !== state.isolatedPreview;

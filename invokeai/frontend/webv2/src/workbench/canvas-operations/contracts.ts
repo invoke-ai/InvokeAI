@@ -212,6 +212,8 @@ export interface CanvasSelectObjectCoordinatorDeps {
   readAutoUpdatePreference?(): boolean;
   /** The BiRefNet model a session starts with (or switches to automatic mode with): the first installed one by name. */
   defaultBirefnetModel?(): BirefnetModelIdentifier | null;
+  /** The model prompt mode starts with or switches to: the remembered choice, if it is still available. */
+  promptModel?(): SamModel;
   /** Fires when the model library changes, so a session that found no BiRefNet model picks one up once it loads. */
   subscribeModels?(listener: () => void): () => void;
   prepareStart(layerId: string): SelectObjectStartContext;

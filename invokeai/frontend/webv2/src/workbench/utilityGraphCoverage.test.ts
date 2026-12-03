@@ -40,7 +40,22 @@ const samGraphs = (): Operations => {
     type: 'birefnet',
   } as const;
 
+  const sam3 = { base: 'any', hash: 'sam3-hash', key: 'sam3', name: 'SAM 3', type: 'sam3' } as const;
+
   return {
+    // SAM 3 takes the text prompt directly: no Grounding DINO node, every instance kept.
+    'select-object:prompt-sam3': [false, true].flatMap((invert) =>
+      [false, true].map(
+        (applyPolygonRefinement) =>
+          buildSamGraph({
+            applyPolygonRefinement,
+            imageName: 'source.png',
+            input: inputs.prompt,
+            invert,
+            model: sam3,
+          }).graph
+      )
+    ),
     'select-object:birefnet': [
       buildSamGraph({
         applyPolygonRefinement: false,

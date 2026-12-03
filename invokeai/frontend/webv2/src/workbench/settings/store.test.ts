@@ -329,6 +329,31 @@ describe('Select Object auto-update preference', () => {
   });
 });
 
+describe('Select Object prompt model preference', () => {
+  const sam3 = { base: 'any', hash: 'h3', key: 'sam3-1', name: 'SAM 3', type: 'sam3' };
+
+  it('keeps a built-in or SAM 3 choice and falls back to SAM 2 for anything else', () => {
+    const read = (stored?: unknown) =>
+      store.normalizeWorkbenchPreferences(stored === undefined ? {} : ({ selectObjectPromptModel: stored } as never))
+        .selectObjectPromptModel;
+
+    expect(read()).toBe('segment-anything-2-large');
+    expect(read('segment-anything-huge')).toBe('segment-anything-huge');
+    expect(read(sam3)).toEqual(sam3);
+    for (const invalid of ['sam3', null, 3, { ...sam3, type: 'birefnet' }, { ...sam3, key: '' }, { type: 'sam3' }]) {
+      expect(read(invalid)).toBe('segment-anything-2-large');
+    }
+  });
+
+  it('round-trips through the saved account preferences', async () => {
+    seedBackendPreferences({ selectObjectPromptModel: sam3 });
+    expect((await store.loadWorkbenchSettings()).selectObjectPromptModel).toEqual(sam3);
+
+    await store.patchWorkbenchPreferences({ selectObjectPromptModel: 'segment-anything-huge' });
+    expect(readBackendPreferences().selectObjectPromptModel).toBe('segment-anything-huge');
+  });
+});
+
 describe('normalizeWorkbenchPreferences queue scope', () => {
   it('treats a dismissed alpha notice as a dismissed beta notice', () => {
     expect(store.normalizeWorkbenchPreferences({ alphaNoticeAcknowledged: true }).betaNoticeAcknowledged).toBe(true);

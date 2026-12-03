@@ -1,10 +1,18 @@
 import type { Rect, Vec2 } from '@workbench/canvas-engine/api';
-import type { BirefnetModelIdentifier, SamInput, SamModel } from '@workbench/canvas-operations/api';
+import type {
+  BirefnetModelIdentifier,
+  Sam3ModelIdentifier,
+  SamInput,
+  SamModel,
+} from '@workbench/canvas-operations/api';
 import type { BackendGraphContract } from '@workbench/graphContracts';
 export type { SamInput, SamModel } from '@workbench/canvas-operations/api';
 
 import { addEdge, addNode } from '@features/generation/graph';
 import { documentToExportLocalSamPoint } from '@workbench/canvas-engine/api';
+
+/** The model a session starts with, and the one visual mode falls back to when a SAM 3 model was chosen. */
+export const DEFAULT_SAM_MODEL = 'segment-anything-2-large' satisfies SamModel;
 
 export interface BuildSamGraphOptions {
   imageName: string;
@@ -58,6 +66,35 @@ export const pickDefaultBirefnetModel = (
     .filter((model) => model.type === 'birefnet')
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   return first ? toBirefnetModelIdentifier(first) : null;
+};
+
+export const toSam3ModelIdentifier = (model: Omit<Sam3ModelIdentifier, 'type'>): Sam3ModelIdentifier => ({
+  base: model.base,
+  hash: model.hash,
+  key: model.key,
+  name: model.name,
+  type: 'sam3',
+});
+
+export const isSam3Model = (model: SamModel): model is Sam3ModelIdentifier => typeof model === 'object';
+
+/** SAM 3 models are the same model by key; the built-in ones are literals. */
+export const isSameSamModel = (a: SamModel, b: SamModel): boolean =>
+  isSam3Model(a) ? isSam3Model(b) && a.key === b.key : a === b;
+
+/**
+ * The model prompt mode starts with or switches to: the remembered choice, unless it is a SAM 3 model that is no longer
+ * installed, which falls back to the default SAM 2. Visual mode never calls this; it only ever uses the built-ins.
+ */
+export const resolvePromptSamModel = (
+  remembered: SamModel,
+  models: readonly (Omit<Sam3ModelIdentifier, 'type'> & { type: string })[]
+): SamModel => {
+  if (!isSam3Model(remembered)) {
+    return remembered;
+  }
+  const installed = models.find((model) => model.type === 'sam3' && model.key === remembered.key);
+  return installed ? toSam3ModelIdentifier(installed) : DEFAULT_SAM_MODEL;
 };
 
 /** Validates document-space inputs before scheduling or stable hashing. */
@@ -137,6 +174,30 @@ const buildBirefnetGraph = (imageName: string, model: BirefnetModelIdentifier): 
   return { graph, outputNodeId: output.id };
 };
 
+const buildSam3Graph = (options: BuildSamGraphOptions, model: Sam3ModelIdentifier, prompt: string): BuiltSamGraph => {
+  const graph: BackendGraphContract = { edges: [], id: 'select-object-sam3', nodes: {} };
+  const source = addNode(graph, { id: 'sam-source', image: { image_name: options.imageName }, type: 'image' });
+  const segment = addNode(graph, {
+    apply_polygon_refinement: options.applyPolygonRefinement,
+    id: 'sam-segment',
+    // The SAM 1/2 path keeps only the 'largest' mask because Grounding DINO's boxes are a loose guess. SAM 3 finds
+    // every instance of the phrase itself, and "all the dogs" is what a person typing "dog" expects to select.
+    mask_filter: 'all',
+    model,
+    prompt,
+    type: 'sam3_segment',
+  });
+  const output = addNode(graph, {
+    id: 'sam-output',
+    image: { image_name: options.imageName },
+    invert: options.invert,
+    type: 'apply_tensor_mask_to_image',
+  });
+  addEdge(graph, source, 'image', segment, 'image');
+  addEdge(graph, segment, 'mask', output, 'mask');
+  return { graph, outputNodeId: output.id };
+};
+
 export const buildSamGraph = (options: BuildSamGraphOptions): BuiltSamGraph => {
   if (options.input.type === 'automatic') {
     if (!options.input.model) {
@@ -153,6 +214,13 @@ export const buildSamGraph = (options: BuildSamGraphOptions): BuiltSamGraph => {
         ? 'A Segment Anything object prompt is required.'
         : 'A Segment Anything visual input is required.'
     );
+  }
+
+  if (isSam3Model(options.model)) {
+    if (options.input.type !== 'prompt') {
+      throw new Error('SAM 3 only segments from a text prompt here.');
+    }
+    return buildSam3Graph(options, options.model, options.input.prompt.trim());
   }
 
   const graph: BackendGraphContract = { edges: [], id: 'select-object-sam', nodes: {} };
