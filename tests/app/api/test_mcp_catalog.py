@@ -40,6 +40,7 @@ class _CatalogInvocation(BaseModel):
     nullable: str | None = InputField(default="schema nullable", input=Input.Any)
     required_any: int | None = InputField(input=Input.Any)
     required_any_saved: int | None = InputField(input=Input.Any)
+    union_any: int | str = InputField(default=1, input=Input.Any)
     bounded_integer: int = Field(default=20, ge=1, le=100, json_schema_extra=_input_extra())
     widened_integer: int = Field(default=25, ge=1, le=100, json_schema_extra=_input_extra())
     wrong_kind_integer: int = Field(default=25, ge=1, le=100, json_schema_extra=_input_extra())
@@ -392,6 +393,67 @@ def test_describe_uses_cycle_safe_form_order_and_registered_safe_inputs(
     assert "user_id" not in result and "workflow" not in result
 
 
+def test_describe_removes_transport_null_from_required_any_but_preserves_optional_unions(
+    catalog_records: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _register_catalog_invocation(monkeypatch)
+    workflow = catalog_records.create(
+        _workflow(
+            "Input.Any nullability",
+            nodes=[
+                _node(
+                    "node",
+                    {
+                        "required_any_saved": {"value": 0},
+                        "nullable": {"value": None},
+                        "union_any": {"value": "text"},
+                    },
+                )
+            ],
+            form=_form(["required_any", "required_any_saved", "nullable", "union_any"]),
+        ),
+        user_id="owner",
+        is_public=True,
+    )
+
+    describe_workflow, _ = _catalog_tools()
+    result = describe_workflow(ctx=_ctx("owner"), workflow_id=workflow.workflow_id)
+    parameters = {parameter["field_name"]: parameter for parameter in result["parameters"]}
+
+    required_schema = parameters["required_any"]["input_schema"]
+    saved_required_schema = parameters["required_any_saved"]["input_schema"]
+    nullable_schema = parameters["nullable"]["input_schema"]
+    union_schema = parameters["union_any"]["input_schema"]
+    assert parameters["required_any"]["required"] is True
+    assert "default" not in required_schema
+    assert all(option.get("type") != "null" for option in required_schema["anyOf"])
+    assert saved_required_schema["default"] == 0
+    assert all(option.get("type") != "null" for option in saved_required_schema["anyOf"])
+    assert nullable_schema["default"] is None
+    assert any(option.get("type") == "null" for option in nullable_schema["anyOf"])
+    assert {option.get("type") for option in union_schema["anyOf"]} == {"integer", "string"}
+
+
+def test_describe_excludes_saved_workflow_selector(catalog_records: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from invokeai.app.invocations.call_saved_workflow import CallSavedWorkflowInvocation
+
+    _register_catalog_invocation(monkeypatch, {"call_saved_workflow": CallSavedWorkflowInvocation})
+    workflow = catalog_records.create(
+        _workflow(
+            "Child workflow call",
+            nodes=[_node("call", {"workflow_id": {"value": "child-workflow"}}, "call_saved_workflow")],
+            exposed_fields=[{"nodeId": "call", "fieldName": "workflow_id"}],
+        ),
+        user_id="owner",
+        is_public=True,
+    )
+
+    describe_workflow, _ = _catalog_tools()
+    result = describe_workflow(ctx=_ctx("owner"), workflow_id=workflow.workflow_id)
+
+    assert result["parameters"] == []
+
+
 def test_describe_does_not_advertise_defaults_outside_narrowed_form_constraints(
     catalog_records: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -500,6 +562,34 @@ def test_describe_applies_valid_narrowing_form_number_settings(
     assert parameters["wrong_kind_integer"]["minimum"] == 1
     assert parameters["wrong_kind_integer"]["maximum"] == 100
     assert "multipleOf" not in parameters["wrong_kind_integer"]
+
+
+@pytest.mark.parametrize(("form_step", "expected_form_step"), [(5, None), (16, 16)])
+def test_describe_applies_only_compatible_form_steps_to_union_numeric_inputs(
+    catalog_records: Any, monkeypatch: pytest.MonkeyPatch, form_step: int, expected_form_step: int | None
+) -> None:
+    from invokeai.app.invocations.crop_latents import CropLatentsCoreInvocation
+
+    _register_catalog_invocation(monkeypatch, {"crop_latents": CropLatentsCoreInvocation})
+    form = _form(["width"])
+    form["elements"]["width"] = _field_element("width", "width", node_id="crop")
+    form["elements"]["width"]["data"]["settings"] = {
+        "type": "integer-field-config",
+        "component": "number-input",
+        "step": form_step,
+    }
+    workflow = catalog_records.create(
+        _workflow("Crop width", nodes=[_node("crop", {"width": {"value": 40}}, "crop_latents")], form=form),
+        user_id="owner",
+        is_public=True,
+    )
+
+    describe_workflow, _ = _catalog_tools()
+    result = describe_workflow(ctx=_ctx("owner"), workflow_id=workflow.workflow_id)
+
+    schema = result["parameters"][0]["input_schema"]
+    assert schema.get("multipleOf") == expected_form_step
+    assert schema["anyOf"][0]["multipleOf"] == 8
 
 
 @pytest.mark.parametrize(

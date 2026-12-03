@@ -12,6 +12,7 @@ from starlette.requests import Request
 
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.invocations.baseinvocation import InvocationRegistry
+from invokeai.app.invocations.fields import UIType
 from invokeai.app.services.shared.pagination import SQLiteDirection
 from invokeai.app.services.workflow_records.workflow_records_common import (
     WorkflowCategory,
@@ -503,13 +504,26 @@ def _apply_form_number_settings(schema: dict[str, Any], settings: Any) -> None:
             schema["maximum"] = maximum
 
     step = settings.get("step")
-    current_step = schema.get("multipleOf")
     step_is_valid = _finite_number(step) and step > 0
     if schema_type == "integer":
         step_is_valid = step_is_valid and isinstance(step, int)
-    if step_is_valid and _finite_number(current_step) and current_step > 0:
-        ratio = step / current_step
-        step_is_valid = abs(ratio - round(ratio)) < 1e-9
+    if step_is_valid:
+        pending_schemas = [schema]
+        while pending_schemas:
+            branch = pending_schemas.pop()
+            current_step = branch.get("multipleOf")
+            if _finite_number(current_step) and current_step > 0:
+                ratio = step / current_step
+                if abs(ratio - round(ratio)) >= 1e-9:
+                    step_is_valid = False
+                    break
+            pending_schemas.extend(
+                choice
+                for key in ("anyOf", "oneOf")
+                if isinstance(branch.get(key), list)
+                for choice in branch[key]
+                if isinstance(choice, Mapping)
+            )
     if step_is_valid:
         schema["multipleOf"] = step
 
@@ -554,6 +568,7 @@ def _field_parameter(
         extra.get("field_kind") != "input"
         or extra.get("input") not in {"direct", "any"}
         or extra.get("ui_hidden") is True
+        or extra.get("ui_type") == UIType.SavedWorkflow.value
     ):
         return None
 
@@ -566,6 +581,16 @@ def _field_parameter(
         return None
 
     input_schema = _public_schema(field_schema, definitions)
+    if input_kind == "any" and original_required is True:
+        schema_type = input_schema.get("type")
+        if isinstance(schema_type, list):
+            input_schema["type"] = [value for value in schema_type if value != "null"]
+        for key in ("anyOf", "oneOf"):
+            choices = input_schema.get(key)
+            if isinstance(choices, list):
+                input_schema[key] = [
+                    choice for choice in choices if not isinstance(choice, Mapping) or choice.get("type") != "null"
+                ]
     _apply_form_number_settings(input_schema, form_settings)
     inputs = node_data.get("inputs")
     instance = inputs.get(field_name) if isinstance(inputs, Mapping) else None
@@ -576,10 +601,6 @@ def _field_parameter(
         seed_mode = raw_seed_mode if isinstance(raw_seed_mode, str) and raw_seed_mode in _SEED_MODES else "fixed"
     has_saved_value = isinstance(instance, Mapping) and "value" in instance
     saved_value_is_valid = has_saved_value and _schema_value_matches(input_schema, instance["value"], definitions)
-    if input_kind == "any" and original_required is True and not saved_value_is_valid:
-        # Input.Any is optional in the Pydantic model so a connection can provide it. Its None
-        # schema default is synthetic; the original requiredness lives in json_schema_extra.
-        input_schema.pop("default", None)
     invalid_schema_default = "default" in input_schema and not _schema_value_matches(
         input_schema, input_schema["default"], definitions
     )

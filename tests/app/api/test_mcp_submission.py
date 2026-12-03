@@ -410,6 +410,117 @@ def test_submit_preserves_saved_call_dynamic_literal_in_accepted_graph(monkeypat
     assert harness.queue_calls[0]["batch"].graph.nodes["call-1"].workflow_inputs == {dynamic_input: "the stored prompt"}
 
 
+def test_submit_rejects_explicit_saved_workflow_selector_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    from invokeai.app.invocations.baseinvocation import InvocationRegistry
+    from invokeai.app.invocations.call_saved_workflow import CallSavedWorkflowInvocation
+    from invokeai.mcp.submission import _apply_parameters
+
+    monkeypatch.setattr(
+        InvocationRegistry,
+        "get_invocation_for_type",
+        classmethod(
+            lambda _cls, invocation_type: CallSavedWorkflowInvocation
+            if invocation_type == "call_saved_workflow"
+            else None
+        ),
+    )
+    workflow = _submission_workflow(
+        nodes=[_workflow_node("call", "call_saved_workflow", {"workflow_id": {"value": "child-workflow"}})],
+        exposed_fields=[{"nodeId": "call", "fieldName": "workflow_id"}],
+    )
+
+    with pytest.raises(ToolError, match="Unknown workflow parameter: call::workflow_id"):
+        _apply_parameters(workflow, {"call::workflow_id": "another-child"})
+
+
+@pytest.mark.parametrize(("form_step", "accepted", "rejected"), [(5, 64, 65), (16, 16, 8)])
+def test_submit_applies_only_compatible_form_steps_to_union_numeric_inputs(
+    monkeypatch: pytest.MonkeyPatch, form_step: int, accepted: int, rejected: int
+) -> None:
+    from invokeai.app.invocations.baseinvocation import InvocationRegistry
+    from invokeai.app.invocations.crop_latents import CropLatentsCoreInvocation
+    from invokeai.mcp.submission import _apply_parameters
+
+    monkeypatch.setattr(
+        InvocationRegistry,
+        "get_invocation_for_type",
+        classmethod(
+            lambda _cls, invocation_type: CropLatentsCoreInvocation if invocation_type == "crop_latents" else None
+        ),
+    )
+    workflow = _submission_workflow(
+        nodes=[_workflow_node("crop", "crop_latents", {"width": {"value": 40}})],
+        form={
+            "rootElementId": "root",
+            "elements": {
+                "root": {"id": "root", "type": "container", "data": {"children": ["width"]}},
+                "width": {
+                    "id": "width",
+                    "type": "node-field",
+                    "data": {
+                        "fieldIdentifier": {"nodeId": "crop", "fieldName": "width"},
+                        "settings": {
+                            "type": "integer-field-config",
+                            "component": "number-input",
+                            "step": form_step,
+                        },
+                    },
+                },
+            },
+        },
+    )
+
+    with pytest.raises(ToolError, match="Invalid value for workflow parameter: crop::width"):
+        _apply_parameters(workflow, {"crop::width": rejected})
+
+    _apply_parameters(workflow, {"crop::width": accepted})
+    assert workflow.nodes[0]["data"]["inputs"]["width"]["value"] == accepted
+
+
+def test_submit_rejects_synthetic_null_for_required_input_any(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pydantic import BaseModel
+
+    from invokeai.app.invocations.baseinvocation import InvocationRegistry
+    from invokeai.app.invocations.fields import Input, InputField
+    from invokeai.mcp.submission import _apply_parameters
+
+    class _InputAnyInvocation(BaseModel):
+        required: int | None = InputField(input=Input.Any)
+        optional: str | None = InputField(default=None, input=Input.Any)
+        union: int | str = InputField(default=1, input=Input.Any)
+
+    monkeypatch.setattr(
+        InvocationRegistry,
+        "get_invocation_for_type",
+        classmethod(lambda _cls, invocation_type: _InputAnyInvocation if invocation_type == "input_any" else None),
+    )
+    workflow = _submission_workflow(
+        nodes=[
+            _workflow_node(
+                "node",
+                "input_any",
+                {"required": {"value": None}, "optional": {"value": None}, "union": {"value": 1}},
+            )
+        ],
+        exposed_fields=[
+            {"nodeId": "node", "fieldName": "required"},
+            {"nodeId": "node", "fieldName": "optional"},
+            {"nodeId": "node", "fieldName": "union"},
+        ],
+    )
+
+    with pytest.raises(ToolError, match="Missing required workflow parameter: node::required"):
+        _apply_parameters(workflow, {})
+
+    with pytest.raises(ToolError, match="Invalid value for workflow parameter: node::required"):
+        _apply_parameters(workflow, {"node::required": None})
+
+    _apply_parameters(workflow, {"node::required": 2, "node::optional": None, "node::union": "text"})
+    assert workflow.nodes[0]["data"]["inputs"]["required"]["value"] == 2
+    assert workflow.nodes[0]["data"]["inputs"]["optional"]["value"] is None
+    assert workflow.nodes[0]["data"]["inputs"]["union"]["value"] == "text"
+
+
 def test_submit_workflow_schema_requires_identity_revision_and_bounded_key(monkeypatch: pytest.MonkeyPatch) -> None:
     server, _ = _server_with_queue_spy(monkeypatch)
     tool = next(tool for tool in asyncio.run(server.list_tools()) if tool.name == "submit_workflow")
