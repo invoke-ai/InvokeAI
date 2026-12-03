@@ -253,10 +253,13 @@ class MiniMaxH3CheckpointModel(ModelLoader):
             self._ram_cache.make_room(reserved_bytes, host_bytes_needed=additional_bytes), additional_bytes
         )
 
-        # The AdaLN-curve projections are stored f16 but run float32 (see the pruned class).
+        # The AdaLN-curve projections are stored f16 but run float32 (see the pruned class). So does
+        # the curve table they read: the class declares it float32 and `_curve_temb` lerps it with a
+        # float32 weight, but `assign=True` below would keep the file's dtype, and community repacks
+        # store it bf16 -- which `torch.lerp` refuses on the first denoise step.
         if config.pruned:
             for key in list(sd.keys()):
-                if ".adaln_proj.linear." in key or key.startswith("norm_out.linear."):
+                if key == "adaln_t_table" or ".adaln_proj.linear." in key or key.startswith("norm_out.linear."):
                     sd[key] = sd[key].to(torch.float32)
 
         # Architecture from tensor shapes; patch_size is not recoverable from shapes and is

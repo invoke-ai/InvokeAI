@@ -8247,6 +8247,31 @@
         ]
       }
     },
+    "/api/v1/images/download/claim": {
+      "post": {
+        "tags": ["images"],
+        "summary": "Claim Orphaned Bulk Downloads",
+        "description": "Claims the caller's own bulk downloads whose polling client went away, such as ones prepared across a sign-in.\n\nEach claimed item must be fetched soon; a second call returns it again only after its lease lapses.",
+        "operationId": "claim_orphaned_bulk_downloads",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrphanedBulkDownloads"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/images/download/{bulk_download_item_name}": {
       "get": {
         "tags": ["images"],
@@ -8279,7 +8304,10 @@
             }
           },
           "404": {
-            "description": "Image not found"
+            "description": "The bulk download item is not ready yet"
+          },
+          "410": {
+            "description": "The bulk download item does not exist, failed, or was already fetched"
           },
           "422": {
             "description": "Validation Error",
@@ -69756,7 +69784,7 @@
             "orig_default": null,
             "orig_required": false,
             "title": "VAE",
-            "ui_model_base": ["anima", "qwen-image"],
+            "ui_model_base": ["anima", "qwen-image", "wan"],
             "ui_model_type": ["vae"]
           },
           "qwen3_vl_encoder_model": {
@@ -104573,6 +104601,21 @@
           "$ref": "#/components/schemas/ImageCollectionOutput"
         }
       },
+      "OrphanedBulkDownloads": {
+        "properties": {
+          "bulk_download_item_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Bulk Download Item Names",
+            "description": "The caller's bulk download items now claimed for fetching"
+          }
+        },
+        "type": "object",
+        "required": ["bulk_download_item_names"],
+        "title": "OrphanedBulkDownloads"
+      },
       "OrphanedModelInfo": {
         "properties": {
           "path": {
@@ -106939,7 +106982,7 @@
         "category": "prompt",
         "class": "invocation",
         "classification": "stable",
-        "description": "Applies a Style Preset template to positive and negative prompts.\n\nSelect a Style Preset and provide positive/negative prompts. The node replaces\n{prompt} placeholders in the template with your input prompts.",
+        "description": "Applies a Style Preset template to positive and negative prompts.\n\nSelect a Style Preset and provide positive/negative prompts. As in Generate, the first\n{prompt} placeholder in the template is replaced with your input prompt, and a template\nwithout one is added after your prompt.",
         "node_pack": "invokeai",
         "properties": {
           "id": {
@@ -106983,7 +107026,7 @@
           },
           "positive_prompt": {
             "default": "",
-            "description": "The positive prompt to insert into the template's {prompt} placeholder",
+            "description": "The positive prompt to insert at the template's {prompt} placeholder, or before a template without one",
             "field_kind": "input",
             "input": "any",
             "orig_default": "",
@@ -106994,7 +107037,7 @@
           },
           "negative_prompt": {
             "default": "",
-            "description": "The negative prompt to insert into the template's {prompt} placeholder",
+            "description": "The negative prompt to insert at the template's {prompt} placeholder, or before a template without one",
             "field_kind": "input",
             "input": "any",
             "orig_default": "",
@@ -107015,7 +107058,7 @@
         "tags": ["prompt", "template", "style", "preset"],
         "title": "Prompt Template",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "output": {
           "$ref": "#/components/schemas/PromptTemplateOutput"
         }
@@ -111777,7 +111820,7 @@
             "orig_default": null,
             "orig_required": false,
             "title": "VAE",
-            "ui_model_base": ["anima", "qwen-image"],
+            "ui_model_base": ["anima", "qwen-image", "wan"],
             "ui_model_type": ["vae"]
           },
           "qwen_vl_encoder_model": {
@@ -128286,7 +128329,7 @@
           "latent_channels"
         ],
         "title": "VAE_Checkpoint_Wan_Config",
-        "description": "Model config for Wan 2.2 VAE checkpoint models (AutoencoderKLWan).\n\nDistinguishes A14B (z_dim=16, standard Wan VAE) from TI2V-5B (z_dim=48,\nWan2.2-VAE) via the input channel count of ``decoder.conv_in.weight``."
+        "description": "Model config for Wan 2.2 VAE checkpoint models (AutoencoderKLWan).\n\nDistinguishes A14B (z_dim=16, standard Wan VAE) from TI2V-5B (z_dim=48,\nWan2.2-VAE) via the input channel count of the first decoder convolution, in\neither the diffusers or the original (ComfyUI) layout."
       },
       "VAE_Diffusers_FLUX_Config": {
         "properties": {

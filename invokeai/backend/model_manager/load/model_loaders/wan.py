@@ -18,6 +18,7 @@ from typing import Any, Callable, Iterable, Mapping, Optional
 
 import torch
 
+from invokeai.backend.model_manager.cache_key import CPU_FLOAT32_STORAGE_VARIANT
 from invokeai.backend.model_manager.checkpoint_prefix import CheckpointPrefix
 from invokeai.backend.model_manager.configs.base import Checkpoint_Config_Base, Diffusers_Config_Base
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
@@ -84,6 +85,7 @@ from invokeai.backend.quantization.int8_convrot import (
     resolve_quantized_module_paths,
 )
 from invokeai.backend.quantization.nvfp4 import reject_nvfp4_layers_a_plain_fold_cannot_decode
+from invokeai.backend.t5.t5_encoder import t5_dtype_for_device
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.ram import require_ram_headroom
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
@@ -831,16 +833,6 @@ class WanT5EncoderLoader(ModelLoader):
         )
 
 
-def _umt5_compute_dtype(device: torch.device) -> torch.dtype:
-    """bfloat16, as the folder loader always uses, or float32 where the device lacks it -- never float16.
-
-    UMT5's feed-forward activations overflow float16; transformers guards a float16 load by keeping
-    ``wo`` in float32, which a packed ``wo`` cannot be.
-    """
-    dtype = TorchDevice.choose_bfloat16_safe_dtype(device)
-    return torch.float32 if dtype == torch.float16 else dtype
-
-
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.WanT5Encoder, format=ModelFormat.GGUFQuantized)
 class WanT5EncoderGGUFLoader(ModelLoader):
     """Loader for a UMT5-XXL encoder in one llama.cpp GGUF file (``city96/umt5-xxl-encoder-gguf``).
@@ -849,14 +841,41 @@ class WanT5EncoderGGUFLoader(ModelLoader):
     dequantize per forward. Unpacked once at load is what a module cannot read packed -- the token
     embedding and every block's relative attention bias (``nn.Embedding`` indexes its weight; UMT5 has
     a bias per block where T5 v1.1 has one), and the RMS norms -- and Linear weights the file stores
-    unquantized (F32/F16/BF16), which unpacking does not enlarge and which packed would be converted
-    on every forward. The tokenizer is built from the file's metadata.
+    unquantized (F32/F16/BF16), which otherwise would be converted on every forward. The tokenizer is
+    built from the file's metadata.
     """
+
+    def _get_execution_device(
+        self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None
+    ) -> Optional[torch.device]:
+        device = super()._get_execution_device(config, submodel_type)
+        if submodel_type is SubModelType.TextEncoder:
+            return device or self._ram_cache.execution_device
+        return device
+
+    def _select_model_dtype(
+        self, config: AnyModelConfig, submodel_type: Optional[SubModelType], device: torch.device
+    ) -> torch.dtype:
+        if submodel_type is not SubModelType.TextEncoder:
+            return super()._select_model_dtype(config, submodel_type, device)
+        # UMT5's feed-forward activations overflow float16. Transformers protects a float16 load
+        # by keeping ``wo`` in float32, which a packed ``wo`` cannot be.
+        dtype = t5_dtype_for_device(device)
+        return torch.float32 if dtype == torch.float16 else dtype
+
+    def _cache_key_variant(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> str:
+        if submodel_type is not SubModelType.TextEncoder:
+            return ""
+        decision = self._decision(config, submodel_type)
+        # A pinned accelerator entry can survive a cpu_only edit even when both targets use FP32.
+        if decision.device.type == "cpu":
+            return CPU_FLOAT32_STORAGE_VARIANT
+        return f"full-{str(decision.dtype).removeprefix('torch.')}"
 
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:
-        # The tokenizer comes from the header, not from the tensors the file size counts.
+        # The tokenizer reads the header and does not load tensor payloads.
         if submodel_type is SubModelType.Tokenizer:
             return 0
         return super().get_size_fs(config, model_path, submodel_type)
@@ -883,7 +902,7 @@ class WanT5EncoderGGUFLoader(ModelLoader):
         import accelerate
         from transformers import UMT5Config, UMT5EncoderModel
 
-        compute_dtype = _umt5_compute_dtype(TorchDevice.choose_torch_device())
+        compute_dtype = self._decision(config, SubModelType.TextEncoder).dtype
         sd = convert_llamacpp_t5_keys(gguf_sd_loader(Path(config.path), compute_dtype=compute_dtype))
 
         with accelerate.init_empty_weights():

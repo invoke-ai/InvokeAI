@@ -386,7 +386,7 @@ def test_the_folder_sizes_the_files_a_submodel_is_read_from(tmp_path) -> None:
 def test_the_connectors_are_read_out_of_a_bundled_transformer_file_by_key(monkeypatch, tmp_path) -> None:
     """The official transformer files carry the two connectors beside the transformer; only the
     connector tensors are read, and the strict connector load never sees the rest."""
-    from diffusers.pipelines.ltx2.connectors import LTX2TextConnectors
+    from diffusers import LTX2TextConnectors
 
     tiny = {
         **cc.LTX2_5_CONNECTORS_CONFIG,
