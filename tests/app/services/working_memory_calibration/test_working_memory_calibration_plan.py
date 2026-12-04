@@ -3,6 +3,7 @@
 import importlib
 import inspect
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -13,6 +14,7 @@ import torch
 from diffusers import AutoencoderKL, AutoencoderKLFlux2
 
 from invokeai.app.services.config import get_config
+from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.model_records.missing_models import is_model_missing
 from invokeai.app.services.working_memory_calibration.working_memory_calibration_default import _vae_dtypes
@@ -46,7 +48,7 @@ from invokeai.backend.model_manager.taxonomy import (
     Qwen3VariantType,
     SubModelType,
 )
-from invokeai.backend.util import devices, vae_working_memory
+from invokeai.backend.util import devices, sd_vae_precision, vae_working_memory
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.vae_working_memory import dtype_name
 from invokeai.backend.working_memory import counters
@@ -109,6 +111,40 @@ def _plan(
         specs=import_estimator_modules(),
         capacity_bytes=capacity_bytes,
     )
+
+
+def test_an_sdxl_decode_runs_the_servers_half_precision_in_the_nodes_fp16_case() -> None:
+    """With `sd_vae_half_precision: bfloat16` the node's "fp16" VAE precision runs in bf16: the plan sizes and names
+    that line, and still asks the node for its fp16 precision."""
+    sdxl = _model("sdxl", BaseModelType.StableDiffusionXL)
+
+    plan = _plan(sdxl, vae_dtypes=replace(GPU_VAE_DTYPES, sd_half="bf16"))
+
+    assert {(case.line, case.settings["vaePrecision"]) for case in plan.cases} == {
+        ("decode_bf16", "fp16"),
+        ("decode_fp32", "fp32"),
+    }
+
+
+def test_a_device_without_bf16_plans_one_fp32_case_set_for_both_precisions() -> None:
+    """Under `sd_vae_half_precision: bfloat16` without bf16, the half precision is fp32: the node's fp16 and fp32 cases
+    are the same run, and their ids must not collide."""
+    sdxl = _model("sdxl", BaseModelType.StableDiffusionXL)
+
+    plan = _plan(sdxl, vae_dtypes=replace(GPU_VAE_DTYPES, sd_half="fp32"))
+
+    assert {case.line for case in plan.cases} == {"decode_fp32"}
+    assert len({case.id for case in plan.cases}) == len(plan.cases)
+
+
+def test_the_plan_reads_the_sd_half_precision_the_nodes_run_in(monkeypatch) -> None:
+    config = InvokeAIAppConfig(sd_vae_half_precision="bfloat16")
+    monkeypatch.setattr(sd_vae_precision, "get_config", lambda: config)
+    monkeypatch.setattr(sd_vae_precision, "float16_fallback_dtype", lambda device: torch.bfloat16)
+    monkeypatch.setattr(TorchDevice, "dtype_avoiding_float16", classmethod(lambda cls, dtype, device: dtype))
+    monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", classmethod(lambda cls, device: torch.bfloat16))
+
+    assert _vae_dtypes(GPU).sd_half == "bf16"
 
 
 def test_an_sdxl_model_runs_three_sizes_per_vae_precision() -> None:
@@ -784,7 +820,7 @@ def test_each_base_plans_the_estimator_its_decode_node_prices_with(base: BaseMod
         for name, value in vars(node).items()
         if name.startswith("estimate_vae_working_memory_") and value is getattr(vae_working_memory, name, None)
     ]
-    defaults = {"tile_size": None, "fp32": False, "device": GPU}
+    defaults = {"tile_size": None, "fp32": False, "run_dtype": torch.float16, "device": GPU}
     kwargs = {name: defaults[name] for name in inspect.signature(estimate).parameters if name in defaults}
     vae = torch.nn.Linear(1, 1).to(torch.bfloat16)
 
@@ -796,7 +832,7 @@ def test_each_base_plans_the_estimator_its_decode_node_prices_with(base: BaseMod
 
 def test_the_sd_decode_precisions_are_the_dtypes_the_sd_nodes_cast_to() -> None:
     names = {torch.float16: "fp16", torch.bfloat16: "bf16", torch.float32: "fp32"}
-    cast = {names[vae_working_memory.sd_vae_run_dtype("decode", fp32, GPU)] for fp32 in (False, True)}
+    cast = {names[sd_vae_precision.sd_vae_run_dtype("decode", fp32, GPU)] for fp32 in (False, True)}
     assert set(DECODE_LINES[BaseModelType.StableDiffusionXL].dtypes) == cast
 
 

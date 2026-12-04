@@ -99,6 +99,7 @@ from invokeai.app.services.working_memory_calibration.working_memory_calibration
 from invokeai.app.util.misc import uuid_string
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.sd_vae_precision import sd_vae_run_dtype
 from invokeai.backend.util.vae_working_memory import dtype_name, estimate_untiled_vae_decode
 from invokeai.backend.working_memory import fingerprint, user_fit
 from invokeai.backend.working_memory.counters import Backend, backend_for, driver_method, method_verified, read_counters
@@ -213,6 +214,7 @@ def _vae_dtypes(device: torch.device) -> VaeDtypes:
     return VaeDtypes(
         standalone_flux=dtype_name(TorchDevice.dtype_avoiding_float16(TorchDevice.choose_torch_dtype(device), device)),
         z_image_pipeline=dtype_name(TorchDevice.choose_bfloat16_safe_dtype(device)),
+        sd_half=dtype_name(sd_vae_run_dtype("decode", False, device)),
     )
 
 

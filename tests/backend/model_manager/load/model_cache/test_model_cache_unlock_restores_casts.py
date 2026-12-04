@@ -24,6 +24,7 @@ from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_o
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
 )
+from invokeai.backend.model_manager.load.model_cache.counted_dtypes import cast_back_to_counted_dtype
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
 from invokeai.backend.util.calc_tensor_size import calc_tensor_size
@@ -51,7 +52,20 @@ def _upcast_and_back(model: torch.nn.Module) -> None:
     model.to(dtype=torch.float16)
 
 
-casts = pytest.mark.parametrize("cast", [_upcast, _upcast_and_back], ids=["upcast", "upcast-and-back"])
+def _narrow(model: torch.nn.Module) -> None:
+    """A holder that runs the fp16-counted VAE in bf16: the weights keep bf16's rounding unless they come back from the
+    RAM copy. Only a model with a RAM copy can be restored from it."""
+    model.to(dtype=torch.bfloat16)
+
+
+casts = pytest.mark.parametrize(
+    "cast", [_upcast, _upcast_and_back, _narrow], ids=["upcast", "upcast-and-back", "narrow"]
+)
+
+
+def _needs_ram_copy(cast, keep_ram_copy: bool) -> None:
+    if cast is _narrow and not keep_ram_copy:
+        pytest.skip("a narrowing cast is undone from the RAM copy; without one the cast back keeps its rounding")
 
 
 @pytest.fixture
@@ -146,6 +160,7 @@ def test_the_last_unlock_returns_a_partially_resident_model_to_its_counted_state
     """`Module.to(dtype)` can split the tied matrix while the weights are on both devices. On the last pin release, the
     cache restores each weight's counted dtype and reties the matrix; CPU weights share the RAM copy again when one
     exists. The VRAM count then matches the resident weights."""
+    _needs_ram_copy(cast, keep_ram_copy)
     cache = make_cache(keep_ram_copy)
     model = TiedWeightsModule().to(torch.float16)
     with patch.object(model_cache_module, "device_has_dedicated_vram", return_value=True):
@@ -182,6 +197,7 @@ def test_the_last_unlock_returns_a_partially_resident_model_to_its_counted_state
 def test_the_last_unlock_returns_a_fully_loaded_model_to_its_counted_state(
     make_cache, device: str, keep_ram_copy: bool, cast
 ):
+    _needs_ram_copy(cast, keep_ram_copy)
     cache = make_cache(keep_ram_copy, enable_partial_loading=False)
     model = TiedWeightsModule().to(torch.float16)
     cache.put("vae", model, execution_device=torch.device(device))
@@ -207,6 +223,7 @@ def test_the_last_unlock_returns_a_fully_loaded_model_to_its_counted_state(
 @casts
 def test_the_last_unlock_returns_a_cpu_only_model_to_its_counted_state(make_cache, keep_ram_copy: bool, cast):
     """A model that runs on the CPU is never moved, so nothing but the unlock would ever put it back."""
+    _needs_ram_copy(cast, keep_ram_copy)
     cache = make_cache(keep_ram_copy)
     model = TiedWeightsModule().to(torch.float16)
     record = _put(cache, model, partial_loading=False)
@@ -410,3 +427,50 @@ def test_a_restore_that_fails_drops_the_entry_and_lets_the_run_finish(make_cache
     cache._logger.warning.assert_called_once()
     with pytest.raises(IndexError):
         cache.get("vae")
+
+
+def test_a_weight_cast_to_a_narrower_dtype_is_restored_from_the_ram_copy_not_cast_back() -> None:
+    """The SD VAE nodes may run an fp16-cached VAE in bf16. Casting the bf16 weights back to fp16 would keep their
+    rounding until the next offload; the RAM copy holds the cached values. Values are compared on the CPU, where the
+    weights hold data on every machine."""
+    ram_copy = torch.randn(4096).to(torch.float16)
+    cast_to_bf16 = ram_copy.to(torch.bfloat16)
+
+    restored = cast_back_to_counted_dtype(cast_to_bf16, torch.float16, ram_copy)
+
+    assert torch.equal(restored, ram_copy)
+    assert not torch.equal(cast_to_bf16.to(torch.float16), ram_copy)
+
+
+def test_a_weight_cast_to_float32_is_cast_back_exactly_and_a_model_without_a_ram_copy_gets_the_cast() -> None:
+    cached = torch.randn(4096).to(torch.float16)
+
+    assert torch.equal(cast_back_to_counted_dtype(cached.to(torch.float32), torch.float16, cached.clone()), cached)
+    assert torch.equal(
+        cast_back_to_counted_dtype(cached.to(torch.bfloat16), torch.float16, None), cached.bfloat16().half()
+    )
+
+
+def test_the_last_unlock_restores_before_it_ends_the_streaming_lock_and_marks_the_weights_idle(make_cache) -> None:
+    """The restore copies from the RAM copy's pinned storages, which the registry allows only while the model holds its
+    streaming lock: the lock ends, and the weights go idle, after it."""
+    cache = make_cache(keep_ram_copy=True)
+    model = TiedWeightsModule().to(torch.float16)
+    with patch.object(model_cache_module, "device_has_dedicated_vram", return_value=True):
+        cache.put("vae", model, execution_device=torch.device("meta"))
+    record = cache.get("vae")
+    cached_model = record.cached_model
+    assert isinstance(cached_model, CachedModelWithPartialLoad)
+    cache.lock_in_ram(record)
+    cache.lock_in_ram(record)
+    order: list[str] = []
+    for name in ("restore_counted_dtypes", "end_streaming_lock", "mark_streamed_weights_idle"):
+        real = getattr(cached_model, name)
+        setattr(cached_model, name, lambda *a, _real=real, _name=name, **k: (order.append(_name), _real(*a, **k))[1])
+
+    cache.unlock(record)
+    assert order == ["end_streaming_lock"]
+    order.clear()
+    cache.unlock(record)
+
+    assert order == ["restore_counted_dtypes", "end_streaming_lock", "mark_streamed_weights_idle"]

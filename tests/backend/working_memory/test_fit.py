@@ -1200,7 +1200,7 @@ def test_a_line_is_bounded_by_every_point_priced_on_it_where_it_decides() -> Non
         f"{part}_{op}_{dtype}"
         for part in "kb"
         for op in ("tiled_decode", "tiled_encode", "assembled_decode")
-        for dtype in ("fp16", "fp32")
+        for dtype in ("fp16", "bf16", "fp32")
     ]
     lender = CoefficientEntry(
         estimator="vae.sd3",
