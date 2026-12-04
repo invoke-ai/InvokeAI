@@ -582,8 +582,8 @@ explicit = true
 "invoke-db-copy" = "invokeai.app.util.database_copy:main"
 
 [project.urls]
-"Homepage" = "https://invoke.ai/"
-"Documentation" = "https://invoke.ai/"
+"Homepage" = "https://v7.invoke.ai/"
+"Documentation" = "https://v7.invoke.ai/"
 "Source" = "https://github.com/invoke-ai/InvokeAI/"
 "Bug Reports" = "https://github.com/invoke-ai/InvokeAI/issues"
 "Discord" = "https://discord.gg/ZmtBAhwWhy"

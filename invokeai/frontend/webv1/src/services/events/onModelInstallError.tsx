@@ -88,7 +88,7 @@ export const buildOnModelInstallError = (getState: AppGetState, dispatch: AppDis
               {t('modelManager.urlUnauthorizedErrorMessage')}
               <ExternalLink
                 label={t('modelManager.urlUnauthorizedErrorMessage2')}
-                href="https://invoke.ai/configuration/invokeai-yaml/#model-marketplace-api-keys"
+                href="https://v7.invoke.ai/configuration/invokeai-yaml/#model-marketplace-api-keys"
               />
             </Text>
           ),

@@ -2,4 +2,4 @@
 
 # Invoke UI
 
-<https://invoke.ai/development/front-end/>
+<https://v7.invoke.ai/development/front-end/>

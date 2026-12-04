@@ -42,7 +42,7 @@ const SettingsMenu = () => {
       <Portal>
         <MenuList>
           <MenuGroup title={t('common.communityLabel')}>
-            <MenuItem as="a" href="https://invoke.ai/" target="_blank" icon={<PiBookOpenBold />}>
+            <MenuItem as="a" href="https://v7.invoke.ai/" target="_blank" icon={<PiBookOpenBold />}>
               {t('common.userGuideLabel')}
             </MenuItem>
             <MenuItem as="a" href={githubLink} target="_blank" icon={<RiGithubFill />}>

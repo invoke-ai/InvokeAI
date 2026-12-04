@@ -143,15 +143,15 @@ Invoke is a combined effort of [passionate and talented people from across the w
 
 Copyright 2022-2026 InvokeAI Contributors. See [NOTICE](NOTICE).
 
-[features docs]: https://invoke.ai/
-[faq]: https://invoke.ai/troubleshooting/faq/
-[contributors]: https://invoke.ai/contributing/contributors/
+[features docs]: https://v7.invoke.ai/
+[faq]: https://v7.invoke.ai/troubleshooting/faq/
+[contributors]: https://v7.invoke.ai/contributing/contributors/
 [github issues]: https://github.com/invoke-ai/InvokeAI/issues
-[docs home]: https://invoke.ai
-[installation docs]: https://invoke.ai/start-here/installation/
+[docs home]: https://v7.invoke.ai
+[installation docs]: https://v7.invoke.ai/start-here/installation/
 [sponsor link]: https://github.com/sponsors/invoke-ai
 [#dev-chat]: https://discord.com/channels/1020123559063990373/1049495067846524939
-[contributing docs]: https://invoke.ai/contributing/
+[contributing docs]: https://v7.invoke.ai/contributing/
 [CI checks on main badge]: https://flat.badgen.net/github/checks/invoke-ai/InvokeAI/main?label=CI%20status%20on%20main&cache=900&icon=github
 [CI checks on main link]: https://github.com/invoke-ai/InvokeAI/actions?query=branch%3Amain
 [discord badge]: https://flat.badgen.net/discord/members/ZmtBAhwWhy?icon=discord
