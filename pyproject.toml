@@ -711,6 +711,9 @@ select = ["B", "C", "E", "F", "W", "I", "TID"]
 # Vendored from OpenMOSS-Team/MOSS-Image-Base (see invokeai/backend/moss_image/__init__.py). Upstream's
 # import order is kept so that a diff against upstream shows nothing but the code removed locally.
 "invokeai/backend/moss_image/pipeline_moss_image.py" = ["I001"]
+# Vendored from ZhengPeng7/BiRefNet (see invokeai/backend/birefnet/__init__.py). Upstream's code style is kept, so a diff
+# against upstream shows nothing but the local changes: its mutable defaults, type tests and import order stay.
+"invokeai/backend/birefnet/modeling_birefnet.py" = ["B006", "E402", "E721", "I001"]
 
 [tool.ruff.format]
 # The vendored MiniMax-H3 files are kept byte-identical to upstream diffusers (modulo the
@@ -729,6 +732,8 @@ exclude = [
   "invokeai/backend/minimax_h3/scheduling_minimax_h3.py",
   # Vendored MOSS-Image model code, kept identical to upstream (see invokeai/backend/moss_image/__init__.py).
   "invokeai/backend/moss_image/pipeline_moss_image.py",
+  # Vendored BiRefNet model code, upstream's style (see invokeai/backend/birefnet/__init__.py).
+  "invokeai/backend/birefnet/modeling_birefnet.py",
 ]
 
 [tool.ruff.lint.flake8-tidy-imports]

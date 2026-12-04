@@ -34,6 +34,7 @@ export interface WorkflowModelRequirementSet {
 
 /** Display labels for known model taxonomy types. Unknown types fall back to a humanized form. */
 const MODEL_TYPE_LABELS: Record<string, string> = {
+  birefnet: 'background removal model',
   clip_embed: 'CLIP embed',
   clip_vision: 'CLIP Vision',
   control_lora: 'Control LoRA',

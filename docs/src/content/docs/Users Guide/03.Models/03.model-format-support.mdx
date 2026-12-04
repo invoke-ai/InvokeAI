@@ -1,7 +1,7 @@
 ---
 title: Model Format Support
 description: Which file formats and quantizations InvokeAI loads for every model family, text encoder, VAE and adapter.
-lastUpdated: 2026-11-18
+lastUpdated: 2026-12-02
 sidebar:
   order: 3
 ---
@@ -241,6 +241,39 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
   built-in preview decoder), `taehv1_5` and the "super" TAEHV decoders. They install as unknown models.
 - A Diffusers `AutoencoderTiny` folder (for example the `madebyollin/taesdxl` repository as a whole) installs as a
   VAE and is not used for previews. Install the single file instead.
+
+## Background removal
+
+[BiRefNet](https://github.com/ZhengPeng7/BiRefNet) models cut the foreground out of an image: the **Remove Background
+(BiRefNet)** node outputs the image with a soft alpha channel, and that alpha as a mask. The Model Manager lists them as
+**Background Removal** models, under the base **Any**.
+
+| Layout | Loads |
+|---|---|
+| Hugging Face folder (`config.json` naming the `BiRefNet` architecture, one `.safetensors` file) | ✓ |
+| Single `.safetensors` file | ✓ |
+| `.pth`, `.pt` or `.ckpt` files, ONNX and TensorRT builds | ✗ (not recognized) |
+
+- **Backbones:** Swin-L (BiRefNet, BiRefNet_HR, BiRefNet-matting, portrait, dynamic and the other full-size releases)
+  and Swin-T (BiRefNet_lite). A BiRefNet with a Swin-S or Swin-B backbone is refused (**R**) with a message naming
+  the supported ones. One with a PVTv2, ResNet, VGG or DINO backbone is not recognized as a BiRefNet: a single file
+  installs as an unknown model, and a folder of it is refused (**R**) for not holding every part of a BiRefNet with a
+  Swin backbone.
+- **Storage:** float16, bfloat16 and float32 files all load. The weights run in float16 on a GPU (also when the
+  configured precision is bfloat16, which measured unstable on ambiguous images), in float32 where float32 is
+  configured, and in float32 on the CPU and on Apple Silicon (MPS), where the model runs on the CPU.
+- **R:** a file that has the parts of a BiRefNet but misses or adds tensors, has tensors of another shape, or stores
+  weights as integers or float8; a folder that has not exactly one `.safetensors` file (for example only a
+  `pytorch_model.bin`, or a second copy of the weights). A single file that does not have every part of a BiRefNet is
+  not recognized and installs as an unknown model.
+- **Resolution:** the weights do not say what size the model was trained at, so the record takes it from the name: 2048
+  for a name that contains `BiRefNet` and `HR` or `2K` as a whole token (`BiRefNet_HR`, `BiRefNet_HR-matting`), 1024
+  otherwise (`BiRefNet-HRSOD`, or a folder named `HR` that does not say BiRefNet, stay 1024). The node's **Resolution**
+  input overrides it; 0 uses the record's.
+
+A BiRefNet installed without a description gets one that names its purpose from its name (for example "Soft edges such as hair, fur and glass. 1024 px, Swin-L."), which the Remove Background model menu shows.
+
+Starter models: BiRefNet, BiRefNet HR, BiRefNet Matting and BiRefNet Lite, all MIT-licensed.
 
 ## LoRAs and adapters
 
