@@ -26,6 +26,7 @@ export interface QueueServerItemDTO {
   retried_from_item_id?: number | null;
   root_item_id?: number | null;
   session?: {
+    errors?: Record<string, string>;
     graph?: Record<string, unknown>;
     prepared_source_mapping?: Record<string, string>;
     results?: Record<string, unknown>;

@@ -164,13 +164,14 @@ describe('queue transport mappers', () => {
         error_type: 'RuntimeError',
         item_id: 7,
         priority: 1,
-        session: { graph, results },
+        session: { errors: { executed: 'boom' }, graph, prepared_source_mapping: { executed: 'noise' }, results },
         session_id: 'session-1',
         status: 'failed',
         updated_at: '2026-07-18T01:00:00Z',
         workflow,
       })
     ).toEqual({
+      failedSourceNodeId: 'noise',
       errorMessage: 'boom',
       errorTraceback: 'Traceback…',
       errorType: 'RuntimeError',
@@ -184,6 +185,30 @@ describe('queue transport mappers', () => {
     });
   });
 
+  it('locates repeated executions of one source and withholds a target for ambiguous, missing, or nested sources', () => {
+    const dto = {
+      batch_id: 'batch',
+      created_at: '',
+      item_id: 1,
+      session_id: 'session',
+      status: 'failed' as const,
+      updated_at: '',
+    };
+    const errors = { first: 'first failure', second: 'second failure' };
+    const session = { errors, prepared_source_mapping: { first: 'source', second: 'source' } };
+
+    expect(mapQueueItemDetailDTO({ ...dto, session }).failedSourceNodeId).toBe('source');
+    expect(mapQueueItemDetailDTO({ ...dto, parent_item_id: 9, session }).failedSourceNodeId).toBeNull();
+    expect(
+      mapQueueItemDetailDTO({ ...dto, session: { errors, prepared_source_mapping: { first: 'source' } } })
+        .failedSourceNodeId
+    ).toBeNull();
+    expect(
+      mapQueueItemDetailDTO({ ...dto, session: { errors, prepared_source_mapping: { first: 'a', second: 'b' } } })
+        .failedSourceNodeId
+    ).toBeNull();
+  });
+
   it('reads an empty detail for a redacted or still-pending item', () => {
     expect(
       mapQueueItemDetailDTO({
@@ -195,6 +220,7 @@ describe('queue transport mappers', () => {
         updated_at: '2026-07-18T00:00:00Z',
       })
     ).toEqual({
+      failedSourceNodeId: null,
       errorMessage: null,
       errorTraceback: null,
       errorType: null,
