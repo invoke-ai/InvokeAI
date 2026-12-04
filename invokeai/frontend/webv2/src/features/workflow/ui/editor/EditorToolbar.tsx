@@ -55,6 +55,7 @@ export const EditorToolbar = ({
   updatableNodeCount = 0,
   onArrangeNodes,
   onGroupSelection,
+  onFitGroups,
   onNodeOpacityChange,
   onToolChange,
   onUpdateNodes,
@@ -67,6 +68,7 @@ export const EditorToolbar = ({
   updatableNodeCount?: number;
   onArrangeNodes?: () => void;
   onGroupSelection?: () => void;
+  onFitGroups?: () => void;
   onNodeOpacityChange: (opacity: number) => void;
   onToolChange: (tool: EditorTool) => void;
   onUpdateNodes?: () => void;
@@ -129,7 +131,7 @@ export const EditorToolbar = ({
           ref={fitViewRef}
           icon={MaximizeIcon}
           label={t('widgets.workflow.toolbar.fitView')}
-          onClick={onFitViewClick}
+          onClick={onFitGroups ?? onFitViewClick}
         />
         <ToolbarButton
           disabled={arrangeScope === null}

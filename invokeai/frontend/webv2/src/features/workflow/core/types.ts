@@ -114,6 +114,16 @@ export interface WorkflowInvocationNodeData {
   callSavedWorkflowFieldsFrom?: string;
 }
 
+export interface WorkflowRect extends XYPosition {
+  width: number;
+  height: number;
+}
+
+export interface WorkflowVisualGroup extends WorkflowRect {
+  id: string;
+  label: string;
+}
+
 interface WorkflowNodeLayout {
   position: XYPosition;
   /** Explicit editor membership, independent of execution edges and absolute node positions. */
@@ -248,6 +258,8 @@ export interface ProjectGraphState extends WorkflowMetadata {
   id: string;
   version: 2;
   nodes: WorkflowNode[];
+  /** Fixed editor frames in creation order, including frames with no members. */
+  visualGroups?: WorkflowVisualGroup[];
   edges: WorkflowEdge[];
   form: WorkflowForm;
   updatedAt: string;

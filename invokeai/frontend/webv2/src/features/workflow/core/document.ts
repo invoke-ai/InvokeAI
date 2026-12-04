@@ -19,6 +19,8 @@ import type {
   WorkflowMetadata,
   WorkflowNode,
   WorkflowNotesNode,
+  WorkflowRect,
+  WorkflowVisualGroup,
   WorkflowSeedFieldAdvance,
   XYPosition,
 } from './types';
@@ -70,6 +72,89 @@ export const createProjectGraph = (id: string, name = 'Untitled Workflow'): Proj
 export const cloneProjectGraph = (document: ProjectGraphState): ProjectGraphState => structuredClone(document);
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
+export const UNMEASURED_WORKFLOW_NODE_SIZE = { height: 160, width: 288 };
+
+export const isWorkflowGroupFrame = (value: unknown): value is WorkflowVisualGroup =>
+  isRecord(value) &&
+  typeof value.id === 'string' &&
+  !!value.id.trim() &&
+  typeof value.label === 'string' &&
+  !!value.label.trim() &&
+  Number.isFinite(value.x) &&
+  Number.isFinite(value.y) &&
+  typeof value.width === 'number' &&
+  Number.isFinite(value.width) &&
+  value.width > 0 &&
+  typeof value.height === 'number' &&
+  Number.isFinite(value.height) &&
+  value.height > 0;
+
+const frameAround = (bounds: WorkflowRect): WorkflowRect => ({
+  x: bounds.x - 16,
+  y: bounds.y - 48,
+  width: bounds.width + 32,
+  height: bounds.height + 64,
+});
+
+// Early group documents kept membership on nodes without storing a frame or measured node sizes.
+export const restoreWorkflowGroupFrames = (doc: ProjectGraphState): ProjectGraphState => {
+  const stored = new Set(doc.visualGroups?.map((group) => group.id));
+  const missing = new Map<string, WorkflowVisualGroup>();
+  for (const node of doc.nodes) {
+    const group = node.visualGroup;
+    if (!group || stored.has(group.id)) {
+      continue;
+    }
+    const bounds = frameAround({ ...node.position, ...UNMEASURED_WORKFLOW_NODE_SIZE });
+    const previous = missing.get(group.id);
+    if (!previous) {
+      missing.set(group.id, { ...group, ...bounds });
+    } else {
+      Object.assign(previous, unionWorkflowBounds(previous, bounds));
+    }
+  }
+  return missing.size ? { ...doc, visualGroups: [...(doc.visualGroups ?? []), ...missing.values()] } : doc;
+};
+
+export const unionWorkflowBounds = (a: WorkflowRect, b: WorkflowRect): WorkflowRect => {
+  const x = Math.min(a.x, b.x),
+    y = Math.min(a.y, b.y);
+  return {
+    x,
+    y,
+    width: Math.max(a.x + a.width, b.x + b.width) - x,
+    height: Math.max(a.y + a.height, b.y + b.height) - y,
+  };
+};
+
+export const withWorkflowGroupBounds = (
+  nodes: WorkflowRect | null,
+  groups?: readonly WorkflowVisualGroup[]
+): WorkflowRect | null =>
+  groups?.reduce<WorkflowRect | null>(
+    (bounds, group) => (bounds ? unionWorkflowBounds(bounds, group) : group),
+    nodes
+  ) ?? nodes;
+
+const groupAtDrop = (rect: WorkflowRect, currentId: string | undefined, frames: WorkflowVisualGroup[]) => {
+  const right = rect.x + rect.width,
+    bottom = rect.y + rect.height;
+  const current = frames.find((frame) => frame.id === currentId);
+  if (
+    current &&
+    right > current.x &&
+    rect.x < current.x + current.width &&
+    bottom > current.y &&
+    rect.y < current.y + current.height
+  ) {
+    return current;
+  }
+  return frames.find(
+    (frame) =>
+      rect.x >= frame.x && rect.y >= frame.y && right <= frame.x + frame.width && bottom <= frame.y + frame.height
+  );
+};
 
 const isNodeLike = (value: unknown): boolean =>
   isRecord(value) &&
@@ -147,6 +232,10 @@ export const readPersistedProjectGraph = (candidate: unknown): ProjectGraphState
     candidate.id.length === 0 ||
     !Array.isArray(candidate.nodes) ||
     !candidate.nodes.every(isNodeLike) ||
+    (candidate.visualGroups !== undefined &&
+      (!Array.isArray(candidate.visualGroups) ||
+        !candidate.visualGroups.every(isWorkflowGroupFrame) ||
+        new Set(candidate.visualGroups.map((group) => group.id)).size !== candidate.visualGroups.length)) ||
     !Array.isArray(candidate.edges) ||
     !candidate.edges.every(isEdgeLike) ||
     !isFormLike(candidate.form)
@@ -155,7 +244,7 @@ export const readPersistedProjectGraph = (candidate: unknown): ProjectGraphState
   }
 
   if (METADATA_KEYS.every((key) => typeof candidate[key] === 'string') && typeof candidate.updatedAt === 'string') {
-    return candidate as unknown as ProjectGraphState;
+    return restoreWorkflowGroupFrames(candidate as unknown as ProjectGraphState);
   }
 
   const filled: Record<string, unknown> = { ...candidate };
@@ -170,7 +259,7 @@ export const readPersistedProjectGraph = (candidate: unknown): ProjectGraphState
     filled.updatedAt = now();
   }
 
-  return filled as unknown as ProjectGraphState;
+  return restoreWorkflowGroupFrames(filled as unknown as ProjectGraphState);
 };
 
 /** Before version 2 only the empty Phase-1 placeholder was persisted; any other unrecognised graph is refused. */
@@ -677,12 +766,16 @@ export type ProjectGraphAction =
   | { type: 'addNode'; node: WorkflowNode }
   | { type: 'addNodeAndEdge'; node: WorkflowNode; edge: WorkflowEdge | WorkflowEdge[] }
   | { type: 'addGraphElements'; nodes: WorkflowNode[]; edges: WorkflowEdge[] }
-  | { type: 'groupNodes'; nodeIds: string[]; groupId: string; label: string }
+  | { type: 'groupNodes'; nodeIds: string[]; groupId: string; label: string; bounds: WorkflowRect }
   | { type: 'ungroupNodes'; groupId: string }
   | { type: 'moveGroup'; groupId: string; x: number; y: number }
   | { type: 'removeNodes'; nodeIds: string[] }
   | { type: 'setNodePosition'; nodeId: string; position: XYPosition }
-  | { type: 'setNodePositions'; positions: Record<string, XYPosition> }
+  | {
+      type: 'setNodePositions';
+      positions: Record<string, XYPosition & Partial<Pick<WorkflowRect, 'width' | 'height'>>>;
+      drag?: boolean;
+    }
   | { type: 'setNodeLabel'; nodeId: string; label: string }
   | { type: 'setNodeNotes'; nodeId: string; notes: string }
   | { type: 'setNodeIsOpen'; nodeId: string; isOpen: boolean }
@@ -813,7 +906,7 @@ const getUndoMergeKey = (action: ProjectGraphAction): string | undefined => {
 
 /** The undo entry an action earns, or null when the edit should not create one (positions, disclosure state, seed advances). */
 export const getProjectGraphUndoEntry = (action: ProjectGraphAction): ProjectGraphUndoEntry | null => {
-  const label = undoLabels[action.type];
+  const label = action.type === 'setNodePositions' && action.drag ? 'Move workflow nodes' : undoLabels[action.type];
 
   if (!label) {
     return null;
@@ -963,24 +1056,35 @@ const applyProjectGraphAction = (document: ProjectGraphState, action: ProjectGra
         members.length < 2 ||
         members.length !== ids.size ||
         members.some((node) => node.visualGroup) ||
-        document.nodes.some((node) => node.visualGroup?.id === action.groupId)
+        document.visualGroups?.some((group) => group.id === action.groupId)
       ) {
         return document;
       }
       const visualGroup = { id: action.groupId, label };
-      return { ...document, nodes: document.nodes.map((node) => (ids.has(node.id) ? { ...node, visualGroup } : node)) };
+      const frame = { ...visualGroup, ...frameAround(action.bounds) };
+      if (!isWorkflowGroupFrame(frame)) {
+        return document;
+      }
+      return {
+        ...document,
+        visualGroups: [...(document.visualGroups ?? []), frame],
+        nodes: document.nodes.map((node) => (ids.has(node.id) ? { ...node, visualGroup } : node)),
+      };
     }
     case 'moveGroup': {
       if (
         (!action.x && !action.y) ||
         !Number.isFinite(action.x) ||
         !Number.isFinite(action.y) ||
-        !document.nodes.some((node) => node.visualGroup?.id === action.groupId)
+        !document.visualGroups?.some((group) => group.id === action.groupId)
       ) {
         return document;
       }
       return {
         ...document,
+        visualGroups: document.visualGroups.map((group) =>
+          group.id === action.groupId ? { ...group, x: group.x + action.x, y: group.y + action.y } : group
+        ),
         nodes: document.nodes.map((node) =>
           node.visualGroup?.id === action.groupId
             ? { ...node, position: { x: node.position.x + action.x, y: node.position.y + action.y } }
@@ -989,11 +1093,12 @@ const applyProjectGraphAction = (document: ProjectGraphState, action: ProjectGra
       };
     }
     case 'ungroupNodes': {
-      if (!document.nodes.some((node) => node.visualGroup?.id === action.groupId)) {
+      if (!document.visualGroups?.some((group) => group.id === action.groupId)) {
         return document;
       }
       return {
         ...document,
+        visualGroups: document.visualGroups.filter((group) => group.id !== action.groupId),
         nodes: document.nodes.map((node) => {
           if (node.visualGroup?.id !== action.groupId) {
             return node;
@@ -1047,15 +1152,34 @@ const applyProjectGraphAction = (document: ProjectGraphState, action: ProjectGra
     case 'setNodePositions': {
       let moved = false;
       const nodes = document.nodes.map((node) => {
-        const position = action.positions[node.id];
-
-        if (!position || (position.x === node.position.x && position.y === node.position.y)) {
+        const destination = Object.hasOwn(action.positions, node.id) ? action.positions[node.id] : null;
+        if (!destination) {
           return node;
         }
-
+        const position = { x: destination.x, y: destination.y };
+        const samePosition = position.x === node.position.x && position.y === node.position.y;
+        const frames = document.visualGroups;
+        const target = frames?.length
+          ? groupAtDrop(
+              {
+                ...position,
+                width: destination.width ?? UNMEASURED_WORKFLOW_NODE_SIZE.width,
+                height: destination.height ?? UNMEASURED_WORKFLOW_NODE_SIZE.height,
+              },
+              node.visualGroup?.id,
+              frames
+            )
+          : undefined;
+        if (target?.id === node.visualGroup?.id) {
+          if (samePosition) {
+            return node;
+          }
+          moved = true;
+          return { ...node, position };
+        }
         moved = true;
-
-        return { ...node, position: { x: position.x, y: position.y } };
+        const { visualGroup: _previous, ...rest } = node;
+        return { ...rest, position, ...(target && { visualGroup: { id: target.id, label: target.label } }) };
       });
 
       return moved ? { ...document, nodes } : document;

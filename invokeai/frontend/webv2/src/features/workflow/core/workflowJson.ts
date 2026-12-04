@@ -12,7 +12,7 @@ import type {
 } from './types';
 
 import { clearSavedWorkflowDynamicFields } from './callSavedWorkflow';
-import { createWorkflowForm, createWorkflowId } from './document';
+import { createWorkflowForm, createWorkflowId, isWorkflowGroupFrame, restoreWorkflowGroupFrames } from './document';
 import { isInvocationNode } from './types';
 
 /** Round-trips legacy WorkflowV3 files; unknown elements and dangling edges recover as warnings. */
@@ -196,6 +196,7 @@ const zWorkflowJson = z.looseObject({
     .object({
       elements: z.record(z.string(), z.unknown()),
       rootElementId: z.string(),
+      visualGroups: z.array(z.unknown()).optional().catch(undefined),
     })
     .nullish()
     .catch(null),
@@ -408,7 +409,16 @@ export const parseWorkflowJson = (raw: unknown): ParsedWorkflow => {
     });
   }
 
+  const visualGroups = new Map<string, NonNullable<ProjectGraphState['visualGroups']>[number]>();
+  for (const frame of parsed.data.form?.visualGroups ?? []) {
+    if (isWorkflowGroupFrame(frame) && !visualGroups.has(frame.id)) {
+      visualGroups.set(frame.id, frame);
+    } else {
+      warnings.push('Skipped an invalid or duplicate visual group.');
+    }
+  }
   const document: ProjectGraphState = {
+    ...(visualGroups.size && { visualGroups: [...visualGroups.values()] }),
     author: parsed.data.author,
     contact: parsed.data.contact,
     description: parsed.data.description,
@@ -424,7 +434,7 @@ export const parseWorkflowJson = (raw: unknown): ParsedWorkflow => {
     workflowVersion: parsed.data.version,
   };
 
-  return { document, warnings };
+  return { document: restoreWorkflowGroupFrames(document), warnings };
 };
 
 /** Each distinct warning once, in first-seen order with a repeat count; null when there is nothing to say. */
@@ -486,6 +496,8 @@ export const serializeWorkflowJson = (
     form: {
       elements: structuredClone(document.form.elements),
       rootElementId: document.form.rootElementId,
+      // The portable schema preserves editor layout extensions in its open form object.
+      ...(document.visualGroups?.length && { visualGroups: document.visualGroups.map((group) => ({ ...group })) }),
     },
     ...(options.libraryWorkflowId ? { id: options.libraryWorkflowId } : {}),
     meta: { category: 'user', version: '3.0.0' },

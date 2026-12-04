@@ -66,6 +66,32 @@ describe('project workflow collection', () => {
     expect(next.workflowHistories.blank?.past).toHaveLength(2);
   });
 
+  it('preserves a reopened workflow containing only a frame when the first library copy opens', () => {
+    let project = session(createProjectGraph('draft'));
+    project = addNode(addNode(project, 'draft', 'a'), 'draft', 'b');
+    project = applyProjectWorkflowAction(project, 'draft', {
+      type: 'groupNodes',
+      groupId: 'references',
+      label: 'References',
+      nodeIds: ['a', 'b'],
+      bounds: { x: 20, y: 30, width: 600, height: 300 },
+    }).project;
+    project = applyProjectWorkflowAction(project, 'draft', { type: 'removeNodes', nodeIds: ['a', 'b'] }).project;
+
+    const reopened = normalizeProjectWorkflowCollection(JSON.parse(JSON.stringify(project.workflows)))!;
+    const next = addProjectWorkflow({ workflows: reopened, workflowHistories: {} }, createProjectGraph('template'), {
+      reusePlaceholder: true,
+      source: { libraryWorkflowId: 'library-template', revision: 1 },
+    });
+
+    expect(ids(next)).toEqual(['draft', 'template']);
+    expect(next.workflows.activeWorkflowId).toBe('template');
+    expect(next.workflows.entries[0]?.document).toMatchObject({
+      nodes: [],
+      visualGroups: [{ id: 'references', label: 'References', x: 4, y: -18, width: 632, height: 364 }],
+    });
+  });
+
   it('opens a template over the untouched blank a project starts with, but never over authored work', () => {
     const blank = createProjectGraph('blank');
     const template1 = createProjectGraph('template-1', 'Template');

@@ -9,6 +9,7 @@ from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.schema.media_references import media_references
 from invokeai.app.services.shared.database.schema.workflows import workflow_library
 from invokeai.app.services.shared.pagination import SQLiteDirection
+from invokeai.app.services.shared.workflow_graph_builder import build_graph_from_workflow
 from invokeai.app.services.workflow_records.workflow_records_common import (
     Workflow,
     WorkflowAccessDeniedError,
@@ -69,6 +70,30 @@ def _bundled_id(workflow_records: WorkflowRecordsStorage) -> str:
     ).items
     assert bundled, "the default workflows are synced on start"
     return bundled[0].workflow_id
+
+
+def test_library_round_trips_empty_editor_frames_without_adding_invocations(
+    workflow_records: WorkflowRecordsStorage,
+) -> None:
+    workflow = _workflow()
+    frame = {"id": "references", "label": "References", "x": 40, "y": 80, "width": 420, "height": 240}
+    workflow.form = {"rootElementId": "root", "elements": {}, "visualGroups": [frame]}
+    workflow.nodes = [
+        {
+            "id": "sum",
+            "type": "invocation",
+            "data": {"id": "sum", "type": "add", "inputs": {"a": {"value": 2}, "b": {"value": 3}}},
+        },
+        {
+            "id": "end",
+            "type": "invocation",
+            "data": {"id": "end", "type": "workflow_return", "inputs": {"values": {"value": []}}},
+        },
+    ]
+    saved = workflow_records.create(workflow, user_id="user-1")
+    loaded = workflow_records.get(saved.workflow_id).workflow
+    assert loaded.form == workflow.form
+    assert set(build_graph_from_workflow(loaded.model_dump()).nodes) == {"sum", "end"}
 
 
 def test_every_content_write_advances_the_revision(workflow_records: WorkflowRecordsStorage) -> None:

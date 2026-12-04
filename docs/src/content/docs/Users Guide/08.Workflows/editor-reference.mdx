@@ -37,7 +37,7 @@ The picker's **Utility** group has three special nodes:
 
 Select two or more ungrouped nodes using **Box select**, choose **Group selected nodes** in the editor toolbar, and give the group a name. Drag its title to move every member together. With the title focused, the arrow keys move the group in ten-unit steps.
 
-You can still move individual members. The frame follows its members, even if it overlaps another frame. Moving an unrelated node into the frame leaves it independent. Choose **Ungroup** beside the title to remove the frame and keep each node in place. Grouping, moving a group, and ungrouping each take one undo step. The group is saved with the workflow and its JSON export; the nodes and connections used for execution stay the same.
+Each frame keeps its size when you move individual nodes. A node stays in its current group while any part of the card overlaps the frame. Drag the card completely outside and release it to detach it, or drop it completely inside another frame to switch groups. A free node joins the first frame created that fully contains it. Empty groups stay on the canvas so you can drag nodes back into them. Dragging a frame moves its members together even when it crosses another frame. Choose **Ungroup** beside the title to remove the frame and keep each node in place. Grouping, moving a group, and ungrouping each take one undo step. The group is saved with the workflow and its JSON export; the nodes and connections used for execution stay the same.
 
 #### Connectors
 

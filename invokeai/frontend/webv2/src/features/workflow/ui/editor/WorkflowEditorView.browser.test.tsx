@@ -499,6 +499,60 @@ describe('WorkflowEditorView fit selection', () => {
     expect(positions()).toEqual(nudged);
   });
 
+  it('keeps empty frames visible and changes membership once when a pointer drag ends', async () => {
+    const a = { id: 'a', label: 'References', x: 0, y: 0, width: 420, height: 360 };
+    const b = { ...a, id: 'b', label: 'Compositing', x: 650 };
+    const node = { ...addNode('node-a', 50, 80), visualGroup: { id: a.id, label: a.label } };
+    const project = createProjectStore({ ...createProjectGraph('drop'), nodes: [node], visualGroups: [a, b] });
+    const adapter = await renderEditor(root, project);
+    vi.mocked(adapter.commands.editGraph).mockImplementation((action) =>
+      project.setGraph(projectGraphReducer(project.getSnapshot().projectGraph, action))
+    );
+    const frame = (id: string) => host.querySelector<HTMLElement>(`[data-workflow-visual-group="${id}"]`)!;
+    await expect.poll(() => frame('b')).not.toBeNull();
+    await userEvent.click(host.querySelector<HTMLElement>('[aria-label="widgets.workflow.toolbar.fitView"]')!);
+    await expect
+      .poll(() => frame('b').getBoundingClientRect().right)
+      .toBeLessThanOrEqual(host.getBoundingClientRect().right);
+    const start = getNode('node-a').getBoundingClientRect();
+    const from = { x: start.x + start.width / 2, y: start.top + 4 };
+    const zoom = getWorkflowFlowInstance()!.getZoom();
+    const to = { x: from.x + 650 * zoom, y: from.y };
+    const initial = frame('a').style.transform;
+    await commands.mouseDragPath([from, { x: from.x + 12, y: from.y }, to], window.innerWidth);
+    await expect.poll(() => project.getSnapshot().projectGraph.nodes[0]?.visualGroup?.id).toBe('b');
+    expect(project.getSnapshot().projectGraph.visualGroups).toEqual([a, b]);
+    expect(frame('a').style.transform).toBe(initial);
+    expect(
+      vi
+        .mocked(adapter.commands.editGraph)
+        .mock.calls.filter(([action]) => action.type === 'setNodePositions' && action.drag)
+    ).toHaveLength(1);
+  });
+
+  it('arranges nodes and their membership together, leaving the frame in place', async () => {
+    const frame = { id: 'f', label: 'Far frame', x: 1400, y: 0, width: 500, height: 420 };
+    const member = { ...addNode('node-b', 1450, 60), visualGroup: { id: frame.id, label: frame.label } };
+    const project = createProjectStore({
+      ...createProjectGraph('arrange'),
+      nodes: [addNode('node-a', 0, 0), member],
+      visualGroups: [frame],
+    });
+    const adapter = await renderEditor(root, project);
+    vi.mocked(adapter.commands.editGraph).mockImplementation((action) =>
+      project.setGraph(projectGraphReducer(project.getSnapshot().projectGraph, action))
+    );
+    await expect.poll(() => getWorkflowFlowInstance()?.getInternalNode(member.id)?.measured.width).toBeGreaterThan(0);
+    await userEvent.click(host.querySelector<HTMLElement>('[aria-label="widgets.workflow.toolbar.arrangeNodes"]')!);
+    const document = project.getSnapshot().projectGraph;
+    expect(document.nodes[1]?.position.x).toBeLessThan(frame.x);
+    expect(document.nodes[1]?.visualGroup).toBeUndefined();
+    expect(document.visualGroups).toEqual([frame]);
+    expect(
+      vi.mocked(adapter.commands.editGraph).mock.calls.filter(([action]) => action.type === 'setNodePositions')
+    ).toHaveLength(1);
+  });
+
   it.each([
     ['the selection rectangle', ['node-a', 'node-b']],
     ['a selected node', ['node-a', 'node-b']],
