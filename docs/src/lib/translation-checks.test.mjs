@@ -209,6 +209,14 @@ describe('checkTranslations', () => {
     assert.deepEqual(checkTranslations(root), []);
   });
 
+  it("passes a translation's own update date, set alone or left out", () => {
+    write(pageFile, germanPage.replace('lastUpdated: 2026-10-19', 'lastUpdated: 2026-11-02'));
+    write(markdownFile, germanMarkdown.replace('title: Prompt-Werkzeuge', 'title: Prompt-Werkzeuge\nlastUpdated: 2026-11-02'));
+    assert.deepEqual(checkTranslations(root), []);
+    write(pageFile, germanPage.replace('\nlastUpdated: 2026-10-19', ''));
+    assert.deepEqual(checkTranslations(root), []);
+  });
+
   it('passes a translation with a byte order mark and CRLF line endings', () => {
     write(pageFile, `﻿${germanPage.replace(/\n/g, '\r\n')}`);
     assert.deepEqual(checkTranslations(root), []);

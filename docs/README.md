@@ -41,7 +41,7 @@ A translated page's headings keep the English page's heading ids, by position: `
 - a `{…}` expression, JSX element, aside or other container directive (`:::note`), attribute or attribute value the English page lacks. Prose attributes (`alt`, `aria-label`, `description`, `label`, `title`) may change but take no `<`, since Starlight renders card titles as HTML;
 - a link, image or reference URL the English page lacks, autolinked URLs and `#fragment`s included, since heading ids stay English;
 - raw HTML the English page lacks (in `.md` pages);
-- frontmatter beyond `title`, `description`, `hero.title`, `hero.tagline`, `sidebar.label` and `hero.actions[].text` that differs from English, such as `head`, `template` or a link, or any of those containing `<`;
+- frontmatter beyond `title`, `description`, `hero.title`, `hero.tagline`, `sidebar.label`, `hero.actions[].text` and the page's own `lastUpdated` that differs from English, such as `head`, `template` or a link, or any of those containing `<`;
 - a string in `<locale>.json` with a key `en.json` lacks, different `{{placeholders}}` or tags, or `<script`, `on…=` or `javascript:`;
 - a record in `translation-status.json` for a file that no longer exists (`src/lib/translation-status.mjs`).
 

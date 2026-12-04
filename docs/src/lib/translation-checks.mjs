@@ -70,7 +70,10 @@ const PAGE_EXTENSION = /\.(md|mdx|markdown|mdown|mkdn|mkd|mdwn)$/;
 /** Component attributes that hold prose, which translations may change. Starlight renders card titles as HTML. */
 const PROSE_ATTRIBUTES = new Set(['alt', 'aria-label', 'description', 'label', 'title']);
 
-/** Frontmatter that holds prose. Every other value is copied from English; the hero renders as HTML. */
+/**
+ * Frontmatter that holds prose. `lastUpdated` is the page's own date, so a translation's typo fix can update it alone.
+ * Every other value is copied from English; the hero renders as HTML.
+ */
 const PROSE_FRONTMATTER = /^(title|description|hero\.title|hero\.tagline|sidebar\.label|hero\.actions\.\d+\.text)$/;
 
 /** What UI strings never contain. They render as text, but a tag such as `<link>` wraps a real link. */
@@ -387,6 +390,7 @@ const walk = (node, visit) => {
  */
 const frontmatterProblems = (english, translated, keyPath) => {
   const key = keyPath.join('.');
+  if (key === 'lastUpdated') return [];
   if (translated !== undefined && english === undefined) {
     return [`frontmatter \`${key}\` is not in the English page.`];
   }
