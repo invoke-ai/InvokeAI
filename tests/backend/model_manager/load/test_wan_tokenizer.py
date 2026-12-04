@@ -271,7 +271,9 @@ def test_wan_t5_tokenizer_admission_precedes_parsing(
     host_headroom = expected_host_bytes if fits else expected_host_bytes - 1
 
     cache = SimpleNamespace(
-        get_with_first_use_claim=MagicMock(side_effect=[IndexError, (object(), None)] if fits else [IndexError]),
+        get_with_first_use_claim=MagicMock(
+            side_effect=[IndexError, IndexError, (object(), None)] if fits else [IndexError, IndexError]
+        ),
         shared_cpu_weights=None,
         execution_device=torch.device("cpu"),
         host_admission_applies=lambda: True,
