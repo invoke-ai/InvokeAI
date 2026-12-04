@@ -329,6 +329,23 @@ describe('compileCanvasGraph', () => {
     });
   });
 
+  it.each([
+    ['txt2img', 1, 'heun', false],
+    ['img2img', 1, 'heun', false],
+    ['img2img', 0.99999, 'heun', false],
+    ['img2img', 0.6, 'euler', false],
+    ['inpaint', 1, 'euler', true],
+    ['outpaint', 1, 'euler', true],
+  ] as const)('records the effective FLUX.2 scheduler for %s at strength %s', (mode, strength, scheduler, masked) => {
+    const { backendGraph } = compile(flux2Model, mode, { settings: { scheduler: 'heun' }, strength });
+
+    expect(getEdge(backendGraph, 'denoise_latents', 'denoise_mask')?.source.node_id).toBe(
+      masked ? 'create_gradient_mask' : undefined
+    );
+    expect(getNodeByType(backendGraph, 'core_metadata')?.scheduler).toBe(scheduler);
+    expect(backendGraph.nodes.denoise_latents?.scheduler).toBe(scheduler);
+  });
+
   describe('external image generators', () => {
     const editModel: GenerateModelConfig = {
       ...externalModel,
