@@ -962,6 +962,139 @@ describe('WorkflowEditorView edges and minimap', () => {
     expect(removedEdges.includes('e1')).toBe(removedEdges.includes('e2'));
   });
 
+  describe('a region that catches no node selects the wires it crosses', () => {
+    // Level wires, so a thin box covers under a pixel of each one's length.
+    const graph = {
+      ...createProjectGraph('region-wires'),
+      edges: [edge('e1', 'a', 'b'), edge('e2', 'a', 'b'), edge('cd', 'c', 'd')],
+      nodes: [
+        collapsed(addNode('a', 0, 0)),
+        collapsed(addNode('b', 400, 0)),
+        addNode('c', 0, 320),
+        addNode('d', 400, 320),
+      ],
+    };
+    const isSelected = (id: string) => edgeElement(id)!.classList.contains('selected');
+    const removedEdgeIds = (adapter: WorkflowUiAdapter) =>
+      vi
+        .mocked(adapter.commands.editGraph)
+        .mock.calls.flatMap(([action]) => (action.type === 'removeEdges' ? action.edgeIds : []));
+    const openSettled = async (settledGraph: ProjectGraphState) => {
+      const adapter = await renderEditor(root, createProjectStore(settledGraph));
+      await expect
+        .poll(() => getWorkflowViewport(getWorkflowViewportKey(PROJECT_ID, settledGraph.id, INSTANCE_ID)))
+        .not.toBeNull();
+      return adapter;
+    };
+    const nodeRect = (id: string) =>
+      host.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`)!.getBoundingClientRect();
+    // A vertical band through the middle of both wires, clear of every node.
+    const band = () => {
+      const left = Math.max(nodeRect('a').right, nodeRect('c').right);
+      const right = Math.min(nodeRect('b').left, nodeRect('d').left);
+      const flowRect = host.querySelector<HTMLElement>('.react-flow')!.getBoundingClientRect();
+
+      return { bottom: flowRect.bottom - 4, top: flowRect.top + 4, x: (left + right) / 2 };
+    };
+
+    it('selects the wires even a 1 px wide box crosses, and Delete removes exactly them', async () => {
+      const adapter = await openSettled(graph);
+      const { bottom, top, x } = band();
+
+      await userEvent.keyboard('{Shift>}');
+      await commands.mouseDragPath(
+        [
+          { x, y: top },
+          { x: x + 1, y: bottom },
+        ],
+        window.innerWidth
+      );
+      await userEvent.keyboard('{/Shift}');
+      await expect.poll(() => isSelected('cd')).toBe(true);
+      expect(isSelected('e1')).toBe(true);
+      expect(host.querySelector('.react-flow__node.selected')).toBeNull();
+
+      await act(() => commandHandlers.get('workflows.deleteSelection')!());
+      expect(removedEdgeIds(adapter).sort()).toEqual(['cd', 'e1', 'e2']);
+    });
+
+    it('keeps a box’s edges right when it touches and leaves a node before the editor redraws', async () => {
+      await openSettled({
+        ...createProjectGraph('region-nodes-win'),
+        edges: [edge('pq', 'p', 'q'), edge('ps', 'p', 's'), edge('qs', 'q', 's')],
+        nodes: [addNode('p', 0, 0), addNode('q', 400, 0), addNode('s', 800, 0)],
+      });
+      const x = (nodeRect('p').right + nodeRect('q').left) / 2;
+      const y = nodeRect('q').bottom + 10;
+      const top = host.querySelector<HTMLElement>('.react-flow')!.getBoundingClientRect().top + 4;
+      const pane = host.querySelector<HTMLElement>('.react-flow__pane')!;
+      const pointer = (type: string, clientX: number, clientY: number) =>
+        pane.dispatchEvent(
+          new PointerEvent(type, {
+            bubbles: true,
+            button: 0,
+            buttons: 1,
+            clientX,
+            clientY,
+            isPrimary: true,
+            pointerId: 1,
+          })
+        );
+      const crossWires = () => pointer('pointermove', x + 10, y);
+      const catchQ = () => pointer('pointermove', nodeRect('q').left + 10, y);
+      const selection = () =>
+        ['node', 'edge']
+          .map((kind) =>
+            [...host.querySelectorAll(`.react-flow__${kind}.selected`)]
+              .map((element) => element.getAttribute('data-id'))
+              .sort()
+              .join(',')
+          )
+          .join('|');
+
+      await act(() =>
+        userEvent.click(host.querySelector<HTMLElement>('[aria-label="widgets.workflow.toolbar.boxSelect"]')!)
+      );
+      // Moves in one act share a render, so XYFlow diffs each against edges the previous move has not redrawn.
+      await act(() => {
+        pointer('pointerdown', x - 10, top);
+        crossWires();
+        catchQ();
+      });
+      // Touching q selects q's edges only: ps passes through the box but is not q's.
+      expect(selection()).toBe('q|pq,qs');
+      await act(crossWires);
+      expect(selection()).toBe('|pq,ps');
+      await act(() => {
+        catchQ();
+        crossWires();
+      });
+      expect(selection()).toBe('|pq,ps');
+      await act(() => pointer('pointerup', x + 10, y));
+    });
+
+    it('selects the crossed wires with a lasso', async () => {
+      await openSettled(graph);
+      const { bottom, top, x } = band();
+
+      await act(() =>
+        userEvent.click(host.querySelector<HTMLElement>('[aria-label="widgets.workflow.toolbar.lasso"]')!)
+      );
+      await commands.mouseDragPath(
+        [
+          { x: x - 10, y: top },
+          { x: x + 10, y: top },
+          { x: x + 10, y: bottom },
+          { x: x - 10, y: bottom },
+        ],
+        window.innerWidth
+      );
+      await expect.poll(() => isSelected('cd')).toBe(true);
+      expect(isSelected('e1')).toBe(true);
+      expect(host.querySelector('.react-flow__node.selected')).toBeNull();
+    });
+  });
+
   it('lets only the open end of an edge from a collapsed node be dragged', async () => {
     const graph = {
       ...createProjectGraph('collapsed-to-open'),
