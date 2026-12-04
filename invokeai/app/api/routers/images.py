@@ -2,7 +2,7 @@ import asyncio
 import io
 import json
 import traceback
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, ClassVar, Optional
 
 from fastapi import BackgroundTasks, Body, HTTPException, Path, Query, Request, Response, UploadFile
@@ -53,6 +53,7 @@ from invokeai.app.services.images.images_common import (
     UnstarredImagesResult,
 )
 from invokeai.app.services.intermediates.intermediates_base import IntermediatesCaller
+from invokeai.app.services.shared.created_at import InvalidCreatedAtError
 from invokeai.app.services.shared.pagination import MAX_PAGE_SIZE, OffsetPaginatedResults, SQLiteDirection
 from invokeai.app.util.controlnet_utils import heuristic_resize_fast
 from invokeai.backend.image_util.util import np_to_pil, pil_to_np
@@ -113,6 +114,14 @@ async def upload_image(
         description="The caller's project this upload originates in, if any; recorded for intermediates cleanup",
     ),
     crop_visible: Optional[bool] = Query(default=False, description="Whether to crop the image"),
+    created_at: Optional[datetime] = Query(
+        default=None,
+        description=(
+            "When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the"
+            " gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself"
+            " above newer media. Times before 1970 are refused, and so is a time on an intermediate upload."
+        ),
+    ),
     resize_to: Optional[str] = Body(
         default=None,
         description=(
@@ -132,7 +141,6 @@ async def upload_image(
     await asyncio.to_thread(assert_project_owned, project_id, current_user)
 
     await asyncio.to_thread(assert_image_move_maintenance_inactive)
-
     if not file.content_type or not file.content_type.startswith("image"):
         raise HTTPException(status_code=415, detail="Not an image")
 
@@ -204,7 +212,10 @@ async def upload_image(
             is_intermediate=is_intermediate,
             user_id=current_user.user_id,
             project_id=project_id,
+            created_at=created_at,
         )
+    except InvalidCreatedAtError as error:
+        raise HTTPException(status_code=422, detail=str(error))
     except Exception:
         ApiDependencies.invoker.services.logger.error(traceback.format_exc())
         raise HTTPException(status_code=500, detail="Failed to create image")
@@ -683,7 +694,7 @@ def copy_images_to_board(
 
     The pixels never leave the server, and never leave the disk either: `images.copy` clones the
     record and copies the file byte for byte, so the embedded metadata, workflow and graph travel
-    without being parsed and rewritten. Category and origin travel; the originating session and
+    without being parsed and rewritten. Category, origin and creation time travel; the originating session and
     node do not. Starring is not copied — callers that want it use `POST /images/star`, the same
     path an import uses.
 

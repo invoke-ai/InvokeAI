@@ -1768,7 +1768,7 @@ export type paths = {
          *
          *     The pixels never leave the server, and never leave the disk either: `images.copy` clones the
          *     record and copies the file byte for byte, so the embedded metadata, workflow and graph travel
-         *     without being parsed and rewritten. Category and origin travel; the originating session and
+         *     without being parsed and rewritten. Category, origin and creation time travel; the originating session and
          *     node do not. Starring is not copied — callers that want it use `POST /images/star`, the same
          *     path an import uses.
          *
@@ -45569,6 +45569,11 @@ export type components = {
              * @description Whether the item is starred
              */
             starred: boolean;
+            /**
+             * Created At
+             * @description When the item was created, in UTC; it orders the gallery. Absent when the stored time is unreadable
+             */
+            created_at?: string | null;
         };
         /**
          * ProjectBoardSnapshotBoardDTO
@@ -65447,6 +65452,8 @@ export interface operations {
                 project_id?: string | null;
                 /** @description Whether to crop the image */
                 crop_visible?: boolean | null;
+                /** @description When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself above newer media. Times before 1970 are refused, and so is a time on an intermediate upload. */
+                created_at?: string | null;
             };
             header?: never;
             path?: never;
@@ -66838,6 +66845,8 @@ export interface operations {
                 session_id?: string | null;
                 /** @description The caller's project this upload originates in, if any; recorded for intermediates cleanup */
                 project_id?: string | null;
+                /** @description When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself above newer media. Times before 1970 are refused, and so is a time on an intermediate upload. */
+                created_at?: string | null;
             };
             header?: never;
             path?: never;
