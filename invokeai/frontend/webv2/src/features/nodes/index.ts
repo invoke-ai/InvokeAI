@@ -13,11 +13,11 @@ export {
 } from './data/nodesStore';
 export {
   nodeExecutionStore,
+  nodeImageHistory,
   useNodeExecutionState,
   type NodeExecutionOrigin,
   type NodeExecutionSink,
   type NodeExecutionState,
   type NodeExecutionStatus,
 } from './data/nodeExecutionStore';
-export { nodeImageHistory } from './data/nodeImageHistory';
 export { NodesPage } from './ui/NodesPage';

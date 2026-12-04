@@ -1,5 +1,3 @@
-import type { NodeInvocationCompleteEvent } from '@features/nodes/core/executionContracts';
-
 import { registerAccountOwnedResource } from '@platform/state/accountLifecycle';
 import { createExternalStoreCore } from '@platform/state/externalStoreCore';
 
@@ -35,28 +33,30 @@ export const nodeImageHistory = {
   },
 };
 
-export const recordNodeImage = (
-  origin: { projectId: string; workflowId: string } | null,
-  event: NodeInvocationCompleteEvent,
-  imageName: string | undefined
-): void => {
-  const { invocation, item_id: itemId, timestamp } = event;
-  if (
-    !origin ||
-    !imageName ||
-    itemId === undefined ||
-    timestamp === undefined ||
-    !invocation?.id ||
-    invocation.is_intermediate !== false
-  ) {
-    return;
-  }
+export interface SavedNodeImage {
+  projectId: string;
+  workflowId: string;
+  nodeId: string;
+  itemId: number;
+  invocationId: string;
+  timestamp: number;
+  imageName: string;
+}
 
-  const key = keyFor(origin.projectId, origin.workflowId, event.invocation_source_id);
+export const recordNodeImage = ({
+  projectId,
+  workflowId,
+  nodeId,
+  itemId,
+  invocationId,
+  timestamp,
+  imageName,
+}: SavedNodeImage): void => {
+  const key = keyFor(projectId, workflowId, nodeId);
   const current = store.getSnapshot();
   const history = current.get(key);
   const entries = history?.entries ?? EMPTY;
-  if (entries.some((entry) => entry.itemId === itemId && entry.invocationId === invocation.id)) {
+  if (entries.some((entry) => entry.itemId === itemId && entry.invocationId === invocationId)) {
     return;
   }
 
@@ -65,7 +65,7 @@ export const recordNodeImage = (
     (entry) =>
       timestamp > entry.timestamp ||
       (timestamp === entry.timestamp &&
-        (itemId > entry.itemId || (itemId === entry.itemId && invocation.id > entry.invocationId)))
+        (itemId > entry.itemId || (itemId === entry.itemId && invocationId > entry.invocationId)))
   );
   if (insertion === -1 && entries.length === MAX_EVENTS) {
     return;
@@ -85,7 +85,7 @@ export const recordNodeImage = (
   }
   counts.set(itemId, sequence);
 
-  const entry = { imageName, invocationId: invocation.id, itemId, timestamp, sequence };
+  const entry = { imageName, invocationId, itemId, timestamp, sequence };
   const updated = [...entries];
   updated.splice(insertion === -1 ? entries.length : insertion, 0, entry);
   updated.length = Math.min(updated.length, MAX_EVENTS);

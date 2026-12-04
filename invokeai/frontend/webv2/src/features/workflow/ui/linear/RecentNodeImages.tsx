@@ -60,7 +60,7 @@ const HistoryImage = ({ entry }: { entry: Entry }) => {
   );
 };
 
-export const RecentNodeImages = ({ nodeId }: { nodeId: string }) => {
+const RecentNodeImages = ({ nodeId }: { nodeId: string }) => {
   const { t } = useTranslation();
   const { nodeImageHistory } = useWorkflowUi();
   const { projectId, workflowId } = useWorkflowProjectSelector((project) => ({
@@ -89,3 +89,5 @@ export const RecentNodeImages = ({ nodeId }: { nodeId: string }) => {
     </Stack>
   );
 };
+
+export default RecentNodeImages;

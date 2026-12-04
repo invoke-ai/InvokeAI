@@ -200,6 +200,9 @@ describe('NodeInspector outputs tab', () => {
         </ChakraProvider>
       )
     );
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
     const cards = host.querySelectorAll<HTMLButtonElement>('button[aria-label^="Find in Gallery: Run"]');
     expect(cards).toHaveLength(2);
     await act(() => cards[1]!.click());
