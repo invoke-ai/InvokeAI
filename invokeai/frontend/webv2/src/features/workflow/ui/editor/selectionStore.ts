@@ -1,11 +1,7 @@
 import { registerAccountOwnedResource } from '@platform/state/accountLifecycle';
 import { createExternalStore } from '@platform/state/externalStore';
 
-import {
-  clearWorkflowFitViewRequest,
-  workflowFitViewRequestStore,
-  type WorkflowFitViewScope,
-} from './flowInstanceStore';
+import type { WorkflowFitViewScope } from './flowInstanceStore';
 
 /**
  * Share session selection outside the flow; editor events publish IDs while external requests ask the editor to select
@@ -60,13 +56,8 @@ export const requestNodeSelection = (nodeIds: string[]): void => setNodeSelectio
  * Selects one node and zooms the editor to it: at once in a mounted editor, else when the next one mounts. Callers show
  * the Workflow editor first; a scoped reveal goes to the center editor that the caller opened.
  */
-export const revealWorkflowNode = (nodeId: string, scope?: WorkflowFitViewScope): void => {
-  const previousFit = workflowFitViewRequestStore.getSnapshot().request;
-  if (scope && previousFit?.scope.projectId === scope.projectId && previousFit.scope.workflowId === scope.workflowId) {
-    clearWorkflowFitViewRequest();
-  }
+export const revealWorkflowNode = (nodeId: string, scope?: WorkflowFitViewScope): void =>
   setNodeSelectionRequest([nodeId], scope);
-};
 
 export const clearNodeSelectionRequest = (): void => {
   workflowSelectionStore.patchSnapshot({ selectionRequest: null });

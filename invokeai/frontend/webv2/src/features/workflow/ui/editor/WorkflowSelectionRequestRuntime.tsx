@@ -125,6 +125,11 @@ export const WorkflowSelectionRequestRuntime = ({
     }
 
     if (selectionRequest.scope) {
+      // The editor owns both viewport actions, including a full-graph fit scheduled before this reveal.
+      const fit = workflowFitViewRequestStore.getSnapshot().request;
+      if (fit?.scope.projectId === projectId && fit.scope.workflowId === workflowId) {
+        clearWorkflowFitViewRequest();
+      }
       const nodeId = selectionRequest.nodeIds[0];
       if (!nodeId || !documentNodes.some((node) => node.id === nodeId)) {
         clearNodeSelectionRequest();
