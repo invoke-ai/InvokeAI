@@ -307,7 +307,7 @@ export const parsePreviewMetadata = (
                 .flatMap((image) => (isRecord(image) ? (getString(image, 'image_name') ?? []) : []))
                 .join(', ')
             : null),
-        getString(config, 'positivePrompt'),
+        getString(config, 'positivePrompt') ?? getString(config, 'positive_prompt'),
         // A layout family's region, which holds its box and a description instead of a mask and prompts.
         getString(config, 'desc'),
         getString(config, 'clip_vision_model') ?? getString(config, 'clipVisionModel'),

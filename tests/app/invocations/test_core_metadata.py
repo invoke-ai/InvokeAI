@@ -112,6 +112,14 @@ def test_core_metadata_custom_label_at_index_zero_across_all_literals() -> None:
         assert len(args) == len(set(args)), f"Duplicates found in literal {lit}"
 
 
+def test_refiner_style_prompt_keys_registered_as_string_labels() -> None:
+    string_labels = set(get_args(CORE_LABELS_STRING))
+    all_labels = set(get_args(CORE_LABELS))
+    for key in ("refiner_positive_style_prompt", "refiner_negative_style_prompt"):
+        assert key in string_labels
+        assert key in all_labels
+
+
 def test_core_model_labels_parity_with_model_and_vae_literals() -> None:
     model_labels = set(get_args(CORE_LABELS_MODEL)) - {CUSTOM_LABEL}
     vae_labels = set(get_args(CORE_LABELS_VAE)) - {CUSTOM_LABEL}
@@ -171,7 +179,7 @@ def test_unwrap_metadata_value_for_new_core_model_labels() -> None:
         "loras": [{"lora": lora_id.model_dump(), "weight": 0.75}],
     }
 
-    for core_label in ("anima_inpaint_adapter", "qwen3_vl_vision_tower", "flux3_prompt_upsampler"):
+    for core_label in ("anima_inpaint_adapter", "qwen3_vl_vision_tower", "flux3_prompt_upsampler", "component_source"):
         assert core_label in CORE_MODEL_LABELS
         unwrapped_field = unwrap_metadata_value(wrapper_field, label=core_label)
         assert isinstance(unwrapped_field, ModelIdentifierField)
@@ -243,6 +251,13 @@ def test_metadata_linked_and_extractors_support_new_core_keys() -> None:
             "Wan UMT5-XXL",
             BaseModelType.Any,
             ModelType.T5Encoder,
+        ),
+        (
+            "component_source",
+            "component-source-key",
+            "Qwen Image Component Source",
+            BaseModelType.QwenImage,
+            ModelType.Main,
         ),
     )
 
