@@ -1,6 +1,6 @@
 import { SEED_MAX } from '@platform/core/seed';
 
-import type { FieldInputTemplate, FieldType, WorkflowFieldInstance, WorkflowInvocationNode } from './types';
+import type { FieldInputTemplate, FieldType, WorkflowFieldInstance } from './types';
 
 import {
   getWorkflowGeneratorInvalidReason,
@@ -319,7 +319,10 @@ export const isWorkflowCollectionItemValid = (template: FieldInputTemplate, item
 };
 
 /** Count rules first, then the first bad entry, so the message names one thing to fix. */
-const getCollectionInvalidReason = (template: FieldInputTemplate, items: readonly unknown[]): string | null => {
+export const getWorkflowCollectionInvalidReason = (
+  template: FieldInputTemplate,
+  items: readonly unknown[]
+): string | null => {
   const minItems = finiteNumberOrNull(template.minItems);
   const maxItems = finiteNumberOrNull(template.maxItems);
 
@@ -374,7 +377,7 @@ export const isWorkflowFieldValueValid = (template: FieldInputTemplate, value: u
       template.type.name === 'FloatField' ||
       template.type.name === 'ImageField')
   ) {
-    return Array.isArray(value) && getCollectionInvalidReason(template, value) === null;
+    return Array.isArray(value) && getWorkflowCollectionInvalidReason(template, value) === null;
   }
 
   switch (template.type.name) {
@@ -449,7 +452,7 @@ export interface WorkflowFieldIssue {
 }
 
 const MISSING_CONNECTION: WorkflowFieldIssue = { kind: 'missingConnection', reason: 'Required connection.' };
-const MISSING_VALUE: WorkflowFieldIssue = { kind: 'missingValue', reason: 'Required value.' };
+export const WORKFLOW_FIELD_MISSING_VALUE: WorkflowFieldIssue = { kind: 'missingValue', reason: 'Required value.' };
 
 const toInvalidValueIssue = (reason: string | null): WorkflowFieldIssue | null =>
   reason === null ? null : { kind: 'invalidValue', reason };
@@ -473,7 +476,7 @@ export const getWorkflowFieldIssue = ({
 
   // An editable list reports which count or entry rule it breaks; the generic reasons cannot say.
   if (template.type.cardinality === 'COLLECTION' && Array.isArray(value) && isDirectInputField(template)) {
-    return toInvalidValueIssue(getCollectionInvalidReason(template, value));
+    return toInvalidValueIssue(getWorkflowCollectionInvalidReason(template, value));
   }
 
   if (template.type.name === 'LoRAField' && isDirectInputField(template) && !isEmptyOptionalValue(value)) {
@@ -508,11 +511,8 @@ export const getWorkflowFieldIssue = ({
     return MISSING_CONNECTION;
   }
 
-  return isEmptyOptionalValue(value) ? MISSING_VALUE : toInvalidValueIssue('Invalid value.');
+  return isEmptyOptionalValue(value) ? WORKFLOW_FIELD_MISSING_VALUE : toInvalidValueIssue('Invalid value.');
 };
-
-export const getWorkflowFieldInvalidReason = (field: Parameters<typeof getWorkflowFieldIssue>[0]): string | null =>
-  getWorkflowFieldIssue(field)?.reason ?? null;
 
 // Raw hex (not Chakra tokens) because xyflow handles are styled inline.
 const FIELD_TYPE_COLORS: Record<string, string> = {
@@ -601,56 +601,3 @@ export const normalizeHiDiffusionInputs = (
 
 export const isHiDiffusionRatioField = (name: string): boolean =>
   name === 'hidiffusion_t1_ratio' || name === 'hidiffusion_t2_ratio';
-
-export const areHiDiffusionRatiosAutomatic = (node: WorkflowInvocationNode): boolean => {
-  const auto = node.data.inputs.hidiffusion_auto_ratios?.value;
-  return typeof auto === 'boolean'
-    ? auto
-    : node.data.inputs.hidiffusion_t1_ratio?.value === null && node.data.inputs.hidiffusion_t2_ratio?.value === null;
-};
-
-export const getHiDiffusionRatioOrderIssue = (
-  node: WorkflowInvocationNode,
-  connectedFields: ReadonlySet<string>
-): string | null => {
-  if (
-    !isHiDiffusionNode(node.data.type) ||
-    areHiDiffusionRatiosAutomatic(node) ||
-    node.data.inputs.hidiffusion?.value !== true ||
-    node.data.inputs.hidiffusion_raunet?.value === false ||
-    ['hidiffusion', 'hidiffusion_raunet', 'hidiffusion_t1_ratio', 'hidiffusion_t2_ratio'].some((name) =>
-      connectedFields.has(name)
-    )
-  ) {
-    return null;
-  }
-  const t1 = node.data.inputs.hidiffusion_t1_ratio?.value ?? 0;
-  const t2 = node.data.inputs.hidiffusion_t2_ratio?.value ?? 0;
-  return typeof t1 === 'number' && typeof t2 === 'number' && t2 > t1
-    ? 'HiDiffusion T2 ratio must be less than or equal to the T1 ratio.'
-    : null;
-};
-
-export const getHiDiffusionRatioTemplate = (
-  node: WorkflowInvocationNode,
-  template: FieldInputTemplate,
-  connectedFields: ReadonlySet<string>
-): FieldInputTemplate => {
-  if (
-    !isHiDiffusionNode(node.data.type) ||
-    !isHiDiffusionRatioField(template.name) ||
-    areHiDiffusionRatiosAutomatic(node) ||
-    node.data.inputs.hidiffusion?.value !== true ||
-    node.data.inputs.hidiffusion_raunet?.value === false
-  ) {
-    return template;
-  }
-  const companion = template.name === 'hidiffusion_t1_ratio' ? 'hidiffusion_t2_ratio' : 'hidiffusion_t1_ratio';
-  const value = node.data.inputs[companion]?.value;
-  if (connectedFields.has(companion) || typeof value !== 'number') {
-    return template;
-  }
-  return template.name === 'hidiffusion_t1_ratio'
-    ? { ...template, minimum: Math.max(template.minimum ?? 0, value) }
-    : { ...template, maximum: Math.min(template.maximum ?? 1, value) };
-};

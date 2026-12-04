@@ -13,6 +13,7 @@ import type {
 import { isModelFieldType } from './fields';
 import { getCanonicalWorkflowEdges } from './forLoops';
 import { getNodeDepths, getTopologicalOrder } from './graphLayout';
+import { getNodeInputTemplate, getNodeInputTemplates } from './inputTemplates';
 import { extractNodeModelRequirements } from './modelRequirements';
 import { isInvocationNode } from './types';
 
@@ -260,21 +261,15 @@ const isShortValue = (value: WorkflowPreviewValue): boolean =>
 const getAuthoredInputs = (template: InvocationTemplate): FieldInputTemplate[] =>
   Object.values(template.inputs).filter((input) => input.fieldKind === 'input' && !input.uiHidden);
 
-const getFieldTemplate = (node: WorkflowInvocationNode, template: InvocationTemplate | undefined, name: string) =>
-  (template && Object.hasOwn(template.inputs, name) ? template.inputs[name] : undefined) ??
-  (node.data.dynamicInputTemplates && Object.hasOwn(node.data.dynamicInputTemplates, name)
-    ? node.data.dynamicInputTemplates[name]
-    : undefined);
-
 const getTemplate = (templates: InvocationTemplates, type: string) =>
   Object.hasOwn(templates, type) ? templates[type] : undefined;
 
 const getFieldLabel = (node: WorkflowInvocationNode, template: InvocationTemplate | undefined, name: string) =>
-  node.data.inputs[name]?.label || getFieldTemplate(node, template, name)?.title || name;
+  node.data.inputs[name]?.label || getNodeInputTemplate(node, template, name)?.title || name;
 
 /** Template order (`uiOrder`, then declaration), then any instance the template no longer lists. */
 const getOrderedFieldNames = (node: WorkflowInvocationNode, template: InvocationTemplate | undefined): string[] => {
-  const declared = Object.values({ ...template?.inputs, ...node.data.dynamicInputTemplates })
+  const declared = getNodeInputTemplates(node, template)
     .map((input, index) => ({ index, input }))
     .sort((a, b) => (a.input.uiOrder ?? Infinity) - (b.input.uiOrder ?? Infinity) || a.index - b.index)
     .map(({ input }) => input.name);
@@ -514,7 +509,7 @@ const buildModel = (
 
     for (const name of getOrderedFieldNames(node, template)) {
       const instance = node.data.inputs[name];
-      const fieldTemplate = getFieldTemplate(node, template, name);
+      const fieldTemplate = getNodeInputTemplate(node, template, name);
 
       if (!instance || connectedInputs.has(fieldKey(id, name)) || fieldTemplate?.uiHidden) {
         continue;
@@ -559,7 +554,7 @@ const buildModel = (
     }
 
     const template = getTemplate(templates, node.data.type);
-    const fieldTemplate = getFieldTemplate(node, template, fieldName);
+    const fieldTemplate = getNodeInputTemplate(node, template, fieldName);
 
     return {
       fieldName,

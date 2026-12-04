@@ -20,22 +20,23 @@ import {
   type WorkflowBatchDatum,
   type WorkflowGeneratorResolutions,
 } from './batch';
-import { CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX } from './callSavedWorkflow';
+import { CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX, getCallSavedWorkflowGate } from './callSavedWorkflow';
 import { createWorkflowId, nodeAcceptsExtraInputs } from './document';
-import {
-  getHiDiffusionRatioOrderIssue,
-  getWorkflowFieldInvalidReason,
-  isDirectInputField,
-  isWorkflowCollectionItemValid,
-} from './fields';
+import { isDirectInputField, type WorkflowFieldIssueKind } from './fields';
+import { judgeWorkflowFields } from './fieldState';
 import {
   createForLoopValidationReason,
   ForLoopGraphValidationError,
   getCanonicalWorkflowEdges,
   validateForLoopGraph,
 } from './forLoops';
-import { getFormFieldTemplate } from './formFieldSettings';
-import { createWorkflowIssue, type WorkflowIssueReason, type WorkflowReadinessReason } from './readinessIssues';
+import { getNodeInputTemplate } from './inputTemplates';
+import {
+  createWorkflowIssue,
+  type WorkflowIssueReason,
+  type WorkflowReadinessIssueKind,
+  type WorkflowReadinessReason,
+} from './readinessIssues';
 import { isInvocationNode } from './types';
 import { hasAnyCycle } from './validation';
 
@@ -56,11 +57,6 @@ const isEmptyValue = (value: unknown): boolean =>
 
 const getNodeDisplayName = (node: WorkflowInvocationNode, templates: InvocationTemplates): string =>
   node.data.label || templates[node.data.type]?.title || node.data.type;
-
-const getNodeInputTemplates = (
-  node: WorkflowInvocationNode,
-  template: InvocationTemplates[string]
-): FieldInputTemplate[] => Object.values({ ...template.inputs, ...node.data.dynamicInputTemplates });
 
 export interface CompileProjectGraphOptions {
   /** `none` or null leaves the node unboarded, which the backend saves as Uncategorized. */
@@ -117,6 +113,12 @@ export const getWorkflowBatchCapReason = (sessions: number): WorkflowIssueReason
     ? createWorkflowIssue('batchCap', { max: WORKFLOW_BATCH_MAX_ITEMS, sessions })
     : null;
 
+const READINESS_KIND_BY_ISSUE = {
+  invalidValue: 'invalidInput',
+  missingConnection: 'missingConnection',
+  missingValue: 'missingInput',
+} as const satisfies Record<WorkflowFieldIssueKind, WorkflowReadinessIssueKind>;
+
 export const getProjectGraphReadiness = (
   document: ProjectGraphState,
   templatesSnapshot: InvocationTemplatesSnapshot,
@@ -139,121 +141,56 @@ export const getProjectGraphReadiness = (
   }
 
   const reasons: WorkflowReadinessReason[] = [];
-  const connectedInputs = new Set<string>();
-  const connectedFieldsByNode = new Map<string, Set<string>>();
-  for (const edge of canonicalEdges) {
-    const { node_id, field } = edge.destination;
-    connectedInputs.add(`${node_id}:${field}`);
-    let fields = connectedFieldsByNode.get(node_id);
-    if (!fields) {
-      fields = new Set();
-      connectedFieldsByNode.set(node_id, fields);
-    }
-    fields.add(field);
-  }
+  const judgement = judgeWorkflowFields(document, templates);
 
   for (const node of invocationNodes) {
-    const template = templates[node.data.type];
+    const nodeStates = judgement.nodes.get(node.id);
     const onNode = { nodeId: node.id };
 
-    if (!template) {
+    if (!nodeStates) {
       reasons.push(createWorkflowIssue('unknownNodeType', { type: node.data.type }, onNode));
       continue;
     }
 
     const nodeName = getNodeDisplayName(node, templates);
-    const ratioIssue = getHiDiffusionRatioOrderIssue(node, connectedFieldsByNode.get(node.id) ?? new Set());
-    if (ratioIssue) {
-      reasons.push(
-        createWorkflowIssue(
-          'invalidInput',
-          { field: ratioIssue, node: nodeName },
-          { nodeId: node.id, fieldName: 'hidiffusion_t2_ratio' }
-        )
-      );
-    }
-    const onField = (fieldName: string) => ({ fieldName, nodeId: node.id });
-
-    // The batch planner judges a batch node's own list (size, connections); the field rules would only repeat it.
+    const gate = getCallSavedWorkflowGate(node);
     const batchCollectionField = getWorkflowBatchCollectionField(node.data.type);
 
-    if (node.data.type === 'call_saved_workflow') {
-      const workflowId = node.data.inputs.workflow_id?.value;
-
-      if (typeof workflowId !== 'string' || workflowId.trim() === '') {
-        reasons.push(createWorkflowIssue('savedWorkflowRequired', { node: nodeName }, onField('workflow_id')));
-        continue;
-      }
-
-      if (node.data.callSavedWorkflowStatus === 'loading' || node.data.callSavedWorkflowStatus === undefined) {
-        reasons.push(createWorkflowIssue('savedWorkflowLoading', { node: nodeName }, onNode));
-        continue;
-      }
-
-      if (node.data.callSavedWorkflowStatus === 'error') {
-        reasons.push(createWorkflowIssue('savedWorkflowUnavailable', { node: nodeName }, onField('workflow_id')));
-        continue;
-      }
+    if (gate === 'loading') {
+      reasons.push(createWorkflowIssue('savedWorkflowLoading', { node: nodeName }, onNode));
+      continue;
     }
 
-    for (const inputTemplate of getNodeInputTemplates(node, template)) {
-      if (connectedInputs.has(`${node.id}:${inputTemplate.name}`)) {
+    for (const { fieldName, issue, markedFieldNames } of nodeStates.issues) {
+      if (issue.kind === 'missingConnection' && options.externallySatisfiedInputs?.has(`${node.id}:${fieldName}`)) {
         continue;
       }
 
-      // A batch node's own list: the planner judges its size, the item rules still judge each entry.
-      if (inputTemplate.name === batchCollectionField) {
-        const list = node.data.inputs[inputTemplate.name]?.value;
-
-        if (Array.isArray(list) && !list.every((item) => isWorkflowCollectionItemValid(inputTemplate, item))) {
-          reasons.push(
-            createWorkflowIssue(
-              'invalidInput',
-              { field: inputTemplate.title, node: nodeName },
-              onField(inputTemplate.name)
-            )
-          );
-        }
-
+      // The batch planner words an empty batch (`batchEmpty`).
+      if (issue.kind === 'missingValue' && fieldName === batchCollectionField) {
         continue;
       }
 
-      if (inputTemplate.input === 'connection') {
-        if (inputTemplate.required && !options.externallySatisfiedInputs?.has(`${node.id}:${inputTemplate.name}`)) {
-          reasons.push(
-            createWorkflowIssue(
-              'missingConnection',
-              { field: inputTemplate.title, node: nodeName },
-              onField(inputTemplate.name)
-            )
-          );
-        }
-        continue;
-      }
+      const onField = { fieldName, nodeId: node.id };
 
-      const invalidReason = getWorkflowFieldInvalidReason({
-        isConnected: false,
-        template: getFormFieldTemplate(document.form, node.id, inputTemplate.name, inputTemplate),
-        value: node.data.inputs[inputTemplate.name]?.value,
-      });
-
-      if (inputTemplate.required && isMissingValue(node.data.inputs[inputTemplate.name]?.value)) {
+      if (gate !== null && fieldName === 'workflow_id') {
         reasons.push(
           createWorkflowIssue(
-            'missingInput',
-            { field: inputTemplate.title, node: nodeName },
-            onField(inputTemplate.name)
+            gate === 'required' ? 'savedWorkflowRequired' : 'savedWorkflowUnavailable',
+            { node: nodeName },
+            onField
           )
         );
-      } else if (invalidReason) {
-        reasons.push(
-          createWorkflowIssue(
-            'invalidInput',
-            { field: inputTemplate.title, node: nodeName },
-            onField(inputTemplate.name)
-          )
-        );
+        continue;
       }
+
+      // A cross-field issue (the HiDiffusion ratio order) names its rule, not one field.
+      const field =
+        markedFieldNames.length > 1
+          ? issue.reason
+          : (nodeStates.fields.get(fieldName)?.nodeTemplate.title ?? fieldName);
+
+      reasons.push(createWorkflowIssue(READINESS_KIND_BY_ISSUE[issue.kind], { field, node: nodeName }, onField));
     }
   }
 
@@ -341,13 +278,7 @@ export const compileProjectGraph = (
     const workflowInputs: Record<string, unknown> = {};
 
     for (const instance of Object.values(node.data.inputs)) {
-      const dynamicInputs = node.data.dynamicInputTemplates;
-      const inputTemplate =
-        dynamicInputs && Object.hasOwn(dynamicInputs, instance.name)
-          ? dynamicInputs[instance.name]
-          : Object.hasOwn(template.inputs, instance.name)
-            ? template.inputs[instance.name]
-            : undefined;
+      const inputTemplate = getNodeInputTemplate(node, template, instance.name);
 
       if (
         !inputTemplate &&
@@ -492,25 +423,17 @@ export const planWorkflowSeeds = (
   batchCount: number,
   batchSize = 1
 ): WorkflowSeedPlan => {
-  const connectedInputs = new Set(
-    getCanonicalWorkflowEdges(document).map((edge) => `${edge.destination.node_id}:${edge.destination.field}`)
-  );
+  const judgement = judgeWorkflowFields(document, templates);
   const seeds: WorkflowSeedAssignment[] = [];
   const seedAdvances: WorkflowSeedFieldAdvance[] = [];
 
   for (const node of getExecutableNodes(document)) {
-    const template = templates[node.data.type];
-
-    if (!template) {
-      continue;
-    }
-
-    for (const inputTemplate of Object.values({ ...template.inputs, ...node.data.dynamicInputTemplates })) {
-      if (!isSeedInputField(inputTemplate) || connectedInputs.has(`${node.id}:${inputTemplate.name}`)) {
+    for (const [fieldName, state] of judgement.nodes.get(node.id)?.fields ?? []) {
+      if (!isSeedInputField(state.template) || state.isConnected) {
         continue;
       }
 
-      const instance = node.data.inputs[inputTemplate.name];
+      const instance = node.data.inputs[fieldName];
       const seedMode = getWorkflowFieldSeedMode(instance);
 
       if (seedMode === 'fixed') {
@@ -520,8 +443,8 @@ export const planWorkflowSeeds = (
       const authoredSeed =
         typeof instance?.value === 'number'
           ? instance.value
-          : typeof inputTemplate.default === 'number'
-            ? inputTemplate.default
+          : typeof state.template.default === 'number'
+            ? state.template.default
             : 0;
       const startSeed = seedMode === 'random' ? Math.floor(Math.random() * SEED_MAX) : wrapSeed(authoredSeed);
       // Every session gets its own seed, as ComfyUI's per-execution advance does, so the walk spans the batch.
@@ -534,7 +457,7 @@ export const planWorkflowSeeds = (
       });
 
       seeds.push({
-        fieldName: inputTemplate.name,
+        fieldName,
         nodeId: node.id,
         seed: startSeed,
         seedStep: seedMode === 'decrement' ? -1 : 1,
@@ -542,7 +465,7 @@ export const planWorkflowSeeds = (
 
       if (plan.nextSeed !== null) {
         seedAdvances.push({
-          fieldName: inputTemplate.name,
+          fieldName,
           ...(typeof instance?.value === 'number' ? { fromSeed: instance.value } : {}),
           nodeId: node.id,
           seedMode,

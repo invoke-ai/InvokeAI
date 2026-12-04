@@ -145,6 +145,7 @@ describe('reserveLayerWorkflowSeeds', () => {
   const seededDocument = {
     ...document,
     edges: [],
+    form: { elements: {}, rootElementId: 'root' },
     nodes: [
       {
         data: {

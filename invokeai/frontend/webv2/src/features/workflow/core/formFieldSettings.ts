@@ -1,4 +1,4 @@
-import type { FieldInputTemplate, WorkflowForm } from './types';
+import type { FieldInputTemplate } from './types';
 
 import {
   admitsWorkflowFieldStepValue,
@@ -321,24 +321,4 @@ export const getNodeFieldSettingsIssue = (
   return settings.component !== 'number-input' && getNodeFieldSliderRange(effectiveTemplate) === null
     ? 'noTrack'
     : null;
-};
-
-/** Narrowed by the exposing form element's settings, so Invoke readiness and builder markers agree with the control. */
-export const getFormFieldTemplate = (
-  form: WorkflowForm,
-  nodeId: string,
-  fieldName: string,
-  template: FieldInputTemplate
-): FieldInputTemplate => {
-  for (const element of Object.values(form.elements)) {
-    if (
-      element.type === 'node-field' &&
-      element.data.fieldIdentifier.nodeId === nodeId &&
-      element.data.fieldIdentifier.fieldName === fieldName
-    ) {
-      return applyNodeFieldFormSettings(template, getNodeFieldFormSettings(element.data.settings, template));
-    }
-  }
-
-  return template;
 };
