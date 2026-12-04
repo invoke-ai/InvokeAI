@@ -26,6 +26,7 @@ import {
   LOOP_LINKAGE_FIELD,
   validateConnection,
 } from '@features/workflow/utility';
+import { createDeferredModule } from '@platform/react/deferredModule';
 import { useModifierHeld } from '@platform/react/useModifierHeld';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { shallowEqual } from '@platform/state/selectors';
@@ -68,6 +69,7 @@ import {
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
+import type * as WorkflowGroupFramesModule from './WorkflowGroupFrames';
 import type { WorkflowImageExportView } from './WorkflowImageExportView';
 
 import {
@@ -116,11 +118,12 @@ import { useEraser } from './useEraser';
 import { useLasso } from './useLasso';
 import { WorkflowEdge } from './WorkflowEdge';
 import { WorkflowEditorMiniMap } from './WorkflowEditorMiniMap';
-import { WorkflowGroupFrames, type GroupOffset } from './WorkflowGroupFrames';
 import { WORKFLOW_HOTKEYS } from './workflowHotkeys';
 import { registerWorkflowPngExportHost } from './workflowPngExport';
 import { WorkflowSelectionRequestRuntime } from './WorkflowSelectionRequestRuntime';
 import { getWorkflowViewport, getWorkflowViewportKey, setWorkflowViewport } from './workflowViewportStore';
+
+const groupFrames = createDeferredModule(() => import('./WorkflowGroupFrames'));
 
 const nodeTypes: NodeTypes = {
   connector: ConnectorFlowNode,
@@ -423,8 +426,9 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
   const [isMinimapReady, setIsMinimapReady] = useState(!isLargeGraph);
   const [contextMenu, setContextMenu] = useState<WorkflowContextMenuState | null>(null);
   const selectedNodeIds = workflowSelectionStore.useSelector((snapshot) => snapshot.selectedNodeIds);
+  const hasVisualGroups = useMemo(() => projectGraph.nodes.some((node) => node.visualGroup), [projectGraph.nodes]);
   const [groupMembers, setGroupMembers] = useState<string[] | null>(null);
-  const [groupDrag, setGroupDrag] = useState<GroupOffset | null>(null);
+  const [groupDrag, setGroupDrag] = useState<WorkflowGroupFramesModule.GroupOffset | null>(null);
   const groupableSelection = useMemo(() => {
     if (selectedNodeIds.length < 2) {
       return false;
@@ -445,10 +449,16 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
   const groupActions = useMemo(
     () => ({
       onPreview: setGroupDrag,
-      onMove: (move: GroupOffset) => editGraph({ type: 'moveGroup', ...move }),
+      onMove: (move: WorkflowGroupFramesModule.GroupOffset) => editGraph({ type: 'moveGroup', ...move }),
       onUngroup: (groupId: string) => editGraph({ type: 'ungroupNodes', groupId }),
     }),
     [editGraph]
+  );
+  const renderGroupFrames = useCallback(
+    ({ WorkflowGroupFrames }: typeof WorkflowGroupFramesModule) => (
+      <WorkflowGroupFrames nodes={projectGraph.nodes} actions={groupActions} />
+    ),
+    [projectGraph.nodes, groupActions]
   );
   const isSnapHeld = useModifierHeld('Control');
   const hasClipboardNodes = useHasClipboardNodes();
@@ -1498,7 +1508,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           variant={BackgroundVariant.Dots}
         />
         <LoopBodyBoundaryOverlay edges={projectGraph.edges} nodes={projectGraph.nodes} />
-        <WorkflowGroupFrames nodes={projectGraph.nodes} actions={groupActions} />
+        {hasVisualGroups ? <groupFrames.Deferred fallback={null} render={renderGroupFrames} /> : null}
         <EditorToolbar
           arrangeScope={arrangeScope}
           nodeOpacity={nodeOpacity}
@@ -1518,6 +1528,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
       {ExportView ? (
         <ExportView
           containerRef={exportRef}
+          groupNodes={hasVisualGroups ? projectGraph.nodes : undefined}
           colorMode={getFlowColorMode(themeId)}
           defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
           edges={flowEdges}
@@ -1526,7 +1537,6 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           nodeTypes={nodeTypes}
           style={flowStyle}
         >
-          <WorkflowGroupFrames nodes={projectGraph.nodes} />
           <LoopBodyBoundaryOverlay edges={projectGraph.edges} nodes={projectGraph.nodes} />
         </ExportView>
       ) : null}
