@@ -113,11 +113,11 @@ SUPPORTED_BASE_COUNTS = {"generate": 17, "video": 3, "upscale": 9, "utility": 22
 
 # Floors separating "the fixture records literals" from "it records a fraction of them". Set just
 # under the current numbers (generate: 83 node types carrying 400 scalar values; video: 25 carrying
-# 142; upscale: 62 carrying 258; utility: 31 carrying 155) rather than far below them: a recording
+# 142; upscale: 62 carrying 258; utility: 31 carrying 191) rather than far below them: a recording
 # bug that dropped most of the values while keeping the names would otherwise leave every annotation
 # check below passing over a short list. They are not per-architecture expectations, so removing an
 # architecture means lowering them deliberately.
-LITERAL_FLOORS = {"generate": (80, 385), "video": (23, 135), "upscale": (60, 245), "utility": (29, 150)}
+LITERAL_FLOORS = {"generate": (80, 385), "video": (23, 135), "upscale": (60, 245), "utility": (29, 185)}
 
 
 @pytest.mark.parametrize("contract", sorted(CONTRACTS), ids=lambda contract: contract)
