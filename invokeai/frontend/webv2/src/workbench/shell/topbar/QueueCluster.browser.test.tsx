@@ -423,7 +423,7 @@ describe('QueueCluster', () => {
     expect(document.title).toBe(`60% · ${index}/4 · Invoke`);
   });
 
-  it('uses settled-slot progress in the tab after concurrency is observed', async () => {
+  it('uses settled-slot batch positioning in the tab after concurrency is observed', async () => {
     state.localItems = [{ ...projectRun('running', [7, 8, 9, 10]), completedBackendItemIds: [7] }];
     activeProgressTargetStore.observeConcurrency('run-1');
     queueItemProgressStore.set('run-1', {
