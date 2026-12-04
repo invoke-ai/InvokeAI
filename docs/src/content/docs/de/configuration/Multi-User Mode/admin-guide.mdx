@@ -32,7 +32,7 @@ Der Mehrbenutzermodus ist standardmäßig eingeschaltet. Siehe [Upgrade aus dem 
 
 <Steps>
 
-1. **Halten Sie die Einrichtung privat.** Beenden Sie InvokeAI. Bei einer bestehenden Installation [sichern Sie die Installation](#backups). Deaktivieren Sie jeden Reverse Proxy, Tunnel oder jede Portweiterleitung, die anderen Zugriff auf InvokeAI gewährt. Konfigurieren Sie [rein lokalen Zugriff](#verify-local-only-access) für Ihre Installation. Jeder, der die Einrichtungsseite erreichen kann, kann den ersten Administrator anlegen.
+1. **Halten Sie die Einrichtung privat.** Beenden Sie InvokeAI. Bei einer bestehenden Installation [sichern Sie die Installation](#backups). Deaktivieren Sie jeden Reverse Proxy, Tunnel oder jede Portweiterleitung, die anderen Zugriff auf InvokeAI gewährt. Konfigurieren Sie [rein lokalen Zugriff](#verify-local-only-access) für Ihre Installation. Jeder, der die Einrichtungsseite erreichen kann, kann den ersten Administrator anlegen, und dieses Konto erhält auch die [im Einzelbenutzermodus erstellte Arbeit](#earlier-work-from-single-user-mode).
 
 2. **Starten Sie im Mehrbenutzermodus.** Setzen Sie `multiuser: true` in `invokeai.yaml` oder verwenden Sie den Standard. Entfernen Sie jede Überschreibung durch die Umgebungsvariable `INVOKEAI_MULTIUSER=false`. Um starke Passwörter zu verlangen, setzen Sie `strict_password_checking: true`. Starten Sie InvokeAI, prüfen Sie den Listener wie unten beschrieben und öffnen Sie dann `http://localhost:9090` auf dem Server. Auf einem entfernten Server verwenden Sie einen privaten SSH-Tunnel zu dessen Loopback-Adresse.
 
@@ -41,7 +41,7 @@ Der Mehrbenutzermodus ist standardmäßig eingeschaltet. Siehe [Upgrade aus dem 
    - **Display name** (optional): wird anderen Benutzern statt der E-Mail-Adresse angezeigt.
    - **Password** und **Confirm password**.
 
-   Wählen Sie **Create administrator account** und melden Sie sich dann an. Existiert bereits ein Administrator, melden Sie sich mit diesem Konto an. Enthält die Installation Projekte, Wildcards, private Prompt-Vorlagen oder private hochgeladene Schriftarten aus dem Einzelbenutzermodus, verlinkt ein Hinweis **Your earlier work is kept** über der Schaltfläche auf [Wenn Sie bereits ein Upgrade durchgeführt haben](#if-you-have-already-upgraded).
+   Wählen Sie **Create administrator account** und melden Sie sich dann an. Existiert bereits ein Administrator, melden Sie sich mit diesem Konto an. Enthält die Installation Arbeit aus dem Einzelbenutzermodus, meldet ein Hinweis **Your earlier work comes with you** über der Schaltfläche, dass das Konto, das Sie anlegen, sie erhält. Siehe [Frühere Arbeit aus dem Einzelbenutzermodus](#earlier-work-from-single-user-mode).
 
 4. **Fügen Sie die anderen Benutzer hinzu** über die Seite **Users** des Launchpads oder mit `invoke-useradd`. Siehe [Benutzer verwalten](#manage-users).
 
@@ -64,7 +64,7 @@ InvokeAI kann kein Passwort wiederherstellen. Wenn Sie das Passwort des letzten 
 
 ### Einzelbenutzermodus
 
-Bevor Sie die Anmeldung deaktivieren, trennen Sie externe Zugangswege und [prüfen Sie den rein lokalen Zugriff](#verify-local-only-access), während die Anmeldung noch aktiviert ist. Im Einzelbenutzermodus hat jeder Besucher volle Administratorkontrolle. Setzen Sie `multiuser: false` in `invokeai.yaml` oder setzen Sie `INVOKEAI_MULTIUSER=false` in der Container-Umgebung. Starten Sie mit derselben Netzwerkkonfiguration neu. Browser, in denen InvokeAI geöffnet war, benötigen möglicherweise ein hartes Neuladen.
+Bevor Sie die Anmeldung deaktivieren, trennen Sie externe Zugangswege und [prüfen Sie den rein lokalen Zugriff](#verify-local-only-access), während die Anmeldung noch aktiviert ist. Im Einzelbenutzermodus hat jeder Besucher volle Administratorkontrolle. Der Einzelbenutzermodus führt nur die Arbeit des internen Kontos `system` auf, geben Sie daher zuerst die Arbeit jedes Kontos, die Sie dort haben möchten, mit `invoke-usermod --email <your email> --return-to-single-user` zurück (siehe [Arbeit an den Einzelbenutzermodus zurückgeben](#return-work-to-single-user-mode)). Setzen Sie dann `multiuser: false` in `invokeai.yaml` oder setzen Sie `INVOKEAI_MULTIUSER=false` in der Container-Umgebung. Starten Sie mit derselben Netzwerkkonfiguration neu. Browser, in denen InvokeAI geöffnet war, benötigen möglicherweise ein hartes Neuladen.
 
 :::caution[Der Einzelbenutzermodus ist veraltet]
 Der Einzelbenutzermodus wird in einer zukünftigen Version entfernt.
@@ -72,87 +72,55 @@ Der Einzelbenutzermodus wird in einer zukünftigen Version entfernt.
 
 ### Upgrade aus dem Einzelbenutzermodus
 
-Bereits aktualisiert, zum Beispiel weil **Set up Invoke** den Hinweis **Your earlier work is kept** zeigt? Siehe [Wenn Sie bereits ein Upgrade durchgeführt haben](#if-you-have-already-upgraded).
+Frühere Versionen liefen standardmäßig im Einzelbenutzermodus. Ein Upgrade ohne `multiuser`-Einstellung aktiviert jetzt die Anmeldung, auch auf localhost. Der Administrator, den Sie unter **Set up Invoke** anlegen, erhält die [im Einzelbenutzermodus erstellte Arbeit](#earlier-work-from-single-user-mode). Um später in den Einzelbenutzermodus zurückzukehren, [geben Sie sie zuerst zurück](#return-work-to-single-user-mode). Wenn Sie ohne Konten weiterarbeiten möchten, prüfen Sie, dass die wirksame Einstellung explizit `multiuser: false` ist, und halten Sie den Server [rein lokal](#single-user-mode). Frühere Versionen haben `multiuser: false` beim Neuschreiben von `invokeai.yaml` entfernt, prüfen Sie die Datei daher auch, wenn Sie die Einstellung früher gesetzt haben. Die aktuelle Version behält die Zeile bei.
 
-Frühere Versionen liefen standardmäßig im Einzelbenutzermodus. Ein Upgrade ohne `multiuser`-Einstellung aktiviert jetzt die Anmeldung, auch auf localhost. Neue Konten, einschließlich des ersten Administrators, haben ihre eigenen Projekte, Wildcards, privaten Prompt-Vorlagen und privaten Schriftarten. Wenn Sie ohne Konten weiterarbeiten möchten, prüfen Sie, dass die wirksame Einstellung explizit `multiuser: false` ist, und halten Sie den Server [rein lokal](#single-user-mode). Frühere Versionen haben `multiuser: false` beim Neuschreiben von `invokeai.yaml` entfernt, prüfen Sie die Datei daher auch, wenn Sie die Einstellung früher gesetzt haben. Die aktuelle Version behält die Zeile bei.
-
-1. **Schließen Sie vor dem Wechsel eingereihte Arbeit ab.** Senden Sie keine Jobs mehr und lassen Sie ausstehende und laufende Jobs im Einzelbenutzermodus fertig werden. Insbesondere prüft **Prompts from File** das absendende Konto, wenn der Node ausgeführt wird. Alte Jobs gehören `system`, das im Mehrbenutzermodus keine Administratorrolle hat, daher schlägt dieser Node nach dem Wechsel fehl.
-2. **Exportieren Sie die Arbeit, die Sie übernehmen möchten.** Verwenden Sie, solange Sie noch im Einzelbenutzermodus sind, die Exportanleitungen in der Tabelle unten.
-3. **Richten Sie Konten privat ein.** Folgen Sie [Den Mehrbenutzermodus einrichten](#set-up-multi-user-mode), um zu sichern, neu zu starten und den Administrator anzulegen, bevor Sie Netzwerkzugriff erlauben. Laden Sie alle Browser-Tabs, die über den Wechsel hinweg geöffnet waren, hart neu. Aktualisieren Sie API-Clients so, dass sie sich [anmelden und ein Token senden](/configuration/multi-user-mode/api-guide/).
-4. **Importieren Sie als vorgesehener Besitzer.** Melden Sie sich beim Zielkonto an und folgen Sie den Importanleitungen unten.
-
-| Daten | Vor dem Wechsel, im Einzelbenutzermodus | Nach dem Wechsel, im Zielkonto |
-| --- | --- | --- |
-| [Workbench-Projekte](/users-guide/projects/introduction/#exporting-and-importing) | Wählen Sie in **Launchpad → Projects** im Menü jedes Projekts **Export**. Speichern Sie die `.invk`-Datei und achten Sie auf Warnungen zu fehlenden Medien. | Wählen Sie die Datei in **Launchpad → Projects → Import…** aus. Prüfen Sie die Warnungen sowie die Boards, Medien und Referenzen des Projekts. |
-| Private Schriftarten | **Include font files** ist standardmäßig ausgeschaltet. Wählen Sie es beim Projektexport aus, wenn Sie die von den Text-Layern dieses Projekts verwendeten Schriftarten weitergeben dürfen. Bewahren Sie die Originaldateien für Schriftarten auf, die Sie auslassen, einschließlich Schriftarten, die kein exportiertes Projekt verwendet. | Der Import der `.invk`-Datei installiert eingebettete Schriftarten privat. Laden Sie für andere Schriftarten die Originaldateien mit **Launchpad → Fonts → Add Fonts** in **My fonts** hoch. Prüfen Sie Text-Layer, die sie verwenden. |
-| [Wildcards](/users-guide/image-generation/prompting-guide/#importing-and-exporting-wildcards) | Wählen Sie im Prompt-Panel **Dynamic → Wildcards → Export** und speichern Sie die gesamte Sammlung als YAML oder JSON. | Wählen Sie **Dynamic → Wildcards → Import → From files…**. |
-| [Private Prompt-Vorlagen](/users-guide/image-generation/prompting-guide/#importing-and-exporting-templates) | Wählen Sie in der Prompt-Werkzeugleiste **Templates → Export**. Die CSV-Datei enthält Name, positiven Prompt und negativen Prompt jeder vom Benutzer erstellten Vorlage. Sie enthält keine Vorschaubilder, bewahren Sie diese daher separat auf. | Ein Administrator kann mit **Templates → Import** Kopien erstellen, die diesem Administrator gehören. Für einen gewöhnlichen Benutzer erstellen Sie die gewünschten Zeilen mit **Templates → New template** neu, während Sie als dieser Benutzer angemeldet sind. Fügen Sie das Vorschaubild im Editor jeder Vorlage hinzu. |
-
-Jeder Projektimport erstellt eine neue Projekt-ID und kopiert die archivierten Boards und ihre Medien. Fehlende Medien können zu defekten Referenzen führen. Das Archiv enthält die Workflows des Projekts und referenzierte Medien. Es lässt Bibliotheks-Workflows, nicht zugehörige Library-Boards, Modelle, den Warteschlangenverlauf, temporäre Intermediates und Kontoeinstellungen aus. Ältere `.invk`-Dateien, die nur einen Canvas enthalten, erfordern das Legacy-Frontend.
-
-Die Workbench begrenzt jedes Archiv auf 2 GiB gepackt und entpackt, 20.000 Einträge und 1.000 Boards. Überschreitet ein Projekt ein Limit, [sichern Sie die ursprüngliche Installation](#backups). Sie können das ursprüngliche Projekt weiterhin in einer rein lokalen Einzelbenutzersitzung mit den [Schritten unten](#if-you-have-already-upgraded) öffnen.
+1. **Schließen Sie vor dem Wechsel eingereihte Arbeit ab.** Senden Sie keine Jobs mehr und lassen Sie ausstehende und laufende Jobs im Einzelbenutzermodus fertig werden. Nach dem Wechsel führt die Warteschlange Jobs weiter aus, auch bevor ein Administrator existiert, und zwar als `system`. **Prompts from File** prüft das absendende Konto, wenn der Node ausgeführt wird, und `system` hat im Mehrbenutzermodus keine Administratorrolle, daher schlägt dieser Node in einem solchen Job fehl. Jobs, die beim Anlegen des Administrators noch nicht gestartet sind, gehen an den Administrator über und laufen als dieses Konto. Läuft noch ein Job, wenn Sie den Administrator anlegen, wird nichts verschoben: Das Konto wird angelegt, die Arbeit bleibt bei `system`, und die Seite **Users** bietet sie an, sobald der Job fertig ist.
+2. **Richten Sie Konten privat ein.** Folgen Sie [Den Mehrbenutzermodus einrichten](#set-up-multi-user-mode), um zu sichern, neu zu starten und den Administrator anzulegen, bevor Sie Netzwerkzugriff erlauben. Laden Sie alle Browser-Tabs, die über den Wechsel hinweg geöffnet waren, hart neu. Aktualisieren Sie API-Clients so, dass sie sich [anmelden und ein Token senden](/configuration/multi-user-mode/api-guide/).
+3. **Geben Sie anderen Benutzern bei Bedarf Kopien.** Projekte, Wildcards und private Prompt-Vorlagen gehören jeweils einem Konto. Um einem anderen Benutzer eine Kopie zu geben, melden Sie sich als Administrator an, [exportieren Sie das Projekt](/users-guide/projects/introduction/#exporting-and-importing), [die Wildcards](/users-guide/image-generation/prompting-guide/#importing-and-exporting-wildcards) oder [die Vorlagen](/users-guide/image-generation/prompting-guide/#importing-and-exporting-templates) und importieren Sie sie, während Sie als dieser Benutzer angemeldet sind.
 
 ### Wenn Sie bereits ein Upgrade durchgeführt haben
 
-Invoke fragt jetzt nach einem Konto. Die Workbench-Projekte, Wildcards, privaten Prompt-Vorlagen und privaten hochgeladenen Schriftarten, die Sie davor erstellt haben, sind noch auf Ihrem Computer, aber Konten zeigen sie nicht an. Geteilte Prompt-Vorlagen und geteilte Schriftarten bleiben sichtbar. Ihre Boards, Bilder und Videos bleiben ebenfalls erhalten, und Administratoren können sie sehen.
+Auf einer Installation, die bereits einen Administrator hat, bleibt die im Einzelbenutzermodus erstellte Arbeit beim internen Konto `system`. Das geschieht, wenn der Administrator vor dieser Version, mit `invoke-useradd --admin` oder während eines laufenden Jobs von `system` angelegt wurde: Ihre Projekte, Wildcards, privaten Prompt-Vorlagen und privaten Schriftarten fehlen, und Boards erscheinen unter einem anderen Benutzer. Nichts wurde gelöscht. Melden Sie sich als Administrator an und öffnen Sie **Launchpad → Users**. Über der Kontenliste meldet ein Banner, dass frühere Arbeit wartet. Wählen Sie **Transfer to me**, prüfen Sie die Liste dessen, was verschoben wird, und bestätigen Sie. Die Arbeit geht an den Administrator über, der bestätigt, melden Sie sich daher mit dem Konto an, dem sie gehören soll. Nachdem sich ein Administrator angemeldet hat, weist zusätzlich eine Benachrichtigung auf das Banner hin, solange Arbeit zu übertragen ist, einmal pro Konto in jedem Browser. Ohne die Weboberfläche führen Sie `invoke-usermod --email <administrator's email> --transfer-single-user-work` aus; der Befehl verschiebt dieselbe Arbeit nach denselben Regeln und gibt aus, was verschoben wurde. Die Legacy-Oberfläche (`--web-legacy`) hat kein Banner, verwenden Sie dort daher diesen Befehl oder [die Endpunkte für Einzelbenutzer-Arbeit](/configuration/multi-user-mode/api-guide/#single-user-work).
 
-- **Sie benötigen diese Arbeit in Ihrem Konto nicht:** Legen Sie das Konto an, solange nur Sie Invoke erreichen können, wie in [Den Mehrbenutzermodus einrichten](#set-up-multi-user-mode) beschrieben, oder verwenden Sie weiter das bereits angelegte; mehr ist nicht zu tun.
-- **Sie möchten diese Arbeit in Ihrem Konto haben:** Folgen Sie diesen Schritten. Sie schalten die Anmeldung kurzzeitig aus, exportieren Ihre Arbeit, schalten die Anmeldung dann wieder ein und importieren sie.
+Lassen Sie laufende Jobs zuerst fertig werden: Während ein Job von `system` läuft, verschiebt **Transfer to me** nichts und meldet, dass Sie es erneut versuchen sollen, wenn er fertig ist. Ein laufender Job liest und speichert als `system` und würde fehlschlagen, sobald seine Bilder verschoben wären.
 
-Die Schritte ändern `invokeai.yaml`, das sich in Ihrem [Stammverzeichnis](/configuration/invokeai-yaml/#invokeai-root-directory) befindet. Bei einer Launcher-Installation ist das der Ordner, in den Sie Invoke installiert haben.
+### Frühere Arbeit aus dem Einzelbenutzermodus
 
-<Steps>
+Im Einzelbenutzermodus erstellte Arbeit gehört dem internen Konto `system`, das sich nicht anmelden kann. Wenn der erste Administrator unter **Set up Invoke** angelegt wird, geht diese Arbeit im selben Schritt an das neue Konto über: Schlägt das Verschieben fehl, wird kein Administrator angelegt, und die Einrichtung kann erneut versucht werden. Läuft in diesem Moment ein Job von `system`, wird der Administrator angelegt und nichts verschoben. Ein mit `invoke-useradd --admin` angelegter Administrator erhält sie nur mit `--transfer-single-user-work`. In jedem Fall bieten die Seite **Users** und `invoke-usermod --transfer-single-user-work` die Arbeit danach an. Auf einer Installation, die bereits einen Administrator hat, verschiebt ein Administrator sie mit **Transfer to me** auf der Seite **Users** in sein eigenes Konto, wie unter [Wenn Sie bereits ein Upgrade durchgeführt haben](#if-you-have-already-upgraded) beschrieben. Das Serverprotokoll führt auf, wie viele Elemente jeder Art verschoben wurden.
 
-1. **Schließen Sie den Zugriff von außen.** Schalten Sie jeden Reverse Proxy, Tunnel oder jede Portweiterleitung aus, über die andere Invoke erreichen können.
+**Was verschoben wird:** Projekte und der Arbeitsbereich jedes Projekts, Boards, Bilder und Videos, Ihre eigenen Workflows, von Ihnen erstellte Prompt-Vorlagen und System-Prompts, Wildcards, private hochgeladene Schriftarten und Warteschlangeneinträge: noch nicht gestartete und abgeschlossene Jobs. Gespeicherte Oberflächeneinstellungen gehen bei der Einrichtung an den neuen Administrator über, der keine eigenen hat, selbst wenn ein laufender Job den Rest zurückhält. Sie werden auch mit `--transfer-single-user-work` verschoben, wobei jede Einstellung, die der Administrator bereits hat, erhalten bleibt, und mit `--return-to-single-user` zurück an `system`. **Transfer to me** belässt sie bei `system`: Ein geöffneter Tab schreibt sie neu.
 
-2. **Beenden Sie Invoke.** Wenn Sie bereits ein Konto angelegt haben, senden Sie keine Jobs mehr und lassen Sie zuerst die Jobs dieses Kontos fertig werden.
+**Was bei `system` bleibt:**
 
-3. **Sichern Sie die Installation.** Siehe [Sicherungen](#backups).
+- Inhalte, die mit InvokeAI ausgeliefert werden und die jedes Konto sieht: die Standard-Prompt-Vorlagen, Standard-Workflows, Standard-System-Prompts und Schriftarten aus dem Schriftartenverzeichnis. Geteilte hochgeladene Schriftarten haben keinen Besitzer.
+- Gespeicherte Oberflächeneinstellungen, wenn ein bestehender Administrator **Transfer to me** wählt. Der Administrator behält seine eigenen.
+- Über die API für verwaltete Dateien hochgeladene Dateien. Jede Datei speichert ihren Besitzer auf der Festplatte, daher kann ein verschobener Workflow oder Job, der eine davon verwendet, sie nicht lesen. Kein eingebauter Node verwendet sie.
+- Eine Wildcard, deren Namen der Administrator bereits verwendet, und eine private Schriftart, deren Datei der Administrator bereits hat. Keine der beiden Kopien wird geändert. Nach einer Übertragung nennt die Bestätigung, wie viele von jeder Art zurückgeblieben sind. Um eine Wildcard zu übernehmen, benennen Sie Ihre um und wählen Sie erneut **Transfer to me**. Eine Schriftart mit derselben Datei gehört Ihnen bereits.
 
-4. **Erlauben Sie den Zugriff nur von diesem Computer.** Lassen Sie die Anmeldung eingeschaltet. Richten Sie [rein lokalen Zugriff](#verify-local-only-access) für dasselbe Stammverzeichnis und dieselbe Datenbank ein.
+Sie können **Transfer to me** wiederholen: Es verschiebt nur, was `system` seitdem erhalten hat.
 
-5. **Prüfen Sie den rein lokalen Zugriff.** Starten Sie Invoke und prüfen Sie den Listener, wie unter [Rein lokalen Zugriff prüfen](#verify-local-only-access) beschrieben.
+### Arbeit an den Einzelbenutzermodus zurückgeben
 
-6. **Beenden Sie Invoke.**
+Der Einzelbenutzermodus läuft als internes Konto `system` und führt nur dessen Arbeit auf. Bevor Sie mit `multiuser: false` zurückwechseln, geben Sie die Arbeit jedes Kontos zurück, das Sie weiter verwenden möchten:
 
-7. **Schalten Sie die Anmeldung vorübergehend aus.** Ändern Sie in `invokeai.yaml` `multiuser: true` in `multiuser: false`. Hat die Datei keine `multiuser`-Zeile, fügen Sie `multiuser: false` hinzu. Mit Docker können Sie stattdessen `INVOKEAI_MULTIUSER=false` in der Container-Umgebung setzen. Erstellen Sie den Container neu (`./run.sh` oder `docker compose up -d`), um dies anzuwenden; ein einfacher Neustart behält die alte Umgebung bei. Solange die Anmeldung ausgeschaltet ist, hat jeder, der Invoke erreichen kann, volle Kontrolle darüber.
+1. Lassen Sie die eingereihten und laufenden Jobs dieses Kontos fertig werden oder brechen Sie sie ab, und schließen Sie seine Browser-Tabs. Ein eingereihter Job würde sonst als `system` laufen, das ein Board, das ein anderes Konto mit diesem geteilt hat, möglicherweise nicht lesen kann.
+2. Führen Sie `invoke-usermod --email <your email> --return-to-single-user` aus. Der Befehl fragt nach einer Bestätigung, sofern Sie nicht `--force` übergeben, und gibt dann aus, was verschoben wurde.
+3. Setzen Sie `multiuser: false` und starten Sie neu, wie unter [Einzelbenutzermodus](#single-user-mode) beschrieben.
 
-8. **Starten Sie Invoke** mit denselben Netzwerkeinstellungen.
-
-9. **Laden Sie den Browser hart neu** (`Ctrl+Shift+R` oder `Cmd+Shift+R` auf einem Mac). Invoke öffnet sich, ohne nach einer Anmeldung zu fragen, und zeigt Ihre frühere Arbeit.
-
-10. **Lassen Sie eingereihte Arbeit fertig werden.** Starten Sie keine neuen Jobs. Öffnen Sie die Warteschlange und warten Sie, bis keine Jobs mehr ausstehen oder laufen.
-
-11. **Exportieren Sie Ihre Arbeit.** Folgen Sie der Spalte **Vor dem Wechsel, im Einzelbenutzermodus** der [Tabelle oben](#upgrading-from-single-user-mode).
-
-12. **Beenden Sie Invoke.**
-
-13. **Schalten Sie die Anmeldung wieder ein.** Wenn Sie `invokeai.yaml` geändert haben, ändern Sie die Zeile zurück in `multiuser: true`. Wenn Sie `INVOKEAI_MULTIUSER=false` gesetzt haben, entfernen Sie es und erstellen Sie den Container erneut neu.
-
-14. **Starten Sie Invoke**, wobei der Zugriff weiterhin auf diesen Computer beschränkt ist.
-
-15. **Melden Sie sich an.** Erscheint **Set up Invoke**, legen Sie zuerst das Administratorkonto an, wie in [Den Mehrbenutzermodus einrichten](#set-up-multi-user-mode). Öffnet sich Invoke, ohne nach einer Anmeldung zu fragen, ist die Anmeldung noch ausgeschaltet: Halten Sie an und wiederholen Sie Schritt 13, bevor Sie fortfahren.
-
-16. **Importieren Sie Ihre Arbeit.** Folgen Sie der Spalte **Nach dem Wechsel, im Zielkonto** der Tabelle.
-
-17. **Prüfen Sie die Importe.** Prüfen Sie, ob Ihre Projekte, Wildcards, Prompt-Vorlagen und Schriftarten vorhanden sind. Prüfen Sie in jedem Projekt seine Boards, Medien, Referenzen und Text-Layer.
-
-18. **Stellen Sie den Zugriff von außen wieder her.** Schalten Sie erst jetzt Ihren Proxy, Tunnel oder Ihre Portweiterleitung wieder ein oder [aktivieren Sie den Netzwerkzugriff](#set-up-multi-user-mode).
-
-</Steps>
+Es gelten dieselben Regeln wie für eine Übertragung, in umgekehrter Richtung: Die Projekte, Boards, Bilder und Videos des Kontos, eigene Workflows, Prompt-Vorlagen, System-Prompts, Wildcards, private Schriftarten, gespeicherte Oberflächeneinstellungen und Warteschlangeneinträge werden verschoben; nichts wird verschoben, solange es eingereihte oder laufende Jobs hat; und ein Wildcard-Name, eine private Schriftartdatei oder ein Schlüssel einer Oberflächeneinstellung, den `system` bereits besitzt, bleibt beim Konto und wird gemeldet. Das Konto selbst bleibt erhalten, und die Arbeit anderer Konten wird nicht verschoben. Die Arbeit jedes Kontos kann zurückgegeben werden. Um sie erneut einem Administrator zu geben, verwenden Sie **Transfer to me**.
 
 ### Was mit vorhandenen Daten geschieht
 
-Ein Wechsel des Modus erhält die Besitzverhältnisse. Im Einzelbenutzermodus erstellte Arbeit gehört dem internen Konto `system`, das sich nicht anmelden kann. Das Anlegen des ersten Administrators überträgt diese Arbeit nicht.
+Ein Wechsel des Modus erhält die Besitzverhältnisse, außer dass der erste Administrator [die Arbeit des Einzelbenutzermodus erhält](#earlier-work-from-single-user-mode) und `--return-to-single-user` [die Arbeit eines Kontos zurückgibt](#return-work-to-single-user-mode), um zurückzuwechseln.
 
 | Daten | Einzelbenutzer → Mehrbenutzer | Mehrbenutzer → Einzelbenutzer |
 | --- | --- | --- |
-| Boards, Bilder, Videos | Administratoren können darauf zugreifen. Andere Konten können Medien auf Boards ansehen, die sie lesen dürfen | Alle für den Einzelbenutzer-Administrator sichtbar |
-| Projekte | Die Originale sind nur im Einzelbenutzermodus sichtbar. Jeder Empfänger kann eine exportierte Kopie importieren | Nur im Einzelbenutzermodus erstellte Projekte werden aufgeführt |
-| Wildcards | Jedes Konto hat seine eigene Sammlung, auch Administratoren. Importieren Sie die exportierte Datei in das vorgesehene Konto | Nur die Einzelbenutzer-Sammlung wird aufgeführt |
-| Private Prompt-Vorlagen | Die Originale erscheinen nicht in den Vorlagenlisten der Workbench neuer Konten. Importieren oder erstellen Sie Kopien wie oben beschrieben | Vom Benutzer erstellte Vorlagen erscheinen unter **Your templates** |
-| Private hochgeladene Schriftarten | Die Originale bleiben in der Schriftartenbibliothek des Einzelbenutzers | Nur private Uploads des Einzelbenutzers erscheinen unter **My fonts** |
-| Bibliotheks-Workflows | Standardmäßig öffentlich, im Besitz von `system`. Benutzer können öffentliche Workflows unter **Shared with me** öffnen, duplizieren oder herunterladen | Alle sichtbar |
+| Boards, Bilder, Videos | Gehen an den ersten Administrator über. Andere Konten können Medien auf Boards ansehen, die sie lesen dürfen | Alle für den Einzelbenutzer-Administrator sichtbar |
+| Projekte | Gehen an den ersten Administrator über. Um anderen eine Kopie zu geben, exportieren und importieren Sie sie | Nur Projekte, die `system` gehören, werden aufgeführt: Geben Sie zuerst die Projekte eines Kontos zurück |
+| Wildcards | Gehen an den ersten Administrator über. Jedes Konto hat seine eigene Sammlung | Nur die Sammlung, die `system` gehört, wird aufgeführt: Geben Sie zuerst die Wildcards eines Kontos zurück |
+| Private Prompt-Vorlagen | Gehen an den ersten Administrator über | Vorlagen, die `system` gehören, erscheinen unter **Your templates**: Geben Sie zuerst die Vorlagen eines Kontos zurück |
+| Private hochgeladene Schriftarten | Gehen an den ersten Administrator über | Nur private Uploads, die `system` gehören, erscheinen unter **My fonts**: Geben Sie zuerst die Schriftarten eines Kontos zurück |
+| Bibliotheks-Workflows | Gehen an den ersten Administrator über und behalten ihre Freigabe. Benutzer können öffentliche Workflows unter **Shared with me** öffnen, duplizieren oder herunterladen | Alle sichtbar |
 | Konten | Bestehende Konten behalten ihre Arbeit | Bleiben für den nächsten Wechsel zurück in den Mehrbenutzermodus erhalten |
 
 ### Upgrade von v6
@@ -188,14 +156,16 @@ Vier Befehle verwalten Konten über ein Terminal. Führen Sie sie in der InvokeA
 
 | Befehl | Funktion | Beispiel |
 | --- | --- | --- |
-| `invoke-useradd` | Fügt einen Benutzer hinzu. `--admin` macht ihn zum Administrator | `invoke-useradd --email ana@example.com --name "Ana" --password "Sunrise2026"` |
-| `invoke-usermod` | Ändert Anzeigenamen, Passwort oder Rolle (`--admin`, `--no-admin`) | `invoke-usermod --email ana@example.com --password "NewPassword7"` |
+| `invoke-useradd` | Fügt einen Benutzer hinzu. `--admin` macht ihn zum Administrator; zusammen mit `--transfer-single-user-work` erhält der neue Administrator auch die [Arbeit des Einzelbenutzermodus](#earlier-work-from-single-user-mode) | `invoke-useradd --email ana@example.com --name "Ana" --password "Sunrise2026"` |
+| `invoke-usermod` | Ändert Anzeigenamen, Passwort oder Rolle (`--admin`, `--no-admin`). Für sich allein gibt `--transfer-single-user-work` einem Administrator die Arbeit des Einzelbenutzermodus, und `--return-to-single-user` [gibt die Arbeit eines Kontos](#return-work-to-single-user-mode) an ihn zurück | `invoke-usermod --email ana@example.com --password "NewPassword7"` |
 | `invoke-userdel` | Löscht einen Benutzer. Fragt nach einer Bestätigung, sofern Sie nicht `--force` übergeben | `invoke-userdel --email ana@example.com` |
 | `invoke-userlist` | Listet alle Konten auf. `--json` gibt JSON aus | `invoke-userlist` |
 
 - **Abfragen.** `invoke-useradd` fragt alles ab, sofern Sie nicht `--email` oder `--password` übergeben, und benötigt dann beides. `invoke-usermod` und `invoke-userdel` fragen alles ab, sofern Sie nicht `--email` übergeben; ohne diese Option werden andere Optionen wie `--name` ignoriert. `invoke-userlist` fragt nie etwas ab.
 - Hier gesetzte Passwörter müssen immer mindestens 8 Zeichen mit einem Großbuchstaben, einem Kleinbuchstaben und einer Ziffer haben, unabhängig davon, was `strict_password_checking` angibt.
 - Die Befehle können keine E-Mail-Adresse ändern und kein Konto deaktivieren. Verwenden Sie zum Deaktivieren die Weboberfläche.
+- Kann `invoke-useradd --transfer-single-user-work` die Arbeit nicht übertragen, zum Beispiel während ein Job des Einzelbenutzermodus läuft, legt der Befehl das Konto trotzdem an, meldet dies und beendet sich mit einem Fehler. Übertragen Sie die Arbeit später mit `invoke-usermod --transfer-single-user-work` oder über die Seite **Users**.
+- Das interaktive `invoke-useradd` fragt, ob ein neuer Administrator die Arbeit des Einzelbenutzermodus erhalten soll.
 - Jeder Befehl akzeptiert `--root <path>`. Ohne diese Option ist das Stammverzeichnis `$INVOKEAI_ROOT`, dann der übergeordnete Ordner der aktiven virtuellen Umgebung, dann `~/invokeai`.
 
 <details>
@@ -203,6 +173,7 @@ Vier Befehle verwalten Konten über ein Terminal. Führen Sie sie in der InvokeA
 
 ```text
 usage: invoke-useradd [-h] [--root ROOT] [--email EMAIL] [--password PASSWORD] [--name NAME] [--admin]
+                      [--transfer-single-user-work]
 
 Add a user to the InvokeAI database
 
@@ -217,13 +188,16 @@ options:
                         User password
   --name NAME, -n NAME  User display name (optional)
   --admin, -a           Make user an administrator
+  --transfer-single-user-work
+                        With --admin: also give the new administrator the work made in single-user mode
 
 If no arguments are provided, the script will run in interactive mode.
 ```
 
 ```text
 usage: invoke-usermod [-h] [--root ROOT] [--email EMAIL] [--name NAME] [--password PASSWORD]
-                      [--admin | --no-admin]
+                      [--admin | --no-admin] [--transfer-single-user-work | --return-to-single-user]
+                      [--force]
 
 Modify a user in the InvokeAI database
 
@@ -239,6 +213,12 @@ options:
                         New password
   --admin, -a           Grant administrator privileges
   --no-admin            Remove administrator privileges
+  --transfer-single-user-work
+                        Give this administrator the work made in single-user mode (as Transfer to me on the
+                        Users page)
+  --return-to-single-user
+                        Move this account's work to single-user mode; run it before setting multiuser: false
+  --force, -f           With --return-to-single-user: do not ask first
 
 If no arguments are provided, the script will run in interactive mode.
 ```
@@ -282,7 +262,7 @@ Examples:
   </TabItem>
 </Tabs>
 
-Zwei Konten sind überall geschützt: Sie können den **letzten aktiven Administrator** nicht löschen, deaktivieren oder herabstufen (befördern Sie zuerst jemand anderen), und Sie können das interne Konto `system`, dem alles gehört, was im Einzelbenutzermodus erstellt wurde, nicht löschen, deaktivieren, befördern oder mit einem Passwort versehen.
+Zwei Konten sind überall geschützt: Sie können den **letzten aktiven Administrator** nicht löschen, deaktivieren oder herabstufen (befördern Sie zuerst jemand anderen), und Sie können das interne Konto `system` nicht löschen, deaktivieren, befördern oder mit einem Passwort versehen; ihm gehört, was im Einzelbenutzermodus erstellt wurde, bis ein Administrator [es erhält](#earlier-work-from-single-user-mode), und es behält die mitgelieferten Vorlagen, Workflows und System-Prompts.
 
 ### Einen Benutzer löschen
 
@@ -473,7 +453,7 @@ Um eine **manuelle Sicherung** wiederherzustellen, beenden Sie InvokeAI und lass
 | „User account is disabled“ | Schalten Sie den Schalter **Active** des Benutzers unter **Users** wieder ein. |
 | Das einzige Administratorpasswort verloren | `invoke-usermod --email <admin-email> --password <new>`. Es funktioniert bei beendetem oder laufendem Server. |
 | „Cannot remove the last administrator“ | Befördern Sie zuerst ein anderes Konto. |
-| „The system user cannot be deleted, deactivated, promoted to administrator, or given a password“ | `system` gehören die im Einzelbenutzermodus erstellten Inhalte. Lassen Sie es unverändert. |
+| „The system user cannot be deleted, deactivated, promoted to administrator, or given a password“ | `system` gehören die mitgelieferten Inhalte und alles aus dem Einzelbenutzermodus, was noch nicht übertragen wurde. Lassen Sie es unverändert. Um seine Arbeit in Ihr Konto zu verschieben, siehe [Frühere Arbeit aus dem Einzelbenutzermodus](#earlier-work-from-single-user-mode). |
 | **Set up Invoke** erscheint erneut | Der Server hat in seiner Datenbank keinen aktiven Administrator gefunden. Prüfen Sie, ob er dasselbe Stammverzeichnis und dieselbe Datenbank wie zuvor verwendet (`--root`, `INVOKEAI_ROOT`, `db_dir`, `db_url`). |
 | Andere Computer können keine Verbindung herstellen | Bestätigen Sie die Administratoranmeldung lokal und prüfen Sie dann den Listener, das Port-Mapping oder den Proxy für Ihren vorgesehenen Netzwerkweg. Siehe [Den Mehrbenutzermodus einrichten](#set-up-multi-user-mode). Nach dem Aktualisieren einer Docker-Compose-Einrichtung siehe [Den Container ausführen](/configuration/docker/#run-the-container). |
 | „Database is locked“ | InvokeAI verwendet bereits Write-Ahead-Logging und wartet 5 Sekunden auf eine Sperre. Ein anderes Programm hält die Datenbank: eine offene `sqlite3`-Shell, ein Sicherungs- oder Synchronisierungswerkzeug. Finden Sie es unter Linux mit `fuser databases/invokeai.db`. Halten Sie die Datenbank auf einem lokalen Datenträger: Write-Ahead-Logging greift auf Netzwerkdateisystemen möglicherweise nicht. |

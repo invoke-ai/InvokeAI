@@ -32,7 +32,7 @@ El modo multiusuario está activado de forma predeterminada. Consulta [Actualiza
 
 <Steps>
 
-1. **Mantén la configuración en privado.** Detén InvokeAI. En una instalación existente, [haz una copia de seguridad de la instalación](#backups). Desactiva cualquier proxy inverso, túnel o redirección de puertos que dé acceso a InvokeAI a otras personas. Configura el [acceso solo local](#verify-local-only-access) para tu instalación. Cualquiera que pueda llegar a la página de configuración puede crear el primer administrador.
+1. **Mantén la configuración en privado.** Detén InvokeAI. En una instalación existente, [haz una copia de seguridad de la instalación](#backups). Desactiva cualquier proxy inverso, túnel o redirección de puertos que dé acceso a InvokeAI a otras personas. Configura el [acceso solo local](#verify-local-only-access) para tu instalación. Cualquiera que pueda llegar a la página de configuración puede crear el primer administrador, y esa cuenta también recibe el [trabajo hecho en el modo de un solo usuario](#earlier-work-from-single-user-mode).
 
 2. **Inicia en modo multiusuario.** Configura `multiuser: true` en `invokeai.yaml` o usa el valor predeterminado. Elimina cualquier sustitución `INVOKEAI_MULTIUSER=false` en las variables de entorno. Para exigir contraseñas seguras, configura `strict_password_checking: true`. Inicia InvokeAI, verifica el listener como se describe más abajo y abre `http://localhost:9090` en el servidor. En un servidor remoto, usa un túnel SSH privado hacia su dirección de loopback.
 
@@ -41,7 +41,7 @@ El modo multiusuario está activado de forma predeterminada. Consulta [Actualiza
    - **Display name** (opcional): se muestra a los demás usuarios en lugar del correo electrónico.
    - **Password** y **Confirm password**.
 
-   Selecciona **Create administrator account** e inicia sesión. Si ya existe un administrador, inicia sesión con esa cuenta. Si la instalación tiene proyectos, wildcards, plantillas de prompt privadas o fuentes privadas subidas del modo de un solo usuario, un aviso **Your earlier work is kept** encima del botón enlaza a [Si ya has actualizado](#if-you-have-already-upgraded).
+   Selecciona **Create administrator account** e inicia sesión. Si ya existe un administrador, inicia sesión con esa cuenta. Si la instalación tiene trabajo del modo de un solo usuario, un aviso **Your earlier work comes with you** encima del botón indica que la cuenta que crees lo recibe. Consulta [Trabajo anterior del modo de un solo usuario](#earlier-work-from-single-user-mode).
 
 4. **Añade a los demás usuarios** desde la página **Users** del Launchpad o con `invoke-useradd`. Consulta [Gestionar usuarios](#manage-users).
 
@@ -64,7 +64,7 @@ InvokeAI no puede recuperar una contraseña. Si pierdes la contraseña del últi
 
 ### Modo de un solo usuario
 
-Antes de desactivar el inicio de sesión, desconecta las rutas externas y [verifica el acceso solo local](#verify-local-only-access) con el inicio de sesión todavía activado. En el modo de un solo usuario, cada visitante tiene control total de administrador. Configura `multiuser: false` en `invokeai.yaml` o configura `INVOKEAI_MULTIUSER=false` en el entorno del contenedor. Reinicia con la misma configuración de red. Los navegadores que tenían InvokeAI abierto pueden necesitar una recarga forzada.
+Antes de desactivar el inicio de sesión, desconecta las rutas externas y [verifica el acceso solo local](#verify-local-only-access) con el inicio de sesión todavía activado. En el modo de un solo usuario, cada visitante tiene control total de administrador. El modo de un solo usuario solo muestra el trabajo de la cuenta interna `system`, así que primero devuelve el trabajo de cada cuenta que quieras tener allí con `invoke-usermod --email <your email> --return-to-single-user` (consulta [Devolver el trabajo al modo de un solo usuario](#return-work-to-single-user-mode)). Después configura `multiuser: false` en `invokeai.yaml` o configura `INVOKEAI_MULTIUSER=false` en el entorno del contenedor. Reinicia con la misma configuración de red. Los navegadores que tenían InvokeAI abierto pueden necesitar una recarga forzada.
 
 :::caution[El modo de un solo usuario está obsoleto]
 El modo de un solo usuario se eliminará en una versión futura.
@@ -72,87 +72,55 @@ El modo de un solo usuario se eliminará en una versión futura.
 
 ### Actualizar desde el modo de un solo usuario
 
-¿Ya has actualizado, por ejemplo porque **Set up Invoke** muestra **Your earlier work is kept**? Consulta [Si ya has actualizado](#if-you-have-already-upgraded).
+Las versiones anteriores se ejecutaban en modo de un solo usuario de forma predeterminada. Actualizar sin ningún ajuste `multiuser` ahora activa el inicio de sesión, incluso en localhost. El administrador que crees en **Set up Invoke** recibe el [trabajo hecho en el modo de un solo usuario](#earlier-work-from-single-user-mode). Para volver más adelante al modo de un solo usuario, [devuélvelo](#return-work-to-single-user-mode) primero. Si quieres seguir trabajando sin cuentas, comprueba que el ajuste efectivo sea explícitamente `multiuser: false` y mantén el servidor [solo en local](#single-user-mode). Las versiones anteriores eliminaban `multiuser: false` de `invokeai.yaml` cuando lo reescribían, así que comprueba el archivo aunque lo hayas configurado antes. La versión actual conserva la línea.
 
-Las versiones anteriores se ejecutaban en modo de un solo usuario de forma predeterminada. Actualizar sin ningún ajuste `multiuser` ahora activa el inicio de sesión, incluso en localhost. Las cuentas nuevas, incluido el primer administrador, tienen sus propios proyectos, wildcards, plantillas de prompt privadas y fuentes privadas. Si quieres seguir trabajando sin cuentas, comprueba que el ajuste efectivo sea explícitamente `multiuser: false` y mantén el servidor [solo en local](#single-user-mode). Las versiones anteriores eliminaban `multiuser: false` de `invokeai.yaml` cuando lo reescribían, así que comprueba el archivo aunque lo hayas configurado antes. La versión actual conserva la línea.
-
-1. **Antes de cambiar, termina el trabajo en cola.** Deja de enviar trabajos y deja que los trabajos pendientes y en ejecución terminen en el modo de un solo usuario. En particular, **Prompts from File** comprueba la cuenta que envía el trabajo cuando se ejecuta el nodo. Los trabajos antiguos pertenecen a `system`, que no tiene rol de administrador en el modo multiusuario, así que ese nodo falla después del cambio.
-2. **Exporta el trabajo que quieras conservar.** Mientras sigues en el modo de un solo usuario, usa las instrucciones de exportación de la tabla siguiente.
-3. **Configura las cuentas en privado.** Sigue [Configurar el modo multiusuario](#set-up-multi-user-mode) para hacer la copia de seguridad, reiniciar y crear el administrador antes de permitir el acceso por red. Fuerza la recarga de las pestañas del navegador que hayan quedado abiertas durante el cambio. Actualiza los clientes de la API para que [inicien sesión y envíen un token](/configuration/multi-user-mode/api-guide/).
-4. **Importa como el propietario previsto.** Inicia sesión en la cuenta de destino y sigue las instrucciones de importación siguientes.
-
-| Datos | Antes de cambiar, en el modo de un solo usuario | Después de cambiar, en la cuenta de destino |
-| --- | --- | --- |
-| [Proyectos del Workbench](/users-guide/projects/introduction/#exporting-and-importing) | En **Launchpad → Projects**, elige **Export** en el menú de cada proyecto. Guarda el archivo `.invk` y comprueba si hay avisos de medios que faltan. | Selecciona el archivo en **Launchpad → Projects → Import…**. Revisa los avisos y comprueba los tableros, los medios y las referencias del proyecto. |
-| Fuentes privadas | **Include font files** está desactivado de forma predeterminada. Selecciónalo durante la exportación del proyecto si puedes redistribuir las fuentes que usan las capas de texto de ese proyecto. Conserva los archivos originales de las fuentes que dejes fuera, incluidas las que no use ningún proyecto exportado. | Importar el `.invk` instala de forma privada las fuentes incrustadas. Para otras fuentes, sube los archivos originales a **My fonts** con **Launchpad → Fonts → Add Fonts**. Comprueba las capas de texto que las usan. |
-| [Wildcards](/users-guide/image-generation/prompting-guide/#importing-and-exporting-wildcards) | En el panel del prompt, selecciona **Dynamic → Wildcards → Export** y guarda toda la colección como YAML o JSON. | Elige **Dynamic → Wildcards → Import → From files…**. |
-| [Plantillas de prompt privadas](/users-guide/image-generation/prompting-guide/#importing-and-exporting-templates) | En la barra de herramientas del prompt, elige **Templates → Export**. El CSV contiene el nombre, el prompt positivo y el prompt negativo de cada plantilla creada por el usuario. No incluye las miniaturas, así que conserva las imágenes de vista previa por separado. | Un administrador puede usar **Templates → Import** para crear copias que pertenezcan a ese administrador. Para un usuario normal, vuelve a crear las filas deseadas con **Templates → New template** con la sesión iniciada como ese usuario. Añade la imagen de vista previa en el editor de cada plantilla. |
-
-Cada importación de proyecto crea un ID de proyecto nuevo y copia los tableros archivados y sus medios. Los medios que faltan pueden dejar referencias rotas. El archivo incluye los workflows del proyecto y los medios referenciados. Deja fuera los workflows de la Library, los tableros de la Library no relacionados, los modelos, el historial de la cola, los intermedios temporales y las preferencias de la cuenta. Los archivos `.invk` antiguos de solo lienzo requieren el frontend heredado.
-
-El Workbench limita cada archivo a 2 GiB tanto empaquetado como desempaquetado, 20,000 entradas y 1,000 tableros. Si un proyecto supera un límite, [haz una copia de seguridad de la instalación original](#backups). Aún puedes abrir el proyecto original en una sesión local de un solo usuario siguiendo los [pasos siguientes](#if-you-have-already-upgraded).
+1. **Antes de cambiar, termina el trabajo en cola.** Deja de enviar trabajos y deja que los trabajos pendientes y en ejecución terminen en el modo de un solo usuario. Después del cambio, la cola sigue ejecutando trabajos incluso antes de que exista un administrador, y se ejecutan como `system`. **Prompts from File** comprueba la cuenta que envía el trabajo cuando se ejecuta el nodo, y `system` no tiene rol de administrador en el modo multiusuario, así que ese nodo falla en un trabajo así. Los trabajos que no han empezado cuando se crea el administrador pasan al administrador y se ejecutan como esa cuenta. Si un trabajo sigue en ejecución cuando creas el administrador, no se mueve nada: la cuenta se crea, el trabajo se queda con `system` y la página **Users** lo ofrece cuando el trabajo termina.
+2. **Configura las cuentas en privado.** Sigue [Configurar el modo multiusuario](#set-up-multi-user-mode) para hacer la copia de seguridad, reiniciar y crear el administrador antes de permitir el acceso por red. Fuerza la recarga de las pestañas del navegador que hayan quedado abiertas durante el cambio. Actualiza los clientes de la API para que [inicien sesión y envíen un token](/configuration/multi-user-mode/api-guide/).
+3. **Da copias a otros usuarios si hace falta.** Los proyectos, los wildcards y las plantillas de prompt privadas pertenecen a una sola cuenta. Para dar una copia a otro usuario, inicia sesión como el administrador, [exporta el proyecto](/users-guide/projects/introduction/#exporting-and-importing), [los wildcards](/users-guide/image-generation/prompting-guide/#importing-and-exporting-wildcards) o [las plantillas](/users-guide/image-generation/prompting-guide/#importing-and-exporting-templates), e impórtalos con la sesión iniciada como ese usuario.
 
 ### Si ya has actualizado
 
-Invoke ahora pide una cuenta. Los proyectos del Workbench, los wildcards, las plantillas de prompt privadas y las fuentes privadas subidas que creaste antes siguen en tu equipo, pero las cuentas no los muestran. Las plantillas de prompt compartidas y las fuentes compartidas siguen visibles. Tus tableros, imágenes y videos también se conservan, y los administradores pueden verlos.
+En una instalación que ya tiene un administrador, el trabajo hecho en el modo de un solo usuario se queda con la cuenta interna `system`. Esto ocurre cuando el administrador se creó antes de esta versión, con `invoke-useradd --admin` o mientras se ejecutaba un trabajo de `system`: faltan tus proyectos, wildcards, plantillas de prompt privadas y fuentes privadas, y los tableros aparecen bajo otro usuario. No se ha eliminado nada. Inicia sesión como administrador y abre **Launchpad → Users**. Encima de la lista de cuentas, un banner indica que hay trabajo anterior esperando. Selecciona **Transfer to me**, revisa la lista de lo que se moverá y confirma. El trabajo pasa al administrador que confirma, así que inicia sesión con la cuenta que debe ser su propietaria. Después de que un administrador inicie sesión, una notificación también señala el banner mientras haya trabajo por transferir, una vez por cuenta en cada navegador. Sin la interfaz web, ejecuta `invoke-usermod --email <administrator's email> --transfer-single-user-work`, que mueve el mismo trabajo con las mismas reglas e imprime lo que se movió. La interfaz heredada (`--web-legacy`) no tiene banner, así que allí usa ese comando o [los endpoints de trabajo del modo de un solo usuario](/configuration/multi-user-mode/api-guide/#single-user-work).
 
-- **No necesitas ese trabajo en tu cuenta:** crea la cuenta mientras solo tú puedas acceder a Invoke, como se describe en [Configurar el modo multiusuario](#set-up-multi-user-mode), o sigue usando la que creaste; no hay que hacer nada más.
-- **Quieres ese trabajo en tu cuenta:** sigue estos pasos. Desactivas el inicio de sesión durante un rato, exportas tu trabajo y después vuelves a activar el inicio de sesión y lo importas.
+Deja que terminen primero los trabajos en ejecución: mientras se ejecuta un trabajo de `system`, **Transfer to me** no mueve nada e indica que lo intentes de nuevo cuando termine. Un trabajo en ejecución lee y guarda como `system`, y fallaría si sus imágenes se movieran.
 
-Los pasos modifican `invokeai.yaml`, que está en tu [directorio raíz](/configuration/invokeai-yaml/#invokeai-root-directory). En una instalación con el Launcher, es la carpeta en la que instalaste Invoke.
+### Trabajo anterior del modo de un solo usuario
 
-<Steps>
+El trabajo creado en el modo de un solo usuario pertenece a la cuenta interna `system`, que no puede iniciar sesión. Cuando se crea el primer administrador en **Set up Invoke**, ese trabajo pasa a la nueva cuenta en el mismo paso: si el movimiento falla, no se crea ningún administrador y se puede volver a intentar la configuración. Si en ese momento se está ejecutando un trabajo de `system`, el administrador se crea y no se mueve nada. Un administrador creado con `invoke-useradd --admin` lo recibe solo con `--transfer-single-user-work`. En todos los casos, la página **Users** e `invoke-usermod --transfer-single-user-work` ofrecen el trabajo después. En una instalación que ya tiene un administrador, un administrador lo mueve a su propia cuenta con **Transfer to me** en la página **Users**, como se describe en [Si ya has actualizado](#if-you-have-already-upgraded). El registro del servidor indica cuántos elementos de cada tipo se movieron.
 
-1. **Cierra el acceso externo.** Desactiva cualquier proxy inverso, túnel o redirección de puertos que permita a otros acceder a Invoke.
+**Qué se mueve:** los proyectos y el espacio de trabajo de cada proyecto, los tableros, las imágenes y los videos, tus propios workflows, las plantillas de prompt y los prompts de sistema que creaste, los wildcards, las fuentes privadas subidas y los elementos de la cola: los trabajos que no han empezado y los trabajos terminados. Los ajustes guardados de la interfaz se mueven durante la configuración al nuevo administrador, que no tiene ajustes propios, incluso cuando un trabajo en ejecución retiene el resto. También se mueven con `--transfer-single-user-work`, conservando cualquier ajuste que el administrador ya tenga, y vuelven a `system` con `--return-to-single-user`. **Transfer to me** los deja con `system`: una pestaña abierta los reescribe.
 
-2. **Detén Invoke.** Si ya creaste una cuenta, deja de enviar trabajos y espera a que terminen los trabajos de esa cuenta.
+**Qué se queda con `system`:**
 
-3. **Haz una copia de seguridad de la instalación.** Consulta [Copias de seguridad](#backups).
+- El contenido que se incluye con InvokeAI y que ven todas las cuentas: las plantillas de prompt predeterminadas, los workflows predeterminados, los prompts de sistema predeterminados y las fuentes del directorio de fuentes. Las fuentes compartidas subidas no tienen propietario.
+- Los ajustes guardados de la interfaz, cuando un administrador existente selecciona **Transfer to me**. El administrador conserva los suyos.
+- Los archivos subidos a través de la API de archivos gestionados. Cada archivo registra su propietario en el disco, así que un workflow o un trabajo movido que use uno no puede leerlo. Ningún nodo integrado los usa.
+- Un wildcard cuyo nombre el administrador ya usa, y una fuente privada cuyo archivo el administrador ya tiene. Ninguna de las copias se modifica. Después de una transferencia, la confirmación indica cuántos de cada tipo se quedaron atrás. Para quedarte con un wildcard, cambia el nombre del tuyo y vuelve a seleccionar **Transfer to me**. Una fuente con el mismo archivo ya es tuya.
 
-4. **Permite el acceso solo desde este equipo.** Mantén activado el inicio de sesión. Configura el [acceso solo local](#verify-local-only-access) para el mismo directorio raíz y la misma base de datos.
+Puedes repetir **Transfer to me**: solo mueve lo que `system` haya recibido desde entonces.
 
-5. **Comprueba el acceso solo local.** Inicia Invoke y comprueba el listener como se describe en [Verificar el acceso solo local](#verify-local-only-access).
+### Devolver el trabajo al modo de un solo usuario
 
-6. **Detén Invoke.**
+El modo de un solo usuario se ejecuta como la cuenta interna `system` y solo muestra su trabajo. Antes de volver con `multiuser: false`, devuelve el trabajo de cada cuenta que quieras seguir usando:
 
-7. **Desactiva el inicio de sesión de momento.** En `invokeai.yaml`, cambia `multiuser: true` por `multiuser: false`. Si el archivo no tiene una línea `multiuser`, añade `multiuser: false`. Con Docker, puedes configurar en su lugar `INVOKEAI_MULTIUSER=false` en el entorno del contenedor. Vuelve a crear el contenedor (`./run.sh` o `docker compose up -d`) para aplicarlo; un simple reinicio conserva el entorno anterior. Mientras el inicio de sesión está desactivado, cualquiera que pueda acceder a Invoke tiene control total sobre él.
+1. Deja que terminen los trabajos en cola y en ejecución de esa cuenta, o cancélalos, y cierra sus pestañas del navegador. De lo contrario, un trabajo en cola se ejecutaría como `system`, que quizá no pueda leer un tablero que otra cuenta compartió con esta.
+2. Ejecuta `invoke-usermod --email <your email> --return-to-single-user`. Pide confirmación a menos que pases `--force`, y después imprime lo que se movió.
+3. Configura `multiuser: false` y reinicia, como se describe en [Modo de un solo usuario](#single-user-mode).
 
-8. **Inicia Invoke** con la misma configuración de red.
-
-9. **Fuerza la recarga del navegador** (`Ctrl+Shift+R`, o `Cmd+Shift+R` en un Mac). Invoke se abre sin pedirte que inicies sesión y muestra tu trabajo anterior.
-
-10. **Deja que termine el trabajo en cola.** No inicies trabajos nuevos. Abre la cola y espera hasta que no haya trabajos pendientes ni en ejecución.
-
-11. **Exporta tu trabajo.** Sigue la columna **Antes de cambiar, en el modo de un solo usuario** de la [tabla anterior](#upgrading-from-single-user-mode).
-
-12. **Detén Invoke.**
-
-13. **Vuelve a activar el inicio de sesión.** Si cambiaste `invokeai.yaml`, vuelve a cambiar la línea a `multiuser: true`. Si configuraste `INVOKEAI_MULTIUSER=false`, elimínala y vuelve a crear el contenedor.
-
-14. **Inicia Invoke** con el acceso todavía limitado a este equipo.
-
-15. **Inicia sesión.** Si aparece **Set up Invoke**, crea primero la cuenta de administrador, como en [Configurar el modo multiusuario](#set-up-multi-user-mode). Si Invoke se abre sin pedirte que inicies sesión, el inicio de sesión sigue desactivado: detente y repite el paso 13 antes de continuar.
-
-16. **Importa tu trabajo.** Sigue la columna **Después de cambiar, en la cuenta de destino** de la tabla.
-
-17. **Comprueba las importaciones.** Comprueba que tus proyectos, wildcards, plantillas de prompt y fuentes estén ahí. En cada proyecto, comprueba sus tableros, medios, referencias y capas de texto.
-
-18. **Restablece el acceso externo.** Solo ahora vuelve a activar tu proxy, túnel o redirección de puertos, o [activa el acceso por red](#set-up-multi-user-mode).
-
-</Steps>
+Se aplican las mismas reglas que en una transferencia, en la dirección contraria: se mueven los proyectos, los tableros, las imágenes y los videos, los workflows propios, las plantillas de prompt, los prompts de sistema, los wildcards, las fuentes privadas, los ajustes guardados de la interfaz y los elementos de la cola de la cuenta; no se mueve nada mientras tenga trabajos en cola o en ejecución; y un nombre de wildcard, un archivo de fuente privada o una clave de ajuste de la interfaz que `system` ya tenga se quedan con la cuenta y se notifican. La cuenta se conserva, y el trabajo de las demás cuentas no se mueve. Se puede devolver el trabajo de cualquier cuenta. Para dárselo de nuevo a un administrador, usa **Transfer to me**.
 
 ### Qué ocurre con los datos existentes
 
-Cambiar de modo conserva la propiedad. El trabajo creado en el modo de un solo usuario pertenece a la cuenta interna `system`, que no puede iniciar sesión. Crear el primer administrador no transfiere ese trabajo.
+Cambiar de modo conserva la propiedad, salvo que el primer administrador [recibe el trabajo del modo de un solo usuario](#earlier-work-from-single-user-mode), y `--return-to-single-user` [devuelve el trabajo de una cuenta](#return-work-to-single-user-mode) para volver atrás.
 
 | Datos | Un solo usuario → multiusuario | Multiusuario → un solo usuario |
 | --- | --- | --- |
-| Tableros, imágenes, videos | Los administradores pueden acceder a ellos. Otras cuentas pueden ver los medios de los tableros que pueden leer | Todos visibles para el administrador del modo de un solo usuario |
-| Proyectos | Los originales solo son visibles en el modo de un solo usuario. Cada destinatario puede importar una copia exportada | Solo se muestran los proyectos creados en el modo de un solo usuario |
-| Wildcards | Cada cuenta tiene su propia colección, incluidos los administradores. Importa el archivo exportado en la cuenta prevista | Solo se muestra la colección del modo de un solo usuario |
-| Plantillas de prompt privadas | Los originales quedan fuera de las listas de plantillas del Workbench de las cuentas nuevas. Importa o vuelve a crear copias como se describe arriba | Las plantillas creadas por el usuario aparecen en **Your templates** |
-| Fuentes privadas subidas | Los originales permanecen en la biblioteca de fuentes del modo de un solo usuario | Solo las subidas privadas del modo de un solo usuario aparecen en **My fonts** |
-| Workflows de la Library | Públicos de forma predeterminada, propiedad de `system`. Los usuarios pueden abrir, duplicar o descargar los workflows públicos desde **Shared with me** | Todos visibles |
+| Tableros, imágenes, videos | Pasan al primer administrador. Otras cuentas pueden ver los medios de los tableros que pueden leer | Todos visibles para el administrador del modo de un solo usuario |
+| Proyectos | Pasan al primer administrador. Para dar una copia a otros, expórtalo e impórtalo | Solo se muestran los proyectos de `system`: devuelve primero los proyectos de la cuenta |
+| Wildcards | Pasan al primer administrador. Cada cuenta tiene su propia colección | Solo se muestra la colección de `system`: devuelve primero los wildcards de la cuenta |
+| Plantillas de prompt privadas | Pasan al primer administrador | Las plantillas de `system` aparecen en **Your templates**: devuelve primero las plantillas de la cuenta |
+| Fuentes privadas subidas | Pasan al primer administrador | Solo las subidas privadas de `system` aparecen en **My fonts**: devuelve primero las fuentes de la cuenta |
+| Workflows de la Library | Pasan al primer administrador y conservan su uso compartido. Los usuarios pueden abrir, duplicar o descargar los workflows públicos desde **Shared with me** | Todos visibles |
 | Cuentas | Las cuentas existentes conservan su trabajo | Se conservan para la próxima vez que se vuelva al modo multiusuario |
 
 ### Actualizar desde v6
@@ -188,14 +156,16 @@ Cuatro comandos gestionan las cuentas desde un terminal. Ejecútalos en el entor
 
 | Comando | Qué hace | Ejemplo |
 | --- | --- | --- |
-| `invoke-useradd` | Añade un usuario. `--admin` lo convierte en administrador | `invoke-useradd --email ana@example.com --name "Ana" --password "Sunrise2026"` |
-| `invoke-usermod` | Cambia el nombre visible, la contraseña o el rol (`--admin`, `--no-admin`) | `invoke-usermod --email ana@example.com --password "NewPassword7"` |
+| `invoke-useradd` | Añade un usuario. `--admin` lo convierte en administrador; si además se usa `--transfer-single-user-work`, el nuevo administrador también recibe el [trabajo del modo de un solo usuario](#earlier-work-from-single-user-mode) | `invoke-useradd --email ana@example.com --name "Ana" --password "Sunrise2026"` |
+| `invoke-usermod` | Cambia el nombre visible, la contraseña o el rol (`--admin`, `--no-admin`). Por sí solo, `--transfer-single-user-work` da a un administrador el trabajo del modo de un solo usuario, y `--return-to-single-user` [devuelve el trabajo de una cuenta](#return-work-to-single-user-mode) a ese modo | `invoke-usermod --email ana@example.com --password "NewPassword7"` |
 | `invoke-userdel` | Elimina un usuario. Pide confirmación a menos que pases `--force` | `invoke-userdel --email ana@example.com` |
 | `invoke-userlist` | Enumera todas las cuentas. `--json` imprime JSON | `invoke-userlist` |
 
 - **Preguntas.** `invoke-useradd` pregunta todo a menos que pases `--email` o `--password`, y entonces necesita ambos. `invoke-usermod` e `invoke-userdel` preguntan todo a menos que pases `--email`; sin él, otras opciones como `--name` se ignoran. `invoke-userlist` nunca pregunta.
 - Las contraseñas establecidas aquí siempre deben tener al menos 8 caracteres con una mayúscula, una minúscula y un dígito, diga lo que diga `strict_password_checking`.
 - Los comandos no pueden cambiar un correo electrónico ni desactivar una cuenta. Usa la interfaz web para desactivarla.
+- Si `invoke-useradd --transfer-single-user-work` no puede transferir el trabajo, por ejemplo mientras se ejecuta un trabajo del modo de un solo usuario, crea igualmente la cuenta, lo indica y termina con un error. Transfiere el trabajo más tarde con `invoke-usermod --transfer-single-user-work` o desde la página **Users**.
+- `invoke-useradd` en modo interactivo pregunta si un nuevo administrador debe recibir el trabajo del modo de un solo usuario.
 - Todos los comandos aceptan `--root <path>`. Sin él, la raíz es `$INVOKEAI_ROOT`, después la carpeta superior del entorno virtual activo y después `~/invokeai`.
 
 <details>
@@ -203,6 +173,7 @@ Cuatro comandos gestionan las cuentas desde un terminal. Ejecútalos en el entor
 
 ```text
 usage: invoke-useradd [-h] [--root ROOT] [--email EMAIL] [--password PASSWORD] [--name NAME] [--admin]
+                      [--transfer-single-user-work]
 
 Add a user to the InvokeAI database
 
@@ -217,13 +188,16 @@ options:
                         User password
   --name NAME, -n NAME  User display name (optional)
   --admin, -a           Make user an administrator
+  --transfer-single-user-work
+                        With --admin: also give the new administrator the work made in single-user mode
 
 If no arguments are provided, the script will run in interactive mode.
 ```
 
 ```text
 usage: invoke-usermod [-h] [--root ROOT] [--email EMAIL] [--name NAME] [--password PASSWORD]
-                      [--admin | --no-admin]
+                      [--admin | --no-admin] [--transfer-single-user-work | --return-to-single-user]
+                      [--force]
 
 Modify a user in the InvokeAI database
 
@@ -239,6 +213,12 @@ options:
                         New password
   --admin, -a           Grant administrator privileges
   --no-admin            Remove administrator privileges
+  --transfer-single-user-work
+                        Give this administrator the work made in single-user mode (as Transfer to me on the
+                        Users page)
+  --return-to-single-user
+                        Move this account's work to single-user mode; run it before setting multiuser: false
+  --force, -f           With --return-to-single-user: do not ask first
 
 If no arguments are provided, the script will run in interactive mode.
 ```
@@ -282,7 +262,7 @@ Examples:
   </TabItem>
 </Tabs>
 
-Hay dos cuentas protegidas en todas partes: no puedes eliminar, desactivar ni degradar al **último administrador activo** (asciende antes a otra persona), y no puedes eliminar, desactivar, ascender ni establecer una contraseña para la cuenta interna `system`, que es propietaria de todo lo creado en el modo de un solo usuario.
+Hay dos cuentas protegidas en todas partes: no puedes eliminar, desactivar ni degradar al **último administrador activo** (asciende antes a otra persona), y no puedes eliminar, desactivar, ascender ni establecer una contraseña para la cuenta interna `system`, que es propietaria de lo creado en el modo de un solo usuario hasta que un administrador [lo recibe](#earlier-work-from-single-user-mode), y conserva las plantillas, los workflows y los prompts de sistema incluidos.
 
 ### Eliminar un usuario
 
@@ -473,7 +453,7 @@ Para restaurar una **copia de seguridad manual**, detén InvokeAI y mantén dete
 | "User account is disabled" | Vuelve a activar el interruptor **Active** del usuario en **Users**. |
 | Se ha perdido la contraseña del único administrador | `invoke-usermod --email <admin-email> --password <new>`. Funciona con el servidor detenido o en ejecución. |
 | "Cannot remove the last administrator" | Asciende antes a otra cuenta. |
-| "The system user cannot be deleted, deactivated, promoted to administrator, or given a password" | `system` es propietaria del contenido creado en el modo de un solo usuario. Déjala como está. |
+| "The system user cannot be deleted, deactivated, promoted to administrator, or given a password" | `system` es propietaria del contenido incluido y de todo lo del modo de un solo usuario que aún no se haya transferido. Déjala como está. Para mover su trabajo a tu cuenta, consulta [Trabajo anterior del modo de un solo usuario](#earlier-work-from-single-user-mode). |
 | **Set up Invoke** vuelve a aparecer | El servidor no encontró ningún administrador activo en su base de datos. Comprueba que usa la misma raíz y la misma base de datos que antes (`--root`, `INVOKEAI_ROOT`, `db_dir`, `db_url`). |
 | Otros equipos no pueden conectarse | Confirma el inicio de sesión del administrador en local y después comprueba el listener, la asignación de puertos o el proxy de la ruta de red prevista. Consulta [Configurar el modo multiusuario](#set-up-multi-user-mode). Después de actualizar una configuración de Docker Compose, consulta [Ejecutar el contenedor](/configuration/docker/#run-the-container). |
 | "Database is locked" | InvokeAI ya usa el registro de escritura anticipada y espera 5 segundos para obtener un bloqueo. Otro programa está reteniendo la base de datos: un shell `sqlite3` abierto, una herramienta de copia de seguridad o de sincronización. Encuéntralo con `fuser databases/invokeai.db` en Linux. Mantén la base de datos en un disco local: el registro de escritura anticipada puede no activarse en sistemas de archivos de red. |

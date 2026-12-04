@@ -668,9 +668,11 @@ GET /api/v2/models/i/{key}             # Get model details (all users)
 और जब भी multiuser mode disabled हो, यह `null` रहता है ताकि कोई public server किसी administrator का
 address उजागर न करे।
 
-`has_single_user_work` सिर्फ़ तब `true` होता है जब `setup_required` `true` हो और internal `system` account के पास कोई
-Workbench project, wildcard, private prompt template या private अपलोड किया गया font हो। तब सेटअप screen
-**Your earlier work is kept** notice दिखाती है।
+`has_single_user_work` सिर्फ़ तब `true` होता है जब `setup_required` `true` हो और internal `system` account के पास ऐसा
+काम हो जो सेटअप पर बनाए गए administrator को मिलता है (देखें
+[Single-user mode का पिछला काम](/configuration/multi-user-mode/admin-guide/#earlier-work-from-single-user-mode))।
+तब सेटअप screen **Your earlier work comes with you** notice दिखाती है। सेटअप पूरा होने के बाद, administrators इसकी
+जगह [single-user work endpoints](#single-user-work) इस्तेमाल करते हैं।
 :::
 
 
@@ -678,7 +680,9 @@ Workbench project, wildcard, private prompt template या private अपलो
 
 **Endpoint:** `POST /api/v1/auth/setup`
 
-**विवरण:** Initial administrator account बनाएँ (सिर्फ़ तब काम करता है जब कोई admin मौजूद न हो)
+**विवरण:** Initial administrator account बनाएँ (सिर्फ़ तब काम करता है जब कोई admin मौजूद न हो)। नए administrator को
+उसी transaction में single-user mode का काम मिलता है। जब single-user mode का कोई job चल रहा हो, तो सिर्फ़ सहेजी गई
+interface state जाती है; बाकी [transfer](#single-user-work) का इंतज़ार करता है।
 
 **Request:**
 
@@ -763,6 +767,63 @@ Authorization: Bearer <admin_token>
   }
 ]
 ```
+
+#### Single-User काम
+
+**Endpoint:** `GET /api/v1/auth/single-user-work`
+
+**विवरण:** Transfer से internal `system` account से call करने वाले administrator के पास, प्रकार के अनुसार, क्या जाएगा।
+जिन rows की key administrator पहले से इस्तेमाल करता है, वे गिनी नहीं जातीं, क्योंकि transfer उन्हें वहीं छोड़ देता है।
+
+**Response:**
+
+```json
+{
+  "projects": 2,
+  "project_workspaces": 2,
+  "boards": 3,
+  "images": 120,
+  "videos": 0,
+  "workflows": 1,
+  "style_presets": 0,
+  "system_prompts": 0,
+  "wildcards": 3,
+  "fonts": 0,
+  "queue_items": 15
+}
+```
+
+**Endpoint:** `POST /api/v1/auth/single-user-work/transfer`
+
+**विवरण:** वह काम call करने वाले administrator के पास ले जाएँ। `invoke-usermod --email <email> --return-to-single-user`
+single-user mode पर बदलने से पहले किसी account का काम वापस `system` के पास ले जाता है। दोहराने पर सिर्फ़ वही जाता है जो
+`system` को उसके बाद मिला। Response बताता है कि ऊपर वाले रूप में क्या गया, और क्या `system` के पास रहा क्योंकि
+administrator उसकी key पहले से इस्तेमाल करता है: कोई wildcard नाम या किसी private font की फ़ाइल। सहेजी गई interface state
+`system` के पास रहती है।
+
+```json
+{
+  "moved": {
+    "projects": 2,
+    "project_workspaces": 2,
+    "boards": 3,
+    "images": 120,
+    "videos": 0,
+    "workflows": 1,
+    "style_presets": 0,
+    "system_prompts": 0,
+    "wildcards": 3,
+    "fonts": 0,
+    "queue_items": 15
+  },
+  "skipped": { "wildcards": 1, "fonts": 0 }
+}
+```
+
+दोनों endpoints को administrator का token चाहिए: बिना valid token वाली request को `401` मिलता है, और जो account
+administrator नहीं है उसे `403` मिलता है। सिर्फ़ multiuser mode tokens जारी करता है; server को single-user mode पर
+बदलने से पहले जारी किए गए token को `403` मिलता है। जब `system` का कोई job चल रहा हो (job पूरा होने पर फिर से कोशिश करें)
+या अगर administrator ने इस बीच कोई conflicting row बदली हो, तो transfer `409` लौटाता है और कुछ नहीं ले जाता।
 
 #### User बनाएँ
 

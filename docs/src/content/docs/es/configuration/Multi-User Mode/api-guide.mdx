@@ -668,9 +668,11 @@ se requiere mientras no exista ningún administrador activo, así que no hay nin
 y siempre que el modo multiusuario esté desactivado, se mantiene en `null` para que un servidor público no revele la dirección
 de un administrador.
 
-`has_single_user_work` es `true` solo mientras `setup_required` es `true` y la cuenta interna `system` es propietaria de un
-proyecto de Workbench, un wildcard, una plantilla de prompt privada o una fuente privada subida. Entonces la pantalla de configuración muestra el
-aviso **Your earlier work is kept**.
+`has_single_user_work` es `true` solo mientras `setup_required` es `true` y la cuenta interna `system` es propietaria de trabajo
+que recibe el administrador creado durante la configuración (consulta
+[Trabajo anterior del modo de un solo usuario](/configuration/multi-user-mode/admin-guide/#earlier-work-from-single-user-mode)).
+Entonces la pantalla de configuración muestra el aviso **Your earlier work comes with you**. Una vez terminada la configuración, los administradores usan
+[los endpoints de trabajo del modo de un solo usuario](#single-user-work) en su lugar.
 :::
 
 
@@ -678,7 +680,9 @@ aviso **Your earlier work is kept**.
 
 **Endpoint:** `POST /api/v1/auth/setup`
 
-**Descripción:** crea la cuenta inicial de administrador (solo funciona si no existe ningún administrador)
+**Descripción:** crea la cuenta inicial de administrador (solo funciona si no existe ningún administrador). El nuevo administrador recibe
+el trabajo del modo de un solo usuario en la misma transacción. Mientras se ejecuta un trabajo del modo de un solo usuario, solo se mueve el estado
+guardado de la interfaz; el resto espera a la [transferencia](#single-user-work).
 
 **Solicitud:**
 
@@ -763,6 +767,62 @@ Authorization: Bearer <admin_token>
   }
 ]
 ```
+
+#### Trabajo del modo de un solo usuario
+
+**Endpoint:** `GET /api/v1/auth/single-user-work`
+
+**Descripción:** lo que una transferencia movería de la cuenta interna `system` al administrador que hace la llamada, por tipo.
+No se cuentan las filas cuya clave el administrador ya usa, ya que una transferencia las deja en su sitio.
+
+**Respuesta:**
+
+```json
+{
+  "projects": 2,
+  "project_workspaces": 2,
+  "boards": 3,
+  "images": 120,
+  "videos": 0,
+  "workflows": 1,
+  "style_presets": 0,
+  "system_prompts": 0,
+  "wildcards": 3,
+  "fonts": 0,
+  "queue_items": 15
+}
+```
+
+**Endpoint:** `POST /api/v1/auth/single-user-work/transfer`
+
+**Descripción:** mueve ese trabajo al administrador que hace la llamada. `invoke-usermod --email <email> --return-to-single-user`
+devuelve el trabajo de una cuenta a `system` antes de cambiar al modo de un solo usuario. Una repetición solo mueve lo que `system` haya recibido desde entonces.
+La respuesta indica lo que se movió, con la forma anterior, y lo que se quedó con `system` porque el administrador ya usa
+su clave: un nombre de wildcard o el archivo de una fuente privada. El estado guardado de la interfaz se queda con `system`.
+
+```json
+{
+  "moved": {
+    "projects": 2,
+    "project_workspaces": 2,
+    "boards": 3,
+    "images": 120,
+    "videos": 0,
+    "workflows": 1,
+    "style_presets": 0,
+    "system_prompts": 0,
+    "wildcards": 3,
+    "fonts": 0,
+    "queue_items": 15
+  },
+  "skipped": { "wildcards": 1, "fonts": 0 }
+}
+```
+
+Ambos endpoints necesitan el token de un administrador: una solicitud sin un token válido recibe `401`, y una cuenta que no es
+administradora recibe `403`. Solo el modo multiusuario emite tokens; un token emitido antes de que el servidor cambiara al
+modo de un solo usuario recibe `403`. La transferencia responde `409`, y no mueve nada, mientras se ejecuta un trabajo de `system` (vuelve
+a intentarlo cuando termine) o si el administrador modificó mientras tanto una fila en conflicto.
 
 #### Crear un usuario
 

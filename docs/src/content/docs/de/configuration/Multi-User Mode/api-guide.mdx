@@ -668,9 +668,11 @@ nur erforderlich, solange kein aktiver Administrator existiert; es gibt also kei
 und immer dann, wenn der Mehrbenutzermodus deaktiviert ist, bleibt es `null`, damit ein öffentlicher Server die Adresse eines Administrators
 nicht preisgibt.
 
-`has_single_user_work` ist nur dann `true`, wenn `setup_required` den Wert `true` hat und das interne Konto `system` ein
-Workbench-Projekt, eine Wildcard, eine private Prompt-Vorlage oder eine private hochgeladene Schriftart besitzt. Der Einrichtungsbildschirm zeigt dann den
-Hinweis **Your earlier work is kept** an.
+`has_single_user_work` ist nur dann `true`, wenn `setup_required` den Wert `true` hat und das interne Konto `system` Arbeit
+besitzt, die der bei der Einrichtung angelegte Administrator erhält (siehe
+[Frühere Arbeit aus dem Einzelbenutzermodus](/configuration/multi-user-mode/admin-guide/#earlier-work-from-single-user-mode)).
+Der Einrichtungsbildschirm zeigt dann den Hinweis **Your earlier work comes with you** an. Nach abgeschlossener Einrichtung verwenden
+Administratoren stattdessen [die Endpunkte für Einzelbenutzer-Arbeit](#single-user-work).
 :::
 
 
@@ -678,7 +680,9 @@ Hinweis **Your earlier work is kept** an.
 
 **Endpunkt:** `POST /api/v1/auth/setup`
 
-**Beschreibung:** Erstellt das erste Administratorkonto (funktioniert nur, wenn noch kein Administrator existiert)
+**Beschreibung:** Erstellt das erste Administratorkonto (funktioniert nur, wenn noch kein Administrator existiert). Der neue Administrator
+erhält die Arbeit des Einzelbenutzermodus in derselben Transaktion. Während ein Job des Einzelbenutzermodus läuft, wird nur der gespeicherte
+Oberflächenzustand verschoben; der Rest wartet auf die [Übertragung](#single-user-work).
 
 **Anfrage:**
 
@@ -763,6 +767,62 @@ Authorization: Bearer <admin_token>
   }
 ]
 ```
+
+#### Einzelbenutzer-Arbeit
+
+**Endpunkt:** `GET /api/v1/auth/single-user-work`
+
+**Beschreibung:** Was eine Übertragung vom internen Konto `system` an den aufrufenden Administrator verschieben würde, nach Art.
+Zeilen, deren Schlüssel der Administrator bereits verwendet, werden nicht gezählt, da eine Übertragung sie an ihrem Platz belässt.
+
+**Antwort:**
+
+```json
+{
+  "projects": 2,
+  "project_workspaces": 2,
+  "boards": 3,
+  "images": 120,
+  "videos": 0,
+  "workflows": 1,
+  "style_presets": 0,
+  "system_prompts": 0,
+  "wildcards": 3,
+  "fonts": 0,
+  "queue_items": 15
+}
+```
+
+**Endpunkt:** `POST /api/v1/auth/single-user-work/transfer`
+
+**Beschreibung:** Verschiebt diese Arbeit zum aufrufenden Administrator. `invoke-usermod --email <email> --return-to-single-user`
+verschiebt die Arbeit eines Kontos vor einem Wechsel in den Einzelbenutzermodus zurück an `system`. Eine Wiederholung verschiebt nur, was `system`
+seitdem erhalten hat. Die Antwort nennt, was verschoben wurde, in der obigen Form, und was bei `system` geblieben ist, weil der Administrator
+dessen Schlüssel bereits verwendet: einen Wildcard-Namen oder die Datei einer privaten Schriftart. Der gespeicherte Oberflächenzustand bleibt bei `system`.
+
+```json
+{
+  "moved": {
+    "projects": 2,
+    "project_workspaces": 2,
+    "boards": 3,
+    "images": 120,
+    "videos": 0,
+    "workflows": 1,
+    "style_presets": 0,
+    "system_prompts": 0,
+    "wildcards": 3,
+    "fonts": 0,
+    "queue_items": 15
+  },
+  "skipped": { "wildcards": 1, "fonts": 0 }
+}
+```
+
+Beide Endpunkte benötigen das Token eines Administrators: Eine Anfrage ohne gültiges Token erhält `401`, und ein Konto, das kein
+Administrator ist, erhält `403`. Nur der Mehrbenutzermodus stellt Tokens aus; ein Token, das ausgestellt wurde, bevor der Server in den
+Einzelbenutzermodus umgeschaltet wurde, erhält `403`. Die Übertragung antwortet mit `409` und verschiebt nichts, während ein Job von `system`
+läuft (versuchen Sie es erneut, wenn er fertig ist) oder wenn der Administrator zwischenzeitlich eine kollidierende Zeile geändert hat.
 
 #### Benutzer erstellen
 
