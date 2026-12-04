@@ -29,6 +29,8 @@ import { Button, JsonPreview, Scrollable, Tabs } from '@platform/ui';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { RecentNodeImages } from './RecentNodeImages';
+
 type InspectorTab = 'details' | 'outputs' | 'data' | 'template';
 
 const getInspectorTab = (values: Record<string, unknown>): InspectorTab =>
@@ -247,7 +249,12 @@ const InspectorBody = ({ node, tab }: { node: WorkflowNode; tab: InspectorTab })
     case 'details':
       return <DetailsTab node={node} template={template} />;
     case 'outputs':
-      return <OutputsTab nodeId={node.id} template={template} />;
+      return (
+        <Stack gap="3">
+          <RecentNodeImages nodeId={node.id} />
+          <OutputsTab nodeId={node.id} template={template} />
+        </Stack>
+      );
     case 'data':
       return <JsonBlock label={t('widgets.workflow.nodeData')} value={node.data} />;
     case 'template':

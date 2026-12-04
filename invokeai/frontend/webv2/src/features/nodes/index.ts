@@ -19,4 +19,5 @@ export {
   type NodeExecutionState,
   type NodeExecutionStatus,
 } from './data/nodeExecutionStore';
+export { nodeImageHistory } from './data/nodeImageHistory';
 export { NodesPage } from './ui/NodesPage';

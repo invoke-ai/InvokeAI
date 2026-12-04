@@ -8,6 +8,8 @@ import { getFirstOutputImageName } from '@platform/core/outputImages';
 import { registerAccountOwnedResource } from '@platform/state/accountLifecycle';
 import { createExternalStore, createKeyedTransientStore } from '@platform/state/externalStore';
 
+import { recordNodeImage } from './nodeImageHistory';
+
 /** Transient execution state outside the workbench reducer; per-source-node subscriptions isolate frequent renders. */
 
 export type NodeExecutionStatus = 'running' | 'completed' | 'failed';
@@ -63,6 +65,7 @@ export const nodeExecutionStore = {
   },
   completed(event: NodeInvocationCompleteEvent): void {
     const imageName = getFirstOutputImageName(event.result);
+    recordNodeImage(originStore.getSnapshot().origin, event, imageName);
 
     stateByNodeId.set(event.invocation_source_id, {
       error: null,
