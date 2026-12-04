@@ -139,7 +139,7 @@ describe('utility graph coverage', () => {
       ] as BackendGraphContract[],
       resample: await resampleGraphs(),
     };
-    const recorder = createGraphContractRecorder({ keepObject: (_field, value) => isBuilderMadeObject(value) });
+    const recorder = createGraphContractRecorder({ keepObject: isBuilderMadeObject });
     const byBase: Record<string, { nodeTypes: string[] }> = {};
 
     for (const [operation, graphs] of Object.entries(operations)) {

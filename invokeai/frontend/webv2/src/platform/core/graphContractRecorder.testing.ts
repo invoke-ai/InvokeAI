@@ -17,7 +17,7 @@ interface RecorderOptions {
    * default: most object values are model identifiers and images from the fixtures, which would churn the snapshot
    * and say nothing about the contract. Opt in for builders that construct their own structured values.
    */
-  keepObject?: (field: string, value: object) => boolean;
+  keepObject?: (value: object) => boolean;
 }
 
 export const createGraphContractRecorder = ({ keepObject }: RecorderOptions = {}) => {
@@ -42,7 +42,7 @@ export const createGraphContractRecorder = ({ keepObject }: RecorderOptions = {}
           literals.set(field, values);
 
           // Objects are model identifiers and images from the fixtures unless the caller opts a value in.
-          if (value === null || typeof value !== 'object' || keepObject?.(field, value)) {
+          if (value === null || typeof value !== 'object' || keepObject?.(value)) {
             values.set(JSON.stringify(value), value);
           }
         }
