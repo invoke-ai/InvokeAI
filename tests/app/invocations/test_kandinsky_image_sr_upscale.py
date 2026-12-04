@@ -1,0 +1,131 @@
+"""The Kandinsky ImageSR node: what it refuses before it puts a model on the device, and what it reserves there."""
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+import torch
+from PIL import Image
+
+from invokeai.app.invocations.fields import ImageField
+from invokeai.app.invocations.kandinsky_image_sr.kandinsky_image_sr_upscale import (
+    KandinskyImageSRUpscaleInvocation,
+    _transformer_phase,
+)
+from invokeai.app.invocations.model import ModelIdentifierField, VAEField
+from invokeai.backend.kandinsky_image_sr.working_memory import KANDINSKY_IMAGE_SR_TRANSFORMER_SPEC
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
+from invokeai.backend.quantization.dequantizing_linear import peak_dequant_transient_bytes
+from invokeai.backend.util.attention import SDPA_MATH_BYTES_PER_SCORE_ELEMENT
+from invokeai.backend.util.calc_tensor_size import largest_module_bytes
+from invokeai.backend.working_memory.coefficients import shipped_coefficients
+from invokeai.backend.working_memory.estimate import WorkingMemoryEstimate
+from invokeai.backend.working_memory.platform import Platform
+from tests.backend.kandinsky_image_sr.checkpoint_fixtures import load_transformer, write_gguf
+
+
+def identifier(name: str, model_type: ModelType) -> ModelIdentifierField:
+    return ModelIdentifierField(key=name, hash="blake3:x", name=name, base=BaseModelType.Any, type=model_type)
+
+
+def node(**fields) -> KandinskyImageSRUpscaleInvocation:
+    return KandinskyImageSRUpscaleInvocation(
+        id="upscale",
+        image=ImageField(image_name="input.png"),
+        model=identifier("Kandinsky ImageSR 2.0 (GGUF Q8_0)", ModelType.KandinskyImageSR),
+        **fields,
+    )
+
+
+def context(image_size: tuple[int, int], model_format: ModelFormat) -> MagicMock:
+    ctx = MagicMock()
+    ctx.images.get_pil.return_value = Image.new("RGB", image_size)
+    ctx.models.get_config.return_value = SimpleNamespace(format=model_format)
+    return ctx
+
+
+@pytest.mark.parametrize(
+    ("size", "factor", "message"),
+    [
+        ((2400, 2400), 4, "A 9600x9600 result is larger than"),
+        # A thin strip is padded to one 1024px tile per side: 100 tiles' canvas for a 100,000 px result.
+        ((100_000, 1), 1, "needs a 100000x1024 canvas, which is larger than .* Use a smaller input\\.$"),
+        ((50_000, 1), 2, "needs a 100000x1024 canvas, .* Use a lower upscale factor or a smaller input\\.$"),
+    ],
+)
+def test_a_canvas_too_large_to_open_again_is_refused_before_any_model_loads(
+    size: tuple[int, int], factor: int, message: str
+) -> None:
+    ctx = context(size, ModelFormat.Diffusers)
+    with pytest.raises(ValueError, match=message):
+        node(upscale_factor=factor).invoke(ctx)
+    ctx.models.load.assert_not_called()
+
+
+def test_the_canvas_stays_bounded_when_pils_own_check_is_turned_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", None)
+    ctx = context((100_000, 1), ModelFormat.Diffusers)
+    with pytest.raises(ValueError, match="larger than the 89,478,485 pixels"):
+        node(upscale_factor=1).invoke(ctx)
+    ctx.models.load.assert_not_called()
+
+
+def test_a_transformer_only_model_without_a_vae_is_refused_before_any_model_loads() -> None:
+    ctx = context((64, 64), ModelFormat.GGUFQuantized)
+    with pytest.raises(ValueError, match="Connect a FLUX.1 VAE"):
+        node().invoke(ctx)
+    ctx.models.load.assert_not_called()
+
+
+def test_a_vae_of_another_latent_space_is_refused_before_the_transformer_loads() -> None:
+    sd3_vae = SimpleNamespace(config={"latent_channels": 16, "scaling_factor": 1.5305, "shift_factor": 0.0609})
+    ctx = context((64, 64), ModelFormat.GGUFQuantized)
+    ctx.models.load.side_effect = [SimpleNamespace(model=sd3_vae)]
+    with pytest.raises(ValueError, match="^SD3 VAE is not a FLUX.1 VAE"):
+        node(vae=VAEField(vae=identifier("SD3 VAE", ModelType.VAE))).invoke(ctx)
+    assert ctx.models.load.call_count == 1
+
+
+@contextmanager
+def _sdpa_materializes(materializes: bool) -> Iterator[None]:
+    """Answer torch's SDPA question for a non-HIP build, so the reservation does not depend on the runner."""
+    with (
+        patch("torch.version.hip", None),
+        patch("invokeai.backend.util.attention._IS_ROCM", False),
+        patch("invokeai.backend.util.attention._torch_sdpa_materializes_score_matrix", return_value=materializes),
+    ):
+        yield
+
+
+@pytest.mark.parametrize("materializes", [False, True])
+def test_the_transformer_reserves_its_forward_the_streamed_layer_the_dequantized_weight_and_any_score_matrix(
+    tmp_path: Path, materializes: bool
+) -> None:
+    path = tmp_path / "tiny.gguf"
+    write_gguf(path)
+    transformer = load_transformer(path)
+    requested: dict[str, WorkingMemoryEstimate] = {}
+
+    @contextmanager
+    def model_on_device(**kwargs: WorkingMemoryEstimate) -> Iterator[tuple[None, torch.nn.Module]]:
+        requested.update(kwargs)
+        yield None, transformer
+
+    # Any CUDA device object: the probe is patched, so nothing is allocated on it.
+    loaded = SimpleNamespace(model=transformer, compute_device=torch.device("cuda"), model_on_device=model_on_device)
+    with _sdpa_materializes(materializes), _transformer_phase(loaded, 0.1):
+        pass
+
+    # The tiny config: 64 wide in heads of 16 + 8 + 8 = 32, so 2 heads; a 4x4 latent in 2x2 patches, so 4 tokens.
+    tokens = 4
+    per_token = shipped_coefficients(KANDINSKY_IMAGE_SR_TRANSFORMER_SPEC, Platform("cudnn", "native", "linux")).values[
+        "k_token"
+    ]
+    dequantized = peak_dequant_transient_bytes(transformer, torch.bfloat16)
+    assert dequantized > 0
+    score_matrix = 2 * tokens * tokens * SDPA_MATH_BYTES_PER_SCORE_ELEMENT if materializes else 0
+    expected = int(per_token * tokens) + largest_module_bytes(transformer) + dequantized + score_matrix
+    assert requested["working_memory"].reservation_bytes == expected
