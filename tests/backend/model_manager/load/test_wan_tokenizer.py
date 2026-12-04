@@ -240,10 +240,16 @@ def test_wan_t5_tokenizer_admission_precedes_parsing(
     tokenizer_bytes = 37
     (model_path / tokenizer_name).write_bytes(bytes(tokenizer_bytes))
     metadata_bytes = 11 if tokenizer_name == "tokenizer.json" else 0
+    chat_template_bytes = 0
     if metadata_bytes:
         (model_path / "tokenizer_config.json").write_bytes(bytes(metadata_bytes))
         (model_path / "spiece.model").write_bytes(bytes(1024))
         (model_path / "tokenizer.json.gz").write_bytes(bytes(19))
+        (model_path / "vocab.json").write_bytes(bytes(4096))
+        (model_path / "merges.txt").write_bytes(bytes(4096))
+        (model_path / "tekken.json").write_bytes(bytes(4096))
+        chat_template_bytes = 17
+        (model_path / "chat_template.jinja").write_bytes(bytes(chat_template_bytes))
     elif tokenizer_name == "spiece.model":
         (model_path / "tokenizer.json.gz").write_bytes(bytes(19))
     config = SimpleNamespace(
@@ -264,7 +270,170 @@ def test_wan_t5_tokenizer_admission_precedes_parsing(
     loader._get_cache_key = lambda *_args: "wan-tokenizer"
     parser = MagicMock(return_value=object())
     monkeypatch.setattr(loader, "_load_model", parser)
-    expected_size = tokenizer_bytes + metadata_bytes
+    expected_size = tokenizer_bytes + metadata_bytes + (chat_template_bytes if metadata_bytes else 0)
+    expected_host_bytes = expected_size + TOKENIZER_RUNTIME_OVERHEAD_BYTES
+    assert loader.get_size_fs(config, model_path, SubModelType.Tokenizer) == expected_size
+    assert loader._get_host_bytes_needed(config, model_path, SubModelType.Tokenizer) == expected_host_bytes
+    host_headroom = expected_host_bytes if fits else expected_host_bytes - 1
+
+    cache = SimpleNamespace(
+        get_with_first_use_claim=MagicMock(
+            side_effect=[IndexError, IndexError, (object(), None)] if fits else [IndexError, IndexError]
+        ),
+        shared_cpu_weights=None,
+        execution_device=torch.device("cpu"),
+        host_admission_applies=lambda: True,
+        make_room=lambda _size, *, host_bytes_needed: SimpleNamespace(
+            ram_headroom_satisfied=host_bytes_needed <= host_headroom
+        ),
+        put=MagicMock(return_value=SimpleNamespace(release=lambda: None)),
+    )
+    loader._ram_cache = cache
+
+    if fits:
+        loader._load_and_cache(config, SubModelType.Tokenizer)
+        parser.assert_called_once()
+    else:
+        with pytest.raises(torch.OutOfMemoryError, match="host memory"):
+            loader._load_and_cache(config, SubModelType.Tokenizer)
+        parser.assert_not_called()
+
+
+@pytest.mark.parametrize("fits", [True, False], ids=["exact-headroom", "insufficient-headroom"])
+def test_wan_t5_tokenizer_admission_uses_selected_versioned_fast_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fits: bool
+) -> None:
+    from invokeai.backend.model_manager.load.model_loaders.wan import (
+        TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+        WanT5EncoderLoader,
+    )
+    from invokeai.backend.model_manager.taxonomy import SubModelType
+
+    model_path = tmp_path / "umt5"
+    model_path.mkdir()
+    root_tokenizer_bytes = 7
+    selected_tokenizer_bytes = 29
+    tokenizer_config_bytes = b'{"fast_tokenizer_files": ["tokenizer.json", "tokenizer.5.10.4.json"], "added_tokens_decoder": {"0": {"content": "<extra>"}}}'
+    chat_template_bytes = 17
+    (model_path / "tokenizer.json").write_bytes(bytes(root_tokenizer_bytes))
+    (model_path / "tokenizer.5.10.4.json").write_bytes(bytes(selected_tokenizer_bytes))
+    (model_path / "tokenizer_config.json").write_bytes(tokenizer_config_bytes)
+    (model_path / "special_tokens_map.json").write_bytes(bytes(4096))
+    (model_path / "added_tokens.json").write_bytes(bytes(4096))
+    (model_path / "chat_template.jinja").write_bytes(bytes(chat_template_bytes))
+
+    config = SimpleNamespace(
+        base="Any",
+        type="WanT5Encoder",
+        format="WanT5Encoder",
+        key="wan",
+        name="wan",
+        path=str(model_path),
+    )
+    loader = object.__new__(WanT5EncoderLoader)
+    loader._torch_dtype = torch.float32
+    loader._torch_device = torch.device("cpu")
+    loader._logger = MagicMock()
+    loader._app_config = SimpleNamespace(log_memory_usage=False)
+    loader.config_check = None
+    loader._get_model_path = lambda _config: model_path
+    loader._get_cache_key = lambda *_args: "wan-versioned-tokenizer"
+    parser = MagicMock(return_value=object())
+    monkeypatch.setattr(loader, "_load_model", parser)
+    expected_size = root_tokenizer_bytes + selected_tokenizer_bytes + len(tokenizer_config_bytes) + chat_template_bytes
+    expected_host_bytes = expected_size + TOKENIZER_RUNTIME_OVERHEAD_BYTES
+    assert loader.get_size_fs(config, model_path, SubModelType.Tokenizer) == expected_size
+    assert loader._get_host_bytes_needed(config, model_path, SubModelType.Tokenizer) == expected_host_bytes
+    host_headroom = expected_host_bytes if fits else expected_host_bytes - 1
+
+    cache = SimpleNamespace(
+        get_with_first_use_claim=MagicMock(
+            side_effect=[IndexError, IndexError, (object(), None)] if fits else [IndexError, IndexError]
+        ),
+        shared_cpu_weights=None,
+        execution_device=torch.device("cpu"),
+        host_admission_applies=lambda: True,
+        make_room=lambda _size, *, host_bytes_needed: SimpleNamespace(
+            ram_headroom_satisfied=host_bytes_needed <= host_headroom
+        ),
+        put=MagicMock(return_value=SimpleNamespace(release=lambda: None)),
+    )
+    loader._ram_cache = cache
+
+    if fits:
+        loader._load_and_cache(config, SubModelType.Tokenizer)
+        parser.assert_called_once()
+    else:
+        with pytest.raises(torch.OutOfMemoryError, match="host memory"):
+            loader._load_and_cache(config, SubModelType.Tokenizer)
+        parser.assert_not_called()
+
+
+@pytest.mark.parametrize("fits", [True, False], ids=["exact-headroom", "insufficient-headroom"])
+def test_wan_t5_tokenizer_admission_uses_conservative_oversized_config_estimate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fits: bool
+) -> None:
+    import invokeai.backend.model_manager.load.model_loaders.wan as wan_loaders
+    from invokeai.backend.model_manager.load.model_loaders.wan import (
+        TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+        WanT5EncoderLoader,
+    )
+    from invokeai.backend.model_manager.taxonomy import SubModelType
+
+    model_path = tmp_path / "umt5"
+    model_path.mkdir()
+    root_tokenizer_bytes = 7
+    largest_versioned_tokenizer_bytes = 41
+    smaller_versioned_tokenizer_bytes = 29
+    tokenizer_config_prefix = b'{"fast_tokenizer_files": ["tokenizer.5.10.4.json", "tokenizer.5.9.0.json"]}'
+    config_limit = len(tokenizer_config_prefix)
+    monkeypatch.setattr(wan_loaders, "_WAN_T5_TOKENIZER_CONFIG_MAX_BYTES", config_limit)
+    tokenizer_config_bytes = tokenizer_config_prefix + b" "
+    assert len(tokenizer_config_bytes) == config_limit + 1
+    chat_template_bytes = 17
+    additional_template_bytes = 19
+    (model_path / "tokenizer.json").write_bytes(bytes(root_tokenizer_bytes))
+    (model_path / "tokenizer.5.10.4.json").write_bytes(bytes(smaller_versioned_tokenizer_bytes))
+    (model_path / "tokenizer.5.9.0.json").write_bytes(bytes(largest_versioned_tokenizer_bytes))
+    (model_path / "tokenizer_config.json").write_bytes(tokenizer_config_bytes)
+    (model_path / "special_tokens_map.json").write_bytes(bytes(4096))
+    (model_path / "added_tokens.json").write_bytes(bytes(4096))
+    (model_path / "chat_template.jinja").write_bytes(bytes(chat_template_bytes))
+    additional_templates = model_path / "additional_chat_templates"
+    additional_templates.mkdir()
+    (additional_templates / "extra.jinja").write_bytes(bytes(additional_template_bytes))
+
+    def fail_json_loads(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("oversized tokenizer_config.json must not be decoded")
+
+    monkeypatch.setattr(wan_loaders.json, "loads", fail_json_loads)
+    config = SimpleNamespace(
+        base="Any",
+        type="WanT5Encoder",
+        format="WanT5Encoder",
+        key="wan",
+        name="wan",
+        path=str(model_path),
+    )
+    loader = object.__new__(WanT5EncoderLoader)
+    loader._torch_dtype = torch.float32
+    loader._torch_device = torch.device("cpu")
+    loader._logger = MagicMock()
+    loader._app_config = SimpleNamespace(log_memory_usage=False)
+    loader.config_check = None
+    loader._get_model_path = lambda _config: model_path
+    loader._get_cache_key = lambda *_args: "wan-oversized-config-tokenizer"
+    parser = MagicMock(return_value=object())
+    monkeypatch.setattr(loader, "_load_model", parser)
+    expected_size = (
+        root_tokenizer_bytes
+        + largest_versioned_tokenizer_bytes
+        + len(tokenizer_config_bytes)
+        + 4096
+        + 4096
+        + chat_template_bytes
+        + additional_template_bytes
+    )
     expected_host_bytes = expected_size + TOKENIZER_RUNTIME_OVERHEAD_BYTES
     assert loader.get_size_fs(config, model_path, SubModelType.Tokenizer) == expected_size
     assert loader._get_host_bytes_needed(config, model_path, SubModelType.Tokenizer) == expected_host_bytes

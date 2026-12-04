@@ -12,6 +12,7 @@ Currently covers:
 - VAE: handled in ``vae.py`` (registered for type=VAE generically).
 """
 
+import json
 from itertools import chain
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Optional
@@ -93,6 +94,7 @@ from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_ex
 
 # Parsing a 256k-token UMT5 GGUF vocabulary peaked at about 1.2 GiB RSS; leave headroom for tokenizer construction.
 _WAN_T5_GGUF_TOKENIZER_HOST_BYTES = 1536 * 2**20
+_WAN_T5_TOKENIZER_CONFIG_MAX_BYTES = 1 * 2**20
 
 
 def _wan_t5_tokenizer_path(model_path: Path) -> Path:
@@ -106,20 +108,88 @@ def _wan_t5_tokenizer_path(model_path: Path) -> Path:
     return model_path
 
 
+def _wan_t5_tokenizer_json_size(tokenizer_path: Path) -> int | None:
+    """Size the local files consumed by the serialized tokenizer branch."""
+    root_tokenizer_file = tokenizer_path / "tokenizer.json"
+    if not root_tokenizer_file.is_file():
+        return None
+
+    tokenizer_config: dict[str, Any] = {}
+    oversized_config = False
+    tokenizer_config_path = tokenizer_path / "tokenizer_config.json"
+    if tokenizer_config_path.is_file():
+        config_bytes: bytes | None = None
+        try:
+            with tokenizer_config_path.open("rb") as config_file:
+                config_bytes = config_file.read(_WAN_T5_TOKENIZER_CONFIG_MAX_BYTES + 1)
+        except OSError:
+            pass
+        if config_bytes is not None and len(config_bytes) > _WAN_T5_TOKENIZER_CONFIG_MAX_BYTES:
+            oversized_config = True
+        elif config_bytes is not None:
+            try:
+                parsed_config = json.loads(config_bytes.decode("utf-8"))
+            except (UnicodeError, json.JSONDecodeError):
+                parsed_config = None
+            if isinstance(parsed_config, dict):
+                tokenizer_config = parsed_config
+
+    if oversized_config:
+        versioned_tokenizer_files = [file for file in tokenizer_path.glob("tokenizer.*.json") if file.is_file()]
+        files = [
+            root_tokenizer_file,
+            tokenizer_config_path,
+            tokenizer_path / "special_tokens_map.json",
+            tokenizer_path / "added_tokens.json",
+            tokenizer_path / "chat_template.jinja",
+        ]
+        if versioned_tokenizer_files:
+            files.append(max(versioned_tokenizer_files, key=lambda file: file.stat().st_size))
+        additional_templates = tokenizer_path / "additional_chat_templates"
+        if additional_templates.is_dir():
+            files.extend(file for file in additional_templates.glob("*.jinja") if file.is_file())
+        size = sum(file.stat().st_size for file in dict.fromkeys(files) if file.is_file())
+        # shortcut: an oversized config cannot be resolved safely before admission; this standard sibling-layout
+        # estimate includes the largest versioned file, while arbitrary configured paths remain unresolved.
+        return size
+
+    tokenizer_filename = "tokenizer.json"
+    fast_tokenizer_files = tokenizer_config.get("fast_tokenizer_files")
+    if isinstance(fast_tokenizer_files, list) and all(isinstance(file, str) for file in fast_tokenizer_files):
+        from transformers.tokenization_utils_base import get_fast_tokenizer_file
+
+        tokenizer_filename = get_fast_tokenizer_file(fast_tokenizer_files)
+    tokenizer_file = tokenizer_path / tokenizer_filename
+    if not tokenizer_file.is_file():
+        return None
+
+    files = [root_tokenizer_file, tokenizer_file, tokenizer_config_path, tokenizer_path / "chat_template.jinja"]
+    if "added_tokens_decoder" not in tokenizer_config:
+        files.extend([tokenizer_path / "special_tokens_map.json", tokenizer_path / "added_tokens.json"])
+    size = sum(file.stat().st_size for file in dict.fromkeys(files) if file.is_file())
+    additional_templates = tokenizer_path / "additional_chat_templates"
+    if additional_templates.is_dir():
+        size += sum(file.stat().st_size for file in additional_templates.glob("*.jinja") if file.is_file())
+    # shortcut: this mirrors current Wan files; conditional config.json reads remain outside this estimator, while
+    # versioned fast_tokenizer_files are resolved above.
+    return size
+
+
 def _wan_t5_tokenizer_size_at(tokenizer_path: Path, *, cold: bool) -> int:
     """Size a Wan tokenizer's files and cold construction."""
-    tokenizer_json = tokenizer_path / "tokenizer.json"
     tokenizer_json_gz = tokenizer_path / "tokenizer.json.gz"
     spiece_model = tokenizer_path / "spiece.model"
-    if tokenizer_json.is_file() or spiece_model.is_file():
+    tokenizer_json_size = _wan_t5_tokenizer_json_size(tokenizer_path)
+    if tokenizer_json_size is not None:
+        size = tokenizer_json_size
+        if cold:
+            size += TOKENIZER_RUNTIME_OVERHEAD_BYTES
+    elif spiece_model.is_file():
         size = calc_tokenizer_size_by_fs(tokenizer_path)
-        # load_wan_tokenizer() selects tokenizer.json before SentencePiece, then SentencePiece before gzip fallback.
-        if tokenizer_json.is_file() and spiece_model.is_file():
-            size -= spiece_model.stat().st_size
         if tokenizer_json_gz.is_file():
             size -= tokenizer_json_gz.stat().st_size
         if cold:
-            # JSON parsing and the custom SentencePiece path both materialize a tokenizer graph; charge one allowance.
+            # SentencePiece materializes both the protobuf and a Rust Unigram graph.
             size += TOKENIZER_RUNTIME_OVERHEAD_BYTES
     else:
         size = calc_tokenizer_size_by_fs(tokenizer_path, include_runtime_overhead=cold)
