@@ -207,7 +207,7 @@ def _raise_if_unsupported_invocation_type(node_type: str, node_id: str) -> None:
         )
 
 
-def _validate_callable_workflow_nodes(workflow_nodes: Sequence[Any]) -> None:
+def _validate_callable_workflow_nodes(workflow_nodes: Sequence[Any], require_workflow_return: bool = True) -> None:
     workflow_return_node_ids: list[str] = []
 
     for node in workflow_nodes:
@@ -225,7 +225,7 @@ def _validate_callable_workflow_nodes(workflow_nodes: Sequence[Any]) -> None:
         if node_type == "workflow_return":
             workflow_return_node_ids.append(node_id)
 
-    if len(workflow_return_node_ids) != 1:
+    if require_workflow_return and len(workflow_return_node_ids) != 1:
         raise UnsupportedWorkflowNodeError(
             "call_saved_workflow requires the selected workflow to contain exactly one workflow_return node"
         )
@@ -364,10 +364,13 @@ def _resolve_for_connector_loop_linkage_path(
         current_connector_id = target_id
 
 
-def build_graph_from_workflow(workflow: Mapping[str, Any]) -> Graph:
+def build_graph_from_workflow(workflow: Mapping[str, Any], require_workflow_return: bool = True) -> Graph:
+    """The workflow's execution graph. A called workflow (the default) must have exactly one workflow_return node."""
     workflow_nodes_raw = workflow.get("nodes", [])
     workflow_edges_raw = workflow.get("edges", [])
-    _validate_callable_workflow_nodes(workflow_nodes_raw if isinstance(workflow_nodes_raw, Sequence) else [])
+    _validate_callable_workflow_nodes(
+        workflow_nodes_raw if isinstance(workflow_nodes_raw, Sequence) else [], require_workflow_return
+    )
 
     workflow_nodes = {
         node["id"]: node for node in workflow_nodes_raw if _is_mapping(node) and isinstance(node.get("id"), str)

@@ -489,6 +489,19 @@ describe('Invoke Front', () => {
     expect(getQueuedSnapshot(submitResolved())).not.toHaveProperty('prepend');
     expect(getQueuedSnapshot(submitResolved(true))?.prepend).toBe(true);
   });
+
+  it('queues under the caller-chosen local id, which the backend origin carries', () => {
+    const state = primeGenerate();
+    const next = workbenchReducer(state, {
+      backendSupportsCancellation: true,
+      projectId: state.activeProjectId,
+      queueItemId: 'mcp-1',
+      route: { destination: 'gallery', destinationLocked: false, sourceId: 'generate', sourceLocked: false },
+      type: 'submitResolvedInvocationSnapshot',
+    });
+
+    expect(getActiveProject(next).queue.items.map((item) => item.id)).toEqual(['mcp-1']);
+  });
 });
 
 const getQueuedOutputNode = (state: WorkbenchState) => {

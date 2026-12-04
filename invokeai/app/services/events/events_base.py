@@ -152,9 +152,11 @@ class EventServiceBase:
         """Emitted when a queue is cleared. `user_id` scopes the clear to one user's items; None means all."""
         self.dispatch(QueueClearedEvent.build(queue_id, user_id))
 
-    def emit_recall_parameters_updated(self, queue_id: str, user_id: str, parameters: dict) -> None:
+    def emit_recall_parameters_updated(
+        self, queue_id: str, user_id: str, parameters: dict, invoke_id: str | None = None
+    ) -> None:
         """Emitted when recall parameters are updated"""
-        self.dispatch(RecallParametersUpdatedEvent.build(queue_id, user_id, parameters))
+        self.dispatch(RecallParametersUpdatedEvent.build(queue_id, user_id, parameters, invoke_id))
 
     def emit_video_recall_requested(
         self,
@@ -168,11 +170,12 @@ class EventServiceBase:
         conditioning_role: VideoRecallConditioningRole | None = None,
         image: VideoRecallImage | None = None,
         append: bool = False,
+        invoke_id: str | None = None,
     ) -> None:
         """Emitted when an external caller asks for a user's Video panel to be updated"""
         self.dispatch(
             VideoRecallRequestedEvent.build(
-                queue_id, user_id, action, mode, strict, parameters, video, conditioning_role, image, append
+                queue_id, user_id, action, mode, strict, parameters, video, conditioning_role, image, append, invoke_id
             )
         )
 

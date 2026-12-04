@@ -11,6 +11,7 @@ from invokeai.app.api.auth_dependencies import CurrentUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.routers._access import assert_image_read_access as _assert_image_read_access
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
+from invokeai.app.services.auth.token_service import TokenData
 from invokeai.backend.image_util.controlnet_processor import process_controlnet_image
 from invokeai.backend.model_manager.taxonomy import ModelType
 
@@ -346,6 +347,40 @@ def resolve_reference_images(
     return resolved
 
 
+def _store_recall_parameters(user_id: str, params: dict[str, Any]) -> int:
+    """Store each parameter in client state scoped to the user; returns how many were stored."""
+    logger = ApiDependencies.invoker.services.logger
+    updated_count = 0
+    for param_key, param_value in params.items():
+        # Convert parameter values to JSON strings for storage
+        value_str = json.dumps(param_value)
+        try:
+            ApiDependencies.invoker.services.client_state_persistence.set_by_key(
+                user_id, f"recall_{param_key}", value_str
+            )
+            updated_count += 1
+        except Exception as e:
+            logger.error(f"Error setting recall parameter {param_key}: {e}")
+            raise HTTPException(
+                status_code=500,
+                detail=f"Error setting recall parameter {param_key}",
+            )
+    return updated_count
+
+
+def _unresolved(requested: RecallParameter, resolved: dict[str, Any]) -> list[str]:
+    """What the request named that resolution dropped: an unknown model, or a model or image a list entry lacks."""
+    unresolved: list[str] = []
+    if requested.model is not None and "model" not in resolved:
+        unresolved.append(f"model '{requested.model}'")
+    for field in ("loras", "control_layers", "ip_adapters", "reference_images"):
+        sent = len(getattr(requested, field) or [])
+        dropped = sent - len(resolved.get(field) or [])
+        if dropped > 0:
+            unresolved.append(f"{dropped} of {sent} {field}")
+    return unresolved
+
+
 def _assert_recall_image_access(parameters: "RecallParameter", current_user: CurrentUserOrDefault) -> None:
     """Validate that the caller can read every image referenced in the recall parameters.
 
@@ -426,6 +461,21 @@ def update_recall_parameters(
         # In strict mode, all other parameters (reference_images, loras, etc.)
         # are cleared.  In non-strict mode (default) they would be left as-is.
     """
+    return apply_recall_parameters(queue_id, parameters, current_user, strict=strict, append=append)
+
+
+def apply_recall_parameters(
+    queue_id: str,
+    parameters: RecallParameter,
+    current_user: TokenData,
+    strict: bool = False,
+    append: bool = False,
+    invoke_id: Optional[str] = None,
+) -> dict[str, Any]:
+    """Store `parameters` for the user and send them to the user's Generate panel (see `update_recall_parameters`).
+
+    With `invoke_id`, the client also queues a generation under that id, even when no parameter was given.
+    """
     logger = ApiDependencies.invoker.services.logger
 
     if strict and append:
@@ -433,6 +483,24 @@ def update_recall_parameters(
             status_code=400,
             detail="The 'strict' and 'append' query parameters are mutually exclusive",
         )
+
+    if invoke_id is not None:
+        canvas_only = [
+            field
+            for field, given in (
+                ("control_layers", bool(parameters.control_layers)),
+                ("denoise_strength", parameters.denoise_strength is not None),
+            )
+            if given
+        ]
+        # Refused before any control image is preprocessed: a generation never changes the canvas.
+        if canvas_only:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{' and '.join(canvas_only)} {'are' if len(canvas_only) > 1 else 'is'} canvas-only and not "
+                "supported by generate_image, so nothing "
+                "was generated. Leave them out.",
+            )
 
     # Validate image access before processing — prevents information leakage
     # (dimensions) and derived-image minting via ControlNet preprocessors.
@@ -453,27 +521,20 @@ def update_recall_parameters(
         else:
             provided_params = {k: v for k, v in parameters.model_dump().items() if v is not None}
 
-        if not provided_params:
+        if invoke_id is not None:
+            # Strict mode's canvas resets would otherwise reach the tab as canvas edits it must refuse.
+            provided_params.pop("control_layers", None)
+            provided_params.pop("denoise_strength", None)
+
+        if not provided_params and invoke_id is None:
             return {"status": "no_parameters_provided", "updated_count": 0}
 
-        # Store each parameter in client state scoped to the current user
+        # Stored as given; a requested generation stores them only once resolution has decided it stands.
+        requested_params = dict(provided_params)
         updated_count = 0
-        for param_key, param_value in provided_params.items():
-            # Convert parameter values to JSON strings for storage
-            value_str = json.dumps(param_value)
-            try:
-                ApiDependencies.invoker.services.client_state_persistence.set_by_key(
-                    current_user.user_id, f"recall_{param_key}", value_str
-                )
-                updated_count += 1
-            except Exception as e:
-                logger.error(f"Error setting recall parameter {param_key}: {e}")
-                raise HTTPException(
-                    status_code=500,
-                    detail=f"Error setting recall parameter {param_key}",
-                )
-
-        logger.info(f"Updated {updated_count} recall parameters for queue {queue_id}")
+        if invoke_id is None:
+            updated_count = _store_recall_parameters(current_user.user_id, requested_params)
+            logger.info(f"Updated {updated_count} recall parameters for queue {queue_id}")
 
         # Resolve model name to key if a model was provided
         if "model" in provided_params and isinstance(provided_params["model"], str):
@@ -520,6 +581,15 @@ def update_recall_parameters(
                 provided_params["reference_images"] = resolved_refs
                 logger.info(f"Resolved {len(resolved_refs)} reference image(s)")
 
+        unresolved = _unresolved(parameters, provided_params)
+        # A generation without its model or images would be a different picture; a dropped LoRA is reported instead.
+        refused = [entry for entry in unresolved if not entry.endswith(" loras")]
+        if refused and invoke_id is not None:
+            raise HTTPException(status_code=422, detail=f"Not found, so nothing was generated: {', '.join(refused)}")
+
+        if invoke_id is not None:
+            updated_count = _store_recall_parameters(current_user.user_id, requested_params)
+
         # Append mode rides along inside the event's parameters dict rather
         # than as a new event field so the generated client schema (which
         # types parameters as a free-form object) doesn't need regenerating.
@@ -534,18 +604,21 @@ def update_recall_parameters(
                 f"Emitting recall_parameters_updated event for queue {queue_id} with {len(provided_params)} parameters"
             )
             ApiDependencies.invoker.services.events.emit_recall_parameters_updated(
-                queue_id, current_user.user_id, provided_params
+                queue_id, current_user.user_id, provided_params, invoke_id
             )
             logger.info("Successfully emitted recall_parameters_updated event")
         except Exception as e:
             logger.error(f"Error emitting recall parameters event: {e}", exc_info=True)
-            # Don't fail the request if event emission fails, just log it
+            # A plain recall still stored its parameters; a requested generation never reached the client.
+            if invoke_id is not None:
+                raise
 
         return {
             "status": "success",
             "queue_id": queue_id,
             "updated_count": updated_count,
             "parameters": provided_params,
+            **({"unresolved": unresolved} if unresolved else {}),
         }
 
     except HTTPException:

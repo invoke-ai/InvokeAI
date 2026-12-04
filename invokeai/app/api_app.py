@@ -25,6 +25,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 import invokeai.frontend.webv2 as webv2_dir
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.frontend import mount_frontend
+from invokeai.app.api.mcp.server import McpEndpoint, create_mcp_server
 from invokeai.app.api.routers import (
     app_info,
     auth,
@@ -96,7 +97,8 @@ async def lifespan(app: FastAPI):
     socket_io.start()
 
     try:
-        yield
+        async with mcp_endpoint.run():
+            yield
     finally:
         # In a `finally` so an exception propagating into the generator cannot leave the
         # sweep running against a half-torn-down process, or skip the thread shutdown.
@@ -832,6 +834,10 @@ app.include_router(projects.projects_router, prefix="/api")
 app.include_router(recall_parameters.recall_parameters_router, prefix="/api")
 app.include_router(video_recall.video_recall_router, prefix="/api")
 app.include_router(custom_nodes.custom_nodes_router, prefix="/api")
+
+# A plain route rather than a mount: the trusted-route snapshot keeps its endpoint object, which the lifespan runs.
+mcp_endpoint = McpEndpoint(create_mcp_server(socket_io))
+app.add_route("/mcp", mcp_endpoint, include_in_schema=False)
 
 app.openapi = get_openapi_func(app)
 

@@ -1,0 +1,62 @@
+---
+title: MCP Server
+description: Let AI assistants such as Claude Code generate and refine images and videos with InvokeAI.
+sidebar:
+  order: 4
+---
+
+InvokeAI serves the [Model Context Protocol](https://modelcontextprotocol.io) at `/mcp`, over streamable HTTP. An MCP client connected there can look up your installed models, set Generate and Video panel parameters, queue generations, wait for them, and look at the results.
+
+## Connect a client
+
+The endpoint authenticates like the rest of the API: in multi-user mode (the default) every request needs a bearer token. Get one by signing in through the [login endpoint](/configuration/multi-user-mode/api-guide/#login-endpoint). In single-user mode no token is needed.
+
+The token is your session: whoever holds it has full access to your account, not only to these tools. Keep it out of shared configuration files. It expires after one day, or after seven days when you sign in with `remember_me`; then sign in again and update the client.
+
+**Claude Code:**
+
+```bash
+claude mcp add --transport http invokeai http://localhost:9090/mcp --header "Authorization: Bearer <token>"
+```
+
+**Other clients:** any MCP client that connects to streamable HTTP servers and can send a custom header works: give it the URL `http://localhost:9090/mcp` and the header `Authorization: Bearer <token>`. Clients that can only sign in with OAuth cannot connect in multi-user mode.
+
+Use your server's host and port in place of `localhost:9090`. The endpoint refuses requests sent by web pages (any request with an `Origin` header), so browser-based clients cannot use it directly.
+
+## Tools
+
+| Tool | What it does |
+| --- | --- |
+| `list_models` | Installed models, filterable by type and base: name, key, base, type, format, description, the model's default settings and trigger phrases. |
+| `get_image_parameters` | The generation parameters recorded in a gallery image. |
+| `set_image_parameters` | Applies parameters to the Generate panel of your open InvokeAI tabs, as `POST /api/v1/recall/{queue_id}` does. |
+| `set_video_parameters` | Applies parameters to the Video panel, as `POST /api/v1/recall/video/{queue_id}` does. |
+| `generate_image`, `generate_video` | Apply parameters, then queue a generation from your most recently focused InvokeAI editor tab, exactly as its Invoke button would, always to the gallery. They generate with whatever the tab could apply and return the `invoke_id`, the queue item ids in queue order, `requested` (the parameters asked for), `effective` (the settings the first queued item runs with, read by the server from the queued graph: the model, the prompts as expanded, the real seed, size, steps and the rest; when a batch's items differ only by seed, `seeds` lists them all in queue order, otherwise `effective_per_item` lists each item's settings, both in the order of the item ids with null for an item deleted before it was read; `computed_at_run_time` names settings whose value is only known once the generation runs, such as an LTX-2 automatic frame count or a seed another node draws, and `effective` leaves them out; if the settings cannot be read, `effective` is null and `effective_error` says why) and `adjusted` (what was dropped or changed, such as a VAE or LoRA that does not fit the model, a size or frame count snapped to what the model takes, or a setting another model does not have). They refuse, generating nothing, only when the main model or a requested image or video cannot be used. `denoise_strength` and `control_layers` are canvas-only and always refused; a generation never changes the canvas. |
+| `run_workflow` | Queues a saved workflow without a browser tab. `field_overrides` maps `<node_id>.<field_name>` to a value. Workflows with batch or generator nodes need the workflow editor. |
+| `wait_for_result` | Waits up to `timeout_s` seconds (at most 60; call again to keep waiting) for a queue item and returns its status, error, and output image and video names; `deleted` if the item is removed while it waits. Takes an `item_id`, or the `invoke_id` from `generate_image` or `generate_video`: then it first waits for that request to be queued and lists every item queued for it, waiting on the newest. `not_queued` means your queue holds no item for it yet, or its items were cleared. A tab that lost its connection may still queue it after reconnecting, so check again before generating again. |
+| `get_image` | Returns a gallery image scaled to fit `max_size` pixels (1024 by default), so the assistant can see it. |
+
+The parameter tools take their settings inside `parameters`, never at the top level, and every tool refuses arguments it does not take, so a misplaced or misspelled setting fails instead of being ignored. For example, `generate_image` with:
+
+```json
+{ "parameters": { "model": "<model name or key>", "positive_prompt": "a red fox in snow", "steps": 25, "seed": 1234 } }
+```
+
+The `invokeai://models` resource lists the installed models with their default settings, and `invokeai://models/{key}` returns one model's whole record.
+
+Every tool acts as the signed-in user: it sees only the images, queue items and workflows that user may see in the web UI.
+
+## Limitations
+
+- `generate_image` and `generate_video` need the InvokeAI editor open in a browser tab signed in as the same user. The graph is built by the web UI, so the request is sent to the editor tab you focused most recently, which queues it. Without one, the tools fail and suggest `run_workflow`.
+- The tab reports what happened: the queue items it queued, or why it did not queue (for example, no model is selected, or it is still preparing another one), and the tool returns that. If nothing is reported or queued within 30 seconds, the tool returns `unconfirmed` with the request's `invoke_id`: the tab may still queue it. The assistant should call `wait_for_result` with that `invoke_id` before asking for the generation again, so it does not run twice. The tab gives up on a request it has not started queueing within 25 seconds of receiving it. A request it already queued while disconnected can still reach the server after it reconnects.
+- The tab queues the generation from the project that is open in it. If you switch or close projects while the request arrives, nothing is queued and the tool says so.
+- When a requested image or video cannot be used, the tab refuses the generation after it has already applied the rest of the request to its panel.
+- A tab that reconnects after a network blip without being focused again can rank below an older tab that was focused more recently.
+- The tab ignores an event that it cannot read or that belongs to another account without reporting it, so such a request ends as `unconfirmed`.
+- `effective` is read from the queued graph's metadata, so it shows only what the editor records there: for example, a MiniMax H3 video records no CFG scale and video records no scheduler.
+- An edit still being typed in the tab's prompt box can be saved over the requested prompt before the tab queues. The queued prompt then differs from the request, and `adjusted` shows it.
+- A retried queue item keeps its origin, so `wait_for_result` with an `invoke_id` also lists retries of that request's items.
+- A tab that closes abruptly (a crash or lost network) stays the target until the server notices, which can take up to 45 seconds; a request sent to it in that time is `unconfirmed` as above.
+- `run_workflow` checks `field_overrides` values against the field types only when the item runs, and `wait_for_result` lists the outputs of the workflow's own nodes, not those of workflows it calls.
+- Queued work runs in your queue like any other generation and appears in your gallery.

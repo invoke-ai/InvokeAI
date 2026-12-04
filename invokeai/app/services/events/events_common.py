@@ -937,10 +937,19 @@ class RecallParametersUpdatedEvent(QueueEventBase):
 
     user_id: str = Field(description="The ID of the user whose recall parameters were updated")
     parameters: dict[str, Any] = Field(description="The recall parameters that were updated")
+    invoke_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "When set, the receiving client queues a generation after applying the parameters and uses this id as the "
+            "queue item's local id, then reports `invoke_queued` or `invoke_failed`. Sent to one of the owner's sockets only."
+        ),
+    )
 
     @classmethod
-    def build(cls, queue_id: str, user_id: str, parameters: dict[str, Any]) -> "RecallParametersUpdatedEvent":
-        return cls(queue_id=queue_id, user_id=user_id, parameters=parameters)
+    def build(
+        cls, queue_id: str, user_id: str, parameters: dict[str, Any], invoke_id: Optional[str] = None
+    ) -> "RecallParametersUpdatedEvent":
+        return cls(queue_id=queue_id, user_id=user_id, parameters=parameters, invoke_id=invoke_id)
 
 
 VideoRecallAction: TypeAlias = Literal["parameters", "initial_video", "reference_video", "conditioning_video", "image"]
@@ -1002,6 +1011,13 @@ class VideoRecallRequestedEvent(QueueEventBase):
             "of a model that takes references, otherwise to the free frame slot"
         ),
     )
+    invoke_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "When set, the receiving client queues a generation after applying the parameters and uses this id as the "
+            "queue item's local id, then reports `invoke_queued` or `invoke_failed`. Sent to one of the owner's sockets only."
+        ),
+    )
 
     @model_validator(mode="after")
     def _role_iff_conditioning_video(self) -> "VideoRecallRequestedEvent":
@@ -1011,6 +1027,8 @@ class VideoRecallRequestedEvent(QueueEventBase):
             raise ValueError("image is given with, and only with, an image action")
         if self.append and self.action != "image":
             raise ValueError("append is given only with an image action")
+        if self.invoke_id is not None and self.action != "parameters":
+            raise ValueError("invoke_id is given only with a parameters action")
         return self
 
     @classmethod
@@ -1026,6 +1044,7 @@ class VideoRecallRequestedEvent(QueueEventBase):
         conditioning_role: Optional[VideoRecallConditioningRole] = None,
         image: Optional[VideoRecallImage] = None,
         append: bool = False,
+        invoke_id: Optional[str] = None,
     ) -> "VideoRecallRequestedEvent":
         return cls(
             queue_id=queue_id,
@@ -1038,6 +1057,7 @@ class VideoRecallRequestedEvent(QueueEventBase):
             conditioning_role=conditioning_role,
             image=image,
             append=append,
+            invoke_id=invoke_id,
         )
 
 

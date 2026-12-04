@@ -145,6 +145,7 @@ dependencies = [
   "umap-learn~=0.5.7; (sys_platform != 'win32' or platform_machine != 'ARM64')",
   "scikit-learn~=1.5",
   "numba>=0.59,<0.62; (sys_platform != 'win32' or platform_machine != 'ARM64')",
+  "mcp>=1.30,<2",
 ]
 
 [project.optional-dependencies]

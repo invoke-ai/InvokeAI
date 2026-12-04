@@ -1064,6 +1064,16 @@ class SessionQueue(SessionQueueBase):
         )
         return ItemIdsResult(item_ids=item_ids, total_count=len(item_ids))
 
+    def get_queue_item_ids_by_origin_suffix(self, queue_id: str, owner_id: str, origin_suffix: str) -> list[int]:
+        item_ids = self._queries.session_queue.item_ids_by_origin_suffix(queue_id, owner_id, origin_suffix)
+        # The query matches case-insensitively; keep the exact matches. Ids rise in enqueue order, unlike creation
+        # times, which a batch's items share.
+        return sorted(
+            summary.item_id
+            for summary in self.get_queue_item_summaries_by_ids(queue_id, item_ids)
+            if summary.origin is not None and summary.origin.endswith(origin_suffix)
+        )
+
     def get_active_queue_item_ids(
         self,
         queue_id: str,

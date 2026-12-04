@@ -1,6 +1,4 @@
-import type { ModelConfig } from '@features/models';
 import type { VideoConditioningRole } from '@features/video';
-import type { AccountScope } from '@platform/state/accountLifecycle';
 import type { SocketHub } from '@platform/transport/socketHub';
 import type { WorkbenchCommands, WorkbenchQueries } from '@workbench/workbenchStore';
 import type { TFunction } from 'i18next';
@@ -8,19 +6,20 @@ import type { TFunction } from 'i18next';
 import { getProjectWidgetValues } from '@workbench/widgetState';
 
 import type { PlaceableVideo } from './index';
-import type { PendingRecallEvent, RecallRevealContext, RecallRuntime } from './recallEventRuntime';
+import type { PendingRecallEvent, RecallApplyContext, RecallRevealContext, RecallRuntime } from './recallEventRuntime';
 
 // Through the package entry, not the modules: the gallery's actions share them, and importing them directly from this
 // lazy runtime would split them out of the image-actions chunk into one more request on every editor route.
 import {
   appendReferenceVideo,
   applyVideoRecallMetadata,
+  findRecalledVideoModel,
   getCurrentVideoValues,
   placeConditioningClip,
   placeInitialVideo,
   placeVideoImage,
 } from './index';
-import { bringRecallWidgetToFront, createRecallEventRuntime } from './recallEventRuntime';
+import { bringRecallWidgetToFront, createRecallEventRuntime, submitRecallInvocation } from './recallEventRuntime';
 
 /** The `video` of a `video_recall_requested` event: a gallery video, as the backend describes it. */
 interface VideoRecallEventVideo {
@@ -43,6 +42,8 @@ interface VideoRecallEventImage {
 export type VideoRecallRequestedEvent = { user_id: string } & (
   | {
       action: 'parameters';
+      /** Queue a generation after applying, under this local queue item id. */
+      invoke_id?: string | null;
       mode: 'recall' | 'remix';
       /** Resolved fields keyed like the video metadata record. */
       parameters: Record<string, unknown>;
@@ -131,19 +132,17 @@ export const createVideoRecallRuntime = ({
   reveal,
   t,
 }: {
-  commands: Pick<WorkbenchCommands, 'notifications' | 'widgets'>;
+  commands: Pick<WorkbenchCommands, 'generation' | 'notifications' | 'widgets'>;
   getSessionUserId?: () => string | null;
-  hub: Pick<SocketHub, 'on'>;
+  hub: Pick<SocketHub, 'emit' | 'on'>;
   queries: Pick<WorkbenchQueries, 'getProject' | 'getSnapshot'>;
   replay?: readonly PendingRecallEvent[];
   reveal: RecallRevealContext;
   /** Resolves against the current language at call time; captured once, at attach. */
   t: TFunction;
 }): RecallRuntime => {
-  const apply = async (
-    event: VideoRecallRequestedEvent,
-    { models, owner, projectId }: { models: ModelConfig[]; owner: AccountScope; projectId: string }
-  ): Promise<void> => {
+  const apply = async (event: VideoRecallRequestedEvent, context: RecallApplyContext): Promise<void> => {
+    const { models, owner, projectId } = context;
     const readVideoValues = () => {
       const project = queries.getProject(projectId);
       return project ? getProjectWidgetValues(project, 'video') : null;
@@ -152,10 +151,19 @@ export const createVideoRecallRuntime = ({
 
     // The project closed while the event waited.
     if (!videoValues) {
+      context.failInvoke('project_changed');
       return;
     }
 
     let applied = false;
+    let droppedMedia: string[] = [];
+    const invokeId = event.action === 'parameters' ? event.invoke_id : null;
+
+    // A generation on the panel's previous model would be a different video; refuse before touching the panel.
+    if (invokeId && event.action === 'parameters' && findRecalledVideoModel(event.parameters, models) === null) {
+      context.failInvoke('not_applied', [{ field: 'model', reason: 'not installed or not a usable video model' }]);
+      return;
+    }
 
     if (event.action === 'parameters') {
       applied = await applyVideoRecallMetadata({
@@ -168,6 +176,9 @@ export const createVideoRecallRuntime = ({
         kind: event.mode === 'remix' ? 'remix' : 'all',
         metadata: event.parameters,
         models,
+        onDroppedMedia: (names) => {
+          droppedMedia = names;
+        },
         owner,
         partial: !event.strict,
         projectId,
@@ -287,6 +298,34 @@ export const createVideoRecallRuntime = ({
     // The value patch itself routes the project's invocation to Video, where the user lets edits route it.
     if (applied) {
       bringRecallWidgetToFront({ commands, owner, projectId, queries, reveal, typeId: 'video' });
+    }
+    if (invokeId && event.action === 'parameters') {
+      // The backend already refused names it could not use; a recall the panel could not apply refuses the rest.
+      if (droppedMedia.length > 0) {
+        context.failInvoke(
+          'not_applied',
+          droppedMedia.map((name) => ({ field: 'media', reason: `${name}: missing or unusable with this model` }))
+        );
+        return;
+      }
+      // Fail closed: only a recall that applied (or had nothing to apply) may generate. A false apply (a failed lookup,
+      // an error) left the panel as it was, which is not what was asked for.
+      if (!applied && Object.keys(event.parameters).length > 0) {
+        context.failInvoke('not_applied', [
+          { field: 'parameters', reason: 'the Video panel could not apply them; the tab shows why' },
+        ]);
+        return;
+      }
+      await submitRecallInvocation({
+        // The caller compares the settings used with its request; the panel keeps no list of what it adjusted.
+        adjusted: [],
+        commands,
+        context,
+        invokeId,
+        queries,
+        sourceId: 'video',
+        t,
+      });
     }
   };
 

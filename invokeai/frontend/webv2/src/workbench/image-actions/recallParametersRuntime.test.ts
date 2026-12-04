@@ -20,18 +20,27 @@ const modelsApi = vi.hoisted(() => ({
   getModelsSnapshot: vi.fn(),
 }));
 
+const invocationApi = vi.hoisted(() => ({ submitActiveInvocation: vi.fn() }));
+
 vi.mock('@features/gallery', () => galleryApi);
 vi.mock('@features/models', () => modelsApi);
+vi.mock('@workbench/activeInvocationSubmission', () => invocationApi);
 
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 
+import { INVOKE_DEADLINE_MS } from './recallEventRuntime';
 import { createRecallParametersRuntime } from './recallParametersRuntime';
 
 type SocketHandler = (payload: never) => void;
 
 const createFakeSocketHub = () => {
   const handlers = new Map<string, Set<SocketHandler>>();
-  const hub: Pick<SocketHub, 'on'> = {
+  /** What the code under test sent to the backend. */
+  const sent: { event: string; payload: unknown }[] = [];
+  const hub: Pick<SocketHub, 'emit' | 'on'> = {
+    emit: (event, payload) => {
+      sent.push({ event, payload });
+    },
     on: (event, handler) => {
       const eventHandlers = handlers.get(event) ?? new Set<SocketHandler>();
       eventHandlers.add(handler);
@@ -48,6 +57,7 @@ const createFakeSocketHub = () => {
     },
     handlerCount: () => [...handlers.values()].reduce((count, eventHandlers) => count + eventHandlers.size, 0),
     hub,
+    sent,
   };
 };
 
@@ -79,7 +89,7 @@ const promptOf = (store: ReturnType<typeof createWorkbenchStore>, projectId: str
 
 const createRuntime = (
   store: ReturnType<typeof createWorkbenchStore>,
-  hub: Pick<SocketHub, 'on'>,
+  hub: Pick<SocketHub, 'emit' | 'on'>,
   options: Partial<Parameters<typeof createRecallParametersRuntime>[0]> = {}
   // Nothing registers in this suite, so a reveal can only select or raise an instance already in the layout.
 ) =>
@@ -107,6 +117,244 @@ describe('createRecallParametersRuntime', () => {
     modelsApi.ensureModelsLoaded.mockResolvedValue(undefined);
     modelsApi.getModelsSnapshot.mockReset();
     modelsApi.getModelsSnapshot.mockReturnValue(snapshot());
+    invocationApi.submitActiveInvocation.mockReset();
+  });
+
+  it('queues a generation under the invoke id after applying the parameters it came with', async () => {
+    const store = createWorkbenchStore();
+    const socket = createFakeSocketHub();
+    const projectId = store.queries.getSnapshot().activeProject.id;
+    const promptsAtSubmit: unknown[] = [];
+    invocationApi.submitActiveInvocation.mockImplementation(() => {
+      promptsAtSubmit.push(promptOf(store, projectId));
+      return Promise.resolve();
+    });
+    const runtime = createRuntime(store, socket.hub);
+
+    socket.emit('recall_parameters_updated', event({ positive_prompt: 'plain recall' }));
+    socket.emit('recall_parameters_updated', { ...event({ positive_prompt: 'a fox' }), invoke_id: 'mcp-1' });
+    await flush();
+    await flush();
+
+    expect(invocationApi.submitActiveInvocation).toHaveBeenCalledOnce();
+    expect(invocationApi.submitActiveInvocation).toHaveBeenCalledWith(
+      expect.objectContaining({ queueItemId: 'mcp-1', sourceId: 'generate' })
+    );
+    expect(promptsAtSubmit).toEqual(['a fox']);
+
+    runtime.dispose();
+  });
+
+  it('queues nothing for an invoke whose project is no longer on screen, and says so', async () => {
+    const store = createWorkbenchStore();
+    const socket = createFakeSocketHub();
+    let releaseModels: () => void = () => {};
+    modelsApi.ensureModelsLoaded.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseModels = resolve;
+        })
+    );
+    const runtime = createRuntime(store, socket.hub);
+
+    socket.emit('recall_parameters_updated', { ...event({ positive_prompt: 'a fox' }), invoke_id: 'mcp-1' });
+    store.commands.projects.create();
+    await flush();
+    releaseModels();
+    await flush();
+    await flush();
+
+    expect(invocationApi.submitActiveInvocation).not.toHaveBeenCalled();
+    expect(store.queries.getSnapshot().notifications).toContainEqual(
+      expect.objectContaining({ kind: 'error', message: 'widgets.gallery.itemActions.recall.invokeProjectChanged' })
+    );
+    // Reported once: the error the runtime then catches does not overwrite the reason.
+    expect(socket.sent).toEqual([
+      { event: 'invoke_failed', payload: { invoke_id: 'mcp-1', reason: 'project_changed', skipped: [] } },
+    ]);
+
+    runtime.dispose();
+  });
+
+  it('refuses the generation when a requested image is missing, listing only what refused it', async () => {
+    const store = createWorkbenchStore();
+    const socket = createFakeSocketHub();
+    galleryApi.galleryImages.resolveMany.mockResolvedValue([]);
+    const runtime = createRuntime(store, socket.hub);
+
+    socket.emit('recall_parameters_updated', {
+      ...event({ positive_prompt: 'a fox', reference_images: [{ image: image('deleted.png') }], vae_model: 'nope' }),
+      invoke_id: 'mcp-1',
+    });
+    await flush();
+    await flush();
+
+    expect(invocationApi.submitActiveInvocation).not.toHaveBeenCalled();
+    expect(socket.sent).toEqual([
+      {
+        event: 'invoke_failed',
+        payload: {
+          invoke_id: 'mcp-1',
+          reason: 'not_applied',
+          skipped: [{ field: 'reference_images', reason: 'unresolved: deleted.png' }],
+        },
+      },
+    ]);
+
+    runtime.dispose();
+  });
+
+  it('queues with what applied, reporting what was adjusted, and leaves the canvas alone', async () => {
+    const store = createWorkbenchStore();
+    const socket = createFakeSocketHub();
+    const projectId = store.queries.getSnapshot().activeProject.id;
+    const canvasBefore = store.queries.getProject(projectId)?.canvas;
+    // The submission's queue item, accepted by the backend as item 7.
+    let submitted = false;
+    invocationApi.submitActiveInvocation.mockImplementation(() => {
+      submitted = true;
+      return Promise.resolve();
+    });
+    const getProject = (id: string) => {
+      const project = store.queries.getProject(id);
+      return project && submitted
+        ? {
+            ...project,
+            queue: { ...project.queue, items: [{ backendItemIds: [7], id: 'mcp-1', status: 'pending' } as never] },
+          }
+        : project;
+    };
+    const runtime = createRuntime(store, socket.hub, { queries: { ...store.queries, getProject } });
+
+    socket.emit('recall_parameters_updated', {
+      ...event({ denoise_strength: 0.4, positive_prompt: 'a fox', steps: 12, vae_model: 'nope' }),
+      invoke_id: 'mcp-1',
+    });
+    await flush();
+    await flush();
+    await flush();
+
+    expect(invocationApi.submitActiveInvocation).toHaveBeenCalledOnce();
+    expect(socket.sent).toEqual([
+      {
+        event: 'invoke_queued',
+        payload: {
+          adjusted: [
+            { field: 'vae_model', reason: 'unresolved: nope' },
+            { field: 'denoise_strength', reason: 'unsupported' },
+          ],
+          invoke_id: 'mcp-1',
+          item_ids: [7],
+        },
+      },
+    ]);
+    expect(store.queries.getProject(projectId)?.canvas).toBe(canvasBefore);
+
+    runtime.dispose();
+  });
+
+  it('fails closed: a recall that errors, before or after resolving, generates nothing', async () => {
+    // A lookup that fails before anything resolves, and a panel write that fails after.
+    for (const breakRecall of ['lookup', 'write'] as const) {
+      const store = createWorkbenchStore();
+      const socket = createFakeSocketHub();
+      galleryApi.galleryImages.resolveMany.mockReset();
+      if (breakRecall === 'lookup') {
+        galleryApi.galleryImages.resolveMany.mockRejectedValue(new Error('network down'));
+      }
+      const setSettings = () => {
+        throw new Error('write failed');
+      };
+      const runtime = createRuntime(store, socket.hub, {
+        commands:
+          breakRecall === 'write'
+            ? { ...store.commands, generation: { ...store.commands.generation, setSettings } }
+            : store.commands,
+      });
+
+      socket.emit('recall_parameters_updated', {
+        ...event({
+          positive_prompt: 'a fox',
+          ...(breakRecall === 'lookup' ? { reference_images: [{ image: image('ref.png') }] } : {}),
+        }),
+        invoke_id: 'mcp-1',
+      });
+      await flush();
+      await flush();
+
+      expect(invocationApi.submitActiveInvocation, breakRecall).not.toHaveBeenCalled();
+      expect(socket.sent, breakRecall).toEqual([
+        { event: 'invoke_failed', payload: { invoke_id: 'mcp-1', reason: 'failed', skipped: [] } },
+      ]);
+
+      runtime.dispose();
+    }
+  });
+
+  it('reports an expired request instead of queueing it late', async () => {
+    const store = createWorkbenchStore();
+    const socket = createFakeSocketHub();
+    const projectId = store.queries.getSnapshot().activeProject.id;
+    const runtime = createRuntime(store, socket.hub, {
+      replay: [
+        {
+          payload: { ...event({ positive_prompt: 'a fox' }), invoke_id: 'mcp-1' },
+          projectId,
+          receivedAt: performance.now() - INVOKE_DEADLINE_MS - 1,
+        },
+      ],
+    });
+    await flush();
+    await flush();
+
+    expect(invocationApi.submitActiveInvocation).not.toHaveBeenCalled();
+    expect(socket.sent).toEqual([
+      { event: 'invoke_failed', payload: { invoke_id: 'mcp-1', reason: 'expired', skipped: [] } },
+    ]);
+
+    runtime.dispose();
+  });
+
+  it('generates again as the panel stands for an invoke without parameters', async () => {
+    const store = createWorkbenchStore();
+    const socket = createFakeSocketHub();
+    const runtime = createRuntime(store, socket.hub);
+
+    socket.emit('recall_parameters_updated', { ...event({}), invoke_id: 'mcp-1' });
+    await flush();
+    await flush();
+
+    expect(invocationApi.submitActiveInvocation).toHaveBeenCalledWith(
+      expect.objectContaining({ destinationOverride: 'gallery', queueItemId: 'mcp-1' })
+    );
+    // The mocked submission made no queue item, which is reported like any submission that ended early.
+    expect(socket.sent).toEqual([
+      { event: 'invoke_failed', payload: { invoke_id: 'mcp-1', reason: 'not_submitted', skipped: [] } },
+    ]);
+
+    runtime.dispose();
+  });
+
+  it('tells the backend why the panel did not submit', async () => {
+    const store = createWorkbenchStore();
+    const socket = createFakeSocketHub();
+    invocationApi.submitActiveInvocation.mockImplementation(
+      ({ onSkipped }: { onSkipped: (reason: string) => void }) => {
+        onSkipped('invalid');
+        return Promise.resolve();
+      }
+    );
+    const runtime = createRuntime(store, socket.hub);
+
+    socket.emit('recall_parameters_updated', { ...event({ positive_prompt: 'a fox' }), invoke_id: 'mcp-1' });
+    await flush();
+    await flush();
+
+    expect(socket.sent).toEqual([
+      { event: 'invoke_failed', payload: { invoke_id: 'mcp-1', reason: 'invalid', skipped: [] } },
+    ]);
+
+    runtime.dispose();
   });
 
   it('applies the event to the project that was active when it arrived', async () => {
@@ -145,7 +393,9 @@ describe('createRecallParametersRuntime', () => {
     const firstProjectId = store.queries.getSnapshot().activeProject.id;
     const secondProject = store.commands.projects.create();
     const runtime = createRuntime(store, socket.hub, {
-      replay: [{ payload: event({ positive_prompt: 'buffered' }), projectId: firstProjectId }],
+      replay: [
+        { payload: event({ positive_prompt: 'buffered' }), projectId: firstProjectId, receivedAt: performance.now() },
+      ],
     });
 
     socket.emit('recall_parameters_updated', event({ positive_prompt: 'live' }));
