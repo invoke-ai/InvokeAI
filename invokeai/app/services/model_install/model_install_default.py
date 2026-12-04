@@ -1603,6 +1603,39 @@ class ModelInstallService(ModelInstallServiceBase):
                 self._download_cache_locks[source] = lock
             return lock
 
+    def active_sources_for_preview(self) -> set[str] | None:
+        # Startup holds this lock while sweeping the model volume; a storage preview must stay dismissible.
+        if not self._lock.acquire(blocking=False):
+            return None
+        try:
+            if not self._running or self._startup_error or not self._restore_completed_event.is_set():
+                return None
+            return self._pending_sources | {str(job.source) for job in self._install_jobs if not job.in_terminal_state}
+        finally:
+            self._lock.release()
+
+    def estimate_download_size(self, source: str) -> tuple[int, bool]:
+        """Use the installer's selected variant and files, without creating a job or staging any transfers."""
+        try:
+            parsed = self._guess_source(source)
+            if isinstance(parsed, ExternalModelSource):
+                return 0, False
+            if isinstance(parsed, URLModelSource) and (file := self._single_hf_file(parsed)):
+                response = self._head_hf_file(file.with_revision(file.revision), self._single_hf_file_token(parsed))
+                if response is None or not 200 <= response.status_code < 400:
+                    return 0, True
+                size = response.headers.get("X-Linked-Size")
+                # Content-Length of a redirect describes the redirect body rather than the target file.
+                if size is None and response.status_code == 200 and not response.headers.get("Content-Encoding"):
+                    size = response.headers.get("Content-Length")
+                return (int(size), False) if size is not None and size.isdecimal() else (0, True)
+            files, _ = self._remote_files_from_source(parsed)
+            known_sizes = [f.size for f in files if f.size is not None and f.size > 0]
+            return sum(known_sizes), not files or len(known_sizes) < len(files)
+        except Exception:
+            # Preview is advisory; gated or temporarily unavailable metadata must not prevent installation.
+            return 0, True
+
     def _remote_files_from_source(
         self,
         source: ModelSource,
