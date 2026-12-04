@@ -1,0 +1,147 @@
+---
+title: उन्नत Prompt Syntax
+description: Prompts पर बारीक नियंत्रण — SD 1.5, SD 2.x और SDXL के लिए attention weighting, blending और conjunctions, और कई विकल्पों, weights, variables और comments के लिए advanced dynamic prompt syntax।
+lastUpdated: 2026-10-28
+sidebar:
+  order: 3
+---
+
+ज़्यादातर prompts को सादे text से ज़्यादा कुछ नहीं चाहिए, शायद एक [prompt template](/users-guide/image-generation/prompting-guide/#prompt-templates) या कुछ [dynamic prompt](/users-guide/image-generation/prompting-guide/#dynamic-prompts) विकल्पों के साथ। यह पेज बारीक नियंत्रण का syntax कवर करता है: prompt के हिस्सों का असर बढ़ाना या घटाना, prompts को blend करना, और dynamic prompts के advanced रूप।
+
+## Attention के वज़न तय करना
+
+Attention weighting से prompt के कुछ हिस्से बाकी की तुलना में ज़्यादा या कम असर डालते हैं। यह Compel syntax इस्तेमाल करता है, जो **SD 1.5, SD 2.x और SDXL** पर लागू होता है। नई model families, जिनमें FLUX, Z-Image, CogView4 और Qwen Image शामिल हैं, इसे इस्तेमाल नहीं करतीं, और ये symbols model को सामान्य text के रूप में भेजे जाते हैं।
+
+:::note[Compatibility नोट]
+  अगर कोई weighted prompt अनदेखा होता लगे, तो देखें कि आप कौन-सा model इस्तेमाल कर रहे हैं। इस सेक्शन का syntax सिर्फ़ SD 1.5, SD 2.x और SDXL पर असर डालता है। Prompt field weights, groups और embeddings को सिर्फ़ तभी रंगता है जब इनमें से कोई model चुना हो; किसी दूसरे model के साथ, या कोई model न होने पर, ये सादे text के रूप में दिखते हैं।
+:::
+
+| Syntax | असर |
+|---|---|
+| `trees+` / `fog-` | एक शब्द का असर बढ़ाएँ या घटाएँ |
+| `(golden hour light)+` | किसी phrase को weight दें |
+| `(cinematic lighting)1.25` | सटीक numeric weight इस्तेमाल करें |
+| `(portrait with (blue eyes)1.3)1.1` | Weights को nest करें |
+| `("portrait photo", "oil painting").blend(0.7, 0.3)` | Prompts को blend करें |
+| `("red silk dress", "studio portrait", "soft rim light").and()` | Clauses को अलग-अलग encode करें |
+| `colored pencil \(medium\)` | असली parentheses इस्तेमाल करें |
+
+### `+` और `-` से weighting
+
+असर बढ़ाने के लिए `+` जोड़ें, या घटाने के लिए `-`।
+
+```text
+freckles+
+background crowd-
+(soft rim light)++
+```
+
+- एक शब्द को सीधे weight दिया जा सकता है। कई शब्दों वाले phrases को parentheses में रखें।
+- हर अतिरिक्त `+` या `-` असर को लगभग 10% के steps में बढ़ाता जाता है।
+- आमतौर पर एक या दो steps काफ़ी होते हैं। बहुत ज़्यादा weighting बाकी prompt पर हावी हो सकती है।
+
+### संख्यात्मक वज़न
+
+जब आप बार-बार plus या minus markers की जगह सटीक नियंत्रण चाहते हैं, तो numeric weights इस्तेमाल करें।
+
+```text
+(cinematic lighting)1.25
+(background crowd)0.8
+```
+
+`1` neutral है, `1` से ऊपर की values ज़ोर बढ़ाती हैं, और `0` और `1` के बीच की values इसे घटाती हैं। Weighted phrase को parentheses में रखें।
+
+Groups को nest किया जा सकता है, और weights आपस में मिल जाते हैं। `(portrait with (blue eyes)1.3)1.1` में, बाहरी group पूरे phrase को मज़बूत करता है, और `blue eyes` को और भी ज़्यादा ज़ोर मिलता है।
+
+### Keyboard से weights बदलना
+
+Prompt field में, text चुनें और उसका attention बढ़ाने या घटाने के लिए **Ctrl+Up** या **Ctrl+Down** दबाएँ। कुछ भी चुना न होने पर, shortcut cursor वाले शब्द पर लागू होता है। किसी group के parentheses या weight को चुनने पर उसका content target होता है। Shortcut तब काम करता है जब SD 1.5, SD 2.x या SDXL model चुना हो; किसी दूसरे model के साथ keys अपना सामान्य text-editing व्यवहार रखती हैं।
+
+- Group के अंदर का selection सिर्फ़ चुने गए शब्दों को बदलता है। Group की सीमा पार करने वाला selection दोनों तरफ़ के चुने गए शब्दों को बदलता है।
+- Symbolic weights एक `+` या `-` step आगे-पीछे होते हैं। Numeric weights प्रभावी attention के `0.1` से बदलते हैं, inherited group weights सहित।
+- Numeric attention preference नए weights को नियंत्रित करती है; मौजूदा group weights अपनी style बनाए रखते हैं।
+- एक जैसे weights वाला आसपास का content आपस में merge हो जाता है, और बदला गया content अगले keypress के लिए चुना रहता है।
+- Prompt functions के अंदर, shortcut prompt arguments बदलता है और function parameters को बनाए रखता है। Weight बदलाव को undo करने के लिए **Ctrl+Z** इस्तेमाल करें।
+
+### `.blend()` से blending
+
+दो या ज़्यादा prompts के अर्थ को मिलाने के लिए `.blend()` इस्तेमाल करें।
+
+```text
+("portrait photo, 85mm lens", "oil painting, visible brushstrokes").blend(0.7, 0.3)
+```
+
+हर prompt के लिए एक weight दें। Weights का कुल योग `1` के आसपास रखने से नतीजे को समझना आसान होता है, और हर prompt को quotes में रखना सबसे सुरक्षित है, खासकर जब उनमें commas हों।
+
+### `.and()` से clauses जोड़ना
+
+जब आप चाहते हैं कि अलग-अलग prompt clauses एक लंबे comma-separated वाक्य की जगह अलग-अलग encode हों, तो `.and()` इस्तेमाल करें।
+
+```text
+("red silk dress", "studio portrait", "soft rim light").and()
+```
+
+यह `red silk dress, studio portrait, soft rim light` से अलग व्यवहार कर सकता है। अगर सामान्य prompt बार-बार विचारों को आपस में मिला देता है, तो `.and()` आज़माने लायक है।
+
+### असली parentheses
+
+Escape न किए गए parentheses को weighting syntax माना जाता है। Text में असली parentheses शामिल करने के लिए, उन्हें backslashes से escape करें:
+
+```text
+colored pencil \(medium\)
+A bear \(with razor-sharp teeth\) in a forest
+```
+
+## Dynamic prompt का उन्नत सिंटैक्स
+
+[Dynamic prompt](/users-guide/image-generation/prompting-guide/#dynamic-prompts) syntax के ये अतिरिक्त रूप variations बनाने पर बारीक नियंत्रण देते हैं।
+
+### एक से ज़्यादा विकल्प चुनना
+
+किसी group से कई अलग-अलग विकल्प चुनने के लिए उसकी शुरुआत में एक संख्या और `$$` लगाएँ। वे comma से जोड़े जाते हैं:
+
+```text
+portrait, {2$$rim light|fog|rain}
+```
+
+इससे `portrait, rim light,fog` और `portrait, fog,rain` जैसे prompts बनते हैं। उन्हें अलग तरह से जोड़ने के लिए, दो `$$` के बीच separator रखें:
+
+```text
+portrait, {2$$ and $$rim light|fog|rain}
+```
+
+इससे `portrait, rim light and fog` जैसे prompts बनते हैं। एक range अलग-अलग संख्या में विकल्प चुनती है: `{1-3$$rim light|fog|rain}` एक, दो या तीन चुनता है।
+
+### विकल्पों को weight देना
+
+**Random sample** mode में, आप कुछ विकल्पों के आगे एक weight और `::` लगाकर उन्हें दूसरों से ज़्यादा संभावित बना सकते हैं:
+
+```text
+a {0.7::red|0.2::green|0.1::blue} balloon
+```
+
+इससे लाल balloons सबसे आम होते हैं। All combinations mode में weights अनदेखे किए जाते हैं, जहाँ हर विकल्प एक बार आता है।
+
+### वेरिएबल
+
+Variable किसी group को एक नाम देता है, ताकि आप उसे एक बार परिभाषित करके कई जगह इस्तेमाल कर सकें। `${name={...}}` उसे परिभाषित करता है और `${name}` उसे इस्तेमाल करता है:
+
+```text
+${color={red|blue}} a ${color} hat with a ${color} scarf
+```
+
+हर इस्तेमाल पूरी तरह लिखे गए group की तरह अपने-आप में बदलता है, इसलिए इससे `a red hat with a red scarf` से `a blue hat with a blue scarf` तक चारों combinations बनते हैं। Variables लंबी सूचियों के लिए सबसे उपयोगी हैं जिन्हें आप वरना दोहराते; जिन सूचियों को आप कई prompts में इस्तेमाल करते हैं, उनके लिए [wildcard](/users-guide/image-generation/prompting-guide/#wildcards) ज़्यादा सुविधाजनक है।
+
+### टिप्पणियाँ
+
+Dynamic prompts तीन comment markers पढ़ते हैं, और comment को prompt से बाहर रखते हैं:
+
+| Marker | क्या बाहर रखता है |
+|---|---|
+| `#` | अपनी line का बाकी हिस्सा |
+| `//` | अपनी line का बाकी हिस्सा |
+| `/* … */` | Markers के बीच सब कुछ |
+
+इन markers को escape करने का कोई तरीका नहीं है। `#` किसी भी prompt को dynamic prompt बना देता है, इसलिए `wall painted #ff0000` से `wall painted` जनरेट होता है; `//` और `/* */` सिर्फ़ उस prompt में काम करते हैं जो दूसरे कारणों से dynamic है, जैसे जिसमें `{red|blue}` हो। जब कोई marker text हटाएगा, तो prompt के नीचे **Turn off dynamic prompts** बटन के साथ एक warning दिखती है।
+
+इन characters को सामान्य text के रूप में रखने के लिए, dynamic prompts बंद करें: **Dynamic** popover के ऊपर **Use dynamic prompts** बंद करें। तब prompt ठीक वैसे ही इस्तेमाल होता है जैसा टाइप किया गया है, braces, `__wildcards__` और comment markers के साथ। यह सेटिंग project की होती है, और बंद रहने पर **Dynamic** पर **Off** लिखा होता है।

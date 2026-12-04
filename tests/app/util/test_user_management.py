@@ -1,18 +1,26 @@
-"""Coverage for account deletion through the user-management commands."""
+"""Coverage for the user-management commands: account deletion, and moving work to and from single-user mode."""
 
 import logging
+import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from sqlalchemy import insert, select
 
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.fonts.fonts_common import FontScope
 from invokeai.app.services.fonts.fonts_default import FontService
 from invokeai.app.services.image_files.image_files_base import ImageFileStorageBase
+from invokeai.app.services.project_records.project_records_default import ProjectRecordsStorage
+from invokeai.app.services.shared.database.errors import LockTimeoutError
+from invokeai.app.services.shared.database.schema.client_state import client_state
+from invokeai.app.services.shared.database.schema.session_queue import session_queue
+from invokeai.app.services.shared.database.schema.wildcards import wildcards
 from invokeai.app.services.shared.database.startup import init_database
-from invokeai.app.services.users.users_common import UserCreateRequest
+from invokeai.app.services.users.users_common import SYSTEM_USER_ID, UserCreateRequest
 from invokeai.app.services.users.users_default import UserService
 from invokeai.app.util import user_management
 
@@ -88,3 +96,128 @@ def test_the_commands_use_the_database_the_install_configures(tmp_path: Path, mo
     monkeypatch.setattr("invokeai.app.services.config.get_config", lambda: SimpleNamespace(root_path=tmp_path))
 
     assert user_management._cli_config().db_path == (tmp_path / "elsewhere" / "invokeai.db").resolve()
+
+
+@pytest.fixture
+def work_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """An install whose `system` account owns a project, a wildcard and interface state from single-user mode."""
+    config = InvokeAIAppConfig(use_memory_db=False, db_dir=tmp_path / "databases")
+    config._root = tmp_path
+    db = init_database(config, logging.getLogger("user-management-work-tests"), Mock(spec=ImageFileStorageBase))
+    monkeypatch.setattr(user_management, "_cli_config", lambda: config)
+    ProjectRecordsStorage(db).create(SYSTEM_USER_ID, "Earlier", {})
+    with db.begin(write=True) as conn:
+        conn.execute(insert(wildcards), {"id": "colors", "name": "colors", "user_id": SYSTEM_USER_ID})
+        conn.execute(insert(client_state), {"user_id": SYSTEM_USER_ID, "key": "panel", "value": "{}"})
+    return db, UserService(db)
+
+
+def _run(monkeypatch: pytest.MonkeyPatch, command: Any, *argv: str) -> int:
+    monkeypatch.setattr(sys, "argv", ["invoke-command", *argv])
+    with pytest.raises(SystemExit) as exit_info:
+        command()
+    return int(exit_info.value.code or 0)
+
+
+def _projects(db: Any, user_id: str) -> int:
+    return len(ProjectRecordsStorage(db).list(user_id))
+
+
+def _running_system_job(db: Any) -> None:
+    with db.begin(write=True) as conn:
+        conn.execute(
+            insert(session_queue),
+            {
+                "batch_id": "b",
+                "queue_id": "default",
+                "session_id": "s",
+                "session": "{}",
+                "status": "in_progress",
+                "user_id": SYSTEM_USER_ID,
+            },
+        )
+
+
+def test_useradd_can_give_the_new_administrator_the_work_of_single_user_mode(
+    monkeypatch: pytest.MonkeyPatch, work_fixture
+) -> None:
+    db, users = work_fixture
+    argv = ("--email", "cli-admin@test.com", "--password", "AdminPass123", "--transfer-single-user-work")
+
+    # Only an administrator can receive it, and only in command-line mode, which the switch would be ignored outside.
+    assert _run(monkeypatch, user_management.useradd, *argv) == 2
+    assert _run(monkeypatch, user_management.useradd, "--admin", "--transfer-single-user-work") == 2
+    assert users.get_by_email("cli-admin@test.com") is None
+
+    assert _run(monkeypatch, user_management.useradd, *argv, "--admin") == 0
+    admin = users.get_by_email("cli-admin@test.com")
+    assert admin is not None and _projects(db, admin.user_id) == 1
+    assert _projects(db, SYSTEM_USER_ID) == 0
+    # Unlike the Users page, the command line also moves interface state: no tab of the new account rewrites it.
+    with db.begin(write=False) as conn:
+        assert conn.execute(select(client_state.c.user_id)).scalar_one() == admin.user_id
+
+
+def test_useradd_creates_the_administrator_when_the_transfer_is_refused(
+    monkeypatch: pytest.MonkeyPatch, work_fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db, users = work_fixture
+    _running_system_job(db)
+
+    created = user_management._add_user_cli("busy@test.com", "AdminPass123", is_admin=True, transfer_work=True)
+
+    assert created is False
+    assert users.get_by_email("busy@test.com") is not None
+    assert _projects(db, SYSTEM_USER_ID) == 1
+    assert "--transfer-single-user-work" in capsys.readouterr().out
+
+
+def test_useradd_says_the_administrator_exists_when_the_transfer_fails_otherwise(
+    monkeypatch: pytest.MonkeyPatch, work_fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, users = work_fixture
+
+    def busy(*_: Any, **__: Any) -> None:
+        raise LockTimeoutError("lock wait timeout")
+
+    monkeypatch.setattr(UserService, "transfer_single_user_work", busy)
+    created = user_management._add_user_cli("locked@test.com", "AdminPass123", is_admin=True, transfer_work=True)
+
+    assert created is False
+    assert users.get_by_email("locked@test.com") is not None
+    out = capsys.readouterr().out
+    assert "the database is busy" in out
+    assert "The account was created" in out
+
+
+def test_usermod_moves_work_between_single_user_mode_and_an_account(
+    monkeypatch: pytest.MonkeyPatch, work_fixture
+) -> None:
+    db, users = work_fixture
+    admin = users.create(UserCreateRequest(email="mod-admin@test.com", password="AdminPass123", is_admin=True))
+    plain = users.create(UserCreateRequest(email="plain@test.com", password="PlainPass123"))
+    ProjectRecordsStorage(db).create(plain.user_id, "Plain's", {})
+
+    assert _run(monkeypatch, user_management.usermod, "-e", admin.email, "--transfer-single-user-work") == 0
+    assert (_projects(db, admin.user_id), _projects(db, SYSTEM_USER_ID)) == (1, 0)
+
+    # The two switches move work only, never with a change to the account.
+    assert _run(monkeypatch, user_management.usermod, "-e", admin.email, "--return-to-single-user", "-n", "X") == 2
+    assert _run(monkeypatch, user_management.usermod, "-e", admin.email, "-n", "X", "--force") == 2
+    # Without --force it asks first.
+    monkeypatch.setattr("builtins.input", lambda _prompt: "no")
+    assert _run(monkeypatch, user_management.usermod, "-e", admin.email, "--return-to-single-user") == 1
+    assert _projects(db, admin.user_id) == 1
+
+    assert _run(monkeypatch, user_management.usermod, "-e", admin.email, "--return-to-single-user", "-f") == 0
+    assert (_projects(db, admin.user_id), _projects(db, SYSTEM_USER_ID)) == (0, 1)
+    assert _projects(db, plain.user_id) == 1
+
+
+def test_usermod_moves_nothing_while_a_job_runs(monkeypatch: pytest.MonkeyPatch, work_fixture) -> None:
+    db, users = work_fixture
+    admin = users.create(UserCreateRequest(email="mod-admin@test.com", password="AdminPass123", is_admin=True))
+    _running_system_job(db)
+
+    assert _run(monkeypatch, user_management.usermod, "-e", admin.email, "--transfer-single-user-work") == 1
+    assert _projects(db, SYSTEM_USER_ID) == 1

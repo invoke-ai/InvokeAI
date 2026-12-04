@@ -1078,6 +1078,7 @@ const boardSnapshotItems = (state, boardId) => {
       .filter((image) => image.board_id === boardId && !image.is_intermediate && visible(image.image_category))
       .map((image) => ({
         category: image.image_category,
+        created_at: image.created_at,
         kind: 'image',
         name: image.image_name,
         starred: Boolean(image.starred),
@@ -1092,6 +1093,7 @@ const boardSnapshotItems = (state, boardId) => {
       )
       .map((video) => ({
         category: video.video_category,
+        created_at: video.created_at,
         kind: 'video',
         name: video.video_name,
         starred: Boolean(video.starred),
@@ -1496,6 +1498,18 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         }
         if (method === 'POST' && (path === '/api/v1/auth/media-cookie' || path === '/api/v1/auth/logout')) {
           return json(200, { success: true });
+        }
+        // The mock never had single-user mode: no work waits, and a transfer moves nothing.
+        if (path === '/api/v1/auth/single-user-work' || path === '/api/v1/auth/single-user-work/transfer') {
+          if (!isAdminCaller(faults)) {
+            return json(403, { detail: 'Admin privileges required' });
+          }
+          if (method === 'GET' && path === '/api/v1/auth/single-user-work') {
+            return json(200, {});
+          }
+          if (method === 'POST' && path === '/api/v1/auth/single-user-work/transfer') {
+            return json(200, { moved: {}, skipped: {} });
+          }
         }
       }
 
@@ -2975,7 +2989,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         const now = timestamp(state);
         const image = {
           board_id: boardId && state.boards.has(boardId) ? boardId : null,
-          created_at: now,
+          created_at: url.searchParams.get('created_at') ?? now,
           deleted_at: null,
           has_workflow: false,
           height: 1,
@@ -2997,6 +3011,11 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         state.images.set(imageName, image);
         response.setHeader('location', image.image_url);
         return json(201, image);
+      }
+
+      // Bulk downloads are not modeled, so no account has archives to resume.
+      if (method === 'POST' && path === '/api/v1/images/download/claim') {
+        return json(200, { bulk_download_item_names: [] });
       }
 
       if (method === 'POST' && (path === '/api/v1/images/star' || path === '/api/v1/images/unstar')) {
@@ -3057,7 +3076,6 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           state.images.set(imageName, {
             ...clone(source),
             board_id: boardId,
-            created_at: now,
             image_name: imageName,
             image_url: `/api/v1/images/i/${imageName}/full`,
             is_intermediate: false,
@@ -3104,7 +3122,6 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           state.videos.set(videoName, {
             ...clone(source),
             board_id: boardId,
-            created_at: now,
             is_intermediate: false,
             starred: false,
             updated_at: now,
@@ -3201,7 +3218,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         }
         const video = {
           board_id: boardId && state.boards.has(boardId) ? boardId : null,
-          created_at: timestamp(state),
+          created_at: url.searchParams.get('created_at') ?? timestamp(state),
           duration: 1,
           fps: 10,
           graph: null,

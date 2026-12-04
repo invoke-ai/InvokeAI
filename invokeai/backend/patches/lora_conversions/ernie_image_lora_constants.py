@@ -10,9 +10,8 @@
 #     transformer.layers.0.self_attention.to_out.0.lora_A.weight
 #     transformer.adaLN_modulation.1.lora_A.weight
 #
-# The detection helpers are shared with ``configs/lora.py``, so the ERNIE-Image probe, the Z-Image probe's
-# exclusion and the conversion agree on what counts as an ERNIE-Image LoRA. This file imports nothing from the
-# config package, which keeps it free of circular imports.
+# The detection helpers are shared by ERNIE-Image's entry in ``lora_families`` and the conversion, so the two agree
+# on what counts as an ERNIE-Image LoRA.
 
 import re
 

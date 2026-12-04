@@ -1,0 +1,183 @@
+---
+title: Canvas से इमेज गढ़ना
+description: Canvas का परिचय — layers और masks, जनरेशनों को Canvas पर भेजना, inpainting, outpainting, regional prompts, control layers, drawing और gallery इमेज जोड़ना।
+lastUpdated: 2026-11-18
+---
+
+import { Image } from 'astro:assets';
+import { Steps } from '@astrojs/starlight/components';
+import editLayout from '../assets/canvas-edit-layout.webp';
+import addLayerMenu from '../assets/canvas-add-layer-menu.webp';
+import inpaint from '../assets/canvas-inpaint.webp';
+import outpaint from '../assets/canvas-outpaint.webp';
+import regional from '../assets/canvas-regional-guidance.webp';
+import controlLayer from '../assets/canvas-control-layer.webp';
+import inpaintResult from '../assets/canvas-inpaint-result.webp';
+
+**Canvas** वह जगह है जहाँ आप layers में इमेज बनाते और निखारते हैं। आप paint कर सकते हैं, इमेज का कोई हिस्सा फिर से paint कर सकते हैं (inpainting), उसे उसके किनारों से आगे बढ़ा सकते हैं (outpainting), अलग-अलग regions को उनके अपने prompts से निर्देशित कर सकते हैं, और control इमेज से composition को दिशा दे सकते हैं, जितनी बार चाहें जनरेट करते हुए और सिर्फ़ वही नतीजे रखते हुए जो आप चाहते हैं।
+
+Canvas **Edit** layout (**Alt+2**) में रहता है: Canvas बीच में है, बाईं ओर **Generate** पैनल model, prompt और सेटिंग्स देता है, और दाईं ओर **Layers** पैनल canvas की layers और उनकी सेटिंग्स की सूची दिखाता है।
+
+<Image src={editLayout} alt="Edit layout: बाईं ओर Generate पैनल, बीच में Canvas जिस पर शाम के समय एक शहर के ऊपर चमकती jellyfish है, उसके inpaint masks और regional guidance क्षेत्र दिखाई दे रहे हैं, और दाईं ओर color picker, layer list और Properties वाला Layers पैनल।" />
+
+यह पेज मुख्य विचारों और कामों का परिचय देता है। [Canvas guide](/users-guide/canvas/canvas-guide/) और [Layers panel guide](/users-guide/canvas/layers-panel/) हर tool, मेनू और सेटिंग का वर्णन करते हैं।
+
+## Canvas की अवधारणाएँ
+
+### Layers
+
+Canvas layers का एक stack है। हर layer का एक type होता है, जो तय करता है कि वह जनरेशन में क्या योगदान देती है:
+
+| Layer type | किसके लिए है |
+|---|---|
+| **Raster layer** | सामान्य इमेज content: तस्वीरें, painting, shapes, gradients और text। Generation frame के अंदर दिखाई देने वाला raster content जनरेशन की शुरुआती इमेज होता है। |
+| **Inpaint mask** | दोबारा जनरेट किए जाने वाले क्षेत्र को चिह्नित करता है। Mask के बाहर सब कुछ रखा जाता है। |
+| **Regional guidance** | ऐसे क्षेत्र को चिह्नित करता है जिसे अपना prompt, और वैकल्पिक रूप से अपनी reference इमेज, मिलती है, ताकि इमेज के अलग-अलग हिस्सों का अलग-अलग वर्णन किया जा सके। |
+| **Control layer** | एक guide इमेज रखती है, जैसे edges, depth map या pose, जिसका इस्तेमाल control model composition को आकार देने के लिए करता है। |
+
+Layers पैनल layers को type के अनुसार **Inpaint Masks**, **Regional Guidance**, **Control Layers** और **Raster Layers** stacks में समूहित करता है। किसी stack के अंदर, ऊपर की layers नीचे की layers के ऊपर बनती हैं। Layer list के ऊपर **+** बटन से layer जोड़ें:
+
+<Image src={addLayerMenu} alt="Inpaint mask, Regional guidance, Regional reference इमेज, Control layer, Raster layer और New group वाला Add layer मेनू।" width={500} />
+
+हर raster layer row के दाईं ओर एक eye बटन होता है: छिपी हुई raster layer canvas से बाहर होती है और जनरेशन में कोई हिस्सा नहीं लेती। Mask, regional guidance और control layer rows में eye से पहले एक dot भी होता है। Dot तय करता है कि layer जनरेशन में हिस्सा लेती है या नहीं, और eye सिर्फ़ layer को नज़र से हटाता है जबकि वह जनरेशन पर असर डालती रहती है। **Shift+H** यह सभी के लिए एक साथ करता है ताकि आप नीचे की इमेज देख सकें।
+
+### सेटिंग्स Properties pane में रहती हैं
+
+हर layer की सेटिंग्स, जैसे regional prompt या control layer का model, Layers पैनल के नीचे **Properties** टैब में होती हैं। Layer चुनें और **Properties** क्लिक करें: टैब के सबसे ऊपर का heading पुष्टि करता है कि आप कौन-सी layer एडिट कर रहे हैं, उदाहरण के लिए *Layer: Regional Guidance 1*। सेटिंग्स उसके **Layer** सेक्शन में हैं। Layer सेक्शन सक्रिय tool की सेटिंग्स के बाद आता है, इसलिए **इसे देखने के लिए आपको Properties pane को नीचे scroll करना पड़ सकता है**। Layer पर राइट-क्लिक करके **Layer properties** चुनने से टैब खुलता है और आपके लिए उस सेक्शन तक scroll हो जाता है। Properties pane के ऊपर के divider को ऊपर खींचने से, या color picker को collapse करने से, उसे ज़्यादा जगह मिलती है।
+
+### Generation frame
+
+Canvas पर dashed rectangle **generation frame** है, जिसे bounding box भी कहते हैं। सिर्फ़ इसके अंदर का क्षेत्र जनरेट होता है: अंदर जो है वह model का शुरुआती बिंदु है, और नतीजा उसी जगह वापस रखा जाता है। Frame का size जनरेशन size है, और यह Generate पैनल के **Size** सेक्शन के साथ तालमेल में रहता है। इसे **Generation frame** tool (**C** दबाएँ) से move और resize करें। विवरण के लिए [The generation frame](/users-guide/canvas/canvas-guide/#the-generation-frame) देखें।
+
+### Invoke क्या करता है
+
+जब Canvas किसी जनरेशन का source होता है, तो InvokeAI देखता है कि generation frame के अंदर क्या है और आपके लिए जनरेशन का प्रकार चुनता है:
+
+| Frame के अंदर | Generation |
+|---|---|
+| कोई दिखाई देने वाला raster content नहीं | **Text to image**: सिर्फ़ prompt से एक नई इमेज। |
+| पूरे frame को ढकने वाला raster content, कोई inpaint mask नहीं | **Image to image**: content फिर से paint होता है। Generate पैनल में **Denoising strength** तय करता है कि यह कितना बदलता है। |
+| Frame को ढकने वाला raster content, और एक inpaint mask | **Inpainting**: सिर्फ़ masked क्षेत्र दोबारा जनरेट होता है। |
+| Frame के सिर्फ़ एक हिस्से को ढकने वाला raster content | **Outpainting**: खाली हिस्सा भरा जाता है, मौजूदा content में घुलते हुए। |
+
+## जनरेशनों को Canvas पर भेजना
+
+Edit layout में, **Invoke** Canvas को अपने source के रूप में इस्तेमाल करता है और नतीजे वापस Canvas पर भेजता है। Route उसके card में देखने के लिए **Invoke** पर hover करें। Canvas एडिट करने पर route अपने-आप वापस Canvas पर आ जाता है, जब तक routing locked न हो। [इमेज को Gallery या Canvas पर भेजना](/users-guide/image-generation/introduction/#routing-images-to-the-gallery-or-the-canvas) देखें।
+
+जब source Canvas हो, तो **Size** सेक्शन की width और height frame की होती हैं, और सेक्शन के नीचे **Render at** वह size चुनता है जिस पर model जनरेट करता है, उससे पहले कि नतीजा वापस frame पर scale हो (legacy versions इसे *Scale before processing* कहते थे): frame का अपना size, model का optimal size, या एक custom size। **Render** सेक्शन guidance scale के नीचे **Denoising strength** जोड़ता है: image-to-image, inpainting और outpainting मौजूदा content को कितना बदल सकते हैं। Default 75% है, और सेक्शन header मौजूदा value दिखाता है। Generate पैनल नीचे एक **Compositing** सेक्शन भी जोड़ता है, जो तय करता है कि inpaint और outpaint किए गए क्षेत्र कैसे भरे और मिलाए जाएँ: **Infill method**, **Coherence pass mode**, **Coherence edge size**, **Coherence min denoise** और **Mask blur**।
+
+नतीजे सीधे canvas पर नहीं जाते। वे **staging area** में दिखते हैं, canvas के नीचे एक bar जहाँ आप candidates में एक-एक करके जा सकते हैं, फिर जो चाहें उसे **Accept to layer** करें (वह एक नई raster layer बन जाता है), **Save to gallery** करें, या **Discard** करें (**Undo** के साथ)। नतीजे जनरेट होते समय या review का इंतज़ार करते समय आप editing जारी रख सकते हैं: हर tool काम करता है, और हर नतीजा वह जगह बनाए रखता है जिसके लिए उसे जनरेट किया गया था, भले ही आप generation frame को move करें।
+
+## Inpainting
+
+Inpainting इमेज के एक हिस्से को दोबारा जनरेट करता है और बाकी को नहीं छूता: कोई object हटाएँ, कोई चेहरा ठीक करें, या किसी कोने में मौजूद चीज़ बदलें।
+
+<Image src={inpaint} alt="पहाड़ी landscape में एक चट्टान के ऊपर paint किया गया inpaint mask, लाल overlay के रूप में दिखाया गया।" width={420} />
+
+<Steps>
+
+1. **एक inpaint mask जोड़ें**, या **Inpaint Masks** stack में वह खाली mask चुनें जिससे नया canvas शुरू होता है। (नया canvas बिना कुछ चुने और Brush सक्रिय के साथ खुलता है, इसलिए वहाँ कोई stroke एक नई raster layer paint करता है।)
+
+2. **Mask paint करें।** **Brush** (**B**) चुनें और दोबारा जनरेट किए जाने वाले क्षेत्र पर paint करें, या उसे **Shape** tool (**U**) से बनाएँ। Mask एक रंगीन overlay के रूप में दिखता है। **Eraser** (**E**) mask हटाता है, और **[** और **]** brush size बदलते हैं।
+
+3. Generate पैनल के prompt में **नतीजे का वर्णन करें**: पूरी तस्वीर का वैसा वर्णन करें जैसी वह दिखनी चाहिए, या सिर्फ़ यह कि masked क्षेत्र में क्या दिखना चाहिए।
+
+4. **Invoke दबाएँ**, फिर staging area में एक नतीजा चुनें और **Accept to layer** क्लिक करें।
+
+</Steps>
+
+<Image src={inpaintResult} alt="Sushi की एक plate पर inpainting: बाईं ओर एक टुकड़े पर inpaint mask; दाईं ओर staging area में नतीजा, जहाँ वह टुकड़ा salmon-roe sushi बन गया है, Accept to Layer के लिए तैयार।" />
+
+**Denoising strength** नियंत्रित करता है कि masked क्षेत्र कितना बदल सकता है: कम values उसके रंग और आकार रखती हैं, ज़्यादा values उसे बदल देती हैं। Mask के राइट-क्लिक मेनू से जोड़े जाने वाले दो वैकल्पिक modifiers बारीक नियंत्रण देते हैं: **Add noise** जनरेट करने से पहले mask के अंदर noise जोड़ता है, और **Add denoise limit** सीमित करता है कि उसे कितनी ज़ोर से फिर से paint किया जा सकता है। Mask का **Invert mask** बटन, उसकी Properties में, masked और unmasked क्षेत्रों की अदला-बदली करता है।
+
+## Outpainting
+
+Outpainting इमेज को उसके किनारों से आगे बढ़ाता है।
+
+<Image src={outpaint} alt="Landscape इमेज के दाईं ओर बढ़ाया गया generation frame, भरे जाने के लिए एक खाली क्षेत्र छोड़ते हुए।" width={420} />
+
+<Steps>
+
+1. **Generation frame tool चुनें** (**C** दबाएँ)।
+
+2. उसके handles खींचकर **frame को इमेज के किनारे से आगे बढ़ाएँ**, या Properties pane के **Frame** सेक्शन में नई width और height टाइप करें। अब frame का एक हिस्सा खाली canvas को ढकता है।
+
+3. **Invoke दबाएँ।** खाली क्षेत्र पहले Generate पैनल के **Compositing** सेक्शन के **Infill method** से भरा जाता है, और फिर इस तरह जनरेट होता है कि वह मौजूदा इमेज में घुल जाए।
+
+</Steps>
+
+Frame में मौजूदा इमेज का कुछ हिस्सा शामिल करें, क्योंकि model दृश्य को आगे बढ़ाने के लिए उसका इस्तेमाल करता है। मौजूदा इमेज के एक हिस्से को साथ-साथ दोबारा जनरेट करने के लिए आप outpainting को inpaint mask के साथ जोड़ सकते हैं।
+
+## Regional prompts और reference इमेज
+
+Regional guidance इमेज के एक क्षेत्र को उसका अपना prompt देता है। उदाहरण के लिए, landscape के लिए main prompt रखें और पक्षी सिर्फ़ आसमान में जोड़ें।
+
+<Image src={regional} alt="आसमान के ऊपर हरे रंग में दिखाई गई एक regional guidance layer, Properties pane के Layer सेक्शन में &quot;a flock of birds soaring over the peaks&quot; prompt के साथ।" />
+
+<Steps>
+
+1. **+ → Regional guidance** से **एक Regional guidance layer जोड़ें**।
+
+2. **Brush** से **region paint करें**, या उसे **Shape** tool से बनाएँ। यह एक रंगीन overlay के रूप में दिखता है।
+
+3. **Region का prompt लिखें।** Layer पर राइट-क्लिक करें और **Layer properties** चुनें: **Properties** टैब उसके **Layer** सेक्शन पर खुलता है। **Positive prompt** में टाइप करें। Region से किसी चीज़ को बाहर भी रखने के लिए, **+ Negative prompt…** क्लिक करें और **Negative prompt** में टाइप करें। हर prompt उसके field से दूर क्लिक करने पर सहेजा जाता है।
+
+4. **Invoke दबाएँ।** Main prompt अब भी पूरी इमेज का वर्णन करता है; regional prompt region के अंदर लागू होता है।
+
+</Steps>
+
+किसी region को शब्दों की जगह, या उनके साथ, किसी इमेज से निर्देशित करने के लिए, regional guidance layer के राइट-क्लिक मेनू से **Add reference image** चुनें, या **+** मेनू से एक **Regional reference image** layer जोड़ें। Reference layer के नीचे एक row के रूप में दिखता है; Properties में उसकी इमेज, model और weight चुनने के लिए उस row को चुनें।
+
+Regional guidance, SD 1.5, SDXL, FLUX.1, FLUX.2, FLUX.3, Krea-2, Z-Image, Anima, MOSS-Image और Ideogram 4 के साथ काम करता है। [FLUX.3](/users-guide/models/local-models/flux-3/#layout-boxes-from-regional-guidance), MOSS-Image और Ideogram 4 हर region के prompt को mask करने की जगह उसे JSON prompt में एक box के रूप में रखते हैं। MOSS-Image एक **Region type** देता है (default रूप से Object, Character या Text); [MOSS-Image](/users-guide/models/local-models/moss-image/#layout-with-canvas-regions) और [Ideogram 4](/users-guide/models/local-models/ideogram4/#prompting-ideogram-4) देखें। Regional negative prompts और auto-negative, SD 1.5, SDXL, Krea-2, Z-Image और Anima के लिए उपलब्ध हैं। Krea-2, Z-Image और Anima के लिए, ये सिर्फ़ 1 से ऊपर के CFG Scale पर असर करते हैं। Regional reference इमेज, SD 1.5, SDXL (IP-Adapter) और FLUX.1 (FLUX Redux) के लिए उपलब्ध हैं। दूसरे models के साथ, regional layers छोड़ दी जाती हैं, और layer की Properties यह बताती हैं। पूरी तस्वीर पर लागू होने वाली reference इमेज के लिए, इसकी जगह Generate पैनल में **Add reference image** इस्तेमाल करें।
+
+## Control layers का इस्तेमाल
+
+Control layer एक guide इमेज से composition को आकार देती है: किसी sketch के edges, किसी दृश्य की depth, या किसी व्यक्ति का pose। Control model जनरेट की गई इमेज को उसका पालन करवाता है। आप चुनते हैं कि layer क्या नियंत्रित करे, और InvokeAI आपकी इमेज से मेल खाने वाला map पहचानता है और model चुनता है।
+
+<Image src={controlLayer} alt="Properties के Layer सेक्शन में control layer की सेटिंग्स।" width={420} />
+
+<Steps>
+
+1. **इमेज के साथ एक control layer जोड़ें।** इनमें से कोई एक करें:
+   * **+ → Control layer** चुनें, फिर कोई इमेज **Upload** करें, **Frame** इस्तेमाल करें (generation frame के अंदर जो दिखाई दे रहा है), या guide खुद **Draw** करें। ये बटन layer की Properties में, उसकी **Image** row में हैं।
+   * Gallery में किसी इमेज पर राइट-क्लिक करें और **Use as Control** चुनें। अगर चुनी गई control layer में अभी कोई इमेज नहीं है तो यह उसे भरता है, वरना एक नई control layer जोड़ता है।
+   * किसी raster layer पर राइट-क्लिक करें और **Use as control layer** चुनें, जो उसके pixels को एक नई control layer में कॉपी करता है।
+   * Gallery से एक इमेज canvas पर खींचें और उसे **Add as control layer** पर drop करें। **Use as Control** की तरह, अगर चुनी गई control layer अभी खाली है तो यह उसे भरता है।
+   * अपने computer से एक इमेज फ़ाइल canvas पर खींचें और उसे **Add as control layer** पर drop करें। यह पहले Gallery में अपलोड होती है, फिर Gallery इमेज की तरह, अगर चुनी गई control layer अभी खाली है तो उसे भरती है।
+
+2. **Type चुनें**: **Pose**, **Depth**, **Edges**, **Soft edges**, **Line art**, **Sketch**, **Color** या **Tile**। हर type के बगल में, मेनू बताता है कि उसके लिए कितने इंस्टॉल किए गए models बने हैं, *via Union* जब सिर्फ़ एक Union model उसे कवर करता है, या *Not installed*।
+
+3. **Detection जाँचें।** Type का detector background में आपकी इमेज को उस map में बदलता है जिसकी model को उम्मीद है, जैसे depth map या edge map। अगर आपकी इमेज पहले से ऐसा map है, तो **None** विकल्प चुनें, उदाहरण के लिए *None: image is already a depth map*। विवरण के लिए [Control layer](/users-guide/canvas/layers-panel/#control-layer) देखें।
+
+4. **Model जाँचें।** InvokeAI इसे आपके लिए चुनता है, और **Model** row के नीचे की line बताती है कि क्यों। अगर आप चाहें, तो सूची से कोई दूसरा model चुनें। Type के लिए बना model, या उसे कवर करने वाला Union model, फिर उस type के लिए याद रखा जाता है; कोई भी दूसरा model सिर्फ़ इस layer के लिए इस्तेमाल होता है।
+
+5. **Weight** (guide का कितनी मज़बूती से पालन होता है), **Steps** (यह जनरेशन के किस हिस्से पर लागू होता है) और, ControlNet के लिए, **Priority** से **असर को समायोजित करें**। फिर Invoke दबाएँ।
+
+</Steps>
+
+Map पहचाने जाने के बाद, canvas के ऊपर एक switch layer को उसकी **Original** इमेज, पहचाने गए **Map**, या दोनों के **Overlay** के रूप में दिखाता है। Switch सिर्फ़ वही बदलता है जो आप देखते हैं; जनरेशन हमेशा map इस्तेमाल करता है।
+
+खाली control layer, या ऐसी layer जिसमें न type है न model, सिर्फ़ एक warning दिखाती है और कोई योगदान नहीं देती; Invoke उपलब्ध रहता है। इमेज वाली control layer Invoke को रोक देती है अगर उसके लिए कोई model नहीं चुना जा सकता, या अगर उसका map पुराना है। तब **Invoke** समस्याओं की संख्या दिखाता है, उदाहरण के लिए *Invoke · 1 issue*; उन्हें सूचीबद्ध करने के लिए उस पर क्लिक करें, और ध्यान देने वाली layer चुनने के लिए **Show layer** चुनें।
+
+Control layers, SD 1.5, SDXL, FLUX.1, FLUX.2 [dev], Qwen Image, Krea-2, Z-Image और Anima के साथ काम करती हैं, और उन्हें उसी family का एक control model चाहिए, जो Model Manager के starter models से इंस्टॉल हो। Krea-2 पर control model एक [Control LoRA](/users-guide/models/local-models/krea-2/#control-lora) है, जो starter models की जगह उसकी Hugging Face फ़ाइल से इंस्टॉल होता है। अगर कोई model मेल नहीं खाता, तो **Model** row यह बताती है, और जब आप models manage कर सकते हैं तो Model Manager का link भी देती है।
+
+## Raster layer पर drawing
+
+आप सीधे canvas पर paint कर सकते हैं, उदाहरण के लिए image-to-image के लिए composition का sketch बनाने, या किसी नतीजे को सुधारने के लिए।
+
+1. Layers पैनल में **एक raster layer चुनें**, या **+ → Raster layer** से एक जोड़ें। अगर आप बिना कोई उपयुक्त layer चुने paint करना शुरू करते हैं, तो आपके लिए एक नई raster layer बन जाती है।
+2. Layers पैनल के ऊपर color picker में **एक रंग चुनें**। इसके दो chips foreground color हैं, जिसे brush इस्तेमाल करता है, और background color। **X** उनकी अदला-बदली करता है और **D** उन्हें काले और सफ़ेद पर रीसेट करता है। Canvas से रंग चुनने के लिए **Alt** दबाए रखें।
+3. **Brush चुनें** (**B**) और paint करें। इसका **Size**, **Opacity** और **Hardness**, Properties pane में हैं; **[** और **]** size बदलते हैं। **Eraser** (**E**) मिटाता है।
+
+Tool strip में shape, gradient और text tools भी हैं, जिनका वर्णन [Canvas guide](/users-guide/canvas/canvas-guide/) में है।
+
+## Gallery इमेज को layer में जोड़ना
+
+किसी मौजूदा इमेज को canvas पर लाने के चार तरीके हैं:
+
+* **इसे Gallery से खींचें।** Gallery और Canvas दोनों screen पर होने पर (उदाहरण के लिए, Compose layout जिसका center view Canvas पर स्विच किया गया हो), एक इमेज canvas पर खींचें। Drop zones दिखते हैं: **Add as raster layer**, **Add as control layer**, **Add as regional reference image**, **Add as inpaint mask** और **Add as resized control layer**, जो इमेज को model के optimal size पर scale करता है।
+* **इसे अपने computer से खींचें।** अपने फ़ाइल manager या desktop से एक या ज़्यादा इमेज फ़ाइलें (PNG, JPEG या WebP) canvas पर खींचें। वही drop zones दिखते हैं। फ़ाइलें Gallery में, उस board पर जहाँ नए नतीजे जाते हैं, अपलोड होती हैं, और फिर zone के अनुसार जोड़ी जाती हैं। दूसरी तरह की फ़ाइलें एक notice के साथ अस्वीकार की जाती हैं। जब filter जैसा कोई operation चल रहा हो, तो canvas बताता है कि वह व्यस्त है और कोई drop नहीं लेता, और जब तक कोई अपलोड पूरा न हो, दूसरा drop अस्वीकार किया जाता है। किसी web पेज से खींची गई इमेज अक्सर फ़ाइल की जगह link के रूप में आती है; पहले उसे सहेजें, फिर फ़ाइल खींचें।
+* **इमेज का मेनू इस्तेमाल करें।** Gallery या Preview में किसी इमेज पर राइट-क्लिक करें, या Preview के header में **Edit** खोलें। **Edit on Canvas** इसे इमेज layer के रूप में जोड़ता है और Canvas खोलता है; **Add to Canvas as…** आपको layer का प्रकार चुनने देता है। **New project from image** इसकी जगह एक नया project शुरू करता है जिसके canvas में वह इमेज होती है, उसके अनुसार size के साथ; मौजूदा project जैसा है वैसा ही रहता है।
+* **इसे पेस्ट करें।** कोई इमेज कॉपी करें, canvas पर क्लिक करें और **Ctrl+V** (macOS पर **Cmd+V**) दबाएँ। यह generation frame पर एक नई raster layer के रूप में जुड़ती है।
+
+इमेज से बनी नई raster layer generation frame के ऊपर-बाएँ कोने पर अपने पूरे size में रखी जाती है। इसकी जगह और scale तय करने के लिए **Move** (**V**) या **Transform** (**Shift+T**) tool इस्तेमाल करें।

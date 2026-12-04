@@ -1,0 +1,82 @@
+---
+title: Custom Node Manager
+description: Nodes manager से community node packs इंस्टॉल, browse और uninstall करें, या उन्हें खुद nodes फ़ोल्डर में जोड़ें।
+lastUpdated: 2026-10-26
+sidebar:
+  order: 5
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+Nodes manager, Git URL से node packs इंस्टॉल करता है, आपके पास मौजूद packs और हर एक द्वारा जोड़े गए nodes को सूचीबद्ध करता है, और
+उन्हें uninstall करता है। Launchpad में **Nodes** खोलें, या app मेनू में **Manage › Nodes** खोलें। जब multi-user mode चालू हो,
+तो केवल administrators इसे देखते हैं। [Community Nodes](/users-guide/workflows/community-nodes/) इंस्टॉल करने योग्य packs सूचीबद्ध करता है।
+
+:::caution[केवल भरोसेमंद packs इंस्टॉल करें]
+Node pack आपकी machine पर InvokeAI की permissions के साथ Python code चलाता है।
+:::
+
+## Git URL से इंस्टॉल करें
+
+<Steps>
+
+1. **Add Nodes** पर क्लिक करें।
+
+2. Pack का repository URL **Git URL** में पेस्ट करें, जैसे `https://github.com/JPPhoto/curves-node.git`, और
+   **Install** पर क्लिक करें या Enter दबाएँ। Field ऐसे pack को अस्वीकार करता है जो आपके पास पहले से है।
+
+3. InvokeAI repository को आपकी nodes डायरेक्टरी में, URL के अंतिम हिस्से के नाम वाले फ़ोल्डर में, clone करता है और restart के बिना
+   उसके nodes लोड करता है। Repository की हर workflow `.json` workflow library में जोड़ी जाती है, सभी users के साथ साझा
+   की जाती है और `node-pack:<pack name>` से tag की जाती है।
+
+</Steps>
+
+इंस्टॉल तब fail होता है जब repository के top level पर कोई `__init__.py` न हो, क्योंकि InvokeAI केवल वही फ़ोल्डर लोड करता है जिनमें
+यह हो।
+
+पैनलों के नीचे **Install Queue** हर इंस्टॉल को चलते समय दिखाती है, फिर उसका परिणाम। Collapsed होने पर, यह
+चल रहा इंस्टॉल और fail हुए तथा इंस्टॉल हुए packs की गिनती दिखाती है; इस session के हर इंस्टॉल और uninstall की सूची देखने के लिए इसे expand करें,
+या पूरे पेज पर फैलाने के लिए maximize करें। हर row अपना परिणाम और कोई message दिखाती है। Fail हुआ इंस्टॉल
+**Retry install** का विकल्प देता है, इंस्टॉल हुआ pack **Open node pack** का, और **Clear finished** पूरी हो चुकी rows को हटाता है।
+
+InvokeAI किसी pack की Python dependencies इंस्टॉल नहीं करता, क्योंकि इससे उसका अपना environment बिगड़ सकता है। जब pack में
+`requirements.txt` या `pyproject.toml` हो, तो एक **Dependencies required** notice screen पर बना रहता है: pack के README में बताए अनुसार
+packages को InvokeAI के environment में इंस्टॉल करें, फिर InvokeAI को रीस्टार्ट करें।
+
+## मैन्युअल रूप से इंस्टॉल करें
+
+**Add Nodes** का **Install manually** सेक्शन **Nodes Directory** को एक बटन के साथ दिखाता है जो उसका path कॉपी करता है। यह
+आपके InvokeAI root का `nodes` फ़ोल्डर है, जब तक `custom_nodes_dir` सेटिंग इसे न बदले।
+
+<Steps>
+
+1. वहाँ `git clone <url>` से कोई pack clone करें, या उसकी ZIP को वहाँ उसके अपने फ़ोल्डर में extract करें।
+
+2. Pack सूची के ऊपर **Reload** पर क्लिक करें, या InvokeAI को रीस्टार्ट करें।
+
+</Steps>
+
+Clone किए गए pack को अपडेट करने के लिए, उसके फ़ोल्डर में `git pull` चलाएँ और InvokeAI को रीस्टार्ट करें।
+
+## इंस्टॉल किए गए packs का प्रबंधन
+
+| कहाँ | यह क्या करता है |
+| --- | --- |
+| **Node Packs** सूची | हर pack का नाम और node count। नाम या path से खोजें; **Packs with no nodes** तक filter करें; नाम, node count या path से sort करें। |
+| किसी pack का पेज | उसका node count, path, **Uninstall**, और उसके द्वारा जोड़े गए हर node का preview, हर node के fields के साथ। |
+| किसी pack पर राइट-क्लिक | **Copy path** और **Uninstall**। |
+| **Reload** | Nodes डायरेक्टरी को फिर से scan करता है और startup के बाद जोड़े गए packs लोड करता है। |
+
+बिना nodes वाला pack आमतौर पर import होने में fail हुआ होता है: reload या रीस्टार्ट करें, उसकी dependencies जाँचें, और error के लिए server console
+पढ़ें।
+
+## Pack uninstall करें
+
+**Uninstall** pack का फ़ोल्डर डिलीट करता है, उसके nodes को editor से हटाता है, और उसके द्वारा import किए गए workflows को डिलीट करता है।
+आपके खुद बनाए workflows बने रहते हैं, लेकिन जब तक आप pack को फिर से इंस्टॉल नहीं करते या उन nodes को हटा नहीं देते, तब तक pack के nodes के लिए errors दिखाते हैं।
+हटाने का पूरा असर हो, इसके लिए InvokeAI को रीस्टार्ट करें: तब तक pack का Python code load रहता है।
+
+## अपना pack publish करें
+
+[Creating Nodes](/development/guides/creating-nodes/) बताता है कि pack कैसे बनाएँ, और उसे
+[Community Nodes](/users-guide/workflows/community-nodes/) पर कैसे सूचीबद्ध करें।
