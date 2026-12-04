@@ -65,8 +65,20 @@ export const mapQueueItemDTO = (dto: QueueServerItemDTO): QueueItemReadModel => 
   workflowName: typeof dto.workflow?.name === 'string' ? dto.workflow.name : undefined,
 });
 
+const getFailedSourceNodeId = (dto: QueueServerItemDTO): string | null => {
+  if (dto.status !== 'failed' || typeof dto.parent_item_id === 'number') {
+    return null;
+  }
+  const session = dto.session;
+  // Errors are keyed by prepared invocation, including a separate id for every loop iteration.
+  const failed = Object.keys(session?.errors ?? {});
+  const sourceIds = new Set(failed.map((id) => session?.prepared_source_mapping?.[id]));
+  return sourceIds.size === 1 ? (sourceIds.values().next().value ?? null) : null;
+};
+
 /** The saved execution data alone; the live row keeps its own narrower mapping. */
 export const mapQueueItemDetailDTO = (dto: QueueServerItemDTO): QueueItemDetailReadModel => ({
+  failedSourceNodeId: getFailedSourceNodeId(dto),
   errorMessage: dto.error_message ?? null,
   errorTraceback: dto.error_traceback ?? null,
   errorType: dto.error_type ?? null,

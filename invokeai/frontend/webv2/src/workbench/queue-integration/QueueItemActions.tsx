@@ -13,6 +13,7 @@ import { ChevronDownIcon, FileTextIcon, TriangleAlertIcon } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { LocateFailedNodeButton } from './LocateFailedNodeButton';
 import { readQueueItemRecallInput } from './queueRecall';
 import { QueueRecallMenuGroup } from './QueueRecallMenuGroup';
 import { useQueueItemRecall } from './useQueueItemRecall';
@@ -215,6 +216,9 @@ export const QueueItemActions = ({ item }: { item: QueueItemReadModel }) => {
   return (
     <>
       <ButtonGroup flexWrap="wrap" minW="0" rowGap="1" size="sm" variant="subtle">
+        {isFailed && item.origin && typeof item.parentItemId !== 'number' ? (
+          <LocateFailedNodeButton item={item} />
+        ) : null}
         <QueueItemRecallActions item={item} />
         <Button onClick={openJson}>
           <Icon as={isFailed ? TriangleAlertIcon : FileTextIcon} boxSize="3" />
