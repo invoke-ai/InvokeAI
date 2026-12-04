@@ -151,6 +151,21 @@ describe('board media transport', () => {
     expect(Object.fromEntries(uploadQuery())).toEqual(query);
   });
 
+  it.each([
+    ['image', uploadBoardImage, { height: 2, image_name: 'fresh.png', width: 3 }],
+    ['video', uploadBoardVideo, { video_name: 'fresh.mp4' }],
+  ])('sends the source creation time of an uploaded %s so the server records it', async (_kind, upload, dto) => {
+    mocks.apiFetch.mockResolvedValue(new Response(JSON.stringify(dto), { status: 201 }));
+
+    await upload(new Uint8Array([1]), 'archived.bin', {
+      boardId: 'staging',
+      category: 'general',
+      createdAt: '2026-03-04T05:06:07.123Z',
+    });
+
+    expect(uploadQuery().get('created_at')).toBe('2026-03-04T05:06:07.123Z');
+  });
+
   /** Document-reference uploads remain private and unboarded. */
   it('keeps document-reference uploads unboarded and private', async () => {
     mocks.apiFetch.mockResolvedValue(

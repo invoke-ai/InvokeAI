@@ -628,6 +628,7 @@ def _run_upload(request: MagicMock) -> Any:
             board_id=None,
             session_id=None,
             project_id=None,
+            created_at=None,
         )
     )
 
