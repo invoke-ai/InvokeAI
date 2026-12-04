@@ -2,6 +2,37 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
+// Shipping a translation is a product decision independent of catalog coverage.
+const READY_CONTENT_LANGUAGES = new Set([
+  'ar',
+  'az',
+  'bg',
+  'de',
+  'en',
+  'en-GB',
+  'es',
+  'fi',
+  'fr',
+  'he',
+  'hu',
+  'it',
+  'ja',
+  'ko',
+  'mn',
+  'nl',
+  'pl',
+  'pt',
+  'pt-BR',
+  'ro',
+  'ru',
+  'sv',
+  'tr',
+  'uk',
+  'vi',
+  'zh-CN',
+  'zh-Hant',
+]);
+
 const catalogKeys = (value, prefix = '', result = new Set()) => {
   for (const [key, child] of Object.entries(value)) {
     const path = prefix ? `${prefix}.${key}` : key;
@@ -57,7 +88,7 @@ const buildLocaleAssets = async (projectRoot) => {
  * same across releases, so the injected content version tells the client and service worker which files a build
  * carries.
  */
-export const localeAssetsPlugin = ({ projectRoot }) => {
+export const localeAssetsPlugin = ({ projectRoot, readyLanguages = READY_CONTENT_LANGUAGES }) => {
   let assets;
   let availability;
 
@@ -72,8 +103,9 @@ export const localeAssetsPlugin = ({ projectRoot }) => {
           const keys = catalogKeys(JSON.parse(asset.source));
           const translated = [...keys].filter((key) => english.has(key)).length;
           const language = asset.fileName.slice('locales/'.length, -'.json'.length);
-          // Coverage describes content; readiness is an explicit product declaration, never a percentage threshold.
-          return translated ? [[language, { translated, ...(language === 'en' ? { ready: true } : {}) }]] : [];
+          return translated
+            ? [[language, { translated, ...(readyLanguages.has(language) ? { ready: true } : {}) }]]
+            : [];
         })
       );
       // Hash the emitted files, not the sources: formatting-only edits keep the version, transform changes do not. JSON

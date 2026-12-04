@@ -63,8 +63,8 @@ const KEY_PROPERTY = new RegExp(String.raw`\b\w*[Kk]ey\s*:\s*['"](${KEY_PATTERN}
 // `t('a.b')` with no options: nothing can fill the value's `{{placeholders}}`.
 const BARE_T_CALL = new RegExp(String.raw`\bt\(\s*['"](${KEY_PATTERN})['"]\s*\)`, 'g');
 
-const readCatalogString = (key: string): string | undefined => {
-  let value: unknown = en;
+const readCatalogString = (key: string, catalog = en): string | undefined => {
+  let value: unknown = catalog;
 
   for (const segment of key.split('.')) {
     value = typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[segment] : undefined;
@@ -118,5 +118,43 @@ describe('translation keys', () => {
       );
 
     expect([...new Set(unfilled)].sort()).toEqual([]);
+  });
+
+  it('preserves accepted input syntax in localized instructions', async () => {
+    const literalPatterns = new Map<string, RegExp>([
+      ['models.previewDecoderHint', /\btiny_autoencoder_previews\b/g],
+      ['widgets.generate.dynamicPrompts.deleteWildcardBody', /__\{\{name\}\}__/g],
+      ['widgets.generate.dynamicPrompts.disabledHelp', /__wildcards__|#/g],
+      ['widgets.generate.dynamicPrompts.enabledHelp', /\{a\|b\}|__wildcards__|#/g],
+      ['widgets.generate.promptTemplates.importHelp', /\b(?:name|prompt|negative_prompt)\b/g],
+      ['widgets.gallery.searchHelpRelative', /\([dwm]\)/g],
+      ['widgets.gallery.exportProjectFromBoard', /\.invk\b/g],
+      ['whatsNew.highlights.projects.description', /\.invk\b/g],
+    ]);
+    for (const key of catalogKeys) {
+      if (readCatalogString(key)?.includes('{prompt}')) {
+        literalPatterns.set(key, /(?<!\{)\{prompt\}(?!\})/g);
+      }
+    }
+
+    const locales = import.meta.glob<string>(['../../../public/locales/*.json', '!../../../public/locales/en.json'], {
+      import: 'default',
+      query: '?raw',
+    });
+    expect(Object.keys(locales).length).toBeGreaterThan(0);
+    const contracts = [...literalPatterns].map(([key, pattern]) => {
+      const expected = readCatalogString(key)?.match(pattern)?.sort();
+      expect(expected?.length, key).toBeGreaterThan(0);
+      return { key, pattern, expected };
+    });
+    for (const [path, load] of Object.entries(locales)) {
+      const catalog = JSON.parse(await load()) as typeof en;
+      for (const { key, pattern, expected } of contracts) {
+        const localized = readCatalogString(key, catalog);
+        if (localized !== undefined) {
+          expect.soft(localized.match(pattern)?.sort(), `${path.split('/').at(-1)}: ${key}`).toEqual(expected);
+        }
+      }
+    }
   });
 });
