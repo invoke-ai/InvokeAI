@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 
 import { getAuthSession, getCapabilities, subscribeAuthSession } from '@features/identity';
 import { ensureModelsLoaded, openModelManager } from '@features/models';
-import { nodeExecutionStore } from '@features/nodes';
+import { nodeExecutionStore, nodeImageHistory } from '@features/nodes';
 import { hasPendingWorkflowQueueItem } from '@features/queue';
 import { WorkflowGraphPreviewProvider, WorkflowUiProvider } from '@features/workflow/react';
 import { useMountEffect } from '@platform/react/useMountEffect';
@@ -221,6 +221,7 @@ export const WorkflowUiAdapterProvider = ({ children }: { children: ReactNode })
       },
       findInGallery,
       getProjectGraph: () => getActiveProjectWorkflow(queries.getSnapshot().activeProject).document,
+      nodeImageHistory,
       nodeExecution: {
         get: nodeExecutionStore.get,
         getOrigin: nodeExecutionStore.getOrigin,

@@ -106,6 +106,8 @@ export interface InvocationProgressEvent extends InvocationEventBase {
 }
 
 export interface InvocationCompleteEvent extends InvocationEventBase {
+  /** Prepared invocation: loop executions of the same editor node have distinct IDs. */
+  invocation?: { id: string; is_intermediate?: boolean };
   /** The invocation's output, discriminated by its `type` (e.g. `image_output`). */
   result: { type: string } & Record<string, unknown>;
 }

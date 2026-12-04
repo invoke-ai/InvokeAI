@@ -26,8 +26,10 @@ import {
   isWorkflowBatchNodeType,
 } from '@features/workflow/utility';
 import { Button, JsonPreview, Scrollable, Tabs } from '@platform/ui';
-import { useCallback } from 'react';
+import { lazy, Suspense, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
+
+const RecentNodeImages = lazy(() => import('./RecentNodeImages'));
 
 type InspectorTab = 'details' | 'outputs' | 'data' | 'template';
 
@@ -247,7 +249,14 @@ const InspectorBody = ({ node, tab }: { node: WorkflowNode; tab: InspectorTab })
     case 'details':
       return <DetailsTab node={node} template={template} />;
     case 'outputs':
-      return <OutputsTab nodeId={node.id} template={template} />;
+      return (
+        <Stack gap="3">
+          <Suspense fallback={null}>
+            <RecentNodeImages nodeId={node.id} />
+          </Suspense>
+          <OutputsTab nodeId={node.id} template={template} />
+        </Stack>
+      );
     case 'data':
       return <JsonBlock label={t('widgets.workflow.nodeData')} value={node.data} />;
     case 'template':

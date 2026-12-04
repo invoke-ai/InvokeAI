@@ -7,6 +7,9 @@ import type {
 import { getFirstOutputImageName } from '@platform/core/outputImages';
 import { registerAccountOwnedResource } from '@platform/state/accountLifecycle';
 import { createExternalStore, createKeyedTransientStore } from '@platform/state/externalStore';
+import { createListenerChannel } from '@platform/state/externalStoreCore';
+
+import type * as ImageHistory from './nodeImageHistory';
 
 /** Transient execution state outside the workbench reducer; per-source-node subscriptions isolate frequent renders. */
 
@@ -36,6 +39,68 @@ export interface NodeExecutionOrigin {
 const stateByNodeId = createKeyedTransientStore<string, NodeExecutionState>();
 const originStore = createExternalStore<{ origin: NodeExecutionOrigin | null }>({ origin: null });
 
+const historyChanges = createListenerChannel();
+const noImages = [] as const;
+let historyModule: typeof ImageHistory | undefined;
+let pendingImages: ImageHistory.SavedNodeImage[] | undefined;
+
+export const nodeImageHistory = {
+  subscribe: historyChanges.subscribe,
+  get(projectId: string, workflowId: string, nodeId: string) {
+    return historyModule?.nodeImageHistory.get(projectId, workflowId, nodeId) ?? noImages;
+  },
+};
+
+const recordSavedImage = (event: NodeInvocationCompleteEvent, imageName: string | undefined): void => {
+  const { origin } = originStore.getSnapshot();
+  const { item_id: itemId, timestamp, invocation } = event;
+  if (
+    !origin ||
+    !imageName ||
+    itemId === undefined ||
+    timestamp === undefined ||
+    !invocation?.id ||
+    invocation.is_intermediate !== false
+  ) {
+    return;
+  }
+  const image = {
+    ...origin,
+    nodeId: event.invocation_source_id,
+    itemId,
+    invocationId: invocation.id,
+    timestamp,
+    imageName,
+  };
+  if (historyModule) {
+    historyModule.recordNodeImage(image);
+    return;
+  }
+  if (pendingImages) {
+    // Bound this temporary buffer even if the chunk request stalls.
+    if (pendingImages.length === 512) {
+      pendingImages.shift();
+    }
+    pendingImages.push(image);
+    return;
+  }
+  pendingImages = [image];
+  void import('./nodeImageHistory').then(
+    (module) => {
+      for (const pending of pendingImages ?? []) {
+        module.recordNodeImage(pending);
+      }
+      pendingImages = undefined;
+      historyModule = module;
+      module.nodeImageHistory.subscribe(historyChanges.notify);
+      historyChanges.notify();
+    },
+    () => {
+      pendingImages = undefined;
+    }
+  );
+};
+
 export const nodeExecutionStore = {
   clearAll(): void {
     stateByNodeId.clear();
@@ -63,6 +128,7 @@ export const nodeExecutionStore = {
   },
   completed(event: NodeInvocationCompleteEvent): void {
     const imageName = getFirstOutputImageName(event.result);
+    recordSavedImage(event, imageName);
 
     stateByNodeId.set(event.invocation_source_id, {
       error: null,
@@ -153,7 +219,12 @@ export interface NodeExecutionSink {
 }
 
 registerAccountOwnedResource({
-  clear: nodeExecutionStore.clearAll,
+  clear: () => {
+    nodeExecutionStore.clearAll();
+    if (pendingImages) {
+      pendingImages.length = 0;
+    }
+  },
   name: 'node-execution',
 });
 

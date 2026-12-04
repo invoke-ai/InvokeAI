@@ -122,6 +122,19 @@ export interface WorkflowUiAdapter {
   openAddModels(query: string): void;
   /** Leaves the editor for the Nodes Manager, where node packs are installed. */
   openNodesManager(): void;
+  nodeImageHistory: {
+    get(
+      projectId: string,
+      workflowId: string,
+      nodeId: string
+    ): readonly {
+      imageName: string;
+      itemId: number;
+      invocationId: string;
+      sequence: number | null;
+    }[];
+    subscribe(listener: () => void): () => void;
+  };
   nodeExecution: {
     get(nodeId: string): WorkflowNodeExecutionState | null;
     subscribe(nodeId: string, listener: () => void): () => void;

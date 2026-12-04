@@ -13,6 +13,7 @@ export {
 } from './data/nodesStore';
 export {
   nodeExecutionStore,
+  nodeImageHistory,
   useNodeExecutionState,
   type NodeExecutionOrigin,
   type NodeExecutionSink,

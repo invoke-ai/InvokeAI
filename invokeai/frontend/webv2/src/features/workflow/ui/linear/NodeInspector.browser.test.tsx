@@ -3,6 +3,7 @@ import type { WorkflowNodeExecutionState } from '@features/workflow/ui/contracts
 import type { WorkflowUiAdapter } from '@features/workflow/ui/WorkflowUiContext';
 
 import { ChakraProvider } from '@chakra-ui/react';
+import { galleryImageUrls } from '@features/gallery/utility';
 import { workflowSelectionStore } from '@features/workflow/ui/editor/selectionStore';
 import { WorkflowUiProvider } from '@features/workflow/ui/WorkflowUiContext';
 import { createProjectGraph } from '@features/workflow/utility';
@@ -56,8 +57,11 @@ vi.mock('@features/workflow/react', async (importOriginal) => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) =>
+    t: (key: string, values?: Record<string, string | number>) =>
       ({
+        'widgets.workflow.nodeImageHistoryEntry': `Run #${values?.item} · Image ${values?.output}`,
+        'widgets.workflow.findHistoryImage': `Find in Gallery: ${values?.label}`,
+        'widgets.workflow.historyImageUnavailable': 'Image unavailable',
         'widgets.workflow.inspectorTabs.outputs': 'Outputs',
         'widgets.workflow.latestOutput': 'Latest output',
         'widgets.workflow.noRunRecorded': 'This node has not run in this session.',
@@ -121,6 +125,8 @@ const createExecutionPort = () => {
 };
 
 const findInGalleryMock = vi.fn();
+const emptyNodeHistory: ReturnType<WorkflowUiAdapter['nodeImageHistory']['get']> = [];
+const emptyHistory = { get: () => emptyNodeHistory, subscribe: () => () => {} };
 
 const createAdapter = (nodeExecution: WorkflowUiAdapter['nodeExecution']): WorkflowUiAdapter =>
   ({
@@ -140,6 +146,7 @@ const createAdapter = (nodeExecution: WorkflowUiAdapter['nodeExecution']): Workf
     findInGallery: findInGalleryMock,
     getProjectGraph: () => projectGraph,
     nodeExecution,
+    nodeImageHistory: emptyHistory,
     notifications: { error: vi.fn(), info: vi.fn(), success: vi.fn() },
     openAddModels: vi.fn(),
     performance: {
@@ -151,6 +158,14 @@ const createAdapter = (nodeExecution: WorkflowUiAdapter['nodeExecution']): Workf
     project: { getSnapshot: () => projectSnapshot, subscribe: () => () => {} },
     widgets: { open: vi.fn(), patchValues: vi.fn() },
   }) as unknown as WorkflowUiAdapter;
+
+const createHistoryAdapter = () => {
+  const entries = [
+    { imageName: 'second.jpg', invocationId: 'second', itemId: 42, sequence: 2 },
+    { imageName: 'first.jpg', invocationId: 'first', itemId: 42, sequence: 1 },
+  ];
+  return { ...createAdapter(createExecutionPort().port), nodeImageHistory: { ...emptyHistory, get: () => entries } };
+};
 
 describe('NodeInspector outputs tab', () => {
   let host: HTMLDivElement;
@@ -164,8 +179,41 @@ describe('NodeInspector outputs tab', () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await act(() => root.unmount());
     host.remove();
+  });
+
+  it('opens a chosen earlier output in the gallery and reports an unavailable image without changing the workflow', async () => {
+    vi.spyOn(galleryImageUrls, 'thumbnail').mockImplementation((name) =>
+      name === 'first.jpg'
+        ? 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>'
+        : 'data:image/png,unavailable'
+    );
+    const adapter = createHistoryAdapter();
+    await act(() =>
+      root.render(
+        <ChakraProvider value={system}>
+          <WorkflowUiProvider adapter={adapter}>
+            <NodeInspector projectGraph={projectGraph} />
+          </WorkflowUiProvider>
+        </ChakraProvider>
+      )
+    );
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    const cards = host.querySelectorAll<HTMLButtonElement>('button[aria-label^="Find in Gallery: Run"]');
+    expect(cards).toHaveLength(2);
+    await act(() => cards[1]!.click());
+    expect(findInGalleryMock).toHaveBeenLastCalledWith({ kind: 'image', name: 'first.jpg' });
+    await vi.waitFor(() =>
+      expect(
+        host.querySelector('[aria-label="Find in Gallery: Run #42 · Image 2"]')?.getAttribute('aria-disabled')
+      ).toBe('true')
+    );
+    expect(host.textContent).toContain('Image unavailable');
+    expect(adapter.commands.editGraph).not.toHaveBeenCalled();
   });
 
   it('shows the latest run: status, each declared output value, the saved image, and the raw result', async () => {
