@@ -22449,7 +22449,7 @@
         "tags": ["mask"],
         "title": "Apply Tensor Mask to Image",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }

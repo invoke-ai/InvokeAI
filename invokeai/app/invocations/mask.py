@@ -175,7 +175,7 @@ class MaskTensorToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
     title="Apply Tensor Mask to Image",
     tags=["mask"],
     category="mask",
-    version="1.0.0",
+    version="1.0.1",
 )
 class ApplyMaskTensorToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
     """Applies a tensor mask to an image.
@@ -202,21 +202,13 @@ class ApplyMaskTensorToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
         if self.invert:
             mask_np = 255 - mask_np
 
-        # Apply the mask only to the alpha channel where the original alpha is non-zero. This preserves the original
-        # image's transparency - else the transparent regions would end up as opaque black.
+        # Apply the mask to the alpha channel only. The mask is 0 or 255, so the minimum clears the alpha outside the
+        # mask and keeps the original alpha inside it. This preserves the image's transparency, including partially
+        # transparent pixels such as anti-aliased edges, instead of making them opaque.
+        masked_image_np = pil_to_np(image)
+        masked_image_np[..., 3] = np.minimum(masked_image_np[..., 3], mask_np)
 
-        # Separate the image into R, G, B, and A channels
-        image_np = pil_to_np(image)
-        r, g, b, a = np.split(image_np, 4, axis=-1)
-
-        # Apply the mask to the alpha channel
-        new_alpha = np.where(a.squeeze() > 0, mask_np, a.squeeze())
-
-        # Stack the RGB channels with the modified alpha
-        masked_image_np = np.dstack([r.squeeze(), g.squeeze(), b.squeeze(), new_alpha])
-
-        # Convert back to an image (RGBA)
-        masked_image = Image.fromarray(masked_image_np.astype(np.uint8), "RGBA")
+        masked_image = Image.fromarray(masked_image_np, "RGBA")
         image_dto = context.images.save(image=masked_image)
 
         return ImageOutput.build(image_dto)
