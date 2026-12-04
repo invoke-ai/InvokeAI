@@ -89,6 +89,13 @@ export const doesWanSourceSupplyVae = (model: GenerateModelConfig, source: Gener
 export const isSelfContainedSDNQFlux1Pipeline = (model: GenerateComponentCandidate): boolean =>
   hasSubmodels(model, SDNQ_FLUX1_COMPONENTS);
 
+/**
+ * Whether `flux_model_loader` refuses this FLUX.1 main. It runs checkpoint, GGUF, BnB NF4 and SDNQ (single-file or the
+ * `sdnq_quantized` pipeline), but not a plain Diffusers folder.
+ */
+export const isFlux1MainUnsupportedByLoader = (model: Pick<GenerateComponentCandidate, 'base' | 'format'>): boolean =>
+  model.base === 'flux' && model.format === 'diffusers';
+
 export const isBundledMainForBase =
   (base: string): GenerateComponentFilter =>
   (model) => {

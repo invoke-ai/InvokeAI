@@ -61,6 +61,7 @@ import {
   isQwen3Vl4bEncoder,
   doesWanSourceSupplyVae,
   hasWanLowNoiseSlot,
+  isFlux1MainUnsupportedByLoader,
   isSelfContainedSDNQFlux1Pipeline,
   isVaeAcceptedByBase,
   isWanLowNoiseExpertFor,
@@ -3572,6 +3573,9 @@ export type GenerationValidationMode = ExternalGenerationMode | 'outpaint' | 'ca
 const FLUX_FILL_MODE_REASON =
   'FLUX Fill only inpaints and outpaints: add an inpaint mask on the Canvas, or move the frame past the image edge.';
 
+const FLUX1_DIFFUSERS_REASON =
+  'Generate cannot run FLUX.1 models in Diffusers format. Install a checkpoint, GGUF, BnB NF4 or SDNQ version instead.';
+
 export const getGenerationValidationIssues = (
   model: GenerateModelConfig,
   settings: GenerateSettings,
@@ -3678,6 +3682,10 @@ export const getGenerationValidationIssues = (
 
   if (isFluxFillModel(model) && (mode === 'txt2img' || mode === 'img2img')) {
     issues.push(issue('model:fluxFillMode', 'fluxFillMode', FLUX_FILL_MODE_REASON, MODEL_TARGET));
+  }
+
+  if (isFlux1MainUnsupportedByLoader(model)) {
+    issues.push(issue('model:flux1Diffusers', 'flux1Diffusers', FLUX1_DIFFUSERS_REASON, MODEL_TARGET));
   }
 
   issues.push(...getModelFamilyValidationIssues(model, settings));
