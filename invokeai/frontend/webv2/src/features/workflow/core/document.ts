@@ -75,6 +75,12 @@ const isNodeLike = (value: unknown): boolean =>
   isRecord(value) &&
   typeof value.id === 'string' &&
   typeof value.type === 'string' &&
+  (value.visualGroup === undefined ||
+    (isRecord(value.visualGroup) &&
+      typeof value.visualGroup.id === 'string' &&
+      value.visualGroup.id.trim().length > 0 &&
+      typeof value.visualGroup.label === 'string' &&
+      value.visualGroup.label.trim().length > 0)) &&
   isRecord(value.position) &&
   typeof value.position.x === 'number' &&
   typeof value.position.y === 'number' &&
@@ -671,6 +677,9 @@ export type ProjectGraphAction =
   | { type: 'addNode'; node: WorkflowNode }
   | { type: 'addNodeAndEdge'; node: WorkflowNode; edge: WorkflowEdge | WorkflowEdge[] }
   | { type: 'addGraphElements'; nodes: WorkflowNode[]; edges: WorkflowEdge[] }
+  | { type: 'groupNodes'; nodeIds: string[]; groupId: string; label: string }
+  | { type: 'ungroupNodes'; groupId: string }
+  | { type: 'moveGroup'; groupId: string; x: number; y: number }
   | { type: 'removeNodes'; nodeIds: string[] }
   | { type: 'setNodePosition'; nodeId: string; position: XYPosition }
   | { type: 'setNodePositions'; positions: Record<string, XYPosition> }
@@ -732,6 +741,9 @@ const undoLabels: Partial<Record<ProjectGraphAction['type'], string>> = {
   moveFormElementTo: 'Edit workflow form',
   removeEdges: 'Disconnect workflow fields',
   removeFormElement: 'Edit workflow form',
+  groupNodes: 'Group workflow nodes',
+  ungroupNodes: 'Ungroup workflow nodes',
+  moveGroup: 'Move workflow group',
   removeNodes: 'Delete workflow nodes',
   renameWorkflow: 'Rename workflow',
   setContainerLayout: 'Edit workflow form',
@@ -940,6 +952,56 @@ const applyProjectGraphAction = (document: ProjectGraphState, action: ProjectGra
       });
 
       return { ...document, edges: [...document.edges, ...edges], nodes: [...document.nodes, ...nodes] };
+    }
+    case 'groupNodes': {
+      const ids = new Set(action.nodeIds);
+      const members = document.nodes.filter((node) => ids.has(node.id));
+      const label = action.label.trim();
+      if (
+        !action.groupId.trim() ||
+        !label ||
+        members.length < 2 ||
+        members.length !== ids.size ||
+        members.some((node) => node.visualGroup) ||
+        document.nodes.some((node) => node.visualGroup?.id === action.groupId)
+      ) {
+        return document;
+      }
+      const visualGroup = { id: action.groupId, label };
+      return { ...document, nodes: document.nodes.map((node) => (ids.has(node.id) ? { ...node, visualGroup } : node)) };
+    }
+    case 'moveGroup': {
+      if (
+        (!action.x && !action.y) ||
+        !Number.isFinite(action.x) ||
+        !Number.isFinite(action.y) ||
+        !document.nodes.some((node) => node.visualGroup?.id === action.groupId)
+      ) {
+        return document;
+      }
+      return {
+        ...document,
+        nodes: document.nodes.map((node) =>
+          node.visualGroup?.id === action.groupId
+            ? { ...node, position: { x: node.position.x + action.x, y: node.position.y + action.y } }
+            : node
+        ),
+      };
+    }
+    case 'ungroupNodes': {
+      if (!document.nodes.some((node) => node.visualGroup?.id === action.groupId)) {
+        return document;
+      }
+      return {
+        ...document,
+        nodes: document.nodes.map((node) => {
+          if (node.visualGroup?.id !== action.groupId) {
+            return node;
+          }
+          const { visualGroup: _group, ...member } = node;
+          return member;
+        }),
+      };
     }
     case 'removeNodes': {
       const removedNodeIds = new Set(action.nodeIds);

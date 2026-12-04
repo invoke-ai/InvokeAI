@@ -29,6 +29,7 @@ import {
 import { useModifierHeld } from '@platform/react/useModifierHeld';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { shallowEqual } from '@platform/state/selectors';
+import { RenameDialog } from '@platform/ui/RenameDialog';
 import {
   Background,
   BackgroundVariant,
@@ -115,6 +116,7 @@ import { useEraser } from './useEraser';
 import { useLasso } from './useLasso';
 import { WorkflowEdge } from './WorkflowEdge';
 import { WorkflowEditorMiniMap } from './WorkflowEditorMiniMap';
+import { WorkflowGroupFrames, type GroupOffset } from './WorkflowGroupFrames';
 import { WORKFLOW_HOTKEYS } from './workflowHotkeys';
 import { registerWorkflowPngExportHost } from './workflowPngExport';
 import { WorkflowSelectionRequestRuntime } from './WorkflowSelectionRequestRuntime';
@@ -421,6 +423,33 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
   const [isMinimapReady, setIsMinimapReady] = useState(!isLargeGraph);
   const [contextMenu, setContextMenu] = useState<WorkflowContextMenuState | null>(null);
   const selectedNodeIds = workflowSelectionStore.useSelector((snapshot) => snapshot.selectedNodeIds);
+  const [groupMembers, setGroupMembers] = useState<string[] | null>(null);
+  const [groupDrag, setGroupDrag] = useState<GroupOffset | null>(null);
+  const groupableSelection = useMemo(() => {
+    if (selectedNodeIds.length < 2) {
+      return false;
+    }
+    const selected = new Set(selectedNodeIds);
+    return !projectGraph.nodes.some((node) => selected.has(node.id) && node.visualGroup);
+  }, [projectGraph.nodes, selectedNodeIds]);
+  const openGroup = useCallback(() => setGroupMembers([...selectedNodeIds]), [selectedNodeIds]);
+  const closeGroup = useCallback(() => setGroupMembers(null), []);
+  const createGroup = useCallback(
+    (label: string) => {
+      if (groupMembers) {
+        editGraph({ type: 'groupNodes', groupId: createWorkflowId('group'), nodeIds: groupMembers, label });
+      }
+    },
+    [editGraph, groupMembers]
+  );
+  const groupActions = useMemo(
+    () => ({
+      onPreview: setGroupDrag,
+      onMove: (move: GroupOffset) => editGraph({ type: 'moveGroup', ...move }),
+      onUngroup: (groupId: string) => editGraph({ type: 'ungroupNodes', groupId }),
+    }),
+    [editGraph]
+  );
   const isSnapHeld = useModifierHeld('Control');
   const hasClipboardNodes = useHasClipboardNodes();
   const backgroundId = useId().replace(/:/g, '');
@@ -523,6 +552,16 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     [defaultViewport, flowModel, isFullGraphMounted, isLargeGraph]
   );
   const renderedFlowNodes = renderedFlowModel?.nodes ?? EMPTY_FLOW_NODES;
+  const displayedNodes = useMemo(() => {
+    if (!groupDrag) {
+      return renderedFlowNodes;
+    }
+    return renderedFlowNodes.map((node) =>
+      node.data.documentNode.visualGroup?.id === groupDrag.groupId
+        ? { ...node, position: { x: node.position.x + groupDrag.x, y: node.position.y + groupDrag.y } }
+        : node
+    );
+  }, [groupDrag, renderedFlowNodes]);
   const renderedFlowEdges = renderedFlowModel?.edges ?? EMPTY_FLOW_EDGES;
 
   // Measured before paint, so the flow mounts once at the viewport its nodes first render for.
@@ -1423,7 +1462,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
         isValidConnection={isValidConnection}
         maxZoom={MAX_ZOOM}
         minZoom={MIN_ZOOM}
-        nodes={renderedFlowNodes}
+        nodes={displayedNodes}
         nodeTypes={nodeTypes}
         onlyRenderVisibleElements={isLargeGraph}
         panOnDrag={panOnDrag}
@@ -1459,11 +1498,13 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           variant={BackgroundVariant.Dots}
         />
         <LoopBodyBoundaryOverlay edges={projectGraph.edges} nodes={projectGraph.nodes} />
+        <WorkflowGroupFrames nodes={projectGraph.nodes} actions={groupActions} />
         <EditorToolbar
           arrangeScope={arrangeScope}
           nodeOpacity={nodeOpacity}
           tool={tool}
           updatableNodeCount={updatableNodeCount}
+          onGroupSelection={groupableSelection ? openGroup : undefined}
           onArrangeNodes={onArrangeNodes}
           onNodeOpacityChange={setNodeOpacity}
           onToolChange={setTool}
@@ -1485,6 +1526,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           nodeTypes={nodeTypes}
           style={flowStyle}
         >
+          <WorkflowGroupFrames nodes={projectGraph.nodes} />
           <LoopBodyBoundaryOverlay edges={projectGraph.edges} nodes={projectGraph.nodes} />
         </ExportView>
       ) : null}
@@ -1499,6 +1541,18 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           workflowId={workflowId}
         />
       ) : null}
+      {groupMembers && (
+        <RenameDialog
+          initialName=""
+          isOpen
+          label={t('widgets.workflow.toolbar.groupName')}
+          title={t('widgets.workflow.toolbar.groupSelectedNodes')}
+          submitLabel={t('widgets.workflow.toolbar.createGroup')}
+          cancelLabel={t('common.cancel')}
+          onClose={closeGroup}
+          onSubmit={createGroup}
+        />
+      )}
       {lassoOverlay}
       {eraserOverlay}
       <NodeContextMenu

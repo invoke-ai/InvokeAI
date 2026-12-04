@@ -11,6 +11,7 @@ import {
   createProjectGraph,
   getFormChildren,
   projectGraphReducer,
+  readPersistedProjectGraph,
 } from './document';
 import validForLoop from './fixtures/for-loop-valid.json';
 import { validateForLoopGraph } from './forLoops';
@@ -203,6 +204,45 @@ describe('workflow JSON round-trip', () => {
 
     expect(serialized.nodes.some((node) => node.type === 'current_image')).toBe(false);
     expect(serialized.edges).toEqual([]);
+  });
+
+  it('round-trips visual membership while moving only the group and keeping execution unchanged', () => {
+    const nodes = [0, 200, 100].map((x) => buildInvocationNode(template, { x, y: 40 }));
+    const document = { ...createProjectGraph('scene'), nodes };
+    const [first, second, outside] = nodes;
+    const grouped = projectGraphReducer(document, {
+      type: 'groupNodes',
+      groupId: 'frame',
+      label: 'Reference prep',
+      nodeIds: [first.id, second.id],
+    });
+    const restored = parseWorkflowJson(serializeWorkflowJson(grouped)).document;
+    expect(restored.nodes.map((node) => node.visualGroup?.label)).toEqual([
+      'Reference prep',
+      'Reference prep',
+      undefined,
+    ]);
+    expect(readPersistedProjectGraph(restored)).toBe(restored);
+    expect(
+      projectGraphReducer(grouped, {
+        type: 'groupNodes',
+        groupId: 'nested',
+        label: 'Nested',
+        nodeIds: [second.id, outside.id],
+      })
+    ).toBe(grouped);
+    const moved = projectGraphReducer(restored, { type: 'moveGroup', groupId: 'frame', x: 32, y: -20 });
+    expect(moved.nodes.map((node) => node.position)).toEqual([
+      { x: 32, y: 20 },
+      { x: 232, y: 20 },
+      { x: 100, y: 40 },
+    ]);
+    const ungrouped = projectGraphReducer(moved, { type: 'ungroupNodes', groupId: 'frame' });
+    expect(ungrouped.nodes.map((node) => node.position)).toEqual(moved.nodes.map((node) => node.position));
+    expect(ungrouped.nodes.every((node) => !node.visualGroup)).toBe(true);
+    const compile = (doc: ProjectGraphState) => compileProjectGraph(doc, { [template.type]: template }).backendGraph;
+    expect(compile(moved).nodes).toEqual(compile(document).nodes);
+    expect(compile(moved).edges).toEqual(compile(document).edges);
   });
 
   it('preserves direct loop linkage when embedding a workflow for image recall', () => {

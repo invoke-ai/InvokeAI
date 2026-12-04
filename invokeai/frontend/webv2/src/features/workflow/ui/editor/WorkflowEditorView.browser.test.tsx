@@ -4,7 +4,7 @@ import type { WorkflowUiAdapter } from '@features/workflow/ui/WorkflowUiContext'
 /* eslint-disable react-perf/jsx-no-new-object-as-prop -- each test mounts a fresh editor on purpose */
 import { ChakraProvider } from '@chakra-ui/react';
 import { WorkflowUiProvider } from '@features/workflow/ui/WorkflowUiContext';
-import { createProjectGraph } from '@features/workflow/utility';
+import { createProjectGraph, projectGraphReducer } from '@features/workflow/utility';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
@@ -446,6 +446,58 @@ describe('WorkflowEditorView fit selection', () => {
       ?.getNodes()
       .filter((node) => node.selected)
       .map(({ id }) => id);
+
+  it('creates a named frame, drags its members together, and ungroups them in place', async () => {
+    const project = createProjectStore(graph);
+    const adapter = await renderEditor(root, project);
+    vi.mocked(adapter.commands.editGraph).mockImplementation((action) =>
+      project.setGraph(projectGraphReducer(project.getSnapshot().projectGraph, action))
+    );
+    await expect
+      .poll(() => getWorkflowViewport(getWorkflowViewportKey(PROJECT_ID, graph.id, INSTANCE_ID)))
+      .not.toBeNull();
+    await userEvent.click(host.querySelector<HTMLElement>('button[aria-label="widgets.workflow.toolbar.boxSelect"]')!);
+    const pane = host.querySelector<HTMLElement>('.react-flow__pane')!;
+    const bounds = pane.getBoundingClientRect();
+    const first = getNode('node-a').getBoundingClientRect();
+    const second = getNode('node-b').getBoundingClientRect();
+    await userEvent.dragAndDrop(pane, pane, {
+      sourcePosition: { x: first.left - bounds.left - 4, y: first.top - bounds.top - 4 },
+      targetPosition: { x: second.right - bounds.left + 4, y: second.bottom - bounds.top + 4 },
+    });
+    await expect.poll(getSelectedNodes).toEqual(['node-a', 'node-b']);
+    await userEvent.click(
+      host.querySelector<HTMLElement>('button[aria-label="widgets.workflow.toolbar.groupSelectedNodes"]')!
+    );
+    const input = document.querySelector<HTMLInputElement>('input[name="renameValue"]')!;
+    await userEvent.fill(input, 'Reference prep');
+    await userEvent.keyboard('{Enter}');
+    const handle = () => host.querySelector<HTMLButtonElement>('[aria-label="widgets.workflow.toolbar.moveGroup"]');
+    await expect.poll(handle).not.toBeNull();
+    const rect = handle()!.getBoundingClientRect();
+    const start = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    await commands.mouseDragPath(
+      [start, { x: start.x + 15, y: start.y + 15 }, { x: start.x + 60, y: start.y + 30 }],
+      window.innerWidth
+    );
+    const positions = () => project.getSnapshot().projectGraph.nodes.map((node) => node.position);
+    await expect.poll(() => positions()[0]!.x).toBeGreaterThan(20);
+    const moved = positions();
+    expect(moved[1]!.x - moved[0]!.x).toBeCloseTo(360);
+    expect(moved[1]!.y).toBeCloseTo(moved[0]!.y);
+    expect(moved[2]).toEqual(graph.nodes[2]!.position);
+
+    handle()!.focus();
+    await userEvent.keyboard('{ArrowRight}');
+    await expect.poll(() => positions()[0]!.x).toBeCloseTo(moved[0]!.x + 10);
+    const nudged = positions();
+    expect(nudged[1]!.x).toBeCloseTo(moved[1]!.x + 10);
+    expect(nudged[2]).toEqual(moved[2]);
+
+    await userEvent.click(host.querySelector<HTMLElement>('[aria-label="widgets.workflow.toolbar.ungroup"]')!);
+    await expect.poll(handle).toBeNull();
+    expect(positions()).toEqual(nudged);
+  });
 
   it.each([
     ['the selection rectangle', ['node-a', 'node-b']],

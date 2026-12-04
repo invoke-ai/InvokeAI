@@ -30,6 +30,11 @@ const zFieldInstance = z.object({
   value: z.unknown().optional(),
 });
 
+const zVisualGroup = z
+  .object({ id: z.string().trim().min(1), label: z.string().trim().min(1) })
+  .optional()
+  .catch(undefined);
+
 const zInvocationNode = z.object({
   data: z.looseObject({
     inputs: z.record(z.string(), zFieldInstance).catch({}),
@@ -44,6 +49,7 @@ const zInvocationNode = z.object({
   }),
   id: z.string().min(1),
   position: zXYPosition,
+  visualGroup: zVisualGroup,
   type: z.literal('invocation'),
 });
 
@@ -54,6 +60,7 @@ const zNotesNode = z.object({
   }),
   id: z.string().min(1),
   position: zXYPosition,
+  visualGroup: zVisualGroup,
   type: z.literal('notes'),
 });
 
@@ -63,6 +70,7 @@ const zCurrentImageNode = z.object({
   }),
   id: z.string().min(1),
   position: zXYPosition,
+  visualGroup: zVisualGroup,
   type: z.literal('current_image'),
 });
 
@@ -74,6 +82,7 @@ const zConnectorNode = z.object({
     .catch({ label: 'Connector' }),
   id: z.string().min(1),
   position: zXYPosition,
+  visualGroup: zVisualGroup,
   type: z.literal('connector'),
 });
 
@@ -298,6 +307,7 @@ export const parseWorkflowJson = (raw: unknown): ParsedWorkflow => {
         data: { label: node.data.label },
         id: node.id,
         position: node.position,
+        ...(node.visualGroup && { visualGroup: node.visualGroup }),
         type: 'connector',
       });
       continue;
@@ -308,6 +318,7 @@ export const parseWorkflowJson = (raw: unknown): ParsedWorkflow => {
         data: { label: node.data.label, notes: node.data.notes },
         id: node.id,
         position: node.position,
+        ...(node.visualGroup && { visualGroup: node.visualGroup }),
         type: 'notes',
       });
       continue;
@@ -318,6 +329,7 @@ export const parseWorkflowJson = (raw: unknown): ParsedWorkflow => {
         data: { label: node.data.label },
         id: node.id,
         position: node.position,
+        ...(node.visualGroup && { visualGroup: node.visualGroup }),
         type: 'current_image',
       });
       continue;
@@ -366,6 +378,7 @@ export const parseWorkflowJson = (raw: unknown): ParsedWorkflow => {
       },
       id: node.id,
       position: node.position,
+      ...(node.visualGroup && { visualGroup: node.visualGroup }),
       type: 'invocation',
     });
   }
@@ -439,6 +452,7 @@ const serializeInvocationNode = (node: Extract<WorkflowNode, { type: 'invocation
     data: { ...data, id: node.id },
     id: node.id,
     position: { ...node.position },
+    ...(node.visualGroup && { visualGroup: { ...node.visualGroup } }),
     type: node.type,
   };
 };
@@ -482,6 +496,7 @@ export const serializeWorkflowJson = (
             data: { ...node.data, id: node.id, isOpen: true, type: 'connector' },
             id: node.id,
             position: { ...node.position },
+            ...(node.visualGroup && { visualGroup: { ...node.visualGroup } }),
             type: node.type,
           }
         : node.type === 'notes' || node.type === 'current_image'
@@ -489,6 +504,7 @@ export const serializeWorkflowJson = (
               data: { ...node.data, id: node.id, isOpen: true },
               id: node.id,
               position: { ...node.position },
+              ...(node.visualGroup && { visualGroup: { ...node.visualGroup } }),
               type: node.type,
             }
           : serializeInvocationNode(node)
