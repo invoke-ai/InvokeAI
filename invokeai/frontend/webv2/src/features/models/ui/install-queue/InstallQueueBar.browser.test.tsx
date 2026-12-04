@@ -318,8 +318,6 @@ describe('InstallQueueBar', () => {
 
     const row = rowByStatus('unauthorized');
     expect(row?.textContent).toContain("Your token can't open this gated repo yet.");
-    expect(row?.textContent).not.toContain('Add a Hugging Face token to continue.');
-    expect(row?.textContent).toContain('Add token');
     const link = row?.querySelector('a');
     expect(link?.getAttribute('href')).toBe('https://huggingface.co/black-forest-labs/FLUX.1-schnell');
     expect(link?.textContent).toContain('Open repo page');

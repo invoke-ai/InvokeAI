@@ -17,6 +17,7 @@ import {
   CheckIcon,
   CircleStopIcon,
   ClockIcon,
+  ExternalLinkIcon,
   LockIcon,
   MinusIcon,
   PauseIcon,
@@ -36,12 +37,10 @@ import {
   canRestartFailedParts,
   canResumeInstall,
   getInstallJobDisplayName,
-  getHuggingFaceRepoUrl,
   getInstallJobSourceLabel,
-  getUnauthorizedKind,
   getProblemDownloadParts,
+  getUnauthorizedPresentation,
   isActiveRowStatus,
-  isHuggingFaceSource,
   isSettledRowStatus,
   resolveInstallProgress,
   STATUS_PRESENTATION,
@@ -76,13 +75,7 @@ export const InstallJobRow = ({ row }: { row: InstallQueueRow }) => {
   const cancel = useConfirmedInstallCancel(job, progress, actions.cancel);
   const displayName = getInstallJobDisplayName(job);
   const sourceLabel = getInstallJobSourceLabel(job);
-  const repoUrl = getHuggingFaceRepoUrl(job);
-  const needsAccess = status === 'unauthorized' && getUnauthorizedKind(job) === 'access';
-  const unauthorizedMessageKey = !isHuggingFaceSource(job)
-    ? 'models.accessTokenRequiredMessage'
-    : needsAccess
-      ? 'models.gatedRepoAccessMessage'
-      : 'models.gatedRepoMessage';
+  const unauthorized = status === 'unauthorized' ? getUnauthorizedPresentation(job) : null;
   const problemParts = getProblemDownloadParts(job);
   const typeLabel = job.config_out?.type ? getModelTypeLabel(job.config_out.type) : null;
   const caption = useInstallProgressCaption({ progress, queuePosition, status, typeLabel });
@@ -118,24 +111,24 @@ export const InstallJobRow = ({ row }: { row: InstallQueueRow }) => {
           {status === 'failed' && job.error ? (
             <ManagerQueueErrorDetail message={job.error} reason={job.error_reason} />
           ) : null}
-          {status === 'unauthorized' ? (
+          {unauthorized ? (
             <HStack align="baseline" flexWrap="wrap" gap="1.5" pt="0.5">
               <Text color="fg" fontSize="xs">
-                {t(unauthorizedMessageKey)}
+                {t(unauthorized.messageKey)}
               </Text>
-              {repoUrl && needsAccess ? (
+              {unauthorized.repoUrl ? (
                 <chakra.a
                   alignItems="center"
                   display="inline-flex"
                   fontSize="xs"
                   gap="1"
-                  href={repoUrl}
+                  href={unauthorized.repoUrl}
                   rel="noreferrer"
                   target="_blank"
                   textDecoration="underline"
                 >
                   {t('models.openRepoPage')}
-                  <Icon as={SquareArrowOutUpRightIcon} boxSize="3" flexShrink={0} />
+                  <Icon as={ExternalLinkIcon} boxSize="3" flexShrink={0} />
                 </chakra.a>
               ) : null}
               <Button
