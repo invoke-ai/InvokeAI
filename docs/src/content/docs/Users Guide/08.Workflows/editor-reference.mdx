@@ -45,6 +45,8 @@ Selecting a node highlights its own connections and dims the others; with nothin
 
 After a run, **Latest output** on an image node shows its result. A node whose type this installation does not have, usually from a node pack that is not installed, says so; select it for **Open Nodes Manager**, where you can install the pack (administrators only on a multi-user installation; others are asked to contact one).
 
+Workflows with built-in external image generation nodes show **External services** on the Invoke button. Hover or focus it to see the providers before queuing. For a straight-line workflow the preview counts planned node executions across batches and runs. A cached result can skip a provider call, and providers determine their own requests and charges. Counts are omitted for unresolved batches, conditional branches, loops, and calls to saved workflows. Saved workflows are resolved at run time. Models that run locally, including MiniMax H3, do not add an external service.
+
 When the workflow cannot run, hovering or clicking **Invoke** lists why. Problems with a node, such as a missing required input, name the node and input, and choosing one selects that node and zooms the editor to it.
 
 ### Where results go
