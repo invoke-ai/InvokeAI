@@ -186,12 +186,13 @@ To render the image, you'd just use a relative path in your markdown.
 
 ### Translations
 
-English is the source of truth: write and update the English pages and strings only. Translators work in [Crowdin](/contributing/translations/), which opens pull requests with their translations.
+English is the source of truth. The user-facing trees (`start-here/`, `Users Guide/`, `configuration/`, `troubleshooting/` and the home page, listed in `TRANSLATED_DOCS` in `src/config/locales.mjs`) and the interface strings are translated into every locale in this repository, in pull requests like any other change. `development/` and `contributing/` stay English.
 
-- **Pages.** Translations of the user-facing trees (`start-here/`, `Users Guide/`, `configuration/`, `troubleshooting/` and the home page) land in `src/content/docs/<locale>/`, mirroring the English paths. Crowdin owns those directories, so don't edit them by hand. A page without a translation shows the English page with a notice. A translation changes only prose: `pnpm test` fails one that adds or changes imports, components, `{…}` expressions, links or frontmatter other than titles and descriptions.
-- **Interface strings.** Text in components and layouts comes from `src/content/i18n/en.json`. Add a key there and read it with `Astro.locals.t('key')`, or with the `Trans` component when the message contains markup such as a link. `pnpm test` fails when the code uses a key `en.json` lacks, or `en.json` has a key nothing uses.
+- **Pages.** Translations live in `src/content/docs/<locale>/`, mirroring the English paths. A new page in a translated tree needs a translation in every locale before `pnpm test` passes. A translation changes only prose and keeps the English page's headings in the same order and depth, since its headings keep the English heading ids: `pnpm test` fails one that adds or changes imports, components, `{…}` expressions, links (fragments included), headings or frontmatter other than titles and descriptions.
+- **Interface strings.** Text in components and layouts comes from `src/content/i18n/en.json`. Add a key there and to each `src/content/i18n/<locale>.json`, and read it with `Astro.locals.t('key')`, or with the `Trans` component when the message contains markup such as a link. `pnpm test` fails when the code uses a key `en.json` lacks, `en.json` has a key nothing uses, or a locale lacks a key.
+- **Changing English.** When you change an English page or string that is translated, update its translations in the same pull request if you can, then record that with `pnpm check-translations --mark all <the English file>`. Otherwise leave them: `pnpm check-translations`, which docs CI runs, reports them as stale until someone updates them. Adding, removing or moving a heading always needs the same change in each translation.
 
-Maintainers: the [docs README](https://github.com/invoke-ai/InvokeAI/blob/main/docs/README.md) covers Crowdin setup, adding a locale and reviewing a translation pull request.
+The [docs README](https://github.com/invoke-ai/InvokeAI/blob/main/docs/README.md) covers the checks, the staleness workflow and adding a locale.
 
 ## Running a Build
 

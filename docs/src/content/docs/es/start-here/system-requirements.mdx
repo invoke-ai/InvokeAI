@@ -1,0 +1,268 @@
+---
+title: Requisitos de hardware
+sidebar:
+  order: 1
+lastUpdated: 2026-11-27
+---
+
+import { Tabs, TabItem, Steps } from '@astrojs/starlight/components'
+
+Invoke funciona en Windows 10+, macOS 14+ y Linux (Ubuntu 20.04+ está bien probado).
+
+## Hardware
+
+Los requisitos de hardware varían mucho según el modelo y el tamaño de la imagen de salida.
+
+Los requisitos siguientes son pautas aproximadas para obtener el mejor rendimiento. Las GPU con menos VRAM normalmente siguen funcionando, aunque algo más lentas. Sigue la [guía de poca VRAM][Low VRAM Guide] para optimizar el rendimiento.
+
+- Funcionan todos los Mac con Apple Silicon (M1, M2, etc.), pero se recomiendan 16GB+ de memoria.
+- Las GPU Nvidia necesitan compute capability 7.5 o superior (GTX 16xx, RTX 20xx y todo lo posterior) y un controlador de la serie R580 o posterior. Las tarjetas Maxwell, Pascal y Volta (GTX 9xx/10xx, Titan V, Tesla P40/P100/V100) no son compatibles con la versión CUDA de Invoke: quédate en la versión anterior de Invoke, o haz una [instalación manual](../manual) con `--torch-backend=cu126` y sin el extra `cuda`, cuya versión de PyTorch todavía incluye estas GPU (no probado por el equipo de Invoke). Con un controlador demasiado antiguo, Invoke se inicia en la CPU y registra un error que lo indica; en una GPU no compatible, registra un error al iniciarse y la generación falla.
+- Las GPU AMD son compatibles en Windows y Linux `x86_64` mediante ROCm 10 (consulta [AMD](#amd) más abajo para ver las GPU y los controladores). En Linux, las tarjetas basadas en Vega (gfx900/gfx906) ya no son compatibles. Los requisitos de VRAM son los mismos que para las GPU Nvidia.
+- Las GPU Intel Arc (Alchemist, Battlemage y posteriores) son compatibles en Windows y Linux `x86_64`. Los requisitos de VRAM son los mismos que para las GPU Nvidia.
+- Los dispositivos Linux ARM64 (`aarch64`), p. ej., Raspberry Pi 5, otras SBC o servidores ARM, son compatibles en modo solo CPU. La generación local es lenta sin GPU, pero los modelos basados en API (p. ej., GPT Image, Gemini) funcionan bien.
+- Windows en ARM64 con una GPU NVIDIA RTX Spark es compatible como **Developer Preview**, en línea con el estado de vista previa que la propia NVIDIA da a la plataforma. Consulta [Windows en ARM64](#windows-on-arm64-rtx-spark) más abajo para ver los requisitos y las diferencias de funciones.
+
+### Windows/Linux
+
+| Familia de modelos | Mejor resolución | GPU (serie) | VRAM (mín.) | RAM (mín.) | Notas |
+|---|---:|---|---:|---:|---|
+| SD1.5 | 512x512 | Nvidia 16xx+ | 4GB | 8GB |  |
+| SDXL | 1024x1024 | Nvidia 20xx+ | 8GB | 16GB |  |
+| FLUX.1 | 1024x1024 | Nvidia 20xx+ | 10GB | 32GB | Descargas totales: NF4 ~12GB, int8 ~18GB, bf16 ~33GB. El transformer int8 ocupa 11.5GB residentes en cualquier GPU compatible, así que se transmite por partes en una tarjeta de 10GB |
+| FLUX.2 Klein 4B | 1024x1024 | Nvidia 30xx+ | 12GB | 16GB | FP8 funciona con 8GB+; Diffusers + codificador |
+| FLUX.2 Klein 9B | 1024x1024 | Nvidia 30xx+ | 12GB | 32GB | Transformer int8 ~9.5GB en cualquier GPU compatible; los checkpoints FP8 se mantienen en un tamaño similar con FP8 Storage, que la instalación activa. El codificador Qwen3 8B ocupa 15GB (int8 7.6GB) y se transmite por partes en una tarjeta de 12GB |
+| FLUX.3 Klein | 1024x1024 | Nvidia 30xx+ | 12GB | 32GB | Transformer bf16 10.3GB, fp8 5.8GB, int8 5.4GB, nvfp4 4.9GB, GGUF Q8_0 5.6GB, Q4_K_M 3.1GB, más el codificador Qwen3-VL 4B (8.5GB bf16). Diffusers ~20GB; los archivos únicos y los GGUF necesitan un VAE de FLUX.2 independiente + un codificador Qwen3-VL. Cada imagen de referencia de 1MP añade aproximadamente tanta memoria de trabajo como la propia imagen |
+| Z-Image Turbo | 1024x1024 | Nvidia 20xx+ | 8GB | 16GB | Q4_K / NVFP4 / int8 8GB (int8 ~6GB residentes); Q8/BF16 16GB+ |
+| Krea-2 (Turbo / Raw) | 1024x1024 | Nvidia 40xx | 24GB | 32GB | FP8 funciona con 16GB+; transformer NVFP4 o GGUF Q4_K ~7GB, más el codificador Qwen3-VL (8.5GB bf16, ~2.8GB como GGUF Q4_K), transformer int8 12.6GB. Diffusers ~26GB; los archivos únicos necesitan un VAE independiente + un codificador Qwen3-VL (codificador GGUF ~2.8GB) |
+| Ideogram 4 | 1024x1024 | Nvidia 30xx+ | 24GB | 32GB | Dos transformers residentes a la vez. La versión nf4 cabe en 24GB (solo CUDA); par de archivos únicos fp8 o int8 ~17.5GB, par GGUF Q4_0 ~11GB, más el codificador Qwen3-VL 8B. Consulta [Ideogram 4](/users-guide/models/local-models/ideogram4/) |
+| Qwen-Image-2.1 | 1024x1024 | Nvidia 30xx+ | 16GB | 32GB | Transformer GGUF Q4_K_M ~4GB, bf16 ~14GB, más el codificador Qwen3-VL 8B (~10GB fp8). Diffusers ~31GB. Consulta [Qwen-Image-2.1](/users-guide/models/local-models/qwen-image-2-1/) |
+| ERNIE-Image | 1024x1024 | Nvidia 40xx | 24GB | 32GB | Transformer de archivo único ~16GB (GGUF Q4_K_M ~5.0GB, Q8_0 ~8.7GB) más el codificador Ministral 3B ~7.7GB, que no necesita caber junto a él. La decodificación del FLUX.2 VAE necesita ~4.3GB de memoria de trabajo a 1024x1024 (~9.6GB a 1536x1536). Consulta [ERNIE-Image](/users-guide/models/local-models/ernie-image/) |
+| MOSS-Image | 1024x1024 | Nvidia 40xx | 24GB | 32GB | Transformer 10.2GB (5.3GB con FP8 Storage) más el codificador Qwen3.5 9B 16.8GB, que no caben juntos en 24GB, así que Invoke los intercambia. ~70s por imagen de 1024x1024 en una RTX 4090. Diffusers ~27GB. Consulta [MOSS-Image](/users-guide/models/local-models/moss-image/) |
+| Wan 2.2 A14B (T2V/I2V) | 1280x720 | Nvidia 30xx+ | 12GB | 32GB | MoE de doble experto; Q4_K_M 12GB; Q8 18GB+; Diffusers requiere 32GB+ |
+| Wan 2.2 TI2V-5B | 1280x720 | Nvidia 20xx+ | 8GB | 16GB | Transformer único; Q4_K_M 6GB+; Q8 8GB+; Diffusers 12GB+ |
+
+:::tip[`tmpfs` en Linux]
+  Si tu directorio temporal está montado como `tmpfs`, asegúrate de que tenga espacio suficiente.
+:::
+
+## Python
+
+:::tip[El launcher instala Python por ti]
+  No necesitas hacer esto si instalas con el [Invoke Launcher](../installation).
+:::
+
+Invoke requiere Python `3.12`. Las versiones más recientes, incluida la `3.13`, todavía no son compatibles.
+
+Comprueba qué versión tienes ejecutando `python3 --version` en la terminal (Linux, macOS) o en cmd/powershell (Windows).
+
+:::tip[Instalar Python]{icon="seti:python"}
+  <Tabs syncKey="operatingSystem">
+    <TabItem label="Windows" icon="seti:windows">
+      <Steps>
+        1. Instala Python con [un instalador oficial][an official installer].
+        2. El instalador incluye una opción para añadir Python a tu PATH. Asegúrate de activarla. Si la pasaste por alto, vuelve a ejecutar el instalador, elige modificar una instalación existente y marca esa casilla.
+        3. Puede que tengas que instalar [Microsoft Visual C++ Redistributable].
+      </Steps>
+    </TabItem>
+    <TabItem label="MacOS" icon="apple">
+      <Steps>
+        1. Instala Python con [un instalador oficial][an official installer].
+        2. Si las instalaciones de modelos fallan con un error de certificado, puede que tengas que ejecutar este comando: `/Applications/Python\ 3.12/Install\ Certificates.command`
+        3. Si aún no lo has hecho, tendrás que instalar las XCode CLI Tools ejecutando `xcode-select --install` en una terminal.
+      </Steps>
+    </TabItem>
+    <TabItem label="Linux" icon="linux">
+      <Steps>
+        1. La instalación de Python varía según tu sistema. Te recomendamos [usar `uv` para gestionar tu instalación de Python][using `uv` to manage your python installation].
+        2. Tendrás que instalar `libglib2.0-0` y `libgl1-mesa-glx` para que OpenCV funcione. Por ejemplo, en un sistema Debian: `sudo apt update && sudo apt install -y libglib2.0-0 libgl1-mesa-glx`
+      </Steps>
+    </TabItem>
+  </Tabs>
+:::
+
+## Controladores
+
+Si tienes una GPU Nvidia, AMD o Intel, puede que tengas que instalar manualmente controladores u otros paquetes de soporte para que todo funcione bien o, simplemente, para que funcione.
+
+### Intel
+
+La compatibilidad con Intel Arc usa el backend XPU nativo de PyTorch, así que no hace falta instalar por separado el toolkit oneAPI: las bibliotecas de tiempo de ejecución vienen con los wheels de torch `xpu`. Sí necesitas un **controlador de GPU** actualizado.
+
+- **Windows:** instala el [controlador Intel Arc & Iris Xe Graphics][Intel Arc & Iris Xe Graphics driver] más reciente. Los controladores antiguos son una causa habitual de fallos en las tarjetas Battlemage.
+- **Linux:** instala los paquetes de controladores de GPU cliente siguiendo la [guía de instalación de GPU cliente de Intel][Intel client GPU install guide]. Se requiere el kernel 6.8+ (o los paquetes de backport `xe`/`i915`).
+
+Comprueba que PyTorch ve la GPU:
+
+```sh
+python -c "import torch; print(torch.xpu.is_available(), torch.xpu.device_count())"
+```
+
+:::note[GPU integradas]
+  Level Zero enumera la GPU integrada de tu CPU junto con cualquier tarjeta Arc dedicada. Invoke excluye las GPU integradas de la selección automática de dispositivo cuando hay una GPU dedicada. Para usar una de todos modos, indícala explícitamente en el ajuste `generation_devices`.
+
+  Una GPU integrada comparte su memoria con la CPU, así que Invoke no mantiene ahí una segunda copia en RAM de los pesos de un modelo: esa copia duplicaría el consumo de cada modelo sobre la misma memoria. `keep_ram_copy_of_weights` se ignora en un dispositivo así, y una advertencia lo indica una vez. La carga parcial sigue aplicándose, así que la ocupación del dispositivo se mantiene acotada.
+:::
+
+:::note[¿Tienes una GPU Nvidia y una Intel?]
+  La selección automática de dispositivo da preferencia a CUDA: si hay alguna GPU Nvidia visible, `auto` solo enumera esas y tu tarjeta Arc queda sin usar. Indícala explícitamente para generar con ella, p. ej., `generation_devices: [xpu:0]`.
+:::
+
+:::caution[Informe de VRAM libre]
+  Algunas combinaciones de controlador y kernel, en particular las máquinas virtuales con passthrough de GPU y WSL2, no pueden informar a PyTorch de la VRAM libre. Invoke recurre entonces a estimarla, lo que ignora la memoria que usan *otros* procesos en la misma GPU. Si compartes la GPU con otras cargas de trabajo y te encuentras con errores de memoria insuficiente, establece `max_cache_vram_gb` explícitamente en lugar de depender de la estimación. Se registra una advertencia una vez por dispositivo cuando se usa esta alternativa.
+:::
+
+### Nvidia
+
+Ejecuta `nvidia-smi` en la línea de comandos de tu sistema para comprobar que los controladores y CUDA están instalados. Si este comando falla o no muestra las versiones, tendrás que instalar los controladores.
+
+Ve a las [descargas de CUDA Toolkit][CUDA Toolkit Downloads] y sigue con atención las instrucciones para tu sistema para instalarlo todo.
+
+Confirma que `nvidia-smi` muestra las versiones del controlador y de CUDA después de la instalación.
+
+La versión CUDA de Invoke (PyTorch 2.13 con CUDA 13.0) necesita un controlador Nvidia de la serie R580 o posterior. Consulta [Hardware](#hardware) para ver las GPU compatibles.
+
+#### Linux: mediante Nvidia Container Runtime
+
+Una alternativa a instalar CUDA localmente es usar [Nvidia Container Runtime] para ejecutar la aplicación en un contenedor.
+
+#### Windows en ARM64 (RTX Spark)
+
+Requisitos:
+
+- El RTX Spark Developer Driver de NVIDIA, 616.41 o posterior, y Windows 11 ARM64. La [página para desarrolladores de RTX Spark][RTX Spark developer page] de NVIDIA tiene el controlador y la guía de adaptación; el propio CUDA Toolkit no es necesario, ya que el wheel de torch incluye sus bibliotecas de CUDA 13.4.
+- Python **3.12**, como versión nativa de ARM64. Un Python x86_64 se ejecuta con emulación, pero no puede cargar el wheel de torch para ARM64. `uv` instala un intérprete x86_64 en Windows ARM64 salvo que se le pida el nativo: solicita `cpython-3.12-windows-aarch64-none` (consulta la guía de [instalación manual](../manual)).
+- torch viene del índice de NVIDIA (`https://pypi.nvidia.com/nvtorch_oot/`), no del de PyTorch, y el wheel de torch ocupa 1.85 GB. `uv sync` desde una copia del código fuente lo gestiona automáticamente; un `uv pip install` manual necesita las opciones `--index` y `--find-links` de la guía de instalación manual. El Invoke Launcher todavía no es compatible con Windows ARM64; usa la instalación manual hasta que una versión del launcher lo añada. Una instalación existente con el launcher en ARM64 ejecuta un Python x86_64 emulado y no puede actualizarse a esta versión; consulta las [preguntas frecuentes](../../troubleshooting/faq#updating-fails-on-windows-on-arm64-with-a-torch-or-win_amd64-error).
+- Un `ffmpeg` en el `PATH` (o la variable de entorno `IMAGEIO_FFMPEG_EXE`) para los nodos de video y las miniaturas de video. En otras plataformas, el paquete `imageio-ffmpeg` incluye uno; no tiene versión para ARM64.
+
+Diferencias con Windows x64, todas debidas a que el paquete subyacente no tiene versión para Windows ARM64:
+
+- El preprocesador de detección de caras MediaPipe y los nodos Face Tools (Face Identifier, Face Mask, Face Off) muestran un error al ejecutarse.
+- El mapa de imágenes se proyecta con PCA en lugar de UMAP, por lo que está menos estructurado.
+- `xformers` no está disponible; se usan los kernels de atención propios de torch.
+- Las fuentes `.woff2` no se pueden leer: la lista de fuentes las omite, y una subida se rechaza con un mensaje que indica que el formato no es compatible en esta plataforma. `.ttf`, `.otf` y `.woff` funcionan.
+
+El equipo de Invoke todavía no ha validado en hardware la generación con GPU en RTX Spark; la instalación y las rutas de código de CPU se prueban en CI en runners de Windows ARM64.
+
+#### Windows: DLL de Nvidia cuDNN
+
+Una biblioteca cuDNN desactualizada puede perjudicar mucho el rendimiento en las tarjetas de las series 30 y 40. Consulta con la comunidad en Discord para comparar tus `it/s` si crees que podrías necesitar esta solución.
+
+Primero, localiza el destino de los archivos DLL y haz una copia de seguridad rápida:
+
+1. Busca tu carpeta de instalación de InvokeAI, p. ej., `C:\Users\Username\InvokeAI\`.
+1. Abre la carpeta `.venv`, p. ej., `C:\Users\Username\InvokeAI\.venv` (puede que tengas que mostrar los archivos ocultos para verla).
+1. Entra hasta el paquete `torch`, p. ej., `C:\Users\Username\InvokeAI\.venv\Lib\site-packages\torch`.
+1. Copia la carpeta `lib` que hay dentro de `torch` y guarda una copia de seguridad en otro lugar.
+
+A continuación, descarga y copia las DLL de cuDNN actualizadas:
+
+1. Ve a la [documentación de CUDA][Cuda Docs].
+1. Crea una cuenta si es necesario e inicia sesión.
+1. Elige la versión más reciente de cuDNN que funcione con la arquitectura de tu GPU. Consulta la [matriz de compatibilidad de cuDNN][cuDNN support matrix] para determinar la versión correcta para tu GPU.
+1. Descarga la última versión y extráela.
+1. Busca la carpeta `bin`, p. ej., `cudnn-windows-x86_64-SOME_VERSION\bin`.
+1. Copia y pega los archivos `.dll` en la carpeta `lib` que localizaste antes. Reemplaza los archivos cuando se te pida.
+
+Si, después de reiniciar la aplicación, esto no mejora el rendimiento, restaura tu copia de seguridad o vuelve a ejecutar el instalador para devolver `torch` a su estado original.
+
+### AMD
+
+Invoke instala la versión de PyTorch para ROCm 10 de AMD en Windows y Linux. Incluye el runtime de ROCm, así que
+no hay que instalar por separado ROCm ni el HIP SDK, pero la GPU necesita un controlador actualizado: [AMD Software: Adrenalin
+Edition] en Windows, y el controlador de kernel de AMD en Linux (consulta [Linux](#linux) más abajo). La [matriz de compatibilidad de ROCm][ROCm compatibility matrix] de AMD enumera las GPU y los sistemas
+operativos que admite ROCm 10. AMD indica Windows 11; el equipo de Invoke lo ha ejecutado en Windows 10 con una RX 9060 XT.
+
+:::caution[Tarjetas basadas en Vega en Linux]
+  ROCm 10 no tiene kernels para gfx900 y gfx906 (Radeon RX Vega 56/64, Radeon VII, Instinct MI25/MI50/MI60).
+  Quédate en la versión anterior de Invoke, o haz una [instalación manual](../manual) con `--torch-backend=rocm7.2`,
+  cuya versión de PyTorch todavía las incluye (no probado por el equipo de Invoke).
+:::
+
+:::caution[Posibles baches]
+  Aunque la aplicación funciona en GPU AMD, de vez en cuando surgen problemas relacionados con una compatibilidad irregular de torch.
+:::
+
+:::note[Búsqueda de kernels de MIOpen]
+  Invoke se inicia con `MIOPEN_FIND_MODE=FAST` para que MIOpen (la biblioteca de convoluciones de ROCm) no
+  pase minutos haciendo pruebas de rendimiento de kernels la primera vez que se ejecuta cada forma de convolución, algo que se nota sobre todo en
+  los VAE de video, que ejecutan muchas formas distintas. Exporta tú mismo `MIOPEN_FIND_MODE` para anularlo
+  (por ejemplo, `MIOPEN_FIND_MODE=NORMAL` para que MIOpen vuelva a ajustar su base de datos de kernels).
+:::
+
+:::note[Atención fusionada en GPU Radeon más recientes]
+  En algunas GPU, entre ellas las series RX 7600/7700/7800, Ryzen AI 300/Max y la serie RX 9060,
+  PyTorch solo usa sus kernels de atención fusionada cuando `TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL` está establecido.
+  Sin ellos, la atención se ejecuta en el kernel math, más lento, que además necesita mucha más memoria. El
+  ajuste `rocm_aotriton_experimental` lo decide. Su valor predeterminado, `auto`, activa los kernels donde se
+  ha medido que son correctos con ROCm 10: por ahora, la serie RX 9060 (gfx1200), donde Z-Image a 1024px
+  tarda 17 s en lugar de 36 s. Establécelo en `on` para probarlos en otra GPU, y vuelve a `auto` si las imágenes
+  salen mal o la generación falla. El log de inicio indica si están activados.
+:::
+
+:::note[Gráficos integrados]
+  ROCm muestra los gráficos Radeon integrados en las CPU Ryzen como una GPU propia. Cuando hay una GPU dedicada,
+  Invoke excluye la integrada de `generation_devices: auto`. En Windows, además, la oculta
+  a ROCm al iniciarse (estableciendo `HIP_VISIBLE_DEVICES`), salvo que tú mismo establezcas `HIP_VISIBLE_DEVICES`,
+  `CUDA_VISIBLE_DEVICES` o `ROCR_VISIBLE_DEVICES`: mientras ROCm puede ver la GPU integrada,
+  el Administrador de tareas muestra decenas de GB de memoria de GPU compartida para Invoke que en realidad no se usan, y no se puede
+  ejecutar nada en ella. Los nombres de dispositivo como `cuda:1` en `device`, `generation_devices` y los ajustes cuentan entonces
+  solo las GPU dedicadas, y se rechaza con un error indicar la GPU integrada. Establece
+  `HIP_VISIBLE_DEVICES` tú mismo para elegir los dispositivos.
+:::
+
+:::note[La atención con cabezas anchas se ejecuta en el kernel math]
+  En las versiones para ROCm, Invoke dirige al kernel math de PyTorch la atención cuya dimensión de cabeza supera 256.
+  Los kernels fusionados devuelven ahí un resultado incorrecto en torch 2.13 / ROCm 7.2 (medido en una W7900), lo que
+  se manifestaba como imágenes negras o con ruido en los VAE de imagen: su atención del bloque intermedio es una sola cabeza
+  de 512 de ancho. Con ROCm 10 fueron correctos en una RX 9060 XT, pero las tarjetas RDNA3 no se han vuelto a
+  medir, así que el umbral se mantiene. El kernel math construye la matriz de atención completa (unos 4 GB para una decodificación VAE de 1024px, 21 GB
+  a 1536px), así que Invoke la calcula en fragmentos de 1 GB como máximo. El resultado puede diferir del de una sola
+  llamada math en el último bit de un valor bf16, y cada una de esas llamadas es aproximadamente un 10% más lenta. Exporta
+  `INVOKE_ROCM_FUSED_SDPA_MAX_HEAD_DIM` para subir el umbral en una versión cuyos kernels fusionados se
+  sepa que son correctos.
+:::
+
+:::note[Atención sin kernel fusionado]
+  Cuando PyTorch no tiene un kernel de atención fusionada para una llamada, también se ejecuta en el kernel math, e
+  Invoke también lo calcula en fragmentos de 1 GB como máximo. Eso es lo que hace utilizables los modelos y
+  las resoluciones grandes en esas versiones: de lo contrario, Z-Image a 1024px construiría 8 GB de puntuaciones de
+  atención por llamada, y Krea-2 casi 13 GB.
+:::
+
+:::note[Proceso inactivo que ocupa un núcleo de CPU]
+  Después de trabajar en la GPU, el runtime HSA de ROCm puede dejar su hilo interno `AsyncEventsLoop` en espera activa
+  en un núcleo de CPU de forma indefinida en lugar de bloquearse: un livelock en `libhsa-runtime64.so`, no un
+  error de Invoke (consulta [ROCm/ROCm#6522] y [ROCm/TheRock#7051]). También infla la lectura de GPU-busy% de `rocm-smi`,
+  por lo que puede parecer una generación atascada cuando la cola en realidad está inactiva. Si ves
+  esto, exporta `HSA_TOOLS_DISABLE_REGISTER=1` antes de iniciar Invoke; quítalo solo si necesitas
+  la generación de perfiles de kernels basada en `rocprof`/ROCTracer, que esto desactiva.
+:::
+
+#### Linux
+
+Las bibliotecas de ROCm vienen con los paquetes de PyTorch de Invoke, así que no hace falta instalar ROCm. La GPU necesita
+el controlador de kernel `amdgpu` de AMD; en las distribuciones de la [matriz de compatibilidad de ROCm][ROCm compatibility matrix] de AMD, basta con el controlador que viene con
+el kernel. Para otras distribuciones, sigue la [documentación de ROCm][ROCm Documentation] para instalar el controlador.
+
+#### Linux: mediante un contenedor Docker
+
+Una alternativa a instalar ROCm localmente es usar un [contenedor Docker de ROCm][ROCm docker container] para ejecutar la aplicación en un contenedor.
+
+[Low VRAM Guide]: /configuration/optimization/low-vram-mode/
+[Nvidia Container Runtime]: https://developer.nvidia.com/container-runtime
+[an official installer]: https://www.python.org/downloads/
+[using `uv` to manage your python installation]: https://docs.astral.sh/uv/concepts/python-versions/#installing-a-python-version
+[Microsoft Visual C++ Redistributable]: https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170
+[Invoke Launcher]: ../installation
+[RTX Spark developer page]: https://developer.nvidia.com/topics/ai/local-ai/port-apps
+[CUDA Toolkit Downloads]: https://developer.nvidia.com/cuda-downloads
+[Cuda Docs]: https://developer.nvidia.com/cudnn
+[cuDNN support matrix]: https://docs.nvidia.com/deeplearning/cudnn/support-matrix/index.html
+[Intel Arc & Iris Xe Graphics driver]: https://www.intel.com/content/www/us/en/download/785597/intel-arc-iris-xe-graphics-windows.html
+[Intel client GPU install guide]: https://dgpu-docs.intel.com/driver/client/overview.html
+[ROCm Documentation]: https://rocmdocs.amd.com
+[ROCm compatibility matrix]: https://rocm.docs.amd.com/en/docs-10.1.0/compatibility/compatibility-matrix.html
+[AMD Software: Adrenalin Edition]: https://www.amd.com/en/support/download/drivers.html
+[ROCm docker container]: https://rocmdocs.amd.com/en/latest/Deep_learning/Deep_learning.html#docker-containers
+[ROCm/ROCm#6522]: https://github.com/ROCm/ROCm/issues/6522
+[ROCm/TheRock#7051]: https://github.com/ROCm/TheRock/issues/7051

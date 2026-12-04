@@ -1,0 +1,74 @@
+---
+title: FP8 Compute
+description: FP8 में प्रकाशित checkpoints को RTX 40-series और नए GPUs के FP8 tensor cores पर चलाएँ, और जानें कि दोहराई जा सकने वाली इमेज के लिए इसका क्या मतलब है।
+lastUpdated: 2026-10-26
+sidebar:
+  order: 7
+---
+
+[FP8 Storage](/configuration/optimization/fp8-storage/) बदलता है कि weights कैसे **सहेजे** जाते हैं, जबकि गणना अभी भी
+BF16 में चलती है। `fp8_compute` एक अलग, global सेटिंग है जो उन GPUs पर, जिनमें इसके लिए hardware है, **गणना** भी FP8 में करती है।
+इससे जनरेशन सिर्फ़ छोटा नहीं, तेज़ भी होता है।
+
+यह उन models के लिए है जिन्हें प्रकाशित करने वाले ने **पहले से FP8 में सहेजा** है, जिन पर अक्सर फ़ाइल के नाम में "fp8" या "fp8_scaled"
+लिखा होता है। `fp8_compute` चालू होने पर, उनकी FP8 layers जैसी हैं वैसी रहती हैं और सीधे GPU के FP8 tensor cores पर चलती हैं।
+सिर्फ़ FP8 Storage चालू होने पर (जो ऐसा checkpoint इंस्टॉल करने पर आपके लिए हो जाता है), वे भी FP8 में रहती हैं, लेकिन हर layer
+चलने से पहले BF16 में unpack होती है। ComfyUI के int8 builds का अपना एक समकक्ष है,
+[int8 Compute](/configuration/optimization/int8-compute/)।
+
+## ज़रूरतें
+
+- **Compute capability 8.9 या नए वाला NVIDIA GPU**: RTX 40-series, RTX 50-series, और उन पीढ़ियों और बाद
+  के datacenter cards (जैसे H100), **या ऐसा AMD GPU जिसका ROCm build FP8 matrix multiplication सपोर्ट करता है**
+  (जैसे MI300)।
+- **ऐसा model जिसके weights fp8 में सहेजे गए हैं**: सादा fp8 या scaled fp8। MXFP8 checkpoints लोड होते समय unpack होते हैं और
+  कभी FP8 tensor cores पर नहीं चलते।
+
+InvokeAI card को पहली बार ज़रूरत पड़ने पर जाँचता है, card के नाम पर भरोसा करने की जगह एक छोटा FP8 matrix multiplication चलाकर,
+इसलिए जो card यह नहीं कर सकता, वह जनरेशन के बीच में विफल होने की जगह चुपचाप सामान्य रास्ता अपना लेता है।
+Intel GPUs, Apple silicon और CPU हमेशा सामान्य रास्ता अपनाते हैं। जिन layers का input या output size
+16 से विभाजित नहीं होता, वे भी इसी रास्ते पर जाती हैं।
+
+## इसे चालू करना
+
+इसे अपनी [`invokeai.yaml`](/configuration/invokeai-yaml/) में सेट करें और InvokeAI को रीस्टार्ट करें:
+
+```yaml
+fp8_compute: true
+```
+
+तब model की load line उन layers की जानकारी देती है जिन्हें उसने tensor cores के लिए रखा, उदाहरण के लिए
+`Ideogram 4: kept 208 layer(s) in fp8 (scaled fp8 checkpoint, kept for fp8_compute, on the fp8 tensor cores)`।
+
+:::danger[एक ही seed तभी वही इमेज दोबारा बनाता है जब model पूरी तरह VRAM में हो]
+FP8 गणना सिर्फ़ model के उन हिस्सों के लिए होती है जो GPU पर हैं। जो कुछ अभी भी system RAM में है, वह इसकी जगह सामान्य
+रास्ता अपनाता है, जिससे थोड़े अलग अंक आते हैं, और इससे *कौन-से* हिस्से प्रभावित होते हैं यह इस पर निर्भर करता है कि उस पल model का कितना हिस्सा
+आ पाया, जो हर run में बदलता है।
+
+~12GB model वाले 24GB card पर 88–95% लोड होने पर मापा गया, तो एक जैसे seed और एक जैसी सेटिंग्स वाले दो runs
+**सभी pixels के 98.7%** में अलग थे। Model पूरी तरह लोड होने पर, दोहराए गए runs **एक जैसे** निकले।
+
+दोहराए जा सकने वाले output के लिए, log में model की load line में `VRAM: … (100.0%)` देखें। अगर यह उससे कम है, तो VRAM
+खाली करें (resolution कम करें, एक साथ कम models लोड करें, छोटा text encoder इस्तेमाल करें) या
+`enable_partial_loading: false` सेट करें।
+:::
+
+पूरे model को GPU पर रखने से speed में भी फ़ायदा होता है: उसी 24GB card पर, model के आखिरी 5–12% को PCIe पर stream करने में
+**हर step पर 47% ज़्यादा समय** लगा (1024² पर 1.03 → 1.51 s/it, 8 steps)।
+
+इमेज उसी seed पर `fp8_compute` के बिना बनी इमेज से भी अलग होती हैं, क्योंकि हर layer के inputs भी
+FP8 में quantize किए जाते हैं।
+
+## जब model full precision माँगता है
+
+कुछ FP8 checkpoints ऐसी layers को चिह्नित करते हैं जिन्हें FP8 गणना इस्तेमाल नहीं करनी चाहिए (`full_precision_matrix_mult`)। InvokeAI default रूप से
+इन चिह्नों का पालन करता है, इसलिए वे layers धीमे तरीके से चलती हैं; जो model कई layers को चिह्नित करता है, उस पर यह
+speedup का ज़्यादातर हिस्सा खा सकता है।
+
+```yaml
+fp8_compute_full_precision_hints: false
+```
+
+चिह्नों को अनदेखा करता है और हर quantized layer को FP8 tensor cores पर चलाता है। यह तेज़ है, लेकिन यह model के लेखक के
+इस फ़ैसले को override करता है कि कौन-सी layers संवेदनशील हैं: इसे रखने से पहले कुछ इमेज की तुलना करें। इसका कोई असर नहीं होता जब तक
+`fp8_compute` चालू न हो।

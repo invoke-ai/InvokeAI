@@ -357,6 +357,8 @@ _STATUS_COLUMNS = (
     _Q.started_at,
     _Q.completed_at,
     _Q.device,
+    # The owner too: it can change between reading a pending item and claiming it (a transfer of single-user work).
+    _Q.user_id,
 )
 _STATUS_NAMES = tuple(column.name for column in _STATUS_COLUMNS)
 _STATUS_ROW = select(*_STATUS_COLUMNS).where(_Q.item_id == bindparam("item_id"))

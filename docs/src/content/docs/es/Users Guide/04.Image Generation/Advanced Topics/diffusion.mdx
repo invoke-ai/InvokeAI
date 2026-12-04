@@ -1,0 +1,77 @@
+---
+title: Difusión
+lastUpdated: 2026-02-20
+sidebar:
+  order: 10
+---
+
+import { Card, CardGrid, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+Dedicar tiempo a entender el proceso de difusión te ayudará a saber cómo usar InvokeAI de forma más eficaz.
+
+## Espacio de imagen frente a espacio latente
+
+Stable Diffusion funciona de dos formas principales: con imágenes y con latentes.
+
+<CardGrid>
+  <Card title="Espacio de imagen" icon="seti:image">
+    Representa las imágenes en forma de píxeles, tal como las ves. Es el resultado visual final que ves.
+  </Card>
+  <Card title="Espacio latente" icon="puzzle">
+    Representa entradas comprimidas. Stable Diffusion procesa las imágenes en el espacio latente.
+  </Card>
+</CardGrid>
+
+:::note[¿Qué es un VAE?]
+  Un **VAE (Variational Auto Encoder)** se encarga de comprimir y codificar las entradas en el *espacio latente*, así como de decodificar las salidas de vuelta al *espacio de imagen*.
+:::
+
+## Componentes principales
+
+Para entender por completo el proceso de difusión, necesitamos entender algunos términos más: **U-Net**, **CLIP** y **conditioning**.
+
+<CardGrid>
+  <Card title="U-Net" icon="setting">
+    Un modelo entrenado con una gran cantidad de imágenes latentes a las que se ha añadido una cantidad conocida de ruido aleatorio. Se le puede dar a la U-Net una imagen con algo de ruido y predecirá el patrón de ruido que hay que restar a la imagen para recuperar la original.
+  </Card>
+  <Card title="CLIP y conditioning" icon="document">
+    **CLIP** es un modelo que tokeniza y codifica texto en **conditioning**. Este conditioning guía al modelo durante los pasos de eliminación de ruido para producir una nueva imagen.
+  </Card>
+</CardGrid>
+
+La U-Net y CLIP trabajan juntos durante el proceso de generación de imágenes en cada paso de eliminación de ruido. La U-Net elimina el ruido para que el resultado se parezca a las imágenes de su conjunto de entrenamiento, mientras que CLIP guía a la U-Net para crear imágenes lo más parecidas posible a tu prompt.
+
+## El proceso de generación
+
+<Tabs>
+  <TabItem label="Texto a imagen" icon="seti:default">
+    Cuando generas una imagen de texto a imagen, se producen varios pasos en el espacio latente:
+
+    <Steps>
+      1. **Generación de ruido:** se genera ruido aleatorio con la altura y el ancho elegidos. Las características del ruido las determina la semilla. Este tensor de ruido se pasa al espacio latente. Lo llamaremos *ruido A*.
+      2. **Predicción de ruido:** usando la U-Net de un modelo, un predictor de ruido examina el *ruido A* y las palabras de tu prompt tokenizadas por CLIP (conditioning). Genera su propio tensor de ruido para predecir cómo podría ser la imagen final en el espacio latente. Lo llamaremos *ruido B*.
+      3. **Resta:** el *ruido B* se resta del *ruido A* para intentar crear una imagen latente coherente con el prompt. Este paso se repite tantas veces como pasos del sampler se hayan elegido.
+      4. **Decodificación:** el VAE decodifica la imagen latente final del espacio latente al espacio de imagen.
+    </Steps>
+  </TabItem>
+  <TabItem label="Imagen a imagen" icon="seti:image">
+    Imagen a imagen es un proceso similar, en el que solo cambia el primer paso:
+
+    <Steps>
+      1. **Codificación y adición de ruido:** el VAE codifica la imagen de entrada del espacio de imagen al espacio latente. Después se añade ruido a la imagen latente de entrada.
+         * **Denoising Strength** determina cuántos pasos de ruido se añaden y la cantidad de ruido añadida en cada paso.
+         * Una intensidad de `0` significa que hay 0 pasos y no se añade ruido, lo que da como resultado una imagen sin cambios.
+         * Una intensidad de `1` hace que la imagen se reemplace por completo con ruido y se realice el conjunto completo de pasos de eliminación de ruido.
+      2. **Predicción de ruido:** usando la U-Net de un modelo, un predictor de ruido examina la imagen latente con ruido y el conditioning de tu prompt. Genera su propio tensor de ruido para predecir la imagen final.
+      3. **Resta:** el ruido predicho se resta del ruido actual para intentar crear una imagen latente coherente con el prompt. Este paso se repite durante los pasos restantes del sampler.
+      4. **Decodificación:** el VAE decodifica la imagen latente final del espacio latente al espacio de imagen.
+    </Steps>
+  </TabItem>
+</Tabs>
+
+## Resumen
+
+<Card title="Todo junto" icon="star">
+- Un **modelo** proporciona el tokenizador de prompts CLIP, el VAE y una U-Net (donde se produce la predicción de ruido a partir de un prompt y un tensor de ruido inicial).
+- Un **Noise Scheduler** (p. ej., `DPM++ 2M Karras`) programa la resta de ruido de la imagen latente a lo largo de los pasos del sampler elegidos. Normalmente se resta menos ruido en los pasos más avanzados del sampler.
+</Card>
