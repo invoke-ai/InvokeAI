@@ -62,6 +62,7 @@ const createDeps = () => {
       return Promise.resolve(image);
     }),
     isGuardCurrent: vi.fn(() => true),
+    isWorkflowCurrent: vi.fn(() => true),
     makeDurable: vi.fn(() => {
       order.push('make-durable');
       return Promise.resolve();
@@ -199,6 +200,16 @@ describe('runLayerWorkflow', () => {
     expect(order.slice(0, 5)).toEqual(['export', 'upload', 'reserve-seeds', 'advance-seeds', 'build-graph']);
     expect(deps.advanceSeeds).toHaveBeenCalledWith(seedAdvances);
     expect(deps.buildGraph).toHaveBeenCalledWith(expect.objectContaining({ seeds }));
+  });
+
+  it('does not reserve seeds or submit a stale graph if its document changed during upload', async () => {
+    const { deps } = createDeps();
+    vi.mocked(deps.isWorkflowCurrent).mockReturnValue(false);
+
+    expect(await runLayerWorkflow(createOptions('gallery', deps))).toEqual({ status: 'workflow-changed' });
+    expect(deps.uploadIntermediate).toHaveBeenCalledOnce();
+    expect(deps.reserveSeeds).not.toHaveBeenCalled();
+    expect(deps.runGraph).not.toHaveBeenCalled();
   });
 
   it('consumes no seed when the layer cannot be exported', async () => {

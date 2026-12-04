@@ -1095,7 +1095,7 @@ const LayerMenu = ({
       />
       <RunLayerWorkflowDialog
         key={runWorkflowGeneration}
-        availability={workflowAvailability}
+        catalog={workflowAvailability}
         engine={engine}
         isOpen={dialogKind === 'run-workflow'}
         layerId={layer.id}
