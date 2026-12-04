@@ -7114,6 +7114,25 @@
               "title": "Crop Visible"
             },
             "description": "Whether to crop the image"
+          },
+          {
+            "name": "created_at",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself above newer media. Times before 1970 are refused, and so is a time on an intermediate upload.",
+              "title": "Created At"
+            },
+            "description": "When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself above newer media. Times before 1970 are refused, and so is a time on an intermediate upload."
           }
         ],
         "requestBody": {
@@ -8075,7 +8094,7 @@
       "post": {
         "tags": ["images"],
         "summary": "Copy Images To Board",
-        "description": "Copies images, optionally onto a board, and returns the new names.\n\nEach copy is a genuinely new image with its own name, because `board_images` keys on\n`image_name` \u2014 one image can sit on exactly one board, so sharing a name between two boards is\nnot representable. Duplicating a project needs that: its copy must own its media outright.\n\nThe pixels never leave the server, and never leave the disk either: `images.copy` clones the\nrecord and copies the file byte for byte, so the embedded metadata, workflow and graph travel\nwithout being parsed and rewritten. Category and origin travel; the originating session and\nnode do not. Starring is not copied \u2014 callers that want it use `POST /images/star`, the same\npath an import uses.\n\nPer-image failures are reported rather than raised, so one unreadable source cannot cost the\ncaller the whole batch.\n\nA sync `def`, so FastAPI runs the batch on its threadpool: file copies are blocking, and a\nboard's worth of them on the event loop would stall every other request for the duration.\n\nRead access is enough to copy, which means an image on a board shared with you can be copied\ninto something you own, and the copy outlives the share. That is deliberate \u2014 it is what makes\na shared board usable as a source \u2014 but it is a real widening of what \"read-only\" means, so it\nis stated rather than left to be discovered.",
+        "description": "Copies images, optionally onto a board, and returns the new names.\n\nEach copy is a genuinely new image with its own name, because `board_images` keys on\n`image_name` \u2014 one image can sit on exactly one board, so sharing a name between two boards is\nnot representable. Duplicating a project needs that: its copy must own its media outright.\n\nThe pixels never leave the server, and never leave the disk either: `images.copy` clones the\nrecord and copies the file byte for byte, so the embedded metadata, workflow and graph travel\nwithout being parsed and rewritten. Category, origin and creation time travel; the originating session and\nnode do not. Starring is not copied \u2014 callers that want it use `POST /images/star`, the same\npath an import uses.\n\nPer-image failures are reported rather than raised, so one unreadable source cannot cost the\ncaller the whole batch.\n\nA sync `def`, so FastAPI runs the batch on its threadpool: file copies are blocking, and a\nboard's worth of them on the event loop would stall every other request for the duration.\n\nRead access is enough to copy, which means an image on a board shared with you can be copied\ninto something you own, and the copy outlives the share. That is deliberate \u2014 it is what makes\na shared board usable as a source \u2014 but it is a real widening of what \"read-only\" means, so it\nis stated rather than left to be discovered.",
         "operationId": "copy_images_to_board",
         "requestBody": {
           "content": {
@@ -8247,6 +8266,31 @@
         ]
       }
     },
+    "/api/v1/images/download/claim": {
+      "post": {
+        "tags": ["images"],
+        "summary": "Claim Orphaned Bulk Downloads",
+        "description": "Claims the caller's own bulk downloads whose polling client went away, such as ones prepared across a sign-in.\n\nEach claimed item must be fetched soon; a second call returns it again only after its lease lapses.",
+        "operationId": "claim_orphaned_bulk_downloads",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrphanedBulkDownloads"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/images/download/{bulk_download_item_name}": {
       "get": {
         "tags": ["images"],
@@ -8279,7 +8323,10 @@
             }
           },
           "404": {
-            "description": "Image not found"
+            "description": "The bulk download item is not ready yet"
+          },
+          "410": {
+            "description": "The bulk download item does not exist, failed, or was already fetched"
           },
           "422": {
             "description": "Validation Error",
@@ -9790,6 +9837,25 @@
               "title": "Project Id"
             },
             "description": "The caller's project this upload originates in, if any; recorded for intermediates cleanup"
+          },
+          {
+            "name": "created_at",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself above newer media. Times before 1970 are refused, and so is a time on an intermediate upload.",
+              "title": "Created At"
+            },
+            "description": "When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself above newer media. Times before 1970 are refused, and so is a time on an intermediate upload."
           }
         ],
         "responses": {
@@ -52932,7 +52998,7 @@
               }
             ],
             "default": null,
-            "description": "Override the logit-normal schedule mean (resolution-adjusted internally). Empty = use the preset.",
+            "description": "Override the logit-normal schedule mean (resolution-adjusted internally). Empty or 0 = use the preset (0 cannot be set as an override).",
             "field_kind": "input",
             "input": "any",
             "orig_default": null,
@@ -52951,7 +53017,7 @@
         "tags": ["image", "ideogram4"],
         "title": "Denoise - Ideogram 4",
         "type": "object",
-        "version": "1.3.0",
+        "version": "1.3.1",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -54041,7 +54107,7 @@
         "category": "image",
         "class": "invocation",
         "classification": "stable",
-        "description": "Scale a specific color channel of an image.",
+        "description": "Scale a specific color channel of an image.\n\nLAB channels are computed from sRGB in floating point with a D50 white point. A/B are signed (0 is neutral), so\nscaling moves colors toward or away from neutral. Inverting maps L* to 100 - L* and a*/b* to -1 - value. LAB\nresults can differ slightly from versions before 1.2.4, which rounded LAB values to 8 bits before converting back.",
         "node_pack": "invokeai",
         "properties": {
           "board": {
@@ -54200,7 +54266,7 @@
         ],
         "title": "Multiply Image Channel",
         "type": "object",
-        "version": "1.2.3",
+        "version": "1.2.4",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
@@ -54209,7 +54275,7 @@
         "category": "image",
         "class": "invocation",
         "classification": "stable",
-        "description": "Add or subtract a value from a specific color channel of an image.",
+        "description": "Add or subtract a value from a specific color channel of an image.\n\nLAB channels are computed from sRGB in floating point with a D50 white point. The Luminosity offset is in 0..255\nunits across the full L* range, and A/B offsets are in signed a*/b* units (0 is neutral). LAB results can differ\nslightly from versions before 1.2.4, which rounded LAB values to 8 bits before converting back.",
         "node_pack": "invokeai",
         "properties": {
           "board": {
@@ -54357,7 +54423,7 @@
         ],
         "title": "Offset Image Channel",
         "type": "object",
-        "version": "1.2.3",
+        "version": "1.2.4",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
@@ -55098,7 +55164,7 @@
         "tags": ["image", "hue"],
         "title": "Adjust Image Hue",
         "type": "object",
-        "version": "1.2.2",
+        "version": "1.2.3",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
@@ -69750,7 +69816,7 @@
             "orig_default": null,
             "orig_required": false,
             "title": "VAE",
-            "ui_model_base": ["anima", "qwen-image"],
+            "ui_model_base": ["anima", "qwen-image", "wan"],
             "ui_model_type": ["vae"]
           },
           "qwen3_vl_encoder_model": {
@@ -104567,6 +104633,21 @@
           "$ref": "#/components/schemas/ImageCollectionOutput"
         }
       },
+      "OrphanedBulkDownloads": {
+        "properties": {
+          "bulk_download_item_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Bulk Download Item Names",
+            "description": "The caller's bulk download items now claimed for fetching"
+          }
+        },
+        "type": "object",
+        "required": ["bulk_download_item_names"],
+        "title": "OrphanedBulkDownloads"
+      },
       "OrphanedModelInfo": {
         "properties": {
           "path": {
@@ -106444,6 +106525,19 @@
             "type": "boolean",
             "title": "Starred",
             "description": "Whether the item is starred"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At",
+            "description": "When the item was created, in UTC; it orders the gallery. Absent when the stored time is unreadable"
           }
         },
         "type": "object",
@@ -106933,7 +107027,7 @@
         "category": "prompt",
         "class": "invocation",
         "classification": "stable",
-        "description": "Applies a Style Preset template to positive and negative prompts.\n\nSelect a Style Preset and provide positive/negative prompts. The node replaces\n{prompt} placeholders in the template with your input prompts.",
+        "description": "Applies a Style Preset template to positive and negative prompts.\n\nSelect a Style Preset and provide positive/negative prompts. As in Generate, the first\n{prompt} placeholder in the template is replaced with your input prompt, and a template\nwithout one is added after your prompt.",
         "node_pack": "invokeai",
         "properties": {
           "id": {
@@ -106977,7 +107071,7 @@
           },
           "positive_prompt": {
             "default": "",
-            "description": "The positive prompt to insert into the template's {prompt} placeholder",
+            "description": "The positive prompt to insert at the template's {prompt} placeholder, or before a template without one",
             "field_kind": "input",
             "input": "any",
             "orig_default": "",
@@ -106988,7 +107082,7 @@
           },
           "negative_prompt": {
             "default": "",
-            "description": "The negative prompt to insert into the template's {prompt} placeholder",
+            "description": "The negative prompt to insert at the template's {prompt} placeholder, or before a template without one",
             "field_kind": "input",
             "input": "any",
             "orig_default": "",
@@ -107009,7 +107103,7 @@
         "tags": ["prompt", "template", "style", "preset"],
         "title": "Prompt Template",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "output": {
           "$ref": "#/components/schemas/PromptTemplateOutput"
         }
@@ -111089,7 +111183,7 @@
               }
             ],
             "default": null,
-            "description": "Override the sigma schedule shift. When set, uses a fixed shift (e.g. 3.0 for Lightning LoRAs) instead of the default dynamic shifting. Leave unset for the base model's default schedule, which is resolution-dependent up to the area of the scheduler fit's end (about 1448x1448, 2.1 megapixels, for the stock config) and held above it.",
+            "description": "Override the sigma schedule shift. A positive value uses that fixed shift (e.g. 3.0 for Lightning LoRAs) instead of the default dynamic shifting. Empty, 0 or a negative value uses the base model's default schedule, which is resolution-dependent up to the area of the scheduler fit's end (about 1448x1448, 2.1 megapixels, for the stock config) and held above it.",
             "field_kind": "input",
             "input": "any",
             "orig_default": null,
@@ -111140,7 +111234,7 @@
         "tags": ["image", "qwen_image"],
         "title": "Denoise - Qwen Image",
         "type": "object",
-        "version": "1.2.0",
+        "version": "1.2.1",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -111771,7 +111865,7 @@
             "orig_default": null,
             "orig_required": false,
             "title": "VAE",
-            "ui_model_base": ["anima", "qwen-image"],
+            "ui_model_base": ["anima", "qwen-image", "wan"],
             "ui_model_type": ["vae"]
           },
           "qwen_vl_encoder_model": {
@@ -114229,7 +114323,7 @@
         "tags": ["image", "sd3"],
         "title": "Denoise - SD3",
         "type": "object",
-        "version": "1.4.0",
+        "version": "1.4.1",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -128280,7 +128374,7 @@
           "latent_channels"
         ],
         "title": "VAE_Checkpoint_Wan_Config",
-        "description": "Model config for Wan 2.2 VAE checkpoint models (AutoencoderKLWan).\n\nDistinguishes A14B (z_dim=16, standard Wan VAE) from TI2V-5B (z_dim=48,\nWan2.2-VAE) via the input channel count of ``decoder.conv_in.weight``."
+        "description": "Model config for Wan 2.2 VAE checkpoint models (AutoencoderKLWan).\n\nDistinguishes A14B (z_dim=16, standard Wan VAE) from TI2V-5B (z_dim=48,\nWan2.2-VAE) via the input channel count of the first decoder convolution, in\neither the diffusers or the original (ComfyUI) layout."
       },
       "VAE_Diffusers_FLUX_Config": {
         "properties": {
@@ -136419,7 +136513,7 @@
               }
             ],
             "default": null,
-            "description": "Override the timestep shift for the sigma schedule. Leave blank to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.",
+            "description": "Override the timestep shift for the sigma schedule. Leave blank or set 0 to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.",
             "field_kind": "input",
             "input": "any",
             "orig_default": null,
@@ -136454,7 +136548,7 @@
         "tags": ["image", "z-image"],
         "title": "Denoise - Z-Image",
         "type": "object",
-        "version": "1.7.0",
+        "version": "1.7.1",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -136746,7 +136840,7 @@
               }
             ],
             "default": null,
-            "description": "Override the timestep shift for the sigma schedule. Leave blank to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.",
+            "description": "Override the timestep shift for the sigma schedule. Leave blank or set 0 to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.",
             "field_kind": "input",
             "input": "any",
             "orig_default": null,
@@ -136781,7 +136875,7 @@
         "tags": ["z-image", "latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
         "title": "Denoise - Z-Image + Metadata",
         "type": "object",
-        "version": "1.2.0",
+        "version": "1.2.1",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
