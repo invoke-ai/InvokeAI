@@ -20,6 +20,7 @@ import type {
   ToolId,
 } from '@workbench/canvas-engine/api';
 
+import { isWarpIdentity } from '@workbench/canvas-engine/api';
 import {
   getCanvasOperations,
   IDLE_CONTROL_DETECTION_STATUS,
@@ -274,6 +275,29 @@ export const useTransformSession = (engine: CanvasCoreStoreCapability | null): T
   const read = useCallback(() => engine?.interaction.get('transformSession') ?? null, [engine]);
   return useSyncExternalStore(subscribe, read, read);
 };
+
+/** The open session's warp; null without a session or on a layer that cannot warp. */
+export const useTransformWarp = (engine: CanvasCoreStoreCapability): CanvasInteractionState['transformWarp'] =>
+  useCanvasInteractionState(engine, 'transformWarp');
+
+export type TransformWarpState = 'none' | 'identity' | 'warped';
+
+/** Whether the session can warp and is warped, re-rendering only when that changes, not on every warp drag step. */
+export const useTransformWarpState = (engine: CanvasCoreStoreCapability): TransformWarpState => {
+  const subscribe = useCallback(
+    (listener: () => void) => engine.interaction.subscribe('transformWarp', listener),
+    [engine]
+  );
+  const getSnapshot = useCallback((): TransformWarpState => {
+    const warp = engine.interaction.get('transformWarp');
+    return warp === null ? 'none' : isWarpIdentity(warp) ? 'identity' : 'warped';
+  }, [engine]);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+};
+
+/** Warp-mode anchor selection and the armed split. */
+export const useTransformWarpEdit = (engine: CanvasCoreStoreCapability): CanvasInteractionState['transformWarpEdit'] =>
+  useCanvasInteractionState(engine, 'transformWarpEdit');
 
 /** The layer a requested transform waits on until its stroke saves; null when nothing is waiting. */
 export const usePendingTransformLayerId = (engine: CanvasCoreStoreCapability): string | null =>

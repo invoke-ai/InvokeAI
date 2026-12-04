@@ -106,8 +106,8 @@ These work while the Canvas has focus. The tool, brush size, color and undo keys
 | <kbd>[</kbd> / <kbd>]</kbd> | Decrease brush/eraser size / Increase brush/eraser size | Changes the brush or eraser size |
 | <kbd>X</kbd> | Swap foreground and background colors | Swaps the color pair |
 | <kbd>D</kbd> | Reset colors to black and white | Resets the color pair |
-| <kbd>Mod</kbd>+<kbd>Z</kbd> | Undo canvas edit | Undoes the last canvas edit |
-| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Mod</kbd>+<kbd>Y</kbd> | Redo canvas edit | Redoes the canvas edit you undid |
+| <kbd>Mod</kbd>+<kbd>Z</kbd> | Undo canvas edit | Undoes the last canvas edit. While a transform is open, steps back through the transform's own changes first |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> or <kbd>Mod</kbd>+<kbd>Y</kbd> | Redo canvas edit | Redoes the canvas edit you undid. While a transform is open, steps forward through the transform's own changes first |
 
 **Select generation frame tool** has no default key, because <kbd>C</kbd> already selects the frame tool while you hold it.
 
@@ -119,7 +119,7 @@ These work while the Canvas has focus. The tool, brush size, color and undo keys
 | <kbd>Q</kbd> | Quick switch to bookmarked or previous layer | Selects the bookmarked layer, or the layer you had selected before |
 | Arrow keys | Nudge layer left, right, up, down | Moves the selected layer 1 px. With more than one staged or generating result, <kbd>←</kbd> and <kbd>→</kbd> step through the results instead, unless the Move or Transform tool is active. |
 | <kbd>Shift</kbd>+arrow keys | Nudge layer left, right, up, down 10px | Moves the selected layer 10 px |
-| <kbd>Delete</kbd> or <kbd>Backspace</kbd> | Delete selected canvas item | Erases the selected pixels when there is a selection; otherwise deletes the selected layers |
+| <kbd>Delete</kbd> or <kbd>Backspace</kbd> | Delete selected canvas item | Erases the selected pixels when there is a selection; otherwise deletes the selected layers. While you warp a layer with anchors selected, removes the split lines through them instead |
 | <kbd>Shift</kbd>+<kbd>C</kbd> | Clear selected mask | Clears the selected mask layer |
 | <kbd>Shift</kbd>+<kbd>H</kbd> | Hide control, guidance and mask layers | Hides or shows the control, guidance and mask layers |
 | <kbd>Mod</kbd>+<kbd>C</kbd> / <kbd>Mod</kbd>+<kbd>X</kbd> | Copy selection / Cut selection | Copies or cuts the selection |
@@ -143,7 +143,7 @@ These work while the Canvas has focus. The tool, brush size, color and undo keys
 | <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd> | Clear canvas | Asks to clear the canvas |
 | <kbd>Mod</kbd>+<kbd>1</kbd> to <kbd>Mod</kbd>+<kbd>4</kbd> | Zoom to 100%, 200%, 400%, 800% | Zooms around the center of the view |
 
-**Crop all layers to frame**, **Flip horizontal**, **Flip vertical**, **Save Canvas to Gallery** and **Save Frame to Gallery** have no default keys.
+**Skew selected layer**, **Distort selected layer**, **Perspective-transform selected layer**, **Warp selected layer**, **Crop all layers to frame**, **Flip horizontal**, **Flip vertical**, **Save Canvas to Gallery** and **Save Frame to Gallery** have no default keys. The first four start transforming the selected layer in that mode, as <kbd>Shift</kbd>+<kbd>T</kbd> does in Free mode.
 
 ### Staging bar
 

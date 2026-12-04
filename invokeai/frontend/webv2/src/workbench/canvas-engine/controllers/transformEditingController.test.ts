@@ -1,18 +1,27 @@
 import type { CanvasControlLayerContract, CanvasLayerContract } from '@workbench/canvas-engine/contracts';
-import type { TransformSession } from '@workbench/canvas-engine/engineStores';
+import type { ExportLayerPixelsResult } from '@workbench/canvas-engine/controllers/rasterExportController';
+import type { TransformSession, TransformWarpEdit } from '@workbench/canvas-engine/engineStores';
 import type { CanvasProjectMutation } from '@workbench/canvas-engine/mutationContracts';
 import type { FloatingSelection } from '@workbench/canvas-engine/selection/floatingSelection';
-import type { ToolId } from '@workbench/canvas-engine/types';
+import type { LayerWarp } from '@workbench/canvas-engine/transform/warp/warpContracts';
+import type { Rect, ToolId } from '@workbench/canvas-engine/types';
 
 import { createCanvasMutationContext } from '@workbench/canvas-engine/controllers/mutationContext';
+import { RasterMemoryBudgetController } from '@workbench/canvas-engine/controllers/rasterMemoryBudgetController';
 import { documentFrom, layerContract } from '@workbench/canvas-engine/document-model/documentFixtures.testStub';
 import { restoreControlOriginal, withDetectedMap } from '@workbench/canvas-engine/document/controlDerivation';
 import { getDocumentLayer } from '@workbench/canvas-engine/document/documentIndex';
 import { createDocumentMirror } from '@workbench/canvas-engine/document/documentMirror';
+import { TRANSFORM_WARP_EDIT_AT_REST } from '@workbench/canvas-engine/engineStores';
 import { createHistory } from '@workbench/canvas-engine/history/history';
 import { createLayerCacheStore } from '@workbench/canvas-engine/render/layerCache';
 import { createTestStubRasterBackend } from '@workbench/canvas-engine/render/raster.testStub';
+import { WARP_PREVIEW_FULL_PIXELS } from '@workbench/canvas-engine/render/warp/warpPreview';
+import { createWarpRasterService } from '@workbench/canvas-engine/render/warp/warpRasterService';
+import { createInlineWarpExecutor } from '@workbench/canvas-engine/render/warp/warpRasterService.testing';
 import { composeLayerTransforms } from '@workbench/canvas-engine/transform/transformMath';
+import { createWarp, isWarpIdentity, isWarpValid } from '@workbench/canvas-engine/transform/warp/warpMap';
+import { meshCols } from '@workbench/canvas-engine/transform/warp/warpMesh';
 import { applyCanvasProjectMutation } from '@workbench/canvasProjectMutations';
 import { createInitialWorkbenchState } from '@workbench/workbenchState';
 import { describe, expect, it, vi } from 'vitest';
@@ -23,7 +32,13 @@ const MOVED = { rotation: 0, scaleX: 1, scaleY: 1, x: 12, y: 4 };
 
 const createHarness = (
   layers: CanvasLayerContract | CanvasLayerContract[],
-  options: { byteBudget?: number; commitStatus?: 'committed' | 'busy'; resample?: TransformResampler } = {}
+  options: {
+    byteBudget?: number;
+    commitStatus?: 'committed' | 'busy';
+    resample?: TransformResampler;
+    /** One raster budget for the edit and the warp service, and the cache extent it holds. */
+    memory?: { budget: RasterMemoryBudgetController; cacheRect: Rect; releasePreviewSource: () => void };
+  } = {}
 ) => {
   const [layer] = Array.isArray(layers) ? layers : [layers];
   if (!layer) {
@@ -35,8 +50,10 @@ const createHarness = (
   });
   const history = createHistory({ byteBudget: options.byteBudget });
   const backend = createTestStubRasterBackend();
-  const caches = createLayerCacheStore(backend);
-  const cache = caches.getOrCreateRect(layer.id, { height: 4, width: 4, x: 0, y: 0 });
+  let notifyLayerChanged = (_layerId: string): void => undefined;
+  // As the engine routes cache version changes through the editing controller.
+  const caches = createLayerCacheStore(backend, { onVersionChange: (layerId) => notifyLayerChanged(layerId) });
+  const cache = caches.getOrCreateRect(layer.id, options.memory?.cacheRect ?? { height: 4, width: 4, x: 0, y: 0 });
   cache.stale = false;
   cache.hasPublishedPixels = true;
   const listeners = new Set<() => void>();
@@ -100,10 +117,12 @@ const createHarness = (
     projectId: project.id,
     report: reportMutationFailure,
     refreshMirror: () => mirror.refresh(),
-    reserveRaster: () =>
-      rasterFits.value
-        ? { lease: { release: releaseRaster }, status: 'ok' }
-        : { availableBytes: 0, requestedBytes: 1, status: 'over-budget' },
+    reserveRaster: (bytes) =>
+      options.memory
+        ? options.memory.budget.reserveOperation(bytes, { purpose: 'layer-operation' })
+        : rasterFits.value
+          ? { lease: { release: releaseRaster }, status: 'ok' }
+          : { availableBytes: 0, requestedBytes: 1, status: 'over-budget' },
     subscribeReducer: (listener) => {
       listeners.add(listener);
       return () => {
@@ -112,6 +131,8 @@ const createHarness = (
     },
   });
   let session: TransformSession | null = null;
+  let warp: LayerWarp | null = null;
+  let warpEdit: TransformWarpEdit = TRANSFORM_WARP_EDIT_AT_REST;
   let pending: string | null = null;
   const state = {
     canEdit: true,
@@ -122,9 +143,11 @@ const createHarness = (
   };
   const calls = {
     commitStructural: vi.fn(() => ({ status: options.commitStatus ?? ('committed' as const) })),
+    endControlView: vi.fn(),
     enterTool: vi.fn(() => {
       state.tool = 'transform';
     }),
+    forgetLineEnd: vi.fn(),
     rebaseLineEnd: vi.fn(),
     reportRefusal: vi.fn(),
     restoreCache: vi.fn(),
@@ -132,6 +155,28 @@ const createHarness = (
     setFloatingTransform: vi.fn(() => true),
     setOverride: vi.fn(),
   };
+  const warpRaster = createWarpRasterService({
+    createExecutor: createInlineWarpExecutor,
+    reserve: (bytes) =>
+      options.memory
+        ? options.memory.budget.reserveOperation(bytes, { purpose: 'warp' })
+        : { lease: { release: () => undefined }, status: 'ok' },
+  });
+  const readLayerPixels = vi.fn((layerId: string): Promise<ExportLayerPixelsResult> => {
+    const entry = caches.get(layerId);
+    const leased = getDocumentLayer(mirror.getDocument(), layerId);
+    if (!entry || !leased) {
+      return Promise.resolve({ status: 'missing' });
+    }
+    const guard = { cacheVersion: entry.version, documentGeneration: 0, layer: leased, layerId, projectId: project.id };
+    return Promise.resolve({
+      guard,
+      rect: { ...entry.rect },
+      release: () => undefined,
+      status: 'ok',
+      surface: entry.surface,
+    });
+  });
   const controller = new TransformEditingController({
     backend,
     getOptions: () => ({
@@ -140,13 +185,17 @@ const createHarness = (
       referencePoint: 'center',
       resampleMode: 'lanczos',
       smoothing: !!options.resample,
+      warpGuides: true,
     }),
     resample: options.resample,
     canEdit: () => state.canEdit,
     commitStructural: calls.commitStructural,
     ctx,
+    endControlView: calls.endControlView,
     enterTool: calls.enterTool,
+    forgetLineEnd: calls.forgetLineEnd,
     getCache: (layerId) => caches.get(layerId) ?? null,
+    cacheVersion: (layerId) => caches.version(layerId),
     getDocument: () => mirror.getDocument(),
     getUserToolId: () => state.tool,
     hasFloatingSelection: () => state.floating,
@@ -156,13 +205,19 @@ const createHarness = (
     isGestureActive: () => state.gesture,
     peekCacheRect: (layerId) => caches.peek(layerId)?.rect,
     pending: { get: () => pending, set: (value) => (pending = value) },
+    readLayerPixels,
+    releasePreviewSource: options.memory?.releasePreviewSource,
     reportRefusal: calls.reportRefusal,
     rebaseLineEnd: calls.rebaseLineEnd,
     select: calls.select,
     session: { get: () => session, set: (value) => (session = value) },
     setOverride: calls.setOverride,
+    warp: { get: () => warp, set: (value) => (warp = value) },
+    warpEdit: { get: () => warpEdit, set: (value) => (warpEdit = value) },
+    warpRaster,
   });
   notifyDocumentChanged = () => controller.onDocumentChanged();
+  notifyLayerChanged = (layerId) => controller.onLayerChanged(layerId);
   return {
     documentNotifications,
     backend,
@@ -176,11 +231,15 @@ const createHarness = (
     layer: () => getDocumentLayer(project.canvas.document, layer.id),
     pending: () => pending,
     rasterFits,
+    readLayerPixels,
     publication,
     releaseRaster,
     reportMutationFailure,
     session: () => session,
     state,
+    warp: () => warp,
+    warpEdit: () => warpEdit,
+    warpRaster,
   };
 };
 
@@ -901,5 +960,397 @@ describe('resampled publication recovery', () => {
       expect.objectContaining({ outcome: 'unreverted' }),
       'Transform layer'
     );
+  });
+});
+
+describe('TransformEditingController warp session', () => {
+  const ARC = { bend: 10, horizontal: 0, orientation: 'horizontal', style: 'arc', vertical: 0 } as const;
+  const stretched = (warp: LayerWarp, x: number): LayerWarp => ({
+    ...warp,
+    quad: [
+      { x: 0, y: 0 },
+      { x, y: 0 },
+      { x, y: 10 },
+      { x: 0, y: 10 },
+    ],
+  });
+
+  it('opens in free mode, without a warp, on a layer that cannot warp', () => {
+    const vector = layerContract('vector', 'vector', {
+      paths: [
+        {
+          id: 'p',
+          isClosed: false,
+          name: null,
+          points: [
+            { x: 0, y: 0 },
+            { x: 8, y: 8 },
+          ].map((anchor) => ({ anchor, inHandle: null, outHandle: null, type: 'corner' as const })),
+        },
+      ],
+    } as Partial<CanvasLayerContract>);
+    const h = createHarness(vector);
+    h.controller.begin('vector', { mode: 'warp' });
+
+    expect(h.session()).toMatchObject({ layerId: 'vector', mode: 'free' });
+    expect(h.warp()).toBeNull();
+    expect(h.controller.setMode('perspective')).toBe(false);
+    expect(h.controller.setWarpGrid(3, 3)).toBe(false);
+  });
+
+  it('keeps a live warp request inside the valid set instead of storing it', () => {
+    const h = createHarness(shape);
+    h.controller.begin('shape', { mode: 'distort' });
+    h.controller.updateWarp(stretched(h.warp()!, 200));
+
+    // The warped bounds may span at most eight times the 10 px domain, so the drag stops near 80.
+    const warp = h.warp()!;
+    expect(isWarpValid(warp)).toBe(true);
+    expect(warp.quad[1].x).toBeGreaterThan(79);
+    expect(warp.quad[1].x).toBeLessThanOrEqual(80);
+  });
+
+  it('records commands as session steps that undo and redo restore with the transform', () => {
+    const h = createHarness(shape);
+    h.controller.begin('shape');
+    h.controller.update(MOVED);
+    h.controller.recordStep();
+    expect(h.controller.setWarpGrid(3, 3)).toBe(true);
+    expect(h.session()).toMatchObject({ canRedo: false, canUndo: true });
+
+    expect(h.controller.undo()).toBe(true);
+    expect(h.warp()?.mesh).toBeNull();
+    expect(h.session()?.transform).toEqual(MOVED);
+    expect(h.controller.undo()).toBe(true);
+    expect(h.session()).toMatchObject({ canRedo: true, canUndo: false, transform: shape.transform });
+    expect(h.calls.setOverride).toHaveBeenLastCalledWith('shape', shape.transform);
+    expect(h.controller.undo()).toBe(false);
+
+    h.controller.redo();
+    h.controller.redo();
+    expect(h.session()).toMatchObject({ canRedo: false, transform: MOVED });
+    expect(meshCols(h.warp()!.mesh!)).toBe(3);
+  });
+
+  it('folds preset changes sharing a coalesce key into one step', () => {
+    const h = createHarness(shape);
+    h.controller.begin('shape', { mode: 'warp' });
+    for (const bend of [10, 20, 30]) {
+      expect(h.controller.setWarpPreset({ ...ARC, bend }, { coalesceKey: 'bend:1' })).toBe(true);
+    }
+    for (const bend of [40, 50]) {
+      h.controller.setWarpPreset({ ...ARC, bend }, { coalesceKey: 'bend:2' });
+    }
+    h.controller.setWarpPreset({ ...ARC, bend: 60 });
+    h.controller.setWarpPreset({ ...ARC, bend: 70 });
+
+    const bends: (number | undefined)[] = [];
+    while (h.controller.undo()) {
+      bends.push(h.warp()?.preset?.bend);
+    }
+    expect(bends).toEqual([60, 50, 30, undefined]);
+    expect(isWarpIdentity(h.warp()!)).toBe(true);
+  });
+
+  it('keeps only existing anchors selected and drops the armed split when undo removes them', () => {
+    const h = createHarness(shape);
+    h.controller.begin('shape', { mode: 'warp' });
+    h.controller.setWarpGrid(3, 3);
+    h.controller.setWarpSelection([15, 0, 0, 99]);
+    expect(h.warpEdit().selection).toEqual([0, 15]);
+    h.controller.armWarpSplit('vertical');
+
+    h.controller.undo();
+    expect(h.warpEdit()).toEqual({ armedSplit: null, selection: [0] });
+  });
+
+  it('removes the split lines through the selected anchors and clears the selection', () => {
+    const h = createHarness(shape);
+    h.controller.begin('shape', { mode: 'warp' });
+    h.controller.setWarpGrid(3, 3);
+    // Anchor 5 sits on the first interior column and row of the 4 × 4 anchor grid.
+    h.controller.setWarpSelection([5]);
+
+    expect(h.controller.removeSelectedWarpSplits()).toBe(true);
+    expect(meshCols(h.warp()!.mesh!)).toBe(2);
+    expect(h.warpEdit().selection).toEqual([]);
+  });
+
+  it('suspends a changed session on a tool switch and resumes it on the unchanged layer', () => {
+    const h = createHarness(shape);
+    h.controller.begin('shape', { mode: 'warp' });
+    h.controller.update(MOVED);
+    h.controller.recordStep();
+    h.controller.setWarpGrid(3, 3);
+
+    h.controller.onToolSwitch('brush');
+    expect(h.session()).toBeNull();
+    expect(h.warp()).toBeNull();
+    expect(h.calls.setOverride).toHaveBeenLastCalledWith('shape', null);
+
+    h.controller.begin('shape');
+    expect(h.session()).toMatchObject({ canUndo: true, mode: 'warp', transform: MOVED });
+    expect(meshCols(h.warp()!.mesh!)).toBe(3);
+  });
+
+  const SHAPE_RECT = { height: 10, width: 10, x: 0, y: 0 };
+  const GROWN = { height: 16, width: 16, x: 0, y: 0 };
+
+  it.each([
+    [
+      'the layer changed',
+      (h: ReturnType<typeof createHarness>) =>
+        h.dispatch({ id: 'a', patch: { opacity: 0.5 }, type: 'updateCanvasLayer' }),
+      SHAPE_RECT,
+    ],
+    [
+      'Cancel on a later session',
+      (h: ReturnType<typeof createHarness>) => {
+        h.controller.begin('b');
+        h.controller.cancel();
+      },
+      SHAPE_RECT,
+    ],
+    // Strokes change the cache, not the contract object, until their upload lands.
+    ['a stroke on its pixels', (h: ReturnType<typeof createHarness>) => h.caches.publishPixels('a'), SHAPE_RECT],
+    ['its pixels grew', (h: ReturnType<typeof createHarness>) => h.caches.growToRect('a', GROWN), GROWN],
+  ])('does not resume after %s', (_, end, domain) => {
+    const a = { ...shape, id: 'a' };
+    const h = createHarness([a, { ...shape, id: 'b' }]);
+    h.controller.begin('a');
+    h.controller.update(MOVED);
+    h.controller.suspend();
+    end(h);
+
+    h.controller.begin('a');
+    expect(h.session()).toMatchObject({ canUndo: false, layerId: 'a', transform: a.transform });
+    expect(h.warp()).toEqual(createWarp(domain));
+  });
+
+  it('moves an open session that never warped to grown content, out of reach of Undo', () => {
+    const h = createHarness(shape);
+    h.controller.begin('shape');
+    h.controller.update(MOVED);
+    h.controller.recordStep();
+
+    h.caches.growToRect('shape', GROWN);
+    expect(h.session()).toMatchObject({ canUndo: true, layerId: 'shape', transform: MOVED });
+    expect(h.warp()).toEqual(createWarp(GROWN));
+    h.controller.undo();
+    expect(h.warp()).toEqual(createWarp(GROWN));
+  });
+
+  it('ends a warped open session once its content leaves the domain, not while it stays inside', () => {
+    const h = createHarness(paint);
+    h.caches.growToRect('paint', { height: 8, width: 8, x: 0, y: 0 });
+    h.controller.begin('paint', { mode: 'distort' });
+    const warp = h.warp()!;
+    h.controller.updateWarp({ ...warp, quad: [warp.quad[0], warp.quad[1], warp.quad[2], { x: 1, y: 7 }] });
+    h.controller.recordStep();
+
+    h.caches.shrinkToRect('paint', { height: 6, width: 6, x: 0, y: 0 });
+    expect(h.session()).toMatchObject({ layerId: 'paint' });
+    h.caches.growToRect('paint', GROWN);
+    expect(h.session()).toBeNull();
+    expect(h.warp()).toBeNull();
+  });
+
+  it('flips a warped session about the warped frame', () => {
+    const h = createHarness(shape);
+    h.controller.begin('shape', { mode: 'distort' });
+    expect(h.warp()?.domain).toEqual({ height: 10, width: 10, x: 0, y: 0 });
+    h.controller.updateWarp(stretched(h.warp()!, 20));
+    h.controller.recordStep();
+
+    expect(h.controller.flip('shape', 'horizontal', 'Flip horizontal')).toEqual({ status: 'previewed' });
+    expect(h.session()?.transform).toMatchObject({ scaleX: -1, x: 20 });
+    h.controller.undo();
+    expect(h.session()?.transform).toEqual(shape.transform);
+  });
+});
+
+describe('warp bake', () => {
+  const image = layerContract('image', 'raster', {
+    source: { image: { height: 4, imageName: 'photo.png', width: 4 }, type: 'image' },
+  } as Partial<CanvasLayerContract>);
+  const mask = layerContract('mask', 'inpaint_mask', {
+    mask: { bitmap: { height: 4, imageName: 'mask.png', width: 4 }, fill: { color: '#e07575', style: 'diagonal' } },
+  } as Partial<CanvasLayerContract>);
+
+  /** Opens a session whose bottom-left corner leans in, so Apply bakes a warp. */
+  const warpedSession = (layer: CanvasLayerContract, transform = MOVED) => {
+    const h = createHarness(layer);
+    h.controller.begin(layer.id, { mode: 'distort' });
+    h.controller.update(transform);
+    const warp = h.warp()!;
+    h.controller.updateWarp({ ...warp, quad: [warp.quad[0], warp.quad[1], warp.quad[2], { x: 1, y: 4 }] });
+    h.controller.recordStep();
+    return { ...h, bent: h.warp() };
+  };
+
+  it('bakes an image layer-local into paint that keeps the session transform, with one entry undo restores', async () => {
+    const h = warpedSession(image);
+    h.controller.apply();
+    expect(h.session()).toMatchObject({ processing: true });
+
+    await vi.waitFor(() => expect(h.session()).toBeNull());
+    expect(h.layer()).toMatchObject({ source: { bitmap: null, type: 'paint' }, transform: MOVED });
+    expect(h.history.entries().past).toEqual(['Transform layer']);
+    expect(h.history.heldAssetRefs().images).toContain('photo.png');
+    expect(await h.history.undo()).toEqual({ status: 'applied' });
+    expect(h.layer()).toEqual(image);
+    expect(await h.history.redo()).toEqual({ status: 'applied' });
+    expect(h.layer()).toMatchObject({ source: { type: 'paint' }, transform: MOVED });
+  });
+
+  it('bakes paint into document space with the identity transform and forgets its brush line end', async () => {
+    const h = warpedSession(paint);
+    h.controller.apply();
+
+    await vi.waitFor(() => expect(h.session()).toBeNull());
+    expect(h.layer()?.transform).toEqual({ rotation: 0, scaleX: 1, scaleY: 1, x: 0, y: 0 });
+    expect(h.calls.forgetLineEnd).toHaveBeenCalledWith('paint');
+    expect(await h.history.undo()).toEqual({ status: 'applied' });
+    expect(h.layer()).toEqual(paint);
+    expect(h.calls.restoreCache).toHaveBeenLastCalledWith(
+      'paint',
+      { height: 4, width: 4, x: 0, y: 0 },
+      expect.anything()
+    );
+  });
+
+  it('gives a mask new coverage, keeping its fill and transform', async () => {
+    const h = warpedSession(mask);
+    h.controller.apply();
+
+    await vi.waitFor(() => expect(h.session()).toBeNull());
+    expect(h.layer()).toMatchObject({
+      mask: { bitmap: null, fill: { color: '#e07575', style: 'diagonal' } },
+      transform: MOVED,
+      type: 'inpaint_mask',
+    });
+    expect(await h.history.undo()).toEqual({ status: 'applied' });
+    expect(h.layer()).toEqual(mask);
+  });
+
+  it('refuses a bake whose memory does not fit before loading anything, keeping the warp', () => {
+    const h = warpedSession(paint);
+    const load = vi.spyOn(h.warpRaster, 'load');
+    h.rasterFits.value = false;
+    h.controller.apply();
+
+    expect(h.calls.reportRefusal).toHaveBeenCalledWith('over-budget');
+    expect(load).not.toHaveBeenCalled();
+    expect(h.readLayerPixels).not.toHaveBeenCalled();
+    expect(h.session()).toMatchObject({ layerId: 'paint', transform: MOVED });
+    expect(h.warp()).toBe(h.bent);
+  });
+
+  it('bakes a 4096² paint layer within 512 MiB beside its cache and preview, refusing past it before any read', async () => {
+    const MIB = 1024 * 1024;
+    const side = 4096;
+    const big = layerContract('big', 'raster', {
+      source: { bitmap: { height: side, imageName: 'big.png', width: side }, type: 'paint' },
+    } as Partial<CanvasLayerContract>);
+    const open = async (otherCacheBytes: number) => {
+      const budget = new RasterMemoryBudgetController({ budgetBytes: 512 * MIB });
+      budget.setCategoryBytes('base', side * side * 4 + otherCacheBytes);
+      budget.trackDetached(WARP_PREVIEW_FULL_PIXELS * 4);
+      const memory = { budget, cacheRect: { height: side, width: side, x: 0, y: 0 }, releasePreviewSource: vi.fn() };
+      const h = createHarness(big, { memory });
+      // The live preview's worker copy of the layer, which the bake must unload before admitting its own.
+      const preview = { height: side, pixels: new Uint8ClampedArray(side * side * 4), width: side };
+      expect(await h.warpRaster.load('preview', preview)).toBe('ok');
+      memory.releasePreviewSource.mockImplementation(() => h.warpRaster.unload('preview'));
+      h.controller.begin('big', { mode: 'distort' });
+      const warp = h.warp()!;
+      h.controller.updateWarp({ ...warp, quad: [warp.quad[0], warp.quad[1], warp.quad[2], { x: 1, y: side }] });
+      h.controller.recordStep();
+      return { ...h, budget, releasePreviewSource: memory.releasePreviewSource };
+    };
+
+    const refused = await open(128 * MIB);
+    refused.controller.apply();
+    expect(refused.calls.reportRefusal).toHaveBeenCalledWith('over-budget');
+    expect(refused.readLayerPixels).not.toHaveBeenCalled();
+    expect(refused.budget.snapshot().reservedBytes).toBe(0);
+    expect(refused.session()).toMatchObject({ layerId: 'big' });
+    expect(refused.session()?.processing).toBeFalsy();
+
+    // 399 MiB of bake and resident pixels plus 64 MiB of other caches fit only once the preview's copy is unloaded.
+    const h = await open(64 * MIB);
+    h.controller.apply();
+    expect(h.releasePreviewSource).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(h.session()).toBeNull(), { timeout: 30_000 });
+    expect(h.calls.reportRefusal).not.toHaveBeenCalled();
+    expect(h.history.entries().past).toEqual(['Transform layer']);
+    expect(h.budget.snapshot().reservedBytes).toBe(0);
+  }, 60_000);
+
+  it('keeps the session and its warp when the paint upload lands mid-bake, and lands on retry', async () => {
+    const h = warpedSession(paint);
+    h.controller.apply();
+    h.dispatch({
+      id: 'paint',
+      source: { bitmap: { height: 4, imageName: 'uploaded.png', width: 4 }, type: 'paint' },
+      type: 'updateCanvasLayerSource',
+    });
+
+    await vi.waitFor(() => expect(h.session()).toMatchObject({ applyFailed: true, processing: false }));
+    expect(h.warp()).toBe(h.bent);
+    expect(h.calls.reportRefusal).toHaveBeenCalledWith('not-ready');
+    expect(h.history.canUndo()).toBe(false);
+
+    h.controller.apply();
+    await vi.waitFor(() => expect(h.session()).toBeNull());
+    expect(h.history.entries().past).toEqual(['Transform layer']);
+  });
+
+  it('ends the session once a bake that did not land finds content outside the domain, so Retry cannot use it', async () => {
+    const h = warpedSession(paint);
+    h.controller.apply();
+    h.caches.growToRect('paint', { height: 16, width: 16, x: 0, y: 0 });
+    expect(h.session()).toMatchObject({ processing: true });
+
+    await vi.waitFor(() => expect(h.session()).toBeNull());
+    expect(h.warp()).toBeNull();
+    expect(h.history.canUndo()).toBe(false);
+  });
+
+  it('aborts the bake and suspends the warped session when the user leaves mid-bake', async () => {
+    const h = warpedSession(paint);
+    h.controller.apply();
+    expect(h.session()).toMatchObject({ processing: true });
+
+    h.controller.onToolSwitch('brush');
+    expect(h.session()).toBeNull();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+    expect(h.history.canUndo()).toBe(false);
+    expect(h.calls.reportRefusal).not.toHaveBeenCalled();
+
+    h.controller.begin('paint');
+    expect(h.session()).toMatchObject({ canUndo: true, layerId: 'paint', mode: 'distort', transform: MOVED });
+    expect(h.session()?.processing || h.session()?.applyFailed).toBeFalsy();
+    expect(h.warp()).toEqual(h.bent);
+  });
+
+  it('aborts the worker job and unloads its source on Cancel', async () => {
+    const h = warpedSession(paint);
+    const render = vi.spyOn(h.warpRaster, 'render');
+    const unload = vi.spyOn(h.warpRaster, 'unload');
+    h.controller.apply();
+    // Microtasks only: a timer-paced wait would let the inline render finish first.
+    while (render.mock.calls.length === 0) {
+      await Promise.resolve();
+    }
+    const [key, request] = render.mock.calls[0]!;
+
+    h.controller.cancel();
+    expect(request.signal?.aborted).toBe(true);
+    await vi.waitFor(() => expect(unload).toHaveBeenCalledWith(key));
+    expect(h.layer()).toEqual(paint);
+    expect(h.history.canUndo()).toBe(false);
   });
 });

@@ -95,6 +95,7 @@ import type { LayerCacheEntry, LayerCacheStore } from '@workbench/canvas-engine/
 import type { OverlayCursor } from '@workbench/canvas-engine/render/overlayRenderer';
 import type { RenderScheduler } from '@workbench/canvas-engine/render/scheduler';
 import type { SpatialAdjustmentExecutor } from '@workbench/canvas-engine/render/spatial/spatialAdjustmentService';
+import type { WarpRasterExecutor } from '@workbench/canvas-engine/render/warp/warpRasterService';
 import type { SamVisualInput } from '@workbench/canvas-engine/samInteraction';
 import type { LayerTransform } from '@workbench/canvas-engine/transform/transformMath';
 import type { Rect, RenderFlags, ToolId, Vec2 } from '@workbench/canvas-engine/types';
@@ -219,6 +220,7 @@ import { createRasterSnapshotCapture } from './rasterSnapshotCapture';
 import { createCompositeFrame, isInStagingHiddenStack } from './render/compositeFrame';
 import { floatingSelectionFrame } from './render/floatingSelectionFrame';
 import { createOverlayFrame } from './render/overlayFrame';
+import { createWarpPreviewController } from './render/warp/warpPreview';
 import { createSelectObjectBridge } from './selectObjectBridge';
 import { createStrokeEdits } from './strokeCommit';
 import { createViewTool } from './tools/viewTool';
@@ -291,6 +293,8 @@ export interface CanvasEngineOptions {
   enableDiagnostics?: boolean;
   /** Spatial adjustment executor factory; defaults to a module worker. Node tests pass an inline one. */
   createSpatialExecutor?: () => SpatialAdjustmentExecutor;
+  /** Warp raster executor factory; defaults to a module worker. Node tests pass an inline one. */
+  createWarpExecutor?: () => WarpRasterExecutor;
 }
 
 export interface CanvasEngineSelectionCapability extends CanvasSelectionCapability {}
@@ -355,6 +359,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     onGroupSurfaceSettled: (groupId) => onGroupSurfaceSettled(groupId),
     onVersionChange: (layerId) => editingController?.invalidateLayer(layerId),
     createSpatialExecutor: opts.createSpatialExecutor,
+    createWarpExecutor: opts.createWarpExecutor,
   });
   const layerCache = rasterController.layers;
   const stores = createEngineStores();
@@ -402,6 +407,8 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     trackpadDetected: stores.trackpadDetected,
     transformOptions: stores.transformOptions,
     transformSession: stores.transformSession,
+    transformWarp: stores.transformWarp,
+    transformWarpEdit: stores.transformWarpEdit,
     pendingTransformLayerId: stores.pendingTransformLayerId,
     viewportReady: stores.viewportReady,
     zoom: stores.zoom,
@@ -642,6 +649,11 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     });
   const persistenceController = new PersistenceController(bitmapStore);
 
+  // Undo and Redo step an open transform session before document history, so either enables them.
+  const publishCanUndo = (documentCanUndo: boolean): void =>
+    stores.canUndo.set(documentCanUndo || stores.transformSession.get()?.canUndo === true);
+  const publishCanRedo = (documentCanRedo: boolean): void =>
+    stores.canRedo.set(documentCanRedo || stores.transformSession.get()?.canRedo === true);
   const historyController = new HistoryController({
     droppedSteps: opts.droppedHistorySteps ?? 0,
     // A live float or preview holds unrecorded state; restore both before replaying history.
@@ -652,8 +664,8 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       structuralController.endPreview();
     },
     canEdit: () => canEditDocument(),
-    canRedoStore: { set: (value) => stores.canRedo.set(value) },
-    canUndoStore: { set: (value) => stores.canUndo.set(value) },
+    canRedoStore: { set: (value) => publishCanRedo(value) },
+    canUndoStore: { set: (value) => publishCanUndo(value) },
     isGestureActive: () => pipeline.isGestureActive(),
     reportFailure: (label, error) =>
       opts.reportError({
@@ -665,6 +677,10 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       }),
   });
   const history = historyController.history;
+  const unsubscribeSessionUndo = stores.transformSession.subscribe(() => {
+    publishCanUndo(history.canUndo());
+    publishCanRedo(history.canRedo());
+  });
   const unsubscribeHistoryEpoch = history.subscribe(() => stores.historyEpoch.set(stores.historyEpoch.get() + 1));
   let engineMutationDepth = 0;
   const dispatchCanvasMutation = (action: CanvasProjectMutation, origin: 'system' | 'user' = 'user'): boolean => {
@@ -970,8 +986,10 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       canEdit: () => canEditDocument(),
       commitStructural: (label, forward, inverse) => commitStructural(label, forward, inverse),
       ctx: mutationContext,
+      endControlView: (layerId) => controlView.clear((id) => id === layerId),
       enterTool: () => setTool('transform'),
       getCache: (layerId) => layerCache.get(layerId) ?? null,
+      cacheVersion: (layerId) => layerCache.version(layerId),
       getDocument: () => mirror.getDocument(),
       getUserToolId: () => pipeline.heldRestoreToolId() ?? interactionController.getActiveToolId(),
       hasFloatingSelection: () => floatingSelection.has(),
@@ -983,8 +1001,15 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       pending: stores.pendingTransformLayerId,
       reportRefusal: reportEditRefusal,
       rebaseLineEnd: (layerId, from) => paintLineEnds.rebase(layerId, from),
+      forgetLineEnd: (layerId) => paintLineEnds.delete(layerId),
+      readLayerPixels: (layerId, signal) => rasterizeLayerPixels(layerId, { includeDisabled: true, signal }),
+      // Late-bound: the preview is created after the controller.
+      releasePreviewSource: () => warpPreview.releaseSource(),
+      warpRaster: rasterController.warp,
       select: (layerId) => dispatchCanvasMutation({ id: layerId, type: 'setCanvasSelectedLayer' }),
       session: stores.transformSession,
+      warp: stores.transformWarp,
+      warpEdit: stores.transformWarpEdit,
       setOverride: (layerId, transform) => {
         if (transform) {
           transformOverrides.set(layerId, transform);
@@ -1058,6 +1083,15 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     beginTransformSession: (layerId) => beginTransformSession(layerId),
     cancelTextEdit: () => cancelTextEdit(),
     cancelTransform: () => cancelTransform(),
+    commitTransformStep: () => editingController.transform.recordStep(),
+    setTransformWarpSelection: (anchors) => editingController.transform.setWarpSelection(anchors),
+    splitTransformWarp: (frame, kind) => {
+      editingController.transform.splitWarp(frame, kind);
+    },
+    toggleTransformWarpAnchors: (anchors) => {
+      editingController.transform.toggleWarpAnchors(anchors);
+    },
+    updateTransformWarp: (warp) => editingController.transform.updateWarp(warp),
     cancelFloatingSelection: () => floatingSelection.cancel(),
     commitFloatingSelection: () => floatingSelection.commit(),
     commitSelection: (commit) => {
@@ -1150,6 +1184,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     pipeline.onPointerLeave();
     if (!pipeline.isGestureActive()) {
       overlayCursor = null;
+      stores.transformWarpSplitHover.set(null);
       scheduler.invalidate({ overlay: true });
     }
   };
@@ -1292,8 +1327,8 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       get: () => stores.vectorEditSession.get(),
       set: (value) => {
         stores.vectorEditSession.set(value);
-        stores.canUndo.set(history.canUndo());
-        stores.canRedo.set(history.canRedo());
+        publishCanUndo(history.canUndo());
+        publishCanRedo(history.canRedo());
       },
     },
     getDocument: () => mirror.getDocument(),
@@ -1492,9 +1527,30 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       setGestureEditsStagingHiddenStack(true);
     }
   };
+  const warpPreview = createWarpPreviewController({
+    backend,
+    derivedSurfaces: derivedSurfaceCache,
+    displayedVersion: (layerId) => stores.thumbnailVersion.get(layerId),
+    getAdjustedSurface,
+    getLayer: (layerId) => getDocumentLayer(mirror.getDocument(), layerId) ?? null,
+    getSession: () => stores.transformSession.get(),
+    getWarp: () => stores.transformWarp.get(),
+    invalidate: (layerId, rect) => scheduler.invalidate({ damage: { layerId, rect }, layers: [layerId] }),
+    isGestureActive: () => pipeline.isGestureActive(),
+    layerCache,
+    memory: rasterController.memory,
+    service: rasterController.warp,
+  });
+  const unsubscribeWarpPreview = stores.transformSession.subscribe(() => {
+    if (!stores.transformSession.get()) {
+      warpPreview.release();
+      stores.transformWarpSplitHover.set(null);
+    }
+  });
   const onGestureChange = (active: boolean): void => {
     if (!active) {
       setGestureEditsStagingHiddenStack(false);
+      warpPreview.gestureEnded();
     } else if (activeTool()?.editsSelectedLayer?.(toolContext)) {
       beginSelectedLayerEdit();
     }
@@ -1524,6 +1580,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     stores,
     transformOverrides,
     viewport,
+    warpPreview,
   });
 
   const overlayFrame = createOverlayFrame({
@@ -1743,7 +1800,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       cleanup.run(() => controlView.clear((id) => id !== selectedLayerId));
       const session = stores.transformSession.get();
       if (session && session.layerId !== selectedLayerId) {
-        cleanup.run(() => cancelTransform());
+        cleanup.run(() => editingController.transform.suspend());
         if (selectedLayerId !== null && interactionController.getActiveToolId() === 'transform') {
           cleanup.run(() => beginTransformSession(selectedLayerId));
         }
@@ -1854,6 +1911,13 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     scheduler.invalidate({ all: true });
   });
   const unsubscribeShowGrid = stores.showGrid.subscribe(() => scheduler.invalidate({ overlay: true }));
+  const unsubscribeTransformOptions = stores.transformOptions.subscribe(() => scheduler.invalidate({ overlay: true }));
+  const unsubscribeWarpEdit = stores.transformWarpEdit.subscribe(() => {
+    if (stores.transformWarpEdit.get().armedSplit === null) {
+      stores.transformWarpSplitHover.set(null);
+    }
+    scheduler.invalidate({ overlay: true });
+  });
   const unsubscribeBboxGrid = stores.bboxGrid.subscribe(() => {
     if (stores.showGrid.get()) {
       scheduler.invalidate({ overlay: true });
@@ -1924,11 +1988,12 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       cancelTextEdit();
       return;
     }
-    if (stores.transformSession.get()) {
-      cancelTransform();
+    // An armed split disarms before Escape reaches the session it belongs to.
+    if (editingController.transform.onEscape()) {
       return;
     }
-    if (editingController.transform.onEscape()) {
+    if (stores.transformSession.get()) {
+      cancelTransform();
       return;
     }
     if (floatingSelection.has()) {
@@ -2068,6 +2133,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
           return 'cooled';
         }
         rasterController.releaseReconstructible();
+        warpPreview.release();
         renderController.previews.clearFilters();
         checkerboardTile = null;
         maskPatternTiles.clear();
@@ -2380,6 +2446,10 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     getCanvasState: () => mutationPort.getCanvasState(),
     now: () => new Date().toISOString(),
     settleEditSessions: () => {
+      // An asynchronous Apply would land after the accept moved on, so the accept refuses before anything lands.
+      if (!editingController.transform.appliesSynchronously()) {
+        return false;
+      }
       if (floatingSelection.has()) {
         floatingSelection.commit();
       }
@@ -2581,10 +2651,14 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     cleanup.run(unsubscribeEraserOptions);
     cleanup.run(unsubscribeCheckerboard);
     cleanup.run(unsubscribeTransformReveal);
+    cleanup.run(unsubscribeWarpPreview);
+    cleanup.run(unsubscribeSessionUndo);
     cleanup.run(unsubscribeFloatReveal);
     cleanup.run(unsubscribeControlViewLock);
     cleanup.run(unsubscribeCheckerColors);
     cleanup.run(unsubscribeShowGrid);
+    cleanup.run(unsubscribeTransformOptions);
+    cleanup.run(unsubscribeWarpEdit);
     cleanup.run(unsubscribeBboxGrid);
     cleanup.run(unsubscribeShowBbox);
     cleanup.run(unsubscribeBboxOverlay);
@@ -2601,6 +2675,7 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     cleanup.run(() => previewPublisher.dispose());
     cleanup.run(() => controlView.dispose());
     cleanup.run(() => renderController.dispose());
+    cleanup.run(() => warpPreview.dispose());
     cleanup.run(() => rasterController.dispose());
     cleanup.run(() => fontLoader.dispose());
     cleanup.run(() => stores.thumbnailStatus.clear());
@@ -2671,8 +2746,17 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     const result = await (direction === 'undo' ? historyController.undo() : historyController.redo());
     return result.status;
   };
-  const undo = (): Promise<CanvasHistoryReplayStatus> => replayHistory('undo');
-  const redo = (): Promise<CanvasHistoryReplayStatus> => replayHistory('redo');
+  // An open transform session's own steps come before document history.
+  const stepSessionOr = (direction: 'undo' | 'redo'): Promise<CanvasHistoryReplayStatus> => {
+    const session = stores.transformSession.get();
+    if (direction === 'undo' ? session?.canUndo : session?.canRedo) {
+      const transform = editingController.transform;
+      return Promise.resolve((direction === 'undo' ? transform.undo() : transform.redo()) ? 'applied' : 'refused');
+    }
+    return replayHistory(direction);
+  };
+  const undo = (): Promise<CanvasHistoryReplayStatus> => stepSessionOr('undo');
+  const redo = (): Promise<CanvasHistoryReplayStatus> => stepSessionOr('redo');
   const setBboxGrid = (size: number): void => stores.bboxGrid.set(size > 0 ? size : 1);
   const getViewport = (): Viewport => viewport;
   const getCompositeExecutorDeps = (): CanvasCompositeExecutorDeps => ({
@@ -2719,7 +2803,8 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
   const stepHistoryBy = async (offset: number): Promise<CanvasHistoryReplayStatus> => {
     let status: CanvasHistoryReplayStatus = 'empty';
     for (let step = 0; step < Math.abs(Math.trunc(offset)); step += 1) {
-      status = await (offset < 0 ? undo() : redo());
+      // History pane rows are document entries, so a jump skips the session's own steps.
+      status = await replayHistory(offset < 0 ? 'undo' : 'redo');
       if (status !== 'applied') {
         break;
       }
@@ -2977,7 +3062,16 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
       canJoin: () => vectorRuntime.editor.canJoin(),
     },
     applyTransform,
-    beginTransform: (layerId) => editingController.transform.request(layerId),
+    beginTransform: (layerId, options) => editingController.transform.request(layerId, options),
+    transformEdit: {
+      armWarpSplit: (kind) => editingController.transform.armWarpSplit(kind),
+      removeSelectedWarpSplits: () => editingController.transform.removeSelectedWarpSplits(),
+      resetWarp: () => editingController.transform.resetWarp(),
+      setMode: (mode) => editingController.transform.setMode(mode),
+      setWarpGrid: (cols, rows) => editingController.transform.setWarpGrid(cols, rows),
+      setWarpPreset: (preset, options) => editingController.transform.setWarpPreset(preset, options),
+      toggleSelectedWarpAnchors: () => editingController.transform.toggleSelectedWarpAnchors(),
+    },
     flipLayer: (layerId, direction, label) => editingController.transform.flip(layerId, direction, label),
     booleanMergeRasterLayers,
     cancelTextEdit,
@@ -3006,7 +3100,11 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     rasterizeLayer,
     setTextEditContentReader,
     updateTextEditStyle,
-    updateTransformSession,
+    // Numeric fields and Fit to Frame are finished edits, unlike the tool's live drag writes.
+    updateTransformSession: (transform) => {
+      updateTransformSession(transform);
+      editingController.transform.recordStep();
+    },
   };
   let overviewRequestedDoc: CanvasDocumentContractV3 | null = null;
   const overviewRequestedLayerIds = new Set<string>();

@@ -205,6 +205,7 @@ describe('layer context action registry', () => {
     getLayerContextActionDefinition('use-as-control-layer').handler(context);
     getLayerContextActionDefinition('convert-to-control').handler(context);
     getLayerContextActionDefinition('regional-auto-negative').handler(context);
+    getLayerContextActionDefinition('warp').handler(context);
 
     expect(effects.reorder).toHaveBeenCalledWith('front', 'move-to-front');
     expect(effects.addAdjustment).toHaveBeenCalledWith('curves');
@@ -215,6 +216,7 @@ describe('layer context action registry', () => {
     expect(effects.copyTo).toHaveBeenCalledWith('control');
     expect(effects.convertTo).toHaveBeenCalledWith('control');
     expect(effects.patchConfig).toHaveBeenCalledWith('regional-auto-negative');
+    expect(effects.transform).toHaveBeenCalledExactlyOnceWith('warp');
   });
 });
 
@@ -275,6 +277,7 @@ describe('getLayerContextActions', () => {
       'open-properties',
       'rename',
       'transform',
+      'warp',
       'fit-to-bbox',
       'flip-horizontal',
       'flip-vertical',

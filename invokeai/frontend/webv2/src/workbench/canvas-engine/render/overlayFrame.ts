@@ -1,14 +1,17 @@
 import type { CanvasDocumentContractV3, CanvasLayerContract } from '@workbench/canvas-engine/contracts';
 import type { SamPreviewState, StagedRegionState } from '@workbench/canvas-engine/controllers/previewStateController';
-import type { EngineStores } from '@workbench/canvas-engine/engineStores';
+import type { EngineStores, TransformSession } from '@workbench/canvas-engine/engineStores';
 import type {
   ColorLoupeOverlay,
   OverlayCursor,
   OverlayState,
   TransformFrameOverlay,
+  TransformWarpOverlay,
 } from '@workbench/canvas-engine/render/overlayRenderer';
 import type { FloatingSelection } from '@workbench/canvas-engine/selection/floatingSelection';
 import type { SelectionState } from '@workbench/canvas-engine/selection/selectionState';
+import type { LayerWarp } from '@workbench/canvas-engine/transform/warp/warpContracts';
+import type { WarpAxis } from '@workbench/canvas-engine/transform/warp/warpMesh';
 import type { ToolId, Vec2 } from '@workbench/canvas-engine/types';
 
 import {
@@ -20,7 +23,15 @@ import { getDocumentIndex, type CanvasNodeEntry } from '@workbench/canvas-engine
 import { isGroupNode } from '@workbench/canvas-engine/document/documentTree';
 import { applyToPoint, fromTRS } from '@workbench/canvas-engine/math/mat2d';
 import { hittableLayerRect, layerOutlineCorners } from '@workbench/canvas-engine/tools/moveHitTest';
-import { transformOverlayGeometry } from '@workbench/canvas-engine/transform/transformMath';
+import { transformFrameRect } from '@workbench/canvas-engine/transform/transformFrame';
+import { layerTransformMatrix, transformOverlayGeometry } from '@workbench/canvas-engine/transform/transformMath';
+import { warpOverlayGeometry } from '@workbench/canvas-engine/transform/warp/warpHitTest';
+import {
+  localFromFrame,
+  warpGuidePolylines,
+  warpMeshOrIdentity,
+} from '@workbench/canvas-engine/transform/warp/warpMap';
+import { evaluateMesh } from '@workbench/canvas-engine/transform/warp/warpMesh';
 
 import type { FloatingSelectionFrame } from './floatingSelectionFrame';
 import type { VectorEditOverlay } from './vectorEditOverlay';
@@ -36,6 +47,54 @@ const samPreviewOpacity = (pulseTime: number | null): number =>
   pulseTime === null
     ? SAM_PREVIEW_OPACITY
     : SAM_PREVIEW_OPACITY + SAM_PREVIEW_PULSE * Math.sin((pulseTime / SAM_PULSE_PERIOD_MS) * 2 * Math.PI);
+
+/** Matches the guide sampling, so a split lands on the line it previewed. */
+const SPLIT_SAMPLES_PER_PATCH = 12;
+
+/** Layer-local polyline of constant `axis` = `t` across the warped surface. */
+const meshLine = (warp: LayerWarp, axis: WarpAxis, t: number): Vec2[] => {
+  const mesh = warpMeshOrIdentity(warp);
+  const across = axis === 'u' ? mesh.vs : mesh.us;
+  const params: number[] = [];
+  for (let k = 0; k < across.length - 1; k++) {
+    for (let s = 0; s < SPLIT_SAMPLES_PER_PATCH; s++) {
+      params.push(across[k]! + ((across[k + 1]! - across[k]!) * s) / SPLIT_SAMPLES_PER_PATCH);
+    }
+  }
+  params.push(1);
+  return params.map((s) => localFromFrame(warp, axis === 'u' ? evaluateMesh(mesh, t, s) : evaluateMesh(mesh, s, t)));
+};
+
+type WarpChrome = Omit<TransformWarpOverlay, 'pendingSplits'>;
+
+/** Document space. Quad modes show the quad alone (straight, with thirds); Warp shows the mesh. */
+const warpChrome = (
+  session: TransformSession,
+  warp: LayerWarp,
+  selection: readonly number[],
+  guides: boolean
+): WarpChrome => {
+  const matrix = layerTransformMatrix(session.transform);
+  const line = (points: readonly Vec2[]): Vec2[] => points.map((point) => applyToPoint(matrix, point));
+  const isWarp = session.mode === 'warp';
+  const polylines = warpGuidePolylines(isWarp ? warp : { ...warp, mesh: null, preset: null }, { density: 2 });
+  const geometry = warpOverlayGeometry(warp, session.mode, selection);
+  return {
+    anchors: geometry.anchors.map(({ independent, point, selected }) => ({
+      independent,
+      point: applyToPoint(matrix, point),
+      selected,
+    })),
+    guides: guides ? polylines.guides.map(line) : [],
+    handles: isWarp ? [] : line([...geometry.corners, ...geometry.edgeMidpoints]),
+    meshHandles: geometry.handles.map(({ anchor, point }) => ({
+      anchor: applyToPoint(matrix, anchor),
+      point: applyToPoint(matrix, point),
+    })),
+    outline: line(polylines.outline),
+    splits: polylines.splits.map(line),
+  };
+};
 
 export type LayerTransformOverrides = ReadonlyMap<
   string,
@@ -77,6 +136,32 @@ export type OverlayScreen = Pick<OverlayState, 'dpr' | 'view' | 'viewportSize'>;
  */
 export const createOverlayFrame = (deps: CreateOverlayFrameDeps): OverlayFrame => {
   const { getActiveToolId, selection, stores, transformOverrides } = deps;
+  // Every warp edit replaces the warp object, so identity keys the cache.
+  let warpChromeCache: { key: readonly unknown[]; value: WarpChrome } | null = null;
+
+  const transformWarp = (session: TransformSession, warp: LayerWarp): TransformWarpOverlay => {
+    const { armedSplit, selection: anchors } = stores.transformWarpEdit.get();
+    const guides = stores.transformOptions.get().warpGuides;
+    const key = [warp, session.mode, session.transform, anchors, guides];
+    const cached =
+      warpChromeCache && key.every((part, i) => part === warpChromeCache?.key[i])
+        ? warpChromeCache
+        : { key, value: warpChrome(session, warp, anchors, guides) };
+    warpChromeCache = cached;
+    const hover = session.mode === 'warp' && armedSplit ? stores.transformWarpSplitHover.get() : null;
+    const pending: Vec2[][] = [];
+    if (hover && armedSplit !== 'horizontal') {
+      pending.push(meshLine(warp, 'u', hover.x));
+    }
+    if (hover && armedSplit !== 'vertical') {
+      pending.push(meshLine(warp, 'v', hover.y));
+    }
+    const matrix = layerTransformMatrix(session.transform);
+    return {
+      ...cached.value,
+      pendingSplits: pending.map((line) => line.map((point) => applyToPoint(matrix, point))),
+    };
+  };
 
   /** The topmost leaf carrying a live override, resolved from the override ids rather than a leaf scan. */
   const firstOverriddenLayer = (doc: CanvasDocumentContractV3): CanvasLayerContract | null => {
@@ -105,6 +190,18 @@ export const createOverlayFrame = (deps: CreateOverlayFrameDeps): OverlayFrame =
       return null;
     }
     return layerOutlineCorners(target, doc, transformOverrides.get(target.id) ?? null);
+  };
+
+  const transformChrome = (
+    doc: CanvasDocumentContractV3
+  ): { frame: TransformFrameOverlay | null; warp: TransformWarpOverlay | null } => {
+    const session =
+      getActiveToolId() === 'transform' && !deps.getFloatingSelection() ? stores.transformSession.get() : null;
+    const warp = session ? stores.transformWarp.get() : null;
+    if (session && warp && session.mode !== 'free' && lookupDocumentLayer(doc, session.layerId)) {
+      return { frame: null, warp: transformWarp(session, warp) };
+    }
+    return { frame: transformFrame(doc), warp: null };
   };
 
   const transformFrame = (doc: CanvasDocumentContractV3): TransformFrameOverlay | null => {
@@ -154,7 +251,7 @@ export const createOverlayFrame = (deps: CreateOverlayFrameDeps): OverlayFrame =
     if (!rect) {
       return null;
     }
-    return transformOverlayGeometry(session.transform, rect);
+    return transformOverlayGeometry(session.transform, transformFrameRect(rect, stores.transformWarp.get()));
   };
 
   return {
@@ -163,6 +260,7 @@ export const createOverlayFrame = (deps: CreateOverlayFrameDeps): OverlayFrame =
       const bboxPreview = stores.bboxPreview.get();
       const samSession = stores.samInteraction.get();
       const edit = stores.vectorEditSession.get();
+      const transformOverlay = transformChrome(doc);
       let vectorEdit: VectorEditOverlay | null = null;
       const vectorGuides: VectorGuideLayer[] = [];
       for (const leaf of compileDocumentLeaves(doc)) {
@@ -222,7 +320,8 @@ export const createOverlayFrame = (deps: CreateOverlayFrameDeps): OverlayFrame =
         // have a frame to attach to.
         showBbox: stores.showBbox.get() || activeTool === 'bbox',
         showGrid: stores.showGrid.get(),
-        transformFrame: transformFrame(doc),
+        transformFrame: transformOverlay.frame,
+        transformWarp: transformOverlay.warp,
         ...screen,
       };
     },

@@ -11,6 +11,7 @@ import type {
   LayerStackMoveKind,
   LayerUnreadable,
   RegionalGuidanceReferenceImage,
+  TransformMode,
 } from '@workbench/canvas-engine/api';
 import type { CanvasEngineHandle } from '@workbench/canvas-operations/react';
 import type { LucideIcon } from 'lucide-react';
@@ -44,7 +45,11 @@ import { ShortcutKeycaps } from '@workbench/hotkeys/keyGlyphs';
 import { formatHotkeyForPlatform } from '@workbench/hotkeys/keys';
 import { useLayerPanelState } from '@workbench/layerPanelState';
 import { useNotify } from '@workbench/useNotify';
-import { reportTransformRefusal, showCanvasRefusalNotice } from '@workbench/widgets/canvas/canvasToolCommands';
+import {
+  beginLayerTransform,
+  reportTransformRefusal,
+  showCanvasRefusalNotice,
+} from '@workbench/widgets/canvas/canvasToolCommands';
 import {
   useCanvasDocumentEditingLocked,
   useCanvasEngineRead,
@@ -251,10 +256,6 @@ const LayerMenu = ({
   const canvas = useActiveProjectSelector((project) => project.canvas);
   const { document } = canvas;
   const { bbox } = document;
-  const documentRect = useMemo(
-    () => ({ height: document.height, width: document.width, x: 0, y: 0 }),
-    [document.height, document.width]
-  );
   const documentEditingLocked = useCanvasDocumentEditingLocked(engine);
   const { selectedIds } = useLayerPanelState(projectId, document.selectedLayerId);
   const hasLiveContent = useCanvasEngineRead(
@@ -600,28 +601,31 @@ const LayerMenu = ({
     [patchBase, t]
   );
 
-  const handleTransform = useCallback(() => {
-    if (!engine) {
-      throw makeStatusError('not-ready');
-    }
-    const result = engine.layers.beginTransform(layer.id);
-    if (result !== 'started') {
-      reportTransformRefusal(
-        result,
-        { id: layer.id, name: layer.name },
-        { error: notify.error, notice: showCanvasRefusalNotice },
-        t
-      );
-    }
-  }, [engine, layer.id, layer.name, makeStatusError, notify, t]);
+  const handleTransform = useCallback(
+    (mode?: TransformMode) => {
+      if (!engine) {
+        throw makeStatusError('not-ready');
+      }
+      const result = beginLayerTransform(engine, layer.id, mode);
+      if (result !== 'started') {
+        reportTransformRefusal(
+          result,
+          { id: layer.id, name: layer.name },
+          { error: notify.error, notice: showCanvasRefusalNotice },
+          t
+        );
+      }
+    },
+    [engine, layer.id, layer.name, makeStatusError, notify, t]
+  );
 
   const handleFitToBbox = useCallback(() => {
-    const transform = fitLayerTransformToBbox(layer, bbox, documentRect);
+    const transform = fitLayerTransformToBbox(getSourceContentRect(layer, document), bbox);
     if (!transform) {
       throw makeStatusError('empty');
     }
     patchBase(getActionLabel('fit-to-bbox'), { transform });
-  }, [bbox, documentRect, getActionLabel, layer, makeStatusError, patchBase]);
+  }, [bbox, document, getActionLabel, layer, makeStatusError, patchBase]);
 
   const handleFlip = useCallback(
     (direction: 'horizontal' | 'vertical') => {

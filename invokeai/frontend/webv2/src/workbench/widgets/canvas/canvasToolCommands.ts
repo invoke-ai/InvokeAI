@@ -6,6 +6,7 @@ import type {
   DocumentRefusal,
   LayerUnreadable,
   ShapeToolKind,
+  TransformMode,
 } from '@workbench/canvas-engine/api';
 import type { WidgetHotkeyContribution } from '@workbench/widgetContracts';
 import type { TFunction } from 'i18next';
@@ -127,6 +128,10 @@ export const CANVAS_COMPANION_HOTKEYS = [
   ['canvas.tool.view', 'widgets.canvas.commands.selectViewTool', ['h']],
   ['canvas.tool.move', 'widgets.canvas.commands.selectMoveTool', ['v']],
   ['canvas.transformSelected', 'widgets.canvas.commands.selectTransformTool', ['shift+t']],
+  ['canvas.skewSelected', 'widgets.canvas.commands.skewSelected', []],
+  ['canvas.distortSelected', 'widgets.canvas.commands.distortSelected', []],
+  ['canvas.perspectiveSelected', 'widgets.canvas.commands.perspectiveSelected', []],
+  ['canvas.warpSelected', 'widgets.canvas.commands.warpSelected', []],
   ['canvas.tool.bbox', 'widgets.canvas.commands.selectBboxTool', []],
   ['canvas.tool.brush', 'widgets.canvas.commands.selectBrushTool', ['b']],
   ['canvas.tool.eraser', 'widgets.canvas.commands.selectEraserTool', ['e']],
@@ -179,7 +184,33 @@ const CANVAS_TOOL_COMMAND_IDS: ReadonlySet<string> = new Set(CANVAS_COMPANION_HO
 export const isCanvasToolCommand = (commandId: string): commandId is CanvasToolCommandId =>
   CANVAS_TOOL_COMMAND_IDS.has(commandId);
 
-export type TransformRefusal = Exclude<BeginTransformResult, 'started'>;
+const TRANSFORM_COMMAND_MODES: Partial<Record<CanvasToolCommandId, Exclude<TransformMode, 'free'>>> = {
+  'canvas.distortSelected': 'distort',
+  'canvas.perspectiveSelected': 'perspective',
+  'canvas.skewSelected': 'skew',
+  'canvas.warpSelected': 'warp',
+};
+
+/** `free-only`: the session opened, but in Free, because the layer (a vector layer) cannot warp. */
+export type TransformRefusal = Exclude<BeginTransformResult, 'started'> | 'free-only';
+
+/** Opens Transform on `layerId` in `mode` (Free when omitted). */
+export const beginLayerTransform = (
+  engine: Pick<CanvasEngine, 'interaction' | 'layers'>,
+  layerId: string,
+  mode?: TransformMode
+): BeginTransformResult | 'free-only' => {
+  if (!mode || mode === 'free') {
+    return engine.layers.beginTransform(layerId);
+  }
+  const result = engine.layers.beginTransform(layerId, { mode });
+  // `started` also covers a wait for a new layer's first upload, whose session opens later in `mode`.
+  const freeOnly =
+    result === 'started' &&
+    engine.interaction.get('transformSession')?.layerId === layerId &&
+    engine.interaction.get('transformWarp') === null;
+  return freeOnly ? 'free-only' : result;
+};
 
 /** A layer Transform cannot act on is a refusal notice, not a failure; other refusals use the shared error. */
 export const reportTransformRefusal = (
@@ -193,6 +224,12 @@ export const reportTransformRefusal = (
       `transform:ineligible:${layer.id}`,
       t('widgets.layers.actions.transformUnavailable', { name: layer.name }),
       t('widgets.layers.actions.transformIneligible')
+    );
+  } else if (refusal === 'free-only') {
+    report.notice(
+      `transform:free-only:${layer.id}`,
+      t('widgets.layers.actions.transformFreeOnly', { name: layer.name }),
+      t('widgets.transform.modeUnavailable')
     );
   } else {
     reportLayerOperation(refusal, report.error, t);
@@ -232,13 +269,17 @@ export const executeCanvasToolCommand = (commandId: CanvasToolCommandId, ctx: Ca
     case 'canvas.tool.move':
       engine.tools.setTool('move');
       return;
-    case 'canvas.transformSelected': {
+    case 'canvas.transformSelected':
+    case 'canvas.skewSelected':
+    case 'canvas.distortSelected':
+    case 'canvas.perspectiveSelected':
+    case 'canvas.warpSelected': {
       // A selected leaf opens its session at once, even with Transform already active; otherwise only the tool changes.
       if (ctx.selectedLayerId === null) {
         engine.tools.setTool('transform');
         return;
       }
-      const result = engine.layers.beginTransform(ctx.selectedLayerId);
+      const result = beginLayerTransform(engine, ctx.selectedLayerId, TRANSFORM_COMMAND_MODES[commandId]);
       // A key pressed mid-gesture is dropped quietly; the gesture already says why.
       if (result !== 'started' && result !== 'busy') {
         ctx.reportTransformRefusal(result, ctx.selectedLayerId);

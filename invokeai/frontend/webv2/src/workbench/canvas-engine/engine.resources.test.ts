@@ -9,7 +9,9 @@ import {
   layerContract,
 } from '@workbench/canvas-engine/document-model/documentFixtures.testStub';
 import { compileDocumentLeaves } from '@workbench/canvas-engine/document-model/documentModel';
-import { createTestStubRasterBackend } from '@workbench/canvas-engine/render/raster.testStub';
+import { createTestStubRasterBackend, type StubRasterSurface } from '@workbench/canvas-engine/render/raster.testStub';
+import { createInlineWarpExecutor } from '@workbench/canvas-engine/render/warp/warpRasterService.testing';
+import { createWarp } from '@workbench/canvas-engine/transform/warp/warpMap';
 import { applyCanvasProjectMutation } from '@workbench/canvasProjectMutations';
 import { createInitialWorkbenchState } from '@workbench/workbenchState';
 import { describe, expect, it, vi } from 'vitest';
@@ -39,8 +41,7 @@ const RECT = { height: 10, width: 10, x: 0, y: 0 };
 // Stub surfaces record calls without allocating, so a cache this size only exceeds the 512 MiB budget on paper.
 const OVER_BUDGET_RECT = { height: 12_000, width: 12_000, x: 0, y: 0 };
 
-const fakeCanvas = (): HTMLCanvasElement => {
-  const surface = createTestStubRasterBackend().createSurface(100, 100);
+const fakeCanvas = (surface: StubRasterSurface = createTestStubRasterBackend().createSurface(100, 100)) => {
   return {
     addEventListener: () => undefined,
     getBoundingClientRect: () => ({ height: 100, left: 0, top: 0, width: 100 }),
@@ -51,7 +52,7 @@ const fakeCanvas = (): HTMLCanvasElement => {
   } as unknown as HTMLCanvasElement;
 };
 
-const createEngine = (bitmapStore?: BitmapStore) => {
+const createEngine = (bitmapStore?: BitmapStore, options: { warpWorker?: boolean } = {}) => {
   const document = documentFrom([
     groupContract('group', [layerContract('layer')], { opacity: 0.5 }),
     layerContract('other'),
@@ -79,6 +80,7 @@ const createEngine = (bitmapStore?: BitmapStore) => {
   const { engine } = createCanvasEngine({
     backend: createTestStubRasterBackend(),
     bitmapStore,
+    createWarpExecutor: options.warpWorker ? createInlineWarpExecutor : undefined,
     fonts: null,
     imageResolver: () => Promise.resolve(new Blob()),
     mutationPort,
@@ -452,5 +454,63 @@ describe('engine group surfaces', () => {
     apply({ ids: ['group'], type: 'removeCanvasLayers' });
     expect(raster.memory.snapshot().groupBytes).toBe(0);
     engine.lifecycle.dispose();
+  });
+});
+
+describe('engine warp preview', () => {
+  it('draws a warped session from the worker in place of the layer and releases it when the session ends', async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const drawFrames = () => {
+      for (const callback of frames.splice(0)) {
+        callback(0);
+      }
+    };
+    const { engine, raster } = createEngine(undefined, { warpWorker: true });
+    raster.layers.getOrCreateRect('other', RECT);
+    raster.layers.publishPixels('other');
+    const before = raster.memory.snapshot().detachedBytes;
+    const transform = { rotation: 0, scaleX: 1, scaleY: 1, x: 0, y: 0 };
+    engine.stores.transformSession.set({
+      canRedo: false,
+      canUndo: false,
+      layerId: 'other',
+      mode: 'distort',
+      startTransform: transform,
+      transform,
+    });
+    // The top edge pulled in by one unit on each side.
+    engine.stores.transformWarp.set({
+      ...createWarp(RECT),
+      quad: [
+        { x: 1, y: 0 },
+        { x: 9, y: 0 },
+        { x: 10, y: 10 },
+        { x: 0, y: 10 },
+      ],
+    });
+    const screen = createTestStubRasterBackend().createSurface(100, 100);
+    engine.surface.attach(fakeCanvas(screen), fakeCanvas());
+    engine.surface.resize(100, 100, 1);
+
+    drawFrames();
+    for (let i = 0; i < 6; i++) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    }
+    screen.callLog.length = 0;
+    drawFrames();
+
+    // Exactly the warped bounds, at one preview pixel per unit.
+    const drawn = screen.callLog.filter((entry) => entry.op === 'drawImage').map((entry) => entry.args[0]);
+    expect(drawn).toContainEqual({ height: 10, width: 10 });
+    expect(raster.memory.snapshot().detachedBytes).toBe(before + 10 * 10 * 4);
+
+    engine.stores.transformSession.set(null);
+    expect(raster.memory.snapshot().detachedBytes).toBe(before);
+    engine.lifecycle.dispose();
+    vi.unstubAllGlobals();
   });
 });

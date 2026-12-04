@@ -13,6 +13,8 @@ import type {
 import type { CanvasMutationOrigin } from '@workbench/canvas-engine/mutationContracts';
 import type { StrokeCommittedEvent } from '@workbench/canvas-engine/tools/tool';
 import type { LayerTransform } from '@workbench/canvas-engine/transform/transformMath';
+import type { LayerWarp, TransformMode, WarpPreset } from '@workbench/canvas-engine/transform/warp/warpContracts';
+import type { WarpSplitKind } from '@workbench/canvas-engine/transform/warp/warpEdits';
 import type { VectorEditSession } from '@workbench/canvas-engine/vectorEditState';
 
 import type { CanvasVectorLayerContract } from './contracts';
@@ -51,6 +53,7 @@ import type {
   TextToolOptions,
   TransformOptions,
   TransformSession,
+  TransformWarpEdit,
 } from './engineStores';
 import type { RasterCompositeExportRequest, RasterCompositeExportResult } from './exportRasterComposite';
 import type {
@@ -217,6 +220,9 @@ export interface CanvasInteractionState {
   trackpadDetected: boolean;
   transformOptions: TransformOptions;
   transformSession: TransformSession | null;
+  /** The open session's warp, identity until edited; null without a session or on a layer that cannot warp. */
+  transformWarp: LayerWarp | null;
+  transformWarpEdit: TransformWarpEdit;
   /** Waits for fresh pixels to persist; clears on tool switch, selection change, Escape, removal or failure. */
   pendingTransformLayerId: string | null;
   viewportReady: boolean;
@@ -681,6 +687,24 @@ export interface CanvasVectorEditCapability {
   canJoin(): boolean;
 }
 
+/**
+ * Commands on the open transform session; each is false without a session, while it processes, when its layer cannot
+ * warp (all but `setMode('free')`, `undo` and `redo`) or when nothing changed. Every warp command is one session step.
+ */
+export interface CanvasTransformEditCapability {
+  /** Not an undo step. */
+  setMode(mode: TransformMode): boolean;
+  /** Resets the mesh to that grid. */
+  setWarpGrid(cols: number, rows: number): boolean;
+  /** Consecutive changes with the same non-empty `coalesceKey` are one step: one key per slider scrub. */
+  setWarpPreset(preset: WarpPreset | null, options?: { coalesceKey?: string }): boolean;
+  /** Not an undo step. */
+  armWarpSplit(kind: WarpSplitKind | null): boolean;
+  removeSelectedWarpSplits(): boolean;
+  toggleSelectedWarpAnchors(): boolean;
+  resetWarp(): boolean;
+}
+
 export type VectorTraceResult = {
   status:
     | 'committed'
@@ -702,9 +726,14 @@ export interface CanvasEngineLayerCapability extends CanvasLayerCapability {
   fillVectorPath(layerId: string, pathId: string): Promise<VectorTraceResult>;
   cancelVectorTrace(): void;
   readonly vectorEdit: CanvasVectorEditCapability;
+  /** Edits the open transform session. */
+  readonly transformEdit: CanvasTransformEditCapability;
   applyTransform(): void;
-  /** Opens a session even when transform is already active; another layer's session is cancelled first. */
-  beginTransform(layerId: string): BeginTransformResult;
+  /**
+   * Opens a session even when transform is already active; another layer's changed session is suspended first. `mode`
+   * falls back to `free` on a layer that cannot warp.
+   */
+  beginTransform(layerId: string, options?: { mode?: TransformMode }): BeginTransformResult;
   booleanMergeRasterLayers(upperLayerId: string, operation: BooleanRasterOperation): Promise<BooleanRasterResult>;
   cancelTextEdit(): void;
   cancelTransform(): void;
@@ -829,6 +858,7 @@ export type {
   TextToolOptions,
   TransformOptions,
   TransformSession,
+  TransformWarpEdit,
 } from './engineStores';
 export {
   DEFAULT_BRUSH_OPTIONS,

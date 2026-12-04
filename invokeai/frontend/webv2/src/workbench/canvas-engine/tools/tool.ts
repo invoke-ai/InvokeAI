@@ -20,6 +20,8 @@ import type { SamInteractionState, SamVisualInput } from '@workbench/canvas-engi
 import type { FloatingSelection, FloatLiftResult } from '@workbench/canvas-engine/selection/floatingSelection';
 import type { SelectionCommit } from '@workbench/canvas-engine/selection/selectionState';
 import type { LayerTransform } from '@workbench/canvas-engine/transform/transformMath';
+import type { LayerWarp } from '@workbench/canvas-engine/transform/warp/warpContracts';
+import type { WarpSplitKind } from '@workbench/canvas-engine/transform/warp/warpEdits';
 import type { PlacedSurface, PointerInput, Rect, ToolId, Vec2 } from '@workbench/canvas-engine/types';
 import type { Viewport } from '@workbench/canvas-engine/viewport';
 
@@ -92,7 +94,15 @@ export interface ToolContext {
   beginPixelEdit?(layerId: string): PixelEditTransaction | null;
   requestLayerRasterization?(layerId: string): void;
   updateTransformSession?(transform: LayerTransform): void;
+  /** Live warp preview; the engine keeps it valid. */
+  updateTransformWarp?(warp: LayerWarp): void;
+  /** Records the session's current state as one undo step. */
+  commitTransformStep?(): void;
+  setTransformWarpSelection?(anchors: readonly number[]): void;
+  splitTransformWarp?(frame: Vec2, kind: WarpSplitKind): void;
+  toggleTransformWarpAnchors?(anchors: readonly number[]): void;
   applyTransform?(): void;
+  /** Ends an open session for good; after a real tool switch suspended it there is none left to cancel. */
   cancelTransform?(): void;
   /** No layer exists until one add commit. */
   openTextCreate?(docPoint: Vec2): void;

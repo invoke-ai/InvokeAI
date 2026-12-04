@@ -132,9 +132,11 @@ export class EditingController {
     }
   }
 
+  /** The layer's contract or cached pixels changed. */
   invalidateLayer(layerId: string): void {
     if (!this.disposed) {
       this.editGate.invalidateLayer(layerId);
+      this.transform.onLayerChanged(layerId);
     }
   }
 
