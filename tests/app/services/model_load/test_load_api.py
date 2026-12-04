@@ -148,8 +148,10 @@ def test_load_from_path_refuses_before_loader_when_host_headroom_is_insufficient
 
     monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
 
-    with pytest.raises(MemoryError, match="Insufficient host memory"):
+    with pytest.raises(torch.OutOfMemoryError, match="Insufficient host memory") as refusal:
         mock_context.models.load_local_model(model_path, loader, estimate_host_bytes=estimate_host_bytes)
+    assert type(refusal.value) is torch.OutOfMemoryError
+    assert model_path.name in str(refusal.value)
 
     loader.assert_not_called()
     # The estimate is a host-admission request, not a cache-cap request: cap eviction stays in put().

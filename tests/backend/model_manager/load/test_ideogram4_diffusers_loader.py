@@ -55,6 +55,7 @@ from invokeai.backend.model_manager.load.model_loaders import ideogram4
 from invokeai.backend.model_manager.load.model_loaders.ideogram4 import Ideogram4DiffusersModel
 from invokeai.backend.quantization.fp8_rowwise import Fp8Linear
 from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE
+from tests.backend.model_manager.conftest import patch_integrated_cuda
 from tests.fixtures.loader_seams import Seam, prepare
 from tests.fixtures.quantized_payloads import comfy_quant_marker, quantize_convrot, quantize_scaled_fp8
 
@@ -290,7 +291,6 @@ def _integrated_cuda_cache(monkeypatch: pytest.MonkeyPatch, host_free: int):
     import logging
     from unittest.mock import MagicMock
 
-    from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
     from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 
     logger = MagicMock()
@@ -303,9 +303,7 @@ def _integrated_cuda_cache(monkeypatch: pytest.MonkeyPatch, host_free: int):
         storage_device="cpu",
         logger=logger,
     )
-    cache._execution_device = torch.device("cuda", 0)
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
-    monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: host_free)
+    patch_integrated_cuda(monkeypatch, cache=cache, host_available=host_free)
     return cache
 
 

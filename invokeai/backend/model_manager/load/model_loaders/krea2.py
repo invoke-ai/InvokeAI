@@ -1,7 +1,6 @@
 """Class for Krea-2 model loading in InvokeAI."""
 
 from abc import abstractmethod
-from collections.abc import Callable
 from logging import Logger
 from pathlib import Path
 from typing import Any, Generic, Optional, TypeVar
@@ -87,6 +86,7 @@ from invokeai.backend.qwen3_vl.qwen3_vl_assets import (
 )
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
+from invokeai.backend.util.ram import HostMemoryReserver
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
 
 logger = InvokeAILogger.get_logger(__name__)
@@ -407,7 +407,7 @@ def _load_qwen3vl_visual_tower(
     vision_config: Any,
     dtype: torch.dtype,
     *,
-    reserve: Callable[[int], None],
+    reserve: HostMemoryReserver,
 ) -> torch.nn.Module:
     """Build a Qwen3-VL vision tower from the ``visual.*`` tensors of `files`, reading nothing else.
 
@@ -563,19 +563,7 @@ class Krea2DiffusersModel(GenericDiffusersLoader):
             te_config = _normalize_qwen3vl_rope_config(AutoConfig.from_pretrained(model_path, local_files_only=True))
             extra_kwargs["config"] = te_config
 
-        try:
-            result: AnyModel = load_class.from_pretrained(
-                model_path,
-                torch_dtype=dtype,
-                variant=variant,
-                **extra_kwargs,
-            )
-        except OSError as e:
-            if variant and "no file named" in str(e):
-                # try without the variant, just in case the user's preferences changed
-                result = load_class.from_pretrained(model_path, torch_dtype=dtype, **extra_kwargs)
-            else:
-                raise e
+        result = self._load_pretrained_variant(load_class, model_path, variant, torch_dtype=dtype, **extra_kwargs)
 
         if submodel_type is SubModelType.TextEncoder:
             # The bundled encoder is the same Qwen3-VL as the standalone one, and this is the path a

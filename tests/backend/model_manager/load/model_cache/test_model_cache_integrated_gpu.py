@@ -1,9 +1,7 @@
-"""ModelCache behaviour on an Intel integrated GPU, whose "VRAM" is system RAM.
+"""ModelCache behavior on integrated GPUs, where device and host memory share system RAM.
 
-Two things follow from that topology and are asserted here: a RAM copy of the weights is not
-kept (it would double every model's footprint against the same DRAM), and partial loading stays
-on so device residency remains bounded. Both are driven through `put()` with the Level Zero
-integrated-GPU probe stubbed, so no Intel hardware is required.
+The automatic no-shadow policy and bounded device residency are covered for Intel Level Zero and
+integrated CUDA devices. Both hardware classifiers are stubbed, so no integrated GPU is required.
 """
 
 import gc
@@ -37,6 +35,7 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch
 )
 from invokeai.backend.util import devices as devices_module
 from invokeai.backend.util.devices import EmptyCacheOutcome, TorchDevice
+from tests.backend.model_manager.conftest import patch_integrated_cuda
 from tests.backend.model_manager.load.model_cache.cached_model.utils import DummyModule
 
 
@@ -88,19 +87,8 @@ def _patch_integrated(is_integrated: bool | None):
 
 @contextmanager
 def _patch_integrated_cuda(platform: str = "linux"):
-    simulated_sys = SimpleNamespace(platform=platform, maxsize=sys.maxsize)
-    with (
-        patch.object(devices_module, "sys", simulated_sys),
-        patch.object(model_cache_module, "sys", simulated_sys),
-        patch.object(devices_module, "_host_memory_available", lambda: model_cache_module._host_memory_available()),
-        patch("invokeai.backend.util.devices.device_is_integrated", return_value=True),
-        patch(
-            "invokeai.backend.model_manager.load.model_cache.model_cache.device_is_integrated_cuda", return_value=True
-        ),
-        patch("torch.version.hip", None),
-        patch.object(torch.cuda, "get_device_properties", return_value=SimpleNamespace(total_memory=8 * 2**30)),
-        patch.object(TorchDevice, "cuda_mem_get_info", classmethod(lambda cls, device: (7 * 2**30, 8 * 2**30))),
-    ):
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        patch_integrated_cuda(monkeypatch, platform=platform)
         yield
 
 
@@ -289,7 +277,7 @@ def test_integrated_cuda_min_weights_refusal_names_the_working_memory_holdback(
 def test_integrated_cuda_partial_relock_with_no_required_weights_tolerates_negative_availability(
     mock_logger: MagicMock,
 ):
-    cache = _make_cuda_cache(mock_logger, enable_partial_loading=True)
+    cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, keep_ram_copy=False)
     try:
         with _patch_integrated_cuda():
             model = torch.nn.Sequential(torch.nn.Linear(2, 2))
@@ -303,12 +291,13 @@ def test_integrated_cuda_partial_relock_with_no_required_weights_tolerates_negat
             cache._release_allocator_blocks_for_reserve = MagicMock()  # type: ignore[method-assign]
 
             assert cache.lock(entry, None)
+            cache._move_model_to_ram.assert_not_called()
             cache.unlock(entry)
     finally:
         cache.shutdown()
 
 
-def test_integrated_cuda_relock_checks_host_headroom_before_copying_gpu_only_model(mock_logger: MagicMock):
+def test_integrated_cuda_relock_does_not_copy_gpu_only_model_to_shared_host(mock_logger: MagicMock):
     cache = _make_cuda_cache(mock_logger, keep_ram_copy=False)
     try:
         with _patch_integrated_cuda():
@@ -318,23 +307,23 @@ def test_integrated_cuda_relock_checks_host_headroom_before_copying_gpu_only_mod
             cache._offload_unlocked_models = MagicMock(return_value=0)  # type: ignore[method-assign]
             cache._get_vram_available = MagicMock(return_value=-1)  # type: ignore[method-assign]
             cache._get_physical_vram_available = MagicMock(return_value=2**30)  # type: ignore[method-assign]
-            full_unload = MagicMock(side_effect=AssertionError("copied before host admission"))
+            full_unload = MagicMock(side_effect=AssertionError("copied a no-shadow model"))
             with (
                 patch.object(entry.cached_model, "full_unload_from_vram", full_unload),
                 patch.object(model_cache_module, "_host_memory_available", return_value=0),
             ):
-                with pytest.raises(torch.OutOfMemoryError, match="host memory"):
-                    cache.lock(entry, None)
+                assert cache.lock(entry, None)
 
             assert cache._cached_models["m"] is entry
+            cache.unlock(entry)
             assert entry.is_locked is False
             full_unload.assert_not_called()
     finally:
         cache.shutdown()
 
 
-def test_integrated_cuda_partial_relock_unloads_only_the_shortfall_before_copying(mock_logger: MagicMock):
-    """Partial loading can recover a small shortage without copying the full resident model to the host."""
+def test_integrated_cuda_partial_relock_does_not_copy_no_shadow_model_to_shared_host(mock_logger: MagicMock):
+    """A no-shadow model stays resident when the shared pool is only short on working memory."""
     cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, keep_ram_copy=False)
     try:
         with _patch_integrated_cuda():
@@ -349,9 +338,9 @@ def test_integrated_cuda_partial_relock_unloads_only_the_shortfall_before_copyin
             cache._move_model_to_vram = MagicMock(return_value=(0, False))  # type: ignore[method-assign]
             cache._release_allocator_blocks_for_reserve = MagicMock()  # type: ignore[method-assign]
 
-            assert cache.lock(entry, None)
-            cache._move_model_to_ram.assert_called_once_with(entry, 1)
-            cache.unlock(entry)
+            with pytest.raises(torch.OutOfMemoryError, match="minimum required weights"):
+                cache.lock(entry, None)
+            cache._move_model_to_ram.assert_not_called()
     finally:
         cache.shutdown()
 
@@ -368,8 +357,10 @@ def test_integrated_cuda_public_partial_unload_refuses_before_cpu_transfer(mock_
             entry.cached_model._cur_vram_bytes = entry.cached_model.total_bytes()
             cache._get_physical_vram_available = MagicMock(return_value=2**30)  # type: ignore[method-assign]
             with patch.object(model_cache_module, "_host_memory_available", return_value=0):
-                with pytest.raises(torch.OutOfMemoryError, match="host memory"):
+                with pytest.raises(torch.OutOfMemoryError, match="host memory") as refusal:
                     cache.unload_model_from_vram(entry, entry.cached_model.total_bytes())
+            assert type(refusal.value) is torch.OutOfMemoryError
+            assert "model 'm'" in str(refusal.value)
 
             assert "m" in cache._cached_models
             assert not entry.detached
@@ -473,7 +464,13 @@ def test_native_integrated_cuda_ram_capacity_honors_vram_cap(mock_logger: MagicM
 
 
 def _offload_with_headroom(cache: ModelCache, request: int, headroom) -> int:
-    with patch.object(cache, "_get_physical_vram_available", side_effect=lambda _working: headroom()):
+    def budget_limits(_working_mem_bytes: int | None, _capped: bool, trim_credit: int = 0) -> tuple[int, int]:
+        return headroom() + trim_credit, sys.maxsize
+
+    with (
+        patch.object(cache, "_get_physical_vram_available", side_effect=lambda _working: headroom()),
+        patch.object(cache, "_integrated_cuda_budget_limits", side_effect=budget_limits),
+    ):
         return cache._offload_unlocked_models(request, honor_cap=False)
 
 
@@ -1852,6 +1849,7 @@ def test_integrated_cuda_eviction_credits_actual_partial_residency(mock_logger: 
             total_bytes = entry.cached_model.total_bytes()
             resident_bytes = total_bytes // 2
             entry.cached_model.cur_vram_bytes = lambda: resident_bytes  # type: ignore[method-assign]
+            entry_pool_bytes = total_bytes + 64 * torch.empty((), dtype=torch.float32).element_size()
             with (
                 patch.object(cache, "_move_model_to_ram", return_value=resident_bytes),
                 patch.object(cache, "_notify_models_cleared") as notify,
@@ -1861,7 +1859,7 @@ def test_integrated_cuda_eviction_credits_actual_partial_residency(mock_logger: 
         notify.assert_called_once_with(
             models_cleared=1,
             bytes_requested=total_bytes,
-            bytes_freed=resident_bytes,
+            bytes_freed=entry_pool_bytes,
             cumulative_stats=True,
         )
     finally:
@@ -2083,7 +2081,7 @@ def test_integrated_cuda_pressure_batches_cleanup_and_drops_cpu_resident_entries
         notify.assert_called_once_with(
             models_cleared=2,
             bytes_requested=bytes_requested,
-            bytes_freed=cuda_entry.cached_model.total_bytes(),
+            bytes_freed=cuda_entry.cached_model.total_bytes() + cpu_entry.cached_model.total_bytes(),
             cumulative_stats=True,
         )
         collect.assert_called_once()
@@ -2289,7 +2287,9 @@ def test_integrated_cuda_stops_after_first_eviction_when_allocator_reuses_freed_
                     "invokeai.backend.model_manager.load.model_cache.model_cache.expandable_segments_enabled",
                     return_value=False,
                 ),
-                patch.object(cache, "_get_vram_available", side_effect=[0, model_bytes]),
+                patch.object(
+                    cache, "_integrated_cuda_budget_limits", side_effect=[(0, sys.maxsize), (model_bytes, sys.maxsize)]
+                ),
                 patch.object(TorchDevice, "empty_cache", return_value=EmptyCacheOutcome.RAN),
             ):
                 cache._offload_unlocked_models(model_bytes)

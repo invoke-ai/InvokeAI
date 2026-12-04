@@ -318,7 +318,7 @@ class _ExpertSwapper:
                     )
                     self._warned_partial_loading_unavailable = True
             else:
-                self._context.logger.info("Wan memory optimization: targeting 2 GiB of resident transformer weights")
+                self._context.logger.debug("Wan memory optimization: targeting 2 GiB of resident transformer weights")
                 if info.hold_resident_bytes(WAN_MAX_RESIDENT_TRANSFORMER_BYTES) > 0:
                     TorchDevice.empty_cache()
 

@@ -9,8 +9,10 @@ machine actually reports: the host's free memory, the CUDA allocation pool, or t
 scripts measure those figures directly, without loading a model or generating. Run them from the repository root
 with the checkout's environment.
 
-- `scripts/report_spark_memory.py` prints the counters the cache's decisions read: host memory (psutil), cgroup
-  limits, Windows performance information, and `nvidia-smi` output, as JSON. No model, no test allocations.
+- `scripts/report_spark_memory.py` reports host memory (including the cache's effective-availability estimate), the
+  current process's cgroup membership counters, Windows performance information, CUDA counters and `nvidia-smi` output
+  as JSON. Its cgroup detail is for the process's own group; it does not list every ancestor limit. No model, no test
+  allocations.
 
   ```sh
   uv run --no-sync python scripts/report_spark_memory.py --label idle

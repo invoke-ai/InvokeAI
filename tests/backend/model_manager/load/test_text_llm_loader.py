@@ -632,7 +632,7 @@ class TestTheFolderLoader:
         monkeypatch.setattr(loader, "_get_model_path", lambda _config: folder)
         monkeypatch.setattr(loader, "_load_model", construct)
 
-        with pytest.raises(MemoryError, match="Insufficient host memory"):
+        with pytest.raises(torch.OutOfMemoryError, match="Insufficient host memory"):
             loader._load_and_cache(config, submodel)
 
         assert loader._ram_cache.make_room.call_args_list == [

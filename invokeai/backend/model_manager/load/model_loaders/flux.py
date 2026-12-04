@@ -83,7 +83,7 @@ from invokeai.backend.model_manager.load.model_loaders.flux2_state_dict_utils im
 )
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
 from invokeai.backend.model_manager.load.model_util import calc_tokenizer_size_by_fs
-from invokeai.backend.model_manager.model_on_disk import read_safetensors_header
+from invokeai.backend.model_manager.model_on_disk import read_safetensors_header, safetensors_payload_bytes
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
     BaseModelType,
@@ -105,6 +105,7 @@ from invokeai.backend.quantization.bnb_import import bnb_unavailable_message, re
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
     full_precision_hints_respected,
+    is_scale_metadata_key,
     load_safetensors_checkpoint,
     parse_quantization_metadata,
     read_safetensors_metadata,
@@ -937,6 +938,36 @@ class FluxCheckpointModel(ModelLoader):
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
 
     _fixed_dtype = torch.bfloat16
+
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        if submodel_type is SubModelType.Transformer and model_path.is_file() and model_path.suffix == ".safetensors":
+            header = read_safetensors_header(model_path)
+            if _FLUX_BUNDLE_MARKER_KEY in header:
+                return safetensors_payload_bytes(model_path, _transformer_of_flux_bundle(header))
+        return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if (
+            submodel_type is not SubModelType.Transformer
+            or not model_path.is_file()
+            or model_path.suffix != ".safetensors"
+        ):
+            return None
+        header = read_safetensors_header(model_path)
+        if _FLUX_BUNDLE_MARKER_KEY not in header:
+            return None
+        selected = _transformer_of_flux_bundle(header)
+        source_bytes = safetensors_payload_bytes(model_path, selected)
+        converted_scale_bytes = sum(
+            math.prod(entry["shape"]) * torch.bfloat16.itemsize
+            for key, entry in selected.items()
+            if key.endswith("scale") and not is_scale_metadata_key(key) and entry.get("dtype") != "BF16"
+        )
+        return source_bytes + converted_scale_bytes
 
     def _load_model(
         self,

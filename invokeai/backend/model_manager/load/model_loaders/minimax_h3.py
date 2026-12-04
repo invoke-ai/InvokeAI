@@ -65,13 +65,15 @@ def _reject_float8_weights(sd: dict[str, Any], what: str, model_path: Path) -> N
     reject_float8_weights(sd, what, model_path, _H3_SUPPORTED_NOTE)
 
 
+def _is_pruned_fp32_cast_key(key: str) -> bool:
+    return key == "adaln_t_table" or ".adaln_proj.linear." in key or key.startswith("norm_out.linear.")
+
+
 def _pruned_cast_host_bytes(sd: dict[str, torch.Tensor], pruned: bool, *, source_tensors_mapped: bool = False) -> int:
     """Estimate pruned AdaLN cast demand without retaining a shallow source mapping."""
     if not pruned:
         return 0
-    cast_sd = {
-        key: tensor for key, tensor in sd.items() if ".adaln_proj.linear." in key or key.startswith("norm_out.linear.")
-    }
+    cast_sd = {key: tensor for key, tensor in sd.items() if _is_pruned_fp32_cast_key(key)}
     _, additional_bytes = state_dict_cast_bytes(
         cast_sd, torch.float32, in_place=True, source_tensors_mapped=source_tensors_mapped
     )
@@ -259,7 +261,7 @@ class MiniMaxH3CheckpointModel(ModelLoader):
         # store it bf16 -- which `torch.lerp` refuses on the first denoise step.
         if config.pruned:
             for key in list(sd.keys()):
-                if key == "adaln_t_table" or ".adaln_proj.linear." in key or key.startswith("norm_out.linear."):
+                if _is_pruned_fp32_cast_key(key):
                     sd[key] = sd[key].to(torch.float32)
 
         # Architecture from tensor shapes; patch_size is not recoverable from shapes and is
@@ -385,7 +387,7 @@ class MiniMaxH3TextEncoderCheckpointModel(ModelLoader):
         sd, quant_markers = convert_minimax_h3_text_encoder_checkpoint(sd)
 
         reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
-        require_ram_headroom(self._ram_cache.make_room(reserved_bytes, host_bytes_needed=0), 0)
+        self._ram_cache.make_room(reserved_bytes, host_bytes_needed=0)
 
         layer_prefix = "model.language_model.layers."
         num_layers = 1 + max(int(k.removeprefix(layer_prefix).split(".")[0]) for k in sd if k.startswith(layer_prefix))

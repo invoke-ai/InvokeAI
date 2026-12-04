@@ -90,6 +90,9 @@ from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.ram import require_ram_headroom
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
 
+# Parsing a 256k-token UMT5 GGUF vocabulary peaked at about 1.2 GiB RSS; leave headroom for tokenizer construction.
+_WAN_T5_GGUF_TOKENIZER_HOST_BYTES = 1536 * 2**20
+
 
 @ModelLoaderRegistry.register(base=BaseModelType.Wan, type=ModelType.Main, format=ModelFormat.Diffusers)
 class WanDiffusersModel(GenericDiffusersLoader):
@@ -879,6 +882,13 @@ class WanT5EncoderGGUFLoader(ModelLoader):
         if submodel_type is SubModelType.Tokenizer:
             return 0
         return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if submodel_type is SubModelType.Tokenizer:
+            return _WAN_T5_GGUF_TOKENIZER_HOST_BYTES
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     def _load_model(
         self,

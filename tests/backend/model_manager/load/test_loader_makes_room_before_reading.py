@@ -8,6 +8,7 @@ they build, which replaces that request rather than adding to it (``make_room`` 
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -20,13 +21,17 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_Krea2_Config,
     Main_Checkpoint_Wan_Config,
     Main_Diffusers_Flux3_Config,
+    Main_Diffusers_Krea2_Config,
     Main_Diffusers_Wan_Config,
+    Main_Diffusers_ZImage_Config,
 )
 from invokeai.backend.model_manager.load.load_default import ModelLoader
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
 from invokeai.backend.model_manager.load.model_loaders.anima import AnimaCheckpointModel
 from invokeai.backend.model_manager.load.model_loaders.flux3 import Flux3DiffusersModel
+from invokeai.backend.model_manager.load.model_loaders.krea2 import Krea2DiffusersModel
 from invokeai.backend.model_manager.load.model_loaders.wan import WanCheckpointModel, WanDiffusersModel
+from invokeai.backend.model_manager.load.model_loaders.z_image import ZImageDiffusersModel
 from invokeai.backend.model_manager.taxonomy import ModelRepoVariant, SubModelType
 from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint
 from invokeai.backend.util.logging import InvokeAILogger
@@ -152,7 +157,7 @@ def test_bundled_transformer_admits_only_its_selected_tensors(
 
     monkeypatch.setattr(loader, "_load_model", construct)
     if headroom < 256:
-        with pytest.raises(MemoryError, match="Insufficient host memory"):
+        with pytest.raises(torch.OutOfMemoryError, match="Insufficient host memory"):
             loader.load_model(config, SubModelType.Transformer)
         assert not built
     else:
@@ -199,7 +204,7 @@ def test_missing_diffusers_variant_admits_default_weights_before_retry(cold_load
     if fits:
         loader.load_model(config, SubModelType.Transformer)
     else:
-        with pytest.raises(MemoryError, match="Insufficient host memory"):
+        with pytest.raises(torch.OutOfMemoryError, match="Insufficient host memory"):
             loader.load_model(config, SubModelType.Transformer)
 
 
@@ -229,5 +234,60 @@ def test_flux3_tokenizer_admits_cold_parse_before_opening_json(cold_loader, tmp_
         key="flux3", name="flux3", path=str(tmp_path), repo_variant=None, cpu_only=True
     )
 
-    with pytest.raises(MemoryError, match="Insufficient host memory"):
+    with pytest.raises(torch.OutOfMemoryError, match="Insufficient host memory"):
         cold_loader(Flux3DiffusersModel, 64 * 2**20).load_model(config, SubModelType.Tokenizer)
+
+
+@pytest.mark.parametrize(
+    ("loader_cls", "config_cls", "module_path"),
+    [
+        (Krea2DiffusersModel, Main_Diffusers_Krea2_Config, "krea2"),
+        (ZImageDiffusersModel, Main_Diffusers_ZImage_Config, "z_image"),
+    ],
+)
+def test_krea_and_zimage_variant_fallbacks_admit_weights_before_retry(
+    cold_loader, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, loader_cls, config_cls, module_path: str
+) -> None:
+    folder = tmp_path / "transformer"
+    folder.mkdir()
+    checkpoint = folder / "diffusion_pytorch_model.safetensors"
+    checkpoint.write_bytes(bytes(256))
+    config = config_cls.model_construct(
+        key="fallback", name="fallback", path=str(tmp_path), repo_variant=ModelRepoVariant.FP16, cpu_only=True
+    )
+
+    class FakeDiffusersModel:
+        calls: list[dict[str, Any]] = []
+
+        @classmethod
+        def from_pretrained(cls, _path, **kwargs):
+            cls.calls.append(kwargs)
+            if kwargs.get("variant"):
+                raise OSError("no file named diffusion_pytorch_model.fp16.safetensors")
+            return torch.nn.Linear(1, 1)
+
+    loader = cold_loader(loader_cls, 255)
+    loader.get_hf_load_class = lambda *_args: FakeDiffusersModel
+    loader._decision = lambda *_args: SimpleNamespace(dtype=torch.float32)
+    loader._apply_fp8_layerwise_casting = lambda model, *_args: model
+    if module_path == "z_image":
+        from invokeai.backend.model_manager.load.model_loaders import z_image
+
+        loader._is_sdnq_folder = lambda *_args: False
+        monkeypatch.setattr(z_image, "resolve_submodel_path", lambda _config, _submodel, path: path)
+
+    cache = loader._ram_cache
+    calls: list[tuple[int, int | None]] = []
+    make_room = cache.make_room
+
+    def record_make_room(bytes_needed: int, *, host_bytes_needed: int | None = None):
+        calls.append((bytes_needed, host_bytes_needed))
+        return make_room(bytes_needed, host_bytes_needed=host_bytes_needed)
+
+    cache.make_room = record_make_room
+    with pytest.raises(MemoryError, match="Insufficient host memory"):
+        loader._load_model(config, SubModelType.Transformer)
+
+    assert calls == [(checkpoint.stat().st_size, checkpoint.stat().st_size)]
+    assert len(FakeDiffusersModel.calls) == 1
+    assert FakeDiffusersModel.calls[0]["variant"] == "fp16"

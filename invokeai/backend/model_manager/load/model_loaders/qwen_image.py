@@ -23,6 +23,7 @@ from invokeai.backend.model_manager.load.load_default import (
 )
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
+from invokeai.backend.model_manager.load.model_util import calc_tokenizer_size_by_fs
 from invokeai.backend.model_manager.qwen_image_controlnet_keys import is_qwen_image_instantx_controlnet
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
@@ -93,6 +94,31 @@ def _remap_qwen_vl_checkpoint_keys(sd: Mapping[str, Any]) -> dict:
 def _is_lm_head_name(name: object) -> bool:
     """Whether a single-file key or module path belongs to the LM head, in either spelling, sidecars included."""
     return isinstance(name, str) and name.removeprefix("model.").split(".", 1)[0] == "lm_head"
+
+
+class _QwenVLEncoderTokenizerSizing:
+    """Size the vendored tokenizer used by the single-file Qwen-VL encoder loaders."""
+
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        if submodel_type is SubModelType.Tokenizer:
+            return 0
+        return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if submodel_type is not SubModelType.Tokenizer:
+            return None
+        from invokeai.backend.qwen2_5_vl.qwen2_5_vl_assets import (
+            _TOKENIZER_DIR,
+            load_bundled_qwen2_5_vl_tokenizer,
+        )
+
+        if load_bundled_qwen2_5_vl_tokenizer.cache_info().currsize:
+            return 0
+        return calc_tokenizer_size_by_fs(_TOKENIZER_DIR, include_runtime_overhead=True)
 
 
 def _build_qwen_image_transformer_config(sd: dict, is_edit: bool) -> dict:
@@ -419,7 +445,7 @@ class QwenVLEncoderLoader(ModelLoader):
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.QwenVLEncoder, format=ModelFormat.Checkpoint)
-class QwenVLEncoderCheckpointLoader(ModelLoader):
+class QwenVLEncoderCheckpointLoader(_QwenVLEncoderTokenizerSizing, ModelLoader):
     """Loads a single-file Qwen2.5-VL encoder checkpoint (e.g. ComfyUI fp8_scaled).
 
     The checkpoint bundles the language model and the visual tower into one safetensors file, so
@@ -577,7 +603,7 @@ _GGUF_LM_HEAD_KEY = "output.weight"
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.QwenVLEncoder, format=ModelFormat.GGUFQuantized)
-class QwenVLEncoderGGUFLoader(ModelLoader):
+class QwenVLEncoderGGUFLoader(_QwenVLEncoderTokenizerSizing, ModelLoader):
     """Loads a llama.cpp GGUF of the Qwen2.5-VL-7B language model as a text-only Qwen-Image encoder.
 
     Built as the same `Qwen2_5_VLForConditionalGeneration` the checkpoint loader builds, from the vendored config,
@@ -585,15 +611,6 @@ class QwenVLEncoderGGUFLoader(ModelLoader):
     a separate mmproj file) and the LM head is never read. Linear weights stay packed and dequantize per forward;
     what a module reads outside a matmul, and what the file stores unquantized, is unpacked at load.
     """
-
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
-        # The tokenizer is vendored, not read from the file; sized at the file, it would evict cached models for room
-        # it never uses.
-        if submodel_type is SubModelType.Tokenizer:
-            return 0
-        return super().get_size_fs(config, model_path, submodel_type)
 
     def _load_model(
         self,

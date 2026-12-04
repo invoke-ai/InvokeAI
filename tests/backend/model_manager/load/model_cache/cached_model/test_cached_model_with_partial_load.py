@@ -870,6 +870,19 @@ def test_partial_load_budgets_shared_non_persistent_buffers_before_optional_weig
     assert model[0].weight.is_meta
 
 
+def test_full_load_budget_includes_shared_non_persistent_buffers():
+    model = torch.nn.Sequential(torch.nn.Linear(4, 4, bias=False))
+    apply_custom_layers_to_model(model)
+    scale = torch.ones(16)
+    model.register_buffer("scale", scale, persistent=False)
+    model[0].register_buffer("scale", scale, persistent=False)
+    cached_model = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=False)
+
+    assert cached_model.full_load_to_vram() == cached_model.total_bytes()
+    assert model[0].weight.is_meta
+    assert model.scale.is_meta and model[0].scale is model.scale
+
+
 def test_eviction_counts_only_buffer_storage_beyond_live_weights_and_their_shadows():
     backing = torch.zeros(16)
     model = torch.nn.Module()

@@ -620,9 +620,8 @@ class TestQuantizedEncoderLoad:
         context.logger.warning.assert_not_called()
         assert "refusing to read the checkpoint" in str(excinfo.value.__cause__)
 
-    def test_integrated_cuda_rechecks_admission_after_checkpoint_read(self, tmp_path: Path):
-        """A cold load can consume shared memory while this checkpoint is read; construction must recheck before
-        taking the model-load writer, avoiding an admission/model-lock inversion."""
+    def test_integrated_cuda_rechecks_admission_under_construction_lock(self, tmp_path: Path):
+        """The final admission check must run under the construction writer after the checkpoint read."""
         events: list[str] = []
         lock_modes: list[str] = []
         context, _ = self._make_context(tmp_path, events)
@@ -634,7 +633,7 @@ class TestQuantizedEncoderLoad:
             calls += 1
             events.append("make_room")
             lock_modes.append("read" if _read_lock_held() else "write" if _write_lock_held() else "none")
-            return _needed if calls < 3 else 0
+            return _needed if calls == 1 else 0
 
         context.models.make_room_in_vram.side_effect = make_room
         context.models.make_room_in_vram_with_write_lock.side_effect = make_room
@@ -661,8 +660,8 @@ class TestQuantizedEncoderLoad:
         ):
             self._make_invocation("int8")._load_quantized_encoder(context)
 
-        assert events == ["make_room", "read", "ordinary-cold-load", "make_room", "make_room"]
-        assert lock_modes == ["none", "none", "write"]
+        assert events == ["make_room", "read", "ordinary-cold-load", "make_room"]
+        assert lock_modes == ["none", "write"]
         from_pretrained.assert_not_called()
         assert "refusing construction" in str(excinfo.value.__cause__)
 
@@ -759,15 +758,15 @@ class TestQuantizedEncoderLoad:
                 assert errors and isinstance(errors[0], torch.OutOfMemoryError)
                 assert offload_result == [0]
                 assert offload_calls == 3
-                assert offload_lock_modes == ["read", "read", "read"]
+                assert offload_lock_modes == ["read", "read", "other"]
                 from_pretrained.assert_not_called()
                 assert "refusing construction" in str(errors[0].__cause__)
         finally:
             release_checkpoint.set()
             cache.shutdown()
 
-    def test_integrated_cuda_rechecks_shared_memory_under_the_construction_lock(self, tmp_path: Path):
-        """A cold load may consume shared memory after Qwen's read-lock check and before construction."""
+    def test_integrated_cuda_rechecks_shared_memory_after_checkpoint_read(self, tmp_path: Path):
+        """A cold load can consume shared memory during the checkpoint read; the final check must see it."""
         model_root = tmp_path / "qwen-vl"
         _write_sharded_checkpoint(model_root / "text_encoder", total_size=self.TOTAL_SIZE)
         needed = int(self.TOTAL_SIZE * 0.6)
@@ -786,10 +785,8 @@ class TestQuantizedEncoderLoad:
             util=SimpleNamespace(signal_progress=MagicMock()),
             logger=MagicMock(),
         )
-        postcheck_done = threading.Event()
         writer_reduced = threading.Event()
         available = needed
-        make_room_calls = 0
         errors: list[BaseException] = []
 
         def physical_available(_working_mem_bytes=None) -> int:
@@ -798,23 +795,26 @@ class TestQuantizedEncoderLoad:
         def offload_unlocked(_needed: int, **_kwargs) -> int:
             return 0
 
-        real_make_room = models.make_room_in_vram
-
-        def make_room(needed_bytes: int) -> int:
-            nonlocal make_room_calls
-            result = real_make_room(needed_bytes)
-            make_room_calls += 1
-            if make_room_calls == 2:
-                postcheck_done.set()
-                assert writer_reduced.wait(timeout=5), "cold load did not consume shared memory"
-            return result
-
         def ordinary_cold_load() -> None:
             nonlocal available
-            assert postcheck_done.wait(timeout=5), "Qwen did not finish its post-read check"
             with MODEL_LOAD_LOCK.write_lock():
                 available = 0
                 writer_reduced.set()
+
+        def read_checkpoint(_path: Path) -> dict[str, torch.Tensor]:
+            writer = threading.Thread(target=ordinary_cold_load)
+            writer.start()
+            writer.join(timeout=5)
+            assert not writer.is_alive(), "cold load was blocked during the checkpoint read"
+            assert writer_reduced.is_set()
+            return {}
+
+        room_lock_modes: list[str] = []
+        real_write_locked_room = models.make_room_in_vram_with_write_lock
+
+        def make_room_with_write_lock(needed_bytes: int) -> int:
+            room_lock_modes.append("write" if _write_lock_held() else "unlocked")
+            return real_write_locked_room(needed_bytes)
 
         def run_load() -> None:
             try:
@@ -824,7 +824,7 @@ class TestQuantizedEncoderLoad:
 
         try:
             with (
-                patch.object(models, "make_room_in_vram", side_effect=make_room),
+                patch.object(models, "make_room_in_vram_with_write_lock", side_effect=make_room_with_write_lock),
                 patch.object(models, "get_config", return_value=SimpleNamespace()),
                 patch.object(models, "get_absolute_path", return_value=model_root),
                 patch.object(cache, "_get_physical_vram_available", side_effect=physical_available),
@@ -834,7 +834,7 @@ class TestQuantizedEncoderLoad:
                     "invokeai.backend.model_manager.load.model_cache.model_cache.device_is_integrated_cuda",
                     return_value=True,
                 ),
-                patch.object(qwen_image_text_encoder_module, "_read_checkpoint", return_value={}),
+                patch.object(qwen_image_text_encoder_module, "_read_checkpoint", side_effect=read_checkpoint),
                 patch.object(Qwen2_5_VLForConditionalGeneration, "from_pretrained") as from_pretrained,
                 patch.object(TorchDevice, "choose_torch_device", return_value=torch.device("cuda:0")),
             ):
@@ -847,6 +847,7 @@ class TestQuantizedEncoderLoad:
 
                 assert not writer.is_alive() and not loader.is_alive(), "Qwen/cold-load paths deadlocked"
                 assert errors and isinstance(errors[0], torch.OutOfMemoryError)
+                assert room_lock_modes == ["write"]
                 from_pretrained.assert_not_called()
                 assert "refusing construction" in str(errors[0].__cause__)
         finally:

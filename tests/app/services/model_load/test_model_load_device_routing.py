@@ -144,8 +144,9 @@ def test_path_load_uses_integrated_cuda_host_admission_only(
 
     try:
         if refuses:
-            with pytest.raises(MemoryError, match="host memory") as exc_info:
+            with pytest.raises(torch.OutOfMemoryError, match="host memory") as exc_info:
                 service.load_model_from_path(checkpoint, loader=loader)
+            assert type(exc_info.value) is torch.OutOfMemoryError
             # The refusal must name what was refused: the path-load has no model record, only the file.
             assert f"for model '{checkpoint.name}'" in str(exc_info.value)
             assert make_room_calls == [(0, checkpoint.stat().st_size)]

@@ -285,3 +285,21 @@ def test_tokenizer_makes_no_ram_reservation(written, make_loader, bfloat16_host,
     with loader.load_model(_config(path), SubModelType.Tokenizer).model_in_ram() as tokenizer:
         assert tokenizer("a").input_ids == [PIECE_IDS["▁a"], EOS_ID]
     reserve.assert_called_once_with(0, host_bytes_needed=0)
+
+
+def test_gguf_tokenizer_host_peak_is_reserved_before_construction(written, make_loader, monkeypatch) -> None:
+    path, _ = written
+    loader = make_loader("cuda:0")
+    required_host_bytes = 1536 * 1024**2
+    refusal = Mock(ram_headroom_satisfied=False)
+    reserve = Mock(return_value=refusal)
+    monkeypatch.setattr(loader.ram_cache, "host_admission_applies", lambda: True)
+    monkeypatch.setattr(loader.ram_cache, "make_room", reserve)
+    construct = Mock(side_effect=AssertionError("tokenizer construction must wait for host admission"))
+    monkeypatch.setattr(loader, "_load_model", construct)
+
+    with pytest.raises(torch.OutOfMemoryError, match="tokenizer.*Insufficient host memory"):
+        loader.load_model(_config(path), SubModelType.Tokenizer)
+
+    reserve.assert_called_once_with(0, host_bytes_needed=required_host_bytes)
+    construct.assert_not_called()

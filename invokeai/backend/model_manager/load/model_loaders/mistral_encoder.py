@@ -21,7 +21,6 @@ tokenizer from ``black-forest-labs/FLUX.2-dev`` via HuggingFace.
 
 import re
 from collections.abc import Mapping
-from functools import lru_cache
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -748,27 +747,8 @@ def _extract_tekken_bytes(model_path: Path) -> Optional[bytes]:
     return None
 
 
-@lru_cache(maxsize=32)
-def _gguf_embedded_tekken_size(path_str: str, st_size: int, st_mtime_ns: int) -> int:
-    """Parse one GGUF's embedded Tekken byte count once.
-
-    Cache sizing and host admission both ask for this figure on the same file during one cold
-    load, and the full ``GGUFReader`` metadata parse dominates; the stat triple keys the memo so
-    a replaced or rewritten file is re-parsed. Bounded, and exceptions are not cached (the
-    caller's ``except`` keeps its swallow semantics).
-    """
-    import gguf
-
-    for tensor in gguf.GGUFReader(path_str).tensors:
-        if tensor.name == "tekken_model":
-            # Embedded GGUF variants store one value per original tokenizer byte; the loader
-            # converts the payload to one byte per element regardless of its source dtype.
-            return int(tensor.n_elements)
-    return 0
-
-
 def _embedded_tekken_size(model_path: Path) -> int:
-    """Return the decoded Tekken byte count from container metadata without reading tensor payloads."""
+    """Return the decoded Tekken byte count from safetensors metadata."""
     suffix = model_path.suffix.lower()
     try:
         if suffix == ".safetensors":
@@ -784,9 +764,6 @@ def _embedded_tekken_size(model_path: Path) -> int:
                 for dimension in tensor.get_shape():
                     size *= dimension
                 return size
-        if suffix == ".gguf":
-            stat = model_path.stat()
-            return _gguf_embedded_tekken_size(str(model_path), stat.st_size, stat.st_mtime_ns)
     except Exception:
         return 0
     return 0
@@ -809,8 +786,10 @@ def _has_hf_tokenizer_vocabulary(tokenizer_dir: Path) -> bool:
 
 
 def _mistral_tokenizer_size(model_path: Path) -> int:
-    """Size only the tokenizer asset selected by the loader's local probes."""
+    """Estimate the cache footprint of the tokenizer selected by the loader's local probes."""
     if model_path.is_file():
+        if model_path.suffix.lower() == ".gguf":
+            return _TEKKEN_RUNTIME_MEMORY_BYTES
         return _embedded_tekken_size(model_path)
     tokenizer_dir = model_path / "tokenizer"
     if tokenizer_dir.is_dir():
@@ -834,18 +813,21 @@ def _mistral_tokenizer_size(model_path: Path) -> int:
 def _mistral_tokenizer_host_bytes_needed(model_path: Path) -> int:
     """Cold peak for the selected tokenizer: Tekken parsing is the dominant allocation."""
     if model_path.is_file():
+        if model_path.suffix.lower() == ".gguf":
+            # GGUFReader parses large metadata before make_room can check host headroom.
+            return _TEKKEN_RUNTIME_MEMORY_BYTES
         embedded_size = _embedded_tekken_size(model_path)
         if embedded_size:
             return embedded_size * TOKENIZER_EMBEDDED_RUNTIME_MULTIPLIER
         # A single-file checkpoint without Tekken falls through to the canonical HF tokenizer. It
         # still parses that tokenizer before returning, even though the checkpoint owns no vocab.
-        return _TEKKEN_PARSE_HEADROOM_BYTES
+        return _TEKKEN_RUNTIME_MEMORY_BYTES
     tokenizer_dir = model_path / "tokenizer"
     if tokenizer_dir.is_dir() and (tokenizer_dir / _TEKKEN_FILENAME).is_file():
-        return max((tokenizer_dir / _TEKKEN_FILENAME).stat().st_size, _TEKKEN_PARSE_HEADROOM_BYTES)
+        return max((tokenizer_dir / _TEKKEN_FILENAME).stat().st_size, _TEKKEN_RUNTIME_MEMORY_BYTES)
     root_tekken = model_path / _TEKKEN_FILENAME
     if root_tekken.is_file():
-        return max(root_tekken.stat().st_size, _TEKKEN_PARSE_HEADROOM_BYTES)
+        return max(root_tekken.stat().st_size, _TEKKEN_RUNTIME_MEMORY_BYTES)
     if tokenizer_dir.is_dir() and _has_hf_tokenizer_vocabulary(tokenizer_dir):
         return calc_tokenizer_size_by_fs(tokenizer_dir, include_runtime_overhead=True)
     for checkpoint in sorted((model_path / "text_encoder").glob("*.safetensors")):
@@ -858,7 +840,7 @@ def _mistral_tokenizer_host_bytes_needed(model_path: Path) -> int:
     # With no local vocabulary, the wrapper probes metadata at the root and then parses the
     # canonical HF tokenizer. The directory scan alone can be zero (or count only metadata), so
     # retain a cold parse allowance for that fallback.
-    return max(local_tokenizer_bytes, _TEKKEN_PARSE_HEADROOM_BYTES)
+    return max(local_tokenizer_bytes, _TEKKEN_RUNTIME_MEMORY_BYTES)
 
 
 def _try_load_embedded_tekken(model_path: Path, logger: Any, *, flux2_template: bool) -> Optional[AnyModel]:
@@ -922,7 +904,7 @@ def _try_load_embedded_tekken(model_path: Path, logger: Any, *, flux2_template: 
 # BFL-style standalone-encoder layouts these loaders accept.
 _TEKKEN_FILENAME = "tekken.json"
 # Real 14.1-18.4 MiB Tekken files peaked at 105.0-105.8 MiB while parsing; leave margin.
-_TEKKEN_PARSE_HEADROOM_BYTES = 108 * 2**20
+_TEKKEN_RUNTIME_MEMORY_BYTES = 108 * 2**20
 
 
 def _tekken_adapter_from_file(tekken_path: Path, description: str, logger: Any) -> Optional[AnyModel]:

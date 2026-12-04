@@ -620,8 +620,7 @@ def test_an_unwant_of_an_already_reclaimable_storage_counts_its_bytes_once(fake_
 
 
 def test_a_dedicated_cuda_holder_never_samples_host_memory(fake_streaming, monkeypatch: pytest.MonkeyPatch):
-    """Dedicated GPUs have their own VRAM; a streaming registration only pages-lock RAM that already exists, so
-    live host headroom decides nothing there. Main sampled nothing on them: the pin decision must not depend on it."""
+    """Dedicated CUDA devices have a separate VRAM pool, so their pin admission does not sample shared RAM."""
     registry, _ = fake_streaming
     monkeypatch.setattr(weight_streaming, "device_is_integrated_cuda", lambda _device: False)
     samples = 0

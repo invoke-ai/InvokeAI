@@ -1,4 +1,46 @@
+import sys
+from types import SimpleNamespace
+from typing import Callable
+
 import pytest
+import torch
+
+
+def patch_integrated_cuda(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    platform: str = "linux",
+    cache=None,
+    host_available: int | Callable[[], int] | None = None,
+    cuda_free_bytes: int = 7 * 1024**3,
+    cuda_total_bytes: int = 8 * 1024**3,
+    device_total_bytes: int = 8 * 1024**3,
+) -> None:
+    """Apply the same driver-less integrated-CUDA environment to model-manager tests."""
+    from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+    from invokeai.backend.util import devices as devices_module
+    from invokeai.backend.util.devices import TorchDevice
+
+    simulated_sys = SimpleNamespace(platform=platform, maxsize=sys.maxsize)
+    monkeypatch.setattr(devices_module, "sys", simulated_sys)
+    monkeypatch.setattr(model_cache_module, "sys", simulated_sys)
+    monkeypatch.setattr(devices_module, "_host_memory_available", lambda: model_cache_module._host_memory_available())
+    monkeypatch.setattr(devices_module, "device_is_integrated", lambda _device: True)
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(
+        torch.cuda, "get_device_properties", lambda _device: SimpleNamespace(total_memory=device_total_bytes)
+    )
+    monkeypatch.setattr(
+        TorchDevice,
+        "cuda_mem_get_info",
+        classmethod(lambda cls, device: (cuda_free_bytes, cuda_total_bytes)),
+    )
+    if host_available is not None:
+        sampler = host_available if callable(host_available) else lambda: host_available
+        monkeypatch.setattr(model_cache_module, "_host_memory_available", sampler)
+    if cache is not None:
+        monkeypatch.setattr(cache, "_execution_device", torch.device("cuda:0"))
 
 
 @pytest.fixture

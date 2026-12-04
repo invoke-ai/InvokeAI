@@ -72,6 +72,16 @@ def _load_local_state_dict(folder: Path, basename: str) -> dict[str, torch.Tenso
     return load_file(folder / f"{basename}.safetensors")
 
 
+def _fp8_dense_cast_bytes(sd: dict[str, torch.Tensor], compute_dtype: torch.dtype) -> int:
+    return sum(
+        tensor.nelement() * (torch.float32.itemsize if key.endswith(".weight_scale") else compute_dtype.itemsize)
+        for key, tensor in sd.items()
+        if tensor.is_floating_point()
+        and tensor.dtype != torch.float8_e4m3fn
+        and tensor.dtype != (torch.float32 if key.endswith(".weight_scale") else compute_dtype)
+    )
+
+
 def _verify_encoder_fully_materialized(model: torch.nn.Module, *, context: str) -> None:
     """Fail if any parameter is still on the meta device after loading the text encoder.
 
@@ -178,7 +188,8 @@ class Ideogram4DiffusersModel(ModelLoader):
 
         if is_bnb4bit_state_dict(sd):
             reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
-            require_ram_headroom(self._ram_cache.make_room(reserved_bytes, host_bytes_needed=0), reserved_bytes)
+            # These NF4 tensors are already packed; assign=True does not create another host copy.
+            self._ram_cache.make_room(reserved_bytes, host_bytes_needed=0)
             # Here rather than at the top: bitsandbytes is not installed on macOS, and importing it
             # up front failed every load through this method there, fp8 and unquantized included.
             from invokeai.backend.quantization.bnb_nf4 import quantize_model_nf4
@@ -194,14 +205,7 @@ class Ideogram4DiffusersModel(ModelLoader):
 
         if is_fp8_state_dict(sd):
             reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
-            additional_bytes = sum(
-                tensor.nelement()
-                * (torch.float32.itemsize if key.endswith(".weight_scale") else compute_dtype.itemsize)
-                for key, tensor in sd.items()
-                if tensor.is_floating_point()
-                and tensor.dtype != torch.float8_e4m3fn
-                and tensor.dtype != (torch.float32 if key.endswith(".weight_scale") else compute_dtype)
-            )
+            additional_bytes = _fp8_dense_cast_bytes(sd, compute_dtype)
             raw_fp8_tensors = {
                 key: tensor
                 for key, tensor in sd.items()
@@ -284,16 +288,10 @@ class Ideogram4DiffusersModel(ModelLoader):
         reserved_bytes = sum(t.nelement() * t.element_size() for t in sd.values())
         is_bnb_nf4 = "quantization_config" in raw_cfg and bool(raw_cfg["quantization_config"].get("load_in_4bit"))
         if is_bnb_nf4:
-            require_ram_headroom(self._ram_cache.make_room(reserved_bytes, host_bytes_needed=0), reserved_bytes)
+            # These NF4 tensors are already packed; assign=True does not create another host copy.
+            self._ram_cache.make_room(reserved_bytes, host_bytes_needed=0)
         elif keeps_fp8:
-            additional_bytes = sum(
-                tensor.nelement()
-                * (torch.float32.itemsize if key.endswith(".weight_scale") else compute_dtype.itemsize)
-                for key, tensor in sd.items()
-                if tensor.is_floating_point()
-                and tensor.dtype != torch.float8_e4m3fn
-                and tensor.dtype != (torch.float32 if key.endswith(".weight_scale") else compute_dtype)
-            )
+            additional_bytes = _fp8_dense_cast_bytes(sd, compute_dtype)
             require_ram_headroom(
                 self._ram_cache.make_room(reserved_bytes, host_bytes_needed=additional_bytes), additional_bytes
             )

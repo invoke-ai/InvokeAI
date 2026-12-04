@@ -2,7 +2,6 @@
 
 import copy
 import itertools
-import math
 import re
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -15,7 +14,6 @@ import torch
 from invokeai.app.services.config import InvokeAIAppConfig
 from invokeai.backend.model_manager.configs.base import Diffusers_Config_Base
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
-from invokeai.backend.model_manager.configs.main import Main_Checkpoint_FLUX_Config
 from invokeai.backend.model_manager.load.fp8_capability import fp8_storage_verdict
 from invokeai.backend.model_manager.load.load_base import LoadedModel, ModelLoaderBase, StaleModelConfigError
 from invokeai.backend.model_manager.load.memory_snapshot import GB, MemorySnapshot
@@ -27,17 +25,14 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import (
     get_model_cache_key,
 )
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsPin
-from invokeai.backend.model_manager.load.model_util import calc_model_size_by_fs, calc_tokenizer_size_by_fs
+from invokeai.backend.model_manager.load.model_util import calc_model_size_by_fs
 from invokeai.backend.model_manager.load.optimizations import skip_torch_weight_init
-from invokeai.backend.model_manager.model_on_disk import read_safetensors_header, safetensors_payload_bytes
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
-    ModelFormat,
-    ModelType,
     SubModelType,
 )
 from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
-from invokeai.backend.quantization.fp8_scaled import count_fp8_weights, is_scale_metadata_key, should_keep_fp8_weights
+from invokeai.backend.quantization.fp8_scaled import count_fp8_weights, should_keep_fp8_weights
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.fp8 import FP8_COMPUTE_DTYPE_ATTR, FP8_STORAGE_DTYPES, set_fp8_compute_dtype
 from invokeai.backend.util.ram import require_ram_headroom
@@ -581,14 +576,22 @@ class ModelLoader(ModelLoaderBase):
                 # make_room() sizes host admission by the model itself when the loader-specific peak
                 # is unknown; pass the effective figure so the refusal message reports the same size.
                 host_need = size_fs if host_bytes_needed is None else host_bytes_needed
-                require_ram_headroom(
-                    self._ram_cache.make_room(size_fs, host_bytes_needed=host_need),
-                    host_need,
-                    name=f"{config.name} ({submodel_type.value})" if submodel_type is not None else config.name,
-                )
-                ram_after_room = MemorySnapshot.capture().process_ram if log_mem else 0
-                with skip_torch_weight_init():
-                    loaded_model = put_in_eval_mode(self._load_model(config, submodel_type))
+                load_name = f"{config.name} ({submodel_type.value})" if submodel_type is not None else config.name
+                try:
+                    require_ram_headroom(
+                        self._ram_cache.make_room(size_fs, host_bytes_needed=host_need),
+                        host_need,
+                        name=load_name,
+                    )
+                    ram_after_room = MemorySnapshot.capture().process_ram if log_mem else 0
+                    with skip_torch_weight_init():
+                        loaded_model = put_in_eval_mode(self._load_model(config, submodel_type))
+                except torch.OutOfMemoryError as e:
+                    if type(e) is torch.OutOfMemoryError:
+                        raise
+                    raise torch.OutOfMemoryError(f"Loading model '{load_name}' failed: {e}") from e
+                except MemoryError as e:
+                    raise torch.OutOfMemoryError(f"Loading model '{load_name}' failed: {e}") from e
                 if log_mem:
                     ram_peak = MemorySnapshot.capture().process_ram
                     self._logger.info(
@@ -632,28 +635,6 @@ class ModelLoader(ModelLoaderBase):
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:
         """Get the size of the model on disk."""
-        if submodel_type is SubModelType.Transformer and isinstance(config, Main_Checkpoint_FLUX_Config):
-            # FLUX.1 bundles can carry VAE and text-encoder tensors beside the transformer. The loader's selector
-            # reads only the transformer payload, so admit only those bytes before constructing the model.
-            if model_path.is_file() and model_path.suffix == ".safetensors":
-                header = read_safetensors_header(model_path)
-                from invokeai.backend.model_manager.load.model_loaders.flux import (
-                    _FLUX_BUNDLE_MARKER_KEY,
-                    _transformer_of_flux_bundle,
-                )
-
-                selected = _transformer_of_flux_bundle(header)
-                if _FLUX_BUNDLE_MARKER_KEY in header:
-                    return safetensors_payload_bytes(model_path, selected)
-        # Single-file Qwen2.5-VL checkpoints and GGUFs use InvokeAI's vendored tokenizer. The
-        # tokenizer request never reads the model file itself, so charging it here can refuse a
-        # prompt-only load despite the tokenizer having no model-file-sized allocation.
-        if (
-            submodel_type == SubModelType.Tokenizer
-            and getattr(config, "type", None) == ModelType.QwenVLEncoder
-            and getattr(config, "format", None) in (ModelFormat.Checkpoint, ModelFormat.GGUFQuantized)
-        ):
-            return 0
         # Size the folder the model will actually be loaded from. This has to track
         # `resolve_submodel_path`, or a pipeline whose index calls its CLIP encoder `clip_encoder`
         # gets sized at the non-existent `text_encoder/` — 0 bytes — and `make_room()` reserves
@@ -680,39 +661,7 @@ class ModelLoader(ModelLoaderBase):
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int | None:
         """Total cold-load host peak for work done before a loader can make its normal reservation."""
-        if (
-            submodel_type is SubModelType.Tokenizer
-            and getattr(config, "type", None) == ModelType.QwenVLEncoder
-            and getattr(config, "format", None) in (ModelFormat.Checkpoint, ModelFormat.GGUFQuantized)
-        ):
-            from invokeai.backend.qwen2_5_vl.qwen2_5_vl_assets import (
-                _TOKENIZER_DIR,
-                load_bundled_qwen2_5_vl_tokenizer,
-            )
-
-            if load_bundled_qwen2_5_vl_tokenizer.cache_info().currsize:
-                return 0
-            return calc_tokenizer_size_by_fs(_TOKENIZER_DIR, include_runtime_overhead=True)
-        if submodel_type is not SubModelType.Transformer or not isinstance(config, Main_Checkpoint_FLUX_Config):
-            return None
-        if not model_path.is_file() or model_path.suffix != ".safetensors":
-            return None
-        header = read_safetensors_header(model_path)
-        from invokeai.backend.model_manager.load.model_loaders.flux import (
-            _FLUX_BUNDLE_MARKER_KEY,
-            _transformer_of_flux_bundle,
-        )
-
-        selected = _transformer_of_flux_bundle(header)
-        if _FLUX_BUNDLE_MARKER_KEY not in header:
-            return None
-        selected_source_bytes = safetensors_payload_bytes(model_path, selected)
-        converted_scale_bytes = sum(
-            math.prod(entry["shape"]) * torch.bfloat16.itemsize
-            for key, entry in selected.items()
-            if key.endswith("scale") and not is_scale_metadata_key(key) and entry.get("dtype") != "BF16"
-        )
-        return selected_source_bytes + converted_scale_bytes
+        return None
 
     @staticmethod
     def _fp8_storage_asked_for(config: AnyModelConfig, submodel_type: Optional[SubModelType]) -> bool:

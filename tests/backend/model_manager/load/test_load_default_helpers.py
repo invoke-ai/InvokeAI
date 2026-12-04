@@ -174,6 +174,22 @@ class TestGetSizeFs:
         loader._torch_device = torch.device("cpu")
         return loader
 
+    def _flux_loader(self):
+        from invokeai.backend.model_manager.load.model_loaders.flux import FluxCheckpointModel
+
+        return object.__new__(FluxCheckpointModel)
+
+    def _qwen_loader(self, model_format: ModelFormat):
+        from invokeai.backend.model_manager.load.model_loaders.qwen_image import (
+            QwenVLEncoderCheckpointLoader,
+            QwenVLEncoderGGUFLoader,
+        )
+
+        loader_cls = (
+            QwenVLEncoderCheckpointLoader if model_format is ModelFormat.Checkpoint else QwenVLEncoderGGUFLoader
+        )
+        return object.__new__(loader_cls)
+
     def _component(self, root: Path, name: str, size: int) -> Path:
         folder = root / name
         folder.mkdir(parents=True)
@@ -208,7 +224,10 @@ class TestGetSizeFs:
 
         assert self._loader().get_size_fs(config, tmp_path, SubModelType.TextEncoder) == 0
 
-    def test_qwen_vl_checkpoint_tokenizer_does_not_size_the_checkpoint(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("model_format", [ModelFormat.Checkpoint, ModelFormat.GGUFQuantized])
+    def test_qwen_vl_single_file_tokenizer_does_not_size_the_checkpoint(
+        self, tmp_path: Path, model_format: ModelFormat
+    ) -> None:
         """The checkpoint is unrelated to the vendored tokenizer loaded for this component."""
         checkpoint = tmp_path / "qwen_vl.safetensors"
         checkpoint.write_bytes(b"\x00" * 8192)
@@ -216,11 +235,13 @@ class TestGetSizeFs:
             path=str(checkpoint),
             repo_variant=None,
             type=ModelType.QwenVLEncoder,
-            format=ModelFormat.Checkpoint,
+            format=model_format,
         )
+        loader = self._qwen_loader(model_format)
 
-        assert self._loader().get_size_fs(config, checkpoint, SubModelType.Tokenizer) == 0
-        assert self._loader().get_size_fs(config, checkpoint, SubModelType.TextEncoder) == checkpoint.stat().st_size
+        assert loader.get_size_fs(config, checkpoint, SubModelType.Tokenizer) == 0
+        assert loader.get_size_fs(config, checkpoint, SubModelType.TextEncoder) == checkpoint.stat().st_size
+        assert self._loader().get_size_fs(config, checkpoint, SubModelType.Tokenizer) == checkpoint.stat().st_size
 
     @pytest.mark.parametrize("model_format", [ModelFormat.Checkpoint, ModelFormat.GGUFQuantized])
     def test_qwen_vl_single_file_admits_cold_vendored_tokenizer_parse_then_skips_warm_parse(
@@ -237,7 +258,7 @@ class TestGetSizeFs:
             type=ModelType.QwenVLEncoder,
             format=model_format,
         )
-        loader = self._loader()
+        loader = self._qwen_loader(model_format)
         cold_parse_bytes = calc_tokenizer_size_by_fs(qwen2_5_vl_assets._TOKENIZER_DIR, include_runtime_overhead=True)
         monkeypatch.setattr(
             qwen2_5_vl_assets.load_bundled_qwen2_5_vl_tokenizer, "cache_info", lambda: SimpleNamespace(currsize=0)
@@ -269,7 +290,7 @@ class TestGetSizeFs:
             path=str(checkpoint), variant=FluxVariantType.Dev, repo_variant=None, name="bundle"
         )
 
-        selected = self._loader().get_size_fs(config, checkpoint, SubModelType.Transformer)
+        selected = self._flux_loader().get_size_fs(config, checkpoint, SubModelType.Transformer)
 
         assert selected == (4 + 32) * torch.float32.itemsize
 
@@ -290,7 +311,7 @@ class TestGetSizeFs:
         )
 
         selected_source_bytes = (4 + 32) * torch.float32.itemsize
-        assert self._loader()._get_host_bytes_needed(config, checkpoint, SubModelType.Transformer) == (
+        assert self._flux_loader()._get_host_bytes_needed(config, checkpoint, SubModelType.Transformer) == (
             selected_source_bytes + (4 + 32) * 2
         )
 
@@ -301,7 +322,7 @@ class TestGetSizeFs:
             path=str(checkpoint), variant=FluxVariantType.Dev, repo_variant=None
         )
 
-        assert self._loader()._get_host_bytes_needed(config, checkpoint, SubModelType.Transformer) is None
+        assert self._flux_loader()._get_host_bytes_needed(config, checkpoint, SubModelType.Transformer) is None
 
     def test_flux_bundle_marker_counts_scale_conversion_even_when_all_keys_are_selected(self, tmp_path: Path) -> None:
         checkpoint = tmp_path / "flux-bundle.safetensors"
@@ -318,7 +339,7 @@ class TestGetSizeFs:
         )
 
         selected_source_bytes = (4 + 8) * torch.float32.itemsize
-        assert self._loader()._get_host_bytes_needed(config, checkpoint, SubModelType.Transformer) == (
+        assert self._flux_loader()._get_host_bytes_needed(config, checkpoint, SubModelType.Transformer) == (
             selected_source_bytes + (4 + 8) * torch.bfloat16.itemsize
         )
 
@@ -339,7 +360,7 @@ class TestGetSizeFs:
         config = Main_Checkpoint_FLUX_Config.model_construct(
             path=str(checkpoint), variant=FluxVariantType.Dev, repo_variant=None, name="bundle"
         )
-        loader = self._loader()
+        loader = self._flux_loader()
         loader._ram_cache = MagicMock()
         loader._ram_cache.shared_cpu_weights = None
         loader._ram_cache.get_with_first_use_claim.side_effect = [IndexError, IndexError, (MagicMock(), None)]
@@ -410,11 +431,21 @@ def test_cpu_path_load_succeeds_when_host_headroom_is_low(tmp_path: Path, monkey
 
 
 @pytest.mark.parametrize(
-    ("model_gib", "refuses", "submodel_type"),
-    [(1, False, None), (3, True, None), (3, True, SubModelType.TextEncoder)],
+    ("model_gib", "refuses", "submodel_type", "loader_memory_error"),
+    [
+        (1, False, None, False),
+        (3, True, None, False),
+        (3, True, SubModelType.TextEncoder, False),
+        (1, True, SubModelType.TextEncoder, True),
+    ],
 )
 def test_generic_integrated_cold_load_uses_model_size_for_host_admission(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model_gib: int, refuses: bool, submodel_type: SubModelType | None
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    model_gib: int,
+    refuses: bool,
+    submodel_type: SubModelType | None,
+    loader_memory_error: bool,
 ) -> None:
     """The model's own size is the host admission request: against 2 GiB of live headroom a 1 GiB
     cold load is admitted and a 3 GiB one refused. A host of 0 would refuse at any size and prove
@@ -463,15 +494,22 @@ def test_generic_integrated_cold_load_uses_model_size_for_host_admission(
 
     claim = None
     try:
+        if loader_memory_error:
+            loader._load_model.side_effect = MemoryError("conversion allocation refused")  # type: ignore[attr-defined]
         if refuses:
-            with pytest.raises(MemoryError, match="host memory") as exc_info:
+            message = "conversion allocation refused" if loader_memory_error else "host memory"
+            with pytest.raises(torch.OutOfMemoryError, match=message) as exc_info:
                 loader._load_and_cache(config, submodel_type)
-            # The user needs to recognize the refused model: the message carries the record's name,
-            # not the hash-like cache key, plus the component being built when one was selected.
+            assert type(exc_info.value) is torch.OutOfMemoryError
+            # The user needs to recognize the refused model and component, including when a loader's
+            # own in-memory allocation fails after the outer admission check passes.
             assert config.name in str(exc_info.value)
             if submodel_type is not None:
                 assert f"{config.name} ({submodel_type.value})" in str(exc_info.value)
-            loader._load_model.assert_not_called()  # type: ignore[attr-defined]
+            if loader_memory_error:
+                loader._load_model.assert_called_once()  # type: ignore[attr-defined]
+            else:
+                loader._load_model.assert_not_called()  # type: ignore[attr-defined]
         else:
             record, claim = loader._load_and_cache(config, submodel_type)
             assert record.cached_model.model is not None

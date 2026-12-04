@@ -118,12 +118,18 @@ def test_a_tie_broken_by_the_move_is_restored(keep_ram_copy: bool):
     assert model.head.weight.data_ptr() == model.embed.weight.data_ptr()
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA to observe both transfer directions")
-def test_tied_full_load_without_ram_copy_moves_one_source_copy_before_module_to(monkeypatch):
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu",
+        pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is not available")),
+    ],
+)
+def test_tied_full_load_without_ram_copy_moves_one_source_copy_before_module_to(monkeypatch, device: str):
     """Moving a no-shadow model deduplicates tied tensors in both directions before normal module moves."""
     model = TiedWeightsModule()
     cached_model = CachedModelOnlyFullLoad(
-        model=model, compute_device=torch.device("cuda"), total_bytes=100, keep_ram_copy=False
+        model=model, compute_device=torch.device(device), total_bytes=100, keep_ram_copy=False
     )
     move_calls = []
     original_move_shared = full_load_module.move_shared

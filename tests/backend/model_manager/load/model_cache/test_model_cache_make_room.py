@@ -14,6 +14,7 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import GB, MB, 
 from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import weight_streaming
 from invokeai.backend.util.devices import EmptyCacheOutcome, TorchDevice
+from tests.backend.model_manager.conftest import patch_integrated_cuda
 from tests.backend.model_manager.load.model_cache.cached_model.utils import DummyModule
 
 CUDA0 = torch.device("cuda", 0)
@@ -33,10 +34,13 @@ def _make_cache() -> ModelCache:
 
 
 def _assume_integrated_cuda(cache: ModelCache, monkeypatch: pytest.MonkeyPatch) -> None:
-    cache._execution_device = CUDA0
-    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
     # These host-admission tests run on CPU CI, including Windows where reserve trims query the CUDA pool.
-    monkeypatch.setattr(TorchDevice, "cuda_mem_get_info", staticmethod(lambda _device: (8 * GB, 16 * GB)))
+    patch_integrated_cuda(
+        monkeypatch,
+        cache=cache,
+        cuda_free_bytes=8 * GB,
+        cuda_total_bytes=16 * GB,
+    )
 
 
 def test_held_record_survives_sibling_admissions_until_it_locks():

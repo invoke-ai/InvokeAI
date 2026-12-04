@@ -8,6 +8,7 @@ from typing import Callable, Iterable, Iterator, Optional, Type
 
 from picklescan.scanner import scan_file_path
 from safetensors.torch import load_file as safetensors_load_file
+from torch import OutOfMemoryError
 from torch import load as torch_load
 
 from invokeai.app.services.config import InvokeAIAppConfig
@@ -452,14 +453,21 @@ class ModelLoadService(ModelLoadServiceBase):
             # would evict idle models that the smaller built model never needed room for (and
             # would still evict when construction then fails), so cap eviction stays in put(),
             # sized by the model that was actually built.
-            if ram_cache.host_admission_applies():
-                path_bytes = (estimate_host_bytes or _estimate_path_size)(model_path)
-                require_ram_headroom(
-                    ram_cache.make_room(0, host_bytes_needed=path_bytes),
-                    path_bytes,
-                    name=model_path.name,
-                )
-            raw_model = loader(model_path)
+            try:
+                if ram_cache.host_admission_applies():
+                    path_bytes = (estimate_host_bytes or _estimate_path_size)(model_path)
+                    require_ram_headroom(
+                        ram_cache.make_room(0, host_bytes_needed=path_bytes),
+                        path_bytes,
+                        name=model_path.name,
+                    )
+                raw_model = loader(model_path)
+            except OutOfMemoryError as e:
+                if type(e) is OutOfMemoryError:
+                    raise
+                raise OutOfMemoryError(f"Loading model '{model_path.name}' failed: {e}") from e
+            except MemoryError as e:
+                raise OutOfMemoryError(f"Loading model '{model_path.name}' failed: {e}") from e
             # The admission claim shields the record until this retrieval's own claim takes over
             # (see ModelCache.put), so nothing can evict the model still held in raw_model here.
             admission_claim = ram_cache.put(key=cache_key, model=raw_model, claim_admission=True)

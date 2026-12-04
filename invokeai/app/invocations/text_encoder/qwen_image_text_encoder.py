@@ -554,18 +554,22 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
         state_dict: dict[str, torch.Tensor] | None = None
         text_encoder: torch.nn.Module | None = None
         patches = ExitStack()
+
+        def require_shared_memory(available: int, refusal: str) -> None:
+            if available < quantized_bytes:
+                raise torch.OutOfMemoryError(
+                    f"Only {max(available, 0) / MB:.0f} MB of shared memory could be made available on {device} "
+                    f"for the {self.quantization}-quantized Qwen2.5-VL encoder (~{quantized_bytes / MB:.0f} MB); "
+                    f"refusing {refusal} while shared memory is below the estimated allocation."
+                )
+
         try:
             # `make_room_in_vram` acquires MODEL_LOAD_LOCK before the cache/admission locks.
             if quantized_bytes > 0 and device.type != "cpu":
                 vram_available = context.models.make_room_in_vram(quantized_bytes)
                 if vram_available < quantized_bytes:
                     if integrated_cuda:
-                        raise torch.OutOfMemoryError(
-                            f"Only {max(vram_available, 0) / MB:.0f} MB of shared memory could be made available "
-                            f"on {device} for the {self.quantization}-quantized Qwen2.5-VL encoder (~"
-                            f"{quantized_bytes / MB:.0f} MB); refusing to read the checkpoint while shared memory "
-                            "is below the estimated allocation."
-                        )
+                        require_shared_memory(vram_available, "to read the checkpoint")
                     context.logger.warning(
                         f"Only {max(vram_available, 0) / MB:.0f} MB of VRAM could be made available on {device} for "
                         f"the {self.quantization}-quantized Qwen2.5-VL encoder (~{quantized_bytes / MB:.0f} MB); "
@@ -575,27 +579,11 @@ class QwenImageTextEncoderInvocation(BaseInvocation):
             model_config = Qwen2_5_VLConfig.from_pretrained(str(encoder_path), local_files_only=True)
             state_dict = _read_checkpoint(encoder_path)
 
-            if integrated_cuda and quantized_bytes > 0:
-                vram_available = context.models.make_room_in_vram(quantized_bytes)
-                if vram_available < quantized_bytes:
-                    raise torch.OutOfMemoryError(
-                        f"Only {max(vram_available, 0) / MB:.0f} MB of shared memory could be made available "
-                        f"on {device} for the {self.quantization}-quantized Qwen2.5-VL encoder (~"
-                        f"{quantized_bytes / MB:.0f} MB); refusing construction while shared memory is below "
-                        "the estimated allocation."
-                    )
-
             with MODEL_LOAD_LOCK.write_lock():
                 with cuda_device_allocation_lock(device):
                     if integrated_cuda and quantized_bytes > 0:
                         vram_available = context.models.make_room_in_vram_with_write_lock(quantized_bytes)
-                        if vram_available < quantized_bytes:
-                            raise torch.OutOfMemoryError(
-                                f"Only {max(vram_available, 0) / MB:.0f} MB of shared memory could be made available "
-                                f"on {device} for the {self.quantization}-quantized Qwen2.5-VL encoder (~"
-                                f"{quantized_bytes / MB:.0f} MB); refusing construction while shared memory is below "
-                                "the estimated allocation."
-                            )
+                        require_shared_memory(vram_available, "construction")
                     text_encoder = HeadlessQwen2_5_VLForConditionalGeneration.from_pretrained(
                         None if state_dict is not None else str(encoder_path),
                         config=model_config,

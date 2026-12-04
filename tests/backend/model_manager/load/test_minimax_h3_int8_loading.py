@@ -133,6 +133,12 @@ def test_pruned_cast_estimator_does_not_retain_source_tensors() -> None:
     assert sys.getrefcount(tensor) == before
 
 
+def test_pruned_cast_estimator_includes_adaln_table() -> None:
+    tensor = torch.zeros(64, dtype=torch.float16)
+
+    assert _pruned_cast_host_bytes({"adaln_t_table": tensor}, True) == tensor.numel() * torch.float32.itemsize
+
+
 def _quantized_module(model: torch.nn.Module) -> torch.nn.Module:
     module: torch.nn.Module = model
     for step in QUANTIZED_MODULE_PATH:

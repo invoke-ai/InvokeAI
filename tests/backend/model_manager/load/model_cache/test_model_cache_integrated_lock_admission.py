@@ -13,7 +13,6 @@ move, with no credit for what the entry's storage class might fund.
 import logging
 import sys
 from contextlib import contextmanager
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -24,7 +23,7 @@ from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_w
     CachedModelWithPartialLoad,
 )
 from invokeai.backend.model_manager.load.model_cache.model_cache import MB, ModelCache
-from invokeai.backend.util.devices import TorchDevice
+from tests.backend.model_manager.conftest import patch_integrated_cuda
 
 
 @pytest.fixture
@@ -36,18 +35,9 @@ def mock_logger():
 
 @contextmanager
 def _integrated_cuda():
-    """The integrated-CUDA classification and device-property stubs, so a driver-less lane runs."""
-    patches = (
-        patch("invokeai.backend.util.devices.device_is_integrated", return_value=True),
-        patch(
-            "invokeai.backend.model_manager.load.model_cache.model_cache.device_is_integrated_cuda",
-            return_value=True,
-        ),
-        patch("torch.version.hip", None),
-        patch.object(torch.cuda, "get_device_properties", return_value=SimpleNamespace(total_memory=8 * 2**30)),
-        patch.object(TorchDevice, "cuda_mem_get_info", classmethod(lambda cls, device: (7 * 2**30, 8 * 2**30))),
-    )
-    with patches[0], patches[1], patches[2], patches[3], patches[4]:
+    """Scope the shared integrated-CUDA patches to the test body."""
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        patch_integrated_cuda(monkeypatch)
         yield
 
 
