@@ -1,7 +1,7 @@
 name: 'docs'
 
 on:
-  # invoke.ai serves the v6 docs from this branch; main deploys v7 to v7.invoke.ai.
+  # v6.invoke.ai serves the v6 docs from this branch; main deploys v7 to invoke.ai.
   push:
     branches:
       - 'v6-bugfixes'

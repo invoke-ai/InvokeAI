@@ -130,7 +130,7 @@ For example, if we wanted to document a new feature called "Instant Bananas", we
   - workflows/
 </FileTree>
 
-The way you organize your added pages dictates how the URL structure is generated for your documentation pages. In this example, the url for the `index.md` page would be `https://invoke.ai/features/instant-bananas/`, and the url for the `requirements.mdx` page would be `https://invoke.ai/features/instant-bananas/requirements/`.
+The way you organize your added pages dictates how the URL structure is generated for your documentation pages. In this example, the url for the `index.md` page would be `https://v6.invoke.ai/features/instant-bananas/`, and the url for the `requirements.mdx` page would be `https://v6.invoke.ai/features/instant-bananas/requirements/`.
 
 If you wish to add a top-level category, then one additional step is required for the category to appear in the sidebar.
 
@@ -247,7 +247,7 @@ Just like with the dev environment, you can build the docs one of two ways:
     And that's it.
 
     :::tip[Deploy Target]
-      The make command here sets the `DEPLOY_TARGET` environment variable to `custom`, so that the final output matches what you'd expect from the final deployment to https://invoke.ai.
+      The make command here sets the `DEPLOY_TARGET` environment variable to `custom`, so that the final output matches what you'd expect from the final deployment to https://v6.invoke.ai.
 
       If you'd rather set a different deploy target, use the manual method.
     :::
