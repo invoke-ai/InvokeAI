@@ -158,4 +158,6 @@ export default defineConfig({
     themeTokens({ themesModule: appThemes, themesPath: appThemesPath }),
   ],
   redirects,
+  // A redirect outranks a page at the same path, and the page would be dropped with only a warning.
+  prerenderConflictBehavior: 'error',
 });

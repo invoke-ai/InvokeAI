@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 
 import { translatedLocales } from '../src/config/locales.mjs';
+import { createRedirects } from '../src/config/redirects.ts';
 
 const deployTarget = process.env.DEPLOY_TARGET ?? 'custom';
 const base = deployTarget === 'ghpages' ? '/InvokeAI' : '';
@@ -161,6 +162,44 @@ for (const file of linkCheckedFiles) {
     if (!isBuilt(target)) {
       errors.push(`${file} links to ${href}, but dist has no ${target.slice(1)}`);
     }
+  }
+}
+
+// Every legacy URL is still a page or a redirect, and every redirect leads to a built page and section. GitHub Pages
+// matches paths case-sensitively, so pages and redirects are compared as strings rather than looked up on the file
+// system, which is case-insensitive on macOS. For the same reason, redirects that differ only in case must share a
+// target, and none may differ from a page only in case: they would overwrite each other in a build there.
+const redirects = Object.entries(createRedirects(base));
+const redirectSources = new Set(redirects.map(([from]) => from));
+const builtPages = new Set(
+  readdirSync(new URL('../dist/', import.meta.url), { recursive: true })
+    .filter((file) => file.endsWith('index.html') && !readDist(file).includes('<meta http-equiv="refresh"'))
+    .map((file) => `/${file.replace(/\/?index\.html$/, '')}`),
+);
+const asPage = (path) => path.replace(/(.)\/$/, '$1');
+
+for (const line of readFileSync(new URL('./legacy-urls.txt', import.meta.url), 'utf8').split('\n')) {
+  if (line && !line.startsWith('#') && !builtPages.has(line) && !redirectSources.has(line)) {
+    errors.push(`legacy URL ${line} is neither a page nor a redirect in src/config/redirects.ts`);
+  }
+}
+
+/** @type {Map<string, string>} */
+const targetsByFoldedSource = new Map();
+for (const [from, to] of redirects) {
+  const folded = from.toLowerCase();
+  if (builtPages.has(folded)) errors.push(`redirect ${from} differs from the page ${folded} only in case`);
+  if ((targetsByFoldedSource.get(folded) ?? to) !== to) {
+    errors.push(`redirect ${from} differs from another redirect only in case, but has another target`);
+  }
+  targetsByFoldedSource.set(folded, to);
+
+  if (/^https?:\/\//.test(to)) continue;
+  const [path, anchor] = to.slice(base.length).split('#');
+  if (!builtPages.has(asPage(path))) {
+    errors.push(`redirect ${from} leads to ${to}, which is not a built page`);
+  } else if (anchor && !readDist(`${asPage(path).slice(1)}/index.html`).includes(` id="${anchor}"`)) {
+    errors.push(`redirect ${from} leads to ${to}, but the page has no #${anchor}`);
   }
 }
 
