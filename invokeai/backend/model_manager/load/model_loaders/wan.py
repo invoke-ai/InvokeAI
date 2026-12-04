@@ -32,6 +32,7 @@ from invokeai.backend.model_manager.configs.wan_t5_encoder import WanT5Encoder_G
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
+from invokeai.backend.model_manager.load.model_util import TOKENIZER_RUNTIME_OVERHEAD_BYTES, calc_tokenizer_size_by_fs
 from invokeai.backend.model_manager.model_on_disk import (
     read_safetensors_header,
     safetensors_meta_state_dict,
@@ -94,6 +95,37 @@ from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_ex
 _WAN_T5_GGUF_TOKENIZER_HOST_BYTES = 1536 * 2**20
 
 
+def _wan_t5_tokenizer_path(model_path: Path) -> Path:
+    """Return the directory selected by the standalone Wan T5 tokenizer loader."""
+    tokenizer_path = model_path / SubModelType.Tokenizer.value
+    if tokenizer_path.exists():
+        return tokenizer_path
+    text_encoder_path = model_path / SubModelType.TextEncoder.value
+    if text_encoder_path.exists():
+        return text_encoder_path
+    return model_path
+
+
+def _wan_t5_tokenizer_size_at(tokenizer_path: Path, *, cold: bool) -> int:
+    """Size a Wan tokenizer's files and cold construction."""
+    tokenizer_json = tokenizer_path / "tokenizer.json"
+    tokenizer_json_gz = tokenizer_path / "tokenizer.json.gz"
+    spiece_model = tokenizer_path / "spiece.model"
+    if tokenizer_json.is_file() or spiece_model.is_file():
+        size = calc_tokenizer_size_by_fs(tokenizer_path)
+        # load_wan_tokenizer() selects tokenizer.json before SentencePiece, then SentencePiece before gzip fallback.
+        if tokenizer_json.is_file() and spiece_model.is_file():
+            size -= spiece_model.stat().st_size
+        if tokenizer_json_gz.is_file():
+            size -= tokenizer_json_gz.stat().st_size
+        if cold:
+            # JSON parsing and the custom SentencePiece path both materialize a tokenizer graph; charge one allowance.
+            size += TOKENIZER_RUNTIME_OVERHEAD_BYTES
+    else:
+        size = calc_tokenizer_size_by_fs(tokenizer_path, include_runtime_overhead=cold)
+    return size
+
+
 @ModelLoaderRegistry.register(base=BaseModelType.Wan, type=ModelType.Main, format=ModelFormat.Diffusers)
 class WanDiffusersModel(GenericDiffusersLoader):
     """Loader for Wan 2.2 diffusers-format models (T2V-A14B and TI2V-5B).
@@ -104,6 +136,20 @@ class WanDiffusersModel(GenericDiffusersLoader):
     """
 
     _fixed_dtype = torch.bfloat16
+
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        if submodel_type is SubModelType.Tokenizer:
+            return _wan_t5_tokenizer_size_at(model_path / SubModelType.Tokenizer.value, cold=False)
+        return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if submodel_type is SubModelType.Tokenizer:
+            return _wan_t5_tokenizer_size_at(model_path / SubModelType.Tokenizer.value, cold=True)
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -798,6 +844,20 @@ class WanT5EncoderLoader(ModelLoader):
        is loaded from the same folder.
     """
 
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        if submodel_type is SubModelType.Tokenizer:
+            return _wan_t5_tokenizer_size_at(_wan_t5_tokenizer_path(model_path), cold=False)
+        return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if submodel_type is SubModelType.Tokenizer:
+            return _wan_t5_tokenizer_size_at(_wan_t5_tokenizer_path(model_path), cold=True)
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+
     def _load_model(
         self,
         config: AnyModelConfig,
@@ -807,8 +867,7 @@ class WanT5EncoderLoader(ModelLoader):
             raise ValueError("A submodel type (Tokenizer or TextEncoder) must be provided.")
 
         root = Path(config.path)
-        nested_text_encoder = root / "text_encoder"
-        nested_tokenizer = root / "tokenizer"
+        nested_text_encoder = root / SubModelType.TextEncoder.value
 
         if submodel_type == SubModelType.TextEncoder:
             from transformers import UMT5EncoderModel
@@ -822,14 +881,7 @@ class WanT5EncoderLoader(ModelLoader):
         if submodel_type == SubModelType.Tokenizer:
             from invokeai.backend.wan.tokenizer import load_wan_tokenizer
 
-            # Prefer a sibling tokenizer/ directory; fall back to the encoder dir
-            # itself, which is normal for "flat" downloads.
-            target = (
-                nested_tokenizer
-                if nested_tokenizer.exists()
-                else (nested_text_encoder if nested_text_encoder.exists() else root)
-            )
-            return load_wan_tokenizer(target)
+            return load_wan_tokenizer(_wan_t5_tokenizer_path(root))
 
         raise ValueError(
             f"Unsupported submodel type for WanT5Encoder: {submodel_type.value if submodel_type else 'None'}"
