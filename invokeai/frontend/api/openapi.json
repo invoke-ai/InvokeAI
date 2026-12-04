@@ -1967,6 +1967,9 @@
                       "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
                     },
                     {
+                      "$ref": "#/components/schemas/SAM3_Diffusers_Config"
+                    },
+                    {
                       "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
                     },
                     {
@@ -2575,6 +2578,9 @@
                       "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
                     },
                     {
+                      "$ref": "#/components/schemas/SAM3_Diffusers_Config"
+                    },
+                    {
                       "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
                     },
                     {
@@ -3181,6 +3187,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SAM3_Diffusers_Config"
                     },
                     {
                       "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
@@ -3833,6 +3842,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SAM3_Diffusers_Config"
                     },
                     {
                       "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
@@ -4512,6 +4524,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SAM3_Diffusers_Config"
                     },
                     {
                       "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
@@ -6066,6 +6081,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SAM3_Diffusers_Config"
                     },
                     {
                       "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
@@ -22297,6 +22315,9 @@
           },
           {
             "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
+          },
+          {
+            "$ref": "#/components/schemas/SAM3_Diffusers_Config"
           },
           {
             "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
@@ -49642,6 +49663,9 @@
                   "$ref": "#/components/schemas/RoundInvocation"
                 },
                 {
+                  "$ref": "#/components/schemas/SAM3SegmentInvocation"
+                },
+                {
                   "$ref": "#/components/schemas/SD3DenoiseInvocation"
                 },
                 {
@@ -60601,6 +60625,9 @@
                 "$ref": "#/components/schemas/RoundInvocation"
               },
               {
+                "$ref": "#/components/schemas/SAM3SegmentInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/SD3DenoiseInvocation"
               },
               {
@@ -62354,6 +62381,9 @@
                 "$ref": "#/components/schemas/RoundInvocation"
               },
               {
+                "$ref": "#/components/schemas/SAM3SegmentInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/SD3DenoiseInvocation"
               },
               {
@@ -63574,6 +63604,9 @@
           "round_float": {
             "$ref": "#/components/schemas/FloatOutput"
           },
+          "sam3_segment": {
+            "$ref": "#/components/schemas/MaskOutput"
+          },
           "save_image": {
             "$ref": "#/components/schemas/ImageOutput"
           },
@@ -64112,6 +64145,7 @@
           "range_of_size",
           "rectangle_mask",
           "round_float",
+          "sam3_segment",
           "save_image",
           "save_image_to_file",
           "scheduler",
@@ -65166,6 +65200,9 @@
               },
               {
                 "$ref": "#/components/schemas/RoundInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/SAM3SegmentInvocation"
               },
               {
                 "$ref": "#/components/schemas/SD3DenoiseInvocation"
@@ -66498,6 +66535,9 @@
               },
               {
                 "$ref": "#/components/schemas/RoundInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/SAM3SegmentInvocation"
               },
               {
                 "$ref": "#/components/schemas/SD3DenoiseInvocation"
@@ -99319,6 +99359,9 @@
                 "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
               },
               {
+                "$ref": "#/components/schemas/SAM3_Diffusers_Config"
+              },
+              {
                 "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
               },
               {
@@ -100173,6 +100216,9 @@
                     "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
                   },
                   {
+                    "$ref": "#/components/schemas/SAM3_Diffusers_Config"
+                  },
+                  {
                     "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
                   },
                   {
@@ -100957,6 +101003,9 @@
                 "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
               },
               {
+                "$ref": "#/components/schemas/SAM3_Diffusers_Config"
+              },
+              {
                 "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
               },
               {
@@ -101550,6 +101599,9 @@
               },
               {
                 "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
+              },
+              {
+                "$ref": "#/components/schemas/SAM3_Diffusers_Config"
               },
               {
                 "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
@@ -102189,6 +102241,7 @@
           "pid_decoder",
           "ltx2_duration_head",
           "tiny_autoencoder",
+          "sam3",
           "unknown"
         ],
         "title": "ModelType",
@@ -102741,6 +102794,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/SigLIP_Diffusers_Config"
+                },
+                {
+                  "$ref": "#/components/schemas/SAM3_Diffusers_Config"
                 },
                 {
                   "$ref": "#/components/schemas/FLUXRedux_Checkpoint_Config"
@@ -114055,6 +114111,328 @@
         "output": {
           "$ref": "#/components/schemas/FloatOutput"
         }
+      },
+      "SAM3SegmentInvocation": {
+        "category": "segmentation",
+        "class": "invocation",
+        "classification": "stable",
+        "description": "Finds every instance of what a text prompt and exemplar boxes describe with SAM 3, and merges their masks.",
+        "node_pack": "invokeai",
+        "properties": {
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The image to segment.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The SAM 3 model, installed in the Model Manager.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true,
+            "title": "SAM 3 Model",
+            "ui_model_type": ["sam3"]
+          },
+          "prompt": {
+            "default": "",
+            "description": "A short noun phrase naming what to segment, such as 'a red car'. May be empty when positive boxes are given. Longer than about 30 tokens, it is cut.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": "",
+            "orig_required": false,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "positive_boxes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BoundingBoxField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Exemplar boxes: instances that look like what a box shows are segmented. Pixels of the image; the part of a box outside the image is ignored.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Positive Boxes"
+          },
+          "negative_boxes": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BoundingBoxField"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Exemplar boxes: instances that look like what a box shows are left out. Used together with a prompt or positive boxes; alone they ask for nothing.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Negative Boxes"
+          },
+          "score_threshold": {
+            "default": 0.5,
+            "description": "The score an instance needs to be kept.",
+            "field_kind": "input",
+            "input": "any",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "orig_default": 0.5,
+            "orig_required": false,
+            "title": "Score Threshold",
+            "type": "number"
+          },
+          "mask_threshold": {
+            "default": 0.5,
+            "description": "The probability from which a pixel belongs to its instance's mask.",
+            "field_kind": "input",
+            "input": "any",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "orig_default": 0.5,
+            "orig_required": false,
+            "title": "Mask Threshold",
+            "type": "number"
+          },
+          "mask_filter": {
+            "default": "all",
+            "description": "Which of the found instances to keep before merging them into the output.",
+            "enum": ["all", "largest", "highest_score"],
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": "all",
+            "orig_required": false,
+            "title": "Mask Filter",
+            "type": "string"
+          },
+          "apply_polygon_refinement": {
+            "default": true,
+            "description": "Whether to smooth the edges of the masks and make each a single closed polygon (before merging).",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": true,
+            "orig_required": false,
+            "title": "Apply Polygon Refinement",
+            "type": "boolean"
+          },
+          "type": {
+            "const": "sam3_segment",
+            "default": "sam3_segment",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["prompt", "segmentation", "sam", "sam3"],
+        "title": "Segment Anything 3",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/MaskOutput"
+        }
+      },
+      "SAM3_Diffusers_Config": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "A unique key for this model."
+          },
+          "hash": {
+            "type": "string",
+            "title": "Hash",
+            "description": "The hash of the model file(s)."
+          },
+          "path": {
+            "type": "string",
+            "title": "Path",
+            "description": "Path to the model on the filesystem. Relative paths are relative to the Invoke root directory."
+          },
+          "file_size": {
+            "type": "integer",
+            "title": "File Size",
+            "description": "The size of the model in bytes."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "Name of the model."
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "Model description"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "The original source of the model (path, URL or repo_id)."
+          },
+          "source_type": {
+            "$ref": "#/components/schemas/ModelSourceType",
+            "description": "The type of source"
+          },
+          "source_api_response": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Api Response",
+            "description": "The original API response from the source, as stringified JSON."
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url",
+            "description": "User-editable URL for the model (e.g. download page or model page)."
+          },
+          "source_urls": {
+            "items": {
+              "type": "string",
+              "pattern": "^https?://[^\\s/?#]+(?:[/?#][^\\s]*)?$"
+            },
+            "type": "array",
+            "title": "Source Urls",
+            "description": "Web pages about the model, set by starters and installs. Users edit source_url instead."
+          },
+          "cover_image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Image",
+            "description": "Url for image to preview model"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/ModelRole"
+            },
+            "type": "array",
+            "title": "Roles",
+            "description": "Other model types this model serves as, besides `type`. Derived from its files at identification; re-identify to refresh."
+          },
+          "format": {
+            "type": "string",
+            "const": "diffusers",
+            "title": "Format",
+            "default": "diffusers"
+          },
+          "repo_variant": {
+            "$ref": "#/components/schemas/ModelRepoVariant",
+            "default": ""
+          },
+          "type": {
+            "type": "string",
+            "const": "sam3",
+            "title": "Type",
+            "default": "sam3"
+          },
+          "base": {
+            "type": "string",
+            "const": "any",
+            "title": "Base",
+            "default": "any"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "hash",
+          "path",
+          "file_size",
+          "name",
+          "description",
+          "source",
+          "source_type",
+          "source_api_response",
+          "source_url",
+          "source_urls",
+          "cover_image",
+          "roles",
+          "format",
+          "repo_variant",
+          "type",
+          "base"
+        ],
+        "title": "SAM3_Diffusers_Config",
+        "description": "A SAM 3 Hugging Face folder: the model, its processor and its tokenizer."
       },
       "SAMPoint": {
         "properties": {

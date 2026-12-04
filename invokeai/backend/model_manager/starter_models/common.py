@@ -244,6 +244,21 @@ siglip2_base_512 = StarterModel(
     type=ModelType.SigLIP,
 )
 
+# endregion
+# region SAM 3 (text-prompted segmentation)
+sam3 = StarterModel(
+    source_urls=["https://huggingface.co/facebook/sam3"],
+    name="SAM 3",
+    base=BaseModelType.Any,
+    source="facebook/sam3",
+    description="Segment Anything 3: finds every instance of a text prompt or example box in an image. Used by the "
+    "Segment Anything 3 node in the workflow editor. ~3.4GB. SAM License. Gated: request access on the Hugging Face "
+    "page, wait for Meta's approval, then add your HuggingFace token under API Keys in the Model Manager.",
+    type=ModelType.SAM3,
+    format=ModelFormat.Diffusers,
+)
+# endregion
+
 # region LlavaOnevisionModel (vision-language models for Image-to-Prompt)
 llava_onevision = StarterModel(
     source_urls=["https://huggingface.co/llava-hf/llava-onevision-qwen2-0.5b-ov-hf"],
