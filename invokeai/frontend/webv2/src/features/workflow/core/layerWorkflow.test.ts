@@ -329,6 +329,23 @@ describe('layer workflow dialog selection', () => {
     ).toEqual({ destination: 'gallery', input: secondInput, output: secondOutput });
   });
 
+  it('requires an explicit choice for ambiguous outputs or inputs', () => {
+    const first = binding('first', 'image');
+    const second = binding('second', 'image');
+    const inputs = [binding('left', 'image'), binding('right', 'image')];
+
+    expect(getDefaultLayerWorkflowSelection([first, second], () => inputs)).toEqual({
+      destination: 'gallery',
+      input: null,
+      output: null,
+    });
+    expect(getDefaultLayerWorkflowSelection([first], () => inputs)).toEqual({
+      destination: 'gallery',
+      input: null,
+      output: first,
+    });
+  });
+
   it('returns an empty Gallery selection when no output has a runnable input', () => {
     expect(getDefaultLayerWorkflowSelection([binding('output', 'image')], () => [])).toEqual({
       destination: 'gallery',
@@ -351,7 +368,7 @@ describe('layer workflow dialog selection', () => {
     ).toEqual({ destination: 'staging', input: refreshedInput, output: changedOutput });
   });
 
-  it('falls back to the first runnable input for a changed output', () => {
+  it('asks for an input when a changed output has multiple candidates and the previous choice is unavailable', () => {
     const changedOutput = binding('changed-output', 'image', 'Changed output');
     const firstRunnable = binding('first-input', 'image', 'First input');
 
@@ -361,7 +378,7 @@ describe('layer workflow dialog selection', () => {
         changedOutput,
         [firstRunnable, binding('second-input', 'image')]
       )
-    ).toEqual({ destination: 'copy-raster', input: firstRunnable, output: changedOutput });
+    ).toEqual({ destination: 'copy-raster', input: null, output: changedOutput });
   });
 });
 

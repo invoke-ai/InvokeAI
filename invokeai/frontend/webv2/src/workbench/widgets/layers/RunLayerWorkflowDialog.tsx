@@ -3,7 +3,7 @@ import type { ProjectGraphState } from '@features/workflow/contracts';
 import type { CanvasExportCapability, CanvasLayerCapability } from '@workbench/canvas-engine/api';
 import type { FormEvent } from 'react';
 
-import { chakra, createListCollection, Portal, Stack, Text } from '@chakra-ui/react';
+import { createListCollection, Portal, Stack, Text } from '@chakra-ui/react';
 import { galleryDurability, galleryImages } from '@features/gallery';
 import { invalidateGalleryItems } from '@features/gallery/queries';
 import { runUtilityGraph } from '@features/queue/utility';
@@ -18,7 +18,11 @@ import {
   type LayerWorkflowSelection,
   type WorkflowImageBinding,
 } from '@features/workflow/graph';
-import { useInvocationTemplatesSnapshot, type InvocationTemplatesSnapshot } from '@features/workflow/react';
+import {
+  getInvocationTemplatesSnapshot,
+  useInvocationTemplatesSnapshot,
+  type InvocationTemplatesSnapshot,
+} from '@features/workflow/react';
 import { createUuid } from '@platform/browser/randomUuid';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { socketHub } from '@platform/transport/socketHub';
@@ -26,10 +30,10 @@ import { Button, CloseButton, Field, Select } from '@platform/ui';
 import { Dialog } from '@platform/ui/Dialog';
 import { useQueryClient } from '@tanstack/react-query';
 import { getCanvasOperations } from '@workbench/canvas-operations/api';
-import { getActiveProjectGraph } from '@workbench/projectWorkflows';
+import { findProjectWorkflow } from '@workbench/projectWorkflows';
 import { useNotify } from '@workbench/useNotify';
 import { describeAdjustmentRefusal } from '@workbench/widgets/canvas/useStructuralCommit';
-import { useActiveProjectSelector, useWorkbenchCommands } from '@workbench/WorkbenchContext';
+import { useActiveProjectSelector, useWorkbenchCommands, useWorkbenchQueries } from '@workbench/WorkbenchContext';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -53,7 +57,6 @@ export interface LayerWorkflowAvailability {
   document: ProjectGraphState;
   getRunnableInputs(output: WorkflowImageBinding): readonly WorkflowImageBinding[];
   hasWorkflowBindings: boolean;
-  inputs: readonly WorkflowImageBinding[];
   outputs: readonly WorkflowImageBinding[];
   templatesSnapshot: InvocationTemplatesSnapshot;
 }
@@ -91,16 +94,23 @@ const getLayerWorkflowAvailability = (
       : EMPTY_BINDINGS;
   const runnableByOutput = new Map<string, readonly WorkflowImageBinding[]>();
 
-  for (const output of outputs) {
-    runnableByOutput.set(bindingKey(output), getRunnableLayerWorkflowInputs(document, templatesSnapshot, output));
-  }
+  const getRunnableInputs = (output: WorkflowImageBinding): readonly WorkflowImageBinding[] => {
+    const key = bindingKey(output);
+    let runnable = runnableByOutput.get(key);
+    if (!runnable) {
+      runnable = getRunnableLayerWorkflowInputs(document, templatesSnapshot, output);
+      runnableByOutput.set(key, runnable);
+    }
+    return runnable;
+  };
 
   const availability: LayerWorkflowAvailability = {
-    canRunWorkflow: [...runnableByOutput.values()].some((runnableInputs) => runnableInputs.length > 0),
+    get canRunWorkflow() {
+      return inputs.length > 0 && outputs.some((output) => getRunnableInputs(output).length > 0);
+    },
     document,
-    getRunnableInputs: (output) => runnableByOutput.get(bindingKey(output)) ?? EMPTY_BINDINGS,
+    getRunnableInputs,
     hasWorkflowBindings: inputs.length > 0 && outputs.length > 0,
-    inputs,
     outputs,
     templatesSnapshot,
   };
@@ -109,15 +119,24 @@ const getLayerWorkflowAvailability = (
   return availability;
 };
 
-export const useLayerWorkflowAvailability = (): LayerWorkflowAvailability => {
-  const document = useActiveProjectSelector((project) => getActiveProjectGraph(project), Object.is);
+export const useLayerWorkflowAvailability = () => {
+  const workflows = useActiveProjectSelector((project) => project.workflows);
   const templatesSnapshot = useInvocationTemplatesSnapshot();
 
-  return getLayerWorkflowAvailability(document, templatesSnapshot);
+  return useMemo(() => {
+    const choices = workflows.entries.map(({ document }) => getLayerWorkflowAvailability(document, templatesSnapshot));
+    const active = choices.find(({ document }) => document.id === workflows.activeWorkflowId) ?? choices[0]!;
+    return {
+      active,
+      canRunWorkflow: active.canRunWorkflow || choices.some((choice) => choice.canRunWorkflow),
+      choices,
+      hasWorkflowBindings: choices.some((choice) => choice.hasWorkflowBindings),
+    };
+  }, [workflows, templatesSnapshot]);
 };
 
 interface RunLayerWorkflowDialogProps {
-  availability: LayerWorkflowAvailability;
+  catalog: ReturnType<typeof useLayerWorkflowAvailability>;
   engine: { readonly exports: CanvasExportCapability; readonly layers: CanvasLayerCapability } | null;
   isOpen: boolean;
   layerId: string;
@@ -174,6 +193,7 @@ const FAILURE_KEYS: Record<
   'not-ready': 'widgets.layers.runWorkflow.notReady',
   'over-budget': 'widgets.layers.runWorkflow.overBudget',
   stale: 'widgets.layers.runWorkflow.stale',
+  'workflow-changed': 'widgets.layers.runWorkflow.workflowChanged',
   unreadable: 'widgets.layers.runWorkflow.unreadable',
   unsupported: 'widgets.layers.runWorkflow.unsupported',
 };
@@ -192,7 +212,7 @@ export const getLayerWorkflowFailureKey = (stage: LayerWorkflowFailureStage): st
 };
 
 export const RunLayerWorkflowDialog = ({
-  availability,
+  catalog,
   engine,
   isOpen,
   layerId,
@@ -204,24 +224,55 @@ export const RunLayerWorkflowDialog = ({
   const { canvas, workflows } = useWorkbenchCommands();
   const queryClient = useQueryClient();
   const projectId = useActiveProjectSelector((project) => project.id);
-  // The document the dialog offers to run; seed advances after the upload return to it, not to whatever is active.
-  const workflowId = availability.document.id;
+  const queries = useWorkbenchQueries();
   const [session] = useState(createLayerActionSession);
   const [selectionState, setSelectionState] = useState<SelectionState>(() => ({
-    availability,
-    selection: createDefaultSelection(availability),
+    availability: catalog.active,
+    selection: createDefaultSelection(catalog.active),
   }));
   const [isRunning, setIsRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const selected = catalog.choices.find(({ document }) => document.id === selectionState.availability.document.id);
+  const availability = selected ?? selectionState.availability;
+  const workflowId = availability.document.id;
+
   let selection = selectionState.selection;
 
   if (selectionState.availability !== availability) {
-    selection = reconcileLayerWorkflowDialogSelection(selection, availability.outputs, availability.getRunnableInputs);
+    selection =
+      selectionState.availability.document.id === workflowId
+        ? reconcileLayerWorkflowDialogSelection(selection, availability.outputs, availability.getRunnableInputs)
+        : { ...createDefaultSelection(availability), destination: selection.destination };
     setSelectionState({ availability, selection });
   }
 
   const runnableInputs = selection.output ? availability.getRunnableInputs(selection.output) : EMPTY_BINDINGS;
+  const workflowCollection = useMemo(
+    () =>
+      createListCollection({
+        items: catalog.choices.map(({ document }) => ({
+          label: document.name.trim() || t('workflowLibrary.untitled'),
+          value: document.id,
+        })),
+      }),
+    [catalog.choices, t]
+  );
+  const workflowValue = useMemo(() => (selected ? [selected.document.id] : []), [selected]);
+  const handleWorkflowChange = useCallback(
+    ({ value }: SelectValueChangeDetails) => {
+      const next = catalog.choices.find(({ document }) => document.id === value[0]);
+      if (!next) {
+        return;
+      }
+      setSelectionState((current) => ({
+        availability: next,
+        selection: { ...createDefaultSelection(next), destination: current.selection.destination },
+      }));
+      setError(null);
+    },
+    [catalog.choices]
+  );
   const inputCollection = useMemo(
     () =>
       createListCollection({
@@ -257,8 +308,8 @@ export const RunLayerWorkflowDialog = ({
     onClose();
   }, [onClose, session]);
 
-  const contentRef = useCallback(
-    (node: HTMLDivElement | null) => {
+  const formRef = useCallback(
+    (node: HTMLFormElement | null) => {
       if (!node) {
         return;
       }
@@ -364,7 +415,7 @@ export const RunLayerWorkflowDialog = ({
     } = runContext;
     const { input, output } = selection;
 
-    if (!engine || !input || !output) {
+    if (!engine || !selected || !input || !output) {
       return;
     }
 
@@ -392,6 +443,14 @@ export const RunLayerWorkflowDialog = ({
           createRequestId: createUuid,
           exportLayer: (targetLayerId) => engine.exports.exportBakedLayerBlob(targetLayerId, { includeDisabled: true }),
           getImage: galleryImages.resolve,
+          isWorkflowCurrent: () => {
+            const project = queries.getProject(projectId);
+            return (
+              !!project &&
+              findProjectWorkflow(project, workflowId)?.document === availability.document &&
+              getInvocationTemplatesSnapshot() === availability.templatesSnapshot
+            );
+          },
           isGuardCurrent: (guard) => engine.exports.isLayerExportGuardCurrent(guard),
           makeDurable: galleryDurability.makeCanvasAsset,
           reserveSeeds: () => reserveLayerWorkflowSeeds(availability.document, availability.templatesSnapshot),
@@ -447,7 +506,7 @@ export const RunLayerWorkflowDialog = ({
       }
       session.finish(request.token);
     }
-  }, [runContext, workflowId]);
+  }, [queries, runContext, selected, workflowId]);
 
   const handleSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
@@ -457,12 +516,14 @@ export const RunLayerWorkflowDialog = ({
     [run]
   );
 
-  const readinessMessage = !availability.hasWorkflowBindings
-    ? t('widgets.layers.runWorkflow.noBindings')
-    : !selection.input || !selection.output
-      ? t('widgets.layers.runWorkflow.notReady')
-      : null;
-  const canRun = engine !== null && !isRunning && readinessMessage === null;
+  const readinessMessage = !selected
+    ? t('widgets.layers.runWorkflow.workflowRemoved')
+    : !availability.hasWorkflowBindings
+      ? t('widgets.layers.runWorkflow.noBindings')
+      : !availability.canRunWorkflow || (selection.output && runnableInputs.length === 0)
+        ? t('widgets.layers.runWorkflow.notReady')
+        : null;
+  const canRun = engine !== null && !isRunning && !!selection.input && !!selection.output && !readinessMessage;
 
   return (
     <Dialog.Root
@@ -476,46 +537,75 @@ export const RunLayerWorkflowDialog = ({
       <Portal>
         <Dialog.Backdrop />
         <Dialog.Positioner>
-          <Dialog.Content ref={contentRef}>
-            <chakra.form onSubmit={handleSubmit}>
+          <Dialog.Content>
+            <form ref={formRef} onSubmit={handleSubmit}>
               <Dialog.Header>
                 <Dialog.Title>{t('widgets.layers.runWorkflow.title')}</Dialog.Title>
               </Dialog.Header>
               <Dialog.Body>
                 <Stack gap="4">
-                  <Field id="layer-workflow-output" label={t('widgets.layers.runWorkflow.output')}>
+                  <Field id="layer-workflow-document" label={t('widgets.layers.runWorkflow.workflow')}>
                     <Select
-                      aria-label={t('widgets.layers.runWorkflow.output')}
-                      collection={outputCollection}
-                      disabled={isRunning || availability.outputs.length === 0}
+                      collection={workflowCollection}
+                      disabled={isRunning || (!!selected && workflowCollection.items.length === 1)}
+                      portalled={false}
                       positioning={SELECT_POSITIONING}
                       size="lg"
-                      value={outputValue}
-                      onValueChange={handleOutputChange}
+                      value={workflowValue}
+                      valueText={selected ? undefined : t('widgets.layers.runWorkflow.chooseWorkflow')}
+                      onValueChange={handleWorkflowChange}
                     />
                   </Field>
-                  <Field id="layer-workflow-input" label={t('widgets.layers.runWorkflow.input')}>
-                    <Select
-                      aria-label={t('widgets.layers.runWorkflow.input')}
-                      collection={inputCollection}
-                      disabled={isRunning || runnableInputs.length === 0}
-                      positioning={SELECT_POSITIONING}
-                      size="lg"
-                      value={inputValue}
-                      onValueChange={handleInputChange}
-                    />
-                  </Field>
-                  <Field id="layer-workflow-destination" label={t('widgets.layers.runWorkflow.destination')}>
-                    <Select
-                      aria-label={t('widgets.layers.runWorkflow.destination')}
-                      collection={destinationCollection}
-                      disabled={isRunning}
-                      positioning={SELECT_POSITIONING}
-                      size="lg"
-                      value={destinationValue}
-                      onValueChange={handleDestinationChange}
-                    />
-                  </Field>
+                  {selected ? (
+                    <>
+                      <Field id="layer-workflow-output" label={t('widgets.layers.runWorkflow.output')}>
+                        {availability.outputs.length === 1 && selection.output ? (
+                          <Text fontSize="md">{selection.output.label}</Text>
+                        ) : (
+                          <Select
+                            aria-label={t('widgets.layers.runWorkflow.output')}
+                            collection={outputCollection}
+                            disabled={isRunning || availability.outputs.length === 0}
+                            portalled={false}
+                            positioning={SELECT_POSITIONING}
+                            size="lg"
+                            value={outputValue}
+                            valueText={selection.output?.label ?? t('widgets.layers.runWorkflow.chooseOutput')}
+                            onValueChange={handleOutputChange}
+                          />
+                        )}
+                      </Field>
+                      <Field id="layer-workflow-input" label={t('widgets.layers.runWorkflow.input')}>
+                        {runnableInputs.length === 1 && selection.input ? (
+                          <Text fontSize="md">{selection.input.label}</Text>
+                        ) : (
+                          <Select
+                            aria-label={t('widgets.layers.runWorkflow.input')}
+                            collection={inputCollection}
+                            disabled={isRunning || runnableInputs.length === 0}
+                            portalled={false}
+                            positioning={SELECT_POSITIONING}
+                            size="lg"
+                            value={inputValue}
+                            valueText={selection.input?.label ?? t('widgets.layers.runWorkflow.chooseInput')}
+                            onValueChange={handleInputChange}
+                          />
+                        )}
+                      </Field>
+                      <Field id="layer-workflow-destination" label={t('widgets.layers.runWorkflow.destination')}>
+                        <Select
+                          aria-label={t('widgets.layers.runWorkflow.destination')}
+                          collection={destinationCollection}
+                          disabled={isRunning}
+                          portalled={false}
+                          positioning={SELECT_POSITIONING}
+                          size="lg"
+                          value={destinationValue}
+                          onValueChange={handleDestinationChange}
+                        />
+                      </Field>
+                    </>
+                  ) : null}
                   {readinessMessage ? (
                     <Text color="fg.error" fontSize="md" role="alert">
                       {readinessMessage}
@@ -541,7 +631,7 @@ export const RunLayerWorkflowDialog = ({
                   {t('widgets.layers.runWorkflow.run')}
                 </Button>
               </Dialog.Footer>
-            </chakra.form>
+            </form>
             <Dialog.CloseTrigger asChild>
               <CloseButton aria-label={t('widgets.layers.runWorkflow.cancel')} />
             </Dialog.CloseTrigger>
