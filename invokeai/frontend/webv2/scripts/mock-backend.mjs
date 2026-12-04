@@ -1499,6 +1499,18 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         if (method === 'POST' && (path === '/api/v1/auth/media-cookie' || path === '/api/v1/auth/logout')) {
           return json(200, { success: true });
         }
+        // The mock never had single-user mode: no work waits, and a transfer moves nothing.
+        if (path === '/api/v1/auth/single-user-work' || path === '/api/v1/auth/single-user-work/transfer') {
+          if (!isAdminCaller(faults)) {
+            return json(403, { detail: 'Admin privileges required' });
+          }
+          if (method === 'GET' && path === '/api/v1/auth/single-user-work') {
+            return json(200, {});
+          }
+          if (method === 'POST' && path === '/api/v1/auth/single-user-work/transfer') {
+            return json(200, { moved: {}, skipped: {} });
+          }
+        }
       }
 
       if (method === 'GET' && path === '/api/v1/image_map/points') {
