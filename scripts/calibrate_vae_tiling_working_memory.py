@@ -42,15 +42,15 @@ the node's.
   The node's post-processing runs after its window.
 - `vae.flux2`, encode: `flux2_vae_encode`: the image moved to the device, `vae.encode` under `scoped_vae_tiling`, the
   distribution's mode.
-- `vae.sd`, decode: `l2i`: the latents moved to the device and cast to `sd_vae_run_dtype`, the tiling switched on or
+- `vae.sd`, decode: `l2i`: the latents moved to the device and cast to the point's dtype, the tiling switched on or
   off, `patch_vae_tiling_params` for a tile field above 0, `TorchDevice.empty_cache()`, the scaling, `vae.decode`, the
   denormalization and clamp, the copy to the host and the PIL image.
 - `vae.sd`, encode: `i2l`: the tiling switch and patch, the image moved to the device in the VAE's dtype,
   `ImageToLatentsInvocation._encode_to_tensor` (the node's own: encode and sample), the scaling.
 
-The VAE is built in the dtype `sd_vae_run_dtype` gives, so the SD nodes' casts of the VAE (to that dtype, and an fp32
-encode's decoder parts back) would change nothing and are left out: a point measures the operation, not an in-place cast
-of the weights, and its `upcast_weight_bytes` is 0, as on every shipped point.
+The VAE is built in the point's dtype, which the SD nodes run in (fp16, or fp32 when asked), so the SD nodes' casts of
+the VAE (to that dtype, and an fp32 encode's decoder parts back) would change nothing and are left out: a point measures
+the operation, not an in-place cast of the weights, and its `upcast_weight_bytes` is 0, as on every shipped point.
 
 The VAEs
 --------
@@ -73,7 +73,7 @@ sysmem fallback, AMD on Windows) it pages, which can stall the whole machine.
 The grid
 --------
 Per family in its dtypes (FLUX.1 and FLUX.2 in bf16, which their loaders run; SD in fp16 and fp32, the two
-`sd_vae_run_dtype` runs on a GPU), per operation:
+the SD nodes run by default on a GPU; bf16 is a stand-in, not measured), per operation:
 
 - an untiled reference at each tile's side, so a run compares tiled and untiled demand on its own;
 - each `--tiles` field (512, 1024 and the node default 0) at each `--sizes` side (1024 to 8192 px) above the tile the
@@ -167,8 +167,8 @@ DTYPES: Mapping[Family, tuple[str, ...]] = {
     "flux2": ("bfloat16",),
     "sd": ("float16", "float32"),
 }
-"""The dtypes each family runs in on a GPU: the FLUX.1 and FLUX.2 loaders' bf16, and SD's `sd_vae_run_dtype`, fp16
-unless the node asks for fp32."""
+"""The dtypes each family runs in on a GPU: the FLUX.1 and FLUX.2 loaders' bf16, and SD's fp16 (the nodes' default) or
+fp32 when the node asks for it."""
 
 FLUX2_BLOCK_OUT_CHANNELS = (128, 256, 512, 512)
 """The stock FLUX.2 VAE's encoder and decoder widths, as `model_loaders/flux.py` reads them from the checkpoint."""
@@ -334,6 +334,8 @@ def estimate(
 ) -> "WorkingMemoryEstimate":
     """The node's own estimate for the point: its estimator with the arguments it passes, the host tensor, the VAE and
     the tile field (None untiled)."""
+    import torch
+
     from invokeai.backend.util.vae_working_memory import (
         estimate_vae_working_memory_flux,
         estimate_vae_working_memory_flux2,
@@ -345,7 +347,12 @@ def estimate(
     if point.family == "flux2":
         return estimate_vae_working_memory_flux2(point.operation, tensor, vae, tile_size=point.tile, device=device)
     return estimate_vae_working_memory_sd15_sdxl(
-        point.operation, tensor, vae, tile_size=point.tile, fp32=point.dtype == "float32", device=device
+        point.operation,
+        tensor,
+        vae,
+        tile_size=point.tile,
+        run_dtype=torch.float32 if point.dtype == "float32" else torch.float16,
+        device=device,
     )
 
 
@@ -442,11 +449,10 @@ def _sd_decode(point: Point, vae: Any, latents: "torch.Tensor", device: "torch.d
     from diffusers.image_processor import VaeImageProcessor
 
     from invokeai.backend.util.devices import TorchDevice
-    from invokeai.backend.util.vae_working_memory import sd_vae_run_dtype
 
     def run() -> object:
         z = latents.to(device)
-        z = z.to(dtype=sd_vae_run_dtype("decode", point.dtype == "float32", device))
+        z = z.to(dtype=torch.float32 if point.dtype == "float32" else torch.float16)
         tiling_context = _sd_tiling(point, vae)
         TorchDevice.empty_cache()
         with torch.inference_mode(), tiling_context:

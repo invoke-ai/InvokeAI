@@ -1495,7 +1495,7 @@ def test_on_hardware_a_vae_decode_window_is_valid_and_covers_the_reserved_growth
     loaded = LoadedModelWithoutConfig(cache.get("vae"), cache)
     latents = torch.randn(1, 4, 96, 96, dtype=torch.float16)
     estimate = estimate_vae_working_memory_sd15_sdxl(
-        operation="decode", image_tensor=latents, vae=vae, tile_size=None, fp32=False, device=gpu
+        operation="decode", image_tensor=latents, vae=vae, tile_size=None, run_dtype=torch.float16, device=gpu
     )
 
     with calibration_scope(run_id="hw", queue_item_id=1, node_id="l2i", node_type="l2i") as scope:

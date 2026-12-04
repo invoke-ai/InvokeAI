@@ -45,6 +45,7 @@ from invokeai.backend.tiles.tiles import (
 from invokeai.backend.tiles.utils import TBLR
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.fp8 import get_model_compute_dtype
+from invokeai.backend.util.fp16_accumulation import fp16_accumulation_scope
 from invokeai.backend.util.sage_attention import sage_attention_scope
 
 
@@ -336,7 +337,12 @@ class TiledMultiDiffusionDenoiseLatents(BaseInvocation, WithMetadata):
 
             # Run Multi-Diffusion denoising.
             # SageAttention is validated on SDXL only; SD1.5's head sizes never qualify, SD2 is unmeasured.
-            with sage_attention_scope() if self.unet.unet.base == BaseModelType.StableDiffusionXL else nullcontext():
+            with (
+                sage_attention_scope() if self.unet.unet.base == BaseModelType.StableDiffusionXL else nullcontext(),
+                fp16_accumulation_scope(
+                    context.config.get().fp16_accumulation, self.unet.unet.base, unet_dtype, device
+                ),
+            ):
                 result_latents = pipeline.multi_diffusion_denoise(
                     multi_diffusion_conditioning=multi_diffusion_conditioning,
                     target_overlap=latent_tile_overlap,
