@@ -57,10 +57,13 @@ let root: Root | null = null;
 let stopToasts: (() => void) | null = null;
 const popoverProps = { presentation: 'expanded', region: 'popover' } as WidgetViewProps;
 
+// The virtualized list mounts before it measures its viewport, so it shows no rows yet: wait for one.
 const listLoaded = () =>
   vi.waitFor(() =>
     expect(
-      host?.querySelector('[role="list"][aria-label="Notifications"], [role="group"][aria-label="No notifications"]')
+      host?.querySelector(
+        '[role="list"][aria-label="Notifications"] [role="listitem"], [role="group"][aria-label="No notifications"]'
+      )
     ).not.toBeNull()
   );
 

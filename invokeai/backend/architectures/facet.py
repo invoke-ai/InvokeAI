@@ -17,9 +17,9 @@ class Facet:
     Subclasses are collected at class-creation time so `registry.validate()` can check every
     registered architecture against the facets that declare themselves required. This mirrors
     `Config_Base.CONFIG_CLASSES`, but uses a dict rather than a set: a set iterates in a
-    non-deterministic order, which has already produced a real bug in this codebase (see
-    tests/backend/model_manager/configs/test_wan_lora_probe_independence.py). Error messages built
-    by walking this collection would otherwise reorder between runs.
+    non-deterministic order, which has already produced a real bug in this codebase (LoRA
+    identification depended on it until `lora_conversions.lora_families` ordered the families).
+    Error messages built by walking this collection would otherwise reorder between runs.
     """
 
     REQUIRED: ClassVar[bool] = False

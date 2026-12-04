@@ -398,6 +398,20 @@ def test_an_int8_layer_without_an_int8_tensorwise_marker_is_refused(tmp_path: Pa
     loader._ram_cache.make_room.assert_not_called()
 
 
+def test_an_unmarked_int8_weight_for_an_unused_module_is_ignored(tmp_path: Path, loader) -> None:
+    weights = _reference(final_norm=True).state_dict()
+    path = tmp_path / "qwen3.5_9b.safetensors"
+    save_file(
+        {f"{_PREFIX}{key}": value for key, value in weights.items()}
+        | {f"{_PREFIX}layers.0.mlp.training_projection.weight": torch.zeros(32, 32, dtype=torch.int8)},
+        path,
+    )
+
+    model = load_qwen3_5_text_encoder(loader, [path], _config(), final_norm=True, keep_fp8=False, what="test")
+
+    _assert_loaded(model, weights)
+
+
 def test_a_w4a8_layer_is_refused_naming_its_format(tmp_path: Path, loader) -> None:
     reference = _reference(final_norm=True)
     file = _int8_whole_model_file(reference)
