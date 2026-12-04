@@ -6,8 +6,8 @@
 
 Invoke is a free, open-source creative engine that runs on your own hardware. Generate images and video, compose them on a layered canvas and build node workflows with the latest open models, all in one workbench.
 
-<a href="https://v7.invoke.ai/download/"><img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/btn-download.webp" alt="Download Invoke" height="44"></a>&nbsp;
-<a href="https://v7.invoke.ai/"><img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/btn-docs.webp" alt="Read the docs" height="44"></a>&nbsp;
+<a href="https://invoke.ai/download/"><img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/btn-download.webp" alt="Download Invoke" height="44"></a>&nbsp;
+<a href="https://invoke.ai/"><img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/btn-docs.webp" alt="Read the docs" height="44"></a>&nbsp;
 <a href="https://discord.gg/ZmtBAhwWhy"><img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/btn-discord.webp" alt="Join the Discord" height="44"></a>
 
 Windows · macOS · Linux &nbsp;·&nbsp; NVIDIA · AMD · Intel Arc · Apple Silicon &nbsp;·&nbsp; Apache 2.0
@@ -18,9 +18,9 @@ Windows · macOS · Linux &nbsp;·&nbsp; NVIDIA · AMD · Intel Arc · Apple Sil
 
 ## What's new in Invoke 7
 
-[<img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/whats-new.webp" alt="What's new in Invoke 7: the workbench, one window built from panels; Projects that keep canvas, workflows, layout and boards together in one .invk file; a new canvas with pressure-sensitive brushes, gradients, shapes, text and 16 blend modes that exports to PSD; video with sound from Wan 2.2, LTX-2 and MiniMax H3 (experimental); the Image Map, which lays out every image by visual similarity; and For/ForReturn loops in workflows.">](https://v7.invoke.ai/)
+[<img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/whats-new.webp" alt="What's new in Invoke 7: the workbench, one window built from panels; Projects that keep canvas, workflows, layout and boards together in one .invk file; a new canvas with pressure-sensitive brushes, gradients, shapes, text and 16 blend modes that exports to PSD; video with sound from Wan 2.2, LTX-2 and MiniMax H3 (experimental); the Image Map, which lays out every image by visual similarity; and For/ForReturn loops in workflows.">](https://invoke.ai/)
 
-[Read the release notes →](https://v7.invoke.ai/releases/)
+[Read the release notes →](https://invoke.ai/releases/)
 
 ## Paint exactly where it matters
 
@@ -28,7 +28,7 @@ Mask an area, describe what belongs there and accept the result to a layer. Inpa
 
 <img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/canvas.webp" alt="Animation: an inpaint mask is painted over a maroon roll on a sushi plate, the prompt 'nori-wrapped roll topped with salmon roe' is typed, and a wipe reveals only that roll regenerated.">
 
-[Canvas introduction →](https://v7.invoke.ai/users-guide/canvas/introduction/)
+[Canvas introduction →](https://invoke.ai/users-guide/canvas/introduction/)
 
 ## Wire up your own pipeline
 
@@ -36,7 +36,7 @@ Chain steps into a node graph and run it from a simple form. Add community node 
 
 <img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/workflows.webp" alt="The workflow editor with the Image to Image FLUX workflow as a node graph, and its form on the left with the model, encoders, prompt and input image.">
 
-[Workflows guide →](https://v7.invoke.ai/users-guide/workflows/introduction/)
+[Workflows guide →](https://invoke.ai/users-guide/workflows/introduction/)
 
 ## Every image, easy to find
 
@@ -44,7 +44,7 @@ Boards and stars keep your images and videos in order, per project and across al
 
 <img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/find.webp" alt="The Gallery with boards and starred images on the left, a mountain landscape in Preview, and the Image Map on the right with labelled clusters such as mountains, sushi and robots, and a hover card for the selected image.">
 
-[Gallery guide →](https://v7.invoke.ai/users-guide/gallery/introduction/) · [Image Map →](https://v7.invoke.ai/users-guide/image-map/introduction/)
+[Gallery guide →](https://invoke.ai/users-guide/gallery/introduction/) · [Image Map →](https://invoke.ai/users-guide/image-map/introduction/)
 
 ## The latest open models, on your own hardware
 
@@ -57,29 +57,29 @@ Each model family has a guide to its variants, hardware needs and settings. Host
 
 | Family | Type | License | Min. VRAM |
 | --- | --- | --- | --- |
-| [FLUX.2](https://v7.invoke.ai/users-guide/models/local-models/flux-2/) | Image | Varies by model | 8 GB |
-| [FLUX.3](https://v7.invoke.ai/users-guide/models/local-models/flux-3/) | Image | FLUX Kommunity | 12 GB |
-| [FLUX.1](https://v7.invoke.ai/users-guide/models/local-models/flux-1/) | Image | Varies by model | 10 GB |
-| [Z-Image](https://v7.invoke.ai/users-guide/models/local-models/z-image/) | Image | Apache 2.0 | 8 GB |
-| [Qwen-Image-2.1](https://v7.invoke.ai/users-guide/models/local-models/qwen-image-2-1/) | Image | Qwen Research | 16 GB |
-| [Qwen Image](https://v7.invoke.ai/users-guide/models/local-models/qwen-image/) | Image | Apache 2.0 | |
-| [Krea-2](https://v7.invoke.ai/users-guide/models/local-models/krea-2/) | Image | Krea 2 Community | 16 GB |
-| [Ideogram 4](https://v7.invoke.ai/users-guide/models/local-models/ideogram4/) | Image | Non-commercial | 24 GB |
-| [ERNIE-Image](https://v7.invoke.ai/users-guide/models/local-models/ernie-image/) | Image | Apache 2.0 | 24 GB |
-| [CogView4](https://v7.invoke.ai/users-guide/models/local-models/cogview4/) | Image | Apache 2.0 | |
-| [Anima](https://v7.invoke.ai/users-guide/models/local-models/anima/) | Image | Non-commercial | |
-| [SD 3.5](https://v7.invoke.ai/users-guide/models/local-models/sd-3/) | Image | Stability Community | |
-| [SDXL](https://v7.invoke.ai/users-guide/models/local-models/sdxl/) | Image | OpenRAIL++-M | 8 GB |
-| [SD 1.5 / 2.x](https://v7.invoke.ai/users-guide/models/local-models/stable-diffusion-1-2/) | Image | OpenRAIL-M | 4 GB |
-| [Wan 2.2](https://v7.invoke.ai/users-guide/video-generation/wan-22/) | Video | Apache 2.0 | 6 GB |
-| [LTX-2](https://v7.invoke.ai/users-guide/video-generation/ltx-2/) | Video | LTX-2 Community | |
-| [MiniMax H3](https://v7.invoke.ai/users-guide/video-generation/minimax-h3/) | Video | MiniMax Community | |
+| [FLUX.2](https://invoke.ai/users-guide/models/local-models/flux-2/) | Image | Varies by model | 8 GB |
+| [FLUX.3](https://invoke.ai/users-guide/models/local-models/flux-3/) | Image | FLUX Kommunity | 12 GB |
+| [FLUX.1](https://invoke.ai/users-guide/models/local-models/flux-1/) | Image | Varies by model | 10 GB |
+| [Z-Image](https://invoke.ai/users-guide/models/local-models/z-image/) | Image | Apache 2.0 | 8 GB |
+| [Qwen-Image-2.1](https://invoke.ai/users-guide/models/local-models/qwen-image-2-1/) | Image | Qwen Research | 16 GB |
+| [Qwen Image](https://invoke.ai/users-guide/models/local-models/qwen-image/) | Image | Apache 2.0 | |
+| [Krea-2](https://invoke.ai/users-guide/models/local-models/krea-2/) | Image | Krea 2 Community | 16 GB |
+| [Ideogram 4](https://invoke.ai/users-guide/models/local-models/ideogram4/) | Image | Non-commercial | 24 GB |
+| [ERNIE-Image](https://invoke.ai/users-guide/models/local-models/ernie-image/) | Image | Apache 2.0 | 24 GB |
+| [CogView4](https://invoke.ai/users-guide/models/local-models/cogview4/) | Image | Apache 2.0 | |
+| [Anima](https://invoke.ai/users-guide/models/local-models/anima/) | Image | Non-commercial | |
+| [SD 3.5](https://invoke.ai/users-guide/models/local-models/sd-3/) | Image | Stability Community | |
+| [SDXL](https://invoke.ai/users-guide/models/local-models/sdxl/) | Image | OpenRAIL++-M | 8 GB |
+| [SD 1.5 / 2.x](https://invoke.ai/users-guide/models/local-models/stable-diffusion-1-2/) | Image | OpenRAIL-M | 4 GB |
+| [Wan 2.2](https://invoke.ai/users-guide/video-generation/wan-22/) | Video | Apache 2.0 | 6 GB |
+| [LTX-2](https://invoke.ai/users-guide/video-generation/ltx-2/) | Video | LTX-2 Community | |
+| [MiniMax H3](https://invoke.ai/users-guide/video-generation/minimax-h3/) | Video | MiniMax Community | |
 
-Hosted providers: [OpenAI](https://v7.invoke.ai/users-guide/models/external-models/openai/), [Google Gemini](https://v7.invoke.ai/users-guide/models/external-models/gemini/), [BytePlus Seedream](https://v7.invoke.ai/users-guide/models/external-models/seedream/) and [Alibaba Cloud](https://v7.invoke.ai/users-guide/models/external-models/alibabacloud/).
+Hosted providers: [OpenAI](https://invoke.ai/users-guide/models/external-models/openai/), [Google Gemini](https://invoke.ai/users-guide/models/external-models/gemini/), [BytePlus Seedream](https://invoke.ai/users-guide/models/external-models/seedream/) and [Alibaba Cloud](https://invoke.ai/users-guide/models/external-models/alibabacloud/).
 
 </details>
 
-[Compare model families →](https://v7.invoke.ai/users-guide/models/model-families/)
+[Compare model families →](https://invoke.ai/users-guide/models/model-families/)
 
 ## Install
 
@@ -95,16 +95,16 @@ Check the [system requirements][system requirements] first. Prefer to set things
 
 <img src="https://raw.githubusercontent.com/invoke-ai/InvokeAI/main/.github/readme/made-with-invoke.webp" alt="First-place art from the weekly Discord challenges: a watercolor koi by Bob, an iridescent feather by ShaneDK, a creature in a wall hole by kahn, a gargoyle with a milkshake by jintoku49, a shattered mirror by Mother, Maiden, Crow, a tortoise winning a sprint by mickr777, an amber skull with bees by SkunkWorxDark and a clockwork bird by Subsector13.">
 
-Winners of the weekly Discord challenges. [Browse the showcase →](https://v7.invoke.ai/showcase/) · [See every challenge →](https://v7.invoke.ai/showcase/challenges/)
+Winners of the weekly Discord challenges. [Browse the showcase →](https://invoke.ai/showcase/) · [See every challenge →](https://invoke.ai/showcase/challenges/)
 
 ## Find your way in
 
 | Create | Run | Build |
 | --- | --- | --- |
-| [Get started][installation docs] | [Configuration](https://v7.invoke.ai/configuration/invokeai-yaml/) | [Developer guide](https://v7.invoke.ai/development/) |
-| [Canvas](https://v7.invoke.ai/users-guide/canvas/introduction/) | [Docker][docker docs] | [Contributing][contributing docs] |
-| [Workflows](https://v7.invoke.ai/users-guide/workflows/introduction/) | [Multi-user mode](https://v7.invoke.ai/configuration/multi-user-mode/admin-guide/) | [Creating nodes](https://v7.invoke.ai/development/guides/creating-nodes/) |
-| [Models](https://v7.invoke.ai/users-guide/models/introduction/) | [Low-VRAM mode](https://v7.invoke.ai/configuration/optimization/low-vram-mode/) | [Node packs](https://v7.invoke.ai/development/guides/creating-node-pack/) |
+| [Get started][installation docs] | [Configuration](https://invoke.ai/configuration/invokeai-yaml/) | [Developer guide](https://invoke.ai/development/) |
+| [Canvas](https://invoke.ai/users-guide/canvas/introduction/) | [Docker][docker docs] | [Contributing][contributing docs] |
+| [Workflows](https://invoke.ai/users-guide/workflows/introduction/) | [Multi-user mode](https://invoke.ai/configuration/multi-user-mode/admin-guide/) | [Creating nodes](https://invoke.ai/development/guides/creating-nodes/) |
+| [Models](https://invoke.ai/users-guide/models/introduction/) | [Low-VRAM mode](https://invoke.ai/configuration/optimization/low-vram-mode/) | [Node packs](https://invoke.ai/development/guides/creating-node-pack/) |
 
 ## Built in the open
 
@@ -147,13 +147,13 @@ Invoke is the combined effort of hundreds of people. Thank you for your time, wo
 
 Copyright 2022-2026 InvokeAI Contributors. See [NOTICE](NOTICE).
 
-[contributors]: https://v7.invoke.ai/contributing/contributors/
-[contributing docs]: https://v7.invoke.ai/contributing/
-[installation docs]: https://v7.invoke.ai/start-here/installation/
-[system requirements]: https://v7.invoke.ai/start-here/system-requirements/
-[manual install]: https://v7.invoke.ai/start-here/manual/
-[docker docs]: https://v7.invoke.ai/configuration/docker/
-[faq]: https://v7.invoke.ai/troubleshooting/faq/
+[contributors]: https://invoke.ai/contributing/contributors/
+[contributing docs]: https://invoke.ai/contributing/
+[installation docs]: https://invoke.ai/start-here/installation/
+[system requirements]: https://invoke.ai/start-here/system-requirements/
+[manual install]: https://invoke.ai/start-here/manual/
+[docker docs]: https://invoke.ai/configuration/docker/
+[faq]: https://invoke.ai/troubleshooting/faq/
 [github issues]: https://github.com/invoke-ai/InvokeAI/issues
 [sponsor link]: https://github.com/sponsors/invoke-ai
 [#dev-chat]: https://discord.com/channels/1020123559063990373/1049495067846524939

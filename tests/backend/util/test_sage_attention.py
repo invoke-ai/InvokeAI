@@ -652,7 +652,7 @@ class TestInstall:
         # Warnings that send the reader to the docs must name the published page, not the old GitHub Pages path.
         linked = [text for text in logged if "See " in text]
         if linked:
-            assert all("https://v7.invoke.ai/configuration/optimization/sage-attention/" in text for text in linked)
+            assert all("https://invoke.ai/configuration/optimization/sage-attention/" in text for text in linked)
 
     def test_a_kernel_that_would_swallow_smooth_k_is_refused(self, monkeypatch, caplog):
         """Every real kernel ends in **kwargs, so a renamed `smooth_k` would be ignored and smoothing come back."""

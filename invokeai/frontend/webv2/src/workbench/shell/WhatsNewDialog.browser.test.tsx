@@ -137,7 +137,7 @@ describe('WhatsNewDialog', () => {
     );
     expect(page.getByRole('link', { name: i18n.t('whatsNew.readTheDocs') }).element()).toHaveAttribute(
       'href',
-      'https://v7.invoke.ai/'
+      'https://invoke.ai/'
     );
 
     await page.getByRole('button', { name: /close/i }).click();
