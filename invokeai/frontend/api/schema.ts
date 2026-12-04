@@ -1841,6 +1841,28 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/images/download/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Claim Orphaned Bulk Downloads
+         * @description Claims the caller's own bulk downloads whose polling client went away, such as ones prepared across a sign-in.
+         *
+         *     Each claimed item must be fetched soon; a second call returns it again only after its lease lapses.
+         */
+        post: operations["claim_orphaned_bulk_downloads"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/images/download/{bulk_download_item_name}": {
         parameters: {
             query?: never;
@@ -44459,6 +44481,14 @@ export type components = {
              */
             type: "openai_image_generation";
         };
+        /** OrphanedBulkDownloads */
+        OrphanedBulkDownloads: {
+            /**
+             * Bulk Download Item Names
+             * @description The caller's bulk download items now claimed for fetching
+             */
+            bulk_download_item_names: string[];
+        };
         /**
          * OrphanedModelInfo
          * @description Information about an orphaned model directory.
@@ -45901,8 +45931,9 @@ export type components = {
          * Prompt Template
          * @description Applies a Style Preset template to positive and negative prompts.
          *
-         *     Select a Style Preset and provide positive/negative prompts. The node replaces
-         *     {prompt} placeholders in the template with your input prompts.
+         *     Select a Style Preset and provide positive/negative prompts. As in Generate, the first
+         *     {prompt} placeholder in the template is replaced with your input prompt, and a template
+         *     without one is added after your prompt.
          */
         PromptTemplateInvocation: {
             /**
@@ -45929,13 +45960,13 @@ export type components = {
             style_preset?: components["schemas"]["StylePresetField"] | null;
             /**
              * Positive Prompt
-             * @description The positive prompt to insert into the template's {prompt} placeholder
+             * @description The positive prompt to insert at the template's {prompt} placeholder, or before a template without one
              * @default
              */
             positive_prompt?: string;
             /**
              * Negative Prompt
-             * @description The negative prompt to insert into the template's {prompt} placeholder
+             * @description The negative prompt to insert at the template's {prompt} placeholder, or before a template without one
              * @default
              */
             negative_prompt?: string;
@@ -57332,7 +57363,8 @@ export type components = {
          * @description Model config for Wan 2.2 VAE checkpoint models (AutoencoderKLWan).
          *
          *     Distinguishes A14B (z_dim=16, standard Wan VAE) from TI2V-5B (z_dim=48,
-         *     Wan2.2-VAE) via the input channel count of ``decoder.conv_in.weight``.
+         *     Wan2.2-VAE) via the input channel count of the first decoder convolution, in
+         *     either the diffusers or the original (ComfyUI) layout.
          */
         VAE_Checkpoint_Wan_Config: {
             /**
@@ -66122,6 +66154,26 @@ export interface operations {
             };
         };
     };
+    claim_orphaned_bulk_downloads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrphanedBulkDownloads"];
+                };
+            };
+        };
+    };
     get_bulk_download_item: {
         parameters: {
             query?: never;
@@ -66143,8 +66195,15 @@ export interface operations {
                     "application/zip": unknown;
                 };
             };
-            /** @description Image not found */
+            /** @description The bulk download item is not ready yet */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The bulk download item does not exist, failed, or was already fetched */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };

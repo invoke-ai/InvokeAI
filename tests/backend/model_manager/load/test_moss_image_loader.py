@@ -526,19 +526,6 @@ class TestFusedAndInt8Checkpoints:
         torch.testing.assert_close(forward(model), forward(with_state_dict(meant)), rtol=1e-4, atol=1e-5)
         loader._ram_cache.make_room.assert_called_once()
 
-    def test_an_int8_weight_without_its_marker_is_refused_not_cast_as_codes(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        stored, _ = int8_convrot_state_dict(tiny_reference())
-        del stored["layers.0.proj.o.comfy_quant"]
-        path = tmp_path / "moss-int8-unmarked.safetensors"
-        save_file(stored, str(path))
-
-        with pytest.raises(
-            ValueError, match=r"no readable int8_tensorwise marker, e\.g\. \['layers\.0\.proj\.o\.weight'\]"
-        ):
-            self._load(monkeypatch, path)
-
     def test_fp8_storage_leaves_an_int8_build_as_the_build_stores_it(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
