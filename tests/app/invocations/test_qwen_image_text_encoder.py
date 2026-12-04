@@ -522,7 +522,6 @@ class TestQuantizedEncoderLoad:
 
         assert events == [
             "make_room",
-            "make_room",
             "admission-enter",
             "make_room(write)",
             "from_pretrained",
@@ -572,7 +571,7 @@ class TestQuantizedEncoderLoad:
             self._make_invocation("int8")._load_quantized_encoder(context)
 
         assert acquired_during_read == [True], "a construction was blocked for the duration of the checkpoint read"
-        assert events == ["make_room", "read", "make_room", "make_room(write)", "from_pretrained"]
+        assert events == ["make_room", "read", "make_room(write)", "from_pretrained"]
 
     def test_warns_when_less_than_the_estimate_could_be_made_available(self, tmp_path: Path):
         """`make_room_in_vram` cannot offload locked models, so it reports what is actually available after
