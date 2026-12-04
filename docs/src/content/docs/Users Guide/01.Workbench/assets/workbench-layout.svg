@@ -168,7 +168,7 @@
   <!-- Callouts, then their tooltips: a tooltip follows its callout so a sibling selector can show it,
        and every tooltip comes after every callout so it paints above them. -->
   <g>
-    <g class="wbl-callout" id="wbl-c1" tabindex="0" role="img" aria-label="1. App menu: Projects, Model Manager, Fonts, Queue, Settings and help">
+    <g class="wbl-callout" id="wbl-c1" tabindex="0" role="img" aria-label="1. App menu: Projects, Models, Nodes, Fonts, Users, Queue, Widgets, Settings and help">
       <circle cx="50" cy="12" r="14" fill="#e4fd1d" stroke="#14161a" stroke-width="3"/>
       <text x="50" y="17">1</text>
     </g>
@@ -235,8 +235,8 @@
     <g class="wbl-tip" id="wbl-t1" aria-hidden="true">
       <rect x="4" y="34" width="458" height="108" rx="9"/>
       <text x="20" y="68" class="wbl-tip-title">App menu</text>
-      <text x="20" y="96">Projects, Model Manager, Fonts, Queue,</text>
-      <text x="20" y="124">Settings and help</text>
+      <text x="20" y="96">Projects, Models, Nodes, Fonts, Users,</text>
+      <text x="20" y="124">Queue, Widgets, Settings and help</text>
     </g>
     <g class="wbl-tip" id="wbl-t2" aria-hidden="true">
       <rect x="4" y="34" width="480" height="108" rx="9"/>

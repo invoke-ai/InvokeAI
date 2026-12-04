@@ -311,8 +311,9 @@ SFT, and on GGUF, int8 and FP8 Storage builds; on GGUF and int8 transformers and
 weights instead of being merged into them.
 
 - These layouts load: ai-toolkit and ComfyUI files (`diffusion_model.` keys), kohya/LyCORIS files (`lora_unet_`
-  keys), diffusers/PEFT files (`transformer.` keys, also as a Diffusers folder with
-  `pytorch_lora_weights.safetensors`) and DiffSynth-Studio files (keys without a prefix).
+  keys), diffusers/PEFT files (`transformer.` keys, also as a
+  [Diffusers LoRA folder](/users-guide/models/model-format-support/#loras-and-adapters)) and DiffSynth-Studio files
+  (keys without a prefix).
 - A LoRA may store the attention projections fused (ComfyUI and ai-toolkit `proj.qkv`) or split into q, k and v.
   InvokeAI places a fused `qkv` onto the transformer's separate q, k and v layers exactly.
 - LoRA, DoRA, LoKr, LoHa and full-weight layers are recognized.
