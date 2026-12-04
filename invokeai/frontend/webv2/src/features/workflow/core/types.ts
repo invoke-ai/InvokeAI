@@ -114,17 +114,31 @@ export interface WorkflowInvocationNodeData {
   callSavedWorkflowFieldsFrom?: string;
 }
 
-export interface WorkflowInvocationNode {
+export interface WorkflowRect extends XYPosition {
+  width: number;
+  height: number;
+}
+
+export interface WorkflowVisualGroup extends WorkflowRect {
+  id: string;
+  label: string;
+}
+
+interface WorkflowNodeLayout {
+  position: XYPosition;
+  /** Explicit editor membership, independent of execution edges and absolute node positions. */
+  visualGroup?: { id: string; label: string };
+}
+
+export interface WorkflowInvocationNode extends WorkflowNodeLayout {
   id: string;
   type: 'invocation';
-  position: XYPosition;
   data: WorkflowInvocationNodeData;
 }
 
-export interface WorkflowNotesNode {
+export interface WorkflowNotesNode extends WorkflowNodeLayout {
   id: string;
   type: 'notes';
-  position: XYPosition;
   data: {
     label: string;
     notes: string;
@@ -132,19 +146,17 @@ export interface WorkflowNotesNode {
 }
 
 /** UI-only node mirroring the legacy `current_image` node: shows the latest run output / progress image. */
-export interface WorkflowCurrentImageNode {
+export interface WorkflowCurrentImageNode extends WorkflowNodeLayout {
   id: string;
   type: 'current_image';
-  position: XYPosition;
   data: {
     label: string;
   };
 }
 
-export interface WorkflowConnectorNode {
+export interface WorkflowConnectorNode extends WorkflowNodeLayout {
   id: string;
   type: 'connector';
-  position: XYPosition;
   data: {
     label: string;
   };
@@ -246,6 +258,8 @@ export interface ProjectGraphState extends WorkflowMetadata {
   id: string;
   version: 2;
   nodes: WorkflowNode[];
+  /** Fixed editor frames in creation order, including frames with no members. */
+  visualGroups?: WorkflowVisualGroup[];
   edges: WorkflowEdge[];
   form: WorkflowForm;
   updatedAt: string;

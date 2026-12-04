@@ -1,4 +1,9 @@
-import type { ProjectGraphState, WorkflowEdge as WorkflowDocumentEdge, XYPosition } from '@features/workflow/contracts';
+import type {
+  ProjectGraphState,
+  WorkflowEdge as WorkflowDocumentEdge,
+  WorkflowRect,
+  XYPosition,
+} from '@features/workflow/contracts';
 import type { WorkflowPerfSource, WorkflowRuntimeApi } from '@features/workflow/ui/contracts';
 
 import { Box, Flex, HStack, Spinner, Stack, Text } from '@chakra-ui/react';
@@ -25,10 +30,13 @@ import {
   getWorkflowTargetFieldType,
   LOOP_LINKAGE_FIELD,
   validateConnection,
+  withWorkflowGroupBounds,
 } from '@features/workflow/utility';
+import { createDeferredModule } from '@platform/react/deferredModule';
 import { useModifierHeld } from '@platform/react/useModifierHeld';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { shallowEqual } from '@platform/state/selectors';
+import { RenameDialog } from '@platform/ui/RenameDialog';
 import {
   Background,
   BackgroundVariant,
@@ -67,6 +75,7 @@ import {
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
+import type * as WorkflowGroupFramesModule from './WorkflowGroupFrames';
 import type { WorkflowImageExportView } from './WorkflowImageExportView';
 
 import {
@@ -119,6 +128,21 @@ import { WORKFLOW_HOTKEYS } from './workflowHotkeys';
 import { registerWorkflowPngExportHost } from './workflowPngExport';
 import { WorkflowSelectionRequestRuntime } from './WorkflowSelectionRequestRuntime';
 import { getWorkflowViewport, getWorkflowViewportKey, setWorkflowViewport } from './workflowViewportStore';
+
+const getSelectionBounds = (flowInstance: WorkflowFlowInstance, ids: string[]) => {
+  const nodes = ids.flatMap((id) => {
+    const node = flowInstance.getInternalNode(id);
+    if (!node) {
+      return [];
+    }
+
+    // A selection can include offscreen nodes that XYFlow has never rendered or measured.
+    return [node.measured.width && node.measured.height ? node : { ...node, measured: UNMEASURED_WORKFLOW_NODE_SIZE }];
+  });
+  return nodes.length ? flowInstance.getNodesBounds(nodes) : null;
+};
+
+const groupFrames = createDeferredModule(() => import('./WorkflowGroupFrames'));
 
 const nodeTypes: NodeTypes = {
   connector: ConnectorFlowNode,
@@ -415,12 +439,66 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     }
     return element;
   }, []);
+  const getExportBounds = useCallback(
+    (bounds: WorkflowRect | null) => withWorkflowGroupBounds(bounds, ui.getProjectGraph().visualGroups),
+    [ui]
+  );
   const onExportComplete = useCallback(() => setExportView(null), []);
   const [tool, setTool] = useState<EditorTool>('pan');
   const [nodeOpacity, setNodeOpacity] = useState(1);
   const [isMinimapReady, setIsMinimapReady] = useState(!isLargeGraph);
   const [contextMenu, setContextMenu] = useState<WorkflowContextMenuState | null>(null);
   const selectedNodeIds = workflowSelectionStore.useSelector((snapshot) => snapshot.selectedNodeIds);
+  const frames = projectGraph.visualGroups;
+  const fitGroups = useCallback(() => {
+    if (!flowInstance) {
+      return;
+    }
+    const nodes = flowInstance.getNodes();
+    const bounds = withWorkflowGroupBounds(nodes.length ? flowInstance.getNodesBounds(nodes) : null, frames);
+    if (bounds) {
+      void fitWorkflowBounds(flowInstance, bounds, flowStore.getState(), reduceMotion ? 0 : 300);
+    }
+  }, [flowInstance, frames, flowStore, reduceMotion]);
+  const [groupMembers, setGroupMembers] = useState<string[] | null>(null);
+  const [groupDrag, setGroupDrag] = useState<WorkflowGroupFramesModule.GroupOffset | null>(null);
+  const groupableSelection = useMemo(() => {
+    if (selectedNodeIds.length < 2) {
+      return false;
+    }
+    const selected = new Set(selectedNodeIds);
+    return !projectGraph.nodes.some((node) => selected.has(node.id) && node.visualGroup);
+  }, [projectGraph.nodes, selectedNodeIds]);
+  const openGroup = useCallback(() => setGroupMembers([...selectedNodeIds]), [selectedNodeIds]);
+  const closeGroup = useCallback(() => setGroupMembers(null), []);
+  const createGroup = useCallback(
+    (label: string) => {
+      const bounds = groupMembers && flowInstance && getSelectionBounds(flowInstance, groupMembers);
+      if (bounds && groupMembers) {
+        editGraph({
+          bounds,
+          type: 'groupNodes',
+          groupId: createWorkflowId('group'),
+          nodeIds: groupMembers,
+          label,
+        });
+      }
+    },
+    [editGraph, groupMembers, flowInstance]
+  );
+  const groupActions = useMemo(
+    () => ({
+      onPreview: setGroupDrag,
+      onMove: (move: WorkflowGroupFramesModule.GroupOffset) => editGraph({ type: 'moveGroup', ...move }),
+      onUngroup: (groupId: string) => editGraph({ type: 'ungroupNodes', groupId }),
+    }),
+    [editGraph]
+  );
+  const renderGroupFrames = useCallback(
+    ({ WorkflowGroupFrames }: typeof WorkflowGroupFramesModule) =>
+      frames && <WorkflowGroupFrames frames={frames} actions={groupActions} preview={groupDrag} />,
+    [frames, groupActions, groupDrag]
+  );
   const isSnapHeld = useModifierHeld('Control');
   const hasClipboardNodes = useHasClipboardNodes();
   const backgroundId = useId().replace(/:/g, '');
@@ -523,6 +601,16 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     [defaultViewport, flowModel, isFullGraphMounted, isLargeGraph]
   );
   const renderedFlowNodes = renderedFlowModel?.nodes ?? EMPTY_FLOW_NODES;
+  const displayedNodes = useMemo(() => {
+    if (!groupDrag) {
+      return renderedFlowNodes;
+    }
+    return renderedFlowNodes.map((node) =>
+      node.data.documentNode.visualGroup?.id === groupDrag.groupId
+        ? { ...node, position: { x: node.position.x + groupDrag.x, y: node.position.y + groupDrag.y } }
+        : node
+    );
+  }, [groupDrag, renderedFlowNodes]);
   const renderedFlowEdges = renderedFlowModel?.edges ?? EMPTY_FLOW_EDGES;
 
   // Measured before paint, so the flow mounts once at the viewport its nodes first render for.
@@ -853,6 +941,17 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
     };
   }, [runtime.commands, runtime.hotkeys, t]);
 
+  const getDropBounds = useCallback(
+    (id: string, position: XYPosition): WorkflowRect => {
+      const size = flowStore.getState().nodeLookup.get(id)?.measured;
+      return {
+        ...position,
+        width: size?.width || UNMEASURED_WORKFLOW_NODE_SIZE.width,
+        height: size?.height || UNMEASURED_WORKFLOW_NODE_SIZE.height,
+      };
+    },
+    [flowStore]
+  );
   const onNodesChange = useCallback(
     (changes: NodeChange<WorkflowFlowNode>[]) => {
       const removedNodeIds = changes.flatMap((change) => (change.type === 'remove' ? [change.id] : []));
@@ -861,15 +960,25 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
         editGraph({ nodeIds: removedNodeIds, type: 'removeNodes' });
       }
 
+      let drops: Record<string, WorkflowRect> | undefined;
       for (const change of changes) {
-        if (change.type === 'position' && change.dragging === false && change.position) {
+        if (change.type !== 'position' || change.dragging !== false || !change.position) {
+          continue;
+        }
+        if (frames?.length) {
+          drops ??= Object.create(null) as Record<string, WorkflowRect>;
+          drops[change.id] = getDropBounds(change.id, change.position);
+        } else {
           editGraph({ nodeId: change.id, position: change.position, type: 'setNodePosition' });
         }
+      }
+      if (drops) {
+        editGraph({ type: 'setNodePositions', positions: drops, drag: true });
       }
 
       setFlowModel((current) => (current ? { ...current, nodes: applyNodeChanges(changes, current.nodes) } : current));
     },
-    [editGraph]
+    [editGraph, frames, getDropBounds]
   );
 
   const onEdgesChange = useCallback(
@@ -1292,24 +1401,9 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
       return;
     }
 
-    const nodes = getActionNodeIds(contextMenu.nodeId).flatMap((id) => {
-      const node = flowInstance.getInternalNode(id);
-      if (!node) {
-        return [];
-      }
-
-      // A selection can include offscreen nodes that XYFlow has never rendered or measured.
-      return [
-        node.measured.width && node.measured.height ? node : { ...node, measured: UNMEASURED_WORKFLOW_NODE_SIZE },
-      ];
-    });
-    if (nodes.length > 0) {
-      void fitWorkflowBounds(
-        flowInstance,
-        flowInstance.getNodesBounds(nodes),
-        flowStore.getState(),
-        reduceMotion ? 0 : 300
-      );
+    const bounds = getSelectionBounds(flowInstance, getActionNodeIds(contextMenu.nodeId));
+    if (bounds) {
+      void fitWorkflowBounds(flowInstance, bounds, flowStore.getState(), reduceMotion ? 0 : 300);
     }
   }, [contextMenu, flowInstance, flowStore, getActionNodeIds, reduceMotion]);
   // Only the empty-canvas menu names a point; others paste centered, never on the nodes they were opened on.
@@ -1373,11 +1467,18 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
       new Map(flowInstance.getNodes().map((node) => [node.id, node.measured]))
     );
 
-    editGraph({ positions, type: 'setNodePositions' });
+    editGraph({
+      type: 'setNodePositions',
+      positions: frames?.length
+        ? Object.fromEntries(Object.entries(positions).map(([id, pos]) => [id, getDropBounds(id, pos)]))
+        : positions,
+    });
     // The flow shows the new positions after the model rebuilds; the bounds are known now, so fit them directly.
     void fitWorkflowBounds(flowInstance, bounds, flowStore.getState(), reduceMotion ? 0 : 300);
   }, [
     arrangeScope,
+    frames,
+    getDropBounds,
     editGraph,
     flowInstance,
     flowStore,
@@ -1410,7 +1511,13 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
       onPointerMove={onEditorPointerMove}
       {...pointerToolHandlers}
     >
-      {flowInstance ? <WorkflowPngExportRegistration complete={onExportComplete} prepare={onExportPrepare} /> : null}
+      {flowInstance ? (
+        <WorkflowPngExportRegistration
+          complete={onExportComplete}
+          prepare={onExportPrepare}
+          getBounds={getExportBounds}
+        />
+      ) : null}
       <ReactFlow<WorkflowFlowNode, WorkflowFlowEdge>
         colorMode={getFlowColorMode(themeId)}
         connectionLineType={edgeType === 'step' ? ConnectionLineType.Step : ConnectionLineType.Bezier}
@@ -1423,7 +1530,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
         isValidConnection={isValidConnection}
         maxZoom={MAX_ZOOM}
         minZoom={MIN_ZOOM}
-        nodes={renderedFlowNodes}
+        nodes={displayedNodes}
         nodeTypes={nodeTypes}
         onlyRenderVisibleElements={isLargeGraph}
         panOnDrag={panOnDrag}
@@ -1459,11 +1566,14 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           variant={BackgroundVariant.Dots}
         />
         <LoopBodyBoundaryOverlay edges={projectGraph.edges} nodes={projectGraph.nodes} />
+        {frames?.length ? <groupFrames.Deferred fallback={null} render={renderGroupFrames} /> : null}
         <EditorToolbar
           arrangeScope={arrangeScope}
           nodeOpacity={nodeOpacity}
           tool={tool}
           updatableNodeCount={updatableNodeCount}
+          onFitGroups={frames?.length ? fitGroups : undefined}
+          onGroupSelection={groupableSelection ? openGroup : undefined}
           onArrangeNodes={onArrangeNodes}
           onNodeOpacityChange={setNodeOpacity}
           onToolChange={setTool}
@@ -1477,6 +1587,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
       {ExportView ? (
         <ExportView
           containerRef={exportRef}
+          frames={frames}
           colorMode={getFlowColorMode(themeId)}
           defaultEdgeOptions={DEFAULT_EDGE_OPTIONS}
           edges={flowEdges}
@@ -1490,6 +1601,7 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
       ) : null}
       {flowInstance ? (
         <WorkflowSelectionRequestRuntime
+          frames={frames}
           fitOnMount={fitOnMount}
           flowInstance={flowInstance}
           isLargeGraph={isLargeGraph}
@@ -1499,6 +1611,18 @@ const WorkflowFlow = ({ runtime }: { runtime: WorkflowRuntimeApi }) => {
           workflowId={workflowId}
         />
       ) : null}
+      {groupMembers && (
+        <RenameDialog
+          initialName=""
+          isOpen
+          label={t('widgets.workflow.toolbar.groupName')}
+          title={t('widgets.workflow.toolbar.groupSelectedNodes')}
+          submitLabel={t('widgets.workflow.toolbar.createGroup')}
+          cancelLabel={t('common.cancel')}
+          onClose={closeGroup}
+          onSubmit={createGroup}
+        />
+      )}
       {lassoOverlay}
       {eraserOverlay}
       <NodeContextMenu
@@ -1541,7 +1665,11 @@ export const WorkflowEditorView = ({ runtime }: { runtime: WorkflowRuntimeApi })
   );
 };
 
-const WorkflowPngExportRegistration = ({ complete, prepare }: Parameters<typeof registerWorkflowPngExportHost>[0]) => {
-  useMountEffect(() => registerWorkflowPngExportHost({ complete, prepare }));
+const WorkflowPngExportRegistration = ({
+  complete,
+  prepare,
+  getBounds,
+}: Parameters<typeof registerWorkflowPngExportHost>[0]) => {
+  useMountEffect(() => registerWorkflowPngExportHost({ complete, prepare, getBounds }));
   return null;
 };

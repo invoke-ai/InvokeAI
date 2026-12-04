@@ -5192,6 +5192,11 @@
       "title": "Title",
       "toolbar": {
         "arrangeNodes": "Arrange nodes",
+        "groupSelectedNodes": "Group selected nodes",
+        "groupName": "Group name",
+        "createGroup": "Create group",
+        "ungroup": "Ungroup {{name}}",
+        "moveGroup": "Move {{name}}",
         "arrangeSelectedNodes": "Arrange selected nodes",
         "boxSelect": "Box select (drag to select nodes; middle or right drag pans)",
         "eraser": "Eraser (click nodes or edges to delete; middle or right drag pans)",

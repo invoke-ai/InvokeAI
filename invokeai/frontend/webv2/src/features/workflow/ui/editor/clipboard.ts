@@ -224,7 +224,8 @@ const materializeElements = (
 
   return {
     edges: [...internalEdges, ...connectedEdges],
-    nodes: nodes.map((node) => ({
+    // A pasted fragment starts unattached, including when its source lives in this same workflow.
+    nodes: nodes.map(({ visualGroup: _group, ...node }) => ({
       ...node,
       id: idMap.get(node.id) ?? node.id,
       position: { x: node.position.x + offset.x, y: node.position.y + offset.y },
