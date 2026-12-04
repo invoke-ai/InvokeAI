@@ -486,6 +486,16 @@
       },
       "addToQueue": "Add to queue",
       "expandingPrompts": "Expanding prompts…",
+      "externalServices": {
+        "badge": "External services",
+        "billing": "Cached results can skip a provider call. Provider requests and charges may vary.",
+        "countsUnknown": "Execution counts cannot be determined before running this workflow.",
+        "executions_one": "{{count}} planned execution",
+        "executions_other": "{{count}} planned executions",
+        "nested": "Saved workflows are resolved when run and may use additional services.",
+        "nestedBadge": "Saved workflow",
+        "title": "External generation services"
+      },
       "invoke": "Invoke",
       "invokeFront": "Invoke (front of queue)",
       "invokeFrontHint": "{{shortcut}} or Shift+click: add to the front of the queue",

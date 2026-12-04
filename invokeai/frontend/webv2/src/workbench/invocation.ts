@@ -8,6 +8,7 @@ import type {
   InvocationValidationReason,
   InvocationSourceId,
   RouteIssue,
+  WorkflowExternalServices,
   ResolvedInvocationRoute,
   ResultDestination,
 } from '@workbench/invocationContracts';
@@ -18,6 +19,7 @@ import { getLayoutDraftRejectionReason } from '@features/generation/graph';
 import {
   describeGenerationIssue,
   expandsDynamicPrompts,
+  EXTERNAL_PROVIDER_NODE_TYPES,
   getEffectivePrompts,
   getGenerateInvocationIssues,
   getPromptDraftFromValues,
@@ -32,7 +34,7 @@ import {
 } from '@features/generation/settings';
 import { getUpscaleValidationReasons, normalizeUpscaleWidgetValues, readsUpscalePrompt } from '@features/upscale';
 import { getVideoWidgetValidationReasons, normalizeVideoWidgetValues } from '@features/video';
-import { getProjectGraphReadiness } from '@features/workflow/graph';
+import { getExecutableNodes, getProjectGraphReadiness } from '@features/workflow/graph';
 import { getInvocationTemplatesSnapshot } from '@features/workflow/react';
 import { localizeWorkflowReadinessReason } from '@features/workflow/utility';
 import { areArraysEqual, createStableSelector } from '@platform/state/selectors';
@@ -349,6 +351,43 @@ export const resolveInvocationRoute = (
     templates
   );
 
+const externalInvocationTypes = new Set(Object.values(EXTERNAL_PROVIDER_NODE_TYPES));
+const runtimeControlTypes = new Set(['if', 'iterate', 'for', 'for_return']);
+
+/** Count planned node executions; caches and provider-side requests cannot be predicted from the graph. */
+const getWorkflowExternalServices = (
+  document: ProjectGraphState,
+  snapshot: Readonly<InvocationTemplatesSnapshot>,
+  sessions: number | null
+): WorkflowExternalServices | undefined => {
+  if (snapshot.status !== 'loaded') {
+    return undefined;
+  }
+  const counts = new Map<string, number>();
+  let includesSavedWorkflows = false;
+  let hasRuntimeControl = false;
+  for (const node of getExecutableNodes(document, snapshot.templates)) {
+    const type = node.data.type;
+    if (externalInvocationTypes.has(type)) {
+      counts.set(type, (counts.get(type) ?? 0) + 1);
+    } else if (type === 'call_saved_workflow') {
+      includesSavedWorkflows = true;
+    } else if (runtimeControlTypes.has(type)) {
+      hasRuntimeControl = true;
+    }
+  }
+  if (!counts.size && !includesSavedWorkflows) {
+    return undefined;
+  }
+  return {
+    includesSavedWorkflows,
+    providers: Array.from(counts, ([type, count]) => ({
+      executions: sessions === null || hasRuntimeControl || includesSavedWorkflows ? null : count * sessions,
+      title: snapshot.templates[type]!.title,
+    })),
+  };
+};
+
 export const resolveInvocationRouteInput = (
   input: InvocationRouteInput,
   mode: InvocationMode = 'global',
@@ -360,12 +399,21 @@ export const resolveInvocationRouteInput = (
   const destination = route.destination;
   const sourceWidgetId = sourceWidgetIds[sourceId];
   // Route-rendering surfaces subscribe to templates and preferences because readiness reads them imperatively.
-  const projectGraphReadiness =
-    sourceId === 'workflow'
-      ? getProjectGraphReadiness(input.projectGraph, templates ?? getInvocationTemplatesSnapshot(), {
-          batchCount: sanitizeBatchCount(input.workflowValues.batchCount),
-        })
-      : null;
+  const workflowTemplates = sourceId === 'workflow' ? (templates ?? getInvocationTemplatesSnapshot()) : null;
+  const batchCount = sanitizeBatchCount(input.workflowValues.batchCount);
+  const projectGraphReadiness = workflowTemplates
+    ? getProjectGraphReadiness(input.projectGraph, workflowTemplates, { batchCount })
+    : null;
+  const externalServices =
+    workflowTemplates && projectGraphReadiness
+      ? getWorkflowExternalServices(
+          input.projectGraph,
+          workflowTemplates,
+          projectGraphReadiness.canInvoke && projectGraphReadiness.batch?.size !== null
+            ? batchCount * (projectGraphReadiness.batch?.size ?? 1)
+            : null
+        )
+      : undefined;
   const validationReasons: InvocationValidationReason[] = [];
 
   if (!isInvocationSourceAvailable(sourceId)) {
@@ -443,6 +491,7 @@ export const resolveInvocationRouteInput = (
     sourceValid,
     validationMessage: validationReasons[0],
     validationReasons,
+    ...(externalServices ? { externalServices } : {}),
     ...(projectGraphReadiness?.batch ? { workflowBatch: projectGraphReadiness.batch } : {}),
   };
 };

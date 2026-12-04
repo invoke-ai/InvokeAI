@@ -57,7 +57,7 @@ vi.mock('@features/workflow/generators', async (importOriginal) => ({
   resolveWorkflowGenerators: generatorsMock.resolveWorkflowGenerators,
 }));
 
-import { resolveInvocationRoute } from './invocation';
+import { getInvocationRouteInput, resolveInvocationRoute, resolveInvocationRouteInput } from './invocation';
 import { submitResolvedInvocation } from './invocationSubmit';
 import { createInitialWorkbenchState, workbenchReducer } from './workbenchState.testing';
 
@@ -191,6 +191,75 @@ const workflowRoute: InvocationRoute = {
   sourceId: 'workflow',
   sourceLocked: false,
 };
+
+describe('external services on the workflow Invoke route', () => {
+  const getRoute = (types: string[], batch: 'none' | 'static' | 'dynamic' = 'none') => {
+    const input = getInvocationRouteInput(buildProject());
+    const openai = 'openai_image_generation';
+    const registered = [
+      openai,
+      'gemini_image_generation',
+      'minimax_h3_model_loader',
+      'call_saved_workflow',
+      'if',
+      'for',
+      'iterate',
+    ];
+    templatesMock.snapshot.templates = {
+      ...templates,
+      ...Object.fromEntries(registered.map((type) => [type, template(type, {})])),
+    };
+    const providerNodes = types.map((type, i) => invocationNode(String(i), type, {}));
+    const projectGraph = {
+      ...input.projectGraph,
+      nodes: batch === 'none' ? providerNodes : [...input.projectGraph.nodes, ...providerNodes],
+      edges: batch === 'none' ? [] : input.projectGraph.edges,
+    };
+    if (batch === 'static') {
+      projectGraph.nodes = projectGraph.nodes.filter((node) => node.id !== 'gen' && node.id !== 'batch');
+      projectGraph.nodes.push(
+        invocationNode('batch', 'string_batch', { batch_group_id: 'None', strings: ['a', 'b', 'c'] })
+      );
+      projectGraph.edges = projectGraph.edges.filter((edge) => edge.source !== 'gen');
+    }
+    return resolveInvocationRouteInput(
+      { ...input, projectGraph, workflowValues: { ...input.workflowValues, batchCount: 2 } },
+      'global',
+      workflowRoute
+    );
+  };
+
+  it('groups planned executions by registered provider and multiplies known batches and runs', () => {
+    expect(
+      getRoute(['openai_image_generation', 'gemini_image_generation', 'openai_image_generation'], 'static')
+        .externalServices
+    ).toEqual({
+      includesSavedWorkflows: false,
+      providers: [
+        { title: 'openai_image_generation', executions: 12 },
+        { title: 'gemini_image_generation', executions: 6 },
+      ],
+    });
+  });
+
+  it.each(['if', 'for', 'iterate', 'call_saved_workflow'])('omits counts with runtime control %s', (type) => {
+    expect(getRoute(['openai_image_generation', type]).externalServices).toEqual({
+      includesSavedWorkflows: type === 'call_saved_workflow',
+      providers: [{ title: 'openai_image_generation', executions: null }],
+    });
+  });
+
+  it('omits unresolved batch counts and discloses uninspected saved workflows', () => {
+    expect(getRoute(['gemini_image_generation'], 'dynamic').externalServices?.providers).toEqual([
+      { title: 'gemini_image_generation', executions: null },
+    ]);
+    expect(getRoute(['call_saved_workflow']).externalServices).toEqual({ includesSavedWorkflows: true, providers: [] });
+  });
+
+  it('leaves local models and unregistered invocations out of the preview', () => {
+    expect(getRoute(['minimax_h3_model_loader', 'atlascloud_image_generation']).externalServices).toBeUndefined();
+  });
+});
 
 describe('submitResolvedInvocation with a workflow generator', () => {
   beforeEach(() => {
