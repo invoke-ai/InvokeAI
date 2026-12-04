@@ -144,7 +144,7 @@ Haz clic en **Templates** en la barra de herramientas del prompt positivo. El po
 
 Cada fila muestra la imagen de vista previa de la plantilla, su nombre y su texto de prompt. Escribe en **Search templates** para filtrar por nombre o texto de prompt, y haz clic en una plantilla para aplicarla.
 
-Mientras hay una plantilla aplicada, el botón **Templates** muestra su nombre; pasa el puntero por encima para ver el nombre completo. Para dejar de usar la plantilla, abre el popover y haz clic en **Stop using** seguido del nombre de la plantilla, en la parte inferior.
+Mientras hay una plantilla aplicada, el botón **Templates** muestra su nombre; pasa el puntero por encima para ver el nombre completo. La parte superior del popover muestra entonces el nombre de la plantilla aplicada y reúne sus acciones: **Preview**, **Merge into prompt** y **Stop using**.
 
 Aplicar una plantilla nunca cambia el texto del cuadro del prompt. La plantilla se combina con tu prompt cuando pulsas **Invoke**, así que puedes cambiar de plantilla, o quitarla, sin perder lo que has escrito.
 
@@ -167,9 +167,13 @@ a red fox in the snow. photography. f/2.8 macro photo, bokeh, photorealism
 * Las plantillas también pueden llevar texto negativo. Se combina con tu prompt negativo según las mismas reglas, en los modelos que usan un prompt negativo.
 * Un prompt positivo que es JSON, como un [diseño de MOSS-Image](/users-guide/models/local-models/moss-image/#json-layouts), se envía tal como está escrito: el texto positivo de la plantilla no se añade a su alrededor. Su texto negativo sí se combina con tu prompt negativo.
 
-Mientras hay una plantilla aplicada, un botón con forma de ojo en la barra de herramientas del prompt (**Show the merged prompt**) muestra el prompt exactamente como se enviará, con las palabras de la plantilla diferenciadas de las tuyas. Los cuadros del prompt son de solo lectura en esta vista. Haz clic en el texto, o de nuevo en el botón (**Back to editing your prompt**), para volver a editar.
+Mientras hay una plantilla aplicada, **Preview** en el popover **Templates** muestra el prompt exactamente como se enviará, con las palabras de la plantilla diferenciadas de las tuyas. Los cuadros del prompt son de solo lectura en esta vista, y el botón **Templates** muestra un ojo. Arrastra sobre el texto para seleccionarlo y copiarlo. Haz clic en el texto, o en **Back to editing** en el popover, para volver a editar.
 
 <Image src={templateMerged} alt="La vista del prompt combinado: el prompt &quot;a red fox in the snow&quot; seguido de las palabras de la plantilla Photography (General), con el prompt negativo de la plantilla debajo." width={480} />
+
+### Fusionar una plantilla en tu prompt
+
+Para cambiar las palabras de una plantilla en un prompt concreto, o para usar varias plantillas a la vez, abre **Templates** y haz clic en **Merge into prompt**. Escribe el texto combinado en tu prompt, y en tu prompt negativo si la plantilla tiene texto negativo, y luego deja de usar la plantilla. Las palabras ya son tuyas para editarlas, y puedes aplicar otra plantilla encima. **Undo** en la notificación recupera tu prompt y la plantilla.
 
 ### Plantillas integradas
 

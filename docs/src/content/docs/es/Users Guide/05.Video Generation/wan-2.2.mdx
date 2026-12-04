@@ -61,6 +61,12 @@ El codificador UMT5-XXL también está disponible como archivo GGUF: **Wan T5 En
 **En una tarjeta con 12 GB de VRAM**: usa TI2V-5B, que cubre tanto texto a video como imagen a video y cabe con holgura. El paquete lo incluye; para evitar las descargas de A14B, instala por separado el modelo inicial **Wan 2.2 TI2V-5B (Q4_K_M)**, que trae su VAE y el codificador UMT5-XXL. Técnicamente, las variantes A14B se ejecutan mediante una descarga agresiva a la memoria del sistema, pero son lentas y propensas a quedarse sin memoria (OOM).
 :::
 
+#### RAM del codificador de texto GGUF en CPU
+
+En CPU, ya sea con **Run on CPU** o sin un acelerador, el codificador GGUF UMT5-XXL mantiene sus pesos desempaquetados en float32. Los pesos residentes ocupan unos 9 GB con Q8_0 y unos 23 GB con los GGUF F16, BF16 y F32. Cuando el codificador se ejecuta en bfloat16 en un acelerador, los mismos pesos ocupan unos 7 GB y 11 GB, respectivamente. La carga también necesita espacio de trabajo temporal. Si la RAM es limitada, prefiere Q8_0. Si el sistema tiene RAM suficiente, aumenta `max_cache_ram_gb` para dar más espacio a la caché de modelos.
+
+Estas estimaciones se basan en las formas de tensor estándar de UMT5-XXL. No incluyen el espacio de trabajo de la carga ni otros modelos. La cifra de ~6 GB del modelo inicial es su tamaño de descarga.
+
 #### Versiones fp8 escaladas de ComfyUI
 
 Los transformers A14B y TI2V-5B de un solo archivo en el formato `fp8_scaled` de ComfyUI se cargan como cualquier otro archivo único, con la misma configuración de dos expertos para A14B. Con [FP8 Storage](/configuration/optimization/fp8-storage/) activado, algo que la instalación de un archivo así hace por sí sola, o con [FP8 Compute](/configuration/optimization/fp8-compute/) en una GPU compatible, las capas escaladas se mantienen en fp8 en memoria con la escala que traía el archivo, así que un experto A14B ocupa aproximadamente la mitad de memoria que uno bf16 (un archivo de 14.3 GB en lugar de unos 28 GB). Los LoRAs, incluido Lightning, se aplican junto a los pesos fp8 en lugar de fusionarse con ellos. Las capas que no pueden mantenerse en fp8 se amplían al dtype de cómputo al cargarse, con su escala aplicada, y FP8 Storage las deja así: el embebedor de condiciones, que el modelo lee fuera de una multiplicación de matrices, las capas float8_e5m2 y las capas con una escala por bloque (archivos MXFP8). Sin ninguno de los dos ajustes activado, el archivo se amplía al dtype de cómputo al cargarse, y un experto ocupa la misma memoria que un archivo bf16.

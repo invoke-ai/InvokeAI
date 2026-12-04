@@ -1,7 +1,7 @@
 ---
 title: ERNIE-Image
 description: Baidu के ERNIE-Image और ERNIE-Image Turbo से इमेज जनरेट करें, Diffusers pipelines, single-file transformers या GGUF से।
-lastUpdated: 2026-10-21
+lastUpdated: 2026-11-27
 sidebar:
   order: 3
 ---
@@ -28,9 +28,18 @@ ERNIE-Image, ERNIE-Image Turbo और Ministral 3B text encoder **Apache 2.0** �
 
 [सिस्टम आवश्यकताएँ](/start-here/system-requirements/) तालिका देखें। अंदाज़े के लिए: केवल single-file
 transformer लगभग 16 GB का है (GGUF Q4_K_M के रूप में 5.0 GB, Q8_0 के रूप में 8.7 GB) और अलग से Ministral 3B
-encoder लगभग 7.7 GB का। छोटे
-cards पर, [Low-VRAM मोड](/configuration/optimization/low-vram-mode/) InvokeAI को ऐसे models stream करने देता है जो
-पूरी तरह VRAM में फ़िट नहीं होते।
+encoder लगभग 7.7 GB का। किसी जनरेशन के तीन चरणों को VRAM एक के बाद एक चाहिए, सब एक साथ नहीं:
+
+- **Prompt encoding** को encoder चाहिए।
+- **Denoising** को transformer चाहिए। Encoder का उसके साथ फ़िट होना ज़रूरी नहीं: जब transformer को जगह चाहिए,
+  तो model cache उसे VRAM से बाहर कर देता है।
+- **Decoding** को FLUX.2 VAE (कुछ सौ MB) चाहिए और, उससे कहीं ज़्यादा, decode के लिए working memory:
+  Nvidia पर 1024×1024 पर लगभग 4.3 GB और 1536×1536 पर 9.6 GB, AMD पर ज़्यादा (1024×1024 पर लगभग
+  6.6 GB)। InvokeAI decode से पहले इसे reserve करता है, और अगर दोनों साथ फ़िट न हों तो transformer को VRAM से
+  बाहर कर देता है।
+
+छोटे cards पर, [Low-VRAM मोड](/configuration/optimization/low-vram-mode/) InvokeAI को ऐसे models stream करने देता है
+जो पूरी तरह VRAM में फ़िट नहीं होते।
 
 ## इंस्टॉल करना
 
@@ -63,7 +72,8 @@ single files में नहीं होता।
 GGUF transformers, safetensors single file की तरह लोड होते हैं: weights memory में packed रहते हैं और
 जनरेशन के दौरान हर device पर layer-दर-layer unpack किए जाते हैं। RTX 4090 पर 1024px पर
 ERNIE-Image Turbo (8 steps) के साथ मापा गया: Q4_K_M transformer 15.3 GB के बजाय 4.8 GB रखता है, GPU peak
-23.6 GB से घटकर 17.8 GB हो जाता है, और एक इमेज में 11.0 s लगते हैं, जबकि Diffusers pipeline में 11.6 s।
+21.0 GB से घटकर 17.1 GB हो जाता है, और दोनों के साथ एक इमेज में लगभग 10 s लगते हैं। दोनों peaks में वे models
+शामिल हैं जिन्हें cache सिर्फ़ इसलिए VRAM में रखता है क्योंकि वे फ़िट होते हैं, इसलिए कोई भी ERNIE-Image जनरेशन की न्यूनतम ज़रूरत नहीं है।
 इसी layout वाले दूसरे GGUF conversions
 (जैसे vantagewithai के) भी इंस्टॉल हो जाते हैं। Quantized safetensors single files (fp8, int8)
 सपोर्ट नहीं हैं। Ministral 3B encoder का GGUF build इंस्टॉल के समय अस्वीकार कर दिया जाता है, और एक संदेश बताता है कि

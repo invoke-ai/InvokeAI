@@ -2,7 +2,7 @@
 title: Hardware आवश्यकताएँ
 sidebar:
   order: 1
-lastUpdated: 2026-10-31
+lastUpdated: 2026-11-27
 ---
 
 import { Tabs, TabItem, Steps } from '@astrojs/starlight/components'
@@ -36,7 +36,7 @@ Hardware आवश्यकताएँ model और output इमेज के 
 | Krea-2 (Turbo / Raw) | 1024x1024 | Nvidia 40xx | 24GB | 32GB | FP8, 16GB+ के साथ काम करता है; NVFP4 या GGUF Q4_K transformer ~7GB, साथ में Qwen3-VL encoder (8.5GB bf16, GGUF Q4_K के रूप में ~2.8GB), int8 transformer 12.6GB। Diffusers ~26GB; single files को एक standalone VAE + Qwen3-VL encoder चाहिए (GGUF encoder ~2.8GB) |
 | Ideogram 4 | 1024x1024 | Nvidia 30xx+ | 24GB | 32GB | दो transformers एक साथ resident। nf4 build 24GB में फ़िट होता है (केवल CUDA); single-file fp8 या int8 pair ~17.5GB, GGUF Q4_0 pair ~11GB, साथ में Qwen3-VL 8B encoder। [Ideogram 4](/users-guide/models/local-models/ideogram4/) देखें |
 | Qwen-Image-2.1 | 1024x1024 | Nvidia 30xx+ | 16GB | 32GB | GGUF Q4_K_M transformer ~4GB, bf16 ~14GB, साथ में Qwen3-VL 8B encoder (~10GB fp8)। Diffusers ~31GB। [Qwen-Image-2.1](/users-guide/models/local-models/qwen-image-2-1/) देखें |
-| ERNIE-Image | 1024x1024 | Nvidia 40xx | 24GB | 32GB | Single-file transformer ~16GB (GGUF Q4_K_M ~5.0GB, Q8_0 ~8.7GB) साथ में Ministral 3B encoder ~7.7GB |
+| ERNIE-Image | 1024x1024 | Nvidia 40xx | 24GB | 32GB | Single-file transformer ~16GB (GGUF Q4_K_M ~5.0GB, Q8_0 ~8.7GB) साथ में Ministral 3B encoder ~7.7GB, जिसका इसके साथ फ़िट होना ज़रूरी नहीं। FLUX.2 VAE decode को 1024x1024 पर ~4.3GB working memory चाहिए (1536x1536 पर ~9.6GB)। [ERNIE-Image](/users-guide/models/local-models/ernie-image/) देखें |
 | MOSS-Image | 1024x1024 | Nvidia 40xx | 24GB | 32GB | Transformer 10.2GB (FP8 Storage के साथ 5.3GB) साथ में Qwen3.5 9B encoder 16.8GB, जो एक साथ 24GB में फ़िट नहीं होते, इसलिए Invoke उन्हें बारी-बारी से बदलता है। RTX 4090 पर प्रति 1024x1024 इमेज ~70s। Diffusers ~27GB। [MOSS-Image](/users-guide/models/local-models/moss-image/) देखें |
 | Wan 2.2 A14B (T2V/I2V) | 1280x720 | Nvidia 30xx+ | 12GB | 32GB | Dual-expert MoE; Q4_K_M 12GB; Q8 18GB+; Diffusers को 32GB+ चाहिए |
 | Wan 2.2 TI2V-5B | 1280x720 | Nvidia 20xx+ | 8GB | 16GB | Single transformer; Q4_K_M 6GB+; Q8 8GB+; Diffusers 12GB+ |

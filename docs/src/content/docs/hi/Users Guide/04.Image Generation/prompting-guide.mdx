@@ -144,7 +144,7 @@ Positive prompt के toolbar में **Templates** पर क्लिक �
 
 हर row template की preview इमेज, उसका नाम और उसका prompt text दिखाती है। नाम या prompt text से filter करने के लिए **Search templates** में type करें, और template लागू करने के लिए उस पर क्लिक करें।
 
-जब कोई template लागू हो, तो **Templates** बटन उसका नाम दिखाता है; पूरा नाम देखने के लिए उस पर hover करें। Template का उपयोग बंद करने के लिए, popover खोलें और उसके नीचे **Stop using** और उसके बाद template के नाम पर क्लिक करें।
+जब कोई template लागू हो, तो **Templates** बटन उसका नाम दिखाता है; पूरा नाम देखने के लिए उस पर hover करें। तब popover के ऊपर लागू template का नाम और उसके actions होते हैं: **Preview**, **Merge into prompt** और **Stop using**।
 
 Template लागू करने से आपके prompt box का text कभी नहीं बदलता। Template आपके prompt के साथ तब जुड़ता है जब आप **Invoke** दबाते हैं, इसलिए आप अपना लिखा खोए बिना templates बदल सकते हैं, या किसी को हटा सकते हैं।
 
@@ -167,9 +167,13 @@ a red fox in the snow. photography. f/2.8 macro photo, bokeh, photorealism
 * Templates में negative text भी हो सकता है। जो models negative prompt का उपयोग करते हैं, उनके लिए यह उन्हीं नियमों से आपके negative prompt के साथ जुड़ता है।
 * JSON वाला positive prompt, जैसे [MOSS-Image layout](/users-guide/models/local-models/moss-image/#json-layouts), जैसा लिखा है वैसा ही भेजा जाता है: template का positive text उसके आसपास नहीं जोड़ा जाता। उसका negative text फिर भी आपके negative prompt के साथ जुड़ता है।
 
-जब कोई template लागू हो, तो prompt toolbar में एक आँख वाला बटन (**Show the merged prompt**) prompt को ठीक वैसे दिखाता है जैसे वह भेजा जाएगा, जिसमें template के शब्द आपके शब्दों से अलग दिखते हैं। इस view में prompt boxes read-only होते हैं। Editing पर लौटने के लिए text पर, या फिर से बटन (**Back to editing your prompt**) पर क्लिक करें।
+जब कोई template लागू हो, तो **Templates** popover में **Preview** prompt को ठीक वैसे दिखाता है जैसे वह भेजा जाएगा, जिसमें template के शब्द आपके शब्दों से अलग दिखते हैं। इस view में prompt boxes read-only होते हैं, और **Templates** बटन एक आँख दिखाता है। Text को select और copy करने के लिए उस पर drag करें। Editing पर लौटने के लिए text पर, या popover में **Back to editing** पर क्लिक करें।
 
 <Image src={templateMerged} alt="Merged prompt view: prompt &quot;a red fox in the snow&quot; के बाद Photography (General) template के शब्द, और नीचे template का negative prompt।" width={480} />
+
+### Template को अपने prompt में merge करना
+
+किसी एक prompt के लिए template के शब्द बदलने के लिए, या एक साथ कई templates इस्तेमाल करने के लिए, **Templates** खोलें और **Merge into prompt** पर क्लिक करें। यह merged text आपके prompt में लिख देता है, और अगर template में negative text है तो आपके negative prompt में भी, फिर template का उपयोग बंद कर देता है। अब शब्द आपके हैं, आप उन्हें edit कर सकते हैं, और उनके ऊपर कोई दूसरा template लागू कर सकते हैं। Notification में **Undo** आपका prompt और template वापस ले आता है।
 
 ### साथ आने वाले टेम्पलेट
 

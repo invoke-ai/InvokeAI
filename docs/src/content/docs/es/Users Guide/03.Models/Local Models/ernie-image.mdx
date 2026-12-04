@@ -1,7 +1,7 @@
 ---
 title: ERNIE-Image
 description: Genera imágenes con ERNIE-Image y ERNIE-Image Turbo de Baidu, a partir de los pipelines de Diffusers, los transformers de archivo único o GGUF.
-lastUpdated: 2026-10-21
+lastUpdated: 2026-11-27
 sidebar:
   order: 3
 ---
@@ -28,9 +28,18 @@ Esto es un resumen, no asesoramiento legal. Lee la licencia completa en la pági
 
 Consulta la tabla de [Requisitos del sistema](/start-here/system-requirements/). Como referencia: el transformer
 de archivo único ocupa por sí solo unos 16 GB (5.0 GB como GGUF Q4_K_M, 8.7 GB como Q8_0) y el codificador
-Ministral 3B independiente unos 7.7 GB. En
-tarjetas más pequeñas, el [modo de poca VRAM](/configuration/optimization/low-vram-mode/) permite a InvokeAI transmitir por partes los modelos que
-no caben por completo en la VRAM.
+Ministral 3B independiente unos 7.7 GB. Los tres pasos de una generación necesitan VRAM uno tras otro, no todos a la vez:
+
+- **La codificación del prompt** necesita el codificador.
+- **La eliminación de ruido** necesita el transformer. El codificador no tiene que caber junto a él: la caché de modelos
+  lo saca de la VRAM cuando el transformer necesita el espacio.
+- **La decodificación** necesita el FLUX.2 VAE (unos cientos de MB) y, mucho más, memoria de trabajo para la decodificación:
+  unos 4.3 GB a 1024×1024 y 9.6 GB a 1536×1536 en Nvidia, más en AMD (unos 6.6 GB a
+  1024×1024). InvokeAI la reserva antes de la decodificación y saca el transformer de la VRAM si ambos
+  no caben juntos.
+
+En tarjetas más pequeñas, el [modo de poca VRAM](/configuration/optimization/low-vram-mode/) permite a InvokeAI transmitir por partes los modelos
+que no caben por completo en la VRAM.
 
 ## Instalación
 
@@ -63,7 +72,8 @@ archivos únicos no.
 Los transformers GGUF se cargan como el archivo único safetensors: los pesos permanecen empaquetados en memoria y se
 desempaquetan capa a capa durante la generación, en cualquier dispositivo. Medido en una RTX 4090 a 1024px con
 ERNIE-Image Turbo (8 pasos): el transformer Q4_K_M ocupa 4.8 GB en lugar de 15.3 GB, el pico de la GPU baja
-de 23.6 GB a 17.8 GB y una imagen tarda 11.0 s frente a 11.6 s con el pipeline de Diffusers.
+de 21.0 GB a 17.1 GB y una imagen tarda unos 10 s con cualquiera de los dos. Ambos picos incluyen modelos que la caché
+mantiene en la VRAM solo porque caben, así que ninguno es el mínimo que necesita una generación de ERNIE-Image.
 Otras conversiones GGUF con la misma estructura
 (por ejemplo, las de vantagewithai) también se instalan. Los archivos únicos safetensors cuantizados (fp8, int8) no
 son compatibles. Una versión GGUF del codificador Ministral 3B se rechaza al instalarla con un mensaje que indica el archivo que debes usar

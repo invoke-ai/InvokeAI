@@ -37,7 +37,7 @@ die den cuDNN-Kernel von PyTorch vor Memory-Efficient Attention priorisiert:
 | --- | --- | --- | --- |
 | LTX-2.5 distilled (int8) | 1248×704, 121 Frames | 37,2 s → 32,9 s (−12 %) | Nur Video-Self-Attention; Text-Cross-Attention und die Audio-Streams bleiben bei PyTorch. Das Audio liest das Video über Cross-Attention und verändert sich daher ebenfalls, aber messbar nicht stärker als bei einem exakten Kernel-Austausch: keine Verschiebung gegenüber dem Bild, gleiche Lautheit. |
 | Wan 2.2 TI2V-5B (GGUF Q8) | 1280×704, 121 Frames | 286,1 s → 216,8 s (−24 %) | |
-| Wan 2.2 T2V A14B (GGUF Q4_K_M, 4-Step-Lightning-LoRA) | 832×480, 81 Frames | 61,3 s → 46,5 s (−24 %) | Gemessen mit `device_working_mem_gb: 10`. Bei 1280×720 ist eine 24-GB-GPU mit der Attention von PyTorch bereits voll, und SageAttention machte das Denoising langsamer: 293 s → 662 s, gemessen gegenüber dem Memory-Efficient-Kernel. |
+| Wan 2.2 T2V A14B (GGUF Q4_K_M, 4-Step-Lightning-LoRA) | 832×480, 81 Frames | 61,3 s → 46,5 s (−24 %) | Gemessen mit `device_working_mem_gb: 10`. |
 
 Bei 1024×1024 entfällt der größte Teil eines Schritts auf Vorgänge außerhalb der Attention, daher ist der Gewinn klein; bei hohen Auflösungen und bei Video
 dominiert die Attention. GGUF-Modelle verbringen einen Großteil jedes Schritts mit dem Dequantisieren von Gewichten, was SageAttention nicht berührt.
@@ -150,12 +150,13 @@ zu messen.
 - **Speicher.** SageAttention benötigt pro Aufruf mehr Speicher als die Attention von PyTorch: quantisierte Kopien von Query, Key
   und Value, etwa 1,7 Byte pro Element für alle drei zusammen – rund 70 MB für FLUX.1 bei 1024×1024, etwa 1,9 GB
   für Wan 2.2 A14B bei 1280×720 mit 81 Frames. Sie existieren nur während des Aufrufs, und bei den Größen in den Tabellen bestimmen andere
-  Puffer die Spitze, daher blieb die VRAM-Spitze gleich. Wenn einem Aufruf der Speicher ausgeht, läuft der Rest dieser Generierung
-  mit der Attention von PyTorch, die weniger benötigt, und das Log weist darauf hin; die nächste Generierung versucht es erneut mit SageAttention.
-- **Eine Generierung, die gerade noch auf Ihre GPU passt, wird langsamer, nicht schneller.** Unter Windows verschiebt der Grafiktreiber
-  Speicher meist in den gemeinsam genutzten Systemspeicher, statt die GPU als voll zu melden; daher greift kein Fallback, und jeder Schritt wird
-  langsamer. Wenn eine Generierung nahe am VRAM Ihrer GPU liegt, vergleichen Sie sie mit `attention_backend: auto`.
-  [Issue #9831](https://github.com/invoke-ai/InvokeAI/issues/9831) verfolgt eine Korrektur.
+  Puffer die Spitze, daher blieb die VRAM-Spitze gleich; bei Wan 2.2 bestimmt sie der Feed-Forward-Teil, mit reichlich Platz für die
+  Kopien bei 1280×720 und 121 Frames. Vor jedem Aufruf prüft InvokeAI, ob die Kopien in den freien VRAM passen, und führt den Aufruf
+  mit der Attention von PyTorch aus, wenn nicht: Unter Windows würde der Grafiktreiber sie sonst in den gemeinsam genutzten Systemspeicher
+  verschieben, was weit langsamer ist als der Fallback. Nahe an der Grenze der GPU kann eine Generierung daher beide Kernel mischen, sodass
+  derselbe Seed zwischen Läufen leicht unterschiedlich ausfallen kann. Wenn einem Aufruf trotzdem der Speicher ausgeht, läuft der Rest dieser
+  Generierung mit der Attention von PyTorch, die weniger benötigt, und das Log weist darauf hin; die nächste Generierung versucht es erneut
+  mit SageAttention.
 - **Recall.** `attention_backend` wird nicht in den Metadaten eines Bildes gespeichert; ein Bild, das nach dem Umschalten abgerufen wird, wird daher
   leicht anders generiert.
 - **Schwarze oder verrauschte Bilder** wurden in anderen Anwendungen bei manchen Modellen mit SageAttention gemeldet. In den Tests von InvokeAI trat

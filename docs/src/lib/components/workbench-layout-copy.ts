@@ -2,7 +2,7 @@ type Callout = [title: string, firstLine: string, ...lines: string[]];
 
 // Each body string is one line in the SVG, so reflow translations to fit the callout boxes.
 const en = {
-  appMenu: ['App menu', 'Projects, Model Manager, Fonts, Queue,', 'Settings and help'],
+  appMenu: ['App menu', 'Projects, Models, Nodes, Fonts, Users,', 'Queue, Widgets, Settings and help'],
   projects: ['Project switcher', 'Switch, rename, export or close projects', 'Ctrl+P / ⌘P'],
   presets: [
     'Layout preset tabs',
@@ -48,7 +48,7 @@ const en = {
 type DiagramCopy = Record<keyof typeof en, Callout>;
 
 const de: DiagramCopy = {
-  appMenu: ['App-Menü', 'Projects, Model Manager, Fonts, Queue,', 'Settings und Hilfe'],
+  appMenu: ['App-Menü', 'Projects, Models, Nodes, Fonts, Users,', 'Queue, Widgets, Settings und Hilfe'],
   projects: ['Projektumschalter', 'Projekte wechseln, umbenennen,', 'exportieren oder schließen. Ctrl+P / ⌘P'],
   presets: [
     'Tabs der Layout-Presets',
@@ -117,7 +117,7 @@ const de: DiagramCopy = {
 };
 
 const es: DiagramCopy = {
-  appMenu: ['Menú de la aplicación', 'Projects, Model Manager, Fonts, Queue,', 'Settings y ayuda'],
+  appMenu: ['Menú de la aplicación', 'Projects, Models, Nodes, Fonts, Users,', 'Queue, Widgets, Settings y ayuda'],
   projects: ['Selector de proyectos', 'Cambia de proyecto, renómbralo,', 'expórtalo o ciérralo. Ctrl+P / ⌘P'],
   presets: [
     'Pestañas de presets de diseño',
@@ -182,7 +182,7 @@ const es: DiagramCopy = {
 };
 
 const hi: DiagramCopy = {
-  appMenu: ['ऐप मेनू', 'Projects, Model Manager, Fonts, Queue,', 'Settings और मदद'],
+  appMenu: ['ऐप मेनू', 'Projects, Models, Nodes, Fonts, Users,', 'Queue, Widgets, Settings और मदद'],
   projects: ['प्रोजेक्ट स्विचर', 'प्रोजेक्ट बदलें, उनका नाम बदलें,', 'एक्सपोर्ट करें या बंद करें। Ctrl+P / ⌘P'],
   presets: [
     'लेआउट प्रीसेट टैब',

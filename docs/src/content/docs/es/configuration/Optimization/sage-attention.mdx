@@ -37,7 +37,7 @@ en ese entorno, que da prioridad al kernel cuDNN de PyTorch sobre la atención e
 | --- | --- | --- | --- |
 | LTX-2.5 distilled (int8) | 1248×704, 121 fotogramas | 37.2 s → 32.9 s (−12 %) | Solo la autoatención del video; la atención cruzada de texto y los flujos de audio se quedan en PyTorch. El audio lee el video a través de la atención cruzada, así que también cambia, pero no más de lo medido con un intercambio exacto de kernel: sin desfase respecto a la imagen y con el mismo volumen. |
 | Wan 2.2 TI2V-5B (GGUF Q8) | 1280×704, 121 fotogramas | 286.1 s → 216.8 s (−24 %) | |
-| Wan 2.2 T2V A14B (GGUF Q4_K_M, LoRA Lightning de 4 pasos) | 832×480, 81 fotogramas | 61.3 s → 46.5 s (−24 %) | Medido con `device_working_mem_gb: 10`. A 1280×720, una GPU de 24 GB ya está llena con la atención de PyTorch, y SageAttention hizo más lenta la eliminación de ruido: 293 s → 662 s, medido frente al kernel eficiente en memoria. |
+| Wan 2.2 T2V A14B (GGUF Q4_K_M, LoRA Lightning de 4 pasos) | 832×480, 81 fotogramas | 61.3 s → 46.5 s (−24 %) | Medido con `device_working_mem_gb: 10`. |
 
 A 1024×1024 la mayor parte de un paso transcurre fuera de la atención, así que la mejora es pequeña; a resoluciones altas y en video,
 domina la atención. Los modelos GGUF dedican gran parte de cada paso a descuantizar pesos, algo en lo que SageAttention no interviene.
@@ -150,12 +150,13 @@ de PyTorch.
 - **Memoria.** SageAttention necesita más memoria por llamada que la atención de PyTorch: copias cuantizadas de query, key
   y value, unos 1.7 bytes por elemento de los tres juntos, alrededor de 70 MB para FLUX.1 a 1024×1024 y unos 1.9 GB
   para Wan 2.2 A14B a 1280×720 con 81 fotogramas. Solo existen durante la llamada y, a los tamaños de las tablas, otros
-  búferes determinan el pico, así que el pico de VRAM se mantuvo igual. Cuando una llamada se queda sin memoria, el resto de esa generación se ejecuta
-  con la atención de PyTorch, que necesita menos, y el registro lo indica; la siguiente generación vuelve a intentar usar SageAttention.
-- **Una generación que apenas cabe en tu GPU se vuelve más lenta, no más rápida.** En Windows, el driver gráfico suele mover
-  memoria a la memoria compartida del sistema en lugar de informar de que la GPU está llena, así que no se recurre a la alternativa y cada paso se
-  ralentiza. Si una generación está cerca de la VRAM de tu GPU, compárala con `attention_backend: auto`.
-  La [incidencia #9831](https://github.com/invoke-ai/InvokeAI/issues/9831) hace el seguimiento de una solución.
+  búferes determinan el pico, así que el pico de VRAM se mantuvo igual; en Wan 2.2 lo determina el feed-forward, con margen de sobra para las
+  copias a 1280×720 y 121 fotogramas. Antes de cada llamada, InvokeAI comprueba que las copias caben en la VRAM libre y, si no caben, ejecuta esa
+  llamada con la atención de PyTorch: en Windows, el driver gráfico las movería de otro modo a la memoria compartida del sistema, lo que es
+  mucho más lento que recurrir a la alternativa. Cerca del límite de la GPU, una misma generación puede por tanto combinar ambos kernels, así que
+  la misma semilla puede dar resultados ligeramente distintos entre ejecuciones. Cuando una llamada se queda sin memoria de todos modos, el resto
+  de esa generación se ejecuta con la atención de PyTorch, que necesita menos, y el registro lo indica; la siguiente generación vuelve a intentar
+  usar SageAttention.
 - **Recuperación de ajustes.** `attention_backend` no se guarda en los metadatos de una imagen, así que una imagen recuperada después de cambiarlo se
   genera de forma ligeramente distinta.
 - **Se han notificado imágenes negras o con ruido** con SageAttention para algunos modelos en otras aplicaciones. No apareció ninguna

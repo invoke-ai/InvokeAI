@@ -37,7 +37,7 @@ Model पहले से लोड होने पर denoising का सम�
 | --- | --- | --- | --- |
 | LTX-2.5 distilled (int8) | 1248×704, 121 frames | 37.2 s → 32.9 s (−12 %) | सिर्फ़ वीडियो self-attention; text cross-attention और audio streams PyTorch पर रहते हैं। Audio, cross-attention के ज़रिए वीडियो को पढ़ता है, इसलिए यह भी बदलता है, लेकिन मापने पर exact kernel swap से ज़्यादा नहीं: picture के मुकाबले कोई खिसकाव नहीं, वही loudness। |
 | Wan 2.2 TI2V-5B (GGUF Q8) | 1280×704, 121 frames | 286.1 s → 216.8 s (−24 %) | |
-| Wan 2.2 T2V A14B (GGUF Q4_K_M, 4-step Lightning LoRA) | 832×480, 81 frames | 61.3 s → 46.5 s (−24 %) | `device_working_mem_gb: 10` के साथ मापा गया। 1280×720 पर 24 GB GPU PyTorch के attention के साथ पहले से भरा होता है, और SageAttention ने denoising को धीमा कर दिया: 293 s → 662 s, memory-efficient kernel के मुकाबले मापा गया। |
+| Wan 2.2 T2V A14B (GGUF Q4_K_M, 4-step Lightning LoRA) | 832×480, 81 frames | 61.3 s → 46.5 s (−24 %) | `device_working_mem_gb: 10` के साथ मापा गया। |
 
 1024×1024 पर किसी step का ज़्यादातर समय attention के बाहर बीतता है, इसलिए फ़ायदा छोटा है; ऊँचे resolutions पर और वीडियो के लिए,
 attention हावी रहता है। GGUF models हर step का बड़ा हिस्सा weights को dequantize करने में बिताते हैं, जिसे SageAttention नहीं छूता।
@@ -150,12 +150,12 @@ kernels मापने के लिए `attention_backend: auto` सेट क
 - **Memory।** SageAttention को हर call में PyTorch के attention से ज़्यादा memory चाहिए: query, key
   और value की quantized copies, तीनों मिलाकर प्रति element लगभग 1.7 bytes — 1024×1024 पर FLUX.1 के लिए लगभग 70 MB, 81 frames के साथ 1280×720 पर
   Wan 2.2 A14B के लिए लगभग 1.9 GB। वे सिर्फ़ call के दौरान रहती हैं, और tables के sizes पर दूसरे
-  buffers peak तय करते हैं, इसलिए peak VRAM वैसी ही रही। जब किसी call की memory खत्म हो जाती है, तो उस जनरेशन का बाकी हिस्सा
-  PyTorch के attention पर चलता है, जिसे कम चाहिए, और log यह बताता है; अगली जनरेशन फिर से SageAttention आज़माती है।
-- **जो जनरेशन आपके GPU में मुश्किल से समाती है, वह तेज़ नहीं, बल्कि धीमी हो जाती है।** Windows पर graphics driver आमतौर पर
-  GPU को भरा हुआ बताने के बजाय memory को shared system memory में ले जाता है, इसलिए कुछ भी fallback नहीं होता और हर step धीमा
-  हो जाता है। अगर कोई जनरेशन आपके GPU की VRAM के करीब है, तो उसकी तुलना `attention_backend: auto` से करें।
-  [Issue #9831](https://github.com/invoke-ai/InvokeAI/issues/9831) एक fix को track करता है।
+  buffers peak तय करते हैं, इसलिए peak VRAM वैसी ही रही; Wan 2.2 में feed-forward इसे तय करता है, और 1280×720 और 121 frames पर
+  copies के लिए काफ़ी जगह बचती है। हर call से पहले InvokeAI जाँचता है कि copies free VRAM में फ़िट होती हैं, और न होने पर वह
+  call PyTorch के attention पर चलाता है: वरना Windows पर graphics driver उन्हें shared system memory में ले जाता, जो fallback
+  से कहीं ज़्यादा धीमा है। इसलिए GPU की सीमा के पास एक जनरेशन दोनों kernels मिला सकती है, और वही seed अलग-अलग runs में
+  थोड़ा अलग नतीजा दे सकता है। अगर फिर भी किसी call की memory खत्म हो जाती है, तो उस जनरेशन का बाकी हिस्सा PyTorch के attention
+  पर चलता है, जिसे कम चाहिए, और log यह बताता है; अगली जनरेशन फिर से SageAttention आज़माती है।
 - **Recall।** `attention_backend` किसी इमेज के metadata में स्टोर नहीं होता, इसलिए इसे स्विच करने के बाद recall की गई इमेज
   थोड़ी अलग जनरेट होती है।
 - **काली या noisy इमेज** दूसरी applications में कुछ models के लिए SageAttention के साथ report की गई हैं। InvokeAI के tests में

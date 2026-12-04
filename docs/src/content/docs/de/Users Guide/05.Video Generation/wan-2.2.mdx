@@ -61,6 +61,12 @@ Den UMT5-XXL-Encoder gibt es auch als GGUF-Datei: **Wan T5 Encoder (UMT5-XXL, GG
 **Auf einer Karte mit 12 GB VRAM**: Verwenden Sie TI2V-5B – es deckt sowohl Text-zu-Video als auch Bild-zu-Video ab und passt bequem. Das Bundle enthält es; um die A14B-Downloads zu überspringen, installieren Sie das Starter-Modell **Wan 2.2 TI2V-5B (Q4_K_M)** allein, das sein VAE und den UMT5-XXL-Encoder mitbringt. Die A14B-Varianten laufen technisch mit aggressivem Offloading, sind aber langsam und anfällig für OOM.
 :::
 
+#### RAM des GGUF-Text-Encoders auf der CPU
+
+Auf der CPU, entweder mit **Run on CPU** oder ohne Beschleuniger, hält der UMT5-XXL-GGUF-Encoder seine entpackten Gewichte in float32. Die residenten Gewichte belegen etwa 9 GB bei Q8_0 und etwa 23 GB bei F16-, BF16- und F32-GGUFs. Läuft der Encoder auf einem Beschleuniger in bfloat16, belegen dieselben Gewichte etwa 7 GB bzw. 11 GB. Das Laden benötigt außerdem vorübergehend zusätzlichen Arbeitsspeicher. Wenn der RAM knapp ist, bevorzugen Sie Q8_0. Hat das System genug RAM, erhöhen Sie `max_cache_ram_gb`, um dem Model-Cache mehr Platz zu geben.
+
+Diese Schätzungen beruhen auf den Standard-Tensorformen von UMT5-XXL. Sie enthalten weder den Speicher für das Laden noch andere Modelle. Die ~6 GB des Starter-Modells sind seine Downloadgröße.
+
 #### ComfyUI-Builds in fp8 scaled
 
 Einzeldatei-Transformer für A14B und TI2V-5B im `fp8_scaled`-Format von ComfyUI werden wie jede andere Einzeldatei geladen, bei A14B mit demselben Aufbau aus zwei Experten. Mit eingeschaltetem [FP8 Storage](/configuration/optimization/fp8-storage/), das die Installation einer solchen Datei von selbst einschaltet, oder mit [FP8 Compute](/configuration/optimization/fp8-compute/) auf einer GPU, die es unterstützt, bleiben die skalierten Schichten im Speicher in fp8 mit der Skala, die die Datei mitgebracht hat, sodass ein A14B-Experte etwa die Hälfte des Speichers eines bf16-Experten belegt (eine Datei von 14,3 GB statt etwa 28 GB). LoRAs, einschließlich Lightning, werden neben den fp8-Gewichten angewendet, statt in sie eingerechnet zu werden. Schichten, die nicht in fp8 bleiben können, werden beim Laden mit angewendeter Skala auf den Compute-Dtype erweitert, und FP8 Storage belässt sie dort: der Condition-Embedder, den das Modell außerhalb einer Matrixmultiplikation liest, float8_e5m2-Schichten und Schichten mit einer Skala pro Block (MXFP8-Dateien). Ist keine der beiden Einstellungen eingeschaltet, wird die Datei beim Laden auf den Compute-Dtype erweitert, und ein Experte belegt so viel Speicher wie eine bf16-Datei.

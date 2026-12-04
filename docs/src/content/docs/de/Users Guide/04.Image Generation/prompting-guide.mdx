@@ -146,7 +146,7 @@ Klicken Sie in der Werkzeugleiste des positiven Prompts auf **Templates**. Das P
 
 Jede Zeile zeigt das Vorschaubild der Vorlage, ihren Namen und ihren Prompt-Text. Geben Sie etwas in **Search templates** ein, um nach Name oder Prompt-Text zu filtern, und klicken Sie auf eine Vorlage, um sie anzuwenden.
 
-Solange eine Vorlage angewendet ist, zeigt die Schaltfläche **Templates** ihren Namen; fahren Sie mit der Maus darüber, um den vollständigen Namen zu sehen. Um die Vorlage nicht mehr zu verwenden, öffnen Sie das Popover und klicken Sie unten auf **Stop using**, gefolgt vom Namen der Vorlage.
+Solange eine Vorlage angewendet ist, zeigt die Schaltfläche **Templates** ihren Namen; fahren Sie mit der Maus darüber, um den vollständigen Namen zu sehen. Oben im Popover stehen dann der Name der angewendeten Vorlage und ihre Aktionen: **Preview**, **Merge into prompt** und **Stop using**.
 
 Das Anwenden einer Vorlage ändert nie den Text in Ihrem Prompt-Feld. Die Vorlage wird erst beim Drücken von **Invoke** mit Ihrem Prompt kombiniert, sodass Sie Vorlagen wechseln oder entfernen können, ohne Ihren Text zu verlieren.
 
@@ -169,9 +169,13 @@ a red fox in the snow. photography. f/2.8 macro photo, bokeh, photorealism
 * Vorlagen können auch negativen Text enthalten. Er wird nach denselben Regeln mit Ihrem Negative Prompt kombiniert, bei Modellen, die einen Negative Prompt verwenden.
 * Ein positiver Prompt, der JSON ist, etwa ein [MOSS-Image-Layout](/users-guide/models/local-models/moss-image/#json-layouts), wird unverändert gesendet: Der positive Text der Vorlage wird nicht darum herum ergänzt. Ihr negativer Text wird trotzdem mit Ihrem Negative Prompt kombiniert.
 
-Solange eine Vorlage angewendet ist, zeigt eine Augen-Schaltfläche in der Prompt-Werkzeugleiste (**Show the merged prompt**) den Prompt genau so, wie er gesendet wird, wobei die Wörter der Vorlage von Ihren unterschieden werden. Die Prompt-Felder sind in dieser Ansicht schreibgeschützt. Klicken Sie auf den Text oder erneut auf die Schaltfläche (**Back to editing your prompt**), um wieder zu bearbeiten.
+Solange eine Vorlage angewendet ist, zeigt **Preview** im Popover **Templates** den Prompt genau so, wie er gesendet wird, wobei die Wörter der Vorlage von Ihren unterschieden werden. Die Prompt-Felder sind in dieser Ansicht schreibgeschützt, und die Schaltfläche **Templates** zeigt ein Auge. Ziehen Sie über den Text, um ihn auszuwählen und zu kopieren. Klicken Sie auf den Text oder im Popover auf **Back to editing**, um wieder zu bearbeiten.
 
 <Image src={templateMerged} alt="Die Ansicht des zusammengeführten Prompts: der Prompt „a red fox in the snow“, gefolgt von den Wörtern der Vorlage Photography (General), darunter der Negative Prompt der Vorlage." width={480} />
+
+### Eine Vorlage in Ihren Prompt übernehmen
+
+Um die Wörter einer Vorlage für einen einzelnen Prompt zu ändern oder mehrere Vorlagen gleichzeitig zu verwenden, öffnen Sie **Templates** und klicken Sie auf **Merge into prompt**. Dadurch wird der zusammengeführte Text in Ihren Prompt geschrieben, und in Ihren Negative Prompt, falls die Vorlage negativen Text hat; danach wird die Vorlage nicht mehr verwendet. Die Wörter gehören nun Ihnen und lassen sich bearbeiten, und Sie können eine weitere Vorlage darauf anwenden. **Undo** in der Benachrichtigung stellt Ihren Prompt und die Vorlage wieder her.
 
 ### Integrierte Vorlagen
 

@@ -797,7 +797,7 @@ def test_the_video_vae_map_is_a_bijection_onto_the_real_decoder_and_encoder() ->
 
 def test_the_connector_map_is_a_bijection_onto_the_real_connectors() -> None:
     from accelerate import init_empty_weights
-    from diffusers.pipelines.ltx2.connectors import LTX2TextConnectors
+    from diffusers import LTX2TextConnectors
 
     tiny = {
         **cc.LTX2_5_CONNECTORS_CONFIG,

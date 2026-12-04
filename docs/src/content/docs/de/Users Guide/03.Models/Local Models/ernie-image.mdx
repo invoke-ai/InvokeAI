@@ -1,7 +1,7 @@
 ---
 title: ERNIE-Image
 description: Erzeugen Sie Bilder mit ERNIE-Image und ERNIE-Image Turbo von Baidu, aus den Diffusers-Pipelines, den Single-File-Transformern oder GGUF.
-lastUpdated: 2026-10-21
+lastUpdated: 2026-11-27
 sidebar:
   order: 3
 ---
@@ -26,9 +26,18 @@ Dies ist eine Zusammenfassung, keine Rechtsberatung. Lesen Sie die vollständige
 
 ## Hardware
 
-Siehe die Tabelle der [Systemanforderungen](/start-here/system-requirements/). Zur Einordnung: Der Single-File-Transformer allein ist etwa 16 GB groß (5,0 GB als GGUF Q4_K_M, 8,7 GB als Q8_0), der eigenständige Ministral-3B-Encoder etwa 7,7 GB. Auf kleineren
-Karten ermöglicht der [Low-VRAM-Modus](/configuration/optimization/low-vram-mode/) InvokeAI, Modelle zu streamen, die
-nicht vollständig in den VRAM passen.
+Siehe die Tabelle der [Systemanforderungen](/start-here/system-requirements/). Zur Einordnung: Der Single-File-Transformer allein ist etwa 16 GB groß (5,0 GB als GGUF Q4_K_M, 8,7 GB als Q8_0), der eigenständige Ministral-3B-Encoder etwa 7,7 GB. Die drei Schritte einer Generierung benötigen VRAM nacheinander, nicht alle gleichzeitig:
+
+- **Prompt-Kodierung** benötigt den Encoder.
+- **Denoising** benötigt den Transformer. Der Encoder muss nicht daneben passen: Der Model-Cache verschiebt
+  ihn aus dem VRAM, wenn der Transformer den Platz braucht.
+- **Dekodierung** benötigt den FLUX.2 VAE (einige hundert MB) und, weit mehr, VRAM als Arbeitsspeicher für die Dekodierung:
+  etwa 4,3 GB bei 1024×1024 und 9,6 GB bei 1536×1536 auf Nvidia, mehr auf AMD (etwa 6,6 GB bei
+  1024×1024). InvokeAI reserviert ihn vor der Dekodierung und verschiebt den Transformer aus dem VRAM, wenn
+  beide nicht zusammen hineinpassen.
+
+Auf kleineren Karten ermöglicht der [Low-VRAM-Modus](/configuration/optimization/low-vram-mode/) InvokeAI, Modelle zu streamen,
+die nicht vollständig in den VRAM passen.
 
 ## Installation
 
@@ -61,7 +70,8 @@ Single Files nicht.
 GGUF-Transformer werden wie die Safetensors-Single-File geladen: Die Gewichte bleiben gepackt im Speicher und werden
 während der Generierung Schicht für Schicht entpackt, auf jedem Gerät. Gemessen auf einer RTX 4090 bei 1024px mit
 ERNIE-Image Turbo (8 Schritte): Der Q4_K_M-Transformer belegt 4,8 GB statt 15,3 GB, die GPU-Spitze sinkt
-von 23,6 GB auf 17,8 GB, und ein Bild dauert 11,0 s gegenüber 11,6 s mit der Diffusers-Pipeline.
+von 21,0 GB auf 17,1 GB, und ein Bild dauert mit beiden etwa 10 s. Beide Spitzen enthalten Modelle, die der Cache nur deshalb
+im VRAM hält, weil sie hineinpassen; keine der beiden ist also das Minimum, das eine ERNIE-Image-Generierung benötigt.
 Andere GGUF-Konvertierungen mit demselben Layout
 (zum Beispiel die von vantagewithai) lassen sich ebenfalls installieren. Quantisierte Safetensors-Single-Files (fp8, int8) werden nicht
 unterstützt. Ein GGUF-Build des Ministral-3B-Encoders wird bei der Installation abgelehnt, mit einer Meldung, welche Datei

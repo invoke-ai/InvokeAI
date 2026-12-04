@@ -2,7 +2,7 @@
 title: Hardwareanforderungen
 sidebar:
   order: 1
-lastUpdated: 2026-10-31
+lastUpdated: 2026-11-27
 ---
 
 import { Tabs, TabItem, Steps } from '@astrojs/starlight/components'
@@ -36,7 +36,7 @@ Die folgenden Anforderungen sind grobe Richtwerte für die beste Leistung. GPUs 
 | Krea-2 (Turbo / Raw) | 1024x1024 | Nvidia 40xx | 24GB | 32GB | FP8 funktioniert mit 16GB+; NVFP4- oder GGUF-Q4_K-Transformer ~7GB, plus der Qwen3-VL-Encoder (8.5GB bf16, ~2.8GB als GGUF Q4_K), int8-Transformer 12.6GB. Diffusers ~26GB; Einzeldateien benötigen ein separates VAE + Qwen3-VL-Encoder (GGUF-Encoder ~2.8GB) |
 | Ideogram 4 | 1024x1024 | Nvidia 30xx+ | 24GB | 32GB | Zwei Transformer gleichzeitig im Speicher. Der nf4-Build passt in 24GB (nur CUDA); Einzeldatei-Paar in fp8 oder int8 ~17.5GB, GGUF-Q4_0-Paar ~11GB, plus der Qwen3-VL-8B-Encoder. Siehe [Ideogram 4](/users-guide/models/local-models/ideogram4/) |
 | Qwen-Image-2.1 | 1024x1024 | Nvidia 30xx+ | 16GB | 32GB | GGUF-Q4_K_M-Transformer ~4GB, bf16 ~14GB, plus der Qwen3-VL-8B-Encoder (~10GB fp8). Diffusers ~31GB. Siehe [Qwen-Image-2.1](/users-guide/models/local-models/qwen-image-2-1/) |
-| ERNIE-Image | 1024x1024 | Nvidia 40xx | 24GB | 32GB | Einzeldatei-Transformer ~16GB (GGUF Q4_K_M ~5.0GB, Q8_0 ~8.7GB) plus der Ministral-3B-Encoder ~7.7GB |
+| ERNIE-Image | 1024x1024 | Nvidia 40xx | 24GB | 32GB | Einzeldatei-Transformer ~16GB (GGUF Q4_K_M ~5.0GB, Q8_0 ~8.7GB) plus der Ministral-3B-Encoder ~7.7GB, der nicht daneben passen muss. Die Dekodierung mit dem FLUX.2 VAE benötigt bei 1024x1024 ~4.3GB VRAM als Arbeitsspeicher (~9.6GB bei 1536x1536). Siehe [ERNIE-Image](/users-guide/models/local-models/ernie-image/) |
 | MOSS-Image | 1024x1024 | Nvidia 40xx | 24GB | 32GB | Transformer 10.2GB (5.3GB mit FP8 Storage) plus der Qwen3.5-9B-Encoder 16.8GB, die zusammen nicht in 24GB passen, daher tauscht Invoke sie aus. ~70 s pro 1024x1024-Bild auf einer RTX 4090. Diffusers ~27GB. Siehe [MOSS-Image](/users-guide/models/local-models/moss-image/) |
 | Wan 2.2 A14B (T2V/I2V) | 1280x720 | Nvidia 30xx+ | 12GB | 32GB | MoE mit zwei Experten; Q4_K_M 12GB; Q8 18GB+; Diffusers benötigt 32GB+ |
 | Wan 2.2 TI2V-5B | 1280x720 | Nvidia 20xx+ | 8GB | 16GB | Einzelner Transformer; Q4_K_M 6GB+; Q8 8GB+; Diffusers 12GB+ |
