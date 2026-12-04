@@ -4,7 +4,7 @@ import { translatedLocales } from '../src/config/locales.mjs';
 
 const deployTarget = process.env.DEPLOY_TARGET ?? 'custom';
 const base = deployTarget === 'ghpages' ? '/InvokeAI' : '';
-const site = deployTarget === 'ghpages' ? 'https://invoke-ai.github.io' : 'https://v7.invoke.ai';
+const site = deployTarget === 'ghpages' ? 'https://invoke-ai.github.io' : 'https://invoke.ai';
 const withBase = (path) => `${base}${path}`;
 
 /** @param {string} file a path inside dist */
