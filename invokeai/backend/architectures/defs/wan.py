@@ -52,6 +52,9 @@ register(
         # field with its own ge=0.0 and its own control, not this slider.
         guidance_min=1.0,
         scheduler_set="flow",
+        # I2V-A14B denoises from one reference frame (`wan_denoise.ref_image`); the other variants take none.
+        max_reference_images=1,
+        reference_images_require_variant=WanVariantType.I2V_A14B.value,
     ),
     # A14B uses the 16-channel Wan 2.1 VAE; TI2V-5B needs the 48-channel Wan2.2-VAE, and
     # `wan_model_loader` rejects either the other way round. Both are registered under `wan`, so

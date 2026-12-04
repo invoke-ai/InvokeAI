@@ -29,7 +29,7 @@ Wan 2.2 ships three transformer variants, plus a shared text encoder and two VAE
 | **TI2V-5B** | Text → Video OR Image+Text → Video | 5B (single) | Wan 2.2-VAE (48-ch, 16× spatial) | Text, optionally with reference image (first-frame mask blend) |
 
 * **T2V-A14B** generates videos from a text prompt alone. Best motion coherence and prompt-following of the three.
-* **I2V-A14B** locks the first frame to a reference image you supply, and also handles first-to-last interpolation and extension. Best subject-preservation.
+* **I2V-A14B** locks the first frame to a reference image you supply, and also handles first-to-last interpolation and extension. Best subject-preservation. It also makes stills in the Generate panel: add one image under **Reference Images**. Canvas img2img and inpaint are not available with it.
 * **TI2V-5B** is the small single-expert variant. It does both text-to-video and image-to-video at substantially lower VRAM, with somewhat less stable long-range coherence.
 
 #### High-noise and low-noise transformers (A14B variants only)
