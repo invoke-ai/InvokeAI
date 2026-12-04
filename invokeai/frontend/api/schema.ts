@@ -49516,6 +49516,12 @@ export type components = {
             parameters: {
                 [key: string]: unknown;
             };
+            /**
+             * Invoke Id
+             * @description When set, the receiving client queues a generation after applying the parameters and uses this id as the queue item's local id, then reports `invoke_queued` or `invoke_failed`. Sent to one of the owner's sockets only.
+             * @default null
+             */
+            invoke_id: string | null;
         };
         /**
          * Create Rectangle Mask
@@ -58872,6 +58878,12 @@ export type components = {
              * @default false
              */
             append: boolean;
+            /**
+             * Invoke Id
+             * @description When set, the receiving client queues a generation after applying the parameters and uses this id as the queue item's local id, then reports `invoke_queued` or `invoke_failed`. Sent to one of the owner's sockets only.
+             * @default null
+             */
+            invoke_id: string | null;
         };
         /**
          * VideoRecallVideo

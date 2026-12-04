@@ -17,6 +17,7 @@ from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.routers._access import assert_image_read_access, assert_video_read_access, redact_project_ids
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.api.routers.videos import VIDEO_UPLOAD_OPENAPI_EXTRA, ingest_uploaded_video
+from invokeai.app.services.auth.token_service import TokenData
 from invokeai.app.services.events.events_common import (
     VideoRecallAction,
     VideoRecallConditioningRole,
@@ -292,6 +293,11 @@ def _check_video(video_name: str, current_user: CurrentUserOrDefault) -> bool:
     return True
 
 
+_GENERATION_MEDIA = frozenset(
+    ("first_frame_image", "last_frame_image", "source_video", "ltx2_conditioning_video", "minimax_h3_references")
+)
+
+
 def resolve_video_recall_parameters(
     parameters: VideoRecallParameter, mode: VideoRecallMode, current_user: CurrentUserOrDefault
 ) -> tuple[dict[str, Any], list[str]]:
@@ -529,21 +535,44 @@ def recall_video_parameters(
 
     Models and media that cannot be used are dropped and listed in `skipped`; the rest are applied.
     """
-    if not parameters.provided():
+    return apply_video_recall_parameters(queue_id, parameters, mode, strict, current_user)
+
+
+def apply_video_recall_parameters(
+    queue_id: str,
+    parameters: VideoRecallParameter,
+    mode: VideoRecallMode,
+    strict: bool,
+    current_user: TokenData,
+    invoke_id: Optional[str] = None,
+) -> VideoRecallParametersResponse:
+    """Resolve `parameters` and send them to the user's Video panel (see `recall_video_parameters`).
+
+    With `invoke_id`, the client also queues a generation under that id, even when nothing was given or resolved.
+    """
+    if not parameters.provided() and invoke_id is None:
         return VideoRecallParametersResponse(
             status="no_parameters_provided", queue_id=queue_id, parameters={}, skipped=[]
         )
 
     assert_image_move_maintenance_inactive()
     resolved, skipped = resolve_video_recall_parameters(parameters, mode, current_user)
+    # A generation without its model or media would be a different video; other drops are reported instead.
+    refused = [field for field in skipped if field == "model" or field.split("[")[0] in _GENERATION_MEDIA]
+    if refused and invoke_id is not None:
+        raise HTTPException(status_code=422, detail=f"Not usable, so nothing was generated: {', '.join(refused)}")
     overridden = apply_media_precedence(resolved)
-    if not resolved:
+    if overridden and invoke_id is not None:
+        # The panel would generate from fewer media than were asked for.
+        dropped = ", ".join(f"{field} (excluded by {winner})" for field, winner in overridden.items())
+        raise HTTPException(status_code=422, detail=f"Not usable together, so nothing was generated: {dropped}")
+    if not resolved and invoke_id is None:
         return VideoRecallParametersResponse(
             status="nothing_resolved", queue_id=queue_id, parameters={}, skipped=skipped, overridden=overridden
         )
 
     ApiDependencies.invoker.services.events.emit_video_recall_requested(
-        queue_id, current_user.user_id, "parameters", mode=mode, strict=strict, parameters=resolved
+        queue_id, current_user.user_id, "parameters", mode=mode, strict=strict, parameters=resolved, invoke_id=invoke_id
     )
     return VideoRecallParametersResponse(
         status="success", queue_id=queue_id, parameters=resolved, skipped=skipped, overridden=overridden

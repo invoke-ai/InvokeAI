@@ -1,10 +1,11 @@
+import type { WorkbenchQueueItem } from '@workbench/queueHistoryContracts';
 import type { RegisteredWidget } from '@workbench/widgetContracts';
 
 import { accountLifecycle, captureAccountScope } from '@platform/state/accountLifecycle';
 import { createWorkbenchStore } from '@workbench/workbenchStore';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { bringRecallWidgetToFront } from './recallEventRuntime';
+import { bringRecallWidgetToFront, INVOKE_REPORT_WINDOW_MS, reportInvokeEnqueue } from './recallEventRuntime';
 
 /** The registry's view of the Video widget: placeable on the left, nothing to preload. */
 const videoWidget = {
@@ -189,5 +190,59 @@ describe('bringRecallWidgetToFront', () => {
     reveal({ projectId });
 
     expect(store.queries.getProject(projectId)).toBe(before);
+  });
+});
+
+describe('reportInvokeEnqueue', () => {
+  const item = (fields: Partial<WorkbenchQueueItem>) =>
+    ({ id: 'mcp-1', status: 'pending', ...fields }) as WorkbenchQueueItem;
+  const watch = (items: (WorkbenchQueueItem | undefined)[]) => {
+    const failInvoke = vi.fn();
+    const reportQueued = vi.fn();
+    let read = 0;
+    const done = reportInvokeEnqueue(() => items[Math.min(read++, items.length - 1)], { failInvoke, reportQueued });
+    return { done, failInvoke, reportQueued };
+  };
+
+  it('reports the backend item ids once the enqueue is accepted', async () => {
+    vi.useFakeTimers();
+    try {
+      const { done, failInvoke, reportQueued } = watch([item({}), item({ backendItemIds: [7, 8] })]);
+      await vi.runAllTimersAsync();
+      await done;
+
+      expect(reportQueued).toHaveBeenCalledExactlyOnceWith([7, 8]);
+      expect(failInvoke).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports a refused enqueue with its error, a cancelled one, and an item that went away', async () => {
+    const refused = watch([item({ error: 'Bad request', status: 'failed' })]);
+    await refused.done;
+    expect(refused.failInvoke).toHaveBeenCalledWith('enqueue_failed', [{ field: 'queue', reason: 'Bad request' }]);
+
+    const cancelled = watch([item({ status: 'cancelled' })]);
+    await cancelled.done;
+    expect(cancelled.failInvoke).toHaveBeenCalledWith('cancelled');
+
+    const removed = watch([undefined]);
+    await removed.done;
+    expect(removed.failInvoke).toHaveBeenCalledWith('not_submitted');
+  });
+
+  it('stops watching once the backend no longer waits for the report', async () => {
+    vi.useFakeTimers();
+    try {
+      const { done, failInvoke, reportQueued } = watch([item({})]);
+      await vi.advanceTimersByTimeAsync(INVOKE_REPORT_WINDOW_MS + 1000);
+      await done;
+
+      expect(reportQueued).not.toHaveBeenCalled();
+      expect(failInvoke).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

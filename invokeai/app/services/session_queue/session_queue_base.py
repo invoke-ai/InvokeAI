@@ -296,6 +296,11 @@ class SessionQueueBase(ABC):
         return self.list_all_queue_items(queue_id=queue_id, destination=destination)
 
     @abstractmethod
+    def get_queue_item_ids_by_origin_suffix(self, queue_id: str, owner_id: str, origin_suffix: str) -> list[int]:
+        """The ids of the user's queue items whose origin ends with `origin_suffix` exactly, in queue order."""
+        pass
+
+    @abstractmethod
     def get_queue_item_ids(
         self,
         queue_id: str,

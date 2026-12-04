@@ -32,6 +32,22 @@ IMAGE_MAX_AGE = 31536000
 workflows_router = APIRouter(prefix="/v1/workflows", tags=["workflows"])
 
 
+def get_readable_workflow(workflow_id: str, current_user: CurrentUserOrDefault) -> WorkflowRecordDTO:
+    """The workflow, if the caller may read it: bundled, their own, shared, or any for an admin."""
+    try:
+        workflow = ApiDependencies.invoker.services.workflow_records.get(workflow_id)
+    except WorkflowNotFoundError:
+        raise HTTPException(status_code=404, detail="Workflow not found")
+
+    config = ApiDependencies.invoker.services.configuration
+    if config.multiuser:
+        is_default = workflow.workflow.meta.category is WorkflowCategory.Default
+        is_owner = workflow.user_id == current_user.user_id
+        if not (is_default or is_owner or workflow.is_public or current_user.is_admin):
+            raise HTTPException(status_code=403, detail="Not authorized to access this workflow")
+    return workflow
+
+
 @workflows_router.get(
     "/i/{workflow_id}",
     operation_id="get_workflow",
@@ -44,18 +60,7 @@ def get_workflow(
     workflow_id: str = Path(description="The workflow to get"),
 ) -> WorkflowRecordWithThumbnailDTO:
     """Gets a workflow"""
-    try:
-        workflow = ApiDependencies.invoker.services.workflow_records.get(workflow_id)
-    except WorkflowNotFoundError:
-        raise HTTPException(status_code=404, detail="Workflow not found")
-
-    config = ApiDependencies.invoker.services.configuration
-    if config.multiuser:
-        is_default = workflow.workflow.meta.category is WorkflowCategory.Default
-        is_owner = workflow.user_id == current_user.user_id
-        if not (is_default or is_owner or workflow.is_public or current_user.is_admin):
-            raise HTTPException(status_code=403, detail="Not authorized to access this workflow")
-
+    workflow = get_readable_workflow(workflow_id, current_user)
     thumbnail_url = ApiDependencies.invoker.services.workflow_thumbnails.get_url(
         workflow_id, category=workflow.workflow.meta.category
     )

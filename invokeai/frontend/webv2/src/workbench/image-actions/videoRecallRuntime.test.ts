@@ -16,8 +16,10 @@ const galleryApi = vi.hoisted(() => ({
   galleryVideos: { workflow: vi.fn() },
 }));
 const modelsApi = vi.hoisted(() => ({ ensureModelsLoaded: vi.fn(), getModelsSnapshot: vi.fn() }));
+const invocationApi = vi.hoisted(() => ({ submitActiveInvocation: vi.fn() }));
 
 vi.mock('@features/gallery', () => galleryApi);
+vi.mock('@workbench/activeInvocationSubmission', () => invocationApi);
 vi.mock('@features/models', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   ...modelsApi,
@@ -31,7 +33,12 @@ type SocketHandler = (payload: never) => void;
 
 const createFakeSocketHub = () => {
   const handlers = new Map<string, Set<SocketHandler>>();
-  const hub: Pick<SocketHub, 'on'> = {
+  /** What the code under test sent to the backend. */
+  const sent: { event: string; payload: unknown }[] = [];
+  const hub: Pick<SocketHub, 'emit' | 'on'> = {
+    emit: (event, payload) => {
+      sent.push({ event, payload });
+    },
     on: (event, handler) => {
       const eventHandlers = handlers.get(event) ?? new Set<SocketHandler>();
       eventHandlers.add(handler);
@@ -47,6 +54,7 @@ const createFakeSocketHub = () => {
       }
     },
     hub,
+    sent,
   };
 };
 
@@ -110,6 +118,22 @@ const videoWidget = {
 
 const setup = (panelModel: ModelConfig = WAN_I2V) => {
   const store = createWorkbenchStore();
+  // Once submitted, the request's queue item stands accepted by the backend as item 7.
+  let submitted = false;
+  invocationApi.submitActiveInvocation.mockReset();
+  invocationApi.submitActiveInvocation.mockImplementation(() => {
+    submitted = true;
+    return Promise.resolve();
+  });
+  const getProject = (id: string) => {
+    const project = store.queries.getProject(id);
+    return project && submitted
+      ? {
+          ...project,
+          queue: { ...project.queue, items: [{ backendItemIds: [7], id: 'mcp-1', status: 'pending' } as never] },
+        }
+      : project;
+  };
   const socket = createFakeSocketHub();
   const projectId = store.queries.getSnapshot().activeProject.id;
 
@@ -125,7 +149,7 @@ const setup = (panelModel: ModelConfig = WAN_I2V) => {
   const runtime = createVideoRecallRuntime({
     commands: store.commands,
     hub: socket.hub,
-    queries: store.queries,
+    queries: { ...store.queries, getProject },
     reveal: {
       getWidgetsForRegion: (region) => (region === 'left' ? [videoWidget] : []),
       isEditingText: () => false,
@@ -230,6 +254,125 @@ describe('createVideoRecallRuntime', () => {
         runtime.dispose();
       }
     });
+  });
+
+  it('refuses a requested generation, listing them, when requested media are left out', async () => {
+    // A text-to-video panel takes no first frame; an image-to-video one cannot use a frame that no longer exists.
+    for (const [panelModel, found] of [
+      [WAN_T2V, true],
+      [WAN_I2V, false],
+    ] as const) {
+      const { runtime, socket } = setup(panelModel);
+      if (!found) {
+        galleryApi.galleryImages.resolveMany.mockResolvedValue([]);
+      }
+
+      socket.emit(
+        parametersEvent(
+          { first_frame_image: { image_name: 'first.png' }, positive_prompt: 'a heron' },
+          {
+            invoke_id: 'mcp-1',
+          }
+        )
+      );
+      await flush();
+      await flush();
+
+      expect(socket.sent, panelModel.key).toEqual([
+        {
+          event: 'invoke_failed',
+          payload: {
+            invoke_id: 'mcp-1',
+            reason: 'not_applied',
+            skipped: [{ field: 'media', reason: 'first.png: missing or unusable with this model' }],
+          },
+        },
+      ]);
+
+      runtime.dispose();
+    }
+  });
+
+  it('refuses a requested generation on a model the tab cannot use, leaving the panel alone', async () => {
+    const { runtime, socket, videoValues } = setup(WAN_T2V);
+    const before = videoValues();
+
+    // As the server names a model, and as a name the tab cannot read.
+    for (const model of [{ base: 'wan', key: 'gone', name: 'Gone', type: 'main' }, 'not-installed']) {
+      socket.emit(parametersEvent({ model, positive_prompt: 'a heron' }, { invoke_id: 'mcp-1' }));
+    }
+    await flush();
+    await flush();
+
+    expect(invocationApi.submitActiveInvocation).not.toHaveBeenCalled();
+    expect(videoValues()).toEqual(before);
+    expect(socket.sent[1]).toEqual(socket.sent[0]);
+    expect(socket.sent.slice(0, 1)).toEqual([
+      {
+        event: 'invoke_failed',
+        payload: {
+          invoke_id: 'mcp-1',
+          reason: 'not_applied',
+          skipped: [{ field: 'model', reason: 'not installed or not a usable video model' }],
+        },
+      },
+    ]);
+    expect(socket.sent).toHaveLength(2);
+
+    runtime.dispose();
+  });
+
+  it('queues a requested generation with what applied', async () => {
+    const { runtime, socket, videoValues } = setup(WAN_T2V);
+
+    // Wan snaps a frame count to 4n+1 and has no LTX-2 guidance scale; the server reads what ran from the graph.
+    socket.emit(
+      parametersEvent({ ltx2_stg_scale: 3, num_frames: 50, positive_prompt: 'a heron' }, { invoke_id: 'mcp-1' })
+    );
+    await flush();
+    await flush();
+    await flush();
+
+    expect(videoValues()).toMatchObject({ positivePrompt: 'a heron', stgScale: null });
+    expect((videoValues() as { numFrames: number }).numFrames).not.toBe(50);
+    expect(socket.sent).toEqual([
+      { event: 'invoke_queued', payload: { adjusted: [], invoke_id: 'mcp-1', item_ids: [7] } },
+    ]);
+
+    runtime.dispose();
+  });
+
+  it('fails closed: a media lookup that errors generates nothing', async () => {
+    const { runtime, socket } = setup(WAN_T2V);
+    galleryApi.galleryImages.resolveMany.mockRejectedValue(new Error('network down'));
+
+    socket.emit(
+      parametersEvent(
+        {
+          first_frame_image: { image_name: 'first.png' },
+          model: { base: 'wan', key: 'wan-i2v', name: 'Wan I2V', type: 'main' },
+          positive_prompt: 'a heron',
+        },
+        { invoke_id: 'mcp-1' }
+      )
+    );
+    for (let i = 0; i < 5; i += 1) {
+      await flush();
+    }
+
+    expect(invocationApi.submitActiveInvocation).not.toHaveBeenCalled();
+    expect(socket.sent).toEqual([
+      {
+        event: 'invoke_failed',
+        payload: {
+          invoke_id: 'mcp-1',
+          reason: 'not_applied',
+          skipped: [{ field: 'parameters', reason: 'the Video panel could not apply them; the tab shows why' }],
+        },
+      },
+    ]);
+
+    runtime.dispose();
   });
 
   it('clears media a strict recall does not name', async () => {

@@ -18,6 +18,7 @@ import {
   getRecallParametersMessage,
   getRecallParametersSkipMessage,
   isRecallParametersAvailable,
+  type RecallParameterSkip,
   type RecallParametersResult,
 } from './recallParameters';
 
@@ -71,6 +72,7 @@ export const executeRecallParameters = async ({
   canvasTarget,
   getGenerateValues,
   models,
+  onResolved,
   owner,
   parameters,
   projectId,
@@ -80,6 +82,11 @@ export const executeRecallParameters = async ({
   canvasTarget?: CanvasRecallTarget;
   getGenerateValues: () => Record<string, unknown> | null;
   models: readonly ComponentModelConfig[];
+  /**
+   * Hears what was not applied as asked, and whether anything remains to apply, once every lookup has settled; not
+   * called when the recall ends early.
+   */
+  onResolved?: (skipped: readonly RecallParameterSkip[], appliesSettings: boolean) => void;
   owner: AccountScope;
   parameters: Record<string, unknown>;
   projectId: string;
@@ -227,6 +234,7 @@ export const executeRecallParameters = async ({
         }
       }
     }
+    onResolved?.(result.skipped, result.fields.length > 0);
     const skipMessage = result.skipped.length > 0 ? getRecallParametersSkipMessage(result.skipped, t) : null;
 
     if (result.fields.length === 0) {

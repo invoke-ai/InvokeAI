@@ -59,6 +59,8 @@ import {
  * true` rides along as a pseudo-parameter.
  */
 export interface RecallParametersUpdatedEvent {
+  /** Queue a generation after applying, under this local queue item id. */
+  invoke_id?: string | null;
   parameters: Record<string, unknown>;
   queue_id: string;
   user_id: string;

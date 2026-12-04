@@ -4,13 +4,24 @@ import type { TFunction } from 'i18next';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { attachRecallParametersRuntime, attachVideoRecallRuntime } from './recallParametersBridge';
+import type { PendingRecallEvent } from './recallEventRuntime';
+
+import {
+  attachRecallParametersRuntime,
+  attachVideoRecallRuntime,
+  registerInvokeTarget,
+} from './recallParametersBridge';
 
 type SocketHandler = (payload: never) => void;
 
 const createFakeSocketHub = () => {
   const handlers = new Map<string, Set<SocketHandler>>();
-  const hub: Pick<SocketHub, 'on'> = {
+  /** What the code under test sent to the backend. */
+  const sent: { event: string; payload: unknown }[] = [];
+  const hub: Pick<SocketHub, 'emit' | 'on'> = {
+    emit: (event, payload) => {
+      sent.push({ event, payload });
+    },
     on: (event, handler) => {
       const eventHandlers = handlers.get(event) ?? new Set<SocketHandler>();
       eventHandlers.add(handler);
@@ -27,20 +38,24 @@ const createFakeSocketHub = () => {
     },
     handlerCount: () => [...handlers.values()].reduce((count, eventHandlers) => count + eventHandlers.size, 0),
     hub,
+    sent,
   };
 };
 
-type RuntimeOptions = { hub: Pick<SocketHub, 'on'>; replay?: readonly { payload: unknown; projectId: string }[] };
+type RuntimeOptions = {
+  hub: Pick<SocketHub, 'emit' | 'on'>;
+  replay?: readonly PendingRecallEvent[];
+};
 
 const createDeps = () => {
   const reportError = vi.fn();
-  const received: { payload: unknown; projectId: string }[] = [];
+  const received: PendingRecallEvent[] = [];
   const dispose = vi.fn();
   const active = { id: 'project-1' };
   const createRecallParametersRuntime = vi.fn(({ hub, replay = [] }: RuntimeOptions) => {
     received.push(...replay);
     const detach = hub.on('recall_parameters_updated', (payload: unknown) => {
-      received.push({ payload, projectId: active.id });
+      received.push({ payload, projectId: active.id, receivedAt: performance.now() });
     });
     dispose.mockImplementation(detach);
     return { dispose };
@@ -126,11 +141,16 @@ describe('attachRecallParametersRuntime', () => {
     });
 
     socket.emit('recall_parameters_updated', event({ steps: 1 }));
+    socket.emit('recall_parameters_updated', { ...event({ steps: 2 }), invoke_id: 'mcp-1' });
     bridge.dispose();
     await flush();
 
     expect(deps.createRecallParametersRuntime).not.toHaveBeenCalled();
     expect(socket.handlerCount()).toBe(0);
+    // The buffered generation request will never run.
+    expect(socket.sent).toEqual([
+      { event: 'invoke_failed', payload: { invoke_id: 'mcp-1', reason: 'no_tab', skipped: [] } },
+    ]);
   });
 
   it('reports a failed load and retries it on the next event', async () => {
@@ -142,12 +162,15 @@ describe('attachRecallParametersRuntime', () => {
       .mockResolvedValueOnce({ createRecallParametersRuntime: deps.createRecallParametersRuntime });
     const bridge = attachRecallParametersRuntime({ ...deps, hub: socket.hub, load });
 
-    socket.emit('recall_parameters_updated', event({ steps: 1 }));
+    socket.emit('recall_parameters_updated', { ...event({ steps: 1 }), invoke_id: 'mcp-1' });
     await flush();
 
     expect(deps.reportError).toHaveBeenCalledWith(
       expect.objectContaining({ area: 'recall-parameters', message: 'chunk unavailable', projectId: 'project-1' })
     );
+    expect(socket.sent).toEqual([
+      { event: 'invoke_failed', payload: { invoke_id: 'mcp-1', reason: 'failed', skipped: [] } },
+    ]);
 
     socket.emit('recall_parameters_updated', event({ steps: 2 }));
     await flush();
@@ -179,6 +202,7 @@ describe('attachVideoRecallRuntime', () => {
     socket.emit('recall_parameters_updated', event({ steps: 1 }));
     expect(load).not.toHaveBeenCalled();
 
+    const arrival = performance.now();
     socket.emit('video_recall_requested', { action: 'initial_video', user_id: 'owner' });
     await flush();
 
@@ -186,9 +210,58 @@ describe('attachVideoRecallRuntime', () => {
     expect(createVideoRecallRuntime).toHaveBeenCalledWith(
       expect.objectContaining({ getSessionUserId, reveal: deps.reveal })
     );
-    expect(deps.received).toEqual([{ payload: { action: 'initial_video', user_id: 'owner' }, projectId: 'project-1' }]);
+    expect(deps.received).toEqual([
+      {
+        payload: { action: 'initial_video', user_id: 'owner' },
+        projectId: 'project-1',
+        receivedAt: expect.any(Number),
+      },
+    ]);
+    // Stamped on arrival, not when the module finished loading: the invoke deadline runs from then.
+    expect(deps.received[0]?.receivedAt).toBeGreaterThanOrEqual(arrival);
+    // On the monotonic clock the deadline is checked against, not the wall clock.
+    expect(deps.received[0]?.receivedAt).toBeLessThanOrEqual(performance.now());
 
     bridge.dispose();
     expect(deps.dispose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('registerInvokeTarget', () => {
+  it('registers on each connect, saying whether it has focus, and on focus; unregisters on dispose', () => {
+    const sent: unknown[] = [];
+    let onStatus: (status: 'connected' | 'connecting' | 'disconnected') => void = () => {};
+    const hub: Pick<SocketHub, 'emit' | 'onConnectionChange'> = {
+      emit: (event, payload) => {
+        sent.push([event, payload]);
+      },
+      onConnectionChange: (listener) => {
+        onStatus = listener;
+        listener('connecting');
+        return () => {
+          onStatus = () => {};
+        };
+      },
+    };
+    const target = new EventTarget();
+    let focused = false;
+
+    const unregister = registerInvokeTarget({ hasFocus: () => focused, hub, target: target as unknown as Window });
+    expect(sent).toEqual([]);
+    onStatus('connected');
+    target.dispatchEvent(new Event('focus'));
+    onStatus('disconnected');
+    focused = true;
+    onStatus('connected');
+    expect(sent).toEqual([
+      ['register_invoke_target', { focused: false }],
+      ['register_invoke_target', { focused: true }],
+      ['register_invoke_target', { focused: true }],
+    ]);
+
+    unregister();
+    target.dispatchEvent(new Event('focus'));
+    onStatus('connected');
+    expect(sent.slice(3)).toEqual([['unregister_invoke_target', {}]]);
   });
 });
