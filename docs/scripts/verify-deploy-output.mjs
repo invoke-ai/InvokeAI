@@ -96,10 +96,16 @@ const markdown = readDist(`${markdownPage.slice(1)}index.md`);
 if (!markdown.startsWith('# ') || markdown.includes('<html')) {
   errors.push(`dist${markdownPage}index.md is not the page's Markdown source`);
 }
-// A locale's fallback page shows the English page, so its actions use the English source.
-for (const page of [markdownPage, `/de${markdownPage}`]) {
-  if (!readDist(`${page.slice(1)}index.html`).includes(`data-markdown-href="${withBase(`${markdownPage}index.md`)}"`)) {
-    errors.push(`${page.slice(1)}index.html does not link its page actions to ${withBase(`${markdownPage}index.md`)}`);
+// A translated page's actions use its own source. A locale's fallback page (contributing/ stays English) shows the
+// English page, so its actions use the English source.
+const fallbackPage = '/contributing/translations/';
+for (const [page, source] of [
+  [markdownPage, markdownPage],
+  [`/de${markdownPage}`, `/de${markdownPage}`],
+  [`/de${fallbackPage}`, fallbackPage],
+]) {
+  if (!readDist(`${page.slice(1)}index.html`).includes(`data-markdown-href="${withBase(`${source}index.md`)}"`)) {
+    errors.push(`${page.slice(1)}index.html does not link its page actions to ${withBase(`${source}index.md`)}`);
   }
 }
 

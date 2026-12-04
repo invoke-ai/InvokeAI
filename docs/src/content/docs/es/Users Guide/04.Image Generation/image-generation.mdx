@@ -1,0 +1,58 @@
+---
+title: Conceptos y términos
+description: Un breve glosario de las ideas y los términos que encontrarás al generar imágenes (modelos, prompts, pasos, CFG, schedulers, semillas, latentes, LoRAs, ControlNets y más), con enlaces a las guías que los tratan.
+lastUpdated: 2026-09-30
+sidebar:
+  order: 6
+---
+
+¿Eres nuevo en la generación de imágenes con IA? Esta página explica en lenguaje sencillo los términos que encontrarás en InvokeAI y te remite a las guías que tratan cada uno en profundidad. Para empezar a generar de inmediato, consulta [Generar y modificar imágenes fijas](/users-guide/image-generation/introduction/).
+
+## Cómo se crea una imagen
+
+La mayoría de los modelos de imagen de InvokeAI son **modelos de difusión**. Un modelo de difusión parte de ruido aleatorio y, a lo largo de una serie de **pasos**, va eliminando el ruido poco a poco hasta que queda una imagen, guiado en cada paso por tu prompt. El trabajo se hace sobre una versión comprimida de la imagen, los **latentes**, que al final se decodifica en píxeles. La [introducción a la difusión](/users-guide/image-generation/advanced-topics/diffusion/) explica el proceso con más detalle.
+
+## Glosario
+
+**Modelo.** La red entrenada que genera imágenes. Los modelos se agrupan en familias, como SD 1.5, SDXL, FLUX y Z-Image, que se diferencian en tamaño, velocidad, calidad y los complementos que aceptan. Consulta [Gestionar modelos de generación multimedia](/users-guide/models/introduction/).
+
+**Prompt.** El texto que describe la imagen que quieres. Muchos modelos también aceptan un **prompt negativo** que enumera lo que no quieres. Consulta la [Guía de prompts](/users-guide/image-generation/prompting-guide/).
+
+**Pasos.** Cuántas pasadas de eliminación de ruido hace el modelo. Más pasos refinan el detalle hasta cierto punto, a partir del cual cambian poco. Los modelos estándar suelen usar de 25 a 50 pasos; los modelos destilados "Turbo" y "Lightning" están diseñados para 4 a 9.
+
+**CFG (classifier-free guidance) o Guidance.** Con qué rigor sigue el modelo el prompt. Los valores más altos lo siguen de forma más literal; si son demasiado altos, el resultado se ve áspero o sobresaturado. Los modelos destilados suelen funcionar con un CFG de 1.
+
+**Scheduler.** El método que decide cuánto ruido eliminar en cada paso. Los distintos schedulers equilibran de forma diferente la velocidad, el número de pasos y el carácter del resultado. Algunas familias de modelos usan un programa fijo.
+
+**Semilla.** El número que establece el ruido inicial. El mismo modelo, prompt, semilla y ajustes reproducen la misma imagen, lo que facilita ver qué efecto tiene un solo cambio.
+
+**Latentes.** La forma comprimida de una imagen con la que trabajan los modelos de difusión. El **VAE** (variational autoencoder) convierte entre latentes y píxeles.
+
+**Codificador de texto.** La parte de un modelo que convierte el prompt en números que el modelo entiende. Los modelos más antiguos usan CLIP; los más nuevos usan grandes modelos de lenguaje, que entienden prompts largos y detallados.
+
+**Imagen a imagen.** Generar a partir de una imagen existente en lugar de ruido puro. **Denoising strength** establece cuánto se conserva de la original.
+
+**Inpainting y outpainting.** Regenerar parte de una imagen (inpainting) o ampliarla más allá de sus bordes (outpainting), en el [Canvas](/users-guide/canvas/introduction/).
+
+**LoRA (concepto).** Un pequeño modelo complementario que enseña al modelo principal un estilo, un personaje o un objeto. Se añade en la sección Guidance del panel Generate. Consulta [Añadir conceptos](/users-guide/image-generation/generate-panel/#adding-concepts).
+
+**Embedding (textual inversion).** Una palabra entrenada que representa un estilo o concepto y se inserta en el prompt como `<name>`.
+
+**Frase activadora.** Una palabra o frase que un LoRA o un modelo necesita en el prompt para producir su efecto. Consulta [Herramientas de prompts](/users-guide/image-generation/prompt-tools/#prompt-triggers).
+
+**ControlNet y capas de control.** Modelos complementarios que guían la composición con una imagen, como bordes, profundidad o una pose. Consulta [Capas de control](/users-guide/canvas/introduction/#control-layers).
+
+**Imagen de referencia (IP-Adapter, Redux).** Una imagen que guía el resultado mediante un ejemplo, por su estilo, composición o contenido. Consulta [Añadir imágenes de referencia](/users-guide/image-generation/generate-panel/#adding-reference-images).
+
+**Modelo destilado.** Un modelo entrenado para producir buenos resultados en muy pocos pasos, normalmente con un CFG de 1, que sacrifica algo de flexibilidad a cambio de velocidad. A menudo se llaman *Turbo*, *Lightning* o *Schnell*.
+
+**Modelo cuantizado.** Un modelo almacenado con precisión reducida, como GGUF, fp8, int8 o nf4, para ahorrar memoria y espacio en disco a costa de una pequeña pérdida de calidad. Consulta [Formatos Checkpoint frente a Diffusers](/users-guide/models/model-families/#checkpoints-vs-diffusers-formats).
+
+**Workflow.** Un grafo de pasos de procesamiento que construyes tú mismo en el editor de workflows. Consulta [Automatizar con workflows](/users-guide/workflows/introduction/).
+
+## Más información
+
+- [Generar y modificar imágenes fijas](/users-guide/image-generation/introduction/): el panel Generate, paso a paso.
+- [Guía de prompts](/users-guide/image-generation/prompting-guide/): cómo escribir prompts que funcionan y las herramientas que los amplían.
+- [Guía de selección de parámetros](/users-guide/image-generation/parameters/): cómo elegir pasos, CFG, schedulers y semillas.
+- [Esta presentación](https://docs.google.com/presentation/d/1IO78i8oEXFTZ5peuHHYkVF-Y3e2M6iM5tCnc-YBfcCM/edit?usp=sharing) de uno de los mantenedores (@lstein) presenta las ideas en las que se basa la generación de imágenes con IA.

@@ -9,6 +9,7 @@ import starlightLinksValidator from 'starlight-links-validator';
 import starlightLlmsText from 'starlight-llms-txt';
 import starlightChangelogs from 'starlight-changelogs';
 import starlightSidebarTopics from 'starlight-sidebar-topics';
+import { rehypeEnglishHeadingIds } from './plugins/rehype-english-heading-ids.mjs';
 import { rehypePrefixBaseToRootLinks } from './plugins/rehype-prefix-base-to-root-links.mjs';
 import { remarkLocalizeAssets } from './plugins/remark-localize-assets.mjs';
 import { remarkSortPrefixSlug } from './plugins/remark-sort-prefix-slug.mjs';
@@ -85,7 +86,12 @@ export default defineConfig({
         [remarkSortPrefixSlug, { docsDir }],
         [remarkLocalizeAssets, { docsDir }],
       ],
-      rehypePlugins: [[rehypePrefixBaseToRootLinks, { base }], rehypeTableScroll],
+      // rehypeEnglishHeadingIds runs before the heading ids that Starlight and Astro add after these plugins.
+      rehypePlugins: [
+        [rehypeEnglishHeadingIds, { docsDir }],
+        [rehypePrefixBaseToRootLinks, { base }],
+        rehypeTableScroll,
+      ],
     }),
   },
   integrations: [

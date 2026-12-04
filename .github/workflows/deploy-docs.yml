@@ -46,7 +46,6 @@ jobs:
           filters: |
             docs:
               - '.github/workflows/deploy-docs.yml'
-              - 'crowdin.yml'
               - 'docs/**'
               # The docs color tokens are generated from the app's theme.
               - 'invokeai/frontend/webv2/src/platform/ui/theme/themes.ts'
@@ -114,6 +113,11 @@ jobs:
       # Checks
       - name: test docs tooling
         run: pnpm test
+        working-directory: docs
+
+      # A report of stale translations (a warning and the job summary); `pnpm test` above fails on missing ones.
+      - name: check translations
+        run: pnpm check-translations
         working-directory: docs
 
       - name: verify generated docs data
