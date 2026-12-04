@@ -6133,6 +6133,51 @@
         }
       }
     },
+    "/api/v2/models/starter_models/install_preview": {
+      "post": {
+        "tags": ["model_manager"],
+        "summary": "Preview Starter Model Installs",
+        "description": "Estimate new downloads for catalog sources without starting an install or reserving storage.",
+        "operationId": "preview_starter_model_installs",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StarterInstallPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StarterInstallPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v2/models/starter_models": {
       "get": {
         "tags": ["model_manager"],
@@ -119151,6 +119196,69 @@
         "type": "object",
         "required": ["affected_boards", "starred_videos", "failed_videos"],
         "title": "StarredVideosResult"
+      },
+      "StarterInstallEstimate": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "known_bytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Known Bytes",
+            "description": "Download bytes from files with a reported size."
+          },
+          "has_unknown_files": {
+            "type": "boolean",
+            "title": "Has Unknown Files"
+          }
+        },
+        "type": "object",
+        "required": ["source", "known_bytes", "has_unknown_files"],
+        "title": "StarterInstallEstimate"
+      },
+      "StarterInstallPreview": {
+        "properties": {
+          "downloads": {
+            "items": {
+              "$ref": "#/components/schemas/StarterInstallEstimate"
+            },
+            "type": "array",
+            "title": "Downloads"
+          },
+          "available_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Bytes",
+            "description": "Free bytes on the server's model volume, if available."
+          }
+        },
+        "type": "object",
+        "required": ["downloads", "available_bytes"],
+        "title": "StarterInstallPreview"
+      },
+      "StarterInstallPreviewRequest": {
+        "properties": {
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Sources",
+            "description": "Sources selected from the server's starter catalog."
+          }
+        },
+        "type": "object",
+        "required": ["sources"],
+        "title": "StarterInstallPreviewRequest"
       },
       "StarterModel": {
         "properties": {

@@ -2413,6 +2413,30 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
       if (method === 'GET' && path === '/api/v2/models/starter_models') {
         return json(200, getStarterModelsResponse(state));
       }
+      if (method === 'POST' && path === '/api/v2/models/starter_models/install_preview') {
+        if (!isAdminCaller(faults)) {
+          return json(403, { detail: 'Admin privileges required' });
+        }
+        const { sources } = await readJsonBody(request);
+        const catalog = getStarterModelsResponse(state).starter_models;
+        if (
+          !Array.isArray(sources) ||
+          !sources.length ||
+          sources.some((source) => !catalog.some((m) => m.source === source))
+        ) {
+          return json(422, { detail: 'Select model sources from the starter catalog.' });
+        }
+        return json(200, {
+          available_bytes: 12_000_000_000,
+          downloads: catalog
+            .filter((m) => sources.includes(m.source) && !m.is_installed)
+            .map((m) => ({
+              source: m.source,
+              known_bytes: m.source.startsWith('external://') ? 0 : 3_200_000_000,
+              has_unknown_files: false,
+            })),
+        });
+      }
       if (method === 'GET' && path === '/api/v2/models/hf_login') {
         return json(200, 'unknown');
       }

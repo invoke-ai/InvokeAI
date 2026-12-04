@@ -1127,6 +1127,26 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/models/starter_models/install_preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Starter Model Installs
+         * @description Estimate new downloads for catalog sources without starting an install or reserving storage.
+         */
+        post: operations["preview_starter_model_installs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/models/starter_models": {
         parameters: {
             query?: never;
@@ -52442,6 +52462,36 @@ export type components = {
              */
             failed_videos: string[];
         };
+        /** StarterInstallEstimate */
+        StarterInstallEstimate: {
+            /** Source */
+            source: string;
+            /**
+             * Known Bytes
+             * @description Download bytes from files with a reported size.
+             */
+            known_bytes: number;
+            /** Has Unknown Files */
+            has_unknown_files: boolean;
+        };
+        /** StarterInstallPreview */
+        StarterInstallPreview: {
+            /** Downloads */
+            downloads: components["schemas"]["StarterInstallEstimate"][];
+            /**
+             * Available Bytes
+             * @description Free bytes on the server's model volume, if available.
+             */
+            available_bytes: number | null;
+        };
+        /** StarterInstallPreviewRequest */
+        StarterInstallPreviewRequest: {
+            /**
+             * Sources
+             * @description Sources selected from the server's starter catalog.
+             */
+            sources: string[];
+        };
         /** StarterModel */
         StarterModel: {
             /** Description */
@@ -64873,6 +64923,39 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_starter_model_installs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StarterInstallPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StarterInstallPreview"];
+                };
             };
             /** @description Validation Error */
             422: {
