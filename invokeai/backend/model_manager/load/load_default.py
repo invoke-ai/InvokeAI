@@ -290,8 +290,9 @@ class ModelLoader(ModelLoaderBase):
     _default_submodel_type: Optional[SubModelType] = None
     _fixed_dtype: Optional[torch.dtype] = None
     _bfloat16_safe = False
-    # These standalone encoders retain checkpoint fp8 whenever the execution device supports storage,
-    # independently of a denoiser's FP8 Storage setting. Qwen3-VL also casts its dense remainder.
+    # These standalone models (encoders, Kandinsky ImageSR's transformer) retain checkpoint fp8 whenever the execution
+    # device supports storage, independently of a denoiser's FP8 Storage setting. Qwen3-VL also casts its dense
+    # remainder.
     _encoder_fp8_storage = False
     _encoder_layerwise_storage = False
     _load_decision: Optional[_LoadDecision] = None

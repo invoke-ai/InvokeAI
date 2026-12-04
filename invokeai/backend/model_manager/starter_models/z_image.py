@@ -1,10 +1,10 @@
 """Z-Image starter models."""
 
 from invokeai.backend.model_manager.starter_models.common import (
+    flux_vae,
     z_image_qwen3_encoder_fp4,
     z_image_qwen3_encoder_quantized,
 )
-from invokeai.backend.model_manager.starter_models.flux import flux_vae
 from invokeai.backend.model_manager.starter_models.types import StarterModel
 from invokeai.backend.model_manager.taxonomy import (
     BaseModelType,
