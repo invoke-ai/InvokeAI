@@ -6,6 +6,9 @@ from typing import Optional
 
 from invokeai.backend.model_manager.taxonomy import ModelType, SubModelType
 
+# CPU execution may need its own record even when the accelerator also uses float32.
+CPU_FLOAT32_STORAGE_VARIANT = "full-float32-cpu"
+
 _SUBMODEL_TYPES = frozenset(submodel.value for submodel in SubModelType)
 _ROLE_SUFFIXES = frozenset(f"as_{model_type.value}" for model_type in ModelType)
 _STORAGE_VARIANT = re.compile(r"(?:fp8-|full-)?(?:float16|bfloat16|float32)(?:-layerwise)?")
@@ -41,7 +44,12 @@ def model_key_from_cache_key(cache_key: str) -> str:
     historical model ID. Decode roles only with a storage marker and leave unmarked Qwen keys intact.
     """
     head, separator, tail = cache_key.rpartition(":")
-    if separator and tail.startswith("storage=") and _STORAGE_VARIANT.fullmatch(tail.removeprefix("storage=")):
+    variant = tail.removeprefix("storage=")
+    if (
+        separator
+        and tail.startswith("storage=")
+        and (variant == CPU_FLOAT32_STORAGE_VARIANT or _STORAGE_VARIANT.fullmatch(variant))
+    ):
         cache_key = head
         model_and_submodel, role_separator, role = head.rpartition(":")
         if role_separator and role in _ROLE_SUFFIXES:
