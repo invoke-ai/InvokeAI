@@ -165,7 +165,7 @@ def test_bundled_transformer_admits_only_its_selected_tensors(
         assert built
 
 
-@pytest.mark.parametrize(("sharded", "fits"), [(False, False), (True, False), (True, True)])
+@pytest.mark.parametrize(("sharded", "fits"), [(False, False), (False, True), (True, False), (True, True)])
 def test_missing_diffusers_variant_admits_default_weights_before_retry(cold_loader, tmp_path, sharded, fits):
     from diffusers import WanTransformer3DModel
 
@@ -195,7 +195,25 @@ def test_missing_diffusers_variant_admits_default_weights_before_retry(cold_load
         index_file.write_text(json.dumps(index))
         (folder / "diffusion_pytorch_model.safetensors").write_bytes(bytes(2 * checkpoint_size))
     else:
-        checkpoint_size = (folder / "diffusion_pytorch_model.bin").stat().st_size
+        checkpoint = folder / "diffusion_pytorch_model.bin"
+        checkpoint_size = checkpoint.stat().st_size
+        if fits:
+            # ModelMixin falls back to this single file when no safetensors checkpoint exists; a competing
+            # PyTorch index and larger shards must not change the payload admitted for that fallback.
+            shard_names = (
+                "diffusion_pytorch_model-00001-of-00002.bin",
+                "diffusion_pytorch_model-00002-of-00002.bin",
+            )
+            for shard_name in shard_names:
+                (folder / shard_name).write_bytes(bytes(checkpoint_size))
+            (folder / "diffusion_pytorch_model.bin.index.json").write_text(
+                json.dumps(
+                    {
+                        "metadata": {"total_size": checkpoint_size * len(shard_names)},
+                        "weight_map": {f"unused.{i}": shard_name for i, shard_name in enumerate(shard_names)},
+                    }
+                )
+            )
 
     config = Main_Diffusers_Wan_Config.model_construct(
         key="wan", name="wan", path=str(tmp_path), repo_variant=ModelRepoVariant.FP16, cpu_only=True
