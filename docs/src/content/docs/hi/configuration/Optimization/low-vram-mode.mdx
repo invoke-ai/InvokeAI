@@ -1,0 +1,435 @@
+---
+title: Low-VRAM mode
+description: Invoke आपके GPU की memory से बड़े models कैसे चलाता है, इसे tune करने वाली invokeai.yaml सेटिंग्स, और memory फिर भी खत्म होने पर क्या करें।
+lastUpdated: 2026-11-14
+sidebar:
+  order: 2
+---
+
+import SetupPicker from '@components/SetupPicker.astro';
+import SetupSwitch from '@components/SetupSwitch.astro';
+import SetupVariant from '@components/SetupVariant.astro';
+import VramBudget from '@components/memory/VramBudget.astro';
+
+Low-VRAM mode आपको अपने GPU की memory से बड़े models के साथ जनरेट करने देता है, जैसे ~24GB का unquantized FLUX.1 dev।
+Invoke किसी model की जितनी layers VRAM में समा सकती हैं उतनी वहाँ रखता है और बाकी को हर step की ज़रूरत के अनुसार RAM से stream करता है।
+
+:::tip[Default रूप से चालू]
+Low-VRAM mode (`enable_partial_loading: true`) हर इंस्टॉल में चालू है, इसलिए कुछ भी चालू करने की ज़रूरत नहीं है। यह
+NVIDIA और AMD GPUs पर और Intel GPUs पर काम करता है, चाहे dedicated (Arc) हों या integrated। Apple silicon पर और CPU पर, models
+पूरे system memory में लोड होते हैं और इस पेज की VRAM सेटिंग्स लागू नहीं होतीं।
+
+निश्चित नहीं हैं कि कौन-सा memory option आपके GPU और model के लिए सही है?
+[Which memory option do I need?](/configuration/optimization/memory-options/) से शुरू करें।
+:::
+
+## Platform नोट्स
+
+कुछ drivers fail होने के बजाय, VRAM में न समाने वाली memory को बहुत धीमी system memory में ले जाते हैं। अपना सेटअप चुनें
+और देखें कि उसके लिए क्या बदलना है।
+
+<SetupPicker shows="notes" />
+
+<SetupSwitch>
+<SetupVariant os="windows" gpu="nvidia">
+**NVIDIA sysmem fallback बंद करें।** जब VRAM भर जाती है, तो Windows driver memory को system RAM में ले जाता है। यह
+वैसा ही लगता है जैसा Invoke खुद करता है, लेकिन driver का version Invoke जैसे workloads के लिए नहीं बना है और
+जनरेशन को बहुत ज़्यादा धीमा कर देता है।
+
+1. **NVIDIA Control Panel** खोलें।
+2. बाएँ पैनल में, **3D Settings** को expand करें और **Manage 3D Settings** पर क्लिक करें।
+3. दाएँ पैनल में, **CUDA - Sysmem Fallback Policy** को **Prefer No Sysmem Fallback** पर सेट करें।
+
+![NVIDIA Control Panel में CUDA - Sysmem Fallback Policy सेटिंग, Prefer No Sysmem Fallback पर सेट](../assets/cuda-sysmem-fallback.png)
+</SetupVariant>
+<SetupVariant os="windows" gpu="amd">
+**Windows पर AMD (ROCm)।** PyTorch के ROCm build के साथ ([System Requirements](/start-here/system-requirements/) देखें),
+Windows ऐसे व्यवहार करता है जैसे NVIDIA का sysmem fallback हमेशा चालू हो: जो allocation नहीं समाता, वह fail होने के बजाय बहुत
+धीमी system memory में ले जाया जाता है, और वहीं रहता है। Task Manager इसे shared GPU memory के रूप में दिखाता है। Invoke इसका
+समाधान करता है:
+
+- Model cache card की कुल VRAM के बजाय उस video-memory budget के अनुसार योजना बनाता है जो Windows Invoke को देता है।
+- PyTorch allocator का default `expandable_segments:True` है ([सेटिंग्स](#settings) के अंतर्गत `pytorch_cuda_alloc_conf` देखें),
+  ताकि fragmented VRAM allocations को बाहर न धकेले।
+- Card के लिए बहुत बड़े decodes शुरू होने से पहले ही [tile](#tiled-vae-decode-and-encode) कर दिए जाते हैं: यहाँ
+  out-of-memory error का इंतज़ार करना काम नहीं करता, क्योंकि कोई error आता ही नहीं।
+- जब लगातार दो जनरेशनों के बाद Invoke की कम से कम 512 MiB GPU memory system memory में रहती है, तो log यह बताता है
+  (`Windows kept … GiB of Invoke's GPU memory … in shared system memory`)। उसी GPU पर दूसरे programs, जैसे games
+  या browsers, भी Invoke की memory को बाहर धकेल सकते हैं: उन्हें बंद करें। अगर ऐसा होता रहता है, तो इमेज size कम करें,
+  `max_cache_vram_gb` कम या `device_working_mem_gb` ज़्यादा सेट करें, और memory को वापस VRAM में लाने के लिए Invoke रीस्टार्ट करें।
+</SetupVariant>
+<SetupVariant gpu="intel arm64">
+इस GPU के लिए कुछ बदलने की ज़रूरत नहीं: नीचे की [सेटिंग्स](#settings) जैसी हैं वैसी ही लागू होती हैं।
+</SetupVariant>
+<SetupVariant os="linux" gpu="nvidia amd">
+इस GPU के लिए कुछ बदलने की ज़रूरत नहीं: नीचे की [सेटिंग्स](#settings) जैसी हैं वैसी ही लागू होती हैं।
+</SetupVariant>
+<SetupVariant gpu="apple none">
+यहाँ models पूरे system memory में लोड होते हैं, इसलिए partial loading और नीचे की VRAM सेटिंग्स लागू नहीं होतीं। कम
+memory इस्तेमाल करने के लिए, model का कोई छोटा build इस्तेमाल करें:
+[format comparison](/configuration/optimization/memory-options/#format-comparison) देखें।
+</SetupVariant>
+</SetupSwitch>
+
+## सेटिंग्स
+
+ये सभी [`invokeai.yaml`](/configuration/invokeai-yaml/) में जाती हैं और restart के बाद लागू होती हैं। ज़्यादातर users को
+इनमें से किसी की ज़रूरत नहीं होती।
+
+| Setting | Default | इसे कब बदलें | Trade-off |
+| --- | --- | --- | --- |
+| `enable_partial_loading` | `true` | आपके इस्तेमाल किए जाने वाले हर model VRAM में समा जाते हैं और आप उन्हें पूरा लोड करना चाहते हैं। | बंद होने पर, free VRAM से बड़े model की memory खत्म हो जाती है। |
+| `device_working_mem_gb` | `3` | जनरेशन के दौरान आपको out-of-memory errors मिलते हैं। | ज़्यादा working memory model layers के लिए कम VRAM छोड़ती है, इसलिए उनमें से ज़्यादा RAM से stream होती हैं। |
+| `reserve_vram_gb` | `0` | किसी दूसरे GPU program को ऐसी VRAM चाहिए जिसे Invoke को नहीं छूना चाहिए। | Models जल्दी offload या आंशिक रूप से लोड होते हैं। |
+| `max_cache_vram_gb` | unset: मापा जाता है | आप चाहते हैं कि Invoke जितनी VRAM इस्तेमाल कर सकता है उससे कम करे। | Invoke GPU को मापना बंद कर देता है, इसलिए दूसरे programs द्वारा इस्तेमाल की गई VRAM नहीं दिखती। |
+| `max_cache_ram_gb` | unset: आपकी आधी RAM में से 2 GB कम, सीमाओं के भीतर | आप ज़्यादा inactive models RAM में रखना चाहते हैं, या चाहते हैं कि Invoke कम RAM इस्तेमाल करे। | ज़्यादा: तेज़ reloads, ज़्यादा RAM उपयोग में। |
+| `keep_ram_copy_of_weights` | `true` | RAM लगातार कम पड़ती है। | बंद: औसत RAM उपयोग कम, model switching और LoRA patching धीमे। |
+| [`async_weight_streaming`](/configuration/optimization/async-weight-streaming/) | `false` | कोई model NVIDIA या AMD (ROCm) GPU पर आंशिक रूप से load होकर चलता है। | चालू: तेज़ steps, एक जैसी इमेज; copies के लिए लगभग 384MB VRAM खाली रखी जाती है, इसलिए model का थोड़ा कम हिस्सा VRAM में होता है, और stream होने वाली layers की RAM page-locked होती है। RAM cache में एक जनरेशन के models के लिए जगह चाहिए। |
+| `offload_on_architecture_switch` | `true` | आप ऐसे model architectures के बीच बारी-बारी से काम करते हैं जो VRAM में एक साथ समा जाते हैं। | बंद: दूसरे architectures के models VRAM में तब तक रहते हैं जब तक किसी load को जगह की ज़रूरत न हो। |
+| `clear_vram_after_session` | `false` | एक बार ठीक चलने वाली जनरेशन दोहराने पर memory खत्म हो जाती है, या बहुत धीमी हो जाती है। | RAM से models reload करने के लिए हर queue item पर कुछ seconds। |
+| `pytorch_cuda_alloc_conf` | unset | आप peak reserved VRAM को tune करना चाहते हैं, उदाहरण के लिए `backend:cudaMallocAsync` से। | सबसे अच्छी value GPU, driver और CUDA version पर निर्भर करती है: इसे test करें। |
+| `auto_tiled_decode` | `true` | आप कभी नहीं चाहते कि decode tile हो जब तक आप खुद न कहें। | Card के लिए बहुत बड़े decodes की memory खत्म हो जाती है। |
+| `force_tiled_decode` | `false` | आप चाहते हैं कि हर supported decode और encode tile हो। | धीमा, और untiled decode के pixel-identical नहीं। |
+| `wan_memory_optimization` | `false` | Wan वीडियो की memory खत्म हो जाती है। | बहुत धीमा, और उसी seed पर bit-identical नहीं। |
+| `pid_memory_optimization` | `false` | PiD decodes की memory खत्म हो जाती है। | उसी seed पर bit-identical नहीं। |
+
+हर एक की details:
+
+<details>
+<summary><span>`enable_partial_loading`: आंशिक model loading</span></summary>
+
+Invoke किसी model की layers को ज़रूरत के अनुसार RAM और VRAM के बीच stream करता है। जब किसी step को ऐसी layers चाहिए जो
+VRAM में नहीं हैं और उनके लिए जगह नहीं है, तो inactive layers RAM में ले जाई जाती हैं। RAM की हर layer हर step के लिए
+GPU पर कॉपी होती है, और GPU copy का इंतज़ार करता है; NVIDIA और AMD (ROCm) GPUs पर,
+[Async Weight Streaming](/configuration/optimization/async-weight-streaming/) उन copies को computation के साथ-साथ
+चलाता है। इसके बजाय हर model को पूरा लोड करने के लिए, उदाहरण के लिए भरपूर VRAM वाले GPU पर जहाँ वह तेज़ है:
+
+```yaml
+enable_partial_loading: false
+```
+
+</details>
+
+<details>
+<summary><span>`device_working_mem_gb`: working memory</span></summary>
+
+Invoke computation के लिए working memory के रूप में कुछ VRAM खाली रखता है: default रूप से 3GB, जो ज़्यादातर उपयोगों के लिए काफ़ी है। अगर
+फिर भी memory खत्म हो जाती है, तो इसे बढ़ाएँ:
+
+```yaml
+device_working_mem_gb: 4
+```
+
+कुछ operations अपनी ज़रूरतें पहले से जानते हैं और ज़्यादा माँगते हैं। VAE decode, जो जनरेशन के output को
+इमेज में बदलता है, बड़ी इमेज के लिए 3GB से ज़्यादा माँग सकता है: Invoke गणना करता है कि कितनी, और model cache model layers
+को VRAM से बाहर ले जाता है जब तक उतनी जगह खाली न हो जाए। बड़ा reservation सिर्फ़ उसी operation तक रहता है। `device_working_mem_gb`
+न्यूनतम सीमा है: किसी operation को कभी इससे कम नहीं मिलता।
+
+</details>
+
+<details>
+<summary><span>`reserve_vram_gb`: model cache के बाहर रखी गई VRAM</span></summary>
+
+इतनी VRAM को model cache से दूर रखता है, उन दूसरे GPU workloads के लिए जिन्हें cache manage नहीं करता। यह
+`device_working_mem_gb` और किसी भी operation की अपनी माँग के ऊपर आती है। 1GB reserve करने के लिए:
+
+```yaml
+reserve_vram_gb: 1
+```
+
+</details>
+
+<details>
+<summary><span>`max_cache_vram_gb` और `max_cache_ram_gb`: cache sizes</span></summary>
+
+Invoke models को RAM और VRAM में cache करता है ताकि उसे उन्हें disk से कम ही लोड करना पड़े, और दोनों caches का size खुद तय करता है।
+
+- **VRAM**: जब तक आप `max_cache_vram_gb` सेट नहीं करते, Invoke हर load से पहले free VRAM मापता है, इस बात का ध्यान रखते हुए
+  कि दूसरे programs कितनी इस्तेमाल करते हैं (Windows पर ROCm build के साथ, वह budget जो Windows Invoke को देता है)।
+- **RAM**: जब तक आप `max_cache_ram_gb` सेट नहीं करते, cache को आपकी आधी system RAM में से 2GB कम मिलती है। NVIDIA, AMD या
+  dedicated Intel GPU वाली machine पर इसकी सीमा GPU की VRAM में से `device_working_mem_gb` घटाकर होती है (या
+  `max_cache_vram_gb` अगर आपने वह सेट किया है), बाकी जगह 32GB, और यह कभी 4GB से कम नहीं होती। Log startup पर result
+  दिखाता है: `Calculated model RAM cache size: … MB`।
+
+उदाहरण के लिए, बिना किसी दूसरे भारी program वाली 32GB machine पर, `max_cache_ram_gb: 28` models को ज़्यादा cache करता है, इसलिए
+वे तेज़ी से reload होते हैं।
+
+`max_cache_vram_gb` उन सभी चीज़ों की सीमा तय करता है जिनकी cache GPU पर योजना बनाता है: model weights, working memory और reserve। इसे सेट करने से पहले
+[VRAM budget](#the-vram-budget) देखें।
+
+</details>
+
+<details>
+<summary><span>`keep_ram_copy_of_weights`: लोड हुए models की एक RAM copy</span></summary>
+
+Default रूप से चालू: जब कोई model VRAM में होता है, तो Invoke उसके weights की एक RAM copy रखता है, जिससे models स्विच करना
+और LoRAs patch करना तेज़ होता है। इसे बंद करने से औसत RAM उपयोग कम होता है (peak शायद वैसा ही रहता है), बदले में
+model switching और LoRA patching धीमे होते हैं। Integrated Intel GPUs पर यह सेटिंग अनदेखी की जाती है, और log एक बार
+यह बताता है।
+
+```yaml
+keep_ram_copy_of_weights: false
+```
+
+</details>
+
+<details>
+<summary><span>`async_weight_streaming`: GPU के compute करते समय stream होने वाली layers कॉपी करें</span></summary>
+
+Default रूप से बंद। NVIDIA या AMD (ROCm) GPU पर आंशिक रूप से लोड हुए model के साथ, Invoke RAM की layers को page-lock करता है और
+हर एक को GPU पर कॉपी करता है जबकि उससे पहले की layers compute हो रही होती हैं, बजाय हर copy के लिए GPU को रोकने के। Images
+bit-identical रहती हैं। चल रही copies के लिए लगभग 384MB तक VRAM खाली रखी जाती है, इसलिए model का थोड़ा कम हिस्सा
+VRAM में रहता है; इसके लिए `keep_ram_copy_of_weights: true` चाहिए, और GGUF और SDNQ layers blocking copy बनाए रखती हैं। पहली बार
+layers lock करने में समय लगता है, इसलिए इसका फ़ायदा तब होता है जब एक जनरेशन के models RAM cache में रहें: अगर वे नहीं समाते तो
+`max_cache_ram_gb` बढ़ाएँ। Details
+[Async Weight Streaming](/configuration/optimization/async-weight-streaming/) में हैं।
+
+```yaml
+async_weight_streaming: true
+```
+
+</details>
+
+<details>
+<summary><span>`offload_on_architecture_switch`: model architectures के बीच स्विच करना</span></summary>
+
+जब कोई जनरेशन उसी GPU पर पिछली जनरेशन से अलग architecture के main models इस्तेमाल करती है (मान लीजिए, SDXL के बाद
+FLUX.1), तो Invoke पहले हर उस model को VRAM से RAM में ले जाता है जिसे नई जनरेशन इस्तेमाल नहीं करती। दोनों द्वारा इस्तेमाल किए जाने वाले models, जैसे
+shared VAE या text encoder, बने रहते हैं। Models को वापस ले जाने में हर switch पर कुछ seconds लगते हैं,
+`keep_ram_copy_of_weights: false` के साथ ज़्यादा। अगर आप ऐसे architectures के बीच बारी-बारी से काम करते हैं जो VRAM में एक साथ समा जाते हैं, तो इसे बंद करें:
+
+```yaml
+offload_on_architecture_switch: false
+```
+
+</details>
+
+<details>
+<summary><span>`clear_vram_after_session`: हर जनरेशन के बाद VRAM साफ़ करना</span></summary>
+
+हर queue item (batch की हर इमेज) के बाद, Invoke VRAM में रखे models को RAM में ले जाता है और खाली हुई
+memory GPU driver को वापस दे देता है। Models RAM में cached रहते हैं, इसलिए फिर हर queue item में उन्हें reload करने के लिए कुछ seconds लगते हैं,
+disk से load नहीं; `keep_ram_copy_of_weights: false` के साथ उन्हें वापस RAM में कॉपी करने का समय भी। कई
+GPUs के साथ, memory वापस देना किसी दूसरे GPU पर चल रही जनरेशन को थोड़ी देर रोक देता है। CPU, Apple silicon और
+integrated Intel GPUs पर, जिनकी VRAM system memory ही है, यह कुछ नहीं बदलता।
+
+```yaml
+clear_vram_after_session: true
+```
+
+</details>
+
+<details>
+<summary><span>`pytorch_cuda_alloc_conf`: PyTorch allocator</span></summary>
+
+PyTorch के CUDA memory allocator को कॉन्फ़िगर करता है, जो peak reserved VRAM कम कर सकता है। CUDA का अपना allocator इस्तेमाल करना
+कई systems पर अच्छा काम करता है:
+
+```yaml
+pytorch_cuda_alloc_conf: "backend:cudaMallocAsync"
+```
+
+Unset होने पर, PyTorch के defaults लागू होते हैं, एक अपवाद के साथ: Windows पर PyTorch के ROCm build के साथ, Invoke
+`expandable_segments:True` इस्तेमाल करता है, क्योंकि वहाँ fragmented VRAM, Windows को allocations को system memory में ले जाने पर मजबूर करती है, तब भी जब
+पर्याप्त VRAM खाली हो। `pytorch_cuda_alloc_conf`, या `PYTORCH_ALLOC_CONF`, `PYTORCH_CUDA_ALLOC_CONF`
+और `PYTORCH_HIP_ALLOC_CONF` environment variables में से कोई भी सेट करने पर वह default बदल जाता है। अगर `PYTORCH_CUDA_ALLOC_CONF` पहले से
+किसी दूसरी value पर set है, तो वह `pytorch_cuda_alloc_conf` पर प्राथमिकता लेता है और log इसकी चेतावनी देता है। Options
+[PyTorch के documentation](https://pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf) में समझाए गए हैं।
+
+</details>
+
+<details>
+<summary><span>`wan_memory_optimization`: Wan video memory</span></summary>
+
+Denoising और decoding के दौरान Wan की peak VRAM कम करता है, बदले में जनरेशन बहुत धीमी होती है और offloaded weights के लिए
+पर्याप्त system RAM चाहिए:
+
+- Partial loading चालू होने पर (default) और NVIDIA या AMD GPU के साथ, Wan transformer अपने weights के लगभग 2GiB
+  VRAM में रखता है और बाकी को RAM से stream करता है। जब model cache ने पहले ही उससे ज़्यादा लोड नहीं किया था, तो इस कटौती से
+  कुछ नहीं बदल सकता। `enable_partial_loading: false` के साथ transformer पूरी तरह VRAM में रहता है, लेकिन नीचे के दूसरे optimizations
+  फिर भी लागू होते हैं।
+- Pointwise transformer activations chunks में चलते हैं, और TI2V model की per-token timestep conditioning compact की जाती है।
+- Untiled VAE decode अपने chunks को सीधे MP4 में stream करता है। Spatially tiled decode अपना सामान्य full-tile path बनाए रखता है।
+
+Chunked matrix operations अलग क्रम में जोड़े जाते हैं, इसलिए उसी seed पर इमेज के bit-identical होने की गारंटी नहीं है।
+`wan_memory_optimization: false` baseline path है।
+
+```yaml
+wan_memory_optimization: true
+```
+
+Developers अपने GPU पर Wan VAE memory estimate जाँच सकते हैं:
+[Wan VAE Memory Calibration](/contributing/wan-vae-memory-calibration/) देखें।
+
+</details>
+
+<details>
+<summary><span>`pid_memory_optimization`: PiD decode memory</span></summary>
+
+[PiD](/users-guide/image-generation/advanced-topics/pid-decode/) सीधे high-resolution pixels में decode करता है, इसलिए इसकी
+activations और sampler को सामान्य VAE decode की working memory से ज़्यादा की ज़रूरत हो सकती है। Partial loading PiD के weights को छोटा करता है
+लेकिन इन full-resolution intermediates को नहीं। यह सेटिंग PiD के pixel pathway के हिस्सों को chunks में process करती है और
+हर PiD decoder के लिए float64 के बजाय float32 sampler intermediates इस्तेमाल करती है। RTX 4090 पर मापा गया, peak activation memory
+2048px decode के लिए ~3.7GB से ~1.5GB तक, और 1024px पर ~0.9GB से ~0.5GB तक गिरती है। Speed लगभग वैसी ही रहती है:
+chunking में लगभग 4% लगता है, जिसकी भरपाई ज़्यादातर सस्ता sampler math कर देता है।
+
+`device_working_mem_gb` reservation की न्यूनतम सीमा है, इसलिए 1024–2048px पर पूरी बचत पाने के लिए, इसे उतना कम करें जितना
+आपका GPU अनुमति दे।
+
+यह default रूप से बंद है क्योंकि output बदल जाता है: अंतर छोटा है (लगभग 43dB PSNR, साथ-साथ रखने पर पहचानना असंभव),
+लेकिन वही seed और workflow एक unoptimized decode को reproduce नहीं करेंगे। यह सेटिंग server-wide है और इमेज metadata में
+दर्ज नहीं होती, इसलिए हर decode अपना resolution, patch-token count और यह कि chunking लागू हुई या नहीं, log करता है
+(`PiD memory optimization enabled for a … decode`)।
+
+```yaml
+pid_memory_optimization: true
+```
+
+</details>
+
+## किसी model की working memory calibrate करना
+
+Model Manager में, एक model चुनें, **Working memory** खोलें और **Calibrate** चुनें।
+
+Invoke के decode estimates कुछ reference GPUs पर मापे गए हैं। आपके GPU, driver और सेटिंग्स को ज़्यादा या कम की ज़रूरत हो सकती है।
+Calibration मापता है कि किसी model का VAE decode आपके GPU पर वास्तव में कितना लेता है, और Invoke तब से उन मापों का
+इस्तेमाल करता है।
+
+- **यह क्या चलाता है**: तीन sizes पर model की कुछ छोटी text-to-image जनरेशन, उस सबसे बड़े size तक जिसे आपका GPU
+  calibration की योजना बनाते समय उस पर खाली memory में पूरी तरह लोड हुए VAE के साथ एक ही टुकड़े में decode कर सकता है, हर उस VAE
+  precision में जिसमें model decode कर सकता है। हर मापे जाने वाले operation से पहले, Invoke दूसरे models को GPU से हटा देता है, ताकि
+  मापा जाने वाला model पूरी तरह लोड हो। हर size warm up के लिए एक बार और फिर दो बार और चलता है। जनरेशन सामान्य
+  queue से होकर जाती हैं, इसलिए वे queued काम के पीछे इंतज़ार करती हैं और वहाँ किसी दूसरी जनरेशन की तरह दिखती हैं। उनकी इमेज intermediates हैं:
+  वे कभी gallery में या किसी board पर नहीं दिखतीं, और calibration पूरा होने के बाद Clear Intermediates उन्हें
+  हटा देता है।
+- **कौन और कहाँ**: सिर्फ़ administrators। इसके लिए ठीक एक GPU को जनरेशन device के रूप में सेट होना चाहिए; कई होने पर, यह
+  उपलब्ध नहीं है। GPU पर एक समय में एक calibration चलता है: एक के चलते समय दूसरा शुरू करना, उदाहरण के लिए किसी दूसरे browser टैब से,
+  तब तक अस्वीकार किया जाता है जब तक वह पूरा न हो जाए या आप उसे रोक न दें। इसमें उसके दो sizes के बीच का समय भी शामिल है: किसी दूसरे
+  administrator का calibration जिसका पेज बंद कर दिया गया था, GPU को दो minutes और रोके रखता है। आपका अपना बीच में रुका calibration
+  आपको नहीं रोकता: नया शुरू करने से वह बदल जाता है। अगर फिर भी बीच में GPU पर कोई दूसरा calibration चल गया,
+  तो पहला आगे नहीं बढ़ सकता: उसे फिर से calibrate करें। अगर calibration चलते समय model, या calibration द्वारा लोड किया गया कोई दूसरा model, बदला या
+  reinstall किया जाता है, तो आने वाले sizes फिर से calibrate करने के note के साथ fail हो जाते हैं, और
+  calibration रुका हुआ माना जाता है: पहले से मापे गए sizes भी हटा दिए जाते हैं, क्योंकि उन्होंने model को वैसे मापा था जैसा वह
+  पहले था।
+- **यह क्या बदलता है**: मापे गए सबसे बड़े size तक के decodes मापी गई values इस्तेमाल करते हैं, साथ में वही 5% margin जो
+  built-in values में होता है। जिन मापों को fragmented GPU memory pool ने बढ़ा दिया, या जो तब लिए गए जब VAE सिर्फ़ आंशिक रूप से
+  GPU पर था, उन्हें छोड़ दिया जाता है, और Model Manager उन sizes को गिने न गए के रूप में दिखाता है। बड़े decodes मापे गए और
+  built-in estimate में से जो बड़ा हो, वह इस्तेमाल करते हैं। Tiled decode हर tile के लिए माप इस्तेमाल करता है जहाँ उन्हें
+  built-in values से ज़्यादा चाहिए, और tiling जो जोड़ता है उसके लिए built-in values रखता है। एक ही तरीके से decode करने वाले दूसरे models (उदाहरण के लिए, SDXL model calibrate करने पर SD1.5 और SDXL
+  models) भी माप इस्तेमाल करते हैं। क्योंकि estimate तय करता है कि किसी बड़े decode को पहले से tiles में कब
+  बाँटा जाए, calibration यह बदल सकता है कि कौन-सी बड़ी इमेज tiles में decode होती हैं।
+- **यह कहाँ लागू होता है**: सिर्फ़ इस प्रकार के GPU पर (एक जैसे cards इसे साझा करते हैं), और सिर्फ़ तब तक जब तक memory को प्रभावित करने वाला
+  software वही रहता है: operating system, PyTorch और GPU runtime versions, memory से जुड़े environment
+  variables और Invoke की memory सेटिंग्स। ऐसे बदलाव के बाद Invoke built-in values पर लौट आता है जब तक आप
+  फिर से calibrate नहीं करते। Driver update माप बनाए रखता है लेकिन उन्हें संभवतः पुराना चिह्नित करता है जब तक आप फिर से
+  calibrate नहीं करते।
+- **इसे रोकना**: Model Manager से शुरू किए गए calibration को रोकने, या उसके चलते समय queue साफ़ करने से, उस calibration
+  द्वारा मापा गया सब कुछ हटा दिया जाता है, पहले से पूरे हो चुके sizes समेत; Model Manager उन sizes को calibration रुकने के कारण
+  गिने न गए के रूप में दिखाता है। उन्हें मापने के लिए फिर से calibrate करें। अगर कोई size किसी दूसरे कारण से fail होता है,
+  उदाहरण के लिए क्योंकि सबसे बड़े size पर GPU की memory खत्म हो जाती है, तो पूरे हुए sizes फिर भी गिने जाते हैं। `attempt_id` के बिना
+  API के ज़रिए भेजा गया calibration run इसके बजाय अपने-आप में गिना जाता है: रोकने पर, यह अपने मापे गए sizes रखता है।
+  अगर उन्हें नहीं गिना जाना चाहिए, तो run को API के ज़रिए हटाएँ (`DELETE /api/v2/models/working_memory/runs/{run_id}`), या
+  Model Manager में model का calibration रीसेट करें।
+- **यह क्या cover नहीं करता**: image-to-image और inpainting encodes built-in values बनाए रखते हैं।
+- **Reset**: Model Manager से किसी model का calibration हटाएँ, या इस GPU का हर calibration; बदलाव
+  तुरंत लागू होता है। एक model को रीसेट करने से सिर्फ़ उसके अपने माप हटते हैं: जहाँ दूसरे models के माप उसी
+  decode को cover करते हैं, वे लागू रहते हैं, और Model Manager दिखाता है कि किन models ने उसे मापा। वरना built-in values फिर से
+  लागू होती हैं।
+
+माप database के बगल में `working_memory/<device class id>.json` में स्टोर होते हैं।
+
+## VRAM का बँटवारा
+
+ज़्यादातर users को `max_cache_vram_gb` को unset छोड़ देना चाहिए। अगर आप इसे सेट करते हैं, तो यह उन सभी चीज़ों की सीमा तय करता है जिनकी model cache
+GPU पर योजना बनाता है, और cache किसी भी model को लोड करने से पहले इसमें से working memory और reserve घटा देता है:
+
+<VramBudget title="12GB सीमा और default सेटिंग्स के साथ model cache क्या भर सकता है" cap={12} working={3} reserve={0} />
+
+- इसे उस VRAM से ज़्यादा सेट न करें जिसे Invoke वास्तव में इस्तेमाल कर सकता है। सीमा free VRAM के माप की जगह ले लेती है, इसलिए दूसरे
+  programs द्वारा ली गई memory का अब हिसाब नहीं रखा जाता।
+- `device_working_mem_gb` और `reserve_vram_gb` के योग के बराबर या उससे कम की सीमा models के लिए कोई जगह नहीं छोड़ती, जिससे बहुत ज़्यादा
+  offloading होती है। `device_working_mem_gb: 4` और `reserve_vram_gb: 1` के साथ, 12GB की सीमा models के लिए 7GB छोड़ती है।
+- इसे सेट करने वाले ज़्यादातर लोग चाहते हैं कि Invoke बहुत कम VRAM इस्तेमाल करे, और इसे अपने GPU की VRAM से काफ़ी नीचे सेट करते हैं।
+
+## Tiled VAE decode और encode
+
+Tiling के बिना, VAE को जितनी memory चाहिए वह इमेज size के square के साथ बढ़ती है: FLUX.1 के लिए, untiled 3072² encode
+RTX 4090 पर लगभग 18.8GiB के शिखर पर पहुँचता है, tiled वाला 0.8GiB पर, और tiled memory कहीं ज़्यादा धीरे बढ़ती है। फिर भी यह बढ़ती है: जब tiles जोड़े जाते हैं, तब
+decoded tiles और इमेज की दो copies एक साथ रखी जाती हैं, bf16 में लगभग 23 bytes प्रति pixel, और node के latents और
+post-processing इसके ऊपर आते हैं। 512 px tile पर 24576x24576 FLUX.1 decode ने RX 9060 XT पर 13.4 GiB और RTX 4090 पर 16.5 GiB
+मापा, और Invoke कम से कम उतना reserve करता है। छोटी इमेज पर tiling में कुछ speed जाती है, और tiled result, untiled result के pixel-identical नहीं होता।
+
+| Model | Automatic (`auto_tiled_decode`) | हमेशा (`force_tiled_decode`) | हर node में (**Tiled** field) | Out of memory के बाद tiled के साथ दोबारा कोशिश |
+| --- | --- | --- | --- | --- |
+| SD 1.5, SDXL | – | decode, encode | **Latents to Image**, **Image to Latents** | – |
+| FLUX.1 | decode | decode, encode | **Latents to Image**, **Image to Latents** | decode, encode |
+| FLUX.2 | decode | decode, encode, [dev] ControlNet control और inpaint इमेज | **Latents to Image**, **Image to Latents**, **FLUX.2 [dev] ControlNet** | decode, encode |
+| Z-Image | decode | decode, encode, ControlNet control image | **Latents to Image**, **Image to Latents**, **Z-Image ControlNet** | decode |
+| Qwen-Image | decode | decode, encode, ControlNet control और inpaint इमेज | **Latents to Image**, **Image to Latents**, **Qwen Image ControlNet** | – |
+| Qwen-Image-2.1 | decode, encode | decode, encode | **Latents to Image**, **Image to Latents** | – |
+| Krea-2 | decode | decode, style reference | Qwen-Image का **Latents to Image** | – |
+| Anima | decode, सेटिंग चाहे जो हो | encode | **Image to Latents - Anima** | decode |
+| Wan 2.2 | video decode (**Latents to Video - Wan 2.2**) | – | – | – |
+| SD 3, LTX-2 | – | – | – | – |
+
+- **Automatic** tiling सिर्फ़ तब शुरू होती है जब untiled decode उस memory का ज़्यादातर हिस्सा ले लेता जो GPU resident रखता है, इसलिए यह
+  सिर्फ़ card के लिए बहुत बड़ी इमेज के लिए लागू होती है: 16GB GPU पर Z-Image के लिए, NVIDIA पर लगभग 1850x1850 से और
+  AMD पर लगभग 1500x1500 से, जिसकी convolution library को ज़्यादा memory चाहिए। Anima थोड़ा पहले tile करता है, क्योंकि इसका untiled
+  decode 8GB cards पर Anima model को VRAM से बाहर धकेल देता है। Wan वीडियो 8GB cards पर 832x480 से और
+  16GB cards पर 720p से tile होते हैं।
+- **Krea-2** Qwen-Image **Latents to Image** node से decode करता है, इसलिए यह उस node की सेटिंग्स और field का पालन करता है।
+- **MOSS-Image** FLUX.2 **Latents to Image** और **Image to Latents** nodes से encode और decode करता है, इसलिए यह
+  decodes और encodes के लिए FLUX.2 row का पालन करता है।
+- **LTX-2** अपना वीडियो हमेशा tiles में decode करता है, जिनका size node के अपने **Tile Size** fields से तय होता है।
+- [Upscale panel](/users-guide/image-generation/upscale/) tiling को अपने-आप चालू करता है। **Tiled** field वाले nodes
+  में एक **Tile Size** field भी होता है।
+
+<details>
+<summary>Automatic tiling बंद करना</summary>
+
+```yaml
+auto_tiled_decode: false
+```
+
+तब decodes untiled चलते हैं जब तक tiling की माँग न की जाए। Card के लिए बहुत बड़े decode की memory खत्म हो जाती है: FLUX.1,
+FLUX.2 और Z-Image decodes tiled के साथ दोबारा कोशिश करते हैं (log में `VAE decode ran out of memory; retrying with tiling` आता है), बाकी
+fail हो जाते हैं, और Windows पर driver इसके बजाय decode को system memory में ले जाकर बहुत धीरे चला सकता है। Windows के अंतर्गत ROCm build
+पर, automatic tiling उस video-memory budget से तुलना करती है जो Windows Invoke को देता है, जो
+card की कुल memory से कम होता है और जब कोई दूसरा program GPU इस्तेमाल करता है तो और भी कम।
+
+Anima इस सेटिंग को अनदेखा करता है: वहाँ, बड़े decode को tile करना ही Anima model को VRAM में रखता है, इसलिए untiled decodes
+सिर्फ़ धीमे होंगे।
+
+</details>
+
+<details>
+<summary>Tiled इमेज कितनी अलग होती है?</summary>
+
+VAE पूरी इमेज को एक साथ देखता है, इसलिए अंतर tile seams तक सीमित रहने के बजाय पूरी इमेज में फैला होता है।
+यह छोटा है: 1024x1024 FLUX.2 Klein इमेज के लिए, औसतन हर pixel value में 255 में से 5.6, बिना किसी दिखने वाली seam के।
+लेकिन वही seed untiled result को बिल्कुल वैसा ही reproduce नहीं करेगा।
+
+</details>
+
+## समस्या निवारण
+
+| लक्षण | क्या करें |
+| --- | --- |
+| जनरेशन के दौरान out-of-memory errors | `device_working_mem_gb` को 4 या उससे ज़्यादा करें। जाँचें कि `max_cache_vram_gb` बहुत ऊँचा सेट नहीं है ([VRAM budget](#the-vram-budget) देखें)। |
+| बड़ी इमेज decode करते समय memory खत्म | [Tiling table](#tiled-vae-decode-and-encode) देखें: `force_tiled_decode: true` सेट करें, या node में **Tiled** चालू करें। SD 1.5 और SDXL अपने-आप tile नहीं होते। |
+| एक जनरेशन एक बार ठीक चलती है, फिर दोहराने पर memory खत्म हो जाती है या बहुत धीमी हो जाती है | `clear_vram_after_session: true`। |
+| जनरेशन बहुत धीमी है और Task Manager shared GPU memory को इस्तेमाल में दिखाता है (Windows) | NVIDIA: sysmem fallback बंद करें। AMD: GPU इस्तेमाल करने वाले दूसरे programs बंद करें और AMD notes देखें। दोनों [Platform नोट्स](#platform-notes) के अंतर्गत। |
+| मान लीजिए, SDXL और FLUX.1 के बीच स्विच करने में हर बार कुछ seconds लगते हैं | अगर दोनों VRAM में एक साथ समा जाते हैं, तो `offload_on_architecture_switch: false`। |
+| RAM उपयोग लगातार ऊँचा है | `keep_ram_copy_of_weights: false`, या कम `max_cache_ram_gb`। |
+| Windows पर Invoke error code `3221225477` के साथ बंद हो जाता है, या `eventvwr.msc` में `0xc0000005` के साथ crash होता है | Windows पेज फ़ाइल खत्म हो गई: नीचे देखें। |
+
+### Windows पेज फ़ाइल
+
+Invoke को बहुत ज़्यादा virtual memory (जिसे committed memory भी कहते हैं) चाहिए। Windows पर यह पेज फ़ाइल की size
+limit तक पहुँच सकती है, और Invoke crash हो जाता है; [issue #7563](https://github.com/invoke-ai/InvokeAI/issues/7563) में technical details हैं।
+Crash आमतौर पर Windows error code `3221225477` के साथ आता है, या बिना किसी error के और `eventvwr.msc` में error `0xc0000005` (वही
+code hex में) के साथ।
+
+- सुनिश्चित करें कि disk पर पेज फ़ाइल के बढ़ने के लिए जगह है। Invoke चलते समय disk usage पर नज़र रखें: अगर crash से पहले यह लगभग 100%
+  तक चढ़ जाता है, तो बहुत संभव है कि यही कारण है। Disk space खाली करें।
+- सुनिश्चित करें कि पेज फ़ाइल **System managed size** (default) पर set है, custom size पर नहीं, ताकि वह ज़रूरत के अनुसार बढ़े।

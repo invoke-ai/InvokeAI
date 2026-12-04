@@ -1,0 +1,127 @@
+---
+title: int8 Compute
+description: Ejecuta las versiones int8 de ComfyUI en los tensor cores int8 de las GPU NVIDIA RTX serie 30 y posteriores, hasta el doble de rápido.
+lastUpdated: 2026-10-26
+sidebar:
+  order: 6
+---
+
+import BenchmarkChart from '@components/memory/BenchmarkChart.astro';
+import BenchmarkRow from '@components/memory/BenchmarkRow.astro';
+
+Las versiones **int8** de ComfyUI (`int8_tensorwise`, consulta [Compatibilidad de formatos de modelo](/users-guide/models/model-format-support/))
+guardan cada capa grande como enteros de 8 bits. De forma predeterminada, InvokeAI mantiene esos pesos en int8 y desempaqueta cada capa a
+BF16 o FP16 justo antes de ejecutarla: obtienes el ahorro de memoria, pero cada capa se ejecuta a 0.75–0.97× la velocidad de una
+de precisión completa.
+
+`int8_compute` es un ajuste global que hace también los **cálculos** en int8, en los tensor cores int8 de la GPU, para las versiones int8
+**cuantizadas con convrot**: el marcador `comfy_quant` de cada capa indica `"convrot": true`, como en las versiones publicadas. Cada
+capa rota entonces su entrada y la cuantiza a int8 por token, y multiplica int8 por int8.
+
+<BenchmarkChart title="Tiempo de eliminación de ruido en una RTX 4090, BF16, versiones int8 convrot enteras en VRAM" setting="int8_compute">
+  <BenchmarkRow label="Z-Image Turbo, 8 pasos, 1024²" before={5.04} after={2.93} />
+  <BenchmarkRow label="Z-Image Turbo, 8 pasos, 1536²" before={12.78} after={8.95} />
+  <BenchmarkRow label="Z-Image Turbo, 8 pasos, 2048²" before={26.62} after={20.71} />
+  <BenchmarkRow label="FLUX.1 dev, 20 pasos, 1024²" before={15.25} after={7.85} />
+  <BenchmarkRow label="FLUX.1 dev, 20 pasos, 1536²" before={36.2} after={23.88} />
+  <BenchmarkRow label="Krea-2 Turbo, 8 pasos, 1024²" before={9.22} after={4.51} />
+  <BenchmarkRow label="Krea-2 Turbo, 8 pasos, 1536²" before={21.64} after={12.32} />
+  <BenchmarkRow label="FLUX.3 Klein, 16 pasos, 1024²" before={7.01} after={4.07} />
+</BenchmarkChart>
+
+La mejora se reduce a resoluciones más altas porque la atención, que `int8_compute` no toca, ocupa una parte mayor de
+cada paso.
+
+**Los modelos cargados parcialmente son los que más ganan.** Una capa que sigue en la RAM del sistema se copia a la GPU como int8 en cada paso, la mitad
+de bytes que el peso desempaquetado, y se calcula exactamente igual que una residente. Con todo el transformer transferido
+(`max_cache_vram_gb: 3`, 0% en VRAM), la imagen fue idéntica bit a bit a la del modelo totalmente residente:
+
+<BenchmarkChart title="Tiempo de eliminación de ruido en una RTX 4090, BF16, transformer transferido desde la RAM" setting="int8_compute">
+  <BenchmarkRow label="Z-Image Turbo, 8 pasos, 1024²" before={34.43} after={9.04} />
+</BenchmarkChart>
+
+Otras familias int8 usan las mismas capas, pero no se han medido. Un codificador de texto int8 convrot
+(`qwen_3_8b_int8_convrot` con FLUX.2 Klein 9B) también funciona con él; su velocidad no se ha medido.
+
+Es **opcional** porque cuantizar las entradas cambia los números: las imágenes hechas con `int8_compute` no son
+idénticas píxel a píxel a las de la ruta predeterminada con la misma semilla. En las mediciones de Z-Image, FLUX.1 y Krea-2 anteriores eran
+visualmente equivalentes (PSNR de 30–46dB frente a la ruta predeterminada). FLUX.3 Klein se comparó en cambio con bf16: un PSNR medio de
+34.5dB con `int8_compute` y de 33.2dB sin él. Cada ruta es idéntica bit a bit de una ejecución a otra, y la parte del modelo que está
+en VRAM no cambia la imagen.
+
+## Requisitos
+
+- **Una GPU NVIDIA con capacidad de cómputo 8.0 o superior**: RTX serie 30, RTX serie 40, RTX serie 50, A100,
+  H100. Medido en una RTX 4090.
+- **Triton.** La instalación de InvokeAI para NVIDIA en Windows x64 y Linux lo incluye (en Windows, el paquete
+  `triton-windows`). Una [instalación manual](/start-here/manual/) en Windows sin el extra `cuda` no lo tiene: instala la
+  versión de `triton-windows` que corresponda al PyTorch de InvokeAI como se describe en
+  [SageAttention](/configuration/optimization/sage-attention/#windows).
+- **Una versión int8 cuantizada con convrot**, como lo son todas las versiones publicadas.
+
+Todo lo demás recurre automáticamente a la ruta predeterminada: AMD (ROCm), Apple silicon (MPS), Intel (XPU), la CPU,
+las GPU NVIDIA más antiguas y Windows en ARM64, cuya instalación no tiene Triton.
+
+## Activarlo
+
+Establécelo en tu [`invokeai.yaml`](/configuration/invokeai-yaml/) y reinicia InvokeAI:
+
+```yaml
+int8_compute: true
+```
+
+La primera generación que lo usa registra, una vez por GPU:
+
+```
+int8 compute: rotated int8_tensorwise layers on cuda:0 run on the int8 tensor cores.
+```
+
+Si un dispositivo no puede usarlo, el registro indica el motivo una vez (por ejemplo, que falta Triton:
+`int8_compute is enabled, but not used on <device>: <reason>. int8 layers there dequantize.`), y ese dispositivo mantiene la
+ruta predeterminada. Cuando un modelo se carga con capas que no cubre, el registro las cuenta, por ejemplo
+`int8_compute: 2 of 264 int8 layer(s) keep dequantizing per forward (2 marked full_precision_matrix_mult, 0 not rotated in groups of 256).`
+
+:::note[La primera imagen se detiene un momento]
+Los kernels se ajustan una vez por forma de capa y por grupo de número de tokens. La primera imagen después de activarlo tarda unos
+**35 segundos** más; un tamaño posterior que cae en un nuevo grupo de número de tokens añade entre 1 y 5 segundos. Triton guarda en caché los
+resultados en el disco (`~/.triton/cache`, o `TRITON_CACHE_DIR`), así que después de un reinicio el ajuste procede de la caché, y otros
+tamaños del mismo grupo no vuelven a pagarlo.
+:::
+
+## Qué permanece en la ruta predeterminada
+
+`int8_compute` solo cambia cómo multiplican las capas int8 rotadas. Estas siguen desempaquetando sus pesos:
+
+| Capa | Por qué |
+| --- | --- |
+| Cuantizada sin convrot | Sin la rotación, un único canal atípico establece la escala de todo un token, que es donde la cuantización por token pierde más. No se ha medido ninguna versión así. |
+| Marcada como de precisión completa por el checkpoint (`full_precision_matrix_mult`) | El autor del modelo la marcó como sensible. |
+| Rotada en grupos distintos de 256 | Los kernels están hechos para 256, que es lo que usan todas las versiones publicadas. |
+| Ejecutándose en FP32 | Los kernels solo funcionan en BF16 y FP16. |
+
+Los LoRAs funcionan como siempre: se aplican junto a la capa int8 con la precisión de cálculo, nunca se cuantizan, y no cambian
+la ruta que sigue la capa. Los parches DoRA también funcionan, con o sin `int8_compute`: reciben el peso descuantizado. Las capas DoRA sobre un transformer cuantizado vuelven a descuantizar su peso en cada paso, así que son más lentas que las capas LoRA normales: con un LoRA DoRA de 400 capas, Anima-2.9B int8 hace la eliminación de ruido de 1024² en 30 pasos en unos 30 s, frente a 18 s con el mismo LoRA como LoRA normal.
+
+<details>
+<summary>Memoria</summary>
+
+Una vez ajustados, los kernels nunca necesitan más memoria de trabajo de la que la ruta predeterminada ya reserva para desempaquetar una capa:
+cuantizan la entrada en fragmentos de como máximo el doble del ancho de salida de la capa, y copian a la GPU como int8 una capa que sigue en la RAM del sistema,
+con la mitad del tamaño del peso desempaquetado. La primera llamada para cada forma de capa y grupo de número de tokens puede
+necesitar brevemente un poco más: el ajuste usa un búfer del tamaño de la caché L2 de la GPU (72MB en una RTX 4090), y la comprobación
+posterior frente a la ruta predeterminada conserva 256 filas de la salida de la capa de cada ruta.
+
+</details>
+
+<details>
+<summary>Cuando algo sale mal</summary>
+
+InvokeAI comprueba el primer resultado de cada forma de capa y grupo de número de tokens frente a la ruta predeterminada. Si no
+coincide, o un kernel falla, el registro muestra una advertencia y esa GPU usa la ruta predeterminada hasta el reinicio. Normalmente la
+generación continúa; un fallo que deja la GPU inutilizable (como un acceso ilegal a memoria) hace que falle, y la ruta predeterminada
+tampoco puede recuperarse de eso.
+
+Quedarse sin memoria no se detecta: una vez ajustados los kernels, la ruta predeterminada tampoco cabría. Si un
+error de memoria insuficiente aparece solo en la primera imagen con un tamaño nuevo, establece `int8_compute: false` para descartar el ajuste.
+
+</details>

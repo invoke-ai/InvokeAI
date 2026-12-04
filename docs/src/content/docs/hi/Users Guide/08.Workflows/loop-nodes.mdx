@@ -1,0 +1,275 @@
+---
+title: Loop Nodes
+description: किसी collection पर workflow steps दोहराएँ और वैकल्पिक रूप से एक iteration से अगले iteration तक values ले जाएँ।
+sidebar:
+  order: 4
+lastUpdated: 2026-11-07
+---
+
+Loop nodes किसी workflow को collection के हर item के लिए steps के एक ही समूह को दोहराने देते हैं। उदाहरण के लिए, एक workflow
+detector द्वारा पाई गई हर इमेज को process कर सकता है, कई seeds आज़मा सकता है, या एक बार में एक item करके परिणामों का collection बना सकता है।
+
+मुख्य loop दो nodes का उपयोग करता है:
+
+- **For** loop शुरू करता है और एक बार में एक collection item देता है।
+- **ForReturn** loop body के अंत को चिह्नित करता है और परिणाम को loop को वापस भेजता है।
+
+## बुनियादी Pattern
+
+Nodes को इस क्रम में जोड़ें:
+
+```text
+Collection producer -> For.collection
+For.loop_linkage - - - - - - - - - - - - - - - - - > ForReturn.loop_linkage
+For.item -> work nodes -> ForReturn.output
+For.output_collection -> nodes after the loop
+```
+
+`For` node में उसके `collection` के हर item के लिए एक iteration होता है। किसी iteration के दौरान, उसके `item`, `index`, `total`,
+और `state` outputs में उस iteration की values होती हैं। Work nodes चलते हैं, फिर `ForReturn` उस iteration को बंद करता है।
+
+`For` node अपना प्रति-item `item` output सीधे loop के बाद के nodes को नहीं भेजता। सभी
+iterations पूरे होने के बाद किसी node को एक बार चलाने के लिए, उस node को `For.output_collection` या `For.final_state` से जोड़ें।
+
+आप `For.output_collection` को सीधे किसी `If` के branch input से जोड़ सकते हैं। अगर वह branch चुनी जाती है, तो उसका consumer
+loop पूरा होने के बाद parent frame में चलता है; उसे चलाने के लिए आपको `For.final_state` edge की ज़रूरत नहीं है।
+
+Editor loop body के चारों ओर एक dashed हरी सीमा बनाता है। यह एक visual guide है जो दिखाती है कि कौन-से nodes दोहराए जाते हैं;
+सीमा कोई data नहीं ले जाती। `For.loop_linkage` और `ForReturn.loop_linkage` के बीच dashed हरी रेखा एक
+ज़रूरी association है, कोई data value नहीं। बाकी values आपके जोड़े गए ports और edges से होकर जाती हैं।
+
+Loop तब तक executable नहीं है जब तक उसके दोनों boundary nodes paired न हों। `For.loop_linkage` को सीधे मेल खाते
+`ForReturn.loop_linkage` से जोड़ें। जब आप node picker में किसी iteration-output connection से `ForReturn` जोड़ते हैं, तो editor
+आपके लिए यह association बना सकता है। किसी भी boundary node को बदलने पर replacement को फिर से pair करना ज़रूरी है।
+
+किसी connector को डिलीट करने पर upstream source को बचे हुए downstream targets से फिर से जोड़कर उसके through-connections बने रहते हैं।
+किसी पूरे loop-linkage alias को डिलीट करने पर वह एक सीधे `loop_linkage` edge में बदल जाता है; सामान्य connector paths
+सामान्य data edges ही रहते हैं।
+
+### एक सरल उदाहरण
+
+किसी collection की हर इमेज को process करने के लिए:
+
+```text
+Image collection -> For.collection
+For.item -> Image Processor.image
+Image Processor.image -> ForReturn.output
+For.output_collection -> Save or display node
+```
+
+Processor हर इमेज के लिए एक बार चलता है। अंतिम `output_collection` में processed इमेज
+input collection के समान क्रम में होती हैं।
+
+जब परिणाम इसके बजाय loop state के माध्यम से ले जाया जाता है, तो `ForReturn.output` disconnected हो सकता है। Body को फिर भी `ForReturn` में एक
+dependency चाहिए, जैसे state update या scalar `continue_condition`; केवल-effects वाली bodies के लिए कोई अलग completion
+port नहीं है।
+
+## For Outputs का अर्थ
+
+| Output              | अर्थ                                              | किसके लिए उपयोग करें                           |
+| ------------------- | ------------------------------------------------- | ------------------------------------------- |
+| `loop_linkage`      | मेल खाते `ForReturn` के लिए association port       | Loop boundaries को pair करना; यह data नहीं है |
+| `item`              | मौजूदा collection item                             | इस iteration के दौरान किया जाने वाला काम        |
+| `index`             | मौजूदा item की शून्य-आधारित स्थिति                   | Labels, counters, या स्थिति-आधारित logic      |
+| `total`             | Collection की लंबाई                                | Progress या स्थिति-आधारित logic               |
+| `state`             | मौजूदा loop state                                  | पिछले iterations से लाई गई values               |
+| `output_collection` | `ForReturn.output` से लौटाई गई सभी values           | वह काम जो loop के बाद होना चाहिए               |
+| `final_state`       | अंतिम पूरे हुए iteration की state                    | Loop के बाद जमा हुई values पढ़ना                |
+
+`item`, `index`, `total`, और `state` outputs loop body के अंदर के लिए हैं। `output_collection` और
+`final_state` outputs loop पूरा होने के बाद उपलब्ध होते हैं। `loop_linkage` केवल दोनों boundary
+nodes को pair करने के लिए है।
+
+Collection Cartesian products 100,000 item pairs तक सीमित हैं। 100,000 pairs से बड़ा product बिना सीमा फैलने के बजाय
+error के साथ fail होता है।
+
+## परिणाम लौटाना
+
+`ForReturn` loop body को बंद करता है। इसके चार उपयोगी inputs हैं:
+
+- **Output** मौजूदा iteration के लिए `For.output_collection` में एक value जोड़ता है। Null (`None`) values बनी रहती हैं, इसलिए
+  collection की स्थितियाँ iteration क्रम से मेल खाती रहती हैं।
+- **State** अगले iteration के लिए state देता है।
+- **Continue Condition** नियंत्रित करता है कि एक और item process किया जाए या नहीं। Default रूप से यह जारी रहता है; `False` जोड़ने पर
+  मौजूदा iteration के बाद रुक जाता है।
+- **Loop Linkage** इस node को उसके owning `For` के साथ pair करता है। इसे सीधे `For.loop_linkage` से जोड़ा जाना चाहिए; यह
+  loop body को कोई value नहीं देता।
+
+`Loop Linkage` connection body के data connections से अलग है। यह engine को बताता है कि कौन-सा `ForReturn` किस `For` को
+बंद करता है, जो तब मायने रखता है जब loops nested हों या एक workflow में कई loop boundaries मौजूद हों।
+
+## State के साथ values ले जाना
+
+State नामित values का एक वैकल्पिक set है जो एक iteration से अगले तक जाता है। यह running sum,
+बदलते parameter, या कई values के लिए उपयोगी है जिन्हें एक साथ अपडेट करना ज़रूरी है।
+
+State helper nodes इसे आसान बनाते हैं:
+
+- **Empty Loop State** एक खाली state बनाता है।
+- **Get Loop State Value** नाम से एक value पढ़ता है। इसका `default` input तब उपयोग होता है जब वह नाम अभी तक सेट नहीं हुआ हो।
+- **Set Loop State Value** एक नामित value बदलकर state की एक copy लौटाता है।
+- **Merge Loop State Values** कई नामित values बदलकर एक copy लौटाता है।
+
+एक running value आमतौर पर ऐसी दिखती है:
+
+```text
+For.state -> Get Loop State Value.state
+For.item -> Add or other calculation
+Get.value + For.item -> calculation
+calculation -> Set Loop State Value.value
+Set Loop State Value.state -> ForReturn.state
+For.final_state -> Get Loop State Value.state (after the loop)
+```
+
+जब पहले iteration के दौरान value मौजूद न हो, तो `Get Loop State Value` पर `default` सेट करें। उदाहरण के लिए, running sum की
+शुरुआती value के लिए `0` का उपयोग करें।
+
+State, `output_collection` से अलग है:
+
+- `output` का उपयोग तब करें जब हर iteration ऐसा परिणाम दे जिसे अपने आप collect किया जाना चाहिए।
+- State का उपयोग तब करें जब loop को चलते समय कोई value याद रखनी या अपडेट करनी हो।
+- दोनों का उपयोग तब करें जब loop को प्रति-item परिणाम और एक accumulator दोनों चाहिए।
+
+## Loop के लिए collections बनाना
+
+`For` एक collection input स्वीकार करता है। जब values की गणना करनी हो, तो उससे पहले collection बनाने वाले nodes का उपयोग करें।
+
+### Range Nodes
+
+- **Integer Range** `start` से `stop` तक values बनाता है, `stop` को शामिल किए बिना।
+- **Integer Range of Size** माँगी गई संख्या में values बनाता है।
+- **Random Range** अपने seed और सीमाओं का उपयोग करके random integers का collection बनाता है।
+
+उदाहरण के लिए:
+
+```text
+Integer Range of Size -> For.collection
+For.item -> work nodes
+```
+
+यह तब उपयोगी है जब loop को ज्ञात संख्या में बार चलना हो। Integer को खुद seed, index, या
+सामान्य numeric input के रूप में उपयोग किया जा सकता है।
+
+### Collections को जोड़ना
+
+ये nodes loop से पहले collection के संबंध को स्पष्ट करते हैं:
+
+- **Concatenate Collections** पहले collection के हर item को दूसरे के हर item से पहले रखता है। दोनों
+  collections की लंबाई अलग हो सकती है।
+- **Zip Collections** items को स्थिति के अनुसार pair करता है। दोनों collections की लंबाई समान होनी चाहिए; mismatch एक error है।
+- **Cartesian Product of Collections** हर संभव pair बनाता है, हर collection से एक item। Collections की
+  लंबाई अलग हो सकती है। 100,000 pairs से बड़े products error के साथ fail होते हैं।
+
+Items के बीच संबंध के आधार पर चुनें:
+
+```text
+Concatenate: first phase, then second phase
+Zip:         first[0] with second[0], first[1] with second[1], ...
+Cartesian:   every item in first with every item in second
+```
+
+`Concatenate` को खाली input देना हानिरहित है। `Zip` को खाली input तब मान्य है जब दोनों inputs खाली हों। `Cartesian Product` को खाली
+input देने पर कोई pairs नहीं बनते।
+
+## For और Iterate
+
+`For` और `Iterate` दोनों किसी collection पर काम दोहराते हैं, लेकिन इनके उद्देश्य अलग हैं:
+
+- **Iterate** का उपयोग तब करें जब किसी सामान्य workflow को collection को अलग-अलग executions में फैलाना हो, और **Collect** का तब जब
+  उन executions को फिर से इकट्ठा करना हो।
+- **For** का उपयोग तब करें जब दोहराए जाने वाले काम की स्पष्ट शुरुआत और अंत हो, उसे loop state चाहिए, वह जल्दी रुक सकता हो, या उसे
+  अंतिम collection और अंतिम state देनी हो।
+
+सीमित आंतरिक pass के लिए `Iterate` का उपयोग `For` के अंदर भी किया जा सकता है। आंतरिक values को बाहरी `ForReturn` से पहले एक
+`Collect` द्वारा इकट्ठा किया जाना चाहिए:
+
+```text
+For.item -> preparation -> Iterate.collection
+Iterate.item -> inner work -> Collect.item
+Collect.collection -> ForReturn.output
+```
+
+बाहरी loop आंतरिक `Iterate` और `Collect` के पूरा होने का इंतज़ार करता है, फिर उस बाहरी item के लिए एक collection लौटाता है।
+एक सटीक serial दो-`Iterate` body भी supported है: `For.item` एक preparation node और पहले `Iterate` को input देता है; उसका
+item दूसरे preparation node और `Iterate` को input देता है, जिसके बाद एक work node, एक `Collect`, और `ForReturn` आते हैं। इस
+सीमित pattern के लिए, एक गैर-खाली literal बाहरी collection और `For.output_collection` का एक consumer उपयोग करें। अन्य
+व्यवस्थाएँ, जैसे sibling आंतरिक `Iterate` nodes या `For` body को input देने वाला एक स्वतंत्र बाहरी `Iterate`,
+supported नहीं हैं।
+
+## For loops के अंदर For loops
+
+एक `For` में दूसरा `For` हो सकता है। बाहरी loop के अपना मौजूदा item लौटाने से पहले आंतरिक loop का पूरा होना ज़रूरी है:
+
+```text
+OuterFor.item -> InnerFor.collection
+InnerFor.item -> inner work -> InnerForReturn.output
+InnerFor.output_collection -> OuterForReturn.output
+```
+
+हर `For` का अपना मेल खाता `ForReturn` होना चाहिए। Editor और saved workflow उन pairings को अलग रखते हैं,
+इसलिए आंतरिक loop की
+state अपने आप बाहरी loop की state नहीं बनती। जब values को loop boundary पार करनी हो, तो उन्हें स्पष्ट रूप से जोड़ें।
+
+कई आंतरिक loops को siblings के रूप में उपयोग किया जा सकता है जब उनके अंतिम collections किसी सामान्य collection-combining node को input देते हैं।
+वह node तय करता है कि उन collections को concatenate, zip, या Cartesian product के रूप में जोड़ा जाए। Workflow
+इनमें से कोई अर्थ अपने आप नहीं चुनता।
+
+## खाली Collections और जल्दी रुकना
+
+खाली collection, शून्य body iterations वाला एक सफल loop है:
+
+- `output_collection` खाली है।
+- `final_state` दी गई शुरुआती state है, या एक खाली state।
+- कोई body node नहीं चलता।
+
+जब loop को मौजूदा item के बाद रुकना हो, तो `ForReturn.continue_condition` को `False` पर सेट करें। पूरे हुए iterations के
+परिणाम और state सामान्य अंतिम outputs के माध्यम से उपलब्ध रहते हैं।
+
+## If की शाखाएँ कब चलती हैं
+
+`If` अपनी चुनी गई branch की value लौटाता है। अधिकांश workflows में, इसकी condition resolve होने के बाद, execution
+engine दोनों branch paths को स्वीकार करता है लेकिन केवल चुनी गई branch की value को `If` से जोड़ता है। दूसरे path का काम
+अनुपयोगी हो सकता है, लेकिन उसके nodes फिर भी चल सकते हैं।
+
+इसके कुछ परिणाम हैं:
+
+- न चुनी गई branch में failure workflow को fail कर सकता है।
+- Nested `If` graphs में, न चुने गए upstream path से आने वाला input `None` हो सकता है; downstream node उस value का उपयोग करने पर
+  fail हो सकता है।
+- प्रति-item branch पर `Collect` में उन items की values शामिल हो सकती हैं जहाँ वह branch नहीं चुनी गई थी; यह
+  `If` condition से items को filter नहीं करता।
+- असंबंधित control flow जोड़ने से यह बदल सकता है कि `If` नीचे दिए गए संकीर्ण lazy shapes में से किसी से मेल खाता है या नहीं।
+- न चुने गए paths execution समाप्त होने से पहले काम या side effects कर सकते हैं, जैसे फ़ाइल सेव करना या किसी provider को
+  call करना।
+
+दो संकीर्ण shapes lazy रहते हैं: private branch paths वाला और बिना किसी अन्य control flow या iterator axes वाला एक root `If`; और एक
+सटीक छह-node, सात-edge single-axis `Iterate -> If -> Collect` graph। मिश्रित graph में, एक बिना-input वाला collection
+source एक `Iterate` को input देता है; इसका `item` सीधे `If.condition` और हर branch के लिए एक producer को input देता है; हर producer
+उसी item का उपयोग करता है और केवल अपनी संबंधित branch input को input देता है; और `If.value` एक terminal
+`Collect.item` का एकमात्र input है। अतिरिक्त nodes या edges `If` को eager बना देते हैं। Errors या cancellation भी workflow को जल्दी रोक सकते हैं, इसलिए eager
+execution यह गारंटी नहीं देता कि हर node पूरा होगा।
+
+## Collection के type की जाँच
+
+Workflow चलने से पहले, InvokeAI `Collect`, `Iterate`, और जुड़े हुए `If` nodes से होकर जाने वाले item types की जाँच करता है।
+एक साथ collect किए गए `int` और `float` का साझा item type `float` है, इसलिए iterator consumer को
+float स्वीकार करना होगा। अगर किसी `If` की दोनों resolved branches एक `Collect.collection` को input देती हैं, तो उनके संभावित item types का एक
+compatible root साझा होना चाहिए। उदाहरण के लिए, `If(Collect[int], StringCollection) -> Collect.collection` अस्वीकार किया जाता है, भले ही केवल
+चुनी गई branch की value लौटाई जाती है; परिणामी collection का कोई एक statically ज्ञात item type नहीं हो सकता। सख्त type validation पर
+निर्भर होने या workflow को queue करने से पहले दोनों `If` branches पूरी करें।
+
+सख्त collection checks से पहले सेव किया गया workflow अब queue करने पर validation में fail हो सकता है। Validation error का पालन करते हुए
+collector या iterator connection तक जाएँ, फिर workflow को अपडेट करें ताकि उसके collection item types और consumers मेल खाएँ।
+
+## Wiring की आम गलतियाँ
+
+- Collection को `For.collection` से जोड़ें, `For.item` से नहीं।
+- `For.loop_linkage` को सीधे मेल खाते `ForReturn.loop_linkage` से जोड़ें।
+- जब body के काम के परिणाम collect करने हों, तो उसे `ForReturn.output` से जोड़ें।
+- Loop के बाद के काम को `For.output_collection` या `For.final_state` से जोड़ें, `For.item` या `For.state` से नहीं।
+- हर nested `For` को उसका अपना `ForReturn` दें।
+- `Zip Collections` का उपयोग केवल तब करें जब input लंबाइयाँ मेल खानी ज़रूरी हों।
+- `Cartesian Product of Collections` का उपयोग सावधानी से करें: बड़े inputs बहुत सारे pairs बना सकते हैं।
+
+इन connections के पीछे के execution और validation नियमों के लिए, contributor reference देखें:
+[`Loop Nodes Architecture`](/contributing/loop-nodes/)।

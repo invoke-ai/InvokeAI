@@ -79,4 +79,4 @@ A new category goes into `NODE_PACK_CATEGORIES` in `src/lib/community-nodes.mjs`
 - The thumbnail is under 60 KB.
 - Run `pnpm build` in `docs/` to check the file against the schema, or `pnpm dev` to see the card.
 
-Pack text stays in English, as its author wrote it: Crowdin translates the page around it, not the packs.
+Pack text stays in English, as its author wrote it: translations cover the page around it, not the packs.
