@@ -101,7 +101,7 @@ def _spawn_worker(*args: str, **kwargs: Any) -> subprocess.Popen[Any]:
     # imageio validates a binary it finds itself by launching `ffmpeg -version` in every fresh worker;
     # it trusts IMAGEIO_FFMPEG_EXE untested, so pass the path the server already validated.
     ffmpeg_exe = _worker_ffmpeg_exe()
-    if ffmpeg_exe is not None and "env" not in kwargs:
+    if ffmpeg_exe is not None:
         kwargs["env"] = {**os.environ, "IMAGEIO_FFMPEG_EXE": ffmpeg_exe}
     if os.name != "nt":
         kwargs["start_new_session"] = True
@@ -210,6 +210,7 @@ def _run_worker_unbounded(args: list[str], timeout: float, raise_on_timeout: boo
 
 
 def _run_worker(args: list[str], timeout: float, raise_on_timeout: bool = False) -> Optional[dict[str, Any]]:
+    _worker_ffmpeg_exe()  # warm imageio's cached lookup before taking a slot; its first check has no deadline
     deadline = time.monotonic() + timeout
     if not _VIDEO_DECODER_SLOTS.acquire(timeout=timeout):
         if raise_on_timeout:
@@ -345,6 +346,7 @@ def iter_video_frames(
     timeout: float = VIDEO_DECODE_TIMEOUT_SECONDS,
     is_canceled: Optional[Callable[[], bool]] = None,
 ) -> Generator[np.ndarray, None, None]:
+    _worker_ffmpeg_exe()  # warm imageio's cached lookup before taking a slot; its first check has no deadline
     acquired: list[threading.BoundedSemaphore] = []
     capacity_deadline = time.monotonic() + timeout
     try:
