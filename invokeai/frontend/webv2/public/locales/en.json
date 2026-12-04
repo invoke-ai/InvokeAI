@@ -1660,7 +1660,6 @@
     "loadingModels": "Loading models…",
     "manageApiKeys": "Manage API keys",
     "manageModels": "Manage models",
-    "manager": "Model Manager",
     "maximizeQueueTooltip": "Fill the pane with the install queue",
     "missingFile": "Missing file",
     "missingFilesCount": "Missing files ({{count}})",
@@ -2085,7 +2084,6 @@
     "installing": "Installing",
     "installedPacks": "Installed custom node packs",
     "invalidSourceName": "The URL must end in a valid pack name (letters, numbers, dots, dashes).",
-    "manager": "Nodes Manager",
     "maximizeQueueTooltip": "Fill the pane with the install queue",
     "nodeCategory": "Category: {{category}}",
     "nodeCount_one": "{{count}} node",
@@ -6580,6 +6578,7 @@
         "working": "Working…"
       },
       "preparingDownload": "Preparing download",
+      "recoveredDownload": "Recovered an interrupted download",
       "renameBoard": "Rename board",
       "resizeBoardPanel": "Resize board panel",
       "retryLoadingBoards": "Retry loading boards",
