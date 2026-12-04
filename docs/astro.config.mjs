@@ -38,6 +38,8 @@ export default defineConfig({
   },
   integrations: [
     starlight({
+      // src/pages/404.astro forwards unknown paths to the v7 docs.
+      disable404Route: true,
       // Content
       title: {
         en: 'InvokeAI Documentation',
