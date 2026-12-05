@@ -1,6 +1,8 @@
 export * from './capabilities';
+export { captureOidcReturn, readLoginReturnPath } from './core/externalSignIn';
 export {
   AuthSessionUnavailableError,
+  clearPostSignInPath,
   completeAdminSetup,
   configureIdentityAccountLifecycle,
   ensureAuthSession,
@@ -33,6 +35,6 @@ export {
 } from './data/api';
 export { AccountMenu, useHasAccountMenu } from './ui/AccountMenu';
 export { AuthUnavailableScreen } from './ui/AuthUnavailableScreen';
-export { SessionExpiryNotice } from './ui/SessionExpiryNotice';
-export { LoginScreen, readLoginReturnPath } from './ui/LoginScreen';
+export { ProxySignInGate, SessionExpiryNotice } from './ui/SessionExpiryNotice';
+export { LoginScreen } from './ui/LoginScreen';
 export { SetupScreen } from './ui/SetupScreen';

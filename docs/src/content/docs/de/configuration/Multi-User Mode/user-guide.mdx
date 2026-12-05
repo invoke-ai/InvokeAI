@@ -1,7 +1,7 @@
 ---
 title: Leitfaden für den Mehrbenutzermodus
 description: Melden Sie sich bei einem gemeinsam genutzten InvokeAI-Server an, teilen Sie Boards und Workflows und arbeiten Sie neben anderen Benutzern.
-lastUpdated: 2026-11-20
+lastUpdated: 2026-12-05
 sidebar:
   order: 3
 ---
@@ -16,13 +16,29 @@ Im Mehrbenutzermodus teilen sich mehrere Personen einen InvokeAI-Server. Jeder m
 
 Ihr Administrator gibt Ihnen eine E-Mail-Adresse und ein Passwort. Öffnen Sie die Adresse des Servers in Ihrem Browser und geben Sie beides auf **Welcome to Invoke** ein. Wählen Sie **Keep me signed in for a week** auf einem Computer, den nur Sie verwenden.
 
-Sie bleiben 24 Stunden nach Ihrer letzten Änderung angemeldet, mit **Keep me signed in for a week** eine Woche. Jede Änderung, die Sie vornehmen, verlängert die Sitzung, und fünf Minuten bevor eine inaktive Sitzung endet, zeigt Invoke **Your session ends soon** mit der Uhrzeit an. Wenn Sie sich mit demselben Konto wieder anmelden, kehren Sie zu der Seite zurück, auf der Sie waren, mit Ihren geöffneten Projekten; wenn Sie sich als jemand anderes anmelden, beginnen Sie bei Home. Sie können sich in mehreren Browsern und auf mehreren Geräten gleichzeitig anmelden.
+Sie bleiben 24 Stunden nach Ihrer letzten Änderung angemeldet, mit **Keep me signed in for a week** eine Woche. Jede Änderung, die Sie vornehmen, verlängert die Sitzung, und fünf Minuten bevor eine inaktive Sitzung endet, zeigt Invoke **Your session ends soon** mit der Uhrzeit an. Meldet Ihr Server Sie über einen Login Ihrer Organisation an, erscheint diese Warnung nie: Die Sitzung wird über diesen Login erneuert. Wenn Sie sich mit demselben Konto wieder anmelden, kehren Sie zu der Seite zurück, auf der Sie waren, mit Ihren geöffneten Projekten; wenn Sie sich als jemand anderes anmelden, beginnen Sie bei Home. Sie können sich in mehreren Browsern und auf mehreren Geräten gleichzeitig anmelden.
+
+### Über den Login Ihrer Organisation anmelden
+
+Manche Server melden Sie über einen vorhandenen Login an, etwa die Single-Sign-On-Seite Ihres Unternehmens oder Ihres Zuhauses. Dann gibt es kein InvokeAI-Anmeldeformular: Öffnen Sie die Adresse des Servers, melden Sie sich auf der erscheinenden Login-Seite an, und InvokeAI öffnet sich angemeldet. Sie haben ein InvokeAI-Konto ohne eigenes Passwort, sofern Ihnen ein Administrator keines gegeben hat.
+
+Kann InvokeAI Sie keinem Konto zuordnen, nennt es auf dem Anmeldebildschirm den Grund und zeigt, wer der Login laut Meldung ist:
+
+- **Noch kein Konto, oder der Login hat keine E-Mail-Adresse gemeldet.** Bitten Sie einen Administrator, Ihr Konto anzulegen oder zu verknüpfen.
+- **Sie haben bereits ein InvokeAI-Konto.** Geben Sie einmal E-Mail-Adresse und Passwort dieses Kontos ein, um Ihren Login damit zu verknüpfen. Von da an meldet der Login Sie an. Hat das Konto kein Passwort, bitten Sie einen Administrator, es für Sie zu verknüpfen.
+- **Ihr Konto ist deaktiviert.** Bitten Sie einen Administrator, es wieder zu aktivieren.
+
+**Sign out** beendet Ihre InvokeAI-Sitzung und führt Sie, wenn Ihr Administrator eine eingerichtet hat, zur Abmeldeseite des Logins. Andernfalls sind Sie nur bei InvokeAI abgemeldet, in jedem Tab, bis Sie auf dem Anmeldebildschirm **Continue with single sign-on** wählen. Meldet der Login eine andere Person als die angemeldete, zum Beispiel nachdem sich jemand anderes auf demselben Computer angemeldet hat, wechselt InvokeAI zum Konto dieser Person.
+
+Einige Server fügen dem Anmeldebildschirm neben dem Formular für E-Mail-Adresse und Passwort eine Schaltfläche **Continue with ...** hinzu, benannt nach dem Login Ihrer Organisation. Wählen Sie sie, melden Sie sich dort an, und Sie kommen bei InvokeAI angemeldet zurück. Beim ersten Mal kann InvokeAI melden, dass Ihr Login mit keinem Konto verknüpft ist. Haben Sie bereits ein InvokeAI-Konto, geben Sie im erscheinenden Formular dessen E-Mail-Adresse und Passwort ein, um es einmalig zu verknüpfen. Ab der Rückkehr vom Login Ihrer Organisation haben Sie 5 Minuten, um das Formular abzuschicken; danach wählen Sie die Schaltfläche erneut. Haben Sie keines, bitten Sie einen Administrator, eines anzulegen. Das Abmelden von InvokeAI meldet Sie nicht vom Login Ihrer Organisation ab.
+
+Ihr Administrator kann mehr unter [Externe Anmeldung](/configuration/multi-user-mode/admin-guide/#external-sign-in) lesen.
 
 ### Ihr Konto
 
 Öffnen Sie das Kontomenü: Ihr Name unten in der Seitenleiste des Launchpads (nur Ihre Initialen, wenn die Seitenleiste schmal ist). Gehen Sie aus einem Projekt heraus zuerst zum Launchpad: Öffnen Sie das App-Menü (das Invoke-Logo oben links) und wählen Sie **Launchpad**. Das Menü enthält:
 
-- **Account settings**: Ändern Sie Ihren Anzeigenamen, den andere Benutzer anstelle Ihrer E-Mail-Adresse sehen, und Ihr Passwort. Für die Änderung des Passworts benötigen Sie Ihr aktuelles Passwort, und Ihre anderen Browser und Geräte werden dabei abgemeldet. Ihre E-Mail-Adresse kann nicht geändert werden.
+- **Account settings**: Ändern Sie Ihren Anzeigenamen, den andere Benutzer anstelle Ihrer E-Mail-Adresse sehen, und Ihr Passwort. Für die Änderung des Passworts benötigen Sie Ihr aktuelles Passwort, und Ihre anderen Browser und Geräte werden dabei abgemeldet. Nur ein Administrator kann Ihre E-Mail-Adresse ändern.
 - **Manage users**: Wird nur Administratoren angezeigt, die außerdem ein Badge **Admin** unter ihrem Namen sehen.
 - **Sign out**.
 

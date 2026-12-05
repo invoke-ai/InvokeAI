@@ -1,4 +1,4 @@
-import { HStack, Input, Portal, Stack } from '@chakra-ui/react';
+import { HStack, Input, Portal, Stack, Text } from '@chakra-ui/react';
 import { createProfileSchema, PASSWORD_RULES_HINT, type ProfileFormValues } from '@features/identity/core/schemas';
 import { generatePassword, type ProfileUpdateRequest, type UserDTO } from '@features/identity/data/api';
 import { updateOwnProfile, useAuthSession } from '@features/identity/session';
@@ -8,11 +8,14 @@ import { getApiErrorMessage } from '@platform/transport/http';
 import { Button, CloseButton, Field, FieldLabel } from '@platform/ui';
 import { Dialog } from '@platform/ui/Dialog';
 import { WandSparklesIcon } from 'lucide-react';
-import { useCallback, useMemo, useState, type ChangeEvent } from 'react';
+import { lazy, Suspense, useCallback, useMemo, useState, type ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { AuthFormAlert } from './AuthScreen';
 import { PasswordInput, PasswordStrengthMeter } from './PasswordInput';
+
+// The account menu is eager; the linked sign-ins (and their query) load only when the dialog opens.
+const OwnSignIns = lazy(() => import('./LinkedSignIns').then((module) => ({ default: module.OwnSignIns })));
 
 /**
  * Account settings: display name and password change for the signed-in user. Openers from a menu name `finalFocusEl`,
@@ -161,46 +164,58 @@ const ProfileForm = ({ onClose, user }: { onClose: () => void; user: UserDTO }) 
               onChange={handleDisplayNameChange}
             />
           </Field>
-          <Stack gap="3">
-            <HStack justify="space-between">
-              <FieldLabel>{t('auth.changePassword')}</FieldLabel>
-              <Button loading={isGenerating} size="sm" variant="outline" onClick={handleGeneratePassword}>
-                <WandSparklesIcon />
-                {t('users.generate')}
-              </Button>
-            </HStack>
-            <Field error={form.errors.currentPassword} label={t('auth.currentPassword')}>
-              <PasswordInput
-                aria-invalid={form.errors.currentPassword ? true : undefined}
-                autoComplete="current-password"
-                value={form.values.currentPassword}
-                onChange={handleCurrentPasswordChange}
-              />
-            </Field>
-            <Field
-              error={form.errors.newPassword}
-              helpText={session.strictPasswordChecking ? PASSWORD_RULES_HINT : t('auth.leaveBlankKeepPassword')}
-              label={t('users.newPassword')}
-            >
-              <Stack gap="1.5">
+          {user.has_password ? (
+            <Stack gap="3">
+              <HStack justify="space-between">
+                <FieldLabel>{t('auth.changePassword')}</FieldLabel>
+                <Button loading={isGenerating} size="sm" variant="outline" onClick={handleGeneratePassword}>
+                  <WandSparklesIcon />
+                  {t('users.generate')}
+                </Button>
+              </HStack>
+              <Field error={form.errors.currentPassword} label={t('auth.currentPassword')}>
                 <PasswordInput
-                  aria-invalid={form.errors.newPassword ? true : undefined}
-                  autoComplete="new-password"
-                  value={form.values.newPassword}
-                  onChange={handleNewPasswordChange}
+                  aria-invalid={form.errors.currentPassword ? true : undefined}
+                  autoComplete="current-password"
+                  value={form.values.currentPassword}
+                  onChange={handleCurrentPasswordChange}
                 />
-                <PasswordStrengthMeter password={form.values.newPassword} />
-              </Stack>
-            </Field>
-            <Field error={form.errors.confirmPassword} label={t('auth.confirmNewPassword')}>
-              <PasswordInput
-                aria-invalid={form.errors.confirmPassword ? true : undefined}
-                autoComplete="new-password"
-                value={form.values.confirmPassword}
-                onChange={handleConfirmPasswordChange}
-              />
-            </Field>
-          </Stack>
+              </Field>
+              <Field
+                error={form.errors.newPassword}
+                helpText={session.strictPasswordChecking ? PASSWORD_RULES_HINT : t('auth.leaveBlankKeepPassword')}
+                label={t('users.newPassword')}
+              >
+                <Stack gap="1.5">
+                  <PasswordInput
+                    aria-invalid={form.errors.newPassword ? true : undefined}
+                    autoComplete="new-password"
+                    value={form.values.newPassword}
+                    onChange={handleNewPasswordChange}
+                  />
+                  <PasswordStrengthMeter password={form.values.newPassword} />
+                </Stack>
+              </Field>
+              <Field error={form.errors.confirmPassword} label={t('auth.confirmNewPassword')}>
+                <PasswordInput
+                  aria-invalid={form.errors.confirmPassword ? true : undefined}
+                  autoComplete="new-password"
+                  value={form.values.confirmPassword}
+                  onChange={handleConfirmPasswordChange}
+                />
+              </Field>
+            </Stack>
+          ) : (
+            <Text color="fg.muted" fontSize="md">
+              {t('auth.external.noPassword')}
+            </Text>
+          )}
+          <Suspense fallback={null}>
+            <OwnSignIns
+              externalSignInEnabled={session.proxyAuthEnabled || session.oidc !== null}
+              userId={user.user_id}
+            />
+          </Suspense>
         </Stack>
       </Dialog.Body>
       <Dialog.Footer>

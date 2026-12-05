@@ -383,6 +383,171 @@ export type paths = {
         patch: operations["update_user_api_v1_auth_users__user_id__patch"];
         trace?: never;
     };
+    "/api/v1/auth/me/identities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Own Identities
+         * @description The caller's identities at external sign-in providers. Read-only: an administrator links and unlinks them.
+         */
+        get: operations["list_own_identities_api_v1_auth_me_identities_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/users/{user_id}/identities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List User Identities
+         * @description The user's identities at external sign-in providers. Requires admin privileges.
+         */
+        get: operations["list_user_identities_api_v1_auth_users__user_id__identities_get"];
+        put?: never;
+        /**
+         * Link User Proxy Identity
+         * @description Link a sign-in proxy's id to the user, so that person signs in to this account. Requires admin privileges.
+         *
+         *     Raises:
+         *         HTTPException: 400 for the protected system account or an empty id
+         *         HTTPException: 404 if the user is not found
+         *         HTTPException: 409 if the id is already linked to an account
+         */
+        post: operations["link_user_proxy_identity_api_v1_auth_users__user_id__identities_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/users/{user_id}/identities/{identity_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Unlink User Identity
+         * @description Unlink an identity from the user. This ends the user's sessions. Requires admin privileges.
+         *
+         *     Raises:
+         *         HTTPException: 404 if the user has no such identity
+         *         HTTPException: 409 if it is the identity this very request signs in with
+         */
+        delete: operations["unlink_user_identity_api_v1_auth_users__user_id__identities__identity_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/external/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create External Session
+         * @description Start a session for the person the sign-in provider identified: through OpenID Connect or the trusted proxy.
+         *
+         *     Raises:
+         *         HTTPException: 401 `no_identity` when the request carries no OpenID Connect ticket (`source` "oidc") or no
+         *             identity from a trusted proxy (`source` "proxy")
+         *         HTTPException: 409 `setup_required` while no administrator exists
+         *         HTTPException: 403 with the sign-in refusal (`not_linked`, `no_account`, ...) when the identity may not sign in
+         */
+        post: operations["create_external_session_api_v1_auth_external_session_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/external/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Link External Identity
+         * @description Link the request's identity to the account these credentials open, then start a session for it.
+         *
+         *     Raises:
+         *         HTTPException: 401 `no_identity` or `invalid_credentials`
+         *         HTTPException: 400 `not_linkable` when the provider names accounts by email: there is nothing to link
+         *         HTTPException: 403 `inactive`
+         *         HTTPException: 409 `already_linked` when the identity belongs to another account
+         */
+        post: operations["link_external_identity_api_v1_auth_external_link_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/oidc/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Start Oidc Sign In
+         * @description Send the browser to the OpenID Connect provider to sign in.
+         */
+        get: operations["start_oidc_sign_in_api_v1_auth_oidc_start_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/oidc/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Finish Oidc Sign In
+         * @description Receive the provider's response, verify it and leave the identity behind a ticket for the session exchange.
+         */
+        get: operations["finish_oidc_sign_in_api_v1_auth_oidc_callback_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/utilities/dynamicprompts": {
         parameters: {
             query?: never;
@@ -4991,9 +5156,9 @@ export type components = {
             display_name?: string | null;
             /**
              * Password
-             * @description User password
+             * @description User password; may be omitted only while sign-in through a proxy is enabled
              */
-            password: string;
+            password?: string | null;
             /**
              * Is Admin
              * @description Whether user should have admin privileges
@@ -5006,6 +5171,11 @@ export type components = {
          * @description Request body for admin to update any user.
          */
         AdminUserUpdateRequest: {
+            /**
+             * Email
+             * @description New email address; ends the account's sessions
+             */
+            email?: string | null;
             /**
              * Display Name
              * @description Display name
@@ -14235,12 +14405,70 @@ export type components = {
             /** Num Images */
             num_images?: number | null;
         };
+        /**
+         * ExternalAuthError
+         * @description Body of a refused external sign-in or link request that names no identity.
+         */
+        ExternalAuthError: {
+            detail: components["schemas"]["ExternalAuthErrorDetail"];
+        };
+        /** ExternalAuthErrorDetail */
+        ExternalAuthErrorDetail: {
+            /**
+             * Code
+             * @description Machine-readable reason
+             * @enum {string}
+             */
+            code: "no_identity" | "setup_required" | "cross_site" | "not_linkable" | "invalid_credentials" | "inactive" | "already_linked";
+            /**
+             * Message
+             * @description English sentence for logs and API users
+             */
+            message: string;
+        };
+        /**
+         * ExternalIdentityInfo
+         * @description The identity a refused sign-in was for.
+         */
+        ExternalIdentityInfo: {
+            /** Provider */
+            provider: string;
+            /** Subject */
+            subject: string;
+            /** Email */
+            email?: string | null;
+            /** Display Name */
+            display_name?: string | null;
+        };
         /** ExternalImageSize */
         ExternalImageSize: {
             /** Width */
             width: number;
             /** Height */
             height: number;
+        };
+        /**
+         * ExternalLinkRequest
+         * @description Credentials of the account to link the request's identity to.
+         */
+        ExternalLinkRequest: {
+            /**
+             * Source
+             * @description Whose identity to link: the trusted proxy's, or the OpenID Connect sign-in this browser just completed
+             * @default proxy
+             * @enum {string}
+             */
+            source?: "proxy" | "oidc";
+            /**
+             * Email
+             * @description Email of the existing account
+             */
+            email: string;
+            /**
+             * Password
+             * @description Password of the existing account
+             */
+            password: string;
         };
         /** ExternalModelCapabilities */
         ExternalModelCapabilities: {
@@ -14409,6 +14637,46 @@ export type components = {
             width: number;
             /** Height */
             height: number;
+        };
+        /**
+         * ExternalSessionRequest
+         * @description Request body of the session exchange; the identity comes from the provider, not from the body.
+         */
+        ExternalSessionRequest: {
+            /**
+             * Source
+             * @description Whose identity to sign in with: the trusted proxy's, or the OpenID Connect sign-in this browser just completed
+             * @default proxy
+             * @enum {string}
+             */
+            source?: "proxy" | "oidc";
+        };
+        /**
+         * ExternalSignInRefusal
+         * @description 403 body when the identity may not sign in.
+         */
+        ExternalSignInRefusal: {
+            detail: components["schemas"]["ExternalSignInRefusalDetail"];
+        };
+        /** ExternalSignInRefusalDetail */
+        ExternalSignInRefusalDetail: {
+            /**
+             * Code
+             * @description Machine-readable reason
+             * @enum {string}
+             */
+            code: "not_linked" | "no_account" | "email_missing" | "email_unverified" | "email_conflict" | "inactive";
+            /**
+             * Message
+             * @description English sentence for logs and API users
+             */
+            message: string;
+            identity: components["schemas"]["ExternalIdentityInfo"];
+            /**
+             * Can Link
+             * @description Whether the person can link the identity to their account with email and password
+             */
+            can_link: boolean;
         };
         /**
          * Frame Range from Video
@@ -21145,6 +21413,30 @@ export type components = {
             type: "ideal_size_output";
         };
         /**
+         * IdentityMismatchDetail
+         * @description A machine-readable refusal; `code` is what clients branch on.
+         */
+        IdentityMismatchDetail: {
+            /**
+             * Code
+             * @description Machine-readable reason
+             * @constant
+             */
+            code: "identity_mismatch";
+            /**
+             * Message
+             * @description English sentence for logs and API users
+             */
+            message: string;
+        };
+        /**
+         * IdentityMismatchResponse
+         * @description 403 body when the proxy's identity names another account than the credentials do.
+         */
+        IdentityMismatchResponse: {
+            detail: components["schemas"]["IdentityMismatchDetail"];
+        };
+        /**
          * Caption Builder - Ideogram 4
          * @description Assembles the Ideogram 4 structured JSON caption at generation time.
          *
@@ -25743,6 +26035,19 @@ export type components = {
          *         allow_unknown_models: Allow installation of models that we are unable to identify. If enabled, models will be marked as `unknown` in the database, and will not have any metadata associated with them. If disabled, unknown models will be rejected during installation.
          *         multiuser: Enable multiuser support (the default). Requires user authentication and authorization; the first visitor creates the administrator account. Set to false for single-user mode, which uses a default system account with administrator privileges and no sign-in: anyone who can reach the server then has full control of it. Single-user mode is deprecated.
          *         strict_password_checking: Enforce strict password requirements. When True, passwords must contain uppercase, lowercase, and numbers. When False (default), any password is accepted but its strength (weak/moderate/strong) is reported to the user.
+         *         proxy_auth_user_header: Name of the HTTP header in which a trusted authentication proxy (Authelia, authentik, oauth2-proxy, ...) sends the person's stable user ID. Setting it enables proxy sign-in in ID mode. Requires `proxy_auth_trusted_networks` and `multiuser`.
+         *         proxy_auth_email_header: Name of the HTTP header in which the proxy sends the person's email. Without `proxy_auth_user_header` it is the account key (email mode); otherwise it is the email of newly created accounts.
+         *         proxy_auth_name_header: Name of the HTTP header in which the proxy sends a display name for newly created accounts.
+         *         proxy_auth_trusted_networks: IP addresses or CIDR networks of the authentication proxy, e.g. `['172.18.0.5']`. List the proxy's own address as InvokeAI sees it, not the network it runs in: every address listed can sign in as anyone. Only requests whose TCP peer is in this list may carry the proxy sign-in headers. `*`, host names and `/0` networks are refused.
+         *         proxy_auth_auto_create: Create an account (without password, never an administrator) on a person's first proxy sign-in. When False, only people with an existing account can sign in.
+         *         proxy_auth_logout_url: Where the web UI sends people on sign-out when proxy sign-in is enabled, normally the proxy's logout page. An absolute http(s) URL or a path starting with `/`.
+         *         oidc_issuer: Issuer URL of an OpenID Connect provider (Authelia, authentik, Keycloak, Google, ...), exactly as the provider announces it. Setting it enables sign-in with that provider. Requires `oidc_client_id`, `oidc_redirect_url` and `multiuser`. `https`, except for a loopback host.
+         *         oidc_client_id: Client ID registered for InvokeAI at the OpenID Connect provider.
+         *         oidc_client_secret: Client secret registered for InvokeAI. Leave unset for a public client, which authenticates with PKCE alone.
+         *         oidc_redirect_url: The callback URL registered at the provider: your public InvokeAI address (including `base_url`) followed by `/api/v1/auth/oidc/callback`. `https`, except for a loopback host.
+         *         oidc_scopes: Scopes requested from the provider. Must include `openid`.
+         *         oidc_display_name: Name of the provider shown on the sign-in button ("Continue with {name}"). A generic text is shown when unset.
+         *         oidc_auto_create: Create an account (without password, never an administrator) on a person's first OpenID Connect sign-in. The provider must vouch for the email address. When False, only people who link the sign-in to an existing account can sign in.
          *         image_index_enabled: Maintain a semantic embedding index of gallery images and videos, used by the image map and semantic search features.
          *         image_index_model: Name of the installed CLIP Vision or SigLIP model used to embed gallery images and video thumbnails. Changing the model discards embeddings computed by the previous model.
          *         image_index_device: Set to `cpu` to compute image embeddings on the CPU with a service-local copy of the model - avoids VRAM use and lets indexing run during generations. Any other value is ignored: embeddings otherwise run on the model cache's device, pausing while generations are in progress.
@@ -26348,6 +26653,79 @@ export type components = {
              * @default false
              */
             strict_password_checking?: boolean;
+            /**
+             * Proxy Auth User Header
+             * @description Name of the HTTP header in which a trusted authentication proxy (Authelia, authentik, oauth2-proxy, ...) sends the person's stable user ID. Setting it enables proxy sign-in in ID mode. Requires `proxy_auth_trusted_networks` and `multiuser`.
+             */
+            proxy_auth_user_header?: string | null;
+            /**
+             * Proxy Auth Email Header
+             * @description Name of the HTTP header in which the proxy sends the person's email. Without `proxy_auth_user_header` it is the account key (email mode); otherwise it is the email of newly created accounts.
+             */
+            proxy_auth_email_header?: string | null;
+            /**
+             * Proxy Auth Name Header
+             * @description Name of the HTTP header in which the proxy sends a display name for newly created accounts.
+             */
+            proxy_auth_name_header?: string | null;
+            /**
+             * Proxy Auth Trusted Networks
+             * @description IP addresses or CIDR networks of the authentication proxy, e.g. `['172.18.0.5']`. List the proxy's own address as InvokeAI sees it, not the network it runs in: every address listed can sign in as anyone. Only requests whose TCP peer is in this list may carry the proxy sign-in headers. `*`, host names and `/0` networks are refused.
+             * @default []
+             */
+            proxy_auth_trusted_networks?: string[];
+            /**
+             * Proxy Auth Auto Create
+             * @description Create an account (without password, never an administrator) on a person's first proxy sign-in. When False, only people with an existing account can sign in.
+             * @default true
+             */
+            proxy_auth_auto_create?: boolean;
+            /**
+             * Proxy Auth Logout Url
+             * @description Where the web UI sends people on sign-out when proxy sign-in is enabled, normally the proxy's logout page. An absolute http(s) URL or a path starting with `/`.
+             */
+            proxy_auth_logout_url?: string | null;
+            /**
+             * Oidc Issuer
+             * @description Issuer URL of an OpenID Connect provider (Authelia, authentik, Keycloak, Google, ...), exactly as the provider announces it. Setting it enables sign-in with that provider. Requires `oidc_client_id`, `oidc_redirect_url` and `multiuser`. `https`, except for a loopback host.
+             */
+            oidc_issuer?: string | null;
+            /**
+             * Oidc Client Id
+             * @description Client ID registered for InvokeAI at the OpenID Connect provider.
+             */
+            oidc_client_id?: string | null;
+            /**
+             * Oidc Client Secret
+             * @description Client secret registered for InvokeAI. Leave unset for a public client, which authenticates with PKCE alone.
+             */
+            oidc_client_secret?: string | null;
+            /**
+             * Oidc Redirect Url
+             * @description The callback URL registered at the provider: your public InvokeAI address (including `base_url`) followed by `/api/v1/auth/oidc/callback`. `https`, except for a loopback host.
+             */
+            oidc_redirect_url?: string | null;
+            /**
+             * Oidc Scopes
+             * @description Scopes requested from the provider. Must include `openid`.
+             * @default [
+             *       "openid",
+             *       "email",
+             *       "profile"
+             *     ]
+             */
+            oidc_scopes?: string[];
+            /**
+             * Oidc Display Name
+             * @description Name of the provider shown on the sign-in button ("Continue with {name}"). A generic text is shown when unset.
+             */
+            oidc_display_name?: string | null;
+            /**
+             * Oidc Auto Create
+             * @description Create an account (without password, never an administrator) on a person's first OpenID Connect sign-in. The provider must vouch for the email address. When False, only people who link the sign-in to an existing account can sign in.
+             * @default false
+             */
+            oidc_auto_create?: boolean;
             /**
              * Image Index Enabled
              * @description Maintain a semantic embedding index of gallery images and videos, used by the image map and semantic search features.
@@ -30017,6 +30395,17 @@ export type components = {
              * @constant
              */
             type: "lineart_edge_detection";
+        };
+        /**
+         * LinkProxyIdentityRequest
+         * @description Request body for an administrator to link a sign-in proxy's id to an account.
+         */
+        LinkProxyIdentityRequest: {
+            /**
+             * Subject
+             * @description The id the proxy sends for the person
+             */
+            subject: string;
         };
         /**
          * LLaVA OneVision VLLM
@@ -51898,6 +52287,32 @@ export type components = {
             user_in_progress?: number | null;
         };
         /**
+         * SetupIdentity
+         * @description Who the sign-in proxy says is setting the instance up; prefills the setup form.
+         */
+        SetupIdentity: {
+            /**
+             * Subject
+             * @description The proxy's id for the person, or their email in email mode
+             */
+            subject: string;
+            /**
+             * Email
+             * @description The person's email, when the proxy sent a valid one
+             */
+            email?: string | null;
+            /**
+             * Display Name
+             * @description The person's display name
+             */
+            display_name?: string | null;
+            /**
+             * By Email
+             * @description Whether the email is the account key, so the administrator must use it
+             */
+            by_email: boolean;
+        };
+        /**
          * SetupRequest
          * @description Request body for initial admin setup.
          */
@@ -51962,6 +52377,30 @@ export type components = {
              * @default false
              */
             has_single_user_work?: boolean;
+            /**
+             * Proxy Auth Enabled
+             * @description Whether people sign in through a trusted auth proxy
+             * @default false
+             */
+            proxy_auth_enabled?: boolean;
+            /**
+             * Proxy Logout Url
+             * @description Where to send people on sign-out when a sign-in proxy is used
+             */
+            proxy_logout_url?: string | null;
+            /**
+             * Oidc Enabled
+             * @description Whether people can sign in with an OpenID Connect provider
+             * @default false
+             */
+            oidc_enabled?: boolean;
+            /**
+             * Oidc Display Name
+             * @description Name of the OpenID Connect provider for the sign-in button
+             */
+            oidc_display_name?: string | null;
+            /** @description The proxy's identity of the request; only during setup */
+            setup_identity?: components["schemas"]["SetupIdentity"] | null;
         };
         /**
          * Show Image
@@ -56542,6 +56981,12 @@ export type components = {
              * @default 0
              */
             token_epoch?: number;
+            /**
+             * Has Password
+             * @description Whether the account has a password; an account made at an external sign-in has none
+             * @default false
+             */
+            has_password?: boolean;
         };
         /** UserFont */
         UserFont: {
@@ -56573,6 +57018,32 @@ export type components = {
         UserFontsResponse: {
             /** Fonts */
             fonts: components["schemas"]["UserFont"][];
+        };
+        /**
+         * UserIdentityDTO
+         * @description An account's identity at an external sign-in provider.
+         */
+        UserIdentityDTO: {
+            /** Identity Id */
+            identity_id: string;
+            /** User Id */
+            user_id: string;
+            /** Provider */
+            provider: string;
+            /** Subject */
+            subject: string;
+            /**
+             * Email
+             * @description The email the provider reported last
+             */
+            email?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Login At */
+            last_login_at?: string | null;
         };
         /**
          * UserProfileUpdateRequest
@@ -62898,6 +63369,15 @@ export interface operations {
                     "application/json": components["schemas"]["LoginResponse"];
                 };
             };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityMismatchResponse"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -63022,6 +63502,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SetupResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityMismatchResponse"];
                 };
             };
             /** @description Validation Error */
@@ -63233,6 +63722,311 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_own_identities_api_v1_auth_me_identities_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserIdentityDTO"][];
+                };
+            };
+        };
+    };
+    list_user_identities_api_v1_auth_users__user_id__identities_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User ID */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserIdentityDTO"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    link_user_proxy_identity_api_v1_auth_users__user_id__identities_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User ID */
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkProxyIdentityRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserIdentityDTO"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unlink_user_identity_api_v1_auth_users__user_id__identities__identity_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description User ID */
+                user_id: string;
+                /** @description Identity ID */
+                identity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_external_session_api_v1_auth_external_session_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExternalSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginResponse"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalAuthError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalSignInRefusal"] | components["schemas"]["ExternalAuthError"] | components["schemas"]["IdentityMismatchResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalAuthError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    link_external_identity_api_v1_auth_external_link_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExternalLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalAuthError"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalAuthError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalAuthError"] | components["schemas"]["IdentityMismatchResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalAuthError"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_oidc_sign_in_api_v1_auth_oidc_start_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the provider, or back to the login page when it is unavailable */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    finish_oidc_sign_in_api_v1_auth_oidc_callback_get: {
+        parameters: {
+            query?: {
+                /** @description Authorization code from the provider */
+                code?: string | null;
+                /** @description State of the sign-in, as sent to the provider */
+                state?: string | null;
+                /** @description Error the provider reports */
+                error?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the login page: `?oidc=complete` or `?oidc_error=<code>` */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

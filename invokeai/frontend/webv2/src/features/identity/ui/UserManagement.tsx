@@ -239,7 +239,7 @@ const UserRow = ({
               ) : null}
             </HStack>
             <Text color="fg.muted" fontSize="xs">
-              {user.email}
+              {user.has_password ? user.email : `${user.email} · ${t('users.signIns.onlySso')}`}
             </Text>
           </Stack>
         </HStack>

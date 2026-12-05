@@ -4,8 +4,10 @@ from typing import TYPE_CHECKING, Annotated
 
 from fastapi import Cookie, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from starlette.requests import HTTPConnection
 
 from invokeai.app.api.dependencies import ApiDependencies
+from invokeai.app.api.proxy_identity import ProxyIdentity, proxy_identity_names_user, proxy_identity_of
 from invokeai.app.services.auth.token_service import TokenData, verify_token
 from invokeai.app.services.users.users_common import SYSTEM_USER_ID
 from invokeai.backend.util.logging import logging
@@ -24,7 +26,7 @@ MEDIA_TOKEN_COOKIE = "invokeai_media_token"
 TOKEN_REVOKED_DETAIL = "Invalid or expired authentication token"
 
 
-def resolve_authorized_user(token_data: TokenData) -> "UserDTO | None":
+def resolve_authorized_user(token_data: TokenData, *, proxy_identity: ProxyIdentity | None) -> "UserDTO | None":
     """Return the account a verified token still grants access to, or None.
 
     This is the single place that decides whether a syntactically valid token is still
@@ -42,7 +44,11 @@ def resolve_authorized_user(token_data: TokenData) -> "UserDTO | None":
     - and the token carries the account's current revocation epoch. Any mismatch counts
       as revoked: the token was not issued from the record as it now stands. Tokens
       predating the claim decode to 0 and so remain valid against a record that has never
-      been bumped, which is why upgrading logs nobody out.
+      been bumped, which is why upgrading logs nobody out,
+    - and, when the request carries an identity from the trusted auth proxy, the identity names this account. A token
+      held while the proxy says someone else is the person's, not this browser's, session: it must not be honored.
+      `proxy_identity` has no default so that a call site cannot forget it; pass the identity of the request's scope
+      (`proxy_identity_of`), or None where there is no request.
 
     Raises whatever the user service raises; callers that must fail closed should catch.
     """
@@ -67,15 +73,19 @@ def resolve_authorized_user(token_data: TokenData) -> "UserDTO | None":
         return None
     if token_data.token_epoch != user.token_epoch:
         return None
+    if proxy_identity is not None and not proxy_identity_names_user(
+        proxy_identity, user, ApiDependencies.invoker.services.users
+    ):
+        return None
     return user
 
 
-def _validate_token(token: str, invalid_detail: str) -> TokenData:
+def _validate_token(token: str, invalid_detail: str, proxy_identity: ProxyIdentity | None) -> TokenData:
     token_data = verify_token(token)
     if token_data is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=invalid_detail)
 
-    user = resolve_authorized_user(token_data)
+    user = resolve_authorized_user(token_data, proxy_identity=proxy_identity)
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")
     return _db_derived_token_data(token_data, user)
@@ -103,6 +113,7 @@ def _db_derived_token_data(token_data: TokenData, user: "UserDTO") -> TokenData:
 
 
 def get_current_user(
+    connection: HTTPConnection,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)],
 ) -> TokenData:
     """Get current authenticated user from Bearer token.
@@ -138,7 +149,7 @@ def get_current_user(
         )
 
     # Verify the token still grants access: user exists, is active, epoch is current.
-    user = resolve_authorized_user(token_data)
+    user = resolve_authorized_user(token_data, proxy_identity=proxy_identity_of(connection.scope))
 
     if user is None:
         raise HTTPException(
@@ -151,6 +162,7 @@ def get_current_user(
 
 
 def get_current_user_or_default(
+    connection: HTTPConnection,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)],
 ) -> TokenData:
     """Get current authenticated user from Bearer token, or return a default system user if not authenticated.
@@ -192,7 +204,7 @@ def get_current_user_or_default(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
 
     # Verify the token still grants access: user exists, is active, epoch is current.
-    user = resolve_authorized_user(token_data)
+    user = resolve_authorized_user(token_data, proxy_identity=proxy_identity_of(connection.scope))
 
     if user is None:
         # Missing, inactive, or revoked in multiuser mode - reject
@@ -202,6 +214,7 @@ def get_current_user_or_default(
 
 
 def get_current_media_user_or_default(
+    connection: HTTPConnection,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(security)],
     media_token: Annotated[str | None, Cookie(alias=MEDIA_TOKEN_COOKIE)] = None,
 ) -> TokenData:
@@ -211,7 +224,7 @@ def get_current_media_user_or_default(
     token = credentials.credentials if credentials is not None else media_token
     if token is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
-    return _validate_token(token, "Invalid or expired token")
+    return _validate_token(token, "Invalid or expired token", proxy_identity_of(connection.scope))
 
 
 def require_admin(

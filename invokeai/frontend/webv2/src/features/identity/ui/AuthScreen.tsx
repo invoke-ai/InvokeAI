@@ -41,9 +41,28 @@ export const AuthScreen = ({
   </Flex>
 );
 
-/** Inline alert used for form-level failures on the auth screens. */
-export const AuthFormAlert = ({ message, tone }: { message: string; tone: 'error' | 'warning' }) => (
-  <Alert.Root borderRadius="md" status={tone}>
+const focusElement = (element: HTMLElement | null): void => element?.focus();
+
+/**
+ * Inline notice on the auth screens. Errors are announced at once (`alert`); the rest wait their turn (`status`).
+ * `focusOnMount` is for a screen that switched to a view without a form, so focus does not fall to the page body.
+ */
+export const AuthFormAlert = ({
+  focusOnMount = false,
+  message,
+  tone,
+}: {
+  focusOnMount?: boolean;
+  message: string;
+  tone: 'error' | 'info' | 'warning';
+}) => (
+  <Alert.Root
+    borderRadius="md"
+    ref={focusOnMount ? focusElement : undefined}
+    role={tone === 'error' ? 'alert' : 'status'}
+    status={tone}
+    tabIndex={focusOnMount ? -1 : undefined}
+  >
     <Alert.Indicator />
     <Alert.Title fontSize="md">{message}</Alert.Title>
   </Alert.Root>

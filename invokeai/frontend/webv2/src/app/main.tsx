@@ -1,6 +1,6 @@
 import '@fontsource/inter/index.css';
 import '@platform/i18n/client';
-import { identityTransportAuthAdapter, startIdentityCredentialSync } from '@features/identity';
+import { captureOidcReturn, identityTransportAuthAdapter, startIdentityCredentialSync } from '@features/identity';
 import { preventFileDropNavigation } from '@platform/browser/fileDropNavigation';
 import { registerServiceWorker } from '@platform/pwa/registerServiceWorker';
 import { configureHttpAuth } from '@platform/transport/http';
@@ -15,6 +15,10 @@ import { configureAppLogging } from './loggingRuntime';
 configureAppAccountLifecycle();
 configureAppLogging();
 configureHttpAuth(identityTransportAuthAdapter);
+// Single sign-on comes back with a marker in the hash. Taking it here, before any route resolves the session, keeps a
+// reload from repeating the exchange. The router has already read the address when its module loaded, so its first
+// location still holds `?oidc=…`; the login route's `validateSearch` keeps only `returnTo`, which drops it.
+captureOidcReturn();
 // Follows other tabs' sign-in, sign-out and token renewals for the page's lifetime.
 startIdentityCredentialSync();
 registerServiceWorker();

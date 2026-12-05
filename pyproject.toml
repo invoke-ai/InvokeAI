@@ -127,7 +127,7 @@ dependencies = [
   "pillow>=13.0.0",
   "prompt-toolkit",
   "pypatchmatch>=2.2.0", # wheels ship the native library; 1.x downloads or compiles it at import
-  "PyJWT>=2.15.0",
+  "PyJWT[crypto]>=2.15.0", # [crypto] verifies OIDC ID-token signatures
   "python-multipart",
   "requests",
   "semver~=3.0.1",

@@ -1,7 +1,7 @@
 ---
 title: Multi-User Administrator गाइड
 description: पहला administrator सेट करें, accounts manage करें, और साझा InvokeAI server को सुरक्षित रखें।
-lastUpdated: 2026-11-20
+lastUpdated: 2026-12-05
 sidebar:
   order: 4
 ---
@@ -37,7 +37,7 @@ Multi-user mode default रूप से चालू है। अगर आप
 2. **Multi-user mode में शुरू करें।** `invokeai.yaml` में `multiuser: true` सेट करें या default इस्तेमाल करें। कोई भी `INVOKEAI_MULTIUSER=false` environment override हटाएँ। मज़बूत passwords अनिवार्य करने के लिए, `strict_password_checking: true` सेट करें। InvokeAI शुरू करें, नीचे बताए अनुसार listener जाँचें, फिर server पर `http://localhost:9090` खोलें। Remote server पर, उसके loopback address तक एक निजी SSH tunnel इस्तेमाल करें।
 
 3. **पहला administrator बनाएँ।** **Set up Invoke** पर, दर्ज करें:
-   - **Email**: sign-in नाम। इसे बाद में बदला नहीं जा सकता। यह email address जैसा दिखना चाहिए, हालाँकि `admin@localhost` भी काम करता है; इस पर कभी कुछ नहीं भेजा जाता।
+   - **Email**: sign-in नाम। Administrator इसे बाद में **Users** पेज पर या `invoke-usermod --new-email` से बदल सकता है; [email mode में proxy sign-in](#choose-a-mode) के साथ, administrator अपना email ऐसा नहीं बदल सकता जो proxy न भेजता हो। यह email address जैसा दिखना चाहिए, हालाँकि `admin@localhost` भी काम करता है; इस पर कभी कुछ नहीं भेजा जाता।
    - **Display name** (वैकल्पिक): email की जगह दूसरे users को दिखाया जाता है।
    - **Password** और **Confirm password**।
 
@@ -142,7 +142,7 @@ Launchpad का **Users** पेज खोलें, या अपने accoun
 | करना है | यह करें |
 | --- | --- |
 | User जोड़ना | **Add user**: email, वैकल्पिक display name, password, और **Administrator** switch। **Generate** एक random 16-character password भरता है; उसे eye icon से दिखाएँ और सुरक्षित रूप से आगे दें। |
-| नाम बदलना, password रीसेट करना, भूमिका बदलना | Pencil बटन। Email बदला नहीं जा सकता। Password रखने के लिए उसे खाली छोड़ें। |
+| नाम बदलना, email बदलना, password रीसेट करना, भूमिका बदलना | Pencil बटन। Email बदलने से account के sessions खत्म हो जाते हैं। Password रखने के लिए उसे खाली छोड़ें। [External sign-in](#external-sign-in) के साथ, नए account के लिए password खाली रह सकता है, और form account की linked identities सूचीबद्ध करता है। |
 | कुछ भी हटाए बिना sign-in रोकना | User का **Active** switch बंद करें। Access बहाल करने के लिए इसे वापस चालू करें। |
 | User को डिलीट करना | Trash बटन। पहले [User को डिलीट करना](#deleting-a-user) पढ़ें। |
 | User की intermediate फ़ाइलें साफ़ करना | Brush बटन, जो उस user के लिए intermediates सेटिंग्स खोलता है। |
@@ -163,7 +163,7 @@ Launchpad का **Users** पेज खोलें, या अपने accoun
 
 - **Prompts.** `invoke-useradd` हर चीज़ के लिए prompt करता है जब तक आप `--email` या `--password` न दें, और तब उसे दोनों चाहिए। `invoke-usermod` और `invoke-userdel` हर चीज़ के लिए prompt करते हैं जब तक आप `--email` न दें; इसके बिना, `--name` जैसे दूसरे options अनदेखे किए जाते हैं। `invoke-userlist` कभी prompt नहीं करता।
 - यहाँ सेट किए गए passwords में हमेशा कम से कम 8 characters होने चाहिए, जिनमें एक uppercase letter, एक lowercase letter और एक digit हो, `strict_password_checking` चाहे जो कहे।
-- Commands email नहीं बदल सकते या account deactivate नहीं कर सकते। Deactivation के लिए web UI इस्तेमाल करें।
+- `invoke-usermod --new-email` email बदलता है; कोई command account deactivate नहीं करता। Deactivation के लिए web UI इस्तेमाल करें। `invoke-usermod` के [identity options](#link-and-repair-accounts) external sign-in के लिए हैं।
 - अगर `invoke-useradd --transfer-single-user-work` काम transfer नहीं कर पाता, उदाहरण के लिए जब single-user mode का कोई job चल रहा हो, तो भी यह account बनाता है, यह बताता है, और error के साथ बाहर निकलता है। काम बाद में `invoke-usermod --transfer-single-user-work` से या **Users** पेज से transfer करें।
 - Interactive `invoke-useradd` पूछता है कि क्या नए administrator को single-user mode का काम मिलना चाहिए।
 - हर command `--root <path>` लेता है। इसके बिना root `$INVOKEAI_ROOT` है, फिर सक्रिय virtual environment का parent फ़ोल्डर, फिर `~/invokeai`।
@@ -299,10 +299,312 @@ Administrator के रूप में, queue सबके jobs पूरे �
 
 **Settings → Server** के तहत, administrators **Generation devices** और **Queue history** सीमा भी चुन सकते हैं (startup पर रखे जाने वाले पूरे हुए items; खाली छोड़ने पर सब रखे जाते हैं, `0` पर कोई नहीं)। दोनों restart के बाद लागू होते हैं।
 
+## External sign-in
+
+अगर आप पहले से कोई identity setup चलाते हैं, जैसे Authelia, authentik, oauth2-proxy, Cloudflare Access या Tailscale Serve, तो InvokeAI लोगों को उसी के ज़रिए sign in करा सकता है, ताकि उन्हें दूसरा password न चाहिए। इसके दो तरीके हैं: [proxy sign-in](#proxy-sign-in), जहाँ InvokeAI के सामने का proxy पहचान headers में देता है, और [OpenID Connect](#openid-connect-sign-in), जहाँ InvokeAI खुद identity provider से बात करता है।
+
+### Proxy sign-in
+
+InvokeAI के सामने का proxy व्यक्ति को authenticate करता है और उसकी पहचान HTTP headers में InvokeAI को देता है। InvokeAI इन headers पर सिर्फ़ proxy के address से भरोसा करता है, उन्हें एक account से मिलाता है, और password sign-in की तरह अपना session जारी करता है। Administrator अधिकार हमेशा InvokeAI से आते हैं, proxy से कभी नहीं, और InvokeAI के अंदर sessions, भूमिकाएँ और sign-out पहले की तरह काम करते हैं। Sign-in स्क्रीन नहीं दिखती: InvokeAI खोलने से ही व्यक्ति sign in हो जाता है।
+
+:::danger[पहले security आवश्यकताएँ पढ़ें]
+जो कोई भी ये headers InvokeAI को भेज सकता है, वह किसी के भी रूप में sign in कर सकता है। इसे चालू करने से पहले [Security आवश्यकताएँ](#security-requirements-for-proxy-sign-in) देखें।
+:::
+
+#### Mode चुनें
+
+| Mode | आप सेट करते हैं | InvokeAI व्यक्ति को किससे मिलाता है |
+| --- | --- | --- |
+| **ID mode** | `proxy_auth_user_header` | एक स्थिर ID से, account से जुड़ी identity के ज़रिए। Email header, अगर सेट हो, सिर्फ़ नए accounts का email देता है। |
+| **Email mode** | सिर्फ़ `proxy_auth_email_header` | Account के email से, अक्षर A से Z के बड़े-छोटे रूप को अनदेखा करके। |
+
+जब proxy के पास ऐसी ID हो जो कभी नहीं बदलती, तो ID mode को प्राथमिकता दें: किसी का email बदलने पर भी यह काम करता रहता है। Email mode में linking नहीं चाहिए, लेकिन identity provider पर जिसके पास किसी email address का नियंत्रण है, उसी के पास उस address वाले account का नियंत्रण है।
+
+`proxy_auth_name_header` उस header का नाम देता है जिसमें नए accounts के लिए display name होता है। User header और email header एक ही header हो सकते हैं, ऐसे proxy के लिए जो email address जैसा एक ही मान भेजता है।
+
+**Email mode में email ही sign-in की key है।** जब identity provider पर किसी व्यक्ति का address बदलता है, तो InvokeAI में account का email उसी समय बदलें, **Users** में या `invoke-usermod --new-email` से। अगर provider पहले बदलता है, तो अगला sign-in एक नया, खाली account बनाता है (auto-create चालू) या इनकार कर दिया जाता है (auto-create बंद)। इसे ठीक करने के लिए, अगर नया account बना हो तो उसे डिलीट करें (`invoke-userdel`), फिर पुराने account का email बदलें। Proxy से sign in किया हुआ administrator web interface में अपना email ऐसा नहीं बदल सकता कि वह proxy के भेजे email से न मिले; command line या कोई दूसरा administrator ऐसा कर सकता है।
+
+**Email mode से ID mode में जाने से पहले,** email-mode sign-in से बने हर account को link करें। उन accounts में न password होता है न जुड़ी ID, इसलिए हर व्यक्ति को email conflict मिलेगा और वह खुद link नहीं कर पाएगा। हर व्यक्ति की proxy ID **Users** में या `invoke-usermod --link-proxy-id` से link करें, या उन्हें एक password दें ताकि वे sign-in स्क्रीन पर खुद link कर सकें।
+
+```yaml
+multiuser: true
+
+proxy_auth_user_header: Remote-User
+proxy_auth_email_header: Remote-Email
+proxy_auth_name_header: Remote-Name
+proxy_auth_trusted_networks:
+  - 172.18.0.5 # the proxy's address, as InvokeAI sees it
+proxy_auth_logout_url: https://auth.example.com/logout # optional: your proxy's logout page
+```
+
+अगर कोई header सेटिंग मौजूद है लेकिन `proxy_auth_trusted_networks` खाली है या `multiuser` बंद है, तो InvokeAI शुरू होने से इनकार करता है। इन सेटिंग्स को बदलने के बाद InvokeAI रीस्टार्ट करें।
+
+Environment variables के रूप में, सूची JSON लेती है: `INVOKEAI_PROXY_AUTH_TRUSTED_NETWORKS='["172.18.0.5"]'`। `172.18.0.5` जैसा सादा मान startup को रोक देता है।
+
+| सेटिंग | Default | मतलब |
+| --- | --- | --- |
+| `proxy_auth_user_header` | none | उस header का नाम जिसमें व्यक्ति की स्थिर ID होती है। इसे सेट करने से ID mode चुना जाता है। |
+| `proxy_auth_email_header` | none | उस header का नाम जिसमें email होता है। Email mode में यह account की key है; ID mode में यह नए accounts का email है। |
+| `proxy_auth_name_header` | none | उस header का नाम जिसमें नए accounts के लिए display name होता है। |
+| `proxy_auth_trusted_networks` | empty | Proxy के IP addresses या CIDR networks। सिर्फ़ इन peers के headers गिने जाते हैं। |
+| `proxy_auth_auto_create` | `true` | व्यक्ति के पहले sign-in पर account बनाएँ। |
+| `proxy_auth_logout_url` | none | **Sign out** के बाद लोगों को कहाँ भेजा जाए: एक absolute http(s) URL या `/` से शुरू होने वाला path। |
+
+#### Proxy sign-in के लिए security आवश्यकताएँ
+
+- **सिर्फ़ सूचीबद्ध peers गिने जाते हैं।** InvokeAI identity headers सिर्फ़ उन connections पर पढ़ता है जिनका TCP peer `proxy_auth_trusted_networks` में है। किसी दूसरे peer के headers अनदेखे किए जाते हैं और warning के रूप में log होते हैं। सूची में IP addresses और CIDR networks आते हैं। `*`, host names और `/0` networks अस्वीकार किए जाते हैं।
+- **Proxy को हर request पर identity headers सेट करने या हटाने होंगे।** इसमें वे paths भी शामिल हैं जिन्हें proxy सुरक्षित नहीं करता, जैसे `/api`, static फ़ाइलें, WebSockets और उसी proxy पर कोई दूसरी site। जो request proxy के ज़रिए ऐसे header के साथ InvokeAI तक पहुँचती है जो client ने गढ़ा है, वह उसी व्यक्ति के रूप में sign in हो जाती है।
+- **Proxy को client के भेजे मान को बदलना होगा, उसमें जोड़ना नहीं।** जिस request में identity header दो बार हो, उसे `400` के साथ अस्वीकार किया जाता है। भरोसा करने से पहले जाँचें कि आपका proxy उसी नाम के client-भेजे header को कैसे संभालता है ([Proxy कॉन्फ़िगर करें](#configure-the-proxy) देखें)।
+- **InvokeAI तक हर दूसरा रास्ता बंद रखें।** InvokeAI को loopback या ऐसे निजी network पर bind करें जहाँ सिर्फ़ proxy पहुँच सके ([सिर्फ़-local access जाँचें](#verify-local-only-access) देखें)।
+
+:::caution[Docker]
+किसी Docker network या उसके gateway पर कभी भरोसा न करें। Docker host की अपनी processes के connections हमेशा bridge gateway के address से आते हैं, और Docker Desktop या rootless Docker के साथ हर client के भी (Linux पर, बाहरी clients आम तौर पर अपना address रखते हैं)। इसलिए network या gateway पर भरोसा करने का मतलब host की हर process पर भरोसा करना है, और Docker Desktop या rootless Docker के साथ हर उस client पर जो published port तक पहुँचता है। सिर्फ़ proxy container के सटीक address पर भरोसा करें, और जब InvokeAI proxy के पीछे हो तो उसका port publish न करें: दोनों को एक Docker network पर रखें और सिर्फ़ proxy को publish करें।
+
+Container addresses हर शुरुआत पर बदलते हैं जब तक आप उन्हें pin न करें। Network को एक निश्चित `subnet` और proxy service को एक निश्चित `ipv4_address` दें, फिर ठीक उसी address पर भरोसा करें:
+
+```yaml
+services:
+  invokeai:
+    # no "ports:" here; only the proxy is published
+    networks: [internal]
+    environment:
+      INVOKEAI_PROXY_AUTH_TRUSTED_NETWORKS: '["172.30.0.10"]'
+      FORWARDED_ALLOW_IPS: 172.30.0.10
+  proxy:
+    ports: ["443:443"]
+    networks:
+      internal:
+        ipv4_address: 172.30.0.10
+
+networks:
+  internal:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+```
+
+इस layout में proxy InvokeAI तक उसके service नाम (`http://invokeai:9090`) से पहुँचता है, `127.0.0.1` से नहीं। `FORWARDED_ALLOW_IPS` को भी proxy के address पर सेट करें, जैसा [HTTPS और internet access](#https-and-internet-access) समझाता है।
+:::
+
+#### पहला sign-in
+
+जो व्यक्ति `proxy_auth_auto_create: true` (default) के साथ पहली बार sign in करता है, उसे बिना password और बिना administrator अधिकार का नया account मिलता है। ID mode में, account बनाने के लिए proxy से एक email चाहिए (`proxy_auth_email_header`)। अगर उस email वाला account पहले से मौजूद है, तो दूसरा account बनाने या उस account को अपने हाथ में लेने की जगह sign-in अस्वीकार कर दिया जाता है: व्यक्ति [identity को link करता है](#link-and-repair-accounts) मौजूदा account से।
+
+`proxy_auth_auto_create: false` के साथ, सिर्फ़ मौजूदा account वाले लोग sign in कर सकते हैं। Email mode में, पहले उनका account उनके proxy email से बनाएँ। ID mode में, पहले उनकी ID link करें ([Accounts को link और repair करना](#link-and-repair-accounts) देखें)। बाकी सबको अस्वीकार किया जाता है, और sign-in स्क्रीन बताती है कि उनके लिए कोई account मौजूद नहीं है।
+
+Administrators InvokeAI में बनाएँ: एक बार sign in करें, फिर account को **Users** में या `invoke-usermod --admin` से promote करें।
+
+#### Proxy के ज़रिए पहली बार setup
+
+नए server पर, **Set up Invoke** स्क्रीन वह identity दिखाती है जो proxy बताता है। ID mode में नया administrator उसी identity से link होता है। Email mode में administrator का email proxy के email के बराबर होना चाहिए। Setup फिर भी password माँगता है। उसे रखें: जब proxy विफल हो या कोई identity न भेजे, तो sign-in form से वापस आने का यही रास्ता है।
+
+#### Proxy headers
+
+हर product के documentation में जाँचे गए नाम:
+
+| Proxy | ID header | Email header | Name header | नोट्स |
+| --- | --- | --- | --- | --- |
+| Authelia | `Remote-User` | `Remote-Email` | `Remote-Name` | Proxy इन्हें Authelia के response से कॉपी करता है। |
+| authentik (proxy outpost) | `X-authentik-uid` (hashed ID) या `X-authentik-username` | `X-authentik-email` | `X-authentik-name` | |
+| oauth2-proxy, upstream के रूप में | `X-Forwarded-User` | `X-Forwarded-Email` | | `--pass-user-headers`, जो default रूप से चालू है। `X-Forwarded-Preferred-Username` username है, display name नहीं। |
+| nginx `auth_request` के साथ oauth2-proxy | `X-Auth-Request-User` | `X-Auth-Request-Email` | | `--set-xauthrequest` के साथ, ये nginx को दिए oauth2-proxy के response के headers हैं। nginx को इन्हें आपके चुने नामों वाले headers में कॉपी करना होगा। |
+| Cloudflare Access | | `Cf-Access-Authenticated-User-Email` | | Email mode। नीचे Cloudflare का नोट देखें। |
+| Tailscale Serve | `Tailscale-User-Login` | `Tailscale-User-Login` (वही header) | `Tailscale-User-Name` | सिर्फ़ tailnet के अंदर के traffic के लिए सेट होता है, Funnel या tagged devices के लिए नहीं। नीचे Tailscale का नोट देखें। |
+
+:::caution[Cloudflare Access]
+Cloudflare के documentation के अनुसार आपके origin को `Cf-Access-Jwt-Assertion` में signed token validate करना होगा, और सिर्फ़ यह जाँचना कि header मौजूद है, काफ़ी नहीं है। InvokeAI उस token को validate नहीं करता। Cloudflare Access सिर्फ़ तब इस्तेमाल करें जब Cloudflare के connector (उदाहरण के लिए उसी host या network पर `cloudflared`) के अलावा कोई InvokeAI तक न पहुँच सके, और `proxy_auth_trusted_networks` में सिर्फ़ उसी connector को रखें।
+:::
+
+Tailscale Serve के लिए, Tailscale का documentation कहता है कि जब आने वाली request में ये headers पहले से हों तो Serve उन्हें हटा देता है, और सलाह देता है कि service सिर्फ़ localhost पर सुने ताकि कोई दूसरा device उसे सीधे call न कर सके।
+
+Tailscale अलग से कोई email header नहीं भेजता। `Tailscale-User-Login` को `proxy_auth_user_header` और `proxy_auth_email_header` दोनों के रूप में सेट करें: जो logins email addresses हैं, उन्हें तब पहले sign-in पर account मिल जाता है। जो logins email addresses नहीं हैं, जैसे `alice@github` या passkey logins, वे account नहीं बना सकते। ऐसे लोगों के लिए administrator account बनाता है और login को proxy ID के रूप में link करता है।
+
+जब एक ही header ID और email दोनों header हो, तो login ही linked ID है। जब किसी व्यक्ति का login बदलता है, तो नए login को account से link करें और पुराने को unlink करें। नहीं तो व्यक्ति को नया, खाली account मिलता है (auto-create चालू), या email conflict, अगर administrator ने account का email पहले ही बदल दिया हो। जो login identity provider बाद में किसी और को दे देता है, वह linked account खोल देता है, जैसा email mode में होता है।
+
+#### Proxy कॉन्फ़िगर करें
+
+उदाहरण `127.0.0.1:9090` पर InvokeAI के सामने Authelia इस्तेमाल करते हैं, इसलिए जब proxy उसी मशीन पर चले तो `proxy_auth_trusted_networks: ['127.0.0.1']` सेट करें। वे pattern दिखाते हैं; header नाम, Authelia का address और endpoint आपके Authelia setup से आते हैं, इसलिए उन्हें अपने proxy के लिए [Authelia की integration guide](https://www.authelia.com/integration/proxies/introduction/) से लें।
+
+<Tabs>
+  <TabItem label="Caddy">
+
+```text
+invoke.example.com {
+    forward_auth authelia:9091 {
+        uri /api/authz/forward-auth
+        copy_headers Remote-User Remote-Email Remote-Name
+    }
+
+    reverse_proxy 127.0.0.1:9090
+}
+```
+
+`forward_auth` `copy_headers` में सूचीबद्ध हर header को client की request से हटाता है, फिर उसे सिर्फ़ authorization response से सेट करता है। **Caddy 2.11.2 या बाद का संस्करण ज़रूरी है।** Caddy 2.10.0 से 2.11.1 ने तब client का मान आगे भेज दिया जब authorization response में वह header नहीं था ([advisory GHSA-7r4p-vjf4-gxv4](https://github.com/caddyserver/caddy/security/advisories/GHSA-7r4p-vjf4-gxv4))। पूरी site को ऊपर दिखाए अनुसार `forward_auth` के पीछे रखें। अपना setup जाँचने के लिए, गढ़े हुए `Remote-User` के साथ एक request भेजें और पुष्टि करें कि InvokeAI उसी व्यक्ति को sign in करता है जिसे proxy ने authenticate किया।
+
+  </TabItem>
+  <TabItem label="nginx">
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name invoke.example.com;
+    # ssl_certificate and ssl_certificate_key as in "HTTPS and internet access"
+
+    location / {
+        auth_request /internal/authelia;
+        auth_request_set $user  $upstream_http_remote_user;
+        auth_request_set $email $upstream_http_remote_email;
+        auth_request_set $name  $upstream_http_remote_name;
+
+        proxy_set_header Remote-User  $user;
+        proxy_set_header Remote-Email $email;
+        proxy_set_header Remote-Name  $name;
+
+        proxy_pass http://127.0.0.1:9090;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+
+    # location = /internal/authelia: the auth subrequest, see Authelia's nginx guide
+}
+```
+
+`auth_request_set` authorization response के एक header को variable में रखता है। `proxy_set_header` InvokeAI को जाने वाली request पर header को फिर से तय करता है, और nginx ऐसा header आगे नहीं भेजता जिसका मान खाली string हो, इसलिए client के भेजे headers की जगह वह आ जाता है जो Authelia ने लौटाया। InvokeAI तक proxy करने वाले हर `location` में यही तीन `proxy_set_header` पंक्तियाँ चाहिए: nginx उन्हें ऊपरी स्तर से तभी inherit करता है जब किसी `location` की अपनी कोई पंक्ति न हो। `auth_request` के बिना वाले location को भी इन्हें `""` पर सेट करना होगा।
+
+  </TabItem>
+  <TabItem label="Traefik">
+
+```yaml
+http:
+  middlewares:
+    authelia:
+      forwardAuth:
+        address: http://authelia:9091/api/authz/forward-auth
+        authResponseHeaders:
+          - Remote-User
+          - Remote-Email
+          - Remote-Name
+  routers:
+    invoke:
+      rule: Host(`invoke.example.com`)
+      middlewares: [authelia]
+      service: invoke
+  services:
+    invoke:
+      loadBalancer:
+        servers:
+          - url: http://127.0.0.1:9090
+```
+
+Traefik InvokeAI तक `127.0.0.1` पर तभी पहुँचता है जब वह उसी host पर चले और container में न हो; containers के लिए [Security आवश्यकताएँ](#security-requirements-for-proxy-sign-in) के तहत Docker नोट देखें। Middleware `authResponseHeaders` में सूचीबद्ध हर header को request से हटाता है, फिर उसे authorization response से तभी कॉपी करता है जब response में वह हो, इसलिए गढ़ा हुआ header इसके ज़रिए InvokeAI तक कभी नहीं पहुँचता। Middleware को InvokeAI के हर router से जोड़ें।
+
+  </TabItem>
+</Tabs>
+
+oauth2-proxy और nginx `auth_request` के साथ, `auth_request_set $user $upstream_http_x_auth_request_user;` और `proxy_set_header` में वह header नाम इस्तेमाल करें जो आपने `proxy_auth_user_header` में सेट किया है, जैसा oauth2-proxy के अपने nginx उदाहरण में है।
+
+#### Sign out
+
+**Sign out** उस browser में InvokeAI session खत्म करता है। `proxy_auth_logout_url` सेट होने पर, browser उसके बाद उस address पर जाता है, आम तौर पर proxy के logout पेज पर। इसके बिना, व्यक्ति हर टैब में InvokeAI से sign out रहता है, और अगली visit पर भी, जब तक वह sign-in स्क्रीन पर **Continue with single sign-on** न चुने। Proxy का अपना session खुला रहता है। Proxy पर sign out करने से InvokeAI का session अपने आप खत्म नहीं होता; session हमेशा की तरह खत्म होता है ([Sessions](#sessions) देखें)। अगर InvokeAI खुला होने के दौरान proxy का अपना session खत्म हो जाए, तो किसी दूसरे address पर उसके sign-in का redirect, या proxy का 401, अगली request पर पकड़ में आता है, और पेज दोबारा sign in करने की पेशकश करता है; इससे पेज reload होता है, और project में जो सहेजा नहीं गया है वह खो जाता है। जो proxy 403 से जवाब देता है (जैसे `--skip-provider-button` के बिना oauth2-proxy का sign-in पेज) या जिसका sign-in उसी address पर है, वह सिर्फ़ पेज reload करने पर पकड़ में आता है। जो proxy नियम `/api/v1/auth/external/*` को 403 से रोकता है, उससे InvokeAI जब भी proxy के ज़रिए sign in करता है, "Your sign-in has ended" दिखाता है, इसलिए साइन-इन किए लोगों के लिए उस path को अनुमति दें।
+
+जब proxy खुले session के व्यक्ति से अलग व्यक्ति बताता है, तो InvokeAI browser को उस व्यक्ति के account पर switch कर देता है।
+
+### OpenID Connect sign-in
+
+#### यह क्या करता है
+
+InvokeAI किसी भी ऐसे identity provider के ज़रिए लोगों को sign in करा सकता है जो OpenID Connect (OIDC) सपोर्ट करता है। Sign-in स्क्रीन पर password form के बगल में **Continue with \{oidc_display_name\}** बटन दिखता है; password form बना रहता है। व्यक्ति provider पर sign in करता है, लौटता है, और InvokeAI password sign-in की तरह अपना session जारी करता है। Administrator अधिकार हमेशा InvokeAI से आते हैं, provider से कभी नहीं।
+
+InvokeAI से sign out करने से सिर्फ़ InvokeAI का session खत्म होता है। Identity provider का session खुला रहता है, इसलिए बटन फिर से चुनने पर व्यक्ति सीधे वापस sign in हो जाता है।
+
+#### Settings
+
+इन्हें `invokeai.yaml` में सेट करें और InvokeAI रीस्टार्ट करें। Environment variables के रूप में ये `INVOKEAI_OIDC_*` हैं, और list के लिए JSON चाहिए: `INVOKEAI_OIDC_SCOPES='["openid","email","profile"]'`। `openid email` जैसा सादा मान startup रोक देता है।
+
+| Setting | Default | मतलब |
+| --- | --- | --- |
+| `oidc_issuer` | कोई नहीं | Provider का सटीक issuer URL। इसे सेट करने से OIDC चालू होता है। |
+| `oidc_client_id` | कोई नहीं | Provider से मिला client ID। Issuer के साथ ज़रूरी है। |
+| `oidc_client_secret` | कोई नहीं | Client secret। Public client के लिए इसे छोड़ दें, जो सिर्फ़ PKCE पर निर्भर करता है। |
+| `oidc_redirect_url` | कोई नहीं | Provider पर register किया गया callback URL। Issuer के साथ ज़रूरी है। |
+| `oidc_scopes` | `openid`, `email`, `profile` | माँगे जाने वाले scopes। इनमें `openid` होना चाहिए। |
+| `oidc_display_name` | कोई नहीं | Sign-in बटन पर provider का नाम। इसके बिना बटन सामान्य text इस्तेमाल करता है। |
+| `oidc_auto_create` | `false` | व्यक्ति के पहले sign-in पर account बनाएँ। |
+
+```yaml
+multiuser: true
+
+oidc_issuer: https://auth.example.com
+oidc_client_id: invokeai
+oidc_client_secret: <client secret>
+oidc_redirect_url: https://invoke.example.com/api/v1/auth/oidc/callback
+oidc_display_name: Example SSO
+```
+
+#### Provider पर InvokeAI register करें
+
+एक confidential client (secret वाला OAuth client) बनाएँ जो PKCE के साथ authorization code flow इस्तेमाल करता हो, और सेट करें:
+
+- **Redirect URI:** `https://<host>[/<base_url>]/api/v1/auth/oidc/callback`। `<base_url>` तभी जोड़ें जब आपने InvokeAI का `base_url` सेट किया हो।
+- **Scopes:** `openid email profile`।
+
+Client ID और secret ऊपर की settings में कॉपी करें। अगर provider का certificate किसी निजी certificate authority से आता है, तो `REQUESTS_CA_BUNDLE` को ऐसे bundle पर सेट करें जिसमें वह CA हो ([Model डाउनलोड](#model-downloads) देखें); नहीं तो InvokeAI provider तक नहीं पहुँच पाता और sign-in `unavailable` के साथ विफल होता है। `oidc_issuer` provider के बताए issuer के अक्षर-दर-अक्षर बराबर होना चाहिए, क्योंकि InvokeAI उसे provider के discovery document और हर ID token के issuer से मिलाता है।
+
+आम providers के लिए नोट्स। Version के साथ नाम और menus बदलते हैं, इसलिए provider का अपना documentation देखें।
+
+- **authentik:** एक OAuth2/OpenID provider और उसके लिए एक application बनाएँ। authentik emails को डिफ़ॉल्ट रूप से unverified मानता है, जिससे `oidc_auto_create` तब तक रुका रहता है जब तक कोई scope mapping `email_verified` सेट न करे। Mapping के लिए authentik का documentation देखें।
+- **Authelia:** InvokeAI को `identity_providers.oidc.clients` के तहत जोड़ें। Authelia 4.39 से email और नाम ID token के बजाय userinfo endpoint से आते हैं। ID token में ये न हों तो InvokeAI userinfo पढ़ता है। मौजूदा client options के लिए Authelia का documentation देखें।
+- **Keycloak:** Issuer realm URL है, `https://<host>/realms/<realm>`।
+- **Google:** Issuer `https://accounts.google.com` है।
+
+#### Accounts
+
+InvokeAI व्यक्ति को provider के issuer और व्यक्ति के `sub` claim से पहचानता है, email से नहीं। यह किसी sign-in को मौजूदा account से अपने आप कभी link नहीं करता।
+
+- **Auto-create डिफ़ॉल्ट रूप से बंद है।** `oidc_auto_create: true` के साथ, व्यक्ति का पहला sign-in account बनाता है। इसके लिए ऐसा email चाहिए जिसे provider verified बताए। Account में password नहीं होता और वह कभी administrator नहीं होता। उसे **Users** में या `invoke-usermod --admin` से promote करें।
+- **Auto-create के बिना, मौजूदा accounts link करें।** Account वाला व्यक्ति एक बार SSO बटन से sign in करता है। InvokeAI "not linked" के साथ मना करता है और link form दिखाता है, जहाँ वे account का email और password एक बार दर्ज करते हैं। उसके बाद SSO बटन उन्हें sign in करा देता है। [Accounts को link और repair करना](#link-and-repair-accounts) देखें।
+- **पहला administrator भी इसी तरह link होता है।** Setup खुद password इस्तेमाल करता है, इसलिए setup के बाद administrator एक बार SSO बटन से sign in करता है और form से link करता है।
+
+#### आवश्यकताएँ
+
+- `multiuser` चालू होना चाहिए, और issuer, client ID और redirect URL तीनों सेट होने चाहिए। अधूरी configuration के साथ InvokeAI शुरू होने से मना कर देता है।
+- Issuer और redirect URL को https इस्तेमाल करना होगा। Loopback addresses (`localhost`, `127.0.0.1`, `::1`) testing के लिए http इस्तेमाल कर सकते हैं।
+- Redirect URL का path `<base_url>/api/v1/auth/oidc/callback` होना चाहिए, आपके `base_url` के साथ या उसके बिना।
+- लोगों को InvokeAI redirect URL के address पर ही खोलना होगा: वही scheme, host और port। Browser sign-in cookie किसी दूसरे address पर नहीं भेजता, इसलिए वहाँ हर कोशिश `expired` पर खत्म होती है। इसका मतलब यह भी है कि plain-HTTP LAN address OIDC इस्तेमाल ही नहीं कर सकता; सिर्फ़ loopback http हो सकता है।
+- https redirect URL के साथ sign-in cookies के नाम `__Host-invokeai_oidc_flow` और `__Host-invokeai_oidc_ticket` हैं, path `/` और `Secure` flag के साथ। Loopback पर http के साथ वे सादे नाम `invokeai_oidc_flow` और `invokeai_oidc_ticket` रखते हैं। जो proxy cookies filter करता है, उसमें इन cookies को अनुमति दें। `Path=/` की वजह से, एक ही host पर अलग `base_url` वाले दो InvokeAI instances इन्हें साझा करते हैं: एक पर शुरू हुआ sign-in दूसरे पर `expired` पर खत्म हो सकता है, और एक पर password sign-in दूसरे के लंबित single sign-on को साफ़ कर देता है। हर instance को अपना host name दें। उसी origin के दूसरे apps को भी ये cookies मिलती हैं।
+
+#### Proxy sign-in के साथ इस्तेमाल करना
+
+आप दोनों configure कर सकते हैं। InvokeAI का जारी किया हर session उसी तरह proxy binding से जाँचा जाता है जैसे सिर्फ़ proxy sign-in के साथ, और हर request अपनी identity का स्रोत बताती है: proxy exchange कभी लंबित single sign-on इस्तेमाल नहीं करता। जब तक proxy किसी व्यक्ति का नाम बताता है, OIDC sign-in को उसी व्यक्ति के account पर resolve होना चाहिए; नहीं तो कुछ link या create नहीं होता और कोशिश `identity_mismatch` के साथ अस्वीकार हो जाती है। अगर आप सिर्फ़ OIDC चाहते हैं, तो `proxy_auth_*` settings छोड़ दें।
+
+### Accounts को link और repair करना
+
+InvokeAI किसी external identity को मौजूदा account से अपने आप कभी link नहीं करता: नाम या email का मेल किसी अजनबी को किसी और का account दे सकता है।
+
+- **व्यक्ति खुद link करता है।** अगर proxy या OIDC की identity link नहीं है और account मौजूद है, तो sign-in स्क्रीन link करने की पेशकश करती है। OIDC के लिए, व्यक्ति पहले SSO बटन चुनता है; sign-in "not linked" के साथ अस्वीकार होता है और link form दिखता है। व्यक्ति मौजूदा account का email और password एक बार दर्ज करता है। बिना password वाले accounts इस तरह link नहीं हो सकते। Provider से लौटने के बाद व्यक्ति के पास link form भेजने के लिए 5 मिनट हैं; उसके बाद वह SSO बटन फिर से चुनता है।
+- **Administrator link करता है।** **Users** पर, account का pencil बटन खोलकर उसकी identities देखें और proxy ID link करें (वह मान टाइप करें जो proxy `proxy_auth_user_header` में भेजता है) या कोई identity unlink करें। OIDC identities वहाँ provider के रूप में issuer के साथ दिखती हैं और unlink की जा सकती हैं, लेकिन administrator किसी OIDC `sub` को टाइप करके link नहीं कर सकता: व्यक्ति उसे खुद link करता है। terminal से वही:
+
+| Command | क्या करता है |
+| --- | --- |
+| `invoke-usermod --email ana@example.com --list-identities` | Account की linked identities, proxy और OIDC, उनकी identity IDs के साथ सूचीबद्ध करता है। |
+| `invoke-usermod --email ana@example.com --link-proxy-id <id>` | उस proxy ID को account से link करता है। |
+| `invoke-usermod --email ana@example.com --unlink-identity <identity_id>` | एक identity को unlink करता है। |
+| `invoke-usermod --email ana@example.com --new-email ana@new.example.com` | Account का email बदलता है। |
+
+- **किसी identity को unlink करने या email बदलने से account के sessions खत्म हो जाते हैं।** व्यक्ति फिर से sign in करता है। Proxy से sign in किया हुआ administrator web interface में उस sign-in को unlink नहीं कर सकता जो वह इस्तेमाल कर रहा है; command line या कोई दूसरा administrator कर सकता है।
+- **Linked sign-in password बदलने के बाद भी बना रहता है।** जो कोई किसी account का password जानता है, वह अपनी proxy ID उससे link कर सकता है। मालिक को link अपनी profile में दिखता है लेकिन वह उसे हटा नहीं सकता, और password बदलने से सिर्फ़ मौजूदा sessions खत्म होते हैं: linked ID को तुरंत नया session मिल जाता है। संदिग्ध compromise के बाद, **Users** में या `--list-identities` से account के linked sign-ins जाँचें, और जो आप न पहचानें उन्हें unlink करें।
+- **बिना password वाले accounts** (proxy sign-in या OIDC auto-create से बना हर account) तब तक sign-in form इस्तेमाल नहीं कर सकते जब तक administrator **Users** से या `invoke-usermod --password` से password सेट न करे। वे locked out नहीं हैं: proxy या SSO बटन उन्हें sign in करा देता है। वे form से कोई दूसरी identity भी link नहीं कर सकते।
+- Email mode में email बदलने से account नए address पर चला जाता है; तब से proxy को वही address बताना होगा।
+
 ## सुरक्षा
 
 | विषय | संक्षेप में |
 | --- | --- |
+| [Proxy sign-in](#security-requirements-for-proxy-sign-in) | सिर्फ़ proxy के सटीक address पर भरोसा करें, और proxy से हर request पर identity headers सेट या हटवाएँ। |
 | [Passwords](#passwords) | मज़बूत passwords अनिवार्य करने के लिए `strict_password_checking` चालू करें। |
 | [Sessions](#sessions) | Sign-in आखिरी बदलाव के 24 घंटे बाद तक, या एक हफ़्ते तक चलता है। Password बदलने से account के दूसरे sessions खत्म हो जाते हैं। |
 | [Signing key](#signing-key) | Database की copy वाला कोई भी व्यक्ति किसी भी user के रूप में sign in कर सकता है। Backups को सुरक्षित रखें। |
@@ -318,7 +620,7 @@ Administrator के रूप में, queue सबके jobs पूरे �
 
 Sign-in user के आखिरी बदलाव से 24 घंटे तक चलता है, या **Keep me signed in for a week** के साथ 7 दिन। Session browser में रखा गया एक signed token (JWT) है। कुछ बदलने वाला हर action इसे renew करता है; सिर्फ़ browse करने से नहीं।
 
-Sign out करने से token उस browser से हट जाता है, लेकिन server उसे revoke नहीं करता: किसी account के हर session को खत्म करने के लिए, उसका password बदलें। हर request database में account की जाँच करती है, इसलिए नीचे के बदलाव token के expire होने का इंतज़ार किए बिना लागू होते हैं।
+Sign out करने से token उस browser से हट जाता है, लेकिन server उसे revoke नहीं करता: किसी account के हर session को खत्म करने के लिए, उसका password बदलें। Linked [external sign-ins](#link-and-repair-accounts) बने रहते हैं: उन्हें तुरंत नया session मिल जाता है। हर request database में account की जाँच करती है, इसलिए नीचे के बदलाव token के expire होने का इंतज़ार किए बिना लागू होते हैं।
 
 #### बदलाव कब लागू होते हैं
 
@@ -405,6 +707,8 @@ Sign-in passwords और tokens भेजता है, इसलिए जब �
 - **Built in:** `invokeai.yaml` में `ssl_certfile` और `ssl_keyfile` सेट करें।
 - **Reverse proxy** जैसे nginx, Caddy या Traefik। `/invoke` जैसे path के तहत serve करने के लिए, [configuration reference](/configuration/invokeai-yaml/) में `base_url` और `forwarded_allow_ips` देखें।
 
+InvokeAI `X-Forwarded-For` और `X-Forwarded-Proto` सिर्फ़ trusted addresses से लेता है। `base_url` के बिना, ये `FORWARDED_ALLOW_IPS` environment variable के addresses हैं (default `127.0.0.1`); `base_url` के साथ, ये `invokeai.yaml` में `forwarded_allow_ips` हैं। जब proxy किसी दूसरे address पर चलता है, उदाहरण के लिए किसी दूसरे container में, तो मेल खाने वाली सेटिंग proxy के address पर सेट करें। नहीं तो media cookie, जो पूरा session token ले जाती है, `Secure` चिह्नित नहीं होती, और access log में client की जगह proxy का address दिखता है।
+
 एक न्यूनतम nginx site। Proxy को WebSocket upgrades आगे भेजने चाहिए, जो queue के live updates ले जाते हैं:
 
 ```nginx
@@ -456,6 +760,12 @@ SQLite database update से पहले, InvokeAI `db_dir` में `invokea
 | "The system user cannot be deleted, deactivated, promoted to administrator, or given a password" | `system` bundled content और single-user mode की उस हर चीज़ का owner है जो अभी transfer नहीं हुई। इसे जैसा है वैसा ही छोड़ दें। उसका काम अपने account में ले जाने के लिए, [Single-user mode का पिछला काम](#earlier-work-from-single-user-mode) देखें। |
 | **Set up Invoke** फिर से दिखता है | Server को अपने database में कोई सक्रिय administrator नहीं मिला। जाँचें कि वह पहले जैसा ही root और database इस्तेमाल करता है (`--root`, `INVOKEAI_ROOT`, `db_dir`, `db_url`)। |
 | दूसरे computers connect नहीं कर पाते | Administrator sign-in की local रूप से पुष्टि करें, फिर अपने इच्छित network route के लिए listener, port mapping या proxy जाँचें। [Multi-user mode सेट करना](#set-up-multi-user-mode) देखें। Docker Compose सेटअप अपडेट करने के बाद, [Run the Container](/configuration/docker/#run-the-container) देखें। |
+| Proxy sign-in `403` और code `cross_site` के साथ विफल होता है | External sign-in routes उस request को अस्वीकार करते हैं जिसका `Sec-Fetch-Site` header न `same-origin` है न `none`। जिन browsers में वह header नहीं है (पुराना Safari, और `localhost` के अलावा किसी सादे-HTTP address पर हर browser) उनकी जाँच अलग तरह से होती है: request का `Origin` उस `Host` header और उस scheme से मेल खाना चाहिए जो InvokeAI को मिलता और दिखता है, लेकिन सिर्फ़ तब जब `allow_origins` उस origin को स्वीकार करे (`*`, या सूचीबद्ध origin)। Default खाली `allow_origins` के साथ ऐसी कोई जाँच नहीं होती। जो proxy `Host` को बदल देता है, वह इस संयोजन में sign-in तोड़ देता है: nginx का `proxy_set_header Host $host;` port हटा देता है, और nginx का default (`$proxy_host`) तथा `ProxyPreserveHost On` के बिना Apache upstream address भेजते हैं। `Host` को जस का तस आगे भेजें (nginx `proxy_set_header Host $http_host;`, Apache `ProxyPreserveHost On`), या origin को `allow_origins` से हटा दें। जो proxy TLS समाप्त करता है, उसके पीछे InvokeAI को `https` तभी दिखता है जब वह proxy के `X-Forwarded-Proto` पर भरोसा करता हो; [HTTPS और internet access](#https-and-internet-access) देखें। |
+| Sign-in स्क्रीन SSO बटन के बाद OIDC error दिखाती है | `unavailable`: InvokeAI provider तक नहीं पहुँच पाया, उसका discovery document नहीं पढ़ पाया, या document के endpoints https नहीं हैं (जो proxy `X-Forwarded-Proto` नहीं भेजता उसके पीछे Keycloak http endpoints बताता है, जिन्हें InvokeAI अस्वीकार करता है); `oidc_issuer`, network और proxy headers जाँचें। संपर्क विफल होने के बाद, जब कुछ cached न हो तो retries लगभग 15 सेकंड तक तुरंत विफल होते हैं; जब तक 24 घंटे से कम पुराना discovery data और keys मौजूद हैं, provider के बंद रहने पर भी sign-in चलता रहता है। `denied`: provider ने मना किया या व्यक्ति ने रद्द कर दिया। `expired`: sign-in में 10 मिनट से ज़्यादा लगे, browser ने cookie छोड़ दी, या InvokeAI redirect URL के address (scheme, host और port) के अलावा किसी और address पर खोला गया, इसलिए browser ने cookie नहीं भेजी; redirect URL के address पर फिर कोशिश करें। `state_mismatch`: callback उस sign-in से मेल नहीं खाया जिसने उसे शुरू किया था, जैसे दूसरे टैब से; फिर कोशिश करें। `token_exchange_failed`: provider ने code अस्वीकार किया; client ID, secret और redirect URL जाँचें। `invalid_id_token`: ID token की जाँच विफल हुई; देखें कि `oidc_issuer` और client ID provider से मेल खाते हैं और server की घड़ी सही है। Server log में ब्योरा है। |
+| SSO sign-in `not_linked` के साथ अस्वीकार होता है | यह identity किसी account से link नहीं है (auto-create बंद है)। Account बनाएँ, `oidc_auto_create` चालू करें, या व्यक्ति से link form से उसे link कराएँ। |
+| SSO sign-in `email_unverified` के साथ अस्वीकार होता है | Provider ने email को verified नहीं बताया, जो auto-create के लिए ज़रूरी है। Provider पर उसे verified चिह्नित करें (authentik में scope mapping चाहिए), या account बनाएँ और उसे link करें। |
+| SSO sign-in `email_conflict` के साथ अस्वीकार होता है | Auto-create चालू होने पर, provider के email वाला account पहले से मौजूद है। व्यक्ति उसे उस account के email और password से link करता है, या administrator दूसरा account हटा देता है। |
+| InvokeAI शुरू नहीं होता और किसी OIDC setting का नाम बताता है | Configuration अधूरी है: issuer, client ID और redirect URL साथ चलते हैं, `multiuser` चालू होना चाहिए, URLs https होने चाहिए (loopback को छोड़कर), और redirect path `base_url` से मेल खाना चाहिए। |
 | "Database is locked" | InvokeAI पहले से write-ahead logging इस्तेमाल करता है और lock के लिए 5 सेकंड इंतज़ार करता है। कोई दूसरा program database को पकड़े हुए है: एक खुला `sqlite3` shell, कोई backup या sync tool। Linux पर इसे `fuser databases/invokeai.db` से ढूँढें। Database को local disk पर रखें: network फ़ाइल systems पर write-ahead logging शायद काम न करे। |
 | Startup पर database update विफल होता है | Error देखने के लिए `invokeai.yaml` में `log_level: debug` सेट करें और फिर से शुरू करें। SQLite के साथ, database का पहले backup लिया गया था और हर migration विफल होने पर roll back होता है; backup restore करने के लिए [Upgrading](/start-here/upgrading/) देखें। MySQL या MariaDB के साथ कोई automatic backup नहीं है, और विफल migration के बदलाव roll back नहीं होते: यह अगली बार शुरू होने पर शुरुआत से फिर चलता है। अगर यह विफल होता रहे, तो अपना backup restore करें। |
 | बड़ी library पर धीमा | Administrator **Settings → Data & workspace** के तहत **Compact database** चला सकता है। इसमें काफ़ी समय लग सकता है और चलने के दौरान यह database गतिविधि को रोक देता है। |
@@ -464,7 +774,7 @@ SQLite database update से पहले, InvokeAI `db_dir` में `invokea
 
 | Feature | स्थिति |
 | --- | --- |
-| Single sign-on (OAuth, OpenID Connect, LDAP) | InvokeAI के सिर्फ़ अपने accounts हैं। |
+| सिर्फ़ OAuth वाले providers (OpenID Connect के बिना), LDAP, identity provider का group mapping, या provider पर sign-out के साथ single sign-on | सपोर्टेड नहीं। OpenID Connect और authentication proxy के ज़रिए sign-in सपोर्टेड हैं: [External sign-in](#external-sign-in) देखें। |
 | Per-user model access | हर user हर इंस्टॉल किया गया model इस्तेमाल कर सकता है। |
 | Audit log | कोई नहीं। Queue दर्ज करती है कि हर job किसने queue किया, और **Users** हर account का आखिरी sign-in दिखाता है। |
 | Login rate limiting, lockout, password expiry | कोई नहीं। Reverse proxy पर rate limiting जोड़ें। |

@@ -91,6 +91,10 @@ Single-user mode में, `GET /api/v1/auth/status` `multiuser_enabled: false`
 - `403 Forbidden` — Account disabled है
 - `422 Unprocessable Entity` — अमान्य request format
 
+:::note[Proxy sign-in वाले servers]
+Scripts पहले की तरह `POST /api/v1/auth/login` पर email और password से sign in करती रहती हैं। [Proxy sign-in](/configuration/multi-user-mode/admin-guide/#external-sign-in) से बने accounts में password नहीं होता (user object में `has_password` `false` है) और जब तक administrator एक सेट न करे, वे इस तरह sign in नहीं कर सकते। Scripts के लिए password वाला अलग account माँगें। जो request proxy के ज़रिए server तक पहुँचती है, उसमें proxy की identity होती है, और `login` उसे `403` के साथ अस्वीकार करता है जब वह किसी दूसरे account का नाम ले।
+:::
+
 ### Token इस्तेमाल करना
 
 JWT token को `Bearer` scheme के साथ `Authorization` header में शामिल करें:
@@ -737,6 +741,32 @@ Authorization: Bearer <token>
   "last_login_at": "2024-01-15T15:30:00Z"
 }
 ```
+
+**OpenID Connect routes।**
+
+[OpenID Connect sign-in](/configuration/multi-user-mode/admin-guide/#openid-connect-sign-in) के साथ, `GET /api/v1/auth/oidc/start` और `GET /api/v1/auth/oidc/callback` सिर्फ़ browsers के लिए हैं: वे redirect करते हैं, अल्पकालिक cookies सेट करते हैं और किसी script को sign in नहीं करा सकते। API clients password के साथ `POST /api/v1/auth/login` इस्तेमाल करते रहें। बिना password वाले account के लिए पहले administrator को password सेट करना होगा।
+
+#### Proxy sign-in endpoints
+
+ये web interface को सेवा देते हैं जब server [proxy sign-in](/configuration/multi-user-mode/admin-guide/#external-sign-in) इस्तेमाल करता है। दोनों JSON body लेते हैं जिसमें `source` है: `"proxy"` (डिफ़ॉल्ट, इसलिए `{}` अब भी चलता है) वह identity पढ़ता है जो trusted proxy ने request के साथ भेजी; `"oidc"` लंबित [OpenID Connect](/configuration/multi-user-mode/admin-guide/#openid-connect-sign-in) sign-in इस्तेमाल करता है और सिर्फ़ web interface के लिए है। `"oidc"` के साथ लंबित sign-in न होने या expire हो जाने पर `401` `no_identity` मिलता है; `"proxy"` के साथ लंबित sign-in अनदेखा किया जाता है। Password से login करना या logout करना लंबित single sign-on को साफ़ कर देता है। अस्वीकृतियों में machine-readable `detail.code` होता है; OpenAPI schema उन्हें सूचीबद्ध करता है।
+
+| Endpoint | उद्देश्य |
+| --- | --- |
+| `POST /api/v1/auth/external/session` (`source`, डिफ़ॉल्ट `"proxy"`) | Request की proxy identity (`source: "proxy"`) या लंबित OIDC sign-in (`source: "oidc"`) को sign in करता है और `login` जैसा ही response लौटाता है। अस्वीकृतियाँ: `401` `no_identity`; `409` `setup_required`; `403` code `not_linked`, `no_account`, `email_missing`, `email_unverified`, `email_conflict` या `inactive` के साथ, identity और क्या वह link हो सकती है; `403` `identity_mismatch`, सिर्फ़ `code` और `message` के साथ। |
+| `POST /api/v1/auth/external/link` (`email`, `password`, `source`) | Request की identity को उस account से link करता है जिसे वे credentials खोलते हैं, फिर sign in करता है। अस्वीकृतियाँ: `401` `no_identity` या `invalid_credentials`; `400` `not_linkable`; `403` `inactive` या `identity_mismatch`; `409` `already_linked`। |
+
+दोनों routes उस request को `403` `cross_site` से जवाब देते हैं जिसका `Sec-Fetch-Site` header न `same-origin` है न `none`। `GET /api/v1/auth/status` `proxy_auth_enabled`, `proxy_logout_url`, `oidc_enabled` और `oidc_display_name` भी बताता है, और, जब setup ज़रूरी हो और request में identity हो, `setup_identity` भी। `POST /api/v1/auth/setup` ID mode में उस identity को नए administrator से link करता है और email mode में दूसरे email को `403` `identity_mismatch` से अस्वीकार करता है।
+
+`GET /api/v1/auth/me/identities` caller की linked identities सूचीबद्ध करता है। Administrators उन्हें, और account का email, इनसे manage करते हैं:
+
+```python
+GET    /api/v1/auth/users/{id}/identities                  # List identities
+POST   /api/v1/auth/users/{id}/identities                  # Link a proxy ID: {"subject": "<id>"}
+DELETE /api/v1/auth/users/{id}/identities/{identity_id}    # Unlink; ends the account's sessions
+PATCH  /api/v1/auth/users/{id}                             # Also takes "email"
+```
+
+जब external sign-in कॉन्फ़िगर हो, तो `POST /api/v1/auth/users` बिना `password` के भी स्वीकार करता है, और बिना password वाला account बनाता है।
 
 ### User management endpoints (सिर्फ़ Admin)
 
