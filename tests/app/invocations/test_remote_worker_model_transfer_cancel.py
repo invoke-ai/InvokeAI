@@ -2,12 +2,14 @@
 
 import threading
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 from invokeai.app.invocations.remote_worker import diffusers_transfer as receiver
 from invokeai.app.invocations.remote_worker import model_transfer_state as transfer_state
 from invokeai.app.invocations.remote_worker import remote_nodes as nodes
+from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
 
 
 @pytest.fixture
@@ -42,7 +44,8 @@ def test_other_generation_keeps_shared_preparation_alive(transfer_registry):
 
 
 @pytest.mark.parametrize("directory", [False, True])
-def test_native_queue_cancellation_stops_worker_install(transfer_registry, monkeypatch, tmp_path, directory):
+@pytest.mark.parametrize("deleted", [False, True])
+def test_native_queue_cancellation_stops_worker_install(transfer_registry, monkeypatch, tmp_path, directory, deleted):
     source = tmp_path / ("directory_model" if directory else "model.safetensors")
     if directory:
         source.mkdir()
@@ -52,16 +55,22 @@ def test_native_queue_cancellation_stops_worker_install(transfer_registry, monke
 
     model = SimpleNamespace(path=source, hash="hash", name="model")
     queue_item = SimpleNamespace(item_id=298108, user_id="alice", origin="webv2:queue", status="in_progress")
-    services = SimpleNamespace(session_queue=SimpleNamespace(get_queue_item=lambda _: queue_item))
+
+    def get_queue_item(_item_id):
+        if deleted and queue_item.status == "canceled":
+            raise SessionQueueItemNotFoundError("Queue item deleted")
+        return queue_item
+
+    services = SimpleNamespace(session_queue=SimpleNamespace(get_queue_item=get_queue_item))
     context = SimpleNamespace(
         _data=SimpleNamespace(queue_item=queue_item),
         _services=services,
         logger=SimpleNamespace(warning=lambda *args: None, info=lambda *args: None, debug=lambda *args: None),
     )
-    events = []
+    events = Mock()
 
     monkeypatch.setattr(nodes, "resolve_local_model_file", lambda *_: model)
-    monkeypatch.setattr(nodes, "_emit_model_transfer_progress", lambda **kwargs: events.append(kwargs["phase"]))
+    monkeypatch.setattr(nodes, "_emit_model_transfer_progress", events)
 
     class TempServer:
         url = "http://primary/token/model.safetensors"
@@ -130,8 +139,116 @@ def test_native_queue_cancellation_stops_worker_install(transfer_registry, monke
 
     path = "/api/v1/remote_workers/diffusers/install/14" if directory else "/api/v2/models/install/14"
     assert client.deleted == [("DELETE", path)]
-    assert events[-1] == "cancelled"
+    assert events.call_args.kwargs["phase"] == "cancelled"
+    assert events.call_count >= 2
+    attempt_ids = {call.kwargs["transfer_attempt_id"] for call in events.call_args_list}
+    assert len(attempt_ids) == 1
+    assert len(next(iter(attempt_ids))) == 32
     assert transfer_state._TRANSFER_TASKS == {}
+
+
+@pytest.mark.parametrize("directory", [False, True])
+@pytest.mark.parametrize("stage", ["enqueue", "poll"])
+def test_transfer_failure_redacts_token(transfer_registry, monkeypatch, tmp_path, directory, stage):
+    source = tmp_path / "model"
+    if directory:
+        source.mkdir()
+    else:
+        source.write_bytes(b"weights")
+    model = SimpleNamespace(path=source, hash="hash", name="model")
+    item = SimpleNamespace(item_id=1, status="in_progress")
+    context = SimpleNamespace(
+        _data=SimpleNamespace(queue_item=item),
+        _services=SimpleNamespace(session_queue=SimpleNamespace(get_queue_item=lambda _: item)),
+        logger=Mock(),
+    )
+    token = "secret-transfer-token"
+    url = f"http://primary/{token}"
+    if not directory:
+        url += "/model.safetensors"
+    detail = f"HTTP 403 for {url}; request path /{token}"
+    progress = Mock()
+    monkeypatch.setattr(nodes, "resolve_local_model_file", lambda *_: model)
+    monkeypatch.setattr(nodes, "_find_compatible_remote_model", lambda *_: None)
+    monkeypatch.setattr(nodes, "_emit_model_transfer_progress", progress)
+
+    class Server:
+        def __init__(self, **kwargs):
+            self.url = url
+            self.files = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def manifest(self, **_kwargs):
+            return {"base_url": self.url}
+
+    class DirectoryServer(Server):
+        pass
+
+    monkeypatch.setattr(nodes, "TemporaryModelServer", Server)
+    monkeypatch.setattr(nodes, "TemporaryDirectoryModelServer", DirectoryServer)
+    client = Mock(config=SimpleNamespace(base_url="http://worker"))
+    install = client.install_directory_from_manifest if directory else client.install_model_from_url
+    poll = client.get_directory_install_job if directory else client.get_model_install_job
+    if stage == "enqueue":
+        install.side_effect = nodes.RemoteInvokeError(detail)
+    else:
+        install.return_value = {"id": 14, "status": "downloading"}
+        poll.return_value = {"status": "error", "error": detail}
+
+    with pytest.raises(nodes.RemoteInvokeError, match="HTTP 403") as caught:
+        nodes._transfer_missing_model_to_remote(
+            context=context,
+            invocation=object(),
+            remote_client=client,
+            remote_index=2,
+            identifier={"key": "key"},
+            transfer_host="",
+            timeout_seconds=60,
+        )
+
+    assert token not in str(caught.value)
+    assert caught.value.__suppress_context__
+    assert caught.value.__cause__ is None
+    assert token not in str(context.logger.mock_calls)
+    errors = [call.kwargs["error"] for call in progress.call_args_list if call.kwargs.get("error")]
+    assert errors
+    assert all(token not in error and "HTTP 403" in error for error in errors)
+    assert progress.call_count >= 2
+    attempt_ids = {call.kwargs["transfer_attempt_id"] for call in progress.call_args_list}
+    assert len(attempt_ids) == 1
+    assert len(next(iter(attempt_ids))) == 32
+    assert transfer_state._TRANSFER_TASKS == {}
+
+
+def test_receiver_install_error_redacts_token(monkeypatch, tmp_path):
+    job_id = 12
+    token = "secret-transfer-token"
+    base_url = f"http://primary/{token}"
+    monkeypatch.setattr(receiver, "_JOBS", {job_id: {"status": "waiting"}})
+    monkeypatch.setattr(receiver, "_CANCEL_EVENTS", {job_id: threading.Event()})
+    monkeypatch.setattr(receiver, "_ACTIVE_HASHES", {"hash": job_id})
+    monkeypatch.setattr(
+        receiver,
+        "_download_file",
+        Mock(side_effect=RuntimeError(f"HTTP 403 for {base_url}/model_index.json")),
+    )
+    services = SimpleNamespace(
+        configuration=SimpleNamespace(models_path=tmp_path, allow_private_download_urls=True), logger=Mock()
+    )
+    files = [receiver.DirectoryFile("model_index.json", 1, "hash")]
+
+    receiver._run_install(job_id, (base_url, "model", "hash", files, 1), services)
+
+    job = receiver.get_directory_install_job(job_id)
+    assert job["status"] == "error"
+    assert "HTTP 403" in job["error"]
+    assert token not in job["error"]
+    assert token not in str(services.logger.mock_calls)
 
 
 def test_receiver_cancel_signals_only_live_job(monkeypatch):

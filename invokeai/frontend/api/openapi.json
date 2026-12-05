@@ -15900,7 +15900,7 @@
       "get": {
         "tags": ["remote_workers"],
         "summary": "Get Remote Worker Capacity",
-        "description": "Expose configured native generation-worker count, not GPU identifiers.\n\nNo media, user credentials or running queue items are exposed. A single\nworker is the safe fallback for alternate session processor backends.",
+        "description": "Return configured generation capacity, defaulting to one if the processor lacks a capacity method.",
         "operationId": "get_remote_worker_capacity_api_v1_remote_workers_capacity_get",
         "responses": {
           "200": {
@@ -19864,7 +19864,7 @@
           },
           "keep_remote_copies": {
             "default": false,
-            "description": "Keep generated media on remote workers after successful import.",
+            "description": "Keep transferred inputs and returned media on remote workers.",
             "field_kind": "input",
             "input": "any",
             "orig_default": false,
@@ -114535,7 +114535,7 @@
         "class": "output",
         "properties": {
           "started": {
-            "description": "Whether the backend Remote Worker pool was started for this queue item.",
+            "description": "Whether scheduling was accepted by the backend Remote Worker pool.",
             "field_kind": "output",
             "title": "Started",
             "type": "boolean",

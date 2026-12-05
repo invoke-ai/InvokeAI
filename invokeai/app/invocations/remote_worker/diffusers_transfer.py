@@ -2,7 +2,7 @@
 
 The primary serves files from a short-lived, random-token HTTP endpoint. The
 remote InvokeAI process stages and verifies every file before asking its normal
-model installer to register the directory. No separate worker plugin is needed.
+model installer to register the directory.
 """
 
 from __future__ import annotations
@@ -22,7 +22,11 @@ from typing import Any
 
 import requests
 
-from invokeai.app.invocations.remote_worker.model_transfer import ModelTransferError, _route_local_ip
+from invokeai.app.invocations.remote_worker.model_transfer import (
+    ModelTransferError,
+    _route_local_ip,
+    redact_transfer_error,
+)
 from invokeai.app.util.ssrf import (
     UnsafeDownloadURLException,
     build_guarded_session,
@@ -127,7 +131,7 @@ _MODEL_CONFIG_NAMES = frozenset({"config.json", "model_index.json", "modular_mod
 
 
 def _validate_transferable_model_files(files: list[DirectoryFile]) -> None:
-    """Reject tokenizer-only/empty-weight directories before serving them over LAN."""
+    """Require at least one non-empty weight or supported configuration file."""
     if any(
         file.size > 0
         and (
@@ -237,15 +241,15 @@ class TemporaryDirectoryModelServer:
                             break
                         remaining -= len(chunk)
 
+        host = self.advertise_host or _route_local_ip(self.remote_url)
+        if "://" in host:
+            host = urllib.parse.urlsplit(host).hostname or host
+        host = host.strip("[]")
         server = ThreadingHTTPServer(("0.0.0.0", 0), Handler)
         server.daemon_threads = True
         self._server = server
         self._thread = threading.Thread(target=server.serve_forever, daemon=True, name="invokeai-directory-transfer")
         self._thread.start()
-        host = self.advertise_host or _route_local_ip(self.remote_url)
-        if "://" in host:
-            host = urllib.parse.urlsplit(host).hostname or host
-        host = host.strip("[]")
         self.url = f"http://{host}:{server.server_port}/{self._token}"
         return self
 
@@ -337,8 +341,6 @@ def cancel_directory_install_job(job_id: int) -> dict[str, Any] | None:
             return dict(job)
         cancel_event = _CANCEL_EVENTS.get(job_id)
         if cancel_event is None:
-            # Cancellation cleanup may have released the event just before the
-            # terminal status becomes visible. Never turn that race into a 500.
             return dict(job)
         cancel_event.set()
         return dict(job)
@@ -461,8 +463,9 @@ def _run_install(job_id: int, manifest: tuple[str, str, str, list[DirectoryFile]
     except DirectoryTransferCancelled:
         was_cancelled = True
     except Exception as exc:
-        services.logger.error(f"Remote directory transfer job {job_id}: {exc}")
-        _set_job(job_id, status="error", error=str(exc))
+        detail = redact_transfer_error(str(exc), base_url)
+        services.logger.error(f"Remote directory transfer job {job_id}: {detail}")
+        _set_job(job_id, status="error", error=detail)
     finally:
         with _JOB_LOCK:
             if was_cancelled:

@@ -1,14 +1,27 @@
 import type { MainModelConfig } from '@features/generation/contracts';
+import type * as httpModule from '@platform/transport/http';
 import type { InvocationRoute } from '@workbench/invocationContracts';
 
 import { dynamicPromptsKeys } from '@features/generation/prompts';
 import { getDefaultGenerateSettings } from '@features/generation/settings';
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
+import { DEFAULT_REMOTE_WORKERS_SETTINGS, loadRemoteWorkersSettings } from '@features/queue/data/remoteWorkersStore';
 import { createDefaultUpscaleWidgetValues } from '@features/upscale';
 import { queryClient } from '@platform/query/client';
-import { captureAccountScope } from '@platform/state/accountLifecycle';
+import { accountLifecycle, captureAccountScope } from '@platform/state/accountLifecycle';
 import { ApiError } from '@platform/transport/http';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const remoteSettingsRead = vi.hoisted(() => vi.fn().mockResolvedValue({ enabled: false }));
+
+vi.mock('@platform/transport/http', async (importOriginal) => {
+  const original = await importOriginal<typeof httpModule>();
+  return {
+    ...original,
+    apiFetchJson: (...args: Parameters<typeof original.apiFetchJson>) =>
+      args[0] === '/api/v1/remote_workers/settings' ? remoteSettingsRead(...args) : original.apiFetchJson(...args),
+  };
+});
 
 const templatesMock = vi.hoisted(() => ({
   snapshot: { error: null, status: 'idle', templates: {} } as {
@@ -71,6 +84,18 @@ const getActiveProject = (state: ReturnType<typeof createInitialWorkbenchState>)
   return project;
 };
 import { createWorkbenchStore } from './workbenchStore';
+
+beforeEach(async () => {
+  remoteSettingsRead.mockReset();
+  remoteSettingsRead.mockResolvedValue(DEFAULT_REMOTE_WORKERS_SETTINGS);
+  accountLifecycle.activate('single-user');
+  await loadRemoteWorkersSettings();
+  seedArchitectureCapabilities();
+});
+
+afterEach(() => {
+  accountLifecycle.invalidate();
+});
 
 const formatCanvasInvocationFailure = () => ({ message: 'canvas failure', title: 'canvas failure' });
 const formatUpscaleMetadataFailure = (name: string) => `metadataFailed: ${name}`;

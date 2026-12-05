@@ -1,12 +1,12 @@
 ---
 title: Remote Workers
 description: Configure other InvokeAI instances on your network to render alongside, or instead of, the primary server.
-lastUpdated: 2026-11-30
+lastUpdated: 2026-12-05
 ---
 
 Remote Workers let one InvokeAI instance (the **primary**) dispatch generation work to other InvokeAI instances (the **workers**) on your network. You can use remote GPUs alongside the primary GPU(s), or reserve a queue item exclusively for remote execution. Jobs remain in the primary's normal queue, and completed media is imported back into the primary.
 
-Remote Workers are optional. When disabled, InvokeAI continues rendering locally as usual.
+Remote Workers are optional. When disabled, new invocations use normal local execution. Remote dispatch settings are captured when a generation is submitted; changing those settings does not rewrite existing queue items.
 
 ## Before you begin
 
@@ -37,7 +37,7 @@ Alternatively, `generation_devices: auto` uses the available CUDA generation dev
 
 ## Add workers on the primary
 
-1. Open the workbench's **Widgets** list and add **Distributed rendering** (the Remote Workers panel).
+1. Open the workbench's **Widgets** list and add **Remote Workers** (the panel titled Distributed rendering).
 2. Turn on **Enable distributed rendering**.
 3. Click **Edit worker addresses** and enter the full URL of each worker, one per line, for example:
 
@@ -63,15 +63,15 @@ Each worker row shows one of these states:
 | State | Meaning |
 | --- | --- |
 | **Online** | The primary can currently reach and authenticate with the worker. |
-| **Offline** | The worker is not currently reachable. |
+| **Offline** | The primary could not successfully complete its availability check. |
 | **Login required** | The worker is reachable but needs valid login credentials. |
 | **Checking** | The primary is checking availability. |
 | **Paused** | Distributed rendering is turned off, so worker availability checks are paused. |
-| **Disabled** | This particular worker is excluded from new jobs. |
+| **Disabled** | This particular worker is excluded from new submissions. |
 
-The badges are informational. The backend checks reachability and eligibility again before claiming a job. An offline worker stays configured and can accept eligible pending work after it reconnects.
+The badges are informational and are refreshed while the widget is open. The backend checks worker eligibility and availability independently. An offline worker stays configured and can accept eligible pending work after it reconnects if that worker was included in the submission.
 
-Use the **power** icon beside a worker to exclude it from **new** jobs without removing its configuration or interrupting jobs it has already started.
+Use the **power** icon beside a worker to exclude it from **future submissions** without removing its configuration. Jobs already queued retain their captured worker selection, including jobs still waiting to run. To change the dispatch settings for those jobs, cancel them and submit new generations.
 
 Pausing the primary's generation queue prevents both local and remote workers from claiming new queue items. Generations already in progress can finish. Resuming the queue allows eligible pending work to continue.
 
@@ -92,10 +92,10 @@ Workers with multiple configured generation sessions can execute more than one r
 
 Workers may already have the required models installed. When **Transfer missing models** is enabled (the default), the primary can automatically transfer supported missing single-file models and complete Diffusers model directories to a worker before that job renders.
 
-- Transfers are served from a temporary endpoint on the primary over the LAN; the receiving worker installs the model using its normal model installation service.
+- Transfers use a temporary, token-protected HTTP endpoint on the primary over the LAN; model data is not encrypted in transit. The receiving worker installs the model using its normal model installation service.
 - Transfer progress and cancellation are surfaced through the primary's normal job notifications.
-- Concurrent jobs needing the same model on the same worker share a transfer rather than downloading duplicate copies.
-- A job waiting on a missing model does not prevent unrelated GPU jobs and newly submitted work from proceeding.
+- Concurrent jobs from the same primary needing the same model on the same worker coordinate the transfer to avoid redundant downloads.
+- Other eligible work can proceed on available generation slots while a model transfer is in progress.
 
 On **each receiving worker** that needs to download models from a private-network address, enable the following setting in `invokeai.yaml`:
 
@@ -105,18 +105,18 @@ allow_private_download_urls: true
 
 Private-network model downloads are blocked by default. Only enable this setting in a trusted network environment: it permits the worker's model installer and directory model transfers to fetch private-network URLs. Directory transfers verify the size and SHA-256 hash of each file before installation and do not follow HTTP redirects. If the primary's network address is not detected correctly (for example, with Docker or multiple network adapters), open **Advanced model transfer settings** on the primary and set **Primary host address for model transfers** to an address workers can reach.
 
-Automatic transfer does not install custom nodes and cannot transfer every model format. Install unsupported models manually on the worker.
+Automatic transfer does not install custom nodes and cannot transfer every model format. In multi-user mode, automatic model installation requires the necessary permissions on the worker; directory installation requires an administrator. Install unsupported models manually on the worker.
 
-**Keep copies on remote workers** controls whether successful results are retained on workers after import. It is off by default, so the primary can clean up imported remote media.
+**Keep copies on remote workers** controls automatic cleanup of transferred inputs and returned media on the workers. It is off by default. Returned media is eligible for cleanup after the primary records successful completion, and only when its worker session identity matches the completed execution. Pre-existing media and media with unverified ownership are preserved by output cleanup. Cleanup is best effort.
 
 ## Results, previews and cancellation
 
-Remote jobs keep their original primary queue items and device labels. Progress can appear in the normal Queue, Preview, Gallery and Canvas flows. After a job completes, supported image and video results are imported to the primary rather than requiring users to browse the worker's Gallery.
+Remote jobs retain their primary queue items, and the Queue can display the assigned remote worker name. Progress can appear in the normal Queue, Preview, Gallery and Canvas flows. After a job completes, supported image and video results are imported to the primary rather than requiring users to browse the worker's Gallery.
 
 Results follow the destination selected when the job was submitted:
 
-- **Gallery** outputs go to the board selected at submission time.
-- **Canvas** outputs appear as normal staging candidates for review and acceptance.
+- **Gallery** outputs use the board captured at submission time, or an explicit output board in the workflow. If that destination board no longer exists, returned media can be saved without a board. A board that still exists but is inaccessible is not an authorized destination.
+- **Canvas** image outputs appear as staging candidates for review and acceptance.
 
 Remote cancellation is coordinated through the original primary queue item. Cancel the generation from the primary; it will attempt to cancel the corresponding worker job and any associated in-progress model transfer.
 
@@ -146,7 +146,7 @@ Check that **Transfer missing models** is on, the receiving worker allows the re
 
 ### A Remote Only job stays waiting
 
-Confirm that distributed rendering is enabled, at least one configured worker is enabled and reachable, and that worker has available generation capacity. Remote Only intentionally does not render waiting jobs on local GPUs.
+Check that a worker included when the item was submitted is reachable, has valid login credentials if required, and has available generation capacity. Remote Only intentionally does not render waiting jobs on local GPUs. Editing the current worker list does not change the captured worker list of a queued item.
 
 ### Missing or unexpected results
 

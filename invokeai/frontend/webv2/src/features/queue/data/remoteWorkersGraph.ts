@@ -1,30 +1,39 @@
-import type { QueueBackendGraph, QueueResultDestination } from '@features/queue/core/types';
+import type { QueueBackendGraph, QueueCompiledSubmission, QueueResultDestination } from '@features/queue/core/types';
+
+import i18next from 'i18next';
+
+import type { RemoteWorkersSettings } from './remoteWorkersStore';
 
 import {
   AUTOMATIC_REMOTE_WORKER_NODE_ID,
   AUTOMATIC_REMOTE_WORKER_NODE_TYPE,
   hasRemoteWorkerDispatchNode,
 } from './remoteWorkersGraphContract';
-import {
-  getRemoteWorkerName,
-  getRemoteWorkerUrls,
-  getRemoteWorkersSettings,
-  isRemoteWorkerEnabled,
-} from './remoteWorkersStore';
+import { getRemoteWorkerUrls, getRemoteWorkersSettings } from './remoteWorkersStore';
+
+/** Capture account settings without retaining mutable arrays or maps. */
+export const captureRemoteWorkersSettings = (): RemoteWorkersSettings => {
+  const settings = getRemoteWorkersSettings();
+  return {
+    ...settings,
+    workerNames: { ...settings.workerNames },
+    disabledWorkerUrls: [...settings.disabledWorkerUrls],
+  };
+};
 
 export const getRemoteWorkerSubmissionError = (
   graph: QueueBackendGraph,
-  destination: QueueResultDestination
+  destination: QueueResultDestination,
+  settings?: Readonly<RemoteWorkersSettings>
 ): string | null => {
-  const settings = getRemoteWorkersSettings();
   if (
-    settings.enabled &&
+    settings?.enabled &&
     settings.dispatchMode === 'remote_only' &&
     (destination === 'gallery' || destination === 'canvas') &&
     Object.hasOwn(graph.nodes, AUTOMATIC_REMOTE_WORKER_NODE_ID) &&
     !hasRemoteWorkerDispatchNode(graph)
   ) {
-    return 'Remote Only cannot dispatch because the reserved remote worker node ID is already in use.';
+    return i18next.t('widgets.remoteWorkers.errors.reservedNodeId');
   }
 
   for (const node of Object.values(graph.nodes)) {
@@ -36,26 +45,26 @@ export const getRemoteWorkerSubmissionError = (
       .join('\n')
       .trim();
     if (!urls || getRemoteWorkerUrls(urls).length === 0) {
-      return 'Remote Only requires at least one enabled remote worker.';
+      return i18next.t('widgets.remoteWorkers.errors.noEnabledWorkers');
     }
   }
   return null;
 };
 
-/** Only the submitted graph is modified. The saved Canvas/workflow stays untouched. */
+/** Adds remote dispatch metadata without mutating the original graph. */
 export const applyRemoteWorkersToGraph = (
   graph: QueueBackendGraph,
   galleryBoardId: string | null,
-  destination: QueueResultDestination
+  destination: QueueResultDestination,
+  settings?: Readonly<RemoteWorkersSettings>
 ): QueueBackendGraph => {
-  const settings = getRemoteWorkersSettings();
-  if (!settings.enabled || (destination !== 'gallery' && destination !== 'canvas')) {
+  if (!settings?.enabled || (destination !== 'gallery' && destination !== 'canvas')) {
     return graph;
   }
 
   const configuredUrls = getRemoteWorkerUrls(settings.workerUrls);
   // Availability is backend-owned; browser health is display-only.
-  const urls = configuredUrls.filter(isRemoteWorkerEnabled);
+  const urls = configuredUrls.filter((url) => !settings.disabledWorkerUrls.includes(url.toLowerCase()));
   if ((urls.length === 0 && settings.dispatchMode !== 'remote_only') || hasRemoteWorkerDispatchNode(graph)) {
     return graph;
   }
@@ -63,7 +72,9 @@ export const applyRemoteWorkersToGraph = (
     return graph;
   }
 
-  const names = urls.map((url) => getRemoteWorkerName(url, configuredUrls.indexOf(url)));
+  const names = urls.map(
+    (url) => settings.workerNames[url.toLowerCase()]?.trim() || `Remote ${configuredUrls.indexOf(url) + 1}`
+  );
   const [remoteUrl, ...additionalUrls] = urls;
 
   const kickoff = {
@@ -90,4 +101,22 @@ export const applyRemoteWorkersToGraph = (
     ...graph,
     nodes: { ...graph.nodes, [AUTOMATIC_REMOTE_WORKER_NODE_ID]: kickoff },
   };
+};
+
+/** Prepare only the execution snapshot, before it is persisted or submitted. */
+export const prepareRemoteWorkerSubmission = (
+  submission: QueueCompiledSubmission,
+  galleryBoardId: string | null,
+  destination: QueueResultDestination,
+  settings?: Readonly<RemoteWorkersSettings>
+): QueueCompiledSubmission => {
+  if (submission.kind === 'invalid') {
+    return submission;
+  }
+  const graph = applyRemoteWorkersToGraph(submission.graph, galleryBoardId, destination, settings);
+  const error = getRemoteWorkerSubmissionError(graph, destination, settings);
+  if (error) {
+    return { error, kind: 'invalid' };
+  }
+  return graph === submission.graph ? submission : { ...submission, graph };
 };

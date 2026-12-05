@@ -3141,12 +3141,12 @@
       "enabled": "Enabled",
       "disabled": "Disabled",
       "enable": "Enable distributed rendering",
-      "description": "Send new generations to Local, remote workers, or both. Worker logins are private to each InvokeAI user.",
+      "description": "Send new generations to local devices, remote workers, or both. Dispatch settings are captured at submission. Worker logins are private to each InvokeAI user.",
       "dispatch": {
         "title": "Dispatch",
         "distributed": "Distributed",
         "remoteOnly": "Remote Only",
-        "distributedDescription": "Local and enabled remotes share the real InvokeAI queue. Whichever worker is free takes the next job.",
+        "distributedDescription": "Available local generation workers are preferred. Enabled remote workers can process other eligible queue items concurrently.",
         "remoteOnlyDescription": "Only enabled remotes consume these queue items. Local does not render them."
       },
       "status": {
@@ -3191,7 +3191,7 @@
         "doneEditingAddresses": "Done editing addresses",
         "editorDescription": "One URL per line. Worker names can be changed in each worker's expanded settings.",
         "urlsLabel": "Remote worker URLs",
-        "statusHelp": "Paused means no availability checks while distributed rendering is off. When enabled: green = online, red = offline, orange = login required. These badges are display-only; the backend verifies reachability before a worker claims a job. The power icon excludes a worker from new jobs without stopping running ones. Offline workers remain configured and can rejoin pending work when they recover. Passwords are encrypted on the primary instance; protect its runtime directory and use HTTPS across untrusted networks."
+        "statusHelp": "Paused means no availability checks while distributed rendering is off. When enabled: green = online, red = offline, orange = login required. These badges are display-only; the backend verifies reachability before a worker claims a job. The power icon excludes a worker from future submissions; already queued items retain their worker selection. Offline workers can accept eligible queued work after reconnecting. Passwords are encrypted on the primary instance; protect its runtime directory and use HTTPS across untrusted networks."
       },
       "modelTransfer": {
         "title": "Model transfer",
@@ -3199,9 +3199,27 @@
         "keepCopies": "Keep copies on remote workers",
         "advanced": "Advanced model transfer settings",
         "hostLabel": "Primary host address for model transfers (optional)",
-        "hostPlaceholder": "Auto-detect primary host LAN IP"
+        "hostPlaceholder": "Auto-detect primary host LAN IP",
+        "notificationTitle": "Remote {{slot}} · {{name}}",
+        "preparingDirectory": "Preparing model directory and file checksums…",
+        "preparingFile": "Preparing single-file model transfer…",
+        "waiting": "Waiting for the remote model installer…",
+        "downloading": "Transferring {{percent}}% · {{bytes}} / {{total}}",
+        "downloadingUnknown": "Transferred {{bytes}}",
+        "installing": "Installing and registering model on remote worker…",
+        "verifying": "Verifying installed model hash…",
+        "completed": "Model transferred, installed and verified.",
+        "failedWithDetail": "Model transfer failed: {{error}}",
+        "failed": "Model transfer failed.",
+        "cancelled": "Model transfer cancelled for this queue item."
       },
-      "destinationHelp": "Results follow your selected destination: Gallery uses the board selected when you invoke; Canvas receives staging candidates you can accept."
+      "errors": {
+        "settingsLoadTitle": "Remote Workers settings could not be loaded",
+        "settingsLoadMessage": "Check the connection to the primary server and try invoking again.",
+        "reservedNodeId": "Remote Only cannot dispatch because the reserved remote worker node ID is already in use.",
+        "noEnabledWorkers": "Remote Only requires at least one enabled remote worker."
+      },
+      "destinationHelp": "Results follow the destination captured at submission: Gallery uses the selected or explicit workflow board; Canvas receives image staging candidates you can accept."
     },
     "generate": {
       "activeCount_one": "{{count}} active",

@@ -79,6 +79,20 @@ def test_distributed_claims_first_job_without_idle_local_gpu(monkeypatch):
     assert claimed[0] is items[1]
 
 
+def test_remote_claim_uses_worker_identity_from_submitted_job(monkeypatch):
+    services, lane_worker, queue, items = _priority_claim_environment(monkeypatch, ["Distributed"])
+    job_worker = worker_pool.WorkerSpec(url=lane_worker.url, name="Renamed worker", slot=2)
+    settings = SimpleNamespace(mode="Distributed", workers=(job_worker,))
+    monkeypatch.setattr(worker_pool, "_settings_for_queue_item", lambda _item: settings)
+
+    claimed = worker_pool._claim_for_worker(
+        services, queue_id="default", user_id="user", worker=lane_worker, excluded=set()
+    )
+
+    assert claimed == (items[1], settings, job_worker)
+    assert queue.transition_queue_item_if_status.call_args.kwargs["device"] == "remote:Renamed worker"
+
+
 def test_distributed_waits_if_all_pending_items_are_reserved_for_local(monkeypatch):
     services, worker, queue, _items = _priority_claim_environment(monkeypatch, ["Distributed", "Distributed"])
     assert (

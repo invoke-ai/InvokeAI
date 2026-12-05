@@ -102,7 +102,22 @@ _NEXT_WAITING_CHILD = (
     .limit(fixed_limit(1))
 )
 _COUNT = select(func.count()).where(_IN_QUEUE)
-# Root queue candidates for optional external execution. Never return workflow-call children.
+_UNSTARTED_WAITING_ROOT_IDS = select(_Q.item_id).where(
+    _Q.status == "waiting",
+    _Q.parent_item_id.is_(None),
+    _Q.workflow_call_id.is_(None),
+    _Q.started_at.is_(None),
+    _Q.device.is_(None),
+)
+_RECOVERABLE_ROOT_IDS = (
+    select(_Q.item_id)
+    .where(
+        _Q.parent_item_id.is_(None),
+        _Q.status.in_(("pending", "waiting")),
+    )
+    .order_by(_Q.item_id)
+)
+# Remote execution candidates exclude workflow-call children.
 _ROOT_IDS_BY_STATUS = (
     select(_Q.item_id)
     .where(
@@ -462,8 +477,7 @@ def _transition(stamp: Optional[str]) -> Update:
 
 @functools.cache
 def _guarded_transition(stamp: Optional[str]) -> Update:
-    # Reuse normal queue status stamping, but require the caller's expected source status.
-    # A concurrent local or remote claim, cancel or completion makes the update a no-op.
+    # Apply the transition only if the item still has an expected source status.
     return _transition(stamp).where(_Q.status.in_(bindparam("expected_statuses", expanding=True)))
 
 
@@ -826,27 +840,12 @@ class SessionQueueQueries(QueryModule):
     @read
     def unstarted_waiting_root_ids(self, conn: Connection) -> list[int]:
         """Waiting roots that have never been assigned to an execution lane."""
-        statement = select(_Q.item_id).where(
-            _Q.status == "waiting",
-            _Q.parent_item_id.is_(None),
-            _Q.workflow_call_id.is_(None),
-            _Q.started_at.is_(None),
-            _Q.device.is_(None),
-        )
-        return [int(item_id) for item_id in conn.execute(statement).scalars()]
+        return [int(item_id) for item_id in conn.execute(_UNSTARTED_WAITING_ROOT_IDS).scalars()]
 
     @read
     def recoverable_root_ids(self, conn: Connection) -> list[int]:
         """Root items eligible for execution after service startup."""
-        statement = (
-            select(_Q.item_id)
-            .where(
-                _Q.parent_item_id.is_(None),
-                _Q.status.in_(("pending", "waiting")),
-            )
-            .order_by(_Q.item_id)
-        )
-        return [int(item_id) for item_id in conn.execute(statement).scalars()]
+        return [int(item_id) for item_id in conn.execute(_RECOVERABLE_ROOT_IDS).scalars()]
 
     @read
     def root_ids_by_status(self, conn: Connection, queue_id: str, user_id: str, statuses: tuple[str, ...]) -> list[int]:

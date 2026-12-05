@@ -1,5 +1,5 @@
 import { accountLifecycle } from '@platform/state/accountLifecycle';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const transport = vi.hoisted(() => ({ apiFetchJson: vi.fn() }));
 vi.mock('@platform/transport/http', () => transport);
@@ -8,12 +8,14 @@ import {
   invalidateRemoteWorkerHealth,
   refreshRemoteWorkerHealth,
   remoteWorkersHealthStore,
+  watchRemoteWorkerHealth,
 } from './remoteWorkersHealth';
 import {
   DEFAULT_REMOTE_WORKERS_SETTINGS,
   getRemoteWorkerUrls,
   getRemoteWorkersSettings,
   isRemoteWorkerEnabled,
+  loadRemoteWorkersSettings,
   setRemoteWorkerEnabled,
   setRemoteWorkersSettings,
 } from './remoteWorkersStore';
@@ -22,15 +24,22 @@ const worker1 = 'http://192.168.1.101:9090';
 const worker2 = 'http://192.168.1.102:9090';
 
 describe('Remote worker health', () => {
-  beforeEach(() => {
-    accountLifecycle.activate('worker-health-test-user');
-    setRemoteWorkersSettings({
-      disabledWorkerUrls: [],
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    transport.apiFetchJson.mockReset();
+    transport.apiFetchJson.mockResolvedValue({
+      ...DEFAULT_REMOTE_WORKERS_SETTINGS,
       enabled: true,
       workerUrls: `${worker1}\n${worker2}`,
     });
-    remoteWorkersHealthStore.setSnapshot({ byUrl: {} });
-    transport.apiFetchJson.mockReset();
+    accountLifecycle.activate('worker-health-test-user');
+    await loadRemoteWorkersSettings();
+    transport.apiFetchJson.mockClear();
+  });
+
+  afterEach(() => {
+    accountLifecycle.invalidate();
+    vi.useRealTimers();
   });
 
   it('does not ping any worker while distributed rendering is disabled', async () => {
@@ -120,6 +129,59 @@ describe('Remote worker health', () => {
     await refreshRemoteWorkerHealth([worker1]);
 
     expect(remoteWorkersHealthStore.getSnapshot().byUrl[worker1]?.status).toBe('login_required');
+  });
+
+  it('polls only while watched and enabled, including after a worker is re-enabled', async () => {
+    transport.apiFetchJson.mockResolvedValue({ status: 'online' });
+    const statusRequests = () =>
+      transport.apiFetchJson.mock.calls.filter(([path]) => String(path).startsWith('/api/v1/remote_workers/status?'));
+    const release = watchRemoteWorkerHealth();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(statusRequests()).toHaveLength(2);
+      setRemoteWorkerEnabled(worker1, false);
+      expect(remoteWorkersHealthStore.getSnapshot().byUrl[worker1]).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(statusRequests()).toHaveLength(3);
+      setRemoteWorkersSettings({ enabled: false });
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(statusRequests()).toHaveLength(3);
+      expect(remoteWorkersHealthStore.getSnapshot().byUrl).toEqual({});
+      setRemoteWorkerEnabled(worker1, true);
+      setRemoteWorkersSettings({ enabled: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(statusRequests()).toHaveLength(5);
+    } finally {
+      release();
+    }
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(statusRequests()).toHaveLength(5);
+  });
+
+  it('discards a removed worker probe even if the URL is added again', async () => {
+    let finish!: (value: { status: string }) => void;
+    transport.apiFetchJson
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+      )
+      .mockResolvedValue({ status: 'offline' });
+    setRemoteWorkersSettings({ workerUrls: worker1 });
+    const release = watchRemoteWorkerHealth();
+    try {
+      setRemoteWorkersSettings({ workerUrls: '' });
+      expect(remoteWorkersHealthStore.getSnapshot().byUrl).toEqual({});
+      setRemoteWorkersSettings({ workerUrls: worker1 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(remoteWorkersHealthStore.getSnapshot().byUrl[worker1]?.status).toBe('offline');
+      finish({ status: 'online' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(remoteWorkersHealthStore.getSnapshot().byUrl[worker1]?.status).toBe('offline');
+    } finally {
+      release();
+    }
   });
 
   it('discards results from a previous account', async () => {

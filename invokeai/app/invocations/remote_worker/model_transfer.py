@@ -16,28 +16,24 @@ class ModelTransferError(RuntimeError):
     """Raised when a local model cannot be exposed safely to a remote worker."""
 
 
+def redact_transfer_error(message: str, transfer_url: str) -> str:
+    """Remove the transfer URL's secret path segment from an error message."""
+    token = urllib.parse.urlsplit(transfer_url).path.lstrip("/").split("/", 1)[0]
+    return message.replace(token, "[redacted]") if token else message
+
+
 @dataclass(frozen=True)
 class LocalModelFile:
     path: Path
-    key: str
     name: str
     hash: str
-    base: str
-    type: str
-
-
-def _enum_value(value: Any) -> str:
-    raw = getattr(value, "value", value)
-    return "" if raw is None else str(raw)
 
 
 def model_layout_signature(path: Path) -> tuple[str, str]:
-    """Return a cheap, cross-platform signature of a model's on-disk layout.
+    """Return the model kind and a directory layout signature independent of its absolute path.
 
-    InvokeAI's model hash intentionally hashes model weight contents but not their
-    relative paths or tokenizer/config files. For directories, this signature hashes
-    the sorted relative path of every regular file so two installs with identical
-    weights but incompatible directory layouts do not compare as equivalent.
+    The directory signature hashes sorted relative file paths, not file contents.
+    It supplements the model hash by detecting differences in file layout.
     """
     if path.is_file():
         return "file", ""
@@ -88,11 +84,8 @@ def resolve_local_model_file(services: Any, identifier: dict[str, Any]) -> Local
 
     return LocalModelFile(
         path=model_path,
-        key=key,
         name=str(getattr(config, "name", None) or identifier.get("name") or model_path.stem),
         hash=model_hash,
-        base=_enum_value(getattr(config, "base", None) or identifier.get("base")),
-        type=_enum_value(getattr(config, "type", None) or identifier.get("type")),
     )
 
 
@@ -154,7 +147,7 @@ def _route_local_ip(remote_url: str) -> str:
 
     if not local_ip or local_ip.startswith("127.") or local_ip == "0.0.0.0":
         raise ModelTransferError(
-            f"Automatic LAN address detection returned '{local_ip}'. Set Model Transfer Host manually on the node."
+            f"Automatic LAN address detection returned '{local_ip}'. Set Model Transfer Host manually in Remote Workers."
         )
     return local_ip
 
@@ -208,7 +201,7 @@ class TemporaryModelServer:
                     return None
                 return start, min(end, size - 1)
 
-            def _send_headers(self, *, body: bool) -> tuple[int, int] | None:
+            def _send_headers(self) -> tuple[int, int] | None:
                 if not self._match():
                     self.send_error(404)
                     return None
@@ -235,10 +228,10 @@ class TemporaryModelServer:
                 return start, end
 
             def do_HEAD(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
-                self._send_headers(body=False)
+                self._send_headers()
 
             def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
-                selected = self._send_headers(body=True)
+                selected = self._send_headers()
                 if selected is None:
                     return
                 start, end = selected
@@ -255,6 +248,10 @@ class TemporaryModelServer:
                             break
                         remaining -= len(chunk)
 
+        host = self.advertise_host or _route_local_ip(self.remote_url)
+        if "://" in host:
+            host = urllib.parse.urlsplit(host).hostname or host
+        host = host.strip("[]")
         server = ThreadingHTTPServer(("0.0.0.0", 0), Handler)
         server.daemon_threads = True
         self._server = server
@@ -265,10 +262,6 @@ class TemporaryModelServer:
         )
         self._thread.start()
 
-        host = self.advertise_host or _route_local_ip(self.remote_url)
-        if "://" in host:
-            host = urllib.parse.urlsplit(host).hostname or host
-        host = host.strip("[]")
         self.url = f"http://{host}:{server.server_port}{self._request_path}"
         return self
 

@@ -21,13 +21,26 @@ def test_extract_video_names_from_native_and_list_results():
         }
     }
     assert RemoteInvokeClient.extract_video_names(item) == ["one.mp4", "two.mp4"]
-    assert RemoteInvokeClient.extract_image_names(item, allow_empty=True) == ["unrelated.png"]
+    assert RemoteInvokeClient.extract_image_names(item) == ["unrelated.png"]
     assert (
         RemoteInvokeClient.extract_image_names(
-            {"session": {"results": {"video": {"video": {"video_name": "one.mp4"}}}}}, allow_empty=True
+            {"session": {"results": {"video": {"video": {"video_name": "one.mp4"}}}}}
         )
         == []
     )
+
+
+def test_extract_image_names_includes_intermediate_and_list_outputs():
+    item = {
+        "session": {
+            "graph": {"nodes": {"draft": {"is_intermediate": True}}},
+            "results": {
+                "draft": {"image": {"image_name": "draft.png"}},
+                "final": {"images": [{"image_name": "final.png"}, {"image_name": "draft.png"}]},
+            },
+        }
+    }
+    assert RemoteInvokeClient.extract_image_names(item) == ["draft.png", "final.png"]
 
 
 def test_gallery_filter_only_non_intermediate_videos():
@@ -47,6 +60,7 @@ def environment(tmp_path, monkeypatch):
 
     services = SimpleNamespace(
         configuration=SimpleNamespace(multiuser=False, outputs_path=tmp_path),
+        session_queue=SimpleNamespace(get_queue_item=Mock(return_value=SimpleNamespace(status="in_progress"))),
         videos=SimpleNamespace(create=Mock(side_effect=create_video)),
         images=SimpleNamespace(create=Mock()),
         logger=SimpleNamespace(info=Mock(), warning=Mock()),
@@ -59,7 +73,9 @@ def environment(tmp_path, monkeypatch):
     client.download_video.return_value = b"mp4 fixture bytes"
     client.get_image_metadata.return_value = None
     client.get_video_metadata.return_value = None
-    queue_item = SimpleNamespace(user_id="owner", workflow=None, session=None, session_id="session")
+    queue_item = SimpleNamespace(
+        item_id=321, user_id="owner", project_id="project-1", workflow=None, session=None, session_id="session"
+    )
     invocation = SimpleNamespace(id="node")
     return services, client, queue_item, invocation, saved, tmp_path
 
@@ -99,16 +115,12 @@ def test_video_only_import_uses_configured_outputs_and_native_service(environmen
     assert args["source_path"].parent == output_path / "videos"
     assert args["width"] == 640 and args["duration"] == 1.5 and args["fps"] == 24
     assert args["board_id"] == "board-1" and args["user_id"] == "owner"
+    assert args["project_id"] == "project-1"
     assert args["is_intermediate"] is False
     assert list((output_path / "videos").glob(".irw_remote_*")) == []
-    client.delete_video.assert_called_once_with("remote.mp4")
-    services.images.create.assert_not_called()
-
-
-def test_keep_copies_preserves_remote_video(environment):
-    _services, client, *_rest = environment
-    import_video(environment, keep=True)
+    # Import alone must not delete the worker output before queue settlement.
     client.delete_video.assert_not_called()
+    services.images.create.assert_not_called()
 
 
 def test_mixed_image_video_import_retains_image_behavior(environment):
@@ -122,8 +134,9 @@ def test_mixed_image_video_import_retains_image_behavior(environment):
         "primary.mp4",
     ]
     services.images.create.assert_called_once()
-    client.delete_image.assert_called_once_with("remote.png")
-    client.delete_video.assert_called_once_with("remote.mp4")
+    assert services.images.create.call_args.kwargs["project_id"] == "project-1"
+    client.delete_image.assert_not_called()
+    client.delete_video.assert_not_called()
 
 
 def test_upload_input_video_streams_multipart_and_returns_remote_name(tmp_path):
@@ -188,6 +201,22 @@ def test_video_client_uses_existing_authenticated_transport():
     client._request_json.assert_called_with("GET", "/api/v1/videos/i/a%20b.mp4")
     client.delete_video("a b.mp4")
     client._request_json.assert_called_with("DELETE", "/api/v1/videos/i/a%20b.mp4")
+
+
+def test_cancel_during_video_download_preserves_remote_output(environment):
+    services, client, *_ = environment
+
+    def download(*_args):
+        services.session_queue.get_queue_item.return_value.status = "canceled"
+        return b"mp4 fixture bytes"
+
+    client.download_video.side_effect = download
+
+    with pytest.raises(worker_pool._RemoteImportCanceled):
+        import_video(environment)
+
+    services.videos.create.assert_not_called()
+    client.delete_video.assert_not_called()
 
 
 def test_failed_import_keeps_remote_video_and_cleans_staging(environment):

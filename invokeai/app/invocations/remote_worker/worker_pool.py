@@ -10,11 +10,14 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from invokeai.app.invocations.primitives import ImageOutput, VideoOutput
+from invokeai.app.invocations.remote_worker.early_dispatch import (
+    AUTOMATIC_REMOTE_WORKER_NODE_ID as _AUTOMATIC_NODE_ID,
+)
+from invokeai.app.invocations.remote_worker.early_dispatch import (
+    AUTOMATIC_REMOTE_WORKER_NODE_TYPE as _AUTOMATIC_NODE_TYPE,
+)
 from invokeai.app.invocations.remote_worker.remote_client import RemoteInvokeError
 from invokeai.app.services.shared.invocation_context import InvocationContextData, build_invocation_context
-
-_AUTOMATIC_NODE_ID = "__irw_remote_worker_dispatch__"
-_AUTOMATIC_NODE_TYPE = "irw_builtin_remote_worker_dispatch"
 
 # A local worker that looks idle but cannot claim must not strand remote work.
 _LOCAL_PREFERENCE_GRACE_SECONDS = 1.0
@@ -189,17 +192,17 @@ def _settings_for_queue_item(queue_item: Any) -> PoolSettings | None:
     return _settings_from_helper(helper) if helper is not None else None
 
 
-def _worker_allowed(settings: PoolSettings, worker: WorkerSpec) -> bool:
-    return any(candidate.url.casefold() == worker.url.casefold() for candidate in settings.workers)
+def _matching_worker(settings: PoolSettings, worker: WorkerSpec) -> WorkerSpec | None:
+    return next(
+        (candidate for candidate in settings.workers if candidate.url.casefold() == worker.url.casefold()), None
+    )
 
 
 class _RemoteHostSlots:
-    """Shared URL-wide leases, including between different local user pools.
+    """Share remote capacity leases across all users of this primary server.
 
-    A changed remote GPU count must never replace a live lock or invalidate an
-    existing job's lease. Shrinking capacity simply prevents future claims until
-    enough active jobs finish. This limits jobs submitted by THIS primary server;
-    the remote's native queue still arbitrates its own local/direct jobs.
+    Reducing capacity leaves existing leases intact and delays new claims until
+    enough jobs finish. The remote queue still arbitrates its own submissions.
     """
 
     def __init__(self) -> None:
@@ -243,14 +246,13 @@ def _slot_lock(worker: WorkerSpec) -> _RemoteHostSlots:
 def _configured_remote_capacity(worker: WorkerSpec, user_id: str) -> int:
     """Ask the authenticated remote for its configured generation workers.
 
-    Older remotes, incompatible endpoints and transient probe failures remain
-    usable, conservatively with one outstanding item per remote URL.
+    A failed capacity probe falls back to one outstanding item per remote URL.
     """
     from invokeai.app.invocations.remote_worker.remote_nodes import _remote_client
 
     try:
         client = _remote_client(worker.url, user_id)
-        # Do not hold pool startup for the normal 30-second render API timeout.
+        # Use a short capacity probe to avoid delaying pool startup.
         client.request_timeout_seconds = 2.5
         return max(1, min(_MAX_REMOTE_LANES, client.get_generation_worker_capacity()))
     except Exception:
@@ -313,8 +315,13 @@ def _queue_item_ids(
 
 
 def _status(services: Any, item_id: int) -> str:
+    from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
+
     try:
         return str(services.session_queue.get_queue_item(item_id).status or "").lower()
+    except SessionQueueItemNotFoundError:
+        # Deleted local items no longer need remote execution.
+        return "canceled"
     except Exception:
         return ""
 
@@ -329,8 +336,7 @@ def _park_remote_only_items(services: Any, queue_id: str, user_id: str) -> None:
         settings = _settings_for_queue_item(item)
         if settings is None or settings.mode != "Remote Only":
             continue
-        # This loses cleanly to local dequeue or cancellation instead of racing
-        # under a removed process-local lock.
+        # Park only items that are still pending.
         queue.transition_queue_item_if_status(item_id, "waiting", ("pending",), queue_item=item)
 
 
@@ -342,7 +348,7 @@ def _claim_for_worker(
     worker: WorkerSpec,
     excluded: set[int],
     local_reservation: int = 0,
-) -> tuple[Any, PoolSettings] | None:
+) -> tuple[Any, PoolSettings, WorkerSpec] | None:
     if _queue_is_paused(services):
         return None
     queue = services.session_queue
@@ -355,7 +361,10 @@ def _claim_for_worker(
         except Exception:
             continue
         settings = _settings_for_queue_item(candidate)
-        if settings is None or not _worker_allowed(settings, worker):
+        if settings is None:
+            continue
+        job_worker = _matching_worker(settings, worker)
+        if job_worker is None:
             continue
         if settings.mode == "Distributed" and candidate.status != "pending":
             continue
@@ -371,17 +380,16 @@ def _claim_for_worker(
         if _queue_is_paused(services):
             return None
 
-        # The conditional UPDATE is atomic across threads/processes/database
-        # backends; at most one local or remote execution lane wins.
+        # Only one execution lane can claim this pending or waiting item.
         claimed = queue.transition_queue_item_if_status(
             item_id,
             "in_progress",
             (candidate.status,),
-            device=f"remote:{worker.name}",
+            device=f"remote:{job_worker.name}",
             queue_item=candidate,
         )
         if claimed is not None:
-            return claimed, settings
+            return claimed, settings, job_worker
     return None
 
 
@@ -406,7 +414,7 @@ def _has_eligible_item(
         except Exception:
             continue
         settings = _settings_for_queue_item(item)
-        if settings is not None and _worker_allowed(settings, worker):
+        if settings is not None and _matching_worker(settings, worker) is not None:
             return True
     return False
 
@@ -499,22 +507,15 @@ def _emit_result(
     synthetic = invocation.model_copy(update={"id": synthetic_id})
     source_id = str(source_id or invocation.id)
 
-    # Persist remote results under the REAL source node id. Do not add the
-    # synthetic event id to prepared_source_mapping: GraphExecutionState requires
-    # every key in that mapping to exist in execution_graph.
-    #
-    # If the same source produces more than one imported output, keep the prior
-    # value under an unmapped synthetic result key and leave the newest/final
-    # output at source_id. Unfiltered history still retains both, while consumers
-    # filtering for canvas_output/video_output naturally get the final result.
+    # Keep the latest output at its source ID for destination-filtered history.
+    # Preserve earlier outputs under synthetic result keys without adding them to
+    # prepared_source_mapping, whose keys must exist in execution_graph.
     previous = queue_item.session.results.get(source_id)
     if previous is not None:
         queue_item.session.results[synthetic_id] = previous
     queue_item.session.results[source_id] = output
 
-    # event_item is an ephemeral deep copy used only for live events. Mapping the
-    # synthetic event invocation here preserves live source routing without ever
-    # persisting a fake execution node.
+    # Map synthetic invocation IDs only on the event copy, not the persisted session.
     event_item.session.prepared_source_mapping[synthetic_id] = source_id
     event_item.session.results[synthetic_id] = output
 
@@ -528,14 +529,16 @@ def _persist_remote_results(
     worker: WorkerSpec,
     *,
     phase: str,
-) -> None:
+) -> bool:
     try:
         services.session_queue.save_queue_item_session(int(queue_item.item_id), queue_item.session)
     except Exception as exc:
         services.logger.warning(
-            f"Remote Workers [{worker.name}]: completed item {queue_item.item_id}, "
-            f"but could not persist imported result history {phase}: {exc}"
+            f"Remote Workers [{worker.name}]: could not persist imported result history "
+            f"for item {queue_item.item_id} ({phase}): {exc}"
         )
+        return False
+    return True
 
 
 def _capture_local_output_board(graph: dict[str, Any]) -> str | None:
@@ -638,6 +641,16 @@ def _cleanup_remote_inputs(
     )
 
 
+def _cancel_if_owner_revoked(services: Any, queue_item: Any) -> bool:
+    from invokeai.app.services.session_processor.session_processor_default import queue_owner_is_active
+
+    if queue_owner_is_active(services, queue_item):
+        return False
+    services.logger.warning(f"Remote Workers: canceling item {queue_item.item_id}; owner is not authorized to execute")
+    services.session_queue.cancel_queue_item(int(queue_item.item_id))
+    return True
+
+
 def _dispatch_remote(
     services: Any,
     queue_item: Any,
@@ -647,7 +660,6 @@ def _dispatch_remote(
 ) -> tuple[Any, int, str, list[str], list[str]]:
     from invokeai.app.invocations.remote_worker.model_transfer import resolve_local_model_file
     from invokeai.app.invocations.remote_worker.remote_nodes import (
-        RemoteModelTransferCancelled,
         _graph_media_references,
         _remote_client,
         _remote_model_matches_local,
@@ -687,14 +699,11 @@ def _dispatch_remote(
             local_models[local_key] = model
         return _remote_model_matches_local(client, model, candidate)
 
-    try:
-        client.remap_model_identifiers(
-            graph,
-            missing_model_handler=missing_handler,
-            model_match_validator=model_match_validator,
-        )
-    except RemoteModelTransferCancelled:
-        raise
+    client.remap_model_identifiers(
+        graph,
+        missing_model_handler=missing_handler,
+        model_match_validator=model_match_validator,
+    )
 
     media_refs = _graph_media_references(graph)
     image_names = [ref[6:] for ref in media_refs if ref.startswith("image:")]
@@ -723,6 +732,8 @@ def _dispatch_remote(
                 uploaded_names=uploaded_video_names,
             )
 
+        if _cancel_if_owner_revoked(services, queue_item):
+            raise RemoteInvokeError("Remote dispatch canceled before enqueue")
         if _remote_shutdown_requested(services) or _status(services, int(queue_item.item_id)) in {
             "canceled",
             "cancelled",
@@ -803,6 +814,15 @@ def _remote_media_source_ids(completed_item: dict[str, Any]) -> tuple[dict[str, 
     return image_sources, video_sources
 
 
+class _RemoteImportCanceled(Exception):
+    pass
+
+
+def _check_import_canceled(services: Any, queue_item: Any) -> None:
+    if _status(services, int(queue_item.item_id)) in {"canceled", "cancelled"}:
+        raise _RemoteImportCanceled
+
+
 def _import_completed(
     services: Any,
     queue_item: Any,
@@ -812,18 +832,11 @@ def _import_completed(
     completed_item: dict[str, Any],
     board_id: str,
 ) -> tuple[list[Any], list[Any]]:
-    from invokeai.app.invocations.remote_worker.remote_media import (
-        cleanup_remote_media,
-        save_local_image,
-        save_local_video,
-    )
+    from invokeai.app.invocations.remote_worker.remote_media import save_local_image, save_local_video
 
+    _check_import_canceled(services, queue_item)
     image_source_ids, video_source_ids = _remote_media_source_ids(completed_item)
-    all_images = client.extract_image_names(
-        completed_item,
-        non_intermediate_only=False,
-        allow_empty=True,
-    )
+    all_images = client.extract_image_names(completed_item)
     all_videos = client.extract_video_names(completed_item)
     images = client.filter_gallery_image_names(all_images)
     videos = client.filter_gallery_video_names(all_videos)
@@ -841,8 +854,10 @@ def _import_completed(
     video_dtos: list[Any] = []
 
     for remote_name in images:
+        _check_import_canceled(services, queue_item)
         image_metadata = client.get_image_metadata(remote_name)
         image = client.download_image(remote_name)
+        _check_import_canceled(services, queue_item)
         image_dtos.append(
             save_local_image(
                 services=services,
@@ -857,8 +872,10 @@ def _import_completed(
         )
 
     for remote_name in videos:
+        _check_import_canceled(services, queue_item)
         video_metadata = client.get_video_metadata(remote_name)
         video_bytes = client.download_video(remote_name)
+        _check_import_canceled(services, queue_item)
         video_dtos.append(
             save_local_video(
                 services=services,
@@ -872,16 +889,65 @@ def _import_completed(
             )
         )
 
-    if not settings.keep_remote_copies:
-        cleanup_remote_media(
-            client=client,
-            image_names=all_images,
-            video_names=all_videos,
-            services=services,
-            reason="local import succeeded",
-        )
-
+    _check_import_canceled(services, queue_item)
     return image_dtos, video_dtos
+
+
+def _cleanup_completed_remote_media(
+    services: Any, settings: PoolSettings, client: Any, completed_item: dict[str, Any]
+) -> None:
+    """Delete only media attributed to the completed worker session."""
+    if settings.keep_remote_copies:
+        return
+    session_id = completed_item.get("session_id")
+    if not isinstance(session_id, str) or not session_id.strip():
+        return
+
+    from invokeai.app.invocations.remote_worker.remote_media import cleanup_remote_media
+
+    def owned_names(names: list[str], get_dto: Any) -> list[str]:
+        owned: list[str] = []
+        for name in names:
+            try:
+                dto = get_dto(name)
+            except Exception as exc:
+                services.logger.warning(f"Remote Workers: could not verify media session for {name}: {exc}")
+                continue
+            if isinstance(dto, dict) and dto.get("session_id") == session_id:
+                owned.append(name)
+        return owned
+
+    cleanup_remote_media(
+        client=client,
+        image_names=owned_names(client.extract_image_names(completed_item), client.get_image_dto),
+        video_names=owned_names(client.extract_video_names(completed_item), client.get_video_dto),
+        services=services,
+        reason="local completion confirmed",
+    )
+
+
+def _fail_imported_result_settlement(services: Any, queue_item: Any, worker: WorkerSpec, message: str) -> str:
+    """Do not requeue an already imported result just because its settlement failed."""
+    item_id = int(queue_item.item_id)
+    status = _status(services, item_id)
+    if status != "in_progress":
+        return "canceled" if status == "cancelled" else status
+    try:
+        settled = services.session_queue.fail_queue_item(
+            item_id=item_id,
+            error_type="RemoteInvokeError",
+            error_message=message,
+            error_traceback="",
+        )
+    except Exception as exc:
+        # A failed database write must not send imported work back to another renderer.
+        services.logger.error(
+            f"Remote Workers [{worker.name}]: could not record result settlement failure for item {item_id}; "
+            f"remote output cleanup skipped: {exc}"
+        )
+        status = _status(services, item_id)
+        return "canceled" if status == "cancelled" else status
+    return str(settled.status)
 
 
 def _cancel_remote(
@@ -924,6 +990,9 @@ def _run_remote_job(
     settings: PoolSettings,
     worker: WorkerSpec,
 ) -> str:
+    if _cancel_if_owner_revoked(services, queue_item):
+        return "canceled"
+
     invocation = _helper_for_queue_item(queue_item)
     if invocation is None:
         raise RemoteInvokeError("Remote worker helper node was not found")
@@ -992,6 +1061,8 @@ def _run_remote_job(
 
         if remote_status == "completed":
             try:
+                if _cancel_if_owner_revoked(services, queue_item):
+                    return "canceled"
                 image_dtos, video_dtos = _import_completed(
                     services,
                     queue_item,
@@ -1001,6 +1072,8 @@ def _run_remote_job(
                     item,
                     board_id,
                 )
+            except _RemoteImportCanceled:
+                return "canceled"
             finally:
                 _cleanup_remote_inputs(
                     client,
@@ -1011,7 +1084,12 @@ def _run_remote_job(
                     reason="remote job completed",
                 )
 
+            if _status(services, int(queue_item.item_id)) in {"canceled", "cancelled"}:
+                return "canceled"
+
             for dto in image_dtos:
+                if _status(services, int(queue_item.item_id)) in {"canceled", "cancelled"}:
+                    return "canceled"
                 _emit_result(
                     services,
                     queue_item,
@@ -1021,6 +1099,8 @@ def _run_remote_job(
                     output=ImageOutput.build(dto),
                 )
             for dto in video_dtos:
+                if _status(services, int(queue_item.item_id)) in {"canceled", "cancelled"}:
+                    return "canceled"
                 _emit_result(
                     services,
                     queue_item,
@@ -1030,32 +1110,68 @@ def _run_remote_job(
                     output=VideoOutput.build(dto),
                 )
 
-            _emit_progress(
-                services,
-                event_item,
-                invocation,
-                worker,
-                message="Complete",
-                percentage=1.0,
-            )
+            item_id = int(queue_item.item_id)
+            local_status = _status(services, item_id)
+            if local_status != "in_progress":
+                return "canceled" if local_status == "cancelled" else local_status
 
-            try:
-                client.delete_queue_item(remote_item_id, "default")
-            except Exception as exc:
-                services.logger.warning(
-                    f"Remote Workers [{worker.name}]: imported result but could not delete "
-                    f"remote queue item {remote_item_id}: {exc}"
+            # Completion triggers a frontend history read; persist the results first.
+            persisted = _persist_remote_results(services, queue_item, worker, phase="initial write")
+            if not persisted and _status(services, item_id) == "in_progress":
+                persisted = _persist_remote_results(services, queue_item, worker, phase="retry")
+
+            local_status = _status(services, item_id)
+            if local_status != "in_progress":
+                return "canceled" if local_status == "cancelled" else local_status
+            if not persisted:
+                return _fail_imported_result_settlement(
+                    services,
+                    queue_item,
+                    worker,
+                    "Remote media was imported but its result history could not be saved. "
+                    "Remote output cleanup was skipped.",
                 )
 
-            if _status(services, int(queue_item.item_id)) == "in_progress":
-                # Persist before the terminal event: the frontend immediately fetches this
-                # queue row on completion and filters results by prepared_source_mapping.
-                _persist_remote_results(services, queue_item, worker, phase="before completion")
-                services.session_queue.complete_queue_item(int(queue_item.item_id))
-                # Keep the previous post-completion write as a best-effort safeguard.
-                _persist_remote_results(services, queue_item, worker, phase="after completion")
+            try:
+                _emit_progress(
+                    services,
+                    event_item,
+                    invocation,
+                    worker,
+                    message="Complete",
+                    percentage=1.0,
+                )
+            except Exception as exc:
+                services.logger.warning(
+                    f"Remote Workers [{worker.name}]: could not publish completion progress for item {item_id}: {exc}"
+                )
+            try:
+                settled = services.session_queue.complete_queue_item(item_id)
+            except Exception as exc:
+                services.logger.warning(
+                    f"Remote Workers [{worker.name}]: could not confirm local completion for item {item_id}: {exc}"
+                )
+                return _fail_imported_result_settlement(
+                    services,
+                    queue_item,
+                    worker,
+                    "Remote media was imported but local completion could not be confirmed. "
+                    "Remote output cleanup was skipped.",
+                )
 
-            return "completed"
+            if settled.status == "completed":
+                try:
+                    _cleanup_completed_remote_media(services, settings, client, item)
+                except Exception as exc:
+                    services.logger.warning(f"Remote Workers [{worker.name}]: result cleanup failed: {exc}")
+                try:
+                    client.delete_queue_item(remote_item_id, "default")
+                except Exception as exc:
+                    services.logger.warning(
+                        f"Remote Workers [{worker.name}]: imported result but could not delete "
+                        f"remote queue item {remote_item_id}: {exc}"
+                    )
+            return str(settled.status)
 
         if remote_status in {"failed", "canceled", "cancelled"}:
             _cleanup_remote_inputs(
@@ -1273,13 +1389,13 @@ class _RemoteWorkerPool:
                     continue
 
                 local_preference_first_seen = None
-                queue_item, settings = claimed
+                queue_item, settings, job_worker = claimed
                 try:
                     outcome = _run_remote_job(
                         self.services,
                         queue_item,
                         settings,
-                        worker,
+                        job_worker,
                     )
                 except Exception as exc:
                     excluded.add(int(queue_item.item_id))
@@ -1287,7 +1403,7 @@ class _RemoteWorkerPool:
                         self.services,
                         int(queue_item.item_id),
                         settings,
-                        f"{worker.name} could not complete it ({exc})",
+                        f"{job_worker.name} could not complete it ({exc})",
                     )
                     # Leave the failed item available to other workers or Local
                     # fallback, but continue processing this lane's remaining work.
@@ -1349,6 +1465,18 @@ def schedule_remote_worker_pools(item_ids: list[int], services: Any) -> None:
         ).start()
     except Exception as exc:
         services.logger.warning(f"Remote Workers: could not start pool scheduler: {exc}")
+
+
+def active_remote_item_ids(services: Any, user_id: str) -> set[int]:
+    """Snapshot the owner's active remote items for this queue service."""
+    with _POOL_LOCK:
+        pools = [pool for key, pool in _POOLS.items() if key[0] == id(services.session_queue) and key[2] == user_id]
+
+    item_ids: set[int] = set()
+    for pool in pools:
+        with pool._claim_guard:
+            item_ids.update(pool._active_item_ids)
+    return item_ids
 
 
 def stop_remote_worker_pools(services: Any) -> None:

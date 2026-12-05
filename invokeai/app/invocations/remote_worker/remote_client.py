@@ -39,6 +39,34 @@ class RemoteConfig:
         return cls(base_url=url, user_id=user_id)
 
 
+def _http_origin(url: str) -> tuple[str, str | None, int | None]:
+    parsed = urllib.parse.urlsplit(url)
+    port = parsed.port
+    if port is None:
+        port = {"http": 80, "https": 443}.get(parsed.scheme)
+    return parsed.scheme, parsed.hostname, port
+
+
+class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Keep authenticated requests within the configured worker's origin.
+        try:
+            target = urllib.parse.urlsplit(newurl)
+            same_origin = (
+                target.username is None
+                and target.password is None
+                and _http_origin(req.full_url) == _http_origin(newurl)
+            )
+        except ValueError:
+            same_origin = False
+        if not same_origin:
+            fp.close()
+            raise RemoteInvokeError(
+                "Remote InvokeAI redirected to a different or invalid origin; configure the final worker URL."
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class RemoteInvokeClient:
     def __init__(self, config: RemoteConfig, request_timeout_seconds: float = 30.0):
         self.config = config
@@ -47,6 +75,7 @@ class RemoteInvokeClient:
         self._multiuser = False
         self._token = ""
         self._credentials: RemoteCredentials | None = None
+        self._opener = urllib.request.build_opener(_SameOriginRedirectHandler())
 
     def _load_credentials(self) -> RemoteCredentials:
         if self._credentials is not None:
@@ -101,7 +130,7 @@ class RemoteInvokeClient:
             method=method,
         )
         try:
-            with urllib.request.urlopen(
+            with self._opener.open(
                 request,
                 timeout=self.request_timeout_seconds,
             ) as response:
@@ -153,14 +182,11 @@ class RemoteInvokeClient:
                 self._login()
             return
 
-        # InvokeAI v7 always exposes /api/v1/auth/status. The response explicitly
-        # tells us whether multi-user mode is enabled; endpoint existence alone is
-        # not a valid signal.
+        # Determine authentication mode from the status response, not endpoint availability.
         try:
             raw = self._request_raw("GET", "/api/v1/auth/status", include_auth=False)
         except urllib.error.HTTPError as exc:
-            # Keep a compatibility fallback for unusual v7 builds/proxies that do not
-            # expose the status endpoint: treat a missing endpoint as single-user.
+            # A missing status endpoint is treated as single-user mode.
             if exc.code in (404, 405):
                 self._multiuser = False
                 self._auth_checked = True
@@ -183,11 +209,11 @@ class RemoteInvokeClient:
             raise RemoteInvokeError("Remote InvokeAI auth status did not include the v7 'multiuser_enabled' field")
 
         self._multiuser = bool(status.get("multiuser_enabled"))
-        self._auth_checked = True
         if self._multiuser and bool(status.get("setup_required")):
             raise RemoteInvokeError(
                 f"Remote InvokeAI at {self.config.base_url} has multi-user mode enabled but initial admin setup is still required"
             )
+        self._auth_checked = True
         if self._multiuser and not self._token:
             self._login()
 
@@ -492,7 +518,7 @@ class RemoteInvokeClient:
         return self._request_json("GET", f"/api/v1/queue/{urllib.parse.quote(queue_id)}/i/{int(item_id)}")
 
     def get_generation_worker_capacity(self) -> int:
-        """Get a remote's native parallel-worker count, or one for older builds."""
+        """Return remote generation capacity, or one if the capacity endpoint is unavailable (404/405)."""
         try:
             payload = self._request_json("GET", "/api/v1/remote_workers/capacity")
         except RemoteInvokeError as exc:
@@ -513,7 +539,7 @@ class RemoteInvokeClient:
         return data
 
     def list_progress_previews(self, queue_id: str = "default") -> list[dict[str, Any]]:
-        """Return InvokeAI v7's retained live progress previews for this authenticated user."""
+        """Return retained progress previews for the authenticated user."""
         data = self._request_json_value("GET", f"/api/v1/queue/{urllib.parse.quote(queue_id)}/previews")
         if not isinstance(data, list):
             raise RemoteInvokeError("Remote progress previews endpoint did not return a JSON list")
@@ -559,80 +585,36 @@ class RemoteInvokeClient:
         return int(item_ids[0])
 
     @staticmethod
-    def extract_image_names(
-        item: dict[str, Any],
-        non_intermediate_only: bool = True,
-        allowed_result_node_ids: set[str] | list[str] | tuple[str, ...] | None = None,
-        allow_empty: bool = False,
-    ) -> list[str]:
-        """Return unique image names from completed session results.
-
-        If ``allowed_result_node_ids`` is provided, only results from those exact source
-        graph nodes are considered. Remote result filtering uses this to respect InvokeAI's
-        Save to Gallery setting (``is_intermediate == False``) instead of importing every
-        temporary image produced by a multi-stage workflow.
-
-        Without an explicit allow-list, intermediate image-producing nodes are skipped by
-        default. The legacy fallback to all image outputs is retained only in that mode.
-        """
+    def extract_image_names(item: dict[str, Any]) -> list[str]:
+        """Return unique image names, including intermediate outputs for cleanup."""
         session = item.get("session", {})
         results = session.get("results", {}) if isinstance(session, dict) else {}
         if not isinstance(results, dict):
             raise RemoteInvokeError("Remote queue item has no session.results object")
 
-        graph_nodes = {}
-        graph = session.get("graph") if isinstance(session, dict) else None
-        if isinstance(graph, dict) and isinstance(graph.get("nodes"), dict):
-            graph_nodes = graph["nodes"]
-
-        allowed_ids = None if allowed_result_node_ids is None else {str(x) for x in allowed_result_node_ids}
-
-        def collect(filter_intermediate: bool) -> list[str]:
-            image_names: list[str] = []
-            seen: set[str] = set()
-            for result_id, result in results.items():
-                if not isinstance(result, dict):
-                    continue
-                if allowed_ids is not None and str(result_id) not in allowed_ids:
-                    continue
-                if filter_intermediate and graph_nodes:
-                    graph_node = graph_nodes.get(str(result_id))
-                    if isinstance(graph_node, dict) and bool(graph_node.get("is_intermediate", False)):
-                        continue
-
-                candidates: list[str] = []
-                image = result.get("image")
-                if isinstance(image, dict) and image.get("image_name"):
-                    candidates.append(str(image["image_name"]))
-                images = result.get("images")
-                if isinstance(images, list):
-                    for entry in images:
-                        if isinstance(entry, dict) and entry.get("image_name"):
-                            candidates.append(str(entry["image_name"]))
-
-                for name in candidates:
-                    if name not in seen:
-                        seen.add(name)
-                        image_names.append(name)
-            return image_names
-
-        image_names = collect(non_intermediate_only)
-        # Do not fall back to temporary images when the caller supplied an explicit
-        # Save-to-Gallery allow-list. Importing extra intermediate images would violate
-        # the workflow's gallery settings.
-        if not image_names and non_intermediate_only and allowed_ids is None:
-            image_names = collect(False)
-        if not image_names and not allow_empty:
-            if allowed_ids is not None:
-                raise RemoteInvokeError(
-                    "Remote render completed but none of the Save-to-Gallery nodes produced an image output"
-                )
-            raise RemoteInvokeError("Remote render completed but no image output image_name was found")
+        image_names: list[str] = []
+        seen: set[str] = set()
+        for result in results.values():
+            if not isinstance(result, dict):
+                continue
+            candidates: list[str] = []
+            image = result.get("image")
+            if isinstance(image, dict) and image.get("image_name"):
+                candidates.append(str(image["image_name"]))
+            images = result.get("images")
+            if isinstance(images, list):
+                for entry in images:
+                    if isinstance(entry, dict) and entry.get("image_name"):
+                        candidates.append(str(entry["image_name"]))
+            for name in candidates:
+                if name not in seen:
+                    seen.add(name)
+                    image_names.append(name)
         return image_names
 
     @staticmethod
     def extract_video_names(item: dict[str, Any]) -> list[str]:
-        """Unique video outputs from completed InvokeAI v7 sessions (including video lists)."""
+        """Return unique video names from session results, including video lists."""
         session = item.get("session", {})
         results = session.get("results", {}) if isinstance(session, dict) else {}
         if not isinstance(results, dict):
@@ -672,7 +654,7 @@ class RemoteInvokeClient:
         return self._request_json("GET", f"/api/v1/videos/i/{encoded_name}")
 
     def filter_gallery_video_names(self, video_names: list[str]) -> list[str]:
-        """Use the remote's actual persisted Save-to-Gallery flag, as for images."""
+        """Select videos explicitly marked non-intermediate by the remote."""
         gallery_names: list[str] = []
         for video_name in video_names:
             if self.get_video_dto(video_name).get("is_intermediate") is False:
@@ -688,10 +670,9 @@ class RemoteInvokeClient:
         return self._request_json("DELETE", f"/api/v1/videos/i/{encoded_name}")
 
     def upload_input_image(self, image: Image.Image) -> str:
-        """Upload a local input as an InvokeAI-owned remote image and return its NEW name.
+        """Upload an intermediate input image and return its assigned remote name.
 
-        Intermediate+user category prevents source inputs appearing as finished Gallery
-        results. This uses the same authenticated client (including the 401 retry).
+        Intermediate inputs are excluded from finished Gallery results.
         """
         png = BytesIO()
         try:

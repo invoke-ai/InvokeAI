@@ -291,10 +291,9 @@ async def enqueue_batch(
     from invokeai.app.invocations.remote_worker.worker_pool import RemoteWorkerConfigurationError
 
     try:
-        result = await ApiDependencies.invoker.services.session_queue.enqueue_batch(
+        return await ApiDependencies.invoker.services.session_queue.enqueue_batch(
             queue_id=queue_id, batch=batch, prepend=prepend, user_id=current_user.user_id
         )
-        return result
     except RemoteWorkerConfigurationError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except EnqueueIdempotencyConflictError as e:

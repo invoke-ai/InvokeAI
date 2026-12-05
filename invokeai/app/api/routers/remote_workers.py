@@ -1,6 +1,6 @@
-"""Authenticated per-user remote-worker credential management.
+"""Remote Worker settings, credentials, availability and model transfer APIs.
 
-Only a saved/not-saved indicator and email are returned; no passwords or JWTs.
+Credential status responses expose only the saved indicator and email.
 """
 
 from __future__ import annotations
@@ -132,11 +132,7 @@ class RemoteWorkerCapacity(BaseModel):
 
 @remote_workers_router.get("/capacity", response_model=RemoteWorkerCapacity)
 def get_remote_worker_capacity(current_user: CurrentUserOrDefault) -> RemoteWorkerCapacity:
-    """Expose configured native generation-worker count, not GPU identifiers.
-
-    No media, user credentials or running queue items are exposed. A single
-    worker is the safe fallback for alternate session processor backends.
-    """
+    """Return configured generation capacity, defaulting to one if the processor lacks a capacity method."""
     processor = ApiDependencies.invoker.services.session_processor
     get_capacity = getattr(processor, "get_generation_worker_capacity", None)
     capacity = get_capacity() if callable(get_capacity) else 1

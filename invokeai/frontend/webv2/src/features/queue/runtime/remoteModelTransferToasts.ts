@@ -2,9 +2,12 @@ import type { InvocationProgressEvent } from '@features/queue/data/events';
 import type { SocketHub } from '@platform/transport/socketHub';
 import type { toaster as appToaster } from '@platform/ui/toaster';
 
+import {
+  isRemoteModelTransferMessage,
+  REMOTE_MODEL_TRANSFER_PREFIX,
+} from '@features/queue/data/remoteModelTransferMessage';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
-
-const PREFIX = '[[IRW_MODEL_TRANSFER]]';
+import i18next from 'i18next';
 
 type Phase =
   | 'preparing'
@@ -20,6 +23,7 @@ export type RemoteModelTransferToastPort = Pick<typeof appToaster, 'create' | 'd
 
 export interface RemoteModelTransferProgress {
   backendItemId: number;
+  transferAttemptId: string;
   remoteIndex: number;
   modelHash: string;
   name: string;
@@ -45,12 +49,12 @@ const PHASES = new Set<Phase>([
 
 /** Model-transfer events are emitted by the primary for the queue item's owner. */
 export const parseRemoteModelTransferProgress = (message: string): RemoteModelTransferProgress | null => {
-  if (!message.startsWith(PREFIX)) {
+  if (!isRemoteModelTransferMessage(message)) {
     return null;
   }
   let data: unknown;
   try {
-    data = JSON.parse(message.slice(PREFIX.length));
+    data = JSON.parse(message.slice(REMOTE_MODEL_TRANSFER_PREFIX.length));
   } catch {
     return null;
   }
@@ -61,6 +65,8 @@ export const parseRemoteModelTransferProgress = (message: string): RemoteModelTr
   if (
     !Number.isSafeInteger(value.backend_item_id) ||
     (value.backend_item_id as number) < 1 ||
+    typeof value.transfer_attempt_id !== 'string' ||
+    !/^[a-f0-9]{32}$/.test(value.transfer_attempt_id) ||
     !Number.isSafeInteger(value.remote_index) ||
     (value.remote_index as number) < 1 ||
     (value.remote_index as number) > 64 ||
@@ -83,6 +89,7 @@ export const parseRemoteModelTransferProgress = (message: string): RemoteModelTr
   }
   return {
     backendItemId: value.backend_item_id as number,
+    transferAttemptId: value.transfer_attempt_id,
     remoteIndex: value.remote_index as number,
     modelHash: value.model_hash as string,
     name: value.name as string,
@@ -105,45 +112,51 @@ const descriptionFor = (value: RemoteModelTransferProgress): string => {
   switch (value.phase) {
     case 'preparing':
       return value.directory
-        ? 'Preparing model directory and file checksums…'
-        : 'Preparing single-file model transfer…';
+        ? i18next.t('widgets.remoteWorkers.modelTransfer.preparingDirectory')
+        : i18next.t('widgets.remoteWorkers.modelTransfer.preparingFile');
     case 'waiting':
-      return 'Waiting for the remote model installer…';
-    case 'downloading': {
-      const progress =
-        value.totalBytes > 0 ? `${Math.min(100, Math.floor((value.bytes / value.totalBytes) * 100))}% · ` : '';
-      const size =
-        value.totalBytes > 0
-          ? `${readableBytes(value.bytes)} / ${readableBytes(value.totalBytes)}`
-          : `${readableBytes(value.bytes)} transferred`;
-      return `Transferring ${progress}${size}`;
-    }
+      return i18next.t('widgets.remoteWorkers.modelTransfer.waiting');
+    case 'downloading':
+      return value.totalBytes > 0
+        ? i18next.t('widgets.remoteWorkers.modelTransfer.downloading', {
+            percent: Math.min(100, Math.floor((value.bytes / value.totalBytes) * 100)),
+            bytes: readableBytes(value.bytes),
+            total: readableBytes(value.totalBytes),
+          })
+        : i18next.t('widgets.remoteWorkers.modelTransfer.downloadingUnknown', {
+            bytes: readableBytes(value.bytes),
+          });
     case 'installing':
-      return 'Installing and registering model on remote worker…';
+      return i18next.t('widgets.remoteWorkers.modelTransfer.installing');
     case 'verifying':
-      return 'Verifying installed model hash…';
+      return i18next.t('widgets.remoteWorkers.modelTransfer.verifying');
     case 'completed':
-      return 'Model transferred, installed and verified.';
+      return i18next.t('widgets.remoteWorkers.modelTransfer.completed');
     case 'failed':
-      return value.error ? `Model transfer failed: ${value.error.slice(0, 240)}` : 'Model transfer failed.';
+      return value.error
+        ? i18next.t('widgets.remoteWorkers.modelTransfer.failedWithDetail', { error: value.error.slice(0, 240) })
+        : i18next.t('widgets.remoteWorkers.modelTransfer.failed');
     case 'cancelled':
-      return 'Model transfer cancelled.';
+      return i18next.t('widgets.remoteWorkers.modelTransfer.cancelled');
   }
 };
 
-/** One updating toast per primary queue item, remote worker and model. */
+/** One updating toast per model transfer attempt. */
 export const createRemoteModelTransferToasts = (toaster: RemoteModelTransferToastPort) => {
   const active = new Set<string>();
   const terminal = new Set<string>();
 
   const receive = (value: RemoteModelTransferProgress): void => {
-    const id = `irw-model-transfer:${value.backendItemId}:${value.remoteIndex}:${value.modelHash}`;
+    const id = `irw-model-transfer:${value.backendItemId}:${value.remoteIndex}:${value.modelHash}:${value.transferAttemptId}`;
     if (terminal.has(id)) {
       return;
     }
 
     const isTerminal = value.phase === 'completed' || value.phase === 'failed' || value.phase === 'cancelled';
-    const title = `Remote ${value.remoteIndex} · ${value.name}`;
+    const title = i18next.t('widgets.remoteWorkers.modelTransfer.notificationTitle', {
+      slot: value.remoteIndex,
+      name: value.name,
+    });
     const description = descriptionFor(value);
     const type =
       value.phase === 'completed'
@@ -176,23 +189,27 @@ export const createRemoteModelTransferToasts = (toaster: RemoteModelTransferToas
     }
   };
 
-  const dispose = (): void => {
+  const dismissActive = (): void => {
     for (const id of active) {
       toaster.dismiss(id);
     }
+    active.clear();
+  };
+
+  const dispose = (): void => {
+    dismissActive();
     for (const id of terminal) {
       toaster.dismiss(id);
     }
-    active.clear();
     terminal.clear();
   };
 
-  return { receive, dispose };
+  return { receive, dismissActive, dispose };
 };
 
 /** One account-scoped listener on the existing authenticated socket, independent of queue runs. */
 export const subscribeRemoteModelTransferToasts = (
-  socket: Pick<SocketHub, 'on'>,
+  socket: Pick<SocketHub, 'on' | 'onConnectionChange'>,
   toaster: RemoteModelTransferToastPort
 ): (() => void) => {
   const owner = captureAccountScope();
@@ -218,6 +235,12 @@ export const subscribeRemoteModelTransferToasts = (
       sink.receive(transfer);
     }
   });
+  // A disconnected socket may miss the terminal event for an active transfer.
+  const detachConnection = socket.onConnectionChange((status) => {
+    if (!disposed && isAccountScopeCurrent(owner) && status !== 'connected') {
+      sink.dismissActive();
+    }
+  });
   const dispose = (): void => {
     if (disposed) {
       return;
@@ -225,6 +248,7 @@ export const subscribeRemoteModelTransferToasts = (
     disposed = true;
     owner.signal.removeEventListener('abort', dispose);
     detach();
+    detachConnection();
     sink.dispose();
   };
   owner.signal.addEventListener('abort', dispose, { once: true });

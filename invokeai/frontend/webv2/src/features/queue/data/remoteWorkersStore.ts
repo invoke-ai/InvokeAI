@@ -15,7 +15,7 @@ export interface RemoteWorkersSettings {
   workerUrls: string;
   /** Optional user-defined display names keyed by normalized worker URL. */
   workerNames: Record<string, string>;
-  /** Disabled by normalized URL so reordering workers never changes which worker is paused. */
+  /** Excluded from new submissions by normalized URL, independent of worker order. */
   disabledWorkerUrls: string[];
   autoTransferMissingModels: boolean;
   keepRemoteCopies: boolean;
@@ -89,7 +89,10 @@ export const remoteWorkersStore = createExternalStore<RemoteWorkersSettings>(mak
 
 let loadedEpoch: number | null = null;
 let pendingBeforeLoad: Partial<RemoteWorkersSettings> = {};
-let pendingSave: { owner: AccountScope; revision: number; settings: RemoteWorkersSettings } | undefined;
+type SettingsSave = { owner: AccountScope; revision: number; settings: RemoteWorkersSettings };
+let pendingSave: SettingsSave | undefined;
+let saveInFlight: SettingsSave | undefined;
+let loadPromise: Promise<void> | undefined;
 let saveTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
 let settingsRevision = 0;
 
@@ -101,6 +104,40 @@ const cancelPendingSave = (): void => {
   pendingSave = undefined;
 };
 
+// Serialize full-object writes so an older request cannot finish after a newer one in this account lifetime.
+const flushPendingSave = (): void => {
+  if (saveInFlight || saveTimer !== undefined || !pendingSave) {
+    return;
+  }
+  const pending = pendingSave;
+  pendingSave = undefined;
+  if (!isAccountScopeCurrent(pending.owner)) {
+    return;
+  }
+
+  saveInFlight = pending;
+  let failed = false;
+  void apiFetchJson<RemoteWorkersSettings>('/api/v1/remote_workers/settings', {
+    method: 'PUT',
+    body: JSON.stringify(pending.settings),
+    signal: pending.owner.signal,
+  })
+    .catch(() => {
+      failed = true;
+    })
+    .finally(() => {
+      if (saveInFlight !== pending || !isAccountScopeCurrent(pending.owner)) {
+        return;
+      }
+      saveInFlight = undefined;
+      if (failed && settingsRevision === pending.revision) {
+        void loadRemoteWorkersSettings();
+      } else {
+        flushPendingSave();
+      }
+    });
+};
+
 const scheduleSave = (settings: RemoteWorkersSettings): void => {
   const owner = captureAccountScope();
   if (!owner.accountId) {
@@ -108,67 +145,63 @@ const scheduleSave = (settings: RemoteWorkersSettings): void => {
   }
 
   settingsRevision += 1;
-  const revision = settingsRevision;
-  pendingSave = { owner, revision, settings };
+  pendingSave = { owner, revision: settingsRevision, settings };
   if (saveTimer !== undefined) {
     globalThis.clearTimeout(saveTimer);
   }
   saveTimer = globalThis.setTimeout(() => {
     saveTimer = undefined;
-    const pending = pendingSave;
-    pendingSave = undefined;
-    if (!pending || !isAccountScopeCurrent(pending.owner)) {
-      return;
-    }
-    void apiFetchJson<RemoteWorkersSettings>('/api/v1/remote_workers/settings', {
-      method: 'PUT',
-      body: JSON.stringify(pending.settings),
-      signal: pending.owner.signal,
-    }).catch(() => {
-      if (isAccountScopeCurrent(pending.owner) && settingsRevision === pending.revision) {
-        void loadRemoteWorkersSettings();
-      }
-    });
+    flushPendingSave();
   }, 250);
 };
 
-export const loadRemoteWorkersSettings = async (): Promise<void> => {
+export const loadRemoteWorkersSettings = (): Promise<void> => {
   const owner = captureAccountScope();
-  if (!owner.accountId) {
-    remoteWorkersStore.setSnapshot(makeDefaultSettings());
-    loadedEpoch = null;
-    return;
+  if (!owner.accountId || pendingSave || saveInFlight) {
+    return Promise.resolve();
+  }
+  if (loadPromise) {
+    return loadPromise;
   }
 
   const loadRevision = settingsRevision;
-  try {
-    const saved = await apiFetchJson<RemoteWorkersSettings>('/api/v1/remote_workers/settings', {
-      signal: owner.signal,
+  const request = apiFetchJson<RemoteWorkersSettings>('/api/v1/remote_workers/settings', {
+    signal: owner.signal,
+  })
+    .then((saved) => {
+      if (!isAccountScopeCurrent(owner) || loadRevision !== settingsRevision) {
+        return;
+      }
+      const pending = pendingBeforeLoad;
+      pendingBeforeLoad = {};
+      loadedEpoch = owner.epoch;
+      const next = { ...normalizeSettings(saved), ...pending };
+      remoteWorkersStore.setSnapshot(next);
+      if (Object.keys(pending).length > 0) {
+        scheduleSave(next);
+      }
+    })
+    .catch(() => {
+      // A failed read cannot establish the baseline for a full settings replacement.
+    })
+    .finally(() => {
+      if (loadPromise === request) {
+        loadPromise = undefined;
+      }
     });
-    if (!isAccountScopeCurrent(owner) || loadRevision !== settingsRevision) {
-      return;
-    }
-    const pending = pendingBeforeLoad;
-    pendingBeforeLoad = {};
-    loadedEpoch = owner.epoch;
-    const next = { ...normalizeSettings(saved), ...pending };
-    remoteWorkersStore.setSnapshot(next);
-    if (Object.keys(pending).length > 0) {
-      scheduleSave(next);
-    }
-  } catch {
-    if (!isAccountScopeCurrent(owner) || loadRevision !== settingsRevision) {
-      return;
-    }
-    const pending = pendingBeforeLoad;
-    pendingBeforeLoad = {};
-    loadedEpoch = owner.epoch;
-    const next = { ...makeDefaultSettings(), ...pending };
-    remoteWorkersStore.setSnapshot(next);
-    if (Object.keys(pending).length > 0) {
-      scheduleSave(next);
-    }
+  loadPromise = request;
+  return request;
+};
+
+/** Reuse the initial read; a settled request alone does not establish a settings baseline. */
+export const ensureRemoteWorkersSettings = (owner: AccountScope): true | Promise<boolean> => {
+  if (!owner.accountId || !isAccountScopeCurrent(owner)) {
+    return Promise.resolve(false);
   }
+  if (loadedEpoch === owner.epoch) {
+    return true;
+  }
+  return loadRemoteWorkersSettings().then(() => isAccountScopeCurrent(owner) && loadedEpoch === owner.epoch);
 };
 
 const resetForAccountChange = (): void => {
@@ -176,6 +209,8 @@ const resetForAccountChange = (): void => {
   loadedEpoch = null;
   pendingBeforeLoad = {};
   cancelPendingSave();
+  saveInFlight = undefined;
+  loadPromise = undefined;
   remoteWorkersStore.setSnapshot(makeDefaultSettings());
   if (captureAccountScope().accountId) {
     void loadRemoteWorkersSettings();
@@ -206,12 +241,13 @@ export const setRemoteWorkersSettings = (patch: Partial<RemoteWorkersSettings>):
 
   if (loadedEpoch !== owner.epoch) {
     pendingBeforeLoad = { ...pendingBeforeLoad, ...safePatch };
+    void loadRemoteWorkersSettings();
     return;
   }
   scheduleSave(next);
 };
 
-/** Worker selection is per account; changing a slot or worker address never changes which worker is paused. */
+/** Worker selection is per account and keyed by worker URL, not its position in the list. */
 export const isRemoteWorkerEnabled = (url: string): boolean =>
   !getRemoteWorkersSettings().disabledWorkerUrls.includes(url.toLowerCase());
 
@@ -226,11 +262,6 @@ export const setRemoteWorkerEnabled = (url: string, enabled: boolean): void => {
   });
 };
 
-export const getRemoteWorkerName = (url: string, index: number): string => {
-  const saved = getRemoteWorkersSettings().workerNames[url.toLowerCase()]?.trim();
-  return saved || `Remote ${index + 1}`;
-};
-
 export const setRemoteWorkerName = (url: string, name: string): void => {
   const key = url.toLowerCase();
   const names = { ...getRemoteWorkersSettings().workerNames };
@@ -243,7 +274,7 @@ export const setRemoteWorkerName = (url: string, name: string): void => {
   setRemoteWorkersSettings({ workerNames: names });
 };
 
-/** Whitespace/newlines/commas/semicolons separate remotes; order determines slot. */
+/** Parse worker URLs in configured order; whitespace, commas and semicolons separate entries. */
 export const getRemoteWorkerUrls = (raw: string): string[] => {
   const seen = new Set<string>();
   const urls: string[] = [];

@@ -1,5 +1,6 @@
 """Remote Worker pool cleanup for successful, failed and canceled worker jobs."""
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -7,6 +8,7 @@ import pytest
 
 from invokeai.app.invocations.remote_worker import remote_nodes, worker_pool
 from invokeai.app.invocations.remote_worker.remote_client import RemoteInvokeClient, RemoteInvokeError
+from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
 
 
 def test_delete_queue_item_uses_authenticated_transport_and_empty_response():
@@ -24,13 +26,21 @@ def pool_environment(monkeypatch):
 
     queue_item = SimpleNamespace(
         item_id=321,
+        user_id="user-1",
         session=SimpleNamespace(prepared_source_mapping={}, results={}),
     )
     invocation = SimpleNamespace(id="dispatch")
     persistence_order: list[str] = []
+
+    def complete(*_args, **_kwargs):
+        persistence_order.append("complete")
+        return SimpleNamespace(status="completed")
+
     services = SimpleNamespace(
+        configuration=SimpleNamespace(multiuser=False),
         session_queue=SimpleNamespace(
-            complete_queue_item=Mock(side_effect=lambda *_args, **_kwargs: persistence_order.append("complete")),
+            cancel_queue_item=Mock(),
+            complete_queue_item=Mock(side_effect=complete),
             fail_queue_item=Mock(),
             save_queue_item_session=Mock(side_effect=lambda *_args, **_kwargs: persistence_order.append("persist")),
         ),
@@ -62,7 +72,7 @@ def pool_environment(monkeypatch):
     monkeypatch.setattr(worker_pool, "_emit_result", lambda *_args, **_kwargs: None)
     importer = Mock(return_value=([], []))
     monkeypatch.setattr(worker_pool, "_import_completed", importer)
-    monkeypatch.setattr(worker_pool, "_status", lambda *_args, **_kwargs: local_status[0])
+    services.session_queue.get_queue_item = Mock(side_effect=lambda _item_id: SimpleNamespace(status=local_status[0]))
 
     def run():
         return worker_pool._run_remote_job(
@@ -115,28 +125,161 @@ def test_worker_lane_retries_unavailable_worker_while_eligible_work_remains(monk
     assert "will retry while eligible work remains" in services.logger.warning.call_args.args[0]
 
 
-def test_success_imports_then_deletes_exact_remote_queue_item(pool_environment):
+def test_success_imports_then_deletes_exact_remote_queue_item(pool_environment, monkeypatch):
     env = pool_environment
+    monkeypatch.setattr(
+        worker_pool, "_cleanup_completed_remote_media", lambda *_args: env.persistence_order.append("cleanup")
+    )
+    env.client.delete_queue_item.side_effect = lambda *_args: env.persistence_order.append("delete")
     assert env.run() == "completed"
     env.importer.assert_called_once()
     env.client.delete_queue_item.assert_called_once_with(42, "default")
     env.services.session_queue.complete_queue_item.assert_called_once_with(321)
-    assert env.services.session_queue.save_queue_item_session.call_count == 2
-    assert env.services.session_queue.save_queue_item_session.call_args_list[0].args == (321, env.queue_item.session)
-    assert env.services.session_queue.save_queue_item_session.call_args_list[1].args == (321, env.queue_item.session)
-    assert env.persistence_order == ["persist", "complete", "persist"]
+    env.services.session_queue.save_queue_item_session.assert_called_once_with(321, env.queue_item.session)
+    assert env.persistence_order == ["persist", "complete", "cleanup", "delete"]
 
 
-def test_result_history_persistence_failure_does_not_uncomplete_remote_item(pool_environment):
+def test_history_retry_precedes_completion(pool_environment):
     env = pool_environment
-    env.services.session_queue.save_queue_item_session.side_effect = RuntimeError("history write failed")
+
+    def persist(*_args):
+        env.persistence_order.append("persist")
+        if env.persistence_order == ["persist"]:
+            raise RuntimeError("history write failed")
+
+    env.services.session_queue.save_queue_item_session.side_effect = persist
 
     assert env.run() == "completed"
+    assert env.persistence_order == ["persist", "persist", "complete"]
 
-    env.services.session_queue.complete_queue_item.assert_called_once_with(321)
-    assert env.services.session_queue.save_queue_item_session.call_count == 2
+
+def test_result_history_persistence_failure_preserves_worker_results(pool_environment, monkeypatch):
+    env = pool_environment
+    queue = env.services.session_queue
+    queue.save_queue_item_session.side_effect = RuntimeError("history write failed")
+    queue.fail_queue_item.return_value = SimpleNamespace(status="failed")
+    progress = Mock()
+    cleanup = Mock()
+    monkeypatch.setattr(worker_pool, "_emit_progress", progress)
+    monkeypatch.setattr(worker_pool, "_cleanup_completed_remote_media", cleanup)
+
+    assert env.run() == "failed"
+
+    queue.complete_queue_item.assert_not_called()
+    assert queue.save_queue_item_session.call_count == 2
+    queue.fail_queue_item.assert_called_once()
+    assert queue.fail_queue_item.call_args.kwargs["item_id"] == 321
+    assert "result history" in queue.fail_queue_item.call_args.kwargs["error_message"]
+    progress.assert_not_called()
+    cleanup.assert_not_called()
+    env.client.delete_queue_item.assert_not_called()
     assert env.services.logger.warning.call_count == 2
     assert all("history write failed" in call.args[0] for call in env.services.logger.warning.call_args_list)
+
+
+def test_result_settlement_failure_leaves_unsettled_item_and_worker_results(pool_environment):
+    env = pool_environment
+    queue = env.services.session_queue
+    queue.save_queue_item_session.side_effect = RuntimeError("history write failed")
+    queue.fail_queue_item.side_effect = RuntimeError("database unavailable")
+
+    assert env.run() == "in_progress"
+    queue.complete_queue_item.assert_not_called()
+    queue.fail_queue_item.assert_called_once()
+    env.client.delete_queue_item.assert_not_called()
+    env.services.logger.error.assert_called_once()
+
+
+def test_completion_progress_failure_does_not_fail_imported_result(pool_environment, monkeypatch):
+    env = pool_environment
+    progress = Mock(side_effect=RuntimeError("progress unavailable"))
+    cleanup = Mock()
+    monkeypatch.setattr(worker_pool, "_emit_progress", progress)
+    monkeypatch.setattr(worker_pool, "_cleanup_completed_remote_media", cleanup)
+
+    assert env.run() == "completed"
+    env.services.session_queue.save_queue_item_session.assert_called_once()
+    env.services.session_queue.complete_queue_item.assert_called_once_with(321)
+    env.services.session_queue.fail_queue_item.assert_not_called()
+    progress.assert_called_once()
+    cleanup.assert_called_once()
+    env.client.delete_queue_item.assert_called_once_with(42, "default")
+
+
+def test_completion_write_failure_preserves_worker_results(pool_environment, monkeypatch):
+    env = pool_environment
+    queue = env.services.session_queue
+    queue.complete_queue_item.side_effect = RuntimeError("completion write failed")
+    queue.fail_queue_item.return_value = SimpleNamespace(status="failed")
+    cleanup = Mock()
+    monkeypatch.setattr(worker_pool, "_cleanup_completed_remote_media", cleanup)
+
+    assert env.run() == "failed"
+    queue.fail_queue_item.assert_called_once()
+    cleanup.assert_not_called()
+    env.client.delete_queue_item.assert_not_called()
+
+
+@pytest.mark.parametrize("media", ["image", "video"])
+def test_completed_media_cleanup_checks_session_provenance(pool_environment, media):
+    env = pool_environment
+    client = env.client
+    client.extract_image_names.return_value = []
+    client.extract_video_names.return_value = []
+    getattr(client, f"extract_{media}_names").return_value = ["owned", "old", "unknown", "unavailable"]
+    getattr(client, f"get_{media}_dto").side_effect = [
+        {"session_id": "worker-session"},
+        {"session_id": "other-session"},
+        {},
+        RuntimeError("lookup failed"),
+    ]
+
+    worker_pool._cleanup_completed_remote_media(env.services, env.settings, client, {"session_id": "worker-session"})
+
+    getattr(client, f"delete_{media}").assert_called_once_with("owned")
+    env.services.logger.warning.assert_called_once()
+
+
+@pytest.mark.parametrize(("keep", "session_id"), [(True, "worker-session"), (False, None), (False, "")])
+def test_completed_media_cleanup_skips_retained_or_unidentified_results(pool_environment, keep, session_id):
+    from dataclasses import replace
+
+    env = pool_environment
+    settings = replace(env.settings, keep_remote_copies=keep)
+    worker_pool._cleanup_completed_remote_media(env.services, settings, env.client, {"session_id": session_id})
+
+    env.client.get_image_dto.assert_not_called()
+    env.client.get_video_dto.assert_not_called()
+    env.client.delete_image.assert_not_called()
+    env.client.delete_video.assert_not_called()
+
+
+def test_cancellation_after_history_write_failure_preserves_worker_results(pool_environment):
+    env = pool_environment
+    queue = env.services.session_queue
+
+    def persist(*_args):
+        env.local_status[0] = "canceled"
+        raise RuntimeError("history write failed")
+
+    queue.save_queue_item_session.side_effect = persist
+
+    assert env.run() == "canceled"
+    queue.save_queue_item_session.assert_called_once()
+    queue.fail_queue_item.assert_not_called()
+    queue.complete_queue_item.assert_not_called()
+    env.client.delete_queue_item.assert_not_called()
+
+
+def test_cleanup_exception_does_not_change_committed_completion(pool_environment, monkeypatch):
+    env = pool_environment
+    cleanup = Mock(side_effect=RuntimeError("cleanup unavailable"))
+    monkeypatch.setattr(worker_pool, "_cleanup_completed_remote_media", cleanup)
+
+    assert env.run() == "completed"
+    env.services.session_queue.complete_queue_item.assert_called_once_with(321)
+    env.services.session_queue.fail_queue_item.assert_not_called()
+    env.services.logger.warning.assert_called_once()
 
 
 def test_emit_result_persists_remote_output_under_real_source_id():
@@ -349,15 +492,120 @@ def test_queue_delete_error_does_not_change_completed_result(pool_environment):
     assert "worker disconnected" in env.services.logger.warning.call_args.args[0]
 
 
-def test_native_queue_cancellation_cancels_remote_job(pool_environment, monkeypatch):
+@pytest.mark.parametrize("deleted", [False, True])
+def test_native_queue_cancellation_cancels_remote_job(pool_environment, monkeypatch, deleted):
     env = pool_environment
-    env.local_status[0] = "canceled"
+    if deleted:
+        env.services.session_queue.get_queue_item.side_effect = SessionQueueItemNotFoundError("Queue item deleted")
+    else:
+        env.local_status[0] = "canceled"
     cancel = Mock()
     monkeypatch.setattr(worker_pool, "_cancel_remote", cancel)
 
     assert env.run() == "canceled"
     cancel.assert_called_once_with(env.client, 42, env.services, env.worker)
     env.importer.assert_not_called()
+
+
+def test_temporary_queue_lookup_failure_does_not_signal_cancellation():
+    queue = SimpleNamespace(get_queue_item=Mock(side_effect=RuntimeError("database unavailable")))
+    services = SimpleNamespace(session_queue=queue)
+    assert worker_pool._status(services, 321) == ""
+
+
+def test_cancellation_during_import_does_not_publish_completion(pool_environment, monkeypatch):
+    env = pool_environment
+    result = Mock()
+    progress = Mock()
+    monkeypatch.setattr(worker_pool, "_emit_result", result)
+    monkeypatch.setattr(worker_pool, "_emit_progress", progress)
+
+    def import_then_cancel(*_args):
+        env.local_status[0] = "canceled"
+        return [SimpleNamespace(node_id="image")], []
+
+    env.importer.side_effect = import_then_cancel
+
+    assert env.run() == "canceled"
+    result.assert_not_called()
+    progress.assert_not_called()
+    env.services.session_queue.save_queue_item_session.assert_not_called()
+    env.services.session_queue.complete_queue_item.assert_not_called()
+
+
+@pytest.mark.parametrize("owner", [None, SimpleNamespace(is_active=False), RuntimeError("database unavailable")])
+def test_revoked_owner_cannot_dispatch_remote_job(pool_environment, monkeypatch, owner):
+    from invokeai.app.services.session_processor import session_processor_default
+
+    env = pool_environment
+    env.services.configuration.multiuser = True
+    lookup = Mock(return_value=owner)
+    if isinstance(owner, Exception):
+        lookup.side_effect = owner
+        monkeypatch.setattr(session_processor_default, "OWNER_LOOKUP_ATTEMPTS", 1)
+    env.services.users = SimpleNamespace(get=lookup)
+    dispatch = Mock()
+    monkeypatch.setattr(worker_pool, "_dispatch_remote", dispatch)
+
+    assert env.run() == "canceled"
+    env.services.session_queue.cancel_queue_item.assert_called_once_with(321)
+    dispatch.assert_not_called()
+
+
+def test_owner_revoked_before_result_import(pool_environment):
+    env = pool_environment
+    env.services.configuration.multiuser = True
+    env.services.users = SimpleNamespace(get=Mock(side_effect=[SimpleNamespace(is_active=True), None]))
+
+    assert env.run() == "canceled"
+    env.services.session_queue.cancel_queue_item.assert_called_once_with(321)
+    env.importer.assert_not_called()
+    env.services.session_queue.complete_queue_item.assert_not_called()
+
+
+@pytest.mark.parametrize("is_active", [False, True])
+def test_account_event_cancels_only_revoked_owners_remote_items(pool_environment, monkeypatch, is_active):
+    from invokeai.app.services.session_processor.session_processor_default import DefaultSessionProcessor
+
+    env = pool_environment
+    services = env.services
+    services.configuration.multiuser = True
+    services.users = SimpleNamespace(get=Mock(return_value=SimpleNamespace(is_active=is_active)))
+    queue = services.session_queue
+    owned = worker_pool._RemoteWorkerPool(services, "default", "user-1")
+    other = worker_pool._RemoteWorkerPool(services, "default", "user-2")
+    unrelated = worker_pool._RemoteWorkerPool(SimpleNamespace(session_queue=object()), "default", "user-1")
+    owned._active_item_ids = {321}
+    other._active_item_ids = {322}
+    unrelated._active_item_ids = {323}
+    monkeypatch.setattr(
+        worker_pool,
+        "_POOLS",
+        {
+            (id(queue), "default", "user-1"): owned,
+            (id(queue), "default", "user-2"): other,
+            (id(unrelated.services.session_queue), "default", "user-1"): unrelated,
+        },
+    )
+    processor = SimpleNamespace(_workers=[], _invoker=SimpleNamespace(services=services))
+    event = ("user_access_changed", SimpleNamespace(user_id="user-1", is_active=False))
+
+    asyncio.run(DefaultSessionProcessor._on_user_access_changed(processor, event))
+
+    if is_active:
+        queue.cancel_queue_item.assert_not_called()
+    else:
+        queue.cancel_queue_item.assert_called_once_with(321)
+
+
+def test_completion_returns_the_status_that_won_the_race(pool_environment):
+    env = pool_environment
+    env.services.session_queue.complete_queue_item.side_effect = None
+    env.services.session_queue.complete_queue_item.return_value = SimpleNamespace(status="canceled")
+
+    assert env.run() == "canceled"
+    env.services.session_queue.save_queue_item_session.assert_called_once()
+    env.client.delete_queue_item.assert_not_called()
 
 
 def test_cancel_remote_deletes_confirmed_canceled_worker_item(monkeypatch):
@@ -379,16 +627,18 @@ def test_worker_lane_waits_for_resume_and_finishes_active_job(monkeypatch, pool_
     pool = worker_pool._RemoteWorkerPool(env.services, "default", "user-1")
     remaining = [env.queue_item, SimpleNamespace(item_id=322)]
     rendered = []
+    renamed = worker_pool.WorkerSpec(url=env.worker.url, name="Renamed worker", slot=2)
     client = Mock()
     lock = Mock()
     lock.acquire.return_value = True
 
     def claim(*_args, **_kwargs):
         assert state.is_started
-        return remaining.pop(0), env.settings
+        item = remaining.pop(0)
+        return item, env.settings, env.worker if item.item_id == 321 else renamed
 
-    def run_job(_services, item, *_args, **_kwargs):
-        rendered.append(item.item_id)
+    def run_job(_services, item, _settings, job_worker):
+        rendered.append((item.item_id, job_worker))
         # Simulate Pause during an active render; the next claim must wait.
         state.is_started = False
         return "completed"
@@ -412,7 +662,7 @@ def test_worker_lane_waits_for_resume_and_finishes_active_job(monkeypatch, pool_
     pool._run_lane(env.worker)
 
     assert pauses == [0, 1]
-    assert rendered == [321, 322]
+    assert rendered == [(321, env.worker), (322, renamed)]
     assert lock.release.call_count == 2
 
 
@@ -463,6 +713,20 @@ def test_idle_lane_retirement_preserves_newly_eligible_work(monkeypatch, pool_en
 
     assert pool._retire_idle_lane(env.worker) is True
     assert lane_key not in pool._lanes
+
+
+@pytest.mark.parametrize("started", [False, True])
+def test_distributed_helper_reports_pool_scheduling_result(monkeypatch, started):
+    ensure = Mock(return_value=started)
+    monkeypatch.setattr(worker_pool, "ensure_remote_worker_pool", ensure)
+    invocation = remote_nodes.AAARemoteWorkerDispatchInvocation(
+        id="dispatch", dispatch_mode="Distributed", remote_url="http://worker.test"
+    )
+    context = Mock()
+    context._data.queue_item.item_id = 42
+
+    assert invocation.invoke(context).started is started
+    ensure.assert_called_once_with(context._services, 42)
 
 
 def test_remote_only_helper_refuses_native_execution(monkeypatch):
@@ -640,7 +904,7 @@ def test_shutdown_cancels_a_running_remote_job(monkeypatch, pool_environment):
     monkeypatch.setattr(
         worker_pool,
         "_claim_for_worker",
-        Mock(return_value=(env.queue_item, env.settings)),
+        Mock(return_value=(env.queue_item, env.settings, env.worker)),
     )
     monkeypatch.setattr(worker_pool, "_cleanup_remote_inputs", cleanup)
     monkeypatch.setattr(

@@ -1,6 +1,7 @@
 import json
 import time
 from typing import Any, Literal
+from uuid import uuid4
 
 from invokeai.app.invocations.remote_worker.diffusers_transfer import TemporaryDirectoryModelServer
 from invokeai.app.invocations.remote_worker.early_dispatch import AUTOMATIC_REMOTE_WORKER_NODE_TYPE
@@ -8,6 +9,7 @@ from invokeai.app.invocations.remote_worker.model_transfer import (
     ModelTransferError,
     TemporaryModelServer,
     model_layout_signature,
+    redact_transfer_error,
     resolve_local_model_file,
 )
 from invokeai.app.invocations.remote_worker.model_transfer_state import (
@@ -37,6 +39,7 @@ def _remote_client(remote_url: str, user_id: str = "") -> RemoteInvokeClient:
 
 def _emit_model_transfer_progress(
     *,
+    transfer_attempt_id: str,
     context: InvocationContext,
     invocation: Any,
     remote_index: int,
@@ -46,7 +49,7 @@ def _emit_model_transfer_progress(
     job: dict[str, Any] | None = None,
     error: str = "",
 ) -> None:
-    """Send transfer-only progress to the queue item's owner; never expose LAN URLs or credentials."""
+    """Send model transfer progress to the queue item's owner."""
     queue_item = context._data.queue_item
     backend_item_id = int(getattr(queue_item, "item_id", 0) or 0)
     if backend_item_id < 1:
@@ -54,6 +57,7 @@ def _emit_model_transfer_progress(
     job = job or {}
     payload = {
         "backend_item_id": backend_item_id,
+        "transfer_attempt_id": transfer_attempt_id,
         "remote_index": remote_index,
         "model_hash": model.hash,
         "name": model.name,
@@ -161,6 +165,7 @@ def _transfer_missing_model_to_remote(
         return
 
     transfer_id, transfer = register_model_transfer(remote_client.config.base_url, model.hash)
+    transfer_attempt_id = uuid4().hex
     is_directory = model.path.is_dir()
     job_id: int | None = None
     status = ""
@@ -169,15 +174,21 @@ def _transfer_missing_model_to_remote(
     cancel_started: float | None = None
     cancel_error_logged = False
     lock_acquired = False
+    transfer_url = ""
 
     def cancelled() -> bool:
+        from invokeai.app.services.session_queue.session_queue_common import SessionQueueItemNotFoundError
+
         if transfer.cancel_requested.is_set():
             return True
         try:
             item = context._services.session_queue.get_queue_item(int(context._data.queue_item.item_id))
+        except SessionQueueItemNotFoundError:
+            is_cancelled = True
         except Exception:
             return False
-        is_cancelled = str(getattr(item.status, "value", item.status)).lower() in {"canceled", "cancelled"}
+        else:
+            is_cancelled = str(getattr(item.status, "value", item.status)).lower() in {"canceled", "cancelled"}
         if is_cancelled:
             transfer.cancel_requested.set()
         return is_cancelled
@@ -188,6 +199,7 @@ def _transfer_missing_model_to_remote(
             return
         cancel_notified = True
         _emit_model_transfer_progress(
+            transfer_attempt_id=transfer_attempt_id,
             context=context,
             invocation=invocation,
             remote_index=remote_index,
@@ -208,15 +220,13 @@ def _transfer_missing_model_to_remote(
             return
         notify_cancelled()
         if job_id is None:
-            # Before a worker-side install exists, this caller still owns the
-            # singleflight preparation. Keep preparing for another live waiter.
+            # Continue preparing a shared install if another generation still needs it.
             if another_generation_needs_model(transfer):
                 return
             raise RemoteModelTransferCancelled("Remote model transfer cancelled")
         if status in {"completed", "error", "cancelled", "canceled", "failed"}:
             raise RemoteModelTransferCancelled("Remote model transfer cancelled")
-        # A second live generation may be using the SAME worker-side install.
-        # Keep this primary HTTP server alive until that job reaches a terminal state.
+        # Keep the shared install and transfer server alive for other waiting generations.
         if another_generation_needs_model(transfer):
             return
         if cancel_started is None:
@@ -241,7 +251,8 @@ def _transfer_missing_model_to_remote(
             except Exception as exc:
                 if not cancel_error_logged:
                     context.logger.warning(
-                        f"Remote #{remote_index}: model install job {job_id} cancellation request failed: {exc}"
+                        f"Remote #{remote_index}: model install job {job_id} cancellation request failed: "
+                        f"{redact_transfer_error(str(exc), transfer_url)}"
                     )
                     cancel_error_logged = True
             else:
@@ -268,6 +279,7 @@ def _transfer_missing_model_to_remote(
             "canceled": "cancelled",
         }.get(status, "waiting")
         _emit_model_transfer_progress(
+            transfer_attempt_id=transfer_attempt_id,
             context=context,
             invocation=invocation,
             remote_index=remote_index,
@@ -275,7 +287,7 @@ def _transfer_missing_model_to_remote(
             directory=is_directory,
             phase=phase,
             job=job,
-            error=str(job.get("error") or "") if phase == "failed" else "",
+            error=redact_transfer_error(str(job.get("error") or ""), transfer_url) if phase == "failed" else "",
         )
 
     try:
@@ -289,6 +301,7 @@ def _transfer_missing_model_to_remote(
             return
         check_cancellation()
         _emit_model_transfer_progress(
+            transfer_attempt_id=transfer_attempt_id,
             context=context,
             invocation=invocation,
             remote_index=remote_index,
@@ -309,6 +322,7 @@ def _transfer_missing_model_to_remote(
             )
         )
         with server:
+            transfer_url = server.url
             check_cancellation()
             size = (
                 sum(file.size for file in server.files)
@@ -319,7 +333,7 @@ def _transfer_missing_model_to_remote(
                 f"Remote #{remote_index}: required model '{model.name}' is missing; "
                 f"serving {model.path.name} ({size / (1024**3):.2f} GiB) directly from this InvokeAI host over the LAN"
             )
-            context.logger.info(f"Remote #{remote_index}: temporary model transfer endpoint ready at {server.url}")
+            context.logger.info(f"Remote #{remote_index}: temporary model transfer endpoint ready")
             if is_directory:
                 assert isinstance(server, TemporaryDirectoryModelServer)
                 job = remote_client.install_directory_from_manifest(
@@ -373,6 +387,7 @@ def _transfer_missing_model_to_remote(
                 "was not found in the remote model manager"
             )
         _emit_model_transfer_progress(
+            transfer_attempt_id=transfer_attempt_id,
             context=context,
             invocation=invocation,
             remote_index=remote_index,
@@ -388,33 +403,27 @@ def _transfer_missing_model_to_remote(
     except RemoteModelTransferCancelled:
         notify_cancelled()
         raise
-    except ModelTransferError as exc:
-        if cancelled():
-            notify_cancelled()
-            raise RemoteModelTransferCancelled("Remote model transfer cancelled") from exc
-        _emit_model_transfer_progress(
-            context=context,
-            invocation=invocation,
-            remote_index=remote_index,
-            model=model,
-            directory=is_directory,
-            phase="failed",
-            error=str(exc),
-        )
-        raise RemoteInvokeError(str(exc)) from exc
     except Exception as exc:
+        detail = redact_transfer_error(str(exc), transfer_url)
         if cancelled():
             notify_cancelled()
+            if detail != str(exc):
+                raise RemoteModelTransferCancelled("Remote model transfer cancelled") from None
             raise RemoteModelTransferCancelled("Remote model transfer cancelled") from exc
         _emit_model_transfer_progress(
+            transfer_attempt_id=transfer_attempt_id,
             context=context,
             invocation=invocation,
             remote_index=remote_index,
             model=model,
             directory=is_directory,
             phase="failed",
-            error=str(exc),
+            error=detail,
         )
+        if detail != str(exc):
+            raise RemoteInvokeError(detail) from None
+        if isinstance(exc, ModelTransferError):
+            raise RemoteInvokeError(detail) from exc
         raise
     finally:
         if lock_acquired:
@@ -422,7 +431,7 @@ def _transfer_missing_model_to_remote(
         unregister_model_transfer(transfer_id)
 
 
-def _strip_helper_nodes(graph: dict[str, Any]) -> list[str]:
+def _strip_helper_nodes(graph: dict[str, Any]) -> None:
     nodes = graph.get("nodes")
     if not isinstance(nodes, dict):
         raise RemoteInvokeError("Current workflow graph does not contain a nodes object")
@@ -451,19 +460,15 @@ def _strip_helper_nodes(graph: dict[str, Any]) -> list[str]:
 
     if not nodes:
         raise RemoteInvokeError("Nothing remains after removing the internal Remote Worker dispatch helper.")
-    return sorted(removed)
 
 
-def _disable_graph_cache(graph: dict[str, Any]) -> int:
+def _disable_graph_cache(graph: dict[str, Any]) -> None:
     nodes = graph.get("nodes")
     if not isinstance(nodes, dict):
-        return 0
-    count = 0
+        return
     for node in nodes.values():
         if isinstance(node, dict):
             node["use_cache"] = False
-            count += 1
-    return count
 
 
 def _find_media_references(value: Any, found: set[str]) -> None:
@@ -596,35 +601,26 @@ def _transfer_source_images_to_remote(
     )
 
 
-def _strip_remote_board_assignments(graph: dict[str, Any]) -> list[str]:
+def _strip_remote_board_assignments(graph: dict[str, Any]) -> None:
     nodes = graph.get("nodes")
     if not isinstance(nodes, dict):
-        return []
-    removed_from: list[str] = []
-    for node_id, node in nodes.items():
+        return
+    for node in nodes.values():
         if not isinstance(node, dict):
             continue
-        changed = False
         if isinstance(node.get("board"), dict):
             node["board"] = None
-            changed = True
         if "board_id" in node and node.get("board_id") is not None:
             node["board_id"] = None
-            changed = True
-        if changed:
-            removed_from.append(str(node_id))
-    return removed_from
 
 
 @invocation_output("irw_builtin_remote_worker_dispatch_output")
 class RemoteWorkerDispatchOutput(BaseInvocationOutput):
-    started: bool = OutputField(description="Whether the backend Remote Worker pool was started for this queue item.")
+    started: bool = OutputField(description="Whether scheduling was accepted by the backend Remote Worker pool.")
 
 
-# IMPORTANT: the Python class name intentionally begins with AAA. InvokeAI-7
-# groups ready nodes by Python class name and, absent ready_order, selects classes
-# alphabetically. This lets the internal Remote Worker helper run before normal
-# workflow classes when Local wins the dequeue race.
+# The AAA prefix prioritizes this helper when ready node classes are selected
+# alphabetically without an explicit ready order.
 @invocation(
     AUTOMATIC_REMOTE_WORKER_NODE_TYPE,
     title="Remote Workers - Built-in Worker Pool",
@@ -669,7 +665,7 @@ class AAARemoteWorkerDispatchInvocation(BaseInvocation):
     keep_remote_copies: bool = InputField(
         default=False,
         ui_hidden=True,
-        description="Keep generated media on remote workers after successful import.",
+        description="Keep transferred inputs and returned media on remote workers.",
     )
     auto_transfer_missing_models: bool = InputField(
         default=True,
@@ -710,6 +706,6 @@ class AAARemoteWorkerDispatchInvocation(BaseInvocation):
             raise RemoteInvokeError("Remote Only items must be dispatched by the remote worker pool.")
 
         item_id = int(context._data.queue_item.item_id)
-        ensure_remote_worker_pool(context._services, item_id)
+        started = ensure_remote_worker_pool(context._services, item_id)
 
-        return RemoteWorkerDispatchOutput(started=True)
+        return RemoteWorkerDispatchOutput(started=started)

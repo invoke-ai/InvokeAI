@@ -11,12 +11,14 @@ import {
   setRemoteWorkerEnabled,
   setRemoteWorkerName,
   setRemoteWorkersSettings,
+  watchRemoteWorkerHealth,
   type RemoteDispatchMode,
 } from '@features/queue';
-import { captureAccountScope } from '@platform/state/accountLifecycle';
+import { useMountEffect } from '@platform/react/useMountEffect';
+import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { apiFetchJson, getApiErrorMessage } from '@platform/transport/http';
 import { ChevronDownIcon, ChevronUpIcon, PencilIcon, PowerIcon } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 const handleEnabledChange = (details: { checked: boolean }): void => {
@@ -51,6 +53,7 @@ interface CredentialStatus {
 /** The password never enters queue settings, localStorage, or the workflow graph. */
 const WorkerAuthRow = ({ enabled, slot, url }: { enabled: boolean; slot: number; url: string }) => {
   const { t } = useTranslation();
+  const [owner] = useState(captureAccountScope);
   const [expanded, setExpanded] = useState(false);
   const workerEnabled = remoteWorkersStore.useSelector(
     (settings) => !settings.disabledWorkerUrls.includes(url.toLowerCase())
@@ -87,11 +90,15 @@ const WorkerAuthRow = ({ enabled, slot, url }: { enabled: boolean; slot: number;
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
 
-  useEffect(() => {
-    let active = true;
-    void apiFetchJson<CredentialStatus>(`/api/v1/remote_workers/credentials?url=${encodeURIComponent(url)}`)
+  useMountEffect(() => {
+    const controller = new AbortController();
+    const signal = AbortSignal.any([owner.signal, controller.signal]);
+    if (!isAccountScopeCurrent(owner)) {
+      return;
+    }
+    void apiFetchJson<CredentialStatus>(`/api/v1/remote_workers/credentials?url=${encodeURIComponent(url)}`, { signal })
       .then((status) => {
-        if (!active) {
+        if (signal.aborted || !isAccountScopeCurrent(owner)) {
           return;
         }
         setSaved(status.saved);
@@ -100,15 +107,15 @@ const WorkerAuthRow = ({ enabled, slot, url }: { enabled: boolean; slot: number;
         setMessage('');
       })
       .catch((error: unknown) => {
-        if (active) {
+        if (!signal.aborted && isAccountScopeCurrent(owner)) {
           setCheckingLogin(false);
           setMessage(getApiErrorMessage(error, t('widgets.remoteWorkers.login.loadError')));
         }
       });
     return () => {
-      active = false;
+      controller.abort();
     };
-  }, [t, url]);
+  });
 
   const handleEmailChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
     setEmail(event.target.value);
@@ -127,48 +134,74 @@ const WorkerAuthRow = ({ enabled, slot, url }: { enabled: boolean; slot: number;
     [defaultName, url]
   );
   const refreshHealthAfterCredentialChange = useCallback(() => {
-    invalidateRemoteWorkerHealth(url);
-    if (enabled) {
-      void refreshRemoteWorkerHealth([url]);
+    if (
+      !isAccountScopeCurrent(owner) ||
+      !getRemoteWorkerUrls(remoteWorkersStore.getSnapshot().workerUrls).includes(url)
+    ) {
+      return;
     }
-  }, [enabled, url]);
+    invalidateRemoteWorkerHealth(url);
+    void refreshRemoteWorkerHealth([url]);
+  }, [owner, url]);
   const handleSave = useCallback(async () => {
+    if (!isAccountScopeCurrent(owner)) {
+      return;
+    }
     setBusy(true);
     setMessage('');
     try {
       const status = await apiFetchJson<CredentialStatus>('/api/v1/remote_workers/credentials', {
         method: 'PUT',
         body: JSON.stringify({ url, email, password, remember_me: true }),
+        signal: owner.signal,
       });
+      if (!isAccountScopeCurrent(owner)) {
+        return;
+      }
       setSaved(status.saved);
       setEmail(status.email ?? '');
       setPassword('');
       refreshHealthAfterCredentialChange();
       setMessage(t('widgets.remoteWorkers.login.savedMessage'));
     } catch (error) {
-      setMessage(getApiErrorMessage(error, t('widgets.remoteWorkers.login.saveError')));
+      if (isAccountScopeCurrent(owner)) {
+        setMessage(getApiErrorMessage(error, t('widgets.remoteWorkers.login.saveError')));
+      }
     } finally {
-      setBusy(false);
+      if (isAccountScopeCurrent(owner)) {
+        setBusy(false);
+      }
     }
-  }, [url, email, password, refreshHealthAfterCredentialChange, t]);
+  }, [url, email, password, owner, refreshHealthAfterCredentialChange, t]);
   const handleRemove = useCallback(async () => {
+    if (!isAccountScopeCurrent(owner)) {
+      return;
+    }
     setBusy(true);
     setMessage('');
     try {
       await apiFetchJson<CredentialStatus>(`/api/v1/remote_workers/credentials?url=${encodeURIComponent(url)}`, {
         method: 'DELETE',
+        signal: owner.signal,
       });
+      if (!isAccountScopeCurrent(owner)) {
+        return;
+      }
       setSaved(false);
       setEmail('');
       setPassword('');
       refreshHealthAfterCredentialChange();
       setMessage(t('widgets.remoteWorkers.login.removedMessage'));
     } catch (error) {
-      setMessage(getApiErrorMessage(error, t('widgets.remoteWorkers.login.removeError')));
+      if (isAccountScopeCurrent(owner)) {
+        setMessage(getApiErrorMessage(error, t('widgets.remoteWorkers.login.removeError')));
+      }
     } finally {
-      setBusy(false);
+      if (isAccountScopeCurrent(owner)) {
+        setBusy(false);
+      }
     }
-  }, [url, refreshHealthAfterCredentialChange, t]);
+  }, [url, owner, refreshHealthAfterCredentialChange, t]);
 
   const toggleExpanded = useCallback(() => setExpanded((open) => !open), []);
   const toggleWorkerEnabled = useCallback(() => setRemoteWorkerEnabled(url, !workerEnabled), [url, workerEnabled]);
@@ -273,6 +306,7 @@ const WorkerAuthRow = ({ enabled, slot, url }: { enabled: boolean; slot: number;
           </Text>
           <Input
             autoComplete="off"
+            disabled={checkingLogin || busy}
             onChange={handleEmailChange}
             placeholder={t('widgets.remoteWorkers.login.emailPlaceholder')}
             size="sm"
@@ -281,6 +315,7 @@ const WorkerAuthRow = ({ enabled, slot, url }: { enabled: boolean; slot: number;
           />
           <Input
             autoComplete="new-password"
+            disabled={checkingLogin || busy}
             onChange={handlePasswordChange}
             placeholder={
               saved
@@ -292,10 +327,10 @@ const WorkerAuthRow = ({ enabled, slot, url }: { enabled: boolean; slot: number;
             value={password}
           />
           <HStack gap="2">
-            <Button disabled={busy || !email.trim() || !password} onClick={handleSave} size="sm">
+            <Button disabled={checkingLogin || busy || !email.trim() || !password} onClick={handleSave} size="sm">
               {t('widgets.remoteWorkers.login.save')}
             </Button>
-            <Button disabled={busy || !saved} onClick={handleRemove} size="sm" variant="outline">
+            <Button disabled={checkingLogin || busy || !saved} onClick={handleRemove} size="sm" variant="outline">
               {t('widgets.remoteWorkers.login.remove')}
             </Button>
           </HStack>
@@ -315,26 +350,11 @@ export const RemoteWorkersWidgetView = (_props: WidgetViewProps) => {
   const { t } = useTranslation();
   const settings = remoteWorkersStore.useSnapshot();
   const urls = useMemo(() => getRemoteWorkerUrls(settings.workerUrls), [settings.workerUrls]);
-  const accountId = captureAccountScope().accountId;
+  const accountEpoch = captureAccountScope().epoch;
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showWorkerEditor, setShowWorkerEditor] = useState(false);
 
-  useEffect(() => {
-    if (!settings.enabled) {
-      if (Object.keys(remoteWorkersHealthStore.getSnapshot().byUrl).length > 0) {
-        remoteWorkersHealthStore.setSnapshot({ byUrl: {} });
-      }
-      return;
-    }
-
-    const refresh = (): void => {
-      void refreshRemoteWorkerHealth(urls);
-    };
-
-    refresh();
-    const timer = globalThis.setInterval(refresh, 15_000);
-    return () => globalThis.clearInterval(timer);
-  }, [settings.enabled, urls]);
+  useMountEffect(watchRemoteWorkerHealth);
   const handleAdvancedChange = useCallback((details: { checked: boolean }) => {
     setShowAdvanced(details.checked);
   }, []);
@@ -398,7 +418,7 @@ export const RemoteWorkersWidgetView = (_props: WidgetViewProps) => {
           ) : (
             <Stack gap="1">
               {urls.map((url, index) => (
-                <WorkerAuthRow enabled={settings.enabled} key={`${accountId}:${url}`} slot={index + 1} url={url} />
+                <WorkerAuthRow enabled={settings.enabled} key={`${accountEpoch}:${url}`} slot={index + 1} url={url} />
               ))}
             </Stack>
           )}

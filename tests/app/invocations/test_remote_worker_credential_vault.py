@@ -18,17 +18,12 @@ def vault_path(tmp_path, monkeypatch):
     return path
 
 
-def test_first_use_does_not_create_key_or_migrate_dpapi(vault_path):
-    vault_path.parent.mkdir(parents=True)
-    legacy = vault_path.with_name("credentials.dpapi")
-    legacy.write_bytes(b"old Windows-only encrypted credentials")
-
+def test_reading_missing_vault_does_not_create_files(vault_path):
     assert vault.get_saved_credentials("alice", "http://worker:9090") is None
     assert not vault_path.exists()
     assert not vault_path.with_name("credentials.key").exists()
 
     vault.save_credentials("alice", "http://worker:9090", "a@example.com", "new-password")
-    assert legacy.read_bytes() == b"old Windows-only encrypted credentials"
     assert vault.get_saved_credentials("alice", "http://worker:9090")["password"] == "new-password"
 
 

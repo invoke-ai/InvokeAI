@@ -171,7 +171,7 @@ def test_two_gpu_pool_runs_two_remote_jobs_concurrently(monkeypatch: pytest.Monk
         with guard:
             if not pending:
                 return None
-            return pending.pop(0), SimpleNamespace()
+            return pending.pop(0), SimpleNamespace(), _worker()
 
     def run_job(_services, queue_item, *_args, **_kwargs):
         with guard:

@@ -6,7 +6,12 @@ import {
 import { createExternalStore } from '@platform/state/externalStore';
 import { apiFetchJson } from '@platform/transport/http';
 
-import { getRemoteWorkersSettings, isRemoteWorkerEnabled } from './remoteWorkersStore';
+import {
+  getRemoteWorkerUrls,
+  getRemoteWorkersSettings,
+  isRemoteWorkerEnabled,
+  remoteWorkersStore,
+} from './remoteWorkersStore';
 
 export type RemoteWorkerStatus = 'checking' | 'online' | 'offline' | 'login_required';
 type RemoteWorkerHealth = { status: RemoteWorkerStatus; checkedAt: number };
@@ -45,6 +50,11 @@ export const invalidateRemoteWorkerHealth = (url: string): void => {
   remoteWorkersHealthStore.setSnapshot({ byUrl: next });
 };
 
+const getEligibleWorkerUrls = (): string[] => {
+  const settings = getRemoteWorkersSettings();
+  return settings.enabled ? getRemoteWorkerUrls(settings.workerUrls).filter(isRemoteWorkerEnabled) : [];
+};
+
 /** Probes the primary's authenticated status endpoint; the browser never fetches a worker URL directly. */
 export const refreshRemoteWorkerHealth = async (urls: readonly string[]): Promise<void> => {
   const owner = captureAccountScope();
@@ -54,7 +64,7 @@ export const refreshRemoteWorkerHealth = async (urls: readonly string[]): Promis
   await Promise.all(
     [...new Set(urls)].map(async (url) => {
       // Settings can change between starting the batch and reaching this URL.
-      if (!getRemoteWorkersSettings().enabled || !isRemoteWorkerEnabled(url)) {
+      if (!isAccountScopeCurrent(owner) || !getEligibleWorkerUrls().includes(url)) {
         return;
       }
       const running = inFlight.get(url);
@@ -75,7 +85,7 @@ export const refreshRemoteWorkerHealth = async (urls: readonly string[]): Promis
       const task = (async () => {
         let status: RemoteWorkerStatus;
         try {
-          if (!getRemoteWorkersSettings().enabled || !isRemoteWorkerEnabled(url)) {
+          if (!isAccountScopeCurrent(owner) || !getEligibleWorkerUrls().includes(url)) {
             return;
           }
           const result = await apiFetchJson<{ status: RemoteWorkerStatus }>(
@@ -90,8 +100,7 @@ export const refreshRemoteWorkerHealth = async (urls: readonly string[]): Promis
         // Never mark such a worker online from a result received while disabled.
         if (
           isAccountScopeCurrent(owner) &&
-          getRemoteWorkersSettings().enabled &&
-          isRemoteWorkerEnabled(url) &&
+          getEligibleWorkerUrls().includes(url) &&
           (healthRevisionByUrl.get(url) ?? 0) === revision
         ) {
           remoteWorkersHealthStore.setSnapshot({
@@ -109,4 +118,43 @@ export const refreshRemoteWorkerHealth = async (urls: readonly string[]): Promis
       }
     })
   );
+};
+
+/** Poll configured, enabled workers while the widget is mounted. */
+export const watchRemoteWorkerHealth = (): (() => void) => {
+  let urls: string[] = [];
+  let timer: ReturnType<typeof globalThis.setInterval> | undefined;
+
+  const stopPolling = (): void => {
+    if (timer !== undefined) {
+      globalThis.clearInterval(timer);
+      timer = undefined;
+    }
+  };
+  const sync = (): void => {
+    const next = getEligibleWorkerUrls();
+    for (const url of new Set([...Object.keys(remoteWorkersHealthStore.getSnapshot().byUrl), ...inFlight.keys()])) {
+      if (!next.includes(url)) {
+        invalidateRemoteWorkerHealth(url);
+      }
+    }
+    if (next.length === urls.length && next.every((url, index) => url === urls[index])) {
+      return;
+    }
+    urls = next;
+    stopPolling();
+    if (urls.length > 0) {
+      const refresh = (): void => {
+        void refreshRemoteWorkerHealth(urls);
+      };
+      refresh();
+      timer = globalThis.setInterval(refresh, HEALTH_STALE_MS);
+    }
+  };
+  const unsubscribe = remoteWorkersStore.subscribe(sync);
+  sync();
+  return () => {
+    unsubscribe();
+    stopPolling();
+  };
 };

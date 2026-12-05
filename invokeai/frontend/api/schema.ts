@@ -3963,10 +3963,7 @@ export type paths = {
         };
         /**
          * Get Remote Worker Capacity
-         * @description Expose configured native generation-worker count, not GPU identifiers.
-         *
-         *     No media, user credentials or running queue items are exposed. A single
-         *     worker is the safe fallback for alternate session processor backends.
+         * @description Return configured generation capacity, defaulting to one if the processor lacks a capacity method.
          */
         get: operations["get_remote_worker_capacity_api_v1_remote_workers_capacity_get"];
         put?: never;
@@ -5090,7 +5087,7 @@ export type components = {
             remote_worker_names?: string;
             /**
              * Keep Remote Copies
-             * @description Keep generated media on remote workers after successful import.
+             * @description Keep transferred inputs and returned media on remote workers.
              * @default false
              */
             keep_remote_copies?: boolean;
@@ -49980,7 +49977,7 @@ export type components = {
         RemoteWorkerDispatchOutput: {
             /**
              * Started
-             * @description Whether the backend Remote Worker pool was started for this queue item.
+             * @description Whether scheduling was accepted by the backend Remote Worker pool.
              */
             started: boolean;
             /**

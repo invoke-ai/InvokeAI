@@ -149,6 +149,7 @@ const EDITOR_BOOT_SHARED_MODULES = [
   '/platform/ui/ScrollableMenuContent.tsx',
   // The boot progress rail and lazy Queue UI share this hook; avoid a standalone editor startup chunk.
   '/workbench/queue-integration/useActiveQueueProgress.ts',
+  '/workbench/invocationPreparation.ts',
   '/app/GalleryUiAdapter.tsx',
   '/features/generation/core/prompt/ast.ts',
   '/features/generation/core/prompt/attention.ts',
@@ -230,7 +231,9 @@ const WORKBENCH_RUNTIME_SHARED_MODULES = [
   '/features/queue/data/progressImageStore.ts',
   '/features/queue/data/progressStore.ts',
   '/features/queue/data/realtimeRuntime.ts',
-  // The submission-time Remote Workers graph belongs with the eager queue runtime, not its own request.
+  // Remote worker settings, dispatch and progress handling share the queue runtime.
+  '/features/queue/data/remoteModelTransferMessage.ts',
+  '/features/queue/data/remoteWorkersHealth.ts',
   '/features/queue/data/remoteWorkersGraphContract.ts',
   '/features/queue/data/remoteWorkersGraph.ts',
   '/features/queue/data/remoteWorkersStore.ts',

@@ -1,6 +1,9 @@
 import io
 import json
+import ssl
 import urllib.request
+from email.message import Message
+from urllib.response import addinfourl
 
 import pytest
 
@@ -95,15 +98,92 @@ def test_legacy_environment_token_is_ignored(monkeypatch):
 
 
 def test_https_request_uses_default_certificate_verification(monkeypatch):
-    def urlopen(request, **kwargs):
+    def https_open(handler, request):
         assert request.full_url == "https://worker/api/v1/auth/status"
-        assert kwargs.get("context") is None
-        return io.BytesIO(b'{"multiuser_enabled": false}')
+        context = handler._context
+        if context is not None:
+            assert context.verify_mode == ssl.CERT_REQUIRED
+            assert context.check_hostname
+        else:
+            context = ssl._create_default_https_context()
+            assert context.verify_mode == ssl.CERT_REQUIRED
+            assert context.check_hostname
+        response = addinfourl(io.BytesIO(b'{"multiuser_enabled": false}'), Message(), request.full_url, 200)
+        response.msg = "OK"
+        return response
 
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
-
+    monkeypatch.setattr(urllib.request.HTTPSHandler, "https_open", https_open)
+    monkeypatch.setenv("no_proxy", "*")
     client = RemoteInvokeClient(RemoteConfig(base_url="https://worker", user_id="alice"))
 
     client._ensure_auth_mode()
 
     assert client._auth_checked
+
+
+def test_auth_setup_required_is_rechecked_before_login(monkeypatch):
+    client = RemoteInvokeClient(RemoteConfig(base_url="https://worker", user_id="alice"))
+    monkeypatch.setattr(
+        credential_vault,
+        "get_saved_credentials",
+        lambda *args: {"email": "alice@example.com", "password": "test-password"},
+    )
+    setup_required = True
+    calls = []
+
+    def request(method, path, **kwargs):
+        calls.append(path)
+        if path == "/api/v1/auth/status":
+            return json.dumps({"multiuser_enabled": True, "setup_required": setup_required}).encode()
+        assert path == "/api/v1/auth/login"
+        assert not setup_required
+        return b'{"token": "test-token"}'
+
+    monkeypatch.setattr(client, "_request_raw", request)
+    for _ in range(2):
+        with pytest.raises(RemoteInvokeError, match="initial admin setup"):
+            client._ensure_auth_mode()
+    setup_required = False
+    client._ensure_auth_mode()
+    assert calls == ["/api/v1/auth/status"] * 3 + ["/api/v1/auth/login"]
+    assert client._headers()["Authorization"] == "Bearer test-token"
+
+
+@pytest.mark.parametrize(
+    ("location", "allowed"),
+    [
+        ("/api/v1/target", True),
+        ("https://worker:443/api/v1/target", True),
+        ("https://other-worker/api/v1/target", False),
+        ("https://worker:444/api/v1/target", False),
+        ("http://worker/api/v1/target", False),
+    ],
+)
+def test_authenticated_redirect_stays_on_worker_origin(monkeypatch, location, allowed):
+    seen = []
+
+    def https_open(handler, request):
+        seen.append((request.full_url, request.get_header("Authorization")))
+        headers = Message()
+        if request.full_url.endswith("/start"):
+            headers["Location"] = location
+            response = addinfourl(io.BytesIO(b""), headers, request.full_url, 302)
+            response.msg = "Found"
+        else:
+            response = addinfourl(io.BytesIO(b"ok"), headers, request.full_url, 200)
+            response.msg = "OK"
+        return response
+
+    monkeypatch.setattr(urllib.request.HTTPSHandler, "https_open", https_open)
+    monkeypatch.setattr(urllib.request.HTTPHandler, "http_open", https_open)
+    monkeypatch.setenv("no_proxy", "*")
+    client = RemoteInvokeClient(RemoteConfig(base_url="https://worker"))
+    client._token = "test-token"
+    if allowed:
+        assert client._request_raw("GET", "/start") == b"ok"
+        assert len(seen) == 2
+        assert seen[1][1] == "Bearer test-token"
+    else:
+        with pytest.raises(RemoteInvokeError, match="redirected to a different or invalid origin"):
+            client._request_raw("GET", "/start")
+        assert seen == [("https://worker/start", "Bearer test-token")]

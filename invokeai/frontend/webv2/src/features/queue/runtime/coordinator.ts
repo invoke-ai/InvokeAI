@@ -34,12 +34,11 @@ import {
   type ProgressImageTarget,
 } from '@features/queue/data/progressImageStore';
 import { queueItemProgressStore, type QueueItemProgressSink } from '@features/queue/data/progressStore';
+import { isRemoteModelTransferMessage } from '@features/queue/data/remoteModelTransferMessage';
 import { mapWithConcurrency } from '@platform/core/concurrency';
 import { createLogger } from '@platform/logging/logger';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { ApiError, withRequestDeadline } from '@platform/transport/http';
-
-import { parseRemoteModelTransferProgress } from './remoteModelTransferToasts';
 
 const GALLERY_REFRESH_COALESCE_MS = 400;
 const SAFETY_SWEEP_INTERVAL_MS = 30_000;
@@ -981,8 +980,8 @@ export const createQueueCoordinator = (
       return;
     }
 
-    // Transfer notifications are handled separately from generation progress.
-    if (parseRemoteModelTransferProgress(event.message)) {
+    // Model transfer messages are not generation progress.
+    if (isRemoteModelTransferMessage(event.message)) {
       return;
     }
 

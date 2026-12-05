@@ -1,20 +1,9 @@
 import type { QueueBackendGraph } from '@features/queue/core/types';
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import i18next from 'i18next';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-const mocks = vi.hoisted(() => ({
-  getRemoteWorkerName: vi.fn(),
-  getRemoteWorkerUrls: vi.fn(),
-  getRemoteWorkersSettings: vi.fn(),
-  isRemoteWorkerEnabled: vi.fn(),
-}));
-
-vi.mock('./remoteWorkersStore', () => ({
-  getRemoteWorkerName: mocks.getRemoteWorkerName,
-  getRemoteWorkerUrls: mocks.getRemoteWorkerUrls,
-  getRemoteWorkersSettings: mocks.getRemoteWorkersSettings,
-  isRemoteWorkerEnabled: mocks.isRemoteWorkerEnabled,
-}));
+import type { RemoteWorkersSettings } from './remoteWorkersStore';
 
 import { applyRemoteWorkersToGraph, getRemoteWorkerSubmissionError } from './remoteWorkersGraph';
 import { AUTOMATIC_REMOTE_WORKER_NODE_ID, AUTOMATIC_REMOTE_WORKER_NODE_TYPE } from './remoteWorkersGraphContract';
@@ -36,10 +25,10 @@ const makeGraph = (): QueueBackendGraph => ({
   },
 });
 
-const distributedSettings = () => ({
+const distributedSettings = (): RemoteWorkersSettings => ({
   enabled: true,
   workerUrls: `${worker1}\n${worker2}`,
-  workerNames: {},
+  workerNames: { [worker1]: 'RTX5080', [worker2]: 'Server GPU' },
   disabledWorkerUrls: [],
   dispatchMode: 'distributed',
   autoTransferMissingModels: true,
@@ -47,28 +36,45 @@ const distributedSettings = () => ({
   keepRemoteCopies: false,
 });
 
-const remoteOnlySettings = () => ({
+const remoteOnlySettings = (): RemoteWorkersSettings => ({
   ...distributedSettings(),
   dispatchMode: 'remote_only',
   autoTransferMissingModels: false,
   modelTransferHost: '',
 });
 
+beforeAll(async () => {
+  const translation = {
+    widgets: {
+      remoteWorkers: {
+        errors: {
+          settingsLoadTitle: 'Remote Workers settings could not be loaded',
+          settingsLoadMessage: 'Check the connection to the primary server and try invoking again.',
+          reservedNodeId: 'Remote Only cannot dispatch because the reserved remote worker node ID is already in use.',
+          noEnabledWorkers: 'Remote Only requires at least one enabled remote worker.',
+        },
+      },
+    },
+  };
+  await i18next.init({
+    lng: 'en',
+    fallbackLng: 'en',
+    resources: { en: { translation } },
+    interpolation: { escapeValue: false },
+  });
+});
+
 describe('applyRemoteWorkersToGraph', () => {
+  let settings: RemoteWorkersSettings;
   beforeEach(() => {
-    mocks.getRemoteWorkersSettings.mockReturnValue(distributedSettings());
-    mocks.getRemoteWorkerUrls.mockReturnValue([worker1, worker2]);
-    mocks.isRemoteWorkerEnabled.mockReturnValue(true);
-    mocks.getRemoteWorkerName.mockImplementation((_url: string, index: number) =>
-      index === 0 ? 'RTX5080' : 'Server GPU'
-    );
+    settings = distributedSettings();
   });
 
   it('leaves the graph untouched when Remote Workers are disabled', () => {
     const graph = makeGraph();
-    mocks.getRemoteWorkersSettings.mockReturnValue({ enabled: false });
+    settings = { ...settings, enabled: false };
 
-    expect(applyRemoteWorkersToGraph(graph, null, 'gallery')).toBe(graph);
+    expect(applyRemoteWorkersToGraph(graph, null, 'gallery', settings)).toBe(graph);
   });
 
   it('does not overwrite a pre-existing node that uses the automatic helper id', () => {
@@ -78,13 +84,13 @@ describe('applyRemoteWorkersToGraph', () => {
       type: 'some_other_node',
     };
 
-    expect(applyRemoteWorkersToGraph(graph, null, 'gallery')).toBe(graph);
+    expect(applyRemoteWorkersToGraph(graph, null, 'gallery', settings)).toBe(graph);
   });
 
   it.each(['gallery', 'canvas'] as const)(
     'rejects a Remote Only helper ID collision for %s without changing the graph',
     (destination) => {
-      mocks.getRemoteWorkersSettings.mockReturnValue(remoteOnlySettings());
+      settings = remoteOnlySettings();
       const graph = makeGraph();
       const existingNode = {
         id: AUTOMATIC_REMOTE_WORKER_NODE_ID,
@@ -92,11 +98,11 @@ describe('applyRemoteWorkersToGraph', () => {
       };
       graph.nodes[AUTOMATIC_REMOTE_WORKER_NODE_ID] = existingNode;
 
-      const result = applyRemoteWorkersToGraph(graph, null, destination);
+      const result = applyRemoteWorkersToGraph(graph, null, destination, settings);
 
       expect(result).toBe(graph);
       expect(result.nodes[AUTOMATIC_REMOTE_WORKER_NODE_ID]).toBe(existingNode);
-      expect(getRemoteWorkerSubmissionError(result, destination)).toBe(
+      expect(getRemoteWorkerSubmissionError(result, destination, settings)).toBe(
         'Remote Only cannot dispatch because the reserved remote worker node ID is already in use.'
       );
     }
@@ -109,32 +115,29 @@ describe('applyRemoteWorkersToGraph', () => {
       type: 'some_other_node',
     };
 
-    const result = applyRemoteWorkersToGraph(graph, null, 'gallery');
+    const result = applyRemoteWorkersToGraph(graph, null, 'gallery', settings);
 
     expect(result).toBe(graph);
-    expect(getRemoteWorkerSubmissionError(result, 'gallery')).toBeNull();
+    expect(getRemoteWorkerSubmissionError(result, 'gallery', settings)).toBeNull();
   });
 
   it('does not reject a helper ID collision when Remote Workers are disabled', () => {
-    mocks.getRemoteWorkersSettings.mockReturnValue({
-      ...remoteOnlySettings(),
-      enabled: false,
-    });
+    settings = { ...remoteOnlySettings(), enabled: false };
     const graph = makeGraph();
     graph.nodes[AUTOMATIC_REMOTE_WORKER_NODE_ID] = {
       id: AUTOMATIC_REMOTE_WORKER_NODE_ID,
       type: 'some_other_node',
     };
 
-    const result = applyRemoteWorkersToGraph(graph, null, 'gallery');
+    const result = applyRemoteWorkersToGraph(graph, null, 'gallery', settings);
 
     expect(result).toBe(graph);
-    expect(getRemoteWorkerSubmissionError(result, 'gallery')).toBeNull();
+    expect(getRemoteWorkerSubmissionError(result, 'gallery', settings)).toBeNull();
   });
 
   it('injects one Distributed helper while preserving the executable graph', () => {
     const graph = makeGraph();
-    const result = applyRemoteWorkersToGraph(graph, 'board-1', 'gallery');
+    const result = applyRemoteWorkersToGraph(graph, 'board-1', 'gallery', settings);
     const helper = result.nodes[AUTOMATIC_REMOTE_WORKER_NODE_ID];
 
     expect(result).not.toBe(graph);
@@ -158,9 +161,9 @@ describe('applyRemoteWorkersToGraph', () => {
 
   it('keeps the executable graph intact for Remote Only', () => {
     const graph = makeGraph();
-    mocks.getRemoteWorkersSettings.mockReturnValue({ ...remoteOnlySettings(), keepRemoteCopies: true });
+    settings = { ...remoteOnlySettings(), keepRemoteCopies: true };
 
-    const result = applyRemoteWorkersToGraph(graph, 'board-1', 'gallery');
+    const result = applyRemoteWorkersToGraph(graph, 'board-1', 'gallery', settings);
     const helper = result.nodes[AUTOMATIC_REMOTE_WORKER_NODE_ID];
 
     expect(result.edges).toEqual(graph.edges);
@@ -176,7 +179,7 @@ describe('applyRemoteWorkersToGraph', () => {
 
   it('never carries a Gallery board into a Canvas dispatch', () => {
     const graph = makeGraph();
-    const result = applyRemoteWorkersToGraph(graph, 'board-1', 'canvas');
+    const result = applyRemoteWorkersToGraph(graph, 'board-1', 'canvas', settings);
 
     expect(result.nodes[AUTOMATIC_REMOTE_WORKER_NODE_ID]?.local_gallery_board_id).toBe('');
     expect(result.nodes[AUTOMATIC_REMOTE_WORKER_NODE_ID]?.result_destination).toBe('canvas');
@@ -184,9 +187,9 @@ describe('applyRemoteWorkersToGraph', () => {
 
   it('excludes workers disabled with the power toggle without consulting browser health', () => {
     const graph = makeGraph();
-    mocks.isRemoteWorkerEnabled.mockImplementation((url: string) => url === worker2);
+    settings = { ...settings, disabledWorkerUrls: [worker1] };
 
-    const result = applyRemoteWorkersToGraph(graph, null, 'gallery');
+    const result = applyRemoteWorkersToGraph(graph, null, 'gallery', settings);
     const helper = result.nodes[AUTOMATIC_REMOTE_WORKER_NODE_ID];
 
     expect(helper).toMatchObject({
@@ -196,39 +199,46 @@ describe('applyRemoteWorkersToGraph', () => {
     });
   });
 
+  it('preserves the configured slot in the default name of an enabled worker', () => {
+    settings = { ...settings, workerNames: {}, disabledWorkerUrls: [worker1] };
+    const result = applyRemoteWorkersToGraph(makeGraph(), null, 'gallery', settings);
+    expect(result.nodes[AUTOMATIC_REMOTE_WORKER_NODE_ID]).toMatchObject({
+      remote_url: worker2,
+      remote_worker_names: JSON.stringify(['Remote 2']),
+    });
+  });
+
   it('leaves Distributed local-only when every configured worker is disabled', () => {
     const graph = makeGraph();
-    mocks.isRemoteWorkerEnabled.mockReturnValue(false);
+    settings = { ...settings, disabledWorkerUrls: [worker1, worker2] };
 
-    expect(applyRemoteWorkersToGraph(graph, null, 'gallery')).toBe(graph);
+    expect(applyRemoteWorkersToGraph(graph, null, 'gallery', settings)).toBe(graph);
   });
 
   it('rejects Remote Only submissions with no configured workers', () => {
-    mocks.getRemoteWorkersSettings.mockReturnValue({ ...remoteOnlySettings(), workerUrls: '' });
-    mocks.getRemoteWorkerUrls.mockReturnValue([]);
+    settings = { ...remoteOnlySettings(), workerUrls: '' };
 
-    const graph = applyRemoteWorkersToGraph(makeGraph(), null, 'gallery');
+    const graph = applyRemoteWorkersToGraph(makeGraph(), null, 'gallery', settings);
 
-    expect(getRemoteWorkerSubmissionError(graph, 'gallery')).toBe(
+    expect(getRemoteWorkerSubmissionError(graph, 'gallery', settings)).toBe(
       'Remote Only requires at least one enabled remote worker.'
     );
   });
 
   it('accepts Remote Only submissions with configured workers', () => {
-    mocks.getRemoteWorkersSettings.mockReturnValue(remoteOnlySettings());
+    settings = remoteOnlySettings();
 
-    const graph = applyRemoteWorkersToGraph(makeGraph(), null, 'gallery');
+    const graph = applyRemoteWorkersToGraph(makeGraph(), null, 'gallery', settings);
 
-    expect(getRemoteWorkerSubmissionError(graph, 'gallery')).toBeNull();
-    expect(mocks.getRemoteWorkerUrls).toHaveBeenLastCalledWith(`${worker1}\n${worker2}`);
+    expect(getRemoteWorkerSubmissionError(graph, 'gallery', settings)).toBeNull();
   });
 
   it('keeps a Remote Only helper when every configured worker is disabled', () => {
     const graph = makeGraph();
-    mocks.getRemoteWorkersSettings.mockReturnValue({ ...remoteOnlySettings(), disabledWorkerUrls: [worker1, worker2] });
-    mocks.isRemoteWorkerEnabled.mockReturnValue(false);
+    settings = remoteOnlySettings();
+    settings = { ...settings, disabledWorkerUrls: [worker1, worker2] };
 
-    const result = applyRemoteWorkersToGraph(graph, null, 'gallery');
+    const result = applyRemoteWorkersToGraph(graph, null, 'gallery', settings);
     const helper = result.nodes[AUTOMATIC_REMOTE_WORKER_NODE_ID];
 
     expect(result).not.toBe(graph);
@@ -238,7 +248,7 @@ describe('applyRemoteWorkersToGraph', () => {
       remote_worker_names: '[]',
     });
     expect(helper?.remote_url).toBeUndefined();
-    expect(getRemoteWorkerSubmissionError(result, 'gallery')).toBe(
+    expect(getRemoteWorkerSubmissionError(result, 'gallery', settings)).toBe(
       'Remote Only requires at least one enabled remote worker.'
     );
   });

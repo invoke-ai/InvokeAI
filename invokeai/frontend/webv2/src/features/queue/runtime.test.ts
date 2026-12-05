@@ -15,8 +15,10 @@ import { buildQueueItemOrigin } from '@features/queue/data/events';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { ApiError } from '@platform/transport/http';
 import { createInitialWorkbenchState, type WorkbenchAction, workbenchReducer } from '@workbench/workbenchState.testing';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import i18next from 'i18next';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { captureRemoteWorkersSettings, prepareRemoteWorkerSubmission } from './data/remoteWorkersGraph';
 import { AUTOMATIC_REMOTE_WORKER_NODE_ID } from './data/remoteWorkersGraphContract';
 import * as remoteWorkerSettings from './data/remoteWorkersStore';
 import {
@@ -222,6 +224,27 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+beforeAll(async () => {
+  const translation = {
+    widgets: {
+      remoteWorkers: {
+        errors: {
+          settingsLoadTitle: 'Remote Workers settings could not be loaded',
+          settingsLoadMessage: 'Check the connection to the primary server and try invoking again.',
+          reservedNodeId: 'Remote Only cannot dispatch because the reserved remote worker node ID is already in use.',
+          noEnabledWorkers: 'Remote Only requires at least one enabled remote worker.',
+        },
+      },
+    },
+  };
+  await i18next.init({
+    lng: 'en',
+    fallbackLng: 'en',
+    resources: { en: { translation } },
+    interpolation: { escapeValue: false },
+  });
+});
+
 describe('queue runtime', () => {
   it.each(['generate', 'workflow'] as const)(
     'rejects a %s submission when Remote Only has no configured workers',
@@ -244,13 +267,20 @@ describe('queue runtime', () => {
         queueItem.snapshot.sourceId = 'workflow';
       }
 
+      const originalSubmission = queueItem.snapshot.backendSubmission;
+      queueItem.snapshot.backendSubmission = prepareRemoteWorkerSubmission(
+        originalSubmission,
+        queueItem.snapshot.galleryBoardId,
+        queueItem.snapshot.destination,
+        captureRemoteWorkersSettings()
+      );
       expect(createQueueItemBackendSubmission({ id: 'project-1' }, queueItem)).toEqual({
         error: 'Remote Only requires at least one enabled remote worker.',
         kind: 'invalid',
       });
 
-      // The submitted helper must never modify the persisted graph.
-      const submission = queueItem.snapshot.backendSubmission;
+      // Preparation must not mutate the original graph.
+      const submission = originalSubmission;
       if (submission.kind === 'invalid') {
         throw new Error('Expected the original submission to remain valid');
       }
@@ -290,12 +320,74 @@ describe('queue runtime', () => {
       };
       submission.graph.nodes[AUTOMATIC_REMOTE_WORKER_NODE_ID] = existingNode;
 
+      queueItem.snapshot.backendSubmission = prepareRemoteWorkerSubmission(
+        submission,
+        queueItem.snapshot.galleryBoardId,
+        queueItem.snapshot.destination,
+        captureRemoteWorkersSettings()
+      );
       expect(createQueueItemBackendSubmission({ id: 'project-1' }, queueItem)).toEqual({
         error: 'Remote Only cannot dispatch because the reserved remote worker node ID is already in use.',
         kind: 'invalid',
       });
 
       expect(submission.graph.nodes[AUTOMATIC_REMOTE_WORKER_NODE_ID]).toBe(existingNode);
+    }
+  );
+
+  it.each(['generate', 'workflow'] as const)(
+    'reuses captured %s dispatch after settings change and snapshot recovery',
+    (kind) => {
+      const settings = vi.spyOn(remoteWorkerSettings, 'getRemoteWorkersSettings');
+      for (const mode of ['disabled', 'distributed', 'remote_only'] as const) {
+        settings.mockReturnValue({
+          ...remoteWorkerSettings.DEFAULT_REMOTE_WORKERS_SETTINGS,
+          enabled: mode !== 'disabled',
+          dispatchMode: mode === 'remote_only' ? 'remote_only' : 'distributed',
+          workerUrls: 'http://worker.test:9090',
+        });
+        const queueItem = createPendingQueueItem();
+        if (kind === 'workflow') {
+          queueItem.snapshot.backendSubmission = {
+            batchCount: 1,
+            graph: { edges: [], id: 'backend-graph', nodes: {} },
+            kind: 'workflow',
+          };
+          queueItem.snapshot.sourceId = 'workflow';
+        }
+        const original = queueItem.snapshot.backendSubmission;
+        queueItem.snapshot.backendSubmission = prepareRemoteWorkerSubmission(
+          original,
+          queueItem.snapshot.galleryBoardId,
+          queueItem.snapshot.destination,
+          captureRemoteWorkersSettings()
+        );
+        const first = createQueueItemBackendSubmission({ id: 'project-1' }, queueItem);
+        expect(first.kind).toBe(kind);
+        if (first.kind === 'invalid') {
+          throw new Error(first.error);
+        }
+        const helper = first.request.graph.nodes[AUTOMATIC_REMOTE_WORKER_NODE_ID];
+        if (mode === 'disabled') {
+          expect(helper).toBeUndefined();
+        } else {
+          expect(helper).toMatchObject({
+            remote_url: 'http://worker.test:9090',
+            dispatch_mode: mode === 'remote_only' ? 'Remote Only' : 'Distributed',
+          });
+        }
+        settings.mockReturnValue({
+          ...remoteWorkerSettings.DEFAULT_REMOTE_WORKERS_SETTINGS,
+          enabled: mode === 'disabled',
+          dispatchMode: 'remote_only',
+          workerUrls: 'http://different-worker.test:9090',
+        });
+        const restored = JSON.parse(JSON.stringify(queueItem)) as QueueItem;
+        expect(createQueueItemBackendSubmission({ id: 'project-1' }, restored)).toEqual(first);
+        if (original.kind !== 'invalid') {
+          expect(original.graph.nodes).toEqual({});
+        }
+      }
     }
   );
 

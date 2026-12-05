@@ -226,7 +226,7 @@ class TestRemoteOnlyAdmission:
     def test_existing_empty_remote_only_item_cannot_claim_local_gpu(self, queue: SessionQueue, monkeypatch) -> None:
         from invokeai.app.invocations.remote_worker import worker_pool
 
-        # Simulate an item accepted before submission validation was introduced.
+        # Seed an invalid persisted item without admission validation.
         with monkeypatch.context() as patch:
             patch.setattr(worker_pool, "validate_remote_worker_batch", lambda graph: None)
             result = asyncio.run(

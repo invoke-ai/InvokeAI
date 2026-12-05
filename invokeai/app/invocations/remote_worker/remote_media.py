@@ -42,19 +42,23 @@ def progress_image_from_remote(preview: dict[str, Any]) -> ProgressImage | None:
         return None
 
 
-def _assert_background_save_access(services: Any, user_id: str | None, board_id: str | None) -> None:
+def _resolve_background_save_board(services: Any, user_id: str | None, board_id: str | None) -> str | None:
+    """Authorize the queue owner and preserve generated media if its destination board no longer exists."""
     if not getattr(services.configuration, "multiuser", False):
-        return
+        return board_id
     if not user_id:
-        raise PermissionError("Queue user is not authorized to save returned remote images")
+        raise PermissionError("Queue user is not authorized to save returned remote media")
     user = services.users.get(user_id)
     if user is None or not user.is_active:
-        raise PermissionError("Queue user is not authorized to save returned remote images")
+        raise PermissionError("Queue user is not authorized to save returned remote media")
     if board_id:
         try:
             services.board_access.require(board_id, user_id, user.is_admin, BoardAction.AddMedia)
-        except (BoardAccessDeniedError, BoardRecordNotFoundException) as exc:
-            raise PermissionError("Queue user is not authorized to save returned remote images to this board") from exc
+        except BoardRecordNotFoundException:
+            return None
+        except BoardAccessDeniedError as exc:
+            raise PermissionError("Queue user is not authorized to save returned remote media to this board") from exc
+    return board_id
 
 
 def save_local_image(
@@ -70,7 +74,7 @@ def save_local_image(
 ) -> Any:
     user_id = getattr(queue_item, "user_id", None)
     target_board_id = (board_id.strip() or None) if result_destination == "gallery" else None
-    _assert_background_save_access(services, user_id, target_board_id)
+    target_board_id = _resolve_background_save_board(services, user_id, target_board_id)
 
     workflow_json = _model_json(getattr(queue_item, "workflow", None))
     session = getattr(queue_item, "session", None)
@@ -88,6 +92,7 @@ def save_local_image(
         session_id=getattr(queue_item, "session_id", None),
         node_id=source_node_id or getattr(invocation, "id", None),
         user_id=user_id,
+        project_id=queue_item.project_id,
     )
 
 
@@ -105,7 +110,7 @@ def save_local_video(
     """Stage one MP4 alongside outputs/videos; the native service moves it into storage."""
     user_id = getattr(queue_item, "user_id", None)
     target_board_id = (board_id.strip() or None) if result_destination == "gallery" else None
-    _assert_background_save_access(services, user_id, target_board_id)
+    target_board_id = _resolve_background_save_board(services, user_id, target_board_id)
 
     outputs_path = services.configuration.outputs_path
     if outputs_path is None:
@@ -140,6 +145,7 @@ def save_local_video(
             session_id=getattr(queue_item, "session_id", None),
             node_id=source_node_id or getattr(invocation, "id", None),
             user_id=user_id,
+            project_id=queue_item.project_id,
         )
     finally:
         if stage_path is not None:

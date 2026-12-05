@@ -61,11 +61,8 @@ def test_compatible_lookup_rejects_wrong_layout_but_accepts_good_duplicate(tmp_p
 
     model = LocalModelFile(
         path=model_dir,
-        key="local-clip",
         name="clip-vit-large-patch14",
         hash="blake3:same",
-        base="any",
-        type="clip_embed",
     )
     expected_kind, expected_signature = model_layout_signature(model_dir)
 

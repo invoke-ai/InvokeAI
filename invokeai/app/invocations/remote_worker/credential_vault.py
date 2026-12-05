@@ -4,9 +4,6 @@ AES-256-GCM protects credentials at rest. The randomly generated key is stored
 separately from the encrypted vault under InvokeAI's configured runtime root.
 Protect the entire runtime directory and preserve both files when moving an
 installation: anyone with both files can decrypt the credentials.
-
-Older Windows ``credentials.dpapi`` files are not read or migrated. Re-enter
-saved worker logins after upgrading from the DPAPI-only implementation.
 """
 
 from __future__ import annotations
@@ -72,8 +69,7 @@ def _read_key(*, create: bool) -> bytes:
     key_path = _key_path()
     if create:
         _ensure_directory(key_path.parent)
-        # Exclusive creation: never rotate a key just because a file is damaged.
-        # In particular, an existing ciphertext must never be paired with a new key.
+        # Exclusive creation prevents overwriting an existing encryption key.
         try:
             fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
@@ -102,8 +98,7 @@ def _read() -> dict[str, dict[str, dict[str, object]]]:
     path = _vault_path()
     if not path.exists():
         return {}
-    # A missing/corrupt key is an error, not an empty vault or an excuse to
-    # replace the vault. This also prevents accidental credential loss.
+    # Require the original key for an existing vault to avoid credential loss.
     key = _read_key(create=False)
     envelope = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(envelope, dict) or envelope.get("version") != 1:
@@ -137,7 +132,7 @@ def _write(users: dict[str, dict[str, dict[str, object]]]) -> None:
     cipher = AES.new(key, AES.MODE_GCM, nonce=nonce, mac_len=_TAG_BYTES)
     cipher.update(_AAD)
     encrypted, tag = cipher.encrypt_and_digest(plaintext)
-    ciphertext = encrypted + tag  # Keep cryptography AESGCM envelope compatibility.
+    ciphertext = encrypted + tag  # The version-1 envelope stores ciphertext followed by its authentication tag.
     envelope = json.dumps(
         {
             "version": 1,

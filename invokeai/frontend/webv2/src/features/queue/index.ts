@@ -72,16 +72,20 @@ export { describeQueueRetry, type QueueRetryReport } from './core/retryReport';
 export { hasPendingWorkflowQueueItem } from './ui/queueViewModel';
 
 export {
+  ensureRemoteWorkersSettings,
   getRemoteWorkerUrls,
   remoteWorkersStore,
   setRemoteWorkerEnabled,
   setRemoteWorkerName,
   setRemoteWorkersSettings,
+  type RemoteDispatchMode,
+  type RemoteWorkersSettings,
 } from './data/remoteWorkersStore';
 export {
   invalidateRemoteWorkerHealth,
   refreshRemoteWorkerHealth,
   remoteWorkersHealthStore,
+  watchRemoteWorkerHealth,
 } from './data/remoteWorkersHealth';
-export type { RemoteDispatchMode } from './data/remoteWorkersStore';
 export { subscribeRemoteModelTransferToasts } from './runtime/remoteModelTransferToasts';
+export { captureRemoteWorkersSettings, prepareRemoteWorkerSubmission } from './data/remoteWorkersGraph';

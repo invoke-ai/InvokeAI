@@ -9,6 +9,7 @@ import { readUpscaleSourceMetadata } from '@features/upscale/sourceMetadata';
 import { queryClient } from '@platform/query/client';
 import { isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { getApiErrorMessage } from '@platform/transport/http';
+import { ensureInvocationRemoteWorkersSettings } from '@workbench/invocationPreparation';
 
 /**
  * The image menu's one-click upscale: read the image's metadata, then queue the upscaler alone on it at `scale`
@@ -32,6 +33,11 @@ export const queueModelOnlyUpscale = async ({
   t: TFunction;
   upscaleModel: SpandrelModelConfig;
 }): Promise<void> => {
+  const readiness = ensureInvocationRemoteWorkersSettings(owner, commands);
+  if ((readiness !== true && !(await readiness)) || !isAccountScopeCurrent(owner)) {
+    return;
+  }
+
   let sourceMetadata: Record<string, unknown> | null;
 
   try {
