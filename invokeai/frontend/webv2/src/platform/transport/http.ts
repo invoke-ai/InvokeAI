@@ -20,6 +20,8 @@ export interface HttpCredential {
 export interface HttpAuthAdapter {
   /** One synchronous read, so a request never pairs a token with a different identity lifetime. */
   capture(): HttpCredential;
+  /** A request failed before any response arrived (cancellations excluded); the adapter decides what that means. */
+  onNetworkFailure(): void;
   onRefreshedToken(credential: HttpCredential, token: string): void;
   onUnauthorized(credential: HttpCredential): void;
   subscribe(listener: () => void): () => void;
@@ -30,6 +32,7 @@ const HTTP_LOG_SOURCE = { area: 'http', namespace: 'transport' } as const;
 
 let authAdapter: HttpAuthAdapter = {
   capture: () => ({ identity: null, token: null }),
+  onNetworkFailure: () => undefined,
   onRefreshedToken: () => undefined,
   onUnauthorized: () => undefined,
   subscribe: () => () => undefined,
@@ -180,8 +183,10 @@ const fetchAuthenticated = async (path: string, init: RequestInit | undefined): 
   try {
     response = await fetch(buildApiUrl(path), { credentials: 'same-origin', ...init, headers });
   } catch (error) {
-    // Aborts are expected cancellations (account cleanup, superseded queries), not failures.
-    if (!(error instanceof DOMException && error.name === 'AbortError')) {
+    // Aborts are expected cancellations (account cleanup, superseded queries, request deadlines), not failures.
+    const aborted = init?.signal?.aborted === true || (error instanceof DOMException && error.name === 'AbortError');
+
+    if (!aborted) {
       recordLogEvent(
         'debug',
         HTTP_LOG_SOURCE,
@@ -193,6 +198,7 @@ const fetchAuthenticated = async (path: string, init: RequestInit | undefined): 
         },
         owner
       );
+      authAdapter.onNetworkFailure();
     }
     throw error;
   }

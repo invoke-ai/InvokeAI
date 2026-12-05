@@ -221,3 +221,86 @@ def test_usermod_moves_nothing_while_a_job_runs(monkeypatch: pytest.MonkeyPatch,
 
     assert _run(monkeypatch, user_management.usermod, "-e", admin.email, "--transfer-single-user-work") == 1
     assert _projects(db, SYSTEM_USER_ID) == 1
+
+
+def test_usermod_changes_email_and_manages_proxy_identities(
+    monkeypatch: pytest.MonkeyPatch, work_fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _db, users = work_fixture
+    users.create(UserCreateRequest(email="mod-admin@test.com", password="AdminPass123", is_admin=True))
+    person = users.create(UserCreateRequest(email="person@test.com", password="PersonPass123"))
+    before = users.get(person.user_id)
+    assert before is not None
+
+    assert _run(monkeypatch, user_management.usermod, "-e", "person@test.com", "--link-proxy-id", "alice") == 0
+    (identity,) = users.list_identities(person.user_id)
+    assert (identity.provider, identity.subject) == ("proxy", "alice")
+    # Linking changes nobody's sessions; a second account cannot take the same id.
+    assert users.get(person.user_id).token_epoch == before.token_epoch  # type: ignore[union-attr]
+    assert _run(monkeypatch, user_management.usermod, "-e", "mod-admin@test.com", "--link-proxy-id", "alice") == 1
+
+    capsys.readouterr()
+    assert _run(monkeypatch, user_management.usermod, "-e", "person@test.com", "--list-identities") == 0
+    assert identity.identity_id in capsys.readouterr().out
+
+    assert (
+        _run(
+            monkeypatch,
+            user_management.usermod,
+            "-e",
+            "person@test.com",
+            "--unlink-identity",
+            identity.identity_id,
+        )
+        == 0
+    )
+    assert users.list_identities(person.user_id) == []
+    after_unlink = users.get(person.user_id)
+    assert after_unlink is not None and after_unlink.token_epoch > before.token_epoch
+
+    assert _run(monkeypatch, user_management.usermod, "-e", "person@test.com", "--new-email", "Renamed@Test.com") == 0
+    renamed = users.get(person.user_id)
+    assert renamed is not None and renamed.email == "Renamed@test.com"
+    assert renamed.token_epoch > after_unlink.token_epoch
+    # Duplicate emails, and identity flags without --email, are refused.
+    capsys.readouterr()
+    assert (
+        _run(monkeypatch, user_management.usermod, "-e", "Renamed@test.com", "--new-email", "mod-admin@test.com") == 1
+    )
+    assert "already exists" in capsys.readouterr().out
+    assert _run(monkeypatch, user_management.usermod, "--list-identities") == 2
+
+
+def test_usermod_lists_identities_without_claiming_an_update(
+    monkeypatch: pytest.MonkeyPatch, work_fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _db, users = work_fixture
+    users.create(UserCreateRequest(email="lister@test.com", password="ListerPass123"))
+    capsys.readouterr()
+    assert _run(monkeypatch, user_management.usermod, "-e", "lister@test.com", "--list-identities") == 0
+    out = capsys.readouterr().out
+    assert "No linked identities" in out and "updated successfully" not in out
+
+
+def test_usermod_failure_names_what_was_applied_first(
+    monkeypatch: pytest.MonkeyPatch, work_fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _db, users = work_fixture
+    users.create(UserCreateRequest(email="first@test.com", password="FirstPass123"))
+    taken = users.create(UserCreateRequest(email="taken@test.com", password="TakenPass123"))
+    capsys.readouterr()
+    code = _run(
+        monkeypatch,
+        user_management.usermod,
+        "-e",
+        "first@test.com",
+        "--link-proxy-id",
+        "pid",
+        "--new-email",
+        "taken@test.com",
+    )
+    assert code == 1
+    out = capsys.readouterr().out
+    assert "Already applied before the failure" in out and "pid" in out
+    assert users.get(taken.user_id).email == "taken@test.com"  # type: ignore[union-attr]
+    assert _run(monkeypatch, user_management.usermod, "-e", "taken@test.com", "--link-proxy-id", "pid") == 1

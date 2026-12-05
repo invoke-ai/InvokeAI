@@ -22,7 +22,12 @@ import { page, userEvent } from 'vitest/browser';
 
 import { LoginScreen, readLoginReturnPath } from './LoginScreen';
 
-const identity = vi.hoisted(() => ({ getSingleUserWork: vi.fn(), loginWithCredentials: vi.fn() }));
+const identity = vi.hoisted(() => ({
+  continueWithExternalSignIn: vi.fn(),
+  getSingleUserWork: vi.fn(),
+  linkExternalAccount: vi.fn(),
+  loginWithCredentials: vi.fn(),
+}));
 vi.mock('@features/identity/data/api', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   getSingleUserWork: identity.getSingleUserWork,
@@ -37,10 +42,19 @@ const sessionStore = createExternalStore<AuthSession>({
   setupRequired: false,
   strictPasswordChecking: false,
   switchingAccount: false,
+  externalRefusal: null,
+  externalSignInPaused: false,
+  signingOut: false,
+  proxyAuthEnabled: false,
+  proxyLogoutUrl: null,
+  proxySignInRequired: false,
+  setupIdentity: null,
   user: null,
 });
 
 vi.mock('@features/identity/session', () => ({
+  continueWithExternalSignIn: identity.continueWithExternalSignIn,
+  linkExternalAccount: identity.linkExternalAccount,
   getAuthSession: () => sessionStore.getSnapshot(),
   isLoginAttemptSupersededError: () => false,
   loginWithCredentials: identity.loginWithCredentials,
@@ -63,6 +77,7 @@ const userFor = (userId: string) => ({
   is_active: true,
   is_admin: false,
   last_login_at: null,
+  has_password: true,
   updated_at: '2026-01-01T00:00:00Z',
   user_id: userId,
 });
@@ -116,9 +131,19 @@ const signInAs = async (userId: string, isAdmin = false) => {
 
 beforeEach(() => {
   identity.loginWithCredentials.mockReset();
+  identity.linkExternalAccount.mockReset().mockResolvedValue(undefined);
+  identity.continueWithExternalSignIn.mockReset().mockResolvedValue(undefined);
   identity.getSingleUserWork.mockReset().mockResolvedValue({ projects: 1 });
   window.localStorage.clear();
-  sessionStore.patchSnapshot({ expiredUserId: 'user-a', sessionExpired: true, user: null });
+  sessionStore.patchSnapshot({
+    expiredUserId: 'user-a',
+    externalRefusal: null,
+    externalSignInPaused: false,
+    signingOut: false,
+    proxyAuthEnabled: false,
+    sessionExpired: true,
+    user: null,
+  });
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -218,5 +243,112 @@ describe('login screen', () => {
     ]) {
       expect(readLoginReturnPath(value)).toBeUndefined();
     }
+  });
+
+  describe('with a trusted proxy', () => {
+    const identityInfo = { display_name: 'Alice', email: 'alice@example.com', provider: 'proxy', subject: 'alice' };
+
+    it('links the identity with the account credentials instead of offering the password form', async () => {
+      await act(() =>
+        sessionStore.patchSnapshot({
+          externalRefusal: { canLink: true, code: 'not_linked', identity: identityInfo },
+          proxyAuthEnabled: true,
+        })
+      );
+      await render('/login');
+
+      await expect.element(page.getByText(i18n.t('auth.external.notLinked'))).toBeVisible();
+      await expect
+        .element(page.getByText(i18n.t('auth.external.identity', { identity: 'Alice · alice@example.com · ID alice' })))
+        .toBeVisible();
+      expect(page.getByRole('checkbox').query()).toBeNull();
+      await expect.element(page.getByRole('button', { name: i18n.t('auth.external.retry') })).toBeVisible();
+
+      await userEvent.fill(page.getByRole('textbox', { name: i18n.t('users.email') }), 'ada@example.com');
+      await userEvent.fill(page.getByLabelText(i18n.t('auth.password'), { exact: true }), 'secret');
+      await userEvent.click(page.getByRole('button', { name: i18n.t('auth.external.linkAndSignIn') }));
+
+      await expect.poll(() => identity.linkExternalAccount.mock.calls).toEqual([['ada@example.com', 'secret']]);
+    });
+
+    it('shows a refusal that cannot be linked without a password form, and retries the exchange on request', async () => {
+      await act(() =>
+        sessionStore.patchSnapshot({
+          externalRefusal: { canLink: false, code: 'inactive', identity: identityInfo },
+          proxyAuthEnabled: true,
+        })
+      );
+      await render('/login');
+
+      await expect.element(page.getByText(i18n.t('auth.external.inactive'))).toBeVisible();
+      expect(page.getByLabelText(i18n.t('auth.password'), { exact: true }).query()).toBeNull();
+
+      await userEvent.click(page.getByRole('button', { name: i18n.t('auth.external.retry') }));
+
+      await expect.poll(() => identity.continueWithExternalSignIn.mock.calls.length).toBe(1);
+    });
+
+    it('offers to continue without a pause, and shows a failed exchange as an announced error', async () => {
+      await act(() =>
+        sessionStore.patchSnapshot({
+          externalRefusal: { canLink: false, code: 'unavailable', identity: null },
+          proxyAuthEnabled: true,
+        })
+      );
+      await render('/login');
+
+      await expect.element(page.getByRole('alert')).toHaveTextContent(i18n.t('auth.external.unavailable'));
+      expect(page.getByText(i18n.t('auth.external.signedOut')).query()).toBeNull();
+      await userEvent.click(page.getByRole('button', { name: i18n.t('auth.external.continue') }));
+      await expect.poll(() => identity.continueWithExternalSignIn.mock.calls.length).toBe(1);
+    });
+
+    it('keeps focus on Continue after it fails, and makes it the primary action over the password form', async () => {
+      // A disabled busy button drops focus in some browsers; the failure arrives with it blurred.
+      identity.continueWithExternalSignIn.mockImplementation(() => {
+        (document.activeElement as HTMLElement | null)?.blur();
+
+        return Promise.reject(new Error('no identity'));
+      });
+      await act(() => sessionStore.patchSnapshot({ proxyAuthEnabled: true }));
+      await render('/login');
+      const continueButton = page.getByRole('button', { name: i18n.t('auth.external.continue') });
+
+      await expect.element(page.getByText(i18n.t('auth.external.orPassword'))).toBeVisible();
+      await userEvent.click(continueButton);
+
+      await expect.poll(() => identity.continueWithExternalSignIn.mock.calls.length).toBe(1);
+      await expect.poll(() => document.activeElement?.textContent).toBe(i18n.t('auth.external.continue'));
+      const background = (name: string) =>
+        getComputedStyle(page.getByRole('button', { exact: true, name }).element()).backgroundColor;
+      expect(background(i18n.t('auth.external.continue'))).not.toBe('rgba(0, 0, 0, 0)');
+      expect(background(i18n.t('auth.signIn'))).toBe('rgba(0, 0, 0, 0)');
+    });
+
+    it('moves focus to the refusal when the screen has no form', async () => {
+      await act(() =>
+        sessionStore.patchSnapshot({
+          externalRefusal: {
+            canLink: false,
+            code: 'inactive',
+            identity: { display_name: null, email: null, provider: 'proxy', subject: 'alice' },
+          },
+          proxyAuthEnabled: true,
+        })
+      );
+      await render('/login');
+
+      await expect.poll(() => document.activeElement?.getAttribute('role')).toBe('alert');
+    });
+
+    it('offers to continue after signing out and keeps the password form for other accounts', async () => {
+      await act(() => sessionStore.patchSnapshot({ externalSignInPaused: true, proxyAuthEnabled: true }));
+      await render('/login');
+
+      await userEvent.click(page.getByRole('button', { name: i18n.t('auth.external.continue') }));
+
+      await expect.poll(() => identity.continueWithExternalSignIn.mock.calls.length).toBe(1);
+      await expect.element(page.getByRole('button', { exact: true, name: i18n.t('auth.signIn') })).toBeVisible();
+    });
   });
 });

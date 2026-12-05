@@ -2,15 +2,15 @@
   "build": {
     "launchpad": {
       "baseline": {
-        "brotliBytes": 830633,
+        "brotliBytes": 833667,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 829454,
+        "gzipBytes": 832535,
         "imageRawBytes": 44398,
-        "initialRawBytes": 2151060,
+        "initialRawBytes": 2162646,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 119381,
+        "ownedRawBytes": 119454,
         "requestCount": 34,
         "scriptRequestCount": 18,
         "sourceOwners": [
@@ -143,11 +143,13 @@
           "source:src/features/gallery/data/imageRecovery.ts",
           "source:src/features/gallery/ui/useGalleryImageRecovery.ts",
           "source:src/features/identity/capabilities.ts",
+          "source:src/features/identity/core/externalSignIn.ts",
           "source:src/features/identity/core/schemas.ts",
           "source:src/features/identity/core/sessionPolicy.ts",
           "source:src/features/identity/core/storedCredential.ts",
           "source:src/features/identity/core/tokenStorage.ts",
           "source:src/features/identity/data/api.ts",
+          "source:src/features/identity/data/externalRefusal.ts",
           "source:src/features/identity/index.ts",
           "source:src/features/identity/launchpad.tsx",
           "source:src/features/identity/session.ts",
@@ -367,15 +369,15 @@
     },
     "editor": {
       "baseline": {
-        "brotliBytes": 1311134,
+        "brotliBytes": 1316323,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 1303711,
+        "gzipBytes": 1308418,
         "imageRawBytes": 44398,
-        "initialRawBytes": 3635367,
+        "initialRawBytes": 3645349,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 178889,
+        "ownedRawBytes": 181814,
         "requestCount": 70,
         "scriptRequestCount": 54,
         "sourceOwners": [
@@ -630,11 +632,13 @@
           "source:src/features/generation/ui/useDebouncedDraftValue.ts",
           "source:src/features/generation/ui/useDynamicPrompts.ts",
           "source:src/features/identity/capabilities.ts",
+          "source:src/features/identity/core/externalSignIn.ts",
           "source:src/features/identity/core/schemas.ts",
           "source:src/features/identity/core/sessionPolicy.ts",
           "source:src/features/identity/core/storedCredential.ts",
           "source:src/features/identity/core/tokenStorage.ts",
           "source:src/features/identity/data/api.ts",
+          "source:src/features/identity/data/externalRefusal.ts",
           "source:src/features/identity/index.ts",
           "source:src/features/identity/launchpad.tsx",
           "source:src/features/identity/session.ts",
@@ -1199,7 +1203,7 @@
       "source": "src/app/WorkbenchApp.tsx"
     }
   },
-  "capturedAt": "2026-11-26",
+  "capturedAt": "2026-12-05",
   "developmentInvalidation": {
     "platformUiBarrel": {
       "specifier": "@platform/ui",

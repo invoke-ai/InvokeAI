@@ -91,6 +91,10 @@ In single-user mode, `GET /api/v1/auth/status` reports `multiuser_enabled: false
 - `403 Forbidden` — Account disabled
 - `422 Unprocessable Entity` — Invalid request format
 
+:::note[Servers with proxy sign-in]
+Scripts keep signing in with an email and password at `POST /api/v1/auth/login`. Accounts created by [proxy sign-in](/configuration/multi-user-mode/admin-guide/#external-sign-in) have no password (`has_password` is `false` in the user object) and cannot sign in this way until an administrator sets one. Ask for a dedicated account with a password for scripts. A request that reaches the server through the proxy carries the proxy's identity, and `login` refuses it with `403` when it names another account.
+:::
+
 ### Using the Token
 
 Include the JWT token in the `Authorization` header with the `Bearer` scheme:
@@ -737,6 +741,28 @@ Authorization: Bearer <token>
   "last_login_at": "2024-01-15T15:30:00Z"
 }
 ```
+
+#### Proxy sign-in endpoints
+
+These serve the web interface when the server uses [proxy sign-in](/configuration/multi-user-mode/admin-guide/#external-sign-in). Both read the identity the trusted proxy sent with the request. Refusals carry a machine-readable `detail.code`; the OpenAPI schema lists them.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/v1/auth/external/session` (body `{}`) | Signs in the request's proxy identity and returns the same response as `login`. Refusals: `401` `no_identity`; `409` `setup_required`; `403` with the code `not_linked`, `no_account`, `email_missing`, `email_unverified`, `email_conflict` or `inactive`, the identity and whether it can be linked. |
+| `POST /api/v1/auth/external/link` (`email`, `password`) | Links the request's identity to the account those credentials open, then signs in. Refusals: `401` `no_identity` or `invalid_credentials`; `400` `not_linkable`; `403` `inactive`; `409` `already_linked`. |
+
+Both routes answer `403` `cross_site` to a request whose `Sec-Fetch-Site` header is neither `same-origin` nor `none`. `GET /api/v1/auth/status` also reports `proxy_auth_enabled` and `proxy_logout_url`, and, while setup is required and the request carries an identity, `setup_identity`. `POST /api/v1/auth/setup` links that identity to the new administrator in ID mode and refuses another email in email mode with `403` `identity_mismatch`.
+
+`GET /api/v1/auth/me/identities` lists the caller's linked identities. Administrators manage them, and an account's email, with:
+
+```python
+GET    /api/v1/auth/users/{id}/identities                  # List identities
+POST   /api/v1/auth/users/{id}/identities                  # Link a proxy ID: {"subject": "<id>"}
+DELETE /api/v1/auth/users/{id}/identities/{identity_id}    # Unlink; ends the account's sessions
+PATCH  /api/v1/auth/users/{id}                             # Also takes "email"
+```
+
+`POST /api/v1/auth/users` accepts a missing `password` when external sign-in is configured, and creates an account without one.
 
 ### User Management Endpoints (Admin Only)
 

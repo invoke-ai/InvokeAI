@@ -18,6 +18,7 @@ const admin = vi.hoisted(() => ({
   is_active: true,
   is_admin: true,
   last_login_at: null,
+  has_password: true,
   updated_at: '2026-01-01T00:00:00Z',
   user_id: 'ada',
 }));
@@ -35,6 +36,13 @@ vi.mock('@features/identity/session', async (importOriginal) => {
     setupRequired: false,
     strictPasswordChecking: false,
     switchingAccount: false,
+    externalRefusal: null,
+    externalSignInPaused: false,
+    signingOut: false,
+    proxyAuthEnabled: false,
+    proxyLogoutUrl: null,
+    proxySignInRequired: false,
+    setupIdentity: null,
     user: signedIn.user,
   });
 
