@@ -43,12 +43,95 @@ const isGone = (title: string) => toastNamed(title)?.getAttribute('data-state') 
 afterEach(async () => {
   await act(() => toaster.remove());
   await act(() => root?.unmount());
+  toaster.attrs.overlap = false;
   host?.remove();
   host = null;
   root = null;
 });
 
 describe('AppToaster', () => {
+  it('changes notification layout without replacing active toasts', async () => {
+    await renderToaster();
+
+    await act(() => {
+      root?.render(
+        <ChakraProvider value={system}>
+          <AppToaster overlap />
+        </ChakraProvider>
+      );
+    });
+
+    await act(() => {
+      toaster.create({
+        id: 'overlap-first',
+        title: 'First notification',
+        duration: Infinity,
+        type: 'success',
+      });
+      toaster.create({
+        id: 'overlap-second',
+        title: 'Second notification',
+        duration: Infinity,
+        type: 'warning',
+      });
+    });
+
+    await expect.poll(() => toastNamed('First notification')?.hasAttribute('data-overlap')).toBe(true);
+
+    const firstToast = toastNamed('First notification');
+
+    await act(() => {
+      root?.render(
+        <ChakraProvider value={system}>
+          <AppToaster overlap={false} />
+        </ChakraProvider>
+      );
+    });
+
+    await expect.poll(() => toastNamed('First notification')?.hasAttribute('data-stack')).toBe(true);
+    expect(toastNamed('First notification')).toBe(firstToast);
+    expect(toaster.isVisible('overlap-first')).toBe(true);
+    expect(toaster.isVisible('overlap-second')).toBe(true);
+
+    await act(() => {
+      root?.render(
+        <ChakraProvider value={system}>
+          <AppToaster overlap />
+        </ChakraProvider>
+      );
+    });
+
+    await expect.poll(() => toastNamed('First notification')?.hasAttribute('data-overlap')).toBe(true);
+    expect(toastNamed('First notification')).toBe(firstToast);
+
+    const frontmost = document.querySelector<HTMLElement>(
+      '[data-part="root"][data-scope="toast"]:not([data-sibling])'
+    )!;
+
+    await act(() => userEvent.hover(frontmost));
+    await expect.poll(() => firstToast?.hasAttribute('data-stack')).toBe(true);
+
+    await act(() => userEvent.unhover(frontmost));
+    await expect.poll(() => firstToast?.hasAttribute('data-overlap')).toBe(true);
+
+    await act(() => {
+      root?.render(
+        <ChakraProvider value={system}>
+          <AppToaster overlap={false} />
+        </ChakraProvider>
+      );
+    });
+
+    await expect.poll(() => firstToast?.hasAttribute('data-stack')).toBe(true);
+
+    await act(() => userEvent.hover(frontmost));
+    await act(() => userEvent.unhover(frontmost));
+
+    expect(firstToast?.hasAttribute('data-stack')).toBe(true);
+    expect(toaster.isVisible('overlap-first')).toBe(true);
+    expect(toaster.isVisible('overlap-second')).toBe(true);
+  });
+
   it('wraps unbroken model sources inside the toast', async () => {
     host = document.createElement('div');
     document.body.append(host);

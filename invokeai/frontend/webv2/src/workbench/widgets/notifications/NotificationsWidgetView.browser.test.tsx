@@ -1,12 +1,15 @@
 import type * as QueueModule from '@features/queue';
+import type * as projectsApi from '@workbench/projects/api';
 import type { WidgetViewProps } from '@workbench/widgetContracts';
 import type * as WorkbenchContextModule from '@workbench/WorkbenchContext';
 import type * as WidgetRegistryContextModule from '@workbench/WorkbenchWidgetRegistryContext';
 
 import { Box, ChakraProvider } from '@chakra-ui/react';
+import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { shallowEqual, useExternalStoreSelector } from '@platform/state/selectors';
 import { AppToaster, toaster } from '@platform/ui/toaster';
 import { system } from '@theme/system';
+import { getWorkbenchPreferences, useWorkbenchPreferenceSelector } from '@workbench/settings/store';
 import { createEditorNotificationActionContext } from '@workbench/shell/notifications/editorNotificationActions';
 import { startNotificationToasts } from '@workbench/shell/notifications/notificationToasts';
 import { registerNotificationUndo } from '@workbench/shell/notifications/undoRegistry';
@@ -17,7 +20,7 @@ import { act, StrictMode, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 
 type Store = ReturnType<typeof createWorkbenchStore>;
 
@@ -42,7 +45,17 @@ vi.mock('@workbench/WorkbenchWidgetRegistryContext', async (importOriginal) => (
   useWorkbenchWidgetRegistry: () => ({ getWidgetById, getWidgetsForRegion }),
 }));
 
+vi.mock('@workbench/projects/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof projectsApi>()),
+  setClientStateValue: async () => {},
+}));
+
 const { NotificationsWidgetView } = await import('./NotificationsWidgetView');
+
+const PreferenceAwareToaster = () => {
+  const overlap = useWorkbenchPreferenceSelector((preferences) => preferences.overlapNotifications);
+  return <AppToaster overlap={overlap} />;
+};
 
 await i18next.use(initReactI18next).init({
   initAsync: false,
@@ -144,9 +157,59 @@ afterEach(async () => {
   host = null;
   root = null;
   workbench.store = null;
+  accountLifecycle.invalidate();
+  toaster.attrs.overlap = false;
+  localStorage.removeItem('invokeai:v7:webv2:settings:user:notification-overlap-test');
 });
 
 describe('notifications widget', () => {
+  it('changes the account preference and active toast layout from the notification centre', async () => {
+    accountLifecycle.activate('notification-overlap-test', ':user:notification-overlap-test');
+
+    await renderView(
+      <>
+        <PreferenceAwareToaster />
+        <NotificationsWidgetView {...popoverProps} />
+      </>
+    );
+
+    const label = page.getByText('Overlap notifications', { exact: true });
+    const overlapSwitch = () => host?.querySelector<HTMLInputElement>('[data-scope="switch"] input[type="checkbox"]');
+
+    await expect.element(label).toBeVisible();
+    expect(getWorkbenchPreferences().overlapNotifications).toBe(false);
+    expect(overlapSwitch()?.checked).toBe(false);
+
+    await act(() => {
+      toaster.create({
+        title: 'Overlap test first',
+        type: 'success',
+        duration: Infinity,
+      });
+      toaster.create({
+        title: 'Overlap test second',
+        type: 'warning',
+        duration: Infinity,
+      });
+    });
+
+    await expect.poll(() => toastNamed('Overlap test first')?.hasAttribute('data-stack')).toBe(true);
+
+    await act(() => label.click());
+
+    expect(getWorkbenchPreferences().overlapNotifications).toBe(true);
+    expect(overlapSwitch()?.checked).toBe(true);
+    await expect.poll(() => toastNamed('Overlap test first')?.hasAttribute('data-overlap')).toBe(true);
+
+    await act(() => label.click());
+
+    expect(getWorkbenchPreferences().overlapNotifications).toBe(false);
+    expect(overlapSwitch()?.checked).toBe(false);
+    await expect.poll(() => toastNamed('Overlap test first')?.hasAttribute('data-stack')).toBe(true);
+
+    expect(toastNamed('Overlap test second')?.getAttribute('data-state')).toBe('open');
+  });
+
   it('shows each notice in the current language with its repeats, age and the buttons its toast offered', async () => {
     const failure = {
       actions: [
