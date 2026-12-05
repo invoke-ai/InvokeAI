@@ -288,10 +288,14 @@ async def enqueue_batch(
         )
     await asyncio.to_thread(assert_image_move_maintenance_inactive)
 
+    from invokeai.app.invocations.remote_worker.worker_pool import RemoteWorkerConfigurationError
+
     try:
         return await ApiDependencies.invoker.services.session_queue.enqueue_batch(
             queue_id=queue_id, batch=batch, prepend=prepend, user_id=current_user.user_id
         )
+    except RemoteWorkerConfigurationError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except EnqueueIdempotencyConflictError as e:
         raise HTTPException(status_code=409, detail=str(e))
     except EnqueueProjectNotFoundError as e:

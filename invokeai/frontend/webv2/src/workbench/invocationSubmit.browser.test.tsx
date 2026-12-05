@@ -9,6 +9,7 @@ import {
 } from '@features/gallery/queries';
 import { getDefaultGenerateSettings } from '@features/generation/settings';
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
+import { DEFAULT_REMOTE_WORKERS_SETTINGS, ensureRemoteWorkersSettings } from '@features/queue/data/remoteWorkersStore';
 import { queryClient } from '@platform/query/client';
 import { accountLifecycle, captureAccountScope } from '@platform/state/accountLifecycle';
 import { QueryObserver } from '@tanstack/react-query';
@@ -38,6 +39,10 @@ const createBoardsServer = () => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
 
     requests.push(`${init?.method ?? 'GET'} ${url.pathname}${url.search}`);
+
+    if (url.pathname === '/api/v1/remote_workers/settings') {
+      return respond(DEFAULT_REMOTE_WORKERS_SETTINGS);
+    }
 
     if (url.pathname === BOARDS_LISTING_PATH) {
       if (holdListing) {
@@ -128,10 +133,13 @@ let server: ReturnType<typeof createBoardsServer>;
 
 seedArchitectureCapabilities();
 
-beforeEach(() => {
-  accountLifecycle.activate('invocation-submit-listing-cost');
+beforeEach(async () => {
   server = createBoardsServer();
   vi.stubGlobal('fetch', server.fetch);
+  const owner = accountLifecycle.activate('invocation-submit-listing-cost');
+  expect(await ensureRemoteWorkersSettings(owner)).toBe(true);
+  // Measure board requests after account initialization has completed.
+  server.requests.length = 0;
 });
 
 afterEach(async () => {

@@ -5,13 +5,15 @@ import type {
   VaeModelConfig,
 } from '@features/generation/contracts';
 import type { AccountScope } from '@platform/state/accountLifecycle';
+import type * as httpModule from '@platform/transport/http';
 
 import { galleryKeys } from '@features/gallery/queries';
 import { getDefaultGenerateSettings } from '@features/generation/settings';
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
+import { DEFAULT_REMOTE_WORKERS_SETTINGS, loadRemoteWorkersSettings } from '@features/queue/data/remoteWorkersStore';
 import { queryClient } from '@platform/query/client';
-import { captureAccountScope } from '@platform/state/accountLifecycle';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { accountLifecycle, captureAccountScope } from '@platform/state/accountLifecycle';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CanvasRegionalGuidanceLayerContract } from './canvas-engine/api';
 import type { WorkbenchCommands, WorkbenchQueries } from './workbenchStore';
@@ -21,6 +23,17 @@ import { beginInvocationPreparation, endInvocationPreparation, isInvocationPrepa
 import { submitResolvedInvocation } from './invocationSubmit';
 import { createInitialWorkbenchState, workbenchReducer } from './workbenchState.testing';
 import { createWorkbenchStore } from './workbenchStore';
+
+const remoteSettingsRead = vi.hoisted(() => vi.fn().mockResolvedValue({ enabled: false }));
+
+vi.mock('@platform/transport/http', async (importOriginal) => {
+  const original = await importOriginal<typeof httpModule>();
+  return {
+    ...original,
+    apiFetchJson: (...args: Parameters<typeof original.apiFetchJson>) =>
+      args[0] === '/api/v1/remote_workers/settings' ? remoteSettingsRead(...args) : original.apiFetchJson(...args),
+  };
+});
 
 // A loaded definition for the one node the workflow route needs; readiness reads templates imperatively.
 vi.mock('@features/workflow/react', async (importOriginal) => ({
@@ -406,8 +419,13 @@ describe('active invocation submission for a graph preview’s source', () => {
     };
   };
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    remoteSettingsRead.mockReset();
+    remoteSettingsRead.mockResolvedValue(DEFAULT_REMOTE_WORKERS_SETTINGS);
+    accountLifecycle.activate('single-user');
+    await loadRemoteWorkersSettings();
     queryClient.clear();
+    seedArchitectureCapabilities();
     // A fresh listing of the readable boards, as the destinations check leaves it: none named.
     queryClient.setQueryData(
       galleryKeys.boards(captureAccountScope(), {
@@ -418,6 +436,10 @@ describe('active invocation submission for a graph preview’s source', () => {
       }),
       []
     );
+  });
+
+  afterEach(() => {
+    accountLifecycle.invalidate();
   });
 
   it('runs a Canvas source through Canvas preparation, not a resolved snapshot', async () => {

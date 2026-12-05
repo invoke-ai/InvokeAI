@@ -2,15 +2,15 @@
   "build": {
     "launchpad": {
       "baseline": {
-        "brotliBytes": 830633,
+        "brotliBytes": 829258,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 829454,
+        "gzipBytes": 828591,
         "imageRawBytes": 44398,
-        "initialRawBytes": 2151060,
+        "initialRawBytes": 2150863,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 119381,
+        "ownedRawBytes": 119382,
         "requestCount": 34,
         "scriptRequestCount": 18,
         "sourceOwners": [
@@ -367,15 +367,15 @@
     },
     "editor": {
       "baseline": {
-        "brotliBytes": 1311134,
+        "brotliBytes": 1315445,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 1303711,
+        "gzipBytes": 1308234,
         "imageRawBytes": 44398,
-        "initialRawBytes": 3635367,
+        "initialRawBytes": 3644780,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 178889,
+        "ownedRawBytes": 181872,
         "requestCount": 70,
         "scriptRequestCount": 54,
         "sourceOwners": [
@@ -706,6 +706,11 @@
           "source:src/features/queue/data/progressStore.ts",
           "source:src/features/queue/data/queries.ts",
           "source:src/features/queue/data/realtimeRuntime.ts",
+          "source:src/features/queue/data/remoteModelTransferMessage.ts",
+          "source:src/features/queue/data/remoteWorkersGraph.ts",
+          "source:src/features/queue/data/remoteWorkersGraphContract.ts",
+          "source:src/features/queue/data/remoteWorkersHealth.ts",
+          "source:src/features/queue/data/remoteWorkersStore.ts",
           "source:src/features/queue/data/serverApi.ts",
           "source:src/features/queue/data/submissionApi.ts",
           "source:src/features/queue/devices.ts",
@@ -719,6 +724,7 @@
           "source:src/features/queue/runtime/coordinator.ts",
           "source:src/features/queue/runtime/deliveryClaims.ts",
           "source:src/features/queue/runtime/receiptAcknowledgements.ts",
+          "source:src/features/queue/runtime/remoteModelTransferToasts.ts",
           "source:src/features/queue/ui/QueueUiContext.tsx",
           "source:src/features/queue/ui/cancelCurrent.ts",
           "source:src/features/queue/ui/currentBatchItems.ts",
@@ -1182,6 +1188,7 @@
           "source:src/workbench/widgets/preview/spanPlaybackRequest.ts",
           "source:src/workbench/widgets/queue-status/manifest.ts",
           "source:src/workbench/widgets/queue/manifest.ts",
+          "source:src/workbench/widgets/remote-workers/manifest.ts",
           "source:src/workbench/widgets/server-status/manifest.ts",
           "source:src/workbench/widgets/shared/AutoSwitchMenu.tsx",
           "source:src/workbench/widgets/shared/DropZoneLabel.tsx",
@@ -1199,7 +1206,7 @@
       "source": "src/app/WorkbenchApp.tsx"
     }
   },
-  "capturedAt": "2026-11-26",
+  "capturedAt": "2026-12-05",
   "developmentInvalidation": {
     "platformUiBarrel": {
       "specifier": "@platform/ui",

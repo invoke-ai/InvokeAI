@@ -7,12 +7,13 @@ import type { ModelsSnapshot } from '@features/models/data/modelsStore';
 import { ChakraProvider } from '@chakra-ui/react';
 import { galleryKeys } from '@features/gallery/queries';
 import { setModelsSnapshotForTests } from '@features/models/data/modelsStore';
-import { captureAccountScope } from '@platform/state/accountLifecycle';
+import { DEFAULT_REMOTE_WORKERS_SETTINGS, ensureRemoteWorkersSettings } from '@features/queue/data/remoteWorkersStore';
+import { accountLifecycle, captureAccountScope } from '@platform/state/accountLifecycle';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as ModelOnlyUpscaleModule from './modelOnlyUpscale';
 import type { ImageActions } from './useImageActions';
@@ -837,7 +838,27 @@ describe('ImageContextMenu Upscale submenu', () => {
       (entry) => `${entry.textContent?.trim()}${entry.getAttribute('aria-disabled') === 'true' ? ' (disabled)' : ''}`
     );
 
+  beforeEach(async () => {
+    const originalFetch = globalThis.fetch.bind(globalThis);
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin);
+      if (url.pathname === '/api/v1/remote_workers/settings') {
+        return Promise.resolve(
+          new Response(JSON.stringify(DEFAULT_REMOTE_WORKERS_SETTINGS), {
+            headers: { 'content-type': 'application/json' },
+            status: 200,
+          })
+        );
+      }
+      return originalFetch(input, init);
+    });
+    const owner = accountLifecycle.activate('image-context-menu-upscale');
+    expect(await ensureRemoteWorkersSettings(owner)).toBe(true);
+  });
+
   afterEach(() => {
+    accountLifecycle.invalidate();
+    vi.unstubAllGlobals();
     setModelsSnapshotForTests({ models: [], status: 'idle' });
     ensureModelsLoaded.mockClear();
     commandsMock.generation.submitModelOnlyUpscale.mockReset();

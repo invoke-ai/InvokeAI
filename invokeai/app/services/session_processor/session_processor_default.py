@@ -1152,13 +1152,11 @@ class DefaultSessionProcessor(SessionProcessorBase):
             return
         # A single user may have items running on several workers concurrently, so
         # cancel every match rather than stopping at the first.
-        queue_items: list[SessionQueueItem] = []
+        item_ids: set[int] = set()
         for worker in self._workers:
             queue_item = worker.queue_item
             if queue_item is not None and queue_item.user_id == event_data.user_id:
-                queue_items.append(queue_item)
-        if not queue_items:
-            return
+                item_ids.add(queue_item.item_id)
 
         # Run the cancellations in a thread. `cancel_queue_item` walks the workflow-call
         # chain and issues a transaction per item, all behind the process-wide SQLite lock;
@@ -1184,24 +1182,28 @@ class DefaultSessionProcessor(SessionProcessorBase):
         # The event is itself evidence of a committed deactivation, so when the re-read
         # cannot contradict it, the event stands.
         def _cancel_all() -> None:
-            for item in queue_items:
-                if not self._invoker.services.configuration.multiuser:
-                    return
+            from invokeai.app.invocations.remote_worker.worker_pool import active_remote_item_ids
+
+            services = self._invoker.services
+            if not services.configuration.multiuser:
+                return
+            item_ids.update(active_remote_item_ids(services, event_data.user_id))
+            for item_id in sorted(item_ids):
                 try:
-                    owner = self._invoker.services.users.get(item.user_id)
+                    owner = services.users.get(event_data.user_id)
                 except Exception:
-                    self._invoker.services.logger.warning(
-                        f"Could not re-verify owner {item.user_id} of queue item {item.item_id}; "
+                    services.logger.warning(
+                        f"Could not re-verify owner {event_data.user_id} of queue item {item_id}; "
                         "honoring the access-changed event and canceling"
                     )
                 else:
                     if owner is not None and owner.is_active:
                         continue
-                self._invoker.services.logger.warning(
-                    f"Canceling queue item {item.item_id}: owner {item.user_id} was deactivated or deleted"
+                services.logger.warning(
+                    f"Canceling queue item {item_id}: owner {event_data.user_id} was deactivated or deleted"
                 )
                 with suppress(SessionQueueItemNotFoundError):
-                    self._invoker.services.session_queue.cancel_queue_item(item.item_id)
+                    services.session_queue.cancel_queue_item(item_id)
 
         await run_in_threadpool(_cancel_all)
 
@@ -1330,6 +1332,36 @@ class DefaultSessionProcessor(SessionProcessorBase):
         if self._resume_event.is_set():
             self._resume_event.clear()
         return self.get_status()
+
+    def get_generation_worker_capacity(self) -> int:
+        """Configured concurrent generation workers, including currently busy ones.
+
+        The remote dispatcher must not use the *idle* count as its lane capacity:
+        direct queue submissions and other clients share this processor.
+        """
+        return max(1, len(self._workers) or len(self._devices or ()))
+
+    def get_available_local_worker_count(self) -> int:
+        """Advisory number of local workers able to claim a queued generation now.
+
+        Remote Workers use this only to prefer free Local GPUs in Distributed mode.
+        Dequeue's atomic database claim remains authoritative; this snapshot is not a lock.
+        """
+        if not self._resume_event.is_set() or self._stop_event.is_set():
+            return 0
+        if self._is_image_move_maintenance_active():
+            return 0
+
+        available = 0
+        for worker in self._workers:
+            # Bind the thread before checking: stop() may change worker state.
+            thread = worker.thread
+            if worker.queue_item is not None or thread is None or not thread.is_alive():
+                continue
+            if GENERATION_DEVICE_POOL.is_lent(worker.device):
+                continue
+            available += 1
+        return available
 
     def get_status(self) -> SessionProcessorStatus:
         return SessionProcessorStatus(
