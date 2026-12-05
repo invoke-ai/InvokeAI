@@ -232,6 +232,11 @@ PUBLIC_ROUTES = {
     # email and password.
     ("POST", "/api/v1/auth/external/session"),
     ("POST", "/api/v1/auth/external/link"),
+    # OpenID Connect sign-in: browser navigations from and to the identity provider, made before the person holds
+    # a token. They mint no session: the callback only verifies the provider's response (flow cookie, state, nonce,
+    # PKCE) and leaves the identity behind a ticket that the session exchange above consumes.
+    ("GET", "/api/v1/auth/oidc/start"),
+    ("GET", "/api/v1/auth/oidc/callback"),
     ("GET", "/api/v1/workflows/i/{workflow_id}/thumbnail"),
     ("GET", "/api/v2/models/i/{key}/image"),
     ("GET", "/docs"),
@@ -406,8 +411,14 @@ def test_runtime_config_redacts_secrets() -> None:
         remote_api_tokens=[URLRegexTokenPair(url_regex="example.com", token="bearer-secret")],
         download_proxy="http://proxy-user:proxy-secret@proxy.example:3128",
         db_url="mariadb+pymysql://invokeai:db-secret@db.example/invokeai",
+        oidc_client_secret="oidc-secret",
+        oidc_client_id="invokeai",
     )
     redacted = _redact_config_secrets(config)
+
+    assert redacted.oidc_client_secret == REDACTED_SECRET
+    assert redacted.oidc_client_id == "invokeai"
+    assert config.oidc_client_secret == "oidc-secret"
 
     assert redacted.db_url == "mariadb+pymysql://invokeai:***@db.example/invokeai"
     assert redacted.external_openai_api_key == REDACTED_SECRET

@@ -4,6 +4,7 @@ import type { TFunction } from 'i18next';
 import { chakra, Checkbox, HStack, Input, Separator, Stack, Text } from '@chakra-ui/react';
 import { linkSchema, loginSchema } from '@features/identity/core/schemas';
 import {
+  beginOidcSignIn,
   continueWithExternalSignIn,
   getAuthSession,
   isLoginAttemptSupersededError,
@@ -23,21 +24,6 @@ import { useTranslation } from 'react-i18next';
 import { AuthFormAlert, AuthScreen } from './AuthScreen';
 import { PasswordInput } from './PasswordInput';
 
-/**
- * Where an expired session was, as the router's `returnTo` search value: an in-app path, never another origin and never
- * the auth screens themselves.
- */
-export const readLoginReturnPath = (value: unknown): string | undefined =>
-  typeof value === 'string' &&
-  value.startsWith('/') &&
-  // `//host`, `/\host` and a slash followed by whitespace or a control character all read as another origin to some URL
-  // parsers; refuse them whatever history the router uses.
-  !/^\/[\\/\s\p{Cc}]/u.test(value) &&
-  !value.startsWith('/login') &&
-  !value.startsWith('/setup')
-    ? value
-    : undefined;
-
 /** Name, email and the ID the administrator links by; the ID is dropped only where it is the email. */
 const describeIdentity = (t: TFunction, identity: ExternalIdentityInfo): string =>
   [
@@ -49,7 +35,12 @@ const describeIdentity = (t: TFunction, identity: ExternalIdentityInfo): string 
     .join(' · ');
 
 /** What an external sign-in or link request was refused for, in words for the person it concerns. */
-const describeExternalCode = (t: TFunction, code: string | null, fallback: string, canLink = false): string => {
+const describeExternalCode = (
+  t: TFunction,
+  code: string | null,
+  fallback: string,
+  { canLink = false, fromOidc = false }: { canLink?: boolean; fromOidc?: boolean } = {}
+): string => {
   switch (code) {
     case 'not_linked':
       return t('auth.external.notLinked');
@@ -66,11 +57,24 @@ const describeExternalCode = (t: TFunction, code: string | null, fallback: strin
     case 'identity_mismatch':
       return t('auth.external.identityMismatch');
     case 'unavailable':
-      return t('auth.external.unavailable');
+      return fromOidc ? t('auth.oidc.errors.unavailable') : t('auth.external.unavailable');
     case 'cross_site':
       return t('auth.external.crossSite');
     case 'no_identity':
-      return t('auth.external.noIdentity');
+      // After the single sign-on callback the ticket is gone: it lives minutes and works once.
+      return fromOidc ? t('auth.oidc.ticketExpired') : t('auth.external.noIdentity');
+    case 'exchange_failed':
+      return t('auth.oidc.exchangeFailed');
+    case 'denied':
+      return t('auth.oidc.errors.denied');
+    case 'expired':
+      return t('auth.oidc.errors.expired');
+    case 'state_mismatch':
+      return t('auth.oidc.errors.state_mismatch');
+    case 'token_exchange_failed':
+      return t('auth.oidc.errors.token_exchange_failed');
+    case 'invalid_id_token':
+      return t('auth.oidc.errors.invalid_id_token');
     case 'invalid_credentials':
       return t('auth.external.invalidCredentials');
     case 'already_linked':
@@ -82,8 +86,8 @@ const describeExternalCode = (t: TFunction, code: string | null, fallback: strin
   }
 };
 
-const explainExternalError = (t: TFunction, error: unknown, fallback: string): string =>
-  describeExternalCode(t, getApiErrorCode(error), getApiErrorMessage(error, fallback));
+const explainExternalError = (t: TFunction, error: unknown, fallback: string, fromOidc = false): string =>
+  describeExternalCode(t, getApiErrorCode(error), getApiErrorMessage(error, fallback), { fromOidc });
 
 /**
  * Sign-in screen, shown only when the backend runs in multi-user mode. After an expired session, signing back in as the
@@ -95,6 +99,12 @@ export const LoginScreen = () => {
   const returnTo = useSearch({ select: (search: { returnTo?: string }) => search.returnTo, strict: false });
   // Captured as the screen opens: a successful sign-in clears the session's record of who expired.
   const [returnFor] = useState(() => (returnTo === undefined ? null : session.expiredUserId));
+  const retryButton = (variant: 'outline' | 'solid') =>
+    session.externalRefusal?.viaOidc === true ? (
+      <SsoButton expiredUserId={returnFor} label={t('auth.external.retry')} returnTo={returnTo} variant={variant} />
+    ) : (
+      <ContinueButton label={t('auth.external.retry')} variant={variant} />
+    );
   const form = useZodForm(loginSchema, { email: '', password: '', rememberMe: false });
   const navigate = useNavigate();
 
@@ -150,6 +160,10 @@ export const LoginScreen = () => {
 
   // Leave once signed in, whether by this form or by following a sign-in in another tab.
   if (session.multiuserEnabled && session.user !== null) {
+    if (session.postSignInPath !== null) {
+      return <Navigate href={session.postSignInPath} replace to="." />;
+    }
+
     return returnTo !== undefined && returnFor !== null && session.user.user_id === returnFor ? (
       <Navigate href={returnTo} replace to="." />
     ) : (
@@ -168,13 +182,14 @@ export const LoginScreen = () => {
   }
 
   const refusal = session.externalRefusal;
+  const externalSignInOffered = session.proxyAuthEnabled || session.oidc !== null;
 
   // The proxy named an account that cannot sign in and cannot be linked: no password form can change that.
   if (refusal !== null && refusal.identity !== null && !refusal.canLink) {
     return (
       <AuthScreen subtitle={t('auth.signInSubtitle')} title={t('auth.welcomeTitle')}>
         <ExternalRefusalNotice refusal={refusal} />
-        <ContinueButton label={t('auth.external.retry')} />
+        {retryButton('solid')}
       </AuthScreen>
     );
   }
@@ -183,8 +198,8 @@ export const LoginScreen = () => {
     return (
       <AuthScreen subtitle={t('auth.signInSubtitle')} title={t('auth.welcomeTitle')}>
         <ExternalRefusalNotice refusal={refusal} />
-        <ExternalLinkForm code={refusal.code} />
-        <ContinueButton label={t('auth.external.retry')} variant="outline" />
+        <ExternalLinkForm code={refusal.code} fromOidc={refusal.viaOidc === true} />
+        {retryButton('outline')}
       </AuthScreen>
     );
   }
@@ -195,15 +210,32 @@ export const LoginScreen = () => {
       subtitle={t('auth.signInSubtitle')}
       title={t('auth.welcomeTitle')}
     >
-      {refusal !== null ? <AuthFormAlert message={describeExternalCode(t, refusal.code, '')} tone="error" /> : null}
-      {session.proxyAuthEnabled ? (
+      {refusal !== null ? (
+        <AuthFormAlert
+          message={describeExternalCode(t, refusal.code, '', { fromOidc: refusal.viaOidc === true })}
+          tone="error"
+        />
+      ) : null}
+      {externalSignInOffered ? (
         <Stack gap="3">
-          {session.externalSignInPaused ? (
+          {session.proxyAuthEnabled && session.externalSignInPaused ? (
             <Text color="fg.muted" fontSize="md">
               {t('auth.external.signedOut')}
             </Text>
           ) : null}
-          <ContinueButton label={t('auth.external.continue')} />
+          {session.proxyAuthEnabled ? <ContinueButton label={t('auth.external.continue')} /> : null}
+          {session.oidc !== null ? (
+            <SsoButton
+              expiredUserId={returnFor}
+              label={
+                session.oidc.displayName === null
+                  ? t('auth.oidc.continueGeneric')
+                  : t('auth.oidc.continueWith', { name: session.oidc.displayName })
+              }
+              returnTo={returnTo}
+              variant="solid"
+            />
+          ) : null}
           <HStack gap="3">
             <Separator flex="1" />
             <Text color="fg.muted" fontSize="md">
@@ -248,7 +280,7 @@ export const LoginScreen = () => {
           loading={form.isSubmitting}
           size="lg"
           type="submit"
-          variant={session.proxyAuthEnabled ? 'outline' : 'solid'}
+          variant={externalSignInOffered ? 'outline' : 'solid'}
         >
           {t('auth.signIn')}
         </Button>
@@ -265,7 +297,10 @@ const ExternalRefusalNotice = ({ refusal }: { refusal: ExternalRefusal }) => {
     <Stack gap="3">
       <AuthFormAlert
         focusOnMount={refusal.canLink === false}
-        message={describeExternalCode(t, refusal.code, '', refusal.canLink)}
+        message={describeExternalCode(t, refusal.code, '', {
+          canLink: refusal.canLink,
+          fromOidc: refusal.viaOidc === true,
+        })}
         tone="error"
       />
       {refusal.identity !== null ? (
@@ -274,6 +309,33 @@ const ExternalRefusalNotice = ({ refusal }: { refusal: ExternalRefusal }) => {
         </Text>
       ) : null}
     </Stack>
+  );
+};
+
+/**
+ * Leaves for the single sign-on provider. Where the person was is saved first, since the page is gone until the
+ * callback brings them back.
+ */
+const SsoButton = ({
+  expiredUserId,
+  label,
+  returnTo,
+  variant,
+}: {
+  expiredUserId: string | null;
+  label: string;
+  returnTo: string | undefined;
+  variant: 'outline' | 'solid';
+}) => {
+  const handleClick = useCallback(
+    () => beginOidcSignIn({ expiredUserId, returnTo: expiredUserId === null ? undefined : returnTo }),
+    [expiredUserId, returnTo]
+  );
+
+  return (
+    <Button size="lg" variant={variant} onClick={handleClick}>
+      {label}
+    </Button>
   );
 };
 
@@ -309,7 +371,7 @@ const ContinueButton = ({ label, variant = 'solid' }: { label: string; variant?:
 };
 
 /** With the proxy's identity present a password sign-in as another account is refused, so the password links it. */
-const ExternalLinkForm = ({ code }: { code: ExternalRefusal['code'] }) => {
+const ExternalLinkForm = ({ code, fromOidc }: { code: ExternalRefusal['code']; fromOidc: boolean }) => {
   const { t } = useTranslation();
   const form = useZodForm(linkSchema, { email: '', password: '' });
 
@@ -324,11 +386,11 @@ const ExternalLinkForm = ({ code }: { code: ExternalRefusal['code'] }) => {
             return;
           }
 
-          throw new Error(explainExternalError(t, error, t('auth.external.linkFailed')));
+          throw new Error(explainExternalError(t, error, t('auth.external.linkFailed'), fromOidc));
         }
       });
     },
-    [form, t]
+    [form, fromOidc, t]
   );
   const handleEmailChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => form.setValue('email', event.target.value),

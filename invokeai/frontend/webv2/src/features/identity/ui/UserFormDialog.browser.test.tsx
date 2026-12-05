@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   identities: [] as { identity_id: string; subject: string }[],
   linkUserIdentity: vi.fn(),
   listFails: false,
+  oidc: null as { displayName: string | null } | null,
   proxyAuthEnabled: false,
   request: null as Promise<unknown> | null,
   unlinkUserIdentity: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock('@features/identity/session', async (importOriginal) => ({
   ...(await importOriginal<typeof SessionModule>()),
   updateManagedUser: mocks.updateManagedUser,
   useAuthSession: () => ({
+    oidc: mocks.oidc,
     proxyAuthEnabled: mocks.proxyAuthEnabled,
     strictPasswordChecking: false,
     user: { user_id: 'ada' },
@@ -42,7 +44,11 @@ vi.mock('@features/identity/data/api', async (importOriginal) => ({
   unlinkUserIdentity: mocks.unlinkUserIdentity,
 }));
 const translation = vi.hoisted(() => ({
-  t: (key: string, values?: { name?: string }) => (values?.name === undefined ? key : `${key}:${values.name}`),
+  t: (key: string, values?: { host?: string; name?: string }) => {
+    const detail = values?.name ?? values?.host;
+
+    return detail === undefined ? key : `${key}:${detail}`;
+  },
 }));
 vi.mock('react-i18next', () => ({ useTranslation: () => translation }));
 
@@ -66,7 +72,7 @@ let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
-  Object.assign(mocks, { identities: [], listFails: false, proxyAuthEnabled: false });
+  Object.assign(mocks, { identities: [], listFails: false, oidc: null, proxyAuthEnabled: false });
   mocks.createUser.mockReset().mockResolvedValue(userFor('new', 'new@example.com'));
   mocks.linkUserIdentity.mockReset();
   mocks.unlinkUserIdentity.mockReset().mockResolvedValue(undefined);
@@ -121,6 +127,21 @@ describe('UserFormDialog', () => {
 
     await expect.poll(() => mocks.createUser.mock.calls.length).toBe(1);
     expect(mocks.createUser.mock.calls[0]![0].password).toBeUndefined();
+  });
+
+  it('still requires a password with single sign-on alone, and offers no ID to type', async () => {
+    // An OIDC identity is linked with the account's password, so an account without one could never sign in.
+    mocks.oidc = { displayName: 'Authelia' };
+    mocks.identities = [{ identity_id: 'identity-bob', subject: 'sub-1' }];
+    await renderDialog({ mode: 'create' });
+    await userEvent.fill(emailField(), 'new@example.com');
+    await userEvent.click(page.getByRole('button', { name: 'users.createUser' }));
+    await expect.element(page.getByText('users.passwordOptionalHelp')).not.toBeInTheDocument();
+    expect(mocks.createUser).not.toHaveBeenCalled();
+
+    await renderDialog({ mode: 'edit', user: userFor('bob', 'bob@example.com') });
+    await expect.element(page.getByText('sub-1', { exact: true })).toBeVisible();
+    expect(page.getByRole('textbox', { name: 'users.signIns.linkLabel' }).query()).toBeNull();
   });
 
   it('shows linked sign-ins only with single sign-on enabled or an existing link', async () => {

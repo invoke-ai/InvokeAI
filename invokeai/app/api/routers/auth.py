@@ -21,9 +21,12 @@ from invokeai.app.api.proxy_identity import (
     ProxyIdentity,
     external_identity_of,
     is_proxy_auth_enabled,
+    proxy_identity_names_account,
     proxy_identity_names_user,
     proxy_identity_of,
 )
+from invokeai.app.api.routers.oidc_auth import clear_ticket_cookie
+from invokeai.app.services.auth.oidc import is_oidc_enabled
 from invokeai.app.services.auth.token_service import (
     TokenData,
     create_access_token,
@@ -67,21 +70,27 @@ class IdentityMismatchResponse(BaseModel):
     detail: IdentityMismatchDetail
 
 
-def _identity_mismatch() -> HTTPException:
-    return HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail={
-            "code": "identity_mismatch",
-            "message": "The sign-in proxy names a different account than these credentials.",
-        },
-    )
+class IdentityMismatch(HTTPException):
+    """403 `identity_mismatch`: the proxy names a different account than the sign-in is for."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "identity_mismatch",
+                "message": "The sign-in proxy names a different account than these credentials.",
+            },
+        )
 
 
-def _check_identity_binding(request: Request, user: UserDTO) -> None:
-    """Refuse a sign-in as `user` while the trusted proxy says the request is somebody else's."""
+def check_identity_binding(request: Request, user_id: str | None, email: str) -> None:
+    """Refuse a sign-in as the account `user_id` with `email` (`user_id` None: one about to be created) while the
+    trusted proxy says the request is somebody else's."""
     identity = proxy_identity_of(request.scope)
-    if identity is not None and not proxy_identity_names_user(identity, user, ApiDependencies.invoker.services.users):
-        raise _identity_mismatch()
+    if identity is not None and not proxy_identity_names_account(
+        identity, user_id=user_id, email=email, users=ApiDependencies.invoker.services.users
+    ):
+        raise IdentityMismatch()
 
 
 def mint_session(request: Request, response: Response, user: UserDTO, *, remember_me: bool) -> "LoginResponse":
@@ -233,6 +242,10 @@ class SetupStatusResponse(BaseModel):
     proxy_logout_url: str | None = Field(
         default=None, description="Where to send people on sign-out when a sign-in proxy is used"
     )
+    oidc_enabled: bool = Field(default=False, description="Whether people can sign in with an OpenID Connect provider")
+    oidc_display_name: str | None = Field(
+        default=None, description="Name of the OpenID Connect provider for the sign-in button"
+    )
     setup_identity: SetupIdentity | None = Field(
         default=None, description="The proxy's identity of the request; only during setup"
     )
@@ -249,6 +262,8 @@ def get_setup_status(request: Request) -> SetupStatusResponse:
 
     proxy_enabled = is_proxy_auth_enabled(config)
     proxy_logout_url = config.proxy_auth_logout_url if proxy_enabled else None
+    oidc_enabled = is_oidc_enabled(config)
+    oidc_display_name = config.oidc_display_name if oidc_enabled else None
 
     # If multiuser is disabled, setup is never required
     if not config.multiuser:
@@ -276,6 +291,8 @@ def get_setup_status(request: Request) -> SetupStatusResponse:
         has_single_user_work=has_single_user_work,
         proxy_auth_enabled=proxy_enabled,
         proxy_logout_url=proxy_logout_url,
+        oidc_enabled=oidc_enabled,
+        oidc_display_name=oidc_display_name,
         setup_identity=_setup_identity(proxy_identity_of(request.scope)) if setup_required else None,
     )
 
@@ -334,8 +351,9 @@ def login(
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User account is disabled")
 
-    _check_identity_binding(request, user)
+    check_identity_binding(request, user.user_id, user.email)
     user = user_service.record_login(user.user_id)
+    clear_ticket_cookie(config, response)
     return mint_session(request, response, user, remember_me=login_request.remember_me)
 
 
@@ -363,6 +381,7 @@ def logout(
     # TODO: Implement token invalidation when server-side session management is added
     # For now, this is a no-op since we use stateless JWT tokens
     response.delete_cookie(MEDIA_TOKEN_COOKIE, path=_media_cookie_path(request))
+    clear_ticket_cookie(ApiDependencies.invoker.services.configuration, response)
     return LogoutResponse(success=True)
 
 
@@ -483,7 +502,7 @@ def setup_admin(
         external = external_identity_of(identity)
         if external.by_email:
             if external.email is None or not emails_equal_ignoring_ascii_case(external.email, request.email):
-                raise _identity_mismatch()
+                raise IdentityMismatch()
         else:
             link = external
 

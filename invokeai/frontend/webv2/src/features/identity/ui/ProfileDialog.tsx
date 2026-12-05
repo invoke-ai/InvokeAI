@@ -211,7 +211,10 @@ const ProfileForm = ({ onClose, user }: { onClose: () => void; user: UserDTO }) 
             </Text>
           )}
           <Suspense fallback={null}>
-            <OwnSignIns proxyAuthEnabled={session.proxyAuthEnabled} userId={user.user_id} />
+            <OwnSignIns
+              externalSignInEnabled={session.proxyAuthEnabled || session.oidc !== null}
+              userId={user.user_id}
+            />
           </Suspense>
         </Stack>
       </Dialog.Body>

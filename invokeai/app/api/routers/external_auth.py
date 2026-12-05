@@ -1,19 +1,32 @@
-"""Sign-in through an external identity: the identity a trusted auth proxy vouches for, exchanged for a session."""
+"""Sign-in through an external identity, exchanged for a session: the identity a trusted auth proxy vouches for, or the
+one a person's OpenID Connect sign-in left behind a ticket."""
 
-from typing import Annotated, Literal
+from dataclasses import dataclass
+from functools import partial
+from typing import Annotated, Callable, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
 
 from invokeai.app.api.dependencies import ApiDependencies
-from invokeai.app.api.proxy_identity import ProxyIdentity, external_identity_of, proxy_identity_of
-from invokeai.app.api.routers.auth import LoginResponse, mint_session
+from invokeai.app.api.proxy_identity import external_identity_of, proxy_identity_of
+from invokeai.app.api.routers.auth import (
+    IdentityMismatch,
+    IdentityMismatchResponse,
+    LoginResponse,
+    check_identity_binding,
+    mint_session,
+)
+from invokeai.app.api.routers.oidc_auth import clear_ticket_cookie
+from invokeai.app.services.auth.oidc import TicketClaim, ticket_cookie
 from invokeai.app.services.users.users_common import (
+    ExternalAuthorize,
     ExternalIdentity,
     ExternalLinkRefused,
     ExternalSignInCode,
     ExternalSignInRefused,
+    UserDTO,
     validate_email_with_special_domains,
 )
 
@@ -63,13 +76,27 @@ class ExternalSignInRefusal(BaseModel):
     detail: ExternalSignInRefusalDetail
 
 
+ExternalSource = Literal["proxy", "oidc"]
+
+
 class ExternalSessionRequest(BaseModel):
-    """Request body of the session exchange; the identity comes from the proxy, not from the body."""
+    """Request body of the session exchange; the identity comes from the provider, not from the body."""
+
+    source: ExternalSource = Field(
+        default="proxy",
+        description="Whose identity to sign in with: the trusted proxy's, or the OpenID Connect sign-in this browser "
+        "just completed",
+    )
 
 
 class ExternalLinkRequest(BaseModel):
     """Credentials of the account to link the request's identity to."""
 
+    source: ExternalSource = Field(
+        default="proxy",
+        description="Whose identity to link: the trusted proxy's, or the OpenID Connect sign-in this browser just "
+        "completed",
+    )
     email: str = Field(description="Email of the existing account")
     password: str = Field(description="Password of the existing account")
 
@@ -116,19 +143,73 @@ def reject_cross_site(request: Request) -> None:
         raise _error(status.HTTP_403_FORBIDDEN, "cross_site", "Cross-site requests are not allowed here.")
 
 
-def _require_identity(request: Request) -> ProxyIdentity:
-    identity = proxy_identity_of(request.scope)
-    if identity is None:
-        raise _error(
-            status.HTTP_401_UNAUTHORIZED, "no_identity", "The sign-in proxy did not identify you on this request."
-        )
-    return identity
+@dataclass(frozen=True)
+class _RequestIdentity:
+    identity: ExternalIdentity
+    auto_create: bool
+    ticket: TicketClaim | None  # the OpenID Connect ticket the identity came from, claimed for this request alone
+
+
+def _require_identity(request: Request, source: ExternalSource) -> _RequestIdentity:
+    """The identity this request signs in with, from the source it names and from no other: a ticket cookie left in the
+    browser by somebody else's sign-in must not stand in for the proxy's identity.
+
+    An OpenID Connect ticket is claimed here, so no other request can use it meanwhile; `_finish` puts it back or drops
+    it."""
+    config = ApiDependencies.invoker.services.configuration
+    no_identity = _error(
+        status.HTTP_401_UNAUTHORIZED, "no_identity", "The sign-in provider did not identify you on this request."
+    )
+    if source == "oidc":
+        oidc = ApiDependencies.invoker.services.oidc
+        handle = request.cookies.get(ticket_cookie(config).name)
+        claim = oidc.tickets.claim(handle) if oidc is not None and handle else None
+        if claim is None:
+            raise no_identity
+        return _RequestIdentity(claim.identity, config.oidc_auto_create, claim)
+    proxy = proxy_identity_of(request.scope)
+    if proxy is None:
+        raise no_identity
+    return _RequestIdentity(external_identity_of(proxy), config.proxy_auth_auto_create, None)
+
+
+def _finish(
+    request: Request,
+    response: Response,
+    who: _RequestIdentity,
+    resolve: Callable[[ExternalAuthorize | None], UserDTO],
+) -> LoginResponse:
+    """Resolve the account and start its session.
+
+    An OpenID Connect sign-in is checked against the proxy's identity of the request, if there is one, before anything
+    is written (`authorize`). The claimed ticket is used up once a session starts. A refusal the person can still act
+    on (`not_linked`, a wrong password, ...) puts it back, so the link form can use it until it expires; an
+    `identity_mismatch` cannot be acted on in this browser, so the ticket is dropped."""
+    oidc = ApiDependencies.invoker.services.oidc
+    try:
+        user = resolve(partial(check_identity_binding, request) if who.ticket is not None else None)
+    except IdentityMismatch:
+        raise
+    except Exception:
+        if who.ticket is not None and oidc is not None:
+            oidc.tickets.restore(who.ticket)
+        raise
+    if who.ticket is None:
+        return mint_session(request, response, user, remember_me=False)
+    try:
+        session = mint_session(request, response, user, remember_me=False)
+    except Exception:
+        if oidc is not None:
+            oidc.tickets.restore(who.ticket)
+        raise
+    clear_ticket_cookie(ApiDependencies.invoker.services.configuration, response)
+    return session
 
 
 _SIGN_IN_MESSAGES: dict[str, str] = {
     "not_linked": "This sign-in is not linked to an account.",
     "no_account": "There is no account for this email.",
-    "email_missing": "The sign-in proxy did not send a usable email address.",
+    "email_missing": "The sign-in provider did not send a usable email address.",
     "email_unverified": "The email address of this sign-in is not verified.",
     "email_conflict": "An account with this email exists that this sign-in is not linked to.",
     "inactive": "This account is disabled.",
@@ -158,36 +239,37 @@ def _refusal(code: ExternalSignInCode, identity: ExternalIdentity, can_link: boo
     dependencies=[Depends(reject_cross_site)],
     responses={
         401: {"model": ExternalAuthError},
-        403: {"model": ExternalSignInRefusal | ExternalAuthError},
+        403: {"model": ExternalSignInRefusal | ExternalAuthError | IdentityMismatchResponse},
         409: {"model": ExternalAuthError},
     },
 )
 def create_external_session(
-    body: Annotated[ExternalSessionRequest, Body(description="Empty; the identity is the proxy's")],
+    body: Annotated[ExternalSessionRequest, Body(description="Empty; the identity is the provider's")],
     request: Request,
     response: Response,
 ) -> LoginResponse:
-    """Start a session for the person the sign-in proxy identified on this request.
+    """Start a session for the person the sign-in provider identified: through OpenID Connect or the trusted proxy.
 
     Raises:
-        HTTPException: 401 `no_identity` when the request carries no identity from a trusted proxy
+        HTTPException: 401 `no_identity` when the request carries no OpenID Connect ticket (`source` "oidc") or no
+            identity from a trusted proxy (`source` "proxy")
         HTTPException: 409 `setup_required` while no administrator exists
         HTTPException: 403 with the sign-in refusal (`not_linked`, `no_account`, ...) when the identity may not sign in
     """
-    identity = _require_identity(request)
-    config = ApiDependencies.invoker.services.configuration
+    who = _require_identity(request, body.source)
     users = ApiDependencies.invoker.services.users
-    if not users.has_admin():
-        raise _error(
-            status.HTTP_409_CONFLICT, "setup_required", "The instance has no administrator yet; set it up first."
-        )
 
-    external = external_identity_of(identity)
-    try:
-        user = users.sign_in_external(external, auto_create=config.proxy_auth_auto_create)
-    except ExternalSignInRefused as e:
-        raise _refusal(e.code, e.identity, e.can_link) from e
-    return mint_session(request, response, user, remember_me=False)
+    def resolve(authorize: ExternalAuthorize | None) -> UserDTO:
+        if not users.has_admin():
+            raise _error(
+                status.HTTP_409_CONFLICT, "setup_required", "The instance has no administrator yet; set it up first."
+            )
+        try:
+            return users.sign_in_external(who.identity, auto_create=who.auto_create, authorize=authorize)
+        except ExternalSignInRefused as e:
+            raise _refusal(e.code, e.identity, e.can_link) from e
+
+    return _finish(request, response, who, resolve)
 
 
 @external_auth_router.post(
@@ -197,7 +279,7 @@ def create_external_session(
     responses={
         400: {"model": ExternalAuthError},
         401: {"model": ExternalAuthError},
-        403: {"model": ExternalAuthError},
+        403: {"model": ExternalAuthError | IdentityMismatchResponse},
         409: {"model": ExternalAuthError},
     },
 )
@@ -210,24 +292,27 @@ def link_external_identity(
 
     Raises:
         HTTPException: 401 `no_identity` or `invalid_credentials`
-        HTTPException: 400 `not_linkable` when the proxy names accounts by email: there is nothing to link
+        HTTPException: 400 `not_linkable` when the provider names accounts by email: there is nothing to link
         HTTPException: 403 `inactive`
         HTTPException: 409 `already_linked` when the identity belongs to another account
     """
-    identity = _require_identity(request)
+    who = _require_identity(request, body.source)
     users = ApiDependencies.invoker.services.users
-    try:
-        user = users.link_external(external_identity_of(identity), body.email, body.password)
-    except ExternalLinkRefused as e:
-        if e.code == "not_linkable":
-            raise _error(
-                status.HTTP_400_BAD_REQUEST,
-                e.code,
-                "The sign-in proxy names accounts by email; there is nothing to link.",
-            ) from e
-        if e.code == "invalid_credentials":
-            raise _error(status.HTTP_401_UNAUTHORIZED, e.code, "Incorrect email or password.") from e
-        if e.code == "inactive":
-            raise _error(status.HTTP_403_FORBIDDEN, e.code, "This account is disabled.") from e
-        raise _error(status.HTTP_409_CONFLICT, e.code, "This sign-in is already linked to another account.") from e
-    return mint_session(request, response, user, remember_me=False)
+
+    def resolve(authorize: ExternalAuthorize | None) -> UserDTO:
+        try:
+            return users.link_external(who.identity, body.email, body.password, authorize=authorize)
+        except ExternalLinkRefused as e:
+            if e.code == "not_linkable":
+                raise _error(
+                    status.HTTP_400_BAD_REQUEST,
+                    e.code,
+                    "The sign-in provider names accounts by email; there is nothing to link.",
+                ) from e
+            if e.code == "invalid_credentials":
+                raise _error(status.HTTP_401_UNAUTHORIZED, e.code, "Incorrect email or password.") from e
+            if e.code == "inactive":
+                raise _error(status.HTTP_403_FORBIDDEN, e.code, "This account is disabled.") from e
+            raise _error(status.HTTP_409_CONFLICT, e.code, "This sign-in is already linked to another account.") from e
+
+    return _finish(request, response, who, resolve)

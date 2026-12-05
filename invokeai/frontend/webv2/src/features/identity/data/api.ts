@@ -42,6 +42,9 @@ export interface AuthStatus {
   has_single_user_work: boolean;
   proxy_auth_enabled: boolean;
   proxy_logout_url: string | null;
+  oidc_enabled: boolean;
+  /** The provider's name for the sign-in button; null when the administrator set none. */
+  oidc_display_name: string | null;
   setup_identity: SetupIdentity | null;
 }
 
@@ -88,6 +91,9 @@ export interface UserUpdateRequest {
 
 export const getAuthStatus = (): Promise<AuthStatus> => apiFetchJson<AuthStatus>(`${AUTH_BASE}/status`);
 
+/** Where single sign-on starts: a full navigation, since the provider answers with redirects across origins. */
+export const oidcStartUrl = (): string => buildApiUrl(`${AUTH_BASE}/oidc/start`);
+
 const PROXY_PROBE_TIMEOUT_MS = 5000;
 
 /**
@@ -114,14 +120,17 @@ export const probeProxyLoginRedirect = async (): Promise<boolean> => {
 export const login = (request: LoginRequest, signal?: AbortSignal): Promise<LoginResult> =>
   apiFetchJson<LoginResult>(`${AUTH_BASE}/login`, { body: JSON.stringify(request), method: 'POST', signal });
 
+/** Whose identity an exchange or link counts: the proxy's, or only the single sign-on ticket's (never a fallback). */
+export type ExternalSource = 'oidc' | 'proxy';
+
 /**
  * Exchanges the identity a trusted proxy puts on the request for a session. Goes through `apiFetchRaw`, which never
  * reports a 401, so a refused exchange cannot be mistaken for the rejection of the credential the tab holds.
  */
-export const exchangeExternalSession = async (signal?: AbortSignal): Promise<LoginResult> => {
+export const exchangeExternalSession = async (source: ExternalSource, signal?: AbortSignal): Promise<LoginResult> => {
   const response = await assertOk(
     await apiFetchRaw(`${AUTH_BASE}/external/session`, {
-      body: '{}',
+      body: JSON.stringify({ source }),
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
       signal,
@@ -132,7 +141,7 @@ export const exchangeExternalSession = async (signal?: AbortSignal): Promise<Log
 };
 
 export const linkExternalIdentity = (
-  request: { email: string; password: string },
+  request: { email: string; password: string; source: ExternalSource },
   signal?: AbortSignal
 ): Promise<LoginResult> =>
   apiFetchJson<LoginResult>(`${AUTH_BASE}/external/link`, { body: JSON.stringify(request), method: 'POST', signal });

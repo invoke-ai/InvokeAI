@@ -41,6 +41,8 @@ vi.mock('@features/identity/session', async (importOriginal) => {
     signingOut: false,
     proxyAuthEnabled: false,
     proxyLogoutUrl: null,
+    oidc: null,
+    postSignInPath: null,
     proxySignInRequired: false,
     setupIdentity: null,
     user: signedIn.user,

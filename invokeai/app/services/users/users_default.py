@@ -17,6 +17,7 @@ from invokeai.app.services.users.users_common import (
     SYSTEM_USER_ID,
     SYSTEM_USER_PROTECTED_DETAIL,
     ClientStateTransfer,
+    ExternalAuthorize,
     ExternalIdentity,
     ExternalLinkRefused,
     ExternalSignInCode,
@@ -380,18 +381,27 @@ class UserService(UserServiceBase):
         """Count active admin users."""
         return self._queries.users.count_active_admins()
 
-    def sign_in_external(self, identity: ExternalIdentity, *, auto_create: bool) -> UserDTO:
+    def sign_in_external(
+        self, identity: ExternalIdentity, *, auto_create: bool, authorize: ExternalAuthorize | None = None
+    ) -> UserDTO:
         """Resolve an external identity to the account it signs in to, and record the login."""
         try:
-            return self._sign_in_external(identity, auto_create)
+            return self._sign_in_external(identity, auto_create, authorize)
         except UniqueViolation:
             # A concurrent first sign-in of the same person inserted the account or the identity after we read
             # that neither existed. Resolve again: it is there now.
-            return self._sign_in_external(identity, auto_create)
+            return self._sign_in_external(identity, auto_create, authorize)
 
-    def _sign_in_external(self, identity: ExternalIdentity, auto_create: bool) -> UserDTO:
+    def _sign_in_external(
+        self, identity: ExternalIdentity, auto_create: bool, authorize: ExternalAuthorize | None
+    ) -> UserDTO:
         def refused(code: ExternalSignInCode) -> ExternalSignInRefused:
             return ExternalSignInRefused(code, identity)
+
+        def create(email: str, link: bool) -> UserDTO:
+            if authorize is not None:
+                authorize(None, email)
+            return self._create_external_account(identity, email, link=link)
 
         if identity.by_email:
             if identity.email is None:
@@ -399,19 +409,19 @@ class UserService(UserServiceBase):
             candidates = self._candidates(identity.subject)
             exact = [candidate for candidate in candidates if candidate.email == identity.subject]
             if exact or len(candidates) == 1:
-                return self._complete_sign_in(identity, exact[0] if exact else candidates[0], None)
+                return self._complete_sign_in(identity, exact[0] if exact else candidates[0], None, authorize)
             if candidates:
                 raise refused("email_conflict")
             if not auto_create:
                 raise refused("no_account")
-            return self._create_external_account(identity, identity.subject)
+            return create(identity.subject, False)
 
         linked = self._queries.user_identities.get_by_subject(identity.provider, identity.subject)
         if linked is not None:
             user = self._queries.users.get(linked.user_id)
             if user is None:
                 raise refused("not_linked")
-            return self._complete_sign_in(identity, user, linked.identity_id)
+            return self._complete_sign_in(identity, user, linked.identity_id, authorize)
         if not auto_create:
             raise refused("not_linked")
         if identity.email is None:
@@ -420,7 +430,7 @@ class UserService(UserServiceBase):
             raise refused("email_unverified")
         if self._candidates(identity.email):
             raise refused("email_conflict")
-        return self._create_external_account(identity, identity.email, link=True)
+        return create(identity.email, True)
 
     def _candidates(self, email: str) -> list[UserDTO]:
         """The accounts whose email equals this one ignoring ASCII case, on every backend."""
@@ -429,9 +439,13 @@ class UserService(UserServiceBase):
             user for user in self._queries.users.find_by_email_ignoring_case(email) if fold_email(user.email) == folded
         ]
 
-    def _complete_sign_in(self, identity: ExternalIdentity, user: UserDTO, identity_id: str | None) -> UserDTO:
+    def _complete_sign_in(
+        self, identity: ExternalIdentity, user: UserDTO, identity_id: str | None, authorize: ExternalAuthorize | None
+    ) -> UserDTO:
         if user.user_id == SYSTEM_USER_ID or not user.is_active:
             raise ExternalSignInRefused("inactive", identity)
+        if authorize is not None:
+            authorize(user.user_id, user.email)
         at = datetime.now(timezone.utc)
 
         def record(q: Queries) -> None:
@@ -461,7 +475,9 @@ class UserService(UserServiceBase):
             raise RuntimeError("Failed to retrieve created user")
         return user
 
-    def link_external(self, identity: ExternalIdentity, email: str, password: str) -> UserDTO:
+    def link_external(
+        self, identity: ExternalIdentity, email: str, password: str, *, authorize: ExternalAuthorize | None = None
+    ) -> UserDTO:
         """Link an external identity to the account whose credentials these are."""
         if identity.by_email:
             raise ExternalLinkRefused("not_linkable")
@@ -474,6 +490,8 @@ class UserService(UserServiceBase):
             raise ExternalLinkRefused("invalid_credentials")
         if not user.is_active:
             raise ExternalLinkRefused("inactive")
+        if authorize is not None:
+            authorize(user.user_id, user.email)
         at = datetime.now(timezone.utc)
 
         def link(q: Queries) -> None:

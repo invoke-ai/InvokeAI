@@ -90,12 +90,20 @@ def external_identity_of(identity: ProxyIdentity) -> ExternalIdentity:
     )
 
 
-def proxy_identity_names_user(identity: ProxyIdentity, user: UserDTO, users: "UserServiceBase") -> bool:
-    """Whether the proxy says this request is `user`: the binding between a held token and the proxy's identity."""
+def proxy_identity_names_account(
+    identity: ProxyIdentity, *, user_id: str | None, email: str, users: "UserServiceBase"
+) -> bool:
+    """Whether the proxy says this request is the account `user_id` with `email`; `user_id` is None for an account that
+    does not exist yet, which an identity named by id can never be."""
     external = external_identity_of(identity)
     if external.by_email:
-        return external.email is not None and emails_equal_ignoring_ascii_case(external.email, user.email)
-    return users.identity_owner(PROXY_PROVIDER, external.subject) == user.user_id
+        return external.email is not None and emails_equal_ignoring_ascii_case(external.email, email)
+    return user_id is not None and users.identity_owner(PROXY_PROVIDER, external.subject) == user_id
+
+
+def proxy_identity_names_user(identity: ProxyIdentity, user: UserDTO, users: "UserServiceBase") -> bool:
+    """Whether the proxy says this request is `user`: the binding between a held token and the proxy's identity."""
+    return proxy_identity_names_account(identity, user_id=user.user_id, email=user.email, users=users)
 
 
 class ProxyAuthConfigError(ValueError):

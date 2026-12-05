@@ -742,16 +742,20 @@ Authorization: Bearer <token>
 }
 ```
 
+**OpenID-Connect-Routen.**
+
+Mit der [OpenID-Connect-Anmeldung](/configuration/multi-user-mode/admin-guide/#openid-connect-sign-in) sind `GET /api/v1/auth/oidc/start` und `GET /api/v1/auth/oidc/callback` nur für Browser gedacht: Sie leiten weiter, setzen kurzlebige Cookies und können kein Skript anmelden. API-Clients verwenden weiterhin `POST /api/v1/auth/login` mit einem Passwort. Ein Konto ohne Passwort braucht zuerst eines, das ein Administrator setzt.
+
 #### Endpunkte der Proxy-Anmeldung
 
-Diese bedienen die Weboberfläche, wenn der Server die [Proxy-Anmeldung](/configuration/multi-user-mode/admin-guide/#external-sign-in) verwendet. Beide lesen die Identität, die der vertrauenswürdige Proxy mit der Anfrage gesendet hat. Ablehnungen tragen einen maschinenlesbaren `detail.code`; das OpenAPI-Schema führt sie auf.
+Diese bedienen die Weboberfläche, wenn der Server die [Proxy-Anmeldung](/configuration/multi-user-mode/admin-guide/#external-sign-in) verwendet. Beide nehmen einen JSON-Body mit `source` entgegen: `"proxy"` (der Standard, `{}` funktioniert also weiterhin) liest die Identität, die der vertrauenswürdige Proxy mit der Anfrage gesendet hat; `"oidc"` verwendet die ausstehende [OpenID-Connect](/configuration/multi-user-mode/admin-guide/#openid-connect-sign-in)-Anmeldung und ist nur für die Weboberfläche gedacht. Bei `"oidc"` ergibt eine fehlende oder abgelaufene ausstehende Anmeldung `401` `no_identity`; bei `"proxy"` wird eine ausstehende Anmeldung ignoriert. Eine Anmeldung mit Passwort oder das Abmelden löscht ein ausstehendes Single Sign-On. Ablehnungen tragen einen maschinenlesbaren `detail.code`; das OpenAPI-Schema führt sie auf.
 
 | Endpunkt | Zweck |
 | --- | --- |
-| `POST /api/v1/auth/external/session` (Body `{}`) | Meldet die Proxy-Identität der Anfrage an und gibt dieselbe Antwort zurück wie `login`. Ablehnungen: `401` `no_identity`; `409` `setup_required`; `403` mit dem Code `not_linked`, `no_account`, `email_missing`, `email_unverified`, `email_conflict` oder `inactive`, der Identität und der Angabe, ob sie verknüpft werden kann. |
-| `POST /api/v1/auth/external/link` (`email`, `password`) | Verknüpft die Identität der Anfrage mit dem Konto, das diese Anmeldedaten öffnen, und meldet dann an. Ablehnungen: `401` `no_identity` oder `invalid_credentials`; `400` `not_linkable`; `403` `inactive`; `409` `already_linked`. |
+| `POST /api/v1/auth/external/session` (`source`, Standard `"proxy"`) | Meldet die Proxy-Identität der Anfrage (`source: "proxy"`) oder die ausstehende OIDC-Anmeldung (`source: "oidc"`) an und gibt dieselbe Antwort zurück wie `login`. Ablehnungen: `401` `no_identity`; `409` `setup_required`; `403` mit dem Code `not_linked`, `no_account`, `email_missing`, `email_unverified`, `email_conflict` oder `inactive`, der Identität und der Angabe, ob sie verknüpft werden kann; `403` `identity_mismatch`, nur mit `code` und `message`. |
+| `POST /api/v1/auth/external/link` (`email`, `password`, `source`) | Verknüpft die Identität der Anfrage mit dem Konto, das diese Anmeldedaten öffnen, und meldet dann an. Ablehnungen: `401` `no_identity` oder `invalid_credentials`; `400` `not_linkable`; `403` `inactive` oder `identity_mismatch`; `409` `already_linked`. |
 
-Beide Routen antworten mit `403` `cross_site` auf eine Anfrage, deren Header `Sec-Fetch-Site` weder `same-origin` noch `none` ist. `GET /api/v1/auth/status` meldet außerdem `proxy_auth_enabled` und `proxy_logout_url` sowie, solange die Einrichtung erforderlich ist und die Anfrage eine Identität trägt, `setup_identity`. `POST /api/v1/auth/setup` verknüpft diese Identität im ID-Modus mit dem neuen Administrator und lehnt im E-Mail-Modus eine andere E-Mail-Adresse mit `403` `identity_mismatch` ab.
+Beide Routen antworten mit `403` `cross_site` auf eine Anfrage, deren Header `Sec-Fetch-Site` weder `same-origin` noch `none` ist. `GET /api/v1/auth/status` meldet außerdem `proxy_auth_enabled`, `proxy_logout_url`, `oidc_enabled` und `oidc_display_name` sowie, solange die Einrichtung erforderlich ist und die Anfrage eine Identität trägt, `setup_identity`. `POST /api/v1/auth/setup` verknüpft diese Identität im ID-Modus mit dem neuen Administrator und lehnt im E-Mail-Modus eine andere E-Mail-Adresse mit `403` `identity_mismatch` ab.
 
 `GET /api/v1/auth/me/identities` listet die verknüpften Identitäten des Aufrufers auf. Administratoren verwalten sie und die E-Mail-Adresse eines Kontos mit:
 

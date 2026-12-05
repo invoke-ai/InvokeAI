@@ -402,6 +402,20 @@
     "hidePassword": "Hide password",
     "keepSignedIn": "Keep me signed in for a week",
     "leaveBlankKeepPassword": "Leave blank to keep your password.",
+    "oidc": {
+      "continueGeneric": "Continue with OpenID Connect",
+      "continueWith": "Continue with {{name}}",
+      "errors": {
+        "denied": "Single sign-on was cancelled or the provider refused it. Try again.",
+        "expired": "The single sign-on attempt took too long or was started in another browser. Try again.",
+        "invalid_id_token": "The single sign-on provider sent an identity that InvokeAI could not verify. Try again, or ask your administrator.",
+        "state_mismatch": "The single sign-on attempt could not be matched to this browser. Try again.",
+        "token_exchange_failed": "InvokeAI could not complete the single sign-on with the provider. Try again, or ask your administrator.",
+        "unavailable": "The single sign-on provider could not be reached. Try again later."
+      },
+      "exchangeFailed": "InvokeAI could not finish the single sign-on. Try again.",
+      "ticketExpired": "Your single sign-on attempt expired. Try again."
+    },
     "password": "Password",
     "passwordGeneratedDescription": "Reveal it with the eye icon and store it somewhere safe.",
     "passwordStrength": {
@@ -848,6 +862,7 @@
       "none": "No single sign-on is linked to this account yet.",
       "onlySso": "Single sign-on",
       "ownHelp": "These sign-ins open your account. An administrator can change them.",
+      "providerHost": "Single sign-on ({{host}})",
       "title": "Single sign-on",
       "unlink": "Unlink",
       "unlinkBody": "Unlink {{name}}? This account is signed out everywhere and that sign-in no longer opens it.",

@@ -5,6 +5,7 @@ from collections.abc import Sequence
 
 from invokeai.app.services.users.users_common import (
     ClientStateTransfer,
+    ExternalAuthorize,
     ExternalIdentity,
     SingleUserWork,
     SingleUserWorkTransfer,
@@ -243,12 +244,17 @@ class UserServiceBase(ABC):
         pass
 
     @abstractmethod
-    def sign_in_external(self, identity: ExternalIdentity, *, auto_create: bool) -> UserDTO:
+    def sign_in_external(
+        self, identity: ExternalIdentity, *, auto_create: bool, authorize: ExternalAuthorize | None = None
+    ) -> UserDTO:
         """Resolve an external identity to the account it signs in to, and record the login.
 
         An identity that names its account by email (`by_email`) matches `users.email` ignoring ASCII case. Any
         other is matched through its linked identity; it is never linked to an existing account automatically. With
         `auto_create`, an identity that has no account gets one: no password, never an administrator.
+
+        `authorize` runs once the account is resolved (or before it is created) and before anything is written; what it
+        raises propagates and nothing is recorded.
 
         Raises:
             ExternalSignInRefused: If no account can be signed in to; its `code` says why
@@ -256,9 +262,12 @@ class UserServiceBase(ABC):
         pass
 
     @abstractmethod
-    def link_external(self, identity: ExternalIdentity, email: str, password: str) -> UserDTO:
+    def link_external(
+        self, identity: ExternalIdentity, email: str, password: str, *, authorize: ExternalAuthorize | None = None
+    ) -> UserDTO:
         """Link an external identity to the account that these credentials sign in to, and record the login.
-        Linking it again to the same account succeeds.
+        Linking it again to the same account succeeds. `authorize` runs after the credentials are
+        verified and before anything is written.
 
         Raises:
             ExternalLinkRefused: If the credentials are wrong, the account is inactive, the identity is linked to

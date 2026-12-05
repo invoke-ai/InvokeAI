@@ -188,6 +188,14 @@ def run_app() -> None:
         logger.error(str(e))
         raise SystemExit(2) from None
 
+    from invokeai.app.services.auth.oidc import OidcConfigError, check_oidc_config
+
+    try:
+        check_oidc_config(app_config)
+    except OidcConfigError as e:
+        logger.error(str(e))
+        raise SystemExit(2) from None
+
     # The server's runtime (`apply_server_runtime`) in its two parts, around the startup steps below that need torch:
     # first what torch, HIP and MIOpen read when they initialize, before torch is imported anywhere.
     _configure_torch_environment(app_config, logger)

@@ -301,7 +301,7 @@ Unter **Settings → Server** können Administratoren außerdem **Generation dev
 
 ## Externe Anmeldung
 
-Wenn Sie bereits ein Identitätssystem wie Authelia, authentik, oauth2-proxy, Cloudflare Access oder Tailscale Serve betreiben, kann InvokeAI Personen darüber anmelden, sodass sie kein zweites Passwort brauchen. Natives OpenID Connect ist noch nicht verfügbar.
+Wenn Sie bereits ein Identitätssystem wie Authelia, authentik, oauth2-proxy, Cloudflare Access oder Tailscale Serve betreiben, kann InvokeAI Personen darüber anmelden, sodass sie kein zweites Passwort brauchen. Es gibt zwei Wege: die [Proxy-Anmeldung](#proxy-sign-in), bei der ein Proxy vor InvokeAI die Identität in Headern weitergibt, und [OpenID Connect](#openid-connect-sign-in), bei dem InvokeAI selbst mit dem Identitätsanbieter spricht.
 
 ### Proxy-Anmeldung
 
@@ -513,23 +513,91 @@ Verwenden Sie mit oauth2-proxy und nginx `auth_request` `auth_request_set $user 
 
 Meldet der Proxy eine andere Person, als zu der offenen Sitzung gehört, wechselt InvokeAI den Browser zum Konto dieser Person.
 
+### OpenID-Connect-Anmeldung
+
+#### Was sie bewirkt
+
+InvokeAI meldet Personen über jeden Identitätsanbieter an, der OpenID Connect (OIDC) unterstützt. Der Anmeldebildschirm zeigt neben dem Passwortformular, das bestehen bleibt, eine Schaltfläche **Continue with \{oidc_display_name\}**. Die Person meldet sich beim Anbieter an, kehrt zurück, und InvokeAI stellt wie bei einer Passwortanmeldung seine eigene Sitzung aus. Administratorrechte kommen immer von InvokeAI, nie vom Anbieter.
+
+Das Abmelden von InvokeAI beendet nur die InvokeAI-Sitzung. Die Sitzung des Identitätsanbieters bleibt offen, daher meldet ein erneutes Wählen der Schaltfläche die Person sofort wieder an.
+
+#### Einstellungen
+
+Setzen Sie diese in `invokeai.yaml` und starten Sie InvokeAI neu. Als Umgebungsvariablen lauten sie `INVOKEAI_OIDC_*`, und eine Liste erwartet JSON: `INVOKEAI_OIDC_SCOPES='["openid","email","profile"]'`. Ein einfacher Wert wie `openid email` bricht den Start ab.
+
+| Einstellung | Standard | Bedeutung |
+| --- | --- | --- |
+| `oidc_issuer` | keiner | Die exakte Issuer-URL des Anbieters. Sie schaltet OIDC ein. |
+| `oidc_client_id` | keiner | Die Client-ID des Anbieters. Zusammen mit dem Issuer erforderlich. |
+| `oidc_client_secret` | keiner | Das Client-Secret. Lassen Sie es für einen öffentlichen Client weg, der sich allein auf PKCE stützt. |
+| `oidc_redirect_url` | keiner | Die beim Anbieter registrierte Callback-URL. Zusammen mit dem Issuer erforderlich. |
+| `oidc_scopes` | `openid`, `email`, `profile` | Die anzufordernden Scopes. Muss `openid` enthalten. |
+| `oidc_display_name` | keiner | Der Name des Anbieters auf der Anmeldeschaltfläche. Ohne ihn verwendet die Schaltfläche einen allgemeinen Text. |
+| `oidc_auto_create` | `false` | Beim ersten Anmelden einer Person ein Konto anlegen. |
+
+```yaml
+multiuser: true
+
+oidc_issuer: https://auth.example.com
+oidc_client_id: invokeai
+oidc_client_secret: <client secret>
+oidc_redirect_url: https://invoke.example.com/api/v1/auth/oidc/callback
+oidc_display_name: Example SSO
+```
+
+#### InvokeAI beim Anbieter registrieren
+
+Legen Sie einen vertraulichen Client an (einen OAuth-Client mit Secret), der den Authorization-Code-Ablauf mit PKCE verwendet, und setzen Sie:
+
+- **Redirect-URI:** `https://<host>[/<base_url>]/api/v1/auth/oidc/callback`. Nehmen Sie `<base_url>` nur auf, wenn Sie die `base_url` von InvokeAI gesetzt haben.
+- **Scopes:** `openid email profile`.
+
+Kopieren Sie Client-ID und Secret in die obigen Einstellungen. Stammt das Zertifikat des Anbieters von einer privaten Zertifizierungsstelle, richten Sie `REQUESTS_CA_BUNDLE` auf ein Bundle, das diese Stelle enthält (siehe [Modell-Downloads](#model-downloads)); andernfalls erreicht InvokeAI den Anbieter nicht, und die Anmeldung schlägt mit `unavailable` fehl. `oidc_issuer` muss dem vom Anbieter gemeldeten Issuer Zeichen für Zeichen entsprechen, denn InvokeAI vergleicht ihn mit dem Issuer im Discovery-Dokument des Anbieters und in jedem ID-Token.
+
+Hinweise zu gängigen Anbietern. Namen und Menüs ändern sich zwischen Versionen, prüfen Sie daher die Dokumentation des Anbieters.
+
+- **authentik:** Legen Sie einen OAuth2/OpenID-Provider und eine Anwendung dafür an. authentik markiert E-Mail-Adressen standardmäßig als nicht verifiziert, was `oidc_auto_create` blockiert, bis ein Scope-Mapping `email_verified` setzt. Das Mapping finden Sie in der Dokumentation von authentik.
+- **Authelia:** Fügen Sie InvokeAI unter `identity_providers.oidc.clients` hinzu. Seit Authelia 4.39 kommen E-Mail-Adresse und Name vom Userinfo-Endpunkt statt aus dem ID-Token. InvokeAI liest Userinfo, wenn sie im ID-Token fehlen. Die aktuellen Client-Optionen finden Sie in der Dokumentation von Authelia.
+- **Keycloak:** Der Issuer ist die Realm-URL, `https://<host>/realms/<realm>`.
+- **Google:** Der Issuer ist `https://accounts.google.com`.
+
+#### Konten
+
+InvokeAI erkennt eine Person am Issuer des Anbieters und am `sub`-Claim der Person, nicht an der E-Mail-Adresse. Es verknüpft nie von sich aus eine Anmeldung mit einem vorhandenen Konto.
+
+- **Die automatische Anlage ist standardmäßig aus.** Mit `oidc_auto_create: true` legt die erste Anmeldung einer Person ein Konto an. Dafür braucht es eine E-Mail-Adresse, die der Anbieter als verifiziert meldet. Das Konto hat kein Passwort und ist nie ein Administrator. Befördern Sie es unter **Users** oder mit `invoke-usermod --admin`.
+- **Ohne automatische Anlage verknüpfen Sie vorhandene Konten.** Eine Person mit einem Konto meldet sich einmal mit der SSO-Schaltfläche an. InvokeAI lehnt mit „not linked“ ab und zeigt das Verknüpfungsformular, in dem sie einmal E-Mail-Adresse und Passwort des Kontos eingibt. Danach meldet die SSO-Schaltfläche sie an. Siehe [Konten verknüpfen und reparieren](#link-and-repair-accounts).
+- **Der erste Administrator verknüpft auf dieselbe Weise.** Die Einrichtung selbst verwendet ein Passwort, daher meldet sich der Administrator nach der Einrichtung einmal mit der SSO-Schaltfläche an und verknüpft über das Formular.
+
+#### Voraussetzungen
+
+- `multiuser` muss eingeschaltet sein, und Issuer, Client-ID und Redirect-URL müssen alle gesetzt sein. InvokeAI startet bei unvollständiger Konfiguration nicht.
+- Issuer und Redirect-URL müssen https verwenden. Loopback-Adressen (`localhost`, `127.0.0.1`, `::1`) dürfen zum Testen http verwenden.
+- Der Pfad der Redirect-URL muss `<base_url>/api/v1/auth/oidc/callback` sein, mit Ihrer `base_url` oder ohne.
+- Personen müssen InvokeAI unter der Adresse der Redirect-URL öffnen: dasselbe Schema, derselbe Host und derselbe Port. Der Browser sendet das Anmelde-Cookie an keine andere Adresse, daher endet jeder Versuch dort mit `expired`. Das bedeutet auch, dass eine unverschlüsselte HTTP-Adresse im LAN OIDC überhaupt nicht verwenden kann; nur Loopback darf http sein.
+- Mit einer https-Redirect-URL heißen die Anmelde-Cookies `__Host-invokeai_oidc_flow` und `__Host-invokeai_oidc_ticket`, mit Pfad `/` und dem Flag `Secure`. Mit http auf Loopback behalten sie die einfachen Namen `invokeai_oidc_flow` und `invokeai_oidc_ticket`. Lassen Sie diese Cookies durch jeden Proxy, der Cookies filtert. Wegen `Path=/` teilen sich zwei InvokeAI-Instanzen auf demselben Host unter verschiedenen `base_url`s diese Cookies: Eine auf der einen gestartete Anmeldung kann auf der anderen mit `expired` enden, und eine Passwortanmeldung auf der einen löscht ein ausstehendes Single Sign-On auf der anderen. Geben Sie jeder Instanz einen eigenen Hostnamen. Auch andere Apps unter demselben Ursprung erhalten diese Cookies.
+
+#### Zusammen mit der Proxy-Anmeldung verwenden
+
+Sie können beide konfigurieren. Jede von InvokeAI ausgestellte Sitzung wird wie bei der Proxy-Anmeldung allein gegen die Proxy-Bindung geprüft, und jede Anfrage benennt ihre Identitätsquelle: Der Proxy-Austausch verwendet nie ein ausstehendes Single Sign-On. Solange der Proxy eine Person nennt, muss eine OIDC-Anmeldung zum Konto dieser Person führen; andernfalls wird nichts verknüpft oder angelegt, und der Versuch wird mit `identity_mismatch` abgelehnt. Wenn Sie nur OIDC wollen, lassen Sie die Einstellungen `proxy_auth_*` weg.
+
 ### Konten verknüpfen und reparieren
 
 InvokeAI verknüpft nie von sich aus eine externe Identität mit einem vorhandenen Konto: Eine Übereinstimmung bei Name oder E-Mail-Adresse könnte das Konto einer anderen Person einem Fremden übergeben.
 
-- **Die Person verknüpft selbst.** Ist die Identität des Proxys nicht verknüpft und das Konto vorhanden, bietet der Anmeldebildschirm an, sie zu verknüpfen. Die Person gibt einmal E-Mail-Adresse und Passwort des vorhandenen Kontos ein. Konten ohne Passwort lassen sich so nicht verknüpfen.
-- **Ein Administrator verknüpft.** Öffnen Sie unter **Users** die Stift-Schaltfläche des Kontos, um seine Identitäten zu sehen und eine Proxy-ID zu verknüpfen (geben Sie den Wert ein, den der Proxy in `proxy_auth_user_header` sendet) oder eine zu lösen. Dasselbe im Terminal:
+- **Die Person verknüpft selbst.** Ist die Identität des Proxys oder von OIDC nicht verknüpft und das Konto vorhanden, bietet der Anmeldebildschirm an, sie zu verknüpfen. Bei OIDC wählt die Person zuerst die SSO-Schaltfläche; die Anmeldung wird mit „not linked“ abgelehnt, und das Verknüpfungsformular erscheint. Die Person gibt einmal E-Mail-Adresse und Passwort des vorhandenen Kontos ein. Konten ohne Passwort lassen sich so nicht verknüpfen. Die Person hat ab der Rückkehr vom Anbieter 5 Minuten, um das Verknüpfungsformular abzuschicken; danach wählt sie die SSO-Schaltfläche erneut.
+- **Ein Administrator verknüpft.** Öffnen Sie unter **Users** die Stift-Schaltfläche des Kontos, um seine Identitäten zu sehen und eine Proxy-ID zu verknüpfen (geben Sie den Wert ein, den der Proxy in `proxy_auth_user_header` sendet) oder eine zu lösen. OIDC-Identitäten erscheinen dort mit dem Issuer als Anbieter und lassen sich lösen, aber ein Administrator kann keinen OIDC-`sub` zum Verknüpfen eintippen: Die Person verknüpft ihn selbst. Dasselbe im Terminal:
 
 | Befehl | Bewirkt |
 | --- | --- |
-| `invoke-usermod --email ana@example.com --list-identities` | Listet die verknüpften Identitäten des Kontos mit ihren Identitäts-IDs auf. |
+| `invoke-usermod --email ana@example.com --list-identities` | Listet die verknüpften Identitäten des Kontos, Proxy und OIDC, mit ihren Identitäts-IDs auf. |
 | `invoke-usermod --email ana@example.com --link-proxy-id <id>` | Verknüpft diese Proxy-ID mit dem Konto. |
 | `invoke-usermod --email ana@example.com --unlink-identity <identity_id>` | Löst eine Identität. |
 | `invoke-usermod --email ana@example.com --new-email ana@new.example.com` | Ändert die E-Mail-Adresse des Kontos. |
 
 - **Das Lösen einer Identität oder das Ändern einer E-Mail-Adresse beendet die Sitzungen des Kontos.** Die Person meldet sich erneut an. Ein über den Proxy angemeldeter Administrator kann die Anmeldung, die er gerade verwendet, in der Weboberfläche nicht lösen; die Befehlszeile oder ein anderer Administrator kann das.
 - **Eine verknüpfte Anmeldung überdauert eine Passwortänderung.** Jeder, der das Passwort eines Kontos kennt, kann seine eigene Proxy-ID damit verknüpfen. Der Eigentümer sieht die Verknüpfung in seinem Profil, kann sie aber nicht entfernen, und das Ändern des Passworts beendet nur die aktuellen Sitzungen: Die verknüpfte ID erhält sofort eine neue Sitzung. Prüfen Sie nach einem Verdacht auf Kompromittierung die verknüpften Anmeldungen des Kontos unter **Users** oder mit `--list-identities` und lösen Sie alle, die Sie nicht kennen.
-- **Konten ohne Passwort** (jedes durch die Proxy-Anmeldung angelegte Konto) können das Anmeldeformular nicht verwenden, bis ein Administrator unter **Users** oder mit `invoke-usermod --password` ein Passwort setzt. Sie sind nicht ausgesperrt: Der Proxy meldet sie an.
+- **Konten ohne Passwort** (jedes durch die Proxy-Anmeldung oder die automatische OIDC-Anlage angelegte Konto) können das Anmeldeformular nicht verwenden, bis ein Administrator unter **Users** oder mit `invoke-usermod --password` ein Passwort setzt. Sie sind nicht ausgesperrt: Der Proxy oder die SSO-Schaltfläche meldet sie an. Sie können über das Formular auch keine weitere Identität verknüpfen.
 - Eine E-Mail-Änderung im E-Mail-Modus verschiebt das Konto zur neuen Adresse; der Proxy muss von da an diese Adresse melden.
 
 ## Sicherheit
@@ -693,6 +761,11 @@ Um eine **manuelle Sicherung** wiederherzustellen, beenden Sie InvokeAI und lass
 | **Set up Invoke** erscheint erneut | Der Server hat in seiner Datenbank keinen aktiven Administrator gefunden. Prüfen Sie, ob er dasselbe Stammverzeichnis und dieselbe Datenbank wie zuvor verwendet (`--root`, `INVOKEAI_ROOT`, `db_dir`, `db_url`). |
 | Andere Computer können keine Verbindung herstellen | Bestätigen Sie die Administratoranmeldung lokal und prüfen Sie dann den Listener, das Port-Mapping oder den Proxy für Ihren vorgesehenen Netzwerkweg. Siehe [Den Mehrbenutzermodus einrichten](#set-up-multi-user-mode). Nach dem Aktualisieren einer Docker-Compose-Einrichtung siehe [Den Container ausführen](/configuration/docker/#run-the-container). |
 | Die Proxy-Anmeldung schlägt mit `403` und dem Code `cross_site` fehl | Die Routen der externen Anmeldung lehnen eine Anfrage ab, deren Header `Sec-Fetch-Site` weder `same-origin` noch `none` ist. Browser ohne diesen Header (ältere Safari-Versionen und jeder Browser auf einer unverschlüsselten HTTP-Adresse außer `localhost`) werden anders geprüft: Der `Origin` der Anfrage muss mit dem `Host`-Header, den InvokeAI erhält, und dem Schema, das es sieht, übereinstimmen, aber nur, wenn `allow_origins` diesen Ursprung zulässt (`*` oder der aufgeführte Ursprung). Bei dem standardmäßig leeren `allow_origins` gibt es diese Prüfung nicht. Ein Proxy, der `Host` umschreibt, bricht die Anmeldung in dieser Kombination: `proxy_set_header Host $host;` von nginx lässt den Port weg, und der Standard von nginx (`$proxy_host`) sowie Apache ohne `ProxyPreserveHost On` senden die Upstream-Adresse. Reichen Sie `Host` unverändert weiter (nginx `proxy_set_header Host $http_host;`, Apache `ProxyPreserveHost On`) oder entfernen Sie den Ursprung aus `allow_origins`. Hinter einem Proxy, der TLS beendet, sieht InvokeAI `https` nur, wenn es dem `X-Forwarded-Proto` des Proxys vertraut; siehe [HTTPS und Internetzugang](#https-and-internet-access). |
+| Der Anmeldebildschirm zeigt nach der SSO-Schaltfläche einen OIDC-Fehler | `unavailable`: InvokeAI konnte den Anbieter nicht erreichen, sein Discovery-Dokument nicht lesen, oder die Endpunkte des Dokuments sind nicht https (Keycloak hinter einem Proxy, der `X-Forwarded-Proto` nicht sendet, kündigt http-Endpunkte an, die InvokeAI ablehnt); prüfen Sie `oidc_issuer`, das Netzwerk und die Proxy-Header. Nach einem fehlgeschlagenen Kontakt scheitern Wiederholungen etwa 15 Sekunden lang sofort, wenn nichts im Cache liegt; solange Discovery-Daten und Schlüssel vorhanden sind, die jünger als 24 Stunden sind, funktioniert die Anmeldung bei einem Ausfall des Anbieters weiter. `denied`: Der Anbieter hat abgelehnt oder die Person hat abgebrochen. `expired`: Die Anmeldung dauerte länger als 10 Minuten, der Browser hat das Cookie verworfen, oder InvokeAI wurde unter einer anderen Adresse als der der Redirect-URL (Schema, Host und Port) geöffnet, sodass der Browser das Cookie nicht gesendet hat; versuchen Sie es erneut unter der Adresse der Redirect-URL. `state_mismatch`: Der Callback passte nicht zu der Anmeldung, die ihn gestartet hat, zum Beispiel aus einem zweiten Tab; versuchen Sie es erneut. `token_exchange_failed`: Der Anbieter hat den Code abgelehnt; prüfen Sie Client-ID, Secret und Redirect-URL. `invalid_id_token`: Das ID-Token hat die Prüfung nicht bestanden; prüfen Sie, ob `oidc_issuer` und die Client-ID zum Anbieter passen und die Uhr des Servers stimmt. Das Server-Log enthält Details. |
+| Die SSO-Anmeldung wird mit `not_linked` abgelehnt | Diese Identität ist mit keinem Konto verknüpft (die automatische Anlage ist aus). Legen Sie das Konto an, aktivieren Sie `oidc_auto_create`, oder lassen Sie die Person es über das Verknüpfungsformular verknüpfen. |
+| Die SSO-Anmeldung wird mit `email_unverified` abgelehnt | Der Anbieter hat die E-Mail-Adresse nicht als verifiziert gemeldet, was die automatische Anlage verlangt. Markieren Sie sie beim Anbieter als verifiziert (authentik braucht dafür ein Scope-Mapping), oder legen Sie das Konto an und verknüpfen Sie es stattdessen. |
+| Die SSO-Anmeldung wird mit `email_conflict` abgelehnt | Bei eingeschalteter automatischer Anlage existiert bereits ein Konto mit der E-Mail-Adresse des Anbieters. Die Person verknüpft es mit E-Mail-Adresse und Passwort dieses Kontos, oder ein Administrator entfernt das andere Konto. |
+| InvokeAI startet nicht und nennt eine OIDC-Einstellung | Die Konfiguration ist unvollständig: Issuer, Client-ID und Redirect-URL gehören zusammen, `multiuser` muss eingeschaltet sein, URLs müssen https sein (außer Loopback), und der Redirect-Pfad muss zu `base_url` passen. |
 | „Database is locked“ | InvokeAI verwendet bereits Write-Ahead-Logging und wartet 5 Sekunden auf eine Sperre. Ein anderes Programm hält die Datenbank: eine offene `sqlite3`-Shell, ein Sicherungs- oder Synchronisierungswerkzeug. Finden Sie es unter Linux mit `fuser databases/invokeai.db`. Halten Sie die Datenbank auf einem lokalen Datenträger: Write-Ahead-Logging greift auf Netzwerkdateisystemen möglicherweise nicht. |
 | Datenbank-Update schlägt beim Start fehl | Setzen Sie `log_level: debug` in `invokeai.yaml` und starten Sie erneut, um den Fehler zu sehen. Bei SQLite wurde die Datenbank zuvor gesichert, und jede Migration wird bei einem Fehler zurückgerollt; siehe [Upgrade](/start-here/upgrading/), um die Sicherung wiederherzustellen. Bei MySQL oder MariaDB gibt es keine automatische Sicherung, und die Änderungen einer fehlgeschlagenen Migration werden nicht zurückgerollt: Sie läuft beim nächsten Start erneut von vorn. Stellen Sie Ihre eigene Sicherung wieder her, wenn sie weiterhin fehlschlägt. |
 | Langsam bei einer großen Bibliothek | Ein Administrator kann **Compact database** unter **Settings → Data & workspace** ausführen. Das kann lange dauern und pausiert die Datenbankaktivität während der Ausführung. |
@@ -701,7 +774,7 @@ Um eine **manuelle Sicherung** wiederherzustellen, beenden Sie InvokeAI und lass
 
 | Funktion | Status |
 | --- | --- |
-| Single Sign-On mit OpenID Connect, OAuth oder LDAP | Noch nicht unterstützt. Die Anmeldung über einen Authentifizierungs-Proxy ist es: siehe [Externe Anmeldung](#external-sign-in). |
+| Single Sign-On mit reinen OAuth-Anbietern (ohne OpenID Connect), LDAP, Gruppenzuordnung des Identitätsanbieters oder Abmelden beim Anbieter | Nicht unterstützt. OpenID Connect und die Anmeldung über einen Authentifizierungs-Proxy sind es: siehe [Externe Anmeldung](#external-sign-in). |
 | Modellzugriff pro Benutzer | Jeder Benutzer kann jedes installierte Modell verwenden. |
 | Audit-Log | Keines. Die Warteschlange erfasst, wer jeden Job eingereiht hat, und **Users** zeigt die letzte Anmeldung jedes Kontos. |
 | Begrenzung von Anmeldeversuchen, Kontosperre, Passwortablauf | Keine. Fügen Sie eine Ratenbegrenzung an einem Reverse Proxy hinzu. |

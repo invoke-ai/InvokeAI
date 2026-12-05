@@ -19,6 +19,7 @@ describe('unauthorized session policy', () => {
 
 describe('proxy re-exchange policy', () => {
   const input = {
+    credentialOrigin: 'password' as const,
     credentialToken: 'token-a',
     lastExchanged: null,
     lastMint: null,
@@ -29,6 +30,12 @@ describe('proxy re-exchange policy', () => {
 
   it('tries an exchange for a signed-in proxy session whose credential was rejected', () => {
     expect(shouldReExchange(input)).toBe(true);
+  });
+
+  it('does not exchange for a single sign-on session, which has no proxy identity to exchange', () => {
+    expect(shouldReExchange({ ...input, credentialOrigin: 'oidc' })).toBe(false);
+    expect(shouldReExchange({ ...input, credentialOrigin: 'external' })).toBe(true);
+    expect(shouldReExchange({ ...input, credentialOrigin: null })).toBe(true);
   });
 
   it('does not exchange outside proxy mode, without a user, or while a rotation decides the credential', () => {

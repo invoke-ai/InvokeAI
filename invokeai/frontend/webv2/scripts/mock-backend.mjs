@@ -82,6 +82,13 @@ const ARCHITECTURE_CAPABILITIES = JSON.parse(
  * password but "wrong"; setup becomes `signed-in` after /auth/setup. `proxyLogoutUrl` (string or null) sets where
  * sign-out sends the browser.
  *
+ * `oidcAuth` simulates native OpenID Connect sign-in and turns multi-user auth on: `off` (default), `signed-in` (the
+ * callback leaves a ticket and /auth/external/session with `source: "oidc"` signs in; the proxy path ignores it), the refusals of `proxyAuth` (`not_linked`, `no_account`,
+ * `email_missing`, `email_unverified`, `email_conflict`, `inactive`; the ticket stays for the link form), `expired` (the
+ * ticket is gone when the page exchanges it) and `error:<code>` (the callback redirects with `oidc_error=<code>`).
+ * `oidcDisplayName` (string or null) sets the button's provider name. GET /auth/oidc/start redirects to the callback at
+ * once, standing in for the provider; open `/api/v1/auth/oidc/start` in the browser to walk the whole round trip.
+ *
  * With auth on, /auth/users, /auth/me and the identity routes serve a small in-memory directory: the session user and a
  * second account without a password. Under any proxy fault the session user is linked to "alice" and the second account
  * to "bob"; POST /auth/users/{id}/identities answers 409 for an ID that is taken. Changing the session user's own email or
@@ -128,6 +135,23 @@ const PROXY_REFUSAL_MESSAGES = {
 /** The mock's own admin when a proxy fault is on: the person signing in through the proxy. */
 const proxyIdentityOf = (faults) =>
   faults.proxyAuth === 'no_account' ? PROXY_IDENTITY_BY_EMAIL : PROXY_IDENTITY_BY_ID;
+const OIDC_AUTH_FAULTS = new Set(['off', 'signed-in', 'expired', ...PROXY_REFUSAL_FAULTS]);
+const OIDC_ERROR_CODES = new Set([
+  'unavailable',
+  'denied',
+  'expired',
+  'state_mismatch',
+  'token_exchange_failed',
+  'invalid_id_token',
+]);
+const OIDC_ISSUER = 'https://sso.example.com/realms/home';
+const OIDC_IDENTITY = {
+  display_name: 'Alice',
+  email: 'alice@example.com',
+  provider: OIDC_ISSUER,
+  subject: 'oidc-alice',
+};
+const oidcOn = (faults) => faults.oidcAuth !== 'off';
 const CAPABILITY_FAULTS = new Set(['ok', 'error', 'empty']);
 const INTERMEDIATES_CALLERS = new Set(['admin', 'user', 'multiuser-admin']);
 const IMAGE_MOVE_FAULTS = new Set(['idle', 'needs-recovery', 'failed', 'instant']);
@@ -141,6 +165,10 @@ const createFaults = () => ({
   capabilities: 'ok',
   imageMoves: 'idle',
   intermediatesCaller: 'admin',
+  oidcAuth: 'off',
+  oidcDisplayName: null,
+  /** The identity the callback stored; the exchange consumes it, a refusal leaves it for the link form. */
+  oidcTicket: false,
   proxyAuth: 'off',
   proxyEmailMode: false,
   proxyLogoutUrl: null,
@@ -413,14 +441,14 @@ const authDirectoryOf = (state, faults) => {
       email: userId === MOCK_USER_ID ? 'alice@example.com' : 'bob@example.com',
       identity_id: identityId,
       last_login_at: null,
-      provider: 'proxy',
+      provider: oidcOn(faults) && faults.proxyAuth === 'off' ? OIDC_ISSUER : 'proxy',
       subject,
       user_id: userId,
     });
 
     state.authDirectory = {
       identities:
-        faults.proxyAuth === 'off'
+        faults.proxyAuth === 'off' && !oidcOn(faults)
           ? []
           : [identity('identity-alice', MOCK_USER_ID, 'alice'), identity('identity-bob', MOCK_SSO_USER_ID, 'bob')],
       nextIdentity: 1,
@@ -1505,6 +1533,25 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
             state.authDirectory = null;
           }
 
+          const oidcAuth = url.searchParams.get('oidcAuth') ?? body.oidcAuth;
+
+          if (oidcAuth !== undefined && oidcAuth !== null) {
+            if (
+              !OIDC_AUTH_FAULTS.has(oidcAuth) &&
+              !(oidcAuth.startsWith('error:') && OIDC_ERROR_CODES.has(oidcAuth.slice(6)))
+            ) {
+              return json(400, { detail: `Unknown OIDC auth fault: ${String(oidcAuth)}` });
+            }
+
+            faults.oidcAuth = oidcAuth;
+            faults.oidcTicket = false;
+            state.authDirectory = null;
+          }
+
+          if (body.oidcDisplayName !== undefined) {
+            faults.oidcDisplayName = body.oidcDisplayName;
+          }
+
           if (body.proxyEmailMode !== undefined) {
             faults.proxyEmailMode = body.proxyEmailMode === true;
           }
@@ -1608,12 +1655,15 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
 
       if (method === 'GET' && path === '/api/v1/auth/status') {
         const proxyOn = faults.proxyAuth !== 'off';
+        const ssoOn = oidcOn(faults);
         const setupRequired = faults.proxyAuth === 'setup-id' || faults.proxyAuth === 'setup-email';
 
         return json(200, {
           admin_email: null,
           has_single_user_work: false,
-          multiuser_enabled: isMultiuserCaller(faults) || proxyOn,
+          multiuser_enabled: isMultiuserCaller(faults) || proxyOn || ssoOn,
+          oidc_display_name: ssoOn ? faults.oidcDisplayName : null,
+          oidc_enabled: ssoOn,
           proxy_auth_enabled: proxyOn,
           proxy_logout_url: proxyOn ? faults.proxyLogoutUrl : null,
           setup_identity: setupRequired
@@ -1629,12 +1679,67 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         });
       }
 
-      if ((isMultiuserCaller(faults) || faults.proxyAuth !== 'off') && path.startsWith('/api/v1/auth/')) {
+      if (oidcOn(faults) && method === 'GET' && path === '/api/v1/auth/oidc/start') {
+        // The provider's own pages are not mocked: it approves at once and sends the browser to the callback.
+        response.writeHead(302, {
+          'cache-control': 'no-store',
+          location: '/api/v1/auth/oidc/callback?code=mock&state=mock',
+        });
+        return response.end();
+      }
+
+      if (oidcOn(faults) && method === 'GET' && path === '/api/v1/auth/oidc/callback') {
+        const failure = faults.oidcAuth.startsWith('error:') ? faults.oidcAuth.slice(6) : null;
+
+        faults.oidcTicket = failure === null && faults.oidcAuth !== 'expired';
+        response.writeHead(302, {
+          'cache-control': 'no-store',
+          location: failure === null ? '/#/login?oidc=complete' : `/#/login?oidc_error=${failure}`,
+        });
+        return response.end();
+      }
+
+      if (
+        (isMultiuserCaller(faults) || faults.proxyAuth !== 'off' || oidcOn(faults)) &&
+        path.startsWith('/api/v1/auth/')
+      ) {
         const sessionUser = { ...mockNonAdminUser(), is_admin: isAdminCaller(faults) };
         const proxyMode = faults.proxyAuth;
         const signedInResponse = () => json(200, { expires_in: 86_400, token: MOCK_USER_TOKEN, user: sessionUser });
         const proxyError = (status, code, message) => json(status, { detail: { code, message } });
 
+        // `source` picks the identity: "oidc" counts only the ticket and never falls back to the proxy; "proxy" (the
+        // default) ignores the ticket. A refusal the person can act on keeps the ticket; `identity_mismatch` drops it.
+        const isExternalRoute =
+          method === 'POST' && (path === '/api/v1/auth/external/session' || path === '/api/v1/auth/external/link');
+        const externalBody = isExternalRoute ? await readJsonBody(request) : {};
+
+        if (isExternalRoute && externalBody.source === 'oidc') {
+          if (!faults.oidcTicket) {
+            return proxyError(401, 'no_identity', 'There is no single sign-on to complete.');
+          }
+          if (path.endsWith('/session') && PROXY_REFUSAL_FAULTS.has(faults.oidcAuth)) {
+            if (faults.oidcAuth === 'identity_mismatch') {
+              faults.oidcTicket = false;
+            }
+            return json(403, {
+              detail: {
+                can_link: faults.oidcAuth !== 'inactive' && faults.oidcAuth !== 'no_account',
+                code: faults.oidcAuth,
+                identity: OIDC_IDENTITY,
+                message: PROXY_REFUSAL_MESSAGES[faults.oidcAuth],
+              },
+            });
+          }
+          if (path.endsWith('/link') && externalBody.password === 'wrong') {
+            return proxyError(401, 'invalid_credentials', 'Incorrect email or password.');
+          }
+          faults.oidcTicket = false;
+          if (path.endsWith('/link')) {
+            faults.oidcAuth = 'signed-in';
+          }
+          return signedInResponse();
+        }
         if (method === 'POST' && path === '/api/v1/auth/external/session') {
           if (proxyMode === 'off' || proxyMode === 'no-identity') {
             return proxyError(401, 'no_identity', 'The sign-in proxy did not identify you on this request.');
@@ -1658,7 +1763,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           return signedInResponse();
         }
         if (method === 'POST' && path === '/api/v1/auth/external/link') {
-          const body = await readJsonBody(request);
+          const body = externalBody;
           if (proxyMode === 'off' || proxyMode === 'no-identity') {
             return proxyError(401, 'no_identity', 'The sign-in proxy did not identify you on this request.');
           }
@@ -1681,6 +1786,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           return json(200, { success: true, user: sessionUser });
         }
         if (method === 'POST' && path === '/api/v1/auth/login') {
+          faults.oidcTicket = false;
           if (PROXY_REFUSAL_FAULTS.has(proxyMode)) {
             return proxyError(
               403,
@@ -1738,6 +1844,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           }
           if (userId === undefined && method === 'POST') {
             const body = await readJsonBody(request);
+            // Only proxy sign-in makes the password optional: an OIDC identity is linked with the account's password.
             if (!body.password && faults.proxyAuth === 'off') {
               return json(400, { detail: 'A password is required' });
             }
@@ -1851,6 +1958,9 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           return json(200, { password: 'Generated-Pass-123' });
         }
         if (method === 'POST' && (path === '/api/v1/auth/media-cookie' || path === '/api/v1/auth/logout')) {
+          if (path === '/api/v1/auth/logout') {
+            faults.oidcTicket = false;
+          }
           return json(200, { success: true });
         }
         // The mock never had single-user mode: no work waits, and a transfer moves nothing.

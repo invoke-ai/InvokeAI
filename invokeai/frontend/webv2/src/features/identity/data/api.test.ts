@@ -1,15 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ apiFetch: vi.fn(), apiFetchJson: vi.fn() }));
+const mocks = vi.hoisted(() => ({ apiFetch: vi.fn(), apiFetchJson: vi.fn(), apiFetchRaw: vi.fn() }));
 
 vi.mock('@platform/transport/http', () => ({
   apiFetch: mocks.apiFetch,
   apiFetchJson: mocks.apiFetchJson,
+  apiFetchRaw: mocks.apiFetchRaw,
+  assertOk: (response: Response) => Promise.resolve(response),
   buildApiUrl: (path: string) => `https://app.example/invoke${path}`,
   REFRESHED_TOKEN_HEADER: 'X-Refreshed-Token',
 }));
 
-import { createUser, deleteUser, probeProxyLoginRedirect, updateUser } from './api';
+import {
+  createUser,
+  deleteUser,
+  exchangeExternalSession,
+  linkExternalIdentity,
+  oidcStartUrl,
+  probeProxyLoginRedirect,
+  updateUser,
+} from './api';
 
 describe('Identity user mutations', () => {
   beforeEach(() => {
@@ -76,5 +86,36 @@ describe('proxy login redirect probe', () => {
 
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
     await expect(probeProxyLoginRedirect()).resolves.toBe(false);
+  });
+});
+
+describe('single sign-on start address', () => {
+  it('is built from the API address, so a deployment under a base path leaves from there', () => {
+    expect(oidcStartUrl()).toBe('https://app.example/invoke/api/v1/auth/oidc/start');
+  });
+});
+
+describe('external sign-in requests', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('names whose identity counts in the exchange and in the link', async () => {
+    mocks.apiFetchRaw.mockImplementation(() => Promise.resolve(new Response('{"token":"t"}')));
+    mocks.apiFetchJson.mockResolvedValue({});
+
+    await exchangeExternalSession('oidc');
+    await exchangeExternalSession('proxy');
+    await linkExternalIdentity({ email: 'a@b.c', password: 'pw', source: 'oidc' });
+
+    expect(mocks.apiFetchRaw.mock.calls.map(([, init]) => init.body)).toEqual([
+      '{"source":"oidc"}',
+      '{"source":"proxy"}',
+    ]);
+    expect(mocks.apiFetchJson).toHaveBeenCalledWith('/api/v1/auth/external/link', {
+      body: '{"email":"a@b.c","password":"pw","source":"oidc"}',
+      method: 'POST',
+      signal: undefined,
+    });
   });
 });

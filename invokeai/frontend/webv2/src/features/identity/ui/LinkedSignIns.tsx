@@ -1,3 +1,5 @@
+import type { TFunction } from 'i18next';
+
 import { chakra, HStack, Input, Stack, Text } from '@chakra-ui/react';
 import { linkUserIdentity, unlinkUserIdentity, type UserIdentityDTO } from '@features/identity/data/api';
 import { IDENTITIES_QUERY_KEY, ownIdentitiesQuery, userIdentitiesQuery } from '@features/identity/data/identityQueries';
@@ -18,6 +20,21 @@ const formatLastSignIn = (value: string | null | undefined, neverLabel: string):
   return date === null || Number.isNaN(date.getTime()) ? neverLabel : date.toLocaleString();
 };
 
+/** An OpenID Connect identity's provider is its issuer URL; its host says which provider that is. */
+const describeProvider = (t: TFunction, provider: string): string | null => {
+  if (provider === 'proxy') {
+    return null;
+  }
+
+  try {
+    const { host, protocol } = new URL(provider);
+
+    return protocol === 'https:' || protocol === 'http:' ? t('users.signIns.providerHost', { host }) : provider;
+  } catch {
+    return provider;
+  }
+};
+
 const IdentityRow = ({
   identity,
   onUnlink,
@@ -29,7 +46,7 @@ const IdentityRow = ({
   const handleUnlink = useCallback(() => onUnlink?.(identity), [identity, onUnlink]);
   // The built-in proxy provider is not worth naming; any other provider is.
   const details = [
-    identity.provider === 'proxy' ? null : identity.provider,
+    describeProvider(t, identity.provider),
     identity.email ?? null,
     `${t('users.lastSignIn')}: ${formatLastSignIn(identity.last_login_at, t('users.never'))}`,
   ].filter((part) => part !== null);
@@ -78,7 +95,7 @@ const LoadFailed = ({ onRetry }: { onRetry: () => void }) => {
 };
 
 /** The person's own linked sign-ins, read-only: only an administrator changes them. Absent when there is nothing to say. */
-export const OwnSignIns = ({ proxyAuthEnabled, userId }: { proxyAuthEnabled: boolean; userId: string }) => {
+export const OwnSignIns = ({ externalSignInEnabled, userId }: { externalSignInEnabled: boolean; userId: string }) => {
   const { t } = useTranslation();
   const { data, isError, refetch } = useQuery(ownIdentitiesQuery(userId));
   const retry = useCallback(() => void refetch(), [refetch]);
@@ -87,7 +104,7 @@ export const OwnSignIns = ({ proxyAuthEnabled, userId }: { proxyAuthEnabled: boo
     return <LoadFailed onRetry={retry} />;
   }
 
-  if (data === undefined || (!proxyAuthEnabled && data.length === 0)) {
+  if (data === undefined || (!externalSignInEnabled && data.length === 0)) {
     return null;
   }
 
@@ -113,7 +130,16 @@ export const OwnSignIns = ({ proxyAuthEnabled, userId }: { proxyAuthEnabled: boo
 };
 
 /** Administrator view of an account's linked sign-ins: unlink (ends the account's sessions) and link an ID by hand. */
-export const ManagedSignIns = ({ proxyAuthEnabled, userId }: { proxyAuthEnabled: boolean; userId: string }) => {
+export const ManagedSignIns = ({
+  externalSignInEnabled,
+  proxyAuthEnabled,
+  userId,
+}: {
+  externalSignInEnabled: boolean;
+  /** Only a proxy names accounts by an ID an administrator can type; single sign-on links by signing in. */
+  proxyAuthEnabled: boolean;
+  userId: string;
+}) => {
   const { t } = useTranslation();
   const notify = useIdentityNotify();
   const queryClient = useQueryClient();
@@ -182,7 +208,7 @@ export const ManagedSignIns = ({ proxyAuthEnabled, userId }: { proxyAuthEnabled:
     return <LoadFailed onRetry={retry} />;
   }
 
-  if (data === undefined || (!proxyAuthEnabled && data.length === 0)) {
+  if (data === undefined || (!externalSignInEnabled && data.length === 0)) {
     return null;
   }
 

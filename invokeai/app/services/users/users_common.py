@@ -1,6 +1,7 @@
 """Common types and data models for user service."""
 
 import string
+from collections.abc import Callable
 from datetime import datetime
 from typing import Literal, NamedTuple
 
@@ -254,6 +255,10 @@ class ExternalIdentity(BaseModel):
     display_name: str | None = Field(default=None, description="Display name for a new account")
     by_email: bool = Field(default=False, description="The email names the account; there is no identity row")
 
+
+ExternalAuthorize = Callable[[str | None, str], None]
+"""Called with `(user_id, email)` of the account an external sign-in is about to use, before anything is written.
+`user_id` is None for an account that is about to be created. Raises to refuse the sign-in."""
 
 ExternalSignInCode = Literal[
     "not_linked", "no_account", "email_missing", "email_unverified", "email_conflict", "inactive"

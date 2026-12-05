@@ -90,10 +90,14 @@ const UserForm = ({
   const isCreate = target.mode === 'create';
   const editedUser = target.mode === 'edit' ? target.user : null;
   const isSelf = editedUser !== null && editedUser.user_id === session.user?.user_id;
+  const externalSignInEnabled = session.proxyAuthEnabled || session.oidc !== null;
+  // Only the proxy can sign in an account without a password: an OIDC identity is linked with the account's password,
+  // and administrators cannot type one in.
+  const passwordOptional = session.proxyAuthEnabled;
 
   const schema = useMemo(
-    () => createUserFormSchema(session.strictPasswordChecking, isCreate, session.proxyAuthEnabled),
-    [isCreate, session.proxyAuthEnabled, session.strictPasswordChecking]
+    () => createUserFormSchema(session.strictPasswordChecking, isCreate, passwordOptional),
+    [passwordOptional, isCreate, session.strictPasswordChecking]
   );
   const initialValues: UserFormValues = useMemo(
     () => ({
@@ -215,7 +219,7 @@ const UserForm = ({
             error={form.errors.password}
             helpText={
               isCreate
-                ? session.proxyAuthEnabled
+                ? passwordOptional
                   ? t('users.passwordOptionalHelp')
                   : session.strictPasswordChecking
                     ? PASSWORD_RULES_HINT
@@ -266,7 +270,11 @@ const UserForm = ({
             </Switch.Control>
           </Switch.Root>
           {editedUser ? (
-            <ManagedSignIns proxyAuthEnabled={session.proxyAuthEnabled} userId={editedUser.user_id} />
+            <ManagedSignIns
+              externalSignInEnabled={externalSignInEnabled}
+              proxyAuthEnabled={session.proxyAuthEnabled}
+              userId={editedUser.user_id}
+            />
           ) : null}
         </Stack>
       </Dialog.Body>

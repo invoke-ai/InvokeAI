@@ -9,9 +9,13 @@ import {
 } from '@platform/transport/http';
 
 import {
+  clearOidcMarker,
   isExternalSignInPaused,
+  peekOidcMarker,
   readTokenOrigin,
+  saveSignInReturn,
   setExternalSignInPaused,
+  takeSignInReturn,
   writeTokenOrigin,
   type ExternalRefusal,
   type TokenOrigin,
@@ -26,6 +30,7 @@ import {
   linkExternalIdentity,
   login,
   logout,
+  oidcStartUrl,
   probeProxyLoginRedirect,
   refreshMediaCookie,
   setupAdmin,
@@ -74,6 +79,10 @@ export interface AuthSession {
   setupIdentity: SetupIdentity | null;
   /** The proxy's own session ended: it redirects or refuses API requests itself. The person is asked to sign in again. */
   proxySignInRequired: boolean;
+  /** Native OpenID Connect sign-in is configured (null: not): the login screen offers it beside the password form. */
+  oidc: { displayName: string | null } | null;
+  /** Where a single sign-on returns to; the route that lands there clears it. */
+  postSignInPath: string | null;
 }
 
 const store = createExternalStore<AuthSession>({
@@ -88,6 +97,8 @@ const store = createExternalStore<AuthSession>({
   proxyAuthEnabled: false,
   proxyLogoutUrl: null,
   proxySignInRequired: false,
+  oidc: null,
+  postSignInPath: null,
   sessionExpired: false,
   setupIdentity: null,
   setupRequired: false,
@@ -717,6 +728,7 @@ const signOut = (sessionExpired: boolean, forget: (token: string | null) => void
     accountEpoch,
     expiredUserId,
     externalSignInPaused: store.getSnapshot().proxyAuthEnabled && isExternalSignInPaused(),
+    postSignInPath: null,
     sessionExpired,
     switchingAccount: false,
     user: null,
@@ -732,6 +744,7 @@ const publishUnavailableSession = (): AuthSession => {
     hasSingleUserWork: false,
     multiuserEnabled: false,
     phase: 'unavailable',
+    oidc: null,
     proxyAuthEnabled: false,
     setupIdentity: null,
     setupRequired: false,
@@ -825,20 +838,44 @@ const readExternalFailure = (error: unknown): ExchangeOutcome => {
     : { kind: 'refused', refusal: { canLink: false, code: 'unavailable', identity: null } };
 };
 
-const exchangeAtResolve = async (): Promise<ExchangeOutcome> => {
+/**
+ * The exchange at startup: the proxy's identity, or after the single sign-on callback the identity behind its ticket,
+ * which the person just asked for and no pause holds back.
+ */
+const exchangeAtResolve = async (origin: 'external' | 'oidc'): Promise<ExchangeOutcome> => {
   try {
-    const result = await exchangeExternalSession();
+    const result = await exchangeExternalSession(origin === 'oidc' ? 'oidc' : 'proxy');
 
     // Another tab may have signed out while this one waited: its pause must not be undone by an automatic exchange.
-    if (isExternalSignInPaused()) {
+    if (origin === 'external' && isExternalSignInPaused()) {
       return { kind: 'none' };
     }
 
-    persistToken(result.token, 'external');
+    persistToken(result.token, origin);
+
+    if (origin === 'oidc') {
+      // Any sign-in lifts the proxy pause, as `signInWith` does.
+      setExternalSignInPaused(false);
+    }
 
     return { kind: 'user', result };
   } catch (error) {
-    return readExternalFailure(error);
+    const failure = readExternalFailure(error);
+
+    // The ticket is ours, so a bare 401 or 403 is not a proxy asking for its login, and any other failure is InvokeAI's
+    // own exchange failing: not the provider, which already answered.
+    const exchangeFailed = (): ExchangeOutcome => ({
+      kind: 'refused',
+      refusal: { canLink: false, code: 'exchange_failed', identity: null },
+    });
+
+    if (origin !== 'oidc') {
+      return failure;
+    }
+
+    return failure.kind === 'proxy-login' || (failure.kind === 'refused' && failure.refusal.code === 'unavailable')
+      ? exchangeFailed()
+      : failure;
   }
 };
 
@@ -859,11 +896,17 @@ const resolveSession = async (): Promise<AuthSession> => {
   let expiredUserId: string | null = null;
   let externalRefusal: ExternalRefusal | null = null;
   let proxySignInRequired = false;
+  let postSignInPath: string | null = null;
   let setupRequired = status.setup_required;
   // Reported while setup is still required too: the first administrator may be linked to the proxy identity, and the tab
   // keeps the flag once setup completes. Only the exchange waits for setup.
   const proxyAuthEnabled = status.multiuser_enabled && status.proxy_auth_enabled === true;
-  const externalSignInPaused = proxyAuthEnabled && isExternalSignInPaused();
+  const pausedAtStart = proxyAuthEnabled && isExternalSignInPaused();
+  const oidc =
+    status.multiuser_enabled && status.oidc_enabled === true ? { displayName: status.oidc_display_name ?? null } : null;
+  // The callback's marker, read from the URL at startup. It stays until this resolve has acted on it, so a retry after an
+  // unreachable backend still finds it.
+  const oidcMarker = oidc === null ? null : peekOidcMarker();
 
   if (status.multiuser_enabled) {
     observedStoredToken = tokenStore.read();
@@ -893,22 +936,38 @@ const resolveSession = async (): Promise<AuthSession> => {
     ({ expiredUserId, sessionExpired } = store.getSnapshot());
   }
 
-  if (user === null && authenticates && proxyAuthEnabled && !externalSignInPaused) {
-    const exchange = await exchangeAtResolve();
+  const fromOidcTicket = user === null && authenticates && oidcMarker?.kind === 'complete';
+
+  if (user === null && authenticates && oidcMarker?.kind === 'error') {
+    externalRefusal = { canLink: false, code: oidcMarker.code, identity: null, viaOidc: true };
+    sessionExpired = false;
+  }
+
+  // A single sign-on the person just completed outranks the proxy; an expired or used ticket answers `no_identity`.
+  if (fromOidcTicket || (user === null && authenticates && proxyAuthEnabled && !pausedAtStart)) {
+    const exchange = await exchangeAtResolve(fromOidcTicket ? 'oidc' : 'external');
 
     if (exchange.kind === 'user') {
       user = exchange.result.user;
       token = exchange.result.token;
       sessionExpired = false;
+      externalRefusal = null;
+      postSignInPath = fromOidcTicket ? takeSignInReturn(user.user_id) : null;
     } else if (exchange.kind === 'refused') {
-      externalRefusal = exchange.refusal;
+      // A proxy refusal never replaces the reason the single sign-on round trip just failed.
+      externalRefusal = fromOidcTicket ? { ...exchange.refusal, viaOidc: true } : (externalRefusal ?? exchange.refusal);
       sessionExpired = false;
     } else if (exchange.kind === 'setup-required') {
       setupRequired = true;
     } else if (exchange.kind === 'proxy-login') {
       proxySignInRequired = true;
+    } else if (fromOidcTicket) {
+      externalRefusal = { canLink: false, code: 'no_identity', identity: null, viaOidc: true };
+      sessionExpired = false;
     }
   }
+
+  clearOidcMarker();
 
   let accountEpoch: number;
 
@@ -927,9 +986,11 @@ const resolveSession = async (): Promise<AuthSession> => {
     multiuserEnabled: status.multiuser_enabled,
     expiredUserId: user === null ? expiredUserId : null,
     externalRefusal,
-    externalSignInPaused,
+    externalSignInPaused: proxyAuthEnabled && isExternalSignInPaused(),
     hasSingleUserWork: status.has_single_user_work,
+    oidc,
     phase: 'ready',
+    postSignInPath,
     proxyAuthEnabled,
     proxyLogoutUrl: proxyAuthEnabled ? (status.proxy_logout_url ?? null) : null,
     proxySignInRequired,
@@ -1175,11 +1236,14 @@ const signInWith = async (
     persistToken(result.token, origin);
     setExternalSignInPaused(false);
     const accountEpoch = activateAccount(result.user, result.token);
+    // Every sign-in drops the saved path, so a stale one never applies to a later single sign-on.
+    const returnPath = takeSignInReturn(result.user.user_id);
     store.patchSnapshot({
       accountEpoch,
       expiredUserId: null,
       externalRefusal: null,
       externalSignInPaused: false,
+      postSignInPath: origin === 'oidc' ? returnPath : null,
       signingOut: false,
       sessionExpired: false,
       user: result.user,
@@ -1198,9 +1262,28 @@ const signInWith = async (
 export const loginWithCredentials = (email: string, password: string, rememberMe: boolean): Promise<void> =>
   signInWith((signal) => login({ email, password, remember_me: rememberMe }, signal), 'password');
 
-/** Links the proxy's identity to the account these credentials open and signs in as it. */
-export const linkExternalAccount = (email: string, password: string): Promise<void> =>
-  signInWith((signal) => linkExternalIdentity({ email, password }, signal), 'external');
+/** Links the proxy's or the single sign-on's identity to the account these credentials open and signs in as it. */
+export const linkExternalAccount = (email: string, password: string): Promise<void> => {
+  const viaOidc = store.getSnapshot().externalRefusal?.viaOidc === true;
+
+  return signInWith(
+    (signal) => linkExternalIdentity({ email, password, source: viaOidc ? 'oidc' : 'proxy' }, signal),
+    viaOidc ? 'oidc' : 'external'
+  );
+};
+
+/** Leaves for the provider's sign-in. The return path is saved first, since this page is gone until the callback. */
+export const beginOidcSignIn = (saved: { expiredUserId: string | null; returnTo?: string }): void => {
+  saveSignInReturn(saved);
+  window.location.assign(oidcStartUrl());
+};
+
+/** The route that landed the person where single sign-on returns to calls this, so the path is used once. */
+export const clearPostSignInPath = (): void => {
+  if (store.getSnapshot().postSignInPath !== null) {
+    store.patchSnapshot({ postSignInPath: null });
+  }
+};
 
 /**
  * Signs in with the proxy's identity, like the exchange at startup. A refusal is kept in the session for the login
@@ -1209,7 +1292,7 @@ export const linkExternalAccount = (email: string, password: string): Promise<vo
 export const continueWithExternalSignIn = async (): Promise<void> => {
   try {
     // Only a successful sign-in lifts the pause, so a failed attempt leaves the screen as it was, plus its error.
-    await signInWith(exchangeExternalSession, 'external');
+    await signInWith((signal) => exchangeExternalSession('proxy', signal), 'external');
   } catch (error) {
     if (isLoginAttemptSupersededError(error)) {
       throw error;
@@ -1373,7 +1456,7 @@ const startReExchange = (credential: HttpCredential): void => {
     return current && getAccountLifecycle().capture() === scope && isCredentialCurrent(credential);
   };
 
-  void exchangeExternalSession(transition.controller.signal).then(
+  void exchangeExternalSession('proxy', transition.controller.signal).then(
     (result) => {
       const superseded = !isCurrentTransition(transition);
 
@@ -1465,6 +1548,7 @@ const handleUnauthorizedResponse = (): void => {
 
   if (
     shouldReExchange({
+      credentialOrigin: readTokenOrigin(),
       credentialToken: credential.token,
       lastExchanged: lastReExchanged,
       lastMint: lastExchangeMint,

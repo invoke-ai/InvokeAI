@@ -43,6 +43,7 @@ from invokeai.app.api.routers import (
     intermediates,
     model_manager,
     model_relationships,
+    oidc_auth,
     projects,
     recall_parameters,
     session_queue,
@@ -818,6 +819,7 @@ configure_gzip(app, app_config.http_compression_level)
 # Authentication router should be first so it's registered before protected routes
 app.include_router(auth.auth_router, prefix="/api")
 app.include_router(external_auth.external_auth_router, prefix="/api")
+app.include_router(oidc_auth.oidc_auth_router, prefix="/api")
 app.include_router(utilities.utilities_router, prefix="/api")
 app.include_router(fonts.fonts_router, prefix="/api")
 app.include_router(model_manager.model_manager_router, prefix="/api")

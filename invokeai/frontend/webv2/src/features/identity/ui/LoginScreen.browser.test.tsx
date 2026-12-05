@@ -2,7 +2,9 @@
 import type { AuthSession } from '@features/identity/session';
 
 import { ChakraProvider } from '@chakra-ui/react';
+import { readLoginReturnPath } from '@features/identity/core/externalSignIn';
 import { createExternalStore } from '@platform/state/externalStore';
+import { ApiError } from '@platform/transport/http';
 import { AppToaster, toaster } from '@platform/ui/toaster';
 import {
   createMemoryHistory,
@@ -20,9 +22,10 @@ import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
-import { LoginScreen, readLoginReturnPath } from './LoginScreen';
+import { LoginScreen } from './LoginScreen';
 
 const identity = vi.hoisted(() => ({
+  beginOidcSignIn: vi.fn(),
   continueWithExternalSignIn: vi.fn(),
   getSingleUserWork: vi.fn(),
   linkExternalAccount: vi.fn(),
@@ -47,12 +50,15 @@ const sessionStore = createExternalStore<AuthSession>({
   signingOut: false,
   proxyAuthEnabled: false,
   proxyLogoutUrl: null,
+  oidc: null,
+  postSignInPath: null,
   proxySignInRequired: false,
   setupIdentity: null,
   user: null,
 });
 
 vi.mock('@features/identity/session', () => ({
+  beginOidcSignIn: identity.beginOidcSignIn,
   continueWithExternalSignIn: identity.continueWithExternalSignIn,
   linkExternalAccount: identity.linkExternalAccount,
   getAuthSession: () => sessionStore.getSnapshot(),
@@ -131,6 +137,7 @@ const signInAs = async (userId: string, isAdmin = false) => {
 
 beforeEach(() => {
   identity.loginWithCredentials.mockReset();
+  identity.beginOidcSignIn.mockReset();
   identity.linkExternalAccount.mockReset().mockResolvedValue(undefined);
   identity.continueWithExternalSignIn.mockReset().mockResolvedValue(undefined);
   identity.getSingleUserWork.mockReset().mockResolvedValue({ projects: 1 });
@@ -139,6 +146,8 @@ beforeEach(() => {
     expiredUserId: 'user-a',
     externalRefusal: null,
     externalSignInPaused: false,
+    oidc: null,
+    postSignInPath: null,
     signingOut: false,
     proxyAuthEnabled: false,
     sessionExpired: true,
@@ -349,6 +358,167 @@ describe('login screen', () => {
 
       await expect.poll(() => identity.continueWithExternalSignIn.mock.calls.length).toBe(1);
       await expect.element(page.getByRole('button', { exact: true, name: i18n.t('auth.signIn') })).toBeVisible();
+    });
+  });
+
+  describe('with single sign-on', () => {
+    const identityInfo = {
+      display_name: 'Alice',
+      email: 'alice@example.com',
+      provider: 'https://sso.example.com',
+      subject: 'sub-1',
+    };
+    const ssoLabel = (name: string) => i18n.t('auth.oidc.continueWith', { name });
+
+    it('offers the provider by name beside the password form, and leaves for it with the way back', async () => {
+      await act(() => sessionStore.patchSnapshot({ oidc: { displayName: 'Authelia' } }));
+      await render('/login?returnTo=%2Fpreferences%2Fbehavior');
+
+      await expect.element(page.getByLabelText(i18n.t('auth.password'), { exact: true })).toBeVisible();
+      await expect.element(page.getByText(i18n.t('auth.external.orPassword'))).toBeVisible();
+      await userEvent.click(page.getByRole('button', { name: ssoLabel('Authelia') }));
+
+      expect(identity.beginOidcSignIn).toHaveBeenCalledExactlyOnceWith({
+        expiredUserId: 'user-a',
+        returnTo: '/preferences/behavior',
+      });
+    });
+
+    it('says single sign-on when the provider has no name, and saves no way back without one', async () => {
+      await act(() => sessionStore.patchSnapshot({ oidc: { displayName: null } }));
+      await render('/login');
+
+      await userEvent.click(page.getByRole('button', { name: i18n.t('auth.oidc.continueGeneric') }));
+
+      expect(identity.beginOidcSignIn).toHaveBeenCalledExactlyOnceWith({ expiredUserId: null, returnTo: undefined });
+    });
+
+    it('leaves the password form alone when single sign-on is not configured', async () => {
+      await render('/login');
+
+      expect(page.getByRole('button', { name: i18n.t('auth.oidc.continueGeneric') }).query()).toBeNull();
+      expect(page.getByText(i18n.t('auth.external.orPassword')).query()).toBeNull();
+    });
+
+    it.each([
+      ['unavailable', 'auth.oidc.errors.unavailable'],
+      ['denied', 'auth.oidc.errors.denied'],
+      ['expired', 'auth.oidc.errors.expired'],
+      ['state_mismatch', 'auth.oidc.errors.state_mismatch'],
+      ['token_exchange_failed', 'auth.oidc.errors.token_exchange_failed'],
+      ['invalid_id_token', 'auth.oidc.errors.invalid_id_token'],
+      ['exchange_failed', 'auth.oidc.exchangeFailed'],
+    ] as const)('explains a failed round trip (%s) and offers single sign-on again', async (code, key) => {
+      await act(() =>
+        sessionStore.patchSnapshot({
+          externalRefusal: { canLink: false, code, identity: null, viaOidc: true },
+          oidc: { displayName: 'Authelia' },
+          proxyAuthEnabled: true,
+        })
+      );
+      await render('/login');
+
+      await expect.element(page.getByRole('alert')).toHaveTextContent(i18n.t(key));
+      await userEvent.click(page.getByRole('button', { name: ssoLabel('Authelia') }));
+
+      expect(identity.beginOidcSignIn).toHaveBeenCalledOnce();
+      expect(identity.continueWithExternalSignIn).not.toHaveBeenCalled();
+    });
+
+    it('tells the two buttons apart when the proxy and single sign-on are both on and the provider has no name', async () => {
+      await act(() => sessionStore.patchSnapshot({ oidc: { displayName: null }, proxyAuthEnabled: true }));
+      await render('/login');
+
+      await expect.element(page.getByRole('button', { name: i18n.t('auth.external.continue') })).toBeVisible();
+      await expect.element(page.getByRole('button', { name: i18n.t('auth.oidc.continueGeneric') })).toBeVisible();
+      expect(i18n.t('auth.oidc.continueGeneric')).not.toBe(i18n.t('auth.external.continue'));
+    });
+
+    it('says the attempt expired when the ticket is gone, and blames the ticket when it expires under the link form', async () => {
+      identity.linkExternalAccount.mockRejectedValueOnce(
+        new ApiError(JSON.stringify({ detail: { code: 'no_identity', message: 'x' } }), 401)
+      );
+      await act(() =>
+        sessionStore.patchSnapshot({
+          externalRefusal: { canLink: true, code: 'not_linked', identity: identityInfo, viaOidc: true },
+          oidc: { displayName: 'Authelia' },
+          proxyAuthEnabled: true,
+        })
+      );
+      await render('/login');
+
+      await userEvent.fill(page.getByRole('textbox', { name: i18n.t('users.email') }), 'ada@example.com');
+      await userEvent.fill(page.getByLabelText(i18n.t('auth.password'), { exact: true }), 'secret');
+      await userEvent.click(page.getByRole('button', { name: i18n.t('auth.external.linkAndSignIn') }));
+
+      await expect.element(page.getByText(i18n.t('auth.oidc.ticketExpired'))).toBeVisible();
+      expect(page.getByText(i18n.t('auth.external.noIdentity')).query()).toBeNull();
+    });
+
+    it('says the attempt expired when the ticket is gone', async () => {
+      await act(() =>
+        sessionStore.patchSnapshot({
+          externalRefusal: { canLink: false, code: 'no_identity', identity: null, viaOidc: true },
+          oidc: { displayName: null },
+        })
+      );
+      await render('/login');
+
+      await expect.element(page.getByRole('alert')).toHaveTextContent(i18n.t('auth.oidc.ticketExpired'));
+    });
+
+    it('links the identity after a not-linked refusal, and retry starts single sign-on, not the proxy exchange', async () => {
+      await act(() =>
+        sessionStore.patchSnapshot({
+          externalRefusal: { canLink: true, code: 'not_linked', identity: identityInfo, viaOidc: true },
+          oidc: { displayName: 'Authelia' },
+          proxyAuthEnabled: true,
+        })
+      );
+      await render('/login');
+
+      await expect.element(page.getByText(i18n.t('auth.external.notLinked'))).toBeVisible();
+      await userEvent.fill(page.getByRole('textbox', { name: i18n.t('users.email') }), 'ada@example.com');
+      await userEvent.fill(page.getByLabelText(i18n.t('auth.password'), { exact: true }), 'secret');
+      await userEvent.click(page.getByRole('button', { name: i18n.t('auth.external.linkAndSignIn') }));
+      await expect.poll(() => identity.linkExternalAccount.mock.calls).toEqual([['ada@example.com', 'secret']]);
+
+      await userEvent.click(page.getByRole('button', { name: i18n.t('auth.external.retry') }));
+
+      expect(identity.beginOidcSignIn).toHaveBeenCalledOnce();
+      expect(identity.continueWithExternalSignIn).not.toHaveBeenCalled();
+    });
+
+    it('shows a refusal that cannot be linked without a password form, and retry starts single sign-on', async () => {
+      await act(() =>
+        sessionStore.patchSnapshot({
+          externalRefusal: { canLink: false, code: 'inactive', identity: identityInfo, viaOidc: true },
+          oidc: { displayName: 'Authelia' },
+          proxyAuthEnabled: true,
+        })
+      );
+      await render('/login');
+
+      await expect.element(page.getByText(i18n.t('auth.external.inactive'))).toBeVisible();
+      expect(page.getByLabelText(i18n.t('auth.password'), { exact: true }).query()).toBeNull();
+      await userEvent.click(page.getByRole('button', { name: i18n.t('auth.external.retry') }));
+
+      expect(identity.beginOidcSignIn).toHaveBeenCalledOnce();
+      expect(identity.continueWithExternalSignIn).not.toHaveBeenCalled();
+    });
+
+    it('goes where single sign-on was started once it has signed the person in', async () => {
+      await act(() =>
+        sessionStore.patchSnapshot({
+          oidc: { displayName: null },
+          postSignInPath: '/preferences/behavior',
+          sessionExpired: false,
+          user: userFor('user-a'),
+        })
+      );
+      const router = await render('/login');
+
+      await expect.poll(() => router.state.location.pathname).toBe('/preferences/behavior');
     });
   });
 });

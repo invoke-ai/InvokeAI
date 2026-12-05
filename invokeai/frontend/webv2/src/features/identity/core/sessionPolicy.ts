@@ -1,3 +1,5 @@
+import type { TokenOrigin } from '@features/identity/core/externalSignIn';
+
 export interface UnauthorizedSessionState {
   phase: 'unknown' | 'unavailable' | 'ready';
   multiuserEnabled: boolean;
@@ -15,6 +17,8 @@ export const shouldExpireUnauthorizedSession = (session: UnauthorizedSessionStat
 const REEXCHANGE_MINT_GRACE_MS = 60_000;
 
 export interface ReExchangeInput {
+  /** A single sign-on session has no proxy identity to exchange: its 401 ends the session. */
+  credentialOrigin: TokenOrigin | null;
   credentialToken: string | null;
   /** The credential an exchange was already tried for. */
   lastExchanged: string | null;
@@ -30,6 +34,7 @@ export interface ReExchangeInput {
  * a token the exchange minted moments ago, and never while a rotation is deciding the credential's fate.
  */
 export const shouldReExchange = ({
+  credentialOrigin,
   credentialToken,
   lastExchanged,
   lastMint,
@@ -38,6 +43,7 @@ export const shouldReExchange = ({
   session,
 }: ReExchangeInput): boolean =>
   session.proxyAuthEnabled &&
+  credentialOrigin !== 'oidc' &&
   session.phase === 'ready' &&
   session.multiuserEnabled &&
   session.user !== null &&

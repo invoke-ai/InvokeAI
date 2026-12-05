@@ -13,18 +13,25 @@ import { page } from 'vitest/browser';
 const account = vi.hoisted(() => ({
   hasPassword: true,
   identities: [] as unknown[],
+  oidc: null as { displayName: string | null } | null,
   proxyAuthEnabled: false,
   request: null as Promise<unknown> | null,
 }));
 vi.mock('@features/identity/session', async (importOriginal) => ({
   ...(await importOriginal<typeof SessionModule>()),
-  useAuthSession: () => ({ proxyAuthEnabled: account.proxyAuthEnabled, strictPasswordChecking: false }),
+  useAuthSession: () => ({
+    oidc: account.oidc,
+    proxyAuthEnabled: account.proxyAuthEnabled,
+    strictPasswordChecking: false,
+  }),
 }));
 vi.mock('@features/identity/data/api', async (importOriginal) => ({
   ...(await importOriginal<typeof ApiModule>()),
   listOwnIdentities: () => (account.request = Promise.resolve(account.identities)),
 }));
-const translation = vi.hoisted(() => ({ t: (key: string) => key }));
+const translation = vi.hoisted(() => ({
+  t: (key: string, values?: { host?: string }) => (values?.host === undefined ? key : `${key}:${values.host}`),
+}));
 vi.mock('react-i18next', () => ({ useTranslation: () => translation }));
 
 import { ProfileDialog } from './ProfileDialog';
@@ -35,7 +42,7 @@ let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
-  Object.assign(account, { hasPassword: true, identities: [], proxyAuthEnabled: false });
+  Object.assign(account, { hasPassword: true, identities: [], oidc: null, proxyAuthEnabled: false });
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -115,5 +122,19 @@ describe('ProfileDialog', () => {
     account.proxyAuthEnabled = true;
     await renderDialog();
     await expect.element(page.getByText('users.signIns.none')).toBeVisible();
+  });
+
+  it('shows the list for single sign-on alone, even while nothing is linked', async () => {
+    account.oidc = { displayName: null };
+    await renderDialog();
+
+    await expect.element(page.getByText('users.signIns.none')).toBeVisible();
+  });
+
+  it('names an OpenID Connect provider by the host of its issuer', async () => {
+    account.identities = [{ ...identity, provider: 'https://sso.example.com/realms/home', subject: 'sub-1' }];
+    await renderDialog();
+
+    await expect.element(page.getByText(/users.signIns.providerHost:sso.example.com/)).toBeVisible();
   });
 });

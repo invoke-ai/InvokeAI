@@ -301,7 +301,7 @@ En **Settings → Server**, los administradores también pueden elegir **Generat
 
 ## Inicio de sesión externo
 
-Si ya usas una solución de identidad como Authelia, authentik, oauth2-proxy, Cloudflare Access o Tailscale Serve, InvokeAI puede iniciar la sesión de las personas a través de ella, así que no necesitan una segunda contraseña. OpenID Connect nativo aún no está disponible.
+Si ya usas una solución de identidad como Authelia, authentik, oauth2-proxy, Cloudflare Access o Tailscale Serve, InvokeAI puede iniciar la sesión de las personas a través de ella, así que no necesitan una segunda contraseña. Hay dos formas: el [inicio de sesión mediante proxy](#proxy-sign-in), donde un proxy delante de InvokeAI pasa la identidad en cabeceras, y [OpenID Connect](#openid-connect-sign-in), donde InvokeAI habla directamente con el proveedor de identidad.
 
 ### Inicio de sesión mediante proxy
 
@@ -513,23 +513,91 @@ Con oauth2-proxy y nginx `auth_request`, usa `auth_request_set $user $upstream_h
 
 Cuando el proxy informa de una persona distinta de aquella a la que pertenece la sesión abierta, InvokeAI cambia el navegador a la cuenta de esa persona.
 
+### Inicio de sesión mediante OpenID Connect
+
+#### Qué hace
+
+InvokeAI inicia la sesión de las personas a través de cualquier proveedor de identidad que admita OpenID Connect (OIDC). La pantalla de inicio de sesión muestra un botón **Continue with \{oidc_display_name\}** junto al formulario de contraseña, que se mantiene. La persona inicia sesión en el proveedor, vuelve, e InvokeAI emite su propia sesión, como en un inicio de sesión con contraseña. Los derechos de administrador siempre vienen de InvokeAI, nunca del proveedor.
+
+Cerrar sesión en InvokeAI solo termina la sesión de InvokeAI. La sesión del proveedor de identidad sigue abierta, así que volver a seleccionar el botón inicia la sesión de la persona de inmediato.
+
+#### Ajustes
+
+Configúralos en `invokeai.yaml` y reinicia InvokeAI. Como variables de entorno son `INVOKEAI_OIDC_*`, y una lista admite JSON: `INVOKEAI_OIDC_SCOPES='["openid","email","profile"]'`. Un valor simple como `openid email` aborta el inicio.
+
+| Ajuste | Valor predeterminado | Significado |
+| --- | --- | --- |
+| `oidc_issuer` | ninguno | La URL exacta del emisor del proveedor. Configurarla activa OIDC. |
+| `oidc_client_id` | ninguno | El ID de cliente del proveedor. Obligatorio junto con el emisor. |
+| `oidc_client_secret` | ninguno | El secreto del cliente. Omítelo en un cliente público, que se basa solo en PKCE. |
+| `oidc_redirect_url` | ninguno | La URL de retorno registrada en el proveedor. Obligatoria junto con el emisor. |
+| `oidc_scopes` | `openid`, `email`, `profile` | Ámbitos (scopes) que solicitar. Debe incluir `openid`. |
+| `oidc_display_name` | ninguno | El nombre del proveedor en el botón de inicio de sesión. Sin él, el botón usa un texto genérico. |
+| `oidc_auto_create` | `false` | Crea una cuenta en el primer inicio de sesión de una persona. |
+
+```yaml
+multiuser: true
+
+oidc_issuer: https://auth.example.com
+oidc_client_id: invokeai
+oidc_client_secret: <client secret>
+oidc_redirect_url: https://invoke.example.com/api/v1/auth/oidc/callback
+oidc_display_name: Example SSO
+```
+
+#### Registrar InvokeAI en el proveedor
+
+Crea un cliente confidencial (un cliente OAuth con secreto) que use el flujo de código de autorización con PKCE, y configura:
+
+- **Redirect URI:** `https://<host>[/<base_url>]/api/v1/auth/oidc/callback`. Incluye `<base_url>` solo cuando hayas configurado el `base_url` de InvokeAI.
+- **Scopes:** `openid email profile`.
+
+Copia el ID de cliente y el secreto en los ajustes anteriores. Si el certificado del proveedor procede de una autoridad de certificación privada, apunta `REQUESTS_CA_BUNDLE` a un paquete que contenga esa CA (consulta [Descargas de modelos](#model-downloads)); de lo contrario InvokeAI no puede alcanzar al proveedor y el inicio de sesión falla con `unavailable`. `oidc_issuer` debe ser igual al emisor que informa el proveedor, carácter por carácter, porque InvokeAI lo compara con el emisor del documento de descubrimiento del proveedor y de cada token de ID.
+
+Notas para proveedores habituales. Los nombres y los menús cambian entre versiones, así que consulta la documentación del propio proveedor.
+
+- **authentik:** Crea un proveedor OAuth2/OpenID y una aplicación para él. authentik marca los correos como no verificados de forma predeterminada, lo que bloquea `oidc_auto_create` hasta que un mapeo de scopes establezca `email_verified`. Consulta la documentación de authentik para el mapeo.
+- **Authelia:** Añade InvokeAI en `identity_providers.oidc.clients`. Desde Authelia 4.39, el correo y el nombre vienen del endpoint userinfo en lugar del token de ID. InvokeAI lee userinfo cuando el token de ID no los incluye. Consulta la documentación de Authelia para las opciones actuales del cliente.
+- **Keycloak:** El emisor es la URL del realm, `https://<host>/realms/<realm>`.
+- **Google:** El emisor es `https://accounts.google.com`.
+
+#### Cuentas
+
+InvokeAI identifica a una persona por el emisor del proveedor y por su claim `sub`, no por el correo. Nunca vincula por su cuenta un inicio de sesión a una cuenta existente.
+
+- **La creación automática está desactivada de forma predeterminada.** Con `oidc_auto_create: true`, el primer inicio de sesión de una persona crea una cuenta. Eso requiere un correo que el proveedor informe como verificado. La cuenta no tiene contraseña y nunca es administradora. Asciéndela en **Users** o con `invoke-usermod --admin`.
+- **Sin creación automática, vincula las cuentas existentes.** Una persona con una cuenta inicia sesión una vez con el botón SSO. InvokeAI lo rechaza con "not linked" y muestra el formulario de vinculación, donde la persona introduce una vez el correo y la contraseña de la cuenta. A partir de entonces el botón SSO le inicia la sesión. Consulta [Vincular y reparar cuentas](#link-and-repair-accounts).
+- **El primer administrador se vincula igual.** La configuración inicial usa una contraseña, así que después de ella el administrador inicia sesión una vez con el botón SSO y se vincula mediante el formulario.
+
+#### Requisitos
+
+- `multiuser` debe estar activado, y el emisor, el ID de cliente y la URL de retorno deben estar configurados. InvokeAI se niega a iniciar con una configuración incompleta.
+- El emisor y la URL de retorno deben usar https. Las direcciones de loopback (`localhost`, `127.0.0.1`, `::1`) pueden usar http para pruebas.
+- La ruta de la URL de retorno debe ser `<base_url>/api/v1/auth/oidc/callback`, con tu `base_url` o sin ninguno.
+- Las personas deben abrir InvokeAI en la dirección de la URL de retorno: el mismo esquema, host y puerto. El navegador no envía la cookie de inicio de sesión a ninguna otra dirección, así que cada intento allí termina con `expired`. Esto también significa que una dirección de LAN con HTTP sin cifrar no puede usar OIDC en absoluto; solo el loopback puede usar http.
+- Con una URL de retorno https, las cookies de inicio de sesión se llaman `__Host-invokeai_oidc_flow` y `__Host-invokeai_oidc_ticket`, con ruta `/` y el indicador `Secure`. Con http en loopback conservan los nombres simples `invokeai_oidc_flow` y `invokeai_oidc_ticket`. Permite estas cookies en cualquier proxy que filtre cookies. Por `Path=/`, dos instancias de InvokeAI en el mismo host con `base_url` distintos las comparten: un inicio de sesión iniciado en una puede terminar con `expired` en la otra, y un inicio de sesión con contraseña en una borra un inicio de sesión único pendiente en la otra. Dale a cada instancia su propio nombre de host. Otras aplicaciones en el mismo origen también reciben estas cookies.
+
+#### Uso junto con el inicio de sesión mediante proxy
+
+Puedes configurar ambos. Cada sesión que emite InvokeAI se comprueba contra el vínculo del proxy igual que con el inicio de sesión mediante proxy solo, y cada solicitud indica su fuente de identidad: el intercambio del proxy nunca usa un inicio de sesión único pendiente. Mientras el proxy nombre a una persona, un inicio de sesión OIDC debe resolverse en la cuenta de esa persona; de lo contrario no se vincula ni se crea nada y el intento se rechaza con `identity_mismatch`. Si solo quieres OIDC, deja fuera los ajustes `proxy_auth_*`.
+
 ### Vincular y reparar cuentas
 
 InvokeAI nunca vincula por su cuenta una identidad externa a una cuenta existente: una coincidencia de nombre o de correo podría entregar la cuenta de otra persona a un desconocido.
 
-- **La persona la vincula.** Si la identidad del proxy no está vinculada y la cuenta existe, la pantalla de inicio de sesión ofrece vincularla. La persona introduce una vez el correo y la contraseña de la cuenta existente. Las cuentas sin contraseña no se pueden vincular así.
-- **Un administrador la vincula.** En **Users**, abre el botón del lápiz de la cuenta para ver sus identidades y para vincular un ID de proxy (escribe el valor que el proxy envía en `proxy_auth_user_header`) o desvincular uno. Lo mismo desde un terminal:
+- **La persona la vincula.** Si la identidad del proxy o de OIDC no está vinculada y la cuenta existe, la pantalla de inicio de sesión ofrece vincularla. Con OIDC, la persona primero selecciona el botón SSO; el inicio de sesión se rechaza con "not linked" y aparece el formulario de vinculación. La persona introduce una vez el correo y la contraseña de la cuenta existente. Las cuentas sin contraseña no se pueden vincular así. La persona tiene 5 minutos desde que vuelve del proveedor para enviar el formulario de vinculación; después, vuelve a seleccionar el botón SSO.
+- **Un administrador la vincula.** En **Users**, abre el botón del lápiz de la cuenta para ver sus identidades y para vincular un ID de proxy (escribe el valor que el proxy envía en `proxy_auth_user_header`) o desvincular uno. Las identidades de OIDC se muestran allí con el emisor como su proveedor y se pueden desvincular, pero un administrador no puede escribir un `sub` de OIDC para vincularlo: la persona lo vincula ella misma. Lo mismo desde un terminal:
 
 | Comando | Qué hace |
 | --- | --- |
-| `invoke-usermod --email ana@example.com --list-identities` | Lista las identidades vinculadas de la cuenta con sus ID de identidad. |
+| `invoke-usermod --email ana@example.com --list-identities` | Lista las identidades vinculadas de la cuenta, de proxy y de OIDC, con sus ID de identidad. |
 | `invoke-usermod --email ana@example.com --link-proxy-id <id>` | Vincula ese ID de proxy a la cuenta. |
 | `invoke-usermod --email ana@example.com --unlink-identity <identity_id>` | Desvincula una identidad. |
 | `invoke-usermod --email ana@example.com --new-email ana@new.example.com` | Cambia el correo de la cuenta. |
 
 - **Desvincular una identidad o cambiar un correo cierra las sesiones de la cuenta.** La persona vuelve a iniciar sesión. Un administrador que haya iniciado sesión a través del proxy no puede desvincular, en la interfaz web, el inicio de sesión que está usando; la línea de comandos u otro administrador sí pueden.
 - **Un inicio de sesión vinculado sobrevive a un cambio de contraseña.** Cualquiera que conozca la contraseña de una cuenta puede vincularle su propio ID de proxy. El propietario ve el vínculo en su perfil pero no puede quitarlo, y cambiar la contraseña cierra solo las sesiones actuales: el ID vinculado obtiene una sesión nueva de inmediato. Tras un compromiso sospechado, revisa los inicios de sesión vinculados de la cuenta en **Users** o con `--list-identities`, y desvincula los que no reconozcas.
-- **Las cuentas sin contraseña** (todas las creadas por el inicio de sesión mediante proxy) no pueden usar el formulario de inicio de sesión hasta que un administrador establezca una contraseña con **Users** o `invoke-usermod --password`. No quedan bloqueadas: el proxy les inicia la sesión.
+- **Las cuentas sin contraseña** (todas las creadas por el inicio de sesión mediante proxy o por la creación automática de OIDC) no pueden usar el formulario de inicio de sesión hasta que un administrador establezca una contraseña con **Users** o `invoke-usermod --password`. No quedan bloqueadas: el proxy o el botón SSO les inicia la sesión. Tampoco pueden vincular otra identidad mediante el formulario.
 - Un cambio de correo en el modo email traslada la cuenta a la nueva dirección; a partir de entonces el proxy debe informar de esa dirección.
 
 ## Seguridad
@@ -693,6 +761,11 @@ Para restaurar una **copia de seguridad manual**, detén InvokeAI y mantén dete
 | **Set up Invoke** vuelve a aparecer | El servidor no encontró ningún administrador activo en su base de datos. Comprueba que usa la misma raíz y la misma base de datos que antes (`--root`, `INVOKEAI_ROOT`, `db_dir`, `db_url`). |
 | Otros equipos no pueden conectarse | Confirma el inicio de sesión del administrador en local y después comprueba el listener, la asignación de puertos o el proxy de la ruta de red prevista. Consulta [Configurar el modo multiusuario](#set-up-multi-user-mode). Después de actualizar una configuración de Docker Compose, consulta [Ejecutar el contenedor](/configuration/docker/#run-the-container). |
 | El inicio de sesión mediante proxy falla con `403` y el código `cross_site` | Las rutas de inicio de sesión externo rechazan una solicitud cuya cabecera `Sec-Fetch-Site` no es `same-origin` ni `none`. Los navegadores sin esa cabecera (Safari antiguo, y todos los navegadores en una dirección HTTP sin cifrar distinta de `localhost`) se comprueban de otra forma: el `Origin` de la solicitud debe coincidir con la cabecera `Host` que recibe InvokeAI y con el esquema que ve, pero solo cuando `allow_origins` admite ese origen (`*`, o el origen indicado). Con el valor predeterminado vacío de `allow_origins` no hay tal comprobación. Un proxy que reescribe `Host` rompe el inicio de sesión en esa combinación: el `proxy_set_header Host $host;` de nginx elimina el puerto, y el valor predeterminado de nginx (`$proxy_host`) y Apache sin `ProxyPreserveHost On` envían la dirección upstream. Pasa `Host` sin cambios (nginx `proxy_set_header Host $http_host;`, Apache `ProxyPreserveHost On`), o quita el origen de `allow_origins`. Detrás de un proxy que termina TLS, InvokeAI ve `https` solo cuando confía en el `X-Forwarded-Proto` del proxy; consulta [HTTPS y acceso desde internet](#https-and-internet-access). |
+| La pantalla de inicio de sesión muestra un error de OIDC tras el botón SSO | `unavailable`: InvokeAI no pudo alcanzar al proveedor, no pudo leer su documento de descubrimiento, o los endpoints del documento no son https (Keycloak detrás de un proxy que no envía `X-Forwarded-Proto` anuncia endpoints http, que InvokeAI rechaza); comprueba `oidc_issuer`, la red y las cabeceras del proxy. Tras un contacto fallido, los reintentos fallan rápido durante unos 15 segundos cuando no hay nada en caché; mientras existan datos de descubrimiento y claves con menos de 24 horas, el inicio de sesión sigue funcionando durante una caída del proveedor. `denied`: el proveedor lo rechazó o la persona canceló. `expired`: el inicio de sesión tardó más de 10 minutos, el navegador descartó la cookie, o InvokeAI se abrió en una dirección distinta de la de la URL de retorno (esquema, host y puerto), así que el navegador no envió la cookie; inténtalo de nuevo en la dirección de la URL de retorno. `state_mismatch`: el retorno no coincidió con el inicio de sesión que lo originó, por ejemplo desde una segunda pestaña; inténtalo de nuevo. `token_exchange_failed`: el proveedor rechazó el código; comprueba el ID de cliente, el secreto y la URL de retorno. `invalid_id_token`: el token de ID no superó la verificación; comprueba que `oidc_issuer` y el ID de cliente coinciden con el proveedor y que el reloj del servidor es correcto. El registro del servidor tiene los detalles. |
+| El inicio de sesión SSO se rechaza con `not_linked` | Esta identidad no está vinculada a una cuenta (la creación automática está desactivada). Crea la cuenta, activa `oidc_auto_create`, o haz que la persona la vincule con el formulario de vinculación. |
+| El inicio de sesión SSO se rechaza con `email_unverified` | El proveedor no informó del correo como verificado, lo que requiere la creación automática. Márcalo como verificado en el proveedor (authentik necesita un mapeo de scopes), o crea la cuenta y vincúlala. |
+| El inicio de sesión SSO se rechaza con `email_conflict` | Con la creación automática activada, ya existe una cuenta con el correo del proveedor. La persona la vincula con el correo y la contraseña de esa cuenta, o un administrador elimina la otra cuenta. |
+| InvokeAI no inicia y nombra un ajuste de OIDC | La configuración está incompleta: el emisor, el ID de cliente y la URL de retorno van juntos, `multiuser` debe estar activado, las URL deben ser https (salvo loopback) y la ruta de retorno debe coincidir con `base_url`. |
 | "Database is locked" | InvokeAI ya usa el registro de escritura anticipada y espera 5 segundos para obtener un bloqueo. Otro programa está reteniendo la base de datos: un shell `sqlite3` abierto, una herramienta de copia de seguridad o de sincronización. Encuéntralo con `fuser databases/invokeai.db` en Linux. Mantén la base de datos en un disco local: el registro de escritura anticipada puede no activarse en sistemas de archivos de red. |
 | La actualización de la base de datos falla al iniciar | Configura `log_level: debug` en `invokeai.yaml` y vuelve a iniciar para ver el error. Con SQLite, se hizo antes una copia de seguridad de la base de datos y cada migración se revierte cuando falla; consulta [Actualizar](/start-here/upgrading/) para restaurar la copia de seguridad. Con MySQL o MariaDB no hay copia de seguridad automática, y los cambios de una migración fallida no se revierten: se vuelve a ejecutar desde el principio en el siguiente inicio. Restaura tu propia copia de seguridad si sigue fallando. |
 | Lentitud con una biblioteca grande | Un administrador puede ejecutar **Compact database** en **Settings → Data & workspace**. Puede tardar mucho y pausa la actividad de la base de datos mientras se ejecuta. |
@@ -701,7 +774,7 @@ Para restaurar una **copia de seguridad manual**, detén InvokeAI y mantén dete
 
 | Función | Estado |
 | --- | --- |
-| Inicio de sesión único con OpenID Connect, OAuth o LDAP | Aún no es compatible. Sí lo es el inicio de sesión a través de un proxy de autenticación: consulta [Inicio de sesión externo](#external-sign-in). |
+| Inicio de sesión único con proveedores solo OAuth (sin OpenID Connect), LDAP, mapeo de grupos del proveedor de identidad, o cierre de sesión en el proveedor | No es compatible. Sí lo son OpenID Connect y el inicio de sesión a través de un proxy de autenticación: consulta [Inicio de sesión externo](#external-sign-in). |
 | Acceso a modelos por usuario | Todos los usuarios pueden usar todos los modelos instalados. |
 | Registro de auditoría | Ninguno. La cola registra quién puso en cola cada trabajo, y **Users** muestra el último inicio de sesión de cada cuenta. |
 | Limitación de la frecuencia de inicios de sesión, bloqueo, caducidad de contraseñas | Ninguno. Añade la limitación de frecuencia en un proxy inverso. |

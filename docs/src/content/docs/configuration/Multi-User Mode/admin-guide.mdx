@@ -301,7 +301,7 @@ Under **Settings → Server**, administrators can also choose **Generation devic
 
 ## External sign-in
 
-If you already run an identity setup such as Authelia, authentik, oauth2-proxy, Cloudflare Access or Tailscale Serve, InvokeAI can sign people in through it, so they do not need a second password. Native OpenID Connect is not available yet.
+If you already run an identity setup such as Authelia, authentik, oauth2-proxy, Cloudflare Access or Tailscale Serve, InvokeAI can sign people in through it, so they do not need a second password. There are two ways: [proxy sign-in](#proxy-sign-in), where a proxy in front of InvokeAI passes the identity in headers, and [OpenID Connect](#openid-connect-sign-in), where InvokeAI talks to the identity provider itself.
 
 ### Proxy sign-in
 
@@ -513,23 +513,91 @@ With oauth2-proxy and nginx `auth_request`, use `auth_request_set $user $upstrea
 
 When the proxy reports a different person than the open session belongs to, InvokeAI switches the browser to that person's account.
 
+### OpenID Connect sign-in
+
+#### What it does
+
+InvokeAI signs people in through any identity provider that supports OpenID Connect (OIDC). The sign-in screen shows a **Continue with \{oidc_display_name\}** button next to the password form, which stays. The person signs in at the provider, comes back, and InvokeAI issues its own session as for a password sign-in. Administrator rights always come from InvokeAI, never from the provider.
+
+Signing out of InvokeAI ends only the InvokeAI session. The identity provider's session stays open, so selecting the button again signs the person straight back in.
+
+#### Settings
+
+Set these in `invokeai.yaml` and restart InvokeAI. As environment variables they are `INVOKEAI_OIDC_*`, and a list takes JSON: `INVOKEAI_OIDC_SCOPES='["openid","email","profile"]'`. A plain value such as `openid email` aborts startup.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `oidc_issuer` | none | The provider's exact issuer URL. Setting it turns OIDC on. |
+| `oidc_client_id` | none | The client ID from the provider. Required with the issuer. |
+| `oidc_client_secret` | none | The client secret. Leave it out for a public client, which relies on PKCE alone. |
+| `oidc_redirect_url` | none | The callback URL registered at the provider. Required with the issuer. |
+| `oidc_scopes` | `openid`, `email`, `profile` | Scopes to request. Must include `openid`. |
+| `oidc_display_name` | none | The provider's name on the sign-in button. Without it, the button uses generic text. |
+| `oidc_auto_create` | `false` | Create an account on a person's first sign-in. |
+
+```yaml
+multiuser: true
+
+oidc_issuer: https://auth.example.com
+oidc_client_id: invokeai
+oidc_client_secret: <client secret>
+oidc_redirect_url: https://invoke.example.com/api/v1/auth/oidc/callback
+oidc_display_name: Example SSO
+```
+
+#### Register InvokeAI at the provider
+
+Create a confidential client (an OAuth client with a secret) that uses the authorization code flow with PKCE, and set:
+
+- **Redirect URI:** `https://<host>[/<base_url>]/api/v1/auth/oidc/callback`. Include `<base_url>` only when you set InvokeAI's `base_url`.
+- **Scopes:** `openid email profile`.
+
+Copy the client ID and secret into the settings above. If the provider's certificate comes from a private certificate authority, point `REQUESTS_CA_BUNDLE` at a bundle that contains that CA (see [Model downloads](#model-downloads)); otherwise InvokeAI cannot reach the provider and sign-in fails with `unavailable`. `oidc_issuer` must equal the issuer the provider reports, character for character, because InvokeAI compares it with the issuer in the provider's discovery document and in every ID token.
+
+Notes for common providers. Names and menus change between versions, so check the provider's own documentation.
+
+- **authentik:** Create an OAuth2/OpenID provider and an application for it. authentik marks emails as unverified by default, which blocks `oidc_auto_create` until a scope mapping sets `email_verified`. Check authentik's documentation for the mapping.
+- **Authelia:** Add InvokeAI under `identity_providers.oidc.clients`. Since Authelia 4.39, email and name come from the userinfo endpoint instead of the ID token. InvokeAI reads userinfo when the ID token lacks them. Check Authelia's documentation for the current client options.
+- **Keycloak:** The issuer is the realm URL, `https://<host>/realms/<realm>`.
+- **Google:** The issuer is `https://accounts.google.com`.
+
+#### Accounts
+
+InvokeAI identifies a person by the provider's issuer and the person's `sub` claim, not by email. It never links a sign-in to an existing account on its own.
+
+- **Auto-create is off by default.** With `oidc_auto_create: true`, a person's first sign-in creates an account. That needs an email the provider reports as verified. The account has no password and is never an administrator. Promote it in **Users** or with `invoke-usermod --admin`.
+- **Without auto-create, link existing accounts.** A person with an account signs in with the SSO button once. InvokeAI refuses with "not linked" and shows the link form, where they enter the account's email and password once. From then on the SSO button signs them in. See [Link and repair accounts](#link-and-repair-accounts).
+- **The first administrator links the same way.** Setup itself uses a password, so after setup the administrator signs in with the SSO button once and links through the form.
+
+#### Requirements
+
+- `multiuser` must be on, and the issuer, client ID and redirect URL must all be set. InvokeAI refuses to start with an incomplete configuration.
+- The issuer and the redirect URL must use https. Loopback addresses (`localhost`, `127.0.0.1`, `::1`) may use http for testing.
+- The redirect URL's path must be `<base_url>/api/v1/auth/oidc/callback`, with your `base_url` or none.
+- People must open InvokeAI at the redirect URL's address: the same scheme, host and port. The browser does not send the sign-in cookie to any other address, so every attempt there ends with `expired`. This also means a plain-HTTP LAN address cannot use OIDC at all; only loopback may be http.
+- With an https redirect URL the sign-in cookies are named `__Host-invokeai_oidc_flow` and `__Host-invokeai_oidc_ticket`, with path `/` and the `Secure` flag. With http on loopback they keep the plain names `invokeai_oidc_flow` and `invokeai_oidc_ticket`. Allow these cookies through any proxy that filters cookies. Because of `Path=/`, two InvokeAI instances on the same host under different `base_url`s share them: a sign-in started on one can end with `expired` on the other, and a password sign-in on one clears a pending single sign-on on the other. Give each instance its own host name. Other apps on the same origin also receive these cookies.
+
+#### Using it together with proxy sign-in
+
+You can configure both. Every session InvokeAI issues is checked against the proxy binding as for proxy sign-in alone, and each request names its identity source: the proxy exchange never uses a pending single sign-on. While the proxy names a person, an OIDC sign-in must resolve to that person's account; otherwise nothing is linked or created and the attempt is refused with `identity_mismatch`. If you only want OIDC, leave the `proxy_auth_*` settings out.
+
 ### Link and repair accounts
 
 InvokeAI never links an external identity to an existing account on its own: a match on a name or an email could hand someone else's account to a stranger.
 
-- **The person links it.** If the proxy's identity is not linked and the account exists, the sign-in screen offers to link it. The person enters the existing account's email and password once. Accounts without a password cannot be linked this way.
-- **An administrator links it.** On **Users**, open the account's pencil button to see its identities and to link a proxy ID (type the value the proxy sends in `proxy_auth_user_header`) or unlink one. The same from a terminal:
+- **The person links it.** If the proxy's or OIDC identity is not linked and the account exists, the sign-in screen offers to link it. For OIDC, the person first selects the SSO button; the sign-in is refused with "not linked" and the link form appears. The person enters the existing account's email and password once. Accounts without a password cannot be linked this way. The person has 5 minutes from returning from the provider to submit the link form; after that they select the SSO button again.
+- **An administrator links it.** On **Users**, open the account's pencil button to see its identities and to link a proxy ID (type the value the proxy sends in `proxy_auth_user_header`) or unlink one. OIDC identities show there with the issuer as their provider and can be unlinked, but an administrator cannot type an OIDC `sub` to link one: the person links it themselves. The same from a terminal:
 
 | Command | Does |
 | --- | --- |
-| `invoke-usermod --email ana@example.com --list-identities` | Lists the account's linked identities with their identity IDs. |
+| `invoke-usermod --email ana@example.com --list-identities` | Lists the account's linked identities, proxy and OIDC, with their identity IDs. |
 | `invoke-usermod --email ana@example.com --link-proxy-id <id>` | Links that proxy ID to the account. |
 | `invoke-usermod --email ana@example.com --unlink-identity <identity_id>` | Unlinks one identity. |
 | `invoke-usermod --email ana@example.com --new-email ana@new.example.com` | Changes the account's email. |
 
 - **Unlinking an identity or changing an email ends the account's sessions.** The person signs in again. An administrator signed in through the proxy cannot unlink, in the web interface, the sign-in they are using; the command line or another administrator can.
 - **A linked sign-in outlives a password change.** Anyone who knows an account's password can link their own proxy ID to it. The owner sees the link in their profile but cannot remove it, and changing the password ends only the current sessions: the linked ID gets a new session at once. After a suspected compromise, check the account's linked sign-ins in **Users** or with `--list-identities`, and unlink any you do not recognize.
-- **Accounts without a password** (every account made by proxy sign-in) cannot use the sign-in form until an administrator sets a password with **Users** or `invoke-usermod --password`. They are not locked out: the proxy signs them in.
+- **Accounts without a password** (every account made by proxy sign-in or OIDC auto-create) cannot use the sign-in form until an administrator sets a password with **Users** or `invoke-usermod --password`. They are not locked out: the proxy or the SSO button signs them in. They also cannot link another identity through the form.
 - An email change in email mode moves the account to the new address; the proxy must report that address from then on.
 
 ## Security
@@ -693,6 +761,11 @@ To restore a **manual backup**, stop InvokeAI and keep all writers stopped throu
 | **Set up Invoke** appears again | The server found no active administrator in its database. Check that it uses the same root and database as before (`--root`, `INVOKEAI_ROOT`, `db_dir`, `db_url`). |
 | Other computers cannot connect | Confirm administrator sign-in locally, then check the listener, port mapping or proxy for your intended network route. See [Set up multi-user mode](#set-up-multi-user-mode). After updating a Docker Compose setup, see [Run the Container](/configuration/docker/#run-the-container). |
 | Proxy sign-in fails with `403` and the code `cross_site` | The external sign-in routes refuse a request whose `Sec-Fetch-Site` header is neither `same-origin` nor `none`. Browsers without that header (older Safari, and every browser on a plain-HTTP address other than `localhost`) are checked differently: the request's `Origin` must match the `Host` header InvokeAI receives and the scheme it sees, but only when `allow_origins` admits that origin (`*`, or the origin listed). With the default empty `allow_origins` there is no such check. A proxy that rewrites `Host` breaks sign-in in that combination: nginx's `proxy_set_header Host $host;` drops the port, and nginx's default (`$proxy_host`) and Apache without `ProxyPreserveHost On` send the upstream address. Pass `Host` on unchanged (nginx `proxy_set_header Host $http_host;`, Apache `ProxyPreserveHost On`), or remove the origin from `allow_origins`. Behind a proxy that terminates TLS, InvokeAI sees `https` only when it trusts the proxy's `X-Forwarded-Proto`; see [HTTPS and internet access](#https-and-internet-access). |
+| The sign-in screen shows an OIDC error after the SSO button | `unavailable`: InvokeAI could not reach the provider, could not read its discovery document, or the document's endpoints are not https (Keycloak behind a proxy that does not send `X-Forwarded-Proto` advertises http endpoints, which InvokeAI refuses); check `oidc_issuer`, the network and the proxy headers. After a failed contact, retries fail fast for about 15 seconds when nothing is cached; while discovery data and keys younger than 24 hours exist, sign-in keeps working during a provider outage. `denied`: the provider refused or the person cancelled. `expired`: the sign-in took longer than 10 minutes, the browser dropped the cookie, or InvokeAI was opened at an address other than the redirect URL's (scheme, host and port), so the browser did not send the cookie; try again at the redirect URL's address. `state_mismatch`: the callback did not match the sign-in that started it, for example from a second tab; try again. `token_exchange_failed`: the provider rejected the code; check the client ID, secret and redirect URL. `invalid_id_token`: the ID token failed verification; check that `oidc_issuer` and the client ID match the provider and that the server's clock is correct. The server log has details. |
+| SSO sign-in is refused with `not_linked` | This identity is not linked to an account (auto-create is off). Create the account, enable `oidc_auto_create`, or have the person link it with the link form. |
+| SSO sign-in is refused with `email_unverified` | The provider did not report the email as verified, which auto-create requires. Mark it verified at the provider (authentik needs a scope mapping), or create the account and link it instead. |
+| SSO sign-in is refused with `email_conflict` | With auto-create on, an account with the provider's email already exists. The person links it with that account's email and password, or an administrator removes the other account. |
+| InvokeAI does not start and names an OIDC setting | The configuration is incomplete: issuer, client ID and redirect URL go together, `multiuser` must be on, URLs must be https (except loopback), and the redirect path must match `base_url`. |
 | "Database is locked" | InvokeAI already uses write-ahead logging and waits 5 seconds for a lock. Another program is holding the database: an open `sqlite3` shell, a backup or sync tool. Find it with `fuser databases/invokeai.db` on Linux. Keep the database on a local disk: write-ahead logging may not engage on network file systems. |
 | Database update fails at startup | Set `log_level: debug` in `invokeai.yaml` and start again to see the error. With SQLite, the database was backed up first and each migration rolls back when it fails; see [Upgrading](/start-here/upgrading/) to restore the backup. With MySQL or MariaDB there is no automatic backup, and a failed migration's changes are not rolled back: it runs again from the start at the next start. Restore your own backup if it keeps failing. |
 | Slow on a large library | An administrator can run **Compact database** under **Settings → Data & workspace**. It can take a long time and pauses database activity while it runs. |
@@ -701,7 +774,7 @@ To restore a **manual backup**, stop InvokeAI and keep all writers stopped throu
 
 | Feature | Status |
 | --- | --- |
-| Single sign-on with OpenID Connect, OAuth or LDAP | Not supported yet. Sign-in through an authentication proxy is: see [External sign-in](#external-sign-in). |
+| Single sign-on with OAuth-only providers (without OpenID Connect), LDAP, identity provider group mapping, or sign-out at the provider | Not supported. OpenID Connect and sign-in through an authentication proxy are: see [External sign-in](#external-sign-in). |
 | Per-user model access | Every user can use every installed model. |
 | Audit log | None. The queue records who queued each job, and **Users** shows each account's last sign-in. |
 | Login rate limiting, lockout, password expiry | None. Add rate limiting at a reverse proxy. |

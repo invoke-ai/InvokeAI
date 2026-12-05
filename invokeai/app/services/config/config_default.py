@@ -95,6 +95,17 @@ RESERVED_PROXY_AUTH_HEADERS = frozenset(
 RESERVED_PROXY_AUTH_HEADER_PREFIXES = ("sec-",)
 _HTTP_TOKEN_RE = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 
+
+def is_loopback_host(host: str) -> bool:
+    """Whether `host` is `localhost` or a loopback address (127.0.0.0/8, ::1)."""
+    if host.lower().rstrip(".") == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -207,6 +218,13 @@ class InvokeAIAppConfig(BaseSettings):
         proxy_auth_trusted_networks: IP addresses or CIDR networks of the authentication proxy, e.g. `['172.18.0.5']`. List the proxy's own address as InvokeAI sees it, not the network it runs in: every address listed can sign in as anyone. Only requests whose TCP peer is in this list may carry the proxy sign-in headers. `*`, host names and `/0` networks are refused.
         proxy_auth_auto_create: Create an account (without password, never an administrator) on a person's first proxy sign-in. When False, only people with an existing account can sign in.
         proxy_auth_logout_url: Where the web UI sends people on sign-out when proxy sign-in is enabled, normally the proxy's logout page. An absolute http(s) URL or a path starting with `/`.
+        oidc_issuer: Issuer URL of an OpenID Connect provider (Authelia, authentik, Keycloak, Google, ...), exactly as the provider announces it. Setting it enables sign-in with that provider. Requires `oidc_client_id`, `oidc_redirect_url` and `multiuser`. `https`, except for a loopback host.
+        oidc_client_id: Client ID registered for InvokeAI at the OpenID Connect provider.
+        oidc_client_secret: Client secret registered for InvokeAI. Leave unset for a public client, which authenticates with PKCE alone.
+        oidc_redirect_url: The callback URL registered at the provider: your public InvokeAI address (including `base_url`) followed by `/api/v1/auth/oidc/callback`. `https`, except for a loopback host.
+        oidc_scopes: Scopes requested from the provider. Must include `openid`.
+        oidc_display_name: Name of the provider shown on the sign-in button ("Continue with {name}"). A generic text is shown when unset.
+        oidc_auto_create: Create an account (without password, never an administrator) on a person's first OpenID Connect sign-in. The provider must vouch for the email address. When False, only people who link the sign-in to an existing account can sign in.
         image_index_enabled: Maintain a semantic embedding index of gallery images and videos, used by the image map and semantic search features.
         image_index_model: Name of the installed CLIP Vision or SigLIP model used to embed gallery images and video thumbnails. Changing the model discards embeddings computed by the previous model.
         image_index_device: Set to `cpu` to compute image embeddings on the CPU with a service-local copy of the model - avoids VRAM use and lets indexing run during generations. Any other value is ignored: embeddings otherwise run on the model cache's device, pausing while generations are in progress.
@@ -363,6 +381,14 @@ class InvokeAIAppConfig(BaseSettings):
     proxy_auth_auto_create:        bool = Field(default=True,                   description="Create an account (without password, never an administrator) on a person's first proxy sign-in. When False, only people with an existing account can sign in.")
     proxy_auth_logout_url:    Optional[str] = Field(default=None,               description="Where the web UI sends people on sign-out when proxy sign-in is enabled, normally the proxy's logout page. An absolute http(s) URL or a path starting with `/`.")
 
+    oidc_issuer:              Optional[str] = Field(default=None,               description="Issuer URL of an OpenID Connect provider (Authelia, authentik, Keycloak, Google, ...), exactly as the provider announces it. Setting it enables sign-in with that provider. Requires `oidc_client_id`, `oidc_redirect_url` and `multiuser`. `https`, except for a loopback host.")
+    oidc_client_id:           Optional[str] = Field(default=None,               description="Client ID registered for InvokeAI at the OpenID Connect provider.")
+    oidc_client_secret:       Optional[str] = Field(default=None,               description="Client secret registered for InvokeAI. Leave unset for a public client, which authenticates with PKCE alone.")
+    oidc_redirect_url:        Optional[str] = Field(default=None,               description="The callback URL registered at the provider: your public InvokeAI address (including `base_url`) followed by `/api/v1/auth/oidc/callback`. `https`, except for a loopback host.")
+    oidc_scopes:             list[str] = Field(default=["openid", "email", "profile"], description="Scopes requested from the provider. Must include `openid`.")
+    oidc_display_name:        Optional[str] = Field(default=None,               description="Name of the provider shown on the sign-in button (\"Continue with {name}\"). A generic text is shown when unset.")
+    oidc_auto_create:              bool = Field(default=False,                  description="Create an account (without password, never an administrator) on a person's first OpenID Connect sign-in. The provider must vouch for the email address. When False, only people who link the sign-in to an existing account can sign in.")
+
     # IMAGE INDEX
     image_index_enabled:           bool = Field(default=True,               description="Maintain a semantic embedding index of gallery images and videos, used by the image map and semantic search features.")
     image_index_model:              str = Field(default="DFN2B-CLIP-ViT-L-14-39B", description="Name of the installed CLIP Vision or SigLIP model used to embed gallery images and video thumbnails. Changing the model discards embeddings computed by the previous model.")
@@ -507,6 +533,48 @@ class InvokeAIAppConfig(BaseSettings):
         if parsed.scheme in ("http", "https") and parsed.netloc:
             return url
         raise ValueError("proxy_auth_logout_url must be an absolute http(s) URL or an absolute path starting with '/'")
+
+    @field_validator("oidc_issuer", "oidc_redirect_url")
+    @classmethod
+    def validate_oidc_url(cls, v: Optional[str]) -> Optional[str]:
+        """An absolute `https` URL (`http` only for a loopback host) without query or fragment, or None when blank."""
+        if v is None:
+            return None
+        url = v.strip()
+        if not url:
+            return None
+        parts = urlsplit(url)
+        host = parts.hostname
+        if parts.scheme not in ("http", "https") or not host:
+            raise ValueError("must be an absolute http(s) URL")
+        if parts.scheme == "http" and not is_loopback_host(host):
+            raise ValueError("must use https (http is allowed only for localhost and loopback addresses)")
+        if parts.query or parts.fragment or parts.username or parts.password:
+            raise ValueError("must not contain a query, a fragment or credentials")
+        return url
+
+    @field_validator("oidc_client_id", "oidc_display_name")
+    @classmethod
+    def validate_oidc_text(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        return v.strip() or None
+
+    @field_validator("oidc_client_secret")
+    @classmethod
+    def validate_oidc_secret(cls, v: Optional[str]) -> Optional[str]:
+        """Blank means unset; anything else is kept exactly, since a secret may start or end with a space."""
+        return v if v is not None and v.strip() else None
+
+    @field_validator("oidc_scopes")
+    @classmethod
+    def validate_oidc_scopes(cls, v: list[str]) -> list[str]:
+        scopes = [scope.strip() for scope in v if scope.strip()]
+        if any(any(c.isspace() for c in scope) for scope in scopes):
+            raise ValueError("a scope must not contain whitespace")
+        if "openid" not in scopes:
+            raise ValueError("oidc_scopes must include 'openid'")
+        return scopes
 
     def update_config(self, config: dict[str, Any] | InvokeAIAppConfig, clobber: bool = True) -> None:
         """Updates the config, overwriting existing values.

@@ -1179,6 +1179,87 @@
       "validation": {}
     },
     {
+      "category": "EXTERNAL AUTH",
+      "default": null,
+      "description": "Issuer URL of an OpenID Connect provider (Authelia, authentik, Keycloak, Google, ...), exactly as the provider announces it. Setting it enables sign-in with that provider. Requires `oidc_client_id`, `oidc_redirect_url` and `multiuser`. `https`, except for a loopback host.",
+      "env_var": "INVOKEAI_OIDC_ISSUER",
+      "literal_values": [],
+      "name": "oidc_issuer",
+      "required": false,
+      "type": "typing.Optional[str]",
+      "validation": {}
+    },
+    {
+      "category": "EXTERNAL AUTH",
+      "default": null,
+      "description": "Client ID registered for InvokeAI at the OpenID Connect provider.",
+      "env_var": "INVOKEAI_OIDC_CLIENT_ID",
+      "literal_values": [],
+      "name": "oidc_client_id",
+      "required": false,
+      "type": "typing.Optional[str]",
+      "validation": {}
+    },
+    {
+      "category": "EXTERNAL AUTH",
+      "default": null,
+      "description": "Client secret registered for InvokeAI. Leave unset for a public client, which authenticates with PKCE alone.",
+      "env_var": "INVOKEAI_OIDC_CLIENT_SECRET",
+      "literal_values": [],
+      "name": "oidc_client_secret",
+      "required": false,
+      "type": "typing.Optional[str]",
+      "validation": {}
+    },
+    {
+      "category": "EXTERNAL AUTH",
+      "default": null,
+      "description": "The callback URL registered at the provider: your public InvokeAI address (including `base_url`) followed by `/api/v1/auth/oidc/callback`. `https`, except for a loopback host.",
+      "env_var": "INVOKEAI_OIDC_REDIRECT_URL",
+      "literal_values": [],
+      "name": "oidc_redirect_url",
+      "required": false,
+      "type": "typing.Optional[str]",
+      "validation": {}
+    },
+    {
+      "category": "EXTERNAL AUTH",
+      "default": [
+        "openid",
+        "email",
+        "profile"
+      ],
+      "description": "Scopes requested from the provider. Must include `openid`.",
+      "env_var": "INVOKEAI_OIDC_SCOPES",
+      "literal_values": [],
+      "name": "oidc_scopes",
+      "required": false,
+      "type": "list[str]",
+      "validation": {}
+    },
+    {
+      "category": "EXTERNAL AUTH",
+      "default": null,
+      "description": "Name of the provider shown on the sign-in button (\"Continue with {name}\"). A generic text is shown when unset.",
+      "env_var": "INVOKEAI_OIDC_DISPLAY_NAME",
+      "literal_values": [],
+      "name": "oidc_display_name",
+      "required": false,
+      "type": "typing.Optional[str]",
+      "validation": {}
+    },
+    {
+      "category": "EXTERNAL AUTH",
+      "default": false,
+      "description": "Create an account (without password, never an administrator) on a person's first OpenID Connect sign-in. The provider must vouch for the email address. When False, only people who link the sign-in to an existing account can sign in.",
+      "env_var": "INVOKEAI_OIDC_AUTO_CREATE",
+      "literal_values": [],
+      "name": "oidc_auto_create",
+      "required": false,
+      "type": "<class 'bool'>",
+      "validation": {}
+    },
+    {
       "category": "IMAGE INDEX",
       "default": true,
       "description": "Maintain a semantic embedding index of gallery images and videos, used by the image map and semantic search features.",

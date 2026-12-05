@@ -3,6 +3,7 @@ import type { ApiError as ApiErrorClass } from '@platform/transport/http';
 import { createAccountLifecycle, type AccountLifecycle } from '@platform/state/accountLifecycle';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type * as oidcReturnModule from './core/externalSignIn';
 import type { LoginResult } from './data/api';
 import type * as sessionModule from './session';
 
@@ -80,6 +81,7 @@ const api = vi.hoisted(() => ({
   linkExternalIdentity: vi.fn(),
   login: vi.fn(),
   logout: vi.fn(),
+  oidcStartUrl: vi.fn(),
   probeProxyLoginRedirect: vi.fn(),
   refreshMediaCookie: vi.fn(),
   setupAdmin: vi.fn(),
@@ -1316,5 +1318,385 @@ describe('administrator edits of their own account', () => {
 
     expect(heldToken()).toBe('token-a');
     expect(session.getAuthSession().user?.user_id).toBe(user.user_id);
+  });
+});
+
+describe('single sign-on', () => {
+  const oidcStatus = {
+    admin_email: 'admin@example.com',
+    has_single_user_work: false,
+    multiuser_enabled: true,
+    oidc_display_name: 'Authelia',
+    oidc_enabled: true,
+    proxy_auth_enabled: false,
+    proxy_logout_url: null as string | null,
+    setup_identity: null,
+    setup_required: false,
+    strict_password_checking: true,
+  };
+  let ApiError: typeof ApiErrorClass;
+  let oidcReturn: typeof oidcReturnModule;
+  const local = new Map<string, string>();
+  const tabStorage = new Map<string, string>();
+  const replaceState = vi.fn();
+  const assign = vi.fn();
+  const win = { hash: '' };
+
+  const failure = (status: number, code: string) =>
+    new ApiError(JSON.stringify({ detail: { code, message: 'x' } }), status, new Headers());
+  const refusal = (code: string, canLink: boolean) =>
+    new ApiError(
+      JSON.stringify({
+        detail: {
+          can_link: canLink,
+          code,
+          identity: { provider: 'https://sso.example', subject: 'sub-1' },
+          message: 'x',
+        },
+      }),
+      403,
+      new Headers()
+    );
+  const storageOf = (map: Map<string, string>) => ({
+    getItem: (key: string) => map.get(key) ?? null,
+    removeItem: (key: string) => map.delete(key),
+    setItem: (key: string, value: string) => map.set(key, value),
+  });
+  /** The page the callback sent the browser to, read the way the app reads it before the session resolves. */
+  const arriveFrom = (hash: string): void => {
+    win.hash = hash;
+    oidcReturn.captureOidcReturn();
+  };
+  /** A page reload: every module is new, so `ApiError` must be taken again for errors the new session recognises. */
+  const reload = async (): Promise<void> => {
+    vi.resetModules();
+    session = await import('./session');
+    oidcReturn = await import('./core/externalSignIn');
+    ({ ApiError } = await import('@platform/transport/http'));
+  };
+  const soon = (nonce: string): string => tokenFor(user.user_id, nonce, Math.floor(Date.now() / 1000) + 60);
+  const warns = (): boolean => {
+    const onWarning = vi.fn();
+
+    session.watchSessionExpiry(onWarning)();
+
+    return onWarning.mock.calls.length > 0;
+  };
+
+  beforeEach(async () => {
+    ({ ApiError } = await import('@platform/transport/http'));
+    oidcReturn = await import('./core/externalSignIn');
+    local.clear();
+    tabStorage.clear();
+    replaceState.mockReset();
+    assign.mockReset();
+    win.hash = '';
+    vi.stubGlobal('window', {
+      history: { replaceState, state: { key: 'k' } },
+      localStorage: storageOf(local),
+      location: {
+        assign,
+        get hash() {
+          return win.hash;
+        },
+        pathname: '/app/',
+        search: '',
+      },
+      sessionStorage: storageOf(tabStorage),
+    });
+    // Like the browser, replaceState moves the address, so a reload reads what the marker's removal left.
+    replaceState.mockImplementation((_state: unknown, _title: string, url: string) => {
+      win.hash = url.includes('#') ? url.slice(url.indexOf('#')) : '';
+    });
+    api.getAuthStatus.mockResolvedValue(oidcStatus);
+    api.exchangeExternalSession.mockResolvedValue({ expires_in: 3600, token: soon('oidc'), user });
+    api.getCurrentUser.mockImplementation(() => Promise.resolve(user));
+    api.oidcStartUrl.mockReturnValue('https://invoke.example/base/api/v1/auth/oidc/start');
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('exchanges the ticket after the callback although proxy sign-in is off, and removes the marker once', async () => {
+    arriveFrom('#/login?oidc=complete');
+
+    expect(replaceState).toHaveBeenCalledExactlyOnceWith({ key: 'k' }, '', '/app/#/login');
+
+    await resolveSignedOutMultiuserSession();
+
+    expect(api.exchangeExternalSession).toHaveBeenCalledExactlyOnceWith('oidc');
+    expect(session.getAuthSession()).toMatchObject({
+      oidc: { displayName: 'Authelia' },
+      proxyAuthEnabled: false,
+      user: { user_id: user.user_id },
+    });
+    expect(local.get('auth_token_origin')).toBe('oidc');
+
+    // A reload with no stored credential reads the address the removal left: no marker, so no second exchange.
+    testState.seed(null);
+    await reload();
+    api.exchangeExternalSession.mockClear();
+    oidcReturn.captureOidcReturn();
+    await resolveSignedOutMultiuserSession();
+
+    expect(session.getAuthSession()).toMatchObject({ phase: 'ready', user: null });
+    expect(api.exchangeExternalSession).not.toHaveBeenCalled();
+  });
+
+  it('keeps the marker until the session resolves, so a retry after an unreachable backend still exchanges', async () => {
+    arriveFrom('#/login?oidc=complete');
+    api.getAuthStatus.mockRejectedValueOnce(new Error('offline'));
+    session.configureIdentityAccountLifecycle(createObservedLifecycle().port);
+    await session.ensureAuthSession();
+    expect(session.getAuthSession().phase).toBe('unavailable');
+    expect(api.exchangeExternalSession).not.toHaveBeenCalled();
+
+    await session.ensureAuthSession();
+
+    expect(session.getAuthSession().user?.user_id).toBe(user.user_id);
+  });
+
+  it('returns to the saved path only for the account that expired, and drops the entry either way', async () => {
+    oidcReturn.saveSignInReturn({ expiredUserId: user.user_id, returnTo: '/app?project=p1' });
+    arriveFrom('#/login?oidc=complete');
+    await resolveSignedOutMultiuserSession();
+
+    expect(session.getAuthSession().postSignInPath).toBe('/app?project=p1');
+    expect(tabStorage.size).toBe(0);
+
+    session.clearPostSignInPath();
+    expect(session.getAuthSession().postSignInPath).toBeNull();
+  });
+
+  it('lands at Home when another account than the expired one signs in', async () => {
+    oidcReturn.saveSignInReturn({ expiredUserId: userB.user_id, returnTo: '/app?project=p1' });
+    arriveFrom('#/login?oidc=complete');
+    await resolveSignedOutMultiuserSession();
+
+    expect(session.getAuthSession()).toMatchObject({ postSignInPath: null, user: { user_id: user.user_id } });
+    expect(tabStorage.size).toBe(0);
+  });
+
+  it('never returns to a saved path that leaves the app', async () => {
+    tabStorage.set('auth_oidc_return', JSON.stringify({ expiredUserId: user.user_id, returnTo: '//evil.example' }));
+    arriveFrom('#/login?oidc=complete');
+    await resolveSignedOutMultiuserSession();
+
+    expect(session.getAuthSession().postSignInPath).toBeNull();
+  });
+
+  it('keeps a refusal and its ticket for the link form, and links as a single sign-on session', async () => {
+    oidcReturn.saveSignInReturn({ expiredUserId: user.user_id, returnTo: '/app?project=p1' });
+    api.exchangeExternalSession.mockRejectedValue(refusal('not_linked', true));
+    arriveFrom('#/login?oidc=complete');
+    await resolveSignedOutMultiuserSession();
+
+    expect(session.getAuthSession()).toMatchObject({
+      externalRefusal: { canLink: true, code: 'not_linked', identity: { subject: 'sub-1' }, viaOidc: true },
+      user: null,
+    });
+    expect(tabStorage.size).toBe(1);
+
+    api.linkExternalIdentity.mockResolvedValue({ expires_in: 3600, token: soon('linked'), user });
+    await session.linkExternalAccount(user.email, 'password');
+
+    expect(api.linkExternalIdentity).toHaveBeenCalledExactlyOnceWith(
+      { email: user.email, password: 'password', source: 'oidc' },
+      expect.any(AbortSignal)
+    );
+    expect(local.get('auth_token_origin')).toBe('oidc');
+    expect(session.getAuthSession()).toMatchObject({
+      externalRefusal: null,
+      postSignInPath: '/app?project=p1',
+      user: { user_id: user.user_id },
+    });
+    expect(tabStorage.size).toBe(0);
+  });
+
+  it('shows a refusal that cannot be linked with its identity', async () => {
+    api.exchangeExternalSession.mockRejectedValue(refusal('inactive', false));
+    arriveFrom('#/login?oidc=complete');
+    await resolveSignedOutMultiuserSession();
+
+    expect(session.getAuthSession().externalRefusal).toMatchObject({ canLink: false, code: 'inactive', viaOidc: true });
+  });
+
+  it('reports a missing ticket as no identity and never falls back to the proxy', async () => {
+    api.getAuthStatus.mockResolvedValue({ ...oidcStatus, proxy_auth_enabled: true });
+    api.exchangeExternalSession.mockRejectedValue(failure(401, 'no_identity'));
+    arriveFrom('#/login?oidc=complete');
+    await resolveSignedOutMultiuserSession();
+
+    expect(api.exchangeExternalSession.mock.calls).toEqual([['oidc']]);
+    expect(session.getAuthSession()).toMatchObject({
+      externalRefusal: { code: 'no_identity', identity: null, viaOidc: true },
+      proxySignInRequired: false,
+      user: null,
+    });
+  });
+
+  it.each([
+    ['a bare 401', () => new ApiError('Unauthorized', 401, new Headers())],
+    ['a bare 403', () => new ApiError('Forbidden', 403, new Headers())],
+    ['a 500', () => new ApiError('boom', 500, new Headers())],
+    ['a network failure', () => new TypeError('Failed to fetch')],
+  ])('reports %s of its own exchange as InvokeAI failing, never as a proxy login', async (_name, makeError) => {
+    api.exchangeExternalSession.mockRejectedValue(makeError());
+    arriveFrom('#/login?oidc=complete');
+    await resolveSignedOutMultiuserSession();
+
+    expect(session.getAuthSession()).toMatchObject({
+      externalRefusal: { code: 'exchange_failed', viaOidc: true },
+      proxySignInRequired: false,
+    });
+  });
+
+  it("asks for the proxy's identity when the proxy signs in at startup", async () => {
+    api.getAuthStatus.mockResolvedValue({ ...oidcStatus, proxy_auth_enabled: true });
+    await resolveSignedOutMultiuserSession();
+
+    expect(api.exchangeExternalSession.mock.calls).toEqual([['proxy']]);
+  });
+
+  describe('with the proxy pause set', () => {
+    beforeEach(() => {
+      api.getAuthStatus.mockResolvedValue({ ...oidcStatus, proxy_auth_enabled: true });
+      local.set('auth_external_paused', '1');
+    });
+
+    it('signs in at startup despite the pause, and lifts it in storage and in the session', async () => {
+      arriveFrom('#/login?oidc=complete');
+      await resolveSignedOutMultiuserSession();
+
+      expect(session.getAuthSession()).toMatchObject({ externalSignInPaused: false, user: { user_id: user.user_id } });
+      expect(local.has('auth_external_paused')).toBe(false);
+    });
+
+    it('lifts it when linking the identity signs in', async () => {
+      api.exchangeExternalSession.mockRejectedValue(refusal('not_linked', true));
+      arriveFrom('#/login?oidc=complete');
+      await resolveSignedOutMultiuserSession();
+      expect(local.has('auth_external_paused')).toBe(true);
+
+      api.linkExternalIdentity.mockResolvedValue({ expires_in: 3600, token: soon('linked'), user });
+      await session.linkExternalAccount(user.email, 'password');
+
+      expect(session.getAuthSession()).toMatchObject({ externalSignInPaused: false, user: { user_id: user.user_id } });
+      expect(local.has('auth_external_paused')).toBe(false);
+    });
+  });
+
+  describe('beside a proxy that also signs in at startup', () => {
+    beforeEach(() => {
+      api.getAuthStatus.mockResolvedValue({ ...oidcStatus, proxy_auth_enabled: true });
+    });
+
+    it('keeps the reason the round trip failed when the proxy refuses too', async () => {
+      api.exchangeExternalSession.mockRejectedValue(refusal('not_linked', true));
+      arriveFrom('#/login?oidc_error=denied');
+      await resolveSignedOutMultiuserSession();
+
+      expect(session.getAuthSession().externalRefusal).toMatchObject({ code: 'denied', viaOidc: true });
+    });
+
+    it('drops the reason once the proxy signs the person in', async () => {
+      arriveFrom('#/login?oidc_error=denied');
+      await resolveSignedOutMultiuserSession();
+
+      expect(session.getAuthSession()).toMatchObject({ externalRefusal: null, user: { user_id: user.user_id } });
+    });
+  });
+
+  it('applies the saved return path to a single sign-on only, not to a password sign-in', async () => {
+    await resolveSignedOutMultiuserSession();
+    oidcReturn.saveSignInReturn({ expiredUserId: user.user_id, returnTo: '/app?project=p1' });
+
+    await session.loginWithCredentials(user.email, 'password', false);
+
+    expect(session.getAuthSession()).toMatchObject({ postSignInPath: null, user: { user_id: user.user_id } });
+    // Any sign-in drops the entry, so it cannot apply to a later single sign-on.
+    expect(tabStorage.size).toBe(0);
+  });
+
+  it('shows the provider failure from the marker and exchanges nothing', async () => {
+    arriveFrom('#/login?oidc_error=state_mismatch');
+    await resolveSignedOutMultiuserSession();
+
+    expect(api.exchangeExternalSession).not.toHaveBeenCalled();
+    expect(session.getAuthSession()).toMatchObject({
+      externalRefusal: { canLink: false, code: 'state_mismatch', identity: null, viaOidc: true },
+      user: null,
+    });
+  });
+
+  it('ignores the marker when single sign-on is not configured', async () => {
+    api.getAuthStatus.mockResolvedValue({ ...oidcStatus, oidc_display_name: null, oidc_enabled: false });
+    arriveFrom('#/login?oidc=complete');
+    await resolveSignedOutMultiuserSession();
+
+    expect(api.exchangeExternalSession).not.toHaveBeenCalled();
+    expect(session.getAuthSession()).toMatchObject({ externalRefusal: null, oidc: null });
+  });
+
+  it('saves the return path and leaves for the provider through the API address', () => {
+    session.beginOidcSignIn({ expiredUserId: user.user_id, returnTo: '/app?project=p1' });
+
+    expect(JSON.parse(tabStorage.get('auth_oidc_return') ?? '')).toEqual({
+      expiredUserId: user.user_id,
+      returnTo: '/app?project=p1',
+    });
+    expect(assign).toHaveBeenCalledExactlyOnceWith('https://invoke.example/base/api/v1/auth/oidc/start');
+  });
+
+  it('keeps the saved path when a retry carries none', () => {
+    session.beginOidcSignIn({ expiredUserId: user.user_id, returnTo: '/app?project=p1' });
+    session.beginOidcSignIn({ expiredUserId: null });
+
+    expect(JSON.parse(tabStorage.get('auth_oidc_return') ?? '')).toMatchObject({ returnTo: '/app?project=p1' });
+    expect(assign).toHaveBeenCalledTimes(2);
+  });
+
+  describe('a session it minted', () => {
+    it('is signed out by a 401 without asking the proxy again, also on a proxy-enabled server', async () => {
+      api.getAuthStatus.mockResolvedValue({ ...oidcStatus, proxy_auth_enabled: true });
+      arriveFrom('#/login?oidc=complete');
+      await resolveSignedOutMultiuserSession();
+      expect(session.getAuthSession().user?.user_id).toBe(user.user_id);
+      api.exchangeExternalSession.mockClear();
+
+      rejectHeldCredential();
+      await vi.waitFor(() => expect(session.getAuthSession().user).toBeNull());
+
+      expect(api.exchangeExternalSession).not.toHaveBeenCalled();
+      expect(session.getAuthSession().sessionExpired).toBe(true);
+      expect(local.has('auth_token_origin')).toBe(false);
+    });
+
+    it('still warns before it expires, with the proxy off or on, and after a reload', async () => {
+      arriveFrom('#/login?oidc=complete');
+      await resolveSignedOutMultiuserSession();
+      expect(warns()).toBe(true);
+
+      api.getAuthStatus.mockResolvedValue({ ...oidcStatus, proxy_auth_enabled: true });
+      vi.resetModules();
+      session = await import('./session');
+      await resolveSignedOutMultiuserSession();
+
+      expect(session.getAuthSession().user?.user_id).toBe(user.user_id);
+      expect(warns()).toBe(true);
+    });
+
+    it('renews in place like a password session and keeps warning', async () => {
+      arriveFrom('#/login?oidc=complete');
+      await resolveSignedOutMultiuserSession();
+      const credential = session.identityTransportAuthAdapter.capture();
+
+      session.identityTransportAuthAdapter.onRefreshedToken(credential, soon('renewed'));
+
+      expect(heldToken()).not.toBe(credential.token);
+      expect(local.get('auth_token_origin')).toBe('oidc');
+      expect(warns()).toBe(true);
+    });
   });
 });

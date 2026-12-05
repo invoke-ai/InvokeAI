@@ -3,6 +3,7 @@ import { FontsRuntimeProvider } from '@features/fonts/react';
 import {
   AuthSessionUnavailableError,
   AuthUnavailableScreen,
+  clearPostSignInPath,
   ensureReadyAuthSession,
   getAuthSession,
   getCapabilities,
@@ -268,6 +269,10 @@ const authenticatedRoute = createRoute({
       }
     }
 
+    if (!preload) {
+      clearPostSignInPath();
+    }
+
     // What's New compares this with the account's last-seen version; it never holds up the route.
     void loadAppVersion();
     const preferences = await loadWorkbenchSettings();
@@ -424,8 +429,13 @@ const loginRoute = createRoute({
       throw redirect({ to: '/setup' });
     }
 
-    if (!session.multiuserEnabled || session.user !== null) {
+    if (!session.multiuserEnabled) {
       throw redirect({ to: '/' });
+    }
+
+    if (session.user !== null) {
+      // A single sign-on that began at an expired page returns to it; the destination clears the path.
+      throw session.postSignInPath === null ? redirect({ to: '/' }) : redirect({ href: session.postSignInPath });
     }
   },
   component: LoginScreen,

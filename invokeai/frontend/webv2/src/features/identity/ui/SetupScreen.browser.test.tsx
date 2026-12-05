@@ -43,6 +43,8 @@ const sessionStore = createExternalStore<AuthSession>({
   signingOut: false,
   proxyAuthEnabled: false,
   proxyLogoutUrl: null,
+  oidc: null,
+  postSignInPath: null,
   proxySignInRequired: false,
   setupIdentity: null,
   user: null,
