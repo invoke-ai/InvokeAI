@@ -91,6 +91,10 @@ En el modo de un solo usuario, `GET /api/v1/auth/status` devuelve `multiuser_ena
 - `403 Forbidden`: cuenta desactivada
 - `422 Unprocessable Entity`: formato de solicitud no válido
 
+:::note[Servidores con inicio de sesión mediante proxy]
+Los scripts siguen iniciando sesión con un correo y una contraseña en `POST /api/v1/auth/login`. Las cuentas creadas por el [inicio de sesión mediante proxy](/configuration/multi-user-mode/admin-guide/#external-sign-in) no tienen contraseña (`has_password` es `false` en el objeto de usuario) y no pueden iniciar sesión así hasta que un administrador establezca una. Pide una cuenta dedicada con contraseña para los scripts. Una solicitud que llega al servidor a través del proxy lleva la identidad del proxy, y `login` la rechaza con `403` cuando nombra otra cuenta.
+:::
+
 ### Usar el token
 
 Incluye el token JWT en la cabecera `Authorization` con el esquema `Bearer`:
@@ -737,6 +741,28 @@ Authorization: Bearer <token>
   "last_login_at": "2024-01-15T15:30:00Z"
 }
 ```
+
+#### Endpoints de inicio de sesión mediante proxy
+
+Estos sirven a la interfaz web cuando el servidor usa el [inicio de sesión mediante proxy](/configuration/multi-user-mode/admin-guide/#external-sign-in). Ambos leen la identidad que el proxy de confianza envió con la solicitud. Los rechazos llevan un `detail.code` legible por máquina; el esquema OpenAPI los lista.
+
+| Endpoint | Finalidad |
+| --- | --- |
+| `POST /api/v1/auth/external/session` (cuerpo `{}`) | Inicia la sesión de la identidad de proxy de la solicitud y devuelve la misma respuesta que `login`. Rechazos: `401` `no_identity`; `409` `setup_required`; `403` con el código `not_linked`, `no_account`, `email_missing`, `email_unverified`, `email_conflict` o `inactive`, la identidad y si se puede vincular. |
+| `POST /api/v1/auth/external/link` (`email`, `password`) | Vincula la identidad de la solicitud a la cuenta que abren esas credenciales y después inicia sesión. Rechazos: `401` `no_identity` o `invalid_credentials`; `400` `not_linkable`; `403` `inactive`; `409` `already_linked`. |
+
+Ambas rutas responden `403` `cross_site` a una solicitud cuya cabecera `Sec-Fetch-Site` no es `same-origin` ni `none`. `GET /api/v1/auth/status` también informa de `proxy_auth_enabled` y `proxy_logout_url` y, mientras se requiere la configuración inicial y la solicitud lleva una identidad, de `setup_identity`. `POST /api/v1/auth/setup` vincula esa identidad al nuevo administrador en el modo ID y rechaza otro correo en el modo email con `403` `identity_mismatch`.
+
+`GET /api/v1/auth/me/identities` lista las identidades vinculadas de quien llama. Los administradores las gestionan, y también el correo de una cuenta, con:
+
+```python
+GET    /api/v1/auth/users/{id}/identities                  # List identities
+POST   /api/v1/auth/users/{id}/identities                  # Link a proxy ID: {"subject": "<id>"}
+DELETE /api/v1/auth/users/{id}/identities/{identity_id}    # Unlink; ends the account's sessions
+PATCH  /api/v1/auth/users/{id}                             # Also takes "email"
+```
+
+`POST /api/v1/auth/users` acepta un `password` ausente cuando hay un inicio de sesión externo configurado, y crea una cuenta sin contraseña.
 
 ### Endpoints de gestión de usuarios (solo administradores)
 

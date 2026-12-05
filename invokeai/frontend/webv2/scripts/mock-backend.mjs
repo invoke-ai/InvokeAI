@@ -74,7 +74,60 @@ const ARCHITECTURE_CAPABILITIES = JSON.parse(
 /**
  * POST /__faults overrides until POST /__reset: capabilities, `intermediatesCaller` (user/multiuser-admin enable auth),
  * `sharedBoards`, `imageMoves` (idle/needs-recovery/failed/instant) and calibration (mock-working-memory.mjs).
+ *
+ * `proxyAuth` simulates a trusted auth proxy and turns multi-user auth on: `off` (default), `signed-in` (the exchange
+ * signs in), `no-identity`, the sign-in refusals `not_linked`, `no_account`, `email_missing`, `email_unverified`,
+ * `email_conflict`, `inactive`, `cross_site`, and `setup-id` / `setup-email` (no administrator yet; the status carries
+ * the identity). A refusal with a link form (`can_link`) becomes `signed-in` once /auth/external/link succeeds with any
+ * password but "wrong"; setup becomes `signed-in` after /auth/setup. `proxyLogoutUrl` (string or null) sets where
+ * sign-out sends the browser.
+ *
+ * With auth on, /auth/users, /auth/me and the identity routes serve a small in-memory directory: the session user and a
+ * second account without a password. Under any proxy fault the session user is linked to "alice" and the second account
+ * to "bob"; POST /auth/users/{id}/identities answers 409 for an ID that is taken. Changing the session user's own email or
+ * password answers with a replacement X-Refreshed-Token, as the backend does. `proxyEmailMode` (boolean) makes the
+ * mock proxy name accounts by email: the session user's own email change then answers 409.
  */
+const PROXY_AUTH_FAULTS = new Set([
+  'off',
+  'signed-in',
+  'no-identity',
+  'not_linked',
+  'no_account',
+  'email_missing',
+  'email_unverified',
+  'email_conflict',
+  'inactive',
+  'cross_site',
+  'setup-id',
+  'setup-email',
+]);
+const PROXY_REFUSAL_FAULTS = new Set([
+  'not_linked',
+  'no_account',
+  'email_missing',
+  'email_unverified',
+  'email_conflict',
+  'inactive',
+]);
+const PROXY_IDENTITY_BY_ID = { display_name: 'Alice', email: 'alice@example.com', provider: 'proxy', subject: 'alice' };
+const PROXY_IDENTITY_BY_EMAIL = {
+  display_name: 'Alice',
+  email: 'alice@example.com',
+  provider: 'proxy',
+  subject: 'alice@example.com',
+};
+const PROXY_REFUSAL_MESSAGES = {
+  email_conflict: 'An account with this email exists that this sign-in is not linked to.',
+  email_missing: 'The sign-in proxy did not send a usable email address.',
+  email_unverified: 'The email address of this sign-in is not verified.',
+  inactive: 'This account is disabled.',
+  no_account: 'There is no account for this email.',
+  not_linked: 'This sign-in is not linked to an account.',
+};
+/** The mock's own admin when a proxy fault is on: the person signing in through the proxy. */
+const proxyIdentityOf = (faults) =>
+  faults.proxyAuth === 'no_account' ? PROXY_IDENTITY_BY_EMAIL : PROXY_IDENTITY_BY_ID;
 const CAPABILITY_FAULTS = new Set(['ok', 'error', 'empty']);
 const INTERMEDIATES_CALLERS = new Set(['admin', 'user', 'multiuser-admin']);
 const IMAGE_MOVE_FAULTS = new Set(['idle', 'needs-recovery', 'failed', 'instant']);
@@ -88,6 +141,9 @@ const createFaults = () => ({
   capabilities: 'ok',
   imageMoves: 'idle',
   intermediatesCaller: 'admin',
+  proxyAuth: 'off',
+  proxyEmailMode: false,
+  proxyLogoutUrl: null,
   workingMemory: 'ok',
 });
 
@@ -312,6 +368,7 @@ const mockNonAdminUser = () => ({
   created_at: '2026-01-01T00:00:00Z',
   display_name: 'Fixture User',
   email: 'fixture-user@example.com',
+  has_password: true,
   is_active: true,
   is_admin: false,
   last_login_at: null,
@@ -320,6 +377,59 @@ const mockNonAdminUser = () => ({
 });
 
 const clone = (value) => structuredClone(value);
+
+/** Backend texts for the 409s that protect the session the request uses. */
+const PROXY_IDENTITY_IN_USE =
+  'You are signed in with this identity. Another administrator, or invoke-usermod --unlink-identity, can remove it.';
+const PROXY_EMAIL_IN_USE =
+  'Single sign-on identifies you by this email, so changing it here would lock you out of this account. Change it with invoke-usermod --new-email together with the address at your identity provider.';
+
+/** The backend compares emails ignoring ASCII letter case only. */
+const asciiFold = (value) => value.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+
+const MOCK_SSO_USER_ID = 'fixture-sso-user';
+
+/**
+ * The accounts behind /auth/users. With a proxy fault on, the session admin is linked to "alice" and a second account
+ * without a password to "bob"; without one nothing is linked.
+ */
+const authDirectoryOf = (state, faults) => {
+  if (state.authDirectory === null) {
+    const users = new Map([
+      [MOCK_USER_ID, mockNonAdminUser()],
+      [
+        MOCK_SSO_USER_ID,
+        {
+          ...mockNonAdminUser(),
+          display_name: 'Bob (single sign-on)',
+          email: 'bob@example.com',
+          has_password: false,
+          user_id: MOCK_SSO_USER_ID,
+        },
+      ],
+    ]);
+    const identity = (identityId, userId, subject) => ({
+      created_at: '2026-01-01T00:00:00Z',
+      email: userId === MOCK_USER_ID ? 'alice@example.com' : 'bob@example.com',
+      identity_id: identityId,
+      last_login_at: null,
+      provider: 'proxy',
+      subject,
+      user_id: userId,
+    });
+
+    state.authDirectory = {
+      identities:
+        faults.proxyAuth === 'off'
+          ? []
+          : [identity('identity-alice', MOCK_USER_ID, 'alice'), identity('identity-bob', MOCK_SSO_USER_ID, 'bob')],
+      nextIdentity: 1,
+      users,
+    };
+  }
+
+  return state.authDirectory;
+};
 
 const STARTER_MODEL = {
   base: 'sd-1',
@@ -434,6 +544,8 @@ const createState = (profile, clock) => {
   const models = new Map(fixture.models.map((model) => [model.key, clone(model)]));
 
   return {
+    /** Accounts and their linked sign-ins, seeded on first use by `authDirectoryOf`. */
+    authDirectory: null,
     boardMembers: new Map(),
     boards: new Map(fixture.boards.map((board) => [board.board_id, clone(board)])),
     // Dismiss the beta notice and What's New notes so journeys start on the requested page.
@@ -1382,6 +1494,24 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           const caller = url.searchParams.get('intermediatesCaller') ?? body.intermediatesCaller;
           const workingMemory = url.searchParams.get('workingMemory') ?? body.workingMemory;
           const imageMoves = url.searchParams.get('imageMoves') ?? body.imageMoves;
+          const proxyAuth = url.searchParams.get('proxyAuth') ?? body.proxyAuth;
+
+          if (proxyAuth !== undefined && proxyAuth !== null) {
+            if (!PROXY_AUTH_FAULTS.has(proxyAuth)) {
+              return json(400, { detail: `Unknown proxy auth fault: ${String(proxyAuth)}` });
+            }
+
+            faults.proxyAuth = proxyAuth;
+            state.authDirectory = null;
+          }
+
+          if (body.proxyEmailMode !== undefined) {
+            faults.proxyEmailMode = body.proxyEmailMode === true;
+          }
+
+          if (body.proxyLogoutUrl !== undefined) {
+            faults.proxyLogoutUrl = body.proxyLogoutUrl;
+          }
 
           if (body.sharedBoards === true && !state.boards.has(SHARED_BOARD_FIXTURES[0].board_id)) {
             seedSharedBoards(state);
@@ -1477,24 +1607,248 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
       }
 
       if (method === 'GET' && path === '/api/v1/auth/status') {
+        const proxyOn = faults.proxyAuth !== 'off';
+        const setupRequired = faults.proxyAuth === 'setup-id' || faults.proxyAuth === 'setup-email';
+
         return json(200, {
           admin_email: null,
           has_single_user_work: false,
-          multiuser_enabled: isMultiuserCaller(faults),
-          setup_required: false,
+          multiuser_enabled: isMultiuserCaller(faults) || proxyOn,
+          proxy_auth_enabled: proxyOn,
+          proxy_logout_url: proxyOn ? faults.proxyLogoutUrl : null,
+          setup_identity: setupRequired
+            ? {
+                by_email: faults.proxyAuth === 'setup-email',
+                display_name: 'Alice',
+                email: 'alice@example.com',
+                subject: faults.proxyAuth === 'setup-email' ? 'alice@example.com' : 'alice',
+              }
+            : null,
+          setup_required: setupRequired,
           strict_password_checking: false,
         });
       }
 
-      if (isMultiuserCaller(faults) && path.startsWith('/api/v1/auth/')) {
+      if ((isMultiuserCaller(faults) || faults.proxyAuth !== 'off') && path.startsWith('/api/v1/auth/')) {
         const sessionUser = { ...mockNonAdminUser(), is_admin: isAdminCaller(faults) };
-        if (method === 'POST' && path === '/api/v1/auth/login') {
-          return json(200, { expires_in: 86_400, token: MOCK_USER_TOKEN, user: sessionUser });
+        const proxyMode = faults.proxyAuth;
+        const signedInResponse = () => json(200, { expires_in: 86_400, token: MOCK_USER_TOKEN, user: sessionUser });
+        const proxyError = (status, code, message) => json(status, { detail: { code, message } });
+
+        if (method === 'POST' && path === '/api/v1/auth/external/session') {
+          if (proxyMode === 'off' || proxyMode === 'no-identity') {
+            return proxyError(401, 'no_identity', 'The sign-in proxy did not identify you on this request.');
+          }
+          if (proxyMode === 'cross_site') {
+            return proxyError(403, 'cross_site', 'Cross-site requests are not allowed here.');
+          }
+          if (proxyMode === 'setup-id' || proxyMode === 'setup-email') {
+            return proxyError(409, 'setup_required', 'The instance has no administrator yet; set it up first.');
+          }
+          if (PROXY_REFUSAL_FAULTS.has(proxyMode)) {
+            return json(403, {
+              detail: {
+                can_link: proxyMode !== 'inactive' && proxyMode !== 'no_account',
+                code: proxyMode,
+                identity: proxyIdentityOf(faults),
+                message: PROXY_REFUSAL_MESSAGES[proxyMode],
+              },
+            });
+          }
+          return signedInResponse();
         }
+        if (method === 'POST' && path === '/api/v1/auth/external/link') {
+          const body = await readJsonBody(request);
+          if (proxyMode === 'off' || proxyMode === 'no-identity') {
+            return proxyError(401, 'no_identity', 'The sign-in proxy did not identify you on this request.');
+          }
+          if (body.password === 'wrong') {
+            return proxyError(401, 'invalid_credentials', 'Incorrect email or password.');
+          }
+          faults.proxyAuth = 'signed-in';
+          return signedInResponse();
+        }
+        if (method === 'POST' && path === '/api/v1/auth/setup') {
+          const body = await readJsonBody(request);
+          if (proxyMode === 'setup-email' && body.email !== 'alice@example.com') {
+            return proxyError(
+              403,
+              'identity_mismatch',
+              'The sign-in proxy names a different account than these credentials.'
+            );
+          }
+          faults.proxyAuth = proxyMode === 'setup-id' || proxyMode === 'setup-email' ? 'signed-in' : proxyMode;
+          return json(200, { success: true, user: sessionUser });
+        }
+        if (method === 'POST' && path === '/api/v1/auth/login') {
+          if (PROXY_REFUSAL_FAULTS.has(proxyMode)) {
+            return proxyError(
+              403,
+              'identity_mismatch',
+              'The sign-in proxy names a different account than these credentials.'
+            );
+          }
+          return signedInResponse();
+        }
+        const directory = authDirectoryOf(state, faults);
+        const directoryUser = (userId) => {
+          const user = directory.users.get(userId);
+
+          return user === undefined
+            ? undefined
+            : userId === MOCK_USER_ID
+              ? { ...user, is_admin: sessionUser.is_admin }
+              : user;
+        };
         if (method === 'GET' && path === '/api/v1/auth/me') {
           return request.headers.authorization === `Bearer ${MOCK_USER_TOKEN}`
-            ? json(200, sessionUser)
+            ? json(200, directoryUser(MOCK_USER_ID))
             : json(401, { detail: 'Not authenticated' });
+        }
+        if (method === 'PATCH' && path === '/api/v1/auth/me') {
+          const body = await readJsonBody(request);
+          const me = directory.users.get(MOCK_USER_ID);
+          if (body.new_password !== undefined && !me.has_password) {
+            return json(400, { detail: 'This account has no password; ask an administrator to set one' });
+          }
+          if (body.display_name !== undefined) {
+            me.display_name = body.display_name;
+          }
+          if (body.new_password !== undefined) {
+            response.setHeader('x-refreshed-token', MOCK_USER_TOKEN);
+          }
+          return json(200, directoryUser(MOCK_USER_ID));
+        }
+        if (method === 'GET' && path === '/api/v1/auth/me/identities') {
+          return json(
+            200,
+            directory.identities.filter((identity) => identity.user_id === MOCK_USER_ID)
+          );
+        }
+        if (path === '/api/v1/auth/users' || path.startsWith('/api/v1/auth/users/')) {
+          if (!isAdminCaller(faults)) {
+            return json(403, { detail: 'Admin privileges required' });
+          }
+          const segments = path.split('/').slice(5);
+          const [userId, section, identityId] = segments.map(decodeURIComponent);
+          const target = userId === undefined ? undefined : directoryUser(userId);
+
+          if (userId === undefined && method === 'GET') {
+            return json(200, [...directory.users.keys()].map(directoryUser));
+          }
+          if (userId === undefined && method === 'POST') {
+            const body = await readJsonBody(request);
+            if (!body.password && faults.proxyAuth === 'off') {
+              return json(400, { detail: 'A password is required' });
+            }
+            const created = {
+              ...mockNonAdminUser(),
+              display_name: body.display_name ?? null,
+              email: body.email,
+              has_password: Boolean(body.password),
+              is_admin: body.is_admin === true,
+              user_id: `fixture-user-${directory.users.size + 1}`,
+            };
+            directory.users.set(created.user_id, created);
+            return json(201, created);
+          }
+          if (target === undefined) {
+            return json(404, { detail: 'User not found' });
+          }
+          if (section === 'identities') {
+            if (method === 'GET') {
+              return json(
+                200,
+                directory.identities.filter((identity) => identity.user_id === userId)
+              );
+            }
+            if (method === 'POST') {
+              const subject = String((await readJsonBody(request)).subject ?? '').trim();
+              if (subject === '') {
+                return json(400, { detail: 'The identity subject must not be empty' });
+              }
+              const holder = directory.identities.find((identity) => identity.subject === subject);
+              if (holder !== undefined) {
+                return json(409, {
+                  detail: directory.users.has(holder.user_id)
+                    ? `This ID is already linked to ${directory.users.get(holder.user_id).email}`
+                    : 'This identity is already linked to an account',
+                });
+              }
+              directory.nextIdentity += 1;
+              const created = {
+                created_at: '2026-01-01T00:00:00Z',
+                email: null,
+                identity_id: `identity-new-${directory.nextIdentity}`,
+                last_login_at: null,
+                provider: 'proxy',
+                subject,
+                user_id: userId,
+              };
+              directory.identities.push(created);
+              return json(201, created);
+            }
+            if (method === 'DELETE') {
+              const index = directory.identities.findIndex(
+                (identity) => identity.identity_id === identityId && identity.user_id === userId
+              );
+              if (index === -1) {
+                return json(404, { detail: 'Identity not found' });
+              }
+              // The sign-in this request uses (the mock proxy names "alice") cannot be unlinked from under the session.
+              if (
+                directory.identities[index].subject === 'alice' &&
+                !faults.proxyEmailMode &&
+                (faults.proxyAuth === 'signed-in' || faults.proxyAuth === 'no_account')
+              ) {
+                return json(409, { detail: PROXY_IDENTITY_IN_USE });
+              }
+              directory.identities.splice(index, 1);
+              response.writeHead(204);
+              return response.end();
+            }
+          }
+          if (method === 'PATCH' && section === undefined) {
+            const body = await readJsonBody(request);
+            const stored = directory.users.get(userId);
+            // In email mode the proxy names the account by its email: changing the own email would lock the session out.
+            if (
+              userId === MOCK_USER_ID &&
+              body.email !== undefined &&
+              asciiFold(body.email) !== asciiFold(stored.email) &&
+              faults.proxyEmailMode &&
+              faults.proxyAuth !== 'off'
+            ) {
+              return json(409, { detail: PROXY_EMAIL_IN_USE });
+            }
+            if (
+              body.email !== undefined &&
+              [...directory.users.values()].some((user) => user.user_id !== userId && user.email === body.email)
+            ) {
+              return json(400, { detail: 'A user with this email already exists' });
+            }
+            for (const key of ['display_name', 'email', 'is_active', 'is_admin']) {
+              if (body[key] !== undefined) {
+                stored[key] = body[key];
+              }
+            }
+            if (body.password) {
+              stored.has_password = true;
+            }
+            // The account's sessions end; an administrator editing their own account gets a replacement token.
+            if (userId === MOCK_USER_ID && (body.email !== undefined || body.password)) {
+              response.setHeader('x-refreshed-token', MOCK_USER_TOKEN);
+            }
+            return json(200, directoryUser(userId));
+          }
+          if (method === 'DELETE' && section === undefined) {
+            directory.users.delete(userId);
+            response.writeHead(204);
+            return response.end();
+          }
+        }
+        if (method === 'GET' && path === '/api/v1/auth/generate-password') {
+          return json(200, { password: 'Generated-Pass-123' });
         }
         if (method === 'POST' && (path === '/api/v1/auth/media-cookie' || path === '/api/v1/auth/logout')) {
           return json(200, { success: true });

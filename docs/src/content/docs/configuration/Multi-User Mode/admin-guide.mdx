@@ -1,7 +1,7 @@
 ---
 title: Multi-User Administrator Guide
 description: Set up the first administrator, manage accounts, and keep a shared InvokeAI server safe.
-lastUpdated: 2026-11-20
+lastUpdated: 2026-12-05
 sidebar:
   order: 4
 ---
@@ -37,7 +37,7 @@ Multi-user mode is on by default. See [Upgrading from single-user mode](#upgradi
 2. **Start in multi-user mode.** Set `multiuser: true` in `invokeai.yaml` or use the default. Remove any `INVOKEAI_MULTIUSER=false` environment override. To require strong passwords, set `strict_password_checking: true`. Start InvokeAI, verify the listener as described below, then open `http://localhost:9090` on the server. On a remote server, use a private SSH tunnel to its loopback address.
 
 3. **Create the first administrator.** On **Set up Invoke**, enter:
-   - **Email**: the sign-in name. It cannot be changed later. It must look like an email address, though `admin@localhost` also works; nothing is ever sent to it.
+   - **Email**: the sign-in name. An administrator can change it later on the **Users** page or with `invoke-usermod --new-email`; with [proxy sign-in in email mode](#choose-a-mode), an administrator cannot change their own email to one the proxy does not send. It must look like an email address, though `admin@localhost` also works; nothing is ever sent to it.
    - **Display name** (optional): shown to other users instead of the email.
    - **Password** and **Confirm password**.
 
@@ -142,7 +142,7 @@ Open the Launchpad's **Users** page, or choose **Manage users** in your account 
 | To | Do this |
 | --- | --- |
 | Add a user | **Add user**: email, optional display name, password, and the **Administrator** switch. **Generate** fills in a random 16-character password; reveal it with the eye icon and pass it on securely. |
-| Rename, reset a password, change the role | The pencil button. The email cannot be changed. Leave the password blank to keep it. |
+| Rename, change the email, reset a password, change the role | The pencil button. Changing the email ends the account's sessions. Leave the password blank to keep it. With [external sign-in](#external-sign-in), the password may stay empty for a new account, and the form lists the account's linked identities. |
 | Block sign-in without deleting anything | Turn off the user's **Active** switch. Turn it back on to restore access. |
 | Delete a user | The trash button. Read [Deleting a user](#deleting-a-user) first. |
 | Clean up a user's intermediate files | The brush button, which opens the intermediates settings for that user. |
@@ -163,7 +163,7 @@ Four commands manage accounts from a terminal. Run them in the InvokeAI environm
 
 - **Prompts.** `invoke-useradd` prompts for everything unless you pass `--email` or `--password`, and then needs both. `invoke-usermod` and `invoke-userdel` prompt for everything unless you pass `--email`; without it, other options such as `--name` are ignored. `invoke-userlist` never prompts.
 - Passwords set here must always have at least 8 characters with an uppercase letter, a lowercase letter and a digit, whatever `strict_password_checking` says.
-- The commands cannot change an email or deactivate an account. Use the web UI for deactivation.
+- `invoke-usermod --new-email` changes an email; no command deactivates an account. Use the web UI for deactivation. The [identity options](#link-and-repair-accounts) of `invoke-usermod` are for external sign-in.
 - If `invoke-useradd --transfer-single-user-work` cannot transfer the work, for example while a job of single-user mode is running, it still creates the account, says so, and exits with an error. Transfer the work later with `invoke-usermod --transfer-single-user-work` or from the **Users** page.
 - Interactive `invoke-useradd` asks whether a new administrator should receive the work of single-user mode.
 - Every command takes `--root <path>`. Without it the root is `$INVOKEAI_ROOT`, then the active virtual environment's parent folder, then `~/invokeai`.
@@ -299,10 +299,244 @@ As an administrator, the queue shows everyone's jobs in full, and each item's de
 
 Under **Settings → Server**, administrators can also choose **Generation devices** and the **Queue history** limit (finished items kept at startup; blank keeps all, `0` keeps none). Both take effect after a restart.
 
+## External sign-in
+
+If you already run an identity setup such as Authelia, authentik, oauth2-proxy, Cloudflare Access or Tailscale Serve, InvokeAI can sign people in through it, so they do not need a second password. Native OpenID Connect is not available yet.
+
+### Proxy sign-in
+
+The proxy in front of InvokeAI authenticates the person and passes their identity to InvokeAI in HTTP headers. InvokeAI trusts those headers only from the proxy's address, matches them to an account, and issues its own session as for a password sign-in. Administrator rights always come from InvokeAI, never from the proxy, and sessions, roles and sign-out inside InvokeAI work as before. The sign-in screen does not appear: opening InvokeAI signs the person in.
+
+:::danger[Read the security requirements first]
+Anyone who can send these headers to InvokeAI can sign in as anyone. See [Security requirements](#security-requirements-for-proxy-sign-in) before you turn this on.
+:::
+
+#### Choose a mode
+
+| Mode | You set | InvokeAI matches the person by |
+| --- | --- | --- |
+| **ID mode** | `proxy_auth_user_header` | A stable ID, through an identity linked to the account. The email header, if set, only supplies the email of new accounts. |
+| **Email mode** | Only `proxy_auth_email_header` | The account's email, ignoring upper and lower case of the letters A to Z. |
+
+Prefer ID mode when the proxy has an ID that never changes: it keeps working when someone's email changes. Email mode needs no linking, but whoever controls an email address at the identity provider controls the account with that address.
+
+`proxy_auth_name_header` names a header with a display name for new accounts. The user header and the email header may be the same header, for a proxy that sends one value such as an email address.
+
+**In email mode the email is the sign-in key.** When a person's address changes at the identity provider, change the account's email in InvokeAI at the same time, in **Users** or with `invoke-usermod --new-email`. If the provider changes first, the next sign-in creates a new, empty account (auto-create on) or is refused (auto-create off). To repair it, delete the new account if one was created (`invoke-userdel`), then change the old account's email. An administrator signed in through the proxy cannot change their own email in the web interface so that it no longer matches what the proxy sends; the command line or another administrator can.
+
+**Before you switch from email mode to ID mode,** link every account that email-mode sign-in created. Those accounts have no password and no linked ID, so each person would get an email conflict and could not link themselves. Link each person's proxy ID in **Users** or with `invoke-usermod --link-proxy-id`, or set them a password so they can link themselves on the sign-in screen.
+
+```yaml
+multiuser: true
+
+proxy_auth_user_header: Remote-User
+proxy_auth_email_header: Remote-Email
+proxy_auth_name_header: Remote-Name
+proxy_auth_trusted_networks:
+  - 172.18.0.5 # the proxy's address, as InvokeAI sees it
+proxy_auth_logout_url: https://auth.example.com/logout # optional: your proxy's logout page
+```
+
+InvokeAI refuses to start when a header setting is present but `proxy_auth_trusted_networks` is empty or `multiuser` is off. Restart InvokeAI after changing these settings.
+
+As environment variables, the list takes JSON: `INVOKEAI_PROXY_AUTH_TRUSTED_NETWORKS='["172.18.0.5"]'`. A plain value such as `172.18.0.5` aborts startup.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `proxy_auth_user_header` | none | Header with the person's stable ID. Setting it selects ID mode. |
+| `proxy_auth_email_header` | none | Header with the email. In email mode it is the account key; in ID mode it is the email of new accounts. |
+| `proxy_auth_name_header` | none | Header with a display name for new accounts. |
+| `proxy_auth_trusted_networks` | empty | IP addresses or CIDR networks of the proxy. Only headers from these peers count. |
+| `proxy_auth_auto_create` | `true` | Create an account on a person's first sign-in. |
+| `proxy_auth_logout_url` | none | Where **Sign out** sends people afterwards: an absolute http(s) URL or a path starting with `/`. |
+
+#### Security requirements for proxy sign-in
+
+- **Only the listed peers count.** InvokeAI reads the identity headers only on connections whose TCP peer is in `proxy_auth_trusted_networks`. Headers from any other peer are ignored and logged as a warning. The list takes IP addresses and CIDR networks. `*`, host names and `/0` networks are refused.
+- **The proxy must set or remove the identity headers on every request.** That includes paths the proxy does not protect, such as `/api`, static files, WebSockets and any second site on the same proxy. A request that reaches InvokeAI through the proxy with a header the client made up is signed in as that person.
+- **The proxy must replace, never append to, a value the client sent.** A request that carries an identity header twice is refused with `400`. Check how your proxy treats a client-sent header of the same name before you rely on it (see [Configure the proxy](#configure-the-proxy)).
+- **Keep every other route to InvokeAI closed.** Bind InvokeAI to loopback or a private network that only the proxy can reach (see [Verify local-only access](#verify-local-only-access)).
+
+:::caution[Docker]
+Never trust a Docker network or its gateway. Connections from processes on the Docker host itself always arrive from the bridge gateway's address, and so do connections from every client with Docker Desktop or rootless Docker (on Linux, outside clients normally keep their own address). Trusting the network or the gateway therefore trusts every process on the host, and with Docker Desktop or rootless Docker every client that reaches a published port. Trust only the proxy container's exact address, and do not publish InvokeAI's port when it sits behind the proxy: put both on one Docker network and publish only the proxy.
+
+Container addresses change between starts unless you pin them. Give the network a fixed `subnet` and the proxy service a fixed `ipv4_address`, then trust exactly that address:
+
+```yaml
+services:
+  invokeai:
+    # no "ports:" here; only the proxy is published
+    networks: [internal]
+    environment:
+      INVOKEAI_PROXY_AUTH_TRUSTED_NETWORKS: '["172.30.0.10"]'
+      FORWARDED_ALLOW_IPS: 172.30.0.10
+  proxy:
+    ports: ["443:443"]
+    networks:
+      internal:
+        ipv4_address: 172.30.0.10
+
+networks:
+  internal:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+```
+
+In this layout the proxy reaches InvokeAI by its service name (`http://invokeai:9090`), not `127.0.0.1`. Set `FORWARDED_ALLOW_IPS` to the proxy's address too, as [HTTPS and internet access](#https-and-internet-access) explains.
+:::
+
+#### First sign-in
+
+A person who signs in for the first time with `proxy_auth_auto_create: true` (the default) gets a new account without a password and without administrator rights. In ID mode, creating the account needs an email from the proxy (`proxy_auth_email_header`). If an account already has that email, the sign-in is refused instead of creating a second one or taking the account over: the person [links the identity](#link-and-repair-accounts) to the existing account.
+
+With `proxy_auth_auto_create: false`, only people with an existing account can sign in. In email mode, create their account first with their proxy email. In ID mode, link their ID first (see [Link and repair accounts](#link-and-repair-accounts)). Anyone else is refused, and the sign-in screen says that no account exists for them.
+
+Make administrators in InvokeAI: sign in once, then promote the account in **Users** or with `invoke-usermod --admin`.
+
+#### First-run setup through the proxy
+
+On a new server, the **Set up Invoke** screen shows the identity the proxy reports. In ID mode the new administrator is linked to that identity. In email mode the administrator's email must equal the proxy's email. Setup still asks for a password. Keep it: it is the way back in with the sign-in form when the proxy fails or sends no identity.
+
+#### Proxy headers
+
+Names verified in each product's documentation:
+
+| Proxy | ID header | Email header | Name header | Notes |
+| --- | --- | --- | --- | --- |
+| Authelia | `Remote-User` | `Remote-Email` | `Remote-Name` | The proxy copies them from Authelia's response. |
+| authentik (proxy outpost) | `X-authentik-uid` (hashed ID) or `X-authentik-username` | `X-authentik-email` | `X-authentik-name` | |
+| oauth2-proxy, as upstream | `X-Forwarded-User` | `X-Forwarded-Email` | | `--pass-user-headers`, on by default. `X-Forwarded-Preferred-Username` is the username, not a display name. |
+| oauth2-proxy with nginx `auth_request` | `X-Auth-Request-User` | `X-Auth-Request-Email` | | With `--set-xauthrequest`, these are headers of oauth2-proxy's response to nginx. nginx must copy them to headers you name. |
+| Cloudflare Access | | `Cf-Access-Authenticated-User-Email` | | Email mode. See the Cloudflare note below. |
+| Tailscale Serve | `Tailscale-User-Login` | `Tailscale-User-Login` (the same header) | `Tailscale-User-Name` | Set only for traffic inside the tailnet, not for Funnel or tagged devices. See the Tailscale note below. |
+
+:::caution[Cloudflare Access]
+Cloudflare documents that your origin must validate the signed token in `Cf-Access-Jwt-Assertion`, and that checking a header exists is not sufficient. InvokeAI does not validate that token. Use Cloudflare Access only when nothing but Cloudflare's connector (for example `cloudflared` on the same host or network) can reach InvokeAI, and list only that connector in `proxy_auth_trusted_networks`.
+:::
+
+For Tailscale Serve, Tailscale's documentation says Serve removes these headers when an incoming request already has them, and recommends that the service listens on localhost only so no other device can call it directly.
+
+Tailscale sends no separate email header. Set `Tailscale-User-Login` as both `proxy_auth_user_header` and `proxy_auth_email_header`: logins that are email addresses then get an account on first sign-in. Logins that are not email addresses, such as `alice@github` or passkey logins, cannot create an account. For those people an administrator creates the account and links the login as the proxy ID.
+
+With one header as both the ID and the email header, the login itself is the linked ID. When a person's login changes, link the new login to the account and unlink the old one. Otherwise the person gets a new, empty account (auto-create on), or an email conflict if an administrator already changed the account's email. A login that the identity provider later gives to someone else opens the linked account, as in email mode.
+
+#### Configure the proxy
+
+The examples use Authelia in front of InvokeAI at `127.0.0.1:9090`, so set `proxy_auth_trusted_networks: ['127.0.0.1']` when the proxy runs on the same machine. They show the pattern; the header names, Authelia address and endpoint come from your Authelia setup, so take them from [Authelia's integration guide](https://www.authelia.com/integration/proxies/introduction/) for your proxy.
+
+<Tabs>
+  <TabItem label="Caddy">
+
+```text
+invoke.example.com {
+    forward_auth authelia:9091 {
+        uri /api/authz/forward-auth
+        copy_headers Remote-User Remote-Email Remote-Name
+    }
+
+    reverse_proxy 127.0.0.1:9090
+}
+```
+
+`forward_auth` removes each header listed in `copy_headers` from the client's request, then sets it only from the authorization response. **Require Caddy 2.11.2 or later.** Caddy 2.10.0 to 2.11.1 forwarded the client's value when the authorization response lacked the header ([advisory GHSA-7r4p-vjf4-gxv4](https://github.com/caddyserver/caddy/security/advisories/GHSA-7r4p-vjf4-gxv4)). Put the whole site behind `forward_auth` as above. To check your setup, send a request with a made-up `Remote-User` and confirm that InvokeAI signs in the person the proxy authenticated.
+
+  </TabItem>
+  <TabItem label="nginx">
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name invoke.example.com;
+    # ssl_certificate and ssl_certificate_key as in "HTTPS and internet access"
+
+    location / {
+        auth_request /internal/authelia;
+        auth_request_set $user  $upstream_http_remote_user;
+        auth_request_set $email $upstream_http_remote_email;
+        auth_request_set $name  $upstream_http_remote_name;
+
+        proxy_set_header Remote-User  $user;
+        proxy_set_header Remote-Email $email;
+        proxy_set_header Remote-Name  $name;
+
+        proxy_pass http://127.0.0.1:9090;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+
+    # location = /internal/authelia: the auth subrequest, see Authelia's nginx guide
+}
+```
+
+`auth_request_set` stores a header of the authorization response in a variable. `proxy_set_header` redefines the header on the request to InvokeAI, and nginx does not pass a header whose value is an empty string, so the headers a client sent are replaced by what Authelia returned. Every `location` that proxies to InvokeAI needs the same three `proxy_set_header` lines: nginx inherits them from the level above only when a `location` defines none of its own. A location without `auth_request` must still set them to `""`.
+
+  </TabItem>
+  <TabItem label="Traefik">
+
+```yaml
+http:
+  middlewares:
+    authelia:
+      forwardAuth:
+        address: http://authelia:9091/api/authz/forward-auth
+        authResponseHeaders:
+          - Remote-User
+          - Remote-Email
+          - Remote-Name
+  routers:
+    invoke:
+      rule: Host(`invoke.example.com`)
+      middlewares: [authelia]
+      service: invoke
+  services:
+    invoke:
+      loadBalancer:
+        servers:
+          - url: http://127.0.0.1:9090
+```
+
+Traefik reaches InvokeAI at `127.0.0.1` only when it runs on the same host and not in a container; see the Docker note under [Security requirements](#security-requirements-for-proxy-sign-in) for containers. The middleware deletes each header listed in `authResponseHeaders` from the request, then copies it from the authorization response only when the response has it, so a made-up header never reaches InvokeAI through it. Attach the middleware to every router for InvokeAI.
+
+  </TabItem>
+</Tabs>
+
+With oauth2-proxy and nginx `auth_request`, use `auth_request_set $user $upstream_http_x_auth_request_user;` and `proxy_set_header` with the header name you set in `proxy_auth_user_header`, as in oauth2-proxy's own nginx example.
+
+#### Sign out
+
+**Sign out** ends the InvokeAI session in that browser. With `proxy_auth_logout_url` set, the browser then goes to that address, normally the proxy's logout page. Without it, the person stays signed out of InvokeAI in every tab, and on the next visit too, until they select **Continue with single sign-on** on the sign-in screen. The proxy's own session stays open. Signing out at the proxy does not end an InvokeAI session by itself; the session ends as usual (see [Sessions](#sessions)). If the proxy's own session ends while InvokeAI is open, a redirect to its sign-in on another address, or a 401 from the proxy, is noticed at the next request, and the page offers to sign in again; that reloads the page, and anything not saved in a project is lost. A proxy that answers 403 (for example oauth2-proxy's sign-in page without `--skip-provider-button`) or has its sign-in on the same address is noticed only when the page is reloaded. A proxy rule that denies `/api/v1/auth/external/*` with 403 makes InvokeAI show "Your sign-in has ended" whenever InvokeAI signs in through the proxy, so allow that path for signed-in users.
+
+When the proxy reports a different person than the open session belongs to, InvokeAI switches the browser to that person's account.
+
+### Link and repair accounts
+
+InvokeAI never links an external identity to an existing account on its own: a match on a name or an email could hand someone else's account to a stranger.
+
+- **The person links it.** If the proxy's identity is not linked and the account exists, the sign-in screen offers to link it. The person enters the existing account's email and password once. Accounts without a password cannot be linked this way.
+- **An administrator links it.** On **Users**, open the account's pencil button to see its identities and to link a proxy ID (type the value the proxy sends in `proxy_auth_user_header`) or unlink one. The same from a terminal:
+
+| Command | Does |
+| --- | --- |
+| `invoke-usermod --email ana@example.com --list-identities` | Lists the account's linked identities with their identity IDs. |
+| `invoke-usermod --email ana@example.com --link-proxy-id <id>` | Links that proxy ID to the account. |
+| `invoke-usermod --email ana@example.com --unlink-identity <identity_id>` | Unlinks one identity. |
+| `invoke-usermod --email ana@example.com --new-email ana@new.example.com` | Changes the account's email. |
+
+- **Unlinking an identity or changing an email ends the account's sessions.** The person signs in again. An administrator signed in through the proxy cannot unlink, in the web interface, the sign-in they are using; the command line or another administrator can.
+- **A linked sign-in outlives a password change.** Anyone who knows an account's password can link their own proxy ID to it. The owner sees the link in their profile but cannot remove it, and changing the password ends only the current sessions: the linked ID gets a new session at once. After a suspected compromise, check the account's linked sign-ins in **Users** or with `--list-identities`, and unlink any you do not recognize.
+- **Accounts without a password** (every account made by proxy sign-in) cannot use the sign-in form until an administrator sets a password with **Users** or `invoke-usermod --password`. They are not locked out: the proxy signs them in.
+- An email change in email mode moves the account to the new address; the proxy must report that address from then on.
+
 ## Security
 
 | Topic | In short |
 | --- | --- |
+| [Proxy sign-in](#security-requirements-for-proxy-sign-in) | Trust only the proxy's exact address, and make the proxy set or remove the identity headers on every request. |
 | [Passwords](#passwords) | Turn on `strict_password_checking` to require strong passwords. |
 | [Sessions](#sessions) | A sign-in lasts 24 hours after the last change, or a week. Changing a password ends the account's other sessions. |
 | [Signing key](#signing-key) | Anyone with a copy of the database can sign in as any user. Protect backups. |
@@ -318,7 +552,7 @@ Set `strict_password_checking: true` to require at least 8 characters with an up
 
 A sign-in lasts 24 hours from the last change a user makes, or 7 days with **Keep me signed in for a week**. The session is a signed token (JWT) kept in the browser. Each action that changes something renews it; browsing alone does not.
 
-Signing out deletes the token from that browser, but the server does not revoke it: to end every session of an account, change its password. Every request checks the account in the database, so the changes below apply without waiting for the token to expire.
+Signing out deletes the token from that browser, but the server does not revoke it: to end every session of an account, change its password. Linked [external sign-ins](#link-and-repair-accounts) stay: they get a new session at once. Every request checks the account in the database, so the changes below apply without waiting for the token to expire.
 
 #### When changes take effect
 
@@ -405,6 +639,8 @@ Sign-in sends passwords and tokens, so serve InvokeAI over HTTPS whenever people
 - **Built in:** set `ssl_certfile` and `ssl_keyfile` in `invokeai.yaml`.
 - **Reverse proxy** such as nginx, Caddy or Traefik. To serve under a path such as `/invoke`, see `base_url` and `forwarded_allow_ips` in the [configuration reference](/configuration/invokeai-yaml/).
 
+InvokeAI takes `X-Forwarded-For` and `X-Forwarded-Proto` only from trusted addresses. Without `base_url`, those are the addresses in the `FORWARDED_ALLOW_IPS` environment variable (default `127.0.0.1`); with `base_url`, they are `forwarded_allow_ips` in `invokeai.yaml`. When the proxy runs on another address, for example in another container, set the matching one to the proxy's address. Otherwise the media cookie, which carries the whole session token, is not marked `Secure`, and the access log shows the proxy's address instead of the client's.
+
 A minimal nginx site. The proxy must pass WebSocket upgrades, which carry the queue's live updates:
 
 ```nginx
@@ -456,6 +692,7 @@ To restore a **manual backup**, stop InvokeAI and keep all writers stopped throu
 | "The system user cannot be deleted, deactivated, promoted to administrator, or given a password" | `system` owns the bundled content and anything from single-user mode not yet transferred. Leave it as it is. To move its work to your account, see [Earlier work from single-user mode](#earlier-work-from-single-user-mode). |
 | **Set up Invoke** appears again | The server found no active administrator in its database. Check that it uses the same root and database as before (`--root`, `INVOKEAI_ROOT`, `db_dir`, `db_url`). |
 | Other computers cannot connect | Confirm administrator sign-in locally, then check the listener, port mapping or proxy for your intended network route. See [Set up multi-user mode](#set-up-multi-user-mode). After updating a Docker Compose setup, see [Run the Container](/configuration/docker/#run-the-container). |
+| Proxy sign-in fails with `403` and the code `cross_site` | The external sign-in routes refuse a request whose `Sec-Fetch-Site` header is neither `same-origin` nor `none`. Browsers without that header (older Safari, and every browser on a plain-HTTP address other than `localhost`) are checked differently: the request's `Origin` must match the `Host` header InvokeAI receives and the scheme it sees, but only when `allow_origins` admits that origin (`*`, or the origin listed). With the default empty `allow_origins` there is no such check. A proxy that rewrites `Host` breaks sign-in in that combination: nginx's `proxy_set_header Host $host;` drops the port, and nginx's default (`$proxy_host`) and Apache without `ProxyPreserveHost On` send the upstream address. Pass `Host` on unchanged (nginx `proxy_set_header Host $http_host;`, Apache `ProxyPreserveHost On`), or remove the origin from `allow_origins`. Behind a proxy that terminates TLS, InvokeAI sees `https` only when it trusts the proxy's `X-Forwarded-Proto`; see [HTTPS and internet access](#https-and-internet-access). |
 | "Database is locked" | InvokeAI already uses write-ahead logging and waits 5 seconds for a lock. Another program is holding the database: an open `sqlite3` shell, a backup or sync tool. Find it with `fuser databases/invokeai.db` on Linux. Keep the database on a local disk: write-ahead logging may not engage on network file systems. |
 | Database update fails at startup | Set `log_level: debug` in `invokeai.yaml` and start again to see the error. With SQLite, the database was backed up first and each migration rolls back when it fails; see [Upgrading](/start-here/upgrading/) to restore the backup. With MySQL or MariaDB there is no automatic backup, and a failed migration's changes are not rolled back: it runs again from the start at the next start. Restore your own backup if it keeps failing. |
 | Slow on a large library | An administrator can run **Compact database** under **Settings → Data & workspace**. It can take a long time and pauses database activity while it runs. |
@@ -464,7 +701,7 @@ To restore a **manual backup**, stop InvokeAI and keep all writers stopped throu
 
 | Feature | Status |
 | --- | --- |
-| Single sign-on (OAuth, OpenID Connect, LDAP) | InvokeAI has its own accounts only. |
+| Single sign-on with OpenID Connect, OAuth or LDAP | Not supported yet. Sign-in through an authentication proxy is: see [External sign-in](#external-sign-in). |
 | Per-user model access | Every user can use every installed model. |
 | Audit log | None. The queue records who queued each job, and **Users** shows each account's last sign-in. |
 | Login rate limiting, lockout, password expiry | None. Add rate limiting at a reverse proxy. |

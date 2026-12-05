@@ -462,3 +462,30 @@ class TestSlidingWindowMultiuserRevalidation:
         assert response.status_code == 200
         assert "X-Refreshed-Token" not in response.headers
         assert response.cookies.get("invokeai_media_token") is None
+
+    def test_a_token_is_refreshed_only_for_the_account_the_proxy_identity_names(self, monkeypatch: pytest.MonkeyPatch):
+        from invokeai.app.api.dependencies import ApiDependencies
+        from invokeai.app.api.proxy_identity import ProxyIdentityMiddleware
+
+        record = SimpleNamespace(
+            user_id="test-user", email="test@test.com", is_admin=False, is_active=True, token_epoch=0
+        )
+        users = SimpleNamespace(
+            get=lambda user_id: record if user_id == "test-user" else None,
+            identity_owner=lambda provider, subject: "test-user" if subject == "id-a" else None,
+        )
+        monkeypatch.setattr(
+            ApiDependencies, "invoker", SimpleNamespace(services=SimpleNamespace(users=users)), raising=False
+        )
+        proxied = ProxyIdentityMiddleware(
+            _create_test_app(),
+            user_header="x-auth-user",
+            email_header=None,
+            name_header=None,
+            trusted_networks=["127.0.0.1"],
+        )
+        client = TestClient(proxied, client=("127.0.0.1", 50000))
+        auth = {"Authorization": f"Bearer {_make_token()}"}
+
+        assert "X-Refreshed-Token" in client.post("/test", headers={**auth, "x-auth-user": "id-a"}).headers
+        assert "X-Refreshed-Token" not in client.post("/test", headers={**auth, "x-auth-user": "id-b"}).headers

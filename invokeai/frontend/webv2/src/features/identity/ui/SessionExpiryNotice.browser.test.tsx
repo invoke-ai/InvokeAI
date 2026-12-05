@@ -11,6 +11,9 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock('@features/identity/session', () => ({
+  getAuthSession: () => ({ proxyAuthEnabled: false }),
+  subscribeAuthSession: () => () => undefined,
+  useAuthSession: () => ({ proxyAuthEnabled: false, proxySignInRequired: false }),
   watchSessionExpiry: (onWarning: (warning: { expiresAt: number; signal: AbortSignal }) => void) => {
     harness.onWarning = onWarning;
     return harness.stop;

@@ -227,6 +227,11 @@ PUBLIC_ROUTES = {
     ("POST", "/api/v1/auth/login"),
     ("POST", "/api/v1/auth/setup"),
     ("GET", "/api/v1/auth/status"),
+    # Sign-in routes: the caller holds no token yet. The identity comes from the trusted auth proxy (headers
+    # the middleware accepts only from its trusted networks), and the link route also demands the account's
+    # email and password.
+    ("POST", "/api/v1/auth/external/session"),
+    ("POST", "/api/v1/auth/external/link"),
     ("GET", "/api/v1/workflows/i/{workflow_id}/thumbnail"),
     ("GET", "/api/v2/models/i/{key}/image"),
     ("GET", "/docs"),

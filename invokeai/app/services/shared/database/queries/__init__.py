@@ -42,6 +42,7 @@ from invokeai.app.services.shared.database.queries.projects import ProjectQuerie
 from invokeai.app.services.shared.database.queries.session_queue import SessionQueueQueries
 from invokeai.app.services.shared.database.queries.style_presets import StylePresetQueries
 from invokeai.app.services.shared.database.queries.system_prompts import SystemPromptQueries
+from invokeai.app.services.shared.database.queries.user_identities import UserIdentityQueries
 from invokeai.app.services.shared.database.queries.users import UserQueries
 from invokeai.app.services.shared.database.queries.videos import VideoQueries
 from invokeai.app.services.shared.database.queries.wildcards import WildcardQueries
@@ -140,6 +141,10 @@ class Queries:
     @cached_property
     def system_prompts(self) -> SystemPromptQueries:
         return SystemPromptQueries(self._scope)
+
+    @cached_property
+    def user_identities(self) -> UserIdentityQueries:
+        return UserIdentityQueries(self._scope)
 
     @cached_property
     def users(self) -> UserQueries:
