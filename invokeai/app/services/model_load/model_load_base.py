@@ -78,6 +78,8 @@ class ModelLoadServiceBase(ABC):
         model_path: Path,
         loader: Optional[Callable[[Path], AnyModel]] = None,
         part_of: Optional[tuple[str, str]] = None,
+        *,
+        estimate_host_bytes: Callable[[Path], int] | None = None,
     ) -> LoadedModelWithoutConfig:
         """
         Load the model file or directory located at the indicated Path.
@@ -94,6 +96,8 @@ class ModelLoadServiceBase(ABC):
           model_path: A pathlib.Path to a checkpoint-style models file
           loader: A Callable that expects a Path and returns a Dict[str, Tensor]
           part_of: (model key, part name) for a part of an installed model, dropped along with that model.
+          estimate_host_bytes: Optional function that estimates a custom loader's peak new host allocation from
+              the path. Called only on a cache miss when host-memory admission applies.
 
         Returns:
           A LoadedModel object.

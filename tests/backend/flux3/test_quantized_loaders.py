@@ -88,13 +88,19 @@ def _config(flow_map: bool = True, path: str = "flux3.safetensors") -> Main_Chec
 
 
 def _load(
-    monkeypatch: pytest.MonkeyPatch, build: QuantizedFlux3, *, flow_map: bool = True
+    monkeypatch: pytest.MonkeyPatch,
+    build: QuantizedFlux3,
+    observe: tuple[str, ...] = (),
+    *,
+    flow_map: bool = True,
 ) -> tuple[SeamRun, torch.nn.Module]:
-    run = prepare(SEAM, monkeypatch, state_dict=build.state_dict, metadata=build.metadata)
+    monkeypatch.setattr(flux3_loaders, "safetensors_backend", lambda _path: "mmap")
+    run = prepare(SEAM, monkeypatch, state_dict=build.state_dict, metadata=build.metadata, observe=observe)
     return run, run.load(_config(flow_map), SubModelType.Transformer)
 
 
 def _refused(monkeypatch: pytest.MonkeyPatch, build: QuantizedFlux3, match: str) -> SeamRun:
+    monkeypatch.setattr(flux3_loaders, "safetensors_backend", lambda _path: "mmap")
     run = prepare(SEAM, monkeypatch, state_dict=build.state_dict, metadata=build.metadata)
     with pytest.raises(ValueError, match=match):
         run.load(_config(), SubModelType.Transformer)
@@ -163,6 +169,22 @@ def test_one_reservation_holds_the_int8_codes_at_one_byte(monkeypatch: pytest.Mo
     run, _ = _load(monkeypatch, build)
 
     assert run.reserved == [codes + 4 * scales + 4 * dense]
+    assert run.reservation_kwargs[-1]["source_tensors_mapped"] is True
+
+
+def test_the_ordered_steps_run_after_the_one_reservation(monkeypatch: pytest.MonkeyPatch) -> None:
+    run, _ = _load(monkeypatch, _build("fp8r"), observe=("dequantize_fp8_scaled", "cast_state_dict"))
+    assert run.order == [("dequantize_fp8_scaled", 1), ("cast_state_dict", 1)]
+
+    run, _ = _load(monkeypatch, _build("nvfp4_comfy"), observe=("cast_state_dict", "install_nvfp4_layers"))
+    assert run.order == [("cast_state_dict", 1), ("install_nvfp4_layers", 1)]
+
+    run, _ = _load(
+        monkeypatch,
+        _build("nvfp4_bfl"),
+        observe=("install_nvfp4_layers",),
+    )
+    assert run.order == [("install_nvfp4_layers", 1)]
 
 
 @pytest.mark.parametrize("scheme", ["nvfp4_comfy", "nvfp4_bfl"])
@@ -256,7 +278,7 @@ def test_the_modelopt_re_layout_waits_for_the_reservation(monkeypatch: pytest.Mo
     }
     payloads_at_reservation: list[list[NVFP4Payload]] = []
 
-    def reserve(_bytes: int) -> None:
+    def reserve(_bytes: int, *, host_bytes_needed: int) -> None:
         gc.collect()
         # Only this load's payloads: those still holding a weight this test served. A re-laid copy holds none.
         payloads_at_reservation.append(

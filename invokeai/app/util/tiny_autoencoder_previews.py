@@ -257,8 +257,9 @@ class TinyAutoencoderPreviews:
         so `_resolve` checks residency again after locking.
 
         The offload is a VRAM move, so it holds MODEL_LOAD_LOCK's read lock like every other: a construction on
-        another worker would otherwise strand the offloaded weights on `meta`. Taken before the cache's own lock,
-        per the lock order, and only around the offload -- `load_model` and the lock take it themselves.
+        another worker would otherwise strand the offloaded weights on `meta`. MODEL_LOAD_LOCK is acquired before
+        CUDA device-allocation admission and the cache's own lock, matching the cache and quantized-loader entry points;
+        only the offload is inside these locks -- `load_model` and the lock take them themselves.
         """
         if loaded.compute_device.type == "cpu":
             return True

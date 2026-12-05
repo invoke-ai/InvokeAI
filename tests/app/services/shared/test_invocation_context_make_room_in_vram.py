@@ -2,10 +2,14 @@
 invocation context is the only route an invocation has to the cache, and the post-offload availability is what the
 caller compares its request against."""
 
+import logging
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from invokeai.app.services.shared.invocation_context import ModelsInterface
+from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, ModelCache
 
 
 def test_make_room_in_vram_delegates_to_the_threads_ram_cache():
@@ -25,3 +29,45 @@ def test_make_room_retains_weights_during_concurrent_construction(offload_race, 
 
     assert offload_race(offload, construction_first=True) == 0
     assert offload_race(offload, construction_first=False) == 0
+
+
+@pytest.fixture
+def cpu_cache():
+    """A real ModelCache on a CPU execution device: `make_room_in_vram` reports 0 there, and the call still
+    exercises the real cache code the write-lock variant delegates to."""
+    logger = MagicMock()
+    logger.getEffectiveLevel.return_value = logging.INFO
+    cache = ModelCache(
+        execution_device_working_mem_gb=1.0,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        execution_device="cpu",
+        storage_device="cpu",
+        logger=logger,
+    )
+    yield cache
+    cache.shutdown()
+
+
+def _models_over(cache: ModelCache) -> ModelsInterface:
+    services = SimpleNamespace(model_manager=SimpleNamespace(load=SimpleNamespace(ram_cache=cache)))
+    return ModelsInterface(services=services, data=None, util=None)
+
+
+def test_with_write_lock_raises_when_the_caller_holds_no_write_lock(cpu_cache: ModelCache):
+    """`make_room_in_vram_with_write_lock` deliberately skips the MODEL_LOAD_LOCK read lock its sibling takes.
+    A caller that has not taken the write lock - e.g. a custom node - would race the construction monkey-patches
+    with zero protection, so the contract must fail loudly instead of silently."""
+    models = _models_over(cpu_cache)
+
+    with pytest.raises(RuntimeError, match="MODEL_LOAD_LOCK"):
+        models.make_room_in_vram_with_write_lock(16)
+
+
+def test_with_write_lock_delegates_while_the_caller_holds_the_write_lock(cpu_cache: ModelCache):
+    """The supported call: the caller holds the write lock, the cache call takes its own internal locks, and
+    nothing deadlocks against the write lock already held on this thread."""
+    models = _models_over(cpu_cache)
+
+    with MODEL_LOAD_LOCK.write_lock():
+        assert models.make_room_in_vram_with_write_lock(16) == 0

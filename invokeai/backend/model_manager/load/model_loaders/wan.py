@@ -12,6 +12,7 @@ Currently covers:
 - VAE: handled in ``vae.py`` (registered for type=VAE generically).
 """
 
+import json
 from itertools import chain
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Optional
@@ -32,7 +33,12 @@ from invokeai.backend.model_manager.configs.wan_t5_encoder import WanT5Encoder_G
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
-from invokeai.backend.model_manager.model_on_disk import safetensors_meta_state_dict
+from invokeai.backend.model_manager.load.model_util import TOKENIZER_RUNTIME_OVERHEAD_BYTES, calc_tokenizer_size_by_fs
+from invokeai.backend.model_manager.model_on_disk import (
+    read_safetensors_header,
+    safetensors_meta_state_dict,
+    safetensors_payload_bytes,
+)
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
     BaseModelType,
@@ -52,11 +58,14 @@ from invokeai.backend.quantization.fp8_scaled import (
     INPUT_SCALE_SUFFIXES,
     Fp8ScaledLayer,
     attach_fp8_scales,
+    can_stay_quantized,
     cast_state_dict,
     dequantize_fp8_scaled,
     extract_comfy_quant_hints,
     extract_fp8_scaled_layers,
     fold_transient_bytes,
+    fp8_scale_extraction_host_bytes,
+    is_castable_float,
     is_scale_metadata_key,
     iter_weight_scale_pairs,
     parse_quantization_metadata,
@@ -77,11 +86,114 @@ from invokeai.backend.quantization.int8_convrot import (
     reject_unmarked_int8_weights,
     resolve_quantized_module_paths,
 )
-from invokeai.backend.quantization.load_plan import reserve_for_load
 from invokeai.backend.quantization.nvfp4 import reject_nvfp4_layers_a_plain_fold_cannot_decode
 from invokeai.backend.t5.t5_encoder import t5_dtype_for_device
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.ram import require_ram_headroom
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
+
+# Parsing a 256k-token UMT5 GGUF vocabulary peaked at about 1.2 GiB RSS; leave headroom for tokenizer construction.
+_WAN_T5_GGUF_TOKENIZER_HOST_BYTES = 1536 * 2**20
+_WAN_T5_TOKENIZER_CONFIG_MAX_BYTES = 1 * 2**20
+
+
+def _wan_t5_tokenizer_path(model_path: Path) -> Path:
+    """Return the directory selected by the standalone Wan T5 tokenizer loader."""
+    tokenizer_path = model_path / SubModelType.Tokenizer.value
+    if tokenizer_path.exists():
+        return tokenizer_path
+    text_encoder_path = model_path / SubModelType.TextEncoder.value
+    if text_encoder_path.exists():
+        return text_encoder_path
+    return model_path
+
+
+def _wan_t5_tokenizer_json_size(tokenizer_path: Path) -> int | None:
+    """Size the local files consumed by the serialized tokenizer branch."""
+    root_tokenizer_file = tokenizer_path / "tokenizer.json"
+    if not root_tokenizer_file.is_file():
+        return None
+
+    tokenizer_config: dict[str, Any] = {}
+    oversized_config = False
+    tokenizer_config_path = tokenizer_path / "tokenizer_config.json"
+    if tokenizer_config_path.is_file():
+        config_bytes: bytes | None = None
+        try:
+            with tokenizer_config_path.open("rb") as config_file:
+                config_bytes = config_file.read(_WAN_T5_TOKENIZER_CONFIG_MAX_BYTES + 1)
+        except OSError:
+            pass
+        if config_bytes is not None and len(config_bytes) > _WAN_T5_TOKENIZER_CONFIG_MAX_BYTES:
+            oversized_config = True
+        elif config_bytes is not None:
+            try:
+                parsed_config = json.loads(config_bytes.decode("utf-8"))
+            except (UnicodeError, json.JSONDecodeError):
+                parsed_config = None
+            if isinstance(parsed_config, dict):
+                tokenizer_config = parsed_config
+
+    if oversized_config:
+        versioned_tokenizer_files = [file for file in tokenizer_path.glob("tokenizer.*.json") if file.is_file()]
+        files = [
+            root_tokenizer_file,
+            tokenizer_config_path,
+            tokenizer_path / "special_tokens_map.json",
+            tokenizer_path / "added_tokens.json",
+            tokenizer_path / "chat_template.jinja",
+        ]
+        if versioned_tokenizer_files:
+            files.append(max(versioned_tokenizer_files, key=lambda file: file.stat().st_size))
+        additional_templates = tokenizer_path / "additional_chat_templates"
+        if additional_templates.is_dir():
+            files.extend(file for file in additional_templates.glob("*.jinja") if file.is_file())
+        size = sum(file.stat().st_size for file in dict.fromkeys(files) if file.is_file())
+        # shortcut: an oversized config cannot be resolved safely before admission; this standard sibling-layout
+        # estimate includes the largest versioned file, while arbitrary configured paths remain unresolved.
+        return size
+
+    tokenizer_filename = "tokenizer.json"
+    fast_tokenizer_files = tokenizer_config.get("fast_tokenizer_files")
+    if isinstance(fast_tokenizer_files, list) and all(isinstance(file, str) for file in fast_tokenizer_files):
+        from transformers.tokenization_utils_base import get_fast_tokenizer_file
+
+        tokenizer_filename = get_fast_tokenizer_file(fast_tokenizer_files)
+    tokenizer_file = tokenizer_path / tokenizer_filename
+    if not tokenizer_file.is_file():
+        return None
+
+    files = [root_tokenizer_file, tokenizer_file, tokenizer_config_path, tokenizer_path / "chat_template.jinja"]
+    if "added_tokens_decoder" not in tokenizer_config:
+        files.extend([tokenizer_path / "special_tokens_map.json", tokenizer_path / "added_tokens.json"])
+    size = sum(file.stat().st_size for file in dict.fromkeys(files) if file.is_file())
+    additional_templates = tokenizer_path / "additional_chat_templates"
+    if additional_templates.is_dir():
+        size += sum(file.stat().st_size for file in additional_templates.glob("*.jinja") if file.is_file())
+    # shortcut: this mirrors current Wan files; conditional config.json reads remain outside this estimator, while
+    # versioned fast_tokenizer_files are resolved above.
+    return size
+
+
+def _wan_t5_tokenizer_size_at(tokenizer_path: Path, *, cold: bool) -> int:
+    """Size a Wan tokenizer's files and cold construction."""
+    tokenizer_json_gz = tokenizer_path / "tokenizer.json.gz"
+    spiece_model = tokenizer_path / "spiece.model"
+    tokenizer_json_size = _wan_t5_tokenizer_json_size(tokenizer_path)
+    if tokenizer_json_size is not None:
+        size = tokenizer_json_size
+        if cold:
+            size += TOKENIZER_RUNTIME_OVERHEAD_BYTES
+    elif spiece_model.is_file():
+        size = calc_tokenizer_size_by_fs(tokenizer_path)
+        if tokenizer_json_gz.is_file():
+            size -= tokenizer_json_gz.stat().st_size
+        if cold:
+            # SentencePiece materializes both the protobuf and a Rust Unigram graph.
+            size += TOKENIZER_RUNTIME_OVERHEAD_BYTES
+    else:
+        size = calc_tokenizer_size_by_fs(tokenizer_path, include_runtime_overhead=cold)
+    return size
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.Wan, type=ModelType.Main, format=ModelFormat.Diffusers)
@@ -94,6 +206,20 @@ class WanDiffusersModel(GenericDiffusersLoader):
     """
 
     _fixed_dtype = torch.bfloat16
+
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        if submodel_type is SubModelType.Tokenizer:
+            return _wan_t5_tokenizer_size_at(model_path / SubModelType.Tokenizer.value, cold=False)
+        return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if submodel_type is SubModelType.Tokenizer:
+            return _wan_t5_tokenizer_size_at(model_path / SubModelType.Tokenizer.value, cold=True)
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -124,29 +250,18 @@ class WanDiffusersModel(GenericDiffusersLoader):
         variant = repo_variant.value if repo_variant else None
         model_path = model_path / submodel_type.value
 
-        def _load_with_variant_fallback(dtype_kwarg: dict[str, torch.dtype]) -> AnyModel:
-            # Some Wan repos ship without a fp16 variant suffix on every submodel.
-            # If the requested variant isn't on disk, fall back to the default weights.
-            try:
-                return load_class.from_pretrained(
-                    model_path,
-                    **dtype_kwarg,
-                    variant=variant,
-                    local_files_only=True,
-                )
-            except OSError as e:
-                if variant and "no file named" in str(e):
-                    return load_class.from_pretrained(model_path, **dtype_kwarg, local_files_only=True)
-                raise
-
         # bfloat16 across the board: matches Diffusers WanPipeline reference and
         # avoids the fp16 instability seen in the Wan VAE.
         dtype = self._decision(config, submodel_type).dtype
         try:
-            result: AnyModel = _load_with_variant_fallback({"dtype": dtype})
+            result: AnyModel = self._load_pretrained_variant(
+                load_class, model_path, variant, dtype=dtype, local_files_only=True
+            )
         except TypeError:
             # Older diffusers releases use torch_dtype instead of dtype.
-            result = _load_with_variant_fallback({"torch_dtype": dtype})
+            result = self._load_pretrained_variant(
+                load_class, model_path, variant, torch_dtype=dtype, local_files_only=True
+            )
         _copy_tensors_left_on_the_mapping(result, dtype)
 
         # This override exists to force bfloat16, and in doing so it replaced the parent's whole
@@ -448,42 +563,55 @@ class WanGGUFCheckpointModel(ModelLoader):
         return model
 
 
-def _planned_fp8_layers(
-    layer_keys: Mapping[str, list[str]], side_channel: Mapping[str, torch.Tensor]
-) -> dict[str, Fp8ScaledLayer]:
-    """The scaled layers as the header describes them, for a reservation made before any scale is read.
+def _converted_read_bytes(
+    sd: Mapping[str, torch.Tensor],
+    layer_keys: Mapping[str, list[str]],
+    side_channel: Mapping[str, torch.Tensor],
+    hints: Mapping[str, Mapping[str, Any]],
+    dtype: torch.dtype,
+    *,
+    keep_fp8: bool,
+    model: torch.nn.Module,
+    skip_patterns: Iterable[str],
+) -> tuple[int, int]:
+    """Cache target and host peak of `_read_converted`, in its actual pread order.
 
-    Each scale is a float32 ``meta`` tensor in its stored layout, which is all `reserve_for_load` reads of a layer: the
-    layout decides whether the split keeps it fp8 (`is_matmul_usable_scale` answers the same for the stored and the
-    normalized shape), and float32 is the width `extract_fp8_scaled_layers` gives every scale, a decoded MXFP8 grid
-    included. A one-element input scale is counted even where the extraction drops it as an uncalibrated placeholder:
-    four bytes over rather than under.
+    Each owned source survives until its fold or cast has produced a replacement. Only completed
+    outputs remain live across reads. A kept scale is counted at its normalized float32 width.
     """
-    planned: dict[str, Fp8ScaledLayer] = {}
-    for path, (scale_key, *input_keys) in layer_keys.items():
-        inputs = [side_channel[key] for key in input_keys if side_channel[key].numel() == 1]
-        planned[path] = Fp8ScaledLayer(
-            weight_scale=side_channel[scale_key].to(torch.float32),
-            input_scale=inputs[0].to(torch.float32).reshape(()) if inputs else None,
-        )
-    return planned
-
-
-def _fold_in_flight_bytes(sd: Mapping[str, torch.Tensor], folded_scales: Mapping[str, torch.Tensor]) -> int:
-    """The most a fold holds at once beyond the state dict a reservation sizes, from the header's ``meta`` tensors.
-
-    The layers fold one at a time, each as it is read, so this is the largest single layer's: its scale at the float32
-    width the fold multiplies by (a decoded MXFP8 grid included), and the fold's own transient. The stored weight in
-    flight is not counted, as for any tensor the read casts. Neither is the MXFP8 decode, which holds a few copies of
-    the grid before the fold and stays below the fold's transient for any layer under about 400M weights.
-    """
-    return max(
-        (
-            scale.numel() * torch.float32.itemsize + fold_transient_bytes(sd[f"{path}.weight"], scale)
-            for path, scale in folded_scales.items()
-        ),
-        default=0,
-    )
+    held = peak = largest_fold = 0
+    for key, tensor in sd.items():
+        path = key.removesuffix(".weight")
+        scale_keys = layer_keys.get(path) if key.endswith(".weight") else None
+        if scale_keys:
+            weight_scale = side_channel[scale_keys[0]]
+            scales = {name: side_channel[name] for name in scale_keys}
+            stored_scales = sum(t.nbytes for t in scales.values())
+            scale_decode = fp8_scale_extraction_host_bytes({key: tensor, **scales}, {path: hints.get(path, {})})
+            peak = max(peak, held + tensor.nbytes + stored_scales + scale_decode)
+            if keep_fp8 and survives_split_and_cast(key, tensor, model, skip_patterns, Fp8ScaledLayer(weight_scale)):
+                # Extraction normalizes the weight scale and one eligible input scalar to float32. The last
+                # input-scale spelling wins when both are present. A scalar placeholder may be dropped after reading.
+                scale_elements = weight_scale.numel()
+                if len(scale_keys) > 1 and side_channel[scale_keys[-1]].numel() == 1:
+                    scale_elements += 1
+                held += tensor.nbytes + scale_elements * torch.float32.itemsize
+                peak = max(peak, held + stored_scales)
+            else:
+                scratch = weight_scale.numel() * torch.float32.itemsize + fold_transient_bytes(tensor, weight_scale)
+                largest_fold = max(largest_fold, scratch)
+                held += tensor.numel() * dtype.itemsize
+                peak = max(peak, held + tensor.nbytes + scratch)
+        elif (
+            tensor.dtype != dtype
+            and is_castable_float(tensor)
+            and not (keep_fp8 and can_stay_quantized(key, tensor, model, skip_patterns))
+        ):
+            held += tensor.numel() * dtype.itemsize
+            peak = max(peak, held + tensor.nbytes)
+        else:
+            held += tensor.nbytes
+    return held + largest_fold, max(held, peak)
 
 
 def _read_converted(
@@ -558,6 +686,16 @@ class WanCheckpointModel(ModelLoader):
 
     _fp8_checkpoint_submodels = frozenset({SubModelType.Transformer})
     _bfloat16_safe = True
+
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        if submodel_type is SubModelType.Transformer:
+            header = read_safetensors_header(model_path)
+            selected = CheckpointPrefix.detect(header).strip(header)
+            selected = {key: entry for key, entry in selected.items() if not _is_benign_extra_key(key)}
+            return safetensors_payload_bytes(model_path, selected)
+        return super().get_size_fs(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -704,37 +842,17 @@ class WanCheckpointModel(ModelLoader):
                     ]
                     for path, scale_key in weight_scales.items()
                 }
-                # Which layers stay fp8, decided as the split will decide it.
-                planned = _planned_fp8_layers({p: layer_keys[p] for p in fp8_scaled}, side_channel) if keep_fp8 else {}
-                kept = {
-                    path: layer
-                    for path, layer in planned.items()
-                    if survives_split_and_cast(f"{path}.weight", sd[f"{path}.weight"], model, skip_patterns, layer)
-                }
-                folded = [path for path in weight_scales if path not in kept]
-                # One reservation, before the first read: kept layers at their stored width with their float32 scales,
-                # which stay resident, everything else at the compute dtype, and the largest fold in flight. Folded
-                # weights are planned at the compute dtype they end at, so only the kept layers' scales are charged in
-                # full: a folded layer's scale lives only through its own fold.
-                in_flight = _fold_in_flight_bytes(sd, {path: side_channel[weight_scales[path]] for path in folded})
-                planned_sd = {
-                    **sd,
-                    **{
-                        f"{path}.weight": torch.empty(sd[f"{path}.weight"].shape, dtype=model_dtype, device="meta")
-                        for path in folded
-                    },
-                }
-                reserve_for_load(
-                    lambda planned_bytes: self._ram_cache.make_room(planned_bytes + in_flight),
-                    planned_sd,
+                cache_bytes, host_bytes = _converted_read_bytes(
+                    sd,
+                    layer_keys,
+                    side_channel,
+                    hints,
                     model_dtype,
                     keep_fp8=keep_fp8,
                     model=model,
-                    fp8_layers=kept,
-                    nvfp4_payloads={},
                     skip_patterns=skip_patterns,
                 )
-                del planned_sd
+                require_ram_headroom(self._ram_cache.make_room(cache_bytes, host_bytes_needed=host_bytes), host_bytes)
                 fp8_layers = _read_converted(
                     sd,
                     read,
@@ -796,6 +914,20 @@ class WanT5EncoderLoader(ModelLoader):
        is loaded from the same folder.
     """
 
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        if submodel_type is SubModelType.Tokenizer:
+            return _wan_t5_tokenizer_size_at(_wan_t5_tokenizer_path(model_path), cold=False)
+        return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if submodel_type is SubModelType.Tokenizer:
+            return _wan_t5_tokenizer_size_at(_wan_t5_tokenizer_path(model_path), cold=True)
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+
     def _load_model(
         self,
         config: AnyModelConfig,
@@ -805,8 +937,7 @@ class WanT5EncoderLoader(ModelLoader):
             raise ValueError("A submodel type (Tokenizer or TextEncoder) must be provided.")
 
         root = Path(config.path)
-        nested_text_encoder = root / "text_encoder"
-        nested_tokenizer = root / "tokenizer"
+        nested_text_encoder = root / SubModelType.TextEncoder.value
 
         if submodel_type == SubModelType.TextEncoder:
             from transformers import UMT5EncoderModel
@@ -820,14 +951,7 @@ class WanT5EncoderLoader(ModelLoader):
         if submodel_type == SubModelType.Tokenizer:
             from invokeai.backend.wan.tokenizer import load_wan_tokenizer
 
-            # Prefer a sibling tokenizer/ directory; fall back to the encoder dir
-            # itself, which is normal for "flat" downloads.
-            target = (
-                nested_tokenizer
-                if nested_tokenizer.exists()
-                else (nested_text_encoder if nested_text_encoder.exists() else root)
-            )
-            return load_wan_tokenizer(target)
+            return load_wan_tokenizer(_wan_t5_tokenizer_path(root))
 
         raise ValueError(
             f"Unsupported submodel type for WanT5Encoder: {submodel_type.value if submodel_type else 'None'}"
@@ -880,6 +1004,13 @@ class WanT5EncoderGGUFLoader(ModelLoader):
         if submodel_type is SubModelType.Tokenizer:
             return 0
         return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if submodel_type is SubModelType.Tokenizer:
+            return _WAN_T5_GGUF_TOKENIZER_HOST_BYTES
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     def _load_model(
         self,

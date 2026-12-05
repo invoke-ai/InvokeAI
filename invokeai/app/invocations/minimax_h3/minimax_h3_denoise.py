@@ -688,6 +688,7 @@ class MiniMaxH3DenoiseInvocation(BaseInvocation, WithMetadata):
                 spec.include_final_layer,
             ),
             MiniMaxH3AdaLNOverlay.load_model,
+            estimate_host_bytes=MiniMaxH3AdaLNOverlay.estimate_host_bytes,
         )
         overlay = overlay_info.model
         if not isinstance(overlay, MiniMaxH3AdaLNOverlay):

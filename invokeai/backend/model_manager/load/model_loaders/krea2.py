@@ -1,7 +1,6 @@
 """Class for Krea-2 model loading in InvokeAI."""
 
 from abc import abstractmethod
-from collections.abc import Callable
 from logging import Logger
 from pathlib import Path
 from typing import Any, Generic, Optional, TypeVar
@@ -29,6 +28,7 @@ from invokeai.backend.model_manager.load.load_default import (
 )
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
+from invokeai.backend.model_manager.load.model_util import calc_tokenizer_size_by_fs
 from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
 from invokeai.backend.model_manager.qwen3_vl_labels import variant_label
 from invokeai.backend.model_manager.taxonomy import (
@@ -60,6 +60,7 @@ from invokeai.backend.quantization.fp8_scaled import (
     read_safetensors_metadata,
     reattach_layer_sidechannel,
     reject_undecoded_mx_scale,
+    safetensors_backend,
     strip_layer_path_prefix,
 )
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
@@ -85,6 +86,7 @@ from invokeai.backend.qwen3_vl.qwen3_vl_assets import (
 )
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
+from invokeai.backend.util.ram import HostMemoryReserver
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
 
 logger = InvokeAILogger.get_logger(__name__)
@@ -405,7 +407,7 @@ def _load_qwen3vl_visual_tower(
     vision_config: Any,
     dtype: torch.dtype,
     *,
-    reserve: Callable[[int], None],
+    reserve: HostMemoryReserver,
 ) -> torch.nn.Module:
     """Build a Qwen3-VL vision tower from the ``visual.*`` tensors of `files`, reading nothing else.
 
@@ -421,7 +423,8 @@ def _load_qwen3vl_visual_tower(
     from transformers.models.qwen3_vl.modeling_qwen3_vl import Qwen3VLVisionModel
 
     what = "Qwen3-VL vision tower"
-    sd: dict[str, Any] = dict(read_qwen3vl_visual_tower_tensors(files))
+    mapped_storage_ids: set[int] = set()
+    sd: dict[str, Any] = dict(read_qwen3vl_visual_tower_tensors(files, mapped_storage_ids))
     if not sd:
         raise RuntimeError(
             f"{', '.join(str(f) for f in files) or 'This encoder'} carries no Qwen3-VL vision tower weights, so it "
@@ -451,6 +454,7 @@ def _load_qwen3vl_visual_tower(
         accept_int4=False,
         nvfp4=True,
         scaled_fp8=True,
+        reserve=reserve,
         # No header hints: every scaled layer is folded.
         convert=KeyConversion(
             state_dict=_remap_qwen3vl_tower_keys, layers=lambda _entries: {}, payloads=_remap_qwen3vl_tower_keys
@@ -469,6 +473,7 @@ def _load_qwen3vl_visual_tower(
         dtype,
         keep_fp8=False,
         reserve=reserve,
+        source_tensors_mapped=mapped_storage_ids,
         load=load,
         logger=logger,
         skip_patterns=_model_declared_skip_patterns(tower),
@@ -497,9 +502,14 @@ class Krea2DiffusersModel(GenericDiffusersLoader):
     ) -> int:
         if submodel_type is SubModelType.VisionEncoder:
             return qwen3vl_visual_tower_nbytes(qwen3vl_visual_tower_files(model_path / SubModelType.TextEncoder.value))
-        if submodel_type is SubModelType.Processor:
-            return 0
+        if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
+            return calc_tokenizer_size_by_fs(model_path / SubModelType.Tokenizer.value)
         return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(self, config, model_path, submodel_type=None) -> int | None:
+        if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
+            return calc_tokenizer_size_by_fs(model_path / SubModelType.Tokenizer.value, include_runtime_overhead=True)
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -553,19 +563,7 @@ class Krea2DiffusersModel(GenericDiffusersLoader):
             te_config = _normalize_qwen3vl_rope_config(AutoConfig.from_pretrained(model_path, local_files_only=True))
             extra_kwargs["config"] = te_config
 
-        try:
-            result: AnyModel = load_class.from_pretrained(
-                model_path,
-                torch_dtype=dtype,
-                variant=variant,
-                **extra_kwargs,
-            )
-        except OSError as e:
-            if variant and "no file named" in str(e):
-                # try without the variant, just in case the user's preferences changed
-                result = load_class.from_pretrained(model_path, torch_dtype=dtype, **extra_kwargs)
-            else:
-                raise e
+        result = self._load_pretrained_variant(load_class, model_path, variant, torch_dtype=dtype, **extra_kwargs)
 
         if submodel_type is SubModelType.TextEncoder:
             # The bundled encoder is the same Qwen3-VL as the standalone one, and this is the path a
@@ -620,6 +618,7 @@ class Krea2CheckpointModel(ModelLoader):
         if not isinstance(config, Main_Checkpoint_Krea2_Config):
             raise TypeError(f"Expected Main_Checkpoint_Krea2_Config, got {type(config).__name__}.")
         model_path = Path(config.path)
+        source_tensors_mapped = safetensors_backend(model_path) == "mmap"
 
         keep_fp8, model_dtype = self._storage_format(config, SubModelType.Transformer)
 
@@ -646,6 +645,7 @@ class Krea2CheckpointModel(ModelLoader):
             nvfp4=True,
             scaled_fp8=True,
             convert=_native_conversion(self._logger) if _is_native_krea2_format(sd) else None,
+            reserve=self._ram_cache.make_room,
         )
 
         with accelerate.init_empty_weights():
@@ -672,6 +672,7 @@ class Krea2CheckpointModel(ModelLoader):
             model_dtype,
             keep_fp8=keep_fp8,
             reserve=self._ram_cache.make_room,
+            source_tensors_mapped=source_tensors_mapped,
             load=load,
             logger=self._logger,
             # Krea-2 declares `time_embed` and the `norm*` modules; `time_embed.linear_1/linear_2` are ordinary
@@ -844,9 +845,14 @@ class Qwen3VLEncoderLoader(ModelLoader):
     ) -> int:
         if submodel_type is SubModelType.VisionEncoder:
             return qwen3vl_visual_tower_nbytes(qwen3vl_visual_tower_files(self._component_paths(model_path)[0]))
-        if submodel_type is SubModelType.Processor:
-            return 0
+        if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
+            return calc_tokenizer_size_by_fs(self._component_paths(model_path)[1])
         return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(self, config, model_path, submodel_type=None) -> int | None:
+        if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
+            return calc_tokenizer_size_by_fs(self._component_paths(model_path)[1], include_runtime_overhead=True)
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -976,11 +982,24 @@ class _Qwen3VLEncoderSingleFileLoader(ModelLoader, Generic[_Qwen3VLSingleFileCon
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:
-        if submodel_type is SubModelType.Processor:
-            return 0
+        if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
+            from invokeai.backend.qwen3_vl.qwen3_vl_assets import _TOKENIZER_DIR
+
+            if load_bundled_qwen3_vl_tokenizer.cache_info().currsize:
+                return 0
+            return calc_tokenizer_size_by_fs(_TOKENIZER_DIR)
         if submodel_type is SubModelType.VisionEncoder:
             return self._vision_encoder_nbytes(model_path)
         return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(self, config, model_path, submodel_type=None) -> int | None:
+        if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
+            from invokeai.backend.qwen3_vl.qwen3_vl_assets import _TOKENIZER_DIR
+
+            if load_bundled_qwen3_vl_tokenizer.cache_info().currsize:
+                return 0
+            return calc_tokenizer_size_by_fs(_TOKENIZER_DIR, include_runtime_overhead=True)
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     @abstractmethod
     def _load_text_encoder(self, config: _Qwen3VLSingleFileConfig) -> AnyModel:
@@ -1041,6 +1060,7 @@ class Qwen3VLEncoderCheckpointLoader(_Qwen3VLEncoderSingleFileLoader[Qwen3VLEnco
         from transformers import Qwen3VLModel
 
         model_path = Path(config.path)
+        source_tensors_mapped = safetensors_backend(model_path) == "mmap"
         decision = self._decision(config, SubModelType.TextEncoder)
         model_dtype = decision.dtype
 
@@ -1064,6 +1084,7 @@ class Qwen3VLEncoderCheckpointLoader(_Qwen3VLEncoderSingleFileLoader[Qwen3VLEnco
                 layers=lambda entries: {qwen3vl_target_key(path): entry for path, entry in entries.items()},
                 payloads=_remap_qwen3vl_singlefile_keys,
             ),
+            reserve=self._ram_cache.make_room,
         )
 
         if checkpoint.int8_layers:
@@ -1104,6 +1125,7 @@ class Qwen3VLEncoderCheckpointLoader(_Qwen3VLEncoderSingleFileLoader[Qwen3VLEnco
             model_dtype,
             keep_fp8=keep_fp8,
             reserve=self._ram_cache.make_room,
+            source_tensors_mapped=source_tensors_mapped,
             load=load,
             logger=self._logger,
             # `Qwen3VLModel` declares none today; read rather than assumed. They are independent of

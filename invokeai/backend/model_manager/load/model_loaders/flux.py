@@ -82,7 +82,8 @@ from invokeai.backend.model_manager.load.model_loaders.flux2_state_dict_utils im
     convert_flux2_vae_bfl_to_diffusers,
 )
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
-from invokeai.backend.model_manager.model_on_disk import read_safetensors_header
+from invokeai.backend.model_manager.load.model_util import calc_tokenizer_size_by_fs
+from invokeai.backend.model_manager.model_on_disk import read_safetensors_header, safetensors_payload_bytes
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
     BaseModelType,
@@ -104,10 +105,12 @@ from invokeai.backend.quantization.bnb_import import bnb_unavailable_message, re
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
     full_precision_hints_respected,
+    is_scale_metadata_key,
     load_safetensors_checkpoint,
     parse_quantization_metadata,
     read_safetensors_metadata,
     reject_quantized_side_channel,
+    safetensors_backend,
     strip_layer_path_prefix,
 )
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader
@@ -128,6 +131,7 @@ from invokeai.backend.t5.t5_encoder import (
     make_t5_feed_forward_safe,
     t5_dtype_for_device,
 )
+from invokeai.backend.t5.t5_tokenizer import _TOKENIZER_DIR as _T5_TOKENIZER_DIR
 from invokeai.backend.util.logging import InvokeAILogger
 from invokeai.backend.util.silence_warnings import SilenceWarnings
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras
@@ -421,7 +425,9 @@ class CLIPSingleFileLoader(ModelLoader):
         )
 
     def _load_text_encoder(self, config: CLIPEmbed_Checkpoint_Config_Base) -> AnyModel:
-        sd = load_safetensors_checkpoint(Path(config.path))
+        model_path = Path(config.path)
+        source_tensors_mapped = safetensors_backend(model_path) == "mmap"
+        sd = load_safetensors_checkpoint(model_path)
         text_config = clip_text_config(config.variant)
         model: CLIPTextModel | CLIPTextModelWithProjection
         with accelerate.init_empty_weights():
@@ -456,6 +462,7 @@ class CLIPSingleFileLoader(ModelLoader):
             ),
             logger=logger,
             skip_patterns=(),
+            source_tensors_mapped=source_tensors_mapped,
         )
         return model
 
@@ -463,6 +470,13 @@ class CLIPSingleFileLoader(ModelLoader):
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.T5Encoder, format=ModelFormat.BnbQuantizedLlmInt8b)
 class BnbQuantizedLlmInt8bCheckpointModel(ModelLoader):
     """Class to load main models."""
+
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
+            return _local_t5_tokenizer_size(model_path)
+        return super().get_size_fs(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -535,6 +549,14 @@ class _T5DtypeByDevice(ModelLoader):
         return ""
 
 
+def _bundled_t5_tokenizer_size() -> int:
+    return calc_tokenizer_size_by_fs(_T5_TOKENIZER_DIR)
+
+
+def _local_t5_tokenizer_size(path: Path) -> int:
+    return calc_tokenizer_size_by_fs(path, "tokenizer_2")
+
+
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.T5Encoder, format=ModelFormat.T5Encoder)
 class T5EncoderCheckpointModel(_T5DtypeByDevice):
     """Load a T5 encoder from a Diffusers folder, in float32 on the CPU and `choose_bfloat16_safe_dtype`'s dtype
@@ -543,6 +565,8 @@ class T5EncoderCheckpointModel(_T5DtypeByDevice):
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:
+        if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
+            return _local_t5_tokenizer_size(model_path)
         if submodel_type in (SubModelType.TextEncoder2, SubModelType.TextEncoder3):
             # The cache makes room for this size before the build, so it is sized at the dtype the encoder is built in
             # (`_t5_dtype`), whatever the folder stores: a bf16 folder built in float32 on the CPU is twice its size on
@@ -591,6 +615,14 @@ class T5EncoderCheckpointModel(_T5DtypeByDevice):
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.T5Encoder, format=ModelFormat.SDNQQuantized)
 class T5EncoderSDNQLoader(ModelLoader):
     """Class to load SDNQ-quantized T5 Encoder models."""
+
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
+            tokenizer_dir = T5Encoder_SDNQ_Config.resolve_tokenizer_dir(model_path)
+            return calc_tokenizer_size_by_fs(tokenizer_dir) if tokenizer_dir is not None else 0
+        return super().get_size_fs(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -650,6 +682,14 @@ class T5EncoderGGUFModel(_T5DtypeByDevice):
     elsewhere. Embedding weights (token embeddings and the relative attention bias) are dequantized eagerly, in
     that dtype, since embedding lookups can't operate on quantized tensors.
     """
+
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        # GGUF files use the vendored tokenizer, so size the assets that the tokenizer actually reads.
+        if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
+            return _bundled_t5_tokenizer_size()
+        return super().get_size_fs(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -760,7 +800,7 @@ class T5EncoderSingleFileLoader(ModelLoader):
         # The tokenizer is bundled, not read from the file: sizing it as the file would make room for the
         # whole encoder and evict models to load a few hundred kilobytes.
         if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
-            return 0
+            return _bundled_t5_tokenizer_size()
         return super().get_size_fs(config, model_path, submodel_type)
 
     _fp8_checkpoint_submodels = frozenset({SubModelType.TextEncoder2, SubModelType.TextEncoder3})
@@ -801,6 +841,7 @@ class T5EncoderSingleFileLoader(ModelLoader):
 
     def _load_text_encoder(self, config: T5Encoder_Checkpoint_Config, submodel_type: SubModelType) -> T5EncoderModel:
         model_path = Path(config.path)
+        source_tensors_mapped = safetensors_backend(model_path) == "mmap"
         keep_fp8, model_dtype = self._storage_format(config, submodel_type)
 
         # The duplicate embedding is never read when `shared` is there to keep.
@@ -823,6 +864,7 @@ class T5EncoderSingleFileLoader(ModelLoader):
             accept_int4=False,
             nvfp4=False,
             scaled_fp8=True,
+            reserve=self._ram_cache.make_room,
         )
 
         with accelerate.init_empty_weights():
@@ -849,6 +891,7 @@ class T5EncoderSingleFileLoader(ModelLoader):
             logger=self._logger,
             # Not the model's own `_keep_in_fp32_modules` (`wo`): this loader never read them.
             skip_patterns=(),
+            source_tensors_mapped=source_tensors_mapped,
         ).fp8_kept
         if kept:
             # Storage only: the fp8 matmul quantizes activations too, and T5's feed-forward outliers make that
@@ -896,6 +939,36 @@ class FluxCheckpointModel(ModelLoader):
 
     _fixed_dtype = torch.bfloat16
 
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        if submodel_type is SubModelType.Transformer and model_path.is_file() and model_path.suffix == ".safetensors":
+            header = read_safetensors_header(model_path)
+            if _FLUX_BUNDLE_MARKER_KEY in header:
+                return safetensors_payload_bytes(model_path, _transformer_of_flux_bundle(header))
+        return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if (
+            submodel_type is not SubModelType.Transformer
+            or not model_path.is_file()
+            or model_path.suffix != ".safetensors"
+        ):
+            return None
+        header = read_safetensors_header(model_path)
+        if _FLUX_BUNDLE_MARKER_KEY not in header:
+            return None
+        selected = _transformer_of_flux_bundle(header)
+        source_bytes = safetensors_payload_bytes(model_path, selected)
+        converted_scale_bytes = sum(
+            math.prod(entry["shape"]) * torch.bfloat16.itemsize
+            for key, entry in selected.items()
+            if key.endswith("scale") and not is_scale_metadata_key(key) and entry.get("dtype") != "BF16"
+        )
+        return source_bytes + converted_scale_bytes
+
     def _load_model(
         self,
         config: AnyModelConfig,
@@ -936,6 +1009,7 @@ class FluxCheckpointModel(ModelLoader):
     ) -> AnyModel:
         assert isinstance(config, Main_Checkpoint_FLUX_Config)
         model_path = Path(config.path)
+        source_tensors_mapped = safetensors_backend(model_path) == "mmap"
 
         with accelerate.init_empty_weights():
             model = Flux(get_flux_transformers_params(config.variant))
@@ -962,6 +1036,7 @@ class FluxCheckpointModel(ModelLoader):
             nvfp4=False,
             scaled_fp8=True,
             consumed_by=model,
+            reserve=self._ram_cache.make_room,
         )
         installed = checkpoint.install(
             model,
@@ -974,6 +1049,7 @@ class FluxCheckpointModel(ModelLoader):
             ),
             logger=self._logger,
             skip_patterns=_model_declared_skip_patterns(model),
+            source_tensors_mapped=source_tensors_mapped,
         )
 
         if installed.int8_marked:
@@ -1116,20 +1192,9 @@ class FluxDiffusersModel(GenericDiffusersLoader):
 
         # We force bfloat16 for FLUX models. This is required for correct inference.
         dtype = self._decision(config, submodel_type).dtype
-        try:
-            result: AnyModel = load_class.from_pretrained(
-                model_path,
-                torch_dtype=dtype,
-                variant=variant,
-                local_files_only=True,
-            )
-        except OSError as e:
-            if variant and "no file named" in str(
-                e
-            ):  # try without the variant, just in case user's preferences changed
-                result = load_class.from_pretrained(model_path, torch_dtype=dtype, local_files_only=True)
-            else:
-                raise e
+        result = self._load_pretrained_variant(
+            load_class, model_path, variant, torch_dtype=dtype, local_files_only=True
+        )
 
         result = self._apply_fp8_layerwise_casting(result, config, submodel_type)
         return result
@@ -1166,26 +1231,9 @@ class Flux2DiffusersModel(GenericDiffusersLoader):
         # from diffusers Flux2Transformer2DModel.
         dtype = self._decision(config, submodel_type).dtype
         with SilenceWarnings():
-            try:
-                result: AnyModel = load_class.from_pretrained(
-                    model_path,
-                    torch_dtype=dtype,
-                    variant=variant,
-                    local_files_only=True,
-                    low_cpu_mem_usage=False,
-                )
-            except OSError as e:
-                if variant and "no file named" in str(
-                    e
-                ):  # try without the variant, just in case user's preferences changed
-                    result = load_class.from_pretrained(
-                        model_path,
-                        torch_dtype=dtype,
-                        local_files_only=True,
-                        low_cpu_mem_usage=False,
-                    )
-                else:
-                    raise e
+            result = self._load_pretrained_variant(
+                load_class, model_path, variant, torch_dtype=dtype, local_files_only=True, low_cpu_mem_usage=False
+            )
 
         # For Klein models without guidance_embeds, zero out the guidance_embedder weights
         # that were randomly initialized by diffusers. This prevents noise from affecting
@@ -1270,6 +1318,7 @@ class Flux2CheckpointModel(ModelLoader):
                 "Model configuration type mismatch."
             )
         model_path = Path(config.path)
+        source_tensors_mapped = safetensors_backend(model_path) == "mmap"
 
         # The transformer may be bundled with independently quantized encoders and a VAE.
         sd = load_safetensors_checkpoint(
@@ -1300,6 +1349,7 @@ class Flux2CheckpointModel(ModelLoader):
             accept_int4=False,
             nvfp4=False,
             scaled_fp8=True,
+            reserve=self._ram_cache.make_room,
             convert=KeyConversion(
                 state_dict=lambda bfl: convert_flux2_bfl_to_diffusers(bfl, module_map=flux2_modules),
                 layers=lambda entries: {
@@ -1392,6 +1442,7 @@ class Flux2CheckpointModel(ModelLoader):
             # The model's own precision-sensitive list is honored -- see the Z-Image loader for why that is a
             # correctness requirement and not just a quality nicety.
             skip_patterns=_model_declared_skip_patterns(model),
+            source_tensors_mapped=source_tensors_mapped,
         )
 
         if installed.int8_marked:

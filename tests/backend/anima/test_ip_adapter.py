@@ -23,6 +23,7 @@ from invokeai.backend.anima.ip_adapter import (
     anima_ip_adapter_lora,
     combine_block_fns,
     encode_image_tokens,
+    estimate_anima_ip_adapter_lora_host_bytes,
     load_anima_ip_adapter_lora,
     siglip_pixel_values,
 )
@@ -391,6 +392,18 @@ def test_the_model_cache_sizes_the_adapter_and_its_lora_as_two_entries(tmp_path)
     assert adapter_bytes == size(lambda key: not key.startswith("lora."))
     # The self-attention LoRA is not applied and so not kept.
     assert lora_bytes == size(lambda key: ".cross_attn." in key)
+
+
+def test_the_lora_host_estimate_counts_only_the_payload_the_loader_reads(tmp_path) -> None:
+    sd = _tiny_checkpoint()
+    sd["ignored.large_tensor"] = torch.empty(256, 256)
+    path = tmp_path / "anima-ip-adapter.safetensors"
+    save_file(sd, path, metadata=metadata)
+
+    selected_bytes = sum(t.numel() * t.element_size() for key, t in sd.items() if ".cross_attn." in key)
+
+    assert estimate_anima_ip_adapter_lora_host_bytes(path) == selected_bytes
+    assert selected_bytes < path.stat().st_size
 
 
 def test_the_reference_image_is_letterboxed_on_black_and_normalized() -> None:

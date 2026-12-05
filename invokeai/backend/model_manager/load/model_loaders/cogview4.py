@@ -42,20 +42,9 @@ class CogView4DiffusersModel(GenericDiffusersLoader):
         # We force bfloat16 for CogView4 models. It produces black images with float16. I haven't tracked down
         # specifically which model(s) is/are responsible.
         dtype = self._decision(config, submodel_type).dtype
-        try:
-            result: AnyModel = load_class.from_pretrained(
-                model_path,
-                torch_dtype=dtype,
-                variant=variant,
-                local_files_only=True,
-            )
-        except OSError as e:
-            if variant and "no file named" in str(
-                e
-            ):  # try without the variant, just in case user's preferences changed
-                result = load_class.from_pretrained(model_path, torch_dtype=dtype, local_files_only=True)
-            else:
-                raise e
+        result = self._load_pretrained_variant(
+            load_class, model_path, variant, torch_dtype=dtype, local_files_only=True
+        )
 
         result = self._apply_fp8_layerwise_casting(result, config, submodel_type)
         return result
