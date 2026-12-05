@@ -38,6 +38,7 @@ const boardItem = (overrides: Partial<InvkBoardItem> = {}): InvkBoardItem => ({
   kind: 'image',
   name: 'a.png',
   starred: false,
+  createdAt: '2026-03-04T05:06:07.123Z',
   ...overrides,
 });
 
@@ -240,11 +241,13 @@ describe('createArchiveMediaMaterializer', () => {
       boardId: 'staging',
       category: 'control',
       contentType: 'image/png',
+      createdAt: '2026-03-04T05:06:07.123Z',
     });
     expect(uploadBoardVideo).toHaveBeenCalledWith(bytes(2), 'clip.mp4', {
       boardId: 'staging',
       category: 'user',
       contentType: 'video/mp4',
+      createdAt: '2026-03-04T05:06:07.123Z',
     });
     expect(result.materialized).toEqual([
       { kind: 'image', name: 'fresh.png', sourceName: 'a.png' },
@@ -446,6 +449,37 @@ describe('restoreArchiveMedia', () => {
       boardId: 'staging',
       category: 'general',
       contentType: 'video/mp4',
+      createdAt: '2026-03-04T05:06:07.123Z',
+    });
+  });
+
+  it('uploads an item of a version 2 file without a creation time, as before', async () => {
+    const archive = await readInvkArchive(
+      await boardArchive({
+        'board.json': JSON.stringify({
+          boards: [inboxBoard([{ category: 'general', kind: 'image', name: 'old.png', starred: false }])],
+          version: 2,
+        }),
+        'images/old.png': new Uint8Array([5]),
+      })
+    );
+    const uploadBoardImage = vi.fn(() => Promise.resolve({ height: 1, imageName: 'board-old.png', width: 1 }));
+
+    await restoreArchiveMedia(
+      archive,
+      {
+        ledger: createRestoredMediaLedger([]),
+        projectDocument: archive.projectDocument,
+        projectId: 'project-new',
+        stagedBoards: stagedOn(archive, 'staging'),
+      },
+      restoreDeps({ uploadBoardImage })
+    );
+
+    expect(uploadBoardImage).toHaveBeenCalledWith(new Uint8Array([5]), 'old.png', {
+      boardId: 'staging',
+      category: 'general',
+      contentType: 'image/png',
     });
   });
 });

@@ -131,7 +131,7 @@ const METADATA_KEYS = ['author', 'contact', 'description', 'name', 'notes', 'tag
 
 /**
  * Reads a persisted version-2 document. Authored content lacking the editor's structure is refused (`null`), never
- * replaced; missing metadata strings are filled in.
+ * replaced; only missing metadata strings are filled in.
  */
 export const readPersistedProjectGraph = (candidate: unknown): ProjectGraphState | null => {
   if (

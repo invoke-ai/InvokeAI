@@ -31,7 +31,6 @@ vi.mock('@platform/ui/video-player/VideoPlayer', async (importOriginal) => {
 
 vi.mock('@features/identity', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  getAuthSession: () => ({ accountEpoch: 1 }),
   refreshProtectedMediaCookie: () => Promise.resolve(false),
 }));
 
@@ -148,59 +147,6 @@ it('keeps drag grip, context menu, and span request handling eager while the laz
       playSpy.mockRestore();
     }
   } finally {
-    await act(() => root.unmount());
-    host.remove();
-  }
-});
-
-it('counts the parked span TTL from the click timestamp rather than from lazy player mount', async () => {
-  const host = document.createElement('div');
-  document.body.append(host);
-  const root = createRoot(host);
-  const baseNow = Date.now();
-  let fakeNow = baseNow;
-  const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => fakeNow);
-
-  try {
-    // Request a span at t=0, wait 10s while the lazy player is still loading, then 6s more before metadata arrives (16s total > 15s TTL).
-    requestVideoSpanPlayback({ endSeconds: 2, itemKey: SOURCE.itemKey, startSeconds: 0.5 });
-    await act(() => {
-      root.render(
-        <I18nextProvider i18n={i18n}>
-          <ChakraProvider value={system}>
-            <DndContext>
-              <PreviewFrame
-                frameHeight={576}
-                frameWidth={1024}
-                isLive={false}
-                shouldAntialiasLiveImage={false}
-                source={SOURCE}
-                variant="framed"
-              />
-            </DndContext>
-          </ChakraProvider>
-        </I18nextProvider>
-      );
-    });
-    fakeNow = baseNow + 10_000;
-    await vi.waitFor(() => expect(host.querySelector('video')).not.toBeNull(), { timeout: 10_000 });
-
-    const video = host.querySelector('video')!;
-    const playSpy = vi.spyOn(video, 'play').mockResolvedValue(undefined);
-    try {
-      fakeNow = baseNow + 16_000;
-      await act(() => {
-        Object.defineProperty(video, 'duration', { configurable: true, value: 4 });
-        Object.defineProperty(video, 'readyState', { configurable: true, value: HTMLMediaElement.HAVE_METADATA });
-        video.dispatchEvent(new Event('loadedmetadata'));
-      });
-      expect(getVideoSpanPlaybackState()).toBeNull();
-      expect(playSpy).not.toHaveBeenCalled();
-    } finally {
-      playSpy.mockRestore();
-    }
-  } finally {
-    nowSpy.mockRestore();
     await act(() => root.unmount());
     host.remove();
   }

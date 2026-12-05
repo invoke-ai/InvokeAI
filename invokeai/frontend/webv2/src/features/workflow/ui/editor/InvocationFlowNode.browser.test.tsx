@@ -1520,7 +1520,7 @@ describe('CurrentImageFlowNode', () => {
     );
   const shownImage = () => host.querySelector<HTMLImageElement>('.react-flow__node img')?.src ?? null;
 
-  it('shows the gallery’s selected image, passes over a selected video, and falls back to the latest image', async () => {
+  it('shows the gallery’s selected image and falls back to the latest image when only an unmatched selection name is set', async () => {
     const project = createGalleryProject({ recentImages: [recent, chosen] });
     await render(project);
     await vi.waitFor(() => expect(shownImage()).toBe(recent.imageUrl));

@@ -2,7 +2,7 @@ import type { QueueProgressImage } from '@features/queue/core/progressImage';
 import type { QueueItemProgressTarget } from '@features/queue/core/types';
 
 import { registerAccountOwnedResource } from '@platform/state/accountLifecycle';
-import { createExternalStore, createKeyedTransientStore } from '@platform/state/externalStore';
+import { createKeyedTransientStore } from '@platform/state/externalStore';
 
 /**
  * Hold a finished slot's last frame as a bounded swap frame until its image decodes. Retain frames across disconnects
@@ -19,17 +19,12 @@ interface SlotProgressSnapshot {
   percentage: number | null;
 }
 
-export type LatestProgressImageSnapshot = ProgressImageSnapshot & { target?: ProgressImageTarget };
-
 /** Held frames are latent-grid JPEG data URLs, a few KB each. */
 const HELD_FRAME_LIMIT = 8;
 
 /** Allow time for slow fetch/decode without replaying held frames on later visits. */
 export const SWAP_FRAME_TTL_MS = 10_000;
 
-const latestSnapshotStore = createExternalStore<{ latestSnapshot: LatestProgressImageSnapshot | null }>({
-  latestSnapshot: null,
-});
 /**
  * A swap frame is bound to the image names its backend item delivered once routing lands (`bindSwapImages`); until
  * then, and for any other image of the same batch, it must not be painted — item 3's denoise frame over item 1.
@@ -41,16 +36,10 @@ interface SwapFrame {
 
 const snapshotsByTarget = createKeyedTransientStore<string, ProgressImageSnapshot>();
 const progressByTarget = createKeyedTransientStore<string, SlotProgressSnapshot>();
-/** Insertion order is recency: `set` re-inserts, so the last entry is the most recently updated slot. */
-const targetsByKey = new Map<string, ProgressImageTarget>();
 const swapFrames = createKeyedTransientStore<string, SwapFrame>();
 const swapExpiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 const getTargetKey = ({ itemIndex, queueItemId }: ProgressImageTarget): string => `${queueItemId}:${itemIndex}`;
-
-const isLatestTarget = (target: ProgressImageTarget): boolean =>
-  latestSnapshotStore.getSnapshot().latestSnapshot?.target?.queueItemId === target.queueItemId &&
-  latestSnapshotStore.getSnapshot().latestSnapshot?.target?.itemIndex === target.itemIndex;
 
 /** Drop the oldest held entries past the cap. Insertion order is age: `hold` re-inserts. */
 const evictOldest = <Value>(
@@ -92,10 +81,8 @@ const holdSwap = (queueItemId: string, image: ProgressImageSnapshot): void => {
 export const progressImageStore = {
   clear(target?: ProgressImageTarget): void {
     if (!target) {
-      latestSnapshotStore.patchSnapshot({ latestSnapshot: null });
       snapshotsByTarget.clear();
       progressByTarget.clear();
-      targetsByKey.clear();
 
       for (const timer of swapExpiryTimers.values()) {
         clearTimeout(timer);
@@ -108,16 +95,9 @@ export const progressImageStore = {
     }
 
     const targetKey = getTargetKey(target);
-    const didClearLatest = isLatestTarget(target);
 
     snapshotsByTarget.delete(targetKey);
     progressByTarget.delete(targetKey);
-    targetsByKey.delete(targetKey);
-
-    if (didClearLatest) {
-      // Fall back to another live slot's frame when one clears; concurrent long-running sessions must not go blank.
-      latestSnapshotStore.patchSnapshot({ latestSnapshot: getMostRecentSnapshot() });
-    }
   },
   /** Routing landed: these are the images the held swap frame may be painted over. */
   bindSwapImages(queueItemId: string, imageNames: readonly string[]): void {
@@ -153,30 +133,10 @@ export const progressImageStore = {
       progressByTarget.set(key, progress);
     }
   },
-  set(image: ProgressImageSnapshot, target?: ProgressImageTarget): void {
-    latestSnapshotStore.patchSnapshot({ latestSnapshot: target ? { ...image, target } : image });
-
-    if (target) {
-      const targetKey = getTargetKey(target);
-
-      snapshotsByTarget.set(targetKey, image);
-      targetsByKey.delete(targetKey);
-      targetsByKey.set(targetKey, target);
-    }
+  set(image: ProgressImageSnapshot, target: ProgressImageTarget): void {
+    snapshotsByTarget.set(getTargetKey(target), image);
   },
 };
-
-function getMostRecentSnapshot(): LatestProgressImageSnapshot | null {
-  for (const [targetKey, target] of [...targetsByKey.entries()].reverse()) {
-    const image = snapshotsByTarget.get(targetKey);
-
-    if (image) {
-      return { ...image, target };
-    }
-  }
-
-  return null;
-}
 
 registerAccountOwnedResource({
   clear: () => progressImageStore.clear(),
@@ -190,17 +150,11 @@ export const consumeQueueItemSwapProgressImage = (queueItemId: string): void => 
   dropSwap(queueItemId);
 };
 
-export const getLatestProgressImage = (): LatestProgressImageSnapshot | null =>
-  latestSnapshotStore.getSnapshot().latestSnapshot;
-
 const selectSwapProgressImage = (entry: SwapFrame | undefined, imageName: string): ProgressImageSnapshot | null =>
   entry?.imageNames?.includes(imageName) ? entry.image : null;
 
 export const getQueueItemSwapProgressImage = (queueItemId: string, imageName: string): ProgressImageSnapshot | null =>
   selectSwapProgressImage(swapFrames.get(queueItemId), imageName);
-
-export const useProgressImage = (): LatestProgressImageSnapshot | null =>
-  latestSnapshotStore.useSelector((snapshot) => snapshot.latestSnapshot);
 
 export const useQueueItemProgressImage = (queueItemId: string, itemIndex: number): ProgressImageSnapshot | null =>
   snapshotsByTarget.useValue(getTargetKey({ itemIndex, queueItemId })) ?? null;

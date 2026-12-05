@@ -320,7 +320,7 @@ describe('executeInvkExport', () => {
   });
 });
 
-/** board.json carries generated media absent from document references in the v2 archive. */
+/** board.json carries generated media absent from document references, and when each item was created. */
 describe('board membership', () => {
   const bytesFor = (name: string) => new Uint8Array([...name].map((character) => character.codePointAt(0)!));
   const boardItem = (name: string, overrides: Record<string, unknown> = {}) => ({
@@ -328,6 +328,7 @@ describe('board membership', () => {
     kind: 'image' as const,
     name,
     starred: false,
+    createdAt: '2026-03-04T05:06:07.123Z',
     ...overrides,
   });
 
@@ -365,7 +366,15 @@ describe('board membership', () => {
         {
           archived: false,
           isInbox: true,
-          items: [{ category: 'user', kind: 'image', name: 'unreferenced.png', starred: true }],
+          items: [
+            {
+              category: 'user',
+              createdAt: '2026-03-04T05:06:07.123Z',
+              kind: 'image',
+              name: 'unreferenced.png',
+              starred: true,
+            },
+          ],
           name: 'My project',
         },
       ],

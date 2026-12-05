@@ -155,7 +155,6 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
   const displayedItem = displayedMedia?.item ?? null;
   const projectId = useWorkflowProjectSelector((project) => project.id);
   const workflowId = useWorkflowProjectSelector((project) => project.activeWorkflowId);
-  const isWorkflowRunning = useWorkflowProjectSelector((project) => project.isWorkflowRunning);
   const queueItems = useWorkflowProjectSelector((project) => project.queueItems);
 
   const activeTargets = useActiveProgressTargets();
@@ -168,6 +167,10 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
   );
   const { liveSession, trackedSession } = useMemo(() => resolveCurrentImageActiveSession(sessions), [sessions]);
   const hasRunningSession = useMemo(() => sessions.some((session) => session.state === 'running'), [sessions]);
+  const hasPendingWorkflowItem = useMemo(
+    () => queueItems.some((item) => item.snapshot.sourceId === 'workflow' && item.status === 'pending'),
+    [queueItems]
+  );
 
   const projectProgressImage = useQueueItemProgressImage(liveSession?.queueItemId ?? '', liveSession?.itemIndex ?? 0);
   const slotProgress = useQueueItemSlotProgress(trackedSession?.queueItemId ?? '', trackedSession?.itemIndex ?? 0);
@@ -175,15 +178,10 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
   const displayedItemKey = useMemo(() => (displayedItem ? toGalleryItemKey(displayedItem) : null), [displayedItem]);
   const hasLiveFrame = Boolean(projectProgressImage);
   const isGenerating = hasLiveFrame || hasRunningSession;
-  const isWaiting = !isGenerating && isWorkflowRunning;
+  const isWaiting = !isGenerating && hasPendingWorkflowItem;
   const isShowingVideo = !hasLiveFrame && displayedItem?.kind === 'video';
-  const rawProgressPercent = trackedSession ? getDeterminateProgressPercent(slotProgress?.percentage) : null;
-  const progressPercent = rawProgressPercent !== null ? Math.min(100, rawProgressPercent) : null;
+  const progressPercent = trackedSession ? getDeterminateProgressPercent(slotProgress?.percentage) : null;
 
-  const videoDragRef = useMemo<GalleryItemRef | null>(
-    () => (!hasLiveFrame && displayedItem?.kind === 'video' ? toGalleryItemRef(displayedItem) : null),
-    [displayedItem, hasLiveFrame]
-  );
   const videoSurfaceKey =
     displayedItem?.kind === 'video' && displayedItemKey ? `${displayedItemKey}:${displayedItem.fullUrl}` : null;
 
@@ -246,7 +244,6 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
         return;
       }
       event.stopPropagation();
-      activeDragRef.current?.abort();
 
       const handle = event.currentTarget;
       const target = { projectId, workflowId };
@@ -260,10 +257,6 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
       const session = startDrag(event, {
         cursor: 'nwse-resize',
         onEnd: (reason) => {
-          if (activeDragRef.current !== session) {
-            return;
-          }
-          activeDragRef.current = null;
           setDragPreview(null);
           if (
             reason !== 'release' ||
@@ -276,9 +269,6 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
           editGraph({ height: liveHeight, nodeId: node.id, type: 'setCurrentImageNodeSize', width: liveWidth }, target);
         },
         onMove: (deltaX, deltaY) => {
-          if (activeDragRef.current !== session) {
-            return;
-          }
           if (!hasCrossedThreshold && Math.hypot(deltaX, deltaY) < RESIZE_DRAG_THRESHOLD_PX) {
             return;
           }
@@ -294,16 +284,7 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
       activeDragRef.current = session;
       handle.setAttribute('data-dragging', '');
       trackResizeDrag(session.signal);
-      session.signal.addEventListener(
-        'abort',
-        () => {
-          handle.removeAttribute('data-dragging');
-          if (activeDragRef.current === session) {
-            activeDragRef.current = null;
-          }
-        },
-        { once: true }
-      );
+      session.signal.addEventListener('abort', () => handle.removeAttribute('data-dragging'), { once: true });
     },
     [
       displayHeight,
@@ -397,7 +378,7 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
       width: displayedItem.width,
     });
     return (
-      <Box bg="black" className="nodrag nopan nowheel" h="full" position="relative" w="full">
+      <Box bg="black" className="nodrag nopan" h="full" position="relative" w="full">
         <StreamingImageFrame fallbackImage={posterSource} fit="contain" h="full" liveImage={null} w="full" />
       </Box>
     );
@@ -505,15 +486,7 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
       </Flex>
 
       {isGenerating ? (
-        <Box
-          bg="bg.muted"
-          data-node-progress-strip="true"
-          flexShrink={0}
-          h="2px"
-          overflow="hidden"
-          position="relative"
-          w="full"
-        >
+        <Box bg="bg.muted" flexShrink={0} h="2px" overflow="hidden" position="relative" w="full">
           <Box
             animationDuration={progressPercent === null ? 'var(--wb-motion-duration-slow)' : undefined}
             animationIterationCount={
@@ -545,7 +518,6 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
               nodeId={node.id}
               playerSize={videoPlayerSize}
               surfaceKey={videoSurfaceKey}
-              videoDragRef={videoDragRef}
               onCopyAvailabilityChange={handleVideoCopyAvailabilityChange}
             />
           </Suspense>

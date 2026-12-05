@@ -4,6 +4,7 @@ import type { VideoFrameCopyResult } from '@platform/ui/video-player/videoFrameC
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { DndContext, PointerSensor, useDndMonitor, useSensor, useSensors, type DragStartEvent } from '@dnd-kit/core';
+import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
 import { act, Activity, createRef, type Ref, StrictMode } from 'react';
@@ -22,13 +23,11 @@ import {
 } from './spanPlaybackRequest';
 
 const identityMocks = vi.hoisted(() => ({
-  accountEpoch: 7,
   refreshProtectedMediaCookie: vi.fn<() => Promise<boolean>>(),
 }));
 
 vi.mock('@features/identity', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  getAuthSession: () => ({ accountEpoch: identityMocks.accountEpoch }),
   refreshProtectedMediaCookie: identityMocks.refreshProtectedMediaCookie,
 }));
 
@@ -162,7 +161,6 @@ const VideoHarness = ({
 };
 
 beforeEach(() => {
-  identityMocks.accountEpoch = 7;
   identityMocks.refreshProtectedMediaCookie.mockReset().mockResolvedValue(true);
   onDragStart = vi.fn();
   host = document.createElement('div');
@@ -173,6 +171,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await interact(() => root?.unmount());
+  accountLifecycle.invalidate();
   vi.restoreAllMocks();
   vi.useRealTimers();
   clearSpanRequest();
@@ -297,6 +296,7 @@ describe('PreviewFrame video', () => {
   });
 
   it('does not reload or publish failure after the account changes while refresh is pending', async () => {
+    accountLifecycle.activate('preview-video-account-a');
     const refresh = deferred<boolean>();
     identityMocks.refreshProtectedMediaCookie.mockReturnValueOnce(refresh.promise);
     await renderVideo();
@@ -305,7 +305,7 @@ describe('PreviewFrame video', () => {
 
     await interact(() => video.dispatchEvent(new Event('error')));
     expect(identityMocks.refreshProtectedMediaCookie).toHaveBeenCalledTimes(1);
-    identityMocks.accountEpoch = 8;
+    accountLifecycle.activate('preview-video-account-b');
     await interact(() => refresh.resolve(true));
 
     expect(load).not.toHaveBeenCalled();
@@ -371,6 +371,7 @@ describe('PreviewFrame video', () => {
   });
 
   it('does not report success after the account epoch changes during clipboard write', async () => {
+    accountLifecycle.activate('preview-video-account-a');
     const controllerRef = createRef<PreviewVideoFrameController>();
     const writeResult = deferred<void>();
     const { write } = installClipboardSupport();
@@ -381,7 +382,7 @@ describe('PreviewFrame video', () => {
 
     const result = copyFrame(controllerRef);
     await interact(() => undefined);
-    identityMocks.accountEpoch = 8;
+    accountLifecycle.activate('preview-video-account-b');
     await interact(() => writeResult.resolve());
 
     await expect(result).resolves.toEqual({ ok: false, reason: 'stale' });

@@ -1,16 +1,8 @@
+import type { CSSProperties, MouseEvent } from 'react';
+
 import { Flex, Text } from '@chakra-ui/react';
 import { Button } from '@platform/ui/Button';
-import { useCallback, useRef, useState, type CSSProperties, type MouseEvent, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
-
-import type { VideoFrameCopyResult } from './videoFrameCopyKeys';
-
-import {
-  copyVideoFrame,
-  createVideoErrorRecovery,
-  isVideoFrameCopyAvailable,
-  type VideoErrorRecovery,
-} from './videoFrameUtils';
 
 const VIDEO_FAILURE_POSTER_STYLE: CSSProperties = {
   display: 'block',
@@ -19,60 +11,6 @@ const VIDEO_FAILURE_POSTER_STYLE: CSSProperties = {
   objectFit: 'contain',
   position: 'absolute',
   width: '100%',
-};
-
-export const useVideoMediaHandlers = ({
-  getAccountEpoch,
-  isExtraCurrent,
-  onCopyAvailabilityChange,
-  refreshCookie,
-  videoRef,
-}: {
-  getAccountEpoch: () => number;
-  isExtraCurrent?: () => boolean;
-  onCopyAvailabilityChange?: (isAvailable: boolean) => void;
-  refreshCookie: () => Promise<boolean>;
-  videoRef: RefObject<HTMLVideoElement | null>;
-}) => {
-  const [hasFailed, setHasFailed] = useState(false);
-  const recoveryRef = useRef<VideoErrorRecovery | null>(null);
-
-  const getRecovery = useCallback(() => {
-    if (!recoveryRef.current) {
-      recoveryRef.current = createVideoErrorRecovery({
-        getAccountEpoch,
-        onFailedChange: setHasFailed,
-        refreshCookie,
-      });
-    }
-    return recoveryRef.current;
-  }, [getAccountEpoch, refreshCookie]);
-
-  const publishCopyAvailability = useCallback(() => {
-    onCopyAvailabilityChange?.(isVideoFrameCopyAvailable(videoRef.current));
-  }, [onCopyAvailabilityChange, videoRef]);
-
-  const copyCurrentFrame = useCallback((): Promise<VideoFrameCopyResult> => {
-    const video = videoRef.current;
-    const accountEpoch = getAccountEpoch();
-    return copyVideoFrame(
-      video,
-      () => videoRef.current === video && getAccountEpoch() === accountEpoch && (!isExtraCurrent || isExtraCurrent())
-    );
-  }, [getAccountEpoch, isExtraCurrent, videoRef]);
-
-  const handleVideoError = useCallback(() => {
-    publishCopyAvailability();
-    const video = videoRef.current;
-    getRecovery().handleError(video, () => videoRef.current === video && (!isExtraCurrent || isExtraCurrent()));
-  }, [getRecovery, isExtraCurrent, publishCopyAvailability, videoRef]);
-
-  const handleRetry = useCallback(() => {
-    getRecovery().retry(videoRef.current);
-    publishCopyAvailability();
-  }, [getRecovery, publishCopyAvailability, videoRef]);
-
-  return { copyCurrentFrame, handleRetry, handleVideoError, hasFailed, publishCopyAvailability };
 };
 
 interface VideoFailureOverlayProps {

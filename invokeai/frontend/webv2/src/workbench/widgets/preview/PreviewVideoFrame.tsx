@@ -1,8 +1,9 @@
 import type { GalleryItemKey } from '@features/gallery';
 
-import { getAuthSession, refreshProtectedMediaCookie } from '@features/identity';
+import { refreshProtectedMediaCookie } from '@features/identity';
 import { useMountEffect } from '@platform/react/useMountEffect';
-import { useVideoMediaHandlers, VideoFailureOverlay } from '@platform/ui/video-player/VideoFailureOverlay';
+import { useVideoMediaHandlers } from '@platform/ui/video-player/useVideoMediaHandlers';
+import { VideoFailureOverlay } from '@platform/ui/video-player/VideoFailureOverlay';
 import {
   FIRST_FRAME_SEEK_SECONDS,
   isVideoFrameCopyAvailable,
@@ -39,8 +40,6 @@ const rememberPreviewVideoAudio = (event: SyntheticEvent<HTMLVideoElement>): voi
   previewVideoAudio.muted = event.currentTarget.muted;
   previewVideoAudio.volume = event.currentTarget.volume;
 };
-
-const getAccountEpoch = (): number => getAuthSession().accountEpoch;
 
 /** A trimmed window of a clip, in seconds, as the Video panel's play buttons request it. */
 interface VideoSpan {
@@ -99,7 +98,6 @@ const PreviewVideoPlayer = ({
   );
   const { copyCurrentFrame, handleRetry, handleVideoError, hasFailed, publishCopyAvailability } = useVideoMediaHandlers(
     {
-      getAccountEpoch,
       isExtraCurrent: isSourceCurrent,
       onCopyAvailabilityChange: reportCopyAvailability,
       refreshCookie: refreshProtectedMediaCookie,
@@ -125,17 +123,17 @@ const PreviewVideoPlayer = ({
       videoRef.current = video;
       video.muted = previewVideoAudio.muted;
       video.volume = previewVideoAudio.volume;
-      onCopyAvailabilityChange?.(source.itemKey, isVideoFrameCopyAvailable(video));
+      reportCopyAvailability(isVideoFrameCopyAvailable(video));
 
       const releaseFocus = releaseFocusOnRemoval(video);
 
       return () => {
         videoRef.current = null;
-        onCopyAvailabilityChange?.(source.itemKey, false);
+        reportCopyAvailability(false);
         releaseFocus();
       };
     },
-    [onCopyAvailabilityChange, source.itemKey]
+    [reportCopyAvailability]
   );
   const isCopyAvailable = useCallback(() => isVideoFrameCopyAvailable(videoRef.current), []);
   // The span a request armed, which the player plays as its playback window.
@@ -179,16 +177,12 @@ const PreviewVideoPlayer = ({
     }
   }, []);
   const playSpan = useCallback(
-    (request: VideoSpan, token: number, expiresAt?: number) => {
+    (request: VideoSpan, token: number, expiresAt: number) => {
       const video = videoRef.current;
-      // The deadline belongs to the gesture, not to this attempt: minting a fresh one on every re-park would let
-      // hide/show cycles on a clip that never loads extend it indefinitely, which is the one thing the deadline exists
-      // to stop.
-      const deadline = expiresAt ?? Date.now() + VIDEO_SPAN_PLAYBACK_TTL_MS;
 
       // Defer seeks until metadata and element attachment exist; resume from loadedmetadata or remount.
       if (!video || video.readyState < HTMLMediaElement.HAVE_METADATA) {
-        parkedSpanRef.current = { expiresAt: deadline, span: request, token };
+        parkedSpanRef.current = { expiresAt, span: request, token };
         return;
       }
 
@@ -207,7 +201,7 @@ const PreviewVideoPlayer = ({
         spanTokenRef.current = token;
       }
 
-      pendingSpanStartRef.current = { expiresAt: deadline, startSeconds, token };
+      pendingSpanStartRef.current = { expiresAt, startSeconds, token };
       setSpanStartRequest((current) => current + 1);
     },
     [armSpan, retireSpanToken]

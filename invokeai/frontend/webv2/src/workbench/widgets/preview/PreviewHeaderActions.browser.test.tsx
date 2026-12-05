@@ -125,7 +125,6 @@ const updateProjectPreferences = vi.hoisted(() => vi.fn());
 const showAll = vi.hoisted(() => vi.fn());
 const imageMetadata = vi.hoisted(() => vi.fn());
 const videoMetadata = vi.hoisted(() => vi.fn());
-vi.mock('@features/queue/react', () => ({ useProgressImage: () => null }));
 vi.mock('@features/gallery/data/backend', async (importOriginal) => ({
   ...(await importOriginal<typeof GalleryBackendModule>()),
   getGalleryImageByName: () => Promise.resolve({ hasWorkflow: false }),

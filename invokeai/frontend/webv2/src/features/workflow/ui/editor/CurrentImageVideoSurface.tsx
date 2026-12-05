@@ -2,11 +2,13 @@ import type { GalleryItemRef, GalleryVideoItem } from '@features/gallery/contrac
 
 import { Badge, Box } from '@chakra-ui/react';
 import { useDraggable } from '@dnd-kit/core';
+import { toGalleryItemRef } from '@features/gallery/contracts';
 import { getGalleryItemDragData, getGalleryItemDragId } from '@features/gallery/utility';
-import { getAuthSession, refreshProtectedMediaCookie } from '@features/identity';
+import { refreshProtectedMediaCookie } from '@features/identity';
 import { useWorkflowNotifications } from '@features/workflow/ui/WorkflowUiContext';
 import { Tooltip } from '@platform/ui/Tooltip';
-import { useVideoMediaHandlers, VideoFailureOverlay } from '@platform/ui/video-player/VideoFailureOverlay';
+import { useVideoMediaHandlers } from '@platform/ui/video-player/useVideoMediaHandlers';
+import { VideoFailureOverlay } from '@platform/ui/video-player/VideoFailureOverlay';
 import { VIDEO_FRAME_COPY_FAILURE_KEYS } from '@platform/ui/video-player/videoFrameCopyKeys';
 import {
   FIRST_FRAME_SEEK_SECONDS,
@@ -17,8 +19,6 @@ import { VideoPlayer } from '@platform/ui/video-player/VideoPlayer';
 import { GripHorizontalIcon } from 'lucide-react';
 import { memo, useCallback, useImperativeHandle, useMemo, useRef, type MouseEvent, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
-
-const getAccountEpoch = (): number => getAuthSession().accountEpoch;
 
 export interface CurrentImageVideoController {
   copyCurrentFrame(): Promise<void>;
@@ -31,7 +31,6 @@ interface CurrentImageVideoSurfaceProps {
   onCopyAvailabilityChange: (surfaceKey: string, isAvailable: boolean) => void;
   playerSize: 'compact' | 'full';
   surfaceKey: string;
-  videoDragRef: GalleryItemRef | null;
 }
 
 const CurrentImageVideoSurfaceComponent = ({
@@ -41,11 +40,11 @@ const CurrentImageVideoSurfaceComponent = ({
   onCopyAvailabilityChange,
   playerSize,
   surfaceKey,
-  videoDragRef,
 }: CurrentImageVideoSurfaceProps) => {
   const { t } = useTranslation();
   const notifications = useWorkflowNotifications();
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const itemRef = useMemo(() => toGalleryItemRef(item), [item]);
   const reportCopyAvailability = useCallback(
     (isAvailable: boolean) => onCopyAvailabilityChange(surfaceKey, isAvailable),
     [onCopyAvailabilityChange, surfaceKey]
@@ -57,7 +56,6 @@ const CurrentImageVideoSurfaceComponent = ({
     hasFailed,
     publishCopyAvailability,
   } = useVideoMediaHandlers({
-    getAccountEpoch,
     onCopyAvailabilityChange: reportCopyAvailability,
     refreshCookie: refreshProtectedMediaCookie,
     videoRef: localVideoRef,
@@ -69,9 +67,9 @@ const CurrentImageVideoSurfaceComponent = ({
       if (element) {
         element.disablePictureInPicture = true;
       }
-      onCopyAvailabilityChange(surfaceKey, isVideoFrameCopyAvailable(element));
+      reportCopyAvailability(isVideoFrameCopyAvailable(element));
     },
-    [onCopyAvailabilityChange, surfaceKey]
+    [reportCopyAvailability]
   );
 
   const copyCurrentFrame = useCallback(async () => {
@@ -120,7 +118,7 @@ const CurrentImageVideoSurfaceComponent = ({
   );
 
   return (
-    <Box bg="black" className="nodrag nopan nowheel" h="full" position="relative" w="full">
+    <Box bg="black" className="nodrag nopan" h="full" position="relative" w="full">
       <VideoPlayer
         ref={setVideoElementRef}
         aria-label={item.name}
@@ -140,7 +138,7 @@ const CurrentImageVideoSurfaceComponent = ({
         onSeeked={publishCopyAvailability}
         onWaiting={publishCopyAvailability}
       />
-      {videoDragRef ? <CurrentMediaDragGrip itemRef={videoDragRef} nodeId={nodeId} /> : null}
+      <CurrentMediaDragGrip itemRef={itemRef} nodeId={nodeId} />
     </Box>
   );
 };

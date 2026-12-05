@@ -490,6 +490,7 @@ const VIDEO_PLAYER_MODULES = [
   '/platform/ui/video-player/VideoFailureOverlay.tsx',
   '/platform/ui/video-player/VideoPlayer.tsx',
   '/platform/ui/video-player/mediaElementStore.ts',
+  '/platform/ui/video-player/useVideoMediaHandlers.ts',
   '/platform/ui/video-player/videoFrameUtils.ts',
   '/platform/ui/video-player/videoTimeline.ts',
 ] as const;
