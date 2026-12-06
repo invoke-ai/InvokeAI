@@ -119,8 +119,8 @@ describe('docs palette provider', () => {
     heading!.run();
 
     expect(open.mock.calls).toEqual([
-      ['https://v7.invoke.ai/users-guide/models/loras/', '_blank', 'noopener,noreferrer'],
-      ['https://v7.invoke.ai/users-guide/canvas/control-layers/#lora', '_blank', 'noopener,noreferrer'],
+      ['https://invoke.ai/users-guide/models/loras/', '_blank', 'noopener,noreferrer'],
+      ['https://invoke.ai/users-guide/canvas/control-layers/#lora', '_blank', 'noopener,noreferrer'],
     ]);
   });
 });
