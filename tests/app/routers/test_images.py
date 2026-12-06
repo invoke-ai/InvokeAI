@@ -1,4 +1,5 @@
 import os
+import shutil
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, create_autospec
@@ -418,7 +419,7 @@ def prepare_delete_image_test(monkeypatch: Any, mock_invoker: Invoker, tmp_path:
     return storage
 
 
-def _save_deletable_image(mock_invoker: Invoker, storage, image_name: str) -> None:
+def _save_deletable_image(mock_invoker: Invoker, storage, image_name: str, image_subfolder: str = "") -> None:
     from PIL import Image
 
     from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin
@@ -430,8 +431,9 @@ def _save_deletable_image(mock_invoker: Invoker, storage, image_name: str) -> No
         width=64,
         height=64,
         has_workflow=False,
+        image_subfolder=image_subfolder,
     )
-    storage.save(image=Image.new("RGB", (64, 64)), image_name=image_name)
+    storage.save(image=Image.new("RGB", (64, 64)), image_name=image_name, image_subfolder=image_subfolder)
 
 
 def test_delete_image_success_deletes_files_and_record(
@@ -960,6 +962,150 @@ def test_image_media_answers_410_when_the_original_is_missing(
     assert storage.get_path("gone.png", thumbnail=True).exists()
 
     assert getattr(client, method)(f"/api/v1/images/i/gone.png/{suffix}").status_code == 410
+
+
+@pytest.mark.parametrize("suffix", ["full", "thumbnail"])
+def test_image_media_missing_answers_are_never_cacheable(
+    monkeypatch: Any, mock_invoker: Invoker, tmp_path: Path, client: TestClient, suffix: str
+) -> None:
+    storage = prepare_delete_image_test(monkeypatch, mock_invoker, tmp_path)
+    _save_deletable_image(mock_invoker, storage, "gone.png")
+    storage.get_path("gone.png").unlink()
+
+    assert client.get(f"/api/v1/images/i/gone.png/{suffix}").headers["cache-control"] == "no-store"
+
+    shutil.rmtree(storage.image_root)
+    assert client.get(f"/api/v1/images/i/gone.png/{suffix}").headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("suffix", ["full", "thumbnail"])
+def test_image_media_answers_503_when_the_storage_folder_is_gone(
+    monkeypatch: Any, mock_invoker: Invoker, tmp_path: Path, client: TestClient, suffix: str
+) -> None:
+    # An unplugged drive must not read as "the file was deleted".
+    storage = prepare_delete_image_test(monkeypatch, mock_invoker, tmp_path)
+    _save_deletable_image(mock_invoker, storage, "gone.png")
+    shutil.rmtree(storage.image_root)
+
+    assert client.get(f"/api/v1/images/i/gone.png/{suffix}").status_code == 503
+    assert client.head("/api/v1/images/i/gone.png/full").status_code == 503
+
+
+@pytest.mark.parametrize("suffix", ["full", "thumbnail"])
+def test_image_media_answers_503_when_only_the_mount_point_is_left(
+    monkeypatch: Any, mock_invoker: Invoker, tmp_path: Path, client: TestClient, suffix: str
+) -> None:
+    # An unmounted drive can leave the (empty) outputs folder behind: nothing under it is evidence of a deletion.
+    storage = prepare_delete_image_test(monkeypatch, mock_invoker, tmp_path)
+    _save_deletable_image(mock_invoker, storage, "gone.png")
+    shutil.rmtree(storage.thumbnail_root)
+    storage.get_path("gone.png").unlink()
+
+    assert client.get(f"/api/v1/images/i/gone.png/{suffix}").status_code == 503
+
+
+@pytest.mark.parametrize("suffix", ["full", "thumbnail"])
+def test_image_media_answers_503_not_410_while_maintenance_holds_the_mutation_lock(
+    monkeypatch: Any, mock_invoker: Invoker, tmp_path: Path, client: TestClient, suffix: str
+) -> None:
+    from contextlib import contextmanager
+
+    storage = prepare_delete_image_test(monkeypatch, mock_invoker, tmp_path)
+    _save_deletable_image(mock_invoker, storage, "gone.png")
+    storage.get_path("gone.png").unlink()
+    timeouts: list[float] = []
+
+    class BusyMoves:
+        @contextmanager
+        def image_mutation_lock(self, *, timeout: float = -1):
+            timeouts.append(timeout)
+            yield False
+
+        def is_maintenance_active(self) -> bool:
+            return False
+
+    mock_invoker.services.image_moves = BusyMoves()
+
+    response = client.get(f"/api/v1/images/i/gone.png/{suffix}")
+
+    assert response.status_code == 503
+    assert response.headers["cache-control"] == "no-store"
+    # A bounded wait, not the whole maintenance run.
+    assert len(timeouts) == 1 and 0 < timeouts[0] <= 5
+
+
+def test_image_media_in_a_subfolder_is_served_then_410_once_the_file_is_gone(
+    monkeypatch: Any, mock_invoker: Invoker, tmp_path: Path, client: TestClient
+) -> None:
+    from PIL import Image
+
+    from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin
+
+    storage = prepare_delete_image_test(monkeypatch, mock_invoker, tmp_path)
+    mock_invoker.services.image_records.save(
+        image_name="dated.png",
+        image_origin=ResourceOrigin.INTERNAL,
+        image_category=ImageCategory.GENERAL,
+        width=64,
+        height=64,
+        has_workflow=False,
+        image_subfolder="2026/12/06",
+    )
+    storage.save(image=Image.new("RGB", (64, 64)), image_name="dated.png", image_subfolder="2026/12/06")
+
+    assert client.get("/api/v1/images/i/dated.png/full").status_code == 200
+    assert client.get("/api/v1/images/i/dated.png/thumbnail").status_code == 200
+
+    storage.get_path("dated.png", image_subfolder="2026/12/06").unlink()
+
+    assert client.get("/api/v1/images/i/dated.png/full").status_code == 410
+    assert client.get("/api/v1/images/i/dated.png/thumbnail").status_code == 410
+
+
+def test_image_media_waits_for_an_image_still_being_saved(
+    monkeypatch: Any, mock_invoker: Invoker, tmp_path: Path, client: TestClient
+) -> None:
+    """A create commits the record, then writes the file, all under the image-mutation lock."""
+    from contextlib import contextmanager
+
+    storage = prepare_delete_image_test(monkeypatch, mock_invoker, tmp_path)
+    _save_deletable_image(mock_invoker, storage, "saving.png", image_subfolder="2026/12/06")
+    original = storage.get_path("saving.png", image_subfolder="2026/12/06")
+    content = original.read_bytes()
+    original.unlink()
+
+    class FinishingSave:
+        taken = 0
+
+        @contextmanager
+        def image_mutation_lock(self, *, timeout: float = -1):
+            # The save that held the lock finishes writing the file before this request gets it.
+            self.taken += 1
+            original.parent.mkdir(parents=True, exist_ok=True)
+            original.write_bytes(content)
+            yield True
+
+        def is_maintenance_active(self) -> bool:
+            return False
+
+    moves = FinishingSave()
+    mock_invoker.services.image_moves = moves
+
+    assert client.get("/api/v1/images/i/saving.png/full").status_code == 200
+    assert moves.taken == 1
+
+
+def test_image_media_does_not_take_the_mutation_lock_when_the_file_exists(
+    monkeypatch: Any, mock_invoker: Invoker, tmp_path: Path, client: TestClient
+) -> None:
+    storage = prepare_delete_image_test(monkeypatch, mock_invoker, tmp_path)
+    _save_deletable_image(mock_invoker, storage, "here.png")
+    mock_invoker.services.image_moves = MagicMock()
+    mock_invoker.services.image_moves.is_maintenance_active.return_value = False
+
+    assert client.get("/api/v1/images/i/here.png/full").status_code == 200
+    assert client.get("/api/v1/images/i/here.png/thumbnail").status_code == 200
+    mock_invoker.services.image_moves.image_mutation_lock.assert_not_called()
 
 
 @pytest.mark.parametrize("suffix", ["full", "thumbnail"])

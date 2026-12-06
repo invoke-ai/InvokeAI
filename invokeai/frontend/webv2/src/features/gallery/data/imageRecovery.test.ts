@@ -2,12 +2,15 @@ import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  confirmGalleryImageStillMissing,
+  getGalleryImageNameFromUrl,
   getGalleryImageRecoveryRevision,
   isGalleryImageMissing,
   reportGalleryImageFailure,
   subscribeGalleryImageMissing,
   subscribeGalleryImageRecovery,
 } from './imageRecovery';
+import { getGalleryImageFullUrl, getGalleryImageThumbnailUrl } from './imageUrls';
 
 const SECOND = 1_000;
 
@@ -28,7 +31,9 @@ const requestedUrls = () => fetchMock.mock.calls.map(([url]) => url);
 
 const answer = (status: number, contentType = 'image/webp') =>
   new Response(status === 200 ? 'image' : null, { headers: { 'content-type': contentType }, status });
-const thumbnail = (index: number) => `/api/v1/images/i/image-${String(index)}.png/thumbnail`;
+const imageName = (index: number) => `image-${String(index)}.png`;
+const thumbnail = (index: number) => `/api/v1/images/i/${imageName(index)}/thumbnail`;
+const full = (index: number) => getGalleryImageFullUrl(imageName(index));
 
 describe('Gallery image recovery probe', () => {
   beforeEach(() => {
@@ -126,11 +131,11 @@ describe('Gallery image recovery probe', () => {
     const unsubscribe = subscribeGalleryImageMissing(listener);
     serverStatus = 410;
     reportGalleryImageFailure(thumbnail(1), 0);
-    expect(isGalleryImageMissing(thumbnail(1))).toBe(false);
+    expect(isGalleryImageMissing(imageName(1))).toBe(false);
 
     await vi.advanceTimersByTimeAsync(2 * SECOND);
-    expect(isGalleryImageMissing(thumbnail(1))).toBe(true);
-    expect(isGalleryImageMissing(thumbnail(2))).toBe(false);
+    expect(isGalleryImageMissing(imageName(1))).toBe(true);
+    expect(isGalleryImageMissing(imageName(2))).toBe(false);
     expect(listener).toHaveBeenCalledOnce();
 
     await vi.advanceTimersByTimeAsync(10 * 60 * SECOND);
@@ -161,7 +166,7 @@ describe('Gallery image recovery probe', () => {
     await vi.advanceTimersByTimeAsync(2 * SECOND + 2 * SECOND);
 
     for (let index = 0; index < 60; index += 1) {
-      expect(isGalleryImageMissing(thumbnail(index))).toBe(true);
+      expect(isGalleryImageMissing(imageName(index))).toBe(true);
     }
     expect(mostInFlight).toBeGreaterThan(1);
     expect(mostInFlight).toBeLessThanOrEqual(4);
@@ -201,15 +206,185 @@ describe('Gallery image recovery probe', () => {
     expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 
+  it('reads the image name from the gallery URLs it is handed, whatever query they carry', () => {
+    for (const name of ['a.png', 'with space & more.png', 'ü-ö.png']) {
+      expect(getGalleryImageNameFromUrl(getGalleryImageThumbnailUrl(name))).toBe(name);
+      expect(getGalleryImageNameFromUrl(`${getGalleryImageFullUrl(name)}?gallery_image_recovery=3`)).toBe(name);
+    }
+    expect(getGalleryImageNameFromUrl('/api/v1/videos/i/clip.mp4/thumbnail')).toBeNull();
+    expect(getGalleryImageNameFromUrl('/api/v1/images/i/a.png/urls')).toBeNull();
+  });
+
+  it('marks the image, not the URL: a missing thumbnail makes the full image missing too', async () => {
+    serverStatus = 410;
+    reportGalleryImageFailure(thumbnail(1), 0);
+    await vi.advanceTimersByTimeAsync(2 * SECOND);
+
+    expect(isGalleryImageMissing(imageName(1))).toBe(true);
+    expect(requestedUrls()).toEqual([thumbnail(1)]);
+  });
+
+  describe('before a deletion', () => {
+    const markMissing = async (index: number) => {
+      serverStatus = 410;
+      reportGalleryImageFailure(thumbnail(index), 0);
+      await vi.advanceTimersByTimeAsync(2 * SECOND);
+      fetchMock.mockClear();
+    };
+
+    it('asks the server for the original again, uncached, and proceeds only while it answers 410', async () => {
+      await markMissing(1);
+
+      await expect(confirmGalleryImageStillMissing(imageName(1))).resolves.toBe('missing');
+
+      expect(requestedUrls()).toEqual([full(1)]);
+      expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ cache: 'no-store', method: 'HEAD' });
+      expect(isGalleryImageMissing(imageName(1))).toBe(true);
+    });
+
+    it.each([
+      ['the file is back', 200, 'available'],
+      ['the image is unknown', 404, 'unknown'],
+      ['storage is being moved', 409, 'unknown'],
+      ['the server is failing', 503, 'unknown'],
+    ])('clears the mark and refuses when %s (%i)', async (_case, status, expected) => {
+      await markMissing(1);
+      const listener = vi.fn();
+      const unsubscribe = subscribeGalleryImageMissing(listener, imageName(1));
+      serverStatus = status;
+
+      await expect(confirmGalleryImageStillMissing(imageName(1))).resolves.toBe(expected);
+
+      expect(isGalleryImageMissing(imageName(1))).toBe(false);
+      expect(listener).toHaveBeenCalledOnce();
+      unsubscribe();
+    });
+
+    it('refuses and clears the mark when the server cannot be reached', async () => {
+      await markMissing(1);
+      fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+
+      await expect(confirmGalleryImageStillMissing(imageName(1))).resolves.toBe('unknown');
+
+      expect(isGalleryImageMissing(imageName(1))).toBe(false);
+    });
+
+    it('refuses once the account has changed', async () => {
+      await markMissing(1);
+      const pending = confirmGalleryImageStillMissing(imageName(1));
+      accountLifecycle.activate('image-recovery-other-user');
+
+      await expect(pending).resolves.toBe('unknown');
+    });
+  });
+
+  describe('when the tab is shown again', () => {
+    const markMissingNames = async (indexes: number[]) => {
+      serverStatus = 410;
+      for (const index of indexes) {
+        reportGalleryImageFailure(thumbnail(index), 0);
+      }
+      await vi.advanceTimersByTimeAsync(2 * SECOND + 10);
+      expect(indexes.every((index) => isGalleryImageMissing(imageName(index)))).toBe(true);
+    };
+    /** What a mounted tile does: reads the name for as long as it shows it. */
+    const read = (indexes: number[]) =>
+      indexes.map((index) => subscribeGalleryImageMissing(() => undefined, imageName(index)));
+
+    it('asks about every marked image that is read and forgets the ones whose file is back', async () => {
+      await markMissingNames([1, 2, 3]);
+      const unsubscribe = read([1, 2, 3]);
+      fetchMock.mockReset().mockImplementation((url) => Promise.resolve(answer(url === full(2) ? 200 : 410)));
+
+      fakeDocument.show();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect([...requestedUrls()].sort()).toEqual([full(1), full(2), full(3)]);
+      expect([1, 2, 3].map((index) => isGalleryImageMissing(imageName(index)))).toEqual([true, false, true]);
+      unsubscribe.forEach((release) => release());
+    });
+
+    it('asks at most four at a time', async () => {
+      const indexes = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+      await markMissingNames(indexes);
+      const unsubscribe = read(indexes);
+      let inFlight = 0;
+      let peak = 0;
+      fetchMock.mockReset().mockImplementation(async () => {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        await Promise.resolve();
+        inFlight -= 1;
+        return answer(410);
+      });
+
+      fakeDocument.show();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(fetchMock).toHaveBeenCalledTimes(9);
+      expect(peak).toBe(4);
+      unsubscribe.forEach((release) => release());
+    });
+
+    it('asks only about the images something still shows, however often the tab is shown, and drops the rest', async () => {
+      await markMissingNames([0, 1, 2, 3, 4, 5]);
+      const unsubscribe = read([1, 4]);
+      fetchMock.mockReset().mockImplementation(() => Promise.resolve(answer(410)));
+
+      for (let shown = 0; shown < 3; shown += 1) {
+        fakeDocument.show();
+        await vi.advanceTimersByTimeAsync(0);
+      }
+
+      expect(fetchMock).toHaveBeenCalledTimes(2 * 3);
+      expect(new Set(requestedUrls())).toEqual(new Set([full(1), full(4)]));
+      expect([0, 1, 2, 3, 4, 5].map((index) => isGalleryImageMissing(imageName(index)))).toEqual([
+        false,
+        true,
+        false,
+        false,
+        true,
+        false,
+      ]);
+      unsubscribe.forEach((release) => release());
+    });
+
+    it('leaves the next account alone when an answer arrives after the account changed', async () => {
+      await markMissingNames([1]);
+      const unsubscribe = read([1]);
+      let resolveAnswer: (response: Response) => void = () => undefined;
+      fetchMock.mockReset().mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveAnswer = resolve;
+          })
+      );
+
+      fakeDocument.show();
+      await vi.advanceTimersByTimeAsync(0);
+      accountLifecycle.activate('image-recovery-other-user');
+      fetchMock.mockReset().mockImplementation(() => Promise.resolve(answer(410)));
+      reportGalleryImageFailure(thumbnail(1), 0);
+      await vi.advanceTimersByTimeAsync(2 * SECOND + 10);
+      expect(isGalleryImageMissing(imageName(1))).toBe(true);
+
+      resolveAnswer(answer(200));
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(isGalleryImageMissing(imageName(1))).toBe(true);
+      unsubscribe.forEach((release) => release());
+    });
+  });
+
   it('forgets the missing images of an account when it ends', async () => {
     serverStatus = 410;
     reportGalleryImageFailure(thumbnail(1), 0);
     await vi.advanceTimersByTimeAsync(2 * SECOND);
-    expect(isGalleryImageMissing(thumbnail(1))).toBe(true);
+    expect(isGalleryImageMissing(imageName(1))).toBe(true);
 
     accountLifecycle.activate('image-recovery-other-user');
 
-    expect(isGalleryImageMissing(thumbnail(1))).toBe(false);
+    expect(isGalleryImageMissing(imageName(1))).toBe(false);
   });
 
   it('does not take a page served in place of the image for the image', async () => {

@@ -4085,6 +4085,7 @@
       "hoverComparisonAriaLabel": "Reveal comparison image on hover, focus, or touch",
       "sourceRun": "Source run {{id}}",
       "starting": "Starting…",
+      "missingFileAnnouncement": "File not found, {{name}}",
       "startingAnnouncement": "The next image is starting",
       "videoDuration": "Duration {{duration}}",
       "videoDetails": "Video details",
@@ -6652,8 +6653,12 @@
       "semanticSearchPlaceholder": "Describe what to find…",
       "semanticWebImage": "web image",
       "missingFile": {
+        "availableAgain": "The file is available again. Nothing was deleted.",
+        "checkFailed": "Couldn't check the file. Nothing was deleted. Try again later.",
+        "hint": "The file was moved or deleted, or its drive is not connected.",
+        "labelled": "{{label}}, file not found",
         "maintenance": "Open gallery maintenance",
-        "remove": "Remove from gallery",
+        "remove": "Delete image",
         "title": "File not found"
       },
       "selectImageForPreview": "Select {{name}} for preview",

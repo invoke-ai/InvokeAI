@@ -31,7 +31,7 @@ import {
   toGalleryItemRef,
 } from '@features/gallery/contracts';
 import { galleryBoardsOptions, getGalleryListingBoardsQuery } from '@features/gallery/queries';
-import { useGalleryImageRecovery, useHostGalleryBoards } from '@features/gallery/react';
+import { useGalleryImageRecovery, useHostGalleryBoards, useIsGalleryImageMissing } from '@features/gallery/react';
 import { createGenerateFormValuesSelector } from '@features/generation/react';
 import { useCapabilities } from '@features/identity';
 import {
@@ -239,6 +239,10 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
       ? livePreview.startingSession
       : null;
   const { i18n, t } = useTranslation();
+  // The name whose "File not found" notice stands in for the image shown alone (not live, not in a comparison).
+  const missingFileCandidate =
+    !shouldFollowLive && !isComparing && selectedItem?.kind === 'image' ? selectedItem.name : null;
+  const missingFileName = useIsGalleryImageMissing(missingFileCandidate) ? missingFileCandidate : null;
   const navigationBoundaryRef = useRef<HTMLDivElement | null>(null);
   const loupeControlsRef = useRef<PreviewLoupeControls | null>(null);
   // The header's zoom commands close over the controls ref, so they are stable per mount; the readout itself streams
@@ -611,9 +615,12 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
 
   const removeSelectedMissing = useCallback(() => {
     if (selectedItem) {
-      void imageActions.deleteItems([toGalleryItemRef(selectedItem)]);
+      // The notice unmounts with the item: focus returns to Preview itself.
+      void imageActions.deleteItems([toGalleryItemRef(selectedItem)], {
+        returnFocus: getNavigationBoundary,
+      });
     }
-  }, [imageActions, selectedItem]);
+  }, [getNavigationBoundary, imageActions, selectedItem]);
 
   const executeViewerHotkey = useEffectEvent((commandId: string) => {
     if (commandId === 'viewer.swapImages' && selectedItem?.kind === 'image' && compareImage) {
@@ -712,7 +719,9 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
             ? t('widgets.preview.compareArmedHint')
             : startingCueSession
               ? t('widgets.preview.startingAnnouncement')
-              : ''}
+              : missingFileName
+                ? t('widgets.preview.missingFileAnnouncement', { name: missingFileName })
+                : ''}
         </Text>
         {isComparing || isCompareArmed ? (
           <PreviewExitCompareHotkey key={`${projectId}:${i18n.language}`} runtime={runtime} onExit={exitCompare} />

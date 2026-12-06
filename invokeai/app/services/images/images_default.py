@@ -10,6 +10,7 @@ from invokeai.app.services.image_files.image_files_common import (
     ImageFileDeleteException,
     ImageFileNotFoundException,
     ImageFileSaveException,
+    ImageStorageUnavailableException,
 )
 from invokeai.app.services.image_files.image_subfolder_strategy import create_subfolder_strategy
 from invokeai.app.services.image_records.image_records_common import (
@@ -41,12 +42,25 @@ from invokeai.app.services.shared.media_batch import (
 )
 from invokeai.app.services.shared.pagination import OffsetPaginatedResults, SQLiteDirection
 
+# A create holds the lock for milliseconds; a longer wait means maintenance or a move is running.
+MISS_LOCK_TIMEOUT_SECONDS = 2.0
+
 
 class ImageService(ImageServiceABC):
     __invoker: Invoker
 
     def start(self, invoker: Invoker) -> None:
         self.__invoker = invoker
+
+    @contextmanager
+    def _image_mutation_lock_within(self, timeout: float) -> Iterator[bool]:
+        """Like `_image_mutation_lock`, but gives up after `timeout` seconds and yields False without the lock."""
+        image_moves = getattr(self.__invoker.services, "image_moves", None)
+        if image_moves is None:
+            yield True
+            return
+        with image_moves.image_mutation_lock(timeout=timeout) as acquired:
+            yield acquired
 
     @contextmanager
     def _image_mutation_lock(self) -> Iterator[None]:
@@ -488,7 +502,19 @@ class ImageService(ImageServiceABC):
         files = self.__invoker.services.image_files
         original = files.get_path(image_name, image_subfolder=record.image_subfolder)
         if not files.validate_path(original):
-            raise ImageFileNotFoundException(f"Image file not found: {image_name}")
+            # Miss path only. A create, copy or move holds the mutation lock from record write to file write, so
+            # the file may be about to appear: wait for those, then look again. Gallery maintenance holds the lock
+            # for a whole run, so the wait is short and a busy answer is a retry, not a missing file.
+            with self._image_mutation_lock_within(MISS_LOCK_TIMEOUT_SECONDS) as acquired:
+                if not acquired:
+                    raise ImageStorageUnavailableException("Image storage is busy")
+                record = self.__invoker.services.image_records.get(image_name)
+                original = files.get_path(image_name, image_subfolder=record.image_subfolder)
+                if not files.validate_path(original):
+                    # An unmounted drive can leave its mount folder (or just the outputs folder) behind empty.
+                    if not files.image_root.is_dir() or not files.thumbnail_root.is_dir():
+                        raise ImageStorageUnavailableException(f"Image storage folder not found: {files.image_root}")
+                    raise ImageFileNotFoundException(f"Image file not found: {image_name}")
         if not thumbnail:
             return str(original)
         return str(files.get_path(image_name, thumbnail=True, image_subfolder=record.image_subfolder))

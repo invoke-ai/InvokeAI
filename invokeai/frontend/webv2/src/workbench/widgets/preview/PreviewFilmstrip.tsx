@@ -4,7 +4,7 @@ import type { QueueProgressSession } from '@features/queue/contracts';
 import { Box, HStack, Skeleton } from '@chakra-ui/react';
 import { useDraggable } from '@dnd-kit/core';
 import { toGalleryItemKey, toGalleryItemRef } from '@features/gallery/contracts';
-import { GalleryThumbnailImage } from '@features/gallery/react';
+import { GalleryThumbnailImage, useIsGalleryImageMissing } from '@features/gallery/react';
 import { getGalleryItemDragData, getGalleryItemDragId } from '@features/gallery/utility';
 import { getDeterminateProgressPercent } from '@features/queue/contracts';
 import { useDeviceLabel } from '@features/queue/devices';
@@ -237,6 +237,8 @@ const FilmstripThumb = memo(function FilmstripThumb({
   onContextMenu?: (item: GalleryItem, x: number, y: number) => void;
   onSelect: (item: GalleryItem) => void;
 }) {
+  const { t } = useTranslation();
+  const isMissing = useIsGalleryImageMissing(item.kind === 'image' ? item.name : null);
   const itemRef = useMemo(() => toGalleryItemRef(item), [item]);
   const dragData = useMemo(() => getGalleryItemDragData([itemRef]), [itemRef]);
   const thumbnailSrc = item.thumbnailUrl || (item.kind === 'image' ? item.fullUrl : null);
@@ -292,7 +294,13 @@ const FilmstripThumb = memo(function FilmstripThumb({
       {...listeners}
       as="button"
       aria-current={isSelected || undefined}
-      aria-label={item.kind === 'video' ? `Video ${item.name}` : item.name}
+      aria-label={
+        item.kind === 'video'
+          ? `Video ${item.name}`
+          : isMissing
+            ? t('widgets.gallery.missingFile.labelled', { label: item.name })
+            : item.name
+      }
       borderColor={isSelected ? 'accent.solid' : 'border.subtle'}
       borderWidth="2px"
       boxSize={size}

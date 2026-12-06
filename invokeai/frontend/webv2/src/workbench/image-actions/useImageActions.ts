@@ -37,6 +37,7 @@ import {
   invalidateGalleryBoardDestinations,
   patchGalleryItemCaches,
 } from '@features/gallery/queries';
+import { confirmGalleryImageStillMissing, isGalleryImageMissing } from '@features/gallery/utility';
 import { setPendingPromptTemplateDraft } from '@features/generation/react';
 import { getReferenceImageRoom, isVaeModelConfig, isSupportedGenerateModel } from '@features/generation/settings';
 import { ensureModelsLoaded, useModelsSelector } from '@features/models';
@@ -589,6 +590,22 @@ export const useImageActions = ({
         },
       });
     };
+    // True only while the server still says the image's file is missing; otherwise it says why nothing is deleted.
+    const isStillMissing = async (name: string): Promise<boolean> => {
+      const answer = await confirmGalleryImageStillMissing(name);
+
+      if (answer !== 'missing') {
+        toaster.create({
+          title: t(
+            answer === 'available'
+              ? 'widgets.gallery.missingFile.availableAgain'
+              : 'widgets.gallery.missingFile.checkFailed'
+          ),
+          type: answer === 'available' ? 'info' : 'warning',
+        });
+      }
+      return answer === 'missing';
+    };
     const deleteItems: ImageActions['deleteItems'] = async (items, options) => {
       // Drop a repeated Delete for claimed items: running it again would delete twice and report a refused failure.
       const release = claimDeletion(items);
@@ -616,6 +633,27 @@ export const useImageActions = ({
         });
 
       try {
+        const [only] = items;
+
+        if (items.length === 1 && only?.kind === 'image' && isGalleryImageMissing(only.name)) {
+          // From a "File not found" placeholder, however it was reached (button, menu, key). A mark can outlive the
+          // problem (a drive remounted) and this deletion removes the file too: ask the server before the dialog and
+          // again as it is confirmed, always ask the user, and delete only what it still says is missing.
+          if (!(await isStillMissing(only.name))) {
+            return;
+          }
+
+          return await requestDeletionConfirmation(
+            items,
+            async () => {
+              if (await isStillMissing(only.name)) {
+                await deleteItemsConfirmed(items);
+              }
+            },
+            { canSkipFutureConfirmations: false, checkUsage, returnFocus: options?.returnFocus }
+          );
+        }
+
         if (confirmImageDeletion || !canSkipFutureConfirmations) {
           return await confirm();
         }

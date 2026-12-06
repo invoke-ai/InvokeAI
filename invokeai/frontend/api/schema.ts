@@ -1672,7 +1672,8 @@ export type paths = {
          * @description Gets a full-resolution image file.
          *
          *     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
-         *     Returns 409 while image storage maintenance is active and 410 when the image's original file is missing.
+         *     Returns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503
+         *     when the image storage folder itself is unavailable.
          */
         get: operations["get_image_full"];
         put?: never;
@@ -1684,7 +1685,8 @@ export type paths = {
          * @description Gets a full-resolution image file.
          *
          *     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
-         *     Returns 409 while image storage maintenance is active and 410 when the image's original file is missing.
+         *     Returns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503
+         *     when the image storage folder itself is unavailable.
          */
         head: operations["get_image_full_head"];
         patch?: never;
@@ -1702,7 +1704,8 @@ export type paths = {
          * @description Gets a thumbnail image file.
          *
          *     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
-         *     Returns 409 while image storage maintenance is active and 410 when the image's original file is missing.
+         *     Returns 409 while image storage maintenance is active, 410 when the image's original file is missing and 503
+         *     when the image storage folder itself is unavailable.
          */
         get: operations["get_image_thumbnail"];
         put?: never;
@@ -66015,6 +66018,13 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description The image storage is unavailable (for example an unplugged drive) or busy with maintenance */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     get_image_full_head: {
@@ -66063,6 +66073,13 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
+            /** @description The image storage is unavailable (for example an unplugged drive) or busy with maintenance */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     get_image_thumbnail: {
@@ -66110,6 +66127,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+            /** @description The image storage is unavailable (for example an unplugged drive) or busy with maintenance */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

@@ -1663,7 +1663,8 @@ export const GalleryImageGrid = ({
     [itemActions]
   );
   const handleRemoveMissing = useCallback(
-    (item: GalleryItem) => void itemActions.deleteItems([toGalleryItemRef(item)]),
+    (item: GalleryItem) =>
+      void itemActions.deleteItems([toGalleryItemRef(item)], { returnFocus: getDialogReturnFocus() }),
     [itemActions]
   );
   const handleOpenItem = useCallback((item: GalleryItem) => itemActions.openItemInPreview(item), [itemActions]);

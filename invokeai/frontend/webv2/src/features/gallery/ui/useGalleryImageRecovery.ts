@@ -1,4 +1,5 @@
 import {
+  getGalleryImageNameFromUrl,
   getGalleryImageRecoveryRevision,
   getRecoveredGalleryImageUrl,
   isGalleryImageMissing,
@@ -18,11 +19,22 @@ interface ImageRecoveryState {
   url: string;
 }
 
+/** Whether the server says the image's file is gone; null names no image. Shared by every surface showing it. */
+export const useIsGalleryImageMissing = (imageName: string | null): boolean => {
+  const getIsMissing = useCallback(() => isGalleryImageMissing(imageName), [imageName]);
+  const subscribe = useCallback(
+    (listener: () => void) => subscribeGalleryImageMissing(listener, imageName),
+    [imageName]
+  );
+
+  return useSyncExternalStore(subscribe, getIsMissing, getIsMissing);
+};
+
 /**
  * The `src` for an image element showing the gallery image at `url`, and its `onError`. A failed image reloads once
  * when the shared probe sees the server serve images again (an image move answers 409 until it ends). The state belongs
  * to `url` alone: an element handed another image, as index-keyed slots are, starts from its plain URL. `isMissing` is
- * true once the server answered 410 for the URL: the image's record exists, its file does not.
+ * true once the server answered 410 for the image (any of its URLs): the image's record exists, its file does not.
  */
 export const useGalleryImageRecovery = (url: string): { isMissing: boolean; onError: () => void; src: string } => {
   const recoveryRevision = useSyncExternalStore(
@@ -30,8 +42,8 @@ export const useGalleryImageRecovery = (url: string): { isMissing: boolean; onEr
     getGalleryImageRecoveryRevision,
     getGalleryImageRecoveryRevision
   );
-  const getIsMissing = useCallback(() => isGalleryImageMissing(url), [url]);
-  const isMissing = useSyncExternalStore(subscribeGalleryImageMissing, getIsMissing, getIsMissing);
+  const imageName = useMemo(() => getGalleryImageNameFromUrl(url), [url]);
+  const isMissing = useIsGalleryImageMissing(imageName);
   const [state, setState] = useState<ImageRecoveryState | null>(null);
   const own = state?.url === url ? state : null;
   let revision = own?.revision ?? 0;
@@ -86,7 +98,11 @@ export const GalleryThumbnailImage = ({
       'div',
       alt === ''
         ? { 'aria-hidden': true, style: MISSING_STAND_IN_STYLE }
-        : { 'aria-label': t('widgets.gallery.missingFile.title'), role: 'img', style: MISSING_STAND_IN_STYLE },
+        : {
+            'aria-label': t('widgets.gallery.missingFile.labelled', { label: alt }),
+            role: 'img',
+            style: MISSING_STAND_IN_STYLE,
+          },
       createElement(ImageOffIcon, { 'aria-hidden': true, size: 16 })
     );
   }

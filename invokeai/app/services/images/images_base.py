@@ -140,7 +140,8 @@ class ImageServiceABC(ABC):
         """Gets the path of an image or thumbnail to serve.
 
         Raises `ImageRecordNotFoundException` when there is no record and `ImageFileNotFoundException` when the
-        record exists but its original file does not (the thumbnail alone cannot stand in for it).
+        record exists but its original file does not (the thumbnail alone cannot stand in for it), and
+        `ImageStorageUnavailableException` when the storage folder itself is missing.
         """
         pass
 

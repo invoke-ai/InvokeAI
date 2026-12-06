@@ -214,8 +214,9 @@ void i18n.use(initReactI18next).init({
             generationProgressPercent: 'Generation {{percentage}}%',
             itemsAriaLabel: 'Gallery items',
             missingFile: {
+              hint: 'The file was moved or deleted, or its drive is not connected.',
               maintenance: 'Open gallery maintenance',
-              remove: 'Remove from gallery',
+              remove: 'Delete image',
               title: 'File not found',
             },
             loadingBackendGallery: 'Loading gallery',
@@ -1213,8 +1214,13 @@ describe('GalleryImageGrid missing files', () => {
     startThumbnailRoute: (pathnames: string[], options?: { failures?: number; status?: number }) => Promise<void>;
     stopThumbnailRoute: () => Promise<void>;
   };
-  const GONE = createItem('image', 'gone.png');
-  const HERE = createItem('image', 'here.png');
+  // Real API paths: the missing state is keyed by the image name the URL carries.
+  const apiUrls = (name: string) => ({
+    fullUrl: `/api/v1/images/i/${name}/full`,
+    thumbnailUrl: `/api/v1/images/i/${name}/thumbnail`,
+  });
+  const GONE = createItem('image', 'gone.png', apiUrls('gone.png'));
+  const HERE = createItem('image', 'here.png', apiUrls('here.png'));
 
   const renderWithMissingFile = async () => {
     await imageRouteCommands.startThumbnailRoute([new URL(GONE.thumbnailUrl, 'http://localhost').pathname], {
@@ -1243,20 +1249,46 @@ describe('GalleryImageGrid missing files', () => {
 
     const gone = getButton('Select gone.png for preview, file not found');
     expect(gone.querySelector('img')).toBeNull();
+    expect(document.getElementById(gone.getAttribute('aria-describedby') ?? '')?.textContent).toContain(
+      'its drive is not connected'
+    );
     expect(getButton('Select here.png for preview').querySelector('img')).not.toBeNull();
-    expect(host?.querySelectorAll('[aria-label="Remove from gallery"]')).toHaveLength(1);
+    expect(host?.querySelectorAll('[aria-label="Delete image"]')).toHaveLength(1);
   });
 
-  it('removes through the deletion flow, offers no maintenance link to a non-administrator, and does not select the tile', async () => {
+  it('deletes through the deletion flow marked as a missing file, offers no maintenance link to a non-administrator, and does not select the tile', async () => {
     await renderWithMissingFile();
 
     expect(host?.querySelector('[aria-label="Open gallery maintenance"]')).toBeNull();
-    await interact(() => getButton('Remove from gallery').click());
+    await act(async () => {
+      await userEvent.click(getButton('Delete image'));
+    });
 
-    expect(imageActionMocks.deleteItems).toHaveBeenCalledExactlyOnceWith([{ kind: 'image', name: 'gone.png' }]);
+    expect(imageActionMocks.deleteItems).toHaveBeenCalledExactlyOnceWith([{ kind: 'image', name: 'gone.png' }], {
+      returnFocus: expect.any(Function),
+    });
     expect(
       host?.querySelector('[aria-label="Select gone.png for preview, file not found"][aria-pressed="true"]')
     ).toBeNull();
+  });
+
+  it('reveals the buttons on hover, and shows the label and buttons only on tiles wide enough to hold them beside the star and the dimensions', async () => {
+    await renderWithMissingFile();
+    const tile = () =>
+      getButton('Select gone.png for preview, file not found').closest<HTMLElement>('[role="listitem"]')!;
+    const isShown = (element: Element) => element.getBoundingClientRect().width > 0;
+    const remove = () => getButton('Delete image');
+    expect(tile().getBoundingClientRect().width).toBeGreaterThanOrEqual(128);
+    expect(isShown(remove())).toBe(true);
+    // Revealed on hover, like the star.
+    const actions = remove().parentElement!;
+    expect(getComputedStyle(actions).opacity).toBe('0');
+    await userEvent.hover(tile());
+    await vi.waitFor(() => expect(getComputedStyle(actions).opacity).toBe('1'));
+
+    host!.style.width = '160px';
+    await vi.waitFor(() => expect(tile().getBoundingClientRect().width).toBeLessThan(128));
+    expect(isShown(remove())).toBe(false);
   });
 
   it('gives an administrator the link to Gallery maintenance', async () => {

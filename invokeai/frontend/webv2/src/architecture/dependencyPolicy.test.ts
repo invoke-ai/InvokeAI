@@ -239,7 +239,7 @@ describe('feature public-interface registry', () => {
     expect(checkDependency('workbench/palette/paletteProviders.ts', '@features/workflow/queries')).toEqual([]);
     expect(checkDependency('workbench/palette/paletteProviders.ts', '@features/workflow/paletteSearch')).toEqual([]);
     expect(checkDependency('workbench/palette/paletteProviders.ts', '@features/gallery/paletteSearch')).toEqual([]);
-    expect(checkDependency('workbench/widgets/preview/PreviewFilmstrip.tsx', '@features/gallery/missingFile')).toEqual(
+    expect(checkDependency('workbench/widgets/preview/PreviewWidgetView.tsx', '@features/gallery/missingFile')).toEqual(
       []
     );
     expect(checkDependency('workbench/settings/ImageStorageSettings.tsx', '@features/gallery/storage')).toEqual([]);

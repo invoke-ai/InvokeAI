@@ -3156,7 +3156,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
       }
 
       const imageAssetMatch = /^\/api\/v1\/images\/i\/([^/]+)\/(full|thumbnail)$/.exec(path);
-      if (method === 'GET' && imageAssetMatch) {
+      if ((method === 'GET' || method === 'HEAD') && imageAssetMatch) {
         const imageName = decodeURIComponent(imageAssetMatch[1]);
 
         const image = state.images.get(imageName);

@@ -1,6 +1,7 @@
 import type { AccountScope } from '@platform/state/accountLifecycle';
 
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
+import { absolutizeApiUrl } from '@platform/transport/http';
 
 /** Gathers a screen's failures into one probe. */
 const GALLERY_IMAGE_PROBE_FIRST_DELAY_MS = 2_000;
@@ -22,41 +23,162 @@ interface ImageRecoveryProbe {
   visibilityListener: (() => void) | null;
 }
 
+// This module is loaded by both routes (it is in `ROUTE_SHARED_MODULES`), so it must not import the gallery's
+// `core/imagePaths` and `data/imageUrls`: those sit in the lazy backend chunk, which would then load at startup. The
+// recovery test pins these two against them.
+const IMAGE_MEDIA_URL = /\/api\/v1\/images\/i\/([^/?#]+)\/(?:thumbnail|full)(?:[?#]|$)/;
+
+/** The image a thumbnail or full-image URL (a recovery or refresh query included) belongs to; null for any other URL. */
+export const getGalleryImageNameFromUrl = (url: string): string | null => {
+  const encodedName = IMAGE_MEDIA_URL.exec(url)?.[1];
+
+  try {
+    return encodedName ? decodeURIComponent(encodedName) : null;
+  } catch {
+    return null;
+  }
+};
+
+const getFullImageUrl = (name: string): string => absolutizeApiUrl(`/api/v1/images/i/${encodeURIComponent(name)}/full`);
+
 let probe: ImageRecoveryProbe | null = null;
 let recoveryRevision = 0;
 const recoveryListeners = new Set<() => void>();
-/** URLs the server answered 410 for, in one account's lifetime. */
-const missingUrls = new Set<string>();
+/**
+ * Images the server answered 410 for, in one account's lifetime. Keyed by name: a tile's thumbnail and the Preview's
+ * full image are different URLs of one missing file.
+ */
+const missingNames = new Set<string>();
 let missingOwner: AccountScope | null = null;
 const missingListeners = new Set<() => void>();
+/** How many mounted components read each name: only those are worth asking about again. */
+const missingReaders = new Map<string, number>();
+let missingVisibilityListener: (() => void) | null = null;
+let isRecheckingMissing = false;
 
-/** The server has the image's record but not its file. Final: a missing image is not asked about again. */
-export const isGalleryImageMissing = (url: string): boolean =>
-  missingOwner !== null && isAccountScopeCurrent(missingOwner) && missingUrls.has(url);
+/**
+ * The server has the image's record but not its file. Stays so until a later answer says otherwise: the tab becoming
+ * visible again, or a deletion started from the placeholder, asks again.
+ */
+export const isGalleryImageMissing = (name: string | null): boolean =>
+  name !== null && missingOwner !== null && isAccountScopeCurrent(missingOwner) && missingNames.has(name);
 
-export const subscribeGalleryImageMissing = (listener: () => void): (() => void) => {
+/**
+ * Subscribes to changes of the missing marks for one image. A name with no subscriber left is dropped at the next
+ * re-check instead of being asked about for the rest of the account's lifetime.
+ */
+export const subscribeGalleryImageMissing = (listener: () => void, name: string | null = null): (() => void) => {
   missingListeners.add(listener);
-  return () => missingListeners.delete(listener);
+  if (name !== null) {
+    missingReaders.set(name, (missingReaders.get(name) ?? 0) + 1);
+  }
+
+  return () => {
+    missingListeners.delete(listener);
+    if (name !== null) {
+      const remaining = (missingReaders.get(name) ?? 1) - 1;
+
+      if (remaining > 0) {
+        missingReaders.set(name, remaining);
+      } else {
+        missingReaders.delete(name);
+      }
+    }
+  };
 };
 
-const markMissing = (owner: AccountScope, url: string): void => {
+const notifyMissing = (): void => missingListeners.forEach((listener) => listener());
+
+const forgetMissingOwner = (owner: AccountScope): void => {
   if (missingOwner !== owner) {
-    missingUrls.clear();
-    missingOwner = owner;
-    owner.signal.addEventListener(
-      'abort',
-      () => {
-        if (missingOwner === owner) {
-          missingOwner = null;
-          missingUrls.clear();
-          missingListeners.forEach((listener) => listener());
-        }
-      },
-      { once: true }
-    );
+    return;
   }
-  missingUrls.add(url);
-  missingListeners.forEach((listener) => listener());
+  missingOwner = null;
+  missingNames.clear();
+  if (missingVisibilityListener !== null) {
+    document.removeEventListener('visibilitychange', missingVisibilityListener);
+    missingVisibilityListener = null;
+  }
+  notifyMissing();
+};
+
+const clearMissing = (name: string): void => {
+  if (missingNames.delete(name)) {
+    notifyMissing();
+  }
+};
+
+const markMissing = (owner: AccountScope, name: string): void => {
+  if (missingOwner !== owner) {
+    forgetMissingOwner(missingOwner ?? owner);
+    missingOwner = owner;
+    owner.signal.addEventListener('abort', () => forgetMissingOwner(owner), { once: true });
+    // A remounted drive heals without a reload: asked again whenever the tab comes back.
+    missingVisibilityListener = () => {
+      if (document.visibilityState === 'visible') {
+        void recheckMissing(owner);
+      }
+    };
+    document.addEventListener('visibilitychange', missingVisibilityListener);
+  }
+  if (!missingNames.has(name)) {
+    missingNames.add(name);
+    notifyMissing();
+  }
+};
+
+const recheckMissing = async (owner: AccountScope): Promise<void> => {
+  if (isRecheckingMissing) {
+    return;
+  }
+  isRecheckingMissing = true;
+  try {
+    // Marks nothing renders any more (scrolled away, another board) are forgotten: a screen that shows them again
+    // finds them out afresh, and a tab hidden and shown many times never asks about every name it ever saw.
+    const names = [...missingNames].filter((name) => {
+      if (missingReaders.has(name)) {
+        return true;
+      }
+      missingNames.delete(name);
+      return false;
+    });
+    const isCurrent = () => missingOwner === owner && isAccountScopeCurrent(owner);
+
+    for (let start = 0; start < names.length && isCurrent(); start += GALLERY_IMAGE_PROBE_CONCURRENCY) {
+      await Promise.all(
+        names.slice(start, start + GALLERY_IMAGE_PROBE_CONCURRENCY).map(async (name) => {
+          const answer = await readAnswer(getFullImageUrl(name), owner.signal, 'HEAD');
+
+          if (answer !== 'missing' && isCurrent()) {
+            clearMissing(name);
+          }
+        })
+      );
+    }
+  } finally {
+    isRecheckingMissing = false;
+  }
+};
+
+/**
+ * Asks the server about the image's original once more, before something irreversible is done to a record shown as
+ * missing. Only `missing` (410) says it still is. Any other answer clears the mark, so the image reloads, and the
+ * caller must not delete: `available` when the file is served again, `unknown` when the server is busy, down or does
+ * not know the image, or the account changed.
+ */
+export const confirmGalleryImageStillMissing = async (name: string): Promise<'available' | 'missing' | 'unknown'> => {
+  const owner = captureAccountScope();
+  const answer = await readAnswer(getFullImageUrl(name), owner.signal, 'HEAD');
+
+  if (!isAccountScopeCurrent(owner)) {
+    return 'unknown';
+  }
+  if (answer === 'missing') {
+    markMissing(owner, name);
+    return 'missing';
+  }
+  clearMissing(name);
+  return answer === 'served' ? 'available' : 'unknown';
 };
 
 /** Images that failed before the latest rise reload. */
@@ -117,11 +239,15 @@ const schedule = (current: ImageRecoveryProbe, delayMs: number): void => {
 const WAITING_STATUSES = new Set([409, 502, 503, 504]);
 
 /** `missing`: 410, the record's file is gone. `other` will not change by waiting: refused, or a page in place of the image. */
-const readAnswer = async (url: string, signal: AbortSignal): Promise<'missing' | 'other' | 'served' | 'wait'> => {
+const readAnswer = async (
+  url: string,
+  signal: AbortSignal,
+  method: 'GET' | 'HEAD' = 'GET'
+): Promise<'missing' | 'other' | 'served' | 'wait'> => {
   let response: Response;
 
   try {
-    response = await fetch(url, { cache: 'no-store', signal });
+    response = await fetch(url, { cache: 'no-store', method, signal });
   } catch {
     // No answer: a restarting server refuses connections. An owner abort lands here too; its probe is already dropped.
     return 'wait';
@@ -164,7 +290,11 @@ const runProbe = async (current: ImageRecoveryProbe): Promise<void> => {
       current.failed.set(url, 0);
       isWaiting = true;
     } else if (answer === 'missing') {
-      markMissing(current.owner, url);
+      const name = getGalleryImageNameFromUrl(url);
+
+      if (name !== null) {
+        markMissing(current.owner, name);
+      }
       current.failed.delete(url);
     } else {
       // Failed again after the server served it: broken, not waiting.

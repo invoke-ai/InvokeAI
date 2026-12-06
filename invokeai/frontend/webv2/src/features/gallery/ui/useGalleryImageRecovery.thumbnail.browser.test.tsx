@@ -21,7 +21,9 @@ const i18n = createInstance();
 void i18n.use(initReactI18next).init({
   initAsync: false,
   lng: 'en',
-  resources: { en: { translation: { widgets: { gallery: { missingFile: { title: 'File not found' } } } } } },
+  resources: {
+    en: { translation: { widgets: { gallery: { missingFile: { labelled: '{{label}}, file not found' } } } } },
+  },
 });
 
 const GONE = '/api/v1/images/i/gone.png/thumbnail';
@@ -69,11 +71,11 @@ const renderImages = async (alt: string) => {
 };
 
 describe('GalleryThumbnailImage', () => {
-  it('replaces an image whose file the server says is gone with a named icon, and leaves other images alone', async () => {
+  it('replaces an image whose file the server says is gone with a icon named after the image, and leaves other images alone', async () => {
     await renderImages('Item 1');
 
     const stand = host.querySelector('[role="img"]');
-    expect(stand?.getAttribute('aria-label')).toBe('File not found');
+    expect(stand?.getAttribute('aria-label')).toBe('Item 1, file not found');
     expect(host.querySelectorAll('button')).toHaveLength(0);
   });
 

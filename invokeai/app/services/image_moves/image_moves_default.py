@@ -126,7 +126,7 @@ class ImageMoveService:
         self._executor.shutdown(wait=True, cancel_futures=False)
 
     @contextmanager
-    def image_mutation_lock(self, *, blocking: bool = True) -> Iterator[bool]:
+    def image_mutation_lock(self, *, blocking: bool = True, timeout: float = -1) -> Iterator[bool]:
         """Serializes image delete units against subfolder relocation units.
 
         An image delete reads an image's subfolder, deletes its record, then purges its files
@@ -145,9 +145,10 @@ class ImageMoveService:
         startup recovery re-check papers over for deletes.
 
         Nonblocking callers receive ``False`` when another unit holds the lock and do not own
-        it. Queue workers use that path so shutdown can wake a worker even during a long scan.
+        it. Queue workers use that path so shutdown can wake a worker even during a long scan. A blocking
+        caller may give a ``timeout`` in seconds and likewise receives ``False`` once it runs out.
         """
-        acquired = self._image_mutation_lock.acquire(blocking=blocking)
+        acquired = self._image_mutation_lock.acquire(blocking=blocking, timeout=timeout if blocking else -1)
         try:
             yield acquired
         finally:
