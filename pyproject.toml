@@ -39,9 +39,9 @@ dependencies = [
   "compel>=2.4.0,<3",
   "diffusers[torch]==0.43.0",
   "gguf",
-  # Not on Windows ARM64: the only win_arm64 mediapipe wheel (0.10.35+) is the Tasks-API build without the
-  # legacy `solutions` API the face preprocessor and Face Tools use; those nodes report the platform when run.
-  "mediapipe==0.10.18; (sys_platform != 'win32' or platform_machine != 'ARM64')",  # needed for "mediapipeface" controlnet model
+  # Face landmarks for the "mediapipeface" ControlNet preprocessor and the Face Tools nodes, via the Tasks API
+  # (FaceLandmarker); its model file is downloaded on first use. 1.x ships one py3 wheel for every platform.
+  "mediapipe==1.3.0",
   "mistral-common>=1.5.4,<2",             # canonical Tekken tokenizer for FLUX.2 [dev] Mistral encoder; the
                                           # loader depends on private surface (Tekkenizer internals) that
                                           # moves across majors, so cap below 2.x (validated against 1.11.6)
@@ -684,7 +684,6 @@ exclude = [
   "invokeai/frontend/webv2/node_modules/",
   ".venv*",
   "*.ipynb",
-  "invokeai/backend/image_util/mediapipe_face/", # External code
   "invokeai/backend/image_util/mlsd/",           # External code
   "invokeai/backend/image_util/normal_bae/",     # External code
   "invokeai/backend/image_util/pidi/",           # External code

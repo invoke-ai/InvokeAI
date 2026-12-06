@@ -136,7 +136,6 @@ CUDA को locally इंस्टॉल करने का एक विक�
 
 Windows x64 से अंतर, ये सभी इसलिए क्योंकि संबंधित package का कोई Windows ARM64 build नहीं है:
 
-- MediaPipe face detection preprocessor और Face Tools nodes (Face Identifier, Face Mask, Face Off) चलाने पर error report करते हैं।
 - Image map, UMAP के बजाय PCA से project करता है, इसलिए यह कम संरचित है।
 - `xformers` उपलब्ध नहीं है; torch के अपने attention kernels उपयोग होते हैं।
 - `.woff2` fonts पढ़े नहीं जा सकते: font list उन्हें छोड़ देती है, और अपलोड इस message के साथ अस्वीकार होता है कि यह format इस platform पर supported नहीं है। `.ttf`, `.otf` और `.woff` काम करते हैं।

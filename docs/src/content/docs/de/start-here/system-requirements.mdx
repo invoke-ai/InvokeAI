@@ -136,7 +136,6 @@ Anforderungen:
 
 Unterschiede zu Windows x64, alle darin begründet, dass das zugrunde liegende Paket keinen Windows-ARM64-Build hat:
 
-- Der Präprozessor für MediaPipe-Gesichtserkennung und die Face-Tools-Nodes (Face Identifier, Face Mask, Face Off) melden bei der Ausführung einen Fehler.
 - Die Bildkarte projiziert mit PCA statt UMAP und ist daher weniger strukturiert.
 - `xformers` ist nicht verfügbar; es werden die eigenen Attention-Kernel von torch verwendet.
 - `.woff2`-Schriften können nicht gelesen werden: Die Schriftliste überspringt sie, und ein Upload wird mit dem Hinweis abgelehnt, dass das Format auf dieser Plattform nicht unterstützt wird. `.ttf`, `.otf` und `.woff` funktionieren.

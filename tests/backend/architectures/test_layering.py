@@ -38,7 +38,6 @@ DEFAULT_SETTINGS = "invokeai.backend.model_manager.configs.default_settings"
 
 # Vendored third-party trees, mirroring [tool.ruff] exclude, plus the frontend.
 EXCLUDED = (
-    "invokeai/backend/image_util/mediapipe_face",
     "invokeai/backend/image_util/mlsd",
     "invokeai/backend/image_util/normal_bae",
     "invokeai/backend/image_util/pidi",

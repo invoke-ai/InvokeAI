@@ -1,149 +1,126 @@
-from typing import Mapping
+"""Face landmark detection with the MediaPipe Tasks `FaceLandmarker`, and the ControlNet face annotation.
 
+Adapted from https://github.com/huggingface/controlnet_aux. Importing this module imports mediapipe, which is
+slow and noisy on stderr: import it lazily.
+"""
+
+import math
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+import cv2
 import mediapipe as mp
-import numpy
+import numpy as np
+from mediapipe.tasks.python import BaseOptions
+from mediapipe.tasks.python import vision as mp_vision
+from numpy.typing import NDArray
 
-mp_drawing = mp.solutions.drawing_utils
-mp_drawing_styles = mp.solutions.drawing_styles
-mp_face_detection = mp.solutions.face_detection  # Only for counting faces.
-mp_face_mesh = mp.solutions.face_mesh
-mp_face_connections = mp.solutions.face_mesh_connections.FACEMESH_TESSELATION
-mp_hand_connections = mp.solutions.hands_connections.HAND_CONNECTIONS
-mp_body_connections = mp.solutions.pose_connections.POSE_CONNECTIONS
+from invokeai.backend.util.logging import InvokeAILogger
 
-DrawingSpec = mp.solutions.drawing_styles.DrawingSpec
-PoseLandmark = mp.solutions.drawing_styles.PoseLandmark
+logger = InvokeAILogger.get_logger(__name__)
 
 min_face_size_pixels: int = 64
 f_thick = 2
-f_rad = 1
-right_iris_draw = DrawingSpec(color=(10, 200, 250), thickness=f_thick, circle_radius=f_rad)
-right_eye_draw = DrawingSpec(color=(10, 200, 180), thickness=f_thick, circle_radius=f_rad)
-right_eyebrow_draw = DrawingSpec(color=(10, 220, 180), thickness=f_thick, circle_radius=f_rad)
-left_iris_draw = DrawingSpec(color=(250, 200, 10), thickness=f_thick, circle_radius=f_rad)
-left_eye_draw = DrawingSpec(color=(180, 200, 10), thickness=f_thick, circle_radius=f_rad)
-left_eyebrow_draw = DrawingSpec(color=(180, 220, 10), thickness=f_thick, circle_radius=f_rad)
-mouth_draw = DrawingSpec(color=(10, 180, 10), thickness=f_thick, circle_radius=f_rad)
-head_draw = DrawingSpec(color=(10, 200, 10), thickness=f_thick, circle_radius=f_rad)
 
-# mp_face_mesh.FACEMESH_CONTOURS has all the items we care about.
-face_connection_spec = {}
-for edge in mp_face_mesh.FACEMESH_FACE_OVAL:
-    face_connection_spec[edge] = head_draw
-for edge in mp_face_mesh.FACEMESH_LEFT_EYE:
-    face_connection_spec[edge] = left_eye_draw
-for edge in mp_face_mesh.FACEMESH_LEFT_EYEBROW:
-    face_connection_spec[edge] = left_eyebrow_draw
-# for edge in mp_face_mesh.FACEMESH_LEFT_IRIS:
-#    face_connection_spec[edge] = left_iris_draw
-for edge in mp_face_mesh.FACEMESH_RIGHT_EYE:
-    face_connection_spec[edge] = right_eye_draw
-for edge in mp_face_mesh.FACEMESH_RIGHT_EYEBROW:
-    face_connection_spec[edge] = right_eyebrow_draw
-# for edge in mp_face_mesh.FACEMESH_RIGHT_IRIS:
-#    face_connection_spec[edge] = right_iris_draw
-for edge in mp_face_mesh.FACEMESH_LIPS:
-    face_connection_spec[edge] = mouth_draw
-iris_landmark_spec = {468: right_iris_draw, 473: left_iris_draw}
+# Colors are BGR-ordered because the annotation is drawn in BGR and flipped to RGB at the end.
+_C = mp_vision.FaceLandmarksConnections
+_CONNECTION_GROUPS = (
+    (_C.FACE_LANDMARKS_FACE_OVAL, (10, 200, 10)),
+    (_C.FACE_LANDMARKS_LEFT_EYE, (180, 200, 10)),
+    (_C.FACE_LANDMARKS_LEFT_EYEBROW, (180, 220, 10)),
+    (_C.FACE_LANDMARKS_RIGHT_EYE, (10, 200, 180)),
+    (_C.FACE_LANDMARKS_RIGHT_EYEBROW, (10, 220, 180)),
+    (_C.FACE_LANDMARKS_LIPS, (10, 180, 10)),
+)
+face_connection_spec: dict[tuple[int, int], tuple[int, int, int]] = {
+    (c.start, c.end): color for connections, color in _CONNECTION_GROUPS for c in connections
+}
+# Iris centers of the 478-point mesh: right (468) and left (473).
+iris_landmark_spec: dict[int, tuple[int, int, int]] = {468: (10, 200, 250), 473: (250, 200, 10)}
 
 
-def draw_pupils(image, landmark_list, drawing_spec, halfwidth: int = 2):
-    """We have a custom function to draw the pupils because the mp.draw_landmarks method requires a parameter for all
-    landmarks.  Until our PR is merged into mediapipe, we need this separate method."""
-    if len(image.shape) != 3:
-        raise ValueError("Input image must be H,W,C.")
-    image_rows, image_cols, image_channels = image.shape
-    if image_channels != 3:  # BGR channels
-        raise ValueError("Input image must contain three channel bgr data.")
-    for idx, landmark in enumerate(landmark_list.landmark):
-        if (landmark.HasField("visibility") and landmark.visibility < 0.9) or (
-            landmark.HasField("presence") and landmark.presence < 0.5
-        ):
+@contextmanager
+def face_landmarker(
+    model_path: Path, num_faces: int, min_detection_confidence: float
+) -> Iterator["mp_vision.FaceLandmarker"]:
+    """A FaceLandmarker for single images. Creating one is not free (~50 ms and native logging): reuse it."""
+    options = mp_vision.FaceLandmarkerOptions(
+        base_options=BaseOptions(model_asset_path=str(model_path)),
+        running_mode=mp_vision.RunningMode.IMAGE,
+        num_faces=num_faces,
+        min_face_detection_confidence=min_detection_confidence,
+        # Not tied to the user's confidence: the landmark model's presence score is lower than the detector's
+        # on stylized faces (anime), so the default 0.5 drops faces the legacy FaceMesh kept on single images.
+        min_face_presence_confidence=0.0,
+    )
+    with mp_vision.FaceLandmarker.create_from_options(options) as landmarker:
+        yield landmarker
+
+
+def detect_face_landmarks(landmarker: "mp_vision.FaceLandmarker", img_rgb: NDArray[Any]) -> list[NDArray[Any]]:
+    """Returns one (478, 3) array of normalized x, y, z landmarks per detected face; the last 10 are iris points."""
+    image = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(img_rgb))
+    result = landmarker.detect(image)
+    return [np.array([[p.x, p.y, p.z] for p in face], dtype=np.float32) for face in result.face_landmarks]
+
+
+def _normalized_to_pixel(x: float, y: float, width: int, height: int) -> tuple[int, int] | None:
+    """Pixel position of a normalized point, or None if it lies outside the image."""
+
+    def in_unit_range(v: float) -> bool:
+        return (v > 0 or math.isclose(0, v)) and (v < 1 or math.isclose(1, v))
+
+    if not (in_unit_range(x) and in_unit_range(y)):
+        return None
+    return min(math.floor(x * width), width - 1), min(math.floor(y * height), height - 1)
+
+
+def _draw_face(canvas: NDArray[Any], landmarks: NDArray[Any]) -> None:
+    """Draws the face contours and the iris squares of one face onto a BGR canvas."""
+    height, width = canvas.shape[:2]
+    points = [_normalized_to_pixel(float(x), float(y), width, height) for x, y, _ in landmarks]
+    for (start, end), color in face_connection_spec.items():
+        p0, p1 = points[start], points[end]
+        if p0 is not None and p1 is not None:
+            cv2.line(canvas, p0, p1, color, f_thick)
+
+    for idx, color in iris_landmark_spec.items():
+        x, y = float(landmarks[idx, 0]), float(landmarks[idx, 1])
+        if x >= 1.0 or x < 0 or y >= 1.0 or y < 0:
             continue
-        if landmark.x >= 1.0 or landmark.x < 0 or landmark.y >= 1.0 or landmark.y < 0:
-            continue
-        image_x = int(image_cols * landmark.x)
-        image_y = int(image_rows * landmark.y)
-        draw_color = None
-        if isinstance(drawing_spec, Mapping):
-            if drawing_spec.get(idx) is None:
-                continue
-            else:
-                draw_color = drawing_spec[idx].color
-        elif isinstance(drawing_spec, DrawingSpec):
-            draw_color = drawing_spec.color
-        image[image_y - halfwidth : image_y + halfwidth, image_x - halfwidth : image_x + halfwidth, :] = draw_color
+        ix, iy = int(width * x), int(height * y)
+        canvas[iy - 2 : iy + 2, ix - 2 : ix + 2, :] = color
 
 
-def reverse_channels(image):
-    """Given a numpy array in RGB form, convert to BGR.  Will also convert from BGR to RGB."""
-    # im[:,:,::-1] is a neat hack to convert BGR to RGB by reversing the indexing order.
-    # im[:,:,::[2,1,0]] would also work but makes a copy of the data.
-    return image[:, :, ::-1]
+def draw_annotation(img_shape: tuple[int, ...], faces: list[NDArray[Any]]) -> NDArray[Any]:
+    """Draws the annotation for the given faces on a black RGB image of the given shape."""
+    canvas = np.zeros(img_shape, dtype=np.uint8)
+    for landmarks in faces:
+        _draw_face(canvas, landmarks)
+    # Drawn in BGR, flip to RGB.
+    return canvas[:, :, ::-1].copy()
 
 
-def generate_annotation(img_rgb, max_faces: int, min_confidence: float):
+def generate_annotation(img_rgb: NDArray[Any], model_path: Path, max_faces: int, min_confidence: float) -> NDArray[Any]:
     """
-    Find up to 'max_faces' inside the provided input image.
-    If min_face_size_pixels is provided and nonzero it will be used to filter faces that occupy less than this many
-    pixels in the image.
+    Find up to 'max_faces' inside the provided input image and draw their annotation.
+    Faces smaller than min_face_size_pixels are skipped. An image without faces yields an empty annotation.
     """
-    with mp_face_mesh.FaceMesh(
-        static_image_mode=True,
-        max_num_faces=max_faces,
-        refine_landmarks=True,
-        min_detection_confidence=min_confidence,
-    ) as facemesh:
-        img_height, img_width, img_channels = img_rgb.shape
-        assert img_channels == 3
+    img_height, img_width, img_channels = img_rgb.shape
+    assert img_channels == 3
 
-        results = facemesh.process(img_rgb).multi_face_landmarks
+    with face_landmarker(model_path, max_faces, min_confidence) as landmarker:
+        faces = detect_face_landmarks(landmarker, img_rgb)
 
-        if results is None:
-            print("No faces detected in controlnet image for Mediapipe face annotator.")
-            return numpy.zeros_like(img_rgb)
+    if not faces:
+        logger.info("No faces detected in controlnet image for Mediapipe face annotator.")
+        return np.zeros_like(img_rgb)
 
-        # Filter faces that are too small
-        filtered_landmarks = []
-        for lm in results:
-            landmarks = lm.landmark
-            face_rect = [
-                landmarks[0].x,
-                landmarks[0].y,
-                landmarks[0].x,
-                landmarks[0].y,
-            ]  # Left, up, right, down.
-            for i in range(len(landmarks)):
-                face_rect[0] = min(face_rect[0], landmarks[i].x)
-                face_rect[1] = min(face_rect[1], landmarks[i].y)
-                face_rect[2] = max(face_rect[2], landmarks[i].x)
-                face_rect[3] = max(face_rect[3], landmarks[i].y)
-            if min_face_size_pixels > 0:
-                face_width = abs(face_rect[2] - face_rect[0])
-                face_height = abs(face_rect[3] - face_rect[1])
-                face_width_pixels = face_width * img_width
-                face_height_pixels = face_height * img_height
-                face_size = min(face_width_pixels, face_height_pixels)
-                if face_size >= min_face_size_pixels:
-                    filtered_landmarks.append(lm)
-            else:
-                filtered_landmarks.append(lm)
+    def face_size_pixels(landmarks: NDArray[Any]) -> float:
+        width = (landmarks[:, 0].max() - landmarks[:, 0].min()) * img_width
+        height = (landmarks[:, 1].max() - landmarks[:, 1].min()) * img_height
+        return float(min(width, height))
 
-        # Annotations are drawn in BGR for some reason, but we don't need to flip a zero-filled image at the start.
-        empty = numpy.zeros_like(img_rgb)
-
-        # Draw detected faces:
-        for face_landmarks in filtered_landmarks:
-            mp_drawing.draw_landmarks(
-                empty,
-                face_landmarks,
-                connections=face_connection_spec.keys(),
-                landmark_drawing_spec=None,
-                connection_drawing_spec=face_connection_spec,
-            )
-            draw_pupils(empty, face_landmarks, iris_landmark_spec, 2)
-
-        # Flip BGR back to RGB.
-        empty = reverse_channels(empty).copy()
-
-        return empty
+    return draw_annotation(img_rgb.shape, [f for f in faces if face_size_pixels(f) >= min_face_size_pixels])
