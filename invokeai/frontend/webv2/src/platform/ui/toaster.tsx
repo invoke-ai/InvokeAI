@@ -14,31 +14,15 @@ import {
   ToastTitle,
   createToaster,
 } from '@chakra-ui/react';
-import { useCallback, useEffect } from 'react';
+import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
 export const toaster = createToaster({
   offsets: { bottom: '1rem', left: '1rem', right: '1rem', top: '1rem' },
-  overlap: false,
+  overlap: true,
   placement: 'bottom-end',
   pauseOnPageIdle: true,
 });
-
-const setToastOverlap = (overlap: boolean): void => {
-  if (toaster.attrs.overlap === overlap) {
-    return;
-  }
-
-  // The layout methods change the current presentation,
-  // while attrs.overlap controls subsequent pointer and focus transitions.
-  toaster.attrs.overlap = overlap;
-
-  if (overlap) {
-    toaster.collapse();
-  } else {
-    toaster.expand();
-  }
-};
 
 /** A button a toast offers; choosing it dismisses the toast first. The first action is the primary one. */
 export interface ToastAction {
@@ -155,11 +139,7 @@ const ToastActionButton = ({
   );
 };
 
-export const AppToaster = ({ overlap = false }: { overlap?: boolean }) => {
-  useEffect(() => {
-    setToastOverlap(overlap);
-  }, [overlap]);
-
+export const AppToaster = () => {
   // Mounted beside the router at the app root, outside any Suspense boundary: loading a catalog must not suspend it.
   const { t } = useTranslation(undefined, { useSuspense: false });
   const closeLabel = t('common.dismissNotification');

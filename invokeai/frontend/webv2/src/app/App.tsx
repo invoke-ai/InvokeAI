@@ -4,7 +4,7 @@ import { useExitPresence } from '@platform/react/useExitRetainedValue';
 import { AppToaster } from '@platform/ui/toaster';
 import { RouterProvider } from '@tanstack/react-router';
 import { system } from '@theme/system';
-import { useWorkbenchPreferenceSelector, useWorkbenchSettingsSelector } from '@workbench/settings/store';
+import { useWorkbenchSettingsSelector } from '@workbench/settings/store';
 import { useWhatsNew } from '@workbench/shell/useWhatsNew';
 import { lazy, Suspense } from 'react';
 
@@ -49,18 +49,12 @@ const WhatsNewGate = () => {
   ) : null;
 };
 
-const PreferenceAwareToaster = () => {
-  const overlap = useWorkbenchPreferenceSelector((preferences) => preferences.overlapNotifications);
-
-  return <AppToaster overlap={overlap} />;
-};
-
 export const App = () => (
   <AppProviders>
     <ChakraProvider value={system}>
       <ThemeController />
       <I18nController />
-      <PreferenceAwareToaster />
+      <AppToaster />
       <BetaNoticeGate />
       <WhatsNewGate />
       <FeatureHintsAdapterProvider>

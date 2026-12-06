@@ -85,56 +85,6 @@ beforeEach(async () => {
 });
 
 describe('loadWorkbenchSettings', () => {
-  it('persists the notification overlap preference', async () => {
-    seedBackendPreferences({ overlapNotifications: false });
-
-    expect((await store.loadWorkbenchSettings()).overlapNotifications).toBe(false);
-
-    await store.patchWorkbenchPreferences({ overlapNotifications: true });
-
-    expect(store.getWorkbenchPreferences().overlapNotifications).toBe(true);
-    expect(readBackendPreferences().overlapNotifications).toBe(true);
-  });
-
-  it('keeps notification overlap preferences isolated across accounts', async () => {
-    const accountPreferences = new Map<string, string>();
-
-    api.getClientStateValue.mockImplementation(() => Promise.resolve(accountPreferences.get(auth.scope) ?? null));
-    api.setClientStateValue.mockImplementation((_key: string, value: string) => {
-      accountPreferences.set(auth.scope, value);
-      return Promise.resolve();
-    });
-
-    auth.scope = ':user:a';
-    account.accountLifecycle.activate('user-a', auth.scope);
-
-    await store.loadWorkbenchSettings();
-    expect(store.getWorkbenchPreferences().overlapNotifications).toBe(false);
-
-    await store.patchWorkbenchPreferences({ overlapNotifications: true });
-    expect(store.getWorkbenchPreferences().overlapNotifications).toBe(true);
-
-    account.accountLifecycle.invalidate();
-    expect(store.getWorkbenchPreferences().overlapNotifications).toBe(false);
-
-    auth.scope = ':user:b';
-    account.accountLifecycle.activate('user-b', auth.scope);
-
-    await store.loadWorkbenchSettings();
-    expect(store.getWorkbenchPreferences().overlapNotifications).toBe(false);
-
-    await store.patchWorkbenchPreferences({ overlapNotifications: false });
-
-    account.accountLifecycle.invalidate();
-    auth.scope = ':user:a';
-    account.accountLifecycle.activate('user-a', auth.scope);
-
-    await store.loadWorkbenchSettings();
-    expect(store.getWorkbenchPreferences().overlapNotifications).toBe(true);
-
-    account.accountLifecycle.invalidate();
-  });
-
   it('migrates a preference stored under a renamed theme id', async () => {
     seedBackendPreferences({ themeId: 'forest' });
 
@@ -338,7 +288,6 @@ describe('normalizeWorkbenchPreferences boolean preferences', () => {
     ['workflowEdgesBehindNodes', false, 'yes'],
     ['autoSwitchInvocationRoute', true, 'off'],
     ['antialiasProgressImages', false, 'yes'],
-    ['overlapNotifications', false, 'true'],
   ] as const)('keeps %s at %s unless a boolean is stored', (key, fallback, nonBoolean) => {
     expect(read(key)).toBe(fallback);
     expect(read(key, !fallback)).toBe(!fallback);

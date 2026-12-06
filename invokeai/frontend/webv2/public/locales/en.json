@@ -424,7 +424,6 @@
       "success": "Success"
     },
     "markRead": "Mark read",
-    "overlapNotifications": "Overlap notifications",
     "unread": "Unread",
     "actions": {
       "openWidget": "Open {{widget}}",

@@ -163,6 +163,7 @@ export const toastSlotRecipe = defineSlotRecipe({
     ...chakraSlotRecipes.toast.base,
     root: {
       ...chakraSlotRecipes.toast.base?.root,
+      '&[data-overlap][data-sibling]': { overflow: 'hidden' },
       // The 700 steps need white text in dark modes, and Chakra's lightening hover fails AA on red, so hover darkens.
       '&[data-type=error]': {
         ...chakraSlotRecipes.toast.base?.root?.['&[data-type=error]'],

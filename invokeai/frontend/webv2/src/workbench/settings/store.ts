@@ -68,7 +68,6 @@ export const DEFAULT_PREFERENCES: WorkbenchPreferences = {
   launchpadProjectsSort: 'edited',
   launchpadProjectsView: 'grid',
   notifyOnEnqueue: true,
-  overlapNotifications: false,
   preferNumericAttentionStyle: false,
   promptFontSize: 'default',
   queueJobsScope: 'all',
@@ -465,10 +464,6 @@ export const normalizeWorkbenchPreferences = (preferences?: WorkbenchPreferences
     typeof preferences?.notifyOnEnqueue === 'boolean'
       ? preferences.notifyOnEnqueue
       : DEFAULT_PREFERENCES.notifyOnEnqueue,
-  overlapNotifications:
-    typeof preferences?.overlapNotifications === 'boolean'
-      ? preferences.overlapNotifications
-      : DEFAULT_PREFERENCES.overlapNotifications,
   preferNumericAttentionStyle:
     typeof preferences?.preferNumericAttentionStyle === 'boolean'
       ? preferences.preferNumericAttentionStyle

@@ -43,93 +43,72 @@ const isGone = (title: string) => toastNamed(title)?.getAttribute('data-state') 
 afterEach(async () => {
   await act(() => toaster.remove());
   await act(() => root?.unmount());
-  toaster.attrs.overlap = false;
   host?.remove();
   host = null;
   root = null;
 });
 
 describe('AppToaster', () => {
-  it('changes notification layout without replacing active toasts', async () => {
+  it('clips taller background toasts when overlapping and reveals their actions when expanded', async () => {
     await renderToaster();
 
-    await act(() => {
-      root?.render(
-        <ChakraProvider value={system}>
-          <AppToaster overlap />
-        </ChakraProvider>
-      );
-    });
+    const onRetry = vi.fn();
 
     await act(() => {
+      createActionToast({
+        actions: [{ label: 'Retry', onClick: onRetry }],
+        description:
+          'The invocation could not be completed. Check the model configuration and available GPU memory before retrying the operation.',
+        duration: Number.POSITIVE_INFINITY,
+        title: 'Invocation failed',
+        type: 'error',
+      });
       toaster.create({
-        id: 'overlap-first',
-        title: 'First notification',
-        duration: Infinity,
+        duration: Number.POSITIVE_INFINITY,
+        title: 'Saved',
         type: 'success',
       });
-      toaster.create({
-        id: 'overlap-second',
-        title: 'Second notification',
-        duration: Infinity,
-        type: 'warning',
-      });
     });
 
-    await expect.poll(() => toastNamed('First notification')?.hasAttribute('data-overlap')).toBe(true);
+    await expect.poll(() => toastNamed('Saved')?.hasAttribute('data-overlap')).toBe(true);
+    await expect.poll(() => toastNamed('Invocation failed')?.hasAttribute('data-sibling')).toBe(true);
 
-    const firstToast = toastNamed('First notification');
-
-    await act(() => {
-      root?.render(
-        <ChakraProvider value={system}>
-          <AppToaster overlap={false} />
-        </ChakraProvider>
-      );
-    });
-
-    await expect.poll(() => toastNamed('First notification')?.hasAttribute('data-stack')).toBe(true);
-    expect(toastNamed('First notification')).toBe(firstToast);
-    expect(toaster.isVisible('overlap-first')).toBe(true);
-    expect(toaster.isVisible('overlap-second')).toBe(true);
-
-    await act(() => {
-      root?.render(
-        <ChakraProvider value={system}>
-          <AppToaster overlap />
-        </ChakraProvider>
-      );
-    });
-
-    await expect.poll(() => toastNamed('First notification')?.hasAttribute('data-overlap')).toBe(true);
-    expect(toastNamed('First notification')).toBe(firstToast);
-
-    const frontmost = document.querySelector<HTMLElement>(
-      '[data-part="root"][data-scope="toast"]:not([data-sibling])'
+    const front = toastNamed('Saved')!;
+    const back = toastNamed('Invocation failed')!;
+    const retry = [...back.querySelectorAll<HTMLButtonElement>('button')].find(
+      (button) => button.textContent === 'Retry'
     )!;
 
-    await act(() => userEvent.hover(frontmost));
-    await expect.poll(() => firstToast?.hasAttribute('data-stack')).toBe(true);
+    await expect.poll(() => back.scrollHeight > back.clientHeight).toBe(true);
+    expect(getComputedStyle(back).overflowY).toBe('hidden');
 
-    await act(() => userEvent.unhover(frontmost));
-    await expect.poll(() => firstToast?.hasAttribute('data-overlap')).toBe(true);
+    await act(() => userEvent.hover(front));
 
-    await act(() => {
-      root?.render(
-        <ChakraProvider value={system}>
-          <AppToaster overlap={false} />
-        </ChakraProvider>
-      );
-    });
+    await expect.poll(() => back.hasAttribute('data-stack')).toBe(true);
+    await expect
+      .poll(() => {
+        const bounds = back.getBoundingClientRect();
+        const description = back.querySelector<HTMLElement>('[data-part="description"]')!;
+        return {
+          overflowY: getComputedStyle(back).overflowY,
+          descriptionFits: description.getBoundingClientRect().bottom <= bounds.bottom + 1,
+          actionFits: retry.getBoundingClientRect().bottom <= bounds.bottom + 1,
+          clientHeight: back.clientHeight,
+          scrollHeight: back.scrollHeight,
+          height: bounds.height,
+          actionBottom: retry.getBoundingClientRect().bottom,
+          toastBottom: bounds.bottom,
+        };
+      })
+      .toMatchObject({
+        overflowY: 'visible',
+        descriptionFits: true,
+        actionFits: true,
+      });
 
-    await expect.poll(() => firstToast?.hasAttribute('data-stack')).toBe(true);
+    await act(() => userEvent.click(retry));
 
-    await act(() => userEvent.hover(frontmost));
-    await act(() => userEvent.unhover(frontmost));
-
-    expect(firstToast?.hasAttribute('data-stack')).toBe(true);
-    expect(toaster.isVisible('overlap-first')).toBe(true);
-    expect(toaster.isVisible('overlap-second')).toBe(true);
+    expect(onRetry).toHaveBeenCalledOnce();
   });
 
   it('wraps unbroken model sources inside the toast', async () => {
