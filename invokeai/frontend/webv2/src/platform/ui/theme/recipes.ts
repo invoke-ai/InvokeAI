@@ -164,11 +164,18 @@ export const toastSlotRecipe = defineSlotRecipe({
     root: {
       ...chakraSlotRecipes.toast.base?.root,
       '&[data-overlap][data-sibling]': { overflow: 'hidden' },
-      '&[data-overlap]:nth-of-type(n+4)': {
+      '&[data-overlap][data-sibling] > *': {
+        opacity: 0,
+      },
+      '&[data-overlap]:nth-of-type(n+4):not([data-part=group]:focus-within > *)': {
         opacity: 0,
         pointerEvents: 'none !important',
       },
       '@media (prefers-reduced-motion: reduce)': {
+        transition: 'none',
+        _closed: { transition: 'none' },
+      },
+      '&:is(:root[data-reduce-motion=true] *)': {
         transition: 'none',
         _closed: { transition: 'none' },
       },

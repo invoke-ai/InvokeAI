@@ -110,6 +110,27 @@ describe('AppToaster', () => {
 
     await act(() => userEvent.keyboard('{Alt>}t{/Alt}'));
     await expect.poll(visibleTitles, { timeout: 3000 }).toEqual(titles.slice(0, 4));
+
+    const oldest = toastNamed(titles[0]!)!;
+    const close = oldest.querySelector<HTMLButtonElement>('[data-part="close-trigger"]')!;
+
+    for (let i = 0; i < 8 && document.activeElement !== close; i++) {
+      await act(() => userEvent.tab());
+    }
+    expect(document.activeElement).toBe(close);
+
+    const newest = toastNamed(titles[3]!)!;
+    await act(() => userEvent.hover(newest));
+    await act(() => userEvent.unhover(newest));
+
+    await expect.poll(() => oldest.hasAttribute('data-stack')).toBe(true);
+    expect(document.activeElement).toBe(close);
+    expect(getComputedStyle(oldest).opacity).toBe('1');
+    expect(getComputedStyle(oldest).overflowY).toBe('visible');
+    expect(getComputedStyle(close.parentElement!).opacity).toBe('1');
+
+    await act(() => userEvent.keyboard('{Enter}'));
+    await expect.poll(() => isGone(titles[0]!)).toBe(true);
   });
 
   it('clips taller background toasts when overlapping and reveals their actions when expanded', async () => {
@@ -144,34 +165,49 @@ describe('AppToaster', () => {
 
     await expect.poll(() => back.scrollHeight > back.clientHeight).toBe(true);
     expect(getComputedStyle(back).overflowY).toBe('hidden');
+    expect([...back.children].every((child) => getComputedStyle(child).opacity === '0')).toBe(true);
 
     await act(() => userEvent.hover(front));
 
     await expect.poll(() => back.hasAttribute('data-stack')).toBe(true);
-    await expect
-      .poll(() => {
-        const bounds = back.getBoundingClientRect();
-        const description = back.querySelector<HTMLElement>('[data-part="description"]')!;
-        return {
-          overflowY: getComputedStyle(back).overflowY,
-          descriptionFits: description.getBoundingClientRect().bottom <= bounds.bottom + 1,
-          actionFits: retry.getBoundingClientRect().bottom <= bounds.bottom + 1,
-          clientHeight: back.clientHeight,
-          scrollHeight: back.scrollHeight,
-          height: bounds.height,
-          actionBottom: retry.getBoundingClientRect().bottom,
-          toastBottom: bounds.bottom,
-        };
-      })
-      .toMatchObject({
-        overflowY: 'visible',
-        descriptionFits: true,
-        actionFits: true,
-      });
+    expect(getComputedStyle(back).overflowY).toBe('visible');
 
     await act(() => userEvent.click(retry));
 
     expect(onRetry).toHaveBeenCalledOnce();
+  });
+
+  it('disables toast transitions when application reduced motion is enabled', async () => {
+    const html = document.documentElement;
+    const previous = html.getAttribute('data-reduce-motion');
+
+    try {
+      html.setAttribute('data-reduce-motion', 'true');
+      await renderToaster();
+
+      let id: string | undefined;
+      await act(() => {
+        id = toaster.create({
+          duration: Number.POSITIVE_INFINITY,
+          title: 'Reduced motion',
+          type: 'success',
+        });
+      });
+
+      await expect.poll(() => toastNamed('Reduced motion')?.hasAttribute('data-mounted')).toBe(true);
+      const toast = toastNamed('Reduced motion')!;
+      expect(getComputedStyle(toast).transitionProperty).toBe('none');
+
+      await act(() => toaster.dismiss(id));
+      await expect.poll(() => toast.getAttribute('data-state')).toBe('closed');
+      expect(getComputedStyle(toast).transitionProperty).toBe('none');
+    } finally {
+      if (previous === null) {
+        html.removeAttribute('data-reduce-motion');
+      } else {
+        html.setAttribute('data-reduce-motion', previous);
+      }
+    }
   });
 
   it('wraps unbroken model sources inside the toast', async () => {

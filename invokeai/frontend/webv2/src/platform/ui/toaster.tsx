@@ -14,7 +14,7 @@ import {
   ToastTitle,
   createToaster,
 } from '@chakra-ui/react';
-import { useCallback } from 'react';
+import { type MouseEventHandler, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
 export const toaster = createToaster({
@@ -139,6 +139,15 @@ const ToastActionButton = ({
   );
 };
 
+// Zag collapses on mouse leave even while focus remains in the region.
+const keepFocusedToastsExpanded: MouseEventHandler<HTMLDivElement> = ({ currentTarget }) => {
+  queueMicrotask(() => {
+    if (currentTarget.isConnected && currentTarget.contains(currentTarget.ownerDocument.activeElement)) {
+      toaster.expand();
+    }
+  });
+};
+
 export const AppToaster = () => {
   // Mounted beside the router at the app root, outside any Suspense boundary: loading a catalog must not suspend it.
   const { t } = useTranslation(undefined, { useSuspense: false });
@@ -146,7 +155,7 @@ export const AppToaster = () => {
 
   return (
     <Portal>
-      <ChakraToaster toaster={toaster}>
+      <ChakraToaster toaster={toaster} onMouseLeave={keepFocusedToastsExpanded}>
         {(toast) => {
           const actions = getToastActions(toast.meta);
 
