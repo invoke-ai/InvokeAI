@@ -69,7 +69,7 @@ class StringSplitInvocation(BaseInvocation):
 
     string: str = InputField(default="", description="String to split", ui_component=UIComponent.Textarea)
     delimiter: str = InputField(
-        default="", description="Delimiter to spilt with. blank will split on the first whitespace"
+        default="", description="Delimiter to split with. blank will split on the first whitespace"
     )
 
     def invoke(self, context: InvocationContext) -> String2Output:
