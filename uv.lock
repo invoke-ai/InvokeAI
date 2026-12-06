@@ -1246,7 +1246,7 @@ requires-dist = [
     { name = "humanize", marker = "extra == 'test'", specifier = "==4.12.1" },
     { name = "imageio", extras = ["ffmpeg"], specifier = ">=2.37" },
     { name = "jurigged", marker = "extra == 'dev'" },
-    { name = "mediapipe", specifier = "==0.10.14" },
+    { name = "mediapipe", specifier = "==0.10.18" },
     { name = "mistral-common", specifier = ">=1.5.4,<2" },
     { name = "mypy", marker = "extra == 'test'" },
     { name = "networkx" },
@@ -1657,7 +1657,7 @@ wheels = [
 
 [[package]]
 name = "mediapipe"
-version = "0.10.14"
+version = "0.10.18"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "absl-py" },
@@ -1669,19 +1669,20 @@ dependencies = [
     { name = "numpy" },
     { name = "opencv-contrib-python" },
     { name = "protobuf" },
+    { name = "sentencepiece" },
     { name = "sounddevice" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/31/fb/09fde872bd3c92720860adc25ffee605f18d3a5165320ae8cd2d71da7003/mediapipe-0.10.14-cp311-cp311-macosx_11_0_universal2.whl", hash = "sha256:4737fce6107bd21e420a6b2aad2c721fbc4cc318f1258b68f0665f10225bde1d", size = 50187308, upload-time = "2024-05-08T17:24:53.339Z" },
-    { url = "https://files.pythonhosted.org/packages/b0/17/8e0ca5c867fe9b9943945b3a0033158fd89ae031c0a2e7dd3dd9101b2f3f/mediapipe-0.10.14-cp311-cp311-macosx_11_0_x86_64.whl", hash = "sha256:e5f8fdf512da074c225219f4e09723f612cdd3449c4793693fd360dc817c9261", size = 50098859, upload-time = "2024-05-08T17:30:21.737Z" },
-    { url = "https://files.pythonhosted.org/packages/74/25/ee5679b8ddc58e97d417cfbc1c2b56346ea085a457aa61901ad225cc80bf/mediapipe-0.10.14-cp311-cp311-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:1061d499d341e7f11dd7f18d5bee747e862db8ef47665ff777323282225d4315", size = 33017085, upload-time = "2024-05-08T17:30:27.617Z" },
-    { url = "https://files.pythonhosted.org/packages/2f/ee/2e9e730dc4d98c8a9541b57bad173bebddf0e4c78f179acc100248c58066/mediapipe-0.10.14-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:a807328339e7356fda0bb14df12fedbf1d33bdf81649c5f8666b0026b1cc30b4", size = 35664771, upload-time = "2024-05-08T17:30:36.062Z" },
-    { url = "https://files.pythonhosted.org/packages/c1/0f/4dc0802131756a9fe4d46d2824352014b85a75baca386cb9e43057f39f15/mediapipe-0.10.14-cp311-cp311-win_amd64.whl", hash = "sha256:1b7687d3b63590bcc601ad195b923b80a1b2d6be5cdf43711edc661cecd3dd47", size = 50834141, upload-time = "2024-05-08T17:30:43.471Z" },
-    { url = "https://files.pythonhosted.org/packages/2d/df/be410905b9757de4b00891dd34236d96e6db150b624f28cc27cd90c74564/mediapipe-0.10.14-cp312-cp312-macosx_11_0_universal2.whl", hash = "sha256:aa2298c1886716cde6bd7ce96aba1505d67d52edaba856f6c2e1ab905de52b0d", size = 50203567, upload-time = "2024-05-08T17:30:50.451Z" },
-    { url = "https://files.pythonhosted.org/packages/32/40/b6a2a50593e8753bf12e2dbfd130dee588eb2fc50ce74939cf6485af2756/mediapipe-0.10.14-cp312-cp312-macosx_11_0_x86_64.whl", hash = "sha256:5c97e32cbb9e9d72b78a33f011257b3cdb55b60fef70a8a864c5d2a4b6652425", size = 50117879, upload-time = "2024-05-08T17:30:58.154Z" },
-    { url = "https://files.pythonhosted.org/packages/f4/da/dfed8db260b3fbe4e24ac17dda32c55787643a656d8d4e78c55bc847efa8/mediapipe-0.10.14-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:3e30ed2f39f925924de58adeec6a8e61ba6beb6959325dc0d8a1aa487a74377b", size = 33015939, upload-time = "2024-05-08T17:31:05.758Z" },
-    { url = "https://files.pythonhosted.org/packages/11/73/07c6dcbb322f86e2b8526e0073456dbdd2813d5351f772f882123c985fda/mediapipe-0.10.14-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:9b1e72d754cd9e1b4b88d80ec9ead2f1cbe8424b7f883d3bda53341b982a9f8b", size = 35665742, upload-time = "2024-05-08T17:31:11.933Z" },
-    { url = "https://files.pythonhosted.org/packages/f0/26/d228fe6e9f2060dde7f7db738968bcd603e9340f064351655b5b2652a664/mediapipe-0.10.14-cp312-cp312-win_amd64.whl", hash = "sha256:ebb8350e860c8e00b7c84d71e15090fc3ac4cc9d4249892f85fb35011590e372", size = 50837898, upload-time = "2024-05-08T17:31:21.34Z" },
+    { url = "https://files.pythonhosted.org/packages/92/16/4d1aa86b3481db6889099c951b15033f35db51eb8b78c053b5393055a4e1/mediapipe-0.10.18-cp311-cp311-macosx_11_0_universal2.whl", hash = "sha256:c2120c55954b85643f4c17af3941df651f6802a7ee800a98fdeacfd4b3f3e7c1", size = 49104908, upload-time = "2024-11-01T18:17:55.288Z" },
+    { url = "https://files.pythonhosted.org/packages/cb/82/c140a5abc292884265dd6a23f72d42703adddf63a6bf5f0ff70cd3301ed1/mediapipe-0.10.18-cp311-cp311-macosx_11_0_x86_64.whl", hash = "sha256:ae31f137fac29c4f32f6f20ae4475f658c1d33255dfbcc7a59ecbc6bbfb6df11", size = 49018583, upload-time = "2024-11-01T18:17:58.753Z" },
+    { url = "https://files.pythonhosted.org/packages/5e/75/76ae6b9c219be56fb895f6ed4fec51be9b0374e0e90a8cfcb0c64fc50c28/mediapipe-0.10.18-cp311-cp311-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:a251c9abde6d75534adcdc814e1d7853fa04774558600e29af51a7600eaa5b65", size = 33094798, upload-time = "2024-11-01T18:18:02.096Z" },
+    { url = "https://files.pythonhosted.org/packages/51/b0/43ab0934a1f4c26153c8c0adcb1cc8495e0ad23754f56baff7d3267f11c6/mediapipe-0.10.18-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:12db0f7b1cc18e2e3f604f6e95020b82c214c470d7d94ff32eeb8f8729a45ec3", size = 36120504, upload-time = "2024-11-01T18:18:04.93Z" },
+    { url = "https://files.pythonhosted.org/packages/a8/35/65530de18909de21ce8331bb8e6bab7465d78113bbfac00703a88e709d21/mediapipe-0.10.18-cp311-cp311-win_amd64.whl", hash = "sha256:edc96ad4964abb67b08d3de96565d2c22abc380777fb3ea9dedcceeb58c30f59", size = 50887647, upload-time = "2024-11-01T18:18:08.343Z" },
+    { url = "https://files.pythonhosted.org/packages/67/95/30e3aa1d00609c01435512aeddfc2eda694a24f8ff45c287a61f45fb6f3c/mediapipe-0.10.18-cp312-cp312-macosx_11_0_universal2.whl", hash = "sha256:95b6d067ae0b46e7a2b9b549f0ad6d3187ad86c63c77d3b8c7314a9a7ef5e2c8", size = 49117104, upload-time = "2024-11-01T18:18:11.995Z" },
+    { url = "https://files.pythonhosted.org/packages/66/ee/a658d7a2c798828ba7a54acebd341b6d02623f9f0a2dc09c560a1a72dbb1/mediapipe-0.10.18-cp312-cp312-macosx_11_0_x86_64.whl", hash = "sha256:b790153b170c30c1167c4cb831e7f7f8ef43d3b5887775e0ba70d4dfe856119d", size = 49029485, upload-time = "2024-11-01T18:18:15.38Z" },
+    { url = "https://files.pythonhosted.org/packages/a8/f2/c8f62565abc93b9ac6a9936856d3c3c144c7f7896ef3d02bfbfad2ab6ee7/mediapipe-0.10.18-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:09cbf7dc1f9a2deeaaac687e5f982836623def4cbd3e827d95f86f42450d2dd1", size = 33093793, upload-time = "2024-11-01T18:18:18.535Z" },
+    { url = "https://files.pythonhosted.org/packages/e2/41/1a28b2d89238fe3aa011af3ea13897eccc6b89e4a9002045cd3f2af86b3d/mediapipe-0.10.18-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:edbabfb9728dc1fcd93fea47abece12d43300530a1d4261e257f6bd4e3be09d1", size = 36121898, upload-time = "2024-11-01T18:18:21.307Z" },
+    { url = "https://files.pythonhosted.org/packages/f3/0b/92b29c7d829ce7a69575200bee7d0d0843fe52e84c227a51d17a2223b851/mediapipe-0.10.18-cp312-cp312-win_amd64.whl", hash = "sha256:e2b85876587887d3eee6664dda8a54825d48a73fe8bf6df05c7f10d44e950a43", size = 50889291, upload-time = "2024-11-01T18:18:25.553Z" },
 ]
 
 [[package]]
