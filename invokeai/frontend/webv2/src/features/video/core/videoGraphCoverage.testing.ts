@@ -1,4 +1,7 @@
-/** The video case matrix, shared by `videoGraphCoverage.test.ts` and `videoRecallContract.test.ts`. */
+/**
+ * The video case matrix, shared by `videoGraphCoverage.test.ts`, `videoRecallContract.test.ts` and
+ * `videoRecordWriteGate.test.ts`.
+ */
 
 import type { GenerationModelCatalogItem as ModelConfig, MainModelConfig } from '@features/generation/contracts';
 import type { BackendGraphContract } from '@features/generation/core/contracts';
@@ -88,7 +91,7 @@ const buildContext = (
 };
 
 /** Iterated to a fixpoint: picking a component source can make another slot stop being required. */
-const satisfyRequiredComponents = (
+export const satisfyRequiredComponents = (
   model: MainModelConfig,
   initial: VideoSettings
 ): { settings: VideoSettings; filled: VideoComponentValueKey[] } => {
@@ -199,17 +202,28 @@ export const AUTO_DURATION_CASES: Case[] = cases
   )
   .map((testCase) => ({ ...testCase, autoDuration: true, label: `${testCase.label} / auto duration` }));
 
-export const compileForCase = (testCase: Case): { filled: VideoComponentValueKey[]; graph: BackendGraphContract } => {
+/** The case's mode inputs and preset over the model defaults, with only its required components filled. */
+export const satisfiedSettingsForCase = (
+  testCase: Case
+): { filled: VideoComponentValueKey[]; model: MainModelConfig; settings: VideoSettings } => {
   const model = createModel(testCase);
-  const { filled, settings } = satisfyRequiredComponents(model, {
-    ...getDefaultVideoSettings(model),
-    ...MODE_INPUTS[testCase.mode],
-    positivePrompt: 'a test prompt',
-    seed: 1,
-    seedMode: 'fixed',
-    ...(testCase.targetResolution ? { targetResolution: testCase.targetResolution } : {}),
-    ...(testCase.autoDuration ? { autoDuration: true, ltx2DurationHeadModel: DURATION_HEAD as never } : {}),
-  });
+
+  return {
+    model,
+    ...satisfyRequiredComponents(model, {
+      ...getDefaultVideoSettings(model),
+      ...MODE_INPUTS[testCase.mode],
+      positivePrompt: 'a test prompt',
+      seed: 1,
+      seedMode: 'fixed',
+      ...(testCase.targetResolution ? { targetResolution: testCase.targetResolution } : {}),
+      ...(testCase.autoDuration ? { autoDuration: true, ltx2DurationHeadModel: DURATION_HEAD as never } : {}),
+    }),
+  };
+};
+
+export const compileForCase = (testCase: Case): { filled: VideoComponentValueKey[]; graph: BackendGraphContract } => {
+  const { filled, model, settings } = satisfiedSettingsForCase(testCase);
 
   // Reports every unmet requirement at once, where compiling throws only the first.
   expect(getVideoValidationReasons(model, settings), `${testCase.label} is not satisfiable`).toEqual([]);
