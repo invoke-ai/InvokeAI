@@ -32,6 +32,7 @@ from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType, Su
 from invokeai.backend.patches.layer_patcher import LayerPatcher
 from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
+from invokeai.backend.quantization import single_file_checkpoint
 from invokeai.backend.quantization.block_scale_tiles import block_scale_grid
 from invokeai.backend.qwen2_5_vl.qwen2_5_vl_assets import load_bundled_qwen2_5_vl_config_dict
 from invokeai.backend.util.logging import InvokeAILogger
@@ -217,9 +218,9 @@ def test_a_device_that_holds_float8_keeps_every_scaled_linear_with_its_scale_and
     checkpoint = _write(tmp_path, evidence=evidence)
     _decide(monkeypatch, device="cuda:0", matmul=reason == "fp8_compute", storage=reason == "fp8_storage")
     attached: list[tuple[int, int]] = []
-    warn = qwen_image.warn_on_unattached_scales
+    warn = single_file_checkpoint.warn_on_unattached_scales
     monkeypatch.setattr(
-        qwen_image,
+        single_file_checkpoint,
         "warn_on_unattached_scales",
         lambda logger, what, count, layers: (attached.append((count, len(layers))), warn(logger, what, count, layers)),
     )
@@ -323,15 +324,40 @@ def test_a_mxfp8_layer_named_by_its_marker_or_the_header_is_decoded_and_the_rest
     _assert_encodes_like(model, checkpoint.dense)
 
 
-@pytest.mark.parametrize("device", ["cuda:0", "cpu"])
-def test_an_mxfp8_layer_nothing_names_is_refused_before_the_cache_is_evicted(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, device: str
+@pytest.mark.parametrize(
+    ("write", "error", "match"),
+    [
+        # The block-scale grid is there; no marker or header entry names it mxfp8.
+        (lambda tmp: _write(tmp, evidence="none", mx_module=MX_MODULE), NotImplementedError, "MXFP8"),
+        (
+            lambda tmp: _write(tmp, extra={"model.layers.0.self_attn.q_proj.weight_scale_inv": torch.tensor(2.0)}),
+            NotImplementedError,
+            "weight_scale_inv",
+        ),
+        # Reported under the converted key, since the refusal runs after the legacy layout is remapped.
+        (
+            lambda tmp: _write(
+                tmp,
+                scaled=False,
+                extra={
+                    "model.layers.0.mlp.down_proj.weight": torch.randint(-127, 128, (128, 256), dtype=torch.int8),
+                    "model.layers.0.mlp.down_proj.weight_scale": torch.tensor(0.01),
+                },
+            ),
+            ValueError,
+            r"no readable int8_tensorwise marker, e\.g\. \['model\.language_model\.layers\.0\.mlp\.down_proj\.weight'\]",
+        ),
+    ],
+    ids=["unnamed_mxfp8", "weight_scale_inv_spelling", "unmarked_int8"],
+)
+def test_a_side_channel_the_encoder_cannot_decode_is_refused_before_the_cache_is_evicted(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, write, error: type[Exception], match: str
 ) -> None:
-    checkpoint = _write(tmp_path, evidence="none", mx_module=MX_MODULE)  # the grid is there; no marker, no header
-    _decide(monkeypatch, device=device, storage=True)
+    checkpoint = write(tmp_path)
+    _decide(monkeypatch, device="cpu")
     loader = _loader()
 
-    with pytest.raises(NotImplementedError, match="MXFP8"):
+    with pytest.raises(error, match=match):
         _load(checkpoint, loader)
 
     loader._ram_cache.make_room.assert_not_called()
@@ -376,20 +402,6 @@ def test_the_lm_head_in_the_file_is_neither_loaded_nor_reserved_for(
     loader._ram_cache.make_room.assert_called_once_with(widened)
     with pytest.raises(RuntimeError, match="without its LM head"):
         model(input_ids=IDS)
-
-
-@pytest.mark.parametrize("device", ["cuda:0", "cpu"])
-def test_a_scale_spelling_the_loader_does_not_read_is_refused_rather_than_cast_unscaled(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, device: str
-) -> None:
-    checkpoint = _write(tmp_path, extra={"model.layers.0.self_attn.q_proj.weight_scale_inv": torch.tensor(2.0)})
-    _decide(monkeypatch, device=device, storage=True)
-    loader = _loader()
-
-    with pytest.raises(NotImplementedError, match="weight_scale_inv"):
-        _load(checkpoint, loader)
-
-    loader._ram_cache.make_room.assert_not_called()
 
 
 def test_a_lora_on_a_kept_float8_layer_is_added_beside_the_scaled_weight_and_removed_afterwards(

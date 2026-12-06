@@ -1,0 +1,368 @@
+---
+title: Krea-2
+description: Erzeugen Sie Bilder mit den Text-zu-Bild-Modellen von Krea-2 (Turbo und Raw), einschließlich des GGUF- / Single-File-Workflows, der Conditioning-Enhancer, der trainingsfreien Stilreferenz, Edit-LoRAs mit Referenzbildern und Control LoRAs.
+lastUpdated: 2026-11-18
+sidebar:
+  order: 8
+---
+
+Krea-2 ist eine Text-zu-Bild-Familie auf Basis eines Single-Stream-Diffusion-Transformers mit ~12B Parametern. InvokeAI unterstützt beide
+veröffentlichten Checkpoints:
+
+- **Krea-2-Turbo**: für schnelle Generierung mit wenigen Schritten destilliert. Läuft mit **8 Schritten** bei **deaktiviertem CFG**
+  (CFG Scale `1.0`). Dies ist der empfohlene Checkpoint für den Alltag.
+- **Krea-2-Raw**: der nicht destillierte Basis-Checkpoint. Läuft mit **mehr Schritten (~28)** bei **aktiviertem CFG**
+  (CFG Scale ~`5.5`, entspricht Guidance `4.5` der Referenz-Pipeline) und unterstützt negative Prompts. Er ist in erster Linie als Basis für
+  Finetuning / LoRA-Training gedacht, aber vollständige Inferenz wird unterstützt.
+
+Die Variante wird bei der Installation automatisch erkannt, und bei Auswahl eines Krea-2-Modells werden sinnvolle Standardwerte
+(Schritte, CFG, 1024×1024) für diese Variante gesetzt.
+
+:::note[Bildgröße und der Rauschzeitplan]
+Raw legt umso mehr seiner Schritte auf hohes Rauschen, je größer das Bild ist, bis zu einer Fläche von 1280×1280 (etwa 1,6
+Megapixel). Größere Bilder behalten diesen Zeitplan, den Turbo ohnehin immer verwendet. Ohne diese Grenze würde ein
+Raw-Bild mit 2048×2048 etwa die Hälfte seiner Schritte über 90 % Rauschen verbringen und ein Bild mit 4096×4096 alle.
+Um mit einem anderen Zeitplan zu samplen, setzen Sie **Shift** am Node **Denoise - Krea-2** in einem Workflow.
+:::
+
+## Lizenz
+
+Krea-2 Turbo und Raw stehen unter der **Krea 2 Community License**. Die kommerzielle Nutzung des Modells und seiner Bilder ist nur Unternehmen mit weniger als 1 Mio. US-Dollar Jahresumsatz erlaubt; darüber ist eine Enterprise-Lizenz erforderlich. Weiterverbreitete Kopien müssen dem Modellnamen „Krea“ hinzufügen. Die vollständigen Diffusers-Repositorys sind zugangsbeschränkt: Akzeptieren Sie die Lizenz auf der HuggingFace-Seite des Modells und fügen Sie Ihr HuggingFace-Token unter **API Keys** im Model Manager hinzu. Die quantisierten GGUF-, NVFP4-, fp8- und int8-Kopien sind nicht zugangsbeschränkt, es gilt jedoch dieselbe Lizenz.
+
+Dies ist eine Zusammenfassung, keine Rechtsberatung. Lesen Sie die vollständige Lizenz auf der HuggingFace-Seite des Modells, bevor Sie ein Modell kommerziell nutzen.
+
+## Hardware
+
+Krea-2 ist ein großes Modell. Details finden Sie in der Tabelle der [Systemanforderungen](/start-here/system-requirements/).
+Kurz gesagt: Aktivieren Sie auf einer 24-GB-Karte **FP8** in den Default Settings des Modells, damit 1024² (mit einer
+LoRA) hineinpasst. Für weniger VRAM verwenden Sie einen kleineren Transformer-Build:
+
+| Transformer-Build                        | Transformer-Größe | Hinweise                                                                            |
+| ---------------------------------------- | ---------------- | ------------------------------------------------------------------------------------ |
+| NVFP4 (Starter-Modell)                   | ≈ 7,2 GiB        | bleibt gepackt, wird auf jeder GPU schichtweise entpackt                             |
+| GGUF Q4_K_M (Starter-Modell)             | ≈ 7 GB           | bleibt gepackt, wird schichtweise entpackt                                           |
+| GGUF Q8_0 (Starter-Modell)               | ≈ 13 GB          | nahezu volle Qualität                                                                |
+| int8 (`int8_convrot`, Starter-Modell)    | ≈ 12,6 GiB       | bleibt auf jedem Gerät int8, keine FP8-Einstellung nötig                             |
+| int4 (`convrot_w4a4`, `int4_tensorwise`) | ≈ 6,4–9,6 GiB    | bleibt auf jedem Gerät gepackt; die meisten Builds behalten einige Schichten in int8, was die Größe bestimmt |
+| GGUF Q8_CR (ComfyUI-GGUF)                | ≈ 12,8 GiB       | dasselbe int8 in einer `.gguf`, bleibt auf jedem Gerät int8                          |
+| GGUF Q4_CR (ComfyUI-GGUF)                | ≈ 7,0 GiB        | dasselbe int4 in einer `.gguf`                                                       |
+| fp8 / `fp8_scaled` (Starter-Modell)      | ≈ 12,2 GiB       | mit FP8 Storage (bei der Installation eingeschaltet) oder `fp8_compute`              |
+| MXFP8                                    | ≈ 24 GB          | wird beim Laden auf BF16 entpackt; verwenden Sie besser den fp8-, NVFP4- oder GGUF-Build |
+
+Zu diesen Größen kommen der Qwen3-VL-Encoder und das kleine VAE hinzu. Der Encoder belegt als bf16 etwa 8,5 GB
+(der Encoder des Starter-Bundles), als fp8 etwa die Hälfte und als Q4_K_M-[GGUF-Qwen3-VL-Encoder](#qwen3-vl-gguf-encoders) etwa 2,8 GB.
+
+## Installation
+
+Am einfachsten ist das **Krea 2**-Bundle im Model Manager. Es installiert Krea-2 Turbo und Raw als
+Diffusers-Pipelines, die Turbo-Transformer GGUF Q4_K_M, GGUF Q8_0 und NVFP4 sowie den eigenständigen Qwen-Image-VAE und den Qwen3-VL-4B-Encoder, die diese Transformer benötigen. Raw-Single-File-Builds sind einzelne Starter-Modelle.
+
+Krea-2 benötigt drei Komponenten:
+
+| Komponente              | Diffusers-Installation  | GGUF- / Single-File-Installation     |
+| ----------------------- | ----------------------- | ------------------------------------ |
+| Transformer             | in der Pipeline enthalten | der `.gguf`- / Single-File-Checkpoint (GGUF, fp8, int8, int4, NVFP4, MXFP8) |
+| VAE (Qwen-Image)        | enthalten               | separat installiert                  |
+| Text-Encoder (Qwen3-VL) | enthalten               | separat installiert                  |
+
+- **Diffusers** (z. B. `krea/Krea-2-Turbo`, `krea/Krea-2-Raw`): eine einzige Installation von ~26 GB, die
+  VAE und Text-Encoder enthält. Sonst wird nichts benötigt.
+- **GGUF / Single-File**: Der Checkpoint enthält **nur den Transformer**. Sie müssen zusätzlich ein
+  eigenständiges **Qwen-Image VAE** und einen **Qwen3-VL-Encoder** installieren (beide im Krea-2-Bundle enthalten).
+  Die fp8- und int8-Builds von Comfy-Org, *Krea-2 Turbo (fp8)* (~13,1 GB) und *Krea-2 Turbo (int8)* (~13,5 GB),
+  sind einzelne Starter-Modelle, die beides als Abhängigkeiten installieren, ebenso die Raw-Gegenstücke *Krea-2 Raw (fp8)*
+  (~13,1 GB), *Krea-2 Raw (int8)* (~13,5 GB), *Krea-2 Raw (Q4_K_M GGUF)* (~7,5 GB), *Krea-2 Raw (Q8_0 GGUF)*
+  (~13,7 GB) und *Krea-2 Raw (NVFP4)* (~8,8 GB). Die Raw-GGUF- und NVFP4-Dateien sind Community-Builds von
+  vantagewithai und rockerBOO. Raw ist nicht destilliert, daher laufen diese mit etwa 28 Schritten und CFG.
+
+Wenn Sie ein GGUF-/Single-File-Krea-2-Modell auswählen, wählt InvokeAI automatisch ein installiertes VAE und einen Qwen3-VL-Encoder aus, sofern vorhanden. Wenn keine installiert sind, werden Sie aufgefordert, sie auszuwählen (in den Modell-Dropdowns),
+bevor Sie generieren können. Wenn Sie ein Diffusers-Krea-2-Modell auswählen, werden diese eigenständigen Auswahlen gelöscht und
+die enthaltenen Komponenten verwendet.
+
+:::note[Qwen3-VL-Encoder]
+Single-File-Qwen3-VL-Encoder enthalten nur die Gewichte. Ihr Tokenizer und ihre Architekturkonfiguration werden
+mit InvokeAI ausgeliefert, sodass diese Encoder ohne Netzwerkzugriff laden. Ein Single-File-fp8-Encoder bleibt
+in fp8 resident (etwa die Hälfte des VRAM des bf16-Encoders), und ein nvfp4-Encoder hält seine Schichten gepackt
+mit 4 Bit.
+:::
+
+### Qwen3-VL-GGUF-Encoder
+
+Der Qwen3-VL-Encoder kann auch ein llama.cpp-GGUF sein, für den 4B-Encoder, den Krea-2 verwendet, und für den 8B-Encoder,
+den Ideogram 4 verwendet. Eine Q4_K_M-4B-Datei ist etwa 2,5 GB groß und belegt etwa 2,8 GB VRAM, gegenüber 8,5 GB für
+den bf16-Safetensors-Encoder, sodass Encoder und Transformer gemeinsam auf die GPU passen. Die Bilder stimmen eng mit denen des bf16-Encoders überein; der verbleibende Unterschied ist die Quantisierung des Encoders.
+
+- Verwenden Sie ein Qwen3-VL-GGUF, etwa die Dateien in `Qwen/Qwen3-VL-4B-Instruct-GGUF`. Ein einfaches Qwen3-GGUF hat
+  dieselben Formen, konditioniert aber falsch, daher erkennt InvokeAI den Encoder am Architektur-Tag `qwen3vl` der Datei
+  und installiert eine einfache Qwen3-Datei nicht als Encoder.
+- Die daneben liegende Datei `mmproj-*.gguf` enthält den Vision-Teil und wird für Text-zu-Bild nicht benötigt. Sie wird
+  als eigenes Modell **Qwen3-VL Vision Tower** installiert. Wählen Sie das 4B-Modell (*Qwen3-VL 4B Vision Tower*, Hidden Size 2560)
+  als **Vision Tower** neben einem GGUF-Encoder aus, dann liest es die Referenzbilder von
+  [Edit-LoRAs](#edit-loras-and-reference-images). Das Feld **Vision Tower** erscheint nur, solange ein GGUF-4B-Encoder
+  ausgewählt ist, und ein Tower neben einem anderen Encoder wird abgelehnt: Diese bringen ihren eigenen mit. Ohne Tower wird ein GGUF-Encoder abgelehnt, wenn Referenzbilder verbunden sind. Ein Tower des 8B-Encoders passt nicht zu Krea-2. Der Tower läuft auf dem Gerät des Encoders; wenn der
+  Encoder im Model Manager auf CPU Only gesetzt ist, setzen Sie daher auch den Tower auf CPU Only.
+  [Qwen-Image-2.1](/users-guide/models/local-models/qwen-image-2-1/#reference-images) liest seine Referenzen über
+  den Tower des 8B-Encoders.
+- Die Encoder-Dateien `Q8_CR` und `Q4_CR` von ComfyUI-GGUF werden bei der Installation abgelehnt; aus ihnen wird nur der Transformer geladen.
+- LoRAs mit Text-Encoder-Schichten werden auch auf einen quantisierten Encoder angewendet.
+
+Starter-Modelle für den Qwen3-VL-Encoder, von denen keines zu einem Bundle gehört:
+
+| Starter-Modell | Format | Größe | Verwendet von |
+| --- | --- | --- | --- |
+| Qwen3-VL 4B Encoder (bf16 / fp8 / int8) | Comfy-Org-Single-Files | ~8,9 / ~5,2 / ~4,9 GB | Krea-2, FLUX.3 |
+| Qwen3-VL 4B Encoder (Q4_K_M / Q8_0 GGUF) | GGUF, nur Language-Tower | ~2,5 / ~4,3 GB | Krea-2, FLUX.3; Edit-Referenzen von Krea-2 benötigen den 4B Vision Tower |
+| Qwen3-VL 4B Vision Tower | GGUF-mmproj (F16) | ~0,8 GB | Edit-Referenzen von Krea-2 neben einem GGUF-4B-Encoder |
+| Qwen3-VL 8B Encoder (NVFP4) | Comfy-Org-Single-File | ~6,3 GB | Ideogram 4, Qwen-Image-2.1 |
+| Qwen3-VL 8B Encoder (Q4_K_M / Q8_0 GGUF) | GGUF, nur Language-Tower | ~5,0 / ~8,7 GB | Ideogram 4, Qwen-Image-2.1; nur Text |
+
+Die 4B- und 8B-Encoder sind nicht austauschbar.
+
+## Conditioning-Enhancer
+
+Unter **Advanced Options** (unterhalb von CFG Scale) stehen zwei optionale, standardmäßig ausgeschaltete Schalter zur Verfügung. Sie
+transformieren die Text-Konditionierung und sind besonders für den destillierten Turbo-Checkpoint nützlich:
+
+- **Conditioning Rebalance**: Gewichtung des Text-Embeddings pro Schicht, um die Prompt-Treue zu verbessern.
+- **Seed Variance Enhancer**: fügt kontrolliertes Rauschen in die Konditionierung ein, um die Vielfalt pro Seed
+  wiederherzustellen (das destillierte Modell erzeugt sonst über Seeds hinweg nahezu identische Bilder), und tauscht dabei etwas
+  Prompt-Treue gegen Abwechslung.
+
+Beide werden in den Bildmetadaten gespeichert und lassen sich abrufen.
+Wenn sie auf dem Canvas aktiviert sind, wird dieselbe Enhancer-Kette unabhängig auf den globalen Prompt und
+jeden positiven regionalen Prompt angewendet, bevor deren Konditionierungen gesammelt werden.
+
+## Mehrere Konditionierungen
+
+Im Workflow-Editor akzeptiert der Node **Denoise - Krea-2** für seine positiven und negativen Konditionierungseingänge
+jeweils eine Konditionierung oder eine Sammlung. Mehrere unabhängig kodierte Konditionierungen werden verkettet,
+nachdem Padding-Tokens entfernt wurden.
+
+Der Node **Prompt - Krea-2** akzeptiert außerdem eine optionale Maske. Eine maskierte Konditionierung gilt für diesen
+Bildbereich. Eine unmaskierte negative Konditionierung gilt für das gesamte Bild; eine unmaskierte positive Konditionierung
+gilt für den Hintergrund, der von keiner regionalen Maske abgedeckt wird, oder für das gesamte Bild, wenn regionale Masken es vollständig
+abdecken. Krea-2 verwendet eingeschränkte Attention auf abwechselnden Haupt-Transformer-Blöcken und lässt die anderen Blöcke
+uneingeschränkt, um die Kohärenz über das ganze Bild zu erhalten. Positive und negative regionale Prompts sind auf dem
+Canvas verfügbar. **Auto-Negative** verwendet den positiven Prompt der Region als negativen Prompt außerhalb ihrer Maske. Regionale negative Prompts
+und Auto-Negative wirken nur, wenn **CFG Scale** über 1 liegt; die Standardeinstellung CFG 1 von Turbo ignoriert sie. In
+Workflows lassen sich maskierte Konditionierungssammlungen bei aktiviertem CFG auch an den negativen Eingang übergeben.
+Regionale Referenzbilder werden nicht unterstützt.
+
+:::caution[Speicherbedarf von regionalem Prompting]
+Regionales Prompting erstellt eine dichte boolesche Attention-Maske, deren Speicherbedarf quadratisch mit der Gesamtzahl der
+Text- und Bild-Tokens wächst. Invoke reserviert Speicher für beibehaltene Masken, VRAM für deren Aufbau und den
+Additive-Attention-Bias in dtype-Größe, den SDPA erzeugt. Ob ein Fused Kernel (cuDNN oder memory-efficient) eine
+dichte Maske akzeptiert, hängt weiterhin von GPU, PyTorch-Build, dtype und Sequenzform ab. Wenn kein Fused Kernel
+verfügbar ist, greift PyTorch auf Math-Attention zurück, die deutlich mehr VRAM verbrauchen und einen
+Out-of-Memory-Fehler verursachen kann. Eine niedrigere Bildauflösung oder das Abschalten von regionalem Prompting ist der praktische Ausweg.
+Automatisierte CUDA-Tests werden auf nicht unterstützter Hardware übersprungen und können nicht jede Kombination aus GPU und Backend abdecken.
+:::
+
+## Stilreferenz
+
+Krea-2 kann den *Look* eines Referenzbildes übertragen (Farbpalette, Textur, Darstellungsweise), während der Prompt weiterhin
+den Inhalt bestimmt. Es gibt **kein Adaptermodell und keine LoRA**: Die Attention-Keys und -Values der Referenz
+werden in die des Ziels eingefügt, sodass es mit jedem Krea-2-Checkpoint sofort funktioniert.
+
+Fügen Sie im Generate-Panel ein **Reference Image** hinzu, während ein Krea-2-Modell ausgewählt ist, wählen Sie ein Bild (auf Wunsch
+zugeschnitten), lassen Sie seinen **Mode** auf **Style** und setzen Sie **Style strength**. Die Referenz gilt für Generate
+und für jeden Canvas-Modus. Im Workflow-Editor entspricht dem der Node **Style Reference - Krea-2**,
+der den Eingang **Style Reference** von **Denoise - Krea-2** speist.
+
+- **Style strength** ist der einzige Regler, den Sie brauchen. `1.0` ist die empfohlene Einstellung; der Schieberegler reicht bis `2.0`
+  für einen stärkeren Effekt. `0` deaktiviert die Referenz vollständig und kostet nichts.
+- Die übrigen Node-Eingänge (Blockbereich, Key/Value-Skalierung, AdaIN-Stärken) dienen der Feinabstimmung und sollten
+  auf ihren Standardwerten bleiben. Style strength moduliert bereits mehrere davon.
+- Das Referenzbild und seine Style strength werden in den Bildmetadaten gespeichert, sodass **Recall All** und **Remix
+  Image** sie zusammen mit dem Rest des Rezepts wiederherstellen.
+
+:::caution[Eine Referenz, passende Größe, etwa doppelte Laufzeit]
+- Es wird **genau ein** Referenzbild verwendet. Das Generate-Panel führt jeweils nur eine aktive Stilreferenz aus und
+  kombiniert sie nicht mit Edit-Referenzen.
+- Die Referenz muss mit **derselben Breite und Höhe wie der Denoise-Node** kodiert werden: Ihre Bild-Tokens werden
+  an die des Ziels angehängt. Auf dem Canvas wird das für Sie verdrahtet. Setzen Sie im Workflow-Editor dieselbe
+  Breite und Höhe an beiden Nodes, sonst lehnt der Denoise-Node die Referenz ab.
+- Jeder Schritt führt für die Referenz **einen zusätzlichen Transformer-Durchlauf** aus, sodass die Generierung etwa **doppelt so
+  lange** dauert.
+- Keys und Values der Referenz werden für den ganzen Schritt vorgehalten: etwa **0,5 GB bei 1024²** und **1,7 GB bei
+  2560×1440**. Bei 1440p passt das auf einer 24-GB-Karte nicht mehr neben das Modell.
+:::
+
+## LoRA
+
+Krea-2-LoRAs werden in den Layouts diffusers PEFT, ComfyUI (`diffusion_model.`), fal-Trainer
+(`base_model.model.` auf den nativen Modulnamen) und kohya/LyCORIS unterstützt, einschließlich LoKR und DoRA. Vollständige (`diff`-)
+Schichten und `diff_b`-Bias-Deltas, wie in der Turbo-LoRA von Comfy-Org, werden ebenfalls angewendet. LoRAs werden sowohl auf den Transformer
+als auch, sofern die LoRA Text-Encoder-Schichten enthält, auf den Qwen3-VL-Encoder angewendet. Bei quantisierten Builds (GGUF, int8, int4,
+NVFP4) wird die LoRA neben den gepackten Gewichten angewendet, statt in sie eingerechnet zu werden. LoRAs, die darauf trainiert sind, ein Eingabebild zu bearbeiten,
+benötigen Referenzbilder; siehe [Edit-LoRAs](#edit-loras-and-reference-images).
+
+## Edit-LoRAs und Referenzbilder
+
+Manche Krea-2-LoRAs sind darauf trainiert, ein oder mehrere Eingabebilder umzuwandeln, statt nur aus Text
+zu generieren. Sie stammen aus dem Krea-2-Edit-Training von ai-toolkit (`edit: true`) und umfassen die Pose- und Depth-„ControlNet“-LoRAs: Sie geben ihnen ein Pose-Skelett oder eine Tiefenkarte als Referenzbild, und der Prompt
+beschreibt das Ergebnis. Eine solche LoRA bewirkt ohne ihre Referenzbilder nichts Sinnvolles, und eine gewöhnliche Krea-2-LoRA gewinnt durch sie nichts. Der Edit-Modus ist kein allgemeiner Anweisungs-Editor: Ohne passende Edit-LoRA
+werden Prompts wie „ersetze den Hund durch eine Katze“ nicht ausgeführt, und das Modell kopiert stattdessen die Referenz.
+Das Generate-Panel zeigt einen Hinweis an, solange Edit-Referenzen aktiv sind und unter **Concepts** keine LoRA aktiviert ist.
+
+Ein Referenzbild erreicht das Modell zweimal, und beides ist nötig:
+
+- **Der Text-Encoder betrachtet es.** Der Qwen3-VL-Encoder sieht jede Referenz neben dem Prompt. Eine Referenz
+  mit einer Fläche über etwa 384×384 Pixel wird unter Beibehaltung ihres Seitenverhältnisses auf diese Fläche verkleinert; eine kleinere
+  behält ihre Größe. Eine Seite, die kürzer als 28 Pixel ist, wird auf 28 gestreckt. Der Qwen3-VL-Prozessor arbeitet dann mit 32-Pixel-Zellen und vergrößert ein Bild unterhalb seiner Untergrenze
+  von 65.536 Pixeln auf diese Untergrenze. Dafür werden die Vision-Gewichte des Encoders benötigt. Der Encoder der Krea-2-Diffusers-Modelle hat sie, ebenso Qwen3-VL-Single-Files und -Ordner, die die Vision-Gewichte enthalten.
+  Ein [GGUF-Encoder](#qwen3-vl-gguf-encoders) hat keine und liest Referenzen stattdessen über das ausgewählte Vision-Tower-Modell. Ein GGUF-Encoder ohne Vision Tower oder ein anderer Encoder ohne Vision-Gewichte wird abgelehnt, wenn
+  Referenzbilder verbunden sind.
+- **Der Transformer sieht es als saubere Bild-Tokens.** Die Referenz wird mit dem VAE kodiert, und ihre Tokens
+  werden nach dem zu generierenden Bild angefügt. Sie werden immer als vollständig entrauscht dargestellt. Ein Bild über
+  1 Megapixel wird unter Beibehaltung seines Seitenverhältnisses auf etwa 1 Megapixel skaliert, und beide Seiten werden dann auf
+  ein Vielfaches von 16 Pixeln gerundet. Das Ergebnis kann daher leicht über 1 Megapixel liegen, und ein winziges Bild wird auf
+  16 Pixel pro Seite vergrößert. Kleinere Bilder werden ansonsten nicht hochskaliert.
+
+Beide behalten die RGB-Werte des Bildes und verwerfen seinen Alphakanal, wie im ai-toolkit-Training: Ein transparentes PNG zeigt
+die Farben, die unter seinen transparenten Bereichen verborgen sind, keinen Hintergrund.
+
+### Im Generate-Panel und auf dem Canvas
+
+1. Fügen Sie die Edit-LoRA unter **Concepts** hinzu.
+2. Fügen Sie die Referenzbilder hinzu, bis zu drei. Mehrere gleichzeitig hinzugefügte oder neben einer aktiven Referenz hinzugefügte Bilder beginnen
+   als **Edit**. Eine einzelne erste Referenz beginnt als **Style**; wenn Sie ein zweites Bild hinzufügen, wird sie zu **Edit**, solange
+   ihre Stärke noch dem Standardwert entspricht. Bei einer LoRA, die eine einzelne Referenz nimmt, etwa ein Pose-Skelett,
+   stellen Sie deren **Mode** selbst auf **Edit**. Eine Style-Referenz mit Stärke 0 ist nicht aktiv. Die aktivierten
+   Referenzen werden in der Reihenfolge der Liste gelesen, auf die sich der Prompt der LoRA bezieht („Picture 1“,
+   „Picture 2“, ...); verwenden Sie **Move up** und **Move down** im Menü einer Referenz, um sie neu anzuordnen.
+3. Beschreiben Sie das Ergebnis im Prompt, wie es die Modellkarte der LoRA vorschlägt, und klicken Sie auf **Invoke**.
+
+Um aus einem Foto ein Kontrollbild zu erstellen, legen Sie das Foto als Raster-Layer auf den Canvas und filtern Sie es mit
+**DW Openpose** (Pose-Skelett) oder **Depth Anything** (Tiefenkarte). Klicken Sie dann mit der rechten Maustaste auf den Canvas und wählen Sie
+**Create From BBox** › **New Global Reference Image**, oder speichern Sie das Ergebnis in der Galerie und wählen Sie **Use as
+Reference Image** im Kontextmenü des Bildes. Blenden Sie den gefilterten Layer anschließend aus oder löschen Sie ihn, wenn er
+nicht Teil des Canvas-Bildes sein soll. Auf dem Canvas gelten die Edit-Referenzen für jeden Modus, einschließlich
+Bild-zu-Bild und Inpainting.
+
+Bei CFG über 1 liest der negative Prompt dieselben Referenzen. Invoke bleibt deaktiviert und nennt den Grund, solange
+Edit-Referenzen mit einer Style-Referenz kombiniert sind oder mit einem [GGUF-Qwen3-VL-Encoder](#qwen3-vl-gguf-encoders),
+für den kein Vision Tower ausgewählt ist, oder mit einem Tower und Encoder, deren CPU-Only-Einstellungen sich unterscheiden.
+Ein Invoke auf dem Canvas mit aktivierten Regional-Guidance-Layern bricht stattdessen mit einer Meldung ab, da Edit-Referenzen
+nicht mit regionalen Prompts kombiniert werden können. **Reference K/V cache** unter **Advanced** stellt den
+unten beschriebenen [K/V-Cache](#reference-kv-cache) ein; er lässt sich nur umschalten, solange Edit-Referenzen aktiv sind und eine LoRA
+unter **Concepts** aktiviert ist, und wird andernfalls nicht gesendet. Die Referenzen und, falls gesendet, die K/V-Cache-Einstellung
+werden in den Bildmetadaten gespeichert, sodass **Recall All** und **Remix Image** sie wiederherstellen.
+
+### Im Workflow-Editor
+
+1. Für jede Referenz einen Node **Image to Latents - Qwen Image** (`qwen_image_i2l`) mit aktiviertem **Reference**
+   (`reference`) und ohne gesetzte Breite und Höhe. Er wendet die oben beschriebene Größenanpassung für den Transformer an.
+2. Dieselben Bilder in derselben Reihenfolge am Eingang **Reference Images**
+   (`krea2_text_encoder.reference_images`) jedes **Prompt - Krea-2**-Nodes: dem des positiven Prompts und dem des
+   negativen Prompts, wenn ein Schritt zwischen Denoising Start und Denoising End CFG über 1 hat. Beide sind
+   jeweils ein einzelner Prompt-Node, keine Sammlung mehrerer.
+3. Die Latents aus Schritt 1 in derselben Reihenfolge am Eingang **Reference Latents**
+   (`krea2_denoise.reference_latents`) von **Denoise - Krea-2**. Mit CFG sehen sowohl der bedingte als auch der
+   unbedingte Durchlauf die Referenzen.
+4. Die Edit-LoRA auf dem Transformer, wie bei jeder anderen LoRA.
+
+### Reference K/V Cache
+
+Edit-LoRAs gibt es in zwei Arten, und der Eingang **Reference K/V Cache** (`krea2_denoise.reference_kv_cache`)
+von **Denoise - Krea-2** muss dazu passen, wie die LoRA trainiert wurde. Im Generate-Panel ist das **Reference K/V
+cache** unter **Advanced**:
+
+- **Off** (der Standard) ist für normale Edit-LoRAs, etwa die Depth-LoRAs. Die Referenzen nehmen an jedem
+  Transformer-Durchlauf teil, und alles achtet auf alles.
+- **On** ist für LoRAs, die mit der Option `kv_cache` von ai-toolkit trainiert wurden, etwa die Krea-2-Pose-ControlNet-LoRA von thedeoxen.
+  Sie wurden mit Referenzbildern trainiert, die nur aufeinander achten. Die Referenzen laufen dann
+  einmal pro Generierung zu Beginn durch den Transformer, und jeder Schritt verwendet wieder, was sie berechnet haben,
+  sodass die Generierung schneller ist als mit ausgeschaltetem Cache.
+
+Nichts in einer LoRA-Datei verrät, welche Art sie ist. Richten Sie sich nach ihrer Modellkarte. Dunkle Flecken oder zusätzliche
+Figuren bei Referenzbildern können bedeuten, dass die LoRA mit isolierten Referenzen trainiert wurde: Schalten Sie den Cache ein.
+
+:::caution[Grenzen]
+- Höchstens **3** Referenzbilder. Sowohl der Prompt-Node als auch der Denoise-Node lehnen mehr ab, und das Generate-Panel akzeptiert drei.
+- Der Denoise-Node lehnt einen Prompt ab, der mit einer anderen Anzahl von Referenzbildern kodiert wurde, als er
+  Referenz-Latents hat: den positiven Prompt und den negativen Prompt, wenn ein Schritt zwischen Denoising Start
+  und Denoising End CFG über 1 hat. Geprüft wird nur die Anzahl, nicht welche Bilder oder ihre Reihenfolge. Geben Sie daher
+  dem Prompt- und dem Denoise-Node dieselben Bilder in derselben Reihenfolge.
+- Mit Referenzen muss jeder dieser Prompts ein einzelner Prompt sein. Der Denoise-Node lehnt eine Sammlung
+  mehrerer ab, weil jeder die Referenzbilder erneut zum Text hinzufügen würde.
+- Bei ausgeschaltetem K/V-Cache fügt jede Referenz jedem Transformer-Durchlauf etwa **4096 Tokens pro Megapixel** hinzu.
+  Eine Referenz mit 1 Megapixel verdoppelt die Bildsequenz einer 1024²-Generierung, sodass jeder Schritt mindestens
+  doppelt so lange dauert und mehr VRAM benötigt. Der für den Transformer reservierte Speicher berücksichtigt die zusätzlichen Tokens.
+- Bei eingeschaltetem Reference K/V Cache sind die Referenzen nicht in den Durchläufen pro Schritt enthalten, aber was sie berechnet haben,
+  bleibt für die gesamte Generierung im Speicher: etwa 0,7 GB pro Referenz mit 1 Megapixel. Der reservierte Speicher
+  berücksichtigt das.
+- Referenzen lassen sich nicht mit **Style reference** oder mit **regionalen (maskierten) Prompts** kombinieren. Der Denoise-Node lehnt beide Kombinationen ab, bevor er das Modell lädt.
+- Bild-zu-Bild und Inpainting funktionieren wie gewohnt: Sie wirken nur auf das zu generierende Bild, nicht auf die
+  Referenzen.
+:::
+
+## Control LoRA
+
+Eine Krea-2-Control-LoRA steuert die Komposition mit einem Kontrollbild, etwa einer Tiefenkarte, so wie es ein ControlNet
+tut. Sie ist eine einzelne `.safetensors`-Datei, trainiert mit
+[Krea-2-controlnet](https://github.com/Tanmaypatil123/Krea-2-controlnet); die öffentlich verfügbare ist
+[Patil/Krea-2-depth-controlnet](https://huggingface.co/Patil/Krea-2-depth-controlnet)
+(`depth-control-lora.safetensors`). Sie ist kein Starter-Modell: Installieren Sie sie im Model Manager, indem Sie die
+URL der Datei einfügen,
+`https://huggingface.co/Patil/Krea-2-depth-controlnet/resolve/main/depth-control-lora.safetensors`. Sie wird als
+**Control LoRA** für Krea-2 installiert, und ein Dateiname, der ihren Kontrolltyp nennt (`depth`, ...), setzt den passenden
+Präprozessor in ihren Standardeinstellungen. Sie ist eine andere Art von Datei
+als die „ControlNet“-[Edit-LoRAs](#edit-loras-and-reference-images) von ai-toolkit, die ihr Kontrollbild als
+Referenzbild nehmen und als gewöhnliche LoRAs installiert werden.
+
+Die Datei enthält LoRAs für die Transformer-Blöcke und einen trainierten Ersatz für die Eingangsprojektion des Transformers.
+Das Kontrollbild wird mit dem VAE in der Generierungsgröße kodiert, und seine Latent-Tokens werden mit den
+Latent-Tokens des zu generierenden Bildes verkettet, bevor sie in den Transformer gelangen, in jedem Schritt und in beiden CFG-Durchläufen.
+Die Gewichtung der LoRA skaliert die Block-LoRAs; die trainierte Eingangsprojektion wird immer vollständig angewendet. Eine Gewichtung unter 1
+lockert, wie genau das Bild dem Kontrollbild folgt, und über 1 verschärft sie es auf Kosten der Qualität. Negative
+Gewichtungen sind hier nicht sinnvoll: Sie invertieren die Block-LoRAs, während die trainierte Eingangsprojektion weiterhin vollständig angewendet wird. Der
+öffentliche Checkpoint wurde auf Krea-2-Raw trainiert und funktioniert mit Raw und Turbo.
+
+Eine Control LoRA ist für einen Kontrolltyp trainiert und benötigt ein Kontrollbild dieses Typs. Die öffentliche nimmt eine Tiefenkarte,
+in der Nahes weiß ist, wie sie der Filter **Depth Anything** erzeugt.
+
+### Auf dem Canvas
+
+Fügen Sie bei ausgewähltem Krea-2-Modell einen [Control-Layer](/users-guide/canvas/introduction/#control-layers) mit Ihrem
+Bild hinzu und wählen Sie den Typ, für den die Control LoRA trainiert wurde, bei der öffentlichen Control LoRA **Depth**. Seine Standarderkennung,
+**Depth Anything**, erstellt die Tiefenkarte; wählen Sie *None: image is already a depth map*, wenn Ihr Bild bereits eine ist. Die
+Zeile **Model** wählt die installierte Krea-2-Control-LoRA für den Typ aus oder lässt Sie sie auswählen. Setzen Sie die **Weight**
+(1 bei einem neuen Layer) und klicken Sie auf Invoke. Der Canvas kodiert die Karte für Sie in der Generierungsgröße.
+
+- Krea-2 führt pro Generierung eine Control LoRA aus. Ein zweiter Control-Layer mit einem Bild blockiert Invoke mit *Only one
+  Control LoRA can be used at a time.*
+- **Steps** hat keine Wirkung: Die Control LoRA wirkt in jedem Schritt.
+
+### Im Workflow-Editor
+
+1. Ein Node **Image to Latents - Qwen Image** (`qwen_image_i2l`) mit dem Kontrollbild, dessen **VAE** mit
+   dem Krea-2-Model-Loader (oder einem Qwen-Image-VAE-Loader) verbunden ist und dessen **Width** und **Height** auf die Breite und Höhe der Generierung
+   gesetzt sind. Lassen Sie **Reference** ausgeschaltet.
+2. Ein Node **Control LoRA - Krea-2** (`krea2_control_lora`) mit dem Control-LoRA-Modell, den Latents aus Schritt 1
+   an **Control Latents** und einer **Weight** (standardmäßig 1).
+3. Dessen Ausgang am Eingang **Control LoRA** (`krea2_denoise.control_lora`) von **Denoise - Krea-2**.
+
+:::caution[Grenzen]
+- Der Denoise-Node lehnt Control-Latents in einer anderen Größe als der der Generierung sowie ein Modell, das keine Krea-2-Control-LoRA ist, ab, bevor er den Transformer lädt.
+- Eine Gewichtung von 0 schaltet die Control LoRA vollständig ab; der Denoise-Node lädt sie dann weder noch liest er die Control-Latents.
+- Normale LoRAs (auch solche, die die Eingangsprojektion des Transformers trainieren), Edit-Referenzen, Stilreferenz,
+  regionale Prompts, Bild-zu-Bild und Inpainting lassen sich mit einer Control LoRA kombinieren. Edit-Referenzen behalten die
+  eigene Eingangsprojektion des Transformers.
+:::
+
+## Attention-Backend
+
+Krea-2 verwendet die Reihenfolge der Attention-Kernels von InvokeAI, wie jedes andere Modell: Flash Attention, sofern der
+PyTorch-Build sie enthält, dann cuDNN, dann Memory-Efficient Attention, es sei denn,
+[`attention_backend`](/configuration/invokeai-yaml/#attention-kernel) stellt einen anderen Kernel an die erste Stelle. Ein
+festgelegter Kernel gilt auch für Krea-2: Wo er die Grouped-Query-Heads von Krea-2 nicht unverändert annimmt
+(Memory-Efficient Attention tut das nicht), erweitert InvokeAI sie, damit er es kann. Mit `attention_backend: sage` läuft
+die unmaskierte Attention stattdessen über [SageAttention](/configuration/optimization/sage-attention/). Für
+Benchmarks oder Supportfragen können Sie mit der Umgebungsvariable
+`INVOKE_KREA2_SDPA_BACKEND` einen Kernel erzwingen: `flash`, `cudnn`, `efficient` oder `math`, oder `default` für die Reihenfolge von InvokeAI.
+Ein erzwungener Kernel, den GPU oder Build nicht unterstützen, löst einen Fehler aus, statt stillschweigend auszuweichen,
+und ein unbekannter Wert stoppt InvokeAI beim Start.
+
+Jeder Wert, auch `default`, schaltet außerdem die Zeitmessung pro Schritt im Log ein, die die GPU nach
+jedem Schritt synchronisiert und die Generierung leicht verlangsamt, und hält SageAttention ausgeschaltet. Entfernen Sie die Variable für den normalen Gebrauch.

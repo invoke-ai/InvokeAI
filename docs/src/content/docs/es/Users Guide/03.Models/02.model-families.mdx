@@ -1,0 +1,139 @@
+---
+title: Formatos y familias de modelos
+description: Una visión general de los modelos que admite InvokeAI — formatos checkpoint, Diffusers y cuantizados, los componentes que forman un modelo y las familias de modelos con sus licencias.
+lastUpdated: 2026-11-18
+sidebar:
+  order: 2
+---
+
+Existe una cantidad desconcertante de familias, tipos y formatos de modelos. Esta página ofrece una breve visión general de los modelos que admite InvokeAI: los formatos en que se distribuyen, los componentes que forman un modelo y las familias de modelos, cada una con su propia página en **Local Models**.
+
+## Formatos checkpoint y Diffusers
+
+Los pesos de los modelos se distribuyen con dos estructuras principales, e InvokeAI
+instala ambas:
+
+* **Diffusers**: una carpeta, normalmente un repositorio de HuggingFace, organizada
+  como espera la biblioteca `diffusers` de HuggingFace. Cada
+  componente del modelo (el denoiser, el VAE, los codificadores de texto,
+  los tokenizadores y los ajustes del scheduler) está en su propia
+  subcarpeta con su propio archivo de configuración. Una instalación Diffusers es
+  autónoma: todo lo que necesita el modelo viene con ella. Instala
+  una pegando su ID de repositorio, como
+  `stabilityai/stable-diffusion-xl-base-1.0`, en el Model Manager.
+* **Checkpoint** (un solo archivo): un archivo, normalmente `.safetensors`
+  (los modelos más antiguos pueden usar `.ckpt` o `.pt`), que contiene los pesos de uno
+  o más componentes. Es el formato habitual en Civitai. Los checkpoints
+  de un solo archivo de Stable Diffusion 1.x y SDXL suelen incluir el
+  VAE y los codificadores de texto. Los checkpoints de la mayoría de las arquitecturas más nuevas
+  contienen solo el transformer, así que también tienes que instalar el VAE
+  y el codificador de texto que los acompañan, por separado o como parte
+  del paquete inicial de la familia.
+
+Los modelos más nuevos suelen distribuirse en formas **cuantizadas**, que
+guardan los pesos con menor precisión para ahorrar espacio en disco y
+VRAM. InvokeAI reconoce varias de ellas, entre ellas archivos **GGUF**
+(nombrados según su nivel de cuantización, como `Q4_K_M` o `Q8_0`),
+y versiones **fp8**, **int8**, **int4** y **nf4**. Como otros checkpoints
+de un solo archivo, un archivo cuantizado suele contener solo el transformer
+y necesita acompañantes instalados por separado. Una menor precisión sacrifica
+un poco de calidad de imagen a cambio de un gran ahorro de memoria; la página de cada familia
+de modelos enumera las versiones que admite.
+
+### Formatos cuantizados
+
+InvokeAI reconoce el formato a partir del contenido del archivo, así que los instalas como cualquier otro modelo. Qué formato se carga con qué modelo se indica en [Compatibilidad de formatos de modelo](/users-guide/models/model-format-support/).
+
+- **GGUF** (`.gguf`, cuantización de llama.cpp como Q4_K o Q8_0): los pesos permanecen empaquetados en memoria y se desempaquetan capa por capa durante la generación. Compatible con los transformers de SD 3, FLUX.1, FLUX.2, FLUX.3, Z-Image, Krea-2, Qwen-Image, Qwen-Image-2.1, Ideogram 4, ERNIE-Image y Wan, y con los codificadores de texto T5, Qwen3, Qwen3-VL, Qwen2.5-VL (solo texto), Mistral y Gemma 2. Los archivos `Q8_CR` y `Q4_CR` de ComfyUI-GGUF, que guardan capas convrot int8 o int4 dentro de un `.gguf`, se cargan para el transformer de Krea-2; para otros modelos, la instalación se rechaza con un mensaje que lo indica.
+- **NF4** (bitsandbytes): 4 bits. InvokeAI instala bitsandbytes en Windows y Linux, con binarios ROCm para GPU AMD, así que los modelos NF4 se cargan en GPU NVIDIA y AMD; las instalaciones en macOS no tienen bitsandbytes, y los modelos NF4 no se cargan ahí.
+- **SDNQ**: consulta [Cuantización SDNQ](/configuration/optimization/sdnq-quantization/).
+- **int8** (`int8_convrot`, de reempaquetados de ComfyUI): los pesos permanecen en int8 en memoria en todos los dispositivos, incluido Apple Silicon, y no necesitan ningún ajuste para activarse. Compatible con FLUX.1, FLUX.2 Klein, FLUX.3, Z-Image, Anima, Krea-2, Qwen-Image, Qwen-Image-2.1, Ideogram 4, MiniMax H3, LTX-2, Wan 2.2 y los decodificadores PiD, y con los codificadores Qwen3 4B y 8B, Qwen3-VL, Qwen2.5-VL y Gemma de LTX-2.
+- **int4** (`convrot_w4a4` o `int4_tensorwise`, reempaquetados de ComfyUI que suelen mantener algunas capas en int8): los pesos permanecen empaquetados en memoria a medio byte cada uno y se desempaquetan por capa, en todos los dispositivos. Esto ahorra memoria, no tiempo: InvokeAI desempaqueta los pesos en cada paso en lugar de ejecutar kernels de matrices de 4 bits, y los pesos de 4 bits conservan menos detalle que int8. Compatible con el transformer de Krea-2.
+- **nvfp4** (4 bits, en el formato de checkpoint de ComfyUI, como las versiones de Comfy-Org; otras exportaciones nvfp4 como AWQ se rechazan): los pesos permanecen empaquetados en memoria y se desempaquetan por capa, así que no se necesita ninguna GPU especial. Compatible con los transformers de FLUX.3, Z-Image, Krea-2, Qwen-Image y LTX-2 y con los codificadores Qwen3, Qwen3-VL 4B/8B, Qwen2.5-VL y Mistral de FLUX.2; para FLUX.3, también con la versión nvfp4 propia de Black Forest Labs, en la estructura de NVIDIA ModelOpt. InvokeAI rechaza en la instalación los checkpoints de transformer nvfp4 de FLUX.1, FLUX.2, Ideogram 4 y Qwen-Image-2.1.
+- **fp8** (simple o `fp8_scaled`): un transformer mantiene sus pesos en fp8 cuando [FP8 Storage](/configuration/optimization/fp8-storage/) está activado, cosa que la instalación hace por ti, o cuando `fp8_compute` está habilitado. Los codificadores de texto de un solo archivo T5, Qwen3, Qwen3-VL, Qwen2.5-VL y Mistral de FLUX.2 no tienen ninguno de los dos ajustes: mantienen sus capas fp8 por sí solos en una GPU que puede almacenar fp8, y se amplían en los demás casos.
+- **MXFP8** (fp8 con una escala por cada bloque de 32 pesos): se carga desempaquetando a BF16. FP8 Storage es opcional para un archivo que es MXFP8 en su totalidad y en ese caso reduce la calidad, salvo en Wan 2.2; consulta la [advertencia de FP8 Storage](/configuration/optimization/fp8-storage/).
+
+Los codificadores de texto de T5, Qwen-Image, Z-Image, Krea-2, FLUX.3, Ideogram 4, Qwen-Image-2.1 y MOSS-Image traen su tokenizador y su configuración con InvokeAI, así que los codificadores de un solo archivo y GGUF se cargan sin acceso a la red.
+
+### Convertir a Diffusers
+
+Un modelo de un solo archivo de Stable Diffusion 1.x, 2.x o SDXL se puede convertir
+al formato Diffusers con la acción **Convert to diffusers** de la
+vista de detalles del modelo. La conversión reemplaza el archivo único por una
+carpeta Diffusers equivalente. Convertir es opcional: InvokeAI ejecuta
+directamente el checkpoint de un solo archivo.
+
+## Submodelos
+
+Lo que llamamos "un modelo" es en realidad un pipeline de varias redes
+que cooperan, llamadas submodelos o componentes. El prompt se divide en
+tokens y el codificador de texto lo convierte en números. Después, el denoiser
+parte de ruido aleatorio y, a lo largo de una serie de pasos, le da forma
+gradualmente hasta convertirlo en una imagen guiada por esos números. Trabaja en un espacio "latente"
+comprimido en lugar de sobre píxeles, así que al final el VAE decodifica
+el resultado en la imagen que ves.
+
+Una instalación Diffusers incluye todos estos componentes juntos. Con
+las instalaciones de un solo archivo y cuantizadas, a menudo eliges algunos de ellos
+tú mismo. Aparecen como modelos separados en el Model Manager, y
+los paneles de generación muestran ranuras para ellos (por ejemplo **VAE**, **Text
+encoder** o **Model components**) cuando el modelo seleccionado los
+necesita. Varias familias comparten componentes: FLUX.2, FLUX.3 e Ideogram 4 usan
+el mismo VAE, por ejemplo, e Ideogram 4 y Qwen-Image-2.1 el mismo codificador Qwen3-VL 8B,
+así que una sola descarga puede servir para ambos.
+
+| Componente | Qué hace |
+|---|---|
+| **Denoiser** (UNet o transformer) | El núcleo del modelo y, con diferencia, su parte más grande. En cada paso predice cómo eliminar el ruido de la imagen latente, dirigido por el prompt codificado. Los modelos más antiguos (SD 1.x, SDXL) usan una **UNet** convolucional; los más nuevos usan un **transformer de difusión** (DiT). Algunos modelos usan dos: los modelos Wan 2.2 A14B pasan de un experto de ruido alto a un experto de ruido bajo a mitad del proceso, e Ideogram 4 ejecuta un transformer condicional y otro incondicional en paralelo. |
+| **VAE** (autocodificador variacional) | Traduce entre píxeles y latentes. La mitad codificadora comprime una imagen de entrada (para imagen a imagen, inpainting o el primer fotograma de un video) en latentes; la mitad decodificadora convierte los latentes terminados de nuevo en píxeles. Un VAE diferente puede cambiar el color y el detalle fino. |
+| **Tokenizador** | Divide el prompt en tokens, los fragmentos de palabra que entiende el codificador de texto. Es un pequeño archivo de vocabulario en lugar de una red neuronal, y siempre viene con su codificador de texto. |
+| **Codificador de texto** | Convierte los tokens en embeddings que le dicen al denoiser qué dibujar. Los modelos más antiguos usan CLIP; los más nuevos usan grandes modelos de lenguaje como T5, Qwen3, Mistral o Gemma, que entienden mucho mejor los prompts largos y detallados. Pueden ser tan grandes como el denoiser, y varias familias te permiten ejecutarlos desde un archivo cuantizado instalado por separado. SDXL y FLUX.1 combinan dos codificadores. |
+| **Codificador de imágenes** | Convierte una imagen de referencia en embeddings que el denoiser puede usar, igual que un codificador de texto hace con el texto. Lo usan los IP-Adapters y FLUX Redux (CLIP Vision o SigLIP) para transmitir el estilo o el contenido de una imagen de referencia. Los codificadores de texto de visión y lenguaje como Qwen-VL leen directamente las imágenes de referencia, que es como los modelos de edición de imágenes como Qwen Image Edit ven la imagen que editan. |
+| **Scheduler** | El algoritmo que decide cuánto ruido eliminar en cada paso. Es configuración en lugar de una red; en muchos modelos puedes elegir otro scheduler en los ajustes de generación. |
+| **Audio VAE** | Solo en modelos de video con audio (LTX-2, MiniMax H3). El equivalente del VAE para el audio: codifica y decodifica la forma latente de la banda sonora, a la que se le elimina el ruido junto con el video. |
+| **Vocoder** | Solo LTX-2. Convierte el espectrograma de audio decodificado en una forma de onda reproducible. El audio VAE de MiniMax H3 produce directamente una forma de onda y no necesita vocoder. |
+| **Connectors** | Solo LTX-2. Una pequeña red que adapta la salida del codificador de texto Gemma, tomada de todas sus capas, a la forma que espera el transformer de LTX-2. |
+| **Latent upsampler** | Solo LTX-2. Amplía el video latente entre las dos pasadas de la generación en dos etapas, para que la segunda pasada pueda refinar a mayor resolución. |
+
+## Familias de modelos
+
+Todo modelo principal pertenece a una familia, también llamada su **base** o
+arquitectura. La familia determina qué componentes, LoRAs,
+ControlNets y otros complementos funcionan con el modelo: por ejemplo, un LoRA entrenado para
+SDXL no se puede usar con FLUX.1. InvokeAI detecta la
+familia al instalar un modelo, la muestra como una insignia de color en el
+Model Manager y solo ofrece complementos que coinciden con el modelo principal
+seleccionado.
+
+Las familias difieren mucho en tamaño, velocidad y especialidad. Las familias más antiguas,
+como SD 1.5 y SDXL, funcionan en hardware modesto y tienen enormes
+bibliotecas de fine-tunes, LoRAs y ControlNets de la comunidad. Las familias
+más nuevas siguen los prompts largos con más fidelidad y renderizan mejor el texto,
+pero necesitan más VRAM. Muchas familias nuevas también tienen variantes destiladas
+"Turbo" o "Lightning" que sacrifican algo de flexibilidad a cambio de una generación
+mucho más rápida.
+
+| Familia | Genera | Aspectos destacados | Licencia | Detalles |
+|---|---|---|---|---|
+| **Stable Diffusion 1.x / 2.x** | Imágenes | La familia de modelos abiertos original. Pequeña y rápida, con la mayor biblioteca de fine-tunes, LoRAs, ControlNets e IP-Adapters. Funciona mejor a 512×512. | OpenRAIL-M; varía según el fine-tune | [SD 1.5 / 2.x](/users-guide/models/local-models/stable-diffusion-1-2/)  |
+| **SDXL** | Imágenes | Sucesor de mayor resolución de SD 1.5 (1024×1024), con un ecosistema de complementos igual de rico. Un modelo refinador opcional, usado en el editor de workflows, pule el detalle fino. | OpenRAIL++-M; varía según el fine-tune | [SDXL](/users-guide/models/local-models/sdxl/)  |
+| **Stable Diffusion 3.5** | Imágenes | Modelos transformer Medium y Large de Stability AI, con tres codificadores de texto. | Community, gratuita con ingresos inferiores a $1M | [SD 3.5](/users-guide/models/local-models/sd-3/)  |
+| **FLUX.1** | Imágenes | Variantes Dev, Schnell, Kontext (edición de imágenes) y Krea, además de Fill (inpainting, solo en el editor de workflows) y Redux, con ControlNets e IP-Adapters. | schnell: Apache 2.0; las demás, no comerciales | [FLUX.1](/users-guide/models/local-models/flux-1/)  |
+| **FLUX.2** | Imágenes | Klein 4B y 9B, y el mucho más grande [dev]. Genera y edita imágenes a partir de imágenes de referencia; [dev] también acepta un ControlNet. | Klein 4B: Apache 2.0; Klein 9B y [dev], no comerciales | [FLUX.2](/users-guide/models/local-models/flux-2/)  |
+| **FLUX.3** | Imágenes | Klein de 5.6B en una variante rápida destilada por pasos y una Base sin destilar. Genera y edita imágenes a partir de hasta diez imágenes de referencia, con LoRAs. | Kommunity, gratuita con ingresos inferiores a $5M | [FLUX.3](/users-guide/models/local-models/flux-3/)  |
+| **CogView4** | Imágenes | Modelo de texto a imagen de 6B de THUDM con un codificador de texto GLM. Compatibilidad básica, sin LoRAs, ControlNets ni imágenes de referencia. | Apache 2.0 | [CogView4](/users-guide/models/local-models/cogview4/)  |
+| **Z-Image** | Imágenes | Modelo de 6B en una variante Turbo rápida de pocos pasos y una variante Base. Entiende prompts en inglés y chino, con ControlNets. | Apache 2.0 | [Z-Image](/users-guide/models/local-models/z-image/)  |
+| **ERNIE-Image** | Imágenes | Modelo de texto a imagen de 8B de Baidu, en variantes estándar y Turbo destilada. | Apache 2.0 | [ERNIE-Image](/users-guide/models/local-models/ernie-image/)  |
+| **Qwen Image** | Imágenes | Texto a imagen (2512) y edición de imágenes basada en instrucciones (Edit 2511), con variantes Lightning rápidas. | Apache 2.0 | [Qwen Image](/users-guide/models/local-models/qwen-image/)  |
+| **Qwen-Image-2.1** | Imágenes | Modelo de texto a imagen de 7B con un renderizado de texto sólido y salida transparente (RGBA), en una variante base y una Turbo de 8 pasos. Edita a partir de imágenes de referencia, y LoRAs. | No comercial | [Qwen-Image-2.1](/users-guide/models/local-models/qwen-image-2-1/)  |
+| **Krea-2** | Imágenes | Modelo de 12B en variantes Turbo rápida y Raw sin destilar, con referencia de estilo sin entrenamiento y Control LoRAs. | Community, gratuita con ingresos inferiores a $1M | [Krea-2](/users-guide/models/local-models/krea-2/)  |
+| **Ideogram 4** | Imágenes | Prompts estructurados que colocan los elementos descritos en regiones de la imagen. | No comercial | [Ideogram 4](/users-guide/models/local-models/ideogram4/)  |
+| **MOSS-Image** | Imágenes | Modelo de 5B de OpenMOSS en variantes Base y SFT, con un codificador de texto Qwen3.5 9B. Renderiza texto en chino e inglés, lee prompts de diseño en JSON y acepta LoRAs. | Apache 2.0 | [MOSS-Image](/users-guide/models/local-models/moss-image/)  |
+| **Anima** | Imágenes | Modelo compacto de 2B centrado en anime, con adaptadores ControlNet-LLLite para inpainting y guía por bocetos. | No comercial | [Anima](/users-guide/models/local-models/anima/)  |
+| **Wan 2.2** | Video, imágenes | Texto a video e imagen a video, incluida la interpolación entre primer y último fotograma. También puede generar imágenes sueltas. | Apache 2.0 | [Wan 2.2](/users-guide/video-generation/wan-22/)  |
+| **LTX-2** | Video con audio | Video con banda sonora sincronizada, audio a video y video a audio, fotogramas clave y extensión. | Community, gratuita con ingresos inferiores a $10M | [LTX-2](/users-guide/video-generation/ltx-2/)  |
+| **MiniMax H3** | Video con audio | Video con banda sonora estéreo, a partir del primer y último fotograma o de hasta 12 imágenes y videos de referencia. | Community, con condiciones | [MiniMax H3](/users-guide/video-generation/minimax-h3/)  |
+
+Las familias de video se describen en la sección [Generación
+de video](/users-guide/video-generation/introduction/), y
+también aparecen en Local Models en la barra lateral.

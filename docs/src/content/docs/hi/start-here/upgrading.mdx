@@ -1,0 +1,179 @@
+---
+title: v7 में अपग्रेड करना
+lastUpdated: 2026-11-20
+---
+
+import { Tabs, TabItem, Steps } from '@astrojs/starlight/components'
+
+किसी मौजूदा इंस्टॉल को v7 में अपग्रेड करना एकतरफ़ा है। यह पेज बताता है कि अपग्रेड क्या बदलता है, आपके डेटाबेस का बैकअप कहाँ है, किसी पुराने वर्ज़न पर कैसे लौटें और फिर v7 पर वापस कैसे आएँ, और अपने मौजूदा इंस्टॉल को छुए बिना v7 को कैसे आज़माएँ।
+
+:::caution[Docker container बदलने से पहले]
+कस्टम `INVOKEAI_ROOT` वाली किसी पुरानी ROCm Compose service ने आपका डेटाबेस और फ़ाइलें container की writable layer में, उसके volume के बाहर सहेजी हो सकती हैं। `docker compose up`, `docker compose down` या `./run.sh` चलाने से पहले, पुराने container के startup log में दिए root की तुलना उसके mounts से करें। Compose उस इकलौते container को हटा या दोबारा बना सकता है जिसमें वह डेटा है। अगर root, mounts के बाहर है, तो [container बदलने से पहले उसे रिकवर करें](/configuration/docker/#recover-data-before-replacing-a-container)।
+:::
+
+## Single-user इंस्टॉलेशन को अपग्रेड करने से पहले
+
+InvokeAI को अब डिफ़ॉल्ट रूप से साइन-इन की ज़रूरत होती है, localhost पर भी। अगर आप पहले बिना अकाउंट के काम करते थे, तो **मोड बदलने से पहले** queue में लगे jobs पूरे करें और वे Workbench projects, wildcards, private prompt templates और private fonts सहेज लें जिन्हें आप अपने नए अकाउंट के साथ उपयोग करना चाहते हैं। पहला administrator तब बनाएँ जब केवल आप ही server तक पहुँच सकते हों: जब तक वह मौजूद नहीं है, जो भी server तक पहुँच सकता है उसे **Set up Invoke** दिखता है और वह अकाउंट पर दावा कर सकता है। `invokeai.yaml` में `host: 0.0.0.0` होने पर, इसमें आपके नेटवर्क का हर व्यक्ति शामिल है, इसलिए पहले इसे `127.0.0.1` पर सेट करें। [Single-user अपग्रेड निर्देश](/configuration/multi-user-mode/admin-guide/#upgrading-from-single-user-mode) export, निजी सेटअप और import को कवर करते हैं। अगर आप पहले ही अपग्रेड कर चुके हैं, तो अपना पिछला काम लाने के लिए [इन steps](/configuration/multi-user-mode/admin-guide/#if-you-have-already-upgraded) का पालन करें।
+
+## Docker Compose नेटवर्क एक्सेस
+
+Compose फ़ाइलें अपडेट करने के बाद, दूसरे devices अब Invoke से कनेक्ट नहीं कर सकते। इसे फिर से साझा करने के लिए, [Container चलाएँ](/configuration/docker/#run-the-container) देखें।
+
+## अपग्रेड एकतरफ़ा है
+
+जब v7 किसी मौजूदा इंस्टॉल पर पहली बार शुरू होता है, तो वह `<root>/databases/invokeai.db` पर मौजूद डेटाबेस को उसी जगह अपडेट करता है। उसके बाद, पुराने वर्ज़न उसका उपयोग नहीं कर सकते:
+
+- v6.14 और बाद के वर्ज़न, और पहले के v7 builds, शुरू होते समय एक error के साथ रुक जाते हैं जो `Database contains unknown applied migration IDs` से शुरू होती है।
+- v6.13 और पहले के वर्ज़न इस अपडेट को नहीं पहचानते। वे शुरू होते हैं, `Database update needed` log करते हैं, एक बैकअप लिखते हैं, और `Database updated successfully` log करते हैं, हालाँकि उन्होंने कुछ नहीं बदला। फिर वे ऐसे डेटाबेस पर चलते हैं जिसके लिए वे नहीं लिखे गए थे, जहाँ वे गलत व्यवहार कर सकते हैं या उसे नुकसान पहुँचा सकते हैं। वे हर बार शुरू होने पर ऐसा करते हैं, और इनमें से हर बैकअप में v7 डेटाबेस होता है, v6 वाला नहीं।
+
+इस इंस्टॉल पर कोई भी पुराना वर्ज़न चलाने से पहले एक बैकअप रीस्टोर करें।
+
+अपडेट केवल डेटाबेस को बदलता है। `outputs/` में आपकी इमेज और आपके models जैसे हैं वैसे ही रहते हैं।
+
+## बैकअप
+
+डेटाबेस के हर अपडेट से पहले, Invoke उसे उसी फ़ोल्डर, `<root>/databases/`, में एक बैकअप में कॉपी करता है:
+
+```text
+invokeai_backup_<YYYYMMDD>-<HHMMSS>.db
+```
+
+जब एक ही सेकंड में दो बैकअप बनते हैं, तो बाद वाले को एक संख्या मिलती है, जैसे `invokeai_backup_20261019-093000-1.db`। अपडेट से पहले, startup log एक चेतावनी दिखाता है जिसमें बैकअप का नाम होता है:
+
+```text
+Updating the database at <root>/databases/invokeai.db. Older versions of InvokeAI cannot use it after this update. Its current state is backed up to <root>/databases/invokeai_backup_20261019-093000.db; ...
+```
+
+Invoke कभी बैकअप डिलीट नहीं करता। जब आपको पुराने बैकअप की ज़रूरत न रहे, तो उन्हें खुद डिलीट करें।
+
+### कौन सा बैकअप रीस्टोर करें
+
+v6 पर वापस जाने के लिए, वह बैकअप रीस्टोर करें जो तब लिखा गया था जब आपने **पहली बार v7 शुरू** किया था। उसमें आपका डेटाबेस वैसा है जैसा v6 ने छोड़ा था। उसके नाम में उस पहली शुरुआत की तारीख और समय होता है, आपके कंप्यूटर के स्थानीय समय में, और नाम समय के अनुसार क्रमबद्ध होते हैं: यह उस शुरुआत के समय या उसके बाद का पहला बैकअप है।
+
+- **कोई पुराना बैकअप नहीं।** v6 जब खुद डेटाबेस अपडेट करता है तो उसी तरह के नाम वाले बैकअप लिखता है, इसलिए पुरानी फ़ाइलें v6 की पहले की स्थितियाँ हैं, जिनमें तब से आपका किया काम नहीं है।
+- **कोई नया बैकअप नहीं।** हर एक में ऐसा डेटाबेस है जिसका v6 उपयोग नहीं कर सकता: v7 हर बार डेटाबेस अपडेट करने पर एक लिखता है, और v6.13 तथा पहले के वर्ज़न हर बार उस पर शुरू होने पर एक लिखते हैं, जैसा ऊपर बताया गया है। अगर आप v7 डेटाबेस पर पहले ही कोई पुराना वर्ज़न शुरू कर चुके हैं, तो सबसे नया बैकअप इन्हीं में से एक है।
+
+उस पहली v7 शुरुआत का log इस फ़ाइल का नाम `Backing up database to <root>/databases/invokeai_backup_<YYYYMMDD>-<HHMMSS>.db` पंक्ति में बताता है। v7.0.0-alpha.1 से alpha.3 तक केवल वही पंक्ति log करते हैं; बाद के वर्ज़न ऊपर दिखाई गई चेतावनी में भी इसका नाम बताते हैं। वह log न होने पर, पहली शुरुआत के समय के आधार पर चुनें।
+
+उस शुरुआत के बाद आपने v7 में जो कुछ किया, वह बैकअप में नहीं है। v7 में जनरेट की गई इमेज `outputs/` में रहती हैं, लेकिन v6 की gallery उन्हें नहीं दिखाती। v7 में इंस्टॉल किए गए models, models फ़ोल्डर में रहते हैं, लेकिन v6 की model सूची में वे नहीं होते।
+
+:::caution[v7 में इंस्टॉल किए गए models]
+v6, v7 में इंस्टॉल किए गए models को orphaned के रूप में सूचीबद्ध करता है, और Model Manager में उसका **Sync Models** उन्हें डिलीट करने का विकल्प देता है। अगर आप v7 पर वापस जा सकते हैं, तो उन्हें रखें: आपके द्वारा अलग रखा गया v7 डेटाबेस, `invokeai.db.v7`, अब भी उनका उपयोग करता है।
+:::
+
+v7 ऐसी `invokeai.yaml` में `multiuser: true` जोड़ता है जिसमें कोई `multiuser` पंक्ति नहीं है, और v6.13 तथा बाद के वर्ज़न इसे पढ़ते हैं। इसलिए अगर आप पहले बिना अकाउंट के काम करते थे, तो अब वे भी आपसे साइन इन करने या administrator बनाने को कहते हैं। वहाँ बिना अकाउंट के काम करने के लिए, `multiuser: false` सेट करें और server को [केवल लोकल](/configuration/multi-user-mode/admin-guide/#single-user-mode) रखें। v6.12 और पहले के वर्ज़न उस फ़ाइल के साथ शुरू होने से इनकार करते हैं: `invokeai.yaml.bak` को, जिसे v7 ने अपनी पहली शुरुआत पर उसके बगल में सहेजा था, `invokeai.yaml` में कॉपी करें।
+
+### MySQL और MariaDB
+
+Invoke किसी server डेटाबेस का बैकअप नहीं बनाता। अपग्रेड करने से पहले इसका बैकअप खुद लें, जैसा [MySQL और MariaDB](/configuration/external-database/) में बताया गया है। वापस जाने के लिए, वह बैकअप रीस्टोर करें और नीचे बताए गए वही निजी startup और साइन-इन जाँच करें।
+
+## बैकअप रीस्टोर करें
+
+<Steps>
+
+1. Invoke को बंद करें।
+
+2. अपनी root डायरेक्टरी में `databases` फ़ोल्डर खोलें।
+
+3. मौजूदा डेटाबेस को अलग रखें: `invokeai.db` का नाम बदलकर `invokeai.db.v7` करें।
+
+4. **ज़रूरी:** अगर `invokeai.db-wal` या `invokeai.db-shm` मौजूद हैं, तो उनका नाम बदलकर `invokeai.db.v7-wal` और `invokeai.db.v7-shm` करें। अगर वे अपनी जगह पर रहे, तो v7 डेटाबेस का write-ahead log रीस्टोर की गई फ़ाइल पर लागू हो जाएगा और उसे खराब कर सकता है। इस तरह नाम बदलने पर, तीनों फ़ाइलें आपके v7 डेटाबेस की पूरी कॉपी बनी रहती हैं।
+
+5. अपने चुने हुए बैकअप को `invokeai.db` में कॉपी करें। उसका नाम बदलने के बजाय उसे कॉपी करें, ताकि बैकअप जैसा है वैसा ही रहे।
+
+6. [पुरानी रिलीज़ को निजी रूप से शुरू करें और रीस्टोर किए गए डेटाबेस की पुष्टि करें](#first-start-after-switching-databases)।
+
+</Steps>
+
+Steps 3 से 5 कमांड के रूप में, आपकी root डायरेक्टरी और बैकअप के नाम के साथ:
+
+<Tabs syncKey="operatingSystem">
+  <TabItem label="Windows" icon="seti:windows">
+    ```ps
+    cd <root>\databases
+    Rename-Item invokeai.db invokeai.db.v7
+    if (Test-Path invokeai.db-wal) { Rename-Item invokeai.db-wal invokeai.db.v7-wal }
+    if (Test-Path invokeai.db-shm) { Rename-Item invokeai.db-shm invokeai.db.v7-shm }
+    Copy-Item invokeai_backup_<YYYYMMDD>-<HHMMSS>.db invokeai.db
+    ```
+  </TabItem>
+  <TabItem label="Linux/MacOS" icon="linux">
+    ```bash
+    cd <root>/databases
+    mv invokeai.db invokeai.db.v7
+    if [ -e invokeai.db-wal ]; then mv invokeai.db-wal invokeai.db.v7-wal; fi
+    if [ -e invokeai.db-shm ]; then mv invokeai.db-shm invokeai.db.v7-shm; fi
+    cp invokeai_backup_<YYYYMMDD>-<HHMMSS>.db invokeai.db
+    ```
+  </TabItem>
+</Tabs>
+
+रीस्टोर किए गए डेटाबेस पर v7 शुरू करने से वह फिर से अपडेट होता है, जैसा आपकी पहली v7 शुरुआत पर हुआ था: v7 एक और बैकअप लिखता है और चेतावनी log करता है। अपडेट किए गए डेटाबेस में आपका पहले का कोई भी v7 काम नहीं होता; वह `invokeai.db.v7` में है। उसी के साथ आगे काम करने के लिए, इसके बजाय उस पर वापस स्विच करें।
+
+## v7 डेटाबेस पर वापस स्विच करें
+
+बैकअप रीस्टोर करने के बाद v7 पर लौटने के लिए, अलग रखे गए v7 डेटाबेस को वापस उसकी जगह पर रखें। रीस्टोर के बाद आपने v6 में जो किया, वह इसमें नहीं है। तब से v6 में इंस्टॉल किए गए models, v7 की model सूची से गायब होते हैं, और v7 उन्हें orphaned के रूप में सूचीबद्ध करता है।
+
+<Steps>
+
+1. Invoke को बंद करें।
+
+2. अपनी root डायरेक्टरी में `databases` फ़ोल्डर खोलें।
+
+3. रीस्टोर किए गए डेटाबेस को अलग रखें: `invokeai.db` का नाम बदलकर `invokeai.db.v6` करें, और, अगर मौजूद हों, तो `invokeai.db-wal` और `invokeai.db-shm` का नाम बदलकर `invokeai.db.v6-wal` और `invokeai.db.v6-shm` करें।
+
+4. `invokeai.db.v7` का नाम बदलकर `invokeai.db` करें।
+
+5. **ज़रूरी:** अगर `invokeai.db.v7-wal` या `invokeai.db.v7-shm` मौजूद हैं, तो उनका नाम बदलकर `invokeai.db-wal` और `invokeai.db-shm` करें। Write-ahead log में ऐसे बदलाव हो सकते हैं जो अभी डेटाबेस फ़ाइल में नहीं लिखे गए, और SQLite उसे केवल डेटाबेस के नाम से ही ढूँढता है।
+
+6. [v7 को निजी रूप से शुरू करें और रीस्टोर किए गए डेटाबेस की पुष्टि करें](#first-start-after-switching-databases)। v6 डेटाबेस का उपयोग करते समय आपने जो administrator बनाया था, वह केवल उसी डेटाबेस में मौजूद है। v7 डेटाबेस को अब भी अपने पहले administrator की ज़रूरत हो सकती है।
+
+</Steps>
+
+Steps 3 से 5 कमांड के रूप में:
+
+<Tabs syncKey="operatingSystem">
+  <TabItem label="Windows" icon="seti:windows">
+    ```ps
+    cd <root>\databases
+    Rename-Item invokeai.db invokeai.db.v6
+    if (Test-Path invokeai.db-wal) { Rename-Item invokeai.db-wal invokeai.db.v6-wal }
+    if (Test-Path invokeai.db-shm) { Rename-Item invokeai.db-shm invokeai.db.v6-shm }
+    Rename-Item invokeai.db.v7 invokeai.db
+    if (Test-Path invokeai.db.v7-wal) { Rename-Item invokeai.db.v7-wal invokeai.db-wal }
+    if (Test-Path invokeai.db.v7-shm) { Rename-Item invokeai.db.v7-shm invokeai.db-shm }
+    ```
+  </TabItem>
+  <TabItem label="Linux/MacOS" icon="linux">
+    ```bash
+    cd <root>/databases
+    mv invokeai.db invokeai.db.v6
+    if [ -e invokeai.db-wal ]; then mv invokeai.db-wal invokeai.db.v6-wal; fi
+    if [ -e invokeai.db-shm ]; then mv invokeai.db-shm invokeai.db.v6-shm; fi
+    mv invokeai.db.v7 invokeai.db
+    if [ -e invokeai.db.v7-wal ]; then mv invokeai.db.v7-wal invokeai.db-wal; fi
+    if [ -e invokeai.db.v7-shm ]; then mv invokeai.db.v7-shm invokeai.db-shm; fi
+    ```
+  </TabItem>
+</Tabs>
+
+### डेटाबेस बदलने के बाद पहली शुरुआत
+
+इन steps का उपयोग किसी भी दिशा में करें। हर डेटाबेस के अपने अकाउंट और सेटअप स्थिति होती है।
+
+1. InvokeAI शुरू करने से पहले, external reverse proxy routes, tunnels और port forwards को डिस्कनेक्ट करें। Server या Docker host को [केवल loopback पर सुनने](/configuration/multi-user-mode/admin-guide/#verify-local-only-access) के लिए कॉन्फ़िगर करें। अकाउंट सपोर्ट करने वाली रिलीज़ पर, जाँचें कि `invokeai.yaml` में `multiuser: true` है और कोई भी `INVOKEAI_MULTIUSER=false` environment override हटाएँ, या server environment में `INVOKEAI_MULTIUSER=true` सेट करें। उस पंक्ति के बिना, v6.12 से v7.0.0-beta.2 तक बिना साइन-इन के शुरू होते हैं। मौजूदा वर्ज़न शुरू होने पर फ़ाइल के अंत में यह पंक्ति जोड़ देता है। अगर वह ऐसा नहीं कर पाता, उदाहरण के लिए क्योंकि फ़ाइल read-only है, तो वह इसके बजाय एक चेतावनी log करता है, इसलिए जाँचें कि पंक्ति मौजूद है।
+2. इच्छित रिलीज़ शुरू करें और केवल-लोकल एक्सेस की पुष्टि करें। जाँचें कि startup log में डेटाबेस path उस फ़ाइल से मेल खाता है जिसे आपने रीस्टोर किया, या MySQL या MariaDB के लिए कॉन्फ़िगर किए गए server डेटाबेस से। Docker के लिए, यह भी जाँचें कि डेटा mount रीस्टोर किए गए डेटा की ओर इशारा करता है।
+3. अकाउंट वाली रिलीज़ के लिए, InvokeAI को एक नए browser सेशन में खोलें और पुष्टि करें कि उसे साइन-इन की ज़रूरत है। सक्रिय डेटाबेस के किसी administrator से साइन इन करें, या अगर वह डेटाबेस सेटअप से पहले का है तो पहले administrator का सेटअप निजी रूप से पूरा करें। अगर आपको किसी मौजूदा अकाउंट की उम्मीद थी और सेटअप दिखाई देता है, तो डेटाबेस और Docker mount को फिर से जाँचें। Administrator साइन-इन और अपेक्षित डेटा की पुष्टि करने के बाद ही नेटवर्क एक्सेस बहाल करें। बिना अकाउंट वाली पुरानी रिलीज़ के लिए, server को निजी रखें या किसी reverse proxy पर authentication ज़रूरी करें और remote एक्सेस केवल उसी proxy के ज़रिए दें।
+
+## v7 को v6 के साथ चलाएँ
+
+v7 की पहली शुरुआत से पहले उसे उसकी अपनी root डायरेक्टरी **और डेटाबेस** दें। नए root में SQLite का उपयोग करने के लिए, विरासत में मिला कोई भी `INVOKEAI_DB_URL` unset करें, v7 कॉन्फ़िगरेशन से `db_url` हटाएँ और जाँचें कि `db_dir` नए root के अंदर resolve होता है। MySQL या MariaDB के लिए, v7 को एक अलग, खाली डेटाबेस की ओर इंगित करें। जाँचें कि v7 के लिए कोई भी absolute storage paths या environment overrides उसकी अपनी फ़ाइलों की ओर इशारा करते हैं, जिनमें outputs और models शामिल हैं।
+
+- **Launcher:** v7 को एक नए, खाली फ़ोल्डर में इंस्टॉल करें। अपना मौजूदा इंस्टॉल न चुनें: इससे वह उसी जगह अपग्रेड हो जाता है। जिस फ़ोल्डर में आप इंस्टॉल करते हैं, वही v7 की root डायरेक्टरी है।
+- **मैन्युअल इंस्टॉल:** v7 को एक नई डायरेक्टरी में इंस्टॉल करें, जैसा [मैन्युअल इंस्टॉलेशन](/start-here/manual/) में बताया गया है, और उसे उस डायरेक्टरी पर सेट `--root` के साथ शुरू करें, या `INVOKEAI_ROOT` environment variable सेट करें। `--root` को `INVOKEAI_ROOT` पर प्राथमिकता मिलती है, और `INVOKEAI_ROOT` को सक्रिय virtual environment की डायरेक्टरी पर; [InvokeAI Root डायरेक्टरी](/configuration/invokeai-yaml/#invokeai-root-directory) देखें।
+
+:::caution[Models फ़ोल्डर अलग रखें]
+दोनों इंस्टॉल के `models_dir` को एक ही फ़ोल्डर की ओर इंगित न करें। हर इंस्टॉल केवल उन्हीं models को जानता है जो उसने खुद इंस्टॉल किए, इसलिए एक इंस्टॉल के Model Manager में **Clean up orphaned models** दूसरे इंस्टॉल के models को orphaned के रूप में सूचीबद्ध करता है और उन्हें डिलीट करने का विकल्प देता है।
+:::
+
+[v7 को निजी रूप से शुरू करें और उसका पहला administrator सेट अप करें](/configuration/multi-user-mode/admin-guide/#set-up-multi-user-mode)। Startup log में v7 का root और डेटाबेस जाँचें, फिर नेटवर्क एक्सेस सक्षम करने से पहले administrator साइन-इन और नई, खाली gallery की पुष्टि करें।

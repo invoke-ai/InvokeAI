@@ -192,7 +192,7 @@ export type paths = {
          * @description Set up initial administrator account.
          *
          *     This endpoint can only be called once, when no admin user exists. It creates
-         *     the first admin user for the system.
+         *     the first admin user for the system, who receives the work made in single-user mode.
          *
          *     Args:
          *         request: Admin account details (email, display_name, password)
@@ -205,6 +205,53 @@ export type paths = {
          *         HTTPException: 403 if multiuser mode is disabled
          */
         post: operations["setup_admin_api_v1_auth_setup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/single-user-work": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Single User Work
+         * @description What a transfer would move to the calling administrator from the internal `system` account, by kind. Requires
+         *     admin privileges.
+         */
+        get: operations["get_single_user_work_api_v1_auth_single_user_work_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/single-user-work/transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Transfer Single User Work
+         * @description Move the work of single-user mode from the internal `system` account to the calling administrator; what moved,
+         *     and what stayed with `system` because the administrator already uses its key (a wildcard name, say).
+         *
+         *     Nothing moves while a job of `system`'s is running (409): it reads and saves as its owner. Saved interface state
+         *     stays with `system`. Before switching back to single-user mode, `invoke-usermod --email <email>
+         *     --return-to-single-user` returns an account's work to `system`. Repeating it moves only what `system` received
+         *     since. Requires admin privileges.
+         */
+        post: operations["transfer_single_user_work_api_v1_auth_single_user_work_transfer_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1768,7 +1815,7 @@ export type paths = {
          *
          *     The pixels never leave the server, and never leave the disk either: `images.copy` clones the
          *     record and copies the file byte for byte, so the embedded metadata, workflow and graph travel
-         *     without being parsed and rewritten. Category and origin travel; the originating session and
+         *     without being parsed and rewritten. Category, origin and creation time travel; the originating session and
          *     node do not. Starring is not copied — callers that want it use `POST /images/star`, the same
          *     path an import uses.
          *
@@ -1835,6 +1882,28 @@ export type paths = {
         put?: never;
         /** Download Images From List */
         post: operations["download_images_from_list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/images/download/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Claim Orphaned Bulk Downloads
+         * @description Claims the caller's own bulk downloads whose polling client went away, such as ones prepared across a sign-in.
+         *
+         *     Each claimed item must be fetched soon; a second call returns it again only after its lease lapses.
+         */
+        post: operations["claim_orphaned_bulk_downloads"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3359,6 +3428,29 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queue/{queue_id}/active_ids": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Active Queue Item Ids
+         * @description Read all executing ids followed by up to 50 waiting parent ids, independently of recent history.
+         *
+         *     Origin-scoped reads retain all waiting roots of executing children, even if this exceeds 50.
+         *     Executing root ids are returned only for origin-scoped reads; otherwise they are null.
+         */
+        get: operations["get_active_queue_item_ids"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queue/{queue_id}/items_by_ids": {
         parameters: {
             query?: never;
@@ -4789,6 +4881,27 @@ export type paths = {
 export type webhooks = Record<string, never>;
 export type components = {
     schemas: {
+        /**
+         * ActiveItemIdsResult
+         * @description Active hydration ids and the distinct roots actually executing in the same read.
+         */
+        ActiveItemIdsResult: {
+            /**
+             * Item Ids
+             * @description Ordered list of item ids
+             */
+            item_ids: number[];
+            /**
+             * Total Count
+             * @description Number of ids in item_ids. Equals the number of matching items only when no limit is given; use the queue status for totals
+             */
+            total_count: number;
+            /**
+             * Executing Root Item Ids
+             * @description Distinct root iteration ids of in-progress items in an origin-scoped read; null for unscoped lists
+             */
+            executing_root_item_ids: number[] | null;
+        };
         /** AddImagesToBoardResult */
         AddImagesToBoardResult: {
             /**
@@ -11714,6 +11827,18 @@ export type components = {
              */
             vae?: components["schemas"]["ModelIdentifierField"] | null;
             /**
+             * Vae Precision
+             * @description The VAE precision requested for decoding and encoding (SD 1.x, SD 2.x, SDXL); the backend may run the VAE in fp32 regardless, e.g. on CPU
+             * @default null
+             */
+            vae_precision?: ("fp16" | "fp32") | null;
+            /**
+             * Color Compensation
+             * @description Whether the SDXL image encode applied VAE color compensation
+             * @default null
+             */
+            color_compensation?: boolean | null;
+            /**
              * @description The Qwen3 text encoder model used for Z-Image inference
              * @default null
              */
@@ -11723,6 +11848,16 @@ export type components = {
              * @default null
              */
             mistral_encoder?: components["schemas"]["ModelIdentifierField"] | null;
+            /**
+             * @description The FLUX.2 [dev] Diffusers install that supplied the Mistral encoder or VAE the main model lacks
+             * @default null
+             */
+            mistral_source?: components["schemas"]["ModelIdentifierField"] | null;
+            /**
+             * @description The Tile or Union ControlNet an upscale held the tiles to the source image with
+             * @default null
+             */
+            tile_controlnet?: components["schemas"]["ModelIdentifierField"] | null;
             /**
              * Ideogram4 Caption
              * @description The structured JSON caption encoded for Ideogram 4 inference
@@ -21170,7 +21305,7 @@ export type components = {
             guidance_scale?: number | null;
             /**
              * Mu
-             * @description Override the logit-normal schedule mean (resolution-adjusted internally). Empty = use the preset.
+             * @description Override the logit-normal schedule mean (resolution-adjusted internally). Empty or 0 = use the preset (0 cannot be set as an override).
              * @default null
              */
             mu?: number | null;
@@ -21748,6 +21883,10 @@ export type components = {
         /**
          * Multiply Image Channel
          * @description Scale a specific color channel of an image.
+         *
+         *     LAB channels are computed from sRGB in floating point with a D50 white point. A/B are signed (0 is neutral), so
+         *     scaling moves colors toward or away from neutral. Inverting maps L* to 100 - L* and a*\/b* to -1 - value. LAB
+         *     results can differ slightly from versions before 1.2.4, which rounded LAB values to 8 bits before converting back.
          */
         ImageChannelMultiplyInvocation: {
             /**
@@ -21810,6 +21949,10 @@ export type components = {
         /**
          * Offset Image Channel
          * @description Add or subtract a value from a specific color channel of an image.
+         *
+         *     LAB channels are computed from sRGB in floating point with a D50 white point. The Luminosity offset is in 0..255
+         *     units across the full L* range, and A/B offsets are in signed a*\/b* units (0 is neutral). LAB results can differ
+         *     slightly from versions before 1.2.4, which rounded LAB values to 8 bits before converting back.
          */
         ImageChannelOffsetInvocation: {
             /**
@@ -39950,7 +40093,7 @@ export type components = {
              * @default * CUSTOM LABEL *
              * @enum {string}
              */
-            label?: "* CUSTOM LABEL *" | "generation_mode" | "positive_prompt" | "positive_prompts" | "positive_style_prompt" | "negative_prompt" | "negative_prompts" | "negative_style_prompt" | "width" | "height" | "seed" | "rand_device" | "cfg_scale" | "cfg_rescale_multiplier" | "steps" | "scheduler" | "clip_skip" | "model" | "vae" | "seamless_x" | "seamless_y" | "guidance" | "cfg_scale_start_step" | "cfg_scale_end_step" | "denoising_start" | "denoising_end" | "strength" | "init_image" | "add_noise" | "shift" | "dype_preset" | "dype_scale" | "dype_exponent" | "freeu_s1" | "freeu_s2" | "freeu_b1" | "freeu_b2" | "hidiffusion" | "hidiffusion_raunet" | "hidiffusion_window_attn" | "hidiffusion_auto_ratios" | "hidiffusion_t1_ratio" | "hidiffusion_t2_ratio" | "hrf_enabled" | "hrf_method" | "hrf_strength" | "refiner_model" | "refiner_cfg_scale" | "refiner_steps" | "refiner_scheduler" | "refiner_positive_aesthetic_score" | "refiner_negative_aesthetic_score" | "refiner_start" | "pid_mode" | "pid_steps" | "pid_decoder" | "gemma2_encoder" | "tile_width" | "tile_height" | "tile_overlap" | "num_frames" | "fps" | "source_video_start_frame" | "source_video_end_frame" | "t5_encoder" | "t5_encoder_model" | "clip_embed_model" | "clip_l_model" | "clip_g_model" | "mistral_encoder" | "mistral_encoder_model" | "qwen3_encoder" | "qwen3_encoder_model" | "qwen3_source" | "qwen3_5_encoder" | "qwen3_vl_encoder" | "qwen3_vl_vision_tower" | "qwen_vl_encoder" | "glm_encoder" | "anima_inpaint_adapter" | "anima_inpaint_adapter_weight" | "flux3_caption" | "flux3_prompt_upsampler" | "ideogram4_caption" | "ideogram4_color_palette" | "ideogram4_guidance_scale" | "ideogram4_mu" | "ideogram4_sampler_preset" | "ideogram4_steps" | "ideogram4_unconditional_model" | "krea2_rebalance_enabled" | "krea2_rebalance_multiplier" | "krea2_rebalance_weights" | "krea2_reference_kv_cache" | "krea2_seed_variance_enabled" | "krea2_seed_variance_randomize_percent" | "krea2_seed_variance_strength" | "krea2_style_strength" | "ltx2_audio_cfg_scale" | "ltx2_base_height" | "ltx2_base_width" | "ltx2_component_source" | "ltx2_conditioning_role" | "ltx2_context_frames" | "ltx2_guidance_rescale" | "ltx2_modality_scale" | "ltx2_noise_scale" | "ltx2_schedule" | "ltx2_stg_scale" | "ltx2_text_encoder_model" | "ltx2_two_stage" | "minimax_h3_component_source" | "minimax_h3_hybrid_base_model" | "minimax_h3_hybrid_start_block" | "minimax_h3_text_encoder_model" | "minimax_h3_transformer_model" | "moss_image_layout_prompt" | "moss_image_uncond_skip_layers" | "qwen_image_2_1_prefix_kv_cache" | "qwen_image_component_source" | "qwen_image_quantization" | "qwen_image_qwen_vl_encoder" | "qwen_image_shift" | "qwen_image_vae" | "wan_component_source" | "wan_guidance_scale_low_noise" | "wan_t5_encoder_model" | "wan_transformer_low_noise" | "z_image_seed_variance_enabled" | "z_image_seed_variance_randomize_percent" | "z_image_seed_variance_strength" | "z_image_shift";
+            label?: "* CUSTOM LABEL *" | "generation_mode" | "positive_prompt" | "positive_prompts" | "positive_style_prompt" | "negative_prompt" | "negative_prompts" | "negative_style_prompt" | "width" | "height" | "seed" | "rand_device" | "cfg_scale" | "cfg_rescale_multiplier" | "steps" | "scheduler" | "clip_skip" | "model" | "vae" | "vae_precision" | "seamless_x" | "seamless_y" | "guidance" | "cfg_scale_start_step" | "cfg_scale_end_step" | "denoising_start" | "denoising_end" | "strength" | "init_image" | "add_noise" | "color_compensation" | "shift" | "dype_preset" | "dype_scale" | "dype_exponent" | "freeu_s1" | "freeu_s2" | "freeu_b1" | "freeu_b2" | "hidiffusion" | "hidiffusion_raunet" | "hidiffusion_window_attn" | "hidiffusion_auto_ratios" | "hidiffusion_t1_ratio" | "hidiffusion_t2_ratio" | "hrf_enabled" | "hrf_method" | "hrf_strength" | "refiner_model" | "refiner_cfg_scale" | "refiner_steps" | "refiner_scheduler" | "refiner_positive_aesthetic_score" | "refiner_negative_aesthetic_score" | "refiner_start" | "pid_mode" | "pid_steps" | "pid_decoder" | "gemma2_encoder" | "tile_width" | "tile_height" | "tile_overlap" | "tile_controlnet" | "num_frames" | "fps" | "source_video_start_frame" | "source_video_end_frame" | "t5_encoder" | "t5_encoder_model" | "clip_embed_model" | "clip_l_model" | "clip_g_model" | "mistral_encoder" | "mistral_encoder_model" | "mistral_source" | "qwen3_encoder" | "qwen3_encoder_model" | "qwen3_source" | "qwen3_5_encoder" | "qwen3_vl_encoder" | "qwen3_vl_vision_tower" | "qwen_vl_encoder" | "glm_encoder" | "anima_inpaint_adapter" | "anima_inpaint_adapter_weight" | "flux3_caption" | "flux3_prompt_upsampler" | "ideogram4_caption" | "ideogram4_color_palette" | "ideogram4_guidance_scale" | "ideogram4_mu" | "ideogram4_sampler_preset" | "ideogram4_steps" | "ideogram4_unconditional_model" | "krea2_rebalance_enabled" | "krea2_rebalance_multiplier" | "krea2_rebalance_weights" | "krea2_reference_kv_cache" | "krea2_seed_variance_enabled" | "krea2_seed_variance_randomize_percent" | "krea2_seed_variance_strength" | "krea2_style_strength" | "ltx2_audio_cfg_scale" | "ltx2_base_height" | "ltx2_base_width" | "ltx2_component_source" | "ltx2_conditioning_role" | "ltx2_context_frames" | "ltx2_guidance_rescale" | "ltx2_modality_scale" | "ltx2_noise_scale" | "ltx2_schedule" | "ltx2_stg_scale" | "ltx2_text_encoder_model" | "ltx2_two_stage" | "minimax_h3_component_source" | "minimax_h3_hybrid_base_model" | "minimax_h3_hybrid_start_block" | "minimax_h3_text_encoder_model" | "minimax_h3_transformer_model" | "moss_image_layout_prompt" | "moss_image_uncond_skip_layers" | "qwen_image_2_1_prefix_kv_cache" | "qwen_image_component_source" | "qwen_image_quantization" | "qwen_image_qwen_vl_encoder" | "qwen_image_shift" | "qwen_image_vae" | "wan_component_source" | "wan_guidance_scale_low_noise" | "wan_t5_encoder_model" | "wan_transformer_low_noise" | "z_image_seed_variance_enabled" | "z_image_seed_variance_randomize_percent" | "z_image_seed_variance_strength" | "z_image_shift";
             /**
              * Custom Label
              * @description Label for this metadata item
@@ -40028,7 +40171,7 @@ export type components = {
              * @default * CUSTOM LABEL *
              * @enum {string}
              */
-            label?: "* CUSTOM LABEL *" | "seamless_x" | "seamless_y" | "add_noise" | "hidiffusion" | "hidiffusion_raunet" | "hidiffusion_window_attn" | "hidiffusion_auto_ratios" | "hrf_enabled" | "krea2_rebalance_enabled" | "krea2_reference_kv_cache" | "krea2_seed_variance_enabled" | "ltx2_two_stage" | "qwen_image_2_1_prefix_kv_cache" | "z_image_seed_variance_enabled";
+            label?: "* CUSTOM LABEL *" | "seamless_x" | "seamless_y" | "add_noise" | "color_compensation" | "hidiffusion" | "hidiffusion_raunet" | "hidiffusion_window_attn" | "hidiffusion_auto_ratios" | "hrf_enabled" | "krea2_rebalance_enabled" | "krea2_reference_kv_cache" | "krea2_seed_variance_enabled" | "ltx2_two_stage" | "qwen_image_2_1_prefix_kv_cache" | "z_image_seed_variance_enabled";
             /**
              * Custom Label
              * @description Label for this metadata item
@@ -40081,7 +40224,7 @@ export type components = {
              * @default * CUSTOM LABEL *
              * @enum {string}
              */
-            label?: "* CUSTOM LABEL *" | "seamless_x" | "seamless_y" | "add_noise" | "hidiffusion" | "hidiffusion_raunet" | "hidiffusion_window_attn" | "hidiffusion_auto_ratios" | "hrf_enabled" | "krea2_rebalance_enabled" | "krea2_reference_kv_cache" | "krea2_seed_variance_enabled" | "ltx2_two_stage" | "qwen_image_2_1_prefix_kv_cache" | "z_image_seed_variance_enabled";
+            label?: "* CUSTOM LABEL *" | "seamless_x" | "seamless_y" | "add_noise" | "color_compensation" | "hidiffusion" | "hidiffusion_raunet" | "hidiffusion_window_attn" | "hidiffusion_auto_ratios" | "hrf_enabled" | "krea2_rebalance_enabled" | "krea2_reference_kv_cache" | "krea2_seed_variance_enabled" | "ltx2_two_stage" | "qwen_image_2_1_prefix_kv_cache" | "z_image_seed_variance_enabled";
             /**
              * Custom Label
              * @description Label for this metadata item
@@ -40823,7 +40966,7 @@ export type components = {
              * @default * CUSTOM LABEL *
              * @enum {string}
              */
-            label?: "* CUSTOM LABEL *" | "generation_mode" | "positive_prompt" | "positive_prompts" | "positive_style_prompt" | "negative_prompt" | "negative_prompts" | "negative_style_prompt" | "rand_device" | "init_image" | "dype_preset" | "hrf_method" | "pid_mode" | "flux3_caption" | "ideogram4_caption" | "ideogram4_color_palette" | "ideogram4_sampler_preset" | "krea2_rebalance_weights" | "ltx2_conditioning_role" | "ltx2_schedule" | "moss_image_layout_prompt" | "qwen_image_quantization" | "qwen_image_shift" | "z_image_shift";
+            label?: "* CUSTOM LABEL *" | "generation_mode" | "positive_prompt" | "positive_prompts" | "positive_style_prompt" | "negative_prompt" | "negative_prompts" | "negative_style_prompt" | "rand_device" | "vae_precision" | "init_image" | "dype_preset" | "hrf_method" | "pid_mode" | "flux3_caption" | "ideogram4_caption" | "ideogram4_color_palette" | "ideogram4_sampler_preset" | "krea2_rebalance_weights" | "ltx2_conditioning_role" | "ltx2_schedule" | "moss_image_layout_prompt" | "qwen_image_quantization" | "qwen_image_shift" | "z_image_shift";
             /**
              * Custom Label
              * @description Label for this metadata item
@@ -40876,7 +41019,7 @@ export type components = {
              * @default * CUSTOM LABEL *
              * @enum {string}
              */
-            label?: "* CUSTOM LABEL *" | "generation_mode" | "positive_prompt" | "positive_prompts" | "positive_style_prompt" | "negative_prompt" | "negative_prompts" | "negative_style_prompt" | "rand_device" | "init_image" | "dype_preset" | "hrf_method" | "pid_mode" | "flux3_caption" | "ideogram4_caption" | "ideogram4_color_palette" | "ideogram4_sampler_preset" | "krea2_rebalance_weights" | "ltx2_conditioning_role" | "ltx2_schedule" | "moss_image_layout_prompt" | "qwen_image_quantization" | "qwen_image_shift" | "z_image_shift";
+            label?: "* CUSTOM LABEL *" | "generation_mode" | "positive_prompt" | "positive_prompts" | "positive_style_prompt" | "negative_prompt" | "negative_prompts" | "negative_style_prompt" | "rand_device" | "vae_precision" | "init_image" | "dype_preset" | "hrf_method" | "pid_mode" | "flux3_caption" | "ideogram4_caption" | "ideogram4_color_palette" | "ideogram4_sampler_preset" | "krea2_rebalance_weights" | "ltx2_conditioning_role" | "ltx2_schedule" | "moss_image_layout_prompt" | "qwen_image_quantization" | "qwen_image_shift" | "z_image_shift";
             /**
              * Custom Label
              * @description Label for this metadata item
@@ -44385,6 +44528,14 @@ export type components = {
              */
             type: "openai_image_generation";
         };
+        /** OrphanedBulkDownloads */
+        OrphanedBulkDownloads: {
+            /**
+             * Bulk Download Item Names
+             * @description The caller's bulk download items now claimed for fetching
+             */
+            bulk_download_item_names: string[];
+        };
         /**
          * OrphanedModelInfo
          * @description Information about an orphaned model directory.
@@ -45465,6 +45616,11 @@ export type components = {
              * @description Whether the item is starred
              */
             starred: boolean;
+            /**
+             * Created At
+             * @description When the item was created, in UTC; it orders the gallery. Absent when the stored time is unreadable
+             */
+            created_at?: string | null;
         };
         /**
          * ProjectBoardSnapshotBoardDTO
@@ -45822,8 +45978,9 @@ export type components = {
          * Prompt Template
          * @description Applies a Style Preset template to positive and negative prompts.
          *
-         *     Select a Style Preset and provide positive/negative prompts. The node replaces
-         *     {prompt} placeholders in the template with your input prompts.
+         *     Select a Style Preset and provide positive/negative prompts. As in Generate, the first
+         *     {prompt} placeholder in the template is replaced with your input prompt, and a template
+         *     without one is added after your prompt.
          */
         PromptTemplateInvocation: {
             /**
@@ -45850,13 +46007,13 @@ export type components = {
             style_preset?: components["schemas"]["StylePresetField"] | null;
             /**
              * Positive Prompt
-             * @description The positive prompt to insert into the template's {prompt} placeholder
+             * @description The positive prompt to insert at the template's {prompt} placeholder, or before a template without one
              * @default
              */
             positive_prompt?: string;
             /**
              * Negative Prompt
-             * @description The negative prompt to insert into the template's {prompt} placeholder
+             * @description The negative prompt to insert at the template's {prompt} placeholder, or before a template without one
              * @default
              */
             negative_prompt?: string;
@@ -48174,7 +48331,7 @@ export type components = {
             seed?: number;
             /**
              * Shift
-             * @description Override the sigma schedule shift. When set, uses a fixed shift (e.g. 3.0 for Lightning LoRAs) instead of the default dynamic shifting. Leave unset for the base model's default schedule, which is resolution-dependent up to the area of the scheduler fit's end (about 1448x1448, 2.1 megapixels, for the stock config) and held above it.
+             * @description Override the sigma schedule shift. A positive value uses that fixed shift (e.g. 3.0 for Lightning LoRAs) instead of the default dynamic shifting. Empty, 0 or a negative value uses the base model's default schedule, which is resolution-dependent up to the area of the scheduler fit's end (about 1448x1448, 2.1 megapixels, for the stock config) and held above it.
              * @default null
              */
             shift?: number | null;
@@ -51801,7 +51958,7 @@ export type components = {
             admin_email?: string | null;
             /**
              * Has Single User Work
-             * @description Whether work made in single-user mode exists that new accounts will not see; only during setup
+             * @description Whether work made in single-user mode exists, which the administrator created at setup receives; only during setup
              * @default false
              */
             has_single_user_work?: boolean;
@@ -51932,6 +52089,107 @@ export type components = {
              * @description Whether this model should run on CPU only
              */
             cpu_only: boolean | null;
+        };
+        /**
+         * SingleUserWork
+         * @description Work the internal `system` account owns from single-user mode, by kind: what a transfer to an administrator
+         *     would move, or moved.
+         */
+        SingleUserWork: {
+            /**
+             * Projects
+             * @description Projects
+             * @default 0
+             */
+            projects?: number;
+            /**
+             * Project Workspaces
+             * @description Workspaces in projects
+             * @default 0
+             */
+            project_workspaces?: number;
+            /**
+             * Boards
+             * @description Boards
+             * @default 0
+             */
+            boards?: number;
+            /**
+             * Images
+             * @description Images
+             * @default 0
+             */
+            images?: number;
+            /**
+             * Videos
+             * @description Videos
+             * @default 0
+             */
+            videos?: number;
+            /**
+             * Workflows
+             * @description Library workflows (not the bundled ones)
+             * @default 0
+             */
+            workflows?: number;
+            /**
+             * Style Presets
+             * @description Prompt templates (not the bundled ones)
+             * @default 0
+             */
+            style_presets?: number;
+            /**
+             * System Prompts
+             * @description System prompts (not the bundled ones)
+             * @default 0
+             */
+            system_prompts?: number;
+            /**
+             * Wildcards
+             * @description Wildcards
+             * @default 0
+             */
+            wildcards?: number;
+            /**
+             * Fonts
+             * @description Private uploaded fonts
+             * @default 0
+             */
+            fonts?: number;
+            /**
+             * Queue Items
+             * @description Queue items that are not running
+             * @default 0
+             */
+            queue_items?: number;
+        };
+        /**
+         * SingleUserWorkConflicts
+         * @description Rows a transfer left with the `system` account because the administrator already uses their key.
+         */
+        SingleUserWorkConflicts: {
+            /**
+             * Wildcards
+             * @description Wildcards whose name the administrator already uses
+             * @default 0
+             */
+            wildcards?: number;
+            /**
+             * Fonts
+             * @description Private fonts the administrator already has, by content
+             * @default 0
+             */
+            fonts?: number;
+        };
+        /**
+         * SingleUserWorkTransfer
+         * @description What a transfer of single-user work moved, and what it left with `system` because of a conflict.
+         */
+        SingleUserWorkTransfer: {
+            /** @description What moved to the administrator */
+            moved: components["schemas"]["SingleUserWork"];
+            /** @description What stayed with `system` because of a conflict */
+            skipped: components["schemas"]["SingleUserWorkConflicts"];
         };
         /**
          * Image-to-Image (Autoscale)
@@ -57253,7 +57511,8 @@ export type components = {
          * @description Model config for Wan 2.2 VAE checkpoint models (AutoencoderKLWan).
          *
          *     Distinguishes A14B (z_dim=16, standard Wan VAE) from TI2V-5B (z_dim=48,
-         *     Wan2.2-VAE) via the input channel count of ``decoder.conv_in.weight``.
+         *     Wan2.2-VAE) via the input channel count of the first decoder convolution, in
+         *     either the diffusers or the original (ComfyUI) layout.
          */
         VAE_Checkpoint_Wan_Config: {
             /**
@@ -61903,7 +62162,7 @@ export type components = {
             vae?: components["schemas"]["VAEField"] | null;
             /**
              * Shift
-             * @description Override the timestep shift for the sigma schedule. Leave blank to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.
+             * @description Override the timestep shift for the sigma schedule. Leave blank or set 0 to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.
              * @default null
              */
             shift?: number | null;
@@ -62041,7 +62300,7 @@ export type components = {
             vae?: components["schemas"]["VAEField"] | null;
             /**
              * Shift
-             * @description Override the timestep shift for the sigma schedule. Leave blank to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.
+             * @description Override the timestep shift for the sigma schedule. Leave blank or set 0 to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.
              * @default null
              */
             shift?: number | null;
@@ -62772,6 +63031,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_single_user_work_api_v1_auth_single_user_work_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SingleUserWork"];
+                };
+            };
+        };
+    };
+    transfer_single_user_work_api_v1_auth_single_user_work_transfer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SingleUserWorkTransfer"];
                 };
             };
         };
@@ -65341,6 +65640,8 @@ export interface operations {
                 project_id?: string | null;
                 /** @description Whether to crop the image */
                 crop_visible?: boolean | null;
+                /** @description When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself above newer media. Times before 1970 are refused, and so is a time on an intermediate upload. */
+                created_at?: string | null;
             };
             header?: never;
             path?: never;
@@ -66041,6 +66342,26 @@ export interface operations {
             };
         };
     };
+    claim_orphaned_bulk_downloads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrphanedBulkDownloads"];
+                };
+            };
+        };
+    };
     get_bulk_download_item: {
         parameters: {
             query?: never;
@@ -66062,8 +66383,15 @@ export interface operations {
                     "application/zip": unknown;
                 };
             };
-            /** @description Image not found */
+            /** @description The bulk download item is not ready yet */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The bulk download item does not exist, failed, or was already fetched */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -66705,6 +67033,8 @@ export interface operations {
                 session_id?: string | null;
                 /** @description The caller's project this upload originates in, if any; recorded for intermediates cleanup */
                 project_id?: string | null;
+                /** @description When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself above newer media. Times before 1970 are refused, and so is a time on an intermediate upload. */
+                created_at?: string | null;
             };
             header?: never;
             path?: never;
@@ -69174,6 +69504,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ItemIdsResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_active_queue_item_ids: {
+        parameters: {
+            query?: {
+                /** @description Only include active items whose origin starts with this prefix; non-admins see only their own */
+                origin_prefix?: string | null;
+            };
+            header?: never;
+            path: {
+                /** @description The queue id to perform the operation on */
+                queue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActiveItemIdsResult"];
                 };
             };
             /** @description Validation Error */

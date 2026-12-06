@@ -3,7 +3,14 @@
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 
-from invokeai.app.services.users.users_common import UserCreateRequest, UserDTO, UserUpdateRequest
+from invokeai.app.services.users.users_common import (
+    ClientStateTransfer,
+    SingleUserWork,
+    SingleUserWorkTransfer,
+    UserCreateRequest,
+    UserDTO,
+    UserUpdateRequest,
+)
 
 
 class UserServiceBase(ABC):
@@ -120,7 +127,9 @@ class UserServiceBase(ABC):
 
     @abstractmethod
     def create_admin(self, user_data: UserCreateRequest, strict_password_checking: bool = True) -> UserDTO:
-        """Create an admin user (for initial setup).
+        """Create an admin user (for initial setup), and give it the work of single-user mode, saved interface state
+        included, in the same transaction: if that fails, no administrator is created. While a job of the `system`
+        account's is running, the administrator is created and the work stays with `system`.
 
         Args:
             user_data: User creation data
@@ -162,7 +171,42 @@ class UserServiceBase(ABC):
         """Whether work made in single-user mode exists that no signed-in account sees.
 
         Returns:
-            True if the internal `system` account owns a project, wildcard, private template or private font
+            True if the internal `system` account owns work a transfer would move
+        """
+        pass
+
+    @abstractmethod
+    def single_user_work(self, admin_id: str) -> SingleUserWork:
+        """What `transfer_single_user_work` would move to this administrator, by kind."""
+        pass
+
+    @abstractmethod
+    def transfer_single_user_work(
+        self, admin_id: str, with_client_state: bool = False
+    ) -> tuple[SingleUserWorkTransfer, ClientStateTransfer]:
+        """Move the work the internal `system` account owns from single-user mode to this administrator.
+
+        Saved interface state moves only `with_client_state` (the CLI): an open tab of the administrator's rewrites
+        it. Bundled content every account sees stays with `system`, as do rows whose per-account
+        key the administrator already uses (reported as skipped), and finished queue items of a running tree.
+        Repeating it moves only what is new.
+
+        Raises:
+            PermissionError: If the account is not an active administrator
+            ValueError: If a job of `system`'s is running, or the administrator wrote a conflicting row meanwhile;
+                nothing moved
+        """
+        pass
+
+    @abstractmethod
+    def return_work_to_single_user(self, user_id: str) -> tuple[SingleUserWorkTransfer, ClientStateTransfer]:
+        """Move an account's work, saved interface state included, to the internal `system` account, so that
+        single-user mode lists it again: the reverse of `transfer_single_user_work`, by the same rules. A row whose
+        per-account key `system` already holds stays with the account (reported as skipped).
+
+        Raises:
+            ValueError: If there is no such account, it has queued or running jobs, or the account wrote a
+                conflicting row meanwhile; nothing moved
         """
         pass
 

@@ -1,0 +1,132 @@
+---
+title: Qwen-Image-2.1
+description: Genera imágenes con Qwen-Image-2.1 y su variante Turbo de 8 pasos, desde las carpetas de Diffusers, un GGUF o un transformer int8, incluida la salida transparente (RGBA).
+lastUpdated: 2026-11-16
+sidebar:
+  order: 9
+---
+## Qwen-Image-2.1
+
+Qwen-Image-2.1 es un modelo de texto a imagen de 7B del equipo de Qwen con una gran capacidad para representar texto. Es un modelo distinto de [Qwen Image](/users-guide/models/local-models/qwen-image/) (2512 y Edit 2511), no una actualización que puedas usar en su lugar: codifica los prompts con el modelo **Qwen3-VL 8B**, el mismo codificador que usa [Ideogram 4](/users-guide/models/local-models/ideogram4/), y decodifica con su propio VAE de 64 canales, que puede producir imágenes con fondo transparente.
+
+Hay dos variantes disponibles, y la variante se detecta al instalar:
+
+- **Qwen-Image-2.1** — el modelo base. 40 pasos de forma predeterminada.
+- **Qwen-Image-2.1 Turbo** — destilado para 8 pasos con un programa fijo propio.
+
+Se admiten texto a imagen, imagen a imagen, inpainting y outpainting en el Canvas, así como [LoRAs](#loras) y ediciones a partir de [imágenes de referencia](#reference-images). La guía regional aún no es compatible.
+
+### Licencia
+
+Qwen-Image-2.1 se publica bajo la **Qwen Research License**, que permite su uso solo para investigación y evaluación. El uso comercial requiere una licencia aparte de Tongyi Lab de Alibaba. La misma licencia cubre los reempaquetados de los pesos de Comfy-Org y de la comunidad.
+
+Esto es un resumen, no asesoramiento legal. Lee la licencia completa en la página de HuggingFace del modelo antes de usarlo con fines comerciales.
+
+### Instalar Qwen-Image-2.1
+
+Los modelos iniciales de Diffusers instalan las carpetas completas, que contienen el transformer, el VAE y el codificador Qwen3-VL 8B:
+
+- [`Qwen/Qwen-Image-2.1`](https://huggingface.co/Qwen/Qwen-Image-2.1) — el modelo base, ~31 GB.
+- [`Qwen/Qwen-Image-2.1-Turbo`](https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo) — la variante Turbo, ~30 GB.
+
+También puedes pegar cualquiera de los dos ID de repositorio en el campo HuggingFace / URL del Model Manager.
+
+#### GGUF y archivos únicos
+
+Un transformer GGUF o de archivo único contiene solo el transformer. Elige las otras dos partes en la sección **Components** junto al modelo; hasta que ambas estén configuradas, el botón Invoke te indica cuál falta:
+
+- **VAE** — el VAE de Qwen-Image-2.1, de [`vae/qwen_image_2.1_vae_bf16.safetensors`](https://huggingface.co/Comfy-Org/Qwen-Image-2.1) de Comfy-Org o de la carpeta `vae` de una descarga de Diffusers. Los VAE de Qwen Image, Wan y FLUX no sirven y no se ofrecen.
+- **Qwen3-VL Encoder** — el codificador Qwen3-VL **8B**, por ejemplo el modelo inicial **Qwen3-VL 8B Encoder**, que también usa Ideogram 4. El codificador 4B que usa Krea-2 no funciona y no se ofrece. Un GGUF de llama.cpp del codificador 8B también funciona, y lee imágenes de referencia cuando además seleccionas su archivo `mmproj` como **Vision Tower** (un modelo "Qwen3 VL Vision Tower", consulta [Imágenes de referencia](#reference-images)); consulta [Codificadores GGUF de Qwen3-VL](/users-guide/models/local-models/krea-2/#qwen3-vl-gguf-encoders).
+
+El modelo inicial **Qwen-Image-2.1 (Q4_K_M GGUF)**, de [`unsloth/Qwen-Image-2.1-GGUF`](https://huggingface.co/unsloth/Qwen-Image-2.1-GGUF), instala con él el VAE y el codificador 8B, ~15 GB en total. Otros niveles de cuantización de ese repositorio se cargan de la misma manera.
+
+Los modelos iniciales **Qwen-Image-2.1 (int8)** y **Qwen-Image-2.1 Turbo (int8)**, las versiones `int8_convrot` de Comfy-Org (~7.3 GB cada una), instalan el mismo VAE y el codificador 8B. Sus capas int8 se mantienen en int8 en todas las GPU compatibles, e [int8 Compute](/configuration/optimization/int8-compute/) puede ejecutarlas en los tensor cores int8 de NVIDIA.
+
+También se cargan los transformers de archivo único en bf16, fp8 escalado o `int8_convrot` (reempaquetados de ComfyUI), así como los archivos FP8 de torchao con una escala por fila de salida, como las versiones FP8 de unsloth. Los archivos nvfp4, otros formatos de torchao (fp8 por tensor o por bloques, y versiones INT8 como las de unsloth) y otros archivos int8 sin el marcador `int8_convrot` de ComfyUI se rechazan al instalar. Los archivos GGUF con capas int8 (`Q8_CR` de ComfyUI-GGUF) también se rechazan.
+
+La variante Turbo se reconoce por el nombre de archivo: un archivo único o GGUF cuyo nombre contiene `turbo` se instala como Turbo, y cualquier otro como el modelo base. Si un archivo se detectó como la variante equivocada, edita el modelo en el Model Manager y cambia su **Variant**. Los ajustes predeterminados se eligieron al instalar, así que configura también **Steps** en **Default Settings**: 8 para Turbo, 40 para el modelo base.
+
+### Memoria y velocidad
+
+Medido en una RTX 4090 a 1024×1024:
+
+| Transformer | Residente | Tiempo por imagen |
+|---|---|---|
+| bf16 (Diffusers) | 13.9 GB durante la eliminación de ruido | 0.62 s por paso, unos 25 s para 40 pasos |
+| GGUF Q4_K_M | 4.0 GB | unos 40 s para 40 pasos |
+| int8 (`int8_convrot`) | 7.3 GB | unos 37 s para 40 pasos |
+
+El codificador de texto se ejecuta primero y se descarga de la GPU cuando el transformer necesita el espacio. A 2048×2048, el transformer bf16 necesita 15.5 GB y 3.7 s por paso.
+
+Decodificar y codificar imágenes no requiere ajustes: Invoke decodifica una imagen de una sola vez cuando cabe en la tarjeta y, si no, en mosaicos (tiles), y lo decide antes de empezar. Para una decodificación bf16, de forma predeterminada:
+
+- **Las tarjetas de 8 GiB** decodifican hasta unos 704×704 a 800×800 (AMD) o 928×928 (NVIDIA) de una sola vez, y las imágenes más grandes en mosaicos de 512 píxeles.
+- **Las tarjetas de 10 a 11 GiB** decodifican 1024×1024 de una sola vez en NVIDIA (hasta 1056×1056 a 1088×1088), y hasta 768×768 a 960×960 en AMD, y las imágenes más grandes en mosaicos de 512 píxeles.
+- **Las tarjetas de 12 a 16 GiB** decodifican 1024×1024 de una sola vez en NVIDIA, y en AMD a partir de 16 GiB; en Windows con el asignador nativo hacen falta 20 GiB.
+- **Las tarjetas de 20 a 24 GiB** decodifican hasta 1120×1120 a 1664×1664 de una sola vez, y las imágenes más grandes en mosaicos de 768 o 1024 píxeles.
+- **Las tarjetas de 32 GiB o más** decodifican al menos 1280×1280 de una sola vez, y las imágenes más grandes en mosaicos de 768 o 1024 píxeles.
+
+Dos cifras deciden esto. El **pico** es la mayor cantidad de memoria que usa una decodificación a la vez, medida en tarjetas reales: una decodificación de 1024×1024 alcanza un pico de 8.38 GiB en una RTX 4090, 11.81 GiB en una Radeon PRO W7900 en Linux y 10.49 GiB en una RX 9060 XT en Windows. La memoria **reservada** es la que Invoke libera para ella antes de empezar, moviendo otros modelos fuera de la tarjeta: un poco más que el pico, 8.80, 12.86 y 11.28 GiB para esas tres, y hasta unas 1.5 veces el pico para algunas decodificaciones en mosaicos. Una imagen se divide en mosaicos cuando su pico esperado superaría el 90% de la memoria de la tarjeta (para tarjetas AMD en Windows, de la memoria que Windows concede a Invoke: 15.09 GiB en la RX 9060 XT de 16 GiB), y los mosaicos son los más grandes cuya reserva cabe en la mitad de la tarjeta, o mosaicos de 512 píxeles cuando ninguno cabe (tarjetas AMD de 8 GiB en Linux, o de hasta 10 GiB en Windows con el asignador nativo):
+
+| Memoria de la tarjeta | NVIDIA | AMD, Linux | AMD, Windows | AMD, Windows, asignador nativo |
+|---|---|---|---|---|
+| 8 GiB | 928 px, mosaicos de 512 | 768 px, mosaicos de 512 | 800 px, mosaicos de 512 | 704 px, mosaicos de 512 |
+| 10 GiB | 1056 px, mosaicos de 512 | 864 px, mosaicos de 512 | 896 px, mosaicos de 512 | 768 px, mosaicos de 512 |
+| 11 GiB | 1088 px, mosaicos de 512 | 928 px, mosaicos de 512 | 960 px, mosaicos de 512 | 832 px, mosaicos de 512 |
+| 12 GiB | 1152 px, mosaicos de 768 | 960 px, mosaicos de 512 | 992 px, mosaicos de 512 | 864 px, mosaicos de 512 |
+| 16 GiB | 1344 px, mosaicos de 768 | 1120 px, mosaicos de 512 | 1152 px, mosaicos de 768 | 992 px, mosaicos de 512 |
+| 20 GiB | 1504 px, mosaicos de 1024 | 1216 px, mosaicos de 768 | 1248 px, mosaicos de 768 | 1120 px, mosaicos de 768 |
+| 24 GiB | 1664 px, mosaicos de 1024 | 1248 px, mosaicos de 768 | 1376 px, mosaicos de 768 | 1216 px, mosaicos de 768 |
+| 32 GiB | 1920 px, mosaicos de 1024 | 1440 px, mosaicos de 768 | 1600 px, mosaicos de 1024 | 1280 px, mosaicos de 768 |
+| 48 GiB | 2368 px, mosaicos de 1024 | 1760 px, mosaicos de 1024 | 1952 px, mosaicos de 1024 | 1568 px, mosaicos de 1024 |
+
+Cada celda es la imagen cuadrada más grande, en la cuadrícula de 32 píxeles, que se decodifica de una sola vez, y el tamaño de mosaico que usan las imágenes más grandes. Otras proporciones se rigen por su número de píxeles. Las columnas de Windows suponen que Windows concede a Invoke lo que concedió en la RX 9060 XT sin nada más en la tarjeta, unos 15 GiB de 16 GiB; si otros programas usan la tarjeta, concede menos y las imágenes más grandes se dividen en mosaicos. En Windows, Invoke ejecuta las tarjetas AMD con los segmentos expandibles de PyTorch; configurar `pytorch_cuda_alloc_conf: "expandable_segments:False"` (consulta [Ajustes](/configuration/optimization/low-vram-mode/#settings)) selecciona el asignador nativo, que necesita más memoria para la misma decodificación (pico de 14.06 GiB a 1024×1024).
+
+Con `precision: float32`, una decodificación de 1024×1024 reserva de 16.2 GiB en NVIDIA a 19.8 GiB en AMD, y los mosaicos son más pequeños; en una tarjeta AMD de 8 GiB en Linux, un mosaico float32 de 512 píxeles reserva 6.84 GiB, que junto con los 1.26 GiB de pesos del VAE es más de lo que cabe en la tarjeta. La codificación de una imagen para imagen a imagen, inpainting u outpainting se divide en mosaicos de la misma manera; en AMD necesita mucho menos que una decodificación (de 3.8 a 4.9 GiB reservados a 1024×1024 en bf16). Medido a 2048×2048, los mosaicos de 1024 píxeles se acercaron a una decodificación sin mosaicos (47.7 dB de PSNR), mientras que los mosaicos de 256 píxeles dejaron uniones visibles (35.6 dB). Consulta también [Decodificación y codificación VAE en mosaicos](/configuration/optimization/low-vram-mode/#tiled-vae-decode-and-encode).
+
+Límites conocidos:
+
+- Con el asignador nativo, el coste por píxel de una decodificación en AMD da un salto en torno a 1.6 megapíxeles, entre 1248×1248 y 1280×1280. En Windows, las decodificaciones bf16 con el asignador nativo solo se han medido hasta 1088×1088: hasta el salto, en torno a 1256×1256, la línea medida se extrapola, y más allá se usa una cifra conservadora, por lo que algunas que cabrían se dividen en mosaicos.
+- Las tarjetas NVIDIA solo se han medido para una decodificación bf16 sin mosaicos de 1024×1024 y tres decodificaciones bf16 en mosaicos de 2048×2048. Las imágenes más grandes decodificadas de una sola vez se deciden y reservan según una línea no medida, y las codificaciones y float32 no se han medido en absoluto.
+- Cerca del umbral de división en mosaicos, una imagen que se deja entera puede reservar más de lo que cabe en la tarjeta: en una W7900 de 48 GiB, se espera que una decodificación float32 de 1664×1664 alcance un pico de 41.8 GiB, pero reserva 49.9 GiB. El VAE se ejecuta entonces en parte desde la memoria del sistema, e Invoke avisa de que su presupuesto de memoria es insuficiente.
+- Las operaciones en mosaicos en AMD se han medido hasta 5120×5120 (decodificaciones) y 4096×4096 (codificaciones) en Linux, y en Windows hasta 6144×6144 (decodificaciones bf16), 5120×5120 (codificaciones bf16), 6144×6144, 2048×2048 y 3072×3072 (decodificaciones float32 en mosaicos de 512, 768 y 1024 píxeles) y 4096×4096 (codificaciones float32). Las imágenes más grandes pueden alcanzar picos por encima de lo que Invoke reserva para ellas, desde unos 4200×4200 en algunas codificaciones y 5500×5500 en algunas decodificaciones. Los mosaicos de más de 1024 píxeles, que solo un workflow puede configurar, no se han medido en ningún caso: lo que Invoke reserva para ellos se extrapola, y en AMD una codificación en esos mosaicos reserva menos que en versiones anteriores (4096×4096 en mosaicos bf16 de 2048 píxeles: de 16 a 22 GiB, frente a 31.85 GiB antes). Lo que ocurre entonces depende del sistema. Windows pagina el exceso en la memoria compartida del sistema: la operación se ejecuta lentamente, pero no falla. En Linux, ROCm puede desbordar el exceso a la memoria del sistema (lo hizo en nuestra W7900) o fallar por falta de memoria, sobre todo con otros modelos en la tarjeta.
+- Qwen-Image-2.1 no reintenta una decodificación o codificación que se queda sin memoria. Si ocurre, usa un workflow y activa **Tiled** con un **Tile Size** más pequeño en el nodo *Latents to Image - Qwen-Image-2.1* o *Image to Latents - Qwen-Image-2.1*.
+
+### Imágenes de referencia
+
+Con un modelo Qwen-Image-2.1, añade hasta cuatro imágenes con **Add reference image** en la sección Guidance (consulta [Añadir imágenes de referencia](/users-guide/image-generation/generate-panel/#adding-reference-images)) e indica en el prompt qué hacer con ellas, por ejemplo *put the jacket from the first image on the person in the second* o *the same cat, as a watercolor*. El modelo lee cada referencia dos veces: su codificador Qwen3-VL la examina junto con el prompt, y el transformer la ve como latentes limpios junto a la imagen que genera.
+
+- **El codificador necesita una vision tower.** La vision tower de Qwen3-VL lee las imágenes. El propio codificador del modelo de Diffusers tiene una, al igual que un codificador Qwen3-VL 8B que no sea GGUF, como el modelo inicial **Qwen3-VL 8B Encoder**, por lo que un transformer de archivo único, int8 o GGUF ofrece imágenes de referencia en cuanto ese codificador está seleccionado en **Components**. Un codificador Qwen3-VL GGUF no tiene una propia: llama.cpp guarda la tower en un archivo `mmproj-*.gguf` aparte (de `Qwen/Qwen3-VL-8B-Instruct-GGUF`, `mmproj-Qwen3VL-8B-Instruct-F16.gguf`, de aproximadamente 1.1 GB). Instala ese archivo como modelo, donde aparece como **Qwen3 VL Vision Tower** (el modelo inicial **Qwen3-VL 8B Vision Tower** lo instala), y selecciónalo como **Vision Tower** en **Components** junto al codificador GGUF. Sin ella, Generate muestra por qué la sección no está disponible, y en un modelo de Diffusers las referencias no se ejecutan mientras haya un **Qwen3-VL Encoder** GGUF seleccionado. Solo la tower 8B se combina con el codificador 8B, y la tower se ejecuta en el dispositivo del codificador, así que, si el codificador está configurado como CPU Only en el Model Manager, configura también la tower como CPU Only; además, el campo se rechaza junto a cualquier otro codificador, que trae su propia tower. Si resulta que un archivo de codificador no contiene vision tower, la ejecución se detiene y lo indica.
+- **Tamaño.** Cada referencia se lee a aproximadamente un megapíxel con su propia relación de aspecto, sea cual sea su tamaño. La imagen generada toma el tamaño configurado en el panel; **Use size** en el menú de una referencia lo iguala.
+- **Transparencia.** El codificador ve una referencia transparente sobre fondo blanco, como se entrenó el modelo; sus latentes conservan la transparencia.
+- **Cuatro como máximo.** Un grafo o una solicitud de API con más de cuatro referencias se rechaza con un error.
+- **Memoria.** La vision tower del codificador, de aproximadamente 1.1 GB, solo se carga para generaciones con referencias y se une al codificador mientras las lee; los prompts simples nunca la cargan, y el propio codificador no se vuelve a cargar al alternar entre ediciones y prompts simples. Cada referencia añade unos 4,100 tokens al principio de la secuencia, que el modelo conserva durante toda la generación: unos 2 GB por referencia, el doble con **CFG** por encima de 1. Cuando eso ocuparía más de la mitad de la GPU, Invoke vuelve a procesar las referencias en cada paso en lugar de conservarlas, lo que usa menos memoria pero tarda notablemente más. Leer las referencias también necesita memoria del codificador, que crece rápidamente con su número: unos 7 GB además de sus pesos para cuatro, así que en una tarjeta de 24 GB parte del codificador se ejecuta entonces desde la memoria del sistema.
+- **Reproducir una edición.** Conservar las referencias y volver a procesarlas dan imágenes ligeramente distintas con la misma semilla, y cuál se ejecuta depende de la memoria de la GPU. Los metadatos de la imagen registran cuál se ejecutó, como `qwen_image_2_1_prefix_kv_cache`: `true` cuando se conservaron las referencias, `false` cuando se volvieron a procesar. Las generaciones sin referencias también lo registran.
+
+### Imágenes transparentes
+
+El VAE de Qwen-Image-2.1 decodifica un canal alfa junto con los colores, por lo que un prompt como *a sticker of a red fox on a transparent background* produce una imagen recortada. Una imagen se guarda con transparencia solo cuando la tiene: cuando más del 0.1% de sus píxeles son notablemente transparentes. Las imágenes opacas se guardan como RGB normal, por lo que los bordes tenues que deja la decodificación en mosaicos en el canal alfa nunca vuelven transparente una imagen opaca.
+
+Imagen a imagen, inpainting y outpainting leen los colores de la imagen de entrada y la tratan como totalmente opaca, sea cual sea el contenido de su canal alfa.
+
+### LoRAs
+
+Los LoRAs de Qwen-Image-2.1 se instalan como cualquier otro y aparecen en **Concepts** en el panel Generate. Se cargan los archivos de ComfyUI (claves que empiezan por `diffusion_model.`), de entrenadores diffusers/PEFT (`transformer.`) y de entrenadores de estilo Kohya (`lora_unet_`). Las versiones de ComfyUI fusionan las dos proyecciones de entrada MLP de cada bloque en una capa `gate_up`; Invoke divide un LoRA sobre ella para que coincida con el modelo de diffusers.
+
+- Los LoRAs para [Qwen Image](/users-guide/models/local-models/qwen-image/) (2512, Edit 2511) no sirven para Qwen-Image-2.1 y no se ofrecen para él, ni los suyos para aquellos.
+- Funcionan en todos los formatos, incluidas las capas DoRA. En los transformers GGUF, int8 y fp8, el LoRA se ejecuta junto a los pesos empaquetados en lugar de fusionarse con ellos. Las diferencias de pesos completas en las normas de atención y de texto, que lleva el LoRA Turbo de ComfyUI, se fusionan en todos los formatos.
+- Un LoRA entrenado con el modelo base también se aplica a Turbo; lo bien que funcione con los 8 pasos de Turbo depende del LoRA.
+- Se reconocen los LoRAs de rango bajo (`lora_A`/`lora_B` o `lora_down`/`lora_up`), DoRA, LoKR y LoHA, así como las diferencias de pesos completas (`diff`). En la capa fusionada `gate_up` de ComfyUI solo funcionan las capas de rango bajo, DoRA de PEFT y completas: una capa LoKR, LoHA o DoRA de LyCORIS ahí mezcla las dos mitades en las que Invoke la divide.
+- Un LoRA se reconoce como de Qwen-Image-2.1 solo si se aplica en su totalidad: cada capa a la que apunta existe en Qwen-Image-2.1, está completa, tiene la forma del peso de Qwen-Image-2.1 que modifica y, en `gate_up`, se puede dividir. Un archivo con alguna parte que no se aplica se instala como modelo desconocido y no aparece en **Concepts**.
+- Un LoRA de FLUX.2 Klein 9B que solo afecta a la atención de imagen de sus bloques dobles tiene los mismos nombres y formas de capa que uno de Qwen-Image-2.1, y se instala como tal. Uno que también apunta a su `proj_out` o `norm_out.linear` se distingue por sus formas y no se reconoce como LoRA de Qwen-Image-2.1.
+
+### Ajustes de generación
+
+- **Steps** — 40 para el modelo base y 8 para Turbo. El programa de Turbo está ajustado para 8 pasos; otros números de pasos se reparten sobre la misma curva y funcionan, pero 8 es para lo que se destiló.
+- **CFG** — 1 de forma predeterminada, lo que ejecuta un prompt por paso. Por encima de 1, se usa el prompt negativo y cada paso tarda aproximadamente el doble.
+- No hay ajuste de scheduler: ambas variantes usan su propio programa.
+- **Denoising strength** (imagen a imagen, inpainting) — en el modelo base, una intensidad cambia la imagen más o menos lo mismo que en Qwen-Image o Z-Image. El programa de 8 pasos de Turbo dedica la mayoría de sus pasos a niveles de ruido altos, así que ahí una intensidad establece directamente el nivel de ruido inicial (0.5 empieza en el nivel de ruido 0.5): el mismo valor cambia la imagen menos en Turbo que en el modelo base.
+
+:::note[Tamaño de imagen y programa de ruido]
+El modelo base dedica más pasos a niveles de ruido altos cuanto más grande es la imagen, hasta el área de unos 1448×1448 (2.1 megapíxeles). Las imágenes más grandes mantienen ese programa. Sin ese límite, una pasada de imagen a imagen con intensidad 0.5 empezaría con un 77% de ruido en una imagen de 2048×2048 y con un 95%, ruido casi puro, en una de 4096×4096, por lo que reemplazaría la imagen en lugar de refinarla; con él, ambas empiezan con un 70%. El texto a imagen por encima de ese tamaño también usa el programa fijado, por lo que ahí difiere de `QwenImage21Pipeline` de diffusers, y las imágenes del modelo base creadas a esos tamaños con una versión anterior de Invoke no se reproducen exactamente con la misma semilla. El programa fijo de Turbo no depende del tamaño de la imagen.
+:::

@@ -1,0 +1,277 @@
+---
+title: Anima
+description: Anima से एनीमे-शैली की इमेज जनरेट करें, जो LLM adapter वाला 2B Cosmos Predict2 diffusion transformer है, जिसमें इसके schedulers, regional prompting, character-reference IP-Adapter और ControlNet-LLLite adapters शामिल हैं।
+lastUpdated: 2026-11-06
+sidebar:
+  order: 1
+---
+
+Anima एक **2B-parameter** वाला, एनीमे-केंद्रित text-to-image model है, जो NVIDIA के **Cosmos Predict2**
+diffusion transformer पर बना है। बड़े text encoder के बजाय, यह एक छोटे **Qwen3 0.6B** encoder को एक
+built-in **LLM adapter** के साथ जोड़ता है, जो encoder के output को transformer के लिए अनुवाद करता है। यह
+16-channel Wan 2.1 / Qwen Image VAE से decode करता है।
+
+InvokeAI, Anima को text-to-image के लिए, और Canvas पर image-to-image, inpainting, outpainting
+और regional prompts के लिए सपोर्ट करता है। दो community finetunes भी सपोर्ट हैं: **Anima-2.9B** और **Anima-3.8B**
+(देखें [नीचे](#community-finetunes))।
+
+## लाइसेंस
+
+Anima, **CircleStone Labs Non-Commercial License** के तहत रिलीज़ किया गया है, और, क्योंकि यह Cosmos-Predict2 पर बना है, NVIDIA Open Model License भी लागू होता है। Weights का व्यावसायिक उपयोग नहीं किया जा सकता; model card कहता है कि आपके द्वारा जनरेट की गई इमेज का किया जा सकता है। डाउनलोड gated नहीं है।
+
+यह एक सारांश है, कानूनी सलाह नहीं। किसी model का व्यावसायिक उपयोग करने से पहले model के HuggingFace पेज पर पूरा license पढ़ें।
+
+## हार्डवेयर
+
+आज के मानकों से Anima छोटा है: transformer का डाउनलोड ~4.5 GB है ([GGUF](#gguf-builds) के रूप में 1.0–2.2 GB,
+[int8](#int8-builds) या [fp8](#fp8-builds) के रूप में ~2.6 GB), Qwen3 encoder ~1.2 GB और VAE ~200 MB। कम VRAM वाले GPUs पर,
+[Low-VRAM मोड](/configuration/optimization/low-vram-mode/) और
+[FP8 Storage](/configuration/optimization/fp8-storage/) दोनों Anima पर लागू होते हैं।
+
+## इंस्टॉल करना
+
+Model Manager के Starter Models से **Anima** bundle इंस्टॉल करें। इसमें ये हैं:
+
+- **Anima Base 1.0** — main model (single-file checkpoint, ~4.5 GB)
+- **Anima Qwen3 0.6B Text Encoder** (~1.2 GB)
+- **Anima QwenImage VAE** (~200 MB)
+- **Anima LLLite Inpainting** और **Anima LLLite Sketch** — ControlNet-LLLite adapters (देखें
+  [नीचे](#controlnet-lllite-adapters))
+
+*Anima Base 1.0* को अकेले इंस्टॉल करने पर भी encoder और VAE dependencies के रूप में इंस्टॉल हो जाते हैं। Anima
+सिर्फ़ single files के रूप में वितरित होता है, एक checkpoint या एक GGUF, इसलिए तीनों components हमेशा अलग models होते हैं:
+
+| Component    | Model                                                          |
+| ------------ | -------------------------------------------------------------- |
+| Transformer  | Anima checkpoint या GGUF (Cosmos Predict2 DiT + LLM adapter) |
+| Text encoder | एक **Qwen3 0.6B** encoder                                       |
+| VAE          | 16-channel Wan 2.1 / Qwen Image VAE                        |
+
+Model के बगल में **Components** सेक्शन में **Qwen3 Encoder** और **VAE** चुनें; दोनों
+ज़रूरी हैं। सिर्फ़ 0.6B Qwen3 encoder दिया जाता है — Z-Image और FLUX.2 द्वारा इस्तेमाल किए जाने वाले बड़े Qwen3 encoders
+compatible नहीं हैं। Text LLM के रूप में इंस्टॉल किया गया पूरा Qwen3 0.6B फ़ोल्डर भी encoder के रूप में चुना जा सकता है; भूमिकाएँ इंस्टॉल या Re-identify के समय रिकॉर्ड होती हैं। Anima का अपना encoder Qwen3-0.6B **Base** (`qwen_3_06b_base`) है, और कोई भी Qwen3 0.6B फ़ोल्डर दिया जाता है, इसलिए post-trained (chat, abliterated या distilled) फ़ोल्डर अलग तरह से condition करता है। वही VAE फ़ाइल Anima, Qwen Image या Wan base के नीचे इंस्टॉल हो सकती है, और तीनों
+सूची में दिखते हैं। FLUX VAEs compatible **नहीं** हैं।
+
+Anima को एक T5-XXL tokenizer भी चाहिए, जो InvokeAI के साथ आता है; कोई T5 model इंस्टॉल करने की ज़रूरत नहीं है।
+
+## कम्युनिटी के फ़ाइन-ट्यून किए गए models
+
+दोनों finetunes, Anima का VAE, schedulers और Canvas सपोर्ट बनाए रखते हैं, और Starter Models से इंस्टॉल होते हैं।
+
+| Model | क्या बदलता है | Components |
+| ----- | ------------ | ---------- |
+| **Anima-2.9B** (Preview v1) | 28 के बजाय 40 transformer blocks, 1.7M और इमेज पर train किया गया (cutoff जुलाई 2026)। एक int8 build (~3.1 GB), bf16 वाले (~5.8 GB) की memory आधी कर देता है; डिफ़ॉल्ट रूप से यह तेज़ नहीं है ([int8 Compute](/configuration/optimization/int8-compute/) इसके convrot layers को int8 tensor cores पर चला सकता है; Anima पर मापा नहीं गया)। | Anima जैसे ही |
+| **Anima-3.8B** (v1.1) | 52 blocks, साथ में checkpoint में bundle किया गया एक **semantic connector** जो दूसरा text encoder, **Qwen3.5 4B**, जोड़ता है, ताकि prompt का बेहतर पालन, कई characters की सही binding और मिले-जुले natural-language/tag prompts मिल सकें। | Qwen3 0.6B **और** Qwen3.5 4B encoder, VAE |
+
+Anima-3.8B model चुना होने पर, **Components** सेक्शन एक तीसरा picker, **Qwen3.5 Encoder**, दिखाता है,
+और जनरेशन को इसकी ज़रूरत होती है। इसका starter model (~4.8 GB) Anima-3.8B के साथ इंस्टॉल होता है। Picker सिर्फ़
+Qwen3.5 4B encoders दिखाता है: MOSS-Image का Qwen3.5 9B उसी प्रकार के नीचे इंस्टॉल होता है लेकिन Anima-3.8B के साथ काम नहीं करता। Connector
+हर denoising step में एक बार चलता है, इसलिए Anima-3.8B प्रति step Anima-2.9B से धीमा है (RTX 4090 पर 832×1216 पर लगभग 1.3 बनाम 1.7
+iterations प्रति सेकंड), और prompt encode होने के दौरान इसका Qwen3.5 encoder memory बढ़ाता है।
+**Apply model defaults**, CFG 6 पर 40 steps सेट करता है, जो लेखक के reference
+workflow की सेटिंग्स हैं।
+
+[FP8 Storage](/configuration/optimization/fp8-storage/), Anima-3.8B की इमेज को Anima की तुलना में ज़्यादा बदलता है:
+उसी seed पर composition बदल सकता है, जबकि Anima उसे बनाए रखता है और सिर्फ़ details अलग होती हैं।
+
+Anima-3.8B का सिर्फ़ v1.1 checkpoint सपोर्ट है। पहले वाले v1.0 transformer को एक अलग adapter
+फ़ाइल चाहिए और इसे इंस्टॉल के समय एक संदेश के साथ अस्वीकार कर दिया जाता है जो यही बताता है।
+
+दोनों finetunes, Anima से derived हैं और उसी गैर-व्यावसायिक license के अंतर्गत आते हैं।
+
+:::note[LoRAs और LLLite adapters]
+LoRAs और ControlNet-LLLite adapters, transformer के blocks को स्थिति के आधार पर संबोधित करते हैं, और finetunes
+अपने अतिरिक्त blocks मूल blocks के बीच डालते हैं। Invoke, Anima पर train किए गए adapter को उन
+blocks पर ले जाता है जिन्हें finetune ने Anima से रखा है, और Anima-2.9B पर train किए गए adapter को Anima-3.8B में उसके blocks पर।
+Anima-2.9B, Anima के blocks को बिना बदले रखता है, इसलिए Anima adapters वहाँ वैसे ही काम करते हैं जैसे खुद Anima पर।
+Anima-3.8B ने उन्हें थोड़ा बदला है और semantic connector जोड़ता है, इसलिए वहाँ नतीजे ज़्यादा अलग हो सकते हैं।
+:::
+
+## GGUF बिल्ड
+
+Transformer के community GGUF conversions, checkpoint की तरह इंस्टॉल और जनरेट होते हैं, उसी Qwen3
+encoder और VAE के साथ अलग components के रूप में, और उन पर LoRAs लागू होते हैं। FP8 Storage लागू नहीं होता: weights पहले से
+quantized हैं। **Anima Turbo 1.1 (GGUF, Q8_0)** starter model ऐसा ही एक है: Anima Turbo, तेज़ जनरेशनों के लिए Anima का distilled संस्करण,
+bf16 checkpoint की लगभग आधी memory (~2.2 GB) पर। किसी भी ऐसे Anima model की तरह
+जिसके नाम में "turbo" है, चुने जाने पर यह CFG 1 पर 10 steps पर सेट होता है; इसका model card CFG 1 और
+8–12 steps सुझाता है।
+
+ये builds इंस्टॉल और लोड होने के लिए जाने जाते हैं:
+
+| Repository | Model | नोट्स |
+| ---------- | ----- | ----- |
+| `vanes430/Anima-Turbo-V1.1-GGUF` | Anima Turbo v1.1 | ComfyUI-GGUF conversion; Q8_0 और Q4_K_M जाँचे गए |
+| `Bedovyy/Anima-GGUF` | Anima Preview | `anima-preview-Q8_0.gguf` जाँचा गया; repository में Preview 2 और Preview 3 builds भी हैं |
+| `JusteLeo/Anima2-GGUF` | Anima Preview 2 | stable-diffusion.cpp conversion; Q8_0 जाँचा गया |
+| `n-Arno/Anima-P3-Turbo-AIO-Q4_K` | UnNamedA V1, एक community Anima model | stable-diffusion.cpp की all-in-one फ़ाइल, जिसमें एक Qwen3 encoder और VAE भी है। सिर्फ़ transformer पढ़ा जाता है: bundle किया गया encoder, जो संशोधित है, इस्तेमाल नहीं होता, और आपके द्वारा चुने गए encoder और VAE उसकी जगह लेते हैं। `UNNAMED-ANIMA-V1-Turbo-AIO-SdCpp-Q4_K.gguf` जाँचा गया; repository की दूसरी all-in-one फ़ाइलें नहीं जाँची गईं |
+
+`Abiray/Anima-base-v1.0-GGUF`, Anima Base 1.0 का एक ComfyUI-GGUF conversion, अपने Q3_K_M और
+Q8_0 headers से पहचाना जाता है लेकिन इसे लोड करके नहीं देखा गया है।
+
+`vanes430/Anima-2.9B-GGUF` में मौजूद GGUFs टूटे हुए conversions हैं: हर quantized tensor में bf16 weights के
+raw bytes हैं और वह model के tensor से दोगुना चौड़ा है, इसलिए weights वापस नहीं पाए जा सकते। इन्हें इंस्टॉल के समय अस्वीकार कर दिया जाता है;
+इसके बजाय **Anima-2.9B (Preview v1)** starter model इस्तेमाल करें, या लगभग आधी memory के लिए उसका int8 build।
+
+Anima-3.8B के किसी GGUF की पुष्टि नहीं हुई है, इसलिए उसे भी इंस्टॉल के समय अस्वीकार कर दिया जाता है; इसका safetensors starter
+model इस्तेमाल करें। Anima-3.8B के semantic connector के बिना 52-block वाला GGUF भी अस्वीकार कर दिया जाता है, क्योंकि उसे
+असमर्थित v1.0 transformer से अलग नहीं पहचाना जा सकता।
+
+## int8 बिल्ड
+
+दो starter models, Bedovyy के `int8_convrot` builds को उसी Qwen3 encoder और VAE के साथ dependencies के रूप में इंस्टॉल करते हैं:
+**Anima Base 1.0 (int8)** और **Anima Turbo 1.1 (int8)**, हर एक ~2.6 GB। इनके int8 layers हर
+सपोर्टेड GPU पर int8 ही रहते हैं, लोड होने के बाद लगभग 2.7 GB। डिफ़ॉल्ट रूप से ये bf16 checkpoint से तेज़ नहीं हैं;
+[int8 Compute](/configuration/optimization/int8-compute/) इनके layers को NVIDIA int8 tensor cores पर चला सकता है।
+Turbo GGUF की तरह, Turbo build चुने जाने पर CFG 1 पर 10 steps पर सेट होता है।
+
+## fp8 बिल्ड
+
+दो starter models, Bedovyy के fp8 builds को उसी Qwen3 encoder और VAE के साथ dependencies के रूप में इंस्टॉल करते हैं: **Anima Base
+1.0 (fp8)** और **Anima Turbo 1.1 (fp8)**, हर एक ~2.6 GB, bf16 checkpoint के आकार का लगभग आधा। इनके इंस्टॉल होने पर FP8 Storage
+चालू हो जाता है। Turbo GGUF और int8 build की तरह, Turbo build चुने जाने पर CFG 1 पर 10 steps पर सेट होता है।
+
+## जनरेशन सेटिंग्स
+
+Anima model चुनने पर ये डिफ़ॉल्ट्स लागू होते हैं:
+
+- **Steps:** 35
+- **CFG Scale:** 4.5 (न्यूनतम 1 है, जो CFG को बंद करता है)
+- **Scheduler:** Euler
+- **Size:** 1024×1024; width और height, 8 के गुणजों पर snap होते हैं।
+
+जिस model के नाम में "turbo" हो, जैसे Anima Turbo, उसे इसके बजाय **CFG 1** पर **10 steps** मिलते हैं। Anima-3.8B के
+डिफ़ॉल्ट्स [ऊपर](#community-finetunes) दिए गए हैं।
+
+**Scheduler** मेनू, Anima का अपना सेट देता है: **Euler**, **Heun (2nd order)**, **DPM++ 2M**,
+**DPM++ 2M SDE**, **ER-SDE** और **LCM**।
+
+**Negative prompt** सिर्फ़ तब इस्तेमाल होता है जब CFG Scale 1 से ऊपर हो; CFG 1 पर इसे अनदेखा किया जाता है।
+
+## अलग-अलग क्षेत्रों के लिए prompt
+
+Canvas पर, **Regional Guidance** layers, positive और negative prompts सपोर्ट करते हैं: हर prompt, global prompt के साथ-साथ,
+अपने mask वाले हिस्से की ओर निर्देशित होता है। Global positive prompt, regions के बाहर के हिस्से को कवर करता है,
+जबकि global negative prompt पूरी इमेज पर लागू होता है। **Auto-Negative**, region के positive
+prompt को उसके mask के बाहर negative के रूप में इस्तेमाल करता है। Regional negatives और auto-negative सिर्फ़ तब असर करते हैं जब **CFG
+Scale** 1 से ऊपर हो; Turbo का डिफ़ॉल्ट CFG 1 उन्हें अनदेखा करता है। यह प्रतिबंध बारी-बारी के transformer
+blocks पर लागू होता है, और बाकी blocks को बिना प्रतिबंध के छोड़ा जाता है ताकि इमेज सुसंगत रहे। Regional reference इमेज
+सपोर्ट नहीं हैं।
+
+Workflow editor में, **Prompt - Anima** node का एक वैकल्पिक **mask** input है, और **Denoise -
+Anima** अपने positive और negative inputs के लिए conditionings का एक collection स्वीकार करता है।
+
+## LoRA
+
+Kohya / LyCORIS और Diffusers PEFT फ़ॉर्मैट वाले Anima LoRAs सपोर्ट हैं। वे transformer पर लागू होते हैं और, जहाँ LoRA
+में text-encoder layers हों, Qwen3 encoder पर भी। Workflow editor में **Apply LoRA - Anima** या
+**Apply LoRA Collection - Anima** का उपयोग करें।
+
+DoRA LoRAs, `lora_A`/`lora_B` layout (LyCORIS `dora_scale`, PEFT
+`lora_magnitude_vector`, ai-toolkit `.magnitude`) के साथ-साथ kohya layout में भी, अपनी magnitudes के साथ लागू होते हैं। DoRA, GGUF, int8 और fp8 builds पर चलता है, लेकिन bitsandbytes NF4 या LLM.int8 weights पर नहीं।
+
+उन दूसरे transformers के Diffusers LoRAs जो वही layer नाम इस्तेमाल करते हैं (उदाहरण के लिए LTX-2, CogView4, PixArt, Sana),
+Anima के रूप में नहीं पहचाने जाते, क्योंकि उनकी attention widths, Anima से मेल नहीं खातीं। अगर कोई दूसरी सपोर्टेड model family
+मेल नहीं खाती, तो वे unknown models के रूप में इंस्टॉल होते हैं।
+LTX-Video इसका अपवाद है: इसके attention layers, Anima जितने ही चौड़े हैं, सिवाय cross-attention key और value
+layers (`attn2.to_k`, `attn2.to_v`) के, जो एक चौड़ा text embedding पढ़ते हैं। जो LTX-Video LoRA उन layers को train करता है, वह
+Anima के रूप में नहीं पहचाना जाता; जिसमें वे नहीं हैं, वह Anima के रूप में इंस्टॉल होता है।
+
+## किरदार का रेफ़रेंस (IP-Adapter)
+
+LuciferTC का **Anima IP-Adapter (Character Reference)** starter model (~500 MB), reference इमेज से किसी character को
+जनरेशन में लाता है। इसे एनीमे इमेज पर train किया गया था। इसे इंस्टॉल करने पर वह
+**SigLIP2** इमेज encoder भी इंस्टॉल होता है जिससे यह reference पढ़ता है (google/siglip2-base-patch16-512, ~1.5 GB)। अगर
+adapter कहीं और से आया था, तो Invoke पहली बार reference इस्तेमाल होने पर encoder इंस्टॉल करता है;
+multi-user मोड में सिर्फ़ administrator की जनरेशन ऐसा करती है, और बाकी सभी से इसे
+Model Manager से इंस्टॉल करवाने को कहा जाता है।
+
+इसका उपयोग करने के लिए, कोई Anima model चुनें और **Guidance** सेक्शन में एक reference इमेज जोड़ें; पहला इंस्टॉल किया गया
+Anima IP-Adapter उसके लिए चुन लिया जाता है। Reference की row में एक मुख्य control है, **Strength**, 0 से 2 तक
+(डिफ़ॉल्ट 1), और उसकी सेटिंग्स में **Steps** range (**Strength** के बगल का chevron)। SD
+IP-Adapters की तरह कोई **Mode** या CLIP Vision का विकल्प नहीं है।
+
+- **Strength** तय करता है कि इमेज में reference का कितना हिस्सा आता है। **0** reference को बंद कर देता है, और
+  इमेज ठीक वैसी ही होती है जैसी उसके बिना मिलती। ऊँचे मान character का ज़्यादा हिस्सा लाते हैं, और साथ ही
+  reference के composition का भी ज़्यादा हिस्सा।
+- **Active steps** सीमित करते हैं कि reference इमेज पर कब ध्यान दिया जाए। Adapter का built-in LoRA पूरी
+  जनरेशन के दौरान चालू रहता है, इसलिए ऐसी range भी जो हर step को छोड़ देती है, बिना reference वाली इमेज जैसी इमेज नहीं देती।
+- **चार तक reference इमेज** (प्रायोगिक: adapter को एकल इमेज पर train किया गया था)। जो references
+  एक ही adapter इस्तेमाल करते हैं, उन पर एक साथ ध्यान दिया जाता है, हर एक की अपनी **Strength** और **Active steps** के साथ, और
+  built-in LoRA एक बार लागू होता है।
+  - एक **ही** character की कई इमेज साथ में अच्छी तरह काम करती हैं।
+  - **अलग-अलग** characters की इमेज आपस में घुल-मिल जाती हैं। Adapter किसी इमेज को किसी एक आकृति को नहीं सौंप सकता, भले ही
+    "2girls" जैसा prompt हो, इसलिए बाल, पोशाक और accessories के आपस में मिल जाने की उम्मीद करें।
+  - हर इमेज की **Strength** तय करती है कि मिश्रण में उसका कितना हिस्सा जाता है। कम लेकिन शून्य से ज़्यादा Strength भी
+    दूसरी इमेज से ध्यान खींचती है, इसलिए reference को 0 के पास कम करने के बजाय उसे हटा दें।
+- **सिर्फ़ Anima और Anima-2.9B।** Adapter को Anima की 28-block रिलीज़ पर train किया गया था। Invoke इसे
+  उन blocks पर लागू करता है जिन्हें Anima-2.9B ने Anima से रखा है, उसी तरह जैसे यह LoRAs को मैप करता है, लेकिन इस combination का परीक्षण नहीं हुआ है।
+  **Anima-3.8B** model चुना होने पर, reference इमेज का विकल्प नहीं दिया जाता।
+
+Anima Base 1.0 पर हमारे tests के अनुसार यह क्या लाता है:
+
+- किसी character का **रूप** स्थानांतरित होता है: बालों का रंग और style, पोशाक और accessories। Strength 1.5 पर,
+  skirt जैसी details भी आ गईं।
+- बारीक details खो सकती हैं। किसी character की **heterochromia** (दो अलग रंग की आँखें) नहीं आई।
+- एक **stylized reference** सिर्फ़ अपनी style ही नहीं, बल्कि अपना composition और सामग्री भी साथ लाता है। Adapter
+  style transfer नहीं है: reference का pose, framing और objects भी दिखने की उम्मीद करें।
+
+Workflow editor में, एक **IP-Adapter - Anima** node जोड़ें, उसे reference इमेज और adapter
+model दें, और उसके output को **Denoise - Anima** के **IP-Adapter** input से जोड़ें। कई references के लिए,
+हर इमेज के लिए एक node जोड़ें और उन्हें उस input में collect करें।
+
+Adapter, Anima से derived है और उसी **CircleStone Labs Non-Commercial License** के अंतर्गत आता है:
+इसका व्यावसायिक उपयोग नहीं किया जा सकता। आपके द्वारा जनरेट की गई इमेज का किया जा सकता है।
+
+## ControlNet-LLLite adapters
+
+Anima, kohya-ss के **ControlNet-LLLite** adapters सपोर्ट करता है, जो छोटे models (8–66 MB) हैं और
+transformer को किसी इमेज पर condition करते हैं। हर adapter model एक जनरेशन में सिर्फ़ एक बार इस्तेमाल हो सकता है, और हर एक की
+**Weight**, **Begin Step Percent** और **End Step Percent** सेटिंग्स होती हैं।
+
+- **Canvas पर**, Anima model चुना होने पर एक control layer जोड़ें। इसका adapter प्रकार **Anima
+  ControlNet-LLLite** है, इसके pixels control इमेज हैं, और कई control layers तब तक मिलकर काम करते हैं जब तक
+  हर एक अलग model इस्तेमाल करे। **Model** सूची में control adapters (Sketch, Depth, Scribble,
+  Lineart, Pose) होते हैं; Inpainting adapter को control इमेज के बजाय inpaint mask चाहिए, इसलिए वह
+  वहाँ नहीं दिया जाता। जो adapter, Invoke द्वारा उसका प्रकार रिकॉर्ड किए जाने से पहले इंस्टॉल हुआ था, वह **Needs re-identify** के निशान वाली
+  disabled प्रविष्टि के रूप में दिखता है। Model Manager में उसका पेज यह समझाता है और **Re-identify model** देता है;
+  आपकी पुष्टि के बाद, Invoke फ़ाइल को फिर से probe करता है और adapter इस्तेमाल लायक हो जाता है (या छिप जाता है, अगर वह
+  Inpainting adapter है)। Re-identify करने से model का custom variant और डिफ़ॉल्ट सेटिंग्स रीसेट हो जाती हैं। जो users
+  models मैनेज नहीं कर सकते, उन्हें यह स्पष्टीकरण दिखता है और उनसे किसी administrator से संपर्क करने को कहा जाता है।
+  किसी पुराने project का control layer अब भी **ControlNet** पर सेट हो सकता है, जिसे Anima नहीं चला सकता; उसकी
+  सेटिंग्स यह बताती हैं और **Switch to Anima ControlNet-LLLite** देती हैं, जो चुने गए adapter को बनाए रखता है।
+- **Canvas पर inpainting या outpainting करते समय**, Generate पैनल के **Components** सेक्शन में Inpainting adapter को वैकल्पिक **Inpaint
+  Adapter** के रूप में चुनें, और उसका **Inpaint adapter weight** सेट करें (डिफ़ॉल्ट रूप से
+  1)। तब Invoke, adapter को raster इमेज और जनरेट हो रहे region पर condition करता है;
+  text-to-image और image-to-image के लिए यह सेटिंग अनदेखी की जाती है। इसके बिना inpaint करने के लिए **Use inpaint adapter** बंद करें;
+  चुना गया adapter और उसका weight तब के लिए रखे जाते हैं जब आप इसे फिर से चालू करें। Adapter और उसका
+  weight इमेज के metadata में रिकॉर्ड होते हैं और **Recall All** तथा **Remix Image** से वापस आते हैं; adapter के बिना बनाई गई किसी
+  inpaint या outpaint इमेज को recall करने पर **Use inpaint adapter** बंद हो जाता है।
+- **Workflow editor में**, एक **Anima ControlNet-LLLite** node जोड़ें, उसे conditioning इमेज और
+  एक control model दें, और उसे **Denoise - Anima** के **Control LLLite** input से जोड़ें, कई nodes को
+  मिलाने के लिए उन्हें collect करें।
+
+| Starter model                       | उद्देश्य                                                        |
+| ----------------------------------- | -------------------------------------------------------------- |
+| **Anima LLLite Inpainting**         | Inpainting/outpainting के दौरान mask वाली इमेज पर condition करता है। Node का **mask** input ज़रूरी है (सफ़ेद = inpaint करने का हिस्सा)। |
+| **Anima LLLite Sketch**             | मिली-जुली scribble / HED / lineart / grayscale conditioning        |
+| **Anima LLLite Depth (Preview3)**   | Depth                                                          |
+| **Anima LLLite Scribble (Preview3)**| Scribble                                                       |
+| **Anima LLLite Lineart (Preview3)** | Lineart                                                        |
+| **Anima LLLite Pose (Preview3)**    | Pose                                                           |
+
+:::caution[Preview3 adapters]
+चारों *Preview3* adapters को Anima के एक पुराने build पर train किया गया था और वे Anima
+Base 1.0 पर कम quality देते हैं; pose adapter खास तौर पर कमज़ोर है। Bundle में सिर्फ़ Inpainting और Sketch adapters हैं।
+:::
+
+## Workflow के nodes
+
+| Node                         | उद्देश्य                                                   |
+| ---------------------------- | --------------------------------------------------------- |
+| **Main Model - Anima**       | Transformer, Qwen3 encoder और VAE लोड करता है, और Anima-3.8B के लिए Qwen3.5 encoder भी |
+| **Prompt - Anima**           | वैकल्पिक regional mask के साथ prompt encode करता है; Anima-3.8B के लिए Qwen3.5 encoder जोड़ें |
+| **Denoise - Anima**          | Sampling चलाता है; img2img latents, masks, LLLite adapters और एक IP-Adapter स्वीकार करता है |
+| **Image to Latents - Anima** | VAE encode                                                |
+| **Latents to Image - Anima** | VAE decode                                                |
+| **Anima ControlNet-LLLite**  | एक ControlNet-LLLite adapter कॉन्फ़िगर करता है                  |
+| **IP-Adapter - Anima**       | Anima IP-Adapter के लिए reference इमेज encode करता है        |
