@@ -8,6 +8,7 @@
     "generate-docs-data": "uv run python ../scripts/generate_docs_json.py",
     "check-docs-data": "pnpm run generate-docs-data && git diff --exit-code -- src/generated",
     "check-deploy-output": "node ./scripts/verify-deploy-output.mjs",
+    "check-translations": "node ./scripts/check-translations.mjs",
     "refresh-launcher-release": "node ./scripts/refresh-launcher-release.mjs",
     "sync-app-search-index": "node ./scripts/sync-app-search-index.mjs",
     "check-app-search-index": "node ./scripts/sync-app-search-index.mjs --check",

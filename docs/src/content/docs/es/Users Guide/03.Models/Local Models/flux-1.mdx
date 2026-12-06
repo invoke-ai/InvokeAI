@@ -1,0 +1,191 @@
+---
+title: FLUX.1
+description: Genera y edita imágenes con FLUX.1 dev, schnell, Krea dev y Kontext, además de FLUX Fill, Redux, IP-Adapter, ControlNets y Control LoRAs.
+lastUpdated: 2026-11-06
+sidebar:
+  order: 4
+---
+
+FLUX.1 es la familia de modelos de texto a imagen de Black Forest Labs basados en transformers de flujo rectificado. Usa dos
+codificadores de texto (T5-XXL y CLIP-L) y un VAE de 16 canales. InvokeAI detecta tres variantes al instalarlos:
+
+- **FLUX.1 dev** — destilado en guidance. Usa un valor de **Guidance** en lugar de classifier-free guidance.
+  **FLUX.1 Krea dev** y **FLUX.1 Kontext dev** son modelos con arquitectura dev y se tratan de la misma manera.
+- **FLUX.1 schnell** — destilado en pasos de tiempo para **4 pasos**. Ignora la guidance.
+- **FLUX.1 Fill dev** — un modelo de inpainting/outpainting (se muestra como *FLUX Dev - Fill*). No puede
+  generar de texto a imagen.
+
+La familia cuenta con un conjunto de modelos complementarios: ControlNets, Control LoRAs, un IP-Adapter, FLUX Redux
+y decodificadores de superresolución PiD.
+
+## Licencia
+
+| Modelo | Licencia | Uso comercial |
+|---|---|---|
+| FLUX.1 schnell | Apache 2.0 | Permitido |
+| FLUX.1 dev, Kontext dev, Krea dev, Fill, Redux y los Control LoRAs Canny y Depth | FLUX.1 [dev] Non-Commercial License | Los pesos no se pueden usar con fines comerciales. Las imágenes que generes sí, salvo para entrenar un modelo competidor. |
+| Codificadores de texto T5 y CLIP, codificador de imágenes SigLIP | Apache 2.0 / MIT | Permitido |
+
+Los modelos iniciales se descargan de copias sin acceso restringido siempre que es posible. Los modelos FLUX Fill, Redux y Kontext, y los Control LoRAs, provienen de los repositorios restringidos de Black Forest Labs: acepta la licencia en la página de HuggingFace de cada modelo y añade tu token de HuggingFace en **API Keys** en el Model Manager.
+
+Esto es un resumen, no asesoramiento legal. Lee la licencia completa en la página de HuggingFace del modelo antes de usarlo con fines comerciales.
+
+## Hardware
+
+Consulta la tabla de [Requisitos del sistema](/start-here/system-requirements/). FLUX.1 necesita unos **10 GB de
+VRAM** y **32 GB de RAM del sistema** a 1024×1024. Las descargas totales con dependencias son de aproximadamente **12 GB**
+para las versiones NF4 y GGUF Q4, **18 GB** para las versiones dev int8 y Krea dev fp8, **20 GB** para la versión Krea
+dev int8 y **33 GB** para bfloat16. El transformer dev int8 ocupa unos 11.5 GB en cualquier GPU
+compatible, por lo que se transmite por partes (streaming) en una tarjeta de 10 GB.
+
+Para que un checkpoint de precisión completa quepa en menos memoria, consulta [FP8 Storage](/configuration/optimization/fp8-storage/)
+y [Low-VRAM mode](/configuration/optimization/low-vram-mode/).
+
+## Instalación
+
+La forma más sencilla es el paquete **FLUX.1** del Model Manager. Instala:
+
+- FLUX.1 schnell (cuantizado) y FLUX.1 dev (cuantizado)
+- FLUX.1 Kontext dev (cuantizado) y FLUX.1 Krea dev (cuantizado)
+- FLUX Fill y FLUX Redux
+- el VAE de FLUX, el codificador T5 int8 y el codificador CLIP-L
+- el ControlNet InstantX Union, los Control LoRAs Canny y Depth, y el IP-Adapter de XLabs
+
+En el paquete, solo FLUX.1 schnell, el VAE y los codificadores (T5, CLIP y el codificador de imágenes SigLIP que usa FLUX Redux)
+permiten uso comercial. Sus otros modelos son modelos FLUX.1 [dev] o complementos basados en él, con
+condiciones no comerciales. Algunos se descargan de repositorios restringidos; consulta [Licencia](#license).
+
+Modelos iniciales individuales para el modelo principal:
+
+| Modelo inicial | Formato | Notas |
+| --- | --- | --- |
+| FLUX.1 dev / FLUX.1 schnell | archivo único bfloat16 | ~33 GB con dependencias (T5 bf16) |
+| FLUX.1 dev (quantized) / schnell (quantized) | bitsandbytes NF4 | ~12 GB con dependencias (T5 int8) |
+| FLUX.1 dev (int8) | archivo único int8 (reempaquetado de la comunidad) | ~18 GB con dependencias; la mitad de memoria que bf16 en todas las GPU compatibles |
+| FLUX.1 dev (fp8) / schnell (fp8) | conversiones fp8 (e4m3fn) de Kijai, sin escalas | ~22 GB con dependencias (T5 bf16); el transformer ocupa ~11.9 GB; FP8 Storage se activa al instalar |
+| FLUX.1 schnell (SDNQ uint4 + SVD) | Pipeline de Diffusers [SDNQ](/configuration/optimization/sdnq-quantization/) | ~15 GB, autónomo |
+| FLUX.1 Kontext dev (quantized) | GGUF Q4_K_M | ~12 GB con dependencias |
+| FLUX.1 Kontext dev (fp8) | archivo único fp8 escalado de Comfy-Org | ~22 GB con dependencias (T5 bf16); el transformer ocupa ~11.9 GB; FP8 Storage se activa al instalar |
+| FLUX.1 Krea dev / Krea dev (quantized) | archivo único / GGUF Q4_K_M | ~29 GB / ~12 GB con dependencias |
+| FLUX.1 Krea dev (fp8) | archivo único fp8 escalado de Comfy-Org | ~18 GB con dependencias; FP8 Storage se activa al instalar, unos 11.9 GB una vez cargado |
+| FLUX.1 Krea dev (int8) | archivo único int8 (reempaquetado de la comunidad) | ~20 GB con dependencias; se mantiene en int8 en todas las GPU compatibles, unos 14.1 GB una vez cargado |
+| FLUX Fill | archivo único | Modelo de inpainting |
+
+Salvo el pipeline SDNQ autónomo, un modelo principal FLUX.1 es solo el transformer y necesita tres
+componentes. Al instalar un modelo inicial, se instalan como dependencias:
+
+| Componente | Opciones iniciales |
+| --- | --- |
+| VAE | `FLUX.1-schnell_ae` (funciona con todas las variantes de FLUX.1) |
+| Codificador T5 | bfloat16 (~9.5 GB), bitsandbytes int8 (~5 GB), GGUF Q6_K (~3.9 GB, casi sin pérdidas), GGUF Q3_K_S (~2.1 GB, menor calidad) |
+| CLIP embed | `clip-vit-large-patch14` (~250 MB) |
+
+También puedes instalar como archivo único el codificador T5 que usa ComfyUI (`t5xxl_fp16`, o `t5xxl_fp8_e4m3fn_scaled` para
+aproximadamente la mitad de VRAM) y seleccionarlo aquí; consulta
+[Formatos de modelo compatibles](/users-guide/models/model-format-support/#text-encoders). Un codificador T5 que se ejecuta en la CPU se mantiene en
+float32 en los formatos de archivo único, carpeta de Diffusers y GGUF (unos 19 GB de RAM para T5-XXL, salvo GGUF, que se mantiene
+cuantizado); los detalles están en esa página.
+
+Selecciónalos en la sección **Components** junto al modelo. El pipeline SDNQ incluye sus propios codificadores
+y VAE, por lo que sus selectores de componentes quedan vacíos.
+
+Algunos repositorios de Black Forest Labs tienen acceso restringido en HuggingFace. Si una descarga pide un token de acceso,
+acepta la licencia en la página de HuggingFace del modelo y añade tu token de HuggingFace en **API Keys** en
+el Model Manager.
+
+## Ajustes de generación
+
+Al seleccionar un modelo FLUX.1 se aplican estos valores predeterminados:
+
+| Variante | Pasos | Guidance | Scheduler | Tamaño |
+| --- | --- | --- | --- | --- |
+| dev (incl. Krea, Kontext) | 28 | 3.5 | Euler | 1024×1024 |
+| schnell | 4 | — (se ignora) | Euler | 1024×1024 |
+| Fill | 50 | 30 | Euler | 1024×1024 |
+
+- **Guidance** — el control deslizante junto a Steps establece la guidance destilada de FLUX, no el CFG. Los valores más altos siguen
+  el prompt más de cerca y dan imágenes menos variadas.
+- **Scheduler** — Euler, Heun (de 2.º orden; mejor calidad con aproximadamente el doble de tiempo por paso) o LCM (para pocos
+  pasos).
+- **Size** — el ancho y el alto deben ser múltiplos de 16.
+- **DyPE** — Dynamic Position Extrapolation para tamaños por encima de la resolución de entrenamiento de 1024px: *Auto* lo activa
+  por encima de 1536px, *Area* según el área de la imagen, *4K optimized* es un ajuste fijo y *Manual* muestra la magnitud
+  (**λs**, 0–8) y la velocidad de decaimiento (**λt**; unos 2 para 4K, 1 alrededor de 2K–3K, 0.5 justo por encima de la nativa). Desactivado
+  de forma predeterminada; se registra en los metadatos y se restaura con Recall All.
+- **Negative prompt** — FLUX.1 no tiene prompt negativo en la pestaña Generate ni en el Canvas.
+
+Texto a imagen, imagen a imagen, inpainting y outpainting funcionan con los modelos dev y schnell en el
+Canvas. Se admite la guía regional, y una capa regional también puede
+llevar una imagen de referencia de FLUX Redux.
+
+## Imágenes de referencia
+
+Un modelo FLUX.1 acepta hasta **cinco** imágenes de referencia. Hay tres tipos disponibles:
+
+- **FLUX Redux** — variación de imagen a partir de una referencia. Elige un modelo FLUX Redux en los ajustes de la referencia
+  y establece **Image influence** en su fila de *Lowest* a *Highest* (predeterminado). Redux necesita el codificador de imágenes SigLIP,
+  que se instala con él.
+- **IP-Adapter** — el modelo inicial *Standard Reference (XLabs FLUX IP-Adapter v2)* toma una imagen como referencia
+  de forma más libre. Usa el codificador de imágenes CLIP ViT-L, instalado como dependencia.
+- **Kontext** — cuando el modelo seleccionado es FLUX.1 Kontext dev, las imágenes de referencia se pasan a Kontext para
+  editar mediante instrucciones: describe en el prompt el cambio que quieres.
+
+:::note[Cambiar el nombre de un modelo Kontext]
+Invoke reconoce FLUX.1 Kontext a partir de los repositorios oficiales y de Starter Model, incluidas las carpetas
+locales con el nombre de esos repositorios. Si cambias el nombre de un modelo instalado, sus referencias Kontext existentes
+siguen vinculadas, y las nuevas referencias que añadas junto a ellas también usan Kontext. Para un modelo personalizado de otra fuente,
+incluye **Kontext** en su nombre visible al añadir referencias sin una referencia Kontext existente.
+:::
+
+## ControlNets y Control LoRAs
+
+En el Canvas, una capa de control puede usar cualquiera de los dos tipos de control estructural de FLUX.1:
+
+- **ControlNet** — el modelo inicial *FLUX.1-dev-Controlnet-Union* (InstantX) cubre entradas canny, tile, depth,
+  blur, pose, gray y de baja calidad. También se reconocen los ControlNets de FLUX de XLabs.
+- **Control LoRA** — *Hard Edge Detection (Canny)* y *Depth Map* son los Control LoRAs oficiales de Black Forest
+  Labs. Un Control LoRA no se puede combinar con un modelo FLUX Fill.
+
+## FLUX Fill
+
+FLUX Fill regenera una región enmascarada de una imagen. En el Canvas hace inpainting (pinta una máscara de inpainting sobre
+el área que quieres reemplazar) y outpainting (mueve el marco más allá del borde de la imagen). Siempre regenera el área
+enmascarada desde cero, por lo que la intensidad de eliminación de ruido, el límite de eliminación de ruido de una capa de máscara y los ajustes de coherencia y relleno
+no se aplican: cualquier área pintada se regenera por completo. Sin
+una máscara o un área transparente en el marco, Invoke indica que FLUX Fill solo hace inpainting y outpainting; la
+pestaña Generate rechaza un modelo Fill por el mismo motivo. Se rechaza un valor de Guidance inferior a 25; se recomienda alrededor de 30.
+
+En el editor de workflows, conecta un nodo **FLUX Fill Conditioning** (imagen más máscara de inpainting) a la entrada
+**Fill Conditioning** de **FLUX Denoise**, y conecta el VAE a su entrada `controlnet_vae`.
+
+## LoRA
+
+Los LoRAs de FLUX.1 se pueden aplicar desde la pestaña Generate o con los nodos **Apply LoRA - FLUX** y **Apply LoRA
+Collection - FLUX**. Modifican el transformer y, cuando el LoRA incluye capas del codificador de texto, los
+codificadores CLIP y T5. Los formatos compatibles incluyen LyCORIS, Diffusers/PEFT, OMI y archivos PEFT de ComfyUI/OneTrainer
+cuyos nombres de módulo empiezan por `diffusion_model.`. Los valores `.alpha` por capa de estos archivos `diffusion_model.` establecen
+la escala del LoRA. También se admiten los LoRAs de kohya y OneTrainer que entrenan capas fuera de los bloques del transformer (`img_in`, `txt_in`,
+los embedders de tiempo, vector y guidance, la última capa), siempre que también entrenen al menos un
+bloque (archivos de OneTrainer: al menos una capa de bloque simple).
+
+## Decodificación con superresolución PiD
+
+Los latentes de FLUX.1 se pueden decodificar con un decodificador PiD, que produce una imagen con superresolución 4×. Instala *PiD
+Decoder FLUX (2K)*, *PiD Decoder FLUX (2K to 4K)* o el más reciente *PiD 1.5 Decoder FLUX (2K to 4K)* (también como
+versión int8); consulta [Decodificación con superresolución
+PiD](/users-guide/image-generation/advanced-topics/pid-decode/).
+
+## Nodos de workflow
+
+| Nodo | Función |
+| --- | --- |
+| **Main Model - FLUX** | Carga el transformer, T5, CLIP y el VAE |
+| **Prompt - FLUX** | Codifica el prompt |
+| **FLUX Denoise** | Ejecuta la difusión; tiene entradas para el conditioning de ControlNet, Control LoRA, IP-Adapter, Redux, Kontext y Fill |
+| **Latents to Image - FLUX** / **Image to Latents - FLUX** | Decodificación / codificación con VAE |
+| **Kontext Conditioning - FLUX** | Envuelve una imagen de referencia para Kontext |
+| **FLUX Kontext Image Prep** | Redimensiona la primera imagen a una resolución preferida de Kontext y une hasta diez imágenes una al lado de la otra |
+| **FLUX Redux**, **FLUX IP-Adapter**, **FLUX ControlNet**, **Control LoRA - FLUX**, **FLUX Fill Conditioning** | Conditioning para las funciones anteriores |
+
+En los workflows, **FLUX Denoise** también muestra **CFG Scale** con una entrada de conditioning negativo (el CFG está desactivado con
+el valor predeterminado de 1.0), y el mismo preset, la misma escala y el mismo exponente de **DyPE** que el panel Generate.

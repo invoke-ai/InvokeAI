@@ -1,0 +1,157 @@
+---
+title: Docker
+---
+
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components'
+
+import SystemRequirementsLink from '@components/SystemRequirmentsLink.astro'
+
+<SystemRequirementsLink />
+
+:::note[Sistemas operativos y compatibilidad con GPU]
+  <Tabs syncKey="operatingSystem">
+    <TabItem label="Windows" icon="seti:windows">
+      Docker Desktop en Windows [incluye compatibilidad con GPU](https://www.docker.com/blog/wsl-2-gpu-support-for-docker-desktop-on-nvidia-gpus/).
+    </TabItem>
+    <TabItem label="MacOS" icon="apple">
+      Docker no puede acceder a la GPU en macOS, así que la generación será lenta. Usa el [Launcher](../../start-here/installation) en su lugar.
+    </TabItem>
+    <TabItem label="Linux" icon="linux">
+      Configura Docker para que acceda a la GPU de tu equipo.
+      Sigue la documentación de [NVIDIA](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) o de [AMD](https://rocm.docs.amd.com/projects/install-on-linux/en/latest/how-to/docker.html).
+    </TabItem>
+  </Tabs>
+:::
+
+## Resumen rápido
+
+Asegúrate de que tu configuración de Docker puede usar tu GPU. La imagen de CUDA necesita en el host un controlador de Nvidia de la serie R580 o posterior y una GPU con capacidad de cómputo 7.5 o superior (GTX 16xx, RTX 20xx y posteriores).
+
+Estos comandos guardan tus cuentas, imágenes y modelos en el volumen de Docker `invokeai-data`. Para una instalación existente, sustituye `invokeai-data` por el nombre del volumen o el directorio absoluto del host que contiene tus datos de InvokeAI.
+Si los datos están dentro del contenedor antiguo, [recupéralos antes de reemplazar el contenedor](#recover-data-before-replacing-a-container).
+
+```bash
+docker run --runtime=nvidia --gpus=all --volume invokeai-data:/invokeai \
+  --publish 127.0.0.1:9090:9090 ghcr.io/invoke-ai/invokeai
+```
+
+Abre [http://localhost:9090](http://localhost:9090) en el host de Docker y crea la cuenta de administrador. Cualquiera que pueda acceder a una instalación nueva puede reclamar esta cuenta, así que mantén el puerto en loopback y cerrada cualquier ruta de proxy inverso durante la configuración. Si Docker se ejecuta en un host remoto, ejecuta `ssh -N -L 127.0.0.1:9090:127.0.0.1:9090 user@docker-host` desde tu equipo con tu usuario y host de SSH, y después abre la misma URL en local.
+
+Después de crear el administrador, puedes compartir la instalación recreando el contenedor con el volumen que contiene tu cuenta y sustituyendo `127.0.0.1` en la asignación de puertos por la IP de LAN del host. Mantén habilitado el modo multiusuario y usa [HTTPS para el acceso de red](/configuration/multi-user-mode/admin-guide/#https-and-internet-access).
+
+### GPU de AMD (ROCm)
+
+Usa una imagen `-rocm`: `main-rocm`, o `<version>-rocm` para una versión publicada. Pasa ambos dispositivos de GPU y el ID del grupo `render` de tu host:
+
+```bash
+docker run --device /dev/kfd --device /dev/dri \
+  --env RENDER_GROUP_ID=$(getent group render | cut -d: -f3) \
+  --volume invokeai-data:/invokeai --publish 127.0.0.1:9090:9090 ghcr.io/invoke-ai/invokeai:main-rocm
+```
+
+- `/dev/kfd` es la interfaz de cómputo de ROCm y `/dev/dri` contiene los nodos de renderizado de la GPU. Invoke necesita ambos.
+- Invoke se ejecuta como un usuario sin privilegios dentro del contenedor, y los dispositivos conservan su grupo del host. El entrypoint añade ese usuario a un grupo `render` con el ID de `RENDER_GROUP_ID`. Sin él, PyTorch no puede abrir la GPU e Invoke se ejecuta en la CPU.
+- La imagen incluye kernels para todas las GPU compatibles con la compilación de PyTorch para ROCm 10 de AMD (consulta [AMD](/start-here/system-requirements/#amd)). Esas GPU no necesitan `HSA_OVERRIDE_GFX_VERSION`.
+
+### Recuperar los datos antes de reemplazar un contenedor
+
+Si ejecutaste InvokeAI sin un volumen, el propio contenedor puede contener tus cuentas e imágenes. Esto también afecta a los servicios de Compose de ROCm antiguos en los que el `INVOKEAI_ROOT` de `.env` se convirtió en una ruta dentro del contenedor. Por ejemplo, puede que el servicio escribiera los datos en `/srv/invoke` mientras Docker montaba el directorio del host en `/invokeai`.
+
+Para una actualización de Compose de ROCm, revisa el contenedor antiguo **antes** de ejecutar `docker compose up`, `down` o `rm`. Desde el directorio original del proyecto de Compose, ejecuta:
+
+```bash
+docker compose --profile rocm ps --all invokeai-rocm
+```
+
+Usa el nombre del contenedor antiguo en los comandos siguientes. Busca la ruta absoluta en tiempo de ejecución en su registro de arranque (`Root directory = ...`) y compárala con los destinos de sus montajes:
+
+```bash
+old_container=old-invokeai
+docker logs "$old_container" 2>&1 | grep 'Root directory ='
+docker inspect --format '{{range .Mounts}}{{println .Type .Source "->" .Destination}}{{end}}' "$old_container"
+```
+
+Si la ruta en tiempo de ejecución coincide con el destino de un montaje `bind` o `volume`, reutiliza el mismo directorio del host o el mismo volumen para el reemplazo. Si no, conserva el contenedor antiguo y copia el directorio real en tiempo de ejecución. Para un contenedor creado sin `--rm`, establece `old_root` en la ruta absoluta del registro y ejecuta estos comandos en el host de Docker:
+
+```bash
+old_root=/srv/invoke
+docker stop "$old_container" &&
+  recovered_dir=$(mktemp -d "$PWD/invokeai-recovered.XXXXXX") &&
+  docker cp "$old_container:$old_root/." "$recovered_dir"
+```
+
+Comprueba que la copia contiene tus datos, incluido `databases/invokeai.db` con la configuración predeterminada de SQLite. Móntala en **la misma ruta absoluta dentro del contenedor de reemplazo** para que las rutas absolutas de la base de datos y de los modelos bajo el directorio raíz antiguo sigan funcionando. Si las bases de datos, los modelos o los resultados estaban fuera del directorio raíz antiguo, recupera o vuelve a conectar esos directorios por separado en sus rutas originales. Conserva cualquier configuración de base de datos externa.
+
+- Para **`docker run`**, sustituye la opción de volumen del inicio rápido por `--volume "$recovered_dir:$old_root" --env "INVOKEAI_ROOT=$old_root"`. Conserva la asignación de puerto en loopback y las opciones de GPU.
+- Para **Compose de ROCm**, establece en `.env` `HOST_INVOKEAI_ROOT` en la ruta absoluta que muestra `echo "$recovered_dir"` y `CONTAINER_INVOKEAI_ROOT` en la ruta absoluta antigua en tiempo de ejecución (por ejemplo, `/srv/invoke`). Establece `GPU_DRIVER=rocm`, `HOST_INVOKEAI_IP=127.0.0.1` y `COMPOSE_PROJECT_NAME` con un nombre de proyecto nuevo y sin usar para que el contenedor antiguo quede intacto. Ejecuta `./run.sh` para compilar e iniciar la imagen de ROCm. Conserva estos ajustes en los arranques posteriores.
+
+Revisa el registro de arranque y los montajes del reemplazo con los mismos comandos de arriba. Confirma que el directorio raíz registrado es la ruta original del contenedor y que el origen de su montaje es el directorio recuperado. Si ya tenías un administrador, confirma que puedes iniciar sesión con esa cuenta. Si tu instalación antigua no tenía administrador, completa la configuración inicial en privado. Verifica tus imágenes y los demás datos esperados antes de habilitar el acceso de red.
+
+## Hazlo tú mismo
+
+Todos los materiales de Docker están en el directorio [docker](https://github.com/invoke-ai/InvokeAI/tree/main/docker) del repositorio de Git.
+
+Para una instalación de ROCm existente, conserva tu archivo `.env` y [revisa el montaje de datos antiguo](#recover-data-before-replacing-a-container) antes de iniciar Compose. Para una instalación nueva:
+
+```bash
+cd docker
+cp .env.sample .env
+docker compose up
+```
+
+También incluimos el script de conveniencia `run.sh`. Consulta el archivo `docker/README.md` para ver instrucciones detalladas sobre cómo personalizar la configuración de Docker según tus necesidades.
+
+### Requisitos previos
+
+#### Instalar [Docker](https://github.com/santisbon/guides#docker)
+
+En la [aplicación Docker Desktop](https://docs.docker.com/get-docker/), ve a `Preferences` -> `Resources` -> `Advanced`. Aumenta las CPU y la memoria para evitar este [problema](https://github.com/invoke-ai/InvokeAI/issues/342). Puede que también tengas que aumentar el tamaño de Swap y de Disk image.
+
+### Configuración
+
+Configura tus variables de entorno. En el directorio `docker`, haz una copia de `.env.sample` y llámala `.env`. Haz los cambios necesarios.
+
+Aquí se puede establecer cualquier variable de entorno compatible con InvokeAI; consulta la [documentación de configuración](/configuration/invokeai-yaml/) para más detalles.
+
+Como mínimo, puede que quieras establecer la variable de entorno `INVOKEAI_ROOT`
+para que apunte a la ubicación donde quieres guardar los modelos, la configuración y los resultados de InvokeAI.
+
+La imagen incluye el controlador para una [base de datos MySQL o MariaDB](/configuration/external-database/): establece `INVOKEAI_DB_URL` para usarla en lugar del archivo SQLite del directorio raíz.
+
+| Variable de entorno | Valor predeterminado | Descripción |
+| --- | --- | --- |
+| `INVOKEAI_ROOT` | `~/invokeai` | **Obligatoria**: la ubicación del directorio raíz de InvokeAI. Se creará si no existe. |
+| `HOST_INVOKEAI_IP` | `127.0.0.1` | Interfaz del host de Docker en la que Compose publica el puerto web. |
+| `HUGGING_FACE_HUB_TOKEN` |  | InvokeAI funciona sin ella, pero algunas de las integraciones con HuggingFace (como descargar modelos de repositorios privados) pueden no funcionar |
+| `GPU_DRIVER` | `cuda` | Selecciona la compilación de la imagen y el servicio de Compose al usar `./run.sh`. Usa `rocm` para GPU de AMD o `cpu` para compilaciones solo de CPU (obligatorio en hosts ARM64 / `aarch64` como la Raspberry Pi 5). |
+| `RENDER_GROUP_ID` |  | Solo GPU de AMD. El ID del grupo `render` del host, obtenido con `getent group render`. Sin él, Invoke no puede acceder a la GPU. |
+
+#### Compilar la imagen
+
+Usa el comando estándar `docker compose build` desde el directorio `docker`.
+
+Para una GPU de AMD, establece `GPU_DRIVER=rocm` y el `RENDER_GROUP_ID` del host en `.env`, y después ejecuta `./run.sh` para compilar e iniciar el servicio de ROCm.
+
+#### Ejecutar el contenedor
+
+Usa el comando estándar `docker compose up` y, en general, la [CLI](https://docs.docker.com/compose/reference/) de `docker compose` como de costumbre.
+
+Abre [http://localhost:9090](http://localhost:9090) en el host de Docker o a través del túnel SSH de arriba para crear el administrador. Para compartir la instalación después de la configuración, establece `HOST_INVOKEAI_IP` en `.env` con la IP de LAN del host y vuelve a ejecutar el comando con el que iniciaste el servicio, con el mismo directorio de datos.
+
+:::note[Actualizar una configuración de Compose existente]
+El archivo de Compose proporcionado publica el puerto en `127.0.0.1` salvo que se establezca `HOST_INVOKEAI_IP`, así que después de actualizar, los demás dispositivos ya no pueden conectarse. Crea primero el administrador en el host de Docker. Después establece `HOST_INVOKEAI_IP` en `.env` con la IP de LAN del host, o `0.0.0.0` para todas las interfaces, e inicia de nuevo el servicio.
+:::
+
+## Solución de problemas / Preguntas frecuentes
+
+<details>
+  <summary>"Uso Windows con WSL2 y veo un error 'no such file or directory'."</summary>
+
+  Puede que tu `docker-entrypoint.sh` tenga finales de línea de Windows (CRLF), según cómo hayas clonado el repositorio.
+  Para solucionarlo, cambia los finales de línea del archivo `docker-entrypoint.sh` a `LF`. Puedes hacerlo en VSCode
+  (`Ctrl+P` y busca "line endings") o con la utilidad `dos2unix` en WSL.
+  Por último, puedes eliminar `docker-entrypoint.sh` y ejecutar después `git pull; git checkout docker/docker-entrypoint.sh`
+  para restablecer el archivo a su versión más reciente.
+  Para más información sobre este problema, consulta la [documentación de Docker Desktop](https://docs.docker.com/desktop/troubleshoot/topics/#avoid-unexpected-syntax-errors-use-unix-style-line-endings-for-files-in-containers)
+
+</details>

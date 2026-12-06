@@ -1,0 +1,249 @@
+---
+title: Leitfaden zum Layers-Panel
+description: Ein ausführlicher Leitfaden zum Layers-Panel des Canvas – der Farbwähler, die Verwaltung von Layern, der Verlauf, das Layer-Menü und die Einstellungen jedes Layer-Typs im Properties-Bereich.
+lastUpdated: 2026-11-02
+---
+
+import { Image } from 'astro:assets';
+import layersPanel from '../assets/layers-panel.webp';
+import layersContext from '../assets/layers-context-menu.webp';
+import history from '../assets/layers-history.webp';
+
+Das Panel **Layers** befindet sich im Layout **Edit** rechts neben dem Canvas. Es besteht aus drei Teilen, von oben nach unten:
+
+1. **Color** – der Farbwähler und die Farbfelder, die die Malwerkzeuge verwenden.
+2. **Layers** und **History** – die Layer des Canvas oder sein Rückgängig-Verlauf.
+3. **Properties**, **Transform** und **Overview** – die Einstellungen des aktiven Werkzeugs und des ausgewählten Layers.
+
+Ziehen Sie die Trennlinien zwischen den Teilen, um ihre Größe zu ändern, und verwenden Sie den Pfeil rechts neben den Tabs Color und Properties, um sie einzuklappen. Die Größen werden mit dem Projekt gespeichert.
+
+<Image src={layersPanel} alt="Das Layers-Panel: oben das Farbrad; die Layer-Liste mit Inpaint Masks, Regional Guidance, Control Layers und Raster Layers, wobei die Zeilen von Masken, Regional Guidance und Control Layers auf einen Punkt, ein Auge und ein Schloss enden und die Raster-Zeilen auf ein Auge und ein Schloss, Augen und Schlösser jeweils in einer Spalte; eine Exposure-Anpassung als untergeordnete Zeile unter dem Raster-Layer City, mit ihm durch eine Verbindungslinie verbunden, ihr Auge in derselben Spalte; und der Properties-Bereich mit den Einstellungen des ausgewählten Depth-Control-Layers." width={420} />
+
+Eine Einführung in die Layer-Typen finden Sie unter [Bilder mit dem Canvas gestalten](/users-guide/canvas/introduction/#canvas-concepts).
+
+## Farbe
+
+Der Tab **Color** bearbeitet die beiden Malfarben: die **Foreground color**, die Pinsel und Text verwenden, und die **Background color**. Klicken Sie auf einen Chip, um auszuwählen, welche Sie bearbeiten.
+
+* Das Farbrad oder über **Switch to box picker** ein Feldwähler sowie der Hex-Wert, der immer angezeigt wird. Die Formatschaltfläche daneben wechselt zwischen nur Hex, RGB, HSB und HSL und fügt für jeden Kanal ein Feld hinzu.
+* **Swap foreground and background colors** (**X**) und **Reset colors to black and white** (**D**).
+* **Pick a color from the canvas** – die Pipette. Sie können auf dem Canvas auch mit dem Werkzeug Brush, Eraser, Gradient, Text oder Pan **Alt** gedrückt halten. Eine Lupe zeigt die Bildfarbe unter dem Zeiger und ihre RGB-Werte und ignoriert dabei die Überlagerungen von Inpaint Mask und Regional Guidance. Verwenden Sie **Fill color** in den Properties der Maske, um auf deren eigene Farbe zuzugreifen. Siehe den [Canvas-Leitfaden](/users-guide/canvas/canvas-guide/#tools).
+* Wenn eine Inpaint Mask oder ein Regional-Guidance-Layer ausgewählt ist, bearbeitet ein dritter Chip, **Mask tint**, die Farbe ihrer Überlagerung.
+
+Eine Farbaufnahme mit **Alt** auf dem Canvas schreibt in das, was Sie gerade bearbeiten: die Maskentönung, solange **Mask tint** gewählt ist, die Füllung (Vordergrund-Chip) oder die Kontur (Hintergrund-Chip) des ausgewählten Shape-Layers, die Farbe des ausgewählten Text-Layers und andernfalls die aktive Vorder- oder Hintergrundfarbe. Eine Farbaufnahme schaltet nie eine Füllung oder Kontur ein, die die Form nicht hat: Bei einer solchen Form setzt sie stattdessen die aktive Vorder- oder Hintergrundfarbe. Eine Farbaufnahme, die einen Layer ändert, ist ein rückgängig zu machender Schritt. Die Pipetten-Schaltfläche setzt die Maskentönung, solange **Mask tint** gewählt ist, und andernfalls die aktive Vorder- oder Hintergrundfarbe.
+
+Die Werkzeugtasten des Canvas, etwa **B** für den Brush sowie **[**, **]**, **X** und **D**, funktionieren auch, während das Layers-Panel oder der Tab Color den Fokus hat, außer während Sie in einem Feld tippen.
+
+Der Tab **Swatches** enthält integrierte **Swatches**, Ihre **Recent colors** und die **Project palette**: Klicken Sie auf **+** (**Add current color to palette**), um eine Farbe mit dem Projekt zu speichern, und klicken Sie mit der rechten Maustaste auf ein Farbfeld, um es zu entfernen.
+
+## Layer
+
+### Die Layer-Liste
+
+Layer sind in vier Stapel gruppiert: **Inpaint Masks**, **Regional Guidance**, **Control Layers** und **Raster Layers**. Innerhalb eines Stapels werden höhere Layer über niedrigere gezeichnet. Klicken Sie auf die Kopfzeile eines Stapels, um ihn einzuklappen. Die Schaltflächen rechts in einer Kopfzeile enden mit **New layer**, das einen Layer dieses Typs hinzufügt. Die Kopfzeilen von Inpaint Masks, Regional Guidance und Control Layers haben direkt davor **Hide all on canvas** (bzw. **Show all on canvas**), das die Layer des Stapels nur aus dem Blickfeld nimmt: Sie wirken weiterhin auf die Generierung. Die Kopfzeile von Raster Layers hat stattdessen **Merge visible** und **Export to PSD**. Eingeklappte Stapel und Gruppen bleiben so, wie Sie sie verlassen haben, wenn Sie zu einem anderen geöffneten Projekt und wieder zurück wechseln.
+
+Jede Zeile zeigt von links nach rechts:
+
+* Einen farbigen Streifen, wenn Sie dem Layer eine Farbmarkierung gegeben haben.
+* Eine Miniaturansicht, den Layer-Typ und den Namen.
+* Bei Inpaint Masks, Regional-Guidance- und Control-Layern zwei Schaltflächen, sodass ein Layer ausgeblendet sein und das Bild trotzdem beeinflussen kann:
+  * Einen Punkt (**Use in generation**). Ausgefüllt nimmt der Layer an der Generierung teil; klicken Sie darauf, um den Layer auszuschließen. Er wird dann weder auf dem Canvas gezeichnet noch verwendet. Ein gestrichelter Ring bedeutet, dass der Layer eingeschaltet ist, aber eine übergeordnete Gruppe ausgeschlossen ist.
+  * Ein Auge (**Show on canvas**), das den Layer nur vom Canvas nimmt: Er wirkt weiterhin auf die Generierung. Solange der Punkt aus ist, ist das Auge abgeblendet, behält aber seine Einstellung für den Fall, dass der Layer wieder verwendet wird.
+* Bei Raster-Layern eine Augen-Schaltfläche (**Show or hide layer**). Ein ausgeblendeter Raster-Layer ist nicht auf dem Canvas und nimmt nicht an der Generierung teil.
+* Eine Schloss-Schaltfläche (**Toggle lock**), die das Bearbeiten verhindert. Malen, Verschieben oder Transformieren eines gesperrten Layers wird mit einem entsprechenden Hinweis abgelehnt.
+
+Zeilen können untergeordnete Zeilen haben, die mit einem Pfeil angezeigt werden: Anpassungen und Regenerierungsbereiche bei Raster-Layern, Rauschen und Denoise-Grenzen bei Inpaint Masks und Referenzbilder bei Regional-Guidance-Layern. Eine untergeordnete Zeile zeigt ihr Symbol (oder das Referenzbild), ihren Namen, ihren Wert, sofern sie einen hat, und ihre eigene Augen-Schaltfläche (**Enable/disable**), die sie ausschaltet, ohne sie zu entfernen. Solange ihr Layer nicht an der Generierung teilnimmt, ist das Auge einer untergeordneten Zeile abgeblendet, und das untergeordnete Element hat keine Wirkung. Wählen Sie eine untergeordnete Zeile aus, um sie in Properties zu bearbeiten. Dünne Linien führen von jedem aufgeklappten Layer oder jeder aufgeklappten Gruppe hinunter zu ihren untergeordneten Zeilen und den darin enthaltenen Layern, sodass Sie sehen, was wohin gehört.
+
+Die Augen-Schaltflächen von Layern und untergeordneten Zeilen stehen in einer Spalte am rechten Rand der Liste, die Schloss-Schaltflächen in einer Spalte daneben und die Punkte der Zeilen von Masken, Regional Guidance und Control Layers in einer Spalte davor, egal wie tief ein Layer in Gruppen verschachtelt ist.
+
+Ziehen Sie eine Anpassung, um sie neu anzuordnen, oder legen Sie sie auf einem anderen Raster-Layer oder einer anderen Gruppe oder zwischen den Anpassungen dieses Layers ab, um sie in einem rückgängig zu machenden Schritt dorthin zu verschieben. Referenzbilder lassen sich auf dieselbe Weise zwischen Regional-Guidance-Layern verschieben. Das Kontextmenü einer untergeordneten Zeile hat außerdem ein Untermenü **Move to layer**, das die Layer auflistet, die sie aufnehmen können.
+
+### Mit Layern arbeiten
+
+* **Hinzufügen** Sie einen Layer mit der Schaltfläche **+** neben den Tabs Layers und History oder per Rechtsklick auf einen leeren Bereich der Liste. Der neue Layer wird über dem ausgewählten platziert und ausgewählt.
+* **Auswählen** Sie einen Layer, indem Sie darauf klicken. **Ctrl**-Klick fügt Layer der Auswahl hinzu oder entfernt sie daraus, und **Shift**-Klick wählt einen Bereich aus.
+* **Umbenennen** Sie einen Layer per Doppelklick auf seinen Namen oder mit **F2**. **Enter** speichert und **Escape** bricht ab.
+* **Neu anordnen** Sie Layer durch Ziehen oder mit **Alt+↑** und **Alt+↓**. Layer können nur innerhalb ihres eigenen Stapels verschoben werden.
+* **Blend mode** und **Opacity** in der Zeile über der Liste gelten für den ausgewählten Layer. Es gibt 16 Blend Modes, von Normal und Multiply bis Color und Luminosity.
+* **Gruppieren** Sie Layer in Ordnern mit **Group selected layers** oder **Ctrl+G** auf dem Canvas. **Alt+→** verschiebt einen Layer in die darüberliegende Gruppe und **Alt+←** aus ihr heraus. Die Schaltflächen einer Gruppe gelten für alles darin: Auge und Schloss einer Raster-Gruppe sowie Punkt, Auge und Schloss einer Masken-, Regional-Guidance- oder Control-Gruppe.
+* **Filter layers** am unteren Ende der Liste zeigt nur die Layer, deren Namen übereinstimmen.
+* Die Schaltflächen neben dem Filter: **Duplicate selected layers**, **Group selected layers** und **Delete selected layers**.
+
+## Verlauf
+
+Der Tab **History** listet die Bearbeitungen des Canvas auf, die älteste zuerst, mit hervorgehobenem aktuellem Schritt und rückgängig gemachten Schritten in Kursivschrift. Die erste Zeile, **Start**, ist der Canvas vor dem ältesten aufbewahrten Schritt. Klicken Sie auf einen Schritt, um zu ihm zurück- oder vorzuspringen, oder verwenden Sie die Schaltflächen **Undo** und **Redo** (**Ctrl+Z** sowie **Ctrl+Shift+Z** oder **Ctrl+Y**). Während ein Filter- oder Select-Object-Vorgang läuft, warten die Schritte, bis er endet. **Clear history** verwirft nach Ihrer Bestätigung die Rückgängig-Schritte; der Canvas selbst ändert sich nicht.
+
+<Image src={history} alt="Der Tab History mit den letzten Bearbeitungen des Canvas, etwa Brush stroke, Regional guidance und Positive prompt." width={420} />
+
+Der Verlauf bewahrt die letzten 64 Schritte auf; werden ältere verworfen, nennt die Zeile Start deren Anzahl. Er besteht nur, solange das Projekt in Ihrem Browser geöffnet ist: Ein Neuladen der Seite oder das Leeren des Canvas löscht ihn, ebenso wenn der Canvas eines Projekts eine Weile geschlossen bleibt, was die Zeile Start dann vermerkt.
+
+Unterhalb der Schritte listen **Restore points** die Canvas-Zustände auf, die ein **Clear canvas** ersetzt hat, und die Ergebnisse, die ein **Discard all** verworfen hat, die neuesten zuerst, jeweils mit dem, was sie zurückbringen. **Restore** stellt einen geleerten Canvas wieder her (einschließlich seiner Ergebnisse im Staging-Bereich) und bewahrt den Canvas, den er ersetzt, als Wiederherstellungspunkt auf, mit **Undo**; ein Wiederherstellungspunkt verworfener Ergebnisse bringt diese zur Überprüfung zurück. Ein Projekt bewahrt die fünf neuesten Wiederherstellungspunkte jeder Art auf und speichert sie mit sich. Das Wiederherstellen eines Canvas speichert zuerst noch hochladende Striche und wartet, solange Ergebnisse im Staging-Bereich liegen oder eine Canvas-Generierung läuft, da das Wiederherstellen diese Ergebnisse verwerfen würde; der Hinweis sagt das. Verworfene Ergebnisse lassen sich jederzeit zurückholen.
+
+## Das Layer-Menü
+
+Klicken Sie mit der rechten Maustaste auf einen Layer oder wählen Sie ihn aus und drücken Sie **Shift+F10**, um sein Menü zu öffnen. Ein Rechtsklick auf den Canvas öffnet dasselbe Menü für den ausgewählten Layer.
+
+<Image src={layersContext} alt="Das Menü eines Raster-Layers mit Transform, Rename layer, Fit to frame, Add adjustment, Add regenerate region, Filter, Select object, Merge down, Copy to, Convert to, Crop layer to frame, Save layer to board, Disable layer, Lock layer, Bookmark for quick switch, Color label und Delete layer." width={500} />
+
+Die Symbole oben **ordnen** den Layer an (ganz nach vorne, eine Position nach vorne, eine Position nach hinten oder ganz nach hinten), **Duplicate layer** und **Group layers**. Darunter:
+
+* **Für jeden Layer:**
+  * **Layer properties** öffnet den Tab **Properties** und scrollt zum Abschnitt **Layer** des Layers.
+  * **Rename layer** und **Fit to frame** (skaliert den Layer so, dass er in den Generierungsrahmen passt).
+  * **Merge down** – vereint den Layer mit dem darunterliegenden. Die Anpassungen jedes Layers werden in die zusammengeführten Pixel eingerechnet; Rückgängig stellt beide Layer mit ihren Anpassungen wieder her.
+  * **Copy to** – einschließlich **Copy layer to clipboard** und Kopien in andere Layer-Typen.
+  * **Crop layer to frame** – behält nur den Teil des Layers innerhalb des Generierungsrahmens. Es lehnt mit Begründung ab: einen Layer, der gesperrt ist oder in einer gesperrten Gruppe liegt, einen Layer, der vollständig außerhalb des Rahmens liegt (das Zuschneiden würde ihn leeren), und einen Layer, dessen Bild nicht gelesen werden konnte, zum Beispiel weil es aus der Galerie gelöscht wurde. Ein zugeschnittener Control-Layer behält seinen **Type**, aber seine zugeschnittene Karte wird zu seinem Bild: Das Original, aus dem sie erkannt wurde, wird nicht mehr aufbewahrt, und **Detection** wechselt zu **None**.
+  * **Save layer to board** – speichert den Layer als Upload in der Galerie, in Uncategorized oder einem Board, das Sie im Untermenü auswählen.
+  * **Hide layer** (bei Inpaint Masks, Regional-Guidance- und Control-Layern **Exclude from generation**, wie der Punkt der Zeile; sind beide Arten ausgewählt, **Turn off selected**), **Lock layer**, **Bookmark for quick switch** und **Color label**. Zu einem mit Lesezeichen versehenen Layer wechselt **Q** auf dem Canvas; drücken Sie erneut **Q**, um zurückzukehren. Das Lesezeichen wird nicht im Projekt gespeichert: Es besteht, solange das Projekt in Ihrem Browser geöffnet ist, und wird beim Neuladen zurückgesetzt.
+  * **Remove from group** – für einen Layer in einer Gruppe: verschiebt ihn heraus, direkt über die Gruppe. Bei mehreren ausgewählten Layern erscheint es, wenn alle in derselben Gruppe liegen, und verschiebt sie gemeinsam in ihrer aktuellen Reihenfolge. Die geleerte Gruppe bleibt bestehen.
+  * **Delete layer**.
+* **Raster-Layer:**
+  * **Transform** (**Shift+T**) – zeigt sofort die Transformationsgriffe. Es funktioniert bei jedem aktivierten Layer mit Inhalt: Raster- und Control-Layer, Inpaint Masks und Regional Guidance.
+  * **Flip** – **Flip horizontal** oder **Flip vertical** spiegelt den Layer an Ort und Stelle über seine Mitte, in einem rückgängig zu machenden Schritt. Es funktioniert bei Raster-, Control- und Vektor-Layern, Inpaint Masks und Regional Guidance.
+  * **Add adjustment** – Brightness/Contrast, Exposure, Levels, Curves, Saturation, Hue, Invert, Texture, Clarity, Dehaze oder Noise. Anpassungen sind nicht destruktiv und erscheinen als untergeordnete Zeilen. Texture, Clarity und Dehaze verändern Details und Kontrast; Noise fügt Filmkorn hinzu.
+  * **Add regenerate region** – generiert dort neu, wo der Layer Inhalt hat, als lebende Inpaint Mask: Alles auf dem Layer markiert den neu zu generierenden Bereich, und er folgt dem Layer, während Sie ihn weiter bearbeiten. Das Menü fasst das unter dem Eintrag als „Inpaint where this layer has content.“ zusammen.
+  * **Filter**, **Select object** und **Run workflow** – verarbeiten den Layer; siehe den [Canvas-Leitfaden](/users-guide/canvas/canvas-guide/#filters-and-object-selection).
+  * **Use as control layer** – kopiert die Pixel des Layers in einen neuen Control-Layer, dessen Properties dann nach seinem **Type** fragen.
+  * **Boolean operations** – kombinieren den Layer mit dem darunterliegenden: Schnittmenge, Ausschneiden, Wegschneiden oder Ausschließen.
+  * **Convert to** – macht ihn zu einem Control-Layer, einer Inpaint Mask oder einem Regional-Guidance-Layer. Text-, Shape- und Gradient-Layer lassen sich außerdem in einfache Pixel rastern. Control-Layer haben keine Anpassungen. Wenn Sie einen Layer mit Anpassungen in einen Control-Layer umwandeln oder als solchen verwenden, werden die Anpassungen daher zusammen mit Skalierung und Drehung des Layers in seine Pixel eingerechnet; Rückgängig stellt den Raster-Layer mit seinen Anpassungen wieder her.
+* **Control-Layer:** **Transform**, **Select object**, **Run workflow**, **Enable transparent preview**, **Convert to raster layer** und **Hide on canvas**, wie das Auge der Zeile. Die Karte eines Control-Layers stammt aus seiner Zeile **Detection** in Properties, daher hat er kein **Filter**.
+* **Inpaint Masks:** **Transform**, **Add noise**, **Add denoise limit**, **Extract masked area** (kopiert den maskierten Teil des Bildes in einen neuen Layer) und **Hide on canvas**.
+* **Regional Guidance:** **Transform**, **Enable auto-negative**, **Add reference image** und **Hide on canvas**.
+
+Wenn mehrere Layer ausgewählt sind, bietet das Menü außerdem **Merge selected layers**. Wenn nur Inpaint Masks ausgewählt sind, bietet es stattdessen **Merge masks**: Die Masken werden zu einer neuen Inpaint Mask zusammengefasst, benannt nach der obersten, ergänzt um „merged“. Sie deckt alles ab, was eine der Masken abgedeckt hat, mit voller Stärke unabhängig von der Deckkraft jeder Maske, und übernimmt Füllfarbe und -stil der obersten Maske. Die neue Maske wird dort platziert, wo die oberste war, auch wenn die Masken in verschiedenen Gruppen liegen, und ersetzt sie. Merge masks erfordert zwei oder mehr aktivierte, nicht gesperrte Inpaint Masks mit Inhalt, deren Einstellungen für Rauschen und Denoise-Grenze übereinstimmen, da die neue Maske eine einzige Einstellung auf ihren gesamten Bereich anwendet. Ist der Eintrag nicht verfügbar, zeigt das Hervorheben den Grund an. Ein einziges Rückgängig holt die ursprünglichen Masken zurück.
+
+## Eigenschaften
+
+Eine Überschrift oben im Tab **Properties** nennt, was bearbeitet wird: **Layer:** oder **Group:**, gefolgt vom Namen des ausgewählten Layers oder der ausgewählten Gruppe, **Operation:**, gefolgt vom Namen des Vorgangs, während ein Filter- oder Select-Object-Vorgang läuft, oder *No layer selected*. Sie bleibt beim Scrollen sichtbar, sodass Sie immer erkennen, zu welchem Layer die Einstellungen darunter gehören.
+
+Unter der Überschrift zeigt der Tab bis zu drei Abschnitte in dieser Reihenfolge:
+
+1. Die Einstellungen des laufenden Vorgangs – während ein **Filter**- oder **Select Object**-Vorgang läuft. Wenn Sie einen davon aus dem Menü eines Layers starten, öffnet sich das Layers-Panel auf diesem Tab. Die Kopfzeile des Abschnitts zeigt, was der Vorgang gerade tut, und wenn Sie mit der Maus über den Namen des Vorgangs fahren, sehen Sie den Layer, auf dem er läuft. Seine Schaltflächen folgen auf seine Einstellungen, und ein Fehler erscheint darunter.
+2. **Tool** – die Optionen des aktiven Canvas-Werkzeugs; siehe den [Canvas-Leitfaden](/users-guide/canvas/canvas-guide/#tool-options).
+3. **Layer** – die Einstellungen des ausgewählten Layers.
+
+:::tip[Scrollen Sie nach unten zu den Einstellungen des Layers]
+Der Abschnitt **Layer** folgt auf die Werkzeugoptionen und beginnt daher auf den meisten Bildschirmen unterhalb des sichtbaren Teils des Bereichs. Klicken Sie mit der rechten Maustaste auf den Layer und wählen Sie **Layer properties**, um dorthin zu springen, scrollen Sie im Properties-Bereich nach unten, oder ziehen Sie die Trennlinie über dem Bereich nach oben, um ihn höher zu machen.
+:::
+
+Der Abschnitt Layer ist abgeblendet, solange Filter oder Select Object läuft.
+
+### Raster-Layer
+
+* **Lock transparency** – malt nur dort, wo der Layer bereits Pixel hat, und lässt transparente Bereiche transparent, wie „Lock transparent pixels“ in Photoshop. Verwenden Sie es, um eine Form umzufärben, ohne dass Farbe danebengeht, oder um ein Motiv, das auf einen transparenten Layer gemalt wurde, zu verfeinern, ohne seinen Umriss zu vergrößern. Pinsel, Formen und Stifteingabe respektieren die Sperre, und der Eraser und ein Shape-Ausschnitt können keine Pixel entfernen, solange sie aktiv ist.
+* **Shape appearance** – bei ausgewähltem Shape-Layer erscheinen seine **Fill**, **Stroke** und Konturbreite (**Width**) unter **Appearance**, unabhängig davon, welches Canvas-Werkzeug aktiv ist. Jede Geste ist ein rückgängig zu machender Schritt und ändert nur die ausgewählte Form. Die eigene Gruppe **Appearance** des Shape-Werkzeugs legt die Standardwerte für neue Formen separat fest.
+* **Filter** – startet den Filter-Vorgang.
+
+Brush und Eraser malen direkt auf einen ausgewählten Bild-Layer, etwa ein übernommenes Ergebnis oder ein hinzugefügtes Bild, statt einen neuen Layer hinzuzufügen. Der erste Strich macht ihn zu einem Mal-Layer, wobei Position, Skalierung und Anpassungen auf seine Pixel angewendet werden; ein einziges Rückgängig stellt den ursprünglichen Bild-Layer wieder her.
+
+Untergeordnete Zeilen für Anpassungen haben jeweils eigene Einstellungen, etwa **Brightness** und **Contrast**, **Exposure**, **Levels** und **Curves** mit einer Kanalauswahl, **Saturation** und **Hue**. Ein Regenerierungsbereich hat eine **Fill color** und einen **Fill style**.
+
+**Noise** fügt Filmkorn mit diesen Einstellungen hinzu:
+
+* **Distribution** – **Gaussian** für natürliches, filmähnliches Korn oder **Uniform** für eine gleichmäßige Verteilung. Beide haben bei gleicher Menge dieselbe Stärke; größere Korngrößen sehen in beiden Fällen gaußförmig aus.
+* **Grain** – **Mono** ändert nur die Helligkeit; **Color** variiert jeden Farbkanal einzeln; **Chroma** variiert nur Farbton und Farbigkeit und lässt die Helligkeit unverändert, wie das Farbrauschen eines Digitalsensors.
+* **Tonal response** – **Midtones** (der Standard) erzeugt volles Korn in den Mitteltönen und lässt es zu reinem Schwarz und Weiß hin auslaufen, wie es Film tut; **Even** erzeugt in jedem Tonwert dasselbe Korn.
+* **Size** – wie groß jedes Korn ist, von 1 px (jedes Pixel variiert für sich, der Standard) bis 8 px. Größeres Korn ist weicher und klumpiger, behält aber dieselbe Stärke.
+* **Amount** – die Stärke des Korns. 2–5 % ergeben dezentes Korn, etwa 10 % (der Standard) deutlich sichtbares Korn und hohe Werte sehr starkes Rauschen.
+* **New pattern** (Würfel-Schaltfläche) – wählt ein anderes zufälliges Kornmuster.
+
+Wissenswertes zu Noise:
+
+* **Das Muster bleibt bestehen.** Jede Noise-Anpassung behält ihr Kornmuster, bis Sie ein neues wählen, auch nach dem Neuladen des Projekts. Beim Duplizieren einer Noise-Anpassung erhält die Kopie ein neues Muster.
+* **Das Korn, das Sie sehen, ist das Korn, das Sie bekommen.** Generieren, Exportieren, Zusammenführen und Speichern als PSD verwenden alle dasselbe Muster und dieselbe Stärke. Eine Ausnahme: PSD kennt keine Gruppenanpassungen, daher wird das Noise einer Gruppe auf jede ihrer Layer einzeln eingerechnet, und wo sich halbtransparente Layer der Gruppe überlappen, kann die PSD leicht anders aussehen.
+* **Das Korn folgt seinem Layer.** Es wird mit dem Layer verschoben, skaliert und gedreht; bei einer Gruppe bleibt es dagegen fest am Canvas. Während Sie eine Auswahl ziehen, behalten die gezogenen Pixel ihr Korn; nach dem Ablegen übernehmen sie das Korn des Layers an ihrer neuen Position.
+* **Einrechnen.** Das Rastern eines Text-, Shape- oder Gradient-Layers, dessen Noise-Anpassung aktiviert ist, rechnet seinen gesamten Anpassungsstapel in die Pixel ein und entfernt ihn, sodass das Korn bleibt, wo es war. **Merge down** rechnet die Anpassungen jedes Layers auf dieselbe Weise ein.
+* **Ältere Versionen von Invoke.** Sobald ein Projekt eine Noise-Anpassung hatte, benötigt es eine Version von Invoke mit Noise-Anpassungen, auch nachdem Sie die Anpassung entfernt haben; ältere Versionen weigern sich, es zu öffnen.
+
+**Texture**, **Clarity** und **Dehaze** wirken auf Details und Kontrast über einen Bereich statt Pixel für Pixel. Sie entsprechen den [Workflow-Nodes Clarity, Texture und Contrast Dehaze](/users-guide/workflows/image-adjustments/):
+
+* **Texture** – feine Details wie Haut, Stoff oder Laub. Positive Werte heben sie hervor; negative Werte glätten sie.
+* **Clarity** – Mittelton-Kontrast in größeren Formen. Positive Werte geben mehr Biss; negative Werte machen das Bild weicher.
+* **Dehaze** – großflächiger Kontrast und Farbintensität. Positive Werte erhöhen beides, was ein flaues, ausgewaschenes Bild aufwerten kann; negative Werte verringern beides. Es ist eine ästhetische Annäherung, keine physikalische Dunstentfernung: Es schätzt keinen echten Dunst ab und stellt keine verlorenen Details wieder her, und starke Einstellungen können Tonwerte oder Farben beschneiden.
+
+Ihre Einstellungen:
+
+* **Amount** – von −200 bis 200. Der Standardwert 0 ändert nichts. Doppelklicken Sie auf das Feld oder drücken Sie darin **Backspace**, um es zurückzusetzen.
+* **Size** (nur Texture und Clarity) – wie groß die Details sind, auf die die Anpassung wirkt: 1 bis 100 px für Texture (standardmäßig 8) und 4 bis 1000 px für Clarity (standardmäßig 40). Gemessen wird in den eigenen Pixeln des Layers, bevor er skaliert wird, sodass eine Größenänderung des Layers nicht ändert, welche Details betroffen sind. Bei einer Gruppe wird in Canvas-Pixeln gemessen.
+
+Wissenswertes zu Texture, Clarity und Dehaze:
+
+* **Sie werden im Hintergrund berechnet.** Jede davon betrachtet den gesamten Layer, daher berechnet der Canvas sie im Hintergrund und bleibt reaktionsfähig. In der Zwischenzeit zeigt der Canvas das vorherige Ergebnis oder, nachdem Sie auf dem Layer gemalt haben, den Layer ohne sie. Ein kleiner Ladekreis erscheint in der Zeile des Layers, wenn die Berechnung länger als einen Moment dauert.
+* **Größengrenze.** Sie können nicht auf Inhalten laufen, die größer als 4096 × 4096 px sind (16,8 Megapixel, gemessen über den Bereich, den der sichtbare Inhalt des Layers umfasst, in den eigenen Pixeln des Layers vor jeder Skalierung; bei einer Gruppe in Dokumentauflösung). Dann erscheint ein Warnsymbol in der Zeile des Layers oder der Gruppe, der Canvas lässt sie weg, und alles, was die Pixel des Layers mit ihnen verwendet – Generieren, Exportieren, Zusammenführen, Rastern, Filtern, Umwandeln in oder Verwenden als Control-Layer, Zuschneiden auf den Rahmen (ein Layer oder alle Layer, wenn dieser über den Rahmen hinausreicht), Speichern als PSD, Malen auf einen Bild-Layer –, wird mit einer Meldung abgelehnt, die den Layer oder die Gruppe nennt. Deaktivieren oder entfernen Sie ihn oder sie, oder schneiden Sie den Inhalt zu. Dieselbe Warnung erscheint, wenn nicht genug Canvas-Speicher vorhanden ist oder die Berechnung fehlschlägt; fahren Sie mit der Maus darüber, um zu erfahren, was zu tun ist, oder wählen Sie die Anpassung aus, um die Meldung in Properties zu lesen.
+* **Was Sie sehen, ist, was Sie bekommen.** Generieren, Exportieren, Zusammenführen, Rastern und Speichern als PSD verwenden dasselbe Ergebnis wie der Canvas und berechnen es zuerst, falls der Canvas noch daran arbeitet. Eine Ausnahme: PSD kennt keine Gruppenanpassungen, daher werden Texture, Clarity und Dehaze einer Gruppe auf jede ihrer Layer einzeln angewendet, und die PSD kann anders aussehen als der Canvas.
+* **Während Sie eine Auswahl ziehen**, werden die gezogenen Pixel ohne sie angezeigt; nach dem Ablegen wird der Layer erneut mit ihnen berechnet.
+* **Miniaturansichten** von Layern, die der Canvas noch nicht angezeigt hat, können sie weglassen.
+* **Einrechnen.** Das Rastern eines Text-, Shape- oder Gradient-Layers, bei dem eine davon aktiviert ist, rechnet seinen gesamten Anpassungsstapel in die Pixel ein und entfernt ihn. **Merge down** rechnet die Anpassungen jedes Layers auf dieselbe Weise ein.
+* **Ältere Versionen von Invoke.** Wie bei Noise weigern sich ältere Versionen von Invoke, ein Projekt zu öffnen, das einmal eine dieser Anpassungen hatte, auch nachdem Sie die Anpassung entfernt haben.
+
+### Control-Layer
+
+Der Abschnitt Layer eines Control-Layers hat immer dieselben Zeilen in dieser Reihenfolge: **Image**, **Type**, **Detection** und **Model**, dann **Weight**, **Steps** und **Priority**. Die Zeilen bleiben an ihrem Platz; nur ihre Werte ändern sich.
+
+* **Image** – das Bild, aus dem die Vorlage stammt. Bei einem leeren Layer hat die Zeile drei Schaltflächen: **Upload** lädt ein Bild von Ihrem Computer hoch, **Frame** verwendet, was innerhalb des Generierungsrahmens sichtbar ist, und mit **Draw** zeichnen Sie das Kontrollbild selbst auf dem Layer. Sie können auch eine Bilddatei von Ihrem Computer auf den Canvas ziehen und auf **Add as control layer** ablegen: Sie wird in die Galerie hochgeladen und füllt den ausgewählten Layer, solange dieser noch leer ist. Sobald der Layer ein Bild hat, zeigt die Zeile dessen Miniaturansicht und eine Beschriftung, etwa den Dateinamen, und **Replace** bietet dieselben drei Möglichkeiten. Der Layer bewahrt dieses Originalbild neben der erkannten Karte auf, sodass die Erkennung erneut darauf laufen kann.
+* **Type** – was der Layer steuert: **Pose**, **Depth**, **Edges**, **Soft edges**, **Line art**, **Sketch**, **Color** oder **Tile**. Im Menü zeigt jeder Typ, wie viele installierte Modelle dafür gemacht sind, *via Union*, wenn nur ein Union-Modell ihn abdeckt, oder *Not installed*. Ein Wechsel des Typs setzt **Model** auf automatisch zurück und führt bei einem Layer mit Bild den Standarddetektor des neuen Typs aus, sofern der aktuelle Detektor nicht auch zum neuen Typ gehört.
+* **Detection** – der Detektor, der das Bild in die Karte des Typs umwandelt, zum Beispiel Depth Anything oder eine Normal Map für Depth, Canny oder MLSD für Edges und DW Openpose oder Mediapipe Face für Pose. Die Option **None**, etwa *None: image is already a depth map*, verwendet das Bild unverändert. Solange der Layer kein Bild hat, zeigt die Zeile *Chosen when an image is added*, und ihre Detektoren lassen sich nicht auswählen; das erste Bild erhält den Standarddetektor des Typs. **Sketch** und ein selbst gezeichnetes Bild verwenden **None**; ein gezeichnetes Bild zählt, sobald es einen Strich hat. **Tile** hat keinen Detektor und verwendet das Bild direkt.
+  * Die Schaltfläche **Detector settings** daneben öffnet die Optionen des Detektors. Eine Änderung des Detektors oder seiner Einstellungen führt die Erkennung im Hintergrund erneut aus. Ein Ladekreis erscheint, während sie wartet, mit *Waiting to run* und dem Namen des Detektors, und während sie läuft, mit *Running* und dem Namen des Detektors.
+  * Schlägt die Erkennung fehl, erscheint eine Schaltfläche **Run again**; fahren Sie mit der Maus darüber, um den Grund zu sehen. Ist die Karte veraltet, erscheint eine Schaltfläche **Detect again**.
+* **Model** – wird für Sie ausgewählt, in dieser Reihenfolge: das Modell, das Sie für diesen Layer gewählt haben; das Modell, das Sie zuletzt für diesen Typ bei derselben Hauptmodellfamilie gewählt haben; das einzige installierte Modell, das für den Typ gemacht ist; ein Union-Modell, das den Typ abdeckt. Passen mehrere Modelle gleich gut, fordert die Zeile Sie auf, eines auszuwählen. Die Zeile unter der Zeile nennt den zutreffenden Fall, zum Beispiel *ControlNet · your only depth model*. Das Menü gruppiert die Modelle unter **Made for** dem Typ, **Union** und **Purpose not set**; ein Layer ohne Typ listet unter **Installed models** jedes installierte Control-Modell der Modellfamilie auf. Wenn Sie ein Modell wählen, das für den Typ gemacht ist, oder ein Union-Modell, das ihn abdeckt, wird es für jeden Layer dieses Typs und dieser Modellfamilie in jedem Projekt gemerkt; ein Modell unter **Purpose not set** oder eines, das für einen anderen Typ gemacht ist, wird nur für diesen Layer verwendet. **Reset** verwirft die eigene Auswahl dieses Layers, sodass das gemerkte Modell, falls vorhanden, oder die automatische Auswahl übernimmt; wenn das gemerkte Modell gerade verwendet wird, vergisst Reset es, und der Layer kehrt zur automatischen Auswahl zurück. Passt kein Modell, sagt die Zeile das. Bei Anima enthält die Liste die ControlNet-LLLite-Control-Adapter, nicht aber den Inpainting-Adapter, der stattdessen als **Inpaint Adapter** im Abschnitt Components des Generate-Panels gewählt wird, und jedes LLLite-Modell kann pro Generierung nur einen Control-Layer steuern.
+* **Weight** – wie stark der Vorlage gefolgt wird. Der Schieberegler reicht von 0 bis 2; bei ControlNet, T2I Adapter und Control LoRA akzeptiert das Zahlenfeld auch Werte bis −1. Der Standard für ControlNet ist 0.75.
+* **Steps** – der Teil der Generierung, vom Anfang bis zum Ende, in dem die Vorlage gilt.
+* **Priority** – **Prompt**, **Balanced** oder **Control**: ob sich die Generierung eher am Prompt oder an der Vorlage orientiert. Gilt nur für ControlNet-Modelle von SD 1.5 und SDXL. Ein Layer, der mit dem früheren Modus **Unbalanced** gespeichert wurde, zeigt ihn als vierte, ausgewählte Option, bis Sie eine andere wählen; neue Layer bieten ihn nicht an.
+
+Die Zeile des Layers in der Liste lautet *Type · Detector · weight*, zum Beispiel *Depth · Depth Anything · 0.75*, oder *No image* bzw. *Choose a type*, solange der Layer unvollständig ist. Ein Ladekreis erscheint in der Zeile, während sein Detektor wartet oder läuft, und ein Warnsymbol, wenn der Layer Aufmerksamkeit erfordert; fahren Sie mit der Maus über das Symbol, um den Grund zu sehen.
+
+Sobald eine Karte erkannt wurde, zeigt ein Umschalter über dem Canvas den Layer als sein **Original**-Bild, als die erkannte **Map** oder als **Overlay** der beiden. Er ändert nur die Ansicht. **Enable transparent preview** im Layer-Menü zeigt den Layer halbtransparent über dem Bild.
+
+Ein Control-Layer ohne Bild oder ohne Typ und ohne Modell zeigt nur eine Warnung: Invoke bleibt verfügbar, und der Layer trägt nichts bei. Ein Layer mit Bild blockiert Invoke, wenn für ihn kein Modell gewählt werden kann oder seine Karte veraltet ist. **Invoke** zeigt dann die Anzahl der Probleme; klicken Sie darauf, um sie aufzulisten, und wählen Sie **Show layer**, um den Layer auszuwählen, der Aufmerksamkeit erfordert.
+
+Ein Control-Layer, der in einer früheren Version von Invoke erstellt wurde, behält sein Modell und funktioniert ohne Typ; seine Zeile zeigt seinen Adapter und seine Gewichtung. Wenn Sie für ihn einen **Type** wählen, wird sein Modell auf automatisch zurückgesetzt, und der Standarddetektor des Typs kann auf seinen Pixeln laufen.
+
+### Inpaint Mask
+
+Ein neuer Canvas beginnt mit einer korallenroten Inpaint Mask (`#e07575`). Die erste Maske, die Sie in der Sitzung hinzufügen, beginnt mit Grün (`#83d683`). Hinzugefügte Masken durchlaufen zehn Farben. Der Durchlauf überspringt Farben, die dieser Maskentyp auf dem aktuellen Canvas bereits verwendet, solange noch unbenutzte Farben übrig sind. Regional Guidance verwendet dieselbe Palette in einem separaten Durchlauf, der ebenfalls mit Grün beginnt. Sie können die Füllfarbe jedes Layers in Properties ändern.
+
+* **Fill color** und **Fill style** (Solid, Grid, Crosshatch, Diagonal Left, Diagonal Right, Horizontal oder Vertical) – wie die Maske auf dem Bildschirm gezeichnet wird. Die Linien behalten ihren Abstand, wenn Sie den Canvas zoomen.
+* **Invert mask** – vertauscht maskierte und nicht maskierte Bereiche.
+
+Ihre untergeordneten Zeilen, die Sie über das Layer-Menü hinzufügen, legen **Noise** fest (Rauschen, das vor dem Generieren innerhalb der Maske hinzugefügt wird, standardmäßig 25 %) und **Denoise limit** (wie stark sich der maskierte Bereich höchstens ändern darf, standardmäßig 80 %).
+
+### Regional Guidance
+
+* **Positive prompt** und **Negative prompt** – die Prompts für diese Region. Jeder wird gespeichert, wenn Sie aus dem Feld wegklicken. Eine Region beginnt ohne negativen Prompt: Klicken Sie auf **+ Negative prompt…**, um einen hinzuzufügen, und auf **Remove negative prompt** (das **X** neben seiner Beschriftung), um ihn samt Text aus der Region zu entfernen. Wenn das ausgewählte Modell keine regionalen negativen Prompts verwendet, werden der negative Prompt und seine Schaltfläche ausgeblendet, und sein Text bleibt für andere Modelle erhalten.
+* **Auto-Negative** – verwendet den positiven Prompt der Region zusätzlich als negativen Prompt außerhalb der Region.
+* **Fill color**, **Fill style** und **Invert mask**, wie bei Inpaint Masks.
+
+Unterstützt das ausgewählte Modell keine Regional Guidance, meldet eine Nachricht, dass der Layer bei der Generierung übersprungen wird.
+
+### Regionales Referenzbild
+
+Das Referenzbild eines Regional-Guidance-Layers ist eine untergeordnete Zeile. Wählen Sie sie aus, um Folgendes festzulegen:
+
+* Das Bild: **Choose image** aus der Galerie, ein darauf abgelegtes Galeriebild oder **Upload** einer Datei.
+* **Model** – ein IP-Adapter- (SD 1.5, SDXL) oder FLUX-Redux-Modell (FLUX.1).
+* Bei IP-Adapter **Method** (Full, Style, Composition, Style (strong) oder Style (precise)) und **Weight**. Bei FLUX Redux **Image influence**.
+
+## Transform und Overview
+
+Der Tab **Transform** legt **Position**, **Size** und **Rotation** des ausgewählten Layers als Zahlen fest, wie es die Optionen des Transform-Werkzeugs tun: Der Bezugspunkt neben **Position** legt fest, welchen Punkt des Layers die Zahlen platzieren und festhalten, und die Seitenverhältnis-Sperre neben **Size** behält die Proportionen bei. **W** und **H** akzeptieren außerdem `50%`, `*2` oder `/4` der aktuellen Größe. Die Spiegeln-Schaltflächen neben **Rotation** spiegeln den Layer an Ort und Stelle über seine Mitte. Jede Änderung ist ein eigener rückgängig zu machender Schritt.
+
+Der Tab **Overview** zeigt eine Miniaturansicht des gesamten Canvas mit umrandetem sichtbarem Bereich. Klicken Sie darauf, um die Ansicht zu verschieben.
+
+## Tastenkürzel
+
+In der Layer-Liste:
+
+| Tastenkürzel | Aktion |
+|---|---|
+| **↑** / **↓**, **Home** / **End** | Zwischen Layern wechseln |
+| **→** / **←** | Aufklappen / einklappen oder zur übergeordneten Gruppe wechseln |
+| **Enter** oder **Space** | Auswählen |
+| **F2** | Umbenennen |
+| **Delete** / **Backspace** | Den Layer löschen |
+| **Ctrl+C** | Den Layer in die Zwischenablage kopieren |
+| **Alt+↑** / **Alt+↓** | Den Layer nach oben / unten verschieben |
+| **Alt+→** / **Alt+←** | In die darüberliegende Gruppe / aus ihrer Gruppe heraus verschieben |
+| **Shift+F10** | Das Layer-Menü öffnen |
+| **Ctrl+Z** / **Ctrl+Shift+Z** | Rückgängig / Wiederholen |
+
+Verwenden Sie unter macOS **Cmd** anstelle von **Ctrl**. Weitere Layer-Tastenkürzel, etwa zum Duplizieren, Zusammenführen und Anordnen, funktionieren, während der Canvas den Fokus hat; siehe den [Canvas-Leitfaden](/users-guide/canvas/canvas-guide/#keyboard-shortcuts).
