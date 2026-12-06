@@ -6,7 +6,9 @@ import {
   subscribeGalleryImageMissing,
   subscribeGalleryImageRecovery,
 } from '@features/gallery/data/imageRecovery';
-import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
+import { ImageOffIcon } from 'lucide-react';
+import { createElement, useCallback, useMemo, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { useTranslation } from 'react-i18next';
 
 interface ImageRecoveryState {
   /** The recovery revision current when the image failed; null once a later one reloaded it. */
@@ -47,4 +49,47 @@ export const useGalleryImageRecovery = (url: string): { isMissing: boolean; onEr
   }, [revision, url]);
 
   return { isMissing, onError, src };
+};
+
+const MISSING_STAND_IN_STYLE = {
+  alignItems: 'center',
+  background: 'var(--chakra-colors-bg-muted)',
+  color: 'var(--chakra-colors-fg-muted)',
+  display: 'flex',
+  height: '100%',
+  justifyContent: 'center',
+  width: '100%',
+} as const;
+
+/**
+ * A compact, non-interactive thumbnail for surfaces outside the grid (filmstrip, deletion dialog, recent outputs). It
+ * reports failures to the shared recovery probe and shows an icon in place of an image whose file the server says is
+ * gone. An empty `alt` marks the thumbnail decorative; its stand-in is then hidden from assistive technology too.
+ * Kept in this module, without JSX, so the Launchpad and the editor load no module they did not already load.
+ */
+export const GalleryThumbnailImage = ({
+  alt,
+  loading,
+  style,
+  url,
+}: {
+  alt: string;
+  loading?: 'eager' | 'lazy';
+  style?: CSSProperties;
+  url: string;
+}) => {
+  const { t } = useTranslation();
+  const { isMissing, onError, src } = useGalleryImageRecovery(url);
+
+  if (isMissing) {
+    return createElement(
+      'div',
+      alt === ''
+        ? { 'aria-hidden': true, style: MISSING_STAND_IN_STYLE }
+        : { 'aria-label': t('widgets.gallery.missingFile.title'), role: 'img', style: MISSING_STAND_IN_STYLE },
+      createElement(ImageOffIcon, { 'aria-hidden': true, size: 16 })
+    );
+  }
+
+  return createElement('img', { alt, draggable: false, loading, onError, src, style });
 };

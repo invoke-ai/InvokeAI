@@ -8,7 +8,6 @@ import {
   createMockBackendFixture,
   getFixtureProjectWorkflowDocument,
   getMockBackendFixtureCounts,
-  MOCK_BACKEND_MISSING_FILE_IMAGE_NAME,
   MOCK_BACKEND_PROFILE_COUNTS,
   MOCK_BACKEND_PROFILE_NAMES,
   MOCK_BACKEND_REPRESENTATIVE_VIDEO_NAME,
@@ -29,18 +28,33 @@ test('empty and representative fixtures have exact, distinct workloads', () => {
   assert.notDeepEqual(createMockBackendFixture('empty'), createMockBackendFixture('representative'));
 });
 
-test('the missing-file fixture image keeps its record but answers 410 for its files, and nothing else does', async () => {
+test('missingImageFiles makes an image answer 410 for its files while its record stays listed, until reset', async () => {
   const backend = await startMockBackend(0, { profile: 'representative' });
 
   try {
+    const name = 'fixture-image-0010.png';
     const status = async (path) => (await fetch(`${backend.origin}${path}`)).status;
-    const name = MOCK_BACKEND_MISSING_FILE_IMAGE_NAME;
+    const setMissing = (missingImageFiles) =>
+      fetch(`${backend.origin}/__faults`, {
+        body: JSON.stringify({ missingImageFiles }),
+        headers: { 'content-type': 'application/json' },
+        method: 'POST',
+      });
 
+    assert.equal(await status(`/api/v1/images/i/${name}/full`), 200);
+    assert.equal(await status(`/api/v1/images/i/${name}/thumbnail`), 200);
+
+    assert.equal((await setMissing([name])).status, 200);
     assert.equal(await status(`/api/v1/images/i/${name}`), 200);
     assert.equal(await status(`/api/v1/images/i/${name}/full`), 410);
     assert.equal(await status(`/api/v1/images/i/${name}/thumbnail`), 410);
     assert.equal(await status('/api/v1/images/i/fixture-image-0001.png/full'), 200);
-    assert.equal(await status('/api/v1/images/i/unknown.png/full'), 404);
+
+    assert.equal((await setMissing(['unknown.png'])).status, 400);
+    assert.equal(await status(`/api/v1/images/i/${name}/full`), 410);
+
+    await fetch(`${backend.origin}/__reset`, { method: 'POST' });
+    assert.equal(await status(`/api/v1/images/i/${name}/full`), 200);
   } finally {
     await backend.close();
   }

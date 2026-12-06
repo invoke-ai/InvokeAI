@@ -1,7 +1,7 @@
 import type { GalleryItem, GalleryItemKey, GalleryItemRef } from '@features/gallery/core/items';
 import type { GalleryThumbnailFit } from '@features/gallery/core/settings';
 
-import { Badge, chakra } from '@chakra-ui/react';
+import { Badge, Center, chakra, HStack, Text } from '@chakra-ui/react';
 import { useDraggable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
 import { formatGalleryVideoDuration, toGalleryItemKey, toGalleryItemRef } from '@features/gallery/core/items';
@@ -11,7 +11,7 @@ import {
   subscribeGalleryThumbnailRevision,
 } from '@features/gallery/queries';
 import { IconButton } from '@platform/ui/Button';
-import { StarIcon } from 'lucide-react';
+import { ImageOffIcon, StarIcon, Trash2Icon, WrenchIcon } from 'lucide-react';
 import {
   useCallback,
   useLayoutEffect,
@@ -26,7 +26,6 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { getGalleryItemDragData, getGalleryItemDragId } from './galleryDnd';
-import { GalleryMissingTileActions, GalleryMissingTileVisual } from './GalleryMissingFile';
 import {
   GALLERY_TILE_MEDIA_SELECTOR,
   GalleryTileFrame,
@@ -72,6 +71,93 @@ const THUMBNAIL_BUTTON_STYLE = {
   position: 'absolute',
   width: '100%',
 } as const;
+
+interface MissingFileActions {
+  /** Null unless the caller administers the gallery's files. */
+  onOpenMaintenance: (() => void) | null;
+  onRemove: (() => void) | null;
+}
+
+/** What replaces a tile's image when its file is gone. The tile's own button wraps it, so it holds no controls. */
+const GalleryMissingTileVisual = () => {
+  const { t } = useTranslation();
+
+  return (
+    <Center
+      bg="bg.subtle"
+      color="fg.muted"
+      flexDirection="column"
+      gap="1"
+      h="full"
+      inset="0"
+      position="absolute"
+      px="1"
+      w="full"
+    >
+      <ImageOffIcon aria-hidden="true" />
+      <Text fontSize="xs" lineClamp={2} textAlign="center">
+        {t('widgets.gallery.missingFile.title')}
+      </Text>
+    </Center>
+  );
+};
+
+/** Beside a missing tile's button, as the star toggle is: pointer-only, the item menu has the keyboard path. */
+const GalleryMissingTileActions = ({ onOpenMaintenance, onRemove }: MissingFileActions) => {
+  const { t } = useTranslation();
+  const handleRemove = useCallback(
+    (event: MouseEvent) => {
+      event.stopPropagation();
+      onRemove?.();
+    },
+    [onRemove]
+  );
+  const handleOpenMaintenance = useCallback(
+    (event: MouseEvent) => {
+      event.stopPropagation();
+      onOpenMaintenance?.();
+    },
+    [onOpenMaintenance]
+  );
+
+  if (!onRemove && !onOpenMaintenance) {
+    return null;
+  }
+
+  return (
+    <HStack bottom="1" gap="1" insetInlineEnd="1" position="absolute" zIndex="1">
+      {onOpenMaintenance ? (
+        <IconButton
+          aria-label={t('widgets.gallery.missingFile.maintenance')}
+          size="xs"
+          tabIndex={-1}
+          tooltip={t('widgets.gallery.missingFile.maintenance')}
+          variant="solid"
+          onAuxClick={stopPropagation}
+          onClick={handleOpenMaintenance}
+          onDoubleClick={stopPropagation}
+        >
+          <WrenchIcon />
+        </IconButton>
+      ) : null}
+      {onRemove ? (
+        <IconButton
+          aria-label={t('widgets.gallery.missingFile.remove')}
+          colorPalette="red"
+          size="xs"
+          tabIndex={-1}
+          tooltip={t('widgets.gallery.missingFile.remove')}
+          variant="solid"
+          onAuxClick={stopPropagation}
+          onClick={handleRemove}
+          onDoubleClick={stopPropagation}
+        >
+          <Trash2Icon />
+        </IconButton>
+      ) : null}
+    </HStack>
+  );
+};
 
 const GalleryThumbnail = ({
   alwaysShowDimensions,

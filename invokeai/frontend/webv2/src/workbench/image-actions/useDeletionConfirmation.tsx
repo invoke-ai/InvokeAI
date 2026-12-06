@@ -4,8 +4,8 @@ import type { ReactNode } from 'react';
 
 import { Box, Checkbox, Flex, Stack, Text } from '@chakra-ui/react';
 import { formatGalleryMediaCounts, toGalleryItemKey } from '@features/gallery/contracts';
-import { GalleryMediaUsagePanel } from '@features/gallery/react';
-import { galleryImageUrls, galleryVideoUrls, GalleryThumbnailImage } from '@features/gallery/utility';
+import { GalleryMediaUsagePanel, GalleryThumbnailImage } from '@features/gallery/react';
+import { galleryImageUrls, galleryVideoUrls } from '@features/gallery/utility';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
 import { Dialog } from '@platform/ui/Dialog';

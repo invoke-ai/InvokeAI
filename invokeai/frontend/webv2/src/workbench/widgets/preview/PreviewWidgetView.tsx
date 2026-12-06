@@ -32,7 +32,6 @@ import {
 } from '@features/gallery/contracts';
 import { galleryBoardsOptions, getGalleryListingBoardsQuery } from '@features/gallery/queries';
 import { useGalleryImageRecovery, useHostGalleryBoards } from '@features/gallery/react';
-import { GalleryMissingFileNotice } from '@features/gallery/utility';
 import { createGenerateFormValuesSelector } from '@features/generation/react';
 import { useCapabilities } from '@features/identity';
 import {
@@ -73,7 +72,18 @@ import {
   useWorkbenchQueries,
 } from '@workbench/WorkbenchContext';
 import { ImagesIcon, XIcon } from 'lucide-react';
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { PreviewLoupeControls } from './usePreviewLoupe';
@@ -777,6 +787,11 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
   );
 };
 
+// Shown only for an image whose file is gone, so its code loads then.
+const GalleryMissingFileNotice = lazy(() =>
+  import('@features/gallery/missingFile').then((module) => ({ default: module.GalleryMissingFileNotice }))
+);
+
 const SelectedImagePreview = ({
   item,
   onRemoveMissing,
@@ -953,7 +968,9 @@ const SelectedMediaPreview = ({
         alike; the frame inside fills it, so their rects coincide. */}
     <Flex ref={setStageElement} css={PREVIEW_NAV_STAGE_CSS} direction="column" flex="1" minH="0" position="relative">
       {missingFile ? (
-        <GalleryMissingFileNotice {...missingFile} />
+        <Suspense fallback={null}>
+          <GalleryMissingFileNotice {...missingFile} />
+        </Suspense>
       ) : (
         <PreviewFrame
           dragItem={dragItem}

@@ -25,8 +25,6 @@ export const MOCK_BACKEND_PROFILE_COUNTS = Object.freeze({
 
 export const MOCK_BACKEND_FIXED_EPOCH = '2026-01-15T12:00:00.000Z';
 export const MOCK_BACKEND_REPRESENTATIVE_VIDEO_NAME = 'fixture-video-001.mp4';
-/** Its record exists but the mock answers 410 for its file, as the server does when the file was deleted outside Invoke. */
-export const MOCK_BACKEND_MISSING_FILE_IMAGE_NAME = 'fixture-image-0010.png';
 
 const FIXED_EPOCH_MS = Date.parse(MOCK_BACKEND_FIXED_EPOCH);
 const range = (length, build) => Array.from({ length }, (_, index) => build(index));

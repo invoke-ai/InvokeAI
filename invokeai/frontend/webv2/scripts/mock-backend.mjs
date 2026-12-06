@@ -13,7 +13,6 @@ import {
   getFixtureProjectWorkflowDocument,
   getMockBackendFixtureCounts,
   MOCK_BACKEND_FIXED_EPOCH,
-  MOCK_BACKEND_MISSING_FILE_IMAGE_NAME,
   MODEL_SEED_SETS,
 } from './mock-backend-fixtures.mjs';
 import { fixturePng, mediaDimensions } from './mock-media.mjs';
@@ -74,7 +73,8 @@ const ARCHITECTURE_CAPABILITIES = JSON.parse(
 
 /**
  * POST /__faults overrides until POST /__reset: capabilities, `intermediatesCaller` (user/multiuser-admin enable auth),
- * `sharedBoards`, `imageMoves` (idle/needs-recovery/failed/instant) and calibration (mock-working-memory.mjs).
+ * `sharedBoards`, `imageMoves` (idle/needs-recovery/failed/instant), `missingImageFiles` (image names whose records stay
+ * listed while `/full` and `/thumbnail` answer 410; default none) and calibration (mock-working-memory.mjs).
  */
 const CAPABILITY_FAULTS = new Set(['ok', 'error', 'empty']);
 const INTERMEDIATES_CALLERS = new Set(['admin', 'user', 'multiuser-admin']);
@@ -88,6 +88,7 @@ const IMAGE_MOVE_TICKS = 2;
 const createFaults = () => ({
   capabilities: 'ok',
   imageMoves: 'idle',
+  missingImageFiles: [],
   intermediatesCaller: 'admin',
   workingMemory: 'ok',
 });
@@ -1431,6 +1432,16 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
             return json(400, {
               detail: `No main model to seed a stopped calibration on: ${String(body.stoppedCalibration)}`,
             });
+          }
+
+          if (body.missingImageFiles !== undefined) {
+            const names = body.missingImageFiles;
+
+            if (!Array.isArray(names) || names.some((name) => typeof name !== 'string' || !state.images.has(name))) {
+              return json(400, { detail: 'missingImageFiles must list existing image names' });
+            }
+
+            faults.missingImageFiles = [...names];
           }
 
           if (imageMoves !== undefined && imageMoves !== null) {
@@ -3149,7 +3160,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         const imageName = decodeURIComponent(imageAssetMatch[1]);
 
         const image = state.images.get(imageName);
-        if (image && imageName === MOCK_BACKEND_MISSING_FILE_IMAGE_NAME) {
+        if (image && faults.missingImageFiles.includes(imageName)) {
           return json(410, { detail: 'Image file missing' });
         }
         return image

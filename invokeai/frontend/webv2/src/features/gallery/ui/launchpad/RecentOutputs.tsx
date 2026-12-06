@@ -3,7 +3,7 @@ import type { GalleryImage } from '@features/gallery/core/types';
 import { Box, Flex, SimpleGrid, Skeleton, Text } from '@chakra-ui/react';
 import { ALL_READABLE_BOARDS_ID, listPaletteImages } from '@features/gallery/data/backend';
 import { getGalleryImageThumbnailUrl } from '@features/gallery/data/imageUrls';
-import { GalleryThumbnailImage } from '@features/gallery/ui/GalleryThumbnailImage';
+import { GalleryThumbnailImage } from '@features/gallery/ui/useGalleryImageRecovery';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { useState } from 'react';
