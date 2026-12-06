@@ -11,19 +11,12 @@ import type { ProjectGraphAction } from '@features/workflow/utility';
 import openapi from '@api/openapi.json';
 /* eslint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-array-as-prop -- each render mounts a fresh flow on purpose */
 import { Box, ChakraProvider } from '@chakra-ui/react';
-import { DndContext, type DragStartEvent } from '@dnd-kit/core';
-import { GalleryUiProvider, type GalleryUiAdapter } from '@features/gallery/react';
 import { galleryImageUrls } from '@features/gallery/utility';
 import { parseOpenApiToTemplates } from '@features/workflow/data/templates';
 import { flowThemeCss } from '@features/workflow/ui/graph-preview/flowTheme';
 import { WorkflowImageExportProvider } from '@features/workflow/ui/nodeChrome';
 import { WorkflowUiProvider } from '@features/workflow/ui/WorkflowUiContext';
-import {
-  buildInvocationNode,
-  buildCurrentImageNode,
-  createProjectGraph,
-  projectGraphReducer,
-} from '@features/workflow/utility';
+import { buildInvocationNode, createProjectGraph, projectGraphReducer } from '@features/workflow/utility';
 import { downloadBlob } from '@platform/browser/downloadBlob';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
@@ -32,12 +25,11 @@ import { createInstance } from 'i18next';
 import { act, createRef, startTransition, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { commands, userEvent } from 'vitest/browser';
+import { userEvent } from 'vitest/browser';
 
 import type { rasterizeWorkflowImage as RasterizeWorkflowImage } from './workflowImageRaster';
 
 import { ConnectorFlowNode } from './ConnectorFlowNode';
-import { CurrentImageFlowNode } from './CurrentImageFlowNode';
 import { toFlowEdges, toFlowNodes } from './flowAdapters';
 import { InvocationFlowNode } from './InvocationFlowNode';
 import { NotesFlowNode } from './NotesFlowNode';
@@ -47,20 +39,12 @@ import { WorkflowImageExportView } from './WorkflowImageExportView';
 
 import '@xyflow/react/dist/style.css';
 
-declare module 'vitest/browser' {
-  interface BrowserCommands {
-    mouseDragPath: (points: readonly { x: number; y: number }[], frameWidth: number) => Promise<void>;
-  }
-}
-
 const exportMocks = vi.hoisted(() => ({
-  progressImage: null as null | { dataUrl: string; height: number; width: number },
   rasterize: vi.fn(),
   translate: ((key: string) => key) as (key: string, options?: Record<string, unknown>) => string,
 }));
 vi.mock('./workflowImageRaster', () => ({ rasterizeWorkflowImage: exportMocks.rasterize }));
 vi.mock('@platform/browser/downloadBlob', () => ({ downloadBlob: vi.fn() }));
-vi.mock('@features/queue/react', () => ({ useProgressImage: () => exportMocks.progressImage }));
 vi.mock('@features/generation/queries', () => ({
   promptTemplatesQueryOptions: () => ({
     queryFn: () => Promise.resolve([]),
@@ -159,12 +143,8 @@ const documentNode: WorkflowInvocationNode = {
 const projectGraph: ProjectGraphState = { ...createProjectGraph('preview-test'), nodes: [documentNode] };
 const templates = { preview: template };
 const flowNodes = toFlowNodes(projectGraph, [], templates);
-const currentImageNode = buildCurrentImageNode({ x: 20, y: 20 });
-const currentImageGraph: ProjectGraphState = { ...createProjectGraph('current-image-test'), nodes: [currentImageNode] };
-const currentImageNodes = toFlowNodes(currentImageGraph, []);
 const nodeTypes = {
   connector: ConnectorFlowNode,
-  current_image: CurrentImageFlowNode,
   invocation: InvocationFlowNode,
   notes: NotesFlowNode,
 };
@@ -232,13 +212,14 @@ const preferencesSnapshot = {
   workflowValidateConnections: true,
 };
 const PROJECT_ID = 'project-1';
-const projectSnapshotFor = (graph: ProjectGraphState, galleryValues: Record<string, unknown> = {}) => ({
+const projectSnapshotFor = (graph: ProjectGraphState) => ({
   activeWorkflow: { document: graph },
   activeWorkflowId: graph.id,
-  galleryValues,
+  galleryValues: {},
   id: PROJECT_ID,
   isWorkflowRunning: false,
   projectGraph: graph,
+  queueItems: [],
   workflowValues: {},
   workflows: [{ document: graph }],
 });
@@ -299,7 +280,6 @@ describe('InvocationFlowNode chrome and export', () => {
   afterEach(async () => {
     await act(() => root.unmount());
     host.remove();
-    exportMocks.progressImage = null;
     await i18n.changeLanguage('en');
   });
 
@@ -1408,161 +1388,5 @@ describe('InvocationFlowNode collapsed ports', () => {
     expect(status.getAttribute('role')).toBe('img');
     expect(status.getAttribute('aria-label')).toBe('Status: Completed');
     expect(status.closest('button, [data-scope="tooltip"]')).toBeNull();
-  });
-});
-
-describe('CurrentImageFlowNode', () => {
-  let host: HTMLDivElement;
-  let root: Root;
-  const openItemContextMenu = vi.fn();
-  const galleryAdapter = { openItemContextMenu } as unknown as GalleryUiAdapter;
-
-  beforeEach(() => {
-    openItemContextMenu.mockClear();
-    host = document.createElement('div');
-    host.style.cssText = 'width: 480px; height: 520px;';
-    document.body.append(host);
-    root = createRoot(host);
-  });
-
-  afterEach(async () => {
-    await act(() => root.unmount());
-    host.remove();
-    exportMocks.progressImage = null;
-  });
-
-  const image = (name: string) => ({
-    height: 2,
-    imageName: name,
-    imageUrl: `${outputImage(2, 2)}#${name}`,
-    queuedAt: '2026-01-01T00:00:00Z',
-    sourceQueueItemId: 'queue-item',
-    thumbnailUrl: outputImage(1, 1),
-    width: 2,
-  });
-  const recent = image('recent.png');
-  const chosen = image('chosen.png');
-  const createGalleryProject = (galleryValues: Record<string, unknown>) => {
-    let snapshot = projectSnapshotFor(currentImageGraph, galleryValues);
-    const listeners = new Set<() => void>();
-
-    return {
-      port: {
-        getSnapshot: () => snapshot,
-        subscribe: (listener: () => void) => {
-          listeners.add(listener);
-          return () => listeners.delete(listener);
-        },
-      },
-      setGalleryValues: (next: Record<string, unknown>) => {
-        snapshot = projectSnapshotFor(currentImageGraph, next);
-        listeners.forEach((listener) => listener());
-      },
-    };
-  };
-  const render = (
-    project: ReturnType<typeof createGalleryProject>,
-    onDragStart: (event: DragStartEvent) => void = () => {}
-  ) =>
-    act(() =>
-      root.render(
-        <ChakraProvider value={system}>
-          <WorkflowUiProvider
-            adapter={
-              { ...createAdapter(createExecutionPort().port), project: project.port } as unknown as WorkflowUiAdapter
-            }
-          >
-            <GalleryUiProvider adapter={galleryAdapter}>
-              {/* Stands in for the shell's drag context, where gallery items are dragged. */}
-              <DndContext onDragStart={onDragStart}>
-                <ReactFlow edges={[]} nodes={currentImageNodes} nodeTypes={nodeTypes} />
-              </DndContext>
-            </GalleryUiProvider>
-          </WorkflowUiProvider>
-        </ChakraProvider>
-      )
-    );
-  const shownImage = () => host.querySelector<HTMLImageElement>('.react-flow__node img')?.src ?? null;
-
-  it('shows the gallery’s selected image, passes over a selected video, and falls back to the latest image', async () => {
-    const project = createGalleryProject({ recentImages: [recent, chosen] });
-    await render(project);
-    await vi.waitFor(() => expect(shownImage()).toBe(recent.imageUrl));
-
-    await act(() =>
-      project.setGalleryValues({ recentImages: [recent, chosen], selectedImageName: 'image:chosen.png' })
-    );
-    await vi.waitFor(() => expect(shownImage()).toBe(chosen.imageUrl));
-
-    await act(() => project.setGalleryValues({ recentImages: [recent, chosen], selectedImageName: 'video:clip.mp4' }));
-    await vi.waitFor(() => expect(shownImage()).toBe(recent.imageUrl));
-  });
-
-  it('offers the shown image as a gallery drag source', async () => {
-    const onDragStart = vi.fn();
-    await render(createGalleryProject({ recentImages: [recent] }), onDragStart);
-    await vi.waitFor(() => expect(shownImage()).toBe(recent.imageUrl));
-    const frame = host.querySelector('.react-flow__node img')!.getBoundingClientRect();
-    const from = { x: frame.left + frame.width / 2, y: frame.top + frame.height / 2 };
-
-    await commands.mouseDragPath([from, { x: from.x + 30, y: from.y + 30 }], window.innerWidth);
-    expect(onDragStart).toHaveBeenCalledOnce();
-    expect(onDragStart.mock.calls[0]![0].active.data.current).toEqual({
-      items: [{ kind: 'image', name: 'recent.png' }],
-      kind: 'gallery-item',
-    });
-
-    const source = host.querySelector('.react-flow__node img')!.closest<HTMLElement>('.nodrag');
-    expect(source).not.toBeNull();
-    expect(source!.getAttribute('tabindex')).toBeNull();
-    expect(source!.getAttribute('role')).toBeNull();
-  });
-
-  it("opens the shown image's menu from a header button the keyboard reaches, only while an image is shown", async () => {
-    const project = createGalleryProject({ recentImages: [recent] });
-    const menuButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="Image actions"]');
-    await render(project);
-    await vi.waitFor(() => expect(shownImage()).toBe(recent.imageUrl));
-
-    const flowNode = host.querySelector<HTMLElement>('.react-flow__node')!;
-    // The flow keeps a node hidden, so unfocusable, until it has measured it.
-    await vi.waitFor(() => {
-      flowNode.focus();
-      expect(document.activeElement).toBe(flowNode);
-    });
-    await act(() => userEvent.keyboard('{Tab}'));
-    expect(document.activeElement).toBe(menuButton());
-    await act(() => userEvent.keyboard('{Enter}'));
-
-    const button = menuButton()!.getBoundingClientRect();
-    expect(openItemContextMenu).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ ref: { kind: 'image', name: 'recent.png' }, x: button.left, y: button.bottom })
-    );
-    expect(openItemContextMenu.mock.lastCall![0].returnFocus()).toBe(menuButton());
-
-    // A pointer press opens it below the button too, not at the pointer.
-    await act(() => userEvent.click(menuButton()!));
-    expect(openItemContextMenu.mock.lastCall![0]).toMatchObject({ x: button.left, y: button.bottom });
-
-    exportMocks.progressImage = { dataUrl: outputImage(1, 1), height: 1, width: 1 };
-    await act(() => project.setGalleryValues({ recentImages: [chosen] }));
-    expect(host.textContent).toContain('Generating');
-    expect(menuButton()).toBeNull();
-
-    exportMocks.progressImage = null;
-    await act(() => project.setGalleryValues({}));
-    expect(menuButton()).toBeNull();
-  });
-
-  it('does not render again for gallery changes that leave the shown image alone', async () => {
-    const renders = vi.spyOn(exportMocks, 'progressImage', 'get');
-    const project = createGalleryProject({ recentImages: [recent], selectedBoardId: 'a' });
-    await render(project);
-    await vi.waitFor(() => expect(shownImage()).toBe(recent.imageUrl));
-    const settled = renders.mock.calls.length;
-
-    await act(() => project.setGalleryValues({ recentImages: [recent], selectedBoardId: 'b', galleryPage: 3 }));
-    expect(renders.mock.calls.length).toBe(settled);
-    renders.mockRestore();
   });
 });
