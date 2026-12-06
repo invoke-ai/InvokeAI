@@ -1,3 +1,4 @@
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
@@ -70,8 +71,6 @@ def _remap_qwen_vl_checkpoint_keys(sd: Mapping[str, Any]) -> dict:
     already-converted keys untouched, so the remap is safe (and idempotent) for both
     legacy and new-layout single-file checkpoints.
     """
-    import re
-
     key_mapping = {
         r"^visual": "model.visual",
         r"^model(?!\.(language_model|visual))": "model.language_model",
@@ -94,13 +93,32 @@ def _is_lm_head_name(name: object) -> bool:
     return isinstance(name, str) and name.removeprefix("model.").split(".", 1)[0] == "lm_head"
 
 
-def _build_qwen_image_transformer_config(sd: dict, is_edit: bool) -> dict:
+# "2511" as a standalone number, so `qwen_image_edit_2511_fp8` and `Qwen-Image-Edit-2511-Lightning` match but a
+# longer number such as `25110` does not.
+_EDIT_2511_TOKEN_RE = re.compile(r"(?:^|[^0-9])2511(?:[^0-9]|$)")
+
+
+def _is_qwen_image_edit_2511(sd: Mapping[Any, Any], config: AnyModelConfig) -> bool:
+    """Whether a single file is Qwen-Image-Edit-2511, the one Edit build trained with `zero_cond_t`.
+
+    Comfy-Org's 2511 files carry the empty `__index_timestep_zero__` buffer (ComfyUI keys its "index_timestep_zero"
+    reference method on the same tensor). Many other 2511 exports drop it (lightx2v's fp8 and Lightning files,
+    1038lab's fp8), so an Edit file or record named with a standalone "2511" counts too. The 2508 and 2509 Edit builds,
+    which also take reference patches, were trained without it.
+    """
+    if "__index_timestep_zero__" in sd:
+        return True
+    if getattr(config, "variant", None) != QwenImageVariantType.Edit:
+        return False
+    return any(_EDIT_2511_TOKEN_RE.search(name) for name in (Path(config.path).stem, config.name))
+
+
+def _build_qwen_image_transformer_config(sd: dict, zero_cond_t: bool) -> dict:
     """Auto-detect Qwen Image transformer architecture parameters from the state dict.
 
     Works for both GGUF (GGMLTensor) and plain safetensors (torch.Tensor) state dicts.
-    Mutates nothing.
+    Mutates nothing. `zero_cond_t` switches on the second, timestep-0 modulation of the reference patches.
     """
-    from diffusers import QwenImageTransformer2DModel
 
     def _shape(t):
         return t.tensor_shape if isinstance(t, GGMLTensor) else t.shape
@@ -139,16 +157,21 @@ def _build_qwen_image_transformer_config(sd: dict, is_edit: bool) -> dict:
         "joint_attention_dim": joint_attention_dim,
         "guidance_embeds": False,
         "axes_dims_rope": (16, 56, 56),
+        "zero_cond_t": zero_cond_t,
     }
 
-    # zero_cond_t enables dual modulation for noisy vs reference patches in edit-variant
-    # models. Setting it on txt2img models produces garbage. Requires diffusers 0.37+.
-    import inspect
-
-    if is_edit and "zero_cond_t" in inspect.signature(QwenImageTransformer2DModel.__init__).parameters:
-        model_config["zero_cond_t"] = True
-
     return model_config
+
+
+def _log_edit_without_zero_cond_t(logger, config: AnyModelConfig, model_config: dict) -> None:
+    """Say why an Edit file runs without zero_cond_t: a 2511 file with neither signal would otherwise look like a
+    silent downgrade."""
+    if getattr(config, "variant", None) == QwenImageVariantType.Edit and not model_config["zero_cond_t"]:
+        logger.info(
+            f"Qwen Image: '{config.name}' is an Edit model with neither the __index_timestep_zero__ marker nor "
+            "'2511' in its file or model name, so it runs as Qwen-Image-Edit 2508/2509 (no zero_cond_t). Rename a "
+            "Qwen-Image-Edit-2511 model to include '2511'."
+        )
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.QwenImage, type=ModelType.Main, format=ModelFormat.Diffusers)
@@ -244,8 +267,8 @@ class QwenImageGGUFCheckpointModel(ModelLoader):
         sd = gguf_sd_loader(model_path, compute_dtype=compute_dtype)
         sd = CheckpointPrefix.detect(sd).strip(sd)
 
-        is_edit = getattr(config, "variant", None) == QwenImageVariantType.Edit
-        model_config = _build_qwen_image_transformer_config(sd, is_edit=is_edit)
+        model_config = _build_qwen_image_transformer_config(sd, _is_qwen_image_edit_2511(sd, config))
+        _log_edit_without_zero_cond_t(self._logger, config, model_config)
 
         with accelerate.init_empty_weights():
             model = QwenImageTransformer2DModel(**model_config)
@@ -332,8 +355,10 @@ class QwenImageCheckpointModel(ModelLoader):
         keep_fp8 = bool(checkpoint.fp8_layers) and keep_checkpoint_fp8
         folded = 0 if keep_fp8 else len(checkpoint.fp8_layers)
 
-        is_edit = getattr(config, "variant", None) == QwenImageVariantType.Edit
-        model_config = _build_qwen_image_transformer_config(checkpoint.state_dict, is_edit=is_edit)
+        model_config = _build_qwen_image_transformer_config(
+            checkpoint.state_dict, _is_qwen_image_edit_2511(checkpoint.state_dict, config)
+        )
+        _log_edit_without_zero_cond_t(self._logger, config, model_config)
 
         with accelerate.init_empty_weights():
             model = QwenImageTransformer2DModel(**model_config)

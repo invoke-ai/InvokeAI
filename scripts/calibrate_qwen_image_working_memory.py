@@ -40,8 +40,8 @@ Two sources of the transformer
   then `CachedModelOnlyFullLoad.full_load_to_vram`). A GGUF or fp8 build carries the
   dequantization or cast transient, which the estimator prices as an analytic term off the line, so these points are
   out-of-fit checks (`"fit": false`): the estimate has to cover them. `--variant` is taken from the file (its
-  `__index_timestep_zero__` marker, else an `edit` token in its name), which also decides `zero_cond_t`, and the real
-  block count runs, which the point records. Priced beforehand with the loaded model's tensor bytes as its weights.
+  `__index_timestep_zero__` marker, else an `edit` token in its name), the loader decides `zero_cond_t` (Edit 2511
+  only), and the real block count runs, which the point records. Priced beforehand with the loaded model's tensor bytes as its weights.
 
 Each point is priced before it runs: the estimate for it plus its weights. It is skipped when that exceeds free device
 memory, unless `--force`. An oversized allocation does not always fail: where the driver backs it with system RAM
