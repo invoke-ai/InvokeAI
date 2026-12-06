@@ -12,6 +12,7 @@ import {
   addWanLoraLoaders,
   createId,
   getActiveCompatibleLoras,
+  getRecordedComponents,
   toGraphContract,
   toMetadataLora,
 } from '@features/generation/graph';
@@ -397,12 +398,7 @@ const buildWanVideoGraph = (settings: VideoSettings, model: MainModelConfig): Ba
       ...(policy.ui.cfgLowNoiseVisible && settings.cfgScaleLowNoise !== null
         ? { wan_guidance_scale_low_noise: settings.cfgScaleLowNoise }
         : {}),
-      ...(settings.vae ? { vae: settings.vae } : {}),
-      ...(settings.wanT5EncoderModel ? { wan_t5_encoder_model: settings.wanT5EncoderModel } : {}),
-      ...(sourceModel ? { wan_component_source: sourceModel } : {}),
-      ...(isSingleFileMain && settings.wanLowNoiseModel
-        ? { wan_transformer_low_noise: settings.wanLowNoiseModel }
-        : {}),
+      ...getRecordedComponents(graph),
     },
     generationMode: WAN_GENERATION_MODES[mode] ?? 'wan_t2v',
     graph,
@@ -420,6 +416,24 @@ const buildWanVideoGraph = (settings: VideoSettings, model: MainModelConfig): Ba
   }
 
   return graph;
+};
+
+/**
+ * H3's loader fields change meaning with the transformer's shape, so the shared field table cannot map them: with a
+ * single-file transformer, `model` is the component source and `transformer_model` the hybrid base or the main itself,
+ * which the record already holds as `model`.
+ */
+const getMiniMaxH3RecordedComponents = (
+  loader: BackendInvocationContract,
+  catalogModel: MainModelConfig
+): Record<string, unknown> => {
+  const transformer = loader.transformer_model as MainModelConfig | undefined;
+
+  return {
+    ...(transformer ? { minimax_h3_component_source: loader.model } : {}),
+    ...(transformer && transformer.key !== catalogModel.key ? { minimax_h3_hybrid_base_model: transformer } : {}),
+    ...(loader.text_encoder_model ? { minimax_h3_text_encoder_model: loader.text_encoder_model } : {}),
+  };
 };
 
 const buildMiniMaxH3VideoGraph = (settings: VideoSettings, catalogModel: MainModelConfig): BackendGraphContract => {
@@ -588,11 +602,8 @@ const buildMiniMaxH3VideoGraph = (settings: VideoSettings, catalogModel: MainMod
   const metadata = addVideoMetadata({
     extras: {
       fps: MINIMAX_H3_FPS,
-      ...(componentSource ? { minimax_h3_component_source: componentSource } : {}),
-      ...(settings.h3TextEncoderModel ? { minimax_h3_text_encoder_model: settings.h3TextEncoderModel } : {}),
-      ...(hybridBase
-        ? { minimax_h3_hybrid_base_model: hybridBase, minimax_h3_hybrid_start_block: settings.h3HybridStartBlock }
-        : {}),
+      ...getMiniMaxH3RecordedComponents(modelLoader, catalogModel),
+      ...(hybridBase ? { minimax_h3_hybrid_start_block: settings.h3HybridStartBlock } : {}),
       ...(mode === 'reference'
         ? {
             minimax_h3_references: settings.references.map((reference) =>
@@ -991,8 +1002,7 @@ const buildLtx2VideoGraph = (settings: VideoSettings, model: MainModelConfig): B
       cfg_scale: guidance.cfg_scale,
       // Recorded rounded; the run takes the true rate off the extract node.
       fps: joined && settings.sourceVideo ? Math.round(settings.sourceVideo.fps) : timing.fps,
-      ltx2_text_encoder_model: settings.ltx2TextEncoderModel,
-      ...(componentSource ? { ltx2_component_source: componentSource } : {}),
+      ...getRecordedComponents(graph),
       ...(policy.ui.audioCfgVisible ? { ltx2_audio_cfg_scale: guidance.audio_cfg_scale } : {}),
       ...(policy.ui.stgVisible ? { ltx2_stg_scale: guidance.stg_scale } : {}),
       ...(policy.ui.modalityVisible ? { ltx2_modality_scale: guidance.modality_scale } : {}),
