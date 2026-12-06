@@ -5,6 +5,7 @@ import type { Root } from 'react-dom/client';
 
 /* eslint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-array-as-prop -- each render mounts a fresh flow on purpose */
 import { ChakraProvider } from '@chakra-ui/react';
+import { DndContext, type DragStartEvent } from '@dnd-kit/core';
 import { GalleryUiProvider, type GalleryUiAdapter } from '@features/gallery/react';
 import { activeProgressTargetStore } from '@features/queue/data/activeProgressTargetStore';
 import { progressImageStore } from '@features/queue/data/progressImageStore';
@@ -14,7 +15,7 @@ import { buildCurrentImageNode, createProjectGraph } from '@features/workflow/ut
 import { system } from '@theme/system';
 import { ReactFlow } from '@xyflow/react';
 import { createInstance } from 'i18next';
-import { act } from 'react';
+import { act, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { vi } from 'vitest';
 
 import { CurrentImageFlowNode } from './CurrentImageFlowNode';
@@ -42,7 +43,7 @@ export const SAMPLE_VIDEO = {
   width: 1024,
 };
 
-export const preferencesSnapshot = {
+const preferencesSnapshot = {
   reduceMotion: true,
   themeId: 'classic' as const,
   workflowEdgeStyle: 'curved' as const,
@@ -77,14 +78,23 @@ export const createCurrentImageTestGraph = (graphId: string) => {
 
 export const makeQueueItem = (
   id: string,
-  backendItemIds: number[],
+  backendItemIds?: number[],
   {
+    cancelledBackendItemIds,
+    completedBackendItemIds,
     sourceId = 'workflow',
     status = 'running',
-  }: { sourceId?: QueueItem['snapshot']['sourceId']; status?: QueueItem['status'] } = {}
+  }: {
+    cancelledBackendItemIds?: number[];
+    completedBackendItemIds?: number[];
+    sourceId?: QueueItem['snapshot']['sourceId'];
+    status?: QueueItem['status'];
+  } = {}
 ): QueueItem =>
   ({
-    backendItemIds,
+    ...(backendItemIds ? { backendItemIds } : {}),
+    ...(cancelledBackendItemIds ? { cancelledBackendItemIds } : {}),
+    ...(completedBackendItemIds ? { completedBackendItemIds } : {}),
     id,
     snapshot: {
       destination: sourceId === 'canvas' ? 'canvas' : 'gallery',
@@ -214,28 +224,40 @@ export const renderCurrentImageFlowNode = ({
   adapter,
   galleryAdapter,
   graph,
+  onDragStart,
+  onNodeContextMenu,
   root,
+  wrapFlow,
   zoom = 1,
 }: {
   adapter: WorkflowUiAdapter;
   galleryAdapter: GalleryUiAdapter;
   graph: ProjectGraphState;
+  onDragStart?: (event: DragStartEvent) => void;
+  onNodeContextMenu?: (event: ReactMouseEvent, node: unknown) => void;
   root: Root;
+  wrapFlow?: (flow: ReactNode) => ReactNode;
   zoom?: number;
-}) =>
-  act(() => {
+}) => {
+  const flow = (
+    <ReactFlow
+      defaultViewport={{ x: 0, y: 0, zoom }}
+      edges={[]}
+      nodes={toFlowNodes(graph, [])}
+      nodeTypes={nodeTypes}
+      onNodeContextMenu={onNodeContextMenu}
+    />
+  );
+
+  return act(() => {
     root.render(
       <ChakraProvider value={system}>
         <WorkflowUiProvider adapter={adapter}>
           <GalleryUiProvider adapter={galleryAdapter}>
-            <ReactFlow
-              defaultViewport={{ x: 0, y: 0, zoom }}
-              edges={[]}
-              nodes={toFlowNodes(graph, [])}
-              nodeTypes={nodeTypes}
-            />
+            <DndContext onDragStart={onDragStart}>{wrapFlow ? wrapFlow(flow) : flow}</DndContext>
           </GalleryUiProvider>
         </WorkflowUiProvider>
       </ChakraProvider>
     );
   });
+};

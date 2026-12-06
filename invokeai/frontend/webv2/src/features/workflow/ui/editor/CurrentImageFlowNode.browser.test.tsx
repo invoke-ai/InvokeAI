@@ -1,11 +1,15 @@
+import type { DragStartEvent } from '@dnd-kit/core';
 import type { GalleryUiAdapter } from '@features/gallery/react';
 import type { QueueItem } from '@features/queue/contracts';
 import type { ProjectGraphState } from '@features/workflow/contracts';
 import type { WorkflowUiAdapter } from '@features/workflow/ui/WorkflowUiContext';
 
-import { act } from 'react';
+import { activeProgressTargetStore } from '@features/queue/data/activeProgressTargetStore';
+import { progressImageStore } from '@features/queue/data/progressImageStore';
+import { act, Profiler, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { commands, userEvent } from 'vitest/browser';
 
 import {
   createCoordinatorHarness,
@@ -17,6 +21,12 @@ import {
   resetQueueStores,
   SAMPLE_VIDEO,
 } from './currentImageFlowNode.testing';
+
+declare module 'vitest/browser' {
+  interface BrowserCommands {
+    mouseDragPath: (points: readonly { x: number; y: number }[], frameWidth: number) => Promise<void>;
+  }
+}
 
 const testMocks = vi.hoisted(() => ({
   canCopyImage: vi.fn<() => boolean>(() => true),
@@ -47,9 +57,44 @@ testMocks.translate = (key, options) => i18n.t(key, options as never) as unknown
 
 const { graph: currentImageGraph, node: currentImageNode } = createCurrentImageTestGraph('current-image-node-test');
 
-const createStatefulResizeAdapter = (initialGraph: ProjectGraphState = currentImageGraph) => {
+const outputImage = (width: number, height: number): string => {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d')!;
+  context.fillStyle = '#4c8bf5';
+  context.fillRect(0, 0, width, height);
+  return canvas.toDataURL();
+};
+
+const makeGalleryImage = (name: string) => ({
+  height: 2,
+  imageName: name,
+  imageUrl: `${outputImage(2, 2)}#${name}`,
+  queuedAt: '2026-01-01T00:00:00Z',
+  sourceQueueItemId: 'queue-item',
+  thumbnailUrl: outputImage(1, 1),
+  width: 2,
+});
+
+const createStatefulProjectAdapter = ({
+  galleryValues = {},
+  initialGraph = currentImageGraph,
+  queueItems = [],
+}: {
+  galleryValues?: Record<string, unknown>;
+  initialGraph?: ProjectGraphState;
+  queueItems?: readonly QueueItem[];
+} = {}) => {
   let liveGraph: ProjectGraphState = initialGraph;
+  let liveGalleryValues = galleryValues;
+  let liveQueueItems = queueItems;
   const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) {
+      listener();
+    }
+  };
   const editGraph = vi.fn((action: { height?: number; nodeId: string; type: string; width?: number }) => {
     if (action.type === 'setCurrentImageNodeSize') {
       liveGraph = {
@@ -60,32 +105,38 @@ const createStatefulResizeAdapter = (initialGraph: ProjectGraphState = currentIm
             : node
         ),
       };
-      for (const listener of listeners) {
-        listener();
-      }
+      notify();
     }
   });
-  let currentSnapshot = {
-    activeWorkflow: { document: liveGraph },
-    activeWorkflowId: liveGraph.id,
-    galleryValues: {},
-    id: 'project-a',
-    isWorkflowRunning: false,
-    projectGraph: liveGraph,
-    queueItems: [] as readonly QueueItem[],
-    workflowValues: {},
-    workflows: [{ document: liveGraph }],
-  };
-  const adapter = createProjectAdapter({ editGraph, graph: initialGraph, projectId: 'project-a', queueItems: [] });
+  let currentSnapshot = createProjectAdapter({
+    editGraph,
+    galleryValues: liveGalleryValues,
+    graph: liveGraph,
+    projectId: 'project-a',
+    queueItems: liveQueueItems,
+  }).project.getSnapshot();
+
+  const adapter = createProjectAdapter({
+    editGraph,
+    galleryValues: liveGalleryValues,
+    graph: initialGraph,
+    projectId: 'project-a',
+    queueItems: liveQueueItems,
+  });
   adapter.project = {
     getSnapshot: () => {
-      if (currentSnapshot.projectGraph !== liveGraph) {
-        currentSnapshot = {
-          ...currentSnapshot,
-          activeWorkflow: { document: liveGraph },
-          projectGraph: liveGraph,
-          workflows: [{ document: liveGraph }],
-        };
+      if (
+        currentSnapshot.projectGraph !== liveGraph ||
+        (currentSnapshot.galleryValues as Record<string, unknown>) !== liveGalleryValues ||
+        currentSnapshot.queueItems !== liveQueueItems
+      ) {
+        currentSnapshot = createProjectAdapter({
+          editGraph,
+          galleryValues: liveGalleryValues,
+          graph: liveGraph,
+          projectId: 'project-a',
+          queueItems: liveQueueItems,
+        }).project.getSnapshot();
       }
       return currentSnapshot;
     },
@@ -95,7 +146,13 @@ const createStatefulResizeAdapter = (initialGraph: ProjectGraphState = currentIm
     },
   } as unknown as WorkflowUiAdapter['project'];
 
-  return { adapter, editGraph };
+  const setGalleryValues = (nextGalleryValues: Record<string, unknown>, nextQueueItems: readonly QueueItem[] = []) => {
+    liveGalleryValues = nextGalleryValues;
+    liveQueueItems = nextQueueItems;
+    notify();
+  };
+
+  return { adapter, editGraph, setGalleryValues };
 };
 
 const nextFrame = () =>
@@ -106,7 +163,7 @@ const nextFrame = () =>
       })
   );
 
-describe('CurrentImageFlowNode resize, compact header, and video controls', () => {
+describe('CurrentImageFlowNode', () => {
   let host: HTMLDivElement;
   let root: Root;
   const openItemContextMenu = vi.fn();
@@ -132,11 +189,35 @@ describe('CurrentImageFlowNode resize, compact header, and video controls', () =
 
   const renderNode = (
     adapter: WorkflowUiAdapter,
-    { graph = currentImageGraph, zoom = 1 }: { graph?: ProjectGraphState; zoom?: number } = {}
-  ) => renderCurrentImageFlowNode({ adapter, galleryAdapter, graph, root, zoom });
+    {
+      graph = currentImageGraph,
+      onDragStart,
+      onNodeContextMenu,
+      wrapFlow,
+      zoom = 1,
+    }: {
+      graph?: ProjectGraphState;
+      onDragStart?: (event: DragStartEvent) => void;
+      onNodeContextMenu?: (event: ReactMouseEvent, node: unknown) => void;
+      wrapFlow?: (flow: ReactNode) => ReactNode;
+      zoom?: number;
+    } = {}
+  ) =>
+    renderCurrentImageFlowNode({
+      adapter,
+      galleryAdapter,
+      graph,
+      onDragStart,
+      onNodeContextMenu,
+      root,
+      wrapFlow,
+      zoom,
+    });
+
+  const shownImage = () => host.querySelector<HTMLImageElement>('.react-flow__node img')?.src ?? null;
 
   it('updates rendered size, size pill, and separator ARIA values during zoom-aware drag and commits synchronously without snap-back', async () => {
-    const { adapter, editGraph } = createStatefulResizeAdapter();
+    const { adapter, editGraph } = createStatefulProjectAdapter();
 
     await renderNode(adapter, { zoom: 0.5 });
 
@@ -169,13 +250,16 @@ describe('CurrentImageFlowNode resize, compact header, and video controls', () =
     expect(getComputedStyle(shell).height).toBe('400px');
     expect(Math.round(shell.getBoundingClientRect().width)).toBe(220);
     expect(Math.round(shell.getBoundingClientRect().height)).toBe(200);
-    expect(host.querySelector('[data-testid="current-image-node-reset-size"]')?.textContent).toBe('440×400 ↺');
+
+    const resetButton = host.querySelector<HTMLButtonElement>('[data-testid="current-image-node-reset-size"]')!;
+    expect(resetButton.textContent).toBe('440×400');
+    expect(resetButton.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    expect(resetButton.getAttribute('aria-label')).toContain('440×400');
     expect(handle.getAttribute('aria-valuenow')).toBe('440');
     expect(handle.getAttribute('aria-valuetext')).toBe(
       i18n.t('widgets.floating.resizeValue', { height: 400, width: 440 })
     );
 
-    // Even before ReactFlow re-renders `data.documentNode`, the synchronous project store keeps 440x400 with zero snap-back.
     await act(() => {
       window.dispatchEvent(
         new PointerEvent('pointerup', { bubbles: true, buttons: 0, clientX: 160, clientY: 140, pointerId: 1 })
@@ -189,13 +273,11 @@ describe('CurrentImageFlowNode resize, compact header, and video controls', () =
     expect(getComputedStyle(shell).width).toBe('440px');
     expect(getComputedStyle(shell).height).toBe('400px');
 
-    // Immediate keyboard step right after drag release starts from the committed 440x400 size (no stale commit window).
     await act(() => {
       handle.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'ArrowRight' }));
     });
     expect(getComputedStyle(shell).width).toBe('472px');
 
-    // Dragging back to the initial 320x320 size commits cleanly right away.
     await act(() => {
       handle.dispatchEvent(
         new PointerEvent('pointerdown', {
@@ -305,7 +387,7 @@ describe('CurrentImageFlowNode resize, compact header, and video controls', () =
   });
 
   it('supports keyboard resize steps, clamping, and double-click reset against live store state', async () => {
-    const { adapter, editGraph } = createStatefulResizeAdapter();
+    const { adapter, editGraph } = createStatefulProjectAdapter();
 
     await renderNode(adapter, { zoom: 0.5 });
 
@@ -341,12 +423,11 @@ describe('CurrentImageFlowNode resize, compact header, and video controls', () =
     expect(getComputedStyle(shell).width).toBe('320px');
     expect(getComputedStyle(shell).height).toBe('320px');
 
-    // Verify Home cancels an in-flight drag when already saved at min size without emitting a redundant edit.
     const minGraph: ProjectGraphState = {
       ...currentImageGraph,
       nodes: [{ ...currentImageNode, data: { ...currentImageNode.data, height: 160, width: 200 } }],
     };
-    const { adapter: minAdapter, editGraph: minEditGraph } = createStatefulResizeAdapter(minGraph);
+    const { adapter: minAdapter, editGraph: minEditGraph } = createStatefulProjectAdapter({ initialGraph: minGraph });
     await renderNode(minAdapter, { graph: minGraph, zoom: 0.5 });
     const minShell = host.querySelector<HTMLElement>('[data-workflow-node-shell="true"]')!;
     const minHandle = host.querySelector<HTMLElement>('[data-testid="current-image-node-resize-handle"]')!;
@@ -376,10 +457,7 @@ describe('CurrentImageFlowNode resize, compact header, and video controls', () =
     expect(minEditGraph).not.toHaveBeenCalled();
   });
 
-  it('hides status labels at compact width, collapses reset to an icon, leaves canvas wheel zoom unblocked, and integrates video copy and failure UI', async () => {
-    await import('./CurrentImageVideoSurface');
-    testMocks.canCopyImage.mockReturnValue(false);
-    const editGraph = vi.fn();
+  it('hides status labels visually and collapses the reset button to an icon at compact width', async () => {
     const minSizedGraph: ProjectGraphState = {
       ...currentImageGraph,
       nodes: [{ ...currentImageNode, data: { ...currentImageNode.data, height: 160, width: 200 } }],
@@ -396,24 +474,16 @@ describe('CurrentImageFlowNode resize, compact header, and video controls', () =
       } as never);
 
       const adapter = createProjectAdapter({
-        editGraph,
-        galleryValues: { selectedImage: SAMPLE_VIDEO },
         graph: minSizedGraph,
         queueItems: [makeQueueItem('run-min', [911], { status: 'pending' })],
       });
 
       await renderNode(adapter, { graph: minSizedGraph });
-      await vi.waitFor(() => expect(host.querySelector('video')).not.toBeNull(), { timeout: 10_000 });
-
-      const video = host.querySelector('video')!;
-      const videoSurface = video.closest('.nodrag.nopan');
-      expect(videoSurface).not.toBeNull();
-      expect(videoSurface!.classList.contains('nowheel')).toBe(false);
-      expect(host.querySelector('.nowheel')).toBeNull();
 
       const shell = host.querySelector<HTMLElement>('[data-workflow-node-shell="true"]')!;
       expect(Math.round(shell.getBoundingClientRect().width)).toBe(200);
       expect(Math.round(shell.getBoundingClientRect().height)).toBe(160);
+
       const waitingIndicator = host.querySelector<HTMLElement>('[data-node-status-indicator="true"]')!;
       expect(waitingIndicator.textContent).toBe(i18n.t('common.status.waiting'));
       expect(Math.round(waitingIndicator.getBoundingClientRect().width)).toBeLessThanOrEqual(1);
@@ -430,57 +500,401 @@ describe('CurrentImageFlowNode resize, compact header, and video controls', () =
 
       const resetButton = host.querySelector<HTMLButtonElement>('[data-testid="current-image-node-reset-size"]')!;
       expect(resetButton.textContent).toBe('');
-      await act(() => resetButton.click());
-      expect(editGraph).toHaveBeenCalledExactlyOnceWith(
-        { height: undefined, nodeId: currentImageNode.id, type: 'setCurrentImageNodeSize', width: undefined },
-        { projectId: 'project-a', workflowId: minSizedGraph.id }
-      );
-      expect(document.activeElement).toBe(host.querySelector('[data-testid="current-image-node-resize-handle"]'));
-
-      const copyButton = host.querySelector<HTMLButtonElement>('[data-testid="current-image-copy-video-frame"]')!;
-      expect(copyButton.disabled).toBe(false);
-      expect(copyButton.getAttribute('aria-disabled')).toBe('true');
-      expect(document.getElementById(copyButton.getAttribute('aria-describedby')!)?.textContent).toBe(
-        i18n.t('common.copyUnavailable')
-      );
-
-      await act(() => video.dispatchEvent(new Event('error')));
-      await vi.waitFor(() => expect(host.querySelector('[data-testid="current-image-video-failure"]')).not.toBeNull());
-
-      testMocks.canCopyImage.mockReturnValue(true);
-      await act(() => root.render(null));
-      await renderNode(adapter, { graph: minSizedGraph });
-      await vi.waitFor(() => expect(host.querySelector('video')).not.toBeNull(), { timeout: 10_000 });
-      const secureCopyButton = host.querySelector<HTMLButtonElement>('[data-testid="current-image-copy-video-frame"]')!;
-      expect(secureCopyButton.getAttribute('aria-disabled')).toBe('true');
-      expect(document.getElementById(secureCopyButton.getAttribute('aria-describedby')!)?.textContent).toBe(
-        i18n.t('common.videoPlayer.copyCurrentFrameNotReady')
-      );
-
-      const secureVideo = host.querySelector('video')!;
-      Object.defineProperty(secureVideo, 'readyState', {
-        configurable: true,
-        value: HTMLMediaElement.HAVE_CURRENT_DATA,
-      });
-      Object.defineProperty(secureVideo, 'videoWidth', { configurable: true, value: 64 });
-      Object.defineProperty(secureVideo, 'videoHeight', { configurable: true, value: 64 });
-      const drawImageSpy = vi.spyOn(CanvasRenderingContext2D.prototype, 'drawImage').mockImplementation(() => {});
-      try {
-        await act(() => secureVideo.dispatchEvent(new Event('loadeddata')));
-        expect(secureCopyButton.getAttribute('aria-disabled')).toBeNull();
-        await act(async () => {
-          secureCopyButton.click();
-          await Promise.resolve();
-        });
-        await vi.waitFor(() => expect(testMocks.copyImage).toHaveBeenCalledOnce());
-        expect(adapter.notifications.success).toHaveBeenCalledWith(
-          i18n.t('common.videoPlayer.copyCurrentFrameSuccess')
-        );
-      } finally {
-        drawImageSpy.mockRestore();
-      }
     } finally {
       coordinator.dispose();
     }
+  });
+
+  it('allows canvas wheel zoom over the video player normally and blocks it while fullscreen', async () => {
+    await import('./CurrentImageVideoSurface');
+    const adapter = createProjectAdapter({
+      galleryValues: { selectedImage: SAMPLE_VIDEO },
+      graph: currentImageGraph,
+    });
+
+    await renderNode(adapter);
+    await vi.waitFor(() => expect(host.querySelector('video')).not.toBeNull(), { timeout: 10_000 });
+
+    const video = host.querySelector('video')!;
+    const viewport = host.querySelector<HTMLElement>('.react-flow__viewport')!;
+    const rect = video.getBoundingClientRect();
+    const initialTransform = viewport.style.transform;
+
+    await act(() => {
+      video.dispatchEvent(
+        new WheelEvent('wheel', {
+          bubbles: true,
+          cancelable: true,
+          clientX: rect.left + rect.width / 2,
+          clientY: rect.top + rect.height / 2,
+          deltaY: -100,
+        })
+      );
+    });
+    const zoomedTransform = viewport.style.transform;
+    expect(zoomedTransform).not.toBe(initialTransform);
+
+    const playerRoot = video.parentElement!;
+    const originalFullscreenDescriptor = Object.getOwnPropertyDescriptor(document, 'fullscreenElement');
+    let fullscreenElement: Element | null = playerRoot;
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => fullscreenElement });
+    try {
+      await act(() => {
+        document.dispatchEvent(new Event('fullscreenchange'));
+      });
+
+      await act(() => {
+        video.dispatchEvent(
+          new WheelEvent('wheel', {
+            bubbles: true,
+            cancelable: true,
+            clientX: rect.left + rect.width / 2,
+            clientY: rect.top + rect.height / 2,
+            deltaY: -100,
+          })
+        );
+      });
+      expect(viewport.style.transform).toBe(zoomedTransform);
+
+      fullscreenElement = null;
+      await act(() => {
+        document.dispatchEvent(new Event('fullscreenchange'));
+      });
+
+      await act(() => {
+        video.dispatchEvent(
+          new WheelEvent('wheel', {
+            bubbles: true,
+            cancelable: true,
+            clientX: rect.left + rect.width / 2,
+            clientY: rect.top + rect.height / 2,
+            deltaY: -100,
+          })
+        );
+      });
+      expect(viewport.style.transform).not.toBe(zoomedTransform);
+    } finally {
+      if (originalFullscreenDescriptor) {
+        Object.defineProperty(document, 'fullscreenElement', originalFullscreenDescriptor);
+      } else {
+        delete (document as { fullscreenElement?: Element | null }).fullscreenElement;
+      }
+      await act(() => {
+        document.dispatchEvent(new Event('fullscreenchange'));
+      });
+    }
+  });
+
+  it('resets custom size from the header button and returns focus to the resize handle', async () => {
+    const editGraph = vi.fn();
+    const minSizedGraph: ProjectGraphState = {
+      ...currentImageGraph,
+      nodes: [{ ...currentImageNode, data: { ...currentImageNode.data, height: 160, width: 200 } }],
+    };
+    const adapter = createProjectAdapter({ editGraph, graph: minSizedGraph });
+
+    await renderNode(adapter, { graph: minSizedGraph });
+
+    const resetButton = host.querySelector<HTMLButtonElement>('[data-testid="current-image-node-reset-size"]')!;
+    await act(() => resetButton.click());
+    expect(editGraph).toHaveBeenCalledExactlyOnceWith(
+      { height: undefined, nodeId: currentImageNode.id, type: 'setCurrentImageNodeSize', width: undefined },
+      { projectId: 'project-a', workflowId: minSizedGraph.id }
+    );
+    expect(document.activeElement).toBe(host.querySelector('[data-testid="current-image-node-resize-handle"]'));
+  });
+
+  it('reports video copy availability, renders failure overlay, copies decoded frames, and resets availability on remount', async () => {
+    await import('./CurrentImageVideoSurface');
+    testMocks.canCopyImage.mockReturnValue(false);
+    const { adapter, setGalleryValues } = createStatefulProjectAdapter({
+      galleryValues: { selectedImage: SAMPLE_VIDEO },
+    });
+
+    await renderNode(adapter);
+    await vi.waitFor(() => expect(host.querySelector('video')).not.toBeNull(), { timeout: 10_000 });
+
+    const copyButton = host.querySelector<HTMLButtonElement>('[data-testid="current-image-copy-video-frame"]')!;
+    expect(copyButton.disabled).toBe(false);
+    expect(copyButton.getAttribute('aria-disabled')).toBe('true');
+    expect(document.getElementById(copyButton.getAttribute('aria-describedby')!)?.textContent).toBe(
+      i18n.t('common.copyUnavailable')
+    );
+
+    const video = host.querySelector('video')!;
+    await act(() => video.dispatchEvent(new Event('error')));
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="current-image-video-failure"]')).not.toBeNull());
+
+    testMocks.canCopyImage.mockReturnValue(true);
+    await act(() => root.render(null));
+    await renderNode(adapter);
+    await vi.waitFor(() => expect(host.querySelector('video')).not.toBeNull(), { timeout: 10_000 });
+
+    const secureCopyButton = host.querySelector<HTMLButtonElement>('[data-testid="current-image-copy-video-frame"]')!;
+    expect(secureCopyButton.getAttribute('aria-disabled')).toBe('true');
+    expect(document.getElementById(secureCopyButton.getAttribute('aria-describedby')!)?.textContent).toBe(
+      i18n.t('common.videoPlayer.copyCurrentFrameNotReady')
+    );
+
+    const secureVideo = host.querySelector('video')!;
+    Object.defineProperty(secureVideo, 'readyState', {
+      configurable: true,
+      value: HTMLMediaElement.HAVE_CURRENT_DATA,
+    });
+    Object.defineProperty(secureVideo, 'videoWidth', { configurable: true, value: 64 });
+    Object.defineProperty(secureVideo, 'videoHeight', { configurable: true, value: 64 });
+    const drawImageSpy = vi.spyOn(CanvasRenderingContext2D.prototype, 'drawImage').mockImplementation(() => {});
+    try {
+      await act(() => secureVideo.dispatchEvent(new Event('loadeddata')));
+      expect(secureCopyButton.getAttribute('aria-disabled')).toBeNull();
+      await act(async () => {
+        secureCopyButton.click();
+        await Promise.resolve();
+      });
+      await vi.waitFor(() => expect(testMocks.copyImage).toHaveBeenCalledOnce());
+      expect(adapter.notifications.success).toHaveBeenCalledWith(i18n.t('common.videoPlayer.copyCurrentFrameSuccess'));
+    } finally {
+      drawImageSpy.mockRestore();
+    }
+
+    // Live progress unmounts the video surface; when it finishes and remounts, copy availability resets until decode.
+    const liveRun = makeQueueItem('live-interrupt', [920]);
+    await act(() => {
+      activeProgressTargetStore.markFramed({ itemIndex: 1, queueItemId: 'live-interrupt' });
+      progressImageStore.set(
+        { dataUrl: outputImage(2, 2), height: 2, width: 2 },
+        { itemIndex: 1, queueItemId: 'live-interrupt' }
+      );
+      setGalleryValues({ selectedImage: SAMPLE_VIDEO }, [liveRun]);
+    });
+    expect(host.querySelector('video')).toBeNull();
+
+    await act(() => {
+      resetQueueStores();
+      setGalleryValues({ selectedImage: SAMPLE_VIDEO }, []);
+    });
+    await vi.waitFor(() => expect(host.querySelector('video')).not.toBeNull(), { timeout: 10_000 });
+    expect(host.querySelector('[data-testid="current-image-copy-video-frame"]')?.getAttribute('aria-disabled')).toBe(
+      'true'
+    );
+  });
+
+  it('shows the gallery’s selected image and falls back to the latest image when only an unmatched selection name is set', async () => {
+    const recent = makeGalleryImage('recent.png');
+    const chosen = makeGalleryImage('chosen.png');
+    const { adapter, setGalleryValues } = createStatefulProjectAdapter({
+      galleryValues: { recentImages: [recent, chosen] },
+    });
+
+    await renderNode(adapter);
+    await vi.waitFor(() => expect(shownImage()).toBe(recent.imageUrl));
+
+    await act(() => setGalleryValues({ recentImages: [recent, chosen], selectedImageName: 'image:chosen.png' }));
+    await vi.waitFor(() => expect(shownImage()).toBe(chosen.imageUrl));
+
+    await act(() => setGalleryValues({ recentImages: [recent, chosen], selectedImageName: 'video:clip.mp4' }));
+    await vi.waitFor(() => expect(shownImage()).toBe(recent.imageUrl));
+  });
+
+  it('offers the shown image as a gallery drag source', async () => {
+    const recent = makeGalleryImage('recent.png');
+    const onDragStart = vi.fn();
+    const { adapter } = createStatefulProjectAdapter({ galleryValues: { recentImages: [recent] } });
+
+    await renderNode(adapter, { onDragStart });
+    await vi.waitFor(() => expect(shownImage()).toBe(recent.imageUrl));
+    const frame = host.querySelector('.react-flow__node img')!.getBoundingClientRect();
+    const from = { x: frame.left + frame.width / 2, y: frame.top + frame.height / 2 };
+
+    await commands.mouseDragPath([from, { x: from.x + 30, y: from.y + 30 }], window.innerWidth);
+    expect(onDragStart).toHaveBeenCalledOnce();
+    expect(onDragStart.mock.calls[0]![0].active.data.current).toEqual({
+      items: [{ kind: 'image', name: 'recent.png' }],
+      kind: 'gallery-item',
+    });
+
+    const source = host.querySelector('.react-flow__node img')!.closest<HTMLElement>('.nodrag');
+    expect(source).not.toBeNull();
+    expect(source!.getAttribute('tabindex')).toBeNull();
+    expect(source!.getAttribute('role')).toBeNull();
+  });
+
+  it("opens the shown image's menu from a header button the keyboard reaches, only while an image is shown", async () => {
+    const recent = makeGalleryImage('recent.png');
+    const chosen = makeGalleryImage('chosen.png');
+    const { adapter, setGalleryValues } = createStatefulProjectAdapter({ galleryValues: { recentImages: [recent] } });
+    const menuButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="Image actions"]');
+
+    await renderNode(adapter);
+    await vi.waitFor(() => expect(shownImage()).toBe(recent.imageUrl));
+
+    const flowNode = host.querySelector<HTMLElement>('.react-flow__node')!;
+    await vi.waitFor(() => {
+      flowNode.focus();
+      expect(document.activeElement).toBe(flowNode);
+    });
+    await act(() => userEvent.keyboard('{Tab}'));
+    expect(document.activeElement).toBe(menuButton());
+    await act(() => userEvent.keyboard('{Enter}'));
+
+    const button = menuButton()!.getBoundingClientRect();
+    expect(openItemContextMenu).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ ref: { kind: 'image', name: 'recent.png' }, x: button.left, y: button.bottom })
+    );
+    expect(openItemContextMenu.mock.lastCall![0].returnFocus()).toBe(menuButton());
+
+    await act(() => userEvent.click(menuButton()!));
+    expect(openItemContextMenu.mock.lastCall![0]).toMatchObject({ x: button.left, y: button.bottom });
+
+    openItemContextMenu.mockClear();
+    const imageEl = host.querySelector<HTMLImageElement>('.react-flow__node img')!;
+    await act(() => {
+      imageEl.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 64, clientY: 72 })
+      );
+    });
+    expect(openItemContextMenu).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ ref: { kind: 'image', name: 'recent.png' }, x: 64, y: 72 })
+    );
+
+    openItemContextMenu.mockClear();
+    const liveRun = makeQueueItem('live-run', [901]);
+    await act(() => {
+      activeProgressTargetStore.markFramed({ itemIndex: 1, queueItemId: 'live-run' });
+      progressImageStore.set(
+        { dataUrl: outputImage(1, 1), height: 1, width: 1 },
+        { itemIndex: 1, queueItemId: 'live-run' }
+      );
+      setGalleryValues({ recentImages: [chosen] }, [liveRun]);
+    });
+    expect(host.textContent).toContain('Generating');
+    expect(menuButton()).toBeNull();
+    const liveImageEl = host.querySelector<HTMLImageElement>('.react-flow__node img')!;
+    await act(() => {
+      liveImageEl.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 64, clientY: 72 })
+      );
+    });
+    expect(openItemContextMenu).not.toHaveBeenCalled();
+
+    await act(() => {
+      resetQueueStores();
+      setGalleryValues({});
+    });
+    expect(menuButton()).toBeNull();
+  });
+
+  it("opens a selected video's media menu from both the header button and right-click", async () => {
+    await import('./CurrentImageVideoSurface');
+    const nodeMenuOpened = vi.fn();
+    const onNodeContextMenu = vi.fn((event: ReactMouseEvent) => {
+      if (event.defaultPrevented) {
+        return;
+      }
+      event.preventDefault();
+      nodeMenuOpened();
+    });
+    const { adapter, setGalleryValues } = createStatefulProjectAdapter({
+      galleryValues: { selectedImage: SAMPLE_VIDEO },
+    });
+    const menuButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="Image actions"]');
+
+    await renderNode(adapter, { onNodeContextMenu });
+    await vi.waitFor(() => expect(host.querySelector('video')).not.toBeNull(), { timeout: 10_000 });
+
+    await act(() => userEvent.click(menuButton()!));
+    expect(openItemContextMenu).toHaveBeenCalledWith(
+      expect.objectContaining({ item: SAMPLE_VIDEO, ref: { kind: 'video', name: 'clip.mp4' } })
+    );
+
+    openItemContextMenu.mockClear();
+    const video = host.querySelector('video')!;
+    await act(() => {
+      video.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 90 }));
+    });
+    expect(openItemContextMenu).toHaveBeenCalledWith(
+      expect.objectContaining({ item: SAMPLE_VIDEO, ref: { kind: 'video', name: 'clip.mp4' }, x: 80, y: 90 })
+    );
+
+    openItemContextMenu.mockClear();
+    nodeMenuOpened.mockClear();
+    const grip = host.querySelector<HTMLElement>('[data-testid="current-image-media-drag-grip"]')!;
+    const gripEvent = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 95, clientY: 40 });
+    await act(() => {
+      grip.dispatchEvent(gripEvent);
+    });
+    expect(gripEvent.defaultPrevented).toBe(true);
+    expect(nodeMenuOpened).not.toHaveBeenCalled();
+    expect(openItemContextMenu).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ item: SAMPLE_VIDEO, ref: { kind: 'video', name: 'clip.mp4' }, x: 95, y: 40 })
+    );
+
+    openItemContextMenu.mockClear();
+    const starredVideo = { ...SAMPLE_VIDEO, boardId: 'board-2', hasWorkflow: true, starred: true };
+    await act(() => setGalleryValues({ selectedImage: starredVideo }));
+    await act(() => {
+      video.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 84, clientY: 92 }));
+    });
+    expect(openItemContextMenu).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ item: starredVideo, ref: { kind: 'video', name: 'clip.mp4' }, x: 84, y: 92 })
+    );
+
+    openItemContextMenu.mockClear();
+    onNodeContextMenu.mockClear();
+    nodeMenuOpened.mockClear();
+    const playerRoot = video.parentElement!;
+    const originalFullscreenDescriptor = Object.getOwnPropertyDescriptor(document, 'fullscreenElement');
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => playerRoot });
+    try {
+      const fullscreenEvent = new MouseEvent('contextmenu', {
+        bubbles: true,
+        cancelable: true,
+        clientX: 120,
+        clientY: 130,
+      });
+      await act(() => {
+        video.dispatchEvent(fullscreenEvent);
+      });
+      expect(openItemContextMenu).not.toHaveBeenCalled();
+      expect(onNodeContextMenu).not.toHaveBeenCalled();
+      expect(nodeMenuOpened).not.toHaveBeenCalled();
+      expect(fullscreenEvent.defaultPrevented).toBe(false);
+    } finally {
+      if (originalFullscreenDescriptor) {
+        Object.defineProperty(document, 'fullscreenElement', originalFullscreenDescriptor);
+      } else {
+        delete (document as { fullscreenElement?: Element | null }).fullscreenElement;
+      }
+    }
+
+    nodeMenuOpened.mockClear();
+    const resizeHandle = host.querySelector<HTMLElement>('[data-testid="current-image-node-resize-handle"]')!;
+    await act(() => {
+      resizeHandle.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 140, clientY: 150 })
+      );
+    });
+    expect(nodeMenuOpened).toHaveBeenCalledOnce();
+  });
+
+  it('does not render again for gallery changes that leave the shown image alone', async () => {
+    const recent = makeGalleryImage('recent.png');
+    const onRender = vi.fn();
+    const { adapter, setGalleryValues } = createStatefulProjectAdapter({
+      galleryValues: { recentImages: [recent], selectedBoardId: 'a' },
+    });
+
+    await renderNode(adapter, {
+      wrapFlow: (flow) => (
+        <Profiler id="current-image-flow" onRender={onRender}>
+          {flow}
+        </Profiler>
+      ),
+    });
+    await vi.waitFor(() => expect(shownImage()).toBe(recent.imageUrl));
+    const settled = onRender.mock.calls.length;
+
+    await act(() => setGalleryValues({ galleryPage: 3, recentImages: [recent], selectedBoardId: 'b' }));
+    expect(onRender.mock.calls.length).toBe(settled);
   });
 });

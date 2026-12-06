@@ -6,6 +6,7 @@ import { toGalleryItemRef } from '@features/gallery/contracts';
 import { getGalleryItemDragData, getGalleryItemDragId } from '@features/gallery/utility';
 import { refreshProtectedMediaCookie } from '@features/identity';
 import { useWorkflowNotifications } from '@features/workflow/ui/WorkflowUiContext';
+import { useMountEffect } from '@platform/react/useMountEffect';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { useVideoMediaHandlers } from '@platform/ui/video-player/useVideoMediaHandlers';
 import { VideoFailureOverlay } from '@platform/ui/video-player/VideoFailureOverlay';
@@ -17,7 +18,7 @@ import {
 } from '@platform/ui/video-player/videoFrameUtils';
 import { VideoPlayer } from '@platform/ui/video-player/VideoPlayer';
 import { GripHorizontalIcon } from 'lucide-react';
-import { memo, useCallback, useImperativeHandle, useMemo, useRef, type MouseEvent, type Ref } from 'react';
+import { memo, useCallback, useImperativeHandle, useMemo, useRef, useState, type MouseEvent, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 
 export interface CurrentImageVideoController {
@@ -43,7 +44,22 @@ const CurrentImageVideoSurfaceComponent = ({
 }: CurrentImageVideoSurfaceProps) => {
   const { t } = useTranslation();
   const notifications = useWorkflowNotifications();
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useMountEffect(() => {
+    const container = surfaceRef.current;
+    const ownerDocument = container?.ownerDocument ?? document;
+    const syncFullscreen = () => {
+      const fullscreenElement = ownerDocument.fullscreenElement;
+      setIsFullscreen(Boolean(container && fullscreenElement && container.contains(fullscreenElement)));
+    };
+
+    syncFullscreen();
+    ownerDocument.addEventListener('fullscreenchange', syncFullscreen);
+    return () => ownerDocument.removeEventListener('fullscreenchange', syncFullscreen);
+  });
   const itemRef = useMemo(() => toGalleryItemRef(item), [item]);
   const reportCopyAvailability = useCallback(
     (isAvailable: boolean) => onCopyAvailabilityChange(surfaceKey, isAvailable),
@@ -118,7 +134,15 @@ const CurrentImageVideoSurfaceComponent = ({
   );
 
   return (
-    <Box bg="black" className="nodrag nopan" h="full" position="relative" w="full">
+    // Only block canvas wheel zoom while the player is fullscreen so the hidden canvas behind it stays still.
+    <Box
+      ref={surfaceRef}
+      bg="black"
+      className={isFullscreen ? 'nodrag nopan nowheel' : 'nodrag nopan'}
+      h="full"
+      position="relative"
+      w="full"
+    >
       <VideoPlayer
         ref={setVideoElementRef}
         aria-label={item.name}

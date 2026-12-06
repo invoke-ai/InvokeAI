@@ -346,7 +346,6 @@ const toCssProperty = (property: NonNullable<ResizeHandleProps['sizeProperty']>)
 
 /** The caller owns the pointer gesture and marks the grip `data-dragging` while it runs. */
 export const ResizeCorner = ({
-  className,
   'data-testid': dataTestId,
   label,
   ref,
@@ -358,7 +357,6 @@ export const ResizeCorner = ({
   onKeyDown,
   onPointerDown,
 }: {
-  className?: string;
   'data-testid'?: string;
   label: string;
   ref?: Ref<HTMLDivElement>;
@@ -382,7 +380,6 @@ export const ResizeCorner = ({
       aria-valuemin={valueMin}
       aria-valuenow={valueNow}
       aria-valuetext={valueText}
-      className={className}
       css={styles.handle}
       data-testid={dataTestId}
       role="separator"

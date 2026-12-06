@@ -17,6 +17,7 @@ import {
   getAutoSwitchFollowedLive,
   getDeterminateProgressPercent,
   getQueueActiveSessions,
+  getQueueProgressSessions,
 } from '@features/queue/contracts';
 import {
   useActiveProgressTargets,
@@ -43,6 +44,7 @@ import {
 import { useProjectGraphCommands } from '@features/workflow/ui/useProjectGraphCommands';
 import { useWorkflowProjectSelector } from '@features/workflow/ui/WorkflowUiContext';
 import { canCopyImage } from '@platform/browser/clipboard';
+import { createDeferredModule } from '@platform/react/deferredModule';
 import { shallowEqual } from '@platform/state/selectors';
 import { Button } from '@platform/ui/Button';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
@@ -56,9 +58,7 @@ import { Tooltip } from '@platform/ui/Tooltip';
 import { useStoreApi } from '@xyflow/react';
 import { CopyIcon, EllipsisVerticalIcon, RotateCcwIcon } from 'lucide-react';
 import {
-  lazy,
   memo,
-  Suspense,
   useCallback,
   useId,
   useMemo,
@@ -71,6 +71,7 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import type * as CurrentImageVideoSurfaceModule from './CurrentImageVideoSurface';
 import type { CurrentImageVideoController } from './CurrentImageVideoSurface';
 import type { CurrentImageFlowNode as CurrentImageFlowNodeType } from './flowAdapters';
 
@@ -83,7 +84,8 @@ const COMPACT_HEADER_WIDTH = 280;
 const COMPACT_VIDEO_MIN_WIDTH = 280;
 const COMPACT_VIDEO_MIN_HEIGHT = 220;
 
-const LazyCurrentImageVideoSurface = lazy(() => import('./CurrentImageVideoSurface'));
+// Deferred so a failed chunk load falls back to the video poster and retries on the next mount instead of crashing the node.
+const currentImageVideoSurface = createDeferredModule(() => import('./CurrentImageVideoSurface'));
 
 interface DisplayedGalleryMedia {
   item: GalleryItem;
@@ -167,9 +169,9 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
   );
   const { liveSession, trackedSession } = useMemo(() => resolveCurrentImageActiveSession(sessions), [sessions]);
   const hasRunningSession = useMemo(() => sessions.some((session) => session.state === 'running'), [sessions]);
-  const hasPendingWorkflowItem = useMemo(
-    () => queueItems.some((item) => item.snapshot.sourceId === 'workflow' && item.status === 'pending'),
-    [queueItems]
+  const hasQueuedSlot = useMemo(
+    () => getQueueProgressSessions(queueItems, sessions).some((session) => session.state === 'queued'),
+    [queueItems, sessions]
   );
 
   const projectProgressImage = useQueueItemProgressImage(liveSession?.queueItemId ?? '', liveSession?.itemIndex ?? 0);
@@ -178,7 +180,7 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
   const displayedItemKey = useMemo(() => (displayedItem ? toGalleryItemKey(displayedItem) : null), [displayedItem]);
   const hasLiveFrame = Boolean(projectProgressImage);
   const isGenerating = hasLiveFrame || hasRunningSession;
-  const isWaiting = !isGenerating && hasPendingWorkflowItem;
+  const isWaiting = !isGenerating && hasQueuedSlot;
   const isShowingVideo = !hasLiveFrame && displayedItem?.kind === 'video';
   const progressPercent = trackedSession ? getDeterminateProgressPercent(slotProgress?.percentage) : null;
 
@@ -383,6 +385,20 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
       </Box>
     );
   }, [displayedItem]);
+  const renderVideoSurface = useCallback(
+    (module: typeof CurrentImageVideoSurfaceModule) =>
+      displayedItem?.kind === 'video' && videoSurfaceKey ? (
+        <module.default
+          controllerRef={videoControllerRef}
+          item={displayedItem}
+          nodeId={node.id}
+          playerSize={videoPlayerSize}
+          surfaceKey={videoSurfaceKey}
+          onCopyAvailabilityChange={handleVideoCopyAvailabilityChange}
+        />
+      ) : null,
+    [displayedItem, handleVideoCopyAvailabilityChange, node.id, videoPlayerSize, videoSurfaceKey]
+  );
   const liveImage = useMemo(() => progressImageToStreamingSource(projectProgressImage), [projectProgressImage]);
 
   const copyUnavailableReason = !canCopyImage()
@@ -460,6 +476,7 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
                   data-testid="current-image-node-reset-size"
                   fontSize="xs"
                   fontVariantNumeric="tabular-nums"
+                  gap="1"
                   h="5"
                   minW="0"
                   px="1.5"
@@ -467,7 +484,8 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
                   variant="subtle"
                   onClick={resetSize}
                 >
-                  {`${displayWidth}×${displayHeight} ↺`}
+                  {`${displayWidth}×${displayHeight}`}
+                  <Icon aria-hidden as={RotateCcwIcon} boxSize="3" />
                 </Button>
               </Tooltip>
             )
@@ -510,17 +528,11 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
         onContextMenu={openItemMenu || isShowingVideo ? handleMediaContextMenu : undefined}
       >
         {isShowingVideo && displayedItem?.kind === 'video' && videoSurfaceKey ? (
-          <Suspense fallback={videoPosterFallback}>
-            <LazyCurrentImageVideoSurface
-              key={videoSurfaceKey}
-              controllerRef={videoControllerRef}
-              item={displayedItem}
-              nodeId={node.id}
-              playerSize={videoPlayerSize}
-              surfaceKey={videoSurfaceKey}
-              onCopyAvailabilityChange={handleVideoCopyAvailabilityChange}
-            />
-          </Suspense>
+          <currentImageVideoSurface.Deferred
+            key={videoSurfaceKey}
+            fallback={videoPosterFallback}
+            render={renderVideoSurface}
+          />
         ) : (
           <DraggableCurrentImage itemRef={draggableImageRef}>
             <StreamingImageFrame fallbackImage={fallbackImage} fit="contain" h="full" liveImage={liveImage} w="full">
@@ -582,7 +594,6 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
       >
         <ResizeCorner
           ref={resizeHandleRef}
-          className="nodrag nopan"
           data-testid="current-image-node-resize-handle"
           label={t('widgets.workflow.currentImageResizeHandle')}
           valueMax={CURRENT_IMAGE_MAX_SIZE}

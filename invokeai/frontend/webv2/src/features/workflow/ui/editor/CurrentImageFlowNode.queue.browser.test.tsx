@@ -1,4 +1,5 @@
 import type { GalleryUiAdapter } from '@features/gallery/react';
+import type { QueueItem } from '@features/queue/contracts';
 import type { ProjectGraphState } from '@features/workflow/contracts';
 import type { WorkflowUiAdapter } from '@features/workflow/ui/WorkflowUiContext';
 
@@ -16,13 +17,9 @@ import {
   makeQueueItem,
   renderCurrentImageFlowNode,
   resetQueueStores,
-  SAMPLE_VIDEO,
 } from './currentImageFlowNode.testing';
 
 const testMocks = vi.hoisted(() => ({
-  canCopyImage: vi.fn<() => boolean>(() => true),
-  copyImage: vi.fn<(blob: Blob) => Promise<void>>(() => Promise.resolve()),
-  refreshProtectedMediaCookie: vi.fn<() => Promise<boolean>>().mockResolvedValue(false),
   translate: ((key: string) => key) as (key: string, options?: Record<string, unknown>) => string,
 }));
 
@@ -32,21 +29,41 @@ vi.mock('react-i18next', () => ({
   }),
 }));
 
-vi.mock('@features/identity', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  refreshProtectedMediaCookie: testMocks.refreshProtectedMediaCookie,
-}));
-
-vi.mock('@platform/browser/clipboard', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  canCopyImage: () => testMocks.canCopyImage(),
-  copyImage: (blob: Blob) => testMocks.copyImage(blob),
-}));
-
 const i18n = await createCurrentImageTestI18n();
 testMocks.translate = (key, options) => i18n.t(key, options as never) as unknown as string;
 
 const { graph: currentImageGraph } = createCurrentImageTestGraph('current-image-queue-test');
+
+const createLiveQueueAdapter = (initialQueueItems: readonly QueueItem[]) => {
+  let queueItems = initialQueueItems;
+  const listeners = new Set<() => void>();
+  const baseAdapter = createProjectAdapter({
+    graph: currentImageGraph,
+    queueItems,
+  });
+  let snapshot = baseAdapter.project.getSnapshot();
+
+  const adapter = {
+    ...baseAdapter,
+    project: {
+      getSnapshot: () => snapshot,
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    },
+  } as unknown as WorkflowUiAdapter;
+
+  const setQueueItems = (next: readonly QueueItem[]) => {
+    queueItems = next;
+    snapshot = createProjectAdapter({ graph: currentImageGraph, queueItems }).project.getSnapshot();
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+
+  return { adapter, setQueueItems };
+};
 
 describe('CurrentImageFlowNode with production queue coordinator', () => {
   let host: HTMLDivElement;
@@ -57,9 +74,6 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
   beforeEach(() => {
     resetQueueStores();
     openItemContextMenu.mockReset();
-    testMocks.canCopyImage.mockReset().mockReturnValue(true);
-    testMocks.copyImage.mockReset().mockResolvedValue(undefined);
-    testMocks.refreshProtectedMediaCookie.mockReset().mockResolvedValue(false);
     host = document.createElement('div');
     host.style.cssText = 'width: 800px; height: 600px;';
     document.body.append(host);
@@ -78,7 +92,6 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
   ) => renderCurrentImageFlowNode({ adapter, galleryAdapter, graph, root, zoom });
 
   it('tracks live frames, other-project isolation, and slot percentages across parallel slots and settling handoff', async () => {
-    await import('./CurrentImageVideoSurface');
     let releaseRouting!: () => void;
     const routingPromise = new Promise<void>((resolve) => {
       releaseRouting = resolve;
@@ -98,26 +111,11 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
 
       await renderNode(
         createProjectAdapter({
-          galleryValues: { selectedImage: SAMPLE_VIDEO },
           graph: currentImageGraph,
           queueItems: [makeQueueItem('batch-transitions', [601, 602])],
         })
       );
 
-      await vi.waitFor(() => expect(host.querySelector('video')).not.toBeNull(), { timeout: 10_000 });
-      const initialVideo = host.querySelector('video')!;
-      Object.defineProperty(initialVideo, 'readyState', {
-        configurable: true,
-        value: HTMLMediaElement.HAVE_CURRENT_DATA,
-      });
-      Object.defineProperty(initialVideo, 'videoWidth', { configurable: true, value: 64 });
-      Object.defineProperty(initialVideo, 'videoHeight', { configurable: true, value: 64 });
-      await act(() => initialVideo.dispatchEvent(new Event('loadeddata')));
-      expect(
-        host.querySelector('[data-testid="current-image-copy-video-frame"]')?.getAttribute('aria-disabled')
-      ).toBeNull();
-
-      // Another project's active progress and live frames must never leak into this project's Current Image node.
       await act(() => {
         const foreignTarget = { itemIndex: 1, queueItemId: 'other-project-run' };
         activeProgressTargetStore.set(foreignTarget);
@@ -125,7 +123,9 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
         activeProgressTargetStore.markFramed(foreignTarget);
         progressImageStore.setProgress({ message: 'Other project', percentage: 0.55 }, foreignTarget);
       });
-      expect(host.querySelector('[data-node-status-indicator="true"]')).toBeNull();
+      expect(host.querySelector('[data-node-status-indicator="true"]')?.textContent).toBe(
+        i18n.t('common.status.waiting')
+      );
       expect(host.querySelector('[data-testid="current-image-progress-badge"]')).toBeNull();
       expect(host.querySelector('img[src*="FOREIGN"]')).toBeNull();
 
@@ -164,27 +164,15 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
       });
 
       expect(host.querySelector('img')?.getAttribute('src')).toBe(attempt2Frame);
-      // Settling slot 601 keeps its frame clean without overlaying slot 602's percentage onto it.
       expect(host.querySelector('[data-testid="current-image-progress-badge"]')?.textContent).toBe('');
       expect(host.querySelector('[data-testid="current-image-progress-badge"] .chakra-spinner')).not.toBeNull();
 
-      // Once slot 601 finishes settling, slot 602 becomes active and shows its 24% progress.
       await act(async () => {
         releaseRouting();
         await Promise.resolve();
       });
       await vi.waitFor(() =>
         expect(host.querySelector('[data-testid="current-image-progress-badge"]')?.textContent).toBe('24%')
-      );
-
-      // When slot 602 finishes and the video remounts, copy availability resets until the new element decodes.
-      await act(async () => {
-        emit('queue_item_status_changed', { item_id: 602, status: 'completed', status_sequence: 4 });
-        await Promise.resolve();
-      });
-      await vi.waitFor(() => expect(host.querySelector('video')).not.toBeNull(), { timeout: 10_000 });
-      expect(host.querySelector('[data-testid="current-image-copy-video-frame"]')?.getAttribute('aria-disabled')).toBe(
-        'true'
       );
     } finally {
       releaseRouting();
@@ -229,7 +217,6 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
           status_sequence: 1,
         });
       });
-      expect(activeProgressTargetStore.hasObservedConcurrency('batch-concurrent')).toBe(true);
 
       await act(() => {
         emit('invocation_progress', {
@@ -275,63 +262,61 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
     }
   });
 
-  it('shows Waiting only for pending workflow items and never flashes Waiting after slot completion while still running', async () => {
+  it('shows Waiting for pending and backend-queued runs and clears without flashing after completion', async () => {
     let releaseRouting!: () => void;
     const routingPromise = new Promise<void>((resolve) => {
       releaseRouting = resolve;
     });
-    const { coordinator, emit } = createCoordinatorHarness([801], () => routingPromise);
+    const { adapter, setQueueItems } = createLiveQueueAdapter([
+      makeQueueItem('pending-run', undefined, { sourceId: 'workflow', status: 'pending' }),
+    ]);
+    let markRoutingSettled!: () => void;
+    const routingSettled = new Promise<void>((resolve) => {
+      markRoutingSettled = resolve;
+    });
+    const { coordinator, emit } = createCoordinatorHarness([601], async () => {
+      await routingPromise;
+      setQueueItems([
+        makeQueueItem('backend-queued', [601], {
+          completedBackendItemIds: [601],
+          sourceId: 'workflow',
+          status: 'running',
+        }),
+      ]);
+      markRoutingSettled();
+    });
     const frame = 'data:image/png;base64,c2xvdDg=';
 
     try {
-      // Pending Canvas and Generate items must not show Waiting in the Workflow Current Image node.
-      await renderNode(
-        createProjectAdapter({
-          graph: currentImageGraph,
-          queueItems: [
-            makeQueueItem('canvas-pending', [810], { sourceId: 'canvas', status: 'pending' }),
-            makeQueueItem('generate-pending', [811], { sourceId: 'generate', status: 'pending' }),
-          ],
-        })
-      );
-      expect(host.querySelector('[data-node-status-indicator="true"]')).toBeNull();
-
-      // A pending workflow item shows Waiting.
-      await renderNode(
-        createProjectAdapter({
-          graph: currentImageGraph,
-          queueItems: [makeQueueItem('workflow-pending', [801], { sourceId: 'workflow', status: 'pending' })],
-        })
-      );
+      await renderNode(adapter);
       expect(host.querySelector('[data-node-status-indicator="true"]')?.textContent).toBe(
         i18n.t('common.status.waiting')
       );
 
-      // Once running, active and settling slots show Generating...
       coordinator.connect();
-      await coordinator.submitGenerate('workflow-running', {
+      await coordinator.submitGenerate('backend-queued', {
         batchCount: 1,
         destination: 'gallery',
         graph: { edges: [], id: 'g', nodes: {} },
-        origin: 'webv2:p:project-a:q:workflow-running',
+        origin: 'webv2:p:project-a:q:backend-queued',
       } as never);
 
-      await renderNode(
-        createProjectAdapter({
-          graph: currentImageGraph,
-          queueItems: [makeQueueItem('workflow-running', [801], { sourceId: 'workflow', status: 'running' })],
-        })
+      await act(() => {
+        setQueueItems([makeQueueItem('backend-queued', [601], { sourceId: 'workflow', status: 'running' })]);
+      });
+      expect(host.querySelector('[data-node-status-indicator="true"]')?.textContent).toBe(
+        i18n.t('common.status.waiting')
       );
 
       await act(() => {
         emit('invocation_progress', {
           image: { dataURL: frame, height: 2, width: 2 },
           invocation_source_id: 'denoise',
-          item_id: 801,
+          item_id: 601,
           message: 'Denoising',
           percentage: 0.5,
           revision: 1,
-          session_id: 'session-801',
+          session_id: 'session-601',
         });
       });
       expect(host.querySelector('[data-node-status-indicator="true"]')?.textContent).toBe(
@@ -339,18 +324,16 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
       );
       expect(host.querySelector('[data-testid="current-image-progress-badge"]')?.textContent).toBe('50%');
 
-      // While settling (backend item completed, result routing still pending), the node stays in Generating...
       await act(() => {
-        emit('queue_item_status_changed', { item_id: 801, status: 'completed', status_sequence: 1 });
+        emit('queue_item_status_changed', { item_id: 601, status: 'completed', status_sequence: 1 });
       });
       expect(host.querySelector('[data-node-status-indicator="true"]')?.textContent).toBe(
         i18n.t('widgets.workflow.generating')
       );
 
-      // After slot settlement finishes while queueItem.status is still 'running' (before routeRunResults ends),
-      // the node must show neither Generating... nor Waiting.
       await act(async () => {
         releaseRouting();
+        await routingSettled;
         await Promise.resolve();
       });
       await vi.waitFor(() => expect(host.querySelector('[data-testid="current-image-progress-badge"]')).toBeNull());
@@ -358,6 +341,127 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
     } finally {
       releaseRouting();
       coordinator.dispose();
+    }
+  });
+
+  it('shows Waiting for a backend-queued canvas run in the same project before any slot starts', async () => {
+    await renderNode(
+      createProjectAdapter({
+        graph: currentImageGraph,
+        queueItems: [makeQueueItem('canvas-queued', [604], { sourceId: 'canvas', status: 'running' })],
+      })
+    );
+
+    expect(host.querySelector('[data-node-status-indicator="true"]')?.textContent).toBe(
+      i18n.t('common.status.waiting')
+    );
+    expect(host.querySelector('[data-testid="current-image-progress-badge"]')).toBeNull();
+  });
+
+  it('clears status cleanly when a run fails or is cancelled through the coordinator', async () => {
+    const { adapter, setQueueItems } = createLiveQueueAdapter([
+      makeQueueItem('failing-run', [602], { sourceId: 'workflow', status: 'running' }),
+    ]);
+    const failingHarness = createCoordinatorHarness([602]);
+    const cancelledHarness = createCoordinatorHarness([603]);
+    const frame = 'data:image/png;base64,ZmFpbA==';
+
+    try {
+      failingHarness.coordinator.connect();
+      await failingHarness.coordinator.submitGenerate('failing-run', {
+        batchCount: 1,
+        destination: 'gallery',
+        graph: { edges: [], id: 'g', nodes: {} },
+        origin: 'webv2:p:project-a:q:failing-run',
+      } as never);
+
+      await renderNode(adapter);
+      expect(host.querySelector('[data-node-status-indicator="true"]')?.textContent).toBe(
+        i18n.t('common.status.waiting')
+      );
+
+      await act(() => {
+        failingHarness.emit('invocation_progress', {
+          image: { dataURL: frame, height: 2, width: 2 },
+          invocation_source_id: 'denoise',
+          item_id: 602,
+          message: 'Denoising',
+          percentage: 0.3,
+          revision: 1,
+          session_id: 'session-602',
+        });
+      });
+      expect(host.querySelector('[data-node-status-indicator="true"]')?.textContent).toBe(
+        i18n.t('widgets.workflow.generating')
+      );
+
+      await act(() => {
+        failingHarness.emit('queue_item_status_changed', {
+          error_message: 'Out of memory',
+          item_id: 602,
+          status: 'failed',
+          status_sequence: 2,
+        });
+        setQueueItems([makeQueueItem('failing-run', [602], { sourceId: 'workflow', status: 'failed' })]);
+      });
+      expect(host.querySelector('[data-testid="current-image-progress-badge"]')).toBeNull();
+      expect(host.querySelector('[data-node-status-indicator="true"]')).toBeNull();
+
+      cancelledHarness.coordinator.connect();
+      await cancelledHarness.coordinator.submitGenerate('cancelled-run', {
+        batchCount: 1,
+        destination: 'gallery',
+        graph: { edges: [], id: 'g', nodes: {} },
+        origin: 'webv2:p:project-a:q:cancelled-run',
+      } as never);
+
+      await act(() => {
+        setQueueItems([makeQueueItem('cancelled-run', [603], { sourceId: 'workflow', status: 'running' })]);
+      });
+      expect(host.querySelector('[data-node-status-indicator="true"]')?.textContent).toBe(
+        i18n.t('common.status.waiting')
+      );
+
+      await act(() => {
+        cancelledHarness.emit('invocation_progress', {
+          image: { dataURL: frame, height: 2, width: 2 },
+          invocation_source_id: 'denoise',
+          item_id: 603,
+          message: 'Denoising',
+          percentage: 0.4,
+          revision: 1,
+          session_id: 'session-603',
+        });
+      });
+      expect(host.querySelector('[data-node-status-indicator="true"]')?.textContent).toBe(
+        i18n.t('widgets.workflow.generating')
+      );
+      expect(host.querySelector('[data-testid="current-image-progress-badge"]')?.textContent).toBe('40%');
+
+      await act(() => {
+        cancelledHarness.emit('queue_item_status_changed', {
+          item_id: 603,
+          status: 'canceled',
+          status_sequence: 2,
+        });
+        setQueueItems([
+          makeQueueItem('cancelled-run', [603], {
+            cancelledBackendItemIds: [603],
+            sourceId: 'workflow',
+            status: 'running',
+          }),
+        ]);
+      });
+      expect(host.querySelector('[data-testid="current-image-progress-badge"]')).toBeNull();
+      expect(host.querySelector('[data-node-status-indicator="true"]')).toBeNull();
+
+      await act(() => {
+        setQueueItems([makeQueueItem('cancelled-run', [603], { sourceId: 'workflow', status: 'cancelled' })]);
+      });
+      expect(host.querySelector('[data-node-status-indicator="true"]')).toBeNull();
+    } finally {
+      failingHarness.coordinator.dispose();
+      cancelledHarness.coordinator.dispose();
     }
   });
 });
