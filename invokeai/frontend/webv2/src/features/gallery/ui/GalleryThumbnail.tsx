@@ -1,7 +1,7 @@
 import type { GalleryItem, GalleryItemKey, GalleryItemRef } from '@features/gallery/core/items';
 import type { GalleryThumbnailFit } from '@features/gallery/core/settings';
 
-import { Badge, chakra } from '@chakra-ui/react';
+import { Badge, Center, chakra, HStack, Text, VisuallyHidden } from '@chakra-ui/react';
 import { useDraggable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
 import { formatGalleryVideoDuration, toGalleryItemKey, toGalleryItemRef } from '@features/gallery/core/items';
@@ -11,9 +11,11 @@ import {
   subscribeGalleryThumbnailRevision,
 } from '@features/gallery/queries';
 import { IconButton } from '@platform/ui/Button';
-import { StarIcon } from 'lucide-react';
+import { Tooltip } from '@platform/ui/Tooltip';
+import { ImageOffIcon, StarIcon, Trash2Icon, WrenchIcon } from 'lucide-react';
 import {
   useCallback,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -72,6 +74,121 @@ const THUMBNAIL_BUTTON_STYLE = {
   width: '100%',
 } as const;
 
+interface MissingFileActions {
+  /** Null unless the caller administers the gallery's files. */
+  onOpenMaintenance: (() => void) | null;
+  onRemove: () => void;
+}
+
+/**
+ * Below this width a missing file's tile is the icon alone: the text and buttons would cover the star and the
+ * dimensions badge. The tile frame is the container.
+ */
+const MISSING_DETAIL_MAX_HIDDEN_WIDTH = '127px';
+const MISSING_TILE_FRAME_CSS = { containerType: 'inline-size' } as const;
+const MISSING_DRAG_CSS = [THUMBNAIL_DRAG_CSS, MISSING_TILE_FRAME_CSS];
+const MISSING_ARMED_CSS = [THUMBNAIL_ARMED_CSS, MISSING_TILE_FRAME_CSS];
+const MISSING_DETAIL_CSS = {
+  [`@container (max-width: ${MISSING_DETAIL_MAX_HIDDEN_WIDTH})`]: { display: 'none' },
+} as const;
+
+/** What replaces a tile's image when its file is gone. The tile's own button wraps it, so it holds no controls. */
+const GalleryMissingTileVisual = () => {
+  const { t } = useTranslation();
+
+  return (
+    <Tooltip
+      content={
+        <>
+          <Text as="div" fontWeight="medium">
+            {t('widgets.gallery.missingFile.title')}
+          </Text>
+          <Text as="div">{t('widgets.gallery.missingFile.hint')}</Text>
+        </>
+      }
+    >
+      <Center
+        bg="bg.subtle"
+        color="fg.muted"
+        flexDirection="column"
+        gap="1"
+        h="full"
+        inset="0"
+        position="absolute"
+        px="1"
+        w="full"
+      >
+        <ImageOffIcon aria-hidden="true" />
+        <Text css={MISSING_DETAIL_CSS} fontSize="xs" lineClamp={2} textAlign="center">
+          {t('widgets.gallery.missingFile.title')}
+        </Text>
+      </Center>
+    </Tooltip>
+  );
+};
+
+/** Revealed like the star, which it sits opposite of: pointer-only, the item menu has the keyboard path. */
+const GalleryMissingTileActions = ({ onOpenMaintenance, onRemove }: MissingFileActions) => {
+  const { t } = useTranslation();
+  const handleRemove = useCallback(
+    (event: MouseEvent) => {
+      event.stopPropagation();
+      onRemove();
+    },
+    [onRemove]
+  );
+  const handleOpenMaintenance = useCallback(
+    (event: MouseEvent) => {
+      event.stopPropagation();
+      onOpenMaintenance?.();
+    },
+    [onOpenMaintenance]
+  );
+
+  return (
+    <HStack
+      bottom="1"
+      className="gallery-thumb-overlay"
+      css={MISSING_DETAIL_CSS}
+      gap="1"
+      insetInlineEnd="1"
+      opacity={0}
+      position="absolute"
+      transition="opacity var(--wb-motion-duration-medium) ease"
+      zIndex="1"
+    >
+      {onOpenMaintenance ? (
+        <IconButton
+          aria-label={t('widgets.gallery.missingFile.maintenance')}
+          colorPalette="gray"
+          size="xs"
+          tabIndex={-1}
+          tooltip={t('widgets.gallery.missingFile.maintenance')}
+          variant="solid"
+          onAuxClick={stopPropagation}
+          onClick={handleOpenMaintenance}
+          onDoubleClick={stopPropagation}
+        >
+          <WrenchIcon />
+        </IconButton>
+      ) : null}
+      <IconButton
+        aria-label={t('widgets.gallery.missingFile.remove')}
+        colorPalette="gray"
+        size="xs"
+        tabIndex={-1}
+        tooltip={t('widgets.gallery.missingFile.remove')}
+        variant="solid"
+        onAuxClick={stopPropagation}
+        onClick={handleRemove}
+        onDoubleClick={stopPropagation}
+      >
+        <Trash2Icon />
+      </IconButton>
+    </HStack>
+  );
+};
+
 const GalleryThumbnail = ({
   alwaysShowDimensions,
   compareRole,
@@ -88,6 +205,8 @@ const GalleryThumbnail = ({
   onFocusLost,
   onOpen,
   onOpenInNewTab,
+  onOpenMaintenance,
+  onRemoveMissing,
   onToggleStarred,
 }: {
   alwaysShowDimensions: boolean;
@@ -108,6 +227,10 @@ const GalleryThumbnail = ({
   onOpen: (item: GalleryItem) => void;
   /** Null leaves the browser's middle-click behaviour alone. */
   onOpenInNewTab: ((item: GalleryItem) => void) | null;
+  /** Null unless the caller administers the gallery's files. */
+  onOpenMaintenance: (() => void) | null;
+  /** Deletes the item whose file is gone, through the host's confirmed deletion. */
+  onRemoveMissing: (item: GalleryItem) => void;
   onToggleStarred: (item: GalleryItem) => void;
 }) => {
   const { t } = useTranslation();
@@ -123,7 +246,8 @@ const GalleryThumbnail = ({
       item.kind === 'image' ? getRefreshedGalleryThumbnailUrl(baseThumbnailUrl, thumbnailRevision) : baseThumbnailUrl,
     [baseThumbnailUrl, item.kind, thumbnailRevision]
   );
-  const { onError: handleImageError, src: thumbnailUrl } = useGalleryImageRecovery(maintainedThumbnailUrl);
+  const { isMissing, onError: handleImageError, src: thumbnailUrl } = useGalleryImageRecovery(maintainedThumbnailUrl);
+  const missingHintId = useId();
   const isCompared = compareRole !== null;
   const duration = item.kind === 'video' ? formatGalleryVideoDuration(item.durationSeconds) : null;
 
@@ -284,6 +408,15 @@ const GalleryThumbnail = ({
     [item, onOpen]
   );
 
+  const frameCss = isDragging
+    ? isMissing
+      ? MISSING_DRAG_CSS
+      : THUMBNAIL_DRAG_CSS
+    : isMissing
+      ? MISSING_ARMED_CSS
+      : THUMBNAIL_ARMED_CSS;
+  const handleRemoveMissing = useCallback(() => onRemoveMissing(item), [item, onRemoveMissing]);
+
   // Fetched on reveal, not per tile: labels cost a request each.
   const [label, setLabel] = useState<string | null>(null);
   const handleRevealLabel = useCallback(() => {
@@ -306,7 +439,7 @@ const GalleryThumbnail = ({
       ref={setTileRef}
       {...dragListeners}
       alwaysShowDimensions={alwaysShowDimensions}
-      css={isDragging ? THUMBNAIL_DRAG_CSS : THUMBNAIL_ARMED_CSS}
+      css={frameCss}
       item={item}
       opacity={isDragging ? 0.4 : undefined}
       role="listitem"
@@ -324,11 +457,18 @@ const GalleryThumbnail = ({
       <GalleryTileMedia fit={fit} height={item.height} isSelected={isSelected || isCompared} width={item.width}>
         <button
           aria-current={isPrimary ? 'true' : undefined}
+          // The tooltip is pointer-only; the hint is the tile's description for everyone else.
+          aria-describedby={isMissing ? missingHintId : undefined}
           aria-keyshortcuts="Enter"
           aria-label={
             item.kind === 'video'
               ? t('widgets.gallery.selectVideoForPreview', { duration, name: item.name })
-              : t('widgets.gallery.selectImageForPreview', { name: item.name })
+              : t(
+                  isMissing ? 'widgets.gallery.selectMissingImageForPreview' : 'widgets.gallery.selectImageForPreview',
+                  {
+                    name: item.name,
+                  }
+                )
           }
           aria-pressed={isSelected}
           data-gallery-item-key={itemKey}
@@ -338,16 +478,24 @@ const GalleryThumbnail = ({
           type="button"
           onKeyDown={handleActivationKeyDown}
         >
-          <img
-            alt={item.name}
-            decoding={item.kind === 'video' ? 'async' : undefined}
-            draggable={false}
-            src={thumbnailUrl}
-            style={imageStyle}
-            onError={handleImageError}
-          />
+          {isMissing ? (
+            <GalleryMissingTileVisual />
+          ) : (
+            <img
+              alt={item.name}
+              decoding={item.kind === 'video' ? 'async' : undefined}
+              draggable={false}
+              src={thumbnailUrl}
+              style={imageStyle}
+              onError={handleImageError}
+            />
+          )}
         </button>
       </GalleryTileMedia>
+      {isMissing ? <VisuallyHidden id={missingHintId}>{t('widgets.gallery.missingFile.hint')}</VisuallyHidden> : null}
+      {isMissing ? (
+        <GalleryMissingTileActions onOpenMaintenance={onOpenMaintenance} onRemove={handleRemoveMissing} />
+      ) : null}
       {/* The compare role owns this corner while comparing. */}
       {label && getItemLabel && !compareRole ? (
         <Badge

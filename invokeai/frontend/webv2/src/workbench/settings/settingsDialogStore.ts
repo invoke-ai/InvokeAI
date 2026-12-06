@@ -60,6 +60,9 @@ export const openWorkbenchSettings = (
         : null),
   });
 };
+/** Gallery maintenance sits in the workspace section's actions; only administrators see it there. */
+export const openGalleryMaintenanceSettings = (): void =>
+  openWorkbenchSettings({ entryId: 'workspaceActions', sectionId: 'workspace' });
 export const closeWorkbenchSettings = (): void => {
   settingsDialogStore.patchSnapshot({ isOpen: false });
 };

@@ -12,6 +12,7 @@ Paths and commands are relative to this package. This map links user vocabulary 
   - `control-krea2`: Krea-2 Turbo with a depth Control LoRA.
   - `model-roles`: single-file MOSS-Image and Z-Image mains with VAEs, a Text LLM that is also the Qwen3.5 9B encoder, a Qwen3.5 9B encoder that is also a Text LLM, and a Qwen3 4B Text LLM folder that is also the Qwen3 encoder (`roles`).
 - Image metadata: `POST /__image-metadata` with `{"image_name": "<name>", "metadata": {...}}` makes `GET /api/v1/images/i/<name>/metadata` serve that record (an object; every image serves `{}` otherwise), so the Preview details panel and image recall can be checked against a record. An unknown image returns 404. `/__reset` drops it.
+- Missing file: `POST /__faults` with `{"missingImageFiles": ["fixture-image-0010.png"]}` keeps those images' records listed but answers 410 for their `/full` and `/thumbnail`, as the server does after a file was deleted outside Invoke, so the gallery tile and Preview placeholder can be checked. Unknown names return 400; none are missing by default, and `/__reset` clears it. Deleting an image removes the record as usual.
 - The mock serves in-memory HTTP without Socket.IO. It proves nothing about real authorization, persistence, or model execution.
 - Production-build journeys start and stop their own preview and backend. Run their package commands; do not write a new driver. Their setup, fault injection, and selectors are working examples. Focused runs use a spare port and respect the one-performance-gate-per-machine rule.
 

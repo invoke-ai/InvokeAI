@@ -24,6 +24,9 @@ export {
 
 export { GalleryDragCursor } from './ui/GalleryDragCursor';
 
+// Eager callers (image actions) ask before deleting a record shown as missing; the leaf module reaches no UI.
+export { confirmGalleryImageStillMissing, isGalleryImageMissing } from './data/imageRecovery';
+
 import { getGalleryImageFullUrl, getGalleryImageThumbnailUrl } from './data/imageUrls';
 import { getGalleryVideoFullUrl, getGalleryVideoThumbnailUrl } from './data/videoUrls';
 

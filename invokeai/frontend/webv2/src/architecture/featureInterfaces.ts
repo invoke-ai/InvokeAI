@@ -10,6 +10,7 @@ export const FEATURE_PUBLIC_INTERFACES: Readonly<Record<string, readonly string[
     'launchpad',
     'mediaSlot',
     'mediaUsage',
+    'missingFile',
     'paletteSearch',
     'picker',
     'queries',
