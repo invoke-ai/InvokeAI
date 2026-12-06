@@ -32,6 +32,7 @@ from invokeai.backend.model_manager.load.load_default import (
 )
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
+from invokeai.backend.model_manager.load.model_util import calc_tokenizer_size_by_fs
 from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
@@ -52,6 +53,7 @@ from invokeai.backend.quantization.fp8_scaled import (
     parse_quantization_metadata,
     read_safetensors_metadata,
     reject_quantized_side_channel,
+    safetensors_backend,
     split_qkv_sidechannel,
     strip_layer_path_prefix,
 )
@@ -63,9 +65,15 @@ from invokeai.backend.quantization.nvfp4 import (
 from invokeai.backend.quantization.sdnq.detection import is_sdnq_folder
 from invokeai.backend.quantization.sdnq.loaders import raise_on_incomplete_sdnq_load, sdnq_sd_loader
 from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
-from invokeai.backend.qwen3.qwen3_tokenizer import load_bundled_qwen3_tokenizer
+from invokeai.backend.qwen3.qwen3_tokenizer import _TOKENIZER_DIR, load_bundled_qwen3_tokenizer
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras
+
+
+def _qwen3_tokenizer_size(*, cold_peak: bool) -> int:
+    if load_bundled_qwen3_tokenizer.cache_info().currsize:
+        return 0
+    return calc_tokenizer_size_by_fs(_TOKENIZER_DIR, include_runtime_overhead=cold_peak)
 
 
 def _remap_z_image_layer_paths(layer_names: Any) -> dict[str, list[str]]:
@@ -303,19 +311,7 @@ class ZImageDiffusersModel(GenericDiffusersLoader):
         repo_variant = config.repo_variant if isinstance(config, Diffusers_Config_Base) else None
         variant = repo_variant.value if repo_variant else None
 
-        try:
-            result: AnyModel = load_class.from_pretrained(
-                submodel_path,
-                torch_dtype=dtype,
-                variant=variant,
-            )
-        except OSError as e:
-            if variant and "no file named" in str(
-                e
-            ):  # try without the variant, just in case user's preferences changed
-                result = load_class.from_pretrained(submodel_path, torch_dtype=dtype)
-            else:
-                raise e
+        result = self._load_pretrained_variant(load_class, submodel_path, variant, torch_dtype=dtype)
 
         result = self._apply_fp8_layerwise_casting(result, config, submodel_type)
         return result
@@ -525,6 +521,7 @@ class ZImageCheckpointModel(ModelLoader):
                 "Model configuration type mismatch."
             )
         model_path = Path(config.path)
+        source_tensors_mapped = safetensors_backend(model_path) == "mmap"
 
         # Load the state dict from safetensors/checkpoint file
         sd = load_safetensors_checkpoint(model_path)
@@ -552,6 +549,7 @@ class ZImageCheckpointModel(ModelLoader):
             nvfp4=True,
             scaled_fp8=True,
             convert=_z_image_conversion(),
+            reserve=self._ram_cache.make_room,
         )
 
         # Create an empty model with the default Z-Image config
@@ -587,6 +585,7 @@ class ZImageCheckpointModel(ModelLoader):
             model_dtype,
             keep_fp8=keep_fp8,
             reserve=self._ram_cache.make_room,
+            source_tensors_mapped=source_tensors_mapped,
             load=lambda state_dict: load_state_dict_ignoring_extras(
                 model, state_dict, source="Z-Image transformer checkpoint", assign=True
             ),
@@ -971,6 +970,16 @@ class Qwen3EncoderCheckpointLoader(ModelLoader):
     _fp8_checkpoint_submodels = frozenset({SubModelType.TextEncoder})
     _encoder_fp8_storage = True
 
+    def get_size_fs(self, config, model_path, submodel_type=None) -> int:
+        if submodel_type is SubModelType.Tokenizer:
+            return _qwen3_tokenizer_size(cold_peak=False)
+        return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(self, config, model_path, submodel_type=None) -> int | None:
+        if submodel_type is SubModelType.Tokenizer:
+            return _qwen3_tokenizer_size(cold_peak=True)
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+
     def _load_model(
         self,
         config: AnyModelConfig,
@@ -1016,6 +1025,7 @@ class Qwen3EncoderCheckpointLoader(ModelLoader):
                 "Model configuration type mismatch."
             )
         model_path = Path(config.path)
+        source_tensors_mapped = safetensors_backend(model_path) == "mmap"
 
         device_keeps_fp8, model_dtype = self._storage_format(config, SubModelType.TextEncoder)
 
@@ -1041,6 +1051,7 @@ class Qwen3EncoderCheckpointLoader(ModelLoader):
             accept_int4=False,
             nvfp4=True,
             scaled_fp8=True,
+            reserve=self._ram_cache.make_room,
         )
 
         # Count the number of layers by looking at layer keys
@@ -1203,6 +1214,7 @@ class Qwen3EncoderCheckpointLoader(ModelLoader):
             model_dtype,
             keep_fp8=keep_fp8,
             reserve=self._ram_cache.make_room,
+            source_tensors_mapped=source_tensors_mapped,
             load=load,
             logger=logger,
             skip_patterns=_model_declared_skip_patterns(model),
@@ -1230,6 +1242,16 @@ class Qwen3EncoderCheckpointLoader(ModelLoader):
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.Qwen3Encoder, format=ModelFormat.GGUFQuantized)
 class Qwen3EncoderGGUFLoader(ModelLoader):
     """Class to load GGUF-quantized Qwen3 Encoder models for Z-Image."""
+
+    def get_size_fs(self, config, model_path, submodel_type=None) -> int:
+        if submodel_type is SubModelType.Tokenizer:
+            return _qwen3_tokenizer_size(cold_peak=False)
+        return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(self, config, model_path, submodel_type=None) -> int | None:
+        if submodel_type is SubModelType.Tokenizer:
+            return _qwen3_tokenizer_size(cold_peak=True)
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -1450,6 +1472,16 @@ class Qwen3EncoderSDNQLoader(ModelLoader):
     SDNQ exports carry packed weights only, so the tokenizer comes from the copy vendored in
     `invokeai.backend.qwen3` -- the same one the single-file and GGUF Qwen3 encoders already use.
     """
+
+    def get_size_fs(self, config, model_path, submodel_type=None) -> int:
+        if submodel_type is SubModelType.Tokenizer:
+            return _qwen3_tokenizer_size(cold_peak=False)
+        return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(self, config, model_path, submodel_type=None) -> int | None:
+        if submodel_type is SubModelType.Tokenizer:
+            return _qwen3_tokenizer_size(cold_peak=True)
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     def _load_model(
         self,

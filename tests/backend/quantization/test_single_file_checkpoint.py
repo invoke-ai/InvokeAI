@@ -284,7 +284,7 @@ def _install(checkpoint: SingleFileCheckpoint, *, keep: bool) -> Run:
         current = (checkpoint.int8_layers, checkpoint.fp8_layers, checkpoint.nvfp4_payloads)
         return tuple(sum(len(channel) for channel in pair) for pair in zip(views, current, strict=True))
 
-    def reserve(amount: int) -> None:
+    def reserve(amount: int, *, host_bytes_needed: int) -> None:
         reserved.append(amount)
         at_reserve.append(_dtypes(sd))
         channels.append(held())
@@ -623,7 +623,7 @@ def test_a_checkpoint_it_cannot_decode_is_refused_before_any_room_is_reserved(bu
             model,
             DTYPE,
             keep_fp8=False,
-            reserve=reserved.append,
+            reserve=lambda amount, *, host_bytes_needed: reserved.append(amount),
             load=lambda state_dict: None,
             logger=logging.getLogger(__name__),
             skip_patterns=SKIP,

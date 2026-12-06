@@ -16,6 +16,7 @@ from unittest.mock import MagicMock
 
 import pytest
 import torch
+from safetensors.torch import save_file
 
 from invokeai.backend.model_manager.configs.main import Main_Checkpoint_QwenImage_Config
 from invokeai.backend.model_manager.configs.qwen_vl_encoder import QwenVLEncoder_Checkpoint_Config
@@ -27,6 +28,7 @@ from invokeai.backend.model_manager.load.model_loaders.qwen_image import (
     QwenImageCheckpointModel,
     QwenVLEncoderCheckpointLoader,
 )
+from invokeai.backend.quantization import single_file_checkpoint
 from invokeai.backend.quantization.int8_convrot import Int8ConvrotLinear
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
 from tests.fixtures.loader_seams import Seam, prepare
@@ -52,6 +54,11 @@ def _marker(fmt: str) -> torch.Tensor:
     return comfy_quant_marker({"format": fmt})
 
 
+def _write_mmap_probe(path) -> None:
+    """Give ownership detection a valid mmap-backed checkpoint without loading the synthetic state."""
+    save_file({"probe.weight": torch.zeros(1, dtype=torch.int8)}, str(path))
+
+
 #: Both single-file encoder cells drive the same entry, so the driver is declared once.
 ENCODER_SEAM = Seam(
     loader=QwenVLEncoderCheckpointLoader,
@@ -73,6 +80,18 @@ def _patch_common(monkeypatch: pytest.MonkeyPatch, state_dict: dict, metadata: d
     monkeypatch.setattr(qwen_image, "read_safetensors_metadata", lambda _path, _logger: metadata)
     monkeypatch.setattr(qwen_image.TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
     monkeypatch.setattr(qwen_image.TorchDevice, "choose_bfloat16_safe_dtype", lambda _device: COMPUTE_DTYPE)
+
+
+def _record_reservation(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, object]]:
+    reservations: list[dict[str, object]] = []
+    original = single_file_checkpoint.reserve_for_load
+
+    def recording(*_args, **kwargs):
+        reservations.append(kwargs)
+        return original(*_args, **kwargs)
+
+    monkeypatch.setattr(single_file_checkpoint, "reserve_for_load", recording)
+    return reservations
 
 
 class _TinyQwenImageTransformer(torch.nn.Module):
@@ -130,11 +149,12 @@ def test_the_transformer_keeps_nvfp4_packed_and_scaled_fp8_only_where_something_
     state_dict["img_in.bias"] = torch.randn(128)
 
     _patch_common(monkeypatch, state_dict, {"_quantization_metadata": json.dumps({"layers": header})})
+    reservations = _record_reservation(monkeypatch)
     monkeypatch.setattr(diffusers, "QwenImageTransformer2DModel", _TinyQwenImageTransformer, raising=False)
     monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda _device: mode == "fp8_compute")
     monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda *_args: True)
     checkpoint = tmp_path / "qwen_image_nvfp4.safetensors"
-    checkpoint.touch()
+    _write_mmap_probe(checkpoint)
     loader = object.__new__(QwenImageCheckpointModel)
     loader._ram_cache = SimpleNamespace(make_room=MagicMock())
     loader._torch_device = torch.device("cpu")
@@ -193,9 +213,11 @@ def test_the_transformer_keeps_nvfp4_packed_and_scaled_fp8_only_where_something_
     fp8_weight = 128 * 64 * (COMPUTE_DTYPE.itemsize if mode == "fold" else 1)
     dense = (128 + 256) + 128 + (128 * 64 + 128)
     recovered_scale = torch.tensor(0.5).element_size()
-    loader._ram_cache.make_room.assert_called_once_with(
-        packed + fp8_weight + dense * COMPUTE_DTYPE.itemsize + recovered_scale
-    )
+    loader._ram_cache.make_room.assert_called_once()
+    call = loader._ram_cache.make_room.call_args
+    assert call.args == (packed + fp8_weight + dense * COMPUTE_DTYPE.itemsize + recovered_scale,)
+    assert call.kwargs["host_bytes_needed"] > 0
+    assert reservations[-1]["source_tensors_mapped"] is True
 
 
 class _TinyQwenVL(torch.nn.Module):
@@ -243,6 +265,7 @@ def test_the_encoder_keeps_marker_named_nvfp4_layers_packed_under_their_transfor
     state_dict["visual.proj.bias"] = torch.randn(4)
 
     _patch_common(monkeypatch, state_dict, {})
+    reservations = _record_reservation(monkeypatch)
     monkeypatch.setattr(transformers, "Qwen2_5_VLForConditionalGeneration", _TinyQwenVL, raising=False)
     monkeypatch.setattr(
         transformers.AutoConfig,
@@ -250,7 +273,7 @@ def test_the_encoder_keeps_marker_named_nvfp4_layers_packed_under_their_transfor
         lambda *_args, **_kwargs: SimpleNamespace(torch_dtype=None, tie_word_embeddings=False),
     )
     checkpoint = tmp_path / "qwen_2.5_vl_7b_nvfp4.safetensors"
-    checkpoint.touch()
+    _write_mmap_probe(checkpoint)
     loader = object.__new__(QwenVLEncoderCheckpointLoader)
     loader._ram_cache = SimpleNamespace(make_room=MagicMock())
     loader._torch_device, loader._logger = torch.device("cpu"), MagicMock()
@@ -278,7 +301,11 @@ def test_the_encoder_keeps_marker_named_nvfp4_layers_packed_under_their_transfor
     packed = 2 * _packed_bytes(128, 64)
     widened = 128 + (4 * 8 + 4)
     recovered_scale = torch.tensor(0.5).element_size()
-    loader._ram_cache.make_room.assert_called_once_with(packed + widened * COMPUTE_DTYPE.itemsize + recovered_scale)
+    loader._ram_cache.make_room.assert_called_once()
+    call = loader._ram_cache.make_room.call_args
+    assert call.args == (packed + widened * COMPUTE_DTYPE.itemsize + recovered_scale,)
+    assert call.kwargs["host_bytes_needed"] > 0
+    assert reservations[-1]["source_tensors_mapped"] is True
 
 
 #: The shared encoder seam computes in float32; the int8 cells need bf16, since a blanket cast to it is what would ruin
@@ -337,7 +364,7 @@ def test_the_encoder_keeps_int8_layers_int8_under_their_transformers_paths(monke
     are claimed first. Their markers sit under the legacy names and follow the remap with their weights."""
     state_dict, expected = _int8_encoder_state_dict(rotated)
     checkpoint = tmp_path / "qwen_2.5_vl_7b_int8.safetensors"
-    checkpoint.touch()
+    _write_mmap_probe(checkpoint)
     run = prepare(BF16_ENCODER_SEAM, monkeypatch, state_dict=state_dict, metadata=None, geometry=_tiny_encoder)
 
     model = run.load(QwenVLEncoder_Checkpoint_Config.model_construct(path=str(checkpoint)))
@@ -375,7 +402,7 @@ def test_an_encoder_build_that_names_its_layers_only_in_the_header_loads_under_t
     entry = {"format": "int8_tensorwise", "convrot": rotated, **({"convrot_groupsize": 64} if rotated else {})}
     metadata = {"_quantization_metadata": json.dumps({"layers": dict.fromkeys(legacy, entry)})}
     checkpoint = tmp_path / "qwen_2.5_vl_7b_int8_header.safetensors"
-    checkpoint.touch()
+    _write_mmap_probe(checkpoint)
     run = prepare(BF16_ENCODER_SEAM, monkeypatch, state_dict=state_dict, metadata=metadata, geometry=_tiny_encoder)
 
     model = run.load(QwenVLEncoder_Checkpoint_Config.model_construct(path=str(checkpoint)))
@@ -397,7 +424,7 @@ def test_an_encoder_header_entry_that_does_not_say_whether_the_weight_was_rotate
     legacy = ("model.layers.0.self_attn.q_proj", "model.layers.0.mlp.down_proj")
     metadata = {"_quantization_metadata": json.dumps({"layers": dict.fromkeys(legacy, {"format": "int8_tensorwise"})})}
     checkpoint = tmp_path / "qwen_2.5_vl_7b_int8_header.safetensors"
-    checkpoint.touch()
+    _write_mmap_probe(checkpoint)
     run = prepare(BF16_ENCODER_SEAM, monkeypatch, state_dict=state_dict, metadata=metadata, geometry=_tiny_encoder)
 
     with pytest.raises(ValueError, match=r"model\.language_model.*does not say whether the weight was rotated"):
@@ -416,7 +443,7 @@ def test_an_encoder_file_mixing_int8_and_nvfp4_layers_loads_both_under_one_reser
     state_dict.update(tensors)
     state_dict[f"{nvfp4_legacy}.comfy_quant"] = _marker("nvfp4")
     checkpoint = tmp_path / "qwen_2.5_vl_7b_int8_nvfp4.safetensors"
-    checkpoint.touch()
+    _write_mmap_probe(checkpoint)
     run = prepare(BF16_ENCODER_SEAM, monkeypatch, state_dict=state_dict, metadata=None, geometry=_tiny_encoder)
 
     model = run.load(QwenVLEncoder_Checkpoint_Config.model_construct(path=str(checkpoint)))

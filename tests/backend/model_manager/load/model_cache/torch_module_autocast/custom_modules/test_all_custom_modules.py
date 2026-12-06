@@ -846,8 +846,7 @@ def test_aggregate_patch_parameters_preserves_plain_tensor_with_dora():
         device=torch.device("cpu"),
     )
 
-    # Pre-fix, orig_params["weight"] would have been replaced by a meta-device dummy,
-    # causing DoRALayer.get_parameters to raise "not compatible with DoRA patches".
+    # Parameter aggregation preserves the original CPU tensor while preparing DoRA weights.
     assert orig_params["weight"].device.type == "cpu"
     assert params["weight"].shape == (64, 32)
     assert params["weight"].device.type == "cpu"

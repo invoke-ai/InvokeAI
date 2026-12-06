@@ -58,8 +58,15 @@ das:
   oder Browser, können den Speicher von Invoke ebenfalls hinausdrängen: Schließen Sie sie. Wenn es immer wieder passiert, verringern Sie die Bildgröße, setzen Sie
   `max_cache_vram_gb` niedriger oder `device_working_mem_gb` höher und starten Sie Invoke neu, um den Speicher wieder in den VRAM zu holen.
 </SetupVariant>
-<SetupVariant gpu="intel arm64">
+<SetupVariant gpu="intel">
 Für diese GPU müssen Sie nichts ändern: Die [Einstellungen](#settings) unten gelten unverändert.
+</SetupVariant>
+<SetupVariant os="windows" gpu="arm64">
+**RTX Spark (N1X): CUDA - Sysmem Fallback Policy auf der Treibervoreinstellung belassen.**
+
+RTX Spark verwendet gemeinsamen LPDDR-Speicher. Der gemeinsam genutzte GPU-Speicher ist GPU-lokal, anders als der über PCIe angebundene Systemspeicher diskreter NVIDIA-GPUs. Gemeinsam genutzte Zuweisungen können wegen kleinerer Seiten und Konkurrenz um Speicherressourcen trotzdem langsamer sein. NVIDIA verwaltet die Platzierung der Zuweisungen automatisch.
+
+Die Empfehlung für diskrete GPUs, den Fallback zu deaktivieren, wurde auf RTX Spark nicht validiert. Belassen Sie die Einstellung unverändert. Siehe NVIDIAs [RTX Spark Unified Memory Guide](https://docs.nvidia.com/rtx-spark/rtx-spark-porting-guide/latest/uma/umacuda.html).
 </SetupVariant>
 <SetupVariant os="linux" gpu="nvidia amd">
 Für diese GPU müssen Sie nichts ändern: Die [Einstellungen](#settings) unten gelten unverändert.

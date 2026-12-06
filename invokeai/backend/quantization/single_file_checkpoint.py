@@ -17,7 +17,7 @@ channel), building the model, its ``load_state_dict`` policy and its log lines. 
 so this package keeps no import edge into the model cache.
 """
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from logging import Logger
 from types import MappingProxyType
@@ -28,6 +28,7 @@ import torch
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
     Fp8ScaledLayer,
+    admit_fp8_scale_extraction,
     attach_fp8_scales,
     cast_state_dict,
     dequantize_fp8_scaled,
@@ -49,9 +50,11 @@ from invokeai.backend.quantization.nvfp4 import (
     NVFP4Payload,
     install_nvfp4_layers,
     pop_nvfp4_layers,
+    predict_nvfp4_install_host_size,
     predict_nvfp4_install_size,
     reject_unsupported_nvfp4_layers,
 )
+from invokeai.backend.util.ram import HostMemoryReserver
 
 
 @dataclass(frozen=True)
@@ -137,6 +140,7 @@ class SingleFileCheckpoint:
         consumed_by: torch.nn.Module | None = None,
         convert: KeyConversion | None = None,
         drop_stray_fp8_sidecars: bool = False,
+        reserve: HostMemoryReserver | None = None,
     ) -> "SingleFileCheckpoint":
         """Take every side channel out of ``sd`` in the order the helpers require.
 
@@ -183,7 +187,9 @@ class SingleFileCheckpoint:
         if int8_layers:
             _replace_contents(sd, drop_unconsumed_quantization_sidecars(sd))
         elif scaled_fp8:
-            fp8_layers = extract_fp8_scaled_layers(sd, layer_hints={**extract_comfy_quant_hints(sd), **header_layers})
+            layer_hints = {**extract_comfy_quant_hints(sd), **header_layers}
+            admit_fp8_scale_extraction(sd, layer_hints, reserve)
+            fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
         elif drop_stray_fp8_sidecars and not any(
             getattr(value, "dtype", None) in FP8_WEIGHT_DTYPES for value in sd.values()
         ):
@@ -209,16 +215,17 @@ class SingleFileCheckpoint:
         dtype: torch.dtype,
         *,
         keep_fp8: bool,
-        reserve: Callable[[int], None],
+        reserve: HostMemoryReserver,
         load: Callable[[dict[str, Any]], None],
         logger: Logger,
         skip_patterns: Iterable[str],
+        source_tensors_mapped: bool | Collection[int] = False,
     ) -> InstalledCheckpoint:
         """Reserve, fold or keep, cast, install and load ``state_dict`` into ``model``; attach the kept scales.
 
         One reservation before folding or widening weights covers the final dict, nvfp4 layers and recovered scales.
-        Recovery already widens MXFP8 block-scale grids to float32. ``load`` is the family's ``load_state_dict`` and
-        completeness policy. It runs after every cast and before the scales are attached. The dict is cleared once
+        Recovery can reserve separately before normalizing scales or widening MXFP8 grids. ``load`` is the family's
+        state-dict load and completeness policy. It runs before the scales are attached. The dict is cleared once
         loaded. Installation takes ownership of the side channels and empties their views in place so those views
         cannot pin scale tensors during folding. Single use.
         """
@@ -244,6 +251,8 @@ class SingleFileCheckpoint:
                 reserve=reserve,
                 skip_patterns=patterns,
                 extra_reserved_bytes=predict_nvfp4_install_size(model, payloads, dtype, patterns),
+                extra_host_bytes=predict_nvfp4_install_host_size(model, payloads, dtype, patterns),
+                source_tensors_mapped=source_tensors_mapped,
             )
         else:
             reserve_for_load(
@@ -255,6 +264,7 @@ class SingleFileCheckpoint:
                 fp8_layers=fp8_layers,
                 nvfp4_payloads=payloads,
                 skip_patterns=patterns,
+                source_tensors_mapped=source_tensors_mapped,
             )
             if fp8_layers and not keep_fp8:
                 dequantize_fp8_scaled(sd, fp8_layers, dtype)

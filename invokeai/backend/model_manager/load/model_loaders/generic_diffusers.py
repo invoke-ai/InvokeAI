@@ -18,6 +18,45 @@ from invokeai.backend.model_manager.taxonomy import (
     ModelType,
     SubModelType,
 )
+from invokeai.backend.util.ram import require_ram_headroom
+
+
+def _untagged_weights_size(model_class: type, path: Path, config: Any) -> int:
+    """Bytes in the default checkpoint selected by the local from_pretrained retry."""
+    from diffusers import ModelMixin
+    from diffusers import utils as diffusers_utils
+    from transformers import PreTrainedModel
+    from transformers.modeling_utils import _get_resolved_checkpoint_files
+
+    if not path.is_dir():
+        return 0
+    if issubclass(model_class, ModelMixin):
+        # ModelMixin checks the safetensors index before the single file, then falls back to PyTorch.
+        index = path / diffusers_utils.SAFE_WEIGHTS_INDEX_NAME
+        if index.is_file():
+            shards, _ = diffusers_utils._get_checkpoint_shard_files(path, index, local_files_only=True)
+            return sum(Path(shard).stat().st_size for shard in shards)
+        for name in (diffusers_utils.SAFETENSORS_WEIGHTS_NAME, diffusers_utils.WEIGHTS_NAME):
+            file = path / name
+            if file.is_file():
+                return file.stat().st_size
+        return 0  # The retry will report the missing checkpoint.
+    if issubclass(model_class, PreTrainedModel):
+        if config is None:
+            config = model_class.config_class.from_pretrained(path, local_files_only=True)
+        files, _ = _get_resolved_checkpoint_files(
+            path,
+            variant=None,
+            gguf_file=None,
+            use_safetensors=None,
+            user_agent=None,
+            is_remote_code=model_class.is_remote_code(),
+            transformers_explicit_filename=getattr(config, "transformers_weights", None),
+            download_kwargs={"local_files_only": True},
+        )
+        return sum(Path(file).stat().st_size for file in files or ())
+    # Other loadable component classes can choose their own filenames.
+    return sum(file.stat().st_size for file in path.rglob("*") if file.is_file())
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.T2IAdapter, format=ModelFormat.Diffusers)
@@ -35,19 +74,28 @@ class GenericDiffusersLoader(ModelLoader):
             raise Exception(f"There are no submodels in models of type {model_class}")
         repo_variant = config.repo_variant if isinstance(config, Diffusers_Config_Base) else None
         variant = repo_variant.value if repo_variant else None
-        try:
-            result: AnyModel = model_class.from_pretrained(
-                model_path, torch_dtype=self._torch_dtype, variant=variant, local_files_only=True
-            )
-        except OSError as e:
-            if variant and "no file named" in str(
-                e
-            ):  # try without the variant, just in case user's preferences changed
-                result = model_class.from_pretrained(model_path, torch_dtype=self._torch_dtype, local_files_only=True)
-            else:
-                raise e
+        result = self._load_pretrained_variant(
+            model_class, model_path, variant, torch_dtype=self._torch_dtype, local_files_only=True
+        )
         result = self._apply_fp8_layerwise_casting(result, config, submodel_type)
         return result
+
+    def _load_pretrained_variant(self, model_class: Any, path: Path, variant: str | None, **kwargs: Any) -> AnyModel:
+        """Retry a missing variant with the untagged weights, admitting their size before the fallback read."""
+        try:
+            return model_class.from_pretrained(path, variant=variant, **kwargs)
+        except OSError as exc:
+            if not variant or "no file named" not in str(exc):
+                raise
+
+        if self._ram_cache.host_admission_applies():
+            fallback_bytes = _untagged_weights_size(model_class, path, kwargs.get("config"))
+            require_ram_headroom(
+                self._ram_cache.make_room(fallback_bytes, host_bytes_needed=fallback_bytes),
+                fallback_bytes,
+                name=path.name,
+            )
+        return model_class.from_pretrained(path, **kwargs)
 
     def get_hf_load_class(self, model_path: Path, submodel_type: Optional[SubModelType] = None) -> type:
         """Return the class declared by a Diffusers or Transformers config."""

@@ -2,6 +2,8 @@
 
 import threading
 from collections.abc import Iterator
+from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 import torch
@@ -94,3 +96,186 @@ def test_unknown_device_falls_back_to_default():
     t.join()
 
     assert results["cache"] is cache0
+
+
+@pytest.mark.parametrize(
+    ("device", "integrated_cuda", "refuses"),
+    [("cuda:0", True, True), ("cuda:0", False, False), ("cpu", False, False), ("mps", False, False)],
+)
+def test_path_load_uses_integrated_cuda_host_admission_only(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, device: str, integrated_cuda: bool, refuses: bool
+) -> None:
+    from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+    from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+
+    checkpoint = tmp_path / "weights.safetensors"
+    checkpoint.write_bytes(b"weights" * 1024)
+    cache = ModelCache(
+        execution_device_working_mem_gb=1,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        max_ram_cache_size_gb=64,
+        execution_device="cpu",
+        storage_device="cpu",
+        shared_cpu_weights=None,
+        logger=MagicMock(),
+    )
+    cache._logger.logger.getEffectiveLevel.return_value = 20
+    cache.put("idle", torch.nn.Linear(1, 1))
+    cache._execution_device = torch.device(device)
+    cache._release_allocator_blocks_for_reserve = lambda *_args, **_kwargs: False  # type: ignore[method-assign]
+    # Hermetic ceiling: on a worker that ran real-CUDA tests first, allocator blocks make the request
+    # plausibly satisfiable by eviction (by design) and the up-front refusal would not fire.
+    monkeypatch.setattr(torch.cuda, "memory_reserved", lambda _device: 0)
+    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda _device: 0)
+    host_available = MagicMock(return_value=0)
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: integrated_cuda)
+    monkeypatch.setattr(model_cache_module, "_host_memory_available", host_available)
+    make_room_calls: list[tuple[int, int | None]] = []
+    real_make_room = cache.make_room
+
+    def record_make_room(bytes_needed: int, **kwargs):
+        make_room_calls.append((bytes_needed, kwargs.get("host_bytes_needed")))
+        return real_make_room(bytes_needed, **kwargs)
+
+    cache.make_room = record_make_room  # type: ignore[method-assign]
+    service = ModelLoadService(app_config=InvokeAIAppConfig(), ram_cache=cache)
+    loader = MagicMock(return_value=torch.nn.Linear(1, 1))
+
+    try:
+        if refuses:
+            with pytest.raises(torch.OutOfMemoryError, match="host memory") as exc_info:
+                service.load_model_from_path(checkpoint, loader=loader)
+            assert type(exc_info.value) is torch.OutOfMemoryError
+            # The refusal must name what was refused: the path-load has no model record, only the file.
+            assert f"for model '{checkpoint.name}'" in str(exc_info.value)
+            assert make_room_calls == [(0, checkpoint.stat().st_size)]
+            loader.assert_not_called()
+            # The refusal is decided by the up-front host-admission ceiling: a load that could never
+            # fit must not have destroyed the idle cache first.
+            assert "idle" in cache._cached_models
+        else:
+            loaded = service.load_model_from_path(checkpoint, loader=loader)
+            loader.assert_called_once_with(checkpoint)
+            assert "idle" in cache._cached_models
+            # Where the cache applies no host admission, the path load must not ask for it at all
+            # (and so never runs the size walk or cap-side eviction on the way in).
+            assert make_room_calls == []
+            if loaded._first_use_claim is not None:
+                loaded._first_use_claim.release()
+            host_available.assert_not_called()
+    finally:
+        cache.shutdown()
+
+
+def test_path_load_host_estimate_skips_subdirectories_without_weights(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The path-load host estimate leaves out subdirectories without torch weight files: a sibling
+    `onnx/` dir (like `scheduler/` or `feature_extractor/`) is not what a torch loader opens, and
+    counting it inflates — and can falsely refuse — the integrated-CUDA admission figure."""
+    from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+    from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+
+    gib = 1024**3
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    root_weights = model_dir / "model.safetensors"
+    root_weights.write_bytes(b"\x00" * 1024)
+    onnx_dir = model_dir / "onnx"
+    onnx_dir.mkdir()
+    # Only st_size matters to the walk, so a few KiB is enough to tell a counted folder from a skipped one.
+    (onnx_dir / "decoder_model.onnx").write_bytes(b"\x00" * 4096)
+
+    cache = ModelCache(
+        execution_device_working_mem_gb=1,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        max_ram_cache_size_gb=64,
+        execution_device="cpu",
+        storage_device="cpu",
+        shared_cpu_weights=None,
+        logger=MagicMock(),
+    )
+    cache._logger.logger.getEffectiveLevel.return_value = 20
+    cache._execution_device = torch.device("cuda:0")
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: True)
+    monkeypatch.setattr(model_cache_module, "_host_memory_available", lambda: 100 * gib)
+    make_room_calls: list[tuple[int, int | None]] = []
+    real_make_room = cache.make_room
+
+    def record_make_room(bytes_needed: int, **kwargs):
+        make_room_calls.append((bytes_needed, kwargs.get("host_bytes_needed")))
+        return real_make_room(bytes_needed, **kwargs)
+
+    cache.make_room = record_make_room  # type: ignore[method-assign]
+    service = ModelLoadService(app_config=InvokeAIAppConfig(), ram_cache=cache)
+    loader = MagicMock(return_value=torch.nn.Linear(1, 1))
+
+    try:
+        loaded = service.load_model_from_path(model_dir, loader=loader)
+        if loaded._first_use_claim is not None:
+            loaded._first_use_claim.release()
+        assert make_room_calls == [(0, root_weights.stat().st_size)]
+        loader.assert_called_once_with(model_dir)
+    finally:
+        cache.shutdown()
+
+
+def _one_mebibyte_model() -> torch.nn.Module:
+    """float32 weights only: exactly 1 MiB, so the cap arithmetic below is exact."""
+    return torch.nn.Linear(1024**2 // 4, 1, bias=False)
+
+
+@pytest.mark.parametrize("construction_fails", [False, True])
+def test_path_load_defers_cap_eviction_to_put_even_when_the_file_exceeds_the_remaining_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, construction_fails: bool
+) -> None:
+    """Admission sizes the file, but only for host headroom: on a device whose cache cap is its own
+    budget, eviction stays inside `put()`, sized by the model that was actually built. A 2 MiB file
+    that builds a 1 MiB model must not evict an idle 1 MiB model from a 4.5 MiB cap holding three -
+    and a construction that then fails must not have evicted anything either."""
+    from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
+    from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+
+    mib = 1024**2
+    checkpoint = tmp_path / "weights.safetensors"
+    checkpoint.write_bytes(b"\x00" * (2 * mib))
+    cache = ModelCache(
+        execution_device_working_mem_gb=1,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        max_ram_cache_size_gb=64,
+        execution_device="cpu",
+        storage_device="cpu",
+        shared_cpu_weights=None,
+        logger=MagicMock(),
+    )
+    cache._logger.logger.getEffectiveLevel.return_value = 20
+    cache._ram_cache_size_bytes = 4 * mib + mib // 2
+    idle_keys = {"idle_a", "idle_b", "idle_c"}
+    for key in sorted(idle_keys):
+        cache.put(key, _one_mebibyte_model())
+    cache._execution_device = torch.device("cuda:1")
+    monkeypatch.setattr(model_cache_module, "device_is_integrated_cuda", lambda _device: False)
+    service = ModelLoadService(app_config=InvokeAIAppConfig(), ram_cache=cache)
+
+    def loader(path: Path) -> object:
+        # Admission has already run by the time the loader is called, so this is where a
+        # pre-construction eviction would show up.
+        assert set(cache._cached_models) == idle_keys
+        if construction_fails:
+            raise RuntimeError("construction failed")
+        return _one_mebibyte_model()
+
+    try:
+        if construction_fails:
+            with pytest.raises(RuntimeError, match="construction failed"):
+                service.load_model_from_path(checkpoint, loader=loader)
+        else:
+            loaded = service.load_model_from_path(checkpoint, loader=loader)
+            if loaded._first_use_claim is not None:
+                loaded._first_use_claim.release()
+        assert idle_keys <= set(cache._cached_models)
+    finally:
+        cache.shutdown()

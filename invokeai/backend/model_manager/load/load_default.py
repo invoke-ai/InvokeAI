@@ -35,6 +35,7 @@ from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
 from invokeai.backend.quantization.fp8_scaled import count_fp8_weights, should_keep_fp8_weights
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.fp8 import FP8_COMPUTE_DTYPE_ATTR, FP8_STORAGE_DTYPES, set_fp8_compute_dtype
+from invokeai.backend.util.ram import require_ram_headroom
 
 # Probe results keyed by concrete device (e.g. "xpu:1"). float8 support is build/driver
 # dependent, so it is a per-device property: a discrete Arc may be paired with an integrated
@@ -563,10 +564,34 @@ class ModelLoader(ModelLoaderBase):
                 # peak) so the surge can be attributed without guessing.
                 log_mem = self._app_config.log_memory_usage
                 ram_before = MemorySnapshot.capture().process_ram if log_mem else 0
-                self._ram_cache.make_room(self.get_size_fs(config, Path(config.path), submodel_type))
-                ram_after_room = MemorySnapshot.capture().process_ram if log_mem else 0
-                with skip_torch_weight_init():
-                    loaded_model = put_in_eval_mode(self._load_model(config, submodel_type))
+                model_path = Path(config.path)
+                size_fs = self.get_size_fs(config, model_path, submodel_type)
+                # The host-peak figure is only ever consumed when the cache applies host admission
+                # (integrated CUDA); estimation can be expensive (metadata parses), so skip it elsewhere.
+                host_bytes_needed = (
+                    self._get_host_bytes_needed(config, model_path, submodel_type)
+                    if self._ram_cache.host_admission_applies()
+                    else None
+                )
+                # make_room() sizes host admission by the model itself when the loader-specific peak
+                # is unknown; pass the effective figure so the refusal message reports the same size.
+                host_need = size_fs if host_bytes_needed is None else host_bytes_needed
+                load_name = f"{config.name} ({submodel_type.value})" if submodel_type is not None else config.name
+                try:
+                    require_ram_headroom(
+                        self._ram_cache.make_room(size_fs, host_bytes_needed=host_need),
+                        host_need,
+                        name=load_name,
+                    )
+                    ram_after_room = MemorySnapshot.capture().process_ram if log_mem else 0
+                    with skip_torch_weight_init():
+                        loaded_model = put_in_eval_mode(self._load_model(config, submodel_type))
+                except torch.OutOfMemoryError as e:
+                    if type(e) is torch.OutOfMemoryError:
+                        raise
+                    raise torch.OutOfMemoryError(f"Loading model '{load_name}' failed: {e}") from e
+                except MemoryError as e:
+                    raise torch.OutOfMemoryError(f"Loading model '{load_name}' failed: {e}") from e
                 if log_mem:
                     ram_peak = MemorySnapshot.capture().process_ram
                     self._logger.info(
@@ -631,6 +656,12 @@ class ModelLoader(ModelLoaderBase):
             subfolder=subfolder,
             variant=config.repo_variant if isinstance(config, Diffusers_Config_Base) else None,
         )
+
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        """Total cold-load host peak for work done before a loader can make its normal reservation."""
+        return None
 
     @staticmethod
     def _fp8_storage_asked_for(config: AnyModelConfig, submodel_type: Optional[SubModelType]) -> bool:
@@ -924,8 +955,8 @@ class ModelLoader(ModelLoaderBase):
         The exit puts back the *same tensors*, rather than re-quantizing to the storage dtype. Both
         end with a param of the storage dtype, and the difference is the whole point:
 
-        - `.to(storage_dtype)` allocates new storage. `CachedModelWithPartialLoad` keeps
-          `_cpu_state_dict = model.state_dict()` (the `keep_ram_copy_of_weights` default), so after
+        - `.to(storage_dtype)` allocates new storage. When `keep_ram_copy_of_weights` is enabled,
+          `CachedModelWithPartialLoad` keeps `_cpu_state_dict = model.state_dict()`, so after
           the first forward the param pointed at a private copy while that RAM copy pinned the
           original — both live, 2 bytes per element for every param still CPU-resident, against a
           budget snapshotted at `put()` that still said 1. It healed only when the model moved to

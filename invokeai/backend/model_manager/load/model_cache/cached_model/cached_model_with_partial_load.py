@@ -1,6 +1,7 @@
 import threading
 import weakref
 from contextlib import contextmanager
+from itertools import chain
 from typing import Iterator
 
 import torch
@@ -11,12 +12,20 @@ from invokeai.backend.model_manager.load.model_cache.tensor_aliases import (
     StorageKey,
     analyze_state_dict,
     move_shared,
+    storage_key,
 )
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import weight_streaming
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules.custom_module_mixin import (
     CustomModuleMixin,
 )
+from invokeai.backend.util.calc_tensor_size import calc_tensor_size
 from invokeai.backend.util.logging import InvokeAILogger
+
+_NF4_SERIALIZED_STATE_SUFFIX = ".quant_state.bitsandbytes__nf4"
+
+
+class HostMemoryAdmissionError(torch.OutOfMemoryError):
+    """Host-memory refusal raised before a device-to-host transfer begins."""
 
 
 class CachedModelWithPartialLoad:
@@ -83,11 +92,34 @@ class CachedModelWithPartialLoad:
         # failure-prone) step, so a failure there can release the reference cleanly without leaking it.
         #
         # Tied weights share one tensor under several keys. Their bytes are charged to the first of those keys and
-        # the rest are charged 0, so every sum over this dict counts the memory once; `_aliases` below keeps the
-        # group moving as a unit, so a charged key and its free aliases are never on different devices.
+        # the rest are charged 0, so every sum over this dict counts the memory once; `_aliases` below keeps tied
+        # names and serialized quantization sidecars moving as a unit.
         aliases = analyze_state_dict(model_state_dict)
-        self._aliases = aliases.groups
-        self._state_dict_bytes = aliases.bytes_by_key
+        alias_groups: dict[str, set[str]] = {key: set(group) for key, group in aliases.groups.items()}
+        # Bitsandbytes serializes NF4 quantization metadata below the packed parameter key (for example,
+        # `weight.quant_state.bitsandbytes__nf4`). These tensors have distinct storage, but moving only the packed
+        # bytes leaves the quantization state on the source device and makes the layer unusable.
+        parameter_keys = {
+            f"{module_name + '.' if module_name else ''}{name}"
+            for module_name, module in self._model.named_modules(remove_duplicate=False)
+            for name, parameter in module._parameters.items()
+            if parameter is not None
+        }
+        self._parameter_keys = parameter_keys
+        for key in model_state_dict:
+            parts = key.split(".")
+            for split_at in range(len(parts) - 1, 0, -1):
+                parent = ".".join(parts[:split_at])
+                if parent not in parameter_keys:
+                    continue
+                group = alias_groups.get(parent, {parent}) | alias_groups.get(key, {key})
+                for group_key in group:
+                    alias_groups[group_key] = group
+                break
+        self._aliases = {key: tuple(group) for key, group in alias_groups.items() if len(group) > 1}
+        self._state_dict_bytes = {
+            key: 0 if key.endswith(_NF4_SERIALIZED_STATE_SUFFIX) else size for key, size in aliases.bytes_by_key.items()
+        }
         self._total_bytes = sum(self._state_dict_bytes.values())
         # The dtype each of those byte counts is in. A holder may cast weights in place (the SD VAE nodes upcast the
         # VAE to fp32); the last unlock returns them to these dtypes (see `restore_counted_dtypes`), so between locks
@@ -142,18 +174,23 @@ class CachedModelWithPartialLoad:
 
         self._cpu_state_dict = cpu_state_dict
 
-    def _select_with_aliases(self, selected: set[str], key: str) -> int:
-        """Add `key` and everything tied to it to `selected`; return the bytes that adds.
+    def _group_is_on_device(self, state_dict: dict[str, torch.Tensor], key: str, device: torch.device) -> bool:
+        return not self._group_off_device_keys(state_dict, key, device)
 
-        A group moves as a unit: selecting only the alias that is charged 0 bytes would move the memory while the
-        accounting recorded nothing.
-        """
-        added_bytes = 0
-        for group_key in self._aliases.get(key, (key,)):
-            if group_key not in selected:
-                selected.add(group_key)
-                added_bytes += self._state_dict_bytes[group_key]
-        return added_bytes
+    def _group_off_device_keys(
+        self, state_dict: dict[str, torch.Tensor], key: str, device: torch.device
+    ) -> tuple[str, ...]:
+        group = self._aliases.get(key, (key,))
+        owner_on_device = any(
+            group_key in self._parameter_keys and state_dict[group_key].device.type == device.type
+            for group_key in group
+        )
+        return tuple(
+            group_key
+            for group_key in group
+            if state_dict[group_key].device.type != device.type
+            and not (owner_on_device and group_key.endswith(_NF4_SERIALIZED_STATE_SUFFIX))
+        )
 
     def _find_modules_that_support_autocast(self) -> dict[str, torch.nn.Module]:
         """Find all modules that support autocasting and let the cache stream their weights."""
@@ -205,30 +242,109 @@ class CachedModelWithPartialLoad:
         ```
         """
         state_dict_keys_by_module_prefix: dict[str, list[str]] = {}
+        named_modules = dict(self._model.named_modules(remove_duplicate=False))
         for key in state_dict.keys():
-            split = key.rsplit(".", 1)
-            # `split` will have length 1 if the root module has parameters.
-            module_name = split[0] if len(split) > 1 else ""
+            # Bitsandbytes serializes metadata for a parameter below its key (e.g. `weight.quant_state.*`). Those
+            # keys belong to the module that owns `weight`, not to a child module named `weight`.
+            parts = key.split(".")
+            module_name = None
+            for split_at in range(len(parts) - 1, -1, -1):
+                candidate = ".".join(parts[:split_at])
+                module = named_modules.get(candidate)
+                if module is not None and parts[split_at] in module._parameters | module._buffers:
+                    module_name = candidate
+                    break
+            if module_name is None:
+                split = key.rsplit(".", 1)
+                # `split` will have length 1 if the root module has parameters.
+                module_name = split[0] if len(split) > 1 else ""
             if module_name not in state_dict_keys_by_module_prefix:
                 state_dict_keys_by_module_prefix[module_name] = []
             state_dict_keys_by_module_prefix[module_name].append(key)
         return state_dict_keys_by_module_prefix
 
-    def _move_non_persistent_buffers_to_device(self, device: torch.device):
-        """Move the non-persistent buffers to the target device. These buffers are not included in the state dict,
-        so we need to move them manually.
-        """
-        # HACK(ryand): Typically, non-persistent buffers are moved when calling module.to(device). We don't move entire
-        # modules, because we manage the devices of individual tensors using the state dict. Since non-persistent
-        # buffers are not included in the state dict, we need to handle them manually. The only way to do this is by
-        # using private torch.nn.Module attributes.
+    def _non_persistent_buffers(self) -> Iterator[tuple[torch.nn.Module, str, torch.Tensor]]:
         for module in self._model.modules():
-            for name, buffer in module.named_buffers():
-                if name in module._non_persistent_buffers_set:
-                    if buffer.device.type != device.type or (
-                        device.index is not None and buffer.device.index != device.index
-                    ):
-                        module._buffers[name] = buffer.to(device, copy=True)
+            for name in module._non_persistent_buffers_set:
+                buffer = module._buffers.get(name)
+                if buffer is not None:
+                    yield module, name, buffer
+
+    def _non_persistent_buffer_moves(self, device: torch.device) -> Iterator[tuple[torch.nn.Module, str, torch.Tensor]]:
+        for module, name, buffer in self._non_persistent_buffers():
+            if buffer.device.type != device.type or (device.index is not None and buffer.device.index != device.index):
+                yield module, name, buffer
+
+    def non_persistent_eviction_bytes(self, device: torch.device) -> tuple[int, int]:
+        """Additional shared-pool and device bytes a whole-record drop can release.
+
+        Count each backing allocation once even for differently shaped views. State-dict weights
+        and their CPU shadows are already priced separately by the cache.
+        """
+
+        def allocation(tensor: torch.Tensor) -> torch.UntypedStorage | int:
+            try:
+                return tensor.untyped_storage()
+            except (NotImplementedError, RuntimeError):
+                # Packed tensor subclasses can own their data outside the PyTorch storage API.
+                return id(tensor)
+
+        remaining: dict[torch.UntypedStorage | int, int] = {}
+        on_device: set[torch.UntypedStorage | int] = set()
+        for _, _, buffer in self._non_persistent_buffers():
+            resident = buffer.device.type == device.type and (device.index is None or buffer.device == device)
+            if not resident and buffer.device.type != "cpu":
+                continue
+            storage = allocation(buffer)
+            remaining[storage] = calc_tensor_size(buffer) if isinstance(storage, int) else storage.nbytes()
+            if resident:
+                on_device.add(storage)
+        if remaining:
+            # Read the live tensors directly. Serializing some quantized modules to a state dict
+            # allocates their metadata, which is undesirable while deciding what to evict.
+            for key, weight in chain(
+                self._model.named_parameters(remove_duplicate=False), self._model.named_buffers(remove_duplicate=False)
+            ):
+                counted = self._state_dict_bytes.get(key, 0)
+                if not counted:
+                    continue
+                live = allocation(weight)
+                if live in remaining:
+                    remaining[live] = max(0, remaining[live] - counted)
+                if self._cpu_state_dict is not None and key in self._cpu_state_dict:
+                    shadow = allocation(self._cpu_state_dict[key])
+                    if shadow != live and shadow in remaining:
+                        remaining[shadow] = max(0, remaining[shadow] - counted)
+        return sum(remaining.values()), sum(remaining[s] for s in on_device)
+
+    def non_persistent_bytes_to_load(self) -> int:
+        """Device copies outside the state dict, including the scales of FP8 layers."""
+        return sum(
+            {
+                storage_key(buffer): buffer.nbytes
+                for _, _, buffer in self._non_persistent_buffer_moves(self._compute_device)
+            }.values()
+        )
+
+    def _move_non_persistent_buffers_to_device(self, device: torch.device) -> None:
+        moved: dict[StorageKey, torch.Tensor] = {}
+        for module, name, buffer in self._non_persistent_buffer_moves(device):
+            module._buffers[name] = move_shared(buffer, device, moved)
+
+    def _required_load(self, state_dict: dict[str, torch.Tensor]) -> tuple[set[str], int]:
+        """Mandatory state-dict keys and the additional device bytes that their transfer requires."""
+        keys: set[str] = set()
+        nbytes = 0
+        for key in self._keys_in_modules_that_do_not_support_autocast:
+            off_device = self._group_off_device_keys(state_dict, key, self._compute_device)
+            if off_device:
+                nbytes += sum(self._state_dict_bytes[k] for k in off_device if k not in keys)
+                keys.update(self._aliases.get(key, (key,)))
+        return keys, nbytes
+
+    def required_weight_bytes_to_load(self) -> int:
+        _, required_bytes = self._required_load(self._model.state_dict())
+        return required_bytes
 
     def _set_autocast_enabled_in_all_modules(self, enabled: bool):
         """Set autocast_enabled flag in all modules that support device autocasting."""
@@ -365,9 +481,9 @@ class CachedModelWithPartialLoad:
         asynchronously (`async_weight_streaming`), and mark them as streamed by this lock. What earlier locks pinned
         stays pinned (see `PinnedStorageRegistry`): models that take turns in VRAM pay for registration once.
 
-        Called by the holder of a settled lock, outside the global load lock and the cache's lock: page-locking
-        weights that are still only mapped from their file reads them into RAM (about 2.5 s/GiB measured), which
-        must not stall other models' construction or this device's cache. The lock keeps the residency fixed.
+        Called by the holder of a settled lock, outside the cache lock. Integrated CUDA callers take the model-load
+        read lock before device-allocation admission; dedicated devices pin without those global locks. Page-locking
+        weights still mapped from their file reads them into RAM (about 2.5 s/GiB measured).
 
         Only with a RAM copy: its tensors are the ones the parameters point to while offloaded, and they stay put
         across loads and unloads. Without one, offloaded weights are fresh allocations on every unload.
@@ -432,9 +548,9 @@ class CachedModelWithPartialLoad:
         if self._cur_vram_bytes is None:
             cur_state_dict = self._model.state_dict()
             self._cur_vram_bytes = sum(
-                self._state_dict_bytes[k]
-                for k, v in cur_state_dict.items()
-                if v.device.type == self._compute_device.type
+                self._state_dict_bytes[key]
+                for key, tensor in cur_state_dict.items()
+                if tensor.device.type == self._compute_device.type
             )
         return self._cur_vram_bytes
 
@@ -445,7 +561,7 @@ class CachedModelWithPartialLoad:
 
     def full_load_to_vram(self) -> int:
         """Load all weights into VRAM."""
-        return self.partial_load_to_vram(self.total_bytes())
+        return self.partial_load_to_vram(self.total_bytes() + self.non_persistent_bytes_to_load())
 
     def full_unload_from_vram(self) -> int:
         """Unload all weights from VRAM."""
@@ -462,9 +578,10 @@ class CachedModelWithPartialLoad:
         keys_to_repair: set[str] = set()
         repaired_required_tensors = 0
         for key in self._keys_in_modules_that_do_not_support_autocast:
-            if cur_state_dict[key].device.type != self._compute_device.type:
+            off_device_keys = self._group_off_device_keys(cur_state_dict, key, self._compute_device)
+            if off_device_keys:
                 # Tied names come along, but the count stays what the caller asked about: required tensors repaired.
-                self._select_with_aliases(keys_to_repair, key)
+                keys_to_repair.update(self._aliases.get(key, (key,)))
                 repaired_required_tensors += 1
         with self._transfer_operation():
             if keys_to_repair:
@@ -569,7 +686,7 @@ class CachedModelWithPartialLoad:
         """Load more weights into VRAM without exceeding vram_bytes_to_load.
 
         Returns:
-            The number of bytes loaded into VRAM.
+            The number of resident state-dict weight bytes added.
         """
         vram_bytes_loaded, _truncated = self.partial_load_to_vram_chunk(vram_bytes_to_load, max_bytes=None)
         return vram_bytes_loaded
@@ -585,7 +702,7 @@ class CachedModelWithPartialLoad:
         reaches exactly the state a single uncapped call would have reached.
 
         Returns:
-            (vram_bytes_loaded, truncated): `truncated` is True iff the scan stopped because
+            (resident state-dict weight bytes added, truncated): `truncated` is True iff the scan stopped because
             `max_bytes` was reached while more weights would otherwise have been selected — i.e.
             another call can make further progress toward the same `vram_bytes_to_load` budget.
         """
@@ -594,22 +711,11 @@ class CachedModelWithPartialLoad:
             # loops until settled.
             raise ValueError(f"max_bytes must be positive when set; got {max_bytes}.")
 
-        vram_bytes_loaded = 0
         truncated = False
-
         cur_state_dict = self._model.state_dict()
-
-        # Identify the keys that will be loaded into VRAM.
-        keys_to_load: set[str] = set()
-
-        # First, process the keys that *must* be loaded into VRAM. The pacing cap does not apply to
-        # these: a pass must never end with the model in a state that cannot run.
-        for key in self._keys_in_modules_that_do_not_support_autocast:
-            param = cur_state_dict[key]
-            if param.device.type == self._compute_device.type:
-                continue
-
-            vram_bytes_loaded += self._select_with_aliases(keys_to_load, key)
+        keys_to_load, required_weight_bytes = self._required_load(cur_state_dict)
+        buffer_bytes = self.non_persistent_bytes_to_load()
+        vram_bytes_loaded = required_weight_bytes + buffer_bytes
 
         if vram_bytes_loaded > vram_bytes_to_load:
             logger = InvokeAILogger.get_logger()
@@ -620,12 +726,13 @@ class CachedModelWithPartialLoad:
 
         # Next, process the keys that can optionally be loaded into VRAM.
         fully_loaded = True
-        for key, param in cur_state_dict.items():
+        for key in cur_state_dict:
             # Skip the keys that have already been processed above.
             if key in keys_to_load:
                 continue
 
-            if param.device.type == self._compute_device.type:
+            off_device_keys = self._group_off_device_keys(cur_state_dict, key, self._compute_device)
+            if not off_device_keys:
                 continue
 
             if max_bytes is not None and vram_bytes_loaded >= max_bytes:
@@ -635,19 +742,18 @@ class CachedModelWithPartialLoad:
                 truncated = True
                 break
 
-            param_size = self._state_dict_bytes[key]
-            if param_size == 0 and key in self._aliases:
-                # A tied key whose group is charged to another name. It is loaded with that name, against the budget;
-                # selecting it here would move the group's memory without the budget ever seeing its bytes.
-                continue
-
-            if vram_bytes_loaded + param_size > vram_bytes_to_load:
+            candidate_keys = self._aliases.get(key, (key,))
+            candidate_bytes = sum(
+                self._state_dict_bytes[group_key] for group_key in off_device_keys if group_key not in keys_to_load
+            )
+            if vram_bytes_loaded + candidate_bytes > vram_bytes_to_load:
                 # TODO(ryand): Should we just break here? If we couldn't fit this parameter into VRAM, is it really
                 # worth continuing to search for a smaller parameter that would fit?
                 fully_loaded = False
                 continue
 
-            vram_bytes_loaded += self._select_with_aliases(keys_to_load, key)
+            keys_to_load.update(candidate_keys)
+            vram_bytes_loaded += candidate_bytes
 
         with self._transfer_operation():
             if len(keys_to_load) > 0:
@@ -657,7 +763,7 @@ class CachedModelWithPartialLoad:
                 self._load_state_dict_with_device_conversion(cur_state_dict, keys_to_load, self._compute_device)
 
             if self._cur_vram_bytes is not None:
-                self._cur_vram_bytes += vram_bytes_loaded
+                self._cur_vram_bytes += vram_bytes_loaded - buffer_bytes
 
             if fully_loaded and not truncated:
                 self._set_autocast_enabled_in_all_modules(False)
@@ -666,17 +772,22 @@ class CachedModelWithPartialLoad:
                 # autocast wrappers must stay enabled so the model stays runnable either way.
                 self._set_autocast_enabled_in_all_modules(True)
 
-            # Move all non-persistent buffers to the compute device. These are a weird edge case and do not participate
-            # in the vram_bytes_loaded tracking.
+            # These buffers share the transfer budget above, but are outside the resident
+            # state-dict weights that partial_unload_from_vram can offload.
             self._move_non_persistent_buffers_to_device(self._compute_device)
 
         if keys_to_load:
             self._pins_stale = True
 
-        return vram_bytes_loaded, truncated
+        return vram_bytes_loaded - buffer_bytes, truncated
 
     @torch.no_grad()
-    def partial_unload_from_vram(self, vram_bytes_to_free: int, keep_required_weights_in_vram: bool = False) -> int:
+    def partial_unload_from_vram(
+        self,
+        vram_bytes_to_free: int,
+        keep_required_weights_in_vram: bool = False,
+        host_bytes_available: int | None = None,
+    ) -> int:
         """Unload weights from VRAM until vram_bytes_to_free bytes are freed. Or the entire model is unloaded.
 
         :param keep_required_weights_in_vram: If True, any weights that must be kept in VRAM to run the model will be
@@ -694,11 +805,11 @@ class CachedModelWithPartialLoad:
         # Identify the keys that will be offloaded to CPU.
         keys_to_offload: set[str] = set()
 
-        for key, param in cur_state_dict.items():
+        for key in cur_state_dict:
             if vram_bytes_freed >= vram_bytes_to_free:
                 break
 
-            if param.device.type == offload_device:
+            if cur_state_dict[key].device.type == offload_device:
                 continue
 
             # A group is kept whenever any of its names is required: offloading it through one of its other names
@@ -711,7 +822,19 @@ class CachedModelWithPartialLoad:
                 required_weights_in_vram += self._state_dict_bytes[key]
                 continue
 
-            vram_bytes_freed += self._select_with_aliases(keys_to_offload, key)
+            group = self._aliases.get(key, (key,))
+            vram_bytes_freed += sum(
+                self._state_dict_bytes[group_key]
+                for group_key in group
+                if group_key not in keys_to_offload and cur_state_dict[group_key].device.type != offload_device
+            )
+            keys_to_offload.update(group)
+
+        available = max(host_bytes_available, 0) if host_bytes_available is not None else None
+        if available is not None and vram_bytes_freed > available:
+            raise HostMemoryAdmissionError(
+                f"Unloading {vram_bytes_freed} bytes to host memory needs more than the {available} bytes available."
+            )
 
         with self._transfer_operation():
             if len(keys_to_offload) > 0:

@@ -24,7 +24,8 @@ from typing import Any, Callable, Iterable, Literal, Mapping
 
 import torch
 
-from invokeai.backend.quantization.block_scale_tiles import unblock_scale_grid
+from invokeai.backend.quantization.block_scale_tiles import check_tile_layout, unblock_scale_grid
+from invokeai.backend.util.ram import HostMemoryReserver, require_ram_headroom
 
 FP8_DTYPE = torch.float8_e4m3fn
 
@@ -462,12 +463,9 @@ def _usable_input_scale(scale: torch.Tensor | None) -> torch.Tensor | None:
     for input of size N` at load time -- the one malformed side-channel in this module that neither
     skipped nor explained itself.
     """
-    if scale is None:
+    if scale is None or scale.numel() != 1:
         return None
-    scale = scale.float()
-    if scale.numel() != 1:
-        return None
-    scale = scale.reshape(())
+    scale = scale.float().reshape(())
     if not torch.isfinite(scale) or scale <= 0 or scale.item() == 1.0:
         return None
     return scale
@@ -600,6 +598,69 @@ def decode_mx_block_scales(
         # poison the layer just as quietly. Neither published build contains one.
         raise ValueError(f"'{path}': its MXFP8 scale grid contains the reserved E8M0 value 0x{_E8M0_NAN:02X} (NaN).")
     return torch.exp2((exponents - _E8M0_BIAS).to(torch.float32))
+
+
+def fp8_scale_extraction_host_bytes(sd: Mapping[str, Any], layer_hints: Mapping[str, Any]) -> int:
+    """Extra bytes for float32 weight/input scales held by extraction and the largest MX decode transient."""
+    decoded_bytes = 0
+    largest_grid_bytes = 0
+    # Extraction keeps the last spelling of a weight scale for each layer.
+    for weight_key, scale_key in dict(iter_weight_scale_pairs(sd)).items():
+        weight = sd[weight_key]
+        if getattr(weight, "dtype", None) not in FP8_WEIGHT_DTYPES:
+            continue
+        scale = sd[scale_key]
+        path = weight_key.removesuffix(".weight")
+        if any(
+            isinstance(input_scale := sd.get(path + suffix), torch.Tensor)
+            and input_scale.numel() == 1
+            and input_scale.dtype != torch.float32
+            for suffix in INPUT_SCALE_SUFFIXES
+        ):
+            decoded_bytes += torch.float32.itemsize
+        if scale.dtype not in _MX_SCALE_DTYPES:
+            if scale.dtype != torch.float32:
+                decoded_bytes += scale.numel() * torch.float32.itemsize
+            continue
+        hints = layer_hints.get(path, {})
+        if (
+            not isinstance(hints, Mapping)
+            or hints.get("format") != MXFP8_FORMAT
+            or scale.dim() != 2
+            or weight.dim() != 2
+            or scale.shape[0] != weight.shape[0]
+        ):
+            continue
+        blocks = scale.shape[1]
+        if blocks == 0:
+            continue
+        block_size, remainder = divmod(weight.shape[1], blocks)
+        if remainder or hints.get("block_size", MXFP8_BLOCK_SIZE) != block_size:
+            continue
+        try:
+            check_tile_layout(*scale.shape)
+        except ValueError:
+            # Extraction will report the decoder's established layout error before any allocation.
+            continue
+        grid_bytes = scale.nelement()
+        decoded_bytes += grid_bytes * torch.float32.itemsize
+        largest_grid_bytes = max(largest_grid_bytes, grid_bytes)
+    # decode_mx_block_scales materializes the unblocked uint8 view, int32 exponents, subtraction result, and
+    # float32 cast for the largest grid while decoded grids from prior layers remain live.
+    return decoded_bytes + largest_grid_bytes * (
+        torch.uint8.itemsize + 2 * torch.int32.itemsize + torch.float32.itemsize
+    )
+
+
+def admit_fp8_scale_extraction(
+    sd: Mapping[str, Any], layer_hints: Mapping[str, Any], reserve: HostMemoryReserver | None
+) -> None:
+    """Reserve peak host memory before extraction normalizes scales or decodes an MXFP8 grid."""
+    if reserve is None:
+        return
+    host_bytes_needed = fp8_scale_extraction_host_bytes(sd, layer_hints)
+    if host_bytes_needed:
+        require_ram_headroom(reserve(0, host_bytes_needed=host_bytes_needed), host_bytes_needed)
 
 
 def _normalize_weight_scale(scale: torch.Tensor) -> torch.Tensor:

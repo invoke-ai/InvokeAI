@@ -16,7 +16,7 @@ key names. The file says which it is.
 """
 
 import dataclasses
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from logging import Logger
 from pathlib import Path
 from typing import Any, Optional
@@ -42,6 +42,7 @@ from invokeai.backend.model_manager.configs.main import (
 )
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
+from invokeai.backend.model_manager.load.model_util import calc_tokenizer_size_by_fs
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.model_manager.util.qwen3_vl import drop_qwen3vl_visual_tower, normalize_qwen3vl_rope_config
 from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
@@ -50,10 +51,12 @@ from invokeai.backend.quantization.fp8_scaled import (
     count_fp8_weights,
     load_safetensors_checkpoint,
     read_safetensors_metadata,
+    safetensors_backend,
     translate_torchao_fp8_layers,
 )
-from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
+from invokeai.backend.quantization.gguf.ggml_tensor import HOST_DEQUANT_PEAK_COPIES, GGMLTensor
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader, unpack_ggml_at_load
+from invokeai.backend.quantization.gguf.utils import TORCH_COMPATIBLE_QTYPES
 from invokeai.backend.quantization.int8_convrot import (
     parse_comfy_quant_marker,
 )
@@ -62,6 +65,7 @@ from invokeai.backend.quantization.nvfp4 import NVFP4Payload, is_modelopt_nvfp4
 from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
+from invokeai.backend.util.ram import HostMemoryReserver, require_ram_headroom
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
 
 _QK_NORM_WEIGHTS = (".norm_q.weight", ".norm_k.weight")
@@ -89,7 +93,7 @@ def _build_transformer(state_dict: dict) -> torch.nn.Module:
         return Flux3Transformer2DModel(**model_config)
 
 
-def _reserve_nothing(_bytes: int) -> None:
+def _reserve_nothing(_bytes: int, *, host_bytes_needed: int) -> None:
     """The reservation of a load that happens outside the RAM cache."""
 
 
@@ -116,10 +120,11 @@ def _flux3_conversion(*, native: bool, modelopt: bool) -> KeyConversion:
 def flux3_transformer_from_single_file(
     sd: dict,
     dtype: torch.dtype,
-    reserve: Optional[Callable[[int], None]] = None,
+    reserve: Optional[HostMemoryReserver] = None,
     *,
     metadata: Optional[Mapping[str, Any]] = None,
     keep_fp8: bool = False,
+    source_tensors_mapped: bool = False,
     logger: Optional[Logger] = None,
 ) -> torch.nn.Module:
     """The transformer of a single-file FLUX.3 state dict (Black Forest Labs' names, or diffusers' for the torchao
@@ -165,6 +170,7 @@ def flux3_transformer_from_single_file(
         accept_int4=False,
         nvfp4=True,
         scaled_fp8=True,
+        reserve=reserve,
         convert=_flux3_conversion(native=not is_flux3_diffusers_layout(sd), modelopt=is_modelopt_nvfp4(metadata, sd)),
     )
 
@@ -182,6 +188,7 @@ def flux3_transformer_from_single_file(
         load=load,
         logger=log,
         skip_patterns=_model_declared_skip_patterns(model),
+        source_tensors_mapped=source_tensors_mapped,
     )
     if installed.int8_marked:
         how = (
@@ -221,8 +228,15 @@ class Flux3DiffusersModel(ModelLoader):
         # The tokenizer lives in `text_encoder/` and has no folder of its own; the generic sizing would fall
         # back to the folder root, which in a full repo download holds BFL's 11 GB single-file package.
         if submodel_type is SubModelType.Tokenizer:
-            return 0
+            return calc_tokenizer_size_by_fs(model_path, "text_encoder")
         return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if submodel_type is SubModelType.Tokenizer:
+            return calc_tokenizer_size_by_fs(model_path, "text_encoder", include_runtime_overhead=True)
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
         if not isinstance(config, Main_Diffusers_Flux3_Config):
@@ -283,6 +297,7 @@ class Flux3CheckpointModel(ModelLoader):
             raise ValueError("A single-file FLUX.3 model holds only the transformer.")
 
         model_path = Path(config.path)
+        source_tensors_mapped = safetensors_backend(model_path) == "mmap"
         decision = self._decision(config, SubModelType.Transformer)
         model = flux3_transformer_from_single_file(
             load_safetensors_checkpoint(model_path),
@@ -290,6 +305,7 @@ class Flux3CheckpointModel(ModelLoader):
             self._ram_cache.make_room,
             metadata=read_safetensors_metadata(model_path, self._logger),
             keep_fp8=decision.keep_checkpoint_fp8,
+            source_tensors_mapped=source_tensors_mapped,
             logger=self._logger,
         )
         if any(isinstance(module, DequantizingLinear) for module in model.modules()):
@@ -326,10 +342,25 @@ class Flux3GGUFCheckpointModel(ModelLoader):
             raise ValueError("A GGUF FLUX.3 model holds only the transformer.")
 
         compute_dtype = self._decision(config, SubModelType.Transformer).dtype
-        sd = gguf_sd_loader(Path(config.path), compute_dtype=compute_dtype)
+        model_path = Path(config.path)
+        sd = gguf_sd_loader(model_path, compute_dtype=compute_dtype)
         sd = CheckpointPrefix.detect(sd).strip(sd)
 
         model = _build_transformer(sd)
+        adaln = sd.get("final_layer.image.adaLN_modulation.1.weight")
+        if adaln is not None:
+            if isinstance(adaln, GGMLTensor):
+                output_bytes = adaln.tensor_shape.numel() * compute_dtype.itemsize
+                if adaln._ggml_quantization_type in TORCH_COMPATIBLE_QTYPES:
+                    conversion_bytes = output_bytes if adaln.quantized_data.dtype == compute_dtype else 2 * output_bytes
+                else:
+                    conversion_bytes = output_bytes * (1 + HOST_DEQUANT_PEAK_COPIES)
+            else:
+                conversion_bytes = adaln.nbytes + (
+                    adaln.numel() * compute_dtype.itemsize if adaln.dtype != compute_dtype else 0
+                )
+            if conversion_bytes:
+                require_ram_headroom(self._ram_cache.make_room(0, host_bytes_needed=conversion_bytes), conversion_bytes)
         sd = convert_flux3_native_to_diffusers(sd)
         # The output adaLN weight comes back unpacked from the [shift, scale] swap; it joins the compute dtype
         # the packed tensors dequantize to.
