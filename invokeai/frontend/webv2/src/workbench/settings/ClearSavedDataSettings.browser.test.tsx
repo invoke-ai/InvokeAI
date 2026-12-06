@@ -128,7 +128,7 @@ describe('clear saved data', () => {
     await openDialog();
 
     await expect.poll(dialogText).toContain('all 3 of your projects');
-    expect(dialogText()).toContain(i18n.t('settings.clearData.mediaKept'));
+    expect(dialogText()).toContain(i18n.t('settings.clearData.kept'));
     // The word guards the confirm, so the field takes focus; Enter confirms only once it matches.
     await expect.element(word()).toHaveFocus();
     await expect.element(confirmButton()).toBeDisabled();
