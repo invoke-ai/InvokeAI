@@ -14,7 +14,9 @@ import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
     head: [
       {
         tag: 'script',
-        content: "location.replace('https://invoke.ai' + location.pathname + location.search + location.hash);",
+        // Only on the deployed site, so local `astro dev`/`astro preview` 404s stay visible.
+        content:
+          "if (location.hostname === 'v6.invoke.ai') location.replace('https://invoke.ai' + location.pathname + location.search + location.hash);",
       },
     ],
   }}
