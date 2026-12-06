@@ -33,6 +33,7 @@ import {
   isMossImageQwen35Encoder,
   isModelIdentifierConfig,
   isQwen3Vl4bEncoder,
+  isFlux1MainUnsupportedByLoader,
   isSelfContainedSDNQFlux1Pipeline,
   isVaeCompatibleWithGenerateModel,
   isVaeModelConfig,
@@ -850,6 +851,14 @@ export const getUpscaleValidationIssues = (
   // `flux_denoise` refuses a Fill model without fill conditioning, which an upscale never supplies.
   if (values.model && isFluxFillModel(values.model)) {
     issues.push({ message: 'Upscale cannot use a FLUX Fill model.', section: 'generation' });
+  }
+  // `flux_model_loader` refuses a FLUX.1 Diffusers folder, which would still be asked for T5, CLIP Embed and VAE.
+  if (values.model && isFlux1MainUnsupportedByLoader(values.model)) {
+    issues.push({
+      message:
+        'Upscale cannot run FLUX.1 models in Diffusers format. Install a checkpoint, GGUF, BnB NF4 or SDNQ version instead.',
+      section: 'generation',
+    });
   }
   // Without a reference, `qwen_image_denoise` gives Edit a zero reference doubling image tokens: ~3x time for nothing.
   if (values.model?.base === 'qwen-image' && values.model.variant === 'edit') {
