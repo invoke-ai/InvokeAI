@@ -49,6 +49,69 @@ afterEach(async () => {
 });
 
 describe('AppToaster', () => {
+  it('shows only three collapsed toast layers and reveals all toasts on hover or focus', async () => {
+    await renderToaster();
+
+    const titles = Array.from({ length: 5 }, (_, index) => `Stack test ${index + 1}`);
+    const ids: string[] = [];
+
+    await act(() => {
+      for (const title of titles) {
+        ids.push(
+          toaster.create({
+            duration: Number.POSITIVE_INFINITY,
+            title,
+            type: 'success',
+          })
+        );
+      }
+    });
+
+    const visibleTitles = () =>
+      titles.filter((title) => {
+        const toast = toastNamed(title);
+        return toast?.dataset.state === 'open' && Number(getComputedStyle(toast).opacity) > 0;
+      });
+
+    await expect
+      .poll(
+        () => ({
+          visible: visibleTitles(),
+          hidden: titles.slice(0, 2).map((title) => {
+            const toast = toastNamed(title);
+            return {
+              mounted: toast?.hasAttribute('data-mounted'),
+              opacity: toast ? Number(getComputedStyle(toast).opacity) : null,
+              pointerEvents: toast ? getComputedStyle(toast).pointerEvents : null,
+            };
+          }),
+        }),
+        { timeout: 3000 }
+      )
+      .toEqual({
+        visible: titles.slice(-3),
+        hidden: [
+          { mounted: true, opacity: 0, pointerEvents: 'none' },
+          { mounted: true, opacity: 0, pointerEvents: 'none' },
+        ],
+      });
+
+    const front = toastNamed(titles[4]!)!;
+
+    await act(() => userEvent.hover(front));
+    await expect.poll(visibleTitles, { timeout: 3000 }).toEqual(titles);
+
+    await act(() => userEvent.unhover(front));
+    await expect.poll(visibleTitles, { timeout: 3000 }).toEqual(titles.slice(-3));
+
+    await act(() => toaster.dismiss(ids[4]));
+    await expect.poll(() => toastNamed(titles[4]!), { timeout: 3000 }).toBeNull();
+    await expect.poll(visibleTitles, { timeout: 3000 }).toEqual(titles.slice(1, 4));
+
+    await act(() => userEvent.keyboard('{Alt>}t{/Alt}'));
+    await expect.poll(visibleTitles, { timeout: 3000 }).toEqual(titles.slice(0, 4));
+  });
+
   it('clips taller background toasts when overlapping and reveals their actions when expanded', async () => {
     await renderToaster();
 
