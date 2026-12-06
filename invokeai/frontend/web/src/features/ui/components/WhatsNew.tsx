@@ -34,7 +34,12 @@ export const WhatsNew = () => {
           label={t('whatsNew.readReleaseNotes')}
           href={`https://github.com/invoke-ai/InvokeAI/releases/tag/v${data?.version}`}
         />
-        <ExternalLink fontSize="sm" fontWeight="semibold" label={t('whatsNew.readTheDocs')} href="https://v6.invoke.ai/" />
+        <ExternalLink
+          fontSize="sm"
+          fontWeight="semibold"
+          label={t('whatsNew.readTheDocs')}
+          href="https://v6.invoke.ai/"
+        />
       </Flex>
     </Flex>
   );
