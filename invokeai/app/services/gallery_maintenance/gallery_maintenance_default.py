@@ -3,7 +3,6 @@
 import hashlib
 import json
 import os
-import shutil
 import sqlite3
 import stat
 import tempfile
@@ -800,6 +799,7 @@ class GalleryMaintenanceService:
                 original = self._record_path(image_name, subfolder)
                 thumbnail = self._record_path(image_name, subfolder, thumbnail=True)
                 generated_thumbnail_signature: _StatSignature | None = None
+                generated_thumbnail_digest = b""
                 try:
                     expected_original = self._decode_signature(encoded_original_signature)
                     if locations.get(image_name) != subfolder:
@@ -818,6 +818,11 @@ class GalleryMaintenanceService:
                     generated_thumbnail_signature = self._path_signature(thumbnail)
                     if generated_thumbnail_signature is None:
                         raise OSError("Generated thumbnail disappeared before validation")
+                    try:
+                        with open(thumbnail, "rb") as generated_file:
+                            generated_thumbnail_digest = hashlib.file_digest(generated_file, "sha256").digest()
+                    except OSError:
+                        pass  # Only the FAT rollback needs the digest; without it the rollback keeps the thumbnail.
                     if self._stat(original) != expected_original:
                         raise OSError("An image changed while its thumbnail was regenerated")
                     size = files.get_file_size_bytes(image_name, image_subfolder=subfolder)
@@ -827,7 +832,9 @@ class GalleryMaintenanceService:
                     self._logger.exception("Failed to regenerate a gallery thumbnail")
                     if generated_thumbnail_signature is not None:
                         try:
-                            self._remove_generated_thumbnail(thumbnail, generated_thumbnail_signature)
+                            self._remove_generated_thumbnail(
+                                thumbnail, generated_thumbnail_signature, generated_thumbnail_digest
+                            )
                             files.evict_cache_paths([thumbnail])
                         except Exception:
                             self._logger.exception("Could not remove an incomplete gallery thumbnail")
@@ -848,6 +855,7 @@ class GalleryMaintenanceService:
         quarantine_directory: Path | None = None
         quarantined_source: Path | None = None
         source_quarantined = False
+        archived_digest = hashlib.sha256()
         try:
             temporary_fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             with open(source, "rb") as source_file, os.fdopen(temporary_fd, "wb") as destination_file:
@@ -858,7 +866,9 @@ class GalleryMaintenanceService:
                 # the full path signature (including ctime) is checked before source removal.
                 if GalleryMaintenanceService._signature(before)[:5] != expected[:5]:
                     raise OSError("Source changed after preview validation")
-                shutil.copyfileobj(source_file, destination_file, length=1024 * 1024)
+                while chunk := source_file.read(1024 * 1024):
+                    archived_digest.update(chunk)
+                    destination_file.write(chunk)
                 destination_file.flush()
                 os.fsync(destination_file.fileno())
                 after = os.fstat(source_file.fileno())
@@ -880,7 +890,13 @@ class GalleryMaintenanceService:
             moved_signature = GalleryMaintenanceService._signature(moved_stat)
             # Rename may update ctime, so compare identity, type, size, and mtime. The full
             # preview signature was checked immediately before the atomic same-directory move.
-            if moved_signature[:5] != expected[:5]:
+            if moved_signature[:5] != expected[:5] and not (
+                # FAT/exFAT derive the file ID from the file's location (containing directory and
+                # entry offset), so moving into the quarantine directory changes st_ino. Accept that
+                # only when the quarantined bytes are exactly the bytes that were archived.
+                moved_signature[:1] + moved_signature[2:5] == expected[:1] + expected[2:5]
+                and GalleryMaintenanceService._same_bytes(quarantined_source, archived_digest.digest())
+            ):
                 raise OSError("Source changed before archive completion")
             quarantined_source.unlink()
             source_quarantined = False
@@ -910,7 +926,12 @@ class GalleryMaintenanceService:
                 except OSError:
                     pass
 
-    def _remove_generated_thumbnail(self, thumbnail: Path, expected: _StatSignature) -> None:
+    @staticmethod
+    def _same_bytes(path: Path, digest: bytes) -> bool:
+        with open(path, "rb") as file:
+            return hashlib.file_digest(file, "sha256").digest() == digest
+
+    def _remove_generated_thumbnail(self, thumbnail: Path, expected: _StatSignature, expected_digest: bytes) -> None:
         if self._path_signature(thumbnail) != expected:
             return
 
@@ -924,7 +945,15 @@ class GalleryMaintenanceService:
             self.__fsync_directory(quarantine_directory)
             self.__fsync_directory(thumbnail.parent)
             moved_signature = self._path_signature(quarantined_thumbnail)
-            if moved_signature is None or moved_signature[:5] != expected[:5]:
+            # Same location-derived file ID rule as _archive_file: accept an st_ino-only change
+            # only when the bytes are the ones that were generated.
+            if moved_signature is None or (
+                moved_signature[:5] != expected[:5]
+                and not (
+                    moved_signature[:1] + moved_signature[2:5] == expected[:1] + expected[2:5]
+                    and self._same_bytes(quarantined_thumbnail, expected_digest)
+                )
+            ):
                 self._restore_quarantined_thumbnail(quarantined_thumbnail, thumbnail)
                 thumbnail_quarantined = quarantined_thumbnail.exists()
                 return
