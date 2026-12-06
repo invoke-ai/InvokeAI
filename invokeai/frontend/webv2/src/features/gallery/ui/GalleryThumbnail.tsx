@@ -26,6 +26,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { getGalleryItemDragData, getGalleryItemDragId } from './galleryDnd';
+import { GalleryMissingTileActions, GalleryMissingTileVisual } from './GalleryMissingFile';
 import {
   GALLERY_TILE_MEDIA_SELECTOR,
   GalleryTileFrame,
@@ -88,6 +89,8 @@ const GalleryThumbnail = ({
   onFocusLost,
   onOpen,
   onOpenInNewTab,
+  onOpenMaintenance,
+  onRemoveMissing,
   onToggleStarred,
 }: {
   alwaysShowDimensions: boolean;
@@ -108,6 +111,10 @@ const GalleryThumbnail = ({
   onOpen: (item: GalleryItem) => void;
   /** Null leaves the browser's middle-click behaviour alone. */
   onOpenInNewTab: ((item: GalleryItem) => void) | null;
+  /** Null unless the caller administers the gallery's files. */
+  onOpenMaintenance: (() => void) | null;
+  /** Deletes the item whose file is gone, through the host's confirmed deletion. */
+  onRemoveMissing: (item: GalleryItem) => void;
   onToggleStarred: (item: GalleryItem) => void;
 }) => {
   const { t } = useTranslation();
@@ -123,7 +130,7 @@ const GalleryThumbnail = ({
       item.kind === 'image' ? getRefreshedGalleryThumbnailUrl(baseThumbnailUrl, thumbnailRevision) : baseThumbnailUrl,
     [baseThumbnailUrl, item.kind, thumbnailRevision]
   );
-  const { onError: handleImageError, src: thumbnailUrl } = useGalleryImageRecovery(maintainedThumbnailUrl);
+  const { isMissing, onError: handleImageError, src: thumbnailUrl } = useGalleryImageRecovery(maintainedThumbnailUrl);
   const isCompared = compareRole !== null;
   const duration = item.kind === 'video' ? formatGalleryVideoDuration(item.durationSeconds) : null;
 
@@ -284,6 +291,8 @@ const GalleryThumbnail = ({
     [item, onOpen]
   );
 
+  const handleRemoveMissing = useCallback(() => onRemoveMissing(item), [item, onRemoveMissing]);
+
   // Fetched on reveal, not per tile: labels cost a request each.
   const [label, setLabel] = useState<string | null>(null);
   const handleRevealLabel = useCallback(() => {
@@ -328,7 +337,12 @@ const GalleryThumbnail = ({
           aria-label={
             item.kind === 'video'
               ? t('widgets.gallery.selectVideoForPreview', { duration, name: item.name })
-              : t('widgets.gallery.selectImageForPreview', { name: item.name })
+              : t(
+                  isMissing ? 'widgets.gallery.selectMissingImageForPreview' : 'widgets.gallery.selectImageForPreview',
+                  {
+                    name: item.name,
+                  }
+                )
           }
           aria-pressed={isSelected}
           data-gallery-item-key={itemKey}
@@ -338,16 +352,23 @@ const GalleryThumbnail = ({
           type="button"
           onKeyDown={handleActivationKeyDown}
         >
-          <img
-            alt={item.name}
-            decoding={item.kind === 'video' ? 'async' : undefined}
-            draggable={false}
-            src={thumbnailUrl}
-            style={imageStyle}
-            onError={handleImageError}
-          />
+          {isMissing ? (
+            <GalleryMissingTileVisual />
+          ) : (
+            <img
+              alt={item.name}
+              decoding={item.kind === 'video' ? 'async' : undefined}
+              draggable={false}
+              src={thumbnailUrl}
+              style={imageStyle}
+              onError={handleImageError}
+            />
+          )}
         </button>
       </GalleryTileMedia>
+      {isMissing ? (
+        <GalleryMissingTileActions onOpenMaintenance={onOpenMaintenance} onRemove={handleRemoveMissing} />
+      ) : null}
       {/* The compare role owns this corner while comparing. */}
       {label && getItemLabel && !compareRole ? (
         <Badge

@@ -23,6 +23,8 @@ export {
 } from './ui/galleryDnd';
 
 export { GalleryDragCursor } from './ui/GalleryDragCursor';
+export { GalleryMissingFileNotice } from './ui/GalleryMissingFile';
+export { GalleryThumbnailImage } from './ui/GalleryThumbnailImage';
 
 import { getGalleryImageFullUrl, getGalleryImageThumbnailUrl } from './data/imageUrls';
 import { getGalleryVideoFullUrl, getGalleryVideoThumbnailUrl } from './data/videoUrls';

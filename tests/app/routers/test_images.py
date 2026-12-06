@@ -928,3 +928,98 @@ def test_gone_lists_only_positively_absent_names(monkeypatch: Any, mock_invoker:
 
     assert response.status_code == 200
     assert response.json() == ["deleted.png"]
+
+
+# ── Missing files (GET/HEAD /i/{image_name}/full, GET /i/{image_name}/thumbnail) ──
+
+
+@pytest.mark.parametrize(
+    ("method", "suffix"),
+    [("get", "full"), ("head", "full"), ("get", "thumbnail")],
+)
+def test_image_media_is_served_when_files_exist(
+    monkeypatch: Any, mock_invoker: Invoker, tmp_path: Path, client: TestClient, method: str, suffix: str
+) -> None:
+    storage = prepare_delete_image_test(monkeypatch, mock_invoker, tmp_path)
+    _save_deletable_image(mock_invoker, storage, "here.png")
+
+    assert getattr(client, method)(f"/api/v1/images/i/here.png/{suffix}").status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("method", "suffix"),
+    [("get", "full"), ("head", "full"), ("get", "thumbnail")],
+)
+def test_image_media_answers_410_when_the_original_is_missing(
+    monkeypatch: Any, mock_invoker: Invoker, tmp_path: Path, client: TestClient, method: str, suffix: str
+) -> None:
+    # The thumbnail is left on disk on purpose: it must not stand in for the original.
+    storage = prepare_delete_image_test(monkeypatch, mock_invoker, tmp_path)
+    _save_deletable_image(mock_invoker, storage, "gone.png")
+    storage.get_path("gone.png").unlink()
+    assert storage.get_path("gone.png", thumbnail=True).exists()
+
+    assert getattr(client, method)(f"/api/v1/images/i/gone.png/{suffix}").status_code == 410
+
+
+@pytest.mark.parametrize("suffix", ["full", "thumbnail"])
+def test_image_media_answers_404_for_an_unknown_record(
+    monkeypatch: Any, mock_invoker: Invoker, tmp_path: Path, client: TestClient, suffix: str
+) -> None:
+    prepare_delete_image_test(monkeypatch, mock_invoker, tmp_path)
+
+    assert client.get(f"/api/v1/images/i/unknown.png/{suffix}").status_code == 404
+
+
+def test_image_thumbnail_answers_404_when_only_the_thumbnail_is_missing(
+    monkeypatch: Any, mock_invoker: Invoker, tmp_path: Path, client: TestClient
+) -> None:
+    storage = prepare_delete_image_test(monkeypatch, mock_invoker, tmp_path)
+    _save_deletable_image(mock_invoker, storage, "nothumb.png")
+    storage.get_path("nothumb.png", thumbnail=True).unlink()
+
+    assert client.get("/api/v1/images/i/nothumb.png/thumbnail").status_code == 404
+    assert client.get("/api/v1/images/i/nothumb.png/full").status_code == 200
+
+
+@pytest.mark.parametrize("suffix", ["full", "thumbnail"])
+def test_image_media_hides_a_missing_file_from_users_without_read_access(
+    monkeypatch: Any, mock_invoker: Invoker, tmp_path: Path, client: TestClient, suffix: str
+) -> None:
+    from invokeai.app.api.auth_dependencies import get_current_media_user_or_default
+
+    storage = prepare_delete_image_test(monkeypatch, mock_invoker, tmp_path)
+    _save_deletable_image(mock_invoker, storage, "private.png")
+    storage.get_path("private.png").unlink()
+
+    async def current_user_override() -> TokenData:
+        return TokenData(user_id="request-user", email="request-user@example.com", is_admin=False)
+
+    # The default fixture user ("system") owns the image; the requester owns nothing and shares no board.
+    app.dependency_overrides[get_current_media_user_or_default] = current_user_override
+    app.dependency_overrides[get_current_user_or_default] = current_user_override
+    try:
+        assert client.get(f"/api/v1/images/i/private.png/{suffix}").status_code == 403
+    finally:
+        app.dependency_overrides.pop(get_current_media_user_or_default, None)
+        app.dependency_overrides.pop(get_current_user_or_default, None)
+
+
+@pytest.mark.parametrize("thumbnail_left", [True, False])
+def test_bulk_delete_removes_an_image_whose_original_file_is_missing(
+    monkeypatch: Any, mock_invoker: Invoker, tmp_path: Path, client: TestClient, thumbnail_left: bool
+) -> None:
+    storage = prepare_delete_image_test(monkeypatch, mock_invoker, tmp_path)
+    _save_deletable_image(mock_invoker, storage, "orphan.png")
+    thumbnail = storage.get_path("orphan.png", thumbnail=True)
+    storage.get_path("orphan.png").unlink()
+    if not thumbnail_left:
+        thumbnail.unlink()
+
+    response = client.post("/api/v1/images/delete", json={"image_names": ["orphan.png"]})
+
+    assert response.status_code == 200
+    assert response.json()["deleted_images"] == ["orphan.png"]
+    assert response.json()["failed_images"] == []
+    assert client.get("/api/v1/images/i/orphan.png").status_code == 404
+    assert not thumbnail.exists()

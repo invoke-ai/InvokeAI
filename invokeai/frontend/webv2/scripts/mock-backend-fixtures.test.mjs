@@ -8,6 +8,7 @@ import {
   createMockBackendFixture,
   getFixtureProjectWorkflowDocument,
   getMockBackendFixtureCounts,
+  MOCK_BACKEND_MISSING_FILE_IMAGE_NAME,
   MOCK_BACKEND_PROFILE_COUNTS,
   MOCK_BACKEND_PROFILE_NAMES,
   MOCK_BACKEND_REPRESENTATIVE_VIDEO_NAME,
@@ -26,6 +27,23 @@ test('empty and representative fixtures have exact, distinct workloads', () => {
   }
 
   assert.notDeepEqual(createMockBackendFixture('empty'), createMockBackendFixture('representative'));
+});
+
+test('the missing-file fixture image keeps its record but answers 410 for its files, and nothing else does', async () => {
+  const backend = await startMockBackend(0, { profile: 'representative' });
+
+  try {
+    const status = async (path) => (await fetch(`${backend.origin}${path}`)).status;
+    const name = MOCK_BACKEND_MISSING_FILE_IMAGE_NAME;
+
+    assert.equal(await status(`/api/v1/images/i/${name}`), 200);
+    assert.equal(await status(`/api/v1/images/i/${name}/full`), 410);
+    assert.equal(await status(`/api/v1/images/i/${name}/thumbnail`), 410);
+    assert.equal(await status('/api/v1/images/i/fixture-image-0001.png/full'), 200);
+    assert.equal(await status('/api/v1/images/i/unknown.png/full'), 404);
+  } finally {
+    await backend.close();
+  }
 });
 
 test('video fixtures are additive without changing the profile-count contract', () => {

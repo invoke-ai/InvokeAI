@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   getGalleryImageRecoveryRevision,
+  isGalleryImageMissing,
   reportGalleryImageFailure,
+  subscribeGalleryImageMissing,
   subscribeGalleryImageRecovery,
 } from './imageRecovery';
 
@@ -108,12 +110,106 @@ describe('Gallery image recovery probe', () => {
     reportGalleryImageFailure(thumbnail(1), 0);
     reportGalleryImageFailure(thumbnail(2), 0);
 
+    // Once the server has answered, the next failed image is asked about at once, not another interval later.
     await vi.advanceTimersByTimeAsync(2 * SECOND);
-    await vi.advanceTimersByTimeAsync(2 * SECOND);
+    expect(requestedUrls()).toEqual([thumbnail(1)]);
+    await vi.advanceTimersByTimeAsync(1);
     expect(requestedUrls()).toEqual([thumbnail(1), thumbnail(2)]);
 
     await vi.advanceTimersByTimeAsync(15 * SECOND);
     expect(requestedUrls()).toEqual([thumbnail(1), thumbnail(2), thumbnail(2)]);
+  });
+
+  it('marks an image the server answers 410 for as missing, once, and never asks about it again', async () => {
+    const revision = getGalleryImageRecoveryRevision();
+    const listener = vi.fn();
+    const unsubscribe = subscribeGalleryImageMissing(listener);
+    serverStatus = 410;
+    reportGalleryImageFailure(thumbnail(1), 0);
+    expect(isGalleryImageMissing(thumbnail(1))).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(2 * SECOND);
+    expect(isGalleryImageMissing(thumbnail(1))).toBe(true);
+    expect(isGalleryImageMissing(thumbnail(2))).toBe(false);
+    expect(listener).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(10 * 60 * SECOND);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(getGalleryImageRecoveryRevision()).toBe(revision);
+    unsubscribe();
+  });
+
+  it('classifies a screen of missing images in parallel within a bound, not one interval each', async () => {
+    let inFlight = 0;
+    let mostInFlight = 0;
+    fetchMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          inFlight += 1;
+          mostInFlight = Math.max(mostInFlight, inFlight);
+          setTimeout(() => {
+            inFlight -= 1;
+            resolve(answer(410));
+          }, 50);
+        })
+    );
+    for (let index = 0; index < 60; index += 1) {
+      reportGalleryImageFailure(thumbnail(index), 0);
+    }
+
+    await vi.advanceTimersByTimeAsync(2 * SECOND + 2 * SECOND);
+
+    for (let index = 0; index < 60; index += 1) {
+      expect(isGalleryImageMissing(thumbnail(index))).toBe(true);
+    }
+    expect(mostInFlight).toBeGreaterThan(1);
+    expect(mostInFlight).toBeLessThanOrEqual(4);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('keeps asking about one image at a time while a move answers 409, even beside missing images', async () => {
+    fetchMock.mockImplementation((url) => Promise.resolve(answer(url === thumbnail(1) ? 410 : 409)));
+    for (let index = 1; index <= 6; index += 1) {
+      reportGalleryImageFailure(thumbnail(index), 0);
+    }
+
+    await vi.advanceTimersByTimeAsync(2 * SECOND);
+    await vi.advanceTimersByTimeAsync(1);
+    // The first answer was definitive, so the rest go out together; they are all refused, and then it waits.
+    expect(requestedUrls()).toEqual([thumbnail(1), thumbnail(2), thumbnail(3), thumbnail(4), thumbnail(5)]);
+
+    await vi.advanceTimersByTimeAsync(15 * SECOND);
+    expect(requestedUrls().slice(5)).toEqual([thumbnail(2)]);
+  });
+
+  it('goes back to one request at a time once the failed images are drained', async () => {
+    serverStatus = 410;
+    for (let index = 1; index <= 3; index += 1) {
+      reportGalleryImageFailure(thumbnail(index), 0);
+    }
+    await vi.advanceTimersByTimeAsync(2 * SECOND);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    // A move starts; failures reported now are asked about one at a time.
+    serverStatus = 409;
+    for (let index = 4; index <= 6; index += 1) {
+      reportGalleryImageFailure(thumbnail(index), 0);
+    }
+    await vi.advanceTimersByTimeAsync(2 * SECOND);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('forgets the missing images of an account when it ends', async () => {
+    serverStatus = 410;
+    reportGalleryImageFailure(thumbnail(1), 0);
+    await vi.advanceTimersByTimeAsync(2 * SECOND);
+    expect(isGalleryImageMissing(thumbnail(1))).toBe(true);
+
+    accountLifecycle.activate('image-recovery-other-user');
+
+    expect(isGalleryImageMissing(thumbnail(1))).toBe(false);
   });
 
   it('does not take a page served in place of the image for the image', async () => {

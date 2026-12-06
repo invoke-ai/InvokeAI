@@ -6651,7 +6651,13 @@
       "semanticSearchModelMissingTitle": "Embedding model not installed",
       "semanticSearchPlaceholder": "Describe what to find…",
       "semanticWebImage": "web image",
+      "missingFile": {
+        "maintenance": "Open gallery maintenance",
+        "remove": "Remove from gallery",
+        "title": "File not found"
+      },
       "selectImageForPreview": "Select {{name}} for preview",
+      "selectMissingImageForPreview": "Select {{name}} for preview, file not found",
       "selectionActions": "Selection actions",
       "selectionCount_one": "{{count}} selected",
       "selectionCount_other": "{{count}} selected",

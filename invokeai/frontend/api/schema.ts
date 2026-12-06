@@ -1672,7 +1672,7 @@ export type paths = {
          * @description Gets a full-resolution image file.
          *
          *     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
-         *     Returns 409 while image storage maintenance is active.
+         *     Returns 409 while image storage maintenance is active and 410 when the image's original file is missing.
          */
         get: operations["get_image_full"];
         put?: never;
@@ -1684,7 +1684,7 @@ export type paths = {
          * @description Gets a full-resolution image file.
          *
          *     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
-         *     Returns 409 while image storage maintenance is active.
+         *     Returns 409 while image storage maintenance is active and 410 when the image's original file is missing.
          */
         head: operations["get_image_full_head"];
         patch?: never;
@@ -1702,7 +1702,7 @@ export type paths = {
          * @description Gets a thumbnail image file.
          *
          *     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
-         *     Returns 409 while image storage maintenance is active.
+         *     Returns 409 while image storage maintenance is active and 410 when the image's original file is missing.
          */
         get: operations["get_image_thumbnail"];
         put?: never;
@@ -65999,6 +65999,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The image record exists but its file is missing from storage */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -66040,6 +66047,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The image record exists but its file is missing from storage */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -66076,6 +66090,13 @@ export interface operations {
             };
             /** @description Image not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The image record exists but its file is missing from storage */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };

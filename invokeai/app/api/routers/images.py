@@ -434,6 +434,7 @@ def get_image_workflow(
             "content": {"image/png": {}},
         },
         404: {"description": "Image not found"},
+        410: {"description": "The image record exists but its file is missing from storage"},
     },
 )
 @images_router.head(
@@ -446,6 +447,7 @@ def get_image_workflow(
             "content": {"image/png": {}},
         },
         404: {"description": "Image not found"},
+        410: {"description": "The image record exists but its file is missing from storage"},
     },
 )
 def get_image_full(
@@ -455,19 +457,21 @@ def get_image_full(
     """Gets a full-resolution image file.
 
     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
-    Returns 409 while image storage maintenance is active.
+    Returns 409 while image storage maintenance is active and 410 when the image's original file is missing.
     """
     _assert_image_read_access(image_name, current_user)
     assert_image_move_maintenance_inactive()
 
     try:
-        path = ApiDependencies.invoker.services.images.get_path(image_name)
+        path = ApiDependencies.invoker.services.images.get_served_path(image_name)
         with open(path, "rb") as f:
             content = f.read()
         response = Response(content, media_type="image/png")
         response.headers["Cache-Control"] = _get_image_cache_control()
         response.headers["Content-Disposition"] = f'inline; filename="{image_name}"'
         return response
+    except ImageFileNotFoundException:
+        raise HTTPException(status_code=410, detail="Image file missing")
     except Exception:
         raise HTTPException(status_code=404)
 
@@ -482,6 +486,7 @@ def get_image_full(
             "content": {"image/webp": {}},
         },
         404: {"description": "Image not found"},
+        410: {"description": "The image record exists but its file is missing from storage"},
     },
 )
 def get_image_thumbnail(
@@ -491,18 +496,20 @@ def get_image_thumbnail(
     """Gets a thumbnail image file.
 
     Browser media requests authenticate with the path-scoped HttpOnly cookie set at login.
-    Returns 409 while image storage maintenance is active.
+    Returns 409 while image storage maintenance is active and 410 when the image's original file is missing.
     """
     _assert_image_read_access(image_name, current_user)
     assert_image_move_maintenance_inactive()
 
     try:
-        path = ApiDependencies.invoker.services.images.get_path(image_name, thumbnail=True)
+        path = ApiDependencies.invoker.services.images.get_served_path(image_name, thumbnail=True)
         with open(path, "rb") as f:
             content = f.read()
         response = Response(content, media_type="image/webp")
         response.headers["Cache-Control"] = _get_image_cache_control()
         return response
+    except ImageFileNotFoundException:
+        raise HTTPException(status_code=410, detail="Image file missing")
     except Exception:
         raise HTTPException(status_code=404)
 

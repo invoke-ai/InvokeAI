@@ -4,7 +4,7 @@ import type { QueueProgressSession } from '@features/queue/contracts';
 import { Box, HStack, Skeleton } from '@chakra-ui/react';
 import { useDraggable } from '@dnd-kit/core';
 import { toGalleryItemKey, toGalleryItemRef } from '@features/gallery/contracts';
-import { getGalleryItemDragData, getGalleryItemDragId } from '@features/gallery/utility';
+import { GalleryThumbnailImage, getGalleryItemDragData, getGalleryItemDragId } from '@features/gallery/utility';
 import { getDeterminateProgressPercent } from '@features/queue/contracts';
 import { useDeviceLabel } from '@features/queue/devices';
 import { useItemProgress, useQueueItemProgressImage } from '@features/queue/react';
@@ -307,7 +307,7 @@ const FilmstripThumb = memo(function FilmstripThumb({
       onContextMenu={onContextMenu ? handleContextMenu : undefined}
     >
       {thumbnailSrc ? (
-        <img alt={item.name} loading="lazy" src={thumbnailSrc} style={FILMSTRIP_IMG_STYLE} />
+        <GalleryThumbnailImage alt={item.name} loading="lazy" style={FILMSTRIP_IMG_STYLE} url={thumbnailSrc} />
       ) : (
         <Box aria-hidden bg="bg.muted" h="full" w="full" />
       )}

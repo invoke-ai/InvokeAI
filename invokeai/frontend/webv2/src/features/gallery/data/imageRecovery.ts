@@ -6,21 +6,58 @@ import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/acco
 const GALLERY_IMAGE_PROBE_FIRST_DELAY_MS = 2_000;
 /** 409 mid-move, or down restarting; the last delay repeats. */
 const GALLERY_IMAGE_PROBE_BUSY_DELAYS_MS: readonly number[] = [15_000, 30_000];
+/** Requests in flight once the server has answered definitively; until then one, as a move answers every URL alike. */
+const GALLERY_IMAGE_PROBE_CONCURRENCY = 4;
 
 interface ImageRecoveryProbe {
   /** Oldest first, each with its failed load's recovery revision (0: plain URL). */
   readonly failed: Map<string, number>;
   /** Since the last success; picks the next wait. */
   busyAnswers: number;
+  inFlight: boolean;
+  /** The server's last answer was definitive (not a wait), so the failed URLs can be classified in parallel. */
+  isResponsive: boolean;
   readonly owner: AccountScope;
   timer: ReturnType<typeof setTimeout> | null;
   visibilityListener: (() => void) | null;
-  url: string | null;
 }
 
 let probe: ImageRecoveryProbe | null = null;
 let recoveryRevision = 0;
 const recoveryListeners = new Set<() => void>();
+/** URLs the server answered 410 for, in one account's lifetime. */
+const missingUrls = new Set<string>();
+let missingOwner: AccountScope | null = null;
+const missingListeners = new Set<() => void>();
+
+/** The server has the image's record but not its file. Final: a missing image is not asked about again. */
+export const isGalleryImageMissing = (url: string): boolean =>
+  missingOwner !== null && isAccountScopeCurrent(missingOwner) && missingUrls.has(url);
+
+export const subscribeGalleryImageMissing = (listener: () => void): (() => void) => {
+  missingListeners.add(listener);
+  return () => missingListeners.delete(listener);
+};
+
+const markMissing = (owner: AccountScope, url: string): void => {
+  if (missingOwner !== owner) {
+    missingUrls.clear();
+    missingOwner = owner;
+    owner.signal.addEventListener(
+      'abort',
+      () => {
+        if (missingOwner === owner) {
+          missingOwner = null;
+          missingUrls.clear();
+          missingListeners.forEach((listener) => listener());
+        }
+      },
+      { once: true }
+    );
+  }
+  missingUrls.add(url);
+  missingListeners.forEach((listener) => listener());
+};
 
 /** Images that failed before the latest rise reload. */
 export const getGalleryImageRecoveryRevision = (): number => recoveryRevision;
@@ -79,8 +116,8 @@ const schedule = (current: ImageRecoveryProbe, delayMs: number): void => {
 /** A move holds the files, or the server is restarting. */
 const WAITING_STATUSES = new Set([409, 502, 503, 504]);
 
-/** `other` will not change by waiting: missing, refused, or a page in place of the image. */
-const readAnswer = async (url: string, signal: AbortSignal): Promise<'other' | 'served' | 'wait'> => {
+/** `missing`: 410, the record's file is gone. `other` will not change by waiting: refused, or a page in place of the image. */
+const readAnswer = async (url: string, signal: AbortSignal): Promise<'missing' | 'other' | 'served' | 'wait'> => {
   let response: Response;
 
   try {
@@ -94,50 +131,72 @@ const readAnswer = async (url: string, signal: AbortSignal): Promise<'other' | '
   if (WAITING_STATUSES.has(response.status)) {
     return 'wait';
   }
+  if (response.status === 410) {
+    return 'missing';
+  }
   // A proxy's fallback or sign-in page is not the image served again.
   return response.ok && response.headers.get('content-type')?.startsWith('image/') ? 'served' : 'other';
 };
 
 const runProbe = async (current: ImageRecoveryProbe): Promise<void> => {
-  const [entry] = current.failed;
+  const batch = [...current.failed].slice(0, current.isResponsive ? GALLERY_IMAGE_PROBE_CONCURRENCY : 1);
 
-  if (entry === undefined) {
+  if (batch.length === 0) {
     return;
   }
 
-  const [url, failedRevision] = entry;
-
-  current.url = url;
-  const answer = await readAnswer(url, current.owner.signal);
-  current.url = null;
+  current.inFlight = true;
+  const answers = await Promise.all(batch.map(([url]) => readAnswer(url, current.owner.signal)));
+  current.inFlight = false;
 
   if (probe !== current) {
     return;
   }
 
-  if (answer === 'wait') {
-    // Nothing announces a move's end to this tab; this failure was the server's, so the next success reloads it.
-    const delays = GALLERY_IMAGE_PROBE_BUSY_DELAYS_MS;
-    current.busyAnswers += 1;
-    current.failed.set(url, 0);
-    schedule(current, delays[Math.min(current.busyAnswers, delays.length) - 1] ?? 0);
-    return;
+  let isRecovered = false;
+  let isWaiting = false;
+
+  for (const [index, [url, failedRevision]] of batch.entries()) {
+    const answer = answers[index];
+
+    if (answer === 'wait') {
+      // Nothing announces a move's end to this tab; this failure was the server's, so the next success reloads it.
+      current.failed.set(url, 0);
+      isWaiting = true;
+    } else if (answer === 'missing') {
+      markMissing(current.owner, url);
+      current.failed.delete(url);
+    } else {
+      // Failed again after the server served it: broken, not waiting.
+      isRecovered ||= answer === 'served' && (failedRevision === 0 || failedRevision < recoveryRevision);
+      current.failed.delete(url);
+    }
   }
 
-  // Failed again after the server served it: broken, not waiting.
-  const isFreshFailure = failedRevision === 0 || failedRevision < recoveryRevision;
-
-  if (answer === 'served' && isFreshFailure) {
+  if (isRecovered) {
     current.failed.clear();
     current.busyAnswers = 0;
+    current.isResponsive = false;
     recoveryRevision += 1;
     recoveryListeners.forEach((listener) => listener());
     return;
   }
 
-  current.failed.delete(url);
+  if (isWaiting) {
+    const delays = GALLERY_IMAGE_PROBE_BUSY_DELAYS_MS;
+    current.busyAnswers += 1;
+    current.isResponsive = false;
+    schedule(current, delays[Math.min(current.busyAnswers, delays.length) - 1] ?? 0);
+    return;
+  }
+
+  // Every definitive answer (410, 404, a page, a non-fresh success) shows the server is not mid-move: the next round
+  // follows at once. Once the failed map drains, a later failure starts one at a time again.
   if (current.failed.size > 0) {
-    schedule(current, GALLERY_IMAGE_PROBE_FIRST_DELAY_MS);
+    current.isResponsive = true;
+    schedule(current, 0);
+  } else {
+    current.isResponsive = false;
   }
 };
 
@@ -158,9 +217,10 @@ export const reportGalleryImageFailure = (
     const created: ImageRecoveryProbe = {
       busyAnswers: 0,
       failed: new Map(),
+      inFlight: false,
+      isResponsive: false,
       owner,
       timer: null,
-      url: null,
       visibilityListener: null,
     };
     owner.signal.addEventListener('abort', () => dropProbe(created), { once: true });
@@ -171,7 +231,7 @@ export const reportGalleryImageFailure = (
   const reported = probe.failed.get(url);
   probe.failed.set(url, reported === undefined ? revision : Math.min(reported, revision));
 
-  if (probe.timer === null && probe.visibilityListener === null && probe.url === null) {
+  if (probe.timer === null && probe.visibilityListener === null && !probe.inFlight) {
     schedule(probe, GALLERY_IMAGE_PROBE_FIRST_DELAY_MS);
   }
 };

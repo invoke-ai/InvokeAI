@@ -45,7 +45,7 @@ import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { userEvent } from 'vitest/browser';
+import { commands, userEvent } from 'vitest/browser';
 
 import type { GalleryStateView } from './galleryStateView';
 import type { GalleryActions, GalleryStarredStrip, GalleryWidgetContextValue } from './GalleryWidgetContext';
@@ -213,6 +213,11 @@ void i18n.use(initReactI18next).init({
             generationProgress: 'Generation progress',
             generationProgressPercent: 'Generation {{percentage}}%',
             itemsAriaLabel: 'Gallery items',
+            missingFile: {
+              maintenance: 'Open gallery maintenance',
+              remove: 'Remove from gallery',
+              title: 'File not found',
+            },
             loadingBackendGallery: 'Loading gallery',
             noImagesMatch: 'No items',
             noMatchingImages: 'No images match',
@@ -224,6 +229,7 @@ void i18n.use(initReactI18next).init({
             dropMediaToUploadToBoard: 'Drop media to {{name}}',
             emptyBoardUploadHint: 'Drop media here or click to upload',
             selectImageForPreview: 'Select {{name}} for preview',
+            selectMissingImageForPreview: 'Select {{name}} for preview, file not found',
             selectVideoForPreview: 'Select video {{name}}, duration {{duration}}, for preview',
             selectedBoardFallback: 'selected board',
             starImage: 'Star {{name}}',
@@ -497,6 +503,7 @@ const createAdapter = (
       : null,
     followProgressSession,
     notifications: { add: noop, reportError: noop },
+    openGalleryMaintenance: currentOpenGalleryMaintenance,
     projectId: 'project-1',
     projectName: 'Project',
     widgets: { openGallery: () => true, patchGalleryValues: noop },
@@ -505,6 +512,7 @@ const createAdapter = (
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
 let queryClient: QueryClient | null = null;
+let currentOpenGalleryMaintenance: (() => void) | null = null;
 let currentGallery = createGallery();
 let currentGalleryValues: Record<string, unknown> = {};
 let currentLiveFollowEnabled = false;
@@ -768,6 +776,7 @@ beforeEach(() => {
   registeredCommands.clear();
   currentGallery = createGallery();
   currentGalleryValues = { selectedBoardId: board.id };
+  currentOpenGalleryMaintenance = null;
   stableFilters.clear();
   mocks.itemProgress = null;
   mocks.indexAvailability = { modelName: null, state: 'disabled' };
@@ -1196,6 +1205,68 @@ describe('GalleryImageGrid image-map labels', () => {
       expect([findBadge(tile, 'sunset'), dimensions, star].map(opacityOf)).toEqual(['0', '0', '0'])
     );
     await vi.waitFor(() => expect(opacityOf(findBadge(getTile('b.png'), 'forest'))).toBe('1'));
+  });
+});
+
+describe('GalleryImageGrid missing files', () => {
+  const imageRouteCommands = commands as typeof commands & {
+    startThumbnailRoute: (pathnames: string[], options?: { failures?: number; status?: number }) => Promise<void>;
+    stopThumbnailRoute: () => Promise<void>;
+  };
+  const GONE = createItem('image', 'gone.png');
+  const HERE = createItem('image', 'here.png');
+
+  const renderWithMissingFile = async () => {
+    await imageRouteCommands.startThumbnailRoute([new URL(GONE.thumbnailUrl, 'http://localhost').pathname], {
+      failures: 1_000,
+      status: 410,
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
+    await renderGallery(createGallery({ items: [GONE, HERE] }));
+    // The image requests fail asynchronously; the probe asks 2 s after the first failure.
+    await vi.waitFor(
+      async () => {
+        await act(() => vi.advanceTimersByTimeAsync(500));
+        expect(host?.textContent).toContain('File not found');
+      },
+      { timeout: 10_000 }
+    );
+  };
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    await imageRouteCommands.stopThumbnailRoute();
+  });
+
+  it('replaces the tile of an image whose file the server reports gone, and leaves the others alone', async () => {
+    await renderWithMissingFile();
+
+    const gone = getButton('Select gone.png for preview, file not found');
+    expect(gone.querySelector('img')).toBeNull();
+    expect(getButton('Select here.png for preview').querySelector('img')).not.toBeNull();
+    expect(host?.querySelectorAll('[aria-label="Remove from gallery"]')).toHaveLength(1);
+  });
+
+  it('removes through the deletion flow, offers no maintenance link to a non-administrator, and does not select the tile', async () => {
+    await renderWithMissingFile();
+
+    expect(host?.querySelector('[aria-label="Open gallery maintenance"]')).toBeNull();
+    await interact(() => getButton('Remove from gallery').click());
+
+    expect(imageActionMocks.deleteItems).toHaveBeenCalledExactlyOnceWith([{ kind: 'image', name: 'gone.png' }]);
+    expect(
+      host?.querySelector('[aria-label="Select gone.png for preview, file not found"][aria-pressed="true"]')
+    ).toBeNull();
+  });
+
+  it('gives an administrator the link to Gallery maintenance', async () => {
+    const openMaintenance = vi.fn();
+    currentOpenGalleryMaintenance = openMaintenance;
+    await renderWithMissingFile();
+
+    await interact(() => getButton('Open gallery maintenance').click());
+
+    expect(openMaintenance).toHaveBeenCalledOnce();
   });
 });
 

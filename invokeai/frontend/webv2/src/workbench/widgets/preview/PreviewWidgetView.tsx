@@ -32,7 +32,9 @@ import {
 } from '@features/gallery/contracts';
 import { galleryBoardsOptions, getGalleryListingBoardsQuery } from '@features/gallery/queries';
 import { useGalleryImageRecovery, useHostGalleryBoards } from '@features/gallery/react';
+import { GalleryMissingFileNotice } from '@features/gallery/utility';
 import { createGenerateFormValuesSelector } from '@features/generation/react';
+import { useCapabilities } from '@features/identity';
 import {
   consumeQueueItemSwapProgressImage,
   useQueueItemProgressImage,
@@ -58,6 +60,7 @@ import {
   type ImageContextMenuVariant,
 } from '@workbench/image-actions';
 import { QueueProgressRail } from '@workbench/queue-integration/QueueProgressRail';
+import { openGalleryMaintenanceSettings } from '@workbench/settings/settingsDialogStore';
 import { useWorkbenchPreferenceSelector } from '@workbench/settings/store';
 import { useOpenWorkbenchWidget } from '@workbench/useOpenWorkbenchWidget';
 import { revealPlacedWidget } from '@workbench/widgetPlacementCommands';
@@ -596,6 +599,12 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
     []
   );
 
+  const removeSelectedMissing = useCallback(() => {
+    if (selectedItem) {
+      void imageActions.deleteItems([toGalleryItemRef(selectedItem)]);
+    }
+  }, [imageActions, selectedItem]);
+
   const executeViewerHotkey = useEffectEvent((commandId: string) => {
     if (commandId === 'viewer.swapImages' && selectedItem?.kind === 'image' && compareImage) {
       swapCompareImages();
@@ -728,6 +737,7 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
               swipe={swipeNavigation}
               onCancelCompare={isCompareArmed ? exitCompare : undefined}
               onContextMenu={openItemContextMenu}
+              onRemoveMissing={removeSelectedMissing}
             />
           ) : (
             <SelectedVideoPreview
@@ -769,11 +779,29 @@ export const PreviewWidgetView = ({ region, runtime }: WidgetViewProps) => {
 
 const SelectedImagePreview = ({
   item,
+  onRemoveMissing,
   shouldAntialiasProgressImage,
   ...props
-}: SelectedMediaPreviewProps & { item: GalleryImageItem; shouldAntialiasProgressImage: boolean }) => {
+}: SelectedMediaPreviewProps & {
+  item: GalleryImageItem;
+  /** Deletes the image whose file is gone, through the confirmed deletion. */
+  onRemoveMissing: () => void;
+  shouldAntialiasProgressImage: boolean;
+}) => {
   // An image move refuses full image reads too; the image reloads by itself once the gallery sees the move end.
-  const { onError: handleSourceError, src: fullImageSrc } = useGalleryImageRecovery(item.fullUrl);
+  const { isMissing, onError: handleSourceError, src: fullImageSrc } = useGalleryImageRecovery(item.fullUrl);
+  const { canManageAppConfig } = useCapabilities();
+  const missingFile = useMemo<MissingFile | null>(
+    () =>
+      isMissing
+        ? {
+            name: item.name,
+            onOpenMaintenance: canManageAppConfig ? openGalleryMaintenanceSettings : null,
+            onRemove: onRemoveMissing,
+          }
+        : null,
+    [canManageAppConfig, isMissing, item.name, onRemoveMissing]
+  );
   const previewImage = useStreamingImageSource({
     fallbackImage: imageUrlToStreamingSource({
       alt: item.name,
@@ -808,6 +836,7 @@ const SelectedImagePreview = ({
       frameWidth={previewImage?.width ?? item.width}
       holdSource={holdSource}
       item={item}
+      missingFile={missingFile}
       placeholderSrc={item.thumbnailUrl}
       shouldAntialiasHoldImage={shouldAntialiasProgressImage}
       source={source}
@@ -849,6 +878,12 @@ const SelectedVideoPreview = ({
 /** The filmstrip's inputs, or null when the strip is hidden. */
 type PreviewFilmstripProps = Omit<Parameters<typeof PreviewFilmstrip>[0], 'density' | 'selectedItemKey'>;
 
+interface MissingFile {
+  name: string;
+  onOpenMaintenance: (() => void) | null;
+  onRemove: () => void;
+}
+
 interface SelectedMediaPreviewProps {
   density: PreviewDensity;
   filmstrip: PreviewFilmstripProps | null;
@@ -886,6 +921,7 @@ const SelectedMediaPreview = ({
   isItemCurrent,
   item,
   loupeControlsRef,
+  missingFile,
   onCancelCompare,
   onCopyAvailabilityChange,
   onSourceError,
@@ -904,6 +940,8 @@ const SelectedMediaPreview = ({
   frameHeight: number;
   frameWidth: number;
   holdSource?: StreamingImageSource | null;
+  /** Stands in for the frame while the server says the image's file is gone; the stage chrome and filmstrip stay. */
+  missingFile?: MissingFile | null;
   onSourceError?: () => void;
   onSourceLoaded?: (src: string) => void;
   placeholderSrc?: string;
@@ -914,29 +952,33 @@ const SelectedMediaPreview = ({
     {/* The stage wrapper hosts the Details panel for images and videos
         alike; the frame inside fills it, so their rects coincide. */}
     <Flex ref={setStageElement} css={PREVIEW_NAV_STAGE_CSS} direction="column" flex="1" minH="0" position="relative">
-      <PreviewFrame
-        dragItem={dragItem}
-        frameHeight={frameHeight}
-        frameWidth={frameWidth}
-        holdSource={holdSource}
-        isItemCurrent={isItemCurrent}
-        isLive={false}
-        loupeControlsRef={loupeControlsRef}
-        onSourceError={onSourceError}
-        onSourceLoaded={onSourceLoaded}
-        onVideoCopyAvailabilityChange={onCopyAvailabilityChange}
-        onZoomChange={setZoomReadout}
-        padding={getPreviewStagePadding(density)}
-        placeholderSrc={placeholderSrc}
-        shouldAntialiasLiveImage={shouldAntialiasHoldImage ?? true}
-        source={source}
-        swipe={swipe}
-        variant="framed"
-        videoControllerRef={videoControllerRef}
-        videoLoop={videoLoop}
-        onContextMenu={onContextMenu}
-        onVideoLoopChange={onVideoLoopChange}
-      />
+      {missingFile ? (
+        <GalleryMissingFileNotice {...missingFile} />
+      ) : (
+        <PreviewFrame
+          dragItem={dragItem}
+          frameHeight={frameHeight}
+          frameWidth={frameWidth}
+          holdSource={holdSource}
+          isItemCurrent={isItemCurrent}
+          isLive={false}
+          loupeControlsRef={loupeControlsRef}
+          onSourceError={onSourceError}
+          onSourceLoaded={onSourceLoaded}
+          onVideoCopyAvailabilityChange={onCopyAvailabilityChange}
+          onZoomChange={setZoomReadout}
+          padding={getPreviewStagePadding(density)}
+          placeholderSrc={placeholderSrc}
+          shouldAntialiasLiveImage={shouldAntialiasHoldImage ?? true}
+          source={source}
+          swipe={swipe}
+          variant="framed"
+          videoControllerRef={videoControllerRef}
+          videoLoop={videoLoop}
+          onContextMenu={onContextMenu}
+          onVideoLoopChange={onVideoLoopChange}
+        />
+      )}
       {swipe ? <PreviewNavButtons isVideo={item.kind === 'video'} navigation={swipe} /> : null}
       {onCancelCompare ? (
         <PreviewCompareArmedHint density={density} onCancel={onCancelCompare} />

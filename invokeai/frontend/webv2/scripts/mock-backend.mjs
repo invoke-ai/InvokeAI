@@ -13,6 +13,7 @@ import {
   getFixtureProjectWorkflowDocument,
   getMockBackendFixtureCounts,
   MOCK_BACKEND_FIXED_EPOCH,
+  MOCK_BACKEND_MISSING_FILE_IMAGE_NAME,
   MODEL_SEED_SETS,
 } from './mock-backend-fixtures.mjs';
 import { fixturePng, mediaDimensions } from './mock-media.mjs';
@@ -3148,6 +3149,9 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         const imageName = decodeURIComponent(imageAssetMatch[1]);
 
         const image = state.images.get(imageName);
+        if (image && imageName === MOCK_BACKEND_MISSING_FILE_IMAGE_NAME) {
+          return json(410, { detail: 'Image file missing' });
+        }
         return image
           ? writePng(response, image, imageAssetMatch[2] === 'thumbnail')
           : json(404, { detail: 'Image not found' });

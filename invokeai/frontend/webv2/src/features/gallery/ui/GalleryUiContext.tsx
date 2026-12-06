@@ -155,6 +155,8 @@ export interface GalleryUiAdapter {
    * media surfaces read it alone, so adapter rebuilds do not re-render them.
    */
   openItemContextMenu(request: GalleryItemContextMenuRequest): void;
+  /** Opens the settings page that holds Gallery maintenance; null unless the caller is an administrator. */
+  openGalleryMaintenance?: (() => void) | null;
   projectId: string;
   projectName: string;
   /** The open project need not be among them. */

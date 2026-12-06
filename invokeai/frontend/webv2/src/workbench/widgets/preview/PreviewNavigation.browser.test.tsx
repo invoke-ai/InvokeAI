@@ -536,7 +536,10 @@ await i18n.use(initReactI18next).init({
           },
         },
         widgets: {
-          gallery: { commands: { clearSelection: 'Clear gallery selection' } },
+          gallery: {
+            commands: { clearSelection: 'Clear gallery selection' },
+            missingFile: { remove: 'Remove from gallery', title: 'File not found' },
+          },
           preview: {
             cancelCompare: 'Cancel compare',
             commands: {
@@ -909,6 +912,40 @@ afterEach(async () => {
 
 const selectedThumb = (): string | null | undefined =>
   host?.querySelector<HTMLButtonElement>('button[aria-current]')?.getAttribute('aria-label');
+
+describe('preview of an image whose file is missing', () => {
+  const routes = commands as typeof commands & {
+    startThumbnailRoute: (pathnames: string[], options?: { failures?: number; status?: number }) => Promise<void>;
+    stopThumbnailRoute: () => Promise<void>;
+  };
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    await routes.stopThumbnailRoute();
+  });
+
+  it('shows the missing-file notice, with removal through the deletion flow, once the server answers 410', async () => {
+    const deleteItems = vi.fn();
+    mocks.imageActions = createItemMenuActions({ deleteItems });
+    await routes.startThumbnailRoute(['/images/newest/full'], { failures: 1_000, status: 410 });
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
+    await render();
+
+    await vi.waitFor(
+      async () => {
+        await act(() => vi.advanceTimersByTimeAsync(500));
+        expect(host!.querySelector('[data-gallery-missing-file]')).not.toBeNull();
+      },
+      { timeout: 10_000 }
+    );
+    expect(host!.textContent).toContain('File not found');
+
+    await act(() =>
+      [...host!.querySelectorAll('button')].find((b) => b.textContent === 'Remove from gallery')!.click()
+    );
+    expect(deleteItems).toHaveBeenCalledExactlyOnceWith([{ kind: 'image', name: 'newest' }]);
+  });
+});
 
 describe('preview arrow buttons', () => {
   const arrow = (name: 'Show next item' | 'Show previous item') =>

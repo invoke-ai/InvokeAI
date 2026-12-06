@@ -483,6 +483,16 @@ class ImageService(ImageServiceABC):
             self.__invoker.services.logger.error("Problem getting image path")
             raise e
 
+    def get_served_path(self, image_name: str, thumbnail: bool = False) -> str:
+        record = self.__invoker.services.image_records.get(image_name)
+        files = self.__invoker.services.image_files
+        original = files.get_path(image_name, image_subfolder=record.image_subfolder)
+        if not files.validate_path(original):
+            raise ImageFileNotFoundException(f"Image file not found: {image_name}")
+        if not thumbnail:
+            return str(original)
+        return str(files.get_path(image_name, thumbnail=True, image_subfolder=record.image_subfolder))
+
     def validate_path(self, path: str) -> bool:
         try:
             return self.__invoker.services.image_files.validate_path(path)
