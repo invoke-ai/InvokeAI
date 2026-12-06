@@ -1,3 +1,3 @@
 # Invoke UI
 
-<https://invoke.ai/development/front-end/>
+<https://v6.invoke.ai/development/front-end/>
