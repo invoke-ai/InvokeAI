@@ -1,0 +1,23 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+---
+
+<StarlightPage
+  frontmatter={{
+    title: '404',
+    template: 'splash',
+    editUrl: false,
+    pagefind: false,
+    hero: { title: '404', tagline: 'Page not found. Check the URL or try using the search bar.' },
+    // v6.invoke.ai serves only the v6 pages. Old URLs land here too: MkDocs-era invoke-ai.github.io/InvokeAI links
+    // follow this site's domain. The v7 docs at invoke.ai redirect those, so send any unknown path there.
+    head: [
+      {
+        tag: 'script',
+        // Only on the deployed site, so local `astro dev`/`astro preview` 404s stay visible.
+        content:
+          "if (location.hostname === 'v6.invoke.ai') location.replace('https://invoke.ai' + location.pathname + location.search + location.hash);",
+      },
+    ],
+  }}
+/>
