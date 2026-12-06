@@ -2640,7 +2640,15 @@
     "catalog": {
       "themeId": {
         "label": "Theme",
-        "description": "Choose the workbench colors."
+        "description": "Choose the workbench colors.",
+        "descriptions": {
+          "classic": "The legacy blue-on-graphite workbench.",
+          "light": "Bright, high-contrast surfaces for daylight work.",
+          "ultradark": "Pure-black OLED surfaces for low-light rooms.",
+          "mono": "Neutral grayscale with no color cast.",
+          "osakaJade": "Deep jade stone with a cool green accent.",
+          "catppuccinMocha": "Soothing pastel accents on deep violet-gray surfaces."
+        }
       },
       "highContrast": {
         "label": "High contrast",
