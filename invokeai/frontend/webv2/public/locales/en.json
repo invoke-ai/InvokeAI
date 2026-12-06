@@ -2466,21 +2466,21 @@
     "clearData": {
       "action": "Clear saved data…",
       "title": "Clear all saved data?",
-      "bodyUser": "This permanently deletes {{projects}} and all your settings on this server. It cannot be undone.",
-      "bodyInstall": "This permanently deletes {{projects}} and all settings for this install. It cannot be undone.",
-      "bodyUserNoProjects": "You have no saved projects on this server. This permanently deletes all your settings. It cannot be undone.",
-      "bodyInstallNoProjects": "This install has no saved projects. This permanently deletes all its settings. It cannot be undone.",
+      "bodyUser": "This permanently deletes {{projects}} on this server and resets your preferences to Invoke's defaults, including generation presets, saved defaults and keyboard shortcuts. It cannot be undone.",
+      "bodyInstall": "This permanently deletes {{projects}} and resets the preferences of this install to Invoke's defaults, including generation presets, saved defaults and keyboard shortcuts. It cannot be undone.",
+      "bodyUserNoProjects": "You have no saved projects on this server. This resets your preferences to Invoke's defaults, including generation presets, saved defaults and keyboard shortcuts. It cannot be undone.",
+      "bodyInstallNoProjects": "This install has no saved projects. This resets its preferences to Invoke's defaults, including generation presets, saved defaults and keyboard shortcuts. It cannot be undone.",
       "projectCount_one": "your {{count}} project",
       "projectCount_other": "all {{count}} of your projects",
       "projectCountUnknown": "every saved project",
-      "mediaKept": "Images and videos are not deleted: project boards move to the Library, and inbox items return to Uncategorized.",
+      "kept": "Not affected: images and videos, installed models and their settings, the workflow library, and the Server settings. Project boards move to the Library, and inbox items return to Uncategorized.",
       "exportFirst": "Want to keep a project? Export it from Projects first.",
       "openProjects": "Open Projects",
       "typeToConfirm": "Type {{word}} to confirm",
       "confirmWord": "DELETE",
       "confirm": "Delete everything",
       "projectsFailed": "Saved projects could not all be deleted. Reloading to restore a consistent workspace.",
-      "settingsFailed": "Projects were deleted, but some local settings could not be. Reloading the workspace."
+      "settingsFailed": "Projects were deleted, but some preferences could not be reset. Reloading the workspace."
     },
     "title": "Settings",
     "descriptionGlobal": "Global preferences for this single-user install. Project settings apply only to the active project.",
@@ -2756,7 +2756,7 @@
       },
       "clearSavedData": {
         "label": "Clear saved data",
-        "description": "Permanently delete every saved project and your settings, then reload. Images and videos are kept."
+        "description": "Permanently delete every saved project and reset your preferences, then reload. Images, videos, models and Server settings are kept."
       },
       "about": {
         "label": "About Invoke",
