@@ -120,15 +120,18 @@ def _run(
     *,
     header: dict | None = None,
     fp8_storage: bool = False,
+    filename: str = "qwen_image_edit_2511_int8_convrot.safetensors",
+    name: str = "qwen_image_int8",
+    variant: QwenImageVariantType = QwenImageVariantType.Edit,
 ) -> tuple[SeamRun, Main_Checkpoint_QwenImage_Config]:
     import diffusers
 
-    checkpoint = tmp_path / "qwen_image_edit_2511_int8_convrot.safetensors"
+    checkpoint = tmp_path / filename
     checkpoint.touch()
     config = Main_Checkpoint_QwenImage_Config.model_construct(
         path=str(checkpoint),
-        name="qwen_image_int8",
-        variant=QwenImageVariantType.Edit,
+        name=name,
+        variant=variant,
         default_settings=SimpleNamespace(fp8_storage=fp8_storage),
     )
     metadata = None if header is None else {"_quantization_metadata": json.dumps({"layers": header})}
@@ -176,17 +179,45 @@ def test_the_released_builds_decode_to_the_weights_their_codes_stand_for(monkeyp
     assert model.img_in.weight.dtype is COMPUTE_DTYPE
 
 
-@pytest.mark.parametrize("marked", [True, False], ids=["edit-2511", "edit-2509"])
-def test_only_a_build_with_the_index_timestep_zero_marker_gets_zero_cond_t(monkeypatch, tmp_path, marked) -> None:
-    """2511 carries the empty marker through the int8 extraction; 2508 and 2509 take reference patches without it."""
+_EDIT = QwenImageVariantType.Edit
+_GENERATE = QwenImageVariantType.Generate
+
+
+@pytest.mark.parametrize(
+    ("marked", "variant", "filename", "name", "zero_cond_t"),
+    [
+        # Comfy-Org's 2511 file: the empty marker rides through the int8 extraction.
+        (True, _EDIT, "qwen_image_edit_int8_convrot.safetensors", "qwen_image_int8", True),
+        # lightx2v's and 1038lab's 2511 exports carry no marker; the file name or the record name says 2511.
+        (False, _EDIT, "qwen_image_edit_2511_fp8_e4m3fn_scaled_lightning_4steps_v1.0.safetensors", "lightning", True),
+        (False, _EDIT, "qwen_image_edit_int8_convrot.safetensors", "Qwen-Image-Edit-2511-FP8_e4m3fn", True),
+        # 2508 and 2509 take reference patches without zero_cond_t; a longer number is not 2511.
+        (False, _EDIT, "qwen_image_edit_2509_int8_convrot.safetensors", "qwen_image_int8", False),
+        (False, _EDIT, "qwen_image_edit_25110_int8_convrot.safetensors", "qwen_image_int8", False),
+        # The name only counts for an Edit model.
+        (False, _GENERATE, "qwen_image_2511_int8_convrot.safetensors", "qwen_image_int8", False),
+    ],
+    ids=[
+        "marker",
+        "unmarked-2511-file-name",
+        "unmarked-2511-record-name",
+        "edit-2509",
+        "longer-number",
+        "generate-named-2511",
+    ],
+)
+def test_only_qwen_image_edit_2511_gets_zero_cond_t(
+    monkeypatch, tmp_path, marked, variant, filename, name, zero_cond_t
+) -> None:
     state_dict, _ = _state_dict()
     if not marked:
         del state_dict["__index_timestep_zero__"]
 
-    model, run = _load(monkeypatch, tmp_path, state_dict)
+    model, run = _load(monkeypatch, tmp_path, state_dict, filename=filename, name=name, variant=variant)
 
-    assert model.init_kwargs["zero_cond_t"] is marked
-    assert any("runs as Qwen-Image-Edit 2508/2509" in line for line in logged_info(run.loader._logger)) is not marked
+    assert model.init_kwargs["zero_cond_t"] is zero_cond_t
+    logged_downgrade = any("runs as Qwen-Image-Edit 2508/2509" in line for line in logged_info(run.loader._logger))
+    assert logged_downgrade is (variant == _EDIT and not zero_cond_t)
 
 
 @pytest.mark.parametrize("rotated", [True, False], ids=["rotated", "unrotated"])
