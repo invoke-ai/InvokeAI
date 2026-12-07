@@ -32,9 +32,9 @@ def _migration_steps() -> list[tuple[str, str]]:
     assert body is not None, "applyParamsVersionMigrations not found in paramsSlice.ts"
     # Splitting on a captured group gives [preamble, guard, step, guard, step, ...].
     parts = re.split(r"state\._version === (\w+)", _strip_comments(body[0]))
-    assert not re.search(
-        r"state\._version\s*=", parts[0]
-    ), "preamble before first migration guard contains a _version assignment"
+    assert not re.search(r"state\._version\s*=", parts[0]), (
+        "preamble before first migration guard contains a _version assignment"
+    )
     steps = []
     for guard, step in zip(parts[1::2], parts[2::2], strict=True):
         # A repeated, identical assignment is harmless: a conflict resolved by keeping both sides.
