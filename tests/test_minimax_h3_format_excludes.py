@@ -13,8 +13,6 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
-pytestmark = pytest.mark.platform_independent
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "invokeai/backend/minimax_h3"
 VENDORED = {
@@ -34,6 +32,7 @@ def _format_excludes() -> list[str]:
         return tomllib.load(f)["tool"]["ruff"]["format"]["exclude"]
 
 
+@pytest.mark.platform_independent
 def test_each_format_exclude_is_a_literal_file() -> None:
     # Not modelling ruff's glob syntax: any pattern, directory or `./` spelling is rejected outright.
     not_literal = [
@@ -44,6 +43,7 @@ def test_each_format_exclude_is_a_literal_file() -> None:
     assert not not_literal, f"list each excluded file by its path from the repository root: {not_literal}"
 
 
+@pytest.mark.platform_independent
 def test_only_the_vendored_files_in_the_package_are_excluded_from_formatting() -> None:
     assert {entry for entry in _format_excludes() if entry.startswith(f"{PACKAGE}/")} == VENDORED
 
@@ -56,8 +56,9 @@ def test_no_module_in_the_package_is_hidden_from_ruff() -> None:
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
-        check=True,
+        encoding="utf-8",
     )
+    assert result.returncode == 0, result.stderr
     found = {Path(line).resolve() for line in result.stdout.splitlines()}
     hidden = sorted(p.name for p in (REPO_ROOT / PACKAGE).rglob("*.py") if p.resolve() not in found)
     assert not hidden, f"excluded from ruff altogether: {hidden}"
