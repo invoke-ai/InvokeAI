@@ -245,8 +245,6 @@ describe('Gallery image recovery probe', () => {
     it.each([
       ['the file is back', 200, 'available'],
       ['the image is unknown', 404, 'unknown'],
-      ['storage is being moved', 409, 'unknown'],
-      ['the server is failing', 503, 'unknown'],
     ])('clears the mark and refuses when %s (%i)', async (_case, status, expected) => {
       await markMissing(1);
       const listener = vi.fn();
@@ -260,16 +258,25 @@ describe('Gallery image recovery probe', () => {
       unsubscribe();
     });
 
-    it('refuses and clears the mark when the server cannot be reached', async () => {
+    it.each([409, 503])('refuses but keeps the mark when the server answers %i', async (status) => {
+      await markMissing(1);
+      serverStatus = status;
+
+      await expect(confirmGalleryImageStillMissing(imageName(1))).resolves.toBe('unknown');
+
+      expect(isGalleryImageMissing(imageName(1))).toBe(true);
+    });
+
+    it('refuses but keeps the mark when the server cannot be reached', async () => {
       await markMissing(1);
       fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
 
       await expect(confirmGalleryImageStillMissing(imageName(1))).resolves.toBe('unknown');
 
-      expect(isGalleryImageMissing(imageName(1))).toBe(false);
+      expect(isGalleryImageMissing(imageName(1))).toBe(true);
     });
 
-    it('gives up after the timeout it is given, answering unknown and clearing the mark', async () => {
+    it('gives up after the timeout it is given, answering unknown and keeping the mark', async () => {
       await markMissing(1);
       fetchMock.mockImplementation(
         (_url, init) =>
@@ -284,7 +291,7 @@ describe('Gallery image recovery probe', () => {
       await vi.advanceTimersByTimeAsync(1);
 
       await expect(pending).resolves.toBe('unknown');
-      expect(isGalleryImageMissing(imageName(1))).toBe(false);
+      expect(isGalleryImageMissing(imageName(1))).toBe(true);
       expect(vi.getTimerCount()).toBe(0);
     });
 

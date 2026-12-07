@@ -168,9 +168,10 @@ const recheckMissing = async (owner: AccountScope): Promise<void> => {
 
 /**
  * Asks the server about the image's original once more, before something irreversible is done to a record shown as
- * missing. Only `missing` (410) says it still is. Any other answer clears the mark, so the image reloads, and the
- * caller must not delete: `available` when the file is served again, `unknown` when the server is busy, down or does
- * not know the image, the account changed, or `timeoutMs` ran out.
+ * missing. Only `missing` (410) says it still is. A definitive answer other than 410 clears the mark, so the image
+ * reloads; a wait answer (busy, down, timeout) keeps it. The caller must not delete either way: `available` when the file
+ * is served again, `unknown` when the server is busy, down or does not know the image, the account changed, or
+ * `timeoutMs` ran out.
  */
 export const confirmGalleryImageStillMissing = async (
   name: string,
@@ -195,6 +196,11 @@ export const confirmGalleryImageStillMissing = async (
   if (answer === 'missing') {
     markMissing(owner, name);
     return 'missing';
+  }
+  if (answer === 'wait') {
+    // A busy or hung server (409, 5xx, no answer, timeout) says nothing about the file: keep the mark, as the
+    // visibility re-check does, so the placeholder does not turn into a stuck broken thumbnail.
+    return 'unknown';
   }
   clearMissing(name);
   return answer === 'served' ? 'available' : 'unknown';
