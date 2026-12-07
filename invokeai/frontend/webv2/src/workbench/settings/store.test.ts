@@ -287,6 +287,7 @@ describe('normalizeWorkbenchPreferences boolean preferences', () => {
     ['installInPlace', true, 'false'],
     ['workflowEdgesBehindNodes', false, 'yes'],
     ['autoSwitchInvocationRoute', true, 'off'],
+    ['notifyOnSuccess', true, 'no'],
     ['antialiasProgressImages', false, 'yes'],
   ] as const)('keeps %s at %s unless a boolean is stored', (key, fallback, nonBoolean) => {
     expect(read(key)).toBe(fallback);

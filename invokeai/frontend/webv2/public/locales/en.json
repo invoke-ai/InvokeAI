@@ -2661,7 +2661,11 @@
       },
       "notifyOnEnqueue": {
         "label": "Notify when queued",
-        "description": "Show a toast for each successful enqueue. Enqueues are always recorded in the notification center."
+        "description": "Show a toast for each successful enqueue while success notifications are on. Enqueues are always recorded in the notification center."
+      },
+      "notifyOnSuccess": {
+        "label": "Notify when actions succeed",
+        "description": "Show a toast when an action completes. Errors and warnings always show, and in a project the notification center still lists every notice, Undo included."
       },
       "preferNumericAttentionStyle": {
         "label": "Prefer numeric attention style",

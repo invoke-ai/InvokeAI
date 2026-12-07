@@ -67,6 +67,7 @@ export const DEFAULT_PREFERENCES: WorkbenchPreferences = {
   launchpadProjectsSort: 'edited',
   launchpadProjectsView: 'grid',
   notifyOnEnqueue: true,
+  notifyOnSuccess: true,
   preferNumericAttentionStyle: false,
   promptFontSize: 'default',
   queueJobsScope: 'all',
@@ -461,6 +462,10 @@ export const normalizeWorkbenchPreferences = (preferences?: WorkbenchPreferences
     typeof preferences?.notifyOnEnqueue === 'boolean'
       ? preferences.notifyOnEnqueue
       : DEFAULT_PREFERENCES.notifyOnEnqueue,
+  notifyOnSuccess:
+    typeof preferences?.notifyOnSuccess === 'boolean'
+      ? preferences.notifyOnSuccess
+      : DEFAULT_PREFERENCES.notifyOnSuccess,
   preferNumericAttentionStyle:
     typeof preferences?.preferNumericAttentionStyle === 'boolean'
       ? preferences.preferNumericAttentionStyle
