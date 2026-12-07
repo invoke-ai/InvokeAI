@@ -216,7 +216,9 @@ void i18n.use(initReactI18next).init({
             missingFile: {
               hint: 'The file was moved or deleted, or its drive is not connected.',
               maintenance: 'Open gallery maintenance',
+              maintenanceNamed: 'Open gallery maintenance for {{name}}',
               remove: 'Delete image',
+              removeNamed: 'Delete image {{name}}',
               title: 'File not found',
             },
             loadingBackendGallery: 'Loading gallery',
@@ -1253,15 +1255,15 @@ describe('GalleryImageGrid missing files', () => {
       'its drive is not connected'
     );
     expect(getButton('Select here.png for preview').querySelector('img')).not.toBeNull();
-    expect(host?.querySelectorAll('[aria-label="Delete image"]')).toHaveLength(1);
+    expect(host?.querySelectorAll('[aria-label="Delete image gone.png"]')).toHaveLength(1);
   });
 
   it('deletes through the deletion flow marked as a missing file, offers no maintenance link to a non-administrator, and does not select the tile', async () => {
     await renderWithMissingFile();
 
-    expect(host?.querySelector('[aria-label="Open gallery maintenance"]')).toBeNull();
+    expect(host?.querySelector('[aria-label="Open gallery maintenance for gone.png"]')).toBeNull();
     await act(async () => {
-      await userEvent.click(getButton('Delete image'));
+      await userEvent.click(getButton('Delete image gone.png'));
     });
 
     expect(imageActionMocks.deleteItems).toHaveBeenCalledExactlyOnceWith([{ kind: 'image', name: 'gone.png' }], {
@@ -1277,7 +1279,7 @@ describe('GalleryImageGrid missing files', () => {
     const tile = () =>
       getButton('Select gone.png for preview, file not found').closest<HTMLElement>('[role="listitem"]')!;
     const isShown = (element: Element) => element.getBoundingClientRect().width > 0;
-    const remove = () => getButton('Delete image');
+    const remove = () => getButton('Delete image gone.png');
     expect(tile().getBoundingClientRect().width).toBeGreaterThanOrEqual(128);
     expect(isShown(remove())).toBe(true);
     // Revealed on hover, like the star.
@@ -1296,7 +1298,7 @@ describe('GalleryImageGrid missing files', () => {
     currentOpenGalleryMaintenance = openMaintenance;
     await renderWithMissingFile();
 
-    await interact(() => getButton('Open gallery maintenance').click());
+    await interact(() => getButton('Open gallery maintenance for gone.png').click());
 
     expect(openMaintenance).toHaveBeenCalledOnce();
   });

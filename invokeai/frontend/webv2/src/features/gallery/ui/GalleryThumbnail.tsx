@@ -1,7 +1,7 @@
 import type { GalleryItem, GalleryItemKey, GalleryItemRef } from '@features/gallery/core/items';
 import type { GalleryThumbnailFit } from '@features/gallery/core/settings';
 
-import { Badge, Center, chakra, HStack, Text, VisuallyHidden } from '@chakra-ui/react';
+import { Badge, Center, chakra, HStack, Text } from '@chakra-ui/react';
 import { useDraggable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
 import { formatGalleryVideoDuration, toGalleryItemKey, toGalleryItemRef } from '@features/gallery/core/items';
@@ -128,7 +128,7 @@ const GalleryMissingTileVisual = () => {
 };
 
 /** Revealed like the star, which it sits opposite of: pointer-only, the item menu has the keyboard path. */
-const GalleryMissingTileActions = ({ onOpenMaintenance, onRemove }: MissingFileActions) => {
+const GalleryMissingTileActions = ({ name, onOpenMaintenance, onRemove }: MissingFileActions & { name: string }) => {
   const { t } = useTranslation();
   const handleRemove = useCallback(
     (event: MouseEvent) => {
@@ -159,7 +159,7 @@ const GalleryMissingTileActions = ({ onOpenMaintenance, onRemove }: MissingFileA
     >
       {onOpenMaintenance ? (
         <IconButton
-          aria-label={t('widgets.gallery.missingFile.maintenance')}
+          aria-label={t('widgets.gallery.missingFile.maintenanceNamed', { name })}
           colorPalette="gray"
           size="xs"
           tabIndex={-1}
@@ -173,7 +173,7 @@ const GalleryMissingTileActions = ({ onOpenMaintenance, onRemove }: MissingFileA
         </IconButton>
       ) : null}
       <IconButton
-        aria-label={t('widgets.gallery.missingFile.remove')}
+        aria-label={t('widgets.gallery.missingFile.removeNamed', { name })}
         colorPalette="gray"
         size="xs"
         tabIndex={-1}
@@ -492,9 +492,17 @@ const GalleryThumbnail = ({
           )}
         </button>
       </GalleryTileMedia>
-      {isMissing ? <VisuallyHidden id={missingHintId}>{t('widgets.gallery.missingFile.hint')}</VisuallyHidden> : null}
       {isMissing ? (
-        <GalleryMissingTileActions onOpenMaintenance={onOpenMaintenance} onRemove={handleRemoveMissing} />
+        <span hidden id={missingHintId}>
+          {t('widgets.gallery.missingFile.hint')}
+        </span>
+      ) : null}
+      {isMissing ? (
+        <GalleryMissingTileActions
+          name={item.name}
+          onOpenMaintenance={onOpenMaintenance}
+          onRemove={handleRemoveMissing}
+        />
       ) : null}
       {/* The compare role owns this corner while comparing. */}
       {label && getItemLabel && !compareRole ? (

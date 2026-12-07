@@ -442,7 +442,7 @@ def get_image_workflow(
         404: {"description": "Image not found"},
         410: {"description": "The image record exists but its file is missing from storage"},
         503: {
-            "description": "The image storage is unavailable (for example an unplugged drive) or busy with maintenance"
+            "description": "The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy"
         },
     },
 )
@@ -458,7 +458,7 @@ def get_image_workflow(
         404: {"description": "Image not found"},
         410: {"description": "The image record exists but its file is missing from storage"},
         503: {
-            "description": "The image storage is unavailable (for example an unplugged drive) or busy with maintenance"
+            "description": "The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy"
         },
     },
 )
@@ -503,7 +503,7 @@ def get_image_full(
         404: {"description": "Image not found"},
         410: {"description": "The image record exists but its file is missing from storage"},
         503: {
-            "description": "The image storage is unavailable (for example an unplugged drive) or busy with maintenance"
+            "description": "The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy"
         },
     },
 )

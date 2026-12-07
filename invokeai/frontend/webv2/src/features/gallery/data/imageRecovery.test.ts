@@ -269,6 +269,25 @@ describe('Gallery image recovery probe', () => {
       expect(isGalleryImageMissing(imageName(1))).toBe(false);
     });
 
+    it('gives up after the timeout it is given, answering unknown and clearing the mark', async () => {
+      await markMissing(1);
+      fetchMock.mockImplementation(
+        (_url, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+          })
+      );
+      const pending = confirmGalleryImageStillMissing(imageName(1), 3 * SECOND);
+
+      await vi.advanceTimersByTimeAsync(3 * SECOND - 1);
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+
+      await expect(pending).resolves.toBe('unknown');
+      expect(isGalleryImageMissing(imageName(1))).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
     it('refuses once the account has changed', async () => {
       await markMissing(1);
       const pending = confirmGalleryImageStillMissing(imageName(1));
@@ -346,6 +365,33 @@ describe('Gallery image recovery probe', () => {
         true,
         false,
       ]);
+      unsubscribe.forEach((release) => release());
+    });
+
+    it.each([409, 503])('keeps the marks and ends the round when the server answers %i', async (status) => {
+      const indexes = [0, 1, 2, 3, 4, 5, 6, 7];
+      await markMissingNames(indexes);
+      const unsubscribe = read(indexes);
+      fetchMock.mockReset().mockImplementation(() => Promise.resolve(answer(status)));
+
+      fakeDocument.show();
+      await vi.advanceTimersByTimeAsync(0);
+
+      // One batch of four was asked; nothing after it.
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(indexes.every((index) => isGalleryImageMissing(imageName(index)))).toBe(true);
+      unsubscribe.forEach((release) => release());
+    });
+
+    it('keeps the marks when the server cannot be reached', async () => {
+      await markMissingNames([1]);
+      const unsubscribe = read([1]);
+      fetchMock.mockReset().mockRejectedValue(new TypeError('Failed to fetch'));
+
+      fakeDocument.show();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(isGalleryImageMissing(imageName(1))).toBe(true);
       unsubscribe.forEach((release) => release());
     });
 

@@ -143,17 +143,23 @@ const recheckMissing = async (owner: AccountScope): Promise<void> => {
       return false;
     });
     const isCurrent = () => missingOwner === owner && isAccountScopeCurrent(owner);
-
     for (let start = 0; start < names.length && isCurrent(); start += GALLERY_IMAGE_PROBE_CONCURRENCY) {
-      await Promise.all(
+      const waits = await Promise.all(
         names.slice(start, start + GALLERY_IMAGE_PROBE_CONCURRENCY).map(async (name) => {
           const answer = await readAnswer(getFullImageUrl(name), owner.signal, 'HEAD');
 
-          if (answer !== 'missing' && isCurrent()) {
+          if (answer !== 'wait' && answer !== 'missing' && isCurrent()) {
             clearMissing(name);
           }
+          return answer === 'wait';
         })
       );
+
+      if (waits.includes(true)) {
+        // A move or restart (409, 5xx, no answer) says nothing about the file: keep the marks rather than flicker
+        // placeholders into broken tiles, and ask again when the tab is next shown.
+        break;
+      }
     }
   } finally {
     isRecheckingMissing = false;
@@ -164,11 +170,24 @@ const recheckMissing = async (owner: AccountScope): Promise<void> => {
  * Asks the server about the image's original once more, before something irreversible is done to a record shown as
  * missing. Only `missing` (410) says it still is. Any other answer clears the mark, so the image reloads, and the
  * caller must not delete: `available` when the file is served again, `unknown` when the server is busy, down or does
- * not know the image, or the account changed.
+ * not know the image, the account changed, or `timeoutMs` ran out.
  */
-export const confirmGalleryImageStillMissing = async (name: string): Promise<'available' | 'missing' | 'unknown'> => {
+export const confirmGalleryImageStillMissing = async (
+  name: string,
+  timeoutMs?: number
+): Promise<'available' | 'missing' | 'unknown'> => {
   const owner = captureAccountScope();
-  const answer = await readAnswer(getFullImageUrl(name), owner.signal, 'HEAD');
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const timer = timeoutMs === undefined ? null : setTimeout(abort, timeoutMs);
+
+  owner.signal.addEventListener('abort', abort, { once: true });
+  const answer = await readAnswer(getFullImageUrl(name), controller.signal, 'HEAD').finally(() => {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+    owner.signal.removeEventListener('abort', abort);
+  });
 
   if (!isAccountScopeCurrent(owner)) {
     return 'unknown';

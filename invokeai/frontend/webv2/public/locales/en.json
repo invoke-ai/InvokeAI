@@ -6654,11 +6654,14 @@
       "semanticWebImage": "web image",
       "missingFile": {
         "availableAgain": "The file is available again. Nothing was deleted.",
+        "checking": "Checking the file…",
         "checkFailed": "Couldn't check the file. Nothing was deleted. Try again later.",
         "hint": "The file was moved or deleted, or its drive is not connected.",
         "labelled": "{{label}}, file not found",
         "maintenance": "Open gallery maintenance",
+        "maintenanceNamed": "Open gallery maintenance for {{name}}",
         "remove": "Delete image",
+        "removeNamed": "Delete image {{name}}",
         "title": "File not found"
       },
       "selectImageForPreview": "Select {{name}} for preview",

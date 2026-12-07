@@ -503,15 +503,18 @@ class ImageService(ImageServiceABC):
         original = files.get_path(image_name, image_subfolder=record.image_subfolder)
         if not files.validate_path(original):
             # Miss path only. A create, copy or move holds the mutation lock from record write to file write, so
-            # the file may be about to appear: wait for those, then look again. Gallery maintenance holds the lock
-            # for a whole run, so the wait is short and a busy answer is a retry, not a missing file.
+            # the file may be about to appear: wait for those, then look again. Maintenance, moves and recovery
+            # raise `is_maintenance_active()` before they take the lock, so the routes answer 409 first; the
+            # timeout is reached behind a long delete or create, or in a narrow race. A busy answer is a retry,
+            # not a missing file.
             with self._image_mutation_lock_within(MISS_LOCK_TIMEOUT_SECONDS) as acquired:
                 if not acquired:
                     raise ImageStorageUnavailableException("Image storage is busy")
                 record = self.__invoker.services.image_records.get(image_name)
                 original = files.get_path(image_name, image_subfolder=record.image_subfolder)
                 if not files.validate_path(original):
-                    # An unmounted drive can leave its mount folder (or just the outputs folder) behind empty.
+                    # Best effort: an unmounted drive that leaves the folders absent. The storage recreates them in
+                    # `__init__`, `save()` and `copy()`, so after a restart or a save the same drive answers 410 again.
                     if not files.image_root.is_dir() or not files.thumbnail_root.is_dir():
                         raise ImageStorageUnavailableException(f"Image storage folder not found: {files.image_root}")
                     raise ImageFileNotFoundException(f"Image file not found: {image_name}")

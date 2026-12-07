@@ -66018,7 +66018,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description The image storage is unavailable (for example an unplugged drive) or busy with maintenance */
+            /** @description The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -66073,7 +66073,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description The image storage is unavailable (for example an unplugged drive) or busy with maintenance */
+            /** @description The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -66128,7 +66128,7 @@ export interface operations {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
-            /** @description The image storage is unavailable (for example an unplugged drive) or busy with maintenance */
+            /** @description The image storage folders are absent (for example an unplugged drive; best effort, as the folders are recreated by a restart or a save) or the storage is busy */
             503: {
                 headers: {
                     [name: string]: unknown;

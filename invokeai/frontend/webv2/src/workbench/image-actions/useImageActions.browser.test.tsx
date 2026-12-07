@@ -1224,7 +1224,7 @@ describe('mixed item mutation outcomes', () => {
         await getItemActions().deleteItems(refs);
       });
 
-      expect(mocks.confirmStillMissing).toHaveBeenCalledExactlyOnceWith('gone.png');
+      expect(mocks.confirmStillMissing).toHaveBeenCalledExactlyOnceWith('gone.png', 3000);
       expect(mocks.requestDeletionConfirmation).toHaveBeenCalledWith(refs, expect.any(Function), {
         canSkipFutureConfirmations: false,
         checkUsage: expect.any(Function),
@@ -1251,15 +1251,117 @@ describe('mixed item mutation outcomes', () => {
       createToast.mockRestore();
     });
 
-    it('treats a batch that includes a missing image as an ordinary deletion', async () => {
-      const batch = [...refs, { kind: 'image' as const, name: 'here.png' }];
-      mocks.requestDeletionConfirmation.mockImplementation(() => Promise.resolve());
+    describe('as part of a batch', () => {
+      const batch = [
+        { kind: 'image' as const, name: 'gone.png' },
+        { kind: 'image' as const, name: 'also-gone.png' },
+        { kind: 'image' as const, name: 'here.png' },
+        { kind: 'video' as const, name: 'clip.mp4' },
+      ];
+      const succeeded = batch;
+      let confirmDeletion: (() => Promise<void>) | null = null;
 
-      await act(async () => {
-        await getItemActions().deleteItems(batch);
+      beforeEach(() => {
+        confirmDeletion = null;
+        mocks.isMissing.mockImplementation((name) => name === 'gone.png' || name === 'also-gone.png');
+        mocks.requestDeletionConfirmation.mockImplementation((_itemRefs, execute: () => Promise<void>) => {
+          confirmDeletion = execute;
+          return Promise.resolve();
+        });
+        mocks.itemDelete.mockResolvedValue({ affectedBoardIds: ['none'], failed: [], succeeded });
       });
 
-      expect(mocks.confirmStillMissing).not.toHaveBeenCalled();
+      it('asks only about the marked images as the dialog is confirmed, and deletes when all are still missing', async () => {
+        await act(async () => {
+          await getItemActions().deleteItems(batch);
+        });
+        expect(mocks.confirmStillMissing).not.toHaveBeenCalled();
+
+        await act(async () => {
+          await confirmDeletion?.();
+        });
+
+        expect(mocks.confirmStillMissing.mock.calls).toEqual([
+          ['gone.png', 3000],
+          ['also-gone.png', 3000],
+        ]);
+        expect(mocks.itemDelete).toHaveBeenCalledWith(batch, expect.any(AbortSignal));
+      });
+
+      it('deletes nothing, says why and restores focus when one of them is back', async () => {
+        const createToast = vi.spyOn(toaster, 'create');
+        const focus = vi.fn();
+        await act(async () => {
+          await getItemActions().deleteItems(batch, { returnFocus: () => ({ focus }) as unknown as HTMLElement });
+        });
+        mocks.confirmStillMissing.mockImplementation((name) =>
+          Promise.resolve(name === 'also-gone.png' ? 'available' : 'missing')
+        );
+
+        await act(async () => {
+          await confirmDeletion?.();
+        });
+
+        // Every marked name was asked, so the ones that are back lose their marks.
+        expect(mocks.confirmStillMissing).toHaveBeenCalledTimes(2);
+        expect(mocks.itemDelete).not.toHaveBeenCalled();
+        expect(createToast).toHaveBeenCalledWith(
+          expect.objectContaining({ title: 'widgets.gallery.missingFile.availableAgain' })
+        );
+        expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+        createToast.mockRestore();
+      });
+
+      it('stops asking after the first round of four that refuses', async () => {
+        const many = Array.from({ length: 9 }, (_, index) => ({
+          kind: 'image' as const,
+          name: `gone-${String(index)}.png`,
+        }));
+        mocks.isMissing.mockReturnValue(true);
+        await act(async () => {
+          await getItemActions().deleteItems(many);
+        });
+        mocks.confirmStillMissing.mockImplementation((name) =>
+          Promise.resolve(name === 'gone-1.png' ? 'unknown' : 'missing')
+        );
+
+        await act(async () => {
+          await confirmDeletion?.();
+        });
+
+        expect(mocks.confirmStillMissing.mock.calls.map(([name]) => name)).toEqual([
+          'gone-0.png',
+          'gone-1.png',
+          'gone-2.png',
+          'gone-3.png',
+        ]);
+        expect(mocks.itemDelete).not.toHaveBeenCalled();
+      });
+
+      it('leaves a batch without marked images untouched', async () => {
+        mocks.isMissing.mockReturnValue(false);
+        await act(async () => {
+          await getItemActions().deleteItems(batch);
+        });
+        await act(async () => {
+          await confirmDeletion?.();
+        });
+
+        expect(mocks.confirmStillMissing).not.toHaveBeenCalled();
+        expect(mocks.itemDelete).toHaveBeenCalled();
+      });
+    });
+
+    it('restores focus when the check before the dialog refuses', async () => {
+      const focus = vi.fn();
+      mocks.confirmStillMissing.mockResolvedValue('unknown');
+
+      await act(async () => {
+        await getItemActions().deleteItems(refs, { returnFocus: () => ({ focus }) as unknown as HTMLElement });
+      });
+
+      expect(mocks.requestDeletionConfirmation).not.toHaveBeenCalled();
+      expect(focus).toHaveBeenCalledWith({ preventScroll: true });
     });
 
     it('asks the server again as the dialog is confirmed, and deletes only while the file is still missing', async () => {
