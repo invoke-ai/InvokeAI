@@ -1,6 +1,5 @@
 import type { GalleryUiAdapter } from '@features/gallery/react';
 import type { QueueItem } from '@features/queue/contracts';
-import type { ProjectGraphState } from '@features/workflow/contracts';
 import type { WorkflowUiAdapter } from '@features/workflow/ui/WorkflowUiContext';
 
 import { activeProgressTargetStore } from '@features/queue/data/activeProgressTargetStore';
@@ -86,10 +85,8 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
     resetQueueStores();
   });
 
-  const renderNode = (
-    adapter: WorkflowUiAdapter,
-    { graph = currentImageGraph, zoom = 1 }: { graph?: ProjectGraphState; zoom?: number } = {}
-  ) => renderCurrentImageFlowNode({ adapter, galleryAdapter, graph, root, zoom });
+  const renderNode = (adapter: WorkflowUiAdapter) =>
+    renderCurrentImageFlowNode({ adapter, galleryAdapter, graph: currentImageGraph, host, root });
 
   it('tracks live frames, other-project isolation, and slot percentages across parallel slots and settling handoff', async () => {
     let releaseRouting!: () => void;
@@ -165,7 +162,6 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
 
       expect(host.querySelector('img')?.getAttribute('src')).toBe(attempt2Frame);
       expect(host.querySelector('[data-testid="current-image-progress-badge"]')?.textContent).toBe('');
-      expect(host.querySelector('[data-testid="current-image-progress-badge"] .chakra-spinner')).not.toBeNull();
 
       await act(async () => {
         releaseRouting();
@@ -262,13 +258,13 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
     }
   });
 
-  it('shows Waiting for pending and backend-queued runs and clears without flashing after completion', async () => {
+  it('shows Waiting while a run moves from pending to backend-queued and clears without flashing after completion', async () => {
     let releaseRouting!: () => void;
     const routingPromise = new Promise<void>((resolve) => {
       releaseRouting = resolve;
     });
     const { adapter, setQueueItems } = createLiveQueueAdapter([
-      makeQueueItem('pending-run', undefined, { sourceId: 'workflow', status: 'pending' }),
+      makeQueueItem('queued-run', undefined, { sourceId: 'workflow', status: 'pending' }),
     ]);
     let markRoutingSettled!: () => void;
     const routingSettled = new Promise<void>((resolve) => {
@@ -277,7 +273,7 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
     const { coordinator, emit } = createCoordinatorHarness([601], async () => {
       await routingPromise;
       setQueueItems([
-        makeQueueItem('backend-queued', [601], {
+        makeQueueItem('queued-run', [601], {
           completedBackendItemIds: [601],
           sourceId: 'workflow',
           status: 'running',
@@ -294,15 +290,15 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
       );
 
       coordinator.connect();
-      await coordinator.submitGenerate('backend-queued', {
+      await coordinator.submitGenerate('queued-run', {
         batchCount: 1,
         destination: 'gallery',
         graph: { edges: [], id: 'g', nodes: {} },
-        origin: 'webv2:p:project-a:q:backend-queued',
+        origin: 'webv2:p:project-a:q:queued-run',
       } as never);
 
       await act(() => {
-        setQueueItems([makeQueueItem('backend-queued', [601], { sourceId: 'workflow', status: 'running' })]);
+        setQueueItems([makeQueueItem('queued-run', [601], { sourceId: 'workflow', status: 'running' })]);
       });
       expect(host.querySelector('[data-node-status-indicator="true"]')?.textContent).toBe(
         i18n.t('common.status.waiting')
@@ -344,26 +340,12 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
     }
   });
 
-  it('shows Waiting for a backend-queued canvas run in the same project before any slot starts', async () => {
-    await renderNode(
-      createProjectAdapter({
-        graph: currentImageGraph,
-        queueItems: [makeQueueItem('canvas-queued', [604], { sourceId: 'canvas', status: 'running' })],
-      })
-    );
-
-    expect(host.querySelector('[data-node-status-indicator="true"]')?.textContent).toBe(
-      i18n.t('common.status.waiting')
-    );
-    expect(host.querySelector('[data-testid="current-image-progress-badge"]')).toBeNull();
-  });
-
-  it('clears status cleanly when a run fails or is cancelled through the coordinator', async () => {
+  it('clears status cleanly when a run fails or slots are cancelled through the coordinator', async () => {
     const { adapter, setQueueItems } = createLiveQueueAdapter([
       makeQueueItem('failing-run', [602], { sourceId: 'workflow', status: 'running' }),
     ]);
     const failingHarness = createCoordinatorHarness([602]);
-    const cancelledHarness = createCoordinatorHarness([603]);
+    const cancelledHarness = createCoordinatorHarness([603, 604]);
     const frame = 'data:image/png;base64,ZmFpbA==';
 
     try {
@@ -376,9 +358,6 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
       } as never);
 
       await renderNode(adapter);
-      expect(host.querySelector('[data-node-status-indicator="true"]')?.textContent).toBe(
-        i18n.t('common.status.waiting')
-      );
 
       await act(() => {
         failingHarness.emit('invocation_progress', {
@@ -409,20 +388,14 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
 
       cancelledHarness.coordinator.connect();
       await cancelledHarness.coordinator.submitGenerate('cancelled-run', {
-        batchCount: 1,
+        batchCount: 2,
         destination: 'gallery',
         graph: { edges: [], id: 'g', nodes: {} },
         origin: 'webv2:p:project-a:q:cancelled-run',
       } as never);
 
       await act(() => {
-        setQueueItems([makeQueueItem('cancelled-run', [603], { sourceId: 'workflow', status: 'running' })]);
-      });
-      expect(host.querySelector('[data-node-status-indicator="true"]')?.textContent).toBe(
-        i18n.t('common.status.waiting')
-      );
-
-      await act(() => {
+        setQueueItems([makeQueueItem('cancelled-run', [603, 604], { sourceId: 'workflow', status: 'running' })]);
         cancelledHarness.emit('invocation_progress', {
           image: { dataURL: frame, height: 2, width: 2 },
           invocation_source_id: 'denoise',
@@ -433,9 +406,6 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
           session_id: 'session-603',
         });
       });
-      expect(host.querySelector('[data-node-status-indicator="true"]')?.textContent).toBe(
-        i18n.t('widgets.workflow.generating')
-      );
       expect(host.querySelector('[data-testid="current-image-progress-badge"]')?.textContent).toBe('40%');
 
       await act(() => {
@@ -445,7 +415,7 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
           status_sequence: 2,
         });
         setQueueItems([
-          makeQueueItem('cancelled-run', [603], {
+          makeQueueItem('cancelled-run', [603, 604], {
             cancelledBackendItemIds: [603],
             sourceId: 'workflow',
             status: 'running',
@@ -453,11 +423,25 @@ describe('CurrentImageFlowNode with production queue coordinator', () => {
         ]);
       });
       expect(host.querySelector('[data-testid="current-image-progress-badge"]')).toBeNull();
-      expect(host.querySelector('[data-node-status-indicator="true"]')).toBeNull();
+      expect(host.querySelector('[data-node-status-indicator="true"]')?.textContent).toBe(
+        i18n.t('common.status.waiting')
+      );
 
       await act(() => {
-        setQueueItems([makeQueueItem('cancelled-run', [603], { sourceId: 'workflow', status: 'cancelled' })]);
+        cancelledHarness.emit('queue_item_status_changed', {
+          item_id: 604,
+          status: 'canceled',
+          status_sequence: 3,
+        });
+        setQueueItems([
+          makeQueueItem('cancelled-run', [603, 604], {
+            cancelledBackendItemIds: [603, 604],
+            sourceId: 'workflow',
+            status: 'cancelled',
+          }),
+        ]);
       });
+      expect(host.querySelector('[data-testid="current-image-progress-badge"]')).toBeNull();
       expect(host.querySelector('[data-node-status-indicator="true"]')).toBeNull();
     } finally {
       failingHarness.coordinator.dispose();

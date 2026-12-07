@@ -45,6 +45,7 @@ import { useProjectGraphCommands } from '@features/workflow/ui/useProjectGraphCo
 import { useWorkflowProjectSelector } from '@features/workflow/ui/WorkflowUiContext';
 import { canCopyImage } from '@platform/browser/clipboard';
 import { createDeferredModule } from '@platform/react/deferredModule';
+import { useMountEffect } from '@platform/react/useMountEffect';
 import { shallowEqual } from '@platform/state/selectors';
 import { Button } from '@platform/ui/Button';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
@@ -84,7 +85,7 @@ const COMPACT_HEADER_WIDTH = 280;
 const COMPACT_VIDEO_MIN_WIDTH = 280;
 const COMPACT_VIDEO_MIN_HEIGHT = 220;
 
-// Deferred so a failed chunk load falls back to the video poster and retries on the next mount instead of crashing the node.
+// Deferred so the video player stays out of the editor's initial chunk and a failed load offers an in-place retry.
 const currentImageVideoSurface = createDeferredModule(() => import('./CurrentImageVideoSurface'));
 
 interface DisplayedGalleryMedia {
@@ -212,10 +213,22 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
   const resizeHandleRef = useRef<HTMLDivElement | null>(null);
   const activeDragRef = useRef<AbortController | null>(null);
   const [copyReadyVideoKey, setCopyReadyVideoKey] = useState<string | null>(null);
+  const [videoLoadAttempt, setVideoLoadAttempt] = useState(0);
+  const [failedVideoLoadKey, setFailedVideoLoadKey] = useState<string | null>(null);
+  const videoLoadKey = videoSurfaceKey ? `${videoSurfaceKey}:${videoLoadAttempt}` : null;
+  const hasVideoChunkLoadFailed = isShowingVideo && videoLoadKey !== null && failedVideoLoadKey === videoLoadKey;
   const canCopyVideoFrame = isShowingVideo && videoSurfaceKey !== null && copyReadyVideoKey === videoSurfaceKey;
 
   const handleVideoCopyAvailabilityChange = useCallback((surfaceKey: string, isAvailable: boolean) => {
     setCopyReadyVideoKey((prev) => (isAvailable ? surfaceKey : prev === surfaceKey ? null : prev));
+  }, []);
+
+  const handleVideoLoadFailedChange = useCallback((loadKey: string, isFailed: boolean) => {
+    setFailedVideoLoadKey((prev) => (isFailed ? loadKey : prev === loadKey ? null : prev));
+  }, []);
+
+  const retryVideoSurfaceLoad = useCallback(() => {
+    setVideoLoadAttempt((attempt) => attempt + 1);
   }, []);
 
   const handleCopyCurrentFrame = useCallback((event: MouseEvent<HTMLButtonElement>) => {
@@ -399,6 +412,18 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
       ) : null,
     [displayedItem, handleVideoCopyAvailabilityChange, node.id, videoPlayerSize, videoSurfaceKey]
   );
+  const renderVideoLoadError = useCallback(
+    () =>
+      videoLoadKey ? (
+        <CurrentImageVideoLoadError
+          loadKey={videoLoadKey}
+          poster={videoPosterFallback}
+          onFailedChange={handleVideoLoadFailedChange}
+          onRetry={retryVideoSurfaceLoad}
+        />
+      ) : null,
+    [handleVideoLoadFailedChange, retryVideoSurfaceLoad, videoLoadKey, videoPosterFallback]
+  );
   const liveImage = useMemo(() => progressImageToStreamingSource(projectProgressImage), [projectProgressImage]);
 
   const copyUnavailableReason = !canCopyImage()
@@ -410,8 +435,9 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
     height: displayHeight,
     width: displayWidth,
   });
+  const showCopyVideoFrameButton = isShowingVideo && !hasVideoChunkLoadFailed;
   const showItemMenuButton = Boolean(openItemMenu);
-  const endsWithHeaderButton = showItemMenuButton || (isCustomSize ? isCompactHeader : isShowingVideo);
+  const endsWithHeaderButton = showItemMenuButton || (isCustomSize ? isCompactHeader : showCopyVideoFrameButton);
 
   return (
     <Box
@@ -445,7 +471,7 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
               </Text>
             )
           ) : null}
-          {isShowingVideo ? (
+          {showCopyVideoFrameButton ? (
             <WorkflowNodeHeaderButton
               aria-label={t('widgets.preview.copyCurrentFrame')}
               color="fg.muted"
@@ -527,11 +553,12 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
         w="full"
         onContextMenu={openItemMenu || isShowingVideo ? handleMediaContextMenu : undefined}
       >
-        {isShowingVideo && displayedItem?.kind === 'video' && videoSurfaceKey ? (
+        {isShowingVideo && displayedItem?.kind === 'video' && videoLoadKey ? (
           <currentImageVideoSurface.Deferred
-            key={videoSurfaceKey}
+            key={videoLoadKey}
             fallback={videoPosterFallback}
             render={renderVideoSurface}
+            renderError={renderVideoLoadError}
           />
         ) : (
           <DraggableCurrentImage itemRef={draggableImageRef}>
@@ -604,6 +631,61 @@ const CurrentImageEditorNode = ({ data, selected }: NodeProps<CurrentImageFlowNo
           onKeyDown={handleResizeKeyDown}
           onPointerDown={handleResizePointerDown}
         />
+      </Flex>
+    </Box>
+  );
+};
+
+/** Error overlay shown when the deferred video player chunk fails to load, with an in-place retry button. */
+const CurrentImageVideoLoadError = ({
+  loadKey,
+  onFailedChange,
+  onRetry,
+  poster,
+}: {
+  loadKey: string;
+  onFailedChange: (loadKey: string, isFailed: boolean) => void;
+  onRetry: () => void;
+  poster: ReactNode;
+}) => {
+  const { t } = useTranslation();
+
+  useMountEffect(() => {
+    onFailedChange(loadKey, true);
+    return () => onFailedChange(loadKey, false);
+  });
+
+  const handleRetryClick = useCallback(
+    (event: MouseEvent<HTMLButtonElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      onRetry();
+    },
+    [onRetry]
+  );
+
+  return (
+    <Box bg="black" className="nodrag nopan" h="full" position="relative" w="full">
+      {poster}
+      <Flex
+        align="center"
+        bg="blackAlpha.700"
+        data-testid="current-image-video-load-error"
+        direction="column"
+        gap="2.5"
+        inset="0"
+        justify="center"
+        position="absolute"
+        px="3"
+        role="alert"
+        textAlign="center"
+      >
+        <Text color="white" fontSize="sm" fontWeight="semibold">
+          {t('common.videoPlayer.videoFailed')}
+        </Text>
+        <Button aria-label={t('common.retry')} size="sm" onClick={handleRetryClick}>
+          {t('common.retry')}
+        </Button>
       </Flex>
     </Box>
   );

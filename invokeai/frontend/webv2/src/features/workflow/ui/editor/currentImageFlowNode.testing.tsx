@@ -15,8 +15,8 @@ import { buildCurrentImageNode, createProjectGraph } from '@features/workflow/ut
 import { system } from '@theme/system';
 import { ReactFlow } from '@xyflow/react';
 import { createInstance } from 'i18next';
-import { act, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
-import { vi } from 'vitest';
+import { act, Profiler, type MouseEvent as ReactMouseEvent, type ProfilerOnRenderCallback } from 'react';
+import { expect, vi } from 'vitest';
 
 import { CurrentImageFlowNode } from './CurrentImageFlowNode';
 import { toFlowNodes } from './flowAdapters';
@@ -220,23 +220,25 @@ export const resetQueueStores = (): void => {
   progressImageStore.clear();
 };
 
-export const renderCurrentImageFlowNode = ({
+export const renderCurrentImageFlowNode = async ({
   adapter,
   galleryAdapter,
   graph,
+  host,
   onDragStart,
   onNodeContextMenu,
+  onRender,
   root,
-  wrapFlow,
   zoom = 1,
 }: {
   adapter: WorkflowUiAdapter;
   galleryAdapter: GalleryUiAdapter;
   graph: ProjectGraphState;
+  host: HTMLElement;
   onDragStart?: (event: DragStartEvent) => void;
   onNodeContextMenu?: (event: ReactMouseEvent, node: unknown) => void;
+  onRender?: ProfilerOnRenderCallback;
   root: Root;
-  wrapFlow?: (flow: ReactNode) => ReactNode;
   zoom?: number;
 }) => {
   const flow = (
@@ -249,15 +251,31 @@ export const renderCurrentImageFlowNode = ({
     />
   );
 
-  return act(() => {
+  await act(() => {
     root.render(
       <ChakraProvider value={system}>
         <WorkflowUiProvider adapter={adapter}>
           <GalleryUiProvider adapter={galleryAdapter}>
-            <DndContext onDragStart={onDragStart}>{wrapFlow ? wrapFlow(flow) : flow}</DndContext>
+            <DndContext onDragStart={onDragStart}>
+              {onRender ? (
+                <Profiler id="current-image-flow" onRender={onRender}>
+                  {flow}
+                </Profiler>
+              ) : (
+                flow
+              )}
+            </DndContext>
           </GalleryUiProvider>
         </WorkflowUiProvider>
       </ChakraProvider>
     );
+  });
+
+  // React Flow keeps freshly mounted nodes `visibility: hidden` until its ResizeObserver measures them; wait for
+  // measurement so focus calls and layout assertions are deterministic under isolated runs.
+  await vi.waitFor(() => {
+    const nodeElement = host.querySelector<HTMLElement>('.react-flow__node-current_image');
+    expect(nodeElement).not.toBeNull();
+    expect(getComputedStyle(nodeElement!).visibility).not.toBe('hidden');
   });
 };

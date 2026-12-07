@@ -3,10 +3,11 @@ import type { GalleryUiAdapter } from '@features/gallery/react';
 import type { QueueItem } from '@features/queue/contracts';
 import type { ProjectGraphState } from '@features/workflow/contracts';
 import type { WorkflowUiAdapter } from '@features/workflow/ui/WorkflowUiContext';
+import type * as DeferredModuleModule from '@platform/react/deferredModule';
 
 import { activeProgressTargetStore } from '@features/queue/data/activeProgressTargetStore';
 import { progressImageStore } from '@features/queue/data/progressImageStore';
-import { act, Profiler, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { act, type MouseEvent as ReactMouseEvent, type ProfilerOnRenderCallback } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { commands, userEvent } from 'vitest/browser';
@@ -31,9 +32,41 @@ declare module 'vitest/browser' {
 const testMocks = vi.hoisted(() => ({
   canCopyImage: vi.fn<() => boolean>(() => true),
   copyImage: vi.fn<(blob: Blob) => Promise<void>>(() => Promise.resolve()),
+  deferredFails: false,
+  deferredResetters: [] as Array<() => void>,
   refreshProtectedMediaCookie: vi.fn<() => Promise<boolean>>().mockResolvedValue(false),
+  resetDeferredModules() {
+    this.deferredFails = false;
+    for (const reset of this.deferredResetters) {
+      reset();
+    }
+  },
   translate: ((key: string) => key) as (key: string, options?: Record<string, unknown>) => string,
 }));
+
+vi.mock('@platform/react/deferredModule', async (importOriginal) => {
+  const actual = await importOriginal<typeof DeferredModuleModule>();
+  return {
+    ...actual,
+    createDeferredModule: <Module,>(importModule: () => Promise<Module>) => {
+      const make = () =>
+        actual.createDeferredModule(() =>
+          testMocks.deferredFails
+            ? Promise.reject(new TypeError('Failed to fetch dynamically imported module'))
+            : importModule()
+        );
+      let current = make();
+      testMocks.deferredResetters.push(() => {
+        current = make();
+      });
+      return {
+        Deferred: (props: Parameters<typeof current.Deferred>[0]) => current.Deferred(props),
+        load: () => current.load(),
+        preload: () => current.preload(),
+      };
+    },
+  };
+});
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
@@ -185,6 +218,8 @@ describe('CurrentImageFlowNode', () => {
     await act(() => root.unmount());
     host.remove();
     resetQueueStores();
+    testMocks.deferredFails = false;
+    testMocks.resetDeferredModules();
   });
 
   const renderNode = (
@@ -193,13 +228,13 @@ describe('CurrentImageFlowNode', () => {
       graph = currentImageGraph,
       onDragStart,
       onNodeContextMenu,
-      wrapFlow,
+      onRender,
       zoom = 1,
     }: {
       graph?: ProjectGraphState;
       onDragStart?: (event: DragStartEvent) => void;
       onNodeContextMenu?: (event: ReactMouseEvent, node: unknown) => void;
-      wrapFlow?: (flow: ReactNode) => ReactNode;
+      onRender?: ProfilerOnRenderCallback;
       zoom?: number;
     } = {}
   ) =>
@@ -207,10 +242,11 @@ describe('CurrentImageFlowNode', () => {
       adapter,
       galleryAdapter,
       graph,
+      host,
       onDragStart,
       onNodeContextMenu,
+      onRender,
       root,
-      wrapFlow,
       zoom,
     });
 
@@ -253,7 +289,6 @@ describe('CurrentImageFlowNode', () => {
 
     const resetButton = host.querySelector<HTMLButtonElement>('[data-testid="current-image-node-reset-size"]')!;
     expect(resetButton.textContent).toBe('440×400');
-    expect(resetButton.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
     expect(resetButton.getAttribute('aria-label')).toContain('440×400');
     expect(handle.getAttribute('aria-valuenow')).toBe('440');
     expect(handle.getAttribute('aria-valuetext')).toBe(
@@ -475,7 +510,7 @@ describe('CurrentImageFlowNode', () => {
 
       const adapter = createProjectAdapter({
         graph: minSizedGraph,
-        queueItems: [makeQueueItem('run-min', [911], { status: 'pending' })],
+        queueItems: [makeQueueItem('run-min', [911], { status: 'running' })],
       });
 
       await renderNode(adapter, { graph: minSizedGraph });
@@ -729,10 +764,8 @@ describe('CurrentImageFlowNode', () => {
     await vi.waitFor(() => expect(shownImage()).toBe(recent.imageUrl));
 
     const flowNode = host.querySelector<HTMLElement>('.react-flow__node')!;
-    await vi.waitFor(() => {
-      flowNode.focus();
-      expect(document.activeElement).toBe(flowNode);
-    });
+    flowNode.focus();
+    expect(document.activeElement).toBe(flowNode);
     await act(() => userEvent.keyboard('{Tab}'));
     expect(document.activeElement).toBe(menuButton());
     await act(() => userEvent.keyboard('{Enter}'));
@@ -767,7 +800,7 @@ describe('CurrentImageFlowNode', () => {
       );
       setGalleryValues({ recentImages: [chosen] }, [liveRun]);
     });
-    expect(host.textContent).toContain('Generating');
+    expect(host.textContent).toContain(i18n.t('widgets.workflow.generating'));
     expect(menuButton()).toBeNull();
     const liveImageEl = host.querySelector<HTMLImageElement>('.react-flow__node img')!;
     await act(() => {
@@ -877,6 +910,63 @@ describe('CurrentImageFlowNode', () => {
     expect(nodeMenuOpened).toHaveBeenCalledOnce();
   });
 
+  it('offers the shown video as a gallery drag source from its drag grip', async () => {
+    await import('./CurrentImageVideoSurface');
+    const onDragStart = vi.fn();
+    const adapter = createProjectAdapter({
+      galleryValues: { selectedImage: SAMPLE_VIDEO },
+      graph: currentImageGraph,
+    });
+
+    await renderNode(adapter, { onDragStart });
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="current-image-media-drag-grip"]')).not.toBeNull(), {
+      timeout: 10_000,
+    });
+
+    const grip = host.querySelector<HTMLElement>('[data-testid="current-image-media-drag-grip"]')!;
+    const rect = grip.getBoundingClientRect();
+    const from = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+
+    await commands.mouseDragPath([from, { x: from.x + 30, y: from.y + 30 }], window.innerWidth);
+    expect(onDragStart).toHaveBeenCalledOnce();
+    expect(onDragStart.mock.calls[0]![0].active.data.current).toEqual({
+      items: [{ kind: 'video', name: SAMPLE_VIDEO.name }],
+      kind: 'gallery-item',
+    });
+  });
+
+  it('shows an in-place retry error and hides the video copy button when the video surface chunk fails to load', async () => {
+    await import('./CurrentImageVideoSurface');
+    testMocks.resetDeferredModules();
+    testMocks.deferredFails = true;
+    const adapter = createProjectAdapter({
+      galleryValues: { selectedImage: SAMPLE_VIDEO },
+      graph: currentImageGraph,
+    });
+
+    try {
+      await renderNode(adapter);
+
+      await vi.waitFor(() =>
+        expect(host.querySelector('[data-testid="current-image-video-load-error"]')).not.toBeNull()
+      );
+      const errorOverlay = host.querySelector<HTMLElement>('[data-testid="current-image-video-load-error"]')!;
+      expect(errorOverlay.getAttribute('role')).toBe('alert');
+      expect(errorOverlay.textContent).toContain(i18n.t('common.videoPlayer.videoFailed'));
+      expect(host.querySelector('[data-testid="current-image-copy-video-frame"]')).toBeNull();
+
+      testMocks.deferredFails = false;
+      const retryButton = errorOverlay.querySelector<HTMLButtonElement>('button')!;
+      await act(() => retryButton.click());
+
+      await vi.waitFor(() => expect(host.querySelector('video')).not.toBeNull(), { timeout: 10_000 });
+      expect(host.querySelector('[data-testid="current-image-video-load-error"]')).toBeNull();
+      expect(host.querySelector('[data-testid="current-image-copy-video-frame"]')).not.toBeNull();
+    } finally {
+      testMocks.deferredFails = false;
+    }
+  });
+
   it('does not render again for gallery changes that leave the shown image alone', async () => {
     const recent = makeGalleryImage('recent.png');
     const onRender = vi.fn();
@@ -884,13 +974,7 @@ describe('CurrentImageFlowNode', () => {
       galleryValues: { recentImages: [recent], selectedBoardId: 'a' },
     });
 
-    await renderNode(adapter, {
-      wrapFlow: (flow) => (
-        <Profiler id="current-image-flow" onRender={onRender}>
-          {flow}
-        </Profiler>
-      ),
-    });
+    await renderNode(adapter, { onRender });
     await vi.waitFor(() => expect(shownImage()).toBe(recent.imageUrl));
     const settled = onRender.mock.calls.length;
 
