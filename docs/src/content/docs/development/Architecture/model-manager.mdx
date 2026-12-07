@@ -226,7 +226,7 @@ functionality:
 
 - Registering a model config record for a model already located on the local filesystem, without moving it or changing its path.
 
-- Installing a model alreadiy located on the local filesystem, by moving it into the InvokeAI root directory under the `models` folder (or wherever config parameter `models_dir` specifies).
+- Installing a model already located on the local filesystem, by moving it into the InvokeAI root directory under the `models` folder (or wherever config parameter `models_dir` specifies).
 
 - Probing of models to determine their type, base type and other key information.
 
@@ -659,9 +659,9 @@ The basic job is the `DownloadJobBase`, a pydantic object with the following fie
 
 When you create a job, you can assign it a `priority`. If multiple jobs are queued, the job with the lowest priority runs first. (Don't blame us! The Unix developers came up with this convention.)
 
-Every job has a `source` and a `destination`. `source` is a string in the base class, but subclassses redefine it more specifically.
+Every job has a `source` and a `destination`. `source` is a string in the base class, but subclasses redefine it more specifically.
 
-The `destination` must be the Path to a file or directory on the local filesystem. If the Path points to a new or existing file, then the source will be stored under that filename. If the Path ponts to an existing directory, then the downloaded file will be stored inside the directory, usually using the name assigned to it at the remote site in the `content-disposition` http field.
+The `destination` must be the Path to a file or directory on the local filesystem. If the Path points to a new or existing file, then the source will be stored under that filename. If the Path points to an existing directory, then the downloaded file will be stored inside the directory, usually using the name assigned to it at the remote site in the `content-disposition` http field.
 
 When the job is submitted, it is assigned a numeric `id`. The id can then be used to control the job, such as starting, stopping and cancelling its download.
 
