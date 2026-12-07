@@ -454,6 +454,21 @@ export const RemoteWorkersWidgetView = (_props: WidgetViewProps) => {
       <Box borderColor="border.subtle" borderTopWidth="1px" pt="4">
         <Stack gap="3">
           <Text fontSize="sm" fontWeight="semibold">
+            {t('widgets.remoteWorkers.media.title')}
+          </Text>
+          <Switch.Root checked={settings.keepRemoteCopies} onCheckedChange={handleKeepCopiesChange}>
+            <Switch.HiddenInput />
+            <Switch.Control>
+              <Switch.Thumb />
+            </Switch.Control>
+            <Switch.Label>{t('widgets.remoteWorkers.media.keepCopies')}</Switch.Label>
+          </Switch.Root>
+        </Stack>
+      </Box>
+
+      <Box borderColor="border.subtle" borderTopWidth="1px" pt="4">
+        <Stack gap="3">
+          <Text fontSize="sm" fontWeight="semibold">
             {t('widgets.remoteWorkers.modelTransfer.title')}
           </Text>
           <Switch.Root checked={settings.autoTransferMissingModels} onCheckedChange={handleAutoTransferChange}>
@@ -462,13 +477,6 @@ export const RemoteWorkersWidgetView = (_props: WidgetViewProps) => {
               <Switch.Thumb />
             </Switch.Control>
             <Switch.Label>{t('widgets.remoteWorkers.modelTransfer.transferMissing')}</Switch.Label>
-          </Switch.Root>
-          <Switch.Root checked={settings.keepRemoteCopies} onCheckedChange={handleKeepCopiesChange}>
-            <Switch.HiddenInput />
-            <Switch.Control>
-              <Switch.Thumb />
-            </Switch.Control>
-            <Switch.Label>{t('widgets.remoteWorkers.modelTransfer.keepCopies')}</Switch.Label>
           </Switch.Root>
           {settings.autoTransferMissingModels ? (
             <>
