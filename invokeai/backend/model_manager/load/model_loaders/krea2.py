@@ -998,7 +998,9 @@ class _Qwen3VLEncoderSingleFileLoader(ModelLoader, Generic[_Qwen3VLSingleFileCon
 
             if load_bundled_qwen3_vl_tokenizer.cache_info().currsize:
                 return 0
-            return calc_tokenizer_size_by_fs(_TOKENIZER_DIR, include_runtime_overhead=True)
+            return calc_tokenizer_size_by_fs(
+                _TOKENIZER_DIR, include_runtime_overhead=True, include_compressed_json=True
+            )
         return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     @abstractmethod

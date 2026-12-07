@@ -404,6 +404,16 @@ _UNQUANTIZED_GGML_TYPES = frozenset(
 _UNPACK_CHUNK_ELEMENTS = 1 << 24
 
 
+def ggml_unpack_is_zero_copy(value: GGMLTensor) -> bool:
+    """Whether unpacking ``value`` can alias its packed source storage."""
+    return (
+        value._ggml_quantization_type is gguf.GGMLQuantizationType.BF16 and value.compute_dtype is torch.bfloat16
+    ) or (
+        value._ggml_quantization_type in (gguf.GGMLQuantizationType.F16, gguf.GGMLQuantizationType.F32)
+        and value.compute_dtype is value.quantized_data.dtype
+    )
+
+
 def unpack_ggml_at_load(
     sd: dict[str, torch.Tensor],
     model: torch.nn.Module,
@@ -457,18 +467,7 @@ def unpack_ggml_at_load(
     in_flight = max((sd[key].quantized_data.nbytes + ggml_unpack_temp_bytes(sd[key]) for key in keys), default=0)
     reserved_bytes = kept + sum(unpacked.values()) + in_flight
     # Same-dtype F16/F32 and BF16 unpacking are views of the mapped payload, so they add no host allocation.
-    zero_copy = {
-        key
-        for key in keys
-        if (
-            sd[key]._ggml_quantization_type is gguf.GGMLQuantizationType.BF16
-            and sd[key].compute_dtype is torch.bfloat16
-        )
-        or (
-            sd[key]._ggml_quantization_type in (gguf.GGMLQuantizationType.F16, gguf.GGMLQuantizationType.F32)
-            and sd[key].compute_dtype is sd[key].quantized_data.dtype
-        )
-    }
+    zero_copy = {key for key in keys if ggml_unpack_is_zero_copy(sd[key])}
     source_counts: dict[int, int] = {}
     source_bytes: dict[int, int] = {}
     source_storage_ids: dict[str, int] = {}

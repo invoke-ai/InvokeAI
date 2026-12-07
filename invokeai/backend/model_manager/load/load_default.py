@@ -581,7 +581,6 @@ class ModelLoader(ModelLoaderBase):
                     require_ram_headroom(
                         self._ram_cache.make_room(size_fs, host_bytes_needed=host_need),
                         host_need,
-                        name=load_name,
                     )
                     ram_after_room = MemorySnapshot.capture().process_ram if log_mem else 0
                     with skip_torch_weight_init():

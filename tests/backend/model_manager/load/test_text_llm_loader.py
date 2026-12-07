@@ -607,9 +607,10 @@ class TestTheFolderLoader:
     ) -> None:
         folder = tmp_path / "llm"
         folder.mkdir()
-        (folder / "tokenizer.json.gz").write_bytes(b"compressed")
+        tokenizer_file = folder / "tokenizer.json"
+        tokenizer_file.write_bytes(b"tokenizer")
         config = _folder_config(folder)
-        tokenizer_bytes = (folder / "tokenizer.json.gz").stat().st_size
+        tokenizer_bytes = tokenizer_file.stat().st_size
         runtime_bytes = 130 * 2**20
         constructed = False
 

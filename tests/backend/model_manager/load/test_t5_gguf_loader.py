@@ -7,6 +7,7 @@ single-file loader and tested in ``tests/backend/t5/test_t5_encoder.py``.
 Forwards run in float32: CPU bf16 matmuls fault on part of the hosted Windows fleet.
 """
 
+import functools
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -132,8 +133,16 @@ def _gguf_config(path: Path, cpu_only: bool | None = None) -> T5Encoder_GGUF_Con
 
 @pytest.mark.parametrize("submodel_type", [SubModelType.Tokenizer2, SubModelType.Tokenizer3])
 def test_bundled_t5_tokenizer_admission_is_sized_from_bundled_assets(
-    tmp_path: Path, submodel_type: SubModelType
+    tmp_path: Path, submodel_type: SubModelType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from invokeai.backend.t5 import t5_tokenizer
+
+    @functools.lru_cache(maxsize=1)
+    def fake_load_bundled_t5_tokenizer() -> object:
+        return object()
+
+    monkeypatch.setattr(t5_tokenizer, "load_bundled_t5_tokenizer", fake_load_bundled_t5_tokenizer)
+
     path = tmp_path / "t5-xxl.gguf"
     path_size = 8192
     path.write_bytes(b"\x00" * path_size)

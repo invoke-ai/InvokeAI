@@ -6,7 +6,9 @@ cache for the file's size before ``_load_model`` runs; the single-file loaders r
 they build, which replaces that request rather than adding to it (``make_room`` holds nothing).
 """
 
+import ast
 import json
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -36,6 +38,58 @@ from invokeai.backend.model_manager.taxonomy import ModelRepoVariant, SubModelTy
 from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint
 from invokeai.backend.util.logging import InvokeAILogger
 from tests.fixtures.safetensors_files import record_reads
+
+_ALLOWED_DIRECT_VARIANT_CALLS = {
+    (
+        "invokeai/backend/model_manager/load/model_loaders/generic_diffusers.py",
+        "GenericDiffusersLoader._load_pretrained_variant",
+    ),
+    ("invokeai/backend/model_manager/load/model_loaders/onnx.py", "OnnyxDiffusersModel._load_model"),
+}
+
+
+def _direct_from_pretrained_variant_calls() -> list[tuple[str, int, str]]:
+    repo_root = Path(__file__).resolve().parents[4]
+    loader_root = repo_root / "invokeai/backend/model_manager/load/model_loaders"
+    calls = []
+    for path in sorted(loader_root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "from_pretrained"
+                and any(keyword.arg == "variant" for keyword in node.keywords)
+            ):
+                continue
+            context = []
+            parent = parents.get(node)
+            while parent is not None:
+                if isinstance(parent, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                    context.append(parent.name)
+                parent = parents.get(parent)
+            calls.append((path.relative_to(repo_root).as_posix(), node.lineno, ".".join(reversed(context))))
+    return calls
+
+
+@pytest.mark.platform_independent
+def test_only_admitted_loaders_pass_variant_directly_to_from_pretrained() -> None:
+    calls = _direct_from_pretrained_variant_calls()
+    counts = Counter((path, context) for path, _, context in calls)
+    unexpected = [call for call in calls if (call[0], call[2]) not in _ALLOWED_DIRECT_VARIANT_CALLS]
+    duplicate_allowed_sites = [
+        call
+        for call in calls
+        if (call[0], call[2]) in _ALLOWED_DIRECT_VARIANT_CALLS and counts[(call[0], call[2])] != 1
+    ]
+    missing_allowed_sites = _ALLOWED_DIRECT_VARIANT_CALLS - counts.keys()
+
+    assert not unexpected and not duplicate_allowed_sites and not missing_allowed_sites, (
+        "Only the shared retry helper and strict ONNX load may pass `variant` directly to `from_pretrained`; "
+        f"unexpected sites (file, line, owner): {unexpected}; duplicate allowlisted sites: "
+        f"{duplicate_allowed_sites}; missing allowlisted sites: {sorted(missing_allowed_sites)}"
+    )
 
 
 def _is_cached(cache: ModelCache, key: str) -> bool:

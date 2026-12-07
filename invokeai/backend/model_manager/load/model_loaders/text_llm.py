@@ -18,6 +18,7 @@ from transformers import (
     AutoProcessor,
     AutoTokenizer,
 )
+from transformers.models.auto.tokenization_auto import TOKENIZER_MAPPING_NAMES
 from transformers.utils import GENERATION_CONFIG_NAME
 
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
@@ -32,6 +33,7 @@ from invokeai.backend.model_manager.load.model_loader_registry import ModelLoade
 from invokeai.backend.model_manager.load.model_util import (
     QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
     TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+    calc_tokenizer_host_bytes_needed_by_fs,
     calc_tokenizer_size_by_fs,
 )
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
@@ -65,16 +67,13 @@ _QWEN3_5_TOKENIZER_MODEL_TYPES = _QWEN3_5_MODEL_TYPES | frozenset({"qwen3_5_moe"
 _DEQUANTIZED_ON_LOAD = ("lm_head",)
 
 
-def _tokenizer_runtime_overhead(model_path: Path) -> int:
+def _tokenizer_model_type(model_path: Path) -> str | None:
     try:
-        model_type = json.loads((model_path / "config.json").read_text(encoding="utf-8")).get("model_type")
+        config = json.loads((model_path / "config.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        model_type = None
-    return (
-        QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES
-        if model_type in _QWEN3_5_TOKENIZER_MODEL_TYPES
-        else TOKENIZER_RUNTIME_OVERHEAD_BYTES
-    )
+        return None
+    model_type = config.get("model_type") if isinstance(config, dict) else None
+    return model_type if isinstance(model_type, str) else None
 
 
 class _TextLLMLoader(ModelLoader):
@@ -92,10 +91,24 @@ class _TextLLMLoader(ModelLoader):
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int | None:
         if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
-            return calc_tokenizer_size_by_fs(
+            model_type = _tokenizer_model_type(model_path)
+            runtime_overhead = (
+                QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES
+                if model_type in _QWEN3_5_TOKENIZER_MODEL_TYPES
+                else TOKENIZER_RUNTIME_OVERHEAD_BYTES
+            )
+            # AutoTokenizer prefers the local Tekken file for models mapped to MistralCommonBackend.
+            tekken = (
+                TOKENIZER_MAPPING_NAMES.get(model_type) == "MistralCommonBackend"
+                and (model_path / "tekken.json").is_file()
+            )
+            return calc_tokenizer_host_bytes_needed_by_fs(
                 model_path,
-                include_runtime_overhead=True,
-                runtime_overhead_bytes=_tokenizer_runtime_overhead(model_path),
+                runtime_overhead_bytes=runtime_overhead,
+                vocabulary_names=("tekken.json",) if tekken else None,
+                include_chat_template_json=submodel_type is SubModelType.Processor,
+                allow_external_vocabulary_symlinks=True,
+                require_inspectable_files=True,
             )
         return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
@@ -177,6 +190,7 @@ class TextLLMCheckpointLoader(_TextLLMLoader):
                 _TOKENIZER_DIR,
                 include_runtime_overhead=True,
                 runtime_overhead_bytes=QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+                include_compressed_json=True,
             )
         return super()._get_host_bytes_needed(config, model_path, submodel_type)
 

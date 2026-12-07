@@ -259,7 +259,9 @@ class TestGetSizeFs:
             format=model_format,
         )
         loader = self._qwen_loader(model_format)
-        cold_parse_bytes = calc_tokenizer_size_by_fs(qwen2_5_vl_assets._TOKENIZER_DIR, include_runtime_overhead=True)
+        cold_parse_bytes = calc_tokenizer_size_by_fs(
+            qwen2_5_vl_assets._TOKENIZER_DIR, include_runtime_overhead=True, include_compressed_json=True
+        )
         monkeypatch.setattr(
             qwen2_5_vl_assets.load_bundled_qwen2_5_vl_tokenizer, "cache_info", lambda: SimpleNamespace(currsize=0)
         )
@@ -503,9 +505,12 @@ def test_generic_integrated_cold_load_uses_model_size_for_host_admission(
             assert type(exc_info.value) is torch.OutOfMemoryError
             # The user needs to recognize the refused model and component, including when a loader's
             # own in-memory allocation fails after the outer admission check passes.
-            assert config.name in str(exc_info.value)
+            error_message = str(exc_info.value)
+            assert error_message.count(config.name) == 1
+            assert f"Loading model '{config.name}" in error_message
             if submodel_type is not None:
-                assert f"{config.name} ({submodel_type.value})" in str(exc_info.value)
+                model_name = f"{config.name} ({submodel_type.value})"
+                assert error_message.count(model_name) == 1
             if loader_memory_error:
                 loader._load_model.assert_called_once()  # type: ignore[attr-defined]
             else:

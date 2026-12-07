@@ -216,9 +216,11 @@ class LoadedModelWithoutConfig:
         The lock is in `probe.locking` from before `armed` is read until it has settled or failed, so a window that
         opens on this cache meanwhile is void even if this read missed the scope arming.
 
-        `offload_others`: first move every other unlocked model on the device to RAM whole, within that interval. A
-        calibration lock asks for it (`model_on_device`): the lock itself offloads only its shortfall and splits the
-        last model it moves, and a split returns less than its believed size by an amount that varies from run to run.
+        `offload_others`: best-effort move every other unlocked model on the device to RAM whole, within that interval.
+        A host-memory admission refusal may leave a peer resident; unexpected transfer failures propagate. A
+        calibration lock asks for this sweep (`model_on_device`): the lock itself offloads only its shortfall and
+        splits the last model it moves, and a split returns less than its believed size by an amount that varies from
+        run to run.
         The lock follows that up, but a measured window must not depend on how a split came out, or it fits no line.
         Locked models, a window's co-locks among them, stay.
         """
@@ -275,9 +277,10 @@ class LoadedModelWithoutConfig:
             model.
         :param working_memory: A working-memory estimate whose `reservation_bytes` is kept available instead; see
             `invokeai.backend.working_memory`. Pass this or `working_mem_bytes`, not both. Inside a calibration scope
-            (`working_memory.probe`) on a GPU, the lock first moves every other unlocked model on the device to RAM,
-            reserves calibration headroom on top, and the probe measures the operation from the settled lock until the
-            unlock.
+            (`working_memory.probe`) on a GPU, the lock first makes a best-effort whole-model sweep of every other
+            unlocked model on the device to RAM, reserves calibration headroom on top, and the probe measures the
+            operation from the settled lock until the unlock. Host-memory admission refusal may leave a peer resident;
+            unexpected transfer failures still propagate.
         """
         if isinstance(working_mem_bytes, WorkingMemoryEstimate):
             raise TypeError(

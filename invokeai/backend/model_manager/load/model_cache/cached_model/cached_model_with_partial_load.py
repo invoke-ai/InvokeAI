@@ -22,6 +22,7 @@ from invokeai.backend.util.calc_tensor_size import calc_tensor_size
 from invokeai.backend.util.logging import InvokeAILogger
 
 _NF4_SERIALIZED_STATE_SUFFIX = ".quant_state.bitsandbytes__nf4"
+MB = 2**20
 
 
 class HostMemoryAdmissionError(torch.OutOfMemoryError):
@@ -833,7 +834,8 @@ class CachedModelWithPartialLoad:
         available = max(host_bytes_available, 0) if host_bytes_available is not None else None
         if available is not None and vram_bytes_freed > available:
             raise HostMemoryAdmissionError(
-                f"Unloading {vram_bytes_freed} bytes to host memory needs more than the {available} bytes available."
+                f"Unloading {vram_bytes_freed / MB:.2f}MB to host memory needs more than the "
+                f"{available / MB:.2f}MB available."
             )
 
         with self._transfer_operation():

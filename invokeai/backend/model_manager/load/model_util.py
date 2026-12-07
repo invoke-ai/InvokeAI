@@ -2,6 +2,8 @@
 
 import json
 import logging
+import os
+from collections.abc import Collection
 from pathlib import Path
 from typing import Optional
 
@@ -26,6 +28,18 @@ from invokeai.backend.util.calc_tensor_size import calc_tensor_size
 TOKENIZER_EMBEDDED_RUNTIME_MULTIPLIER = 8
 TOKENIZER_RUNTIME_OVERHEAD_BYTES = 130 * 2**20
 QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES = 220 * 2**20
+_TOKENIZER_CONFIG_MAX_BYTES = 1 * 2**20
+_TOKENIZER_CONFIG_FILENAME = "tokenizer_config.json"
+_TOKENIZER_JSON_FILES = ("tokenizer.json", "tokenizer.json.gz")
+_TOKENIZER_NATIVE_FILES = ("spiece.model", "tokenizer.model")
+_TOKENIZER_TEKKEN_FILE = "tekken.json"
+_DEFAULT_TOKENIZER_VOCABULARY_FILES = (
+    "tokenizer.json",
+    *_TOKENIZER_NATIVE_FILES,
+    "vocab.json",
+    "merges.txt",
+    _TOKENIZER_TEKKEN_FILE,
+)
 
 
 def calc_model_size_by_data(logger: logging.Logger, model: AnyModel) -> int:
@@ -203,12 +217,24 @@ def calc_tokenizer_size_by_fs(
     *,
     include_runtime_overhead: bool = False,
     runtime_overhead_bytes: int = TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+    include_chat_template_json: bool = False,
+    include_compressed_json: bool = False,
 ) -> int:
-    """Estimate the host memory needed by a tokenizer loaded from local files.
+    """Size tokenizer assets on disk, with an optional estimate for cold construction.
 
-    Compressed JSON tokenizers are tiny on disk but expand into a large parsed Rust/Python graph. Callers that load a
-    bundled tokenizer before any model tensors exist can include that cold-construction cost explicitly.
+    Enable `include_compressed_json` when the loader stages a gzip member as `tokenizer.json`.
     """
+    if include_runtime_overhead:
+        return calc_tokenizer_host_bytes_needed_by_fs(
+            model_path,
+            subfolder,
+            runtime_overhead_bytes=runtime_overhead_bytes,
+            vocabulary_names=(*_DEFAULT_TOKENIZER_VOCABULARY_FILES, "tokenizer.json.gz")
+            if include_compressed_json
+            else None,
+            include_chat_template_json=include_chat_template_json,
+            allow_external_vocabulary_symlinks=True,
+        )
     path = model_path / subfolder if subfolder is not None else model_path
     if not path.is_dir():
         return 0
@@ -226,7 +252,328 @@ def calc_tokenizer_size_by_fs(
         "merges.txt",
     }
     files = [file for file in path.iterdir() if file.is_file() and file.name in tokenizer_names]
-    size = sum(file.stat().st_size for file in files)
-    if include_runtime_overhead and any(file.name in {"tokenizer.json", "tokenizer.json.gz"} for file in files):
-        size += runtime_overhead_bytes
-    return size
+    return sum(file.stat().st_size for file in files)
+
+
+def _read_tokenizer_config(
+    path: Path, *, require_inspectable_files: bool = False
+) -> tuple[dict[str, object] | None, bool, bool]:
+    config_path = _safe_tokenizer_file(path, _TOKENIZER_CONFIG_FILENAME, allow_external_leaf_symlink=True)
+    if config_path is None:
+        if require_inspectable_files and (path / _TOKENIZER_CONFIG_FILENAME).is_symlink():
+            raise ValueError(f"Cannot inspect linked {_TOKENIZER_CONFIG_FILENAME} in '{path}' as a regular file")
+        return None, False, False
+    try:
+        with config_path.open("rb") as config_file:
+            config_bytes = config_file.read(_TOKENIZER_CONFIG_MAX_BYTES + 1)
+    except OSError as exc:
+        if require_inspectable_files:
+            raise ValueError(
+                f"Cannot read {_TOKENIZER_CONFIG_FILENAME} in '{path}' before selecting the vocabulary"
+            ) from exc
+        return None, False, False
+    if len(config_bytes) > _TOKENIZER_CONFIG_MAX_BYTES:
+        # shortcut: oversized configs cannot safely resolve arbitrary fast-tokenizer paths; use direct/native files,
+        # and replace this with a bounded metadata format if Transformers exposes one.
+        return None, True, False
+    try:
+        config = json.loads(config_bytes)
+    except (ValueError, RecursionError):
+        return None, False, True
+    if not isinstance(config, dict):
+        return None, False, True
+    # The optional Mistral probe requires a recognizable tokenizer config before trusting direct vocab files.
+    malformed = "fast_tokenizer_files" not in config and "tokenizer_class" not in config
+    return config, False, malformed
+
+
+def _safe_tokenizer_file(path: Path, relative: str | Path, *, allow_external_leaf_symlink: bool = False) -> Path | None:
+    """Resolve a tokenizer asset within its model directory or a supported symlink layout.
+
+    Hugging Face snapshots symlink files to same-repository ``blobs/`` leaves. The callers that know a parser
+    follows a fixed filename may also opt in to an external regular-file target for that direct leaf.
+    """
+    try:
+        relative_path = Path(relative)
+        if relative_path.is_absolute() or ".." in relative_path.parts:
+            return None
+        root = path.resolve()
+        candidate = root / relative_path
+        resolved = candidate.resolve()
+        try:
+            resolved.relative_to(root)
+        except ValueError:
+            if not candidate.is_symlink() or not resolved.is_file():
+                return None
+            if allow_external_leaf_symlink and candidate.parent == root:
+                return resolved
+            for repo_root in (root, *root.parents):
+                snapshots = repo_root / "snapshots"
+                blobs = repo_root / "blobs"
+                try:
+                    snapshot_parts = candidate.relative_to(snapshots).parts
+                    resolved.relative_to(blobs)
+                except ValueError:
+                    continue
+                try:
+                    # Keep the symlink target itself a direct blob leaf. A parent-directory alias can otherwise
+                    # resolve into this repository's blobs while escaping the snapshot tree first.
+                    lexical_target = Path(os.path.abspath(candidate.parent / candidate.readlink()))
+                except (OSError, RuntimeError, ValueError):
+                    continue
+                if (
+                    len(snapshot_parts) >= 2
+                    and resolved.parent == blobs
+                    and lexical_target.parent == blobs
+                    and blobs.is_dir()
+                ):
+                    return resolved
+            return None
+        return resolved if resolved.is_file() else None
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _tokenizer_file(
+    path: Path,
+    filename: str | Path,
+    *,
+    allow_external_leaf_symlink: bool = False,
+    require_inspectable_files: bool = False,
+) -> Path | None:
+    """Resolve a tokenizer file, refusing present files outside the selected path policy in strict mode."""
+    resolved = _safe_tokenizer_file(path, filename, allow_external_leaf_symlink=allow_external_leaf_symlink)
+    if resolved is not None or not require_inspectable_files:
+        return resolved
+    try:
+        (path / filename).stat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"Cannot inspect tokenizer file '{filename}' in '{path}'") from exc
+    raise ValueError(f"Cannot account for tokenizer file '{filename}' in '{path}'")
+
+
+def _safe_tokenizer_dir(path: Path, relative: str) -> Path | None:
+    """Resolve one tokenizer directory without following a symlink outside its model directory."""
+    try:
+        root = path.resolve()
+        candidate = (path / relative).resolve()
+        candidate.relative_to(root)
+        return candidate if candidate.is_dir() else None
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _selected_tokenizer_vocabulary_files(
+    path: Path,
+    vocabulary_names: Collection[str] | None = None,
+    *,
+    config_info: tuple[dict[str, object] | None, bool, bool] | None = None,
+    allow_external_vocabulary_symlinks: bool = False,
+    require_inspectable_files: bool = False,
+    skip_invalid_fast_tokenizer_selection: bool = False,
+) -> list[Path]:
+    allowed = set(vocabulary_names or _DEFAULT_TOKENIZER_VOCABULARY_FILES)
+    allow_json = "tokenizer.json" in allowed
+    allow_tekken = _TOKENIZER_TEKKEN_FILE in allowed
+    config, oversized_config, malformed_config = (
+        config_info
+        if config_info is not None
+        else _read_tokenizer_config(path, require_inspectable_files=require_inspectable_files)
+    )
+    if oversized_config and require_inspectable_files:
+        raise ValueError(
+            f"Cannot estimate or validate tokenizer vocabulary selection because {_TOKENIZER_CONFIG_FILENAME} "
+            f"exceeds the inspection limit of {_TOKENIZER_CONFIG_MAX_BYTES:,} bytes"
+        )
+    if malformed_config and skip_invalid_fast_tokenizer_selection:
+        return []
+    fast_tokenizer_files = config.get("fast_tokenizer_files") if config is not None else None
+    selected_filename = None
+    if (
+        allow_json
+        and isinstance(fast_tokenizer_files, list)
+        and all(isinstance(file, str) for file in fast_tokenizer_files)
+    ):
+        from transformers.tokenization_utils_base import get_fast_tokenizer_file
+
+        try:
+            selected_filename = get_fast_tokenizer_file(fast_tokenizer_files)
+        except ValueError:
+            if skip_invalid_fast_tokenizer_selection:
+                return []
+        else:
+            selected_file = _tokenizer_file(
+                path,
+                selected_filename,
+                allow_external_leaf_symlink=allow_external_vocabulary_symlinks
+                and selected_filename == "tokenizer.json",
+                require_inspectable_files=require_inspectable_files,
+            )
+            if selected_file is not None:
+                return [selected_file]
+    allow_external_direct_json = allow_external_vocabulary_symlinks and not (
+        config is not None and "fast_tokenizer_files" in config
+    )
+
+    direct_json_files = []
+    for filename in _TOKENIZER_JSON_FILES:
+        if filename not in allowed or (filename == "tokenizer.json" and selected_filename is not None):
+            continue
+        file = _tokenizer_file(
+            path,
+            filename,
+            allow_external_leaf_symlink=(
+                allow_external_direct_json if filename == "tokenizer.json" else allow_external_vocabulary_symlinks
+            ),
+            require_inspectable_files=require_inspectable_files,
+        )
+        if file is not None:
+            if not oversized_config:
+                return [file]
+            direct_json_files.append(file)
+    if oversized_config:
+        versioned_files = [
+            file
+            for file in path.glob("tokenizer.*.json")
+            if allow_json and _safe_tokenizer_file(path, file.relative_to(path)) is not None
+        ]
+        if versioned_files:
+            direct_json_files.append(max(versioned_files, key=lambda file: file.stat().st_size))
+        if direct_json_files:
+            return direct_json_files
+
+    candidates = []
+    for filename in _TOKENIZER_NATIVE_FILES:
+        if filename in allowed:
+            tokenizer_file = _tokenizer_file(
+                path,
+                filename,
+                allow_external_leaf_symlink=allow_external_vocabulary_symlinks,
+                require_inspectable_files=require_inspectable_files,
+            )
+            if tokenizer_file is not None:
+                candidates.append([tokenizer_file])
+    if {"vocab.json", "merges.txt"} <= allowed:
+        bpe_files = [
+            file
+            for filename in ("vocab.json", "merges.txt")
+            if (
+                file := _tokenizer_file(
+                    path,
+                    filename,
+                    allow_external_leaf_symlink=allow_external_vocabulary_symlinks,
+                    require_inspectable_files=require_inspectable_files,
+                )
+            )
+            is not None
+        ]
+        if len(bpe_files) == 2:
+            candidates.append(bpe_files)
+    if not candidates and allow_tekken:
+        tekken_file = _tokenizer_file(
+            path,
+            _TOKENIZER_TEKKEN_FILE,
+            allow_external_leaf_symlink=allow_external_vocabulary_symlinks,
+            require_inspectable_files=require_inspectable_files,
+        )
+        if tekken_file is not None:
+            candidates.append([tekken_file])
+    if candidates:
+        return max(candidates, key=lambda files: sum(file.stat().st_size for file in files))
+    # A missing versioned file may still leave a direct JSON to size, after checking the parser's native fallbacks.
+    if selected_filename is not None and selected_filename != "tokenizer.json":
+        canonical_json = _safe_tokenizer_file(path, "tokenizer.json")
+        if canonical_json is not None:
+            return [canonical_json]
+    return []
+
+
+def _tokenizer_metadata_files(
+    path: Path,
+    config: dict[str, object] | None,
+    *,
+    include_chat_template_json: bool = False,
+    require_inspectable_files: bool = False,
+) -> list[Path]:
+    # `chat_template.json` belongs to processor loading in the installed Transformers release. Tokenizer parsing
+    # consumes the Jinja forms below instead.
+    names = [_TOKENIZER_CONFIG_FILENAME, "chat_template.jinja"]
+    if include_chat_template_json:
+        names.append("chat_template.json")
+    if config is None or "added_tokens_decoder" not in config:
+        names.extend(("special_tokens_map.json", "added_tokens.json"))
+    files = [
+        file
+        for filename in names
+        if (
+            file := _tokenizer_file(
+                path, filename, allow_external_leaf_symlink=True, require_inspectable_files=require_inspectable_files
+            )
+        )
+        is not None
+    ]
+    templates = _safe_tokenizer_dir(path, "additional_chat_templates")
+    if templates is not None:
+        files.extend(
+            file
+            for candidate in templates.glob("*.jinja")
+            if (
+                file := _tokenizer_file(
+                    path,
+                    Path("additional_chat_templates") / candidate.name,
+                    require_inspectable_files=require_inspectable_files,
+                )
+            )
+            is not None
+        )
+    elif require_inspectable_files and (path / "additional_chat_templates").is_dir():
+        raise ValueError(f"Cannot account for tokenizer directory 'additional_chat_templates' in '{path}'")
+    return files
+
+
+def calc_tokenizer_host_bytes_needed_by_fs(
+    model_path: Path,
+    subfolder: Optional[str] = None,
+    *,
+    runtime_overhead_bytes: int = TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+    vocabulary_names: Collection[str] | None = None,
+    include_chat_template_json: bool = False,
+    allow_external_vocabulary_symlinks: bool = False,
+    require_inspectable_files: bool = False,
+    skip_invalid_fast_tokenizer_selection: bool = False,
+) -> int:
+    """Estimate host bytes for a cold local tokenizer construction, including its selected vocabulary."""
+    path = model_path / subfolder if subfolder is not None else model_path
+    if not path.is_dir():
+        return 0
+    config_info = _read_tokenizer_config(path, require_inspectable_files=require_inspectable_files)
+    vocabulary_files = _selected_tokenizer_vocabulary_files(
+        path,
+        vocabulary_names,
+        config_info=config_info,
+        allow_external_vocabulary_symlinks=allow_external_vocabulary_symlinks,
+        require_inspectable_files=require_inspectable_files,
+        skip_invalid_fast_tokenizer_selection=skip_invalid_fast_tokenizer_selection,
+    )
+    if not vocabulary_files:
+        return 0
+    metadata_files = _tokenizer_metadata_files(
+        path,
+        config_info[0],
+        include_chat_template_json=include_chat_template_json,
+        require_inspectable_files=require_inspectable_files,
+    )
+    files = {file.resolve() for file in (*metadata_files, *vocabulary_files)}
+    return sum(file.stat().st_size for file in files) + runtime_overhead_bytes
+
+
+def validate_local_t5_tokenizer_vocabulary(path: Path) -> None:
+    """Reject unsafe selected T5 vocabularies and configs too large to inspect safely."""
+    _selected_tokenizer_vocabulary_files(
+        path,
+        ("tokenizer.json", "spiece.model"),
+        allow_external_vocabulary_symlinks=True,
+        require_inspectable_files=True,
+    )

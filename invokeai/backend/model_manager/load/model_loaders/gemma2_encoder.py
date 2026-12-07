@@ -88,6 +88,13 @@ class Gemma2EncoderLoader(ModelLoader):
             return calc_tokenizer_size_by_fs(model_path)
         return super().get_size_fs(config, model_path, submodel_type)
 
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if submodel_type is SubModelType.Tokenizer:
+            return calc_tokenizer_size_by_fs(model_path, include_runtime_overhead=True)
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+
     def _load_model(
         self,
         config: AnyModelConfig,

@@ -205,6 +205,7 @@ class Qwen35EncoderCheckpointLoader(ModelLoader):
                 _TOKENIZER_DIR,
                 include_runtime_overhead=True,
                 runtime_overhead_bytes=QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+                include_compressed_json=True,
             )
         return super()._get_host_bytes_needed(config, model_path, submodel_type)
 

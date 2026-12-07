@@ -157,6 +157,38 @@ def test_tied_full_load_without_ram_copy_moves_one_source_copy_before_module_to(
     assert module_to.call_count == 2
 
 
+def test_scb_sidecar_moves_with_plain_parameter_on_load_and_unload():
+    model = torch.nn.Module()
+    model.weight = torch.nn.Parameter(torch.tensor([[1.0, 2.0], [3.0, 4.0]]), requires_grad=False)
+    model.weight.SCB = torch.tensor([0.25, 0.5])
+    original_weight = model.weight.detach()
+    original_scb = model.weight.SCB
+    expected_weight = original_weight.clone()
+    expected_scb = original_scb.clone()
+
+    cached_model = CachedModelOnlyFullLoad(
+        model=model, compute_device=torch.device("cpu:0"), total_bytes=24, keep_ram_copy=False
+    )
+    cached_model._offload_device = torch.device("cpu:1")
+
+    cached_model.full_load_to_vram()
+
+    assert model.weight.data_ptr() != original_weight.data_ptr()
+    assert model.weight.SCB.data_ptr() != original_scb.data_ptr()
+    assert torch.equal(model.weight, expected_weight)
+    assert torch.equal(model.weight.SCB, expected_scb)
+    loaded_weight = model.weight.detach()
+    loaded_scb = model.weight.SCB
+
+    cached_model.full_unload_from_vram()
+
+    assert model.weight.data_ptr() != loaded_weight.data_ptr()
+    assert isinstance(model.weight.SCB, torch.Tensor)
+    assert model.weight.SCB.data_ptr() != loaded_scb.data_ptr()
+    assert torch.equal(model.weight, expected_weight)
+    assert torch.equal(model.weight.SCB, expected_scb)
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA to exercise both transfer directions")
 def test_tied_transfer_does_not_call_child_state_dict_hooks():
     model = TiedWeightsModule()

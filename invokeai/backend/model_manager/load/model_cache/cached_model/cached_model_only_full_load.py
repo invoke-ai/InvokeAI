@@ -126,6 +126,11 @@ class CachedModelOnlyFullLoad:
                     self.release_shared_weights()
                     raise
             self._cpu_state_dict = cpu_state_dict
+        self._cpu_state_dict_bytes = (
+            sum(analyze_state_dict(self._cpu_state_dict).bytes_by_key.values())
+            if self._cpu_state_dict is not None
+            else 0
+        )
 
         self._total_bytes = total_bytes
         self._is_in_vram = False
@@ -169,12 +174,34 @@ class CachedModelOnlyFullLoad:
         """Get the total size (in bytes) of all the weights in the model."""
         return self._total_bytes
 
+    def cpu_state_dict_bytes(self) -> int:
+        """Get the alias-aware size of the retained CPU state dict, or zero when no shadow is retained."""
+        return self._cpu_state_dict_bytes
+
     def cur_vram_bytes(self) -> int:
         """Get the size (in bytes) of the weights that are currently in VRAM."""
         if self._is_in_vram:
             return self._total_bytes
         else:
             return 0
+
+    def host_bytes_needed_for_full_unload(self) -> int:
+        """Get accelerator buffers that unloading must newly materialize on the CPU."""
+        if not self._is_in_vram or not isinstance(self._model, torch.nn.Module):
+            return 0
+        if self._cpu_state_dict is None:
+            return 0
+        accounted_keys = self._cpu_state_dict
+        compute_device = self._compute_device
+        return sum(
+            buffer.nbytes
+            for module_name, module in self._model.named_modules()
+            for buffer_name, buffer in module.named_buffers(recurse=False, remove_duplicate=False)
+            for key in (f"{module_name}.{buffer_name}" if module_name else buffer_name,)
+            if key not in accounted_keys
+            and buffer.device.type == compute_device.type
+            and (compute_device.index is None or buffer.device.index == compute_device.index)
+        )
 
     def is_in_vram(self) -> bool:
         """Return true if the model is currently in VRAM."""

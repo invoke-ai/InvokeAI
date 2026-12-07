@@ -25,6 +25,9 @@ from invokeai.app.services.session_processor.session_processor_common import Can
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
 from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
 from invokeai.backend.model_manager.load.model_cache.cache_record import CacheRecord
+from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
+    HostMemoryAdmissionError,
+)
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache, OffloadLedger
 from invokeai.backend.util import devices
 from invokeai.backend.util.devices import TorchDevice
@@ -525,6 +528,42 @@ def test_a_calibration_lock_moves_every_other_unlocked_model_out_first(device: F
     assert unet._cache_record.cached_model.resident == text_encoder._cache_record.cached_model.resident == 0
     (window,) = scope.windows
     assert window.resident_fraction == 1.0 and window.fit_eligible
+
+
+def test_a_calibration_sweep_keeps_host_refused_peer_and_measures_target(
+    device: FakeDevice, model_cache: CacheOnFakeDevice
+):
+    """The real cache sweep is best effort: a host-refused peer stays resident while a valid target remains eligible."""
+    model_cache.admit("refused")
+    model_cache.admit("movable")
+    del model_cache.cache.offload_unlocked_models_from_vram
+    move_model_to_ram = model_cache.cache._move_model_to_ram
+
+    def move(record: CacheRecord, vram_bytes: int) -> int:
+        if record.key == "refused":
+            try:
+                raise HostMemoryAdmissionError("test host refusal")
+            except HostMemoryAdmissionError as cause:
+                raise torch.OutOfMemoryError("test host refusal") from cause
+        freed = move_model_to_ram(record, vram_bytes)
+        if freed:
+            device.free(freed)
+            model_cache._on_device.pop(record.key).detach()
+        return freed
+
+    model_cache.cache._move_model_to_ram = move  # type: ignore[method-assign]
+    target = model_cache.model("target", total_bytes=160 * MIB)
+
+    with _scope() as scope:
+        with target.model_on_device(working_memory=_estimate()):
+            pass
+
+    refused = model_cache.cache._cached_models["refused"].cached_model
+    movable = model_cache.cache._cached_models["movable"].cached_model
+    assert refused.cur_vram_bytes() > 0
+    assert movable.cur_vram_bytes() == 0
+    (window,) = scope.windows
+    assert window.valid and window.fit_eligible
 
 
 def test_outside_a_calibration_scope_a_lock_moves_nothing_else_out(device: FakeDevice):

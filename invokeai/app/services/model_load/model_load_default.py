@@ -459,7 +459,6 @@ class ModelLoadService(ModelLoadServiceBase):
                     require_ram_headroom(
                         ram_cache.make_room(0, host_bytes_needed=path_bytes),
                         path_bytes,
-                        name=model_path.name,
                     )
                 raw_model = loader(model_path)
             except OutOfMemoryError as e:

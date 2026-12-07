@@ -118,7 +118,7 @@ class _QwenVLEncoderTokenizerSizing:
 
         if load_bundled_qwen2_5_vl_tokenizer.cache_info().currsize:
             return 0
-        return calc_tokenizer_size_by_fs(_TOKENIZER_DIR, include_runtime_overhead=True)
+        return calc_tokenizer_size_by_fs(_TOKENIZER_DIR, include_runtime_overhead=True, include_compressed_json=True)
 
 
 def _build_qwen_image_transformer_config(sd: dict, is_edit: bool) -> dict:

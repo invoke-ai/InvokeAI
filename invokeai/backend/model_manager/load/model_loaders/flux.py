@@ -82,7 +82,12 @@ from invokeai.backend.model_manager.load.model_loaders.flux2_state_dict_utils im
     convert_flux2_vae_bfl_to_diffusers,
 )
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
-from invokeai.backend.model_manager.load.model_util import calc_tokenizer_size_by_fs
+from invokeai.backend.model_manager.load.model_util import (
+    TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+    calc_tokenizer_host_bytes_needed_by_fs,
+    calc_tokenizer_size_by_fs,
+    validate_local_t5_tokenizer_vocabulary,
+)
 from invokeai.backend.model_manager.model_on_disk import read_safetensors_header, safetensors_payload_bytes
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
@@ -478,6 +483,13 @@ class BnbQuantizedLlmInt8bCheckpointModel(ModelLoader):
             return _local_t5_tokenizer_size(model_path)
         return super().get_size_fs(config, model_path, submodel_type)
 
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
+            return _local_t5_tokenizer_host_bytes_needed(model_path / "tokenizer_2")
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+
     def _load_model(
         self,
         config: AnyModelConfig,
@@ -489,6 +501,7 @@ class BnbQuantizedLlmInt8bCheckpointModel(ModelLoader):
             raise ImportError(bnb_unavailable_message())
         match submodel_type:
             case SubModelType.Tokenizer2 | SubModelType.Tokenizer3:
+                validate_local_t5_tokenizer_vocabulary(Path(config.path) / "tokenizer_2")
                 return T5Tokenizer.from_pretrained(
                     Path(config.path) / "tokenizer_2", max_length=512, local_files_only=True
                 )
@@ -549,12 +562,31 @@ class _T5DtypeByDevice(ModelLoader):
         return ""
 
 
-def _bundled_t5_tokenizer_size() -> int:
-    return calc_tokenizer_size_by_fs(_T5_TOKENIZER_DIR)
+def _bundled_t5_tokenizer_size(*, cold_peak: bool = False) -> int:
+    from invokeai.backend.t5.t5_tokenizer import load_bundled_t5_tokenizer
+
+    if load_bundled_t5_tokenizer.cache_info().currsize:
+        return 0
+    size = calc_tokenizer_size_by_fs(_T5_TOKENIZER_DIR)
+    return size + TOKENIZER_RUNTIME_OVERHEAD_BYTES if cold_peak else size
 
 
 def _local_t5_tokenizer_size(path: Path) -> int:
     return calc_tokenizer_size_by_fs(path, "tokenizer_2")
+
+
+def _local_t5_tokenizer_host_bytes_needed(tokenizer_dir: Optional[Path]) -> int:
+    if tokenizer_dir is None or not tokenizer_dir.is_dir():
+        return 0
+    # T5Tokenizer consumes SentencePiece or a selected fast JSON. It does not consume gzip, Tekken, or the other
+    # native alternatives that may be bundled beside those files.
+    return calc_tokenizer_host_bytes_needed_by_fs(
+        tokenizer_dir,
+        runtime_overhead_bytes=TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+        vocabulary_names=("tokenizer.json", "spiece.model"),
+        allow_external_vocabulary_symlinks=True,
+        require_inspectable_files=True,
+    )
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.T5Encoder, format=ModelFormat.T5Encoder)
@@ -586,6 +618,13 @@ class T5EncoderCheckpointModel(_T5DtypeByDevice):
                 return elements * self._t5_dtype(config, submodel_type).itemsize
         return super().get_size_fs(config, model_path, submodel_type)
 
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
+            return _local_t5_tokenizer_host_bytes_needed(model_path / "tokenizer_2")
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+
     def _load_model(
         self,
         config: AnyModelConfig,
@@ -596,6 +635,7 @@ class T5EncoderCheckpointModel(_T5DtypeByDevice):
 
         match submodel_type:
             case SubModelType.Tokenizer2 | SubModelType.Tokenizer3:
+                validate_local_t5_tokenizer_vocabulary(Path(config.path) / "tokenizer_2")
                 return T5Tokenizer.from_pretrained(
                     Path(config.path) / "tokenizer_2", max_length=512, local_files_only=True
                 )
@@ -624,6 +664,14 @@ class T5EncoderSDNQLoader(ModelLoader):
             return calc_tokenizer_size_by_fs(tokenizer_dir) if tokenizer_dir is not None else 0
         return super().get_size_fs(config, model_path, submodel_type)
 
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
+            tokenizer_dir = T5Encoder_SDNQ_Config.resolve_tokenizer_dir(model_path)
+            return _local_t5_tokenizer_host_bytes_needed(tokenizer_dir)
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+
     def _load_model(
         self,
         config: AnyModelConfig,
@@ -640,6 +688,7 @@ class T5EncoderSDNQLoader(ModelLoader):
                 tokenizer_dir = T5Encoder_SDNQ_Config.resolve_tokenizer_dir(Path(config.path))
                 if tokenizer_dir is None:
                     raise ValueError(f"No tokenizer_2 folder found for SDNQ T5 encoder at {config.path}")
+                validate_local_t5_tokenizer_vocabulary(tokenizer_dir)
                 return T5Tokenizer.from_pretrained(tokenizer_dir, max_length=512, local_files_only=True)
             case SubModelType.TextEncoder2 | SubModelType.TextEncoder3:
                 return self._load_text_encoder(config)
@@ -688,8 +737,15 @@ class T5EncoderGGUFModel(_T5DtypeByDevice):
     ) -> int:
         # GGUF files use the vendored tokenizer, so size the assets that the tokenizer actually reads.
         if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
-            return _bundled_t5_tokenizer_size()
+            return _bundled_t5_tokenizer_size(cold_peak=False)
         return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
+            return _bundled_t5_tokenizer_size(cold_peak=True)
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     def _load_model(
         self,
@@ -800,8 +856,15 @@ class T5EncoderSingleFileLoader(ModelLoader):
         # The tokenizer is bundled, not read from the file: sizing it as the file would make room for the
         # whole encoder and evict models to load a few hundred kilobytes.
         if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
-            return _bundled_t5_tokenizer_size()
+            return _bundled_t5_tokenizer_size(cold_peak=False)
         return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if submodel_type in (SubModelType.Tokenizer2, SubModelType.Tokenizer3):
+            return _bundled_t5_tokenizer_size(cold_peak=True)
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     _fp8_checkpoint_submodels = frozenset({SubModelType.TextEncoder2, SubModelType.TextEncoder3})
     _encoder_fp8_storage = True
@@ -1901,6 +1964,14 @@ _is_sdnq_folder = is_sdnq_folder
 class FluxSDNQDiffusersModel(ModelLoader):
     """Class to load SDNQ-quantized Flux models in diffusers format."""
 
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if submodel_type is SubModelType.Tokenizer2:
+            tokenizer_path = resolve_submodel_path(config, submodel_type, model_path / submodel_type.value)
+            return _local_t5_tokenizer_host_bytes_needed(tokenizer_path)
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+
     def _load_model(
         self,
         config: AnyModelConfig,
@@ -1948,6 +2019,7 @@ class FluxSDNQDiffusersModel(ModelLoader):
             case SubModelType.Tokenizer:
                 return CLIPTokenizer.from_pretrained(submodel_path, local_files_only=True)
             case SubModelType.Tokenizer2:
+                validate_local_t5_tokenizer_vocabulary(submodel_path)
                 return T5Tokenizer.from_pretrained(submodel_path, max_length=512, local_files_only=True)
             case SubModelType.VAE:
                 return self._load_vae(submodel_path)

@@ -332,8 +332,11 @@ def test_partial_unload_checks_selected_host_bytes_before_transfer():
     selected_bytes = calc_tensor_size(model[0].weight) + calc_tensor_size(model[0].bias)
     moved = patch.object(cached_model, "_load_state_dict_with_device_conversion", MagicMock())
     with moved as transfer:
-        with pytest.raises(HostMemoryAdmissionError):
+        with pytest.raises(HostMemoryAdmissionError) as refusal:
             cached_model.partial_unload_from_vram(selected_bytes, host_bytes_available=selected_bytes - 1)
+        assert "Unloading 0.00MB to host memory" in str(refusal.value)
+        assert "0.00MB available" in str(refusal.value)
+        assert "bytes" not in str(refusal.value)
         transfer.assert_not_called()
         assert (
             cached_model.partial_unload_from_vram(selected_bytes, host_bytes_available=selected_bytes) == selected_bytes

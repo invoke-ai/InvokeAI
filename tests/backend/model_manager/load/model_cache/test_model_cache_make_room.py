@@ -172,6 +172,7 @@ def test_make_room_refuses_an_impossible_host_request_without_emptying_the_idle_
             # both once each drop's device pages are released, so this case ends admitted.
             for key in ("idle1", "idle2"):
                 cache._cached_models[key].cached_model.get_cpu_state_dict = lambda: {}  # type: ignore[method-assign]
+                cache._cached_models[key].cached_model.cpu_state_dict_bytes = lambda: 5 * GB  # type: ignore[method-assign]
                 cache._cached_models[key].cached_model.cur_vram_bytes = lambda: 5 * GB  # type: ignore[method-assign]
 
             def empty_keep_cache() -> EmptyCacheOutcome:

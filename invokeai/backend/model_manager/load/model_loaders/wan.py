@@ -33,7 +33,7 @@ from invokeai.backend.model_manager.configs.wan_t5_encoder import WanT5Encoder_G
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
-from invokeai.backend.model_manager.load.model_util import TOKENIZER_RUNTIME_OVERHEAD_BYTES, calc_tokenizer_size_by_fs
+from invokeai.backend.model_manager.load.model_util import calc_tokenizer_size_by_fs
 from invokeai.backend.model_manager.model_on_disk import (
     read_safetensors_header,
     safetensors_meta_state_dict,
@@ -92,7 +92,12 @@ from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.ram import require_ram_headroom
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
 
-# Parsing a 256k-token UMT5 GGUF vocabulary peaked at about 1.2 GiB RSS; leave headroom for tokenizer construction.
+# Official local UMT5 construction peaked at +429 MiB (JSON) and +395 MiB (SentencePiece); a reviewer wide-vocabulary
+# 256,384-token JSON tokenizer peaked at +811 MiB, so reserve 896 MiB plus selected file bytes.
+_WAN_T5_TOKENIZER_RUNTIME_OVERHEAD_BYTES = 896 * 2**20
+# GGUF calibration: city96/umt5-xxl-encoder-gguf@b535255bee98c2b0a59ea7c0ae2dcd0c6657b3b7,
+# umt5-xxl-encoder-Q3_K_S.gguf (SHA256 f64f8d6dc4d8a24276df69d0ccea789aae686f7417950a41e6568c30cb478a5c),
+# 256,384 tokens; metadata/tokenizer parsing peaked at +470,605,824 B (448.8 MiB), not encoder weights.
 _WAN_T5_GGUF_TOKENIZER_HOST_BYTES = 1536 * 2**20
 _WAN_T5_TOKENIZER_CONFIG_MAX_BYTES = 1 * 2**20
 
@@ -183,16 +188,20 @@ def _wan_t5_tokenizer_size_at(tokenizer_path: Path, *, cold: bool) -> int:
     if tokenizer_json_size is not None:
         size = tokenizer_json_size
         if cold:
-            size += TOKENIZER_RUNTIME_OVERHEAD_BYTES
+            size += _WAN_T5_TOKENIZER_RUNTIME_OVERHEAD_BYTES
     elif spiece_model.is_file():
         size = calc_tokenizer_size_by_fs(tokenizer_path)
         if tokenizer_json_gz.is_file():
             size -= tokenizer_json_gz.stat().st_size
         if cold:
             # SentencePiece materializes both the protobuf and a Rust Unigram graph.
-            size += TOKENIZER_RUNTIME_OVERHEAD_BYTES
+            size += _WAN_T5_TOKENIZER_RUNTIME_OVERHEAD_BYTES
     else:
-        size = calc_tokenizer_size_by_fs(tokenizer_path, include_runtime_overhead=cold)
+        size = calc_tokenizer_size_by_fs(
+            tokenizer_path,
+            include_runtime_overhead=cold,
+            runtime_overhead_bytes=_WAN_T5_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+        )
     return size
 
 

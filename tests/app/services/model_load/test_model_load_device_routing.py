@@ -148,7 +148,9 @@ def test_path_load_uses_integrated_cuda_host_admission_only(
                 service.load_model_from_path(checkpoint, loader=loader)
             assert type(exc_info.value) is torch.OutOfMemoryError
             # The refusal must name what was refused: the path-load has no model record, only the file.
-            assert f"for model '{checkpoint.name}'" in str(exc_info.value)
+            error_message = str(exc_info.value)
+            assert error_message.count(checkpoint.name) == 1
+            assert f"Loading model '{checkpoint.name}' failed:" in error_message
             assert make_room_calls == [(0, checkpoint.stat().st_size)]
             loader.assert_not_called()
             # The refusal is decided by the up-front host-admission ceiling: a load that could never

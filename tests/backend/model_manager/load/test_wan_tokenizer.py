@@ -11,6 +11,8 @@ from tokenizers.models import Unigram
 
 from invokeai.backend.wan.tokenizer import load_wan_tokenizer
 
+WAN_T5_TOKENIZER_RUNTIME_OVERHEAD_BYTES = 896 * 1024**2
+
 
 def _write_serialized_umt5_tokenizer(path: Path, with_config: bool = True) -> None:
     backend = Tokenizer(
@@ -149,7 +151,6 @@ def test_wan_diffusers_loader_uses_serialized_tokenizer_pipeline(tmp_path) -> No
 )
 def test_wan_t5_encoder_loader_sizes_the_selected_tokenizer(tmp_path: Path, layout: str, tokenizer_name: str) -> None:
     from invokeai.backend.model_manager.load.model_loaders.wan import (
-        TOKENIZER_RUNTIME_OVERHEAD_BYTES,
         WanT5EncoderLoader,
     )
     from invokeai.backend.model_manager.taxonomy import SubModelType
@@ -189,13 +190,12 @@ def test_wan_t5_encoder_loader_sizes_the_selected_tokenizer(tmp_path: Path, layo
 
     assert loader.get_size_fs(config, model_path, SubModelType.Tokenizer) == expected_size
     assert loader._get_host_bytes_needed(config, model_path, SubModelType.Tokenizer) == (
-        expected_size + TOKENIZER_RUNTIME_OVERHEAD_BYTES
+        expected_size + WAN_T5_TOKENIZER_RUNTIME_OVERHEAD_BYTES
     )
 
 
 def test_wan_diffusers_loader_sizes_only_its_tokenizer_subfolder(tmp_path: Path) -> None:
     from invokeai.backend.model_manager.load.model_loaders.wan import (
-        TOKENIZER_RUNTIME_OVERHEAD_BYTES,
         WanDiffusersModel,
     )
     from invokeai.backend.model_manager.taxonomy import SubModelType
@@ -219,7 +219,7 @@ def test_wan_diffusers_loader_sizes_only_its_tokenizer_subfolder(tmp_path: Path)
 
     assert loader.get_size_fs(config, model_path, SubModelType.Tokenizer) == expected_size
     assert loader._get_host_bytes_needed(config, model_path, SubModelType.Tokenizer) == (
-        expected_size + TOKENIZER_RUNTIME_OVERHEAD_BYTES
+        expected_size + WAN_T5_TOKENIZER_RUNTIME_OVERHEAD_BYTES
     )
 
 
@@ -229,7 +229,6 @@ def test_wan_t5_tokenizer_admission_precedes_parsing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tokenizer_name: str, fits: bool
 ) -> None:
     from invokeai.backend.model_manager.load.model_loaders.wan import (
-        TOKENIZER_RUNTIME_OVERHEAD_BYTES,
         WanT5EncoderLoader,
     )
     from invokeai.backend.model_manager.taxonomy import SubModelType
@@ -271,7 +270,7 @@ def test_wan_t5_tokenizer_admission_precedes_parsing(
     parser = MagicMock(return_value=object())
     monkeypatch.setattr(loader, "_load_model", parser)
     expected_size = tokenizer_bytes + metadata_bytes + (chat_template_bytes if metadata_bytes else 0)
-    expected_host_bytes = expected_size + TOKENIZER_RUNTIME_OVERHEAD_BYTES
+    expected_host_bytes = expected_size + WAN_T5_TOKENIZER_RUNTIME_OVERHEAD_BYTES
     assert loader.get_size_fs(config, model_path, SubModelType.Tokenizer) == expected_size
     assert loader._get_host_bytes_needed(config, model_path, SubModelType.Tokenizer) == expected_host_bytes
     host_headroom = expected_host_bytes if fits else expected_host_bytes - 1
@@ -304,7 +303,6 @@ def test_wan_t5_tokenizer_admission_uses_selected_versioned_fast_file(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fits: bool
 ) -> None:
     from invokeai.backend.model_manager.load.model_loaders.wan import (
-        TOKENIZER_RUNTIME_OVERHEAD_BYTES,
         WanT5EncoderLoader,
     )
     from invokeai.backend.model_manager.taxonomy import SubModelType
@@ -341,7 +339,7 @@ def test_wan_t5_tokenizer_admission_uses_selected_versioned_fast_file(
     parser = MagicMock(return_value=object())
     monkeypatch.setattr(loader, "_load_model", parser)
     expected_size = root_tokenizer_bytes + selected_tokenizer_bytes + len(tokenizer_config_bytes) + chat_template_bytes
-    expected_host_bytes = expected_size + TOKENIZER_RUNTIME_OVERHEAD_BYTES
+    expected_host_bytes = expected_size + WAN_T5_TOKENIZER_RUNTIME_OVERHEAD_BYTES
     assert loader.get_size_fs(config, model_path, SubModelType.Tokenizer) == expected_size
     assert loader._get_host_bytes_needed(config, model_path, SubModelType.Tokenizer) == expected_host_bytes
     host_headroom = expected_host_bytes if fits else expected_host_bytes - 1
@@ -375,7 +373,6 @@ def test_wan_t5_tokenizer_admission_uses_conservative_oversized_config_estimate(
 ) -> None:
     import invokeai.backend.model_manager.load.model_loaders.wan as wan_loaders
     from invokeai.backend.model_manager.load.model_loaders.wan import (
-        TOKENIZER_RUNTIME_OVERHEAD_BYTES,
         WanT5EncoderLoader,
     )
     from invokeai.backend.model_manager.taxonomy import SubModelType
@@ -434,7 +431,7 @@ def test_wan_t5_tokenizer_admission_uses_conservative_oversized_config_estimate(
         + chat_template_bytes
         + additional_template_bytes
     )
-    expected_host_bytes = expected_size + TOKENIZER_RUNTIME_OVERHEAD_BYTES
+    expected_host_bytes = expected_size + WAN_T5_TOKENIZER_RUNTIME_OVERHEAD_BYTES
     assert loader.get_size_fs(config, model_path, SubModelType.Tokenizer) == expected_size
     assert loader._get_host_bytes_needed(config, model_path, SubModelType.Tokenizer) == expected_host_bytes
     host_headroom = expected_host_bytes if fits else expected_host_bytes - 1

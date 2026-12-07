@@ -73,7 +73,7 @@ from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_ex
 def _qwen3_tokenizer_size(*, cold_peak: bool) -> int:
     if load_bundled_qwen3_tokenizer.cache_info().currsize:
         return 0
-    return calc_tokenizer_size_by_fs(_TOKENIZER_DIR, include_runtime_overhead=cold_peak)
+    return calc_tokenizer_size_by_fs(_TOKENIZER_DIR, include_runtime_overhead=cold_peak, include_compressed_json=True)
 
 
 def _remap_z_image_layer_paths(layer_names: Any) -> dict[str, list[str]]:

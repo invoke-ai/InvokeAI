@@ -21,6 +21,7 @@ tokenizer from ``black-forest-labs/FLUX.2-dev`` via HuggingFace.
 
 import re
 from collections.abc import Mapping
+from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -51,7 +52,8 @@ from invokeai.backend.model_manager.load.load_default import (
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_util import (
     TOKENIZER_EMBEDDED_RUNTIME_MULTIPLIER,
-    calc_tokenizer_size_by_fs,
+    TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+    calc_tokenizer_host_bytes_needed_by_fs,
 )
 from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
@@ -769,20 +771,34 @@ def _embedded_tekken_size(model_path: Path) -> int:
     return 0
 
 
-_HF_TOKENIZER_VOCABULARY_FILES = (
-    "tokenizer.json",
-    "tokenizer.model",
-    "spiece.model",
-)
+# The local HF probe ignores gzip-compressed JSON. Standalone Tekken is checked by its own earlier rung.
+_MISTRAL_HF_VOCABULARY_NAMES = ("tokenizer.json", "spiece.model", "tokenizer.model", "vocab.json", "merges.txt")
 
 
-def _has_hf_tokenizer_vocabulary(tokenizer_dir: Path) -> bool:
-    """Metadata such as ``chat_template.json`` cannot make a local HF probe succeed by itself."""
-    # shortcut: malformed vocabulary files may fall through to a larger candidate; replace with bounded
-    # metadata validation when one exists that does not instantiate the tokenizer before admission.
-    return any((tokenizer_dir / filename).is_file() for filename in _HF_TOKENIZER_VOCABULARY_FILES) or (
-        (tokenizer_dir / "vocab.json").is_file() and (tokenizer_dir / "merges.txt").is_file()
+def _mistral_local_tokenizer_bytes(model_path: Path, *, cold: bool) -> int:
+    """Size the first supported directory layout in the tokenizer loader's probe order."""
+    tokenizer_dir = model_path / "tokenizer"
+    for directory in (tokenizer_dir, model_path):
+        tekken = directory / _TEKKEN_FILENAME
+        if tekken.is_file():
+            size = tekken.stat().st_size
+            return max(size, _TEKKEN_RUNTIME_MEMORY_BYTES) if cold else size
+    hf_tokenizer_bytes = partial(
+        calc_tokenizer_host_bytes_needed_by_fs,
+        runtime_overhead_bytes=TOKENIZER_RUNTIME_OVERHEAD_BYTES if cold else 0,
+        vocabulary_names=_MISTRAL_HF_VOCABULARY_NAMES,
+        include_chat_template_json=True,
+        allow_external_vocabulary_symlinks=True,
+        require_inspectable_files=cold,
+        skip_invalid_fast_tokenizer_selection=True,
     )
+    if sibling_size := hf_tokenizer_bytes(tokenizer_dir):
+        return sibling_size
+    for checkpoint in sorted((model_path / "text_encoder").glob("*.safetensors")):
+        embedded = _embedded_tekken_size(checkpoint)
+        if embedded:
+            return embedded * TOKENIZER_EMBEDDED_RUNTIME_MULTIPLIER if cold else embedded
+    return hf_tokenizer_bytes(model_path)
 
 
 def _mistral_tokenizer_size(model_path: Path) -> int:
@@ -791,56 +807,23 @@ def _mistral_tokenizer_size(model_path: Path) -> int:
         if model_path.suffix.lower() == ".gguf":
             return _TEKKEN_RUNTIME_MEMORY_BYTES
         return _embedded_tekken_size(model_path)
-    tokenizer_dir = model_path / "tokenizer"
-    if tokenizer_dir.is_dir():
-        sibling_tekken = tokenizer_dir / _TEKKEN_FILENAME
-        if sibling_tekken.is_file():
-            return sibling_tekken.stat().st_size
-    root_tekken = model_path / _TEKKEN_FILENAME
-    if root_tekken.is_file():
-        return root_tekken.stat().st_size
-    if tokenizer_dir.is_dir() and _has_hf_tokenizer_vocabulary(tokenizer_dir):
-        tokenizer_size = calc_tokenizer_size_by_fs(tokenizer_dir)
-        if tokenizer_size:
-            return tokenizer_size
-    for checkpoint in sorted((model_path / "text_encoder").glob("*.safetensors")):
-        embedded = _embedded_tekken_size(checkpoint)
-        if embedded:
-            return embedded
-    return calc_tokenizer_size_by_fs(model_path)
+    return _mistral_local_tokenizer_bytes(model_path, cold=False)
 
 
 def _mistral_tokenizer_host_bytes_needed(model_path: Path) -> int:
     """Cold peak for the selected tokenizer: Tekken parsing is the dominant allocation."""
     if model_path.is_file():
         if model_path.suffix.lower() == ".gguf":
-            # GGUFReader parses large metadata before make_room can check host headroom.
-            return _TEKKEN_RUNTIME_MEMORY_BYTES
+            # Avoid parsing GGUF to estimate it; reserve the 8x decode peak for a 20 MiB Tekken JSON.
+            return _TEKKEN_GGUF_COLD_HOST_BYTES
         embedded_size = _embedded_tekken_size(model_path)
         if embedded_size:
             return embedded_size * TOKENIZER_EMBEDDED_RUNTIME_MULTIPLIER
         # A single-file checkpoint without Tekken falls through to the canonical HF tokenizer. It
         # still parses that tokenizer before returning, even though the checkpoint owns no vocab.
         return _TEKKEN_RUNTIME_MEMORY_BYTES
-    tokenizer_dir = model_path / "tokenizer"
-    if tokenizer_dir.is_dir() and (tokenizer_dir / _TEKKEN_FILENAME).is_file():
-        return max((tokenizer_dir / _TEKKEN_FILENAME).stat().st_size, _TEKKEN_RUNTIME_MEMORY_BYTES)
-    root_tekken = model_path / _TEKKEN_FILENAME
-    if root_tekken.is_file():
-        return max(root_tekken.stat().st_size, _TEKKEN_RUNTIME_MEMORY_BYTES)
-    if tokenizer_dir.is_dir() and _has_hf_tokenizer_vocabulary(tokenizer_dir):
-        return calc_tokenizer_size_by_fs(tokenizer_dir, include_runtime_overhead=True)
-    for checkpoint in sorted((model_path / "text_encoder").glob("*.safetensors")):
-        embedded = _embedded_tekken_size(checkpoint)
-        if embedded:
-            return embedded * TOKENIZER_EMBEDDED_RUNTIME_MULTIPLIER
-    local_tokenizer_bytes = calc_tokenizer_size_by_fs(model_path, include_runtime_overhead=True)
-    if _has_hf_tokenizer_vocabulary(model_path):
-        return local_tokenizer_bytes
-    # With no local vocabulary, the wrapper probes metadata at the root and then parses the
-    # canonical HF tokenizer. The directory scan alone can be zero (or count only metadata), so
-    # retain a cold parse allowance for that fallback.
-    return max(local_tokenizer_bytes, _TEKKEN_RUNTIME_MEMORY_BYTES)
+    # With no local vocabulary, the wrapper parses the canonical HF tokenizer.
+    return _mistral_local_tokenizer_bytes(model_path, cold=True) or _TEKKEN_RUNTIME_MEMORY_BYTES
 
 
 def _try_load_embedded_tekken(model_path: Path, logger: Any, *, flux2_template: bool) -> Optional[AnyModel]:
@@ -905,6 +888,8 @@ def _try_load_embedded_tekken(model_path: Path, logger: Any, *, flux2_template: 
 _TEKKEN_FILENAME = "tekken.json"
 # Real 14.1-18.4 MiB Tekken files peaked at 105.0-105.8 MiB while parsing; leave margin.
 _TEKKEN_RUNTIME_MEMORY_BYTES = 108 * 2**20
+# GGUF F16 Tekken decoding peaked at 8x a 15.3 MiB payload; bound the largest known JSON (~18.4 MiB) at 20 MiB.
+_TEKKEN_GGUF_COLD_HOST_BYTES = max(_TEKKEN_RUNTIME_MEMORY_BYTES, 8 * 20 * 2**20)
 
 
 def _tekken_adapter_from_file(tekken_path: Path, description: str, logger: Any) -> Optional[AnyModel]:
