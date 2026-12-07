@@ -1003,7 +1003,7 @@ loader = ModelLoadService(
 
 The `load_model()` method takes an `AnyModelConfig` returned by `ModelRecordService.get_model()` and returns the corresponding loaded model.  It loads the model into memory, gets the model ready for use, and returns a `LoadedModel` object.
 
-Local T5 tokenizer loads are refused when `tokenizer_config.json` exceeds the 1 MiB inspection limit, because the selected vocabulary can no longer be validated safely. TextLLM Tokenizer and Processor loads also refuse oversized configs when host-memory admission applies, because the selected vocabulary's host demand cannot be estimated safely.
+Local T5 tokenizer loads are refused when `tokenizer_config.json` exceeds the 1 MiB inspection limit, because the selected vocabulary can no longer be validated safely. TextLLM Tokenizer and Processor loads also refuse oversized configs when host-memory admission applies, because the selected vocabulary's host demand cannot be estimated safely. Wan host admission likewise refuses an oversized tokenizer config; disk sizing and loads without host admission retain their existing behavior.
 
 The optional second argument, `subtype` is a `SubModelType` string enum, such as "vae". It is mandatory when used with a main model, and is used to select which part of the main model to load.
 

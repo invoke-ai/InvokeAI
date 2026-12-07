@@ -282,9 +282,7 @@ def _read_tokenizer_config(
         return None, False, True
     if not isinstance(config, dict):
         return None, False, True
-    # The optional Mistral probe requires a recognizable tokenizer config before trusting direct vocab files.
-    malformed = "fast_tokenizer_files" not in config and "tokenizer_class" not in config
-    return config, False, malformed
+    return config, False, False
 
 
 def _safe_tokenizer_file(path: Path, relative: str | Path, *, allow_external_leaf_symlink: bool = False) -> Path | None:

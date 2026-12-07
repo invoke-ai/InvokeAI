@@ -182,6 +182,19 @@ def _wan_t5_tokenizer_json_size(tokenizer_path: Path) -> int | None:
 
 def _wan_t5_tokenizer_size_at(tokenizer_path: Path, *, cold: bool) -> int:
     """Size a Wan tokenizer's files and cold construction."""
+    if cold:
+        tokenizer_config_path = tokenizer_path / "tokenizer_config.json"
+        if tokenizer_config_path.is_file():
+            try:
+                with tokenizer_config_path.open("rb") as config_file:
+                    config_bytes = config_file.read(_WAN_T5_TOKENIZER_CONFIG_MAX_BYTES + 1)
+            except OSError:
+                config_bytes = None
+            if config_bytes is not None and len(config_bytes) > _WAN_T5_TOKENIZER_CONFIG_MAX_BYTES:
+                raise ValueError(
+                    "Cannot estimate Wan tokenizer host demand because tokenizer_config.json exceeds the "
+                    f"inspection limit of {_WAN_T5_TOKENIZER_CONFIG_MAX_BYTES:,} bytes"
+                )
     tokenizer_json_gz = tokenizer_path / "tokenizer.json.gz"
     spiece_model = tokenizer_path / "spiece.model"
     tokenizer_json_size = _wan_t5_tokenizer_json_size(tokenizer_path)

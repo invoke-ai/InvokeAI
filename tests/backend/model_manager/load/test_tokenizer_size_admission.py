@@ -965,6 +965,70 @@ def test_mistral_versioned_only_sibling_is_selected_before_root_fallback(tmp_pat
     assert loader._get_host_bytes_needed(SimpleNamespace(), tmp_path, SubModelType.Tokenizer) == expected + 130 * 2**20
 
 
+def test_mistral_sparse_valid_sibling_config_selects_real_t5_tokenizer(tmp_path: Path):
+    from invokeai.backend.model_manager.load.model_loaders import mistral_encoder
+    from invokeai.backend.model_manager.load.model_loaders.mistral_encoder import MistralEncoderDiffusersLoader
+    from invokeai.backend.model_manager.taxonomy import MistralVariantType
+
+    model_dir = tmp_path / "mistral"
+    tokenizer_dir = model_dir / "tokenizer"
+    tokenizer_dir.mkdir(parents=True)
+    (tokenizer_dir / "config.json").write_text('{"model_type": "t5"}')
+    for source in _T5_TOKENIZER_DIR.iterdir():
+        if source.is_file():
+            shutil.copyfile(source, tokenizer_dir / source.name)
+    tokenizer_config = tokenizer_dir / "tokenizer_config.json"
+    tokenizer_config.write_text('{"model_max_length": 512}')
+
+    tokenizer = mistral_encoder._load_tokenizer_for_model(model_dir, MagicMock(), MistralVariantType.Cow)
+    assert len(tokenizer) == 32100
+    assert Path(tokenizer.name_or_path).resolve() == tokenizer_dir.resolve()
+
+    loader = _loader(MistralEncoderDiffusersLoader)
+    expected = sum(
+        file.stat().st_size
+        for file in (
+            tokenizer_dir / "tokenizer.json",
+            tokenizer_config,
+            tokenizer_dir / "special_tokens_map.json",
+        )
+    )
+    assert loader.get_size_fs(SimpleNamespace(), model_dir, SubModelType.Tokenizer) == expected
+    assert loader._get_host_bytes_needed(SimpleNamespace(), model_dir, SubModelType.Tokenizer) == expected + 130 * 2**20
+
+
+def test_mistral_sparse_sibling_without_model_config_is_loaded_and_sized(tmp_path: Path):
+    from invokeai.backend.model_manager.load.model_loaders import mistral_encoder
+    from invokeai.backend.model_manager.load.model_loaders.mistral_encoder import MistralEncoderDiffusersLoader
+    from invokeai.backend.model_manager.taxonomy import MistralVariantType
+
+    model_dir = tmp_path / "mistral"
+    model_dir.mkdir()
+    for source in _T5_TOKENIZER_DIR.iterdir():
+        if source.is_file():
+            shutil.copyfile(source, model_dir / source.name)
+    (model_dir / "tokenizer.json").write_bytes((model_dir / "tokenizer.json").read_bytes() + b" ")
+
+    sibling = model_dir / "tokenizer"
+    sibling.mkdir()
+    for source in _T5_TOKENIZER_DIR.iterdir():
+        if source.is_file():
+            shutil.copyfile(source, sibling / source.name)
+    (sibling / "tokenizer_config.json").write_text('{"model_max_length": 512}')
+
+    tokenizer = mistral_encoder._load_tokenizer_for_model(model_dir, MagicMock(), MistralVariantType.Cow)
+    assert len(tokenizer) == 32100
+    assert Path(tokenizer.name_or_path).resolve() == sibling.resolve()
+
+    loader = _loader(MistralEncoderDiffusersLoader)
+    expected = sum(
+        file.stat().st_size
+        for file in (sibling / "tokenizer.json", sibling / "tokenizer_config.json", sibling / "special_tokens_map.json")
+    )
+    assert loader.get_size_fs(SimpleNamespace(), model_dir, SubModelType.Tokenizer) == expected
+    assert loader._get_host_bytes_needed(SimpleNamespace(), model_dir, SubModelType.Tokenizer) == expected + 130 * 2**20
+
+
 @pytest.mark.parametrize(
     "sibling_config",
     [
@@ -973,7 +1037,7 @@ def test_mistral_versioned_only_sibling_is_selected_before_root_fallback(tmp_pat
             id="malformed-fast-file",
         ),
         pytest.param('{"metadata": ' + "9" * 5000 + "}", id="oversized-integer"),
-        pytest.param('{"metadata": ' + "[" * 2000 + "0" + "]" * 2000 + "}", id="deeply-nested-json"),
+        pytest.param('{"metadata": ' + "[" * 16000 + "0" + "]" * 16000 + "}", id="deeply-nested-json"),
     ],
 )
 def test_mistral_malformed_nested_fast_file_does_not_mask_valid_root_tokenizer(
