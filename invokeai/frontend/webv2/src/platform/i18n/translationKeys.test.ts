@@ -123,6 +123,7 @@ describe('translation keys', () => {
   it('preserves accepted input syntax in localized instructions', async () => {
     const literalPatterns = new Map<string, RegExp>([
       ['models.previewDecoderHint', /\btiny_autoencoder_previews\b/g],
+      ['users.singleUserWork.returnLater', /invoke-usermod --email <your email> --return-to-single-user/g],
       ['widgets.generate.dynamicPrompts.deleteWildcardBody', /__\{\{name\}\}__/g],
       ['widgets.generate.dynamicPrompts.disabledHelp', /__wildcards__|#/g],
       ['widgets.generate.dynamicPrompts.enabledHelp', /\{a\|b\}|__wildcards__|#/g],

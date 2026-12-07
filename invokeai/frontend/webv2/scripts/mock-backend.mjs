@@ -436,13 +436,8 @@ const createState = (profile, clock) => {
   return {
     boardMembers: new Map(),
     boards: new Map(fixture.boards.map((board) => [board.board_id, clone(board)])),
-    // Dismiss the beta notice and What's New notes so journeys start on the requested page.
-    clientState: new Map([
-      [
-        'webv2:workbench-settings',
-        JSON.stringify({ betaNoticeAcknowledged: true, whatsNewSeenVersion: MOCK_APP_VERSION }),
-      ],
-    ]),
+    // Dismiss the What's New notes so journeys start on the requested page.
+    clientState: new Map([['webv2:workbench-settings', JSON.stringify({ whatsNewSeenVersion: MOCK_APP_VERSION })]]),
     externalProviders: createExternalProviderConfigs(fixture.models),
     images: new Map(fixture.images.map((image) => [image.image_name, clone(image)])),
     /** The generation metadata `GET /images/i/{name}/metadata` serves per image name; only `POST /__image-metadata` seeds entries. */
@@ -1498,6 +1493,18 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         }
         if (method === 'POST' && (path === '/api/v1/auth/media-cookie' || path === '/api/v1/auth/logout')) {
           return json(200, { success: true });
+        }
+        // The mock never had single-user mode: no work waits, and a transfer moves nothing.
+        if (path === '/api/v1/auth/single-user-work' || path === '/api/v1/auth/single-user-work/transfer') {
+          if (!isAdminCaller(faults)) {
+            return json(403, { detail: 'Admin privileges required' });
+          }
+          if (method === 'GET' && path === '/api/v1/auth/single-user-work') {
+            return json(200, {});
+          }
+          if (method === 'POST' && path === '/api/v1/auth/single-user-work/transfer') {
+            return json(200, { moved: {}, skipped: {} });
+          }
         }
       }
 

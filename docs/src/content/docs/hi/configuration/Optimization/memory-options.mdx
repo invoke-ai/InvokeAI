@@ -1,0 +1,131 @@
+---
+title: मुझे कौन-सा memory विकल्प चाहिए?
+description: Invoke के कौन-से memory विकल्प लागू होते हैं, यह देखने के लिए अपना GPU, VRAM और model format चुनें, और एक table में GGUF, int8, nvfp4, SDNQ, NF4 और FP8 की तुलना करें।
+lastUpdated: 2026-11-13
+sidebar:
+  label: मुझे कौन-सा विकल्प चाहिए?
+  order: 1
+---
+
+import MemoryOption from '@components/memory/MemoryOption.astro';
+import MemoryPicker from '@components/memory/MemoryPicker.astro';
+
+Invoke के पास आपके GPU की memory से बड़े models चलाने के कई तरीके हैं। ज़्यादातर अपने-आप होते हैं; कुछ आपके GPU और
+आपकी इस्तेमाल की जाने वाली model फ़ाइलों के लिए चालू करने लायक हैं। कौन-से लागू होते हैं, यह देखने के लिए अपना सेटअप चुनें, उन्हें पढ़ने के क्रम में। आपका OS और GPU
+का चुनाव इंस्टॉल guides के साथ साझा होता है।
+
+<MemoryPicker>
+<MemoryOption id="system-memory" title="Apple silicon और CPU: model को छोटा करें, VRAM को नहीं">
+Apple silicon और CPU पर, models पूरे के पूरे system memory में लोड होते हैं। Partial loading, VRAM सेटिंग्स, FP8 Storage
+और compute सेटिंग्स लागू नहीं होतीं। Memory बचाने वाली चीज़ model का छोटा build है, जैसे int8, GGUF, SDNQ या
+nvfp4: [format तुलना](#format-comparison) देखें।
+</MemoryOption>
+<MemoryOption id="nf4-support" title="NF4: Apple silicon, Intel GPUs और CPU पर कोई दूसरा format इस्तेमाल करें">
+NF4 models को bitsandbytes चाहिए। macOS इंस्टॉल इसे छोड़ देता है, इसलिए NF4, Apple silicon पर लोड नहीं होता; Intel GPUs और
+CPU पर, NF4 का परीक्षण नहीं हुआ है और यह सपोर्टेड नहीं है। इसकी जगह model का GGUF, int8 या SDNQ build चुनें।
+</MemoryOption>
+<MemoryOption id="sysmem-fallback" title="NVIDIA के साथ Windows: sysmem fallback बंद करें">
+Windows driver उस memory को system RAM में ले जाता है जो VRAM में नहीं आती, जिससे जनरेशन बहुत ज़्यादा धीमा हो जाता है।
+**CUDA - Sysmem Fallback Policy** को **Prefer No Sysmem Fallback** पर सेट करें: [steps](/configuration/optimization/low-vram-mode/#platform-notes)।
+</MemoryOption>
+<MemoryOption id="rocm-windows" title="AMD के साथ Windows: दूसरे programs को GPU से दूर रखें">
+Windows पर ROCm के साथ, जो allocation नहीं आता वह विफल होने की जगह धीमी shared memory में चला जाता है। Invoke इसके अनुसार
+योजना बनाता है; जनरेट करते समय games और दूसरे GPU programs बंद रखें, और अगर log shared memory के बारे में warning दे, तो
+[AMD notes](/configuration/optimization/low-vram-mode/#platform-notes) पढ़ें।
+</MemoryOption>
+<MemoryOption id="low-vram-mode" title="Low-VRAM mode पहले से चालू है">
+NVIDIA, AMD और Intel GPUs पर, Invoke आपकी VRAM के लिए बहुत बड़े model की layers को ज़रूरत पड़ने पर RAM से stream करता है।
+चालू करने को कुछ नहीं; [Low-VRAM mode](/configuration/optimization/low-vram-mode/) इसे tune करने वाली सेटिंग्स सूचीबद्ध करता है।
+NVIDIA या AMD (ROCm) GPU पर, [Async Weight Streaming](/configuration/optimization/async-weight-streaming/) stream किए गए steps को
+तेज़ बनाता है, एक जैसी इमेज के साथ।
+</MemoryOption>
+<MemoryOption id="fp8-storage" title="जो full-precision models नहीं आते, उनके लिए FP8 Storage चालू करें">
+NVIDIA, AMD और Intel GPUs पर (Apple silicon या CPU पर नहीं), full-precision model के साथ: Model Manager में एक per-model सेटिंग
+जो model की VRAM आधी कर देती है, लगभग एक जैसी इमेज के साथ। FLUX, बड़े SDXL checkpoints और ControlNet-XL जैसे बड़े
+models के लिए फ़ायदेमंद; छोटे SD1 और SD2 models के लिए नहीं।
+[FP8 Storage](/configuration/optimization/fp8-storage/)।
+</MemoryOption>
+<MemoryOption id="fp8-storage-installed" title="fp8 checkpoints के लिए FP8 Storage पहले से चालू है">
+NVIDIA, AMD और Intel GPUs पर: fp8 weights सहेजने वाला checkpoint इंस्टॉल करने पर FP8 Storage चालू हो जाता है, इसलिए वह
+दोगुने size में unpack होने की जगह fp8 size पर रहता है। इसे चालू रहने दें। (Apple silicon और CPU पर ये checkpoints
+BF16 में unpack होते हैं।) [Checkpoints that are already FP8](/configuration/optimization/fp8-storage/#checkpoints-that-are-already-fp8)।
+</MemoryOption>
+<MemoryOption id="fp8-compute" title="Speedup के लिए FP8 Compute आज़माएँ">
+fp8 checkpoint के साथ, `fp8_compute: true` उसे GPU के FP8 tensor cores पर चलाता है: NVIDIA RTX 40-series और नए, या
+ऐसा AMD GPU जो Invoke का FP8 test पास करता है (वरना यह अपने-आप सामान्य रास्ते पर लौट आता है)। इमेज बदलती हैं, और उसी seed पर सिर्फ़ तभी दोहराई जाती हैं जब
+model पूरी तरह VRAM में हो। [FP8 Compute](/configuration/optimization/fp8-compute/)।
+</MemoryOption>
+<MemoryOption id="mxfp8-off" title="MXFP8 checkpoints के लिए FP8 Storage बंद रखें">
+NVIDIA, AMD या Intel GPU पर MXFP8 checkpoint के साथ, जब उसका हर fp8 weight MXFP8 हो (उनके साथ मौजूद scaled या unscaled
+fp8 layers default को चालू रखती हैं): इंस्टॉल करने पर FP8 Storage बंद रहता है, क्योंकि MXFP8 के लिए यह
+weights को उनके scales के बिना फिर से encode करता है और quality घटाता है। अगर किसी पुराने इंस्टॉल ने इसे चालू छोड़ा है, तो Model Manager में
+**Default Settings** के तहत इसे बंद करें। [By file format](/configuration/optimization/fp8-storage/#by-file-format)।
+</MemoryOption>
+<MemoryOption id="int8-compute" title="Speedup के लिए int8 Compute चालू करें">
+NVIDIA RTX 30-series या नए GPU पर int8 build के साथ, `int8_compute: true` उसे int8 tensor cores पर चलाता है: पूरी तरह VRAM में होने पर
+दोगुनी तक तेज़, RAM से stream होने पर लगभग चार गुना। इमेज थोड़ी बदलती हैं लेकिन दोहराई जा सकती हैं।
+[int8 Compute](/configuration/optimization/int8-compute/)।
+</MemoryOption>
+<MemoryOption id="int8-unpacked" title="int8 builds: इस GPU पर छोटे, तेज़ नहीं">
+int8 builds हर device पर memory में int8 रहते हैं, इसलिए वे full precision की लगभग आधी memory लेते हैं।
+[int8 Compute](/configuration/optimization/int8-compute/) के speedup के लिए Triton के साथ NVIDIA RTX 30-series या नया GPU चाहिए;
+पुराने NVIDIA GPUs, AMD, Intel, Apple silicon, CPU और ARM64 पर Windows पर, हर layer चलने से पहले unpack होती है,
+full precision की 0.75–0.97× speed पर। चालू करने को कुछ नहीं।
+</MemoryOption>
+<MemoryOption id="already-quantized" title="आपका model पहले से quantized है">
+हर device पर GGUF, SDNQ और nvfp4 फ़ाइलें, और NVIDIA और AMD GPUs पर NF4, memory में packed रहती हैं और layer दर layer
+unpack होती हैं, इसलिए अलग से चालू करने को कुछ नहीं: FP8 Storage उन पर लागू नहीं होता। GPU पर, अगर वे नहीं आते, तो Low-VRAM mode
+फिर भी उन्हें stream करता है।
+</MemoryOption>
+<MemoryOption id="quantized-build" title="Model के छोटे build पर विचार करें">
+12GB या उससे कम वाले GPU पर full-precision model के साथ, या Apple silicon या CPU पर: FLUX-श्रेणी के model को उससे कहीं
+ज़्यादा memory चाहिए। int8, GGUF, SDNQ या nvfp4 build को उसका आधा से
+लगभग एक-चौथाई चाहिए, quality में थोड़ी कमी के साथ; हर family का पेज उन builds की सूची देता है जिन्हें Invoke लोड करता है। उनकी तुलना
+[format तुलना](#format-comparison) में करें।
+</MemoryOption>
+<MemoryOption id="tiled-decode" title="बड़ी इमेज: tiled decoding">
+16GB या उससे कम वाले GPU पर, Invoke FLUX, MOSS-Image, Z-Image, Qwen-Image, Krea-2, Anima और Wan decodes को
+अपने-आप tile करता है जब वे नहीं आते। SD 1.5 और SDXL decodes कभी अपने-आप tile नहीं होते: बड़ी SD 1.5 या SDXL इमेज के लिए,
+`force_tiled_decode: true` सेट करें, या node में **Tiled** चालू करें।
+[Tiled VAE decode and encode](/configuration/optimization/low-vram-mode/#tiled-vae-decode-and-encode)।
+</MemoryOption>
+<MemoryOption id="fits-in-vram" title="भरपूर VRAM: models लोड रखें">
+24GB या ज़्यादा के साथ: अगर आप ऐसे architectures के बीच बारी-बारी से काम करते हैं जो एक साथ VRAM में आ जाते हैं, तो `offload_on_architecture_switch: false` हर switch पर कुछ
+सेकंड बचाता है। अगर आपका इस्तेमाल किया जाने वाला हर model आ जाता है, तो `enable_partial_loading: false` उन्हें पूरा लोड करता है।
+[सेटिंग्स](/configuration/optimization/low-vram-mode/#settings)।
+</MemoryOption>
+<MemoryOption id="still-oom" title="अब भी memory खत्म हो रही है?">
+GPU पर, `device_working_mem_gb` को 4 तक बढ़ाएँ, या अगर सिर्फ़ बार-बार के जनरेशन विफल होते हैं, तो `clear_vram_after_session: true` सेट करें।
+[लक्षण के अनुसार समस्या निवारण](/configuration/optimization/low-vram-mode/#troubleshooting)।
+</MemoryOption>
+<MemoryOption id="page-file" title="Windows: पेज फ़ाइल को system-managed रखें">
+Invoke को बहुत ज़्यादा virtual memory चाहिए। अगर Invoke error `3221225477` के साथ बंद होता है, तो पेज फ़ाइल खत्म हो गई:
+[Windows page file](/configuration/optimization/low-vram-mode/#windows-page-file)।
+</MemoryOption>
+</MemoryPicker>
+
+## Format तुलना
+
+एक ही model अक्सर कई formats में आता है। प्रति weight जितने कम bits, उसके weights उतनी कम memory लेते हैं, VRAM में और
+RAM में।
+
+| Format | प्रति weight bits | Memory में | LoRAs | Speed | कहाँ चलता है | उसी seed पर वही इमेज |
+| --- | --- | --- | --- | --- | --- | --- |
+| Full precision (FP16, BF16) | 16 | पूरा size | हाँ | Baseline | हर device | हाँ |
+| [FP8 Storage](/configuration/optimization/fp8-storage/), full-precision model पर | GPU पर 8 | लगभग आधा | हाँ | उतनी ही या थोड़ी धीमी | NVIDIA, AMD और Intel GPUs | हाँ |
+| fp8, scaled fp8 | 8 | लगभग आधा, FP8 Storage के साथ (इंस्टॉल के बाद चालू) | हाँ | Per layer unpack; RTX 40 और नए पर [FP8 Compute](/configuration/optimization/fp8-compute/) के साथ तेज़ | हर device; CPU और Apple silicon पर BF16 में unpack | हाँ; FP8 Compute के साथ सिर्फ़ पूरी तरह VRAM में होने पर |
+| MXFP8 | 8.25 | पूरा size: लोड पर unpack | हाँ | Baseline | हर device | हाँ |
+| int8 (`int8_convrot`) | 8 | लगभग आधा | हाँ | 0.75–0.97×; RTX 30 और नए पर [int8 Compute](/configuration/optimization/int8-compute/) के साथ 1.3–2× | हर device | हाँ |
+| nvfp4 | 4.5 | लगभग 28% | हाँ | Per layer unpack; कोई FP4 गणना नहीं | हर device | हाँ |
+| GGUF | 4.5 (Q4_K) से 8.5 (Q8_0) | लगभग 28–53% | हाँ | Per layer unpack | हर device | हाँ |
+| [SDNQ](/configuration/optimization/sdnq-quantization/) | 4–5, साथ में SVD correction | लगभग एक-तिहाई | हाँ | Per layer unpack | हर device | हाँ |
+| NF4 (bitsandbytes) | 4, साथ में block scales | लगभग 28% | हाँ, DoRA को छोड़कर | Per layer unpack | NVIDIA और AMD GPUs; macOS नहीं; Intel GPUs और CPU पर परीक्षण नहीं हुआ | हाँ |
+
+- **उसी seed पर वही इमेज** का मतलब है कि कोई format अपनी ही इमेज को दोबारा बनाता है। हर quantized format उसी seed पर full precision से थोड़ी अलग
+  इमेज देता है।
+- **कौन-से models किस format में आते हैं**, यह [Model Format Support](/users-guide/models/model-format-support/) में सूचीबद्ध है।
+  Sizes, starter models और मापी गई speeds हर model family के पेज पर हैं।
+- **LoRAs** quantized layers में merge होने की जगह उनके साथ-साथ चलते हैं, इसलिए LoRA हर format पर काम करता है; DoRA
+  patches वहाँ काम करते हैं जहाँ weight dequantize किया जा सकता है (GGUF, SDNQ, int8, nvfp4, fp8) और bitsandbytes NF4 और
+  LLM.int8 पर विफल होते हैं। Quantized transformer पर DoRA layers हर step पर अपना weight फिर से dequantize करती हैं, इसलिए वे सादी LoRA layers से धीमी होती हैं: 400-layer DoRA LoRA के साथ, Anima-2.9B int8, 30 steps में 1024² को लगभग 30 s में denoise करता है, जबकि उसी LoRA को सादे LoRA के रूप में इस्तेमाल करने पर 18 s।
+- GPU पर, हर format Low-VRAM mode के साथ काम करता है, जो VRAM में न आने वाली हर चीज़ को RAM से stream करता है।
