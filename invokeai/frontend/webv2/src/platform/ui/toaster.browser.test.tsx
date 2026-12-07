@@ -1,5 +1,5 @@
 import { ChakraProvider } from '@chakra-ui/react';
-import { AppToaster, createActionToast, toaster } from '@platform/ui/toaster';
+import { AppToaster, configureConfirmationToasts, createActionToast, toaster } from '@platform/ui/toaster';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
 import { act } from 'react';
@@ -41,6 +41,7 @@ const toastNamed = (title: string): HTMLElement | null =>
 const isGone = (title: string) => toastNamed(title)?.getAttribute('data-state') !== 'open';
 
 afterEach(async () => {
+  configureConfirmationToasts(() => true);
   await act(() => toaster.remove());
   await act(() => root?.unmount());
   host?.remove();
@@ -189,5 +190,20 @@ describe('AppToaster', () => {
 
     expect(onUndo).toHaveBeenCalledOnce();
     editor.remove();
+  });
+
+  it('closes a loading toast that settles as a muted confirmation', async () => {
+    await renderToaster();
+    configureConfirmationToasts(() => false);
+    let id = '';
+    await act(() => {
+      id = toaster.create({ duration: Number.POSITIVE_INFINITY, title: 'Importing', type: 'loading' });
+    });
+    await expect.poll(() => toastNamed('Importing')?.getAttribute('data-state')).toBe('open');
+
+    await act(() => toaster.update(id, { duration: undefined, title: 'Imported', type: 'success' }));
+
+    await expect.poll(() => isGone('Importing')).toBe(true);
+    expect(toastNamed('Imported')).toBeNull();
   });
 });
