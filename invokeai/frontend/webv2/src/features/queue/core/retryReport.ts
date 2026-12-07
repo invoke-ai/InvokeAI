@@ -50,7 +50,7 @@ export const describeQueueRetry = ({
       : 'widgets.queue.retryQueuedDescription';
 
   return {
-    kind: 'success',
+    kind: isPartial ? 'info' : 'success',
     messageKey,
     rerunItemId,
     titleKey: 'widgets.queue.retryQueued',
