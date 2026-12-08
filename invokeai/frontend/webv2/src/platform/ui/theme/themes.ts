@@ -1,4 +1,4 @@
-export type WorkbenchThemeId = 'classic' | 'light' | 'osakaJade' | 'mono' | 'ultradark' | 'catppuccinMocha';
+export type WorkbenchThemeId = 'classic' | 'light' | 'osakaJade' | 'mono' | 'ultradark' | 'catppuccinMocha' | 'turksalAi';
 
 /** Keep the ramp absolute: 50 lightest, 950 darkest, matching Chakra gray. */
 export type NeutralStep = 50 | 100 | 200 | 300 | 400 | 500 | 600 | 700 | 800 | 900 | 950;
@@ -104,6 +104,37 @@ const osakaJade: ThemeColors = {
   fill: 'oklch(28.5% 0.032 182)',
   grid: 'oklch(34.5% 0.035 182)',
   control: 'oklch(25.5% 0.026 183)',
+};
+
+const turksalAi: ThemeColors = {
+  neutral: {
+    50: 'oklch(95% 0.008 165)',
+    100: 'oklch(88% 0.012 165)',
+    200: 'oklch(78% 0.015 165)',
+    300: 'oklch(65% 0.018 165)',
+    400: 'oklch(48% 0.018 165)',
+    500: 'oklch(32% 0.015 165)',
+    600: 'oklch(23% 0.014 165)',
+    700: 'oklch(17% 0.012 165)',
+    800: 'oklch(12% 0.01 165)',
+    900: 'oklch(8% 0.008 165)',
+    950: 'oklch(5% 0.005 165)',
+  },
+  brand: {
+    solid: 'oklch(62% 0.16 160)',
+    contrast: 'oklch(98% 0.005 165)',
+  },
+  accent: {
+    solid: 'oklch(76% 0.13 185)',
+    contrast: 'oklch(8% 0.008 165)',
+  },
+  danger: 'oklch(69% 0.17 25)',
+  success: 'oklch(78% 0.15 155)',
+  warning: 'oklch(80% 0.13 80)',
+  inset: 'oklch(5% 0.005 165)',
+  fill: 'oklch(19% 0.018 165)',
+  grid: 'oklch(25% 0.02 165)',
+  control: 'oklch(15% 0.015 165)',
 };
 
 const mono: ThemeColors = {
@@ -225,6 +256,15 @@ export const THEMES: ThemeDefinition[] = [
     colors: osakaJade,
     interactionTint: 55,
   },
+ {
+  id: 'turksalAi',
+  label: 'Turksal Aİ',
+  description: 'Emerald green and turquoise accents on deep black surfaces.',
+  colorScheme: 'dark',
+  colors: turksalAi,
+  interactionTint: 55,
+},
+  
   {
     id: 'catppuccinMocha',
     label: 'Catppuccin Mocha',
