@@ -1,0 +1,127 @@
+---
+title: int8 Compute
+description: Führen Sie int8-Builds von ComfyUI auf den int8-Tensor-Cores von NVIDIA-GPUs ab der RTX-30-Serie aus, bis zu doppelt so schnell.
+lastUpdated: 2026-10-26
+sidebar:
+  order: 6
+---
+
+import BenchmarkChart from '@components/memory/BenchmarkChart.astro';
+import BenchmarkRow from '@components/memory/BenchmarkRow.astro';
+
+Die **int8**-Builds von ComfyUI (`int8_tensorwise`, siehe [Unterstützung von Modellformaten](/users-guide/models/model-format-support/))
+speichern jede große Schicht als 8-Bit-Ganzzahlen. Standardmäßig behält InvokeAI diese Gewichte in int8 und entpackt jede Schicht direkt vor ihrer Ausführung nach
+BF16 oder FP16: Sie erhalten die Speicherersparnis, aber jede Schicht läuft mit dem 0,75- bis 0,97-Fachen der Geschwindigkeit einer
+Schicht in voller Präzision.
+
+`int8_compute` ist eine globale Einstellung, die auch die **Berechnungen** in int8 ausführt, auf den int8-Tensor-Cores der GPU, für int8-Builds,
+die **mit convrot quantisiert** sind: Die `comfy_quant`-Markierung jeder Schicht lautet `"convrot": true`, wie bei den veröffentlichten Builds. Jede
+Schicht rotiert und quantisiert dann ihre Eingabe pro Token nach int8 und multipliziert int8 mit int8.
+
+<BenchmarkChart title="Denoising-Zeit auf einer RTX 4090, BF16, int8-convrot-Builds vollständig im VRAM" setting="int8_compute">
+  <BenchmarkRow label="Z-Image Turbo, 8 Schritte, 1024²" before={5.04} after={2.93} />
+  <BenchmarkRow label="Z-Image Turbo, 8 Schritte, 1536²" before={12.78} after={8.95} />
+  <BenchmarkRow label="Z-Image Turbo, 8 Schritte, 2048²" before={26.62} after={20.71} />
+  <BenchmarkRow label="FLUX.1 dev, 20 Schritte, 1024²" before={15.25} after={7.85} />
+  <BenchmarkRow label="FLUX.1 dev, 20 Schritte, 1536²" before={36.2} after={23.88} />
+  <BenchmarkRow label="Krea-2 Turbo, 8 Schritte, 1024²" before={9.22} after={4.51} />
+  <BenchmarkRow label="Krea-2 Turbo, 8 Schritte, 1536²" before={21.64} after={12.32} />
+  <BenchmarkRow label="FLUX.3 Klein, 16 Schritte, 1024²" before={7.01} after={4.07} />
+</BenchmarkChart>
+
+Der Gewinn schrumpft bei höheren Auflösungen, weil die Attention, die `int8_compute` nicht berührt, einen größeren Anteil
+jedes Schritts ausmacht.
+
+**Teilweise geladene Modelle profitieren am meisten.** Eine Schicht, die sich noch im System-RAM befindet, wird für jeden Schritt als int8 auf die GPU kopiert, mit halb so vielen
+Bytes wie das entpackte Gewicht, und genau wie eine residente Schicht berechnet. Wenn der gesamte Transformer gestreamt wurde
+(`max_cache_vram_gb: 3`, 0 % im VRAM), war das Bild bitidentisch mit dem vollständig residenten:
+
+<BenchmarkChart title="Denoising-Zeit auf einer RTX 4090, BF16, Transformer aus dem RAM gestreamt" setting="int8_compute">
+  <BenchmarkRow label="Z-Image Turbo, 8 Schritte, 1024²" before={34.43} after={9.04} />
+</BenchmarkChart>
+
+Andere int8-Familien verwenden dieselben Schichten, wurden aber nicht gemessen. Ein convrot-int8-Text-Encoder
+(`qwen_3_8b_int8_convrot` mit FLUX.2 Klein 9B) funktioniert damit ebenfalls; seine Geschwindigkeit wurde nicht gemessen.
+
+Die Einstellung muss **ausdrücklich aktiviert** werden, weil die Quantisierung der Eingaben die Zahlen verändert: Mit `int8_compute` erstellte Bilder sind beim selben Seed nicht
+pixelidentisch mit denen des Standardpfads. In den obigen Messungen mit Z-Image, FLUX.1 und Krea-2 waren sie
+visuell gleichwertig (PSNR 30–46dB gegenüber dem Standardpfad). FLUX.3 Klein wurde stattdessen mit bf16 verglichen: ein mittlerer PSNR von
+34.5dB mit `int8_compute` und 33.2dB ohne. Jeder Pfad ist von Lauf zu Lauf bitidentisch, und wie viel des Modells
+im VRAM liegt, ändert das Bild nicht.
+
+## Voraussetzungen
+
+- **Eine NVIDIA-GPU mit Compute Capability 8.0 oder neuer**: RTX-30-Serie, RTX-40-Serie, RTX-50-Serie, A100,
+  H100. Gemessen auf einer RTX 4090.
+- **Triton.** Die NVIDIA-Installation von InvokeAI unter Windows x64 und Linux enthält es (unter Windows das Paket `triton-windows`).
+  Eine [manuelle Installation](/start-here/manual/) unter Windows ohne das Extra `cuda` enthält es nicht: Installieren Sie die
+  zum PyTorch von InvokeAI passende Version von `triton-windows`, wie unter
+  [SageAttention](/configuration/optimization/sage-attention/#windows) beschrieben.
+- **Ein mit convrot quantisierter int8-Build**, wie es jeder veröffentlichte Build ist.
+
+Alles andere fällt automatisch auf den Standardpfad zurück: AMD (ROCm), Apple Silicon (MPS), Intel (XPU), die CPU,
+ältere NVIDIA-GPUs und Windows auf ARM64, dessen Installation kein Triton enthält.
+
+## Einschalten
+
+Legen Sie die Einstellung in Ihrer [`invokeai.yaml`](/configuration/invokeai-yaml/) fest und starten Sie InvokeAI neu:
+
+```yaml
+int8_compute: true
+```
+
+Die erste Generierung, die sie verwendet, protokolliert einmal pro GPU:
+
+```
+int8 compute: rotated int8_tensorwise layers on cuda:0 run on the int8 tensor cores.
+```
+
+Wenn ein Gerät sie nicht verwenden kann, nennt das Log einmal den Grund (zum Beispiel, dass Triton fehlt:
+`int8_compute is enabled, but not used on <device>: <reason>. int8 layers there dequantize.`), und dieses Gerät bleibt beim
+Standardpfad. Wenn ein Modell mit Schichten geladen wird, die die Einstellung nicht abdeckt, zählt das Log sie, zum Beispiel
+`int8_compute: 2 of 264 int8 layer(s) keep dequantizing per forward (2 marked full_precision_matrix_mult, 0 not rotated in groups of 256).`
+
+:::note[Das erste Bild pausiert]
+Die Kernel werden einmal pro Schichtform und Token-Anzahl-Bereich abgestimmt. Das erste Bild nach dem Einschalten dauert etwa
+**35 Sekunden** länger; eine spätere Größe, die in einen neuen Token-Anzahl-Bereich fällt, kostet etwa 1–5 Sekunden zusätzlich. Triton speichert die
+Ergebnisse auf der Festplatte zwischen (`~/.triton/cache` oder `TRITON_CACHE_DIR`), sodass die Abstimmung nach einem Neustart aus dem Cache kommt und andere
+Größen im selben Bereich sie nicht erneut bezahlen.
+:::
+
+## Was auf dem Standardpfad bleibt
+
+`int8_compute` ändert nur, wie rotierte int8-Schichten multiplizieren. Diese entpacken ihre Gewichte weiterhin:
+
+| Schicht | Grund |
+| --- | --- |
+| Ohne convrot quantisiert | Ohne die Rotation bestimmt ein einzelner Ausreißerkanal den Skalierungsfaktor für ein ganzes Token, wo die Quantisierung pro Token am meisten verliert. Kein solcher Build wurde gemessen. |
+| Vom Checkpoint als volle Präzision markiert (`full_precision_matrix_mult`) | Der Autor des Modells hat sie als empfindlich gekennzeichnet. |
+| In anderen Gruppen als 256 rotiert | Die Kernel sind für 256 gebaut, was jeder veröffentlichte Build verwendet. |
+| Läuft in FP32 | Die Kernel laufen nur in BF16 und FP16. |
+
+LoRAs funktionieren wie gewohnt: Sie werden neben der int8-Schicht in der Rechenpräzision angewendet, nie quantisiert, und ändern nicht,
+welchen Pfad die Schicht nimmt. DoRA-Patches funktionieren ebenfalls, mit oder ohne `int8_compute`: Sie erhalten das dequantisierte Gewicht. DoRA-Schichten auf einem quantisierten Transformer dequantisieren ihr Gewicht bei jedem Schritt erneut, daher sind sie langsamer als einfache LoRA-Schichten: Mit einer DoRA-LoRA mit 400 Schichten führt Anima-2.9B int8 das Denoising für 1024² in 30 Schritten in etwa 30 s aus, gegenüber 18 s mit derselben LoRA als einfache LoRA.
+
+<details>
+<summary>Speicher</summary>
+
+Einmal abgestimmt, benötigen die Kernel nie mehr VRAM, als der Standardpfad bereits für das Entpacken einer Schicht reserviert:
+Sie quantisieren die Eingabe in Abschnitten von höchstens der doppelten Ausgabebreite der Schicht und kopieren eine Schicht, die sich noch im System-RAM befindet, als int8 auf die
+GPU, mit der halben Größe des entpackten Gewichts. Der erste Aufruf für jede Schichtform und jeden Token-Anzahl-Bereich kann
+kurzzeitig etwas mehr benötigen: Die Abstimmung verwendet einen Puffer in der Größe des L2-Caches der GPU (72MB auf einer RTX 4090), und die anschließende Prüfung
+gegen den Standardpfad behält 256 Zeilen der Ausgabe der Schicht aus jedem Pfad.
+
+</details>
+
+<details>
+<summary>Wenn etwas schiefgeht</summary>
+
+InvokeAI prüft das erste Ergebnis für jede Schichtform und jeden Token-Anzahl-Bereich gegen den Standardpfad. Wenn es nicht
+übereinstimmt oder ein Kernel fehlschlägt, zeigt das Log eine Warnung, und diese GPU verwendet bis zum Neustart den Standardpfad. In der Regel
+läuft die Generierung weiter; ein Fehler, der die GPU unbrauchbar macht (etwa ein unzulässiger Speicherzugriff), lässt sie fehlschlagen, und auch der Standardpfad
+kann sich davon nicht erholen.
+
+Speichermangel wird nicht abgefangen: Sobald die Kernel abgestimmt sind, würde auch der Standardpfad nicht passen. Wenn ein
+Speichermangel-Fehler nur beim ersten Bild in einer neuen Größe auftritt, setzen Sie `int8_compute: false`, um die Abstimmung als Ursache auszuschließen.
+
+</details>

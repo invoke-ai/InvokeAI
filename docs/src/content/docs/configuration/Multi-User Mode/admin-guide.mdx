@@ -32,7 +32,7 @@ Multi-user mode is on by default. See [Upgrading from single-user mode](#upgradi
 
 <Steps>
 
-1. **Keep setup private.** Stop InvokeAI. On an existing install, [back up the installation](#backups). Disable any reverse proxy, tunnel or port forward that gives others access to InvokeAI. Configure [local-only access](#verify-local-only-access) for your installation. Anyone who can reach the setup page can create the first administrator.
+1. **Keep setup private.** Stop InvokeAI. On an existing install, [back up the installation](#backups). Disable any reverse proxy, tunnel or port forward that gives others access to InvokeAI. Configure [local-only access](#verify-local-only-access) for your installation. Anyone who can reach the setup page can create the first administrator, and that account also receives the [work made in single-user mode](#earlier-work-from-single-user-mode).
 
 2. **Start in multi-user mode.** Set `multiuser: true` in `invokeai.yaml` or use the default. Remove any `INVOKEAI_MULTIUSER=false` environment override. To require strong passwords, set `strict_password_checking: true`. Start InvokeAI, verify the listener as described below, then open `http://localhost:9090` on the server. On a remote server, use a private SSH tunnel to its loopback address.
 
@@ -41,7 +41,7 @@ Multi-user mode is on by default. See [Upgrading from single-user mode](#upgradi
    - **Display name** (optional): shown to other users instead of the email.
    - **Password** and **Confirm password**.
 
-   Select **Create administrator account**, then sign in. If an administrator already exists, sign in with that account. If the installation has projects, wildcards, private prompt templates or private uploaded fonts from single-user mode, a **Your earlier work is kept** notice above the button links to [If you have already upgraded](#if-you-have-already-upgraded).
+   Select **Create administrator account**, then sign in. If an administrator already exists, sign in with that account. If the installation has work from single-user mode, a **Your earlier work comes with you** notice above the button says that the account you create receives it. See [Earlier work from single-user mode](#earlier-work-from-single-user-mode).
 
 4. **Add the other users** from the Launchpad's **Users** page or with `invoke-useradd`. See [Manage users](#manage-users).
 
@@ -64,7 +64,7 @@ InvokeAI cannot recover a password. If you lose the last administrator's passwor
 
 ### Single-user mode
 
-Before disabling sign-in, disconnect external routes and [verify local-only access](#verify-local-only-access) with sign-in still enabled. Every visitor in single-user mode has full administrator control. Set `multiuser: false` in `invokeai.yaml` or set `INVOKEAI_MULTIUSER=false` in the container environment. Restart with the same network configuration. Browsers that had InvokeAI open may need a hard refresh.
+Before disabling sign-in, disconnect external routes and [verify local-only access](#verify-local-only-access) with sign-in still enabled. Every visitor in single-user mode has full administrator control. Single-user mode lists only the work of the internal `system` account, so first return each account's work you want there with `invoke-usermod --email <your email> --return-to-single-user` (see [Return work to single-user mode](#return-work-to-single-user-mode)). Then set `multiuser: false` in `invokeai.yaml` or set `INVOKEAI_MULTIUSER=false` in the container environment. Restart with the same network configuration. Browsers that had InvokeAI open may need a hard refresh.
 
 :::caution[Single-user mode is deprecated]
 Single-user mode will be removed in a future release.
@@ -72,87 +72,55 @@ Single-user mode will be removed in a future release.
 
 ### Upgrading from single-user mode
 
-Already upgraded, for example because **Set up Invoke** shows **Your earlier work is kept**? See [If you have already upgraded](#if-you-have-already-upgraded).
+Earlier versions ran in single-user mode by default. Upgrading with no `multiuser` setting now enables sign-in, even on localhost. The administrator you create on **Set up Invoke** receives the [work made in single-user mode](#earlier-work-from-single-user-mode). To go back to single-user mode later, [return it](#return-work-to-single-user-mode) first. If you want to keep working without accounts, check that the effective setting is explicitly `multiuser: false` and keep the server [local only](#single-user-mode). Earlier versions dropped `multiuser: false` from `invokeai.yaml` when they rewrote it, so check the file even if you set it before. The current version keeps the line.
 
-Earlier versions ran in single-user mode by default. Upgrading with no `multiuser` setting now enables sign-in, even on localhost. New accounts, including the first administrator, have their own projects, wildcards, private prompt templates and private fonts. If you want to keep working without accounts, check that the effective setting is explicitly `multiuser: false` and keep the server [local only](#single-user-mode). Earlier versions dropped `multiuser: false` from `invokeai.yaml` when they rewrote it, so check the file even if you set it before. The current version keeps the line.
-
-1. **Before switching, finish queued work.** Stop submitting jobs and let pending and running jobs finish in single-user mode. In particular, **Prompts from File** checks the submitting account when the node runs. Old jobs belong to `system`, which has no administrator role in multi-user mode, so that node fails after the switch.
-2. **Export the work you want to carry across.** While still in single-user mode, use the export instructions in the table below.
-3. **Set up accounts privately.** Follow [Set up multi-user mode](#set-up-multi-user-mode) to back up, restart and create the administrator before allowing network access. Hard-refresh any browser tabs left open across the switch. Update API clients to [sign in and send a token](/configuration/multi-user-mode/api-guide/).
-4. **Import as the intended owner.** Sign in to the destination account and follow the import instructions below.
-
-| Data | Before switching, in single-user mode | After switching, in the destination account |
-| --- | --- | --- |
-| [Workbench projects](/users-guide/projects/introduction/#exporting-and-importing) | In **Launchpad → Projects**, choose **Export** from each project's menu. Save the `.invk` file and check for missing-media warnings. | Select the file in **Launchpad → Projects → Import…**. Review warnings and check the project's boards, media and references. |
-| Private fonts | **Include font files** is off by default. Select it during project export if you can redistribute the fonts used by that project's text layers. Keep original files for fonts you leave out, including fonts unused by any exported project. | Importing the `.invk` installs embedded fonts privately. For other fonts, upload the original files to **My fonts** with **Launchpad → Fonts → Add Fonts**. Check text layers that use them. |
-| [Wildcards](/users-guide/image-generation/prompting-guide/#importing-and-exporting-wildcards) | In the prompt panel, select **Dynamic → Wildcards → Export** and save the whole collection as YAML or JSON. | Choose **Dynamic → Wildcards → Import → From files…**. |
-| [Private prompt templates](/users-guide/image-generation/prompting-guide/#importing-and-exporting-templates) | In the prompt toolbar, choose **Templates → Export**. The CSV contains every user-created template's name, positive prompt and negative prompt. It omits thumbnails, so keep the preview images separately. | An administrator can use **Templates → Import** to create copies owned by that administrator. For an ordinary user, recreate the desired rows with **Templates → New template** while signed in as that user. Add the preview image in each template's editor. |
-
-Each project import creates a new project ID and copies the archived boards and their media. Missing media can leave broken references. The archive includes the project's workflows and referenced media. It leaves out Library workflows, unrelated Library boards, models, queue history, temporary intermediates and account preferences. Older canvas-only `.invk` files require the legacy frontend.
-
-Workbench limits each archive to 2 GiB both packed and unpacked, 20,000 entries and 1,000 boards. If a project exceeds a limit, [back up the original installation](#backups). You can still open the original project in a local-only single-user session using the [steps below](#if-you-have-already-upgraded).
+1. **Before switching, finish queued work.** Stop submitting jobs and let pending and running jobs finish in single-user mode. After the switch, the queue keeps running jobs even before an administrator exists, and they run as `system`. **Prompts from File** checks the submitting account when the node runs, and `system` has no administrator role in multi-user mode, so that node fails in such a job. Jobs that have not started when the administrator is created move to the administrator and run as that account. If a job is still running when you create the administrator, nothing moves: the account is created, the work stays with `system`, and the **Users** page offers it once the job finishes.
+2. **Set up accounts privately.** Follow [Set up multi-user mode](#set-up-multi-user-mode) to back up, restart and create the administrator before allowing network access. Hard-refresh any browser tabs left open across the switch. Update API clients to [sign in and send a token](/configuration/multi-user-mode/api-guide/).
+3. **Give other users copies if needed.** Projects, wildcards and private prompt templates belong to one account. To give another user a copy, sign in as the administrator, [export the project](/users-guide/projects/introduction/#exporting-and-importing), [the wildcards](/users-guide/image-generation/prompting-guide/#importing-and-exporting-wildcards) or [the templates](/users-guide/image-generation/prompting-guide/#importing-and-exporting-templates), and import them while signed in as that user.
 
 ### If you have already upgraded
 
-Invoke now asks for an account. The Workbench projects, wildcards, private prompt templates and private uploaded fonts you made before that are still on your computer, but accounts do not show them. Shared prompt templates and shared fonts stay visible. Your boards, images and videos are kept too, and administrators can see them.
+On an installation that already has an administrator, the work made in single-user mode stays with the internal `system` account. This happens when the administrator was created before this release, with `invoke-useradd --admin`, or while a job of `system`'s was running: your projects, wildcards, private prompt templates and private fonts are missing, and boards appear under another user. Nothing was deleted. Sign in as an administrator and open **Launchpad → Users**. Above the account list, a banner says that earlier work is waiting. Select **Transfer to me**, check the list of what will move, and confirm. The work moves to the administrator who confirms, so sign in as the account that should own it. After an administrator signs in, a notification also points to the banner while there is work to transfer, once per account in each browser. Without the web interface, run `invoke-usermod --email <administrator's email> --transfer-single-user-work`, which moves the same work by the same rules and prints what moved. The legacy interface (`--web-legacy`) has no banner, so use that command or [the single-user work endpoints](/configuration/multi-user-mode/api-guide/#single-user-work) there.
 
-- **You do not need that work in your account:** create the account while only you can reach Invoke, as [Set up multi-user mode](#set-up-multi-user-mode) describes, or keep using the one you made; there is nothing else to do.
-- **You want that work in your account:** follow these steps. You turn sign-in off for a short time, export your work, then turn sign-in back on and import it.
+Let running jobs finish first: while a job of `system`'s is running, **Transfer to me** moves nothing and says to try again when it finishes. A running job reads and saves as `system`, and would fail once its images moved.
 
-The steps change `invokeai.yaml`, which is in your [root directory](/configuration/invokeai-yaml/#invokeai-root-directory). For a Launcher install, that is the folder you installed Invoke into.
+### Earlier work from single-user mode
 
-<Steps>
+Work created in single-user mode belongs to the internal `system` account, which cannot sign in. When the first administrator is created on **Set up Invoke**, that work moves to the new account in the same step: if the move fails, no administrator is created and setup can be tried again. If a job of `system`'s is running at that moment, the administrator is created and nothing moves. An administrator created with `invoke-useradd --admin` receives it only with `--transfer-single-user-work`. In each case the **Users** page and `invoke-usermod --transfer-single-user-work` offer the work afterwards. On an installation that already has an administrator, an administrator moves it to their own account with **Transfer to me** on the **Users** page, as [If you have already upgraded](#if-you-have-already-upgraded) describes. The server log lists how many items of each kind moved.
 
-1. **Close outside access.** Turn off any reverse proxy, tunnel or port forward that lets others reach Invoke.
+**What moves:** projects and each project's workspace, boards, images and videos, your own workflows, prompt templates and system prompts you created, wildcards, private uploaded fonts, and queue items: jobs that have not started and finished jobs. Saved interface settings move at setup, to the new administrator, who has none of their own, even when a running job holds the rest back. They also move with `--transfer-single-user-work`, keeping any setting the administrator already has, and back to `system` with `--return-to-single-user`. **Transfer to me** leaves them with `system`: an open tab rewrites them.
 
-2. **Stop Invoke.** If you already created an account, stop submitting jobs and let that account's jobs finish first.
+**What stays with `system`:**
 
-3. **Back up the installation.** See [Backups](#backups).
+- Content that ships with InvokeAI and that every account sees: the default prompt templates, default workflows, default system prompts, and fonts from the font directory. Shared font uploads have no owner.
+- Saved interface settings, when an existing administrator selects **Transfer to me**. The administrator keeps their own.
+- Files uploaded through the managed files API. Each file records its owner on disk, so a moved workflow or job that uses one cannot read it. No built-in node uses them.
+- A wildcard whose name the administrator already uses, and a private font whose file the administrator already has. Neither copy is changed. After a transfer, the confirmation says how many of each stayed behind. To take a wildcard over, rename yours and select **Transfer to me** again. A font with the same file is already yours.
 
-4. **Allow access only from this computer.** Keep sign-in on. Set up [local-only access](#verify-local-only-access) for the same root directory and database.
+You can repeat **Transfer to me**: it moves only what `system` received since.
 
-5. **Check local-only access.** Start Invoke and check the listener as [Verify local-only access](#verify-local-only-access) describes.
+### Return work to single-user mode
 
-6. **Stop Invoke.**
+Single-user mode runs as the internal `system` account and lists only its work. Before switching back with `multiuser: false`, return the work of each account you want to keep using:
 
-7. **Turn sign-in off for now.** In `invokeai.yaml`, change `multiuser: true` to `multiuser: false`. If the file has no `multiuser` line, add `multiuser: false`. With Docker, you can set `INVOKEAI_MULTIUSER=false` in the container environment instead. Recreate the container (`./run.sh` or `docker compose up -d`) to apply it; a plain restart keeps the old environment. While sign-in is off, anyone who can reach Invoke has full control of it.
+1. Let that account's queued and running jobs finish, or cancel them, and close its browser tabs. A queued job would otherwise run as `system`, which may not read a board another account shared with this one.
+2. Run `invoke-usermod --email <your email> --return-to-single-user`. It asks for confirmation unless you pass `--force`, then prints what moved.
+3. Set `multiuser: false` and restart, as [Single-user mode](#single-user-mode) describes.
 
-8. **Start Invoke** with the same network settings.
-
-9. **Hard-refresh the browser** (`Ctrl+Shift+R`, or `Cmd+Shift+R` on a Mac). Invoke opens without asking you to sign in and shows your earlier work.
-
-10. **Let queued work finish.** Do not start new jobs. Open the queue and wait until no jobs are pending or running.
-
-11. **Export your work.** Follow the **Before switching, in single-user mode** column of the [table above](#upgrading-from-single-user-mode).
-
-12. **Stop Invoke.**
-
-13. **Turn sign-in back on.** If you changed `invokeai.yaml`, change the line back to `multiuser: true`. If you set `INVOKEAI_MULTIUSER=false`, remove it and recreate the container again.
-
-14. **Start Invoke** with access still limited to this computer.
-
-15. **Sign in.** If **Set up Invoke** appears, create the administrator account first, as in [Set up multi-user mode](#set-up-multi-user-mode). If Invoke opens without asking you to sign in, sign-in is still off: stop and repeat step 13 before going on.
-
-16. **Import your work.** Follow the **After switching, in the destination account** column of the table.
-
-17. **Check the imports.** Check that your projects, wildcards, prompt templates and fonts are there. In each project, check its boards, media, references and text layers.
-
-18. **Restore outside access.** Only now turn your proxy, tunnel or port forward back on, or [enable network access](#set-up-multi-user-mode).
-
-</Steps>
+The same rules apply as for a transfer, in the other direction: the account's projects, boards, images and videos, own workflows, prompt templates, system prompts, wildcards, private fonts, saved interface settings and queue items move; nothing moves while it has queued or running jobs; and a wildcard name, private font file or interface setting key that `system` already holds stays with the account and is reported. The account itself is kept, and other accounts' work does not move. Any account's work can be returned. To give it to an administrator again, use **Transfer to me**.
 
 ### What happens to existing data
 
-Switching modes preserves ownership. Work created in single-user mode belongs to the internal `system` account, which cannot sign in. Creating the first administrator does not transfer that work.
+Switching modes preserves ownership, except that the first administrator [receives the work of single-user mode](#earlier-work-from-single-user-mode), and `--return-to-single-user` [returns an account's work](#return-work-to-single-user-mode) for switching back.
 
 | Data | Single-user → multi-user | Multi-user → single-user |
 | --- | --- | --- |
-| Boards, images, videos | Administrators can access them. Other accounts can view media on boards they can read | All visible to the single-user administrator |
-| Projects | The originals are visible only in single-user mode. Each recipient can import an exported copy | Only projects created in single-user mode are listed |
-| Wildcards | Each account has its own collection, including administrators. Import the exported file into the intended account | Only the single-user collection is listed |
-| Private prompt templates | The originals stay out of new accounts' Workbench template lists. Import or recreate copies as described above | User-created templates appear under **Your templates** |
-| Private uploaded fonts | The originals stay in the single-user font library | Only single-user private uploads appear under **My fonts** |
-| Library workflows | Public by default, owned by `system`. Users can open, duplicate or download public workflows from **Shared with me** | All visible |
+| Boards, images, videos | Move to the first administrator. Other accounts can view media on boards they can read | All visible to the single-user administrator |
+| Projects | Move to the first administrator. To give others a copy, export and import it | Only projects `system` owns are listed: return an account's projects first |
+| Wildcards | Move to the first administrator. Each account has its own collection | Only the collection `system` owns is listed: return an account's wildcards first |
+| Private prompt templates | Move to the first administrator | Templates `system` owns appear under **Your templates**: return an account's templates first |
+| Private uploaded fonts | Move to the first administrator | Only private uploads `system` owns appear under **My fonts**: return an account's fonts first |
+| Library workflows | Move to the first administrator and keep their sharing. Users can open, duplicate or download public workflows from **Shared with me** | All visible |
 | Accounts | Existing accounts retain their work | Kept for the next switch back to multi-user mode |
 
 ### Upgrading from v6
@@ -169,7 +137,7 @@ Board visibility becomes general access: private boards become **Restricted**, s
 <Tabs>
   <TabItem label="Web UI">
 
-Open the Launchpad's **Users** page, or choose **Manage users** in your account menu (your name at the bottom of the Launchpad's sidebar). From inside a project, choose **Launchpad** in the app menu first.
+Open the Launchpad's **Users** page, or choose **Manage users** in your account menu (your name at the bottom of the Launchpad's sidebar). From inside a project, choose **Manage › Users** in the app menu.
 
 | To | Do this |
 | --- | --- |
@@ -188,14 +156,16 @@ Four commands manage accounts from a terminal. Run them in the InvokeAI environm
 
 | Command | Does | Example |
 | --- | --- | --- |
-| `invoke-useradd` | Adds a user. `--admin` makes them an administrator | `invoke-useradd --email ana@example.com --name "Ana" --password "Sunrise2026"` |
-| `invoke-usermod` | Changes the display name, password or role (`--admin`, `--no-admin`) | `invoke-usermod --email ana@example.com --password "NewPassword7"` |
+| `invoke-useradd` | Adds a user. `--admin` makes them an administrator; with `--transfer-single-user-work` too, the new administrator also receives the [work of single-user mode](#earlier-work-from-single-user-mode) | `invoke-useradd --email ana@example.com --name "Ana" --password "Sunrise2026"` |
+| `invoke-usermod` | Changes the display name, password or role (`--admin`, `--no-admin`). On its own, `--transfer-single-user-work` gives an administrator the work of single-user mode, and `--return-to-single-user` [returns an account's work](#return-work-to-single-user-mode) to it | `invoke-usermod --email ana@example.com --password "NewPassword7"` |
 | `invoke-userdel` | Deletes a user. Asks for confirmation unless you pass `--force` | `invoke-userdel --email ana@example.com` |
 | `invoke-userlist` | Lists every account. `--json` prints JSON | `invoke-userlist` |
 
 - **Prompts.** `invoke-useradd` prompts for everything unless you pass `--email` or `--password`, and then needs both. `invoke-usermod` and `invoke-userdel` prompt for everything unless you pass `--email`; without it, other options such as `--name` are ignored. `invoke-userlist` never prompts.
 - Passwords set here must always have at least 8 characters with an uppercase letter, a lowercase letter and a digit, whatever `strict_password_checking` says.
 - The commands cannot change an email or deactivate an account. Use the web UI for deactivation.
+- If `invoke-useradd --transfer-single-user-work` cannot transfer the work, for example while a job of single-user mode is running, it still creates the account, says so, and exits with an error. Transfer the work later with `invoke-usermod --transfer-single-user-work` or from the **Users** page.
+- Interactive `invoke-useradd` asks whether a new administrator should receive the work of single-user mode.
 - Every command takes `--root <path>`. Without it the root is `$INVOKEAI_ROOT`, then the active virtual environment's parent folder, then `~/invokeai`.
 
 <details>
@@ -203,6 +173,7 @@ Four commands manage accounts from a terminal. Run them in the InvokeAI environm
 
 ```text
 usage: invoke-useradd [-h] [--root ROOT] [--email EMAIL] [--password PASSWORD] [--name NAME] [--admin]
+                      [--transfer-single-user-work]
 
 Add a user to the InvokeAI database
 
@@ -217,13 +188,16 @@ options:
                         User password
   --name NAME, -n NAME  User display name (optional)
   --admin, -a           Make user an administrator
+  --transfer-single-user-work
+                        With --admin: also give the new administrator the work made in single-user mode
 
 If no arguments are provided, the script will run in interactive mode.
 ```
 
 ```text
 usage: invoke-usermod [-h] [--root ROOT] [--email EMAIL] [--name NAME] [--password PASSWORD]
-                      [--admin | --no-admin]
+                      [--admin | --no-admin] [--transfer-single-user-work | --return-to-single-user]
+                      [--force]
 
 Modify a user in the InvokeAI database
 
@@ -239,6 +213,12 @@ options:
                         New password
   --admin, -a           Grant administrator privileges
   --no-admin            Remove administrator privileges
+  --transfer-single-user-work
+                        Give this administrator the work made in single-user mode (as Transfer to me on the
+                        Users page)
+  --return-to-single-user
+                        Move this account's work to single-user mode; run it before setting multiuser: false
+  --force, -f           With --return-to-single-user: do not ask first
 
 If no arguments are provided, the script will run in interactive mode.
 ```
@@ -282,7 +262,7 @@ Examples:
   </TabItem>
 </Tabs>
 
-Two accounts are protected everywhere: you cannot delete, deactivate or demote the **last active administrator** (promote someone else first), and you cannot delete, deactivate, promote or set a password for the internal `system` account, which owns everything created in single-user mode.
+Two accounts are protected everywhere: you cannot delete, deactivate or demote the **last active administrator** (promote someone else first), and you cannot delete, deactivate, promote or set a password for the internal `system` account, which owns what was created in single-user mode until an administrator [receives it](#earlier-work-from-single-user-mode), and keeps the bundled templates, workflows and system prompts.
 
 ### Deleting a user
 
@@ -473,7 +453,7 @@ To restore a **manual backup**, stop InvokeAI and keep all writers stopped throu
 | "User account is disabled" | Turn the user's **Active** switch back on in **Users**. |
 | Lost the only administrator password | `invoke-usermod --email <admin-email> --password <new>`. It works with the server stopped or running. |
 | "Cannot remove the last administrator" | Promote another account first. |
-| "The system user cannot be deleted, deactivated, promoted to administrator, or given a password" | `system` owns the content created in single-user mode. Leave it as it is. |
+| "The system user cannot be deleted, deactivated, promoted to administrator, or given a password" | `system` owns the bundled content and anything from single-user mode not yet transferred. Leave it as it is. To move its work to your account, see [Earlier work from single-user mode](#earlier-work-from-single-user-mode). |
 | **Set up Invoke** appears again | The server found no active administrator in its database. Check that it uses the same root and database as before (`--root`, `INVOKEAI_ROOT`, `db_dir`, `db_url`). |
 | Other computers cannot connect | Confirm administrator sign-in locally, then check the listener, port mapping or proxy for your intended network route. See [Set up multi-user mode](#set-up-multi-user-mode). After updating a Docker Compose setup, see [Run the Container](/configuration/docker/#run-the-container). |
 | "Database is locked" | InvokeAI already uses write-ahead logging and waits 5 seconds for a lock. Another program is holding the database: an open `sqlite3` shell, a backup or sync tool. Find it with `fuser databases/invokeai.db` on Linux. Keep the database on a local disk: write-ahead logging may not engage on network file systems. |

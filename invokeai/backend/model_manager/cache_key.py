@@ -1,9 +1,13 @@
 """Model cache identity and measurement ownership, without importing the cache runtime."""
 
 import re
+from pathlib import Path
 from typing import Optional
 
 from invokeai.backend.model_manager.taxonomy import ModelType, SubModelType
+
+# CPU execution may need its own record even when the accelerator also uses float32.
+CPU_FLOAT32_STORAGE_VARIANT = "full-float32-cpu"
 
 _SUBMODEL_TYPES = frozenset(submodel.value for submodel in SubModelType)
 _ROLE_SUFFIXES = frozenset(f"as_{model_type.value}" for model_type in ModelType)
@@ -24,6 +28,15 @@ def get_model_cache_key(
     return f"{key}:storage={variant}" if variant else key
 
 
+def get_model_part_cache_key(model_key: str, part: str, path: Path) -> str:
+    """The key of a part of an installed model that is read from the model's file by its own loader.
+
+    The `<model_key>:` prefix makes `drop_model` drop it with the model. The `part:` infix keeps it apart from the
+    loader's submodel, role and storage entries. The path keeps a record repointed to another file from reusing it.
+    """
+    return f"{model_key}:part:{part}:{path}"
+
+
 def model_key_from_cache_key(cache_key: str) -> str:
     """Remove only recognized cache suffixes; model keys themselves may contain colons.
 
@@ -31,7 +44,12 @@ def model_key_from_cache_key(cache_key: str) -> str:
     historical model ID. Decode roles only with a storage marker and leave unmarked Qwen keys intact.
     """
     head, separator, tail = cache_key.rpartition(":")
-    if separator and tail.startswith("storage=") and _STORAGE_VARIANT.fullmatch(tail.removeprefix("storage=")):
+    variant = tail.removeprefix("storage=")
+    if (
+        separator
+        and tail.startswith("storage=")
+        and (variant == CPU_FLOAT32_STORAGE_VARIANT or _STORAGE_VARIANT.fullmatch(variant))
+    ):
         cache_key = head
         model_and_submodel, role_separator, role = head.rpartition(":")
         if role_separator and role in _ROLE_SUFFIXES:

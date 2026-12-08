@@ -1,0 +1,175 @@
+---
+title: Guía de selección de parámetros
+description: Cómo elegir los pasos, el CFG o la guidance, los schedulers, las semillas, el tamaño y la intensidad de eliminación de ruido para el modelo que usas, con un estudio histórico de la convergencia de los samplers.
+lastUpdated: 2026-10-19
+sidebar:
+  order: 5
+---
+
+import { Card, CardGrid, Steps } from '@astrojs/starlight/components';
+
+Los ajustes adecuados dependen mucho más del modelo que de cualquier regla general. Esta guía explica cómo elegirlos, partiendo de las recomendaciones del propio modelo. Para saber dónde está cada ajuste en el panel Generate, consulta [Ajustes de renderizado](/users-guide/image-generation/generate-panel/#render-settings).
+
+## Parte de los valores predeterminados del modelo
+
+Cada modelo tiene ajustes recomendados, que se muestran como marcas en los controles deslizantes y que puedes editar en el Model Manager. Cuando cambias de modelo, InvokeAI conserva tus ajustes actuales si son compatibles, así que, después de cambiar de modelo, abre **Reset settings** (el botón ↺ en la barra de título del panel Generate) y elige **Apply model defaults** para tomar los valores que el nuevo modelo define en sus ajustes predeterminados, o **Reset everything to defaults** para empezar de nuevo con los valores predeterminados del modelo y de su familia. La página de cada familia de modelos en [Modelos locales](/users-guide/models/model-families/#model-families) indica sus valores habituales.
+
+## Pasos
+
+Más pasos refinan una imagen hasta cierto punto; más allá, la imagen cambia poco y la generación solo tarda más.
+
+* **Los modelos destilados** (las variantes Turbo, Lightning y Schnell, y los modelos usados con un LoRA Lightning o Turbo) están entrenados para un número pequeño y concreto de pasos, normalmente de 4 a 9. Usar muchos más no ayuda y puede empeorar los resultados.
+* **Los modelos estándar** suelen necesitar de 25 a 50 pasos. SD 1.5 y SDXL funcionan bien con unos 30.
+* Para explorar ideas rápidamente, genera un lote con menos pasos, luego recupera la semilla de la imagen que te guste y vuelve a generarla con el número completo de pasos (consulta [Semillas](#seeds) más abajo).
+
+## CFG y guidance
+
+**CFG** establece con qué rigor sigue el modelo el prompt. Los valores más altos lo siguen de forma más literal, pero se ven más ásperos; los valores más bajos son más libres y naturales.
+
+* SD 1.5 y SDXL: de 5 a 8 aproximadamente.
+* Modelos estándar más nuevos, como SD 3.5, Qwen Image, ERNIE-Image y Krea-2 Raw: de 3.5 a 6 aproximadamente.
+* MOSS-Image: 3 de forma predeterminada, hasta unos 6 para prompts cortos.
+* Modelos destilados: 1. Con un CFG de 1, el prompt negativo no tiene efecto, por lo que varias familias de modelos lo ocultan o lo ignoran.
+* FLUX.1 y algunas otras familias muestran **Guidance** en su lugar, un valor integrado en el modelo; unos 3.5 para FLUX.1 dev.
+
+Si una imagen se ve sobresaturada o "quemada", baja el CFG; si ignora partes del prompt, súbelo ligeramente o mejora el prompt.
+
+## Schedulers
+
+El scheduler decide cuánto ruido se elimina en cada paso. Los que se ofrecen dependen del modelo:
+
+* **SD 1.5, SD 2.x y SDXL** ofrecen la lista completa. **DPM++ 2M Karras** y **Euler** son buenas opciones de uso general; **Euler Ancestral** y los demás schedulers *Ancestral* y *SDE* añaden variedad y siguen cambiando la imagen a medida que aumentan los pasos; **UniPC** y **DPM++ 3M** consiguen buenos resultados en menos pasos. **LCM** y **TCD** son solo para modelos destilados con LCM y TCD.
+* **Los modelos de flujo**, como FLUX.1, FLUX.2, Z-Image y ERNIE-Image, ofrecen **Euler**, **Heun (2nd order)**, que es más lento por paso pero puede necesitar menos pasos, y **LCM** para modelos destilados.
+* **Anima** tiene su propia lista corta, que empieza por **Euler**.
+* Algunas familias, como SD 3.5, Qwen Image, Qwen-Image-2.1, CogView4, Krea-2, FLUX.3, Ideogram 4 y MOSS-Image, usan un programa fijo y no muestran el campo.
+
+Si has elegido otro scheduler, el punto a la izquierda del campo vuelve a la elección propia del modelo.
+
+## Semillas
+
+La semilla establece el ruido inicial, por lo que el mismo modelo, prompt, semilla y ajustes reproducen la misma imagen.
+
+* Mientras exploras, deja **Seed mode** en **Random** para obtener una imagen diferente cada vez.
+* Para refinar un resultado, establece la semilla en **Fixed**, por ejemplo haciendo clic en la miniatura de la imagen en **Recent seeds**, y luego cambia un ajuste cada vez para ver exactamente qué hace.
+* Para pulir un borrador prometedor, recupera su semilla con **Use Seed** desde el menú **Recall Metadata** de la imagen y vuelve a generarla con más pasos o a un tamaño mayor.
+
+## Tamaño
+
+Cada modelo tiene un área de imagen óptima, de alrededor de un megapíxel para la mayoría de los modelos actuales y menos para SD 1.5. Los resultados son mejores cerca de ese tamaño; las imágenes mucho más grandes pueden repetir sujetos o deformar la anatomía. Usa **Reset size → Optimal for** *proporción* (por ejemplo, **Optimal for 3:2**) en la sección Size, y escala después para obtener imágenes más grandes. En 1:1 esa opción no aparece; usa **Native square**, el cuadrado óptimo del modelo.
+
+## Intensidad de eliminación de ruido
+
+Para imagen a imagen, inpainting y outpainting en el Canvas, **Denoising strength** establece cuánto puede cambiar la imagen existente. Entre un 30% y un 50% aproximadamente conserva la composición y los colores y cambia los detalles; un 70% o más (el valor predeterminado es 75%) modifica la imagen de forma sustancial y solo conserva su disposición general.
+
+## Apéndice: convergencia de samplers en SD 1.x (histórico)
+
+:::note[Estudio histórico]
+Este estudio se realizó en 2022 con Stable Diffusion 1.4 y la interfaz de línea de comandos de la época. Sus prompts usan los flags de esa interfaz: `-s` para los pasos, `-C` para el CFG, `-S` para la semilla, `-W` y `-H` para el tamaño, y `-n` para el número de imágenes; `K_LMS`, `K_HEUN`, `K_EULER_A`, etc., son los samplers que ahora se llaman LMS, Heun, Euler Ancestral, etc. Las cifras concretas no se trasladan a los modelos actuales, pero la lección general sí: las imágenes convergen a medida que aumentan los pasos, y una vista previa rápida con pocos pasos suele ser una buena guía del resultado final.
+:::
+
+<Card title="Resumen" icon="rocket">
+  - Los resultados convergen a medida que aumentan los pasos, salvo con los samplers ancestrales (`K_DPM_2_A` y `K_EULER_A`). A menudo a partir de 100 pasos o más, pero a veces no hasta 700.
+  - Producir un lote de imágenes candidatas con pocos pasos (de 8 a 30) puede ahorrar horas de cálculo.
+  - `K_HEUN` y `K_DPM_2` convergen en menos pasos, pero son más lentos por paso.
+  - `K_DPM_2_A` y `K_EULER_A` incorporan mucha creatividad y variabilidad.
+</Card>
+
+### Velocidad de los samplers
+
+*(Probado en un M1 Max con 64 GB, a 512×512, con la media de 3 muestras.)*
+
+| Sampler | it/s |
+| :--- | :--- |
+| `DDIM` | 1.89 |
+| `PLMS` | 1.86 |
+| `K_EULER` | 1.86 |
+| `K_LMS` | **1.91** (el más rápido) |
+| `K_EULER_A` | 1.86 |
+| `K_HEUN` | 0.95 *(más lento)* |
+| `K_DPM_2` | 0.95 *(más lento)* |
+| `K_DPM_2_A` | 0.95 *(más lento)* |
+
+### Resultados de los samplers por tema
+
+Empecemos eligiendo un prompt y usándolo con cada uno de nuestros 8 samplers, ejecutándolo con 10, 20, 30, 40, 50 y 100 pasos.
+
+#### Anime
+> `"an anime girl" -W512 -H512 -C7.5 -S3031912972`
+
+![Cuadrícula comparativa de anime](https://user-images.githubusercontent.com/50542132/191868725-7f7af991-e254-4c1f-83e7-bed8c9b2d34f.png)
+
+Enseguida puedes notar que los resultados tienden a converger: es decir, a medida que aumentan los valores de `-s` (pasos), las imágenes se parecen cada vez más hasta que llega un punto en el que la imagen ya no cambia.
+
+También puedes notar cómo `DDIM` y `PLMS` acaban tendiendo a converger hacia los resultados de los K-samplers a medida que aumentan los pasos. Entre los K-samplers, `K_HEUN` y `K_DPM_2` parecen necesitar menos pasos para converger, e incluso con pocos pasos son buenos indicadores del resultado final. Por último, `K_DPM_2_A` y `K_EULER_A` parecen ir un poco por su cuenta y no guardan mucha similitud con el resto de los samplers.
+
+#### Naturaleza
+Estos resultados parecen interesantes, pero ¿se mantienen con otros temas? ¡Probemos!
+
+> `"valley landscape wallpaper, d&d art, fantasy, painted, 4k, high detail, sharp focus, washed colors, elaborate excellent painted illustration" -W512 -H512 -C7.5 -S1458228930`
+
+![Cuadrícula comparativa de naturaleza](https://user-images.githubusercontent.com/50542132/191868763-b151c69e-0a72-4cf1-a151-5a64edd0c93e.png)
+
+Con la naturaleza, puedes ver que los resultados iniciales son aún más indicativos del resultado final, más que con personajes/personas. `K_HEUN` y `K_DPM_2` vuelven a ser los indicadores más rápidos, casi desde el principio. Los resultados también convergen más rápido (p. ej., `K_HEUN` convergió en `-s21`).
+
+#### Comida
+> `"a hamburger with a bowl of french fries" -W512 -H512 -C7.5 -S4053222918`
+
+![Cuadrícula comparativa de comida](https://user-images.githubusercontent.com/50542132/191868898-98801a62-885f-4ea1-aee8-563503522aa9.png)
+
+De nuevo, `K_HEUN` y `K_DPM_2` necesitan el menor número de pasos para ser buenos indicadores del resultado final. `K_DPM_2_A` y `K_EULER_A` parecen incorporar mucha creatividad/variabilidad: son capaces de producir hamburguesas podridas, pero también de añadir lechuga a la mezcla. ¡Y son los únicos samplers que produjeron un auténtico 'bowl of fries'!
+
+#### Animales
+> `"grown tiger, full body" -W512 -H512 -C7.5 -S3721629802`
+
+![Cuadrícula comparativa de animales](https://user-images.githubusercontent.com/50542132/191868870-9e3b7d82-b909-429f-893a-13f6ec343454.png)
+
+`K_HEUN` y `K_DPM_2` vuelven a necesitar el menor número de pasos para ser indicativos del resultado final (alrededor de `-s30`), mientras que otros samplers todavía tienen problemas con varias colas o patas traseras deformes.
+
+También tarda más en converger (como comparación, `K_HEUN` necesitó unos 150 pasos para converger). Es normal, ya que producir caras/cuerpos humanos o de animales es una de las cosas que más le cuestan al modelo. Para estos temas, ejecutar más pasos suele aumentar la coherencia de la composición.
+
+#### Personas
+> `"Ultra realistic photo, (Miranda Bloom-Kerr), young, stunning model, blue eyes, blond hair, beautiful face, intricate, highly detailed, smooth, art by artgerm and greg rutkowski and alphonse mucha, stained glass" -W512 -H512 -C7.5 -S2131956332`. *(Esta vez llegaremos hasta 300 pasos).*
+
+![Cuadrícula comparativa de personas 1](https://user-images.githubusercontent.com/50542132/191871743-6802f199-0ffd-4986-98c5-df2d8db30d18.png)
+
+Al observar los resultados, de nuevo todos los samplers tardan más en converger (`K_HEUN` necesitó unos 150 pasos), pero podemos observar buenos resultados indicativos mucho antes (ver: `K_HEUN`). En cambio, `DDIM` y `PLMS` siguen experimentando cambios moderados (ver: el encaje alrededor del cuello), incluso con `-s300`.
+
+De hecho, como podemos ver en este otro experimento, algunos samplers pueden necesitar más de 700 pasos para converger al generar personas.
+
+![Cuadrícula comparativa de personas 2](https://user-images.githubusercontent.com/50542132/191992123-7e0759d6-6220-42c4-a961-88c7071c5ee6.png)
+
+Ten en cuenta también que el punto de convergencia puede no ser el estado más deseable (p. ej., quizá prefieras una versión anterior de la cara, más redondeada), pero probablemente será el más coherente en cuanto a brazos/manos/rasgos de la cara. Siempre puedes combinar distintas imágenes con una herramienta de edición fotográfica y pasarlas por `img2img` para suavizar la composición.
+
+---
+
+### Aceleración de la generación por lotes
+
+Esta observación sobre la convergencia es muy útil porque significa que no necesitas crear un lote de 100 imágenes (`-n100`) con `-s100` solo para elegir tus 2 o 3 imágenes favoritas.
+
+Puedes producir las mismas 100 imágenes con `-s10` a `-s30` usando un K-sampler (ya que convergen más rápido), hacerte una idea aproximada del resultado final, elegir tus 2 o 3 favoritas y luego ejecutar `-s100` en esas imágenes concretas para pulir los detalles. Esta técnica es **de 3 a 8 veces más rápida**.
+
+:::tip[Ejemplo de ahorro de tiempo]
+  Suponiendo 60 segundos por cada 100 pasos:
+
+  - **Método A:** 60s * 100 imágenes = **6000s** (100 imágenes con `-s100`, eligiendo manualmente 3 favoritas). Tiempo total: **1 hora y 40 minutos.**
+  - **Método B:** 6s * 100 imágenes + 60s * 3 imágenes = **780s** (100 imágenes con `-s10`, eligiendo manualmente 3 favoritas y ejecutando esas 3 con `-s100` para pulir los detalles). Tiempo total: **13 minutos.**
+:::
+
+### Tres conclusiones clave
+
+Por último, conviene mencionar que, en general, hay 3 momentos importantes en el proceso de formación de la imagen a medida que aumentan los pasos:
+
+<Steps>
+1. **La etapa indicadora:**
+   El primer punto en el que una imagen se convierte en un buen indicador del resultado final. Es útil para la generación por lotes con pocos pasos, para previsualizar los resultados antes de comprometerse con más pasos.
+2. **La etapa de coherencia:**
+   El punto en el que una imagen se vuelve coherente, aunque sea distinta del resultado final convergido. Es útil para la generación por lotes con pocos pasos en la que la calidad se mejora con otras técnicas (como el inpainting) en lugar de con el número de pasos.
+3. **La etapa de convergencia:**
+   El punto en el que una imagen converge por completo y deja de cambiar.
+</Steps>
+
+:::note[El workflow determina la estrategia]
+  Recuerda que tu workflow/estrategia debe definir tu número óptimo de pasos, incluso para el mismo prompt y la misma semilla. Por ejemplo, si buscas la convergencia completa, puedes ejecutar `K_LMS` con `-s200`. Sin embargo, ejecutar `K_LMS` con `-s20` (en una décima parte del tiempo) puede funcionar igual de bien si tu workflow incluye añadir pequeños detalles que faltan mediante `img2img`.
+:::
+
+![Comparación de samplers con pocos pasos](https://user-images.githubusercontent.com/50542132/192046823-2714cb29-bbf3-4eb1-9213-e27a0963905c.png)

@@ -2,6 +2,7 @@
 
 import json
 import math
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
 
@@ -37,7 +38,7 @@ from invokeai.backend.flux.ip_adapter.xlabs_ip_adapter_flux import (
 from invokeai.backend.flux.model import Flux
 from invokeai.backend.flux.redux.flux_redux_model import FluxReduxModel
 from invokeai.backend.flux.util import get_flux_transformers_params, get_flux_vae_diffusers_config
-from invokeai.backend.model_manager.checkpoint_prefix import CheckpointPrefix
+from invokeai.backend.model_manager.checkpoint_prefix import FLUX_BUNDLED_COMPONENT_PREFIXES, CheckpointPrefix
 from invokeai.backend.model_manager.configs.base import Checkpoint_Config_Base, Diffusers_Config_Base
 from invokeai.backend.model_manager.configs.clip_embed import (
     CLIPEmbed_Checkpoint_Config_Base,
@@ -102,38 +103,26 @@ from invokeai.backend.model_manager.util.model_util import (
 from invokeai.backend.quantization.bnb_import import bnb_unavailable_message, record_bnb_import_failure
 from invokeai.backend.quantization.fp8_scaled import (
     FP8_WEIGHT_DTYPES,
-    Fp8ScaledLayer,
-    attach_fp8_scales,
-    can_stay_quantized,
-    cast_state_dict,
-    dequantize_fp8_scaled,
-    expand_weight_scale,
-    extract_comfy_quant_hints,
-    extract_fp8_scaled_layers,
     full_precision_hints_respected,
-    is_scale_metadata_key,
-    iter_weight_scale_pairs,
     load_safetensors_checkpoint,
     parse_quantization_metadata,
     read_safetensors_metadata,
     reject_quantized_side_channel,
-    split_fp8_scaled_layers,
     strip_layer_path_prefix,
-    warn_on_unattached_scales,
 )
 from invokeai.backend.quantization.gguf.loaders import gguf_sd_loader
 from invokeai.backend.quantization.gguf.utils import TORCH_COMPATIBLE_QTYPES
 from invokeai.backend.quantization.int8_convrot import (
     INT8_TENSORWISE_FORMAT,
     Int8ConvrotLinear,
-    drop_unconsumed_quantization_sidecars,
-    extract_int8_convrot_markers,
-    install_int8_convrot_layers,
-    reject_unmarked_int8_weights,
 )
-from invokeai.backend.quantization.load_plan import reserve_for_load
 from invokeai.backend.quantization.sdnq.detection import is_sdnq_folder
-from invokeai.backend.quantization.sdnq.loaders import raise_on_incomplete_sdnq_load, sdnq_sd_loader
+from invokeai.backend.quantization.sdnq.loaders import (
+    cast_unpacked_floats,
+    raise_on_incomplete_sdnq_load,
+    sdnq_sd_loader,
+)
+from invokeai.backend.quantization.single_file_checkpoint import KeyConversion, SingleFileCheckpoint
 from invokeai.backend.t5.t5_encoder import (
     infer_t5_encoder_config,
     make_t5_feed_forward_safe,
@@ -443,19 +432,31 @@ class CLIPSingleFileLoader(ModelLoader):
                 # transformers >=5.6 flattened CLIPTextModel, dropping the `text_model.` prefix the file carries.
                 sd = {key.removeprefix("text_model."): value for key, value in sd.items()}
 
-        reserve_for_load(
-            self._ram_cache.make_room,
+        what = f"CLIP-{config.variant.name}"
+        # No int8 or scaled-fp8 decode here: both are refused rather than loaded as unscaled codes.
+        checkpoint = SingleFileCheckpoint.recover(
             sd,
+            what=what,
+            header_layers={},
+            int8_in_header=False,
+            int8=False,
+            accept_int4=False,
+            nvfp4=False,
+            scaled_fp8=False,
+        )
+        checkpoint.install(
+            model,
             self._torch_dtype,
             keep_fp8=False,
-            model=model,
-            fp8_layers={},
-            nvfp4_payloads={},
+            reserve=self._ram_cache.make_room,
+            # Ignored: `logit_scale` and a CLIP-L projection, which belong to the full CLIP model, and the persistent
+            # `position_ids` older exports carry.
+            load=lambda state_dict: load_state_dict_ignoring_extras(
+                model, state_dict, source=f"single-file {what}", assign=True
+            ),
+            logger=logger,
+            skip_patterns=(),
         )
-        cast_state_dict(sd, self._torch_dtype, keep_fp8=False)
-        # Ignored: `logit_scale` and a CLIP-L projection, which belong to the full CLIP model, and the persistent
-        # `position_ids` older exports carry.
-        load_state_dict_ignoring_extras(model, sd, source=f"single-file CLIP-{config.variant.name}", assign=True)
         return model
 
 
@@ -810,48 +811,45 @@ class T5EncoderSingleFileLoader(ModelLoader):
             for key in [key for key in sd if key.startswith("encoder.embed_tokens.")]:
                 sd["shared." + key.removeprefix("encoder.embed_tokens.")] = sd.pop(key)
 
-        layer_hints = {
-            **extract_comfy_quant_hints(sd),
-            **parse_quantization_metadata(read_safetensors_metadata(model_path, self._logger)),
-        }
-        # Pops every scale and the `scaled_fp8` marker, so what is left loads into a model that knows no fp8.
-        fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
+        what = "T5 encoder"
+        header_layers = parse_quantization_metadata(read_safetensors_metadata(model_path, self._logger))
+        # No int8 decode: every int8 weight is refused, naming a format the header declares for it.
+        checkpoint = SingleFileCheckpoint.recover(
+            sd,
+            what=what,
+            header_layers=header_layers,
+            int8_in_header=True,
+            int8=False,
+            accept_int4=False,
+            nvfp4=False,
+            scaled_fp8=True,
+        )
 
         with accelerate.init_empty_weights():
-            model = T5EncoderModel(infer_t5_encoder_config(sd))
+            model = T5EncoderModel(infer_t5_encoder_config(checkpoint.state_dict))
 
-        # One reservation for the state dict as it will be held, before the fold or the cast widens anything.
-        reserve_for_load(
-            self._ram_cache.make_room,
-            sd,
+        def load(state_dict: dict[str, Any]) -> None:
+            load_state_dict_ignoring_extras(
+                model,
+                state_dict,
+                source="single-file T5 encoder",
+                assign=True,
+                allowed_missing={"encoder.embed_tokens.weight"},
+            )
+            # `assign=True` replaces `shared` without the encoder's tied alias following it.
+            model.encoder.embed_tokens.weight = model.shared.weight
+            make_t5_feed_forward_safe(model)
+
+        kept = checkpoint.install(
+            model,
             model_dtype,
             keep_fp8=keep_fp8,
-            model=model,
-            fp8_layers=fp8_layers if keep_fp8 else {},
-            nvfp4_payloads={},
-        )
-        if keep_fp8:
-            # Folds the layers that cannot stay fp8, so the cast below never drops a scale.
-            fp8_layers = split_fp8_scaled_layers(sd, fp8_layers, model_dtype, model=model)
-        else:
-            dequantize_fp8_scaled(sd, fp8_layers, model_dtype)
-            fp8_layers = {}
-        kept = cast_state_dict(sd, model_dtype, keep_fp8=keep_fp8, model=model)
-
-        load_state_dict_ignoring_extras(
-            model,
-            sd,
-            source="single-file T5 encoder",
-            assign=True,
-            allowed_missing={"encoder.embed_tokens.weight"},
-        )
-        # `assign=True` replaces `shared` without the encoder's tied alias following it.
-        model.encoder.embed_tokens.weight = model.shared.weight
-        make_t5_feed_forward_safe(model)
-
-        if fp8_layers:
-            attached = attach_fp8_scales(model, fp8_layers)
-            warn_on_unattached_scales(self._logger, "T5 encoder", attached, fp8_layers)
+            reserve=self._ram_cache.make_room,
+            load=load,
+            logger=self._logger,
+            # Not the model's own `_keep_in_fp32_modules` (`wo`): this loader never read them.
+            skip_patterns=(),
+        ).fp8_kept
         if kept:
             # Storage only: the fp8 matmul quantizes activations too, and T5's feed-forward outliers make that
             # measurably worse (scaled build vs bf16, worst-token cosine 0.87 -> 0.46) for a speedup a single
@@ -874,6 +872,20 @@ def _transformer_of_flux_bundle(names: dict[str, str]) -> dict[str, str]:
     if _FLUX_BUNDLE_MARKER_KEY not in names:
         return names
     return {key: value for key, value in names.items() if key.startswith("model.diffusion_model")}
+
+
+def _with_unrotated_int8_default(header_layers: Mapping[str, Any]) -> dict[str, Any]:
+    """The header as FLUX.1 and FLUX.2 read it: an `int8_tensorwise` entry without `convrot` is unrotated.
+
+    Both predate the shared rule (`marker_from_header_entry`), which refuses such an entry. Every other entry passes
+    through unchanged, so a refusal can still name the format the header declares; no fp8 hint reads `convrot`.
+    """
+    return {
+        path: {"convrot": False, **entry}
+        if isinstance(entry, Mapping) and entry.get("format") == INT8_TENSORWISE_FORMAT
+        else entry
+        for path, entry in header_layers.items()
+    }
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.Flux, type=ModelType.Main, format=ModelFormat.Checkpoint)
@@ -932,136 +944,63 @@ class FluxCheckpointModel(ModelLoader):
         if _FLUX_BUNDLE_MARKER_KEY in sd:
             sd = convert_bundle_to_flux_transformer_checkpoint(sd)
 
-        # ComfyUI 'scaled fp8' (fp8 weight + .weight_scale/.scale_weight, optionally an input
-        # scale). Read *after* the bundle conversion: the scale keys carry the same
-        # `model.diffusion_model.` prefix as the weights and only line up with the module tree once
-        # it has been stripped. Until now the loader had no idea these keys existed and
-        # `load_state_dict` rejected the checkpoint outright as unexpected keys.
-        #
-        # Unlike FLUX.2 there is no key conversion here: the checkpoint is already in the BFL
-        # layout this model implements, and `qkv` stays one fused Linear, so a per-tensor scale
-        # attaches to exactly the module it was computed for.
-        #
-        # Hints ship either in the safetensors header or as per-layer `.comfy_quant` markers. For
-        # the fp8 merge below the header wins on the rare checkpoint carrying both; for the int8
-        # merge the per-layer marker does, because only it can carry `convrot` and the group size.
-        metadata = read_safetensors_metadata(model_path, self._logger)
-        # Header names still carry the checkpoint prefix that was stripped off `sd`; strip it from
-        # them too, or every per-layer flag matches nothing.
-        header_hints = strip_layer_path_prefix(parse_quantization_metadata(metadata))
-
-        # Which of the two ComfyUI side channels this file carries is decided once, and int8 first:
-        # an int8 layer ships a `.weight_scale` too, so probing for scales without ruling int8 out
-        # would take the whole checkpoint down the fp8 path -- scaled, but never un-rotated, which
-        # loads cleanly and generates noise.
-        #
-        # No rename stands between the markers and the module tree here: unlike FLUX.2 the
-        # checkpoint is already in this model's BFL layout and `qkv` stays one fused Linear, so a
-        # marker names exactly the module it was written for.
-        # The header entries are filtered against `sd`, which the per-layer markers are by
-        # construction. Two things can otherwise put a name there that this load has no weight for:
-        # stale metadata from a repack tool, which would route a plain bf16 checkpoint into the int8
-        # branch and kill it at the swap; and a merged export, whose header still describes the
-        # bundled encoder after `convert_bundle_to_flux_transformer_checkpoint` has deleted it. The
-        # dtype test is what separates a real int8 layer from both.
-        int8_markers = {
-            **{
-                name: marker
-                for name, marker in header_hints.items()
-                if marker.get("format") == INT8_TENSORWISE_FORMAT
-                and getattr(sd.get(f"{name}.weight"), "dtype", None) is torch.int8
-            },
-            **extract_int8_convrot_markers(sd),
-        }
-        # Outside the branch below on purpose (see the helper): an int8 weight that neither a marker
-        # nor the header claims would otherwise reach `load_state_dict` as raw codes. On this
-        # architecture that raises rather than loading quietly -- int8 is not a float dtype, so the
-        # cast skips it and assigning it to a float Parameter fails -- but the message names a
-        # gradient error rather than the checkpoint, which is the whole reason to check here.
-        # `model` narrows this to weights the transformer consumes, so a merged file's bundled
+        # Header names still carry the checkpoint prefix that was stripped off `sd`; strip it from them too, or every
+        # per-layer flag matches nothing. No key conversion follows: the file is already in this model's BFL layout
+        # and `qkv` stays one fused Linear, so a scale or marker names exactly the module it was written for.
+        header_layers = _with_unrotated_int8_default(
+            strip_layer_path_prefix(parse_quantization_metadata(read_safetensors_metadata(model_path, self._logger)))
+        )
+        # `model` narrows the unmarked-int8 refusal to weights the transformer consumes, so a merged file's bundled
         # encoder is left to the non-strict load that discards it.
-        reject_unmarked_int8_weights(sd, int8_markers, "FLUX", model)
-
-        fp8_layers: dict[str, Fp8ScaledLayer] = {}
-        if not int8_markers:
-            layer_hints = {**extract_comfy_quant_hints(sd), **header_hints}
-            fp8_layers = extract_fp8_scaled_layers(sd, layer_hints=layer_hints)
-
-        # The `match` above admits only the transformer, so that is the submodel the cast will be
-        # asked about too -- keep and cast therefore decide on the same input.
-        keep_fp8 = self._keep_fp8_weights(config, SubModelType.Transformer)
-        skip_patterns = _model_declared_skip_patterns(model)
-
-        if int8_markers:
-            # W8A8 activation scales and any marker of another format: meaningless on this path,
-            # which dequantizes the weight and computes in bf16.
-            sd = drop_unconsumed_quantization_sidecars(sd)
-
-            quantized = install_int8_convrot_layers(
-                model,
-                sd,
-                int8_markers,
-                torch.bfloat16,
-                architecture="FLUX",
-                reserve=self._ram_cache.make_room,
-                skip_patterns=skip_patterns,
-            )
-            load_state_dict_ignoring_extras(model, sd, source="FLUX transformer checkpoint", assign=True)
-
-            # No setting behind this one and nothing to fall back to: `Int8ConvrotLinear` holds the
-            # stored codes and dequantizes per forward, so an 11.5 GiB file stays 11.5 GiB resident
-            # on every device. What it does not get is int8 *compute*.
-            self._logger.info(
-                f"FLUX: kept {len(quantized)} layer(s) in int8 (int8_tensorwise checkpoint, dequantized per forward)"
-            )
-            return model
-        # Reserve before anything below widens a weight -- the fold and the split both do, and
-        # reserving afterwards lets either peak land on a cache that was only ever sized for the
-        # file. `scaled_layers` is what keeps the prediction honest where the weights are kept: the
-        # split also widens layers whose scale layout `scaled_mm` cannot apply, and without the
-        # mapping the prediction would charge those 1 byte/element and arrive at 2. Where they are
-        # not kept the prediction charges every float at the compute dtype, folded yet or not, so
-        # the number is the same on either side of the fold -- what changes is when the room exists.
-        reserve_for_load(
-            self._ram_cache.make_room,
+        checkpoint = SingleFileCheckpoint.recover(
             sd,
+            what="FLUX",
+            header_layers=header_layers,
+            int8_in_header=True,
+            int8=True,
+            accept_int4=False,
+            nvfp4=False,
+            scaled_fp8=True,
+            consumed_by=model,
+        )
+        installed = checkpoint.install(
+            model,
             torch.bfloat16,
-            keep_fp8=keep_fp8,
-            model=model,
-            skip_patterns=skip_patterns,
-            fp8_layers=fp8_layers,
-            nvfp4_payloads={},
+            # The `match` above admits only the transformer, so keep and cast decide on the same input.
+            keep_fp8=self._keep_fp8_weights(config, SubModelType.Transformer),
+            reserve=self._ram_cache.make_room,
+            load=lambda state_dict: load_state_dict_ignoring_extras(
+                model, state_dict, source="FLUX transformer checkpoint", assign=True
+            ),
+            logger=self._logger,
+            skip_patterns=_model_declared_skip_patterns(model),
         )
 
-        if fp8_layers and not keep_fp8:
-            # Neither consumer asked for them, and dequantizing per forward would cost speed for
-            # memory nobody wanted saved. Fold the scale into the weight instead — the legacy
-            # result, except the scale is now actually applied rather than dropped.
-            dequantize_fp8_scaled(sd, fp8_layers, torch.bfloat16)
-            fp8_layers = {}
-
-        # Scaled layers that the cast would dequantize anyway are folded here too, scale applied, so
-        # `cast_state_dict` never strips a scale that can no longer be put back.
-        fp8_layers = split_fp8_scaled_layers(sd, fp8_layers, torch.bfloat16, model=model, skip_patterns=skip_patterns)
-        # Everything else is cast to bfloat16, the only dtype currently supported for inference.
-        kept = cast_state_dict(sd, torch.bfloat16, keep_fp8=keep_fp8, model=model, skip_patterns=skip_patterns)
-        load_state_dict_ignoring_extras(model, sd, source="FLUX transformer checkpoint", assign=True)
-
-        if fp8_layers:
-            attached = attach_fp8_scales(model, fp8_layers)
+        if installed.int8_marked:
+            # `Int8ConvrotLinear` holds the stored codes and dequantizes per forward, so an 11.5 GiB file stays
+            # 11.5 GiB resident on every device. What it does not get is int8 *compute*.
             self._logger.info(
-                f"FLUX: kept {attached} layer(s) in fp8 (scaled fp8 checkpoint, kept for {self._fp8_kept_reason()})"
+                f"FLUX: kept {len(installed.int8_layers)} layer(s) in int8 (int8_tensorwise checkpoint, dequantized "
+                "per forward)"
             )
-            warn_on_unattached_scales(self._logger, "FLUX", attached, fp8_layers)
-            marked = sum(1 for layer in fp8_layers.values() if layer.full_precision_matmul)
+            return model
+
+        if installed.fp8_layers:
+            self._logger.info(
+                f"FLUX: kept {installed.fp8_attached} layer(s) in fp8 (scaled fp8 checkpoint, kept for "
+                f"{self._fp8_kept_reason()})"
+            )
+            marked = sum(1 for layer in installed.fp8_layers.values() if layer.full_precision_matmul)
             if marked and full_precision_hints_respected():
                 self._logger.info(
-                    f"FLUX: {marked} of {len(fp8_layers)} layer(s) are marked full_precision_matrix_mult "
+                    f"FLUX: {marked} of {len(installed.fp8_layers)} layer(s) are marked full_precision_matrix_mult "
                     "and will dequantize per forward. Set fp8_compute_full_precision_hints=false to run "
                     "them on the fp8 tensor cores instead."
                 )
-        elif kept:
-            self._logger.info(f"FLUX: kept {kept} raw fp8 weight(s) quantized ({self._fp8_kept_reason()}).")
+        elif installed.fp8_kept:
+            self._logger.info(
+                f"FLUX: kept {installed.fp8_kept} raw fp8 weight(s) quantized ({self._fp8_kept_reason()})."
+            )
 
         return model
 
@@ -1332,135 +1271,50 @@ class Flux2CheckpointModel(ModelLoader):
             )
         model_path = Path(config.path)
 
-        # Load state dict
-        sd = load_safetensors_checkpoint(model_path)
-
-        # The `match` above admits only the transformer, so that is the submodel the cast will be
-        # asked about too -- keep and cast therefore decide on the same input.
-        keep_fp8 = self._keep_fp8_weights(config, SubModelType.Transformer)
-
-        # Check if keys have ComfyUI-style prefix and strip if needed. This runs before anything
-        # reads the quantization side-channel: the scales carry the same prefix as their weights.
+        # The transformer may be bundled with independently quantized encoders and a VAE.
+        sd = load_safetensors_checkpoint(
+            model_path,
+            select=lambda names: {
+                key: value for key, value in names.items() if not key.startswith(FLUX_BUNDLED_COMPONENT_PREFIXES)
+            },
+        )
+        # The scales carry the same prefix as their weights.
         sd = CheckpointPrefix.detect(sd).strip(sd)
 
-        # Which of the two ComfyUI side channels this file carries is decided once, and int8 first:
-        # an int8 layer ships a `.weight_scale` too, so probing for scales without ruling int8 out
-        # would take the whole checkpoint down the fp8 path -- scaled, never dequantized to a dtype
-        # torch computes in, and for a `convrot` repack never un-rotated either.
-        has_int8_weights = any(
-            isinstance(key, str) and key.endswith(".weight") and getattr(value, "dtype", None) is torch.int8
-            for key, value in sd.items()
-        )
-
-        int8_markers: dict[str, dict[str, Any]] = {}
-        fp8_layers: dict[str, Fp8ScaledLayer] = {}
-        # Where each BFL module's weight lands, recorded by the conversion itself. Both branches
-        # re-key the header's per-layer entries with it; they differ only in when they convert.
+        # The converter carries `.comfy_quant` and the scales to wherever their weight landed, including the three
+        # projections a fused `qkv` becomes, so both side channels are recovered in the diffusers key space. The
+        # header names layers in the BFL scheme; `flux2_modules` records each BFL module's destinations to re-key it,
+        # since a probe asked by name cannot see that a fused qkv whose rows are not divisible by three is left unsplit.
         flux2_modules: dict[str, list[str]] = {}
-
-        if has_int8_weights:
-            # The converter carries `.comfy_quant` and `.weight_scale` to wherever their weight
-            # landed, so the markers are read *after* the rename and already name diffusers modules
-            # -- including the three a fused `qkv` becomes, which each inherit the fused layer's
-            # per-tensor scale and marker.
-            converted_sd = convert_flux2_bfl_to_diffusers(sd, module_map=flux2_modules)
-            # The conversion built a new dict; the source would keep every source tensor alive through the widening.
-            sd.clear()
-            int8_markers = extract_int8_convrot_markers(converted_sd)
-            # The header is the other place a repack declares its scheme, and for FLUX.2 that is
-            # not hypothetical: Comfy-Org's own fp8 build of this model carries *no* per-layer
-            # markers and names every layer in `_quantization_metadata`. A build from that tooling
-            # would otherwise be refused for a marker it never had to write. Header entries name
-            # layers in the BFL scheme, so they need the same one-to-many rename the fp8 branch
-            # applies, and a per-layer marker wins where both are present -- only that one can
-            # carry `convrot` and the group size.
-            header_markers = {
-                renamed: marker
-                for name, marker in strip_layer_path_prefix(
-                    parse_quantization_metadata(read_safetensors_metadata(model_path, self._logger))
-                ).items()
-                if marker.get("format") == INT8_TENSORWISE_FORMAT
-                for renamed in (flux2_modules.get(name) or [name])
-            }
-            int8_markers = {**header_markers, **int8_markers}
-        else:
-            # ComfyUI 'scaled fp8' (fp8 weight + .weight_scale, optionally an input scale). Until
-            # now these were folded into bf16 at load, so a FLUX.2 checkpoint that ships them ran as
-            # fp8 *storage* at best and never reached the tensor cores.
-            #
-            # Hints ship in the safetensors header or as per-layer `.comfy_quant` markers, and both
-            # name layers in the checkpoint's BFL scheme. The scales are read after the rename, so
-            # the hints have to be renamed too -- a fused `qkv` becomes three diffusers layers.
-            header_hints = strip_layer_path_prefix(
-                parse_quantization_metadata(read_safetensors_metadata(model_path, self._logger))
-            )
-            layer_hints = {**extract_comfy_quant_hints(sd), **header_hints}
-
-            # Convert BFL format state dict to diffusers format. Scales and markers are carried to
-            # wherever their weight landed, including across the fused-qkv split. The conversion
-            # runs before the hints are re-keyed because it is what *knows* the mapping: a probe
-            # asked by name cannot see that a fused qkv whose rows are not divisible by three is
-            # left unsplit, and would fan a hint onto three modules that do not exist.
-            converted_sd = convert_flux2_bfl_to_diffusers(sd, module_map=flux2_modules)
-            # The conversion built a new dict; the source would keep every source tensor alive through the widening.
-            sd.clear()
-
-            layer_hints = {
-                renamed: hints for name, hints in layer_hints.items() for renamed in (flux2_modules.get(name) or [name])
-            }
-
-            fp8_layers = extract_fp8_scaled_layers(converted_sd, layer_hints=layer_hints)
-
-            if not keep_fp8:
-                # Reserve before the two steps below widen weights: the scale fold, and
-                # `_dequantize_fp8_weights`'s raw-fp8 conversion. Unlike its peers this loader cannot
-                # leave that to the one reservation further down -- the architecture is read off these
-                # very keys, so no model exists yet to size a prediction against. It does not need one
-                # here: `predict_cast_state_dict_size` consults the model only to decide what *stays*
-                # quantized, and with `keep_fp8` false nothing does, so the model-less number is the
-                # same one. With `keep_fp8` true neither step widens anything, and the reservation
-                # below covers the split on its own.
-                # Through the shared reservation, for the scales `extract_fp8_scaled_layers` has just
-                # recovered: they are resident across this `make_room` and are consumed by the fold
-                # immediately below, and `predict_cast_state_dict_size` cannot see them because they
-                # are no longer in the dict. On an MXFP8 build that is ~0.125 B per weight element of
-                # decoded exponent grid. No model here, which is fine -- `keep_fp8` is false, so the
-                # prediction does not consult one, and no nvfp4 payload exists on this path.
-                reserve_for_load(
-                    self._ram_cache.make_room,
-                    converted_sd,
-                    torch.bfloat16,
-                    keep_fp8=False,
-                    model=None,
-                    fp8_layers=fp8_layers,
-                    nvfp4_payloads={},
-                )
-
-            if fp8_layers and not keep_fp8:
-                # Neither the matmul nor FP8 Storage asked for them, so keeping them quantized would
-                # dequantize on every forward to save memory nobody wanted saved. Fold the scale in
-                # -- the legacy result, except reached through the shared helper.
-                dequantize_fp8_scaled(converted_sd, fp8_layers, torch.bfloat16)
-                fp8_layers = {}
-
-            # Reached only for the raw-fp8 conversion and the metadata strip. Its scale fold cannot
-            # fire here: `extract_fp8_scaled_layers` above takes every scale key it is shown, by
-            # suffix, whatever the layout — so no weight/scale pair survives this far. Moving this
-            # call above that one would make the fold live again, which is what
-            # `test_flux2_int8_convrot_loader.py::test_the_extraction_runs_before_the_fold_safety_net`
-            # is there to catch.
-            converted_sd = self._dequantize_fp8_weights(converted_sd, keep_fp8=keep_fp8)
+        header_layers = _with_unrotated_int8_default(
+            strip_layer_path_prefix(parse_quantization_metadata(read_safetensors_metadata(model_path, self._logger)))
+        )
+        # Comfy-Org's own fp8 build of this model carries no per-layer markers and names every layer in the header,
+        # so a build from that tooling declares int8 there too.
+        checkpoint = SingleFileCheckpoint.recover(
+            sd,
+            what="FLUX.2",
+            header_layers=header_layers,
+            int8_in_header=True,
+            int8=True,
+            accept_int4=False,
+            nvfp4=False,
+            scaled_fp8=True,
+            convert=KeyConversion(
+                state_dict=lambda bfl: convert_flux2_bfl_to_diffusers(bfl, module_map=flux2_modules),
+                layers=lambda entries: {
+                    renamed: entry for name, entry in entries.items() for renamed in (flux2_modules.get(name) or [name])
+                },
+                payloads=None,
+            ),
+        )
 
         # Detect architecture from checkpoint keys
         double_block_indices = [
-            int(k.split(".")[1])
-            for k in converted_sd.keys()
-            if isinstance(k, str) and k.startswith("transformer_blocks.")
+            int(k.split(".")[1]) for k in sd.keys() if isinstance(k, str) and k.startswith("transformer_blocks.")
         ]
         single_block_indices = [
-            int(k.split(".")[1])
-            for k in converted_sd.keys()
-            if isinstance(k, str) and k.startswith("single_transformer_blocks.")
+            int(k.split(".")[1]) for k in sd.keys() if isinstance(k, str) and k.startswith("single_transformer_blocks.")
         ]
 
         num_layers = max(double_block_indices) + 1 if double_block_indices else 5
@@ -1468,7 +1322,7 @@ class Flux2CheckpointModel(ModelLoader):
 
         # Get dimensions from weights
         # context_embedder.weight shape: [hidden_size, joint_attention_dim]
-        context_embedder_weight = converted_sd.get("context_embedder.weight")
+        context_embedder_weight = sd.get("context_embedder.weight")
         if context_embedder_weight is not None:
             hidden_size = context_embedder_weight.shape[0]
             joint_attention_dim = context_embedder_weight.shape[1]
@@ -1477,7 +1331,7 @@ class Flux2CheckpointModel(ModelLoader):
             hidden_size = 3072
             joint_attention_dim = 7680
 
-        x_embedder_weight = converted_sd.get("x_embedder.weight")
+        x_embedder_weight = sd.get("x_embedder.weight")
         if x_embedder_weight is not None:
             in_channels = x_embedder_weight.shape[1]
         else:
@@ -1490,13 +1344,7 @@ class Flux2CheckpointModel(ModelLoader):
         num_attention_heads = hidden_size // attention_head_dim
 
         # Klein models don't have guidance embeddings - check if they're in the checkpoint
-        has_guidance = "time_guidance_embed.guidance_embedder.linear_1.weight" in converted_sd
-
-        # Outside the branch on purpose (see the helper): an int8 weight that neither a marker nor
-        # the header claims would otherwise be cast to bf16 as raw codes and load silently. In the
-        # fp8 branch `int8_markers` is empty, so this also catches an int8 payload that arrived
-        # down that path.
-        reject_unmarked_int8_weights(converted_sd, int8_markers, "FLUX.2")
+        has_guidance = "time_guidance_embed.guidance_embedder.linear_1.weight" in sd
 
         # Create model with detected configuration
         with SilenceWarnings():
@@ -1515,177 +1363,64 @@ class Flux2CheckpointModel(ModelLoader):
         # If Klein model without guidance, initialize guidance embedder with zeros
         if not has_guidance:
             # Get the expected dimensions from timestep embedder (they should match)
-            timestep_linear1 = converted_sd.get("time_guidance_embed.timestep_embedder.linear_1.weight")
+            timestep_linear1 = sd.get("time_guidance_embed.timestep_embedder.linear_1.weight")
             if timestep_linear1 is not None:
                 in_features = timestep_linear1.shape[1]
                 out_features = timestep_linear1.shape[0]
                 # Initialize guidance embedder with same shape as timestep embedder
-                converted_sd["time_guidance_embed.guidance_embedder.linear_1.weight"] = torch.zeros(
+                sd["time_guidance_embed.guidance_embedder.linear_1.weight"] = torch.zeros(
                     out_features, in_features, dtype=torch.bfloat16
                 )
-                timestep_linear2 = converted_sd.get("time_guidance_embed.timestep_embedder.linear_2.weight")
+                timestep_linear2 = sd.get("time_guidance_embed.timestep_embedder.linear_2.weight")
                 if timestep_linear2 is not None:
                     in_features2 = timestep_linear2.shape[1]
                     out_features2 = timestep_linear2.shape[0]
-                    converted_sd["time_guidance_embed.guidance_embedder.linear_2.weight"] = torch.zeros(
+                    sd["time_guidance_embed.guidance_embedder.linear_2.weight"] = torch.zeros(
                         out_features2, in_features2, dtype=torch.bfloat16
                     )
 
-        # Convert to bfloat16 and load, leaving raw fp8 weights quantized when the tensor cores can
-        # take them (the scaled-fp8 path above has already folded any weight_scale it found). The
-        # model's own precision-sensitive list is honored — see the Z-Image loader for why that is
-        # a correctness requirement and not just a quality nicety.
-        skip_patterns = _model_declared_skip_patterns(model)
+        installed = checkpoint.install(
+            model,
+            torch.bfloat16,
+            # The `match` above admits only the transformer, so keep and cast decide on the same input.
+            keep_fp8=self._keep_fp8_weights(config, SubModelType.Transformer),
+            reserve=self._ram_cache.make_room,
+            load=lambda state_dict: load_state_dict_ignoring_extras(
+                model, state_dict, source="FLUX.2 transformer checkpoint", assign=True
+            ),
+            logger=self._logger,
+            # The model's own precision-sensitive list is honored -- see the Z-Image loader for why that is a
+            # correctness requirement and not just a quality nicety.
+            skip_patterns=_model_declared_skip_patterns(model),
+        )
 
-        if int8_markers:
-            # W8A8 activation scales and any marker of another format: meaningless on this path,
-            # which dequantizes the weight and computes in bf16. Dropped rather than tolerated
-            # because they would otherwise be cast and counted against the reservation for nothing.
-            converted_sd = drop_unconsumed_quantization_sidecars(converted_sd)
-
-            quantized = install_int8_convrot_layers(
-                model,
-                converted_sd,
-                int8_markers,
-                torch.bfloat16,
-                architecture="FLUX.2",
-                reserve=self._ram_cache.make_room,
-                skip_patterns=skip_patterns,
-            )
-        else:
-            # The same reservation FLUX.1 makes above, and for the same reason: the split
-            # dequantizes its unusable subset through fp32, so reserving afterwards lets that
-            # transient land on an unreserved cache. This path had no reservation at all, which on
-            # a machine already holding the 15 GiB Qwen3-8B encoder meant nothing was ever evicted
-            # to make room for a 16.9 GiB bf16 Klein 9B.
-            reserve_for_load(
-                self._ram_cache.make_room,
-                converted_sd,
-                torch.bfloat16,
-                keep_fp8=keep_fp8,
-                model=model,
-                skip_patterns=skip_patterns,
-                fp8_layers=fp8_layers,
-                nvfp4_payloads={},
-            )
-
-            # Scaled layers the cast would dequantize anyway are folded here, scale applied, so
-            # `cast_state_dict` never strips a scale that can no longer be put back.
-            fp8_layers = split_fp8_scaled_layers(
-                converted_sd, fp8_layers, torch.bfloat16, model=model, skip_patterns=skip_patterns
-            )
-
-            kept = cast_state_dict(
-                converted_sd,
-                torch.bfloat16,
-                keep_fp8=keep_fp8,
-                model=model,
-                skip_patterns=skip_patterns,
-            )
-
-        # Load the state dict - guidance weights were already initialized above if missing
-        load_state_dict_ignoring_extras(model, converted_sd, source="FLUX.2 transformer checkpoint", assign=True)
-
-        if int8_markers:
-            # No setting behind this one and nothing to fall back to: `Int8ConvrotLinear` holds the
-            # stored codes and dequantizes per forward, so an 8.8 GiB file stays 8.8 GiB resident on
-            # every device. What it does not get is int8 *compute*.
+        if installed.int8_marked:
+            # `Int8ConvrotLinear` holds the stored codes and dequantizes per forward, so an 8.8 GiB file stays 8.8 GiB
+            # resident on every device. What it does not get is int8 *compute*.
             self._logger.info(
-                f"FLUX.2: kept {len(quantized)} layer(s) in int8 (int8_tensorwise checkpoint, dequantized per forward)"
+                f"FLUX.2: kept {len(installed.int8_layers)} layer(s) in int8 (int8_tensorwise checkpoint, dequantized "
+                "per forward)"
             )
             return model
 
-        if fp8_layers:
-            attached = attach_fp8_scales(model, fp8_layers)
+        if installed.fp8_layers:
             self._logger.info(
-                f"FLUX.2: kept {attached} layer(s) in fp8 (scaled fp8 checkpoint, kept for {self._fp8_kept_reason()})"
+                f"FLUX.2: kept {installed.fp8_attached} layer(s) in fp8 (scaled fp8 checkpoint, kept for "
+                f"{self._fp8_kept_reason()})"
             )
-            warn_on_unattached_scales(self._logger, "FLUX.2", attached, fp8_layers)
-            marked = sum(1 for layer in fp8_layers.values() if layer.full_precision_matmul)
+            marked = sum(1 for layer in installed.fp8_layers.values() if layer.full_precision_matmul)
             if marked and full_precision_hints_respected():
                 self._logger.info(
-                    f"FLUX.2: {marked} of {len(fp8_layers)} layer(s) are marked full_precision_matrix_mult "
+                    f"FLUX.2: {marked} of {len(installed.fp8_layers)} layer(s) are marked full_precision_matrix_mult "
                     "and will dequantize per forward. Set fp8_compute_full_precision_hints=false to run "
                     "them on the fp8 tensor cores instead."
                 )
-        elif kept:
-            self._logger.info(f"FLUX.2: kept {kept} raw fp8 weight(s) quantized ({self._fp8_kept_reason()}).")
+        elif installed.fp8_kept:
+            self._logger.info(
+                f"FLUX.2: kept {installed.fp8_kept} raw fp8 weight(s) quantized ({self._fp8_kept_reason()})."
+            )
 
         return model
-
-    def _dequantize_fp8_weights(self, sd: dict, keep_fp8: bool = False) -> dict:
-        """Dequantize FP8 quantized weights in the state dict.
-
-        ComfyUI and some FLUX.2 models store quantized weights as:
-        - layer.weight: quantized FP8 data
-        - layer.weight_scale: scale factor (FP32 scalar or per-channel)
-
-        Dequantization formula: dequantized = weight.to(float) * weight_scale
-
-        Also handles FP8 tensors stored with float8_e4m3fn dtype by converting to float.
-
-        ``keep_fp8`` spares the *raw* fp8 weights (fp8 with no ``weight_scale``) that trailing
-        conversion, so they survive to `cast_state_dict` and reach the tensor cores. Without it this
-        method converts every float8 tensor unconditionally and nothing fp8 is left downstream — the
-        FLUX.2 half of the raw-fp8 path would never execute. Scaled weights are always folded here:
-        they have already had their scale applied a few lines up, so they are no longer float8 by
-        the time the loop below runs.
-
-        The test is deliberately the model-less form of :func:`can_stay_quantized` — the module tree
-        does not exist yet at this point, and the keys are still in checkpoint naming. It is a
-        superset: `cast_state_dict` re-applies the same predicate later *with* the model and casts
-        whatever turns out not to be an ``nn.Linear`` weight.
-        """
-        # Both spellings are folded here, because the metadata strip below removes both — reading
-        # only `.weight_scale` meant a `.scale_weight` checkpoint had its scales deleted without ever
-        # being applied, leaving every quantized weight off by 1/weight_scale with nothing logged.
-        #
-        # At the one call site this cannot fire: `extract_fp8_scaled_layers` runs first and takes
-        # every scale it is shown, so nothing with a pair reaches here. It stays as the safety net
-        # the call site calls it, but folds through the shared expansion now — the local copy that
-        # used to stand here got a per-output-channel scale wrong in the same way the Wan and
-        # Qwen-Image path did, and an unreachable branch carrying a live defect is the worst of both.
-        for weight_key, scale_key in list(iter_weight_scale_pairs(sd)):
-            weight = sd[weight_key].float()
-            scale = sd[scale_key].float()
-
-            # Multiply in float32 for precision, but store bf16 (FLUX.2's compute dtype) immediately
-            # so the *whole* model is never materialized in float32. Holding every dequantized weight
-            # as float32 here doubled RAM transiently (~36GB vs ~17GB for a 9B model) and was the
-            # dominant cold-load spike, especially with two GPUs.
-            sd[weight_key] = (weight * expand_weight_scale(weight, scale, weight_key)).to(torch.bfloat16)
-            del weight
-
-        # Filter out scale metadata keys and other FP8 metadata
-        keys_to_remove = [k for k in sd.keys() if is_scale_metadata_key(k)]
-        for k in keys_to_remove:
-            del sd[k]
-
-        # Handle native FP8 tensors (float8_e4m3fn dtype) that aren't already dequantized
-        # Also filter out 0-dimensional tensors (scalars) which are typically metadata
-        keys_to_convert = []
-        keys_to_remove_scalars = []
-        for key in list(sd.keys()):
-            tensor = sd[key]
-            if hasattr(tensor, "dim"):
-                if tensor.dim() == 0:
-                    # 0-dimensional tensor (scalar) - likely metadata, remove it
-                    keys_to_remove_scalars.append(key)
-                elif hasattr(tensor, "dtype") and "float8" in str(tensor.dtype):
-                    if keep_fp8 and can_stay_quantized(key, tensor, None):
-                        continue
-                    # Native FP8 tensor - mark for conversion
-                    keys_to_convert.append(key)
-
-        for k in keys_to_remove_scalars:
-            del sd[k]
-
-        for key in keys_to_convert:
-            # Convert native FP8 tensors straight to bf16 (FLUX.2's compute dtype) rather than float32,
-            # so a cold load never transiently holds the whole model in float32 (see the scaled path).
-            sd[key] = sd[key].to(torch.bfloat16)
-
-        return sd
 
 
 @ModelLoaderRegistry.register(base=BaseModelType.Flux2, type=ModelType.Main, format=ModelFormat.SDNQQuantized)
@@ -1786,9 +1521,11 @@ class Flux2SDNQCheckpointModel(ModelLoader):
             cls_name = AutoencoderKL.load_config(vae_dir, local_files_only=True).get("_class_name", "")
         except Exception:
             cls_name = ""
+        # bf16 like `Flux2DiffusersModel`, which forces it for every FLUX.2 pipeline component; without a dtype
+        # diffusers would load the bf16 weights on disk as fp32.
         if cls_name == "AutoencoderKLFlux2":
-            return AutoencoderKLFlux2.from_pretrained(vae_dir, local_files_only=True)
-        return AutoencoderKL.from_pretrained(vae_dir, local_files_only=True)
+            return AutoencoderKLFlux2.from_pretrained(vae_dir, torch_dtype=torch.bfloat16, local_files_only=True)
+        return AutoencoderKL.from_pretrained(vae_dir, torch_dtype=torch.bfloat16, local_files_only=True)
 
     def _load_from_singlefile(self, config: Main_SDNQ_Flux2_Config) -> AnyModel:
         from diffusers import Flux2Transformer2DModel
@@ -2475,13 +2212,14 @@ class FluxSDNQDiffusersModel(ModelLoader):
         """Load VAE - SDNQ or normal."""
         if _is_sdnq_folder(vae_path):
             return self._load_sdnq_vae(vae_path)
-        # Normal VAE
-        return AutoencoderKL.from_pretrained(vae_path, local_files_only=True)
+        # Normal VAE, in bf16 like every component of `FluxDiffusersModel`.
+        return AutoencoderKL.from_pretrained(vae_path, torch_dtype=torch.bfloat16, local_files_only=True)
 
     def _load_sdnq_vae(self, vae_path: Path) -> AnyModel:
         """Load SDNQ-quantized VAE."""
         # Load SDNQ state dict
         sd = sdnq_sd_loader(vae_path, compute_dtype=torch.bfloat16)
+        cast_unpacked_floats(sd, torch.bfloat16)
 
         # Load config and create model
         with accelerate.init_empty_weights():

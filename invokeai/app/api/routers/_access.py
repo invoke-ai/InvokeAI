@@ -4,7 +4,8 @@ These helpers are imported by multiple router modules. Keep them free of router
 specifics so any route can call them after resolving `current_user`.
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from typing import Optional, Protocol
 
 from fastapi import HTTPException
@@ -141,6 +142,51 @@ def assert_video_action(video_name: str, current_user: CurrentUserOrDefault, act
 def assert_video_read_access(video_name: str, current_user: CurrentUserOrDefault) -> None:
     """Raise unless the caller may view the video: their own, or on a board they may read."""
     assert_video_action(video_name, current_user, ItemAction.Read)
+
+
+@dataclass(frozen=True)
+class ItemPartition:
+    """A batch request's names split by authorization, deduplicated in request order."""
+
+    allowed: list[str]
+    """The caller may do the action; only these reach the service."""
+    undecided: list[str]
+    """Authorization itself failed (storage error); never acted on, reported as failed by the route."""
+
+
+def _partition(
+    names: Iterable[str],
+    current_user: CurrentUserOrDefault,
+    action: ItemAction,
+    assert_action: Callable[[str, CurrentUserOrDefault, ItemAction], None],
+) -> ItemPartition:
+    allowed: list[str] = []
+    undecided: list[str] = []
+    for name in dict.fromkeys(names):
+        try:
+            assert_action(name, current_user, action)
+        except HTTPException:
+            # Refused or gone: dropped silently, so one foreign name cannot cost the caller the rest of the batch.
+            continue
+        except Exception:
+            undecided.append(name)
+            continue
+        allowed.append(name)
+    return ItemPartition(allowed=allowed, undecided=undecided)
+
+
+def partition_image_action(
+    image_names: Iterable[str], current_user: CurrentUserOrDefault, action: ItemAction
+) -> ItemPartition:
+    """Split image names by whether the caller may do the action, per `assert_image_action`."""
+    return _partition(image_names, current_user, action, assert_image_action)
+
+
+def partition_video_action(
+    video_names: Iterable[str], current_user: CurrentUserOrDefault, action: ItemAction
+) -> ItemPartition:
+    """Split video names by whether the caller may do the action, per `assert_video_action`."""
+    return _partition(video_names, current_user, action, assert_video_action)
 
 
 def item_action_for_changes(changes: object) -> ItemAction:
