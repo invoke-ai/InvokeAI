@@ -530,6 +530,19 @@ def test_pending_delete_commits_only_deleted_records() -> None:
     assert "images/b.png" in fake.store
 
 
+def test_validate_delete_paths_rejects_invalid_names_before_delete() -> None:
+    storage, fake = _make_storage()
+    storage.save(_solid_png(), "img.png", image_subfolder="2026/01/01")
+    storage.validate_delete_paths("img.png", "2026/01/01")
+    with pytest.raises(ValueError):
+        storage.validate_delete_paths("../img.png")
+    with pytest.raises(ValueError):
+        storage.validate_delete_paths("img.png", "../escape")
+    with pytest.raises(ValueError):
+        storage.begin_delete([("img.png", "2026/01/01"), ("../img.png", "")])
+    assert "images/2026/01/01/img.png" in fake.store
+
+
 def test_resolved_inputs_round_trip() -> None:
     storage, _ = _make_storage()
     storage.save(_solid_png(), "img.png", resolved_inputs='{"inputs": []}')

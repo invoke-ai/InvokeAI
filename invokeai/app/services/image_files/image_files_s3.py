@@ -280,9 +280,15 @@ class S3CompatibleImageFileStorage(ImageFileStorageBase):
     def stage_delete(self, image_name: str, image_subfolder: str = "") -> object:
         return _S3DeleteToken(images=((image_name, image_subfolder),), staged=True)
 
+    def validate_delete_paths(self, image_name: str, image_subfolder: str = "") -> None:
+        self._object_key(image_name, image_subfolder=image_subfolder)
+        self._object_key(image_name, thumbnail=True, image_subfolder=image_subfolder)
+
     def begin_delete(self, images: Sequence[tuple[str, str]]) -> object:
         # No durable journal: if the process dies between deleting the records and commit, the
         # objects stay behind as orphans. Nothing a surviving record points to is ever removed.
+        for image_name, image_subfolder in images:
+            self.validate_delete_paths(image_name, image_subfolder)
         return _S3DeleteToken(images=tuple(images), staged=False)
 
     def commit_delete(self, token: object, image_names: Optional[Collection[str]] = None) -> None:
