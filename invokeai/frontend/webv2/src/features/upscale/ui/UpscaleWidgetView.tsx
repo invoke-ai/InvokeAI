@@ -19,6 +19,7 @@ import {
   removeConcept,
   SeedField,
   updateConcept,
+  useIdenticalIterationsStatus,
 } from '@features/generation/components';
 import { useDynamicPrompts } from '@features/generation/react';
 import {
@@ -709,6 +710,7 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
   );
   // Model only keeps the Refine settings as they are, hidden, so switching back restores them.
   const isRefine = values.mode === 'refine';
+  const seedStatus = useIdenticalIterationsStatus(values.batchCount, isRefine ? values.seedMode : null);
   // Folded, Detail guidance still summarizes the shared prompt's template and expansion count.
   const promptExpansion = useDynamicPrompts(
     getEffectivePrompts(promptDraft).positivePrompt,
@@ -875,7 +877,11 @@ export const UpscaleWidgetView = ({ instance }: { instance?: { id: string } }) =
       ) : null}
 
       {isRefine ? (
-        <GenerationSettingsSection label={t('widgets.upscale.generation')} sectionId={UPSCALE_SECTION_IDS.generation}>
+        <GenerationSettingsSection
+          label={t('widgets.upscale.generation')}
+          sectionId={UPSCALE_SECTION_IDS.generation}
+          status={seedStatus}
+        >
           <Stack gap="2.5">
             <Field
               error={

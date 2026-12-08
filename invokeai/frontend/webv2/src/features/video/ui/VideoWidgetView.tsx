@@ -13,6 +13,7 @@ import {
   GenerationSectionPanel,
   GenerationSettingsSection,
   SeedField,
+  useIdenticalIterationsStatus,
 } from '@features/generation/components';
 import {
   getDynamicPromptsConfig,
@@ -171,6 +172,7 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
     [models]
   );
   const policy = useMemo(() => getVideoModelPolicy(values.model ?? undefined, values), [values]);
+  const seedStatus = useIdenticalIterationsStatus(values.batchCount, values.seedMode);
   const panelFields = useMemo(() => getVideoPanelFields(values.model ?? undefined, values, policy), [policy, values]);
   // Unsynced values, so a section counts an uninstalled pick while Invoke reports it.
   const issueSections = useMemo(
@@ -853,7 +855,12 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
           </GenerationSettingsSection>
 
           {/* Sampling and variation — how the model renders, not which model it is. */}
-          <GenerationSettingsSection label={t('widgets.video.render')} sectionId={VIDEO_SECTION_IDS.render} defaultOpen>
+          <GenerationSettingsSection
+            label={t('widgets.video.render')}
+            sectionId={VIDEO_SECTION_IDS.render}
+            defaultOpen
+            status={seedStatus}
+          >
             <Stack gap="2.5">
               {policy.ui.accelerator && values.model ? (
                 <Field

@@ -40,6 +40,16 @@ export const getSeedSequenceLength = ({
 }: SeedSequenceInput): number =>
   seedMode === 'fixed' ? 1 : promptCount > 1 && seedBehaviour === 'per-image' ? promptCount * batchCount : batchCount;
 
+/**
+ * Iterations that render the same images, counted for a seed the model reads: a fixed seed repeats every iteration's
+ * prompts exactly, however many prompts there are; any other mode gives each iteration its own seed.
+ */
+export const getIdenticalIterationCount = ({
+  batchCount,
+  seedMode,
+}: Pick<SeedSequenceInput, 'batchCount' | 'seedMode'>): number =>
+  seedMode === 'fixed' && batchCount > 1 ? batchCount : 0;
+
 export interface SeedSubmissionPlan {
   /** The last sequence entry the submission uses. */
   lastSeed: number;
