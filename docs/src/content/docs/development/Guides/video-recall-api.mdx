@@ -62,7 +62,7 @@ Append Image take only the name of an image already in the gallery.
 
 | Query parameter | Default | Meaning |
 |---|---|---|
-| `mode` | `recall` | `recall` sends every field. `remix` never sends `seed`, and when the remix applies, a panel whose seed mode is *fixed* switches it to *random* so the next generation is a new take; *increment* and *decrement* are left as they are. |
+| `mode` | `recall` | `recall` sends every field. `remix` never sends `seed`, and when the remix applies, a panel whose seed mode is not *random* switches to it so the next generation is a new take. |
 | `strict` | `false` | `false` changes only the fields you send. `true` treats the body as a whole generation record: LoRAs, media and a MiniMax H3 hybrid base you do not send are cleared, as the gallery's *Recall All* does with a video's own metadata. |
 
 Fields naming a model or medium that cannot be used are dropped and listed in the

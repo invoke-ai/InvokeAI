@@ -1911,6 +1911,9 @@ export const buildImageRecallSettings = ({
       values = { ...values, seed, seedMode: 'fixed' };
       fields.push('seed');
     }
+  } else if (kind === 'remix' && values.seedMode !== 'random') {
+    // A remix asks for a new take; every mode but random would start again at the entered seed.
+    values = { ...values, seedMode: 'random' };
   }
 
   if (kind === 'dimensions') {

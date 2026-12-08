@@ -259,8 +259,8 @@ describe('createVideoRecallRuntime', () => {
   it.each([
     ['fixed', 'random'],
     ['random', 'random'],
-    ['increment', 'increment'],
-    ['decrement', 'decrement'],
+    ['increment', 'random'],
+    ['decrement', 'random'],
   ])('a remix turns a %s seed into %s', async (before, after) => {
     const { runtime, socket, store, projectId, videoValues } = setup();
     store.commands.widgets.patchValues('video', { seed: 42, seedMode: before }, projectId);
