@@ -65,7 +65,7 @@ The **Scheduler** is the algorithm that decides how much noise to remove at each
 The **Seed** sets the starting noise for the image. The same model, prompt, seed and settings reproduce the same image, which lets you change one setting at a time and compare the results.
 
 * **New seed** picks a random seed.
-* **Seed mode** sets how seeds are chosen: **Random** picks a fresh starting seed each time you press Invoke, **Fixed** reuses the seed in the field, and **Increment** and **Decrement** use successive seeds, counting up or down by one. A line under the field shows the seeds the next batch will use.
+* **Seed mode** sets how seeds are chosen: **Random** picks a fresh starting seed each time you press Invoke, **Fixed** reuses the seed in the field, and **Increment** and **Decrement** count up or down by one through each batch, starting from the seed in the field every time you press Invoke. A line under the field shows the seeds the next batch will use.
 * **Recent seeds** shows thumbnails of recent images. Click one to reuse its seed; the mode switches to Fixed.
 
 ### Model-specific options
