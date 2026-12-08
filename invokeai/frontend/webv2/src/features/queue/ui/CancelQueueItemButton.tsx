@@ -1,18 +1,15 @@
 import type { MouseEvent as ReactMouseEvent } from 'react';
 
 import { Icon } from '@chakra-ui/react';
-import { queueCommands } from '@features/queue/publicApi';
-import { getApiErrorMessage } from '@platform/transport/http';
 import { IconButton } from '@platform/ui/Button';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { XIcon } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { refreshQueue } from './queueDataStore';
+import { cancelQueueItem } from './queueDataStore';
 import { useQueueUi } from './QueueUiContext';
 
-/** Cancel by backend ID across clients; local coordination follows status events. */
 export const CancelQueueItemButton = ({ itemId }: { itemId: number }) => {
   const { t } = useTranslation();
   const { notify } = useQueueUi();
@@ -24,10 +21,7 @@ export const CancelQueueItemButton = ({ itemId }: { itemId: number }) => {
       setBusy(true);
 
       try {
-        await queueCommands.cancelItem(itemId);
-        await refreshQueue();
-      } catch (error) {
-        notify.error(t('common.cancelFailed'), getApiErrorMessage(error, t('widgets.queue.couldNotCancelItem')));
+        await cancelQueueItem({ itemId, notify, t });
       } finally {
         setBusy(false);
       }

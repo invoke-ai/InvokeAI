@@ -192,7 +192,7 @@ export const useRegisterFirstPartyCommands = () => {
     const owner = captureAccountScope();
 
     try {
-      const [{ executeImageRecall }, { getSelectedGalleryImage, getSelectedGalleryItem }] = await Promise.all([
+      const [{ recallImageIntoProject }, { getSelectedGalleryImage, getSelectedGalleryItem }] = await Promise.all([
         import('@workbench/image-actions/executeImageRecall'),
         import('@workbench/image-actions/selectedImage'),
       ]);
@@ -213,7 +213,7 @@ export const useRegisterFirstPartyCommands = () => {
         return;
       }
 
-      const didRecall = await executeImageRecall({
+      await recallImageIntoProject({
         commands,
         // Re-read on every call: recall awaits the image record, and a snapshot from the keypress would overwrite edits
         // and recalls committed meanwhile.
@@ -222,31 +222,23 @@ export const useRegisterFirstPartyCommands = () => {
 
           return project ? getProjectWidgetValues(project, 'generate') : {};
         },
-        canvasTarget: {
-          commands,
-          projectId: activeProject.id,
-          getProject: () =>
-            queries.isActiveProject(activeProject.id) ? (queries.getProject(activeProject.id) ?? null) : null,
-        },
+        getProject: () => queries.getProject(activeProject.id),
         image,
-        isCanvasFrame: activeProject.invocation.sourceId === 'canvas',
         kind,
         models: getAvailableModels() ?? [],
+        openGenerate: () =>
+          openWidgetPlacement({
+            getWidgetsForRegion,
+            options: { preferredRegions: ['left'] },
+            typeId: 'generate',
+            widgets,
+          }),
         owner,
         projectId: activeProject.id,
+        queries,
         queryClient,
         t,
       });
-
-      assertAccountScopeCurrent(owner);
-      if (didRecall && queries.isActiveProject(activeProject.id)) {
-        openWidgetPlacement({
-          getWidgetsForRegion,
-          options: { preferredRegions: ['left'] },
-          typeId: 'generate',
-          widgets,
-        });
-      }
     } catch (error) {
       if (!isAccountScopeCurrent(owner)) {
         return;

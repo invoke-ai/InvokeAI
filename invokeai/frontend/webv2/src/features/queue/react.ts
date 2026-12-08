@@ -18,9 +18,16 @@ export {
   useQueueItemSwapProgressImage,
 } from './data/progressImageStore';
 export { type QueueItemProgressSink, useQueueItemProgress } from './data/progressStore';
-export { getQueueItemAccess } from './ui/queueOwnership';
 export {
+  getQueueItemAccess,
+  getQueueViewer,
+  isQueueRetryForClosedProject,
+  type QueueItemAccess,
+} from './ui/queueOwnership';
+export {
+  cancelQueueItem,
   type QueueItemDetailState,
+  retryQueueItem,
   useIsProcessorPaused,
   useQueueItemDetail,
   useQueueOpenWorkElsewhere,

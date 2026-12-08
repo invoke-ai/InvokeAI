@@ -23,7 +23,24 @@ describe('queue item ownership', () => {
         { ...item, userId: 'redacted' },
         { currentUserId: 'viewer', isAdmin: false, multiuserEnabled: true }
       )
-    ).toEqual({ canManage: false, canViewDetails: false });
+    ).toEqual({ canCancel: false, canManage: false, canRetry: false, canViewDetails: false });
+  });
+
+  it('offers retry and cancel only to viewers who may manage the item', () => {
+    const member = { currentUserId: 'viewer', isAdmin: false, multiuserEnabled: true };
+    const failed = { ...item, parentItemId: null, status: 'failed' } as QueueItemReadModel;
+    const running = { ...item, status: 'in_progress' } as QueueItemReadModel;
+
+    expect(getQueueItemAccess(failed, { ...member, currentUserId: 'owner' })).toMatchObject({
+      canCancel: false,
+      canRetry: true,
+    });
+    expect(getQueueItemAccess(running, { ...member, currentUserId: 'owner' })).toMatchObject({
+      canCancel: true,
+      canRetry: false,
+    });
+    expect(getQueueItemAccess(failed, member).canRetry).toBe(false);
+    expect(getQueueItemAccess(running, member).canCancel).toBe(false);
   });
 
   it('preserves single-user behavior', () => {

@@ -3,7 +3,8 @@ import type { GalleryItemActionContext, GalleryItemActions } from '@features/gal
 import type { VaeModelConfig } from '@features/generation/contracts';
 import type { ModelConfig } from '@features/models';
 import type { VideoConditioningRole } from '@features/video';
-import type { WorkbenchSnapshot } from '@workbench/workbenchStore';
+import type { WorkbenchCommands, WorkbenchQueries, WorkbenchSnapshot } from '@workbench/workbenchStore';
+import type { TFunction } from 'i18next';
 
 import {
   GALLERY_REQUEST_MAX_NAMES,
@@ -79,13 +80,14 @@ import { useWorkbenchCommands, useWorkbenchQueries, useWorkbenchSelector } from 
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import type { AppendReferenceImageResult } from './appendReferenceImage';
 import type { MediaUsageHost } from './mediaUsageReport';
 import type { RequestDeletionConfirmation } from './useDeletionConfirmation';
 import type { VideoRecallKind } from './videoRecall';
 
 import { appendReferenceImage } from './appendReferenceImage';
 import { recordCanvasImportError } from './canvasImportError';
-import { executeImageRecall, executeLoadMediaWorkflow, getCurrentGenerateValues } from './executeImageRecall';
+import { executeLoadMediaWorkflow, getCurrentGenerateValues, recallImageIntoProject } from './executeImageRecall';
 import {
   appendReferenceVideo,
   executeVideoRecall,
@@ -229,6 +231,95 @@ const toPngBlob = async (blob: Blob): Promise<Blob> => {
   return new Promise((resolve, reject) => {
     canvas.toBlob((pngBlob) => (pngBlob ? resolve(pngBlob) : reject(new Error('Failed to encode PNG.'))), 'image/png');
   });
+};
+
+/** Imports gallery images into a project's Canvas, reports the outcome and, on success, shows the Canvas. */
+export const sendGalleryImagesToCanvas = async ({
+  commands,
+  destination,
+  images,
+  openCanvas,
+  projectId,
+  queries,
+  t,
+}: {
+  commands: Pick<WorkbenchCommands, 'canvas' | 'notifications'>;
+  destination: GalleryCanvasImportDestination;
+  images: readonly GalleryImage[];
+  openCanvas: () => void;
+  /** The active project when omitted. */
+  projectId?: string;
+  queries: WorkbenchQueries;
+  t: TFunction;
+}): Promise<void> => {
+  const owner = captureAccountScope();
+  const { notifications } = commands;
+
+  try {
+    const targetProjectId = projectId ?? queries.getSnapshot().activeProject.id;
+    const project = queries.getProject(targetProjectId);
+
+    if (!project) {
+      const notice = getCanvasImportNotice({ status: 'stale-project' });
+      notifications.add({ kind: notice.kind, title: t(notice.titleKey, notice.options ?? {}) });
+      return;
+    }
+
+    const result = await importGalleryImagesToCanvas({
+      applyCanvasMutation: commands.canvas.apply,
+      destination,
+      engine: getCanvasEngine(project.id) ?? null,
+      getProject: queries.getProject,
+      images,
+      isActiveProject: queries.isActiveProject,
+      project,
+    });
+
+    assertAccountScopeCurrent(owner);
+    const notice = getCanvasImportNotice(result);
+    notifications.add({ kind: notice.kind, title: t(notice.titleKey, notice.options ?? {}) });
+
+    if (result.status === 'imported' && queries.isActiveProject(project.id)) {
+      openCanvas();
+    }
+  } catch (error: unknown) {
+    if (!isAccountScopeCurrent(owner)) {
+      return;
+    }
+
+    recordCanvasImportError({
+      error,
+      localizedMessage: t('widgets.canvas.import.failed'),
+      notifications,
+      projectId,
+    });
+  }
+};
+
+/** Appends an image to Generate's reference images and shows Generate; says nothing when there is no room. */
+export const addImageAsReferenceImage = ({
+  generation,
+  generateValues,
+  image,
+  models,
+  openGenerate,
+  projectId,
+}: {
+  generation: Pick<WorkbenchCommands['generation'], 'patchSettings'>;
+  generateValues: Record<string, unknown>;
+  image: GalleryImage;
+  models: ModelConfig[];
+  openGenerate: () => void;
+  projectId?: string;
+}): AppendReferenceImageResult['status'] => {
+  const result = appendReferenceImage({ generateValues, image, models });
+
+  if (result.status === 'appended') {
+    generation.patchSettings({ referenceImages: result.referenceImages }, projectId);
+    openGenerate();
+  }
+
+  return result.status;
 };
 
 export const useImageActions = ({
@@ -1269,29 +1360,19 @@ export const useImageActions = ({
         openWorkbenchWidget('preview', { preferredRegions: ['center'], requireCenterView: true });
       },
       recallImageData: async (image, kind) => {
-        const owner = captureAccountScope();
-        const didRecall = await executeImageRecall({
+        await recallImageIntoProject({
           commands,
-          canvasTarget: projectId
-            ? {
-                commands,
-                projectId,
-                getProject: () => (queries.isActiveProject(projectId) ? (getLatestProject() ?? null) : null),
-              }
-            : undefined,
           getGenerateValues: getLatestGenerateValues,
+          getProject: () => getLatestProject() ?? null,
           image,
-          isCanvasFrame: getLatestProject()?.invocation.sourceId === 'canvas',
           kind,
           models,
+          openGenerate: () => openWorkbenchWidget('generate', { preferredRegions: ['left'] }),
           projectId,
+          queries,
           queryClient,
           t,
         });
-
-        if (isAccountScopeCurrent(owner) && didRecall && (!projectId || queries.isActiveProject(projectId))) {
-          openWorkbenchWidget('generate', { preferredRegions: ['left'] });
-        }
       },
       selectForCompare,
       createCanvasFromImages: async (images) => {
@@ -1330,49 +1411,16 @@ export const useImageActions = ({
           });
         }
       },
-      sendToCanvas: async (images, destination) => {
-        const owner = captureAccountScope();
-
-        try {
-          const targetProjectId = projectId ?? queries.getSnapshot().activeProject.id;
-          const project = queries.getProject(targetProjectId);
-
-          if (!project) {
-            const notice = getCanvasImportNotice({ status: 'stale-project' });
-            notifications.add({ kind: notice.kind, title: t(notice.titleKey, notice.options ?? {}) });
-            return;
-          }
-
-          const result = await importGalleryImagesToCanvas({
-            applyCanvasMutation: commands.canvas.apply,
-            destination,
-            engine: getCanvasEngine(project.id) ?? null,
-            getProject: queries.getProject,
-            images,
-            isActiveProject: queries.isActiveProject,
-            project,
-          });
-
-          assertAccountScopeCurrent(owner);
-          const notice = getCanvasImportNotice(result);
-          notifications.add({ kind: notice.kind, title: t(notice.titleKey, notice.options ?? {}) });
-
-          if (result.status === 'imported' && queries.isActiveProject(project.id)) {
-            openWorkbenchWidget('canvas', { preferredRegions: ['center'], requireCenterView: true });
-          }
-        } catch (error: unknown) {
-          if (!isAccountScopeCurrent(owner)) {
-            return;
-          }
-
-          recordCanvasImportError({
-            error,
-            localizedMessage: t('widgets.canvas.import.failed'),
-            notifications,
-            projectId,
-          });
-        }
-      },
+      sendToCanvas: (images, destination) =>
+        sendGalleryImagesToCanvas({
+          commands,
+          destination,
+          images,
+          openCanvas: () => openWorkbenchWidget('canvas', { preferredRegions: ['center'], requireCenterView: true }),
+          projectId,
+          queries,
+          t,
+        }),
       sendImageAsControl: async (image) => {
         const owner = captureAccountScope();
 
@@ -1491,14 +1539,14 @@ export const useImageActions = ({
         }
       },
       useAsReferenceImage: (image) => {
-        const result = appendReferenceImage({ generateValues: getLatestGenerateValues(), image, models });
-
-        if (result.status !== 'appended') {
-          return;
-        }
-
-        generation.patchSettings({ referenceImages: result.referenceImages }, projectId);
-        openWorkbenchWidget('generate', { preferredRegions: ['left'] });
+        addImageAsReferenceImage({
+          generateValues: getLatestGenerateValues(),
+          generation,
+          image,
+          models,
+          openGenerate: () => openWorkbenchWidget('generate', { preferredRegions: ['left'] }),
+          projectId,
+        });
       },
     };
   }, [
