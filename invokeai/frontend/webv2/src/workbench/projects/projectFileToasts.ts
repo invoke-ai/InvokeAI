@@ -5,8 +5,6 @@ import type { ProjectFileProgress } from './projectFile';
 
 import { describeProjectFileError, type ProjectFileDirection } from './projectFileErrors';
 
-/** Update one toast with asset counts, not byte progress; partial loss completes as a warning. */
-
 /** i18next's `t`, narrowed to what this module needs. */
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
@@ -59,7 +57,7 @@ export const startProjectFileReport = (
   title: string,
   direction: ProjectFileDirection = 'read'
 ): ProjectFileReporter => {
-  const id = toaster.create({
+  let id = toaster.create({
     // Keep the toast alive until the operation completes.
     duration: Number.POSITIVE_INFINITY,
     title,
@@ -79,9 +77,14 @@ export const startProjectFileReport = (
   };
 
   const settle = (options: { description?: string; title: string; type: 'error' | 'success' | 'warning' }): void => {
+    if (isSettled) {
+      return;
+    }
+
     isSettled = true;
     clearRedraw();
-    toaster.update(id, { ...options, duration: undefined });
+    toaster.dismiss(id);
+    id = toaster.create(options);
   };
 
   return {

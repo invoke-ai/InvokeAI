@@ -2,8 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as toastsModule from './projectFileToasts';
 
-/** Update one toast throughout the transfer; partial loss finishes as a warning. */
-
 interface ToastOptions {
   description?: string;
   duration?: number;
@@ -28,6 +26,8 @@ const t = (key: string, options?: Record<string, unknown>): string =>
 beforeEach(async () => {
   vi.resetModules();
   vi.clearAllMocks();
+  let nextId = 0;
+  toaster.create.mockImplementation(() => `toast-${++nextId}`);
   toasts = await import('./projectFileToasts');
 });
 
@@ -43,15 +43,35 @@ describe('startProjectFileReport', () => {
     });
   });
 
-  it('updates that one toast rather than creating another per step', () => {
-    const report = toasts.startProjectFileReport(t, 'projects.exporting');
+  it('updates one loading toast and replaces it with a result when the transfer completes', () => {
+    vi.useFakeTimers();
 
-    report.report({ completed: 1, phase: 'bundling', total: 3 });
-    report.report({ completed: 2, phase: 'bundling', total: 3 });
-    report.succeed('projects.exported', { boardIssues: [], boardItemIssues: [], documentReferenceIssues: [] });
+    try {
+      const report = toasts.startProjectFileReport(t, 'projects.exporting');
 
-    expect(toaster.create).toHaveBeenCalledTimes(1);
-    expect(toaster.update.mock.calls.every(([id]) => id === 'toast-1')).toBe(true);
+      report.report({ completed: 1, phase: 'bundling', total: 3 });
+      report.report({ completed: 2, phase: 'bundling', total: 3 });
+
+      expect(toaster.create).toHaveBeenCalledTimes(1);
+      expect(toaster.update).toHaveBeenCalledTimes(1);
+      expect(toaster.update).toHaveBeenCalledWith('toast-1', {
+        description: 'projects.file.bundlingProgress({"completed":1,"total":3})',
+      });
+
+      report.succeed('projects.exported', { boardIssues: [], boardItemIssues: [], documentReferenceIssues: [] });
+      report.report({ completed: 3, phase: 'bundling', total: 3 });
+      vi.advanceTimersByTime(500);
+
+      expect(toaster.dismiss).toHaveBeenCalledWith('toast-1');
+      expect(toaster.create).toHaveBeenCalledTimes(2);
+      expect(toaster.create).toHaveBeenLastCalledWith({
+        title: 'projects.exported',
+        type: 'success',
+      });
+      expect(toaster.update).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   /** Show the first progress update immediately and coalesce subsequent per-asset updates. */
@@ -107,10 +127,15 @@ describe('startProjectFileReport', () => {
     report.succeed('projects.imported', { boardIssues: [], boardItemIssues: [], documentReferenceIssues: [] });
     report.fail('projects.importFailed', new Error('navigation blew up'));
 
-    const settles = toaster.update.mock.calls.filter(([, options]) => options.duration === undefined);
+    report.succeed('projects.imported', { boardIssues: [], boardItemIssues: [], documentReferenceIssues: [] });
 
-    expect(settles).toHaveLength(1);
-    expect(settles[0]![1]).toMatchObject({ title: 'projects.imported', type: 'success' });
+    expect(toaster.create).toHaveBeenCalledTimes(2);
+    expect(toaster.dismiss).toHaveBeenCalledTimes(1);
+    expect(toaster.create).toHaveBeenLastCalledWith({
+      title: 'projects.imported',
+      type: 'success',
+    });
+    expect(toaster.update).not.toHaveBeenCalled();
   });
 
   it('counts uploads on the way back in', () => {
@@ -168,7 +193,8 @@ describe('startProjectFileReport', () => {
       documentReferenceIssues: referenceNames.map(issue),
     });
 
-    expect(toaster.update).toHaveBeenCalledWith('toast-1', { duration: undefined, ...expected });
+    expect(toaster.dismiss).toHaveBeenCalledWith('toast-1');
+    expect(toaster.create).toHaveBeenLastCalledWith(expected);
   });
 
   it('leads with the boards that stayed in the Library, before the items that were lost', () => {
@@ -180,9 +206,8 @@ describe('startProjectFileReport', () => {
       documentReferenceIssues: [],
     });
 
-    expect(toaster.update).toHaveBeenCalledWith('toast-1', {
+    expect(toaster.create).toHaveBeenLastCalledWith({
       description: 'projects.file.unplacedBoards({"count":1}) projects.file.missingBoardItems({"count":1})',
-      duration: undefined,
       title: 'projects.imported',
       type: 'warning',
     });
@@ -194,7 +219,7 @@ describe('startProjectFileReport', () => {
 
     report.fail('projects.exportFailed', new ProjectWorkspaceInseparableError());
 
-    expect(toaster.update.mock.calls.at(-1)![1]).toMatchObject({
+    expect(toaster.create.mock.calls.at(-1)![0]).toMatchObject({
       description: 'projects.file.workspaceInseparable',
       type: 'error',
     });
@@ -206,9 +231,8 @@ describe('startProjectFileReport', () => {
 
     report.fail('projects.importFailed', new InvkFormatError('legacy-canvas-project'));
 
-    expect(toaster.update).toHaveBeenCalledWith('toast-1', {
+    expect(toaster.create).toHaveBeenLastCalledWith({
       description: 'projects.file.legacyCanvasProject',
-      duration: undefined,
       title: 'projects.importFailed',
       type: 'error',
     });
@@ -219,18 +243,48 @@ describe('startProjectFileReport', () => {
 
     report.fail('projects.importFailed', new Error('The server is on fire.'));
 
-    expect(toaster.update.mock.calls[0]![1]).toMatchObject({
+    expect(toaster.create.mock.calls.at(-1)![0]).toMatchObject({
       description: 'The server is on fire.',
       type: 'error',
     });
   });
 
   it('takes the toast down without a verdict when there is no one left to tell', () => {
-    const report = toasts.startProjectFileReport(t, 'projects.exporting');
+    vi.useFakeTimers();
 
+    try {
+      const report = toasts.startProjectFileReport(t, 'projects.exporting');
+
+      report.report({ completed: 1, phase: 'bundling', total: 3 });
+      report.report({ completed: 2, phase: 'bundling', total: 3 });
+
+      expect(toaster.update).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(1);
+
+      report.dismiss();
+
+      expect(vi.getTimerCount()).toBe(0);
+
+      report.report({ completed: 3, phase: 'bundling', total: 3 });
+      report.fail('projects.exportFailed', new Error('cancelled'));
+      report.succeed('projects.exported', { boardIssues: [], boardItemIssues: [], documentReferenceIssues: [] });
+
+      vi.advanceTimersByTime(500);
+
+      expect(toaster.dismiss).toHaveBeenCalledWith('toast-1');
+      expect(toaster.create).toHaveBeenCalledTimes(1);
+      expect(toaster.update).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('dismisses the result if the account is lost after settlement', () => {
+    const report = toasts.startProjectFileReport(t, 'projects.importing');
+
+    report.succeed('projects.imported', { boardIssues: [], boardItemIssues: [], documentReferenceIssues: [] });
     report.dismiss();
 
-    expect(toaster.dismiss).toHaveBeenCalledWith('toast-1');
-    expect(toaster.update).not.toHaveBeenCalled();
+    expect(toaster.dismiss.mock.calls).toEqual([['toast-1'], ['toast-2']]);
   });
 });
