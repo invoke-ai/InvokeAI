@@ -69,8 +69,8 @@ export const startProjectFileReport = (
   let pendingDescription: string | null = null;
 
   const updateDescription = (description: string): void => {
-    // Do not recreate a loading toast that the user has dismissed.
-    toaster.update(id, (toast) => ({ ...toast, description }));
+    // An updater function skips a toast that no longer exists; an object would recreate it.
+    toaster.update(id, () => ({ description }));
   };
 
   const clearRedraw = (): void => {
