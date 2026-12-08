@@ -30,7 +30,7 @@ import { Button, CloseButton, Field, Select } from '@platform/ui';
 import { Dialog } from '@platform/ui/Dialog';
 import { useQueryClient } from '@tanstack/react-query';
 import { getCanvasOperations } from '@workbench/canvas-operations/api';
-import { findProjectWorkflow } from '@workbench/projectWorkflows';
+import { findProjectWorkflow, type ProjectWorkflowCollection } from '@workbench/projectWorkflows';
 import { useNotify } from '@workbench/useNotify';
 import { describeAdjustmentRefusal } from '@workbench/widgets/canvas/useStructuralCommit';
 import { useActiveProjectSelector, useWorkbenchCommands, useWorkbenchQueries } from '@workbench/WorkbenchContext';
@@ -119,20 +119,24 @@ const getLayerWorkflowAvailability = (
   return availability;
 };
 
+export const getLayerWorkflowCatalog = (
+  workflows: ProjectWorkflowCollection,
+  templatesSnapshot: InvocationTemplatesSnapshot
+) => {
+  const choices = workflows.entries.map(({ document }) => getLayerWorkflowAvailability(document, templatesSnapshot));
+  const active = choices.find(({ document }) => document.id === workflows.activeWorkflowId) ?? choices[0]!;
+  return {
+    active,
+    canRunWorkflow: choices.some((choice) => choice.canRunWorkflow),
+    choices,
+    hasWorkflowBindings: choices.some((choice) => choice.hasWorkflowBindings),
+  };
+};
+
 export const useLayerWorkflowAvailability = () => {
   const workflows = useActiveProjectSelector((project) => project.workflows);
   const templatesSnapshot = useInvocationTemplatesSnapshot();
-
-  return useMemo(() => {
-    const choices = workflows.entries.map(({ document }) => getLayerWorkflowAvailability(document, templatesSnapshot));
-    const active = choices.find(({ document }) => document.id === workflows.activeWorkflowId) ?? choices[0]!;
-    return {
-      active,
-      canRunWorkflow: active.canRunWorkflow || choices.some((choice) => choice.canRunWorkflow),
-      choices,
-      hasWorkflowBindings: choices.some((choice) => choice.hasWorkflowBindings),
-    };
-  }, [workflows, templatesSnapshot]);
+  return useMemo(() => getLayerWorkflowCatalog(workflows, templatesSnapshot), [workflows, templatesSnapshot]);
 };
 
 interface RunLayerWorkflowDialogProps {
@@ -240,10 +244,7 @@ export const RunLayerWorkflowDialog = ({
   let selection = selectionState.selection;
 
   if (selectionState.availability !== availability) {
-    selection =
-      selectionState.availability.document.id === workflowId
-        ? reconcileLayerWorkflowDialogSelection(selection, availability.outputs, availability.getRunnableInputs)
-        : { ...createDefaultSelection(availability), destination: selection.destination };
+    selection = reconcileLayerWorkflowDialogSelection(selection, availability.outputs, availability.getRunnableInputs);
     setSelectionState({ availability, selection });
   }
 
@@ -443,13 +444,10 @@ export const RunLayerWorkflowDialog = ({
           createRequestId: createUuid,
           exportLayer: (targetLayerId) => engine.exports.exportBakedLayerBlob(targetLayerId, { includeDisabled: true }),
           getImage: galleryImages.resolve,
-          isWorkflowCurrent: () => {
+          getTemplatesSnapshot: getInvocationTemplatesSnapshot,
+          getWorkflowDocument: () => {
             const project = queries.getProject(projectId);
-            return (
-              !!project &&
-              findProjectWorkflow(project, workflowId)?.document === availability.document &&
-              getInvocationTemplatesSnapshot() === availability.templatesSnapshot
-            );
+            return project ? findProjectWorkflow(project, workflowId)?.document : undefined;
           },
           isGuardCurrent: (guard) => engine.exports.isLayerExportGuardCurrent(guard),
           makeDurable: galleryDurability.makeCanvasAsset,

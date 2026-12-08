@@ -317,7 +317,7 @@ describe('layer workflow batch guard', () => {
 });
 
 describe('layer workflow dialog selection', () => {
-  it('defaults to Gallery and the first output that has a runnable input', () => {
+  it('defaults to Gallery and the only output that has a runnable input', () => {
     const firstOutput = binding('first-output', 'image', 'First output');
     const secondOutput = binding('second-output', 'image', 'Second output');
     const secondInput = binding('second-input', 'image', 'Second input');
