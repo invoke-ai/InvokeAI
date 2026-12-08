@@ -26,6 +26,7 @@ import type {
   WanLoraTarget,
 } from './types';
 
+import { ASPECT_RATIO_MAP, isAspectRatioId } from './aspectRatioIds';
 import { sanitizeBatchCount } from './batch';
 import { COMPONENT_SLOTS } from './componentSlots';
 import {
@@ -67,41 +68,6 @@ import {
   MIN_REFINER_START,
   MIN_REFINER_STEPS,
 } from './sdxlRefiner';
-
-/** Preset ratios, with the preset to switch to when dimensions are swapped. */
-export const ASPECT_RATIO_MAP: Record<Exclude<AspectRatioId, 'Free'>, { ratio: number; inverseId: AspectRatioId }> = {
-  '8:1': { inverseId: '1:8', ratio: 8 / 1 },
-  '4:1': { inverseId: '1:4', ratio: 4 / 1 },
-  '21:9': { inverseId: '9:21', ratio: 21 / 9 },
-  '16:9': { inverseId: '9:16', ratio: 16 / 9 },
-  '3:2': { inverseId: '2:3', ratio: 3 / 2 },
-  '5:4': { inverseId: '4:5', ratio: 5 / 4 },
-  '4:3': { inverseId: '3:4', ratio: 4 / 3 },
-  '1:1': { inverseId: '1:1', ratio: 1 },
-  '3:4': { inverseId: '4:3', ratio: 3 / 4 },
-  '4:5': { inverseId: '5:4', ratio: 4 / 5 },
-  '2:3': { inverseId: '3:2', ratio: 2 / 3 },
-  '9:16': { inverseId: '16:9', ratio: 9 / 16 },
-  '1:4': { inverseId: '4:1', ratio: 1 / 4 },
-  '9:21': { inverseId: '21:9', ratio: 9 / 21 },
-  '1:8': { inverseId: '8:1', ratio: 1 / 8 },
-};
-
-export const ASPECT_RATIO_OPTIONS: AspectRatioId[] = [
-  'Free',
-  '21:9',
-  '16:9',
-  '3:2',
-  '4:3',
-  '1:1',
-  '3:4',
-  '2:3',
-  '9:16',
-  '9:21',
-];
-
-export const isAspectRatioId = (value: unknown): value is AspectRatioId =>
-  value === 'Free' || (typeof value === 'string' && value in ASPECT_RATIO_MAP);
 
 export const DIMENSION_GRID = 8;
 
@@ -316,6 +282,8 @@ export const IDEOGRAM4_GUIDANCE_MIN = 1;
 export const IDEOGRAM4_GUIDANCE_MAX = 20;
 /** `steps` is `ge=2`: the node keeps a polish step and a main step, so 1 is not a schedule. */
 export const IDEOGRAM4_STEPS_MIN = 2;
+/** The Steps field's typed ceiling. `Number.MAX_SAFE_INTEGER` spelled out: a top-level global read defeats tree-shaking. */
+export const MAX_STEPS = 9_007_199_254_740_991;
 export const IDEOGRAM4_STEPS_MAX = 100;
 /** `mu` is `ge=-4, le=4`. A negative shift spends more of the schedule at low noise. */
 export const IDEOGRAM4_MU_MIN = -4;
@@ -945,6 +913,21 @@ export const GENERATE_TOOL_MODEL_PICK_KEYS = [
   'expandPromptModelKey',
   'imageToPromptModelKey',
 ] as const satisfies readonly (keyof GenerateSettings)[];
+
+/** A whole-form write: batch count belongs to the topbar and tool model picks stay as they are. */
+export const getGenerateFormCommitPatch = (
+  settings: GenerateSettings & Partial<Pick<GenerateWidgetValues, 'model'>>
+): Partial<GenerateWidgetValues> => {
+  const patch: Partial<GenerateWidgetValues> = { ...settings };
+
+  delete patch.batchCount;
+
+  for (const key of GENERATE_TOOL_MODEL_PICK_KEYS) {
+    delete patch[key];
+  }
+
+  return patch;
+};
 
 /** Only keys the change touched, so Undo keeps later edits; batch count is never reverted. */
 export const getGenerateValuesRevertPatch = (before: object, after: object): Record<string, unknown> => {

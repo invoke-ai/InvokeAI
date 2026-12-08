@@ -1,6 +1,7 @@
 import type { GenerationModelCatalogItem, PromptHistoryItem } from '@features/generation/contracts';
 import type { AspectRatioPresetsPort } from '@features/generation/core/aspectRatioPresets';
 import type { RebalancePreset } from '@features/generation/core/conditioningRebalance';
+import type { GeneratePresetRecord } from '@features/generation/core/generatePresets';
 import type { GenerateSettings } from '@features/generation/core/types';
 import type { ReadableExternalStore } from '@platform/state/projectedExternalStore';
 import type { ComponentType, ReactNode } from 'react';
@@ -43,13 +44,6 @@ export interface GenerationQueueInsights {
   seedHistory: readonly GenerationSeedHistoryItem[];
   /** Mean seconds per completed recent Generate run; null with no history to ground it. */
   secondsPerRun: number | null;
-}
-
-/** A named Generate settings snapshot; `values` is normalized by the feature on apply. */
-export interface GeneratePresetRecord {
-  id: string;
-  label: string;
-  values: Record<string, unknown>;
 }
 
 export interface CanvasRenderSize {

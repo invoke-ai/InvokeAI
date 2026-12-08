@@ -14,6 +14,7 @@ import type {
   OpenAIInputFidelity,
 } from './types';
 
+import { isAspectRatioId } from './aspectRatioIds';
 import { MAX_DIMENSION } from './dimensionLimits';
 
 export const OPENAI_IMAGE_QUALITIES: readonly OpenAIImageQuality[] = ['auto', 'high', 'medium', 'low'];
@@ -118,6 +119,75 @@ export const getExternalAspectRatioSizes = (
   const sizes = getCapabilities(model)?.aspect_ratio_sizes;
 
   return sizes ? Object.entries(sizes) : [];
+};
+
+/** One size a fixed-size provider offers: a named resolution preset, or the one size of a ratio. */
+export interface ExternalFixedSize extends ExternalImageSize {
+  aspectRatio: string;
+  /** The preset's `image_size`; null for a per-ratio size. */
+  imageSize: string | null;
+}
+
+/** Resolution presets, else fixed per-ratio sizes, in the provider's order; empty for free-form providers. */
+export const getExternalFixedSizes = (model: GenerateModelConfig | undefined): ExternalFixedSize[] => {
+  const presets = getExternalResolutionPresets(model);
+
+  return presets.length > 0
+    ? presets.map((preset) => ({
+        aspectRatio: preset.aspect_ratio,
+        height: preset.height,
+        imageSize: preset.image_size,
+        width: preset.width,
+      }))
+    : getExternalAspectRatioSizes(model).map(([aspectRatio, size]) => ({
+        aspectRatio,
+        height: size.height,
+        imageSize: null,
+        width: size.width,
+      }));
+};
+
+/** The fields the provider size select writes, so its picker shows the size as chosen. */
+export const getExternalFixedSizePatch = (
+  size: ExternalFixedSize
+): Pick<
+  GenerateSettings,
+  'aspectRatioId' | 'aspectRatioIsLocked' | 'aspectRatioValue' | 'externalImageSize' | 'height' | 'width'
+> => ({
+  aspectRatioId: isAspectRatioId(size.aspectRatio) ? size.aspectRatio : 'Free',
+  aspectRatioIsLocked: true,
+  aspectRatioValue: size.height > 0 ? size.width / size.height : 1,
+  externalImageSize: size.imageSize,
+  height: size.height,
+  width: size.width,
+});
+
+/** Keeps the target's shape when possible, then its pixel budget within that shape; null with no sizes. */
+export const pickNearestExternalSize = <Size extends ExternalImageSize>(
+  sizes: readonly Size[],
+  target: ExternalImageSize
+): Size | null => {
+  if (sizes.length === 0) {
+    return null;
+  }
+
+  const distance = (size: ExternalImageSize) => ({
+    area: Math.abs(Math.log((size.width * size.height) / (target.width * target.height))),
+    ratio: Math.abs(Math.log(size.width / size.height / (target.width / target.height))),
+  });
+  // Rounded presets of one nominal ratio differ by ~0.02 in log ratio; distinct ratios by 0.1 or more.
+  const RATIO_TOLERANCE = 0.05;
+
+  return sizes.reduce((best, size) => {
+    const candidateDistance = distance(size);
+    const bestDistance = distance(best);
+    const sameRatio = Math.abs(candidateDistance.ratio - bestDistance.ratio) < RATIO_TOLERANCE;
+
+    return (!sameRatio && candidateDistance.ratio < bestDistance.ratio) ||
+      (sameRatio && candidateDistance.area < bestDistance.area)
+      ? size
+      : best;
+  });
 };
 
 /** Dimensions select the preset; the stored name breaks ties if the provider advertises duplicate sizes. */

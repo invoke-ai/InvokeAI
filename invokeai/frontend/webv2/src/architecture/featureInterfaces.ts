@@ -22,6 +22,7 @@ export const FEATURE_PUBLIC_INTERFACES: Readonly<Record<string, readonly string[
   generation: [
     'canvasGraph',
     'canvasProcessingSize',
+    'commands',
     'components',
     'contracts',
     'graph',

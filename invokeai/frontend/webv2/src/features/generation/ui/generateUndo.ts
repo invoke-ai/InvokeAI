@@ -1,3 +1,4 @@
+import type { GenerateSettings } from '@features/generation/core/types';
 import type { TFunction } from 'i18next';
 
 import { getGenerateValuesRevertPatch } from '@features/generation/core/settings';
@@ -16,6 +17,12 @@ import { flushGenerateDrafts } from './generateDraftRegistry';
 export const getGenerateSettingsUndoKey = (projectId: string): string => `generate-settings:${projectId}`;
 export const getGeneratePromptUndoKey = (projectId: string): string => `generate-prompt:${projectId}`;
 
+/** What a Generate change and its Undo need of the Generation port; the command palette supplies it too. */
+export interface GenerateChangeUi {
+  notifications: Pick<GenerationUiAdapter['notifications'], 'error' | 'info' | 'undoable'>;
+  settings: GenerationUiAdapter['settings'];
+}
+
 interface GenerateUndoOffer {
   /** The project's stored values after the change. */
   after: object;
@@ -26,7 +33,7 @@ interface GenerateUndoOffer {
   slot: 'prompt' | 'settings';
   t: TFunction;
   title: string;
-  ui: Pick<GenerationUiAdapter, 'notifications' | 'settings'>;
+  ui: GenerateChangeUi;
   /**
    * The change only makes sense whole (a template merged into the prompt): once any key it set has changed since, the
    * Undo does nothing. Otherwise it puts back the keys still holding what the change wrote and leaves the rest.
@@ -98,4 +105,31 @@ export const offerGenerateUndo = ({
     projectId,
     supersedes: slot === 'prompt' ? getGeneratePromptUndoKey(projectId) : getGenerateSettingsUndoKey(projectId),
   });
+};
+
+interface GenerateChangeCommit extends Omit<GenerateUndoOffer, 'after' | 'before' | 'slot'> {
+  patch: Partial<GenerateSettings>;
+  /** Defaults to the settings slot, where whole-form and setting changes share one Undo. */
+  slot?: GenerateUndoOffer['slot'];
+  /** Writes the patch; the project's settings by default, the form's own commit inside the form. */
+  write?: (patch: Partial<GenerateSettings>) => void;
+}
+
+/**
+ * Writes a Generate change and offers its Undo. Drafts flush first, so the change lands on what the user sees and
+ * the Undo restores exactly that.
+ */
+export const commitGenerateChangeWithUndo = ({
+  patch,
+  projectId,
+  slot = 'settings',
+  ui,
+  write = (next) => ui.settings.patchGenerateSettings(next, projectId),
+  ...offer
+}: GenerateChangeCommit): void => {
+  flushGenerateDrafts();
+  const before = ui.settings.readGenerateValues(projectId) ?? {};
+
+  write(patch);
+  offerGenerateUndo({ ...offer, after: { ...before, ...patch }, before, projectId, slot, ui });
 };

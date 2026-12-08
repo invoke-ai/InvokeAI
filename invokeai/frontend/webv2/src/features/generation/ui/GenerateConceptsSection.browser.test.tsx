@@ -140,8 +140,7 @@ describe('GenerateConceptsContent', () => {
 
     await act(() => row.querySelector<HTMLElement>('[data-testid="concept-picker"]')?.click());
 
-    const update = onCommit.mock.calls[0]?.[0] as (settings: GenerateSettings) => GenerateSettings;
-    expect(update(SETTINGS)).toBe(SETTINGS);
+    expect(onCommit).not.toHaveBeenCalled();
   });
 
   it('holds weight steps as a draft and commits them once the debounce settles', async () => {

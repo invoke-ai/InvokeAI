@@ -30,6 +30,7 @@ import type {
   GenerateReferenceImageAsset,
   GenerateReferenceImageConfig,
   GenerateSettings,
+  LoraModelConfig,
   MainModelConfig,
   PidMode,
   VaeModelConfig,
@@ -80,10 +81,10 @@ import {
 import { MAX_DIMENSION, MIN_DIMENSION } from './dimensionLimits';
 import { DEFAULT_DYNAMIC_PROMPTS_SETTINGS } from './dynamicPrompts';
 import {
-  getExternalAspectRatioSizes,
+  getExternalFixedSizes,
   getExternalReferenceImages,
-  getExternalResolutionPresets,
   isSeedreamBatchModel,
+  pickNearestExternalSize,
   resolveExternalCanvasRequestSize,
   resolveExternalImageSize,
   SEEDREAM_BATCH_MAX_TOTAL_IMAGES,
@@ -125,6 +126,7 @@ import {
   DEFAULT_ZIMAGE_SEED_VARIANCE_RANDOMIZE_PERCENT,
   DEFAULT_ZIMAGE_SEED_VARIANCE_STRENGTH,
   deriveAspectRatioId,
+  getDefaultLoraWeight,
   IDEOGRAM4_GUIDANCE_MAX,
   IDEOGRAM4_GUIDANCE_MIN,
   IDEOGRAM4_MU_MAX,
@@ -135,6 +137,7 @@ import {
   isGenerateModelConfig,
   isGenerateSettings,
   isLoraCompatibleWithModel,
+  isLoraModelConfig,
   isSameInstalledModel,
   isMainModelConfig,
   isModelIdentifierConfig,
@@ -2144,6 +2147,30 @@ const LORA_SUPPORTED_BASES: ReadonlySet<string> = new Set<SupportedGenerateBase>
 export const isLoraSupported = (model: GenerateModelConfig | undefined): boolean =>
   Boolean(model && model.type !== 'external_image_generator' && LORA_SUPPORTED_BASES.has(model.base));
 
+/** A LoRA Generate can add for `mainModel` now: the family takes LoRAs, this one fits it, and it is not listed yet. */
+export const isAddableConcept = (
+  model: unknown,
+  mainModel: GenerateModelConfig | null | undefined,
+  loras: readonly GenerateLora[]
+): model is LoraModelConfig =>
+  Boolean(
+    mainModel &&
+    isLoraSupported(mainModel) &&
+    isLoraModelConfig(model) &&
+    isLoraCompatibleWithModel(model, mainModel) &&
+    !loras.some((lora) => lora.model.key === model.key)
+  );
+
+/** Appends an enabled concept at its default weight unless it is already listed or `mainModel` cannot load it. */
+export const addConcept = (
+  loras: GenerateLora[],
+  model: LoraModelConfig,
+  mainModel: Pick<GenerateModelConfig, 'base' | 'variant'> | null | undefined
+): GenerateLora[] =>
+  !mainModel || !isLoraCompatibleWithModel(model, mainModel) || loras.some((lora) => lora.model.key === model.key)
+    ? loras
+    : [...loras, { isEnabled: true, model, weight: getDefaultLoraWeight(model) }];
+
 export type ReferenceVisionComponents = Partial<
   Pick<GenerateSettings, 'qwen3VLEncoderModel' | 'qwen3VLVisionTowerModel'>
 >;
@@ -2685,30 +2712,13 @@ const getSettingsWithCompatibleModelSelections = (
   }
 
   if (settings.modelKey !== model.key) {
-    const sizes = getExternalResolutionPresets(model);
-    const supportedSizes = sizes.length > 0 ? sizes : getExternalAspectRatioSizes(model).map(([, size]) => size);
+    const supportedSizes = getExternalFixedSizes(model);
     const matchesSize = supportedSizes.some((size) => size.width === width && size.height === height);
 
     // The Canvas frame is kept: the Canvas asks a provider for its own size nearest the frame and restores the result.
-    if (!matchesSize && supportedSizes.length > 0 && !isCanvasFrame) {
-      // Keep the frame's shape when possible, then its pixel budget within that shape.
-      const distance = (size: { width: number; height: number }) => ({
-        area: Math.abs(Math.log((size.width * size.height) / (width * height))),
-        ratio: Math.abs(Math.log(size.width / size.height / (width / height))),
-      });
-      // Rounded presets of one nominal ratio differ by ~0.02 in log ratio; distinct ratios by 0.1 or more.
-      const RATIO_TOLERANCE = 0.05;
-      const selected = supportedSizes.reduce((best, size) => {
-        const candidateDistance = distance(size);
-        const bestDistance = distance(best);
-        const sameRatio = Math.abs(candidateDistance.ratio - bestDistance.ratio) < RATIO_TOLERANCE;
+    const selected = matchesSize || isCanvasFrame ? null : pickNearestExternalSize(supportedSizes, { height, width });
 
-        return (!sameRatio && candidateDistance.ratio < bestDistance.ratio) ||
-          (sameRatio && candidateDistance.area < bestDistance.area)
-          ? size
-          : best;
-      });
-
+    if (selected) {
       nextSettings.width = selected.width;
       nextSettings.height = selected.height;
       nextSettings.aspectRatioId = deriveAspectRatioId(selected.width, selected.height);

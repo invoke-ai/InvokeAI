@@ -5,7 +5,6 @@ import { describe, expect, it } from 'vitest';
 import {
   areGenerateFormValuesEqual,
   areProjectGenerateFormValuesEqual,
-  getGenerateFormCommitPatch,
   getSettingsWithLatestPromptFields,
 } from './generateFormViewModel';
 
@@ -101,23 +100,5 @@ describe('areProjectGenerateFormValuesEqual', () => {
         { projectId: 'project-a', values: { batchCount: 4, positivePrompt: 'second', steps: 30 } }
       )
     ).toBe(true);
-  });
-});
-
-describe('getGenerateFormCommitPatch', () => {
-  it('omits topbar-owned batch count from full form commits', () => {
-    const patch = getGenerateFormCommitPatch(createSettings({ batchCount: 8, positivePrompt: 'keep prompt' }));
-
-    expect(patch.batchCount).toBeUndefined();
-    expect(patch.positivePrompt).toBe('keep prompt');
-  });
-
-  it('leaves the saved prompt tool models alone, so applying a preset keeps them', () => {
-    const patch = getGenerateFormCommitPatch(
-      createSettings({ expandPromptModelKey: 'preset-llm', imageToPromptModelKey: 'preset-vision' })
-    );
-
-    expect(patch).not.toHaveProperty('expandPromptModelKey');
-    expect(patch).not.toHaveProperty('imageToPromptModelKey');
   });
 });

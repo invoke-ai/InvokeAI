@@ -1,6 +1,6 @@
 /** Keep this public entry React-free. */
+export { ASPECT_RATIO_MAP } from './core/aspectRatioIds';
 export {
-  ASPECT_RATIO_MAP,
   calculateNewSize,
   clampAnimaInpaintAdapterWeight,
   clampDimension,
@@ -182,6 +182,8 @@ export {
   getEffectivePrompts,
   type PromptTemplateSnapshot,
 } from './core/promptTemplates';
+export { classifyPromptTemplates, type PromptTemplateAccount } from './core/promptTemplateOwnership';
+export type { GeneratePresetRecord } from './core/generatePresets';
 export {
   addPromptHistoryItem,
   getPromptHistoryItemFromGenerateSettings,

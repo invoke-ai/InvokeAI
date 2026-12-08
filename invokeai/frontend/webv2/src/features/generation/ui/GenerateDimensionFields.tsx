@@ -2,18 +2,18 @@
 import type { AspectRatioId, GenerateModelConfig, GenerateSettings } from '@features/generation/core/types';
 
 import { Box, HStack, Icon, Menu, Portal, Stack, Text } from '@chakra-ui/react';
+import { ASPECT_RATIO_MAP } from '@features/generation/core/aspectRatioIds';
 import {
   formatAspectRatio,
+  getAspectRatioSizePatch,
   getLockedAspectRatioSettings,
   matchAspectRatio,
 } from '@features/generation/core/aspectRatioPresets';
 import { getDefaultGenerateSettings, getGenerationDimensions } from '@features/generation/core/baseGenerationPolicies';
 import { MAX_DIMENSION, MIN_DIMENSION } from '@features/generation/core/dimensionLimits';
 import {
-  ASPECT_RATIO_MAP,
   calculateNewSize,
   clampDimension,
-  deriveAspectRatioId,
   getActiveAspectRatio,
   isAspectRatioLocked,
 } from '@features/generation/core/settings';
@@ -457,7 +457,6 @@ export const GenerateDimensionFields = ({
     onCommit(patch);
   };
 
-  // Any ratio keeps the current pixel count, as a built-in always has; Reset size is where the model's optimum lives.
   const applyAspectRatio = (ratio: number | null) => {
     if (ratio === null) {
       commitSettings({
@@ -469,10 +468,7 @@ export const GenerateDimensionFields = ({
       return;
     }
 
-    commitSettings({
-      ...getLockedAspectRatioSettings(ratio),
-      ...calculateNewSize(ratio, displayDimensions.width * displayDimensions.height, dimensionGrid),
-    });
+    commitSettings(getAspectRatioSizePatch(ratio, displayDimensions, dimensionGrid));
   };
 
   // Presets imply a lock; free ratios capture the current ratio. Unlocking selects Free.
@@ -487,14 +483,7 @@ export const GenerateDimensionFields = ({
       return;
     }
 
-    const id = deriveAspectRatioId(displayDimensions.width, displayDimensions.height);
-
-    commitSettings({
-      aspectRatioId: id,
-      aspectRatioIsLocked: true,
-      aspectRatioValue: id === 'Free' ? dimensionRatio : ASPECT_RATIO_MAP[id].ratio,
-      ...displayDimensions,
-    });
+    commitSettings({ ...getLockedAspectRatioSettings(dimensionRatio), ...displayDimensions });
   };
 
   const swapDimensions = () => {

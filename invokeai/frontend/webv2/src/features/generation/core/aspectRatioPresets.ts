@@ -1,6 +1,7 @@
 import type { AspectRatioId, GenerateSettings } from './types';
 
-import { ASPECT_RATIO_MAP, ASPECT_RATIO_TOLERANCE, deriveAspectRatioId } from './settings';
+import { ASPECT_RATIO_MAP } from './aspectRatioIds';
+import { ASPECT_RATIO_TOLERANCE, calculateNewSize, deriveAspectRatioId, isAspectRatioLocked } from './settings';
 
 /**
  * A user-named aspect ratio. Only the ratio is saved, never a size: models differ in the size they work best at, so
@@ -175,4 +176,43 @@ export const getLockedAspectRatioSettings = (
     aspectRatioIsLocked: true,
     aspectRatioValue: id === 'Free' ? ratio : ASPECT_RATIO_MAP[id].ratio,
   };
+};
+
+/** Choosing a ratio locks it and keeps the current pixel count on the grid; Reset size is where a model's optimum lives. */
+export const getAspectRatioSizePatch = (
+  ratio: number,
+  size: Pick<GenerateSettings, 'height' | 'width'>,
+  grid: number
+): Pick<GenerateSettings, 'aspectRatioId' | 'aspectRatioIsLocked' | 'aspectRatioValue' | 'height' | 'width'> => ({
+  ...getLockedAspectRatioSettings(ratio),
+  ...calculateNewSize(ratio, size.width * size.height, grid),
+});
+
+/** Whole-pixel sizes drift from their ratio; within this relative distance a lock still holds as it is. */
+const LOCKED_RATIO_TOLERANCE = 0.01;
+
+/**
+ * The ratio fields for an explicit size: a lock follows the size (kept as it is while the size still fits it), and
+ * without one the size records its own ratio, so no lock is left holding a ratio the size no longer has.
+ */
+export const getAspectRatioSettingsForSize = (
+  aspect: Pick<GenerateSettings, 'aspectRatioId' | 'aspectRatioIsLocked' | 'aspectRatioValue'>,
+  size: Pick<GenerateSettings, 'height' | 'width'>
+): Pick<GenerateSettings, 'aspectRatioId' | 'aspectRatioIsLocked' | 'aspectRatioValue'> => {
+  const ratio = size.height > 0 ? size.width / size.height : 1;
+
+  if (!isAspectRatioLocked(aspect)) {
+    return { aspectRatioId: 'Free', aspectRatioIsLocked: false, aspectRatioValue: ratio };
+  }
+
+  const lockedRatio =
+    aspect.aspectRatioId === 'Free' ? aspect.aspectRatioValue : ASPECT_RATIO_MAP[aspect.aspectRatioId].ratio;
+
+  return lockedRatio > 0 && Math.abs(ratio - lockedRatio) / lockedRatio <= LOCKED_RATIO_TOLERANCE
+    ? {
+        aspectRatioId: aspect.aspectRatioId,
+        aspectRatioIsLocked: aspect.aspectRatioIsLocked,
+        aspectRatioValue: aspect.aspectRatioValue,
+      }
+    : getLockedAspectRatioSettings(ratio);
 };

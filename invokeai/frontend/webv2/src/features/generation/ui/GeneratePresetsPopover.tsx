@@ -2,25 +2,22 @@ import type { GenerateSettings } from '@features/generation/core/types';
 import type { ChangeEvent } from 'react';
 
 import { Checkbox, HStack, Icon, Input, InputGroup, Popover, Portal, Separator, Stack, Text } from '@chakra-ui/react';
+import { isSupportedGenerateModel } from '@features/generation/core/baseGenerationPolicies';
 import {
-  getGenerateModelSelectionResult,
-  isSupportedGenerateModel,
-} from '@features/generation/core/baseGenerationPolicies';
+  type GeneratePresetRecord,
+  PRESET_NEWER_KEYS,
+  PRESET_PROMPT_KEYS,
+} from '@features/generation/core/generatePresets';
 import { GENERATE_TOOL_MODEL_PICK_KEYS, normalizeGenerateSettings } from '@features/generation/core/settings';
-import { resolveGenerateWidgetValues } from '@features/generation/settings';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
 import { Button, IconButton, PopoverContent, RenameDialog, Row, Scrollable, Tooltip } from '@platform/ui';
 import { BookmarkIcon, CheckIcon, PencilIcon, PlusIcon, SaveIcon, SearchIcon, Trash2Icon } from 'lucide-react';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import type { GeneratePresetRecord } from './GenerationUiContext';
-
+import { applyGeneratePreset } from './generateCommands';
 import { flushGenerateDrafts } from './generateDraftRegistry';
-import { getGenerateFormCommitPatch } from './generateFormViewModel';
-import { offerGenerateUndo } from './generateUndo';
 import { useGenerateValues, useGenerationUi } from './GenerationUiContext';
-import { describeModelSwitchChanges } from './modelSelectionNotice';
 import { PANEL_HEADER_CONTROL_HEIGHT, PromptPanelHeader } from './promptFields/PromptPanelHeader';
 
 const POPOVER_POSITIONING = { placement: 'bottom-end' } as const;
@@ -32,33 +29,6 @@ const PRESET_ROW_SEPARATOR = <Separator borderColor="border.subtle" />;
 const SEARCH_VISIBLE_MIN_PRESETS = 6;
 
 type PresetDialogSubject = { mode: 'save' } | { mode: 'rename'; preset: GeneratePresetRecord };
-
-/** What "include prompts" covers: the prompt text and the template applied to it, with their panel arrangement. */
-const PRESET_PROMPT_KEYS = [
-  'negativePrompt',
-  'negativePromptEnabled',
-  'negativePromptHeightPx',
-  'positivePrompt',
-  'positivePromptHeightPx',
-  'promptTemplate',
-  'promptTemplateViewMode',
-] as const satisfies readonly (keyof GenerateSettings)[];
-
-/** Settings newer than some saved presets: a preset without one keeps the current value instead of the default. */
-const PRESET_NEWER_KEYS = ['dynamicPromptsEnabled'] as const satisfies readonly (keyof GenerateSettings)[];
-
-/**
- * A preset's settings; one saved without prompts keeps the current prompts, one saved before a newer setting keeps the
- * current value of it, and everything else comes from the preset.
- */
-const getPresetSettings = (current: object, preset: GeneratePresetRecord): GenerateSettings | null => {
-  const currentValues = current as Record<string, unknown>;
-
-  return normalizeGenerateSettings({
-    ...Object.fromEntries([...PRESET_PROMPT_KEYS, ...PRESET_NEWER_KEYS].map((key) => [key, currentValues[key]])),
-    ...preset.values,
-  });
-};
 
 /** The keys a preset leaves as they are: the prompts when saved without them, and settings newer than it. */
 const getPresetKeptKeys = (preset: GeneratePresetRecord): readonly string[] => [
@@ -262,55 +232,26 @@ export const GeneratePresetsPopover = () => {
 
   const applyPreset = useCallback(
     (record: GeneratePresetRecord) => {
-      // Flush so Undo restores what the user saw, not a debounce behind it.
-      flushGenerateDrafts();
-      const before = ui.generateValues.getSnapshot();
-      const normalized = getPresetSettings(before, record);
-
-      if (!normalized) {
-        ui.notifications.error(t('widgets.generate.presetUnreadable'), record.label);
-        return;
-      }
-
-      const model = supportedModels.find((candidate) => candidate.key === normalized.modelKey);
-
-      if (!model) {
-        ui.notifications.error(t('widgets.generate.presetModelMissing'), record.label);
-        return;
-      }
-
-      const result = getGenerateModelSelectionResult({ currentValues: normalized, model, models });
-      const resolved = resolveGenerateWidgetValues({ models, storedValues: { ...result.settings, model } });
-
-      if (!resolved) {
-        ui.notifications.error(t('widgets.generate.presetUnreadable'), record.label);
-        return;
-      }
-
-      const patch = getGenerateFormCommitPatch(resolved.values);
-      // What the preset holds that its model cannot use now, told as a switch to that model would tell it.
-      const message = describeModelSwitchChanges(result, t, i18n.resolvedLanguage).join(' ');
-
-      ui.settings.patchGenerateSettings(patch, projectId);
-      offerGenerateUndo({
-        after: { ...before, ...patch },
-        before,
-        message,
+      const isApplied = applyGeneratePreset({
+        locale: i18n.resolvedLanguage,
+        models,
         // Only while this apply's preset is still the target; a Save since keeps its own.
         onUndone: () =>
           setLoaded((current) =>
             current?.presetId === record.id && current.projectId === projectId ? loaded : current
           ),
+        preset: record,
         projectId,
-        slot: 'settings',
         t,
-        title: t('widgets.generate.presetApplied', { name: record.label }),
         ui,
       });
-      setLoaded({ presetId: record.id, projectId });
-      setIsOpen(false);
+
+      if (isApplied) {
+        setLoaded({ presetId: record.id, projectId });
+        setIsOpen(false);
+      }
     },
-    [i18n.resolvedLanguage, loaded, models, projectId, supportedModels, t, ui]
+    [i18n.resolvedLanguage, loaded, models, projectId, t, ui]
   );
 
   const [includePrompts, setIncludePrompts] = useState(ui.presets.includePrompts);

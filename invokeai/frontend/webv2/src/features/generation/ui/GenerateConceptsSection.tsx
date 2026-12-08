@@ -4,12 +4,14 @@ import type { GenerateLora, GenerateModelConfig, LoraModelConfig } from '@featur
 
 import { Box, Stack, Text } from '@chakra-ui/react';
 import { isLoraSupported } from '@features/generation/core/baseGenerationPolicies';
-import { addConcept, type ConceptUpdate, removeConcept, updateConcept } from '@features/generation/core/conceptList';
 import {
-  isLoraCompatibleWithModel,
-  isLoraModelConfig,
-  syncGenerateLorasWithModels,
-} from '@features/generation/core/settings';
+  addConcept,
+  type ConceptUpdate,
+  isAddableConcept,
+  removeConcept,
+  updateConcept,
+} from '@features/generation/core/conceptList';
+import { isLoraCompatibleWithModel, syncGenerateLorasWithModels } from '@features/generation/core/settings';
 import { Field, FieldLabel } from '@platform/ui/Field';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -65,7 +67,7 @@ export const GenerateConceptsContent = ({
   );
 
   const addLora = (model: ModelConfig | null) => {
-    if (selectedModel && isLoraSupported(selectedModel) && isLoraModelConfig(model)) {
+    if (isAddableConcept(model, selectedModel, loras)) {
       commitLoras((latest) => addConcept(latest, model, selectedModel));
     }
   };
@@ -128,9 +130,7 @@ export const GenerateConceptsContent = ({
       >
         <ModelSelect
           excludeKeys={selectedLoraKeys}
-          filter={(model) =>
-            Boolean(selectedModel && isLoraModelConfig(model) && isLoraCompatibleWithModel(model, selectedModel))
-          }
+          filter={(model) => isAddableConcept(model, selectedModel, loras)}
           modelTypes={['lora']}
           scopeLabel={t('models.scopeConcepts')}
           placeholder={
