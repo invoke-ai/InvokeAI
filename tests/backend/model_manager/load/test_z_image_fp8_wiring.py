@@ -55,59 +55,23 @@ def _prepare_loader(monkeypatch, tmp_path, state_dict: dict[str, torch.Tensor]):
     return loader, config
 
 
-def test_single_file_loader_applies_fp8_layerwise_casting(monkeypatch, tmp_path) -> None:
-    """The `fp8_storage` toggle has to reach the cast for Z-Image checkpoints at all."""
+def test_single_file_loader_releases_assigned_state_dict_before_fp8_storage(monkeypatch, tmp_path) -> None:
     cast_calls: list[tuple[object, object]] = []
+    stored_weight = torch.ones(2, 2)
+    state_dict = {"x_pad_token": stored_weight}
+    loader, config = _prepare_loader(monkeypatch, tmp_path, state_dict)
 
-    loader, config = _prepare_loader(monkeypatch, tmp_path, {"x_pad_token": torch.ones(2, 2)})
-    loader._apply_fp8_layerwise_casting = lambda model, cfg, submodel: (
-        cast_calls.append((cfg, submodel)),
-        model,
-    )[1]
+    def cast(model, cfg, submodel):
+        # FP8 Storage allocates new storage. The dict must release its references before that cast.
+        assert model.x_pad_token.data_ptr() == stored_weight.data_ptr()
+        assert not state_dict
+        cast_calls.append((cfg, submodel))
+        return model
+
+    loader._apply_fp8_layerwise_casting = cast
 
     model = loader._load_from_singlefile(config)
 
     assert isinstance(model, _TinyZImageTransformer)
     assert torch.equal(model.x_pad_token, torch.ones(2, 2))
     assert cast_calls == [(config, SubModelType.Transformer)]
-
-
-def test_state_dict_is_released_before_the_fp8_cast(monkeypatch, tmp_path) -> None:
-    """Peak RAM must not overshoot the `make_room()` reservation.
-
-    `load_state_dict(..., assign=True)` aliases every param to its state-dict tensor. If the dict is
-    still holding those references when the FP8 cast runs, `param.data.to(float8)` allocates the fp8
-    copy while the original is still reachable, so the model is briefly resident ~1.5x over — about
-    17.4GB actual against an ~11.5GB reservation for Z-Image. Nothing in the loader reads `sd` after
-    the load, so the dict must be empty by the time the cast starts.
-    """
-    state_dict = {"x_pad_token": torch.ones(2, 2)}
-    observed_sd_len: list[int] = []
-
-    loader, config = _prepare_loader(monkeypatch, tmp_path, state_dict)
-    loader._apply_fp8_layerwise_casting = lambda model, _cfg, _submodel: (
-        observed_sd_len.append(len(state_dict)),
-        model,
-    )[1]
-
-    loader._load_from_singlefile(config)
-
-    assert observed_sd_len == [0]
-
-
-def test_assign_true_really_aliases_the_state_dict() -> None:
-    """The premise of the test above: without clearing, the originals stay alive through `sd`.
-
-    If a future torch release stopped aliasing under `assign=True`, `sd.clear()` would become dead
-    weight rather than a fix, and this is the test that says so.
-    """
-    model = _TinyZImageTransformer()
-    sd = {"x_pad_token": torch.ones(2, 2)}
-
-    model.load_state_dict(sd, assign=True)
-
-    assert model.x_pad_token.data_ptr() == sd["x_pad_token"].data_ptr()
-
-    # And the cast leaves the state dict's copy behind at the original dtype.
-    model.x_pad_token.data = model.x_pad_token.data.to(torch.float16)
-    assert sd["x_pad_token"].dtype == torch.float32

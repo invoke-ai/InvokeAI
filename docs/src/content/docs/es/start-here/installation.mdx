@@ -1,0 +1,84 @@
+---
+title: Instalación sencilla
+banner:
+  content: Looking for the v6 docs? Go to <a href="https://v6.invoke.ai/">v6.invoke.ai</a>
+lastUpdated: 2026-11-20
+---
+
+import { LinkCard, Tabs, TabItem, Steps } from '@astrojs/starlight/components'
+import SystemRequirementsLink from '@components/SystemRequirmentsLink.astro'
+
+<SystemRequirementsLink />
+
+## Invoke Launcher
+
+El Invoke Launcher es el lanzador oficial para instalar, actualizar y gestionar tu instalación de Invoke.
+
+### Descargar y configurar el Launcher
+
+El Launcher gestiona tu instalación de Invoke. Sigue estas instrucciones para descargar y configurar el Launcher.
+
+<Tabs syncKey="operatingSystem">
+  <TabItem label="Windows" icon="seti:windows">
+    <Steps>
+      1. [Descargar para Windows][Download for Windows]
+      2. Ejecuta el `EXE` para instalar el Launcher e iniciarlo.
+      3. Se creará un acceso directo en el escritorio; úsalo para ejecutar el Launcher en adelante.
+      4. Puedes eliminar el archivo `EXE` que descargaste.
+    </Steps>
+  </TabItem>
+  <TabItem label="MacOS" icon="apple">
+    <Steps>
+      1. [Descargar para MacOS][Download for MacOS]
+      2. Abre el `DMG` y arrastra la aplicación a `Applications`.
+      3. Ejecuta el Launcher desde `Applications`.
+      4. Puedes eliminar el archivo `DMG` que descargaste.
+    </Steps>
+  </TabItem>
+  <TabItem label="Linux" icon="linux">
+    <Steps>
+      1. [Descargar para Linux][Download for Linux]
+      2. Puede que tengas que editar las propiedades del archivo `AppImage` y hacerlo ejecutable.
+      3. Opcionalmente, mueve el archivo a una ubicación que no requiera privilegios de administrador y crea un acceso directo en el escritorio.
+      4. Ejecuta el Launcher haciendo doble clic en el `AppImage` o en el acceso directo que creaste.
+    </Steps>
+  </TabItem>
+</Tabs>
+
+### Instalar Invoke
+
+Ejecuta el Launcher que acabas de configurar, si aún no lo has hecho. Haz clic en **Install** y sigue las instrucciones para instalar (o actualizar) Invoke.
+
+La primera vez que abres Invoke, **Set up Invoke** te pide que [crees la cuenta de administrador](/configuration/multi-user-mode/admin-guide/#set-up-multi-user-mode).
+
+Si ya tienes una instalación de Invoke, puedes seleccionarla y dejar que el Launcher la gestione. Podrás actualizar o iniciar la instalación. Instalar v7 sobre una instalación existente la actualiza en el mismo lugar, y después las versiones anteriores no pueden usar su base de datos: lee primero [Actualizar a v7](/start-here/upgrading/). Para probar una versión preliminar, instálala en una carpeta nueva y vacía; así tu instalación actual queda como está.
+
+### Actualizaciones
+
+El Launcher busca actualizaciones para sí mismo _y_ para Invoke.
+
+Cuando el Launcher detecta que hay una actualización disponible para sí mismo, aparece una pequeña ventana emergente. Síguela y el Launcher se actualizará solo.
+
+Cuando el Launcher detecta una actualización de Invoke, verás una pequeña alerta verde en el Launcher. Haz clic en ella y sigue las instrucciones para actualizar Invoke.
+
+## Lanzadores alternativos
+
+:::caution
+  Las instalaciones hechas con lanzadores alternativos no las gestiona Invoke, así que no podemos garantizar que funcionen correctamente. Si quieres una experiencia más estable, te recomendamos usar el [Invoke Launcher oficial](#invoke-launcher).
+:::
+
+<LinkCard
+  title="Stability Matrix"
+  description="Descarga la última versión de Stability Matrix para tu plataforma."
+  href="https://github.com/LykosAI/StabilityMatrix"
+/>
+
+<LinkCard
+  title="LynxHub"
+  description="Descarga la última versión de LynxHub para tu plataforma."
+  href="https://github.com/KindaBrazy/LynxHub"
+/>
+
+[Download for Windows]: https://github.com/invoke-ai/launcher/releases/latest/download/Invoke.Community.Edition.Setup.latest.exe
+[Download for MacOS]: https://github.com/invoke-ai/launcher/releases/latest/download/Invoke.Community.Edition-latest-arm64.dmg
+[Download for Linux]: https://github.com/invoke-ai/launcher/releases/latest/download/Invoke.Community.Edition-latest.AppImage

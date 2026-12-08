@@ -2,15 +2,15 @@
   "build": {
     "launchpad": {
       "baseline": {
-        "brotliBytes": 830733,
+        "brotliBytes": 830897,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 829729,
+        "gzipBytes": 830188,
         "imageRawBytes": 44398,
-        "initialRawBytes": 2152024,
+        "initialRawBytes": 2153827,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 117299,
+        "ownedRawBytes": 118803,
         "requestCount": 34,
         "scriptRequestCount": 18,
         "sourceOwners": [
@@ -128,6 +128,7 @@
           "source:src/app/SocketHubRuntime.tsx",
           "source:src/app/ThemeController.tsx",
           "source:src/app/accountLifecycle.ts",
+          "source:src/app/archiveRecovery.ts",
           "source:src/app/loggingRuntime.ts",
           "source:src/app/main.tsx",
           "source:src/app/router.tsx",
@@ -137,6 +138,8 @@
           "source:src/features/fonts/launchpad.tsx",
           "source:src/features/fonts/react.tsx",
           "source:src/features/fonts/runtime.ts",
+          "source:src/features/gallery/archiveRecovery.ts",
+          "source:src/features/gallery/data/archives.ts",
           "source:src/features/gallery/data/imageRecovery.ts",
           "source:src/features/gallery/ui/useGalleryImageRecovery.ts",
           "source:src/features/identity/capabilities.ts",
@@ -365,15 +368,15 @@
     },
     "editor": {
       "baseline": {
-        "brotliBytes": 1323557,
+        "brotliBytes": 1326831,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 1316312,
+        "gzipBytes": 1319205,
         "imageRawBytes": 44398,
-        "initialRawBytes": 3672717,
+        "initialRawBytes": 3674922,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 172589,
+        "ownedRawBytes": 175548,
         "requestCount": 70,
         "scriptRequestCount": 54,
         "sourceOwners": [
@@ -511,6 +514,7 @@
           "source:src/app/WorkflowCommandShortcut.tsx",
           "source:src/app/WorkflowUiAdapter.tsx",
           "source:src/app/accountLifecycle.ts",
+          "source:src/app/archiveRecovery.ts",
           "source:src/app/galleryItemMenu.tsx",
           "source:src/app/loggingRuntime.ts",
           "source:src/app/main.tsx",
@@ -523,6 +527,7 @@
           "source:src/features/fonts/launchpad.tsx",
           "source:src/features/fonts/react.tsx",
           "source:src/features/fonts/runtime.ts",
+          "source:src/features/gallery/archiveRecovery.ts",
           "source:src/features/gallery/core/boardAccess.ts",
           "source:src/features/gallery/core/boardLabels.ts",
           "source:src/features/gallery/core/image.ts",
@@ -534,6 +539,7 @@
           "source:src/features/gallery/core/semanticImageQuery.ts",
           "source:src/features/gallery/core/settings.ts",
           "source:src/features/gallery/core/videoPaths.ts",
+          "source:src/features/gallery/data/archives.ts",
           "source:src/features/gallery/data/backend.ts",
           "source:src/features/gallery/data/imageRecovery.ts",
           "source:src/features/gallery/data/imageUrls.ts",
@@ -578,7 +584,7 @@
           "source:src/features/generation/core/canvas/controlValidation.ts",
           "source:src/features/generation/core/catalogSearch.ts",
           "source:src/features/generation/core/componentCompatibility.ts",
-          "source:src/features/generation/core/componentDefaults.ts",
+          "source:src/features/generation/core/componentSlots.ts",
           "source:src/features/generation/core/conditioningRebalance.ts",
           "source:src/features/generation/core/dimensionLimits.ts",
           "source:src/features/generation/core/dynamicPrompts.ts",
@@ -1212,7 +1218,7 @@
       "source": "src/app/WorkbenchApp.tsx"
     }
   },
-  "capturedAt": "2026-11-23",
+  "capturedAt": "2026-12-08",
   "developmentInvalidation": {
     "platformUiBarrel": {
       "specifier": "@platform/ui",

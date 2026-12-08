@@ -399,9 +399,15 @@ describe('importing a project board', () => {
   };
 
   const inboxItems: ProjectBoardItemDTO[] = [
-    { category: 'general', kind: 'image', name: 'shared.png', starred: true },
-    { category: 'user', kind: 'image', name: 'unreferenced.png', starred: false },
-    { category: 'general', kind: 'video', name: 'clip.mp4', starred: false },
+    { category: 'general', created_at: '2026-03-04T05:06:07.100Z', kind: 'image', name: 'shared.png', starred: true },
+    {
+      category: 'user',
+      created_at: '2026-03-04T05:06:07.200Z',
+      kind: 'image',
+      name: 'unreferenced.png',
+      starred: false,
+    },
+    { category: 'general', created_at: '2026-03-04T05:06:07.300Z', kind: 'video', name: 'clip.mp4', starred: false },
   ];
   const boardSnapshot = (): ProjectBoardSnapshotDTO => ({
     boards: [{ archived: false, board_id: 'source-inbox', is_inbox: true, items: inboxItems, name: 'Board project' }],
@@ -427,9 +433,15 @@ describe('importing a project board', () => {
       boardId: 'staging-board',
       category: 'user',
       contentType: 'image/png',
+      // The source's creation time travels through the file, so the copy sorts as the original did.
+      createdAt: '2026-03-04T05:06:07.200Z',
       signal: expect.anything(),
     });
-    expect(transport.uploadBoardVideo).toHaveBeenCalledWith(expect.anything(), 'clip.mp4', expect.anything());
+    expect(transport.uploadBoardVideo).toHaveBeenCalledWith(
+      expect.anything(),
+      'clip.mp4',
+      expect.objectContaining({ createdAt: '2026-03-04T05:06:07.300Z' })
+    );
     expect(api.createProjectSettled.mock.calls[0]![0]).toMatchObject({ board_id: 'staging-board' });
     expect(outcome.boardItemIssues).toEqual([]);
     expect(outcome.documentReferenceIssues).toEqual([]);
@@ -1055,14 +1067,30 @@ describe('importing every board of a project', () => {
         archived: false,
         board_id: 'source-inbox',
         is_inbox: true,
-        items: [{ category: 'general', kind: 'image', name: 'shared.png', starred: true }],
+        items: [
+          {
+            category: 'general',
+            created_at: '2026-03-04T05:06:07.100Z',
+            kind: 'image',
+            name: 'shared.png',
+            starred: true,
+          },
+        ],
         name: 'Board project',
       },
       {
         archived: true,
         board_id: 'source-old',
         is_inbox: false,
-        items: [{ category: 'general', kind: 'image', name: 'old.png', starred: false }],
+        items: [
+          {
+            category: 'general',
+            created_at: '2026-03-04T05:06:07.400Z',
+            kind: 'image',
+            name: 'old.png',
+            starred: false,
+          },
+        ],
         name: 'Old façades',
       },
       { archived: false, board_id: 'source-empty', is_inbox: false, items: [], name: 'Site plan refs' },

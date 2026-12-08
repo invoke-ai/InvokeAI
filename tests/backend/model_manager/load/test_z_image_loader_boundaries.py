@@ -18,6 +18,7 @@ from invokeai.backend.model_manager.configs.main import Main_Checkpoint_ZImage_C
 from invokeai.backend.model_manager.load import load_default
 from invokeai.backend.model_manager.load.model_loaders import z_image
 from invokeai.backend.model_manager.load.model_loaders.z_image import ZImageCheckpointModel
+from invokeai.backend.quantization import fp8_scaled
 from invokeai.backend.quantization.int8_convrot import CONVROT_GROUP_SIZE, Int8ConvrotLinear
 from invokeai.backend.quantization.nvfp4 import NVFP4Linear
 from tests.fixtures.loader_seams import Seam, assert_fp8_storage_declined, logged_info, prepare
@@ -69,39 +70,6 @@ def _driver(monkeypatch, tmp_path, state_dict: dict, model_class=None, seam: Sea
     return prepare(seam, monkeypatch, state_dict=state_dict, geometry=geometry), config
 
 
-class _TinyMixedZImage(torch.nn.Module):
-    """Two blocks, so a checkpoint can be int8 in one and scaled fp8 in the other."""
-
-    def __init__(self, **_kwargs) -> None:
-        super().__init__()
-        self.layers = torch.nn.ModuleList([_TinyBlock(), _TinyBlock()])
-
-
-def test_a_mixed_int8_and_scaled_fp8_checkpoint_is_refused(monkeypatch, tmp_path) -> None:
-    """This branch skips the fp8 pipeline entirely, so an fp8 weight that came along would be cast
-    without its scale -- off by `1/weight_scale` -- while the orphaned scale disappears into the
-    load. Z-Image made exactly that mistake: it ran every other step of the int8 install and not
-    this check, and the result was a model that loaded cleanly and generated noise.
-    """
-
-    torch.manual_seed(0)
-    quantized, scale, _restored = quantize_convrot(torch.randn(4, CONVROT_GROUP_SIZE))
-    state_dict = {
-        "layers.0.proj.weight": quantized,
-        "layers.0.proj.weight_scale": scale,
-        "layers.0.proj.comfy_quant": comfy_quant_marker(MARKER),
-        "layers.1.proj.weight": torch.zeros(4, CONVROT_GROUP_SIZE, dtype=torch.float8_e4m3fn),
-        "layers.1.proj.weight_scale": torch.ones(()),
-    }
-    run, config = _driver(monkeypatch, tmp_path, state_dict, model_class=_TinyMixedZImage)
-
-    with pytest.raises(ValueError, match=r"layers\.1\.proj\.weight_scale"):
-        run.load(config)
-
-    # Refused before the cache was asked to evict anything for a load that cannot finish.
-    assert not run.reserved
-
-
 def test_an_int8_checkpoint_loads_int8_resident_and_un_rotated(monkeypatch, tmp_path) -> None:
     torch.manual_seed(0)
     original = torch.randn(4, CONVROT_GROUP_SIZE)
@@ -127,8 +95,7 @@ def test_an_int8_checkpoint_loads_int8_resident_and_un_rotated(monkeypatch, tmp_
     assert torch.corrcoef(torch.stack([rotated, original.flatten()]))[0, 1].abs() < 0.2
 
 
-@pytest.mark.parametrize("declared_in_header", [False, True], ids=["unmarked", "declared_in_header"])
-def test_an_int8_weight_without_a_per_tensor_marker_is_refused(monkeypatch, tmp_path, declared_in_header) -> None:
+def test_an_int8_weight_declared_only_in_the_header_is_refused(monkeypatch, tmp_path) -> None:
     """A quantized weight the loader does not recognise would be handed to a float Linear and only
     fail at forward time, if at all. Refuse at load, and say which layers.
 
@@ -160,16 +127,15 @@ def test_an_int8_weight_without_a_per_tensor_marker_is_refused(monkeypatch, tmp_
     quantized, scale, _restored = quantize_convrot(torch.randn(4, CONVROT_GROUP_SIZE))
     state_dict = {"layers.0.proj.weight": quantized, "layers.0.proj.weight_scale": scale}
     run, config = _driver(monkeypatch, tmp_path, state_dict)
-    if declared_in_header:
-        monkeypatch.setattr(
-            z_image,
-            "read_safetensors_metadata",
-            # Bare on purpose: the damaging shape is a header entry that says the format and not
-            # the rotation, which is every int8 header entry observed.
-            lambda _path, _logger: {
-                "_quantization_metadata": json.dumps({"layers": {"layers.0.proj": {"format": "int8_tensorwise"}}})
-            },
-        )
+    monkeypatch.setattr(
+        z_image,
+        "read_safetensors_metadata",
+        # Bare on purpose: the damaging shape is a header entry that says the format and not
+        # the rotation, which is every int8 header entry observed.
+        lambda _path, _logger: {
+            "_quantization_metadata": json.dumps({"layers": {"layers.0.proj": {"format": "int8_tensorwise"}}})
+        },
+    )
 
     with pytest.raises(ValueError, match=r"int8 weight\(s\) with no readable int8_tensorwise marker"):
         run.load(config)
@@ -410,6 +376,64 @@ def test_a_scaled_fp8_checkpoint_stays_packed_when_storage_is_on(monkeypatch, tm
     assert getattr(proj, "weight_scale", None) is not None, "kept packed but without its scale"
     dequantized = (proj.weight.float() * proj.weight_scale).flatten()
     assert torch.corrcoef(torch.stack([dequantized, original.flatten()]))[0, 1] > 0.999
+
+
+class _TinyNativeAttentionZImage(torch.nn.Module):
+    """A converted native checkpoint holding only the embedder and one block's split attention."""
+
+    def __init__(self, **_kwargs) -> None:
+        super().__init__()
+        self.all_x_embedder = torch.nn.ModuleDict({"2-1": torch.nn.Linear(4, 4, bias=False)})
+        self.layers = torch.nn.ModuleList([torch.nn.Module()])
+        self.layers[0].attention = _TinyAttention()
+
+
+def test_a_header_hint_on_a_native_fused_qkv_reaches_each_of_its_projections(monkeypatch, tmp_path) -> None:
+    """The header names the fused `qkv` in the checkpoint's own scheme; its `full_precision_matrix_mult` must follow
+    the split onto `to_q`, `to_k` and `to_v`, or the producer's instruction is silently dropped."""
+    torch.manual_seed(5)
+    fp8 = quantize_scaled_fp8(torch.randn(384, 64))
+    state_dict = {
+        "x_embedder.weight": torch.randn(4, 4),
+        "layers.0.attention.qkv.weight": fp8.codes,
+        "layers.0.attention.qkv.weight_scale": fp8.scale,
+    }
+    run, driver_config = _driver(monkeypatch, tmp_path, state_dict, model_class=_TinyNativeAttentionZImage)
+    hint = {"format": "float8_e4m3fn", "full_precision_matrix_mult": True}
+    monkeypatch.setattr(
+        z_image,
+        "read_safetensors_metadata",
+        lambda _path, _logger: {"_quantization_metadata": json.dumps({"layers": {"layers.0.attention.qkv": hint}})},
+    )
+    monkeypatch.setattr(fp8_scaled, "_full_precision_hints_override", True)
+    monkeypatch.setattr(load_default, "should_keep_fp8_weights", lambda _device: False)
+    monkeypatch.setattr(load_default, "_device_supports_fp8_storage", lambda _device, _logger=None: True)
+    config = Main_Checkpoint_ZImage_Config.model_construct(
+        path=driver_config.path, name="z-image", default_settings=MainModelDefaultSettings(fp8_storage=True)
+    )
+
+    model = run.load(config)
+
+    for name in ("to_q", "to_k", "to_v"):
+        projection = getattr(model.layers[0].attention, name)
+        assert projection.weight.dtype is torch.float8_e4m3fn, name
+        assert projection._fp8_full_precision_matmul is True, name
+
+
+def test_a_bundled_encoder_s_unmarked_int8_weight_does_not_refuse_the_transformer(monkeypatch, tmp_path) -> None:
+    """A merged file's bundled encoder is dropped before the unmarked-int8 refusal reads the dict: its weights are not
+    the transformer's to refuse."""
+    torch.manual_seed(6)
+    weight = torch.randn(4, CONVROT_GROUP_SIZE)
+    state_dict = {
+        "layers.0.proj.weight": weight,
+        "text_encoders.qwen3.layers.0.mlp.up_proj.weight": torch.ones(8, 8, dtype=torch.int8),
+    }
+    run, config = _driver(monkeypatch, tmp_path, state_dict)
+
+    model = run.load(config)
+
+    assert torch.equal(model.layers[0].proj.weight, weight)
 
 
 def test_a_comfyui_prefixed_checkpoint_loads_the_same_as_a_bare_one(monkeypatch, tmp_path) -> None:

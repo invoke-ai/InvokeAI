@@ -57,7 +57,7 @@ let root: Root | null = null;
 let stopToasts: (() => void) | null = null;
 const popoverProps = { presentation: 'expanded', region: 'popover' } as WidgetViewProps;
 
-// Measured rows render after the list itself, so a loaded list is its first row or its empty state.
+// The virtualized list mounts before it measures its viewport, so it shows no rows yet: wait for one.
 const listLoaded = () =>
   vi.waitFor(() =>
     expect(

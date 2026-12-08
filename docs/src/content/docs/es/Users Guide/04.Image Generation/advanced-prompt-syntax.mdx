@@ -1,0 +1,147 @@
+---
+title: Sintaxis avanzada de prompts
+description: Control preciso sobre los prompts — ponderación de la atención, mezclas y conjunciones para SD 1.5, SD 2.x y SDXL, y la sintaxis avanzada de prompts dinámicos para elecciones múltiples, pesos, variables y comentarios.
+lastUpdated: 2026-10-28
+sidebar:
+  order: 3
+---
+
+La mayoría de los prompts no necesitan más que texto simple, quizá con una [plantilla de prompt](/users-guide/image-generation/prompting-guide/#prompt-templates) o algunas alternativas de [prompt dinámico](/users-guide/image-generation/prompting-guide/#dynamic-prompts). Esta página trata la sintaxis para un control más preciso: hacer que partes de un prompt cuenten más o menos, mezclar prompts y las formas avanzadas de los prompts dinámicos.
+
+## Ponderación de la atención
+
+La ponderación de la atención hace que partes del prompt cuenten más o menos que el resto. Usa la sintaxis de Compel, que se aplica a **SD 1.5, SD 2.x y SDXL**. Las familias de modelos más recientes, como FLUX, Z-Image, CogView4 y Qwen Image, no la usan, y los símbolos se pasan al modelo como texto normal.
+
+:::note[Nota de compatibilidad]
+  Si parece que se ignora un prompt ponderado, comprueba qué modelo estás usando. La sintaxis de esta sección solo afecta a SD 1.5, SD 2.x y SDXL. El campo del prompt colorea los pesos, los grupos y los embeddings solo mientras está seleccionado uno de esos modelos; con cualquier otro modelo, o con ninguno, aparecen como texto simple.
+:::
+
+| Sintaxis | Efecto |
+|---|---|
+| `trees+` / `fog-` | Aumenta o reduce una sola palabra |
+| `(golden hour light)+` | Pondera una frase |
+| `(cinematic lighting)1.25` | Usa un peso numérico exacto |
+| `(portrait with (blue eyes)1.3)1.1` | Anida pesos |
+| `("portrait photo", "oil painting").blend(0.7, 0.3)` | Mezcla prompts |
+| `("red silk dress", "studio portrait", "soft rim light").and()` | Codifica cláusulas por separado |
+| `colored pencil \(medium\)` | Usa paréntesis literales |
+
+### Ponderar con `+` y `-`
+
+Añade `+` al final para aumentar la influencia, o `-` para reducirla.
+
+```text
+freckles+
+background crowd-
+(soft rim light)++
+```
+
+- Las palabras sueltas se pueden ponderar directamente. Pon entre paréntesis las frases de varias palabras.
+- Cada `+` o `-` adicional se acumula, en pasos de aproximadamente un 10%.
+- Uno o dos pasos suelen bastar. Una ponderación extrema puede dominar el resto del prompt.
+
+### Pesos numéricos
+
+Usa pesos numéricos cuando quieras un control preciso en lugar de repetir marcadores de más o de menos.
+
+```text
+(cinematic lighting)1.25
+(background crowd)0.8
+```
+
+`1` es neutro, los valores por encima de `1` aumentan el énfasis y los valores entre `0` y `1` lo reducen. Pon la frase ponderada entre paréntesis.
+
+Los grupos se pueden anidar, y los pesos se combinan. En `(portrait with (blue eyes)1.3)1.1`, el grupo exterior refuerza toda la frase, y `blue eyes` recibe todavía más énfasis.
+
+### Ajustar los pesos con el teclado
+
+En un campo de prompt, selecciona texto y pulsa **Ctrl+Up** o **Ctrl+Down** para subir o bajar su atención. Sin selección, el atajo actúa sobre la palabra en la que está el cursor. Seleccionar los paréntesis o el peso de un grupo actúa sobre su contenido. El atajo funciona mientras está seleccionado un modelo SD 1.5, SD 2.x o SDXL; con cualquier otro modelo, las teclas mantienen su comportamiento habitual de edición de texto.
+
+- Una selección dentro de un grupo cambia solo las palabras seleccionadas. Una selección que cruza el límite de un grupo cambia las palabras seleccionadas a ambos lados.
+- Los pesos simbólicos se mueven un paso de `+` o `-`. Los pesos numéricos cambian en `0.1` de atención efectiva, incluidos los pesos heredados de los grupos.
+- La preferencia de atención numérica controla los pesos nuevos; los pesos de grupo existentes mantienen su estilo.
+- El contenido adyacente con pesos coincidentes se fusiona, y el contenido ajustado sigue seleccionado para la siguiente pulsación.
+- Dentro de las funciones de prompt, el atajo ajusta los argumentos del prompt y conserva los parámetros de la función. Usa **Ctrl+Z** para deshacer un cambio de peso.
+
+### Mezclar con `.blend()`
+
+Usa `.blend()` para mezclar el significado de dos o más prompts.
+
+```text
+("portrait photo, 85mm lens", "oil painting, visible brushstrokes").blend(0.7, 0.3)
+```
+
+Indica un peso para cada prompt. Mantener los pesos cerca de un total de `1` hace que el resultado sea más fácil de prever, y lo más seguro es poner cada prompt entre comillas, sobre todo cuando contienen comas.
+
+### Combinar cláusulas con `.and()`
+
+Usa `.and()` cuando quieras que las cláusulas del prompt se codifiquen por separado en lugar de como una sola frase larga separada por comas.
+
+```text
+("red silk dress", "studio portrait", "soft rim light").and()
+```
+
+Esto puede comportarse de forma diferente a `red silk dress, studio portrait, soft rim light`. Si un prompt normal sigue mezclando ideas, vale la pena probar `.and()`.
+
+### Paréntesis literales
+
+Los paréntesis sin escapar se tratan como sintaxis de ponderación. Para incluir paréntesis reales en el texto, escápalos con barras invertidas:
+
+```text
+colored pencil \(medium\)
+A bear \(with razor-sharp teeth\) in a forest
+```
+
+## Sintaxis avanzada de prompts dinámicos
+
+Estas ampliaciones de la sintaxis de [prompts dinámicos](/users-guide/image-generation/prompting-guide/#dynamic-prompts) dan un control más preciso sobre cómo se construyen las variaciones.
+
+### Elegir más de una opción
+
+Pon un número y `$$` al principio de un grupo para elegir varias opciones distintas de él. Se unen con una coma:
+
+```text
+portrait, {2$$rim light|fog|rain}
+```
+
+genera prompts como `portrait, rim light,fog` y `portrait, fog,rain`. Para unirlas de otra forma, pon el separador entre dos `$$`:
+
+```text
+portrait, {2$$ and $$rim light|fog|rain}
+```
+
+genera prompts como `portrait, rim light and fog`. Un rango elige un número variable de opciones: `{1-3$$rim light|fog|rain}` elige una, dos o tres.
+
+### Ponderar las opciones
+
+En el modo **Random sample**, puedes hacer que algunas opciones sean más probables que otras poniendo delante un peso y `::`:
+
+```text
+a {0.7::red|0.2::green|0.1::blue} balloon
+```
+
+hace que los globos rojos sean los más frecuentes. Los pesos se ignoran en el modo All combinations, donde cada opción aparece una vez.
+
+### Variables
+
+Una variable da nombre a un grupo, para que puedas definirlo una vez y usarlo en varios sitios. `${name={...}}` la define y `${name}` la usa:
+
+```text
+${color={red|blue}} a ${color} hat with a ${color} scarf
+```
+
+Cada uso varía por su cuenta, como un grupo escrito completo, así que esto genera las cuatro combinaciones, desde `a red hat with a red scarf` hasta `a blue hat with a blue scarf`. Las variables son más útiles para listas largas que de otro modo repetirías; para listas que usas en muchos prompts, un [wildcard](/users-guide/image-generation/prompting-guide/#wildcards) es más cómodo.
+
+### Comentarios
+
+Los prompts dinámicos reconocen tres marcadores de comentario y dejan el comentario fuera del prompt:
+
+| Marcador | Deja fuera |
+|---|---|
+| `#` | El resto de su línea |
+| `//` | El resto de su línea |
+| `/* … */` | Todo lo que hay entre los marcadores |
+
+No hay forma de escapar estos marcadores. `#` convierte cualquier prompt en un prompt dinámico, así que `wall painted #ff0000` genera `wall painted`; `//` y `/* */` solo actúan en un prompt que es dinámico por otros motivos, como uno que contiene `{red|blue}`. Cuando un marcador vaya a eliminar texto, aparece un aviso debajo del prompt con un botón **Turn off dynamic prompts**.
+
+Para mantener estos caracteres como texto normal, desactiva los prompts dinámicos: desactiva **Use dynamic prompts** en la parte superior del popover **Dynamic**. Así el prompt se usa exactamente como lo escribiste, con las llaves, los `__wildcards__` y los marcadores de comentario incluidos. El ajuste pertenece al proyecto, y **Dynamic** muestra **Off** mientras está desactivado.

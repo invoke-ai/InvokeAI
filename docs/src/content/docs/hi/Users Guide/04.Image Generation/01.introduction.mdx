@@ -1,0 +1,85 @@
+---
+title: Still इमेज जनरेट और modify करना
+description: Generate पैनल से शुरुआत करें — model चुनें, prompt लिखें, पहली इमेज जनरेट करें, और नतीजे Gallery या Canvas पर भेजें।
+lastUpdated: 2026-09-30
+sidebar:
+  order: 0
+---
+import { Steps } from '@astrojs/starlight/components';
+import { Image } from 'astro:assets';
+import generatePanel from '../assets/generate-panel-overview.png';
+
+**Generate** पैनल वह जगह है जहाँ आप text prompt से still इमेज बनाते हैं। यह पेज आपको शुरुआत कराता है: model चुनना, prompt लिखना और पहली इमेज जनरेट करना, और यह चुनना कि नतीजे Gallery में जाएँ या Canvas पर। इसके बाद [Generate Panel Reference](/users-guide/image-generation/generate-panel/) पैनल के हर सेक्शन का विस्तार से वर्णन करता है।
+
+Generate पैनल **Compose** layout (**Alt+1**) की बाईं rail में होता है, जहाँ तैयार इमेज स्क्रीन के बीच में Preview में दिखती हैं। यह **Edit** layout (**Alt+2**) में भी Canvas के बगल में होता है। इसे सामने लाने के लिए **1** दबाएँ, या सीधे इसके prompt पर जाने के लिए **Alt+A** दबाएँ। Layouts और पैनल कैसे काम करते हैं, इसके लिए [The Workbench](/users-guide/workbench/introduction/) देखें।
+
+पैनल सेक्शनों में बँटा है: सबसे ऊपर model picker और prompts, फिर **Size**, **Guidance**, **Render**, **Components** और **Advanced**। आपको कौन-से सेक्शन और fields दिखते हैं, यह चुने गए model पर निर्भर करता है, और हर सेक्शन header उसकी सेटिंग्स का सारांश दिखाता है, ताकि जिन सेक्शनों को आप कम बदलते हैं उन्हें collapsed रख सकें।
+
+<Image
+  src={generatePanel}
+  alt="SDXL model चुना हुआ Generate पैनल, जिसमें prompt और negative prompt लिखे गए हैं, एक concept जोड़ा गया है, और Size, Guidance और Render सेक्शन खुले हैं।"
+  width={400}
+/>
+
+## Model चुनना
+
+पैनल के सबसे ऊपर **Model** picker आपके इंस्टॉल किए गए इमेज जनरेशन models को model family के अनुसार समूहों में दिखाता है। नाम, family या विवरण से कोई model ढूँढने के लिए **Search models…** में टाइप करें, या सूची छोटी करने के लिए family chips इस्तेमाल करें। अगर सूची खाली है, तो पहले एक model इंस्टॉल करें; [Managing media generation models](/users-guide/models/introduction/) देखें।
+
+जब आप model बदलते हैं, तो पैनल आपका prompt और सेटिंग्स बनाए रखता है और सिर्फ़ वही बदलता है जिसे नया model इस्तेमाल नहीं कर सकता। यह size को नए model के grid पर snap करता है और उन concepts और reference इमेज को बंद कर देता है जिन्हें model इस्तेमाल नहीं कर सकता। वे सूची में बने रहते हैं, **Incompatible** के रूप में चिह्नित, और जब आप वापस किसी ऐसे model पर जाते हैं जो उन्हें इस्तेमाल कर सकता है, तो फिर से चलते हैं। जिस बदलाव में कुछ नहीं खोता, वह तुरंत लागू होता है, और **Undo** वाली एक notification बताती है कि क्या बंद हुआ। अगर बदलाव से कोई component हटेगा या कोई ऐसा option रीसेट होगा जो नए model में नहीं है, तो पुष्टि करने से पहले एक **Switch model?** dialog बताता है कि क्या हटाया, रीसेट या बंद किया जाएगा; वह बदलाव भी undo किया जा सकता है। अगर आपका model अब इंस्टॉल नहीं है, तो picker यह बताता है और जनरेशन तब तक रुकता है जब तक आप कोई दूसरा model न चुनें; वही फ़ाइल फिर से इंस्टॉल करने पर वह फिर से चुन लिया जाता है। Model बदलने से नए model की अनुशंसित सेटिंग्स लोड नहीं होतीं; इसके लिए [Apply model defaults](/users-guide/image-generation/generate-panel/#resetting-to-defaults) इस्तेमाल करें।
+
+### Model components
+
+कई नए models एक single file के रूप में इंस्टॉल होते हैं जिसमें सिर्फ़ main network होता है, और जनरेट करने के लिए उन्हें साथी models चाहिए, जैसे text encoder और VAE। इन models के लिए पैनल एक **Components** सेक्शन दिखाता है जिसमें हर साथी model के लिए एक slot होता है। उसी model का Diffusers इंस्टॉल अपने components साथ रखता है और slots को **Model default** पर छोड़ देता है। [Submodels](/users-guide/models/model-families/#submodels) बताता है कि हर component क्या करता है, और [Local Models](/users-guide/models/model-families/#model-families) के तहत हर model family का पेज बताता है कि उसे कौन-से चाहिए।
+
+अगर कोई ज़रूरी component गायब है, तो **Invoke** disable हो जाता है और उसका tooltip भरने वाले slot का नाम बताता है, उदाहरण के लिए *"Generate needs a VAE for FLUX models."* Slot में कोई इंस्टॉल किया गया model चुनें, या Model Manager से family का starter bundle इंस्टॉल करें, जिसमें वह सब कुछ है जो family को चाहिए।
+
+## आपकी पहली इमेज
+
+<Steps>
+
+1. **Prompt लिखें।** **Prompt** box में इमेज का विवरण टाइप करें, उदाहरण के लिए *a lighthouse on a rocky coast at sunset, dramatic clouds, oil painting*। विषय, जगह, रोशनी और मनचाही style का वर्णन करें। [Prompting Guide](/users-guide/image-generation/prompting-guide/) में असरदार prompts लिखने की सलाह है।
+
+2. **चुनें कि कितनी इमेज चाहिए।** Top bar में **Invoke** के बगल वाला **Iterations** field तय करता है कि Invoke को एक बार दबाने पर कितनी इमेज बनेंगी। [Seed](/users-guide/image-generation/generate-panel/#seed) बताता है कि उनके seeds कैसे चुने जाते हैं।
+
+3. Top bar में **Invoke दबाएँ**, या **Ctrl+Enter** (macOS पर **Cmd+Enter**) दबाएँ। Job queue में जुड़ जाता है, और top bar उसकी प्रगति दिखाता है। किसी model के साथ पहला run ज़्यादा समय लेता है, जब तक model लोड होता है।
+
+4. **नतीजा देखें।** तैयार इमेज Preview में दिखती है और Gallery में सहेजी जाती है। Generate हो रही इमेज को रोकने के लिए, top bar के queue क्षेत्र में cancel बटन क्लिक करें, या **Shift+X** दबाएँ; दो इमेज के बीच यह अगली इमेज को रोकता है, और बटन का नाम बताता है कि यह किसे रोकेगा। सभी अधूरे items cancel करने के लिए बटन को Shift-click करें, पुष्टि करने के बाद: सक्रिय project के, या सभी projects के, जैसा Settings में **Show jobs from** सेट है।
+
+</Steps>
+
+क्या queue होगा, यह देखने के लिए **Invoke** पर hover करें, उदाहरण के लिए *1 prompt × 4 iterations → 4 generations*। जब Invoke disable हो, तो वही tooltip बताता है कि उसे क्या रोक रहा है। पहले से queue किए गए काम से आगे कोई batch चलाने के लिए, Invoke को **Shift+click** करें, **Ctrl+Shift+Enter** (macOS पर **Cmd+Shift+Enter**) दबाएँ, या command palette से **Invoke (front of queue)** चुनें। Invoke tooltip दोनों के नाम बताता है। जब कई लोग एक server साझा करते हैं, तो default round-robin queue फिर भी users के बीच बारी-बारी से चलता है, इसलिए batch सिर्फ़ आपके अपने jobs से आगे जाता है; first-in, first-out (`session_queue_mode: FIFO`) पर सेट server इसे सबके pending jobs से आगे चलाता है।
+
+**Queue** पैनल हाल के jobs की सूची दिखाता है। किसी pending, waiting या running job को उसकी row से cancel करें, और किसी failed या canceled job को उस session से दोबारा आज़माएँ जो server ने उसके लिए सहेजा था, आपकी मौजूदा सेटिंग्स से स्वतंत्र रूप से। किसी job की सेटिंग्स से फिर से शुरू करने के लिए, उसकी row पर राइट-क्लिक करें और **Recall settings** के तहत **Recall all**, **Remix image**, **Use prompt**, **Use seed**, **Use size** या **Use CLIP skip** चुनें; खुली हुई row **Recall all** और वही **Recall settings** मेनू देती है, और <kbd>A</kbd> focused row की सभी सेटिंग्स recall करता है, जैसे Gallery में करता है। यह job की किसी भी स्थिति में काम करता है, pending, running, failed या canceled सहित। सिर्फ़ वही browser किसी job की पूरी सेटिंग्स रखता है जिसने उसे queue किया था: किसी दूसरे browser से queue किए गए job के लिए, सिर्फ़ server द्वारा दर्ज prompt और seed recall किए जा सकते हैं। Workflow job में recall करने के लिए कुछ नहीं होता, और न ही इस browser से queue किए गए Upscale job में। जो actions कोई job नहीं दे सकता, वे अनुपलब्ध के रूप में सूची में रहते हैं, कारण के साथ। दोबारा आज़माए गए job के नतीजे वहीं जाते हैं जहाँ मूल job जा रहा था, जब तक उसे भेजने वाला टैब खुला है: Canvas staging area में उसकी जगह पर, या उस Gallery board पर जहाँ उसे भेजा गया था। यह तब भी लागू होता है जब आप एक batch के कई failed items एक के बाद एक दोबारा आज़माते हैं। दोबारा आज़माया गया Canvas job उस टैब में stage होता है जहाँ उसका project खुला है; अगर वह project कहीं भी खुला नहीं है, तो उसका नतीजा दिखाई नहीं देता। जब वह टैब नहीं रहता, उदाहरण के लिए reload के बाद, या उसका Canvas किसी नए document से बदल दिया गया हो, तो Canvas नतीजे project खुले वाले किसी टैब द्वारा मौजूदा bounding box पर एक बार stage किए जाते हैं, और Gallery नतीजे Gallery में दिखते हैं, **Uncategorized** पर, जब तक job ने खुद उन्हें किसी board पर न सहेजा हो। किसी row को खोलकर उसका पूरा batch cancel करें जबकि दूसरे batches चलते रहें, या **View JSON** खोलें, जो वह graph दिखाता है जिसे server ने असल में चलाया, उसके नतीजे और embedded workflow। पैनल मेनू failed items साफ़ करता है, queued और running काम रखते हुए हर पूरा हुआ item साफ़ करता है, या पूरी queue साफ़ करता है। पैनल header में **Cache** बटन server caches खोलता है: **Models** दिखाता है कि model cache का कितना हिस्सा इस्तेमाल में है और कितनी बार model पहले से लोड था, unlocked models को unload करने के लिए **Clear** के साथ; **Invocations**, यानी node outputs का वह cache जो किसी node के बिना बदलाव दोबारा चलने पर फिर से इस्तेमाल होता है, साफ़, disable या फिर से enable किया जा सकता है। कई लोगों द्वारा साझा किए गए server पर, सिर्फ़ administrators को **Cache** बटन दिखता है।
+
+कोई पैनल क्या चलाएगा, यह देखने के लिए उसके header के actions मेनू से **View graph** चुनें (Generate, Canvas, Upscale, Video या Workflow)। **Nodes** इसे वैसे ही बनाता है जैसे [workflow library](/users-guide/workflows/editor-reference/#your-workflows) किसी workflow का preview दिखाती है: छोटे value nodes उन nodes पर labels में सिमट जाते हैं जिन्हें वे feed करते हैं (**Show all** हर node बनाता है), markers उन nodes को दिखाते हैं जिनकी values आपने सेट की हैं और नतीजे को, और किसी node को चुनने पर उसकी values वाला एक card खुलता है। Generate में सेट की गई value का नाम उसकी सेटिंग के अनुसार होता है और वह उससे link होती है, जैसे **Generate → Steps**, जो preview बंद करके आपको वहाँ ले जाता है। **Graph** compiled graph दिखाता है, यानी server को भेजा जाने वाला JSON, जिसकी bug report में ज़रूरत होती है; जब पैनल की सेटिंग्स compile नहीं हो सकतीं, तो दोनों views कारण बताते हैं। Workflow पैनल के लिए, **Nodes** आपके node नाम और notes दिखाता है, तब भी जब workflow compile नहीं होता, और **Inputs** उसका form दिखाता है। Nodes के बगल में पैनल की मुख्य सेटिंग्स और नतीजे कहाँ जाते हैं, यह होता है, फिर notices जैसे हर run के लिए नया चुना गया seed, **Show node** के साथ। Preview के नीचे बताया जाता है कि run चल सकता है या नहीं: **Ready to invoke** या **Can't invoke yet**। इसका **Invoke** इस पैनल के लिए top bar वाला ही है: जब कोई चीज़ रास्ते में हो, तो यह समस्याएँ गिनता है और वही सूची खोलता है, हर समस्या उसके समाधान या उस जगह तक जाने के तरीके के साथ जहाँ वह ठीक होती है, जो preview बंद कर देता है। वहाँ से Invoke करने पर इस पैनल का graph queue होता है और preview बंद हो जाता है। Workflow को छोड़कर हर पैनल के लिए, **Edit as workflow** graph को workflow editor में खोलता है। Generate और Workflow पैनल के views खुले रहने पर आपके बदलावों के साथ अपडेट होते हैं, और खुला card तब तक रखते हैं जब तक उसका node बना रहता है; Canvas, Upscale और Video वह graph दिखाते हैं जिसे उन्होंने आखिरी बार compile किया था। **⋯** मेनू graph का JSON कॉपी या डाउनलोड करता है और workflow को workflow editor में खोलता है, उसे library में सहेजता है या नए project में fork करता है। <kbd>Esc</kbd> पहले खुला card बंद करता है, फिर preview, जैसा उसके ऊपर का close बटन भी करता है।
+
+## इमेज को Gallery या Canvas पर भेजना
+
+**Invoke** को हर बार दबाने का एक *route* होता है: एक **source**, यानी वह पैनल जिसकी सेटिंग्स इस्तेमाल होती हैं, और एक **destination**, यानी नतीजे कहाँ जाते हैं। इमेज दो में से एक destination पर जा सकती हैं:
+
+* **Gallery** — इमेज Gallery में, वहाँ चुने गए board पर, सहेजी जाती है और Preview में दिखाई जाती है।
+* **Canvas** — इमेज Canvas के staging area में आती है, जहाँ आप नतीजों की तुलना कर सकते हैं और किसी एक को नई layer के रूप में canvas पर स्वीकार कर सकते हैं।
+
+हर layout preset उस route से शुरू होता है जो उसके उद्देश्य के अनुकूल है। **Compose** preset, Generate पैनल को **Gallery** पर भेजता है। **Edit** preset, Canvas की layers और bounding box को source के रूप में इस्तेमाल करते हुए, **Canvas** पर भेजता है, ताकि नतीजे आगे editing के लिए canvas पर वापस आएँ। Presets बदलने पर नए preset का route लागू होता है, जब तक routing locked न हो।
+
+Route **Invoke** card में रहता है। इसे देखने के लिए **Invoke** पर hover करें, या बदलाव करने के लिए इसे खोलें: **Invoke** पर राइट-क्लिक करें, या जब **Invoke** पर keyboard focus हो तब <kbd>↓</kbd> दबाएँ। Route बदलते समय card खुला रहता है:
+
+* **Source** मौजूदा layout के उन पैनलों की सूची दिखाता है जो जनरेशन चला सकते हैं, जैसे Generate, Canvas, Upscale और Video।
+* **Destination** **Gallery** या **Canvas** चुनता है। Video हमेशा Gallery पर जाता है, इसलिए Video source होने पर चुनने को कुछ नहीं होता।
+* **Source** के बगल वाला lock बटन route को स्थिर रखता है। Route locked रहने पर, **Invoke** के कोने पर एक छोटा बिंदु दिखता है।
+
+Route आपके काम का भी अनुसरण करता है। जब आप किसी दूसरे पैनल में कोई सेटिंग बदलते हैं, तो वह पैनल source बन जाता है, और destination उसके अनुसार बदल जाता है: Canvas नतीजे Canvas पर भेजता है, और दूसरे पैनल उन्हें Gallery पर। उदाहरण के लिए, Edit layout में रहते हुए Generate पैनल में prompt बदलने पर अगले नतीजे Gallery पर जाते हैं। अगर आप चाहते हैं कि कई पैनलों में काम करते समय नतीजे एक ही जगह जाते रहें, तो routing lock करें। Route बदले बिना किसी एक run को दूसरे destination पर भेजने के लिए, **Alt+Ctrl+Enter** (macOS पर **Alt+Cmd+Enter**) दबाएँ।
+
+Route project के साथ सहेजा जाता है, इसलिए हर project याद रखता है कि उसके नतीजे कहाँ जाते हैं। Project जो कुछ रखता है, उसके लिए [Projects](/users-guide/projects/introduction/#what-a-project-keeps) देखें।
+
+## आगे बढ़ना
+
+[Generate Panel Reference](/users-guide/image-generation/generate-panel/) बाकी पैनल का विस्तार से वर्णन करता है:
+
+* **[Image size](/users-guide/image-generation/generate-panel/#setting-the-image-size)** — width, height, aspect ratio और model का optimal size।
+* **[Render settings](/users-guide/image-generation/generate-panel/#render-settings)** — steps, CFG या guidance, scheduler, seed, negative prompt, advanced options, और **Apply model defaults**।
+* **[Concepts](/users-guide/image-generation/generate-panel/#adding-concepts)** — ऐसे LoRAs जोड़ें जो model को कोई style, character या object सिखाते हैं।
+* **[Reference images](/users-guide/image-generation/generate-panel/#adding-reference-images)** — शब्दों की जगह उदाहरण से इमेज को निर्देशित करें।
+* **[Prompt tools](/users-guide/image-generation/generate-panel/#prompt-tools)** — prompt को विस्तार दें, इमेज से prompt लिखें, और पिछले prompts फिर से इस्तेमाल करें।
+
+[Prompting Guide](/users-guide/image-generation/prompting-guide/) असरदार prompts लिखना, prompt templates और dynamic prompts कवर करता है।

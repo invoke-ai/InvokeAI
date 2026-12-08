@@ -93,7 +93,6 @@ const openRepresentativePage = async (
         // for the locked default.
         body: JSON.stringify(
           JSON.stringify({
-            betaNoticeAcknowledged: true,
             rearrangeWithoutCustomize,
             ...(themeId ? { themeId } : {}),
             whatsNewSeenVersion: 'fixture',
