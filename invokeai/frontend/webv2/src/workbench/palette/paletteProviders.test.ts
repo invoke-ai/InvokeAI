@@ -1,6 +1,7 @@
 import type { GalleryBoard, GalleryImage } from '@features/gallery/contracts';
 import type { GenerationModelCatalogItem } from '@features/generation/contracts';
 import type { ModelConfig } from '@features/models';
+import type { QueueItemReadModel, QueueReadModel } from '@features/queue/contracts';
 import type { TFunction } from 'i18next';
 
 import { ApiError } from '@platform/transport/http';
@@ -36,12 +37,14 @@ import {
   createImagesProvider,
   createModelsProvider,
   createPromptHistoryProvider,
+  createQueueItemsProvider,
   createSemanticImagesProvider,
 } from './paletteProviders';
 
 const model = (key: string, base: string, type = 'main'): ModelConfig =>
   ({ base, key, name: key, type }) as unknown as ModelConfig;
 const t = ((key: string) => key) as TFunction;
+const imageActions = () => ({ addReferenceImage: vi.fn(), recall: vi.fn(), sendToCanvas: vi.fn() });
 const searchContext = () => ({ signal: new AbortController().signal });
 
 const uncategorized: GalleryBoard = {
@@ -89,6 +92,7 @@ describe('localized gallery board labels', () => {
     fetchQuery.mockResolvedValue([uncategorized]);
     listPaletteImages.mockResolvedValue({ images: [image], total: 1 });
     const provider = createImagesProvider({
+      imageActions: imageActions(),
       locale: 'en',
       openPreviewWidget: vi.fn(),
       revealImage: vi.fn(),
@@ -119,6 +123,7 @@ describe('createSemanticImagesProvider', () => {
   let indexState: 'disabled' | 'ready';
   const createProvider = () => {
     const deps = {
+      imageActions: imageActions(),
       locale: 'en',
       openPreviewWidget: vi.fn(),
       revealImage: vi.fn(),
@@ -138,7 +143,7 @@ describe('createSemanticImagesProvider', () => {
     );
   });
 
-  it('ranks the whole library by meaning and opens or reveals each match', async () => {
+  it('ranks the whole library by meaning and offers the gallery actions on each match', async () => {
     const match = image('boat.png', '2026-08-02T10:00:00Z');
     listPaletteSemanticImages.mockResolvedValue([match]);
     const { deps, provider } = createProvider();
@@ -151,9 +156,30 @@ describe('createSemanticImagesProvider', () => {
     entry?.run();
     expect(deps.openPreviewWidget).toHaveBeenCalled();
     expect(deps.selectImage).toHaveBeenCalledWith(match);
+    expect(entry?.actions?.map((action) => action.id)).toEqual([
+      'reveal',
+      'edit-on-canvas',
+      'use-as-reference-image',
+      'recall-all',
+      'recall-remix',
+      'recall-prompts',
+      'recall-seed',
+      'recall-dimensions',
+    ]);
 
-    entry?.secondary?.run();
+    for (const action of entry?.actions ?? []) {
+      action.run();
+    }
     expect(deps.revealImage).toHaveBeenCalledWith(match);
+    expect(deps.imageActions.sendToCanvas).toHaveBeenCalledWith(match);
+    expect(deps.imageActions.addReferenceImage).toHaveBeenCalledWith(match);
+    expect(deps.imageActions.recall.mock.calls).toEqual([
+      [match, 'all'],
+      [match, 'remix'],
+      [match, 'prompts'],
+      [match, 'seed'],
+      [match, 'dimensions'],
+    ]);
   });
 
   it('stays empty without a query or an index, and explains a missing text encoder', async () => {
@@ -207,7 +233,7 @@ describe('createModelsProvider', () => {
     expect(selectModel).toHaveBeenCalledWith(supported, models);
     expect(order).toEqual(['select', 'open']);
 
-    entries[0]?.secondary?.run();
+    entries[0]?.actions?.[0]?.run();
     expect(openModelManager).toHaveBeenCalledOnce();
   });
 
@@ -272,5 +298,55 @@ describe('createPromptHistoryProvider', () => {
     expect(createProvider('project-1', history, vi.fn()).contextKey).toBe(first.contextKey);
     expect(createProvider('project-2', history).contextKey).not.toBe(first.contextKey);
     expect(createProvider('project-1', [...history]).contextKey).not.toBe(first.contextKey);
+  });
+});
+
+describe('createQueueItemsProvider', () => {
+  const queueItem = (id: number, status: QueueItemReadModel['status'], userId: string): QueueItemReadModel => ({
+    batchId: 'batch',
+    createdAt: '2026-08-02T10:00:00Z',
+    id,
+    resultImageNames: [],
+    sessionId: `session-${id}`,
+    status,
+    updatedAt: '2026-08-02T10:00:00Z',
+    userId,
+  });
+
+  it("offers the row's retry, cancel and recall to the viewer it lets act", async () => {
+    const items = [queueItem(1, 'failed', 'me'), queueItem(2, 'pending', 'me'), queueItem(3, 'failed', 'redacted')];
+    const deps = {
+      cancelItem: vi.fn(),
+      getItemAccess: (item: QueueItemReadModel) => ({
+        canCancel: item.status === 'pending' && item.userId === 'me',
+        canRetry: item.status === 'failed' && item.userId === 'me',
+        canViewDetails: item.userId !== 'redacted',
+      }),
+      recallItem: vi.fn(),
+      retryItem: vi.fn(),
+    };
+    const provider = createQueueItemsProvider({
+      ...deps,
+      contextKey: 'all-projects',
+      loadQueue: () => Promise.resolve({ items } as unknown as QueueReadModel),
+      openQueueWidget: vi.fn(),
+      revealItem: vi.fn(),
+      t,
+    });
+
+    const entries = await provider.search({ text: '' }, searchContext());
+
+    expect(entries.map((entry) => entry.actions?.map((action) => action.id))).toEqual([
+      ['retry', 'recall-all'],
+      ['cancel', 'recall-all'],
+      [],
+    ]);
+
+    entries[0]?.actions?.[0]?.run();
+    entries[1]?.actions?.[0]?.run();
+    entries[1]?.actions?.[1]?.run();
+    expect(deps.retryItem).toHaveBeenCalledWith(items[0]);
+    expect(deps.cancelItem).toHaveBeenCalledWith(items[1]);
+    expect(deps.recallItem).toHaveBeenCalledWith(items[1]);
   });
 });

@@ -1,4 +1,8 @@
+import type { MainModelConfig } from '@features/generation/contracts';
+
 import { ChakraProvider } from '@chakra-ui/react';
+import { getDefaultGenerateSettings } from '@features/generation/settings';
+import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { useExitPresence } from '@platform/react/useExitRetainedValue';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
@@ -7,13 +11,16 @@ import i18n from 'i18next';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
-import type { PaletteEntry, PaletteSearchProvider } from './entries';
+import type { PaletteArgumentCommand, PaletteEntry, PaletteSearchProvider } from './entries';
 
 import { CommandPaletteDialog } from './CommandPaletteDialog';
+import { buildGenerationCommands } from './generationCommands';
 import { closeCommandPalette, openCommandPalette, useIsCommandPaletteOpen } from './paletteStore';
+
+seedArchitectureCapabilities();
 
 let host: HTMLDivElement | null = null;
 let root: Root | null = null;
@@ -129,10 +136,12 @@ const renderStorePaletteHost = async () => {
 };
 
 const renderPalette = async ({
+  argumentCommands,
   entries,
   onClose = vi.fn(),
   providers,
 }: {
+  argumentCommands?: PaletteArgumentCommand[];
   entries: PaletteEntry[];
   onClose?: () => void;
   providers?: PaletteSearchProvider[];
@@ -141,13 +150,14 @@ const renderPalette = async ({
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-
-  await act(async () => {
+  const queryClient = new QueryClient();
+  const render = (commands = argumentCommands) =>
     root?.render(
       <I18nextProvider i18n={i18n}>
         <ChakraProvider value={system}>
-          <QueryClientProvider client={new QueryClient()}>
+          <QueryClientProvider client={queryClient}>
             <CommandPaletteDialog
+              argumentCommands={commands}
               entries={entries}
               isOpen
               modifierKeyLabel="ctrl"
@@ -158,6 +168,9 @@ const renderPalette = async ({
         </ChakraProvider>
       </I18nextProvider>
     );
+
+  await act(async () => {
+    render();
     await new Promise<void>((resolve) => {
       requestAnimationFrame(() => resolve());
     });
@@ -169,7 +182,10 @@ const renderPalette = async ({
     return node!;
   });
 
-  return { input, onClose };
+  /** Renders again with other typed commands, as the host does when what they describe changes. */
+  const updateArgumentCommands = (commands: PaletteArgumentCommand[]) => act(() => render(commands));
+
+  return { input, onClose, updateArgumentCommands };
 };
 
 afterEach(async () => {
@@ -527,15 +543,18 @@ describe('CommandPaletteDialog interaction', () => {
     expect(highlighted()).toBe('Second command');
   });
 
-  it('runs the primary action on a click with Ctrl or ⌘ held, keeping the secondary on Mod+Enter', async () => {
+  it('runs the primary action on a click with Ctrl or ⌘ held, keeping the first action on Mod+Enter', async () => {
     for (const modifier of ['Control', 'Meta'] as const) {
-      // macOS reads a Ctrl+click as a context-menu click, which runs nothing.
+      // macOS reads a Ctrl+click as a context-menu click, which opens the action list instead of running.
       const clickRuns = IS_MAC_OS && modifier === 'Control' ? 0 : 1;
       const run = vi.fn();
       const secondaryRun = vi.fn();
       await renderPalette({
         entries: [
-          { ...entry('first', 'First command', run), secondary: { label: 'Open Elsewhere', run: secondaryRun } },
+          {
+            ...entry('first', 'First command', run),
+            actions: [{ id: 'elsewhere', label: 'Open Elsewhere', run: secondaryRun }],
+          },
         ],
       });
       const option = document.querySelector<HTMLElement>('[role="option"]')!;
@@ -543,6 +562,9 @@ describe('CommandPaletteDialog interaction', () => {
       await act(() => userEvent.click(option, { modifiers: [modifier] }));
       expect(run).toHaveBeenCalledTimes(clickRuns);
       expect(secondaryRun).not.toHaveBeenCalled();
+      if (clickRuns === 0) {
+        await act(() => userEvent.keyboard('{Escape}'));
+      }
 
       await act(() => userEvent.keyboard(`{${modifier}>}{Enter}{/${modifier}}`));
       expect(secondaryRun).toHaveBeenCalledOnce();
@@ -552,6 +574,208 @@ describe('CommandPaletteDialog interaction', () => {
       host?.remove();
       root = null;
     }
+  });
+
+  it('opens an action list on Tab and steps back to the exact results on Escape', async () => {
+    const preview = vi.fn();
+    const editOnCanvas = vi.fn();
+    const target: PaletteEntry = {
+      ...entry('cat-picture', 'Cat picture', preview),
+      actions: [
+        { id: 'reveal', label: 'Reveal in Gallery', run: vi.fn() },
+        { id: 'canvas', label: 'Edit on Canvas', run: editOnCanvas },
+      ],
+      runLabel: 'Open in Preview',
+    };
+    // The footer shows from the `sm` breakpoint up.
+    await page.viewport(800, 896);
+    onTestFinished(() => page.viewport(414, 896));
+    const { input, onClose } = await renderPalette({ entries: [entry('cat', 'Cat'), target] });
+    const highlighted = () => document.getElementById(input.getAttribute('aria-activedescendant') ?? '')?.textContent;
+    const optionTexts = () => [...document.querySelectorAll('[role="option"]')].map((option) => option.textContent);
+    const pressTab = () => {
+      const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Tab' });
+      input.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    await act(() => userEvent.fill(input, 'cat'));
+    await waitForDebounce();
+    await waitFor(() => expect(highlighted()).toBe('Cat'));
+    // A row without actions leaves Tab to the dialog's focus handling.
+    await act(() => {
+      pressTab();
+    });
+    expect(input.value).toBe('cat');
+    expect(optionTexts()).toHaveLength(2);
+    await act(() => userEvent.keyboard('{ArrowDown}'));
+    await waitFor(() => expect(highlighted()).toContain('Cat picture'));
+
+    let prevented = false;
+    await act(() => {
+      prevented = pressTab();
+    });
+    expect(prevented).toBe(true);
+    await waitFor(() => expect(optionTexts()).toEqual(['Open in Preview', 'Reveal in Gallery', 'Edit on Canvas']));
+    expect(input.value).toBe('');
+    expect(input.getAttribute('aria-label')).toBe('Search actions for “Cat picture”');
+    expect(document.body.textContent).toContain('3 actions for “Cat picture”.');
+    expect(document.activeElement).toBe(input);
+
+    await act(() => userEvent.keyboard('{Escape}'));
+    await waitFor(() => expect(highlighted()).toContain('Cat picture'));
+    expect(input.value).toBe('cat');
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(() => userEvent.click(page.getByRole('button', { name: 'Actions for “Cat picture”' })));
+    await waitFor(() => expect(optionTexts()).toEqual(['Open in Preview', 'Reveal in Gallery', 'Edit on Canvas']));
+    expect(document.activeElement).toBe(input);
+
+    await act(() => userEvent.type(input, 'canvas'));
+    await waitFor(() => expect(optionTexts()).toEqual(['Edit on Canvas']));
+    await act(() => userEvent.keyboard('{Enter}'));
+    expect(editOnCanvas).toHaveBeenCalledOnce();
+    expect(preview).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('applies a typed generation command and closes, leaving an invalid one as an explanation', async () => {
+    const sdxl: MainModelConfig = { base: 'sdxl', format: 'diffusers', key: 'sdxl', name: 'SDXL', type: 'main' };
+    const detail = { base: 'sdxl', key: 'detail', name: 'Detail', type: 'lora' };
+    const context = {
+      currentValues: { ...getDefaultGenerateSettings(sdxl), model: sdxl, steps: 25 },
+      isCanvasFrame: false,
+      models: [sdxl, detail],
+    };
+    const commit = vi.fn();
+    const argumentCommands = buildGenerationCommands({
+      applyPreset: vi.fn(),
+      applyTemplate: vi.fn(),
+      catalog: { retry: vi.fn(), status: 'loaded' },
+      commit,
+      context,
+      notifyInfo: vi.fn(),
+      presets: [],
+      readContext: () => ({ ...context, projectId: 'project-1' }),
+      t: i18n.t,
+      templates: { items: [], load: vi.fn(), retry: vi.fn(), status: 'loaded' },
+    });
+    // The footer shows from the `sm` breakpoint up.
+    await page.viewport(800, 896);
+    onTestFinished(() => page.viewport(414, 896));
+    const { input, onClose } = await renderPalette({ argumentCommands, entries: [] });
+    const highlighted = () => document.getElementById(input.getAttribute('aria-activedescendant') ?? '');
+    const footer = () => document.querySelector('.chakra-command__footer')?.textContent ?? '';
+
+    // A command's own entry writes its typed form, keeping the palette open.
+    await act(() => userEvent.fill(input, '>set ste'));
+    await waitFor(() => expect(highlighted()?.textContent).toContain('Set steps…'));
+    await act(() => userEvent.keyboard('{Enter}'));
+    await waitFor(() => expect(input.value).toBe('>steps '));
+
+    await act(() => userEvent.type(input, '2.5'));
+    await waitFor(() => expect(highlighted()?.textContent).toBe('Steps: enter a whole number, 1 or more'));
+    expect(highlighted()?.getAttribute('aria-disabled')).toBe('true');
+    expect(footer()).not.toContain('Run');
+    await act(() => userEvent.keyboard('{Enter}'));
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(() => userEvent.fill(input, '>steps 30'));
+    await waitFor(() => expect(highlighted()?.textContent).toContain('Set steps to 30'));
+    expect(footer()).toContain('Run');
+    await act(() => userEvent.keyboard('{Enter}'));
+    expect(commit).toHaveBeenCalledWith({ patch: { steps: 30 }, projectId: 'project-1', title: 'Steps set to 30' });
+    expect(onClose).toHaveBeenCalledOnce();
+
+    await act(() => root?.unmount());
+    host?.remove();
+    const reopened = await renderPalette({ argumentCommands, entries: [] });
+
+    await act(() => userEvent.fill(reopened.input, '>add lora'));
+    await act(() => userEvent.click(page.getByRole('option', { name: /Detail/ })));
+    expect(commit).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Added concept Detail' }));
+    expect(reopened.onClose).toHaveBeenCalledOnce();
+  });
+
+  it('wraps an explanation row and keeps the highlighted row in view around it', async () => {
+    const explanation: PaletteEntry = {
+      ...entry('explanation', 'Size: enter width×height or a ratio like 16:9; the model takes 1024×1024 and 4 more'),
+      disabled: true,
+    };
+    const rest = Array.from({ length: 24 }, (_, index) => entry(`command-${index}`, `Command ${index}`));
+    const { input } = await renderPalette({ entries: [explanation, ...rest] });
+    const highlighted = () => document.getElementById(input.getAttribute('aria-activedescendant') ?? '');
+    const scroller = () => {
+      let node = document.querySelector('[role="listbox"]')?.parentElement ?? null;
+
+      while (node && node.scrollHeight <= node.clientHeight) {
+        node = node.parentElement;
+      }
+
+      return node!;
+    };
+    const isInView = (node: Element | null) => {
+      const view = scroller().getBoundingClientRect();
+      const rect = node!.getBoundingClientRect();
+
+      return rect.top >= view.top - 1 && rect.bottom <= view.bottom + 1;
+    };
+
+    const row = await waitFor(() => {
+      expect(highlighted()?.textContent).toContain('Size: enter');
+      return highlighted()!;
+    });
+    expect(row.getBoundingClientRect().height).toBeGreaterThan(40);
+
+    await act(() => userEvent.keyboard('{PageDown}{PageDown}{PageDown}{PageDown}'));
+    await waitFor(() => expect(highlighted()?.textContent).toBe('Command 23'));
+    await waitFor(() => expect(isInView(highlighted())).toBe(true));
+    expect(scroller().scrollTop).toBeGreaterThan(0);
+
+    await act(() => userEvent.keyboard('{PageUp}{PageUp}{PageUp}{PageUp}'));
+    await waitFor(() => expect(highlighted()?.textContent).toContain('Size: enter'));
+    await waitFor(() => expect(isInView(highlighted())).toBe(true));
+    expect(scroller().scrollTop).toBe(0);
+  });
+
+  it("follows a typed command's picker as it changes, and reaches a command only once it is used", async () => {
+    const onReach = vi.fn();
+    const templates = (labels: string[]): PaletteArgumentCommand => ({
+      aliases: ['template'],
+      group: 'Generation',
+      id: 'generation.applyTemplate',
+      onReach,
+      stage: {
+        closesOnApply: true,
+        emptyMessage: 'Loading prompt templates…',
+        options: labels.map((label) => ({ apply: vi.fn(), id: label, isCurrent: false, label })),
+        title: 'Apply prompt template',
+      },
+      title: 'Apply prompt template…',
+    });
+    const { input, updateArgumentCommands } = await renderPalette({ argumentCommands: [templates([])], entries: [] });
+    const highlighted = () => document.getElementById(input.getAttribute('aria-activedescendant') ?? '')?.textContent;
+    const optionTexts = () => [...document.querySelectorAll('[role="option"]')].map((option) => option.textContent);
+
+    await act(() => userEvent.fill(input, '>apply'));
+    await waitFor(() => expect(highlighted()).toBe('Apply prompt template…'));
+    expect(onReach).not.toHaveBeenCalled();
+    await act(() => userEvent.fill(input, '>template'));
+    expect(onReach).toHaveBeenCalledOnce();
+
+    await act(() => userEvent.fill(input, '>apply'));
+    await waitFor(() => expect(highlighted()).toBe('Apply prompt template…'));
+    await act(() => userEvent.keyboard('{Enter}'));
+    expect(onReach).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(optionTexts()).toEqual(['Loading prompt templates…']));
+
+    await updateArgumentCommands([templates(['Film', 'Noir'])]);
+    await waitFor(() => expect(optionTexts()).toEqual(['Film', 'Noir']));
+
+    // A command that disappears takes its picker with it.
+    await updateArgumentCommands([]);
+    await waitFor(() => expect(input.placeholder).toBe('Search commands, settings, and more…'));
+    expect(optionTexts()).toEqual([]);
   });
 
   it('drives stage preview from navigation and restores it on Escape and unmount', async () => {

@@ -2,7 +2,13 @@ import type { DateTokenParse } from '@platform/search/dateTokens';
 
 import { parseDateTokens } from '@platform/search/dateTokens';
 
-import type { PaletteProviderQuery, PaletteSearchProvider, PaletteStage } from './entries';
+import type {
+  PaletteArgumentCommand,
+  PaletteEntry,
+  PaletteProviderQuery,
+  PaletteSearchProvider,
+  PaletteStage,
+} from './entries';
 import type { PaletteMode, PaletteState } from './paletteState';
 
 import { PROVIDER_MIN_QUERY_LENGTH } from './entries';
@@ -10,6 +16,8 @@ import { PROVIDER_MIN_QUERY_LENGTH } from './entries';
 const NO_PROVIDERS: PaletteSearchProvider[] = [];
 
 export interface PaletteQueryModel {
+  /** The result whose action list is open. */
+  actionTarget: PaletteEntry | null;
   activeProviders: PaletteSearchProvider[];
   dateParse: DateTokenParse | null;
   datesEnabled: boolean;
@@ -28,26 +36,39 @@ export interface PaletteQueryModel {
   trimmedQuery: string;
 }
 
+const ROOT_MODE: PaletteMode = { kind: 'root' };
+
+/** A scope whose provider left, or a command picker whose command did, falls back to the root. */
 export const derivePaletteQueryModel = ({
+  argumentCommands = [],
   providers,
   state,
 }: {
+  argumentCommands?: readonly PaletteArgumentCommand[];
   providers: PaletteSearchProvider[];
   state: Pick<PaletteState, 'debouncedQuery' | 'mode' | 'query'>;
 }): PaletteQueryModel => {
-  const requestedScopeProviderKey = state.mode.kind === 'scoped' ? state.mode.providerKey : null;
-  const scopeProvider = requestedScopeProviderKey
-    ? (providers.find((provider) => provider.providerKey === requestedScopeProviderKey) ?? null)
-    : null;
+  const { mode } = state;
+  const scopeProvider =
+    mode.kind === 'scoped' ? (providers.find((provider) => provider.providerKey === mode.providerKey) ?? null) : null;
+  const commandStage =
+    mode.kind === 'commandStage'
+      ? (argumentCommands.find((command) => command.id === mode.commandId)?.stage ?? null)
+      : null;
   const resolvedMode =
-    state.mode.kind === 'scoped' && scopeProvider === null ? ({ kind: 'root' } as const) : state.mode;
-  const stage = resolvedMode.kind === 'stage' ? resolvedMode.stage : null;
+    (mode.kind === 'scoped' && scopeProvider === null) || (mode.kind === 'commandStage' && commandStage === null)
+      ? ROOT_MODE
+      : mode;
+  const stage = resolvedMode.kind === 'stage' ? resolvedMode.stage : commandStage;
+  const actionTarget = resolvedMode.kind === 'actions' ? resolvedMode.entry : null;
+  // Stages and action lists filter their own rows; no provider, date or command syntax applies.
+  const isLocalList = stage !== null || actionTarget !== null;
   const scopeProviderKey = resolvedMode.kind === 'scoped' ? resolvedMode.providerKey : null;
-  const isCommandsScope = !stage && !scopeProvider && state.query.startsWith('>');
+  const isCommandsScope = !isLocalList && !scopeProvider && state.query.startsWith('>');
   const localQuery = isCommandsScope ? state.query.slice(1) : state.query;
   const trimmedQuery = localQuery.trim();
   const datesEnabled =
-    !stage &&
+    !isLocalList &&
     !isCommandsScope &&
     (scopeProvider
       ? Boolean(scopeProvider.supportsCreatedAtRange)
@@ -70,18 +91,19 @@ export const derivePaletteQueryModel = ({
     (scopeProvider !== null ||
       liveProviderQuery.text.length >= PROVIDER_MIN_QUERY_LENGTH ||
       liveProviderQuery.range !== undefined) &&
-    !stage &&
+    !isLocalList &&
     !isCommandsScope;
   const isPureDateQuery = liveProviderQuery.range !== undefined && liveProviderQuery.text.length === 0;
   const baseProviders = scopeProvider ? [scopeProvider] : providers.filter((provider) => !provider.scopedOnly);
   const activeProviders =
-    stage || isCommandsScope
+    isLocalList || isCommandsScope
       ? NO_PROVIDERS
       : isPureDateQuery
         ? baseProviders.filter((provider) => provider.supportsCreatedAtRange)
         : baseProviders;
 
   return {
+    actionTarget,
     activeProviders,
     dateParse,
     datesEnabled,

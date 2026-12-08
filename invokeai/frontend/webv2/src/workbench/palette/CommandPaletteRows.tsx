@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from 'react';
+import type { MouseEvent, ReactNode, Ref } from 'react';
 
 import { Box, Command, Icon, Kbd, Spacer, Text, VisuallyHidden, chakra } from '@chakra-ui/react';
 import { Scrollable } from '@platform/ui/Scrollable';
@@ -61,25 +61,44 @@ const rowStyleProps = {
   w: 'full',
 } as const;
 
+const wrappingRowStyleProps = { h: 'auto', minH: `${ENTRY_ROW_HEIGHT_PX}px`, py: '2' } as const;
+
 /** The combobox only marks chosen values selected, and the palette has none; the highlighted option is the selection. */
 const PaletteItem = ({
   children,
   isActive,
+  onOpenRowActions,
   row,
 }: {
   children: ReactNode;
   isActive: boolean;
+  onOpenRowActions: (rowId: string) => boolean;
   row: NavigablePaletteRow;
 }) => {
-  const isError = row.kind === 'provider-error';
+  const isError = row.kind === 'retry';
+  const isDisabled = row.kind === 'entry' && row.entry.disabled === true;
+  // Explanations wrap; the list measures each row, so the rest keep the fixed height.
+  const wraps = isError || isDisabled;
+  // The pointer's way to a result's action list where the footer, and its Actions button, is hidden.
+  const onContextMenu = useCallback(
+    (event: MouseEvent) => {
+      if (onOpenRowActions(row.id)) {
+        event.preventDefault();
+      }
+    },
+    [onOpenRowActions, row.id]
+  );
 
   return (
     <Command.Item
       {...rowStyleProps}
+      {...(wraps ? wrappingRowStyleProps : null)}
+      aria-disabled={isDisabled || undefined}
       aria-selected={isActive}
       bg={isActive ? (isError ? 'bg.error' : 'bg.hover') : undefined}
-      color={isError ? 'fg.error' : undefined}
+      color={isError ? 'fg.error' : isDisabled ? 'fg.muted' : undefined}
       item={row}
+      onContextMenu={onContextMenu}
     >
       {children}
     </Command.Item>
@@ -94,7 +113,7 @@ const EntryRowContent = ({ entry, matchIndexes }: { entry: PaletteEntry; matchIn
       {entry.thumbnailUrl ? (
         <chakra.img alt="" boxSize="7" flexShrink={0} objectFit="cover" rounded="sm" src={entry.thumbnailUrl} />
       ) : null}
-      <Command.ItemText fontSize="lg" truncate>
+      <Command.ItemText fontSize="lg" truncate={!entry.disabled}>
         {renderTitle(entry.title, matchIndexes)}
       </Command.ItemText>
       {entry.isCurrent ? (
@@ -119,12 +138,14 @@ const EntryRowContent = ({ entry, matchIndexes }: { entry: PaletteEntry; matchIn
 const VirtualPaletteRow = ({
   activeRowId,
   measureElement,
+  onOpenRowActions,
   row,
   virtualIndex,
   virtualStart,
 }: {
   activeRowId: string | null;
   measureElement: (node: Element | null) => void;
+  onOpenRowActions: (rowId: string) => boolean;
   row: PaletteRow;
   virtualIndex: number;
   virtualStart: number;
@@ -143,12 +164,16 @@ const VirtualPaletteRow = ({
         {row.label}
       </Text>
     ) : (
-      <PaletteItem isActive={row.id === activeRowId} row={row}>
+      <PaletteItem isActive={row.id === activeRowId} row={row} onOpenRowActions={onOpenRowActions}>
         {row.kind === 'entry' ? (
           <EntryRowContent entry={row.entry} matchIndexes={row.matchIndexes} />
         ) : (
           <>
-            <Command.ItemText color={row.kind === 'scope' ? 'fg.muted' : undefined} fontSize="lg" truncate>
+            <Command.ItemText
+              color={row.kind === 'scope' ? 'fg.muted' : undefined}
+              fontSize="lg"
+              truncate={row.kind === 'scope'}
+            >
               {row.label}
             </Command.ItemText>
             {row.kind === 'scope' ? (
@@ -174,11 +199,13 @@ export interface CommandPaletteRowsHandle {
 export const CommandPaletteRows = ({
   activeRowId,
   isBusy,
+  onOpenRowActions,
   ref,
   rows,
 }: {
   activeRowId: string | null;
   isBusy: boolean;
+  onOpenRowActions: (rowId: string) => boolean;
   ref?: Ref<CommandPaletteRowsHandle>;
   rows: PaletteRow[];
 }) => {
@@ -240,6 +267,7 @@ export const CommandPaletteRows = ({
                   activeRowId={activeRowId}
                   measureElement={virtualizer.measureElement}
                   row={row}
+                  onOpenRowActions={onOpenRowActions}
                   virtualIndex={virtualRow.index}
                   virtualStart={virtualRow.start}
                 />

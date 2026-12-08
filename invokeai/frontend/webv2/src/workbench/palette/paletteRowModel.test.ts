@@ -2,11 +2,11 @@ import type { TFunction } from 'i18next';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import type { PaletteEntry, PaletteSearchProvider, ProviderResultSection } from './entries';
+import type { PaletteArgumentCommand, PaletteEntry, PaletteSearchProvider, ProviderResultSection } from './entries';
 
 import { derivePaletteQueryModel } from './paletteQueryModel';
 import { buildCommandPaletteRows, buildStageRows } from './paletteRowModel';
-import { createInitialPaletteState, enterPaletteStage, type PaletteState } from './paletteState';
+import { createInitialPaletteState, enterPaletteActions, enterPaletteStage, type PaletteState } from './paletteState';
 
 const t = ((key: string, options?: Record<string, unknown>) =>
   typeof options?.label === 'string' ? `${key}:${options.label}` : key) as TFunction;
@@ -31,11 +31,13 @@ const queriedState = (query: string): PaletteState => ({
   query,
 });
 const build = ({
+  argumentCommands,
   entries = [],
   providers = [],
   providerSections = [],
   state = createInitialPaletteState(),
 }: {
+  argumentCommands?: PaletteArgumentCommand[];
   entries?: PaletteEntry[];
   providers?: PaletteSearchProvider[];
   providerSections?: ProviderResultSection[];
@@ -44,6 +46,7 @@ const build = ({
   const queryModel = derivePaletteQueryModel({ providers, state });
 
   return buildCommandPaletteRows({
+    argumentCommands,
     enterScope: vi.fn(),
     entries,
     onCompleteDateSuggestion: vi.fn(),
@@ -103,6 +106,78 @@ describe('buildCommandPaletteRows', () => {
 
     expect(rows.some((row) => row.id.includes('root-command'))).toBe(false);
     expect(rows.some((row) => row.id === 'stage:dark')).toBe(true);
+  });
+
+  it("lists only the target's actions, primary first, filtered by the query", () => {
+    const target: PaletteEntry = {
+      ...entry('image'),
+      actions: [
+        { id: 'reveal', label: 'Reveal in Gallery', run: vi.fn() },
+        { id: 'canvas', keywords: 'send', label: 'Edit on Canvas', run: vi.fn() },
+      ],
+      runLabel: 'Open in Preview',
+    };
+    const opened = enterPaletteActions(createInitialPaletteState(), target, { activeRowId: null, debouncedQuery: '' });
+    const titles = (state: PaletteState) =>
+      build({ entries: [entry('root-command')], providers: [provider()], state }).flatMap((row) =>
+        row.kind === 'entry' ? [row.entry.title] : []
+      );
+
+    expect(titles(opened)).toEqual(['Open in Preview', 'Reveal in Gallery', 'Edit on Canvas']);
+    expect(titles({ ...opened, debouncedQuery: 'canvas', query: 'canvas' })).toEqual(['Edit on Canvas']);
+    expect(titles({ ...opened, debouncedQuery: 'send', query: 'send' })).toEqual(['Edit on Canvas']);
+  });
+
+  it('leads with a typed command in > mode, then the other matches, and stays fuzzy otherwise', () => {
+    const steps: PaletteArgumentCommand = {
+      aliases: ['steps'],
+      group: 'Generation',
+      groupLabel: 'Generation',
+      id: 'generation.steps',
+      resolve: (argument) => ({ ...entry('generation.steps:value'), title: `Set steps to ${argument}` }),
+      title: 'Set steps…',
+    };
+    const lora: PaletteArgumentCommand = {
+      aliases: ['add lora'],
+      group: 'Generation',
+      id: 'generation.addLora',
+      stage: {
+        options: ['Detail', 'Film grain'].map((label) => ({ apply: vi.fn(), id: label, isCurrent: false, label })),
+        title: 'Add LoRA',
+      },
+      title: 'Add LoRA…',
+    };
+    const titles = (query: string, commands = [steps, lora]) =>
+      build({
+        argumentCommands: commands,
+        entries: [entry('steps-help'), { ...entry('generation.steps'), title: 'Set steps…' }],
+        state: queriedState(query),
+      }).map((row) => (row.kind === 'entry' ? row.entry.title : row.kind === 'label' ? `[${row.label}]` : row.id));
+
+    expect(titles('>steps')).toEqual(['[Generation]', 'Set steps to ', '[Commands]', 'steps-help']);
+    expect(titles('>add lora film')).toEqual(['[Generation]', 'Film grain']);
+    expect(titles('>add lora')).toEqual(['[Generation]', 'Detail', 'Film grain']);
+    expect(titles('>step')).toContain('Set steps…');
+    expect(titles('steps 30')).not.toContain('Set steps to 30');
+
+    const emptyLora = { ...lora, stage: { ...lora.stage!, emptyMessage: 'No LoRAs', options: [] } };
+    const [label, empty] = build({ argumentCommands: [emptyLora], state: queriedState('>add lora x') });
+
+    expect(label).toMatchObject({ kind: 'label' });
+    expect(empty).toMatchObject({ entry: { disabled: true, title: 'No LoRAs' }, kind: 'entry' });
+
+    const retry = vi.fn();
+    const failedLora = {
+      ...emptyLora,
+      stage: { ...emptyLora.stage, emptyMessage: 'Models failed', retryEmpty: retry },
+    };
+
+    expect(build({ argumentCommands: [failedLora], state: queriedState('>add lora') })[1]).toEqual({
+      id: 'stage-empty',
+      kind: 'retry',
+      label: 'Models failed',
+      retry,
+    });
   });
 
   it('adds the host-appropriate syntax hint to the empty launcher', () => {

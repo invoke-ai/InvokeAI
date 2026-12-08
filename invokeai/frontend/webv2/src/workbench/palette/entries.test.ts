@@ -5,7 +5,7 @@ import { formatHotkeyForPlatform } from '@workbench/hotkeys/keys';
 import { DEFAULT_PREFERENCES } from '@workbench/settings/store';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { PaletteEntry } from './entries';
+import type { PaletteArgumentCommand, PaletteEntry } from './entries';
 
 import { getPaletteContributionKey } from './contributionKey';
 import {
@@ -18,6 +18,7 @@ import {
   SEARCH_SCOPE_GROUP,
   searchPaletteRows,
   getNavigablePaletteRows,
+  matchArgumentCommand,
   resolveActivePaletteRow,
 } from './entries';
 
@@ -226,7 +227,7 @@ describe('buildSettingsEntries', () => {
       ['Curved', true],
       ['Square', false],
     ]);
-    expect(edgeStyle?.secondary?.label).toBe('Open in Settings');
+    expect(edgeStyle?.actions?.map((action) => action.label)).toEqual(['Open in Settings']);
 
     edgeStyle?.stage?.options[1]?.apply();
     expect(patchPreferences).toHaveBeenCalledWith({ workflowEdgeStyle: 'square' });
@@ -268,6 +269,51 @@ describe('buildStageEntries', () => {
     entries[0]?.run();
     expect(apply).toHaveBeenCalled();
     expect(onApplied).toHaveBeenCalled();
+  });
+
+  it('closes instead of popping for a stage that closes on apply', () => {
+    const onApplied = vi.fn();
+    const [entry] = buildStageEntries(
+      {
+        closesOnApply: true,
+        options: [{ apply: vi.fn(), id: 'a', isCurrent: false, label: 'A', subtitle: 'SDXL' }],
+        title: 'T',
+      },
+      onApplied
+    );
+
+    expect(entry).toMatchObject({ keepOpen: false, subtitle: 'SDXL' });
+    entry?.run();
+    expect(onApplied).not.toHaveBeenCalled();
+  });
+});
+
+describe('matchArgumentCommand', () => {
+  const command = (id: string, aliases: string[]): PaletteArgumentCommand => ({
+    aliases,
+    group: 'Generation',
+    id,
+    resolve: () => ({ group: 'Generation', id, isPersistentRecent: false, run: noop, title: id }),
+    title: id,
+  });
+  const commands = [command('lora', ['add lora', 'lora']), command('add', ['add']), command('steps', ['steps'])];
+  const match = (text: string) => {
+    const result = matchArgumentCommand(commands, text);
+
+    return result && [result.command.id, result.argument];
+  };
+
+  it('takes the longest alias that ends at a space or the end, and the trimmed rest as the argument', () => {
+    expect(match('  Add LoRA  Detail Tweaker ')).toEqual(['lora', 'Detail Tweaker']);
+    expect(match('add thing')).toEqual(['add', 'thing']);
+    expect(match('STEPS 30')).toEqual(['steps', '30']);
+    expect(match('steps')).toEqual(['steps', '']);
+  });
+
+  it('does not match an alias that only starts a longer word', () => {
+    expect(match('stepsize 3')).toBeNull();
+    expect(match('lorax')).toBeNull();
+    expect(match('set steps')).toBeNull();
   });
 });
 

@@ -1,18 +1,25 @@
 import type { UseCommandReturn } from '@chakra-ui/react';
-import type { ReactNode, RefObject } from 'react';
+import type { MouseEvent, ReactNode, RefObject } from 'react';
 
 import { Command, HStack, Icon, Kbd, Portal, Spacer, Text, chakra, useCombobox } from '@chakra-ui/react';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { Button } from '@platform/ui/Button';
 import { Dialog } from '@platform/ui/Dialog';
 import { EmptyState } from '@platform/ui/EmptyState';
+import { Tooltip } from '@platform/ui/Tooltip';
 import { ShortcutKeyGlyph } from '@workbench/hotkeys/keyGlyphs';
 import { SearchIcon, XIcon } from 'lucide-react';
 import { useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { CommandPaletteRowsHandle } from './CommandPaletteRows';
-import type { NavigablePaletteRow, PaletteEntry, PaletteSearchProvider, PaletteStage } from './entries';
+import type {
+  NavigablePaletteRow,
+  PaletteArgumentCommand,
+  PaletteEntry,
+  PaletteSearchProvider,
+  PaletteStage,
+} from './entries';
 import type { CommandPaletteController } from './useCommandPaletteController';
 
 import {
@@ -26,6 +33,7 @@ import { COMMAND_PALETTE_INPUT_ID, useCommandPaletteController } from './useComm
 
 const INPUT_PLACEHOLDER_STYLE = { color: 'fg.subtle' };
 const INPUT_FOCUS_WITHIN_STYLE = { outlineColor: 'accent.focusRing' };
+const FOOTER_BUTTON_HOVER_STYLE = { color: 'fg' };
 const DATE_HINT_ID = 'command-palette-date-hint';
 const NO_PROVIDERS: PaletteSearchProvider[] = [];
 const NAV_HINT_KEYS = ['arrowup', 'arrowdown'];
@@ -42,17 +50,50 @@ const NO_VALUE: string[] = [];
 /** The palette's own status region announces results; the combobox's English one stays silent. */
 const SILENT_RESULT_ANNOUNCEMENTS = { loading: '', noResults: '', resultsCount: () => '' };
 
+const FooterHintKeys = ({ keys }: { keys: string[] }) =>
+  keys.map((key) => (
+    <Kbd key={key} flexShrink={0} textTransform="lowercase">
+      <ShortcutKeyGlyph fallback={key} part={key} />
+    </Kbd>
+  ));
+
 /** Hints never wrap; a `shrink` hint truncates its label when a long translation leaves no room. */
 const FooterHint = ({ children, keys, shrink = false }: { children: string; keys: string[]; shrink?: boolean }) => (
   <HStack flexShrink={shrink ? 1 : 0} gap="1" minW="0">
-    {keys.map((key) => (
-      <Kbd key={key} flexShrink={0} textTransform="lowercase">
-        <ShortcutKeyGlyph fallback={key} part={key} />
-      </Kbd>
-    ))}
+    <FooterHintKeys keys={keys} />
     <Text truncate>{children}</Text>
   </HStack>
 );
+
+/** The pointer's way into the action list; a press leaves focus in the search field. */
+const FooterActionsButton = ({
+  ariaLabel,
+  label,
+  onClick,
+}: {
+  ariaLabel: string;
+  label: string;
+  onClick: () => void;
+}) => (
+  <chakra.button
+    alignItems="center"
+    aria-label={ariaLabel}
+    color="inherit"
+    display="flex"
+    flexShrink={1}
+    gap="1"
+    minW="0"
+    type="button"
+    _hover={FOOTER_BUTTON_HOVER_STYLE}
+    onClick={onClick}
+    onMouseDown={preventFocusChange}
+  >
+    <FooterHintKeys keys={TAB_HINT_KEYS} />
+    <Text truncate>{label}</Text>
+  </chakra.button>
+);
+
+const preventFocusChange = (event: MouseEvent) => event.preventDefault();
 
 const StagePreviewLifetime = ({ stage }: { stage: PaletteStage }) => {
   useMountEffect(() => stage.clearPreview);
@@ -108,6 +149,7 @@ const usePaletteCommand = (
 };
 
 export const CommandPaletteDialog = ({
+  argumentCommands,
   entries,
   isOpen,
   modifierKeyLabel,
@@ -115,6 +157,8 @@ export const CommandPaletteDialog = ({
   onExitComplete,
   providers = NO_PROVIDERS,
 }: {
+  /** Commands typed with an argument after `>`, such as `> steps 30`. */
+  argumentCommands?: readonly PaletteArgumentCommand[];
   entries: PaletteEntry[];
   isOpen: boolean;
   modifierKeyLabel: string;
@@ -146,6 +190,7 @@ export const CommandPaletteDialog = ({
       onOpenChange={onDialogOpenChange}
     >
       <CommandPaletteContent
+        argumentCommands={argumentCommands}
         entries={entries}
         isOpen={isOpen}
         modifierKeyLabel={modifierKeyLabel}
@@ -159,12 +204,14 @@ export const CommandPaletteDialog = ({
 export default CommandPaletteDialog;
 
 const CommandPaletteContent = ({
+  argumentCommands,
   entries,
   isOpen,
   modifierKeyLabel,
   onClose,
   providers,
 }: {
+  argumentCommands: readonly PaletteArgumentCommand[] | undefined;
   entries: PaletteEntry[];
   isOpen: boolean;
   modifierKeyLabel: string;
@@ -172,7 +219,8 @@ const CommandPaletteContent = ({
   providers: PaletteSearchProvider[];
 }) => {
   const { t } = useTranslation();
-  const controller = useCommandPaletteController({ entries, onClose, providers });
+  const controller = useCommandPaletteController({ argumentCommands, entries, onClose, providers });
+  const { activeRow } = controller;
   const rowsRef = useRef<CommandPaletteRowsHandle>(null);
   const modEnterHintKeys = useMemo(() => [modifierKeyLabel, 'enter'], [modifierKeyLabel]);
   const command = usePaletteCommand(controller, rowsRef);
@@ -242,26 +290,41 @@ const CommandPaletteContent = ({
                 <Icon as={SearchIcon} boxSize="4" />
               </Command.Indicator>
               {controller.chipLabel ? (
-                <chakra.button
-                  alignItems="center"
-                  aria-label={t('commandPalette.actions.closeScope', { label: controller.chipLabel })}
-                  bg="bg.emphasized"
-                  borderRadius="sm"
-                  color="fg"
-                  display="inline-flex"
-                  flexShrink={0}
-                  fontSize="md"
-                  fontWeight="600"
-                  gap="1"
-                  px="1.5"
-                  py="0.5"
-                  title={t('commandPalette.actions.backToAll')}
-                  type="button"
-                  onClick={controller.onPopOverlay}
+                <Tooltip
+                  content={
+                    controller.actionTarget
+                      ? t('commandPalette.actionList.back')
+                      : t('commandPalette.actions.backToAll')
+                  }
                 >
-                  {controller.chipLabel}
-                  <Icon as={XIcon} boxSize="3" color="fg.muted" />
-                </chakra.button>
+                  <chakra.button
+                    alignItems="center"
+                    aria-label={
+                      controller.actionTarget
+                        ? t('commandPalette.actionList.close', { label: controller.chipLabel })
+                        : t('commandPalette.actions.closeScope', { label: controller.chipLabel })
+                    }
+                    bg="bg.emphasized"
+                    borderRadius="sm"
+                    color="fg"
+                    display="inline-flex"
+                    flexShrink={0}
+                    fontSize="md"
+                    fontWeight="600"
+                    gap="1"
+                    // A result's title can be a whole prompt; the input keeps the rest of the row.
+                    maxW="45%"
+                    px="1.5"
+                    py="0.5"
+                    type="button"
+                    onClick={controller.onPopOverlay}
+                  >
+                    <Text as="span" truncate>
+                      {controller.chipLabel}
+                    </Text>
+                    <Icon as={XIcon} boxSize="3" color="fg.muted" flexShrink={0} />
+                  </chakra.button>
+                </Tooltip>
               ) : null}
               <Command.Input
                 autoFocus
@@ -269,7 +332,7 @@ const CommandPaletteContent = ({
                 type="search"
                 aria-describedby={controller.dateInvalidHint ? DATE_HINT_ID : undefined}
                 aria-invalid={controller.dateInvalidHint ? true : undefined}
-                aria-label={t('commandPalette.inputLabel')}
+                aria-label={controller.inputLabel}
                 bg="transparent"
                 color="fg"
                 flex="1"
@@ -311,6 +374,7 @@ const CommandPaletteContent = ({
                 activeRowId={controller.activeRowId}
                 isBusy={controller.isBusy}
                 rows={controller.rows}
+                onOpenRowActions={controller.onOpenRowActions}
               />
             )}
             <Command.Footer
@@ -327,15 +391,25 @@ const CommandPaletteContent = ({
               px="3"
             >
               <FooterHint keys={NAV_HINT_KEYS}>{t('commandPalette.footer.navigate')}</FooterHint>
-              <FooterHint keys={ENTER_HINT_KEYS}>
-                {controller.stage ? t('commandPalette.footer.pick') : t('commandPalette.footer.run')}
-              </FooterHint>
+              {activeRow?.kind === 'entry' && activeRow.entry.disabled ? null : (
+                <FooterHint keys={ENTER_HINT_KEYS}>
+                  {controller.stage && activeRow?.kind === 'entry'
+                    ? t('commandPalette.footer.pick')
+                    : t('commandPalette.footer.run')}
+                </FooterHint>
+              )}
               {controller.secondaryHint ? (
                 <FooterHint keys={modEnterHintKeys} shrink>
                   {controller.secondaryHint}
                 </FooterHint>
               ) : null}
-              {controller.hasScopeRows || controller.activeRow?.kind === 'scope' ? (
+              {controller.actionsHintTarget ? (
+                <FooterActionsButton
+                  ariaLabel={t('commandPalette.actionList.open', { title: controller.actionsHintTarget.title })}
+                  label={t('commandPalette.footer.actions')}
+                  onClick={controller.onOpenActions}
+                />
+              ) : controller.hasScopeRows || activeRow?.kind === 'scope' ? (
                 <FooterHint keys={TAB_HINT_KEYS}>{t('commandPalette.footer.scope')}</FooterHint>
               ) : null}
               <Spacer />
