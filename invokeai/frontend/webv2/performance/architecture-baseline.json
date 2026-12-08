@@ -2,15 +2,15 @@
   "build": {
     "launchpad": {
       "baseline": {
-        "brotliBytes": 830633,
+        "brotliBytes": 829052,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 829454,
+        "gzipBytes": 828465,
         "imageRawBytes": 44398,
-        "initialRawBytes": 2151060,
+        "initialRawBytes": 2149981,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 119381,
+        "ownedRawBytes": 118808,
         "requestCount": 34,
         "scriptRequestCount": 18,
         "sourceOwners": [
@@ -367,15 +367,15 @@
     },
     "editor": {
       "baseline": {
-        "brotliBytes": 1311134,
+        "brotliBytes": 1313717,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 1303711,
+        "gzipBytes": 1306635,
         "imageRawBytes": 44398,
-        "initialRawBytes": 3635367,
+        "initialRawBytes": 3639126,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 178889,
+        "ownedRawBytes": 183143,
         "requestCount": 70,
         "scriptRequestCount": 54,
         "sourceOwners": [
@@ -1200,7 +1200,7 @@
       "source": "src/app/WorkbenchApp.tsx"
     }
   },
-  "capturedAt": "2026-11-26",
+  "capturedAt": "2026-12-08",
   "developmentInvalidation": {
     "platformUiBarrel": {
       "specifier": "@platform/ui",
