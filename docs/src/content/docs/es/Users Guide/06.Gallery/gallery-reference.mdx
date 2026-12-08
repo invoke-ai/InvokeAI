@@ -1,0 +1,122 @@
+---
+title: Referencia de la galería
+description: Detalles de la galería, como el menú de tableros, archivar, descargar y eliminar tableros, el menú del contenido, los ajustes de la galería y los atajos de teclado.
+lastUpdated: 2026-10-15
+sidebar:
+  order: 2
+---
+
+import { Image } from 'astro:assets';
+import boardMenu from '../assets/gallery-board-menu.png';
+import deleteBoard from '../assets/gallery-delete-board.png';
+import imageMenu from '../assets/gallery-image-menu.png';
+import gallerySettings from '../assets/gallery-settings.png';
+
+Esta página describe en detalle los menús, los ajustes y los atajos de la galería. Para una introducción a los tableros, la búsqueda, el marcado con estrella, la subida de archivos y cómo mover y eliminar contenido, consulta [Organizar tu contenido](/users-guide/gallery/introduction/).
+
+## Gestionar tableros
+
+### El menú de tableros
+
+Pasa el cursor sobre un tablero y haz clic en su botón **⋮**, o haz clic con el botón derecho sobre él, para abrir su menú:
+
+<Image src={boardMenu} alt="El menú de tableros con Save new results here, Download board, Rename board, Archive board y Delete board." width={420} />
+
+* **Save new results here**: convierte este tablero en el que recibe los resultados nuevos, marcado en la lista de tableros con el mismo icono que **Saving to**, sea cual sea el tablero que estés viendo; también desactiva **Follow the selected board**. En ese tablero, la opción es **Stop saving new results here**, que devuelve los resultados al Inbox del proyecto. No se ofrece para el propio Inbox, los tableros por fecha, los tableros archivados ni los tableros que solo puedes ver. Consulta [Elegir adónde va el contenido nuevo](/users-guide/gallery/introduction/#choosing-where-new-media-goes).
+* **Download Board**: descarga el tablero (consulta [más abajo](#downloading-a-board)).
+* **Rename board**: abre un diálogo para cambiar el nombre.
+* **Access**: en una instalación multiusuario, quién más puede abrir el tablero: **Restricted**, **Everyone can view** o **Everyone can contribute**. Solo lo ven el propietario del tablero y los administradores. Consulta [Tableros de imágenes](/configuration/multi-user-mode/user-guide/#image-boards).
+* **Move to…**: mueve uno de tus propios tableros a la **Library**, al proyecto abierto o a uno de tus otros proyectos, que el menú muestra en **Projects**; un administrador no puede mover los tableros de otra persona. Un tablero conserva su acceso general al moverse. También puedes arrastrar tu tablero a otro grupo: el del proyecto abierto, la **Library** o uno de tus proyectos en **Other projects**. Cuando el nuevo proyecto del tablero está oculto porque **Other projects' boards** está desactivado: si era el tablero seleccionado, Gallery selecciona **Uncategorized**; si los resultados nuevos iban a él, vuelven a ir al Inbox del proyecto.
+* **Archive Board** / **Unarchive Board**: consulta [más abajo](#archiving-a-board).
+* **Delete Board**: consulta [más abajo](#deleting-a-board).
+
+En un tablero que pertenece a otra persona, el menú empieza indicando de quién es el tablero y qué puedes hacer en él, y solo ofrece lo que permite tu rol. Un espectador puede descargar el tablero; un colaborador también puede convertirlo en el destino de los resultados nuevos; un editor también puede renombrarlo y archivarlo. Solo el propietario y los administradores lo comparten o lo eliminan, y solo el propietario lo mueve entre la Library y sus proyectos.
+
+El **Inbox** de un proyecto se gestiona a través de su proyecto: su menú tiene en cambio **Export project (.invk)** y **Download Board**, y al cambiar el nombre del proyecto cambia el suyo. **Uncategorized** solo ofrece **Save new results here** y **Download Board**, y los tableros por fecha no tienen menú. Si se elimina o archiva el tablero al que van los resultados nuevos, estos vuelven al Inbox del proyecto. Lo mismo ocurre cuando abres un proyecto después de que un tablero que usaba se haya eliminado en otro sitio (en otra pestaña, o junto con un proyecto eliminado desde el Launchpad) o después de que hayas perdido el acceso a él: el proyecto deja de seleccionarlo, de guardar en él los resultados nuevos y de enviarle los resultados en cola.
+
+### Archivar un tablero
+
+Archivar oculta un tablero que ya no usas sin eliminar nada. Elige **Archive Board** en su menú y el tablero desaparece de la lista. Para volver a ver los tableros archivados, activa **Archived boards** en el menú **Filter & sort boards**; aparecen en su propio grupo **Archived**, donde **Unarchive Board** los devuelve a la lista.
+
+Los tableros archivados no se incluyen en la [búsqueda semántica](/users-guide/gallery/introduction/#searching-by-content).
+
+### Descargar un tablero
+
+**Download Board** empaqueta las imágenes del tablero, tanto de su pestaña Media como de Uploads, en un archivo `.zip`. Aparece un aviso mientras se prepara el archivo, y el navegador guarda el archivo cuando está listo. Los videos no se incluyen, y la opción del menú indica cuántos quedarán fuera, por ejemplo **Download Board (1 video omitted)**. Para guardar un video, descárgalo por separado desde su menú.
+
+### Eliminar un tablero
+
+Elige **Delete board** en el menú del tablero. El diálogo de confirmación indica lo que contiene el tablero, como **98 images and 1 video**, y que eliminar el tablero conserva su contenido: el contenido pasa a **Uncategorized** en la Library.
+
+<Image src={deleteBoard} alt="El diálogo Delete board con el contenido del tablero, la casilla Also permanently delete its items y los botones Cancel y Delete board." width={500} />
+
+* **Delete board**: elimina el tablero y mueve todo su contenido a **Uncategorized**. Es la opción predeterminada.
+* **Also permanently delete its items**: márcala para eliminar también las imágenes y los videos del tablero; el botón indica entonces cuántos, como **Delete board and 99 items**. En un tablero con 50 elementos o más, también tienes que escribir el nombre del tablero para confirmar; una vez que la comprobación ha respondido, solo cuentan para ese límite los elementos que realmente se van a eliminar. Al marcarla también se comprueba qué sigue usando el contenido del tablero y se muestra, como hace [eliminar contenido](/users-guide/gallery/introduction/#deleting-media).
+
+Un tablero eliminado no se puede restaurar, y la eliminación de contenido no se puede deshacer. Mientras se elimina contenido, un aviso lo indica; cuando termina, otro indica qué se movió o eliminó y cuánto no se pudo eliminar, si es el caso.
+
+Los trabajos en cola o en ejecución que enviaban resultados al tablero eliminado los envían a **Uncategorized** en su lugar. El Inbox de un proyecto no se puede eliminar desde la galería; elimina el proyecto, lo que también pregunta qué hacer con los demás tableros del proyecto.
+
+En una instalación multiusuario, solo el propietario de un tablero o un administrador puede eliminarlo. Cuando un propietario elimina un tablero compartido junto con su contenido, solo se elimina su propio contenido y los elementos de otras personas pasan a Uncategorized; una vez que la comprobación de qué usa el contenido ha respondido, el diálogo nombra solo los elementos del propietario, como **Also permanently delete your 2 items** y **Delete board and your 2 items**, y cuando ningún contenido es suyo indica que todo pasa a Uncategorized. La eliminación hecha por un administrador lo elimina todo. Si algunos archivos no se pueden eliminar, esos elementos se conservan en Uncategorized y un aviso indica cuántos.
+
+## El menú del contenido
+
+Haz clic con el botón derecho en un elemento, o en varios elementos seleccionados, para abrir su menú.
+
+<Image src={imageMenu} alt="El menú contextual de una imagen: iconos de acciones rápidas arriba y después Load workflow; en Continue working, Edit on Canvas, Upscale, Send to Video, Add to Canvas as… y New project from image; en Use image as, Use as reference image, Use as control y Use as prompt template; después Reuse from image, Select for compare, Generate PBR maps, Find in Gallery, Move to board y Delete image." width={420} />
+
+Para una imagen, el menú ofrece:
+
+* **Acciones rápidas** (los iconos de arriba): abrir en una pestaña nueva, copiar al portapapeles, descargar, abrir en Preview y marcar con estrella.
+* **Load workflow**: abre el workflow que creó la imagen. No está disponible para imágenes que no lo tienen.
+* **Continue working**: **Edit on Canvas** añade la imagen al lienzo del proyecto abierto como capa de imagen y abre Canvas; **Upscale** la envía al panel Upscale o la escala de inmediato; **Send to Video** la usa como primer fotograma en el panel Video; **Add to Canvas as…** la añade como una capa del tipo que elijas; **New project from image** inicia un proyecto nuevo cuyo lienzo contiene la imagen, con un tamaño ajustado a ella.
+* **Use image as**: **Use as reference image**, **Use as control** y **Use as prompt template**. Su submenú **Reuse from image** restaura los ajustes que crearon la imagen: **Remix image**, **All settings**, **Use prompt**, **Use seed**, **Use size** y **Use CLIP skip**; consulta [Restablecer los valores predeterminados](/users-guide/image-generation/generate-panel/#resetting-to-defaults). Los ajustes que una imagen no registra no están disponibles.
+* **Select for compare**: compara la imagen con la seleccionada; hacer **Alt**-clic (**Option**-clic en macOS) en una miniatura hace lo mismo. En la propia imagen seleccionada, espera a la siguiente imagen que selecciones y muestra **Cancel compare** hasta entonces.
+* **Generate PBR maps**: pone en cola mapas de normales, rugosidad y desplazamiento de la imagen. Se guardan en el tablero al que van los resultados nuevos, o en el Inbox del proyecto si no puedes añadir contenido a ese tablero (Uncategorized cuando no hay ninguno de los dos), y un aviso indica cuándo están listos. La primera ejecución descarga los modelos PBR.
+* **Find in Gallery**: selecciona la imagen en su propio tablero y desplaza la cuadrícula hasta ella, borrando una búsqueda o un filtro que la ocultaría.
+* **Move to board** y **Delete image**.
+
+El menú de un video tiene las acciones equivalentes para video, incluidas **Extend in Video**, **Use as reference video** y **Use as conditioning clip**. Con varios elementos seleccionados, el menú ofrece las acciones que se aplican a todos ellos, como **Star selection**, **Download selection**, **Move to board** y **Delete selection**; con varias imágenes también empieza con **Add to Canvas as…** y **New project from images**. **Download selection** guarda las imágenes seleccionadas como un archivo `.zip` y cada video por separado; una selección de más de 1,000 imágenes se descarga como varios archivos `.zip` de hasta 1,000 imágenes cada uno, y un aviso indica cuántos van a llegar. Es posible que tu navegador te pida que permitas varias descargas desde el sitio.
+
+En la pestaña **Details** de Preview, **Use positive prompt** y **Use negative prompt** restauran en Generate el prompt registrado correspondiente, conservando el texto del otro prompt. **Use prompt** en el menú de la imagen restaura ambos. Restaurar los prompts registrados borra la plantilla de prompt activa, porque su texto ya está incluido en el registro.
+
+Cada imagen generada por InvokeAI también guarda sus metadatos de generación dentro del archivo, de modo que el prompt y los ajustes viajan con ella cuando la descargas.
+
+## Ajustes de la galería
+
+El botón del engranaje de la cabecera de la galería abre sus ajustes:
+
+<Image src={gallerySettings} alt="El popover de ajustes de la galería con Image size, Thumbnails, Always show dimensions, Show in-progress section y Pagination." width={420} />
+
+* **Image size**: el tamaño de las miniaturas.
+* **Thumbnails**: **Square** recorta las miniaturas en cuadrados; **Aspect** muestra la forma completa de cada elemento.
+* **Always show dimensions**: muestra el ancho y el alto de cada elemento en su miniatura, no solo al pasar el cursor.
+* **Show in-progress section**: muestra en la parte superior de la cuadrícula las generaciones que siguen en ejecución.
+* **Pagination**: desplazamiento **Infinite** o **Pages** numeradas.
+
+**All Gallery settings…**, en la parte inferior, abre los ajustes completos. También incluyen **Middle-click opens media in a new tab** (en **Thumbnails**), desactivado de forma predeterminada, que hace que un clic central en el mosaico de una imagen o un video lo abra en una pestaña nueva del navegador, y **Follow the selected board** (en **Destination**), desactivado de forma predeterminada; actívalo para enviar los resultados nuevos al tablero que muestre Gallery, en lugar de al tablero indicado en **Saving to**. Los ajustes completos también incluyen el orden y las opciones de visibilidad y orden de los tableros del menú [Filter & sort boards](/users-guide/gallery/introduction/#finding-filtering-and-sorting-boards). Todos los ajustes de la galería se guardan con el proyecto.
+
+## Atajos de teclado
+
+Funcionan mientras la galería tiene el foco:
+
+| Atajo | Acción |
+|---|---|
+| Teclas de flecha | Moverse por la cuadrícula |
+| **Enter** / doble clic | Abrir el elemento en Preview |
+| **Shift**-clic / **Ctrl**-clic | Seleccionar un rango / añadir o quitar un elemento |
+| **Ctrl+A** | Seleccionar todo lo cargado en la página |
+| **.** (punto) | Marcar o desmarcar con estrella la selección |
+| **Delete** / **Backspace** | Eliminar la selección |
+| **A** | Recuperar todos los ajustes de la imagen seleccionada |
+| **R** | Hacer remix de la imagen seleccionada: recuperar sus ajustes, excepto la semilla |
+| **P** | Recuperar los prompts de la imagen seleccionada |
+| **S** | Recuperar la semilla de la imagen seleccionada |
+| **D** | Usar el tamaño de la imagen seleccionada |
+| **W** | Cargar el workflow guardado con la imagen seleccionada |
+
+**A**, **R**, **P**, **S**, **D** y **W** también funcionan mientras Preview tiene el foco.
+
+Borrar la selección no tiene atajo de forma predeterminada: haz clic en la **×** que hay después del nombre del elemento en el título de Preview, o asigna una tecla a **Clear gallery selection** en [Atajos de teclado](/users-guide/workbench/hotkeys/).
+
+En macOS, usa **Cmd** en lugar de **Ctrl**. Consulta [Atajos de teclado](/users-guide/workbench/hotkeys/) para ver todos los atajos.

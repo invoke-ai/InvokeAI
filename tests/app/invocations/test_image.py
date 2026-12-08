@@ -12,6 +12,7 @@ from invokeai.app.invocations.image import (
     ImageChannelMultiplyInvocation,
     ImageChannelOffsetInvocation,
     ImageField,
+    ImageHueAdjustmentInvocation,
     MaskFromAlphaInvocation,
     OklabUnsharpMaskInvocation,
     OklchImageHueAdjustmentInvocation,
@@ -238,6 +239,47 @@ def test_oklch_hue_adjustment_invocation_preserves_alpha_and_rotates_hue_in_oklc
         expected_rgb.permute(1, 2, 0).numpy(),
         atol=1 / 255.0,
     )
+
+
+def test_hue_adjustment_invocation_preserves_alpha() -> None:
+    input_image = Image.new("RGBA", (2, 1))
+    input_image.putdata(
+        [
+            (210, 80, 30, 0),
+            (40, 160, 220, 128),
+        ]
+    )
+
+    context = _build_context(input_image)
+    ImageHueAdjustmentInvocation(image=ImageField(image_name="in"), hue=90).invoke(context)
+    saved_image = context.images.save.call_args.kwargs["image"]
+
+    rgb_context = _build_context(input_image.convert("RGB"))
+    ImageHueAdjustmentInvocation(image=ImageField(image_name="in"), hue=90).invoke(rgb_context)
+    rgb_saved_image = rgb_context.images.save.call_args.kwargs["image"]
+
+    assert saved_image.mode == "RGBA"
+    assert numpy.asarray(saved_image.getchannel("A")).reshape(-1).tolist() == [0, 128]
+    assert _max_abs_diff_uint8(saved_image.convert("RGB"), rgb_saved_image.convert("RGB")) == 0
+
+
+@pytest.mark.parametrize("hue", [0, 90, 180, 359, 360, -90])
+def test_hue_adjustment_invocation_rotates_and_wraps_the_hsv_hue(hue: int) -> None:
+    hsv = Image.new("HSV", (4, 1))
+    hsv.putdata([(0, 255, 255), (100, 200, 200), (200, 150, 220), (255, 255, 128)])
+    input_image = hsv.convert("RGB")
+
+    context = _build_context(input_image)
+    ImageHueAdjustmentInvocation(image=ImageField(image_name="in"), hue=hue).invoke(context)
+    saved_image = context.images.save.call_args.kwargs["image"]
+
+    shift = int(256 * ((hue % 360) / 360))
+    source_hsv = numpy.asarray(input_image.convert("HSV"), dtype=numpy.int64)
+    expected_hsv = source_hsv.copy()
+    expected_hsv[:, :, 0] = (source_hsv[:, :, 0] + shift) % 256
+    expected = Image.fromarray(expected_hsv.astype(numpy.uint8), mode="HSV").convert("RGB")
+
+    assert _max_abs_diff_uint8(saved_image.convert("RGB"), expected) == 0
 
 
 def test_oklab_unsharp_mask_invocation_zero_strength_returns_original_image() -> None:

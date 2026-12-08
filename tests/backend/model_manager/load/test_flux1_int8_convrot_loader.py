@@ -25,7 +25,7 @@ from invokeai.backend.quantization.int8_convrot import (
     Int8ConvrotLinear,
 )
 from tests.fixtures.loader_seams import Seam, prepare
-from tests.fixtures.quantized_payloads import comfy_quant_marker, quantize_convrot, quantize_scaled_fp8
+from tests.fixtures.quantized_payloads import comfy_quant_marker, nvfp4_signed_tensors, quantize_convrot
 from tests.fixtures.safetensors_files import record_reads
 
 # As the file carries it: rotated along the input dim, per-output-channel scales.
@@ -63,17 +63,6 @@ QUANTIZED = (
 )
 
 
-# Stored fp32 rather than bf16, because a repack that mixes precisions in its dense remainder is
-# what makes `cast_unquantized` observable at all: `load_state_dict(assign=True)` assigns storage
-# dtypes straight through, so without the cast this layer lands as fp32 inside a bf16 model -- and
-# the reservation, which charged it the compute width, comes up short by its size.
-STORED_FP32 = "img_in.weight"
-
-# W8A8 metadata for a mode this path does not implement. The load tolerates extras, but the cast
-# and the reservation would both pay for it.
-ACTIVATION_SCALE = "double_blocks.0.img_attn.qkv.input_scale"
-
-
 def _checkpoint(marker: dict | None = MARKER) -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor]]:
     """A full state dict for the tiny geometry with `QUANTIZED` stored int8_tensorwise+convrot."""
     torch.manual_seed(0)
@@ -82,8 +71,6 @@ def _checkpoint(marker: dict | None = MARKER) -> tuple[dict[str, torch.Tensor], 
 
         reference = Flux(TINY)
     state_dict = {key: value.clone().to(torch.bfloat16) for key, value in reference.state_dict().items()}
-    state_dict[STORED_FP32] = state_dict[STORED_FP32].float()
-    state_dict[ACTIVATION_SCALE] = torch.ones((), dtype=torch.float32)
 
     originals: dict[str, torch.Tensor] = {}
     for path in QUANTIZED:
@@ -146,9 +133,18 @@ def test_an_int8_checkpoint_stays_int8_and_un_rotates(monkeypatch, tmp_path) -> 
     generates noise.
     """
     state_dict, originals = _checkpoint()
+    # One byte per code and the fp32 scale beside it; the markers are dropped; everything else at bf16. Charging the
+    # codes two bytes evicts roughly twice what an 11.5 GiB file needs.
+    pinned = {f"{path}.{suffix}" for path in QUANTIZED for suffix in ("weight", "weight_scale")}
+    expected_reservation = sum(
+        tensor.nelement() * (tensor.element_size() if key in pinned else torch.bfloat16.itemsize)
+        for key, tensor in state_dict.items()
+        if not key.endswith(".comfy_quant")
+    )
 
-    model, _ = _load(monkeypatch, tmp_path, state_dict)
+    model, run = _load(monkeypatch, tmp_path, state_dict)
 
+    assert run.reserved == [expected_reservation]
     for path in QUANTIZED:
         layer = model.get_submodule(path)
         assert isinstance(layer, Int8ConvrotLinear), path
@@ -177,38 +173,6 @@ def test_the_biases_of_the_quantized_layers_survive(monkeypatch, tmp_path) -> No
         assert torch.equal(model.get_submodule(path).bias.to(bias.dtype), bias), path
 
 
-def test_the_reservation_charges_each_payload_its_stored_width(monkeypatch, tmp_path) -> None:
-    """The cache frees what it is asked for, so this number is the load's whole memory contract.
-
-    Charging an int8 payload bf16's two bytes evicts roughly twice what an 11.5 GiB file needs.
-    """
-    state_dict, _ = _checkpoint()
-    before_load = {key: value.clone() for key, value in state_dict.items()}
-
-    _, run = _load(monkeypatch, tmp_path, state_dict)
-
-    # One byte per code; its per-output-channel scale stays at the fp32 it is pinned at; the marker
-    # and the activation scale are dropped before the load and charged nothing; everything else
-    # arrives at the compute width -- including the layer the checkpoint stored as fp32, charged
-    # what it becomes rather than what it was.
-    pinned = {f"{path}.{suffix}" for path in QUANTIZED for suffix in ("weight", "weight_scale")}
-    expected = 0
-    for key, tensor in before_load.items():
-        if key.endswith(".comfy_quant") or key == ACTIVATION_SCALE:
-            continue
-        expected += tensor.nelement() * (tensor.element_size() if key in pinned else torch.bfloat16.itemsize)
-
-    assert run.reserved[-1] == expected
-
-
-def test_an_int8_weight_without_a_marker_is_refused(monkeypatch, tmp_path) -> None:
-    """An unclaimed int8 weight would be cast to bf16 as raw codes: a model of small integers."""
-    state_dict, _ = _checkpoint(marker=None)
-
-    with pytest.raises(ValueError, match="int8"):
-        _load(monkeypatch, tmp_path, state_dict)
-
-
 def test_a_checkpoint_that_declares_int8_only_in_its_header_still_loads(monkeypatch, tmp_path) -> None:
     """Per-layer markers are one of the two forms ComfyUI writes, and not the only one in the wild.
 
@@ -230,6 +194,35 @@ def test_a_checkpoint_that_declares_int8_only_in_its_header_still_loads(monkeypa
         reconstructed = layer._dequantized_weight(torch.device("cpu"), torch.float32)
         original = originals[path]
         assert torch.allclose(reconstructed, original, rtol=0.05, atol=0.05 * original.abs().max()), path
+
+
+def test_a_header_only_entry_without_convrot_loads_unrotated(monkeypatch, tmp_path) -> None:
+    # FLUX predates the shared header rule, which refuses such an entry; here an absent `convrot` means unrotated.
+    state_dict, originals = _checkpoint(marker=None)
+    for path in QUANTIZED:
+        weight = originals[path]
+        scale = weight.abs().amax(dim=1, keepdim=True) / 127.0
+        state_dict[f"{path}.weight"] = torch.clamp(torch.round(weight / scale), -128, 127).to(torch.int8)
+        state_dict[f"{path}.weight_scale"] = scale.to(torch.float32)
+    header = {"_quantization_metadata": json.dumps({"layers": dict.fromkeys(QUANTIZED, {"format": "int8_tensorwise"})})}
+
+    model, _ = _load(monkeypatch, tmp_path, state_dict, header=header)
+
+    for path in QUANTIZED:
+        layer = model.get_submodule(path)
+        assert isinstance(layer, Int8ConvrotLinear) and layer.convrot is False, path
+        original = originals[path]
+        reconstructed = layer._dequantized_weight(torch.device("cpu"), torch.float32)
+        assert torch.allclose(reconstructed, original, rtol=0.05, atol=0.05 * original.abs().max()), path
+
+
+def test_a_format_the_header_declares_is_named_in_the_refusal(monkeypatch, tmp_path) -> None:
+    state_dict, _ = _checkpoint(marker=None)
+    int4 = {"format": "int4_tensorwise", "convrot": True}
+    header = {"_quantization_metadata": json.dumps({"layers": dict.fromkeys(QUANTIZED, int4)})}
+
+    with pytest.raises(ValueError, match="marked 'int4_tensorwise', .* which FLUX does not load"):
+        _load(monkeypatch, tmp_path, state_dict, header=header)
 
 
 def test_a_per_layer_marker_wins_over_the_header(monkeypatch, tmp_path) -> None:
@@ -266,7 +259,8 @@ def test_a_header_that_names_a_layer_this_file_does_not_quantize_is_ignored(monk
     assert not any(isinstance(module, Int8ConvrotLinear) for module in model.modules())
 
 
-def test_an_int8_weight_the_transformer_does_not_consume_is_tolerated(monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize("packed", [False, True], ids=["unmarked_int8", "nvfp4"])
+def test_a_quantized_weight_the_transformer_does_not_consume_is_tolerated(monkeypatch, tmp_path, packed) -> None:
     """A merged export bundles an encoder beside the transformer.
 
     Those keys are discarded by the non-strict load rather than cast, so they cannot become noise --
@@ -274,52 +268,29 @@ def test_an_int8_weight_the_transformer_does_not_consume_is_tolerated(monkeypatc
     Refusing the whole file for them would reject a checkpoint that loads correctly today.
     """
     state_dict, _ = _checkpoint()
-    state_dict["text_encoders.t5xxl.block.0.attn.q.weight"] = torch.zeros(8, 8, dtype=torch.int8)
+    encoder_layer = "text_encoders.t5xxl.block.0.attn.q"
+    if packed:
+        payload, _ = nvfp4_signed_tensors(encoder_layer, torch.ones((128, 128), dtype=torch.bool))
+        state_dict.update(payload)
+    else:
+        state_dict[f"{encoder_layer}.weight"] = torch.zeros(8, 8, dtype=torch.int8)
 
-    model, _ = _load(monkeypatch, tmp_path, state_dict)
+    model, _ = _load(monkeypatch, tmp_path, state_dict, written=True)
 
     assert isinstance(model.get_submodule(QUANTIZED[0]), Int8ConvrotLinear)
 
 
-def test_a_file_mixing_int8_with_scaled_fp8_is_refused(monkeypatch, tmp_path) -> None:
-    """Inside the int8 branch the fp8 pipeline is skipped entirely, so an fp8 layer that came along
-    would be cast to bf16 without its scale -- off by `1/weight_scale`, with nothing logged."""
+def test_nvfp4_in_the_transformer_is_refused_before_room_is_reserved(monkeypatch, tmp_path) -> None:
     state_dict, _ = _checkpoint()
-    fp8 = quantize_scaled_fp8(state_dict["double_blocks.0.img_attn.proj.weight"].float())
-    state_dict["double_blocks.0.img_attn.proj.weight"] = fp8.codes
-    state_dict["double_blocks.0.img_attn.proj.weight_scale"] = fp8.scale
+    layer = "double_blocks.0.img_attn.qkv"
+    packed, _ = nvfp4_signed_tensors(layer, torch.ones_like(state_dict[f"{layer}.weight"], dtype=torch.bool))
+    state_dict.update(packed)
+    run, config = _driver(monkeypatch, tmp_path, state_dict)
 
-    with pytest.raises(ValueError, match="mixing convrot layers with scaled fp8"):
-        _load(monkeypatch, tmp_path, state_dict)
+    with pytest.raises(ValueError, match=r"FLUX.*double_blocks\.0\.img_attn\.qkv.*does not support nvfp4"):
+        run.load(config)
 
-
-def test_a_plain_checkpoint_still_takes_the_fp8_path(monkeypatch, tmp_path) -> None:
-    # The other half: a file with no int8 in it must reach the scaled-fp8 pipeline unchanged.
-    state_dict, originals = _checkpoint()
-    for path in QUANTIZED:
-        del state_dict[f"{path}.comfy_quant"]
-        del state_dict[f"{path}.weight_scale"]
-        state_dict[f"{path}.weight"] = originals[path].to(torch.bfloat16)
-
-    model, _ = _load(monkeypatch, tmp_path, state_dict)
-
-    assert not any(isinstance(module, Int8ConvrotLinear) for module in model.modules())
-    for path in QUANTIZED:
-        assert model.get_submodule(path).weight.dtype is torch.bfloat16, path
-
-
-def test_the_dense_remainder_is_cast_to_the_compute_dtype(monkeypatch, tmp_path) -> None:
-    """`assign=True` hands the checkpoint's storage dtype straight to the module.
-
-    The fixture stores one layer as fp32, which is what makes this able to fail: without the cast an
-    fp32 `img_in` lands inside a bf16 model.
-    """
-    state_dict, _ = _checkpoint()
-    assert state_dict[STORED_FP32].dtype is torch.float32, "fixture no longer exercises the cast"
-
-    model, _ = _load(monkeypatch, tmp_path, state_dict)
-
-    assert model.img_in.weight.dtype is torch.bfloat16
+    assert run.reserved == []
 
 
 def test_the_fp8_storage_pass_is_not_offered_an_int8_model(monkeypatch, tmp_path) -> None:

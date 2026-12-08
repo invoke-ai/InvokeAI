@@ -30,6 +30,7 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch
 from invokeai.backend.model_manager.load.model_loaders import z_image
 from invokeai.backend.model_manager.load.model_loaders.z_image import Qwen3EncoderCheckpointLoader
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType, Qwen3VariantType, SubModelType
+from invokeai.backend.quantization import single_file_checkpoint
 from invokeai.backend.quantization.block_scale_tiles import block_scale_grid
 from invokeai.backend.util.logging import InvokeAILogger
 from tests.fixtures.quantized_payloads import comfy_quant_marker
@@ -189,9 +190,9 @@ def test_a_device_that_holds_float8_keeps_the_projections_scaled_and_encodes_lik
     checkpoint = _write(tmp_path, evidence)
     _decide(monkeypatch, matmul=reason == "fp8_compute", storage=reason == "fp8_storage")
     attached: list[tuple[int, int]] = []
-    warn = z_image.warn_on_unattached_scales
+    warn = single_file_checkpoint.warn_on_unattached_scales
     monkeypatch.setattr(
-        z_image,
+        single_file_checkpoint,
         "warn_on_unattached_scales",
         lambda logger, what, count, layers: (attached.append((count, len(layers))), warn(logger, what, count, layers)),
     )

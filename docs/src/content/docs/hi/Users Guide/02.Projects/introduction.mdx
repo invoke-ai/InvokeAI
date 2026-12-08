@@ -1,0 +1,177 @@
+---
+title: Projects के साथ काम करना
+description: हर काम को उसके अपने project में रखें, उसके canvas, workflows, layout और boards के साथ, और अपनी जगह खोए बिना उनके बीच स्विच करें।
+lastUpdated: 2026-11-20
+sidebar:
+  order: 0
+---
+import { Image } from 'astro:assets';
+import projectSwitcher from '../assets/project-switcher.webp';
+
+**Project** एक self-contained workspace है। किसी एक idea पर काम करते समय आप जो कुछ भी व्यवस्थित करते हैं, वह सब उसमें एक साथ रहता है: canvas और उसकी layers, आपके खुले हुए workflows, पैनल layout, आपकी prompt history, और वे gallery boards जो project की इमेज और वीडियो इकट्ठा करते हैं। बाद में project को फिर से खोलें, उसी computer पर या किसी दूसरे पर, और वह ठीक वैसा ही मिलेगा जैसा आपने छोड़ा था।
+
+Invoke projects को server पर अपने-आप सेव करता है, इसलिए याद रखने के लिए कोई Save बटन नहीं है। आप एक साथ कई projects खुले रख सकते हैं और एक keystroke में उनके बीच स्विच कर सकते हैं।
+
+## Projects क्यों इस्तेमाल करें
+
+- **जहाँ छोड़ा था वहीं से शुरू करें।** Browser बंद करने, पेज reload करने या किसी दूसरे computer पर जाने से आपकी व्यवस्था नहीं खोती। Home पेज एक ही **Resume** बटन के साथ आपका सबसे हाल का project पेश करता है।
+- **असंबंधित काम को अलग रखें।** एक character study, एक product shoot और एक वीडियो experiment, तीनों के अपने canvas, workflows, layout और boards हो सकते हैं, बजाय एक ही workspace के लिए होड़ करने के।
+- **बिना इंतज़ार के स्विच करें।** जब आप किसी दूसरे project पर स्विच करते हैं, तब भी जनरेशन चलती रहती हैं। उनके results फिर भी उसी project में पहुँचते हैं जिसने उन्हें शुरू किया था।
+- **Results आसानी से ढूँढें।** हर project की इमेज और वीडियो उसके अपने boards में इकट्ठा होती हैं — नए results के लिए एक **Inbox**, और उसके अंदर आपके बनाए कोई भी boards — बजाय एक लंबी gallery में ढेर लगने के।
+- **काम का backup लें और उसे share करें।** किसी project को एक अकेली `.invk` फ़ाइल के रूप में export किया जा सकता है जिसमें उसकी इमेज और वीडियो शामिल होती हैं, और उसे किसी भी Invoke इंस्टॉलेशन पर import किया जा सकता है।
+
+## Project क्या संभालकर रखता है
+
+| हर project के साथ सेव होता है | आपके सभी projects में साझा |
+| --- | --- |
+| Canvas layers और सेटिंग्स | इंस्टॉल किए गए models |
+| खुले workflows, और उनमें से कौन-सा active है | आपकी workflow library |
+| पैनल layout और floating widgets | सेव किए गए layout presets |
+| Prompt history, और Invoke routing (source और destination) | Preferences, theme और hotkeys |
+| Project के अंदर आपके बदले हुए widget सेटिंग्स, जैसे gallery filters या **NSFW checker** | उन सेटिंग्स के लिए आपके defaults |
+| Preview का **Auto-switch** mode | Library में boards |
+| Project के boards और उन पर मौजूद इमेज और वीडियो | Generate recipes |
+
+Widget सेटिंग्स, जिनमें Generate widget के **Use CPU noise**, **NSFW checker** और **Invisible watermark** शामिल हैं (ये project की हर जनरेशन पर लागू होते हैं, Canvas समेत), project की अपनी value इस्तेमाल करते हैं अगर आपने उसे project के अंदर बदला है, वरना आपका default, वरना Invoke का। अपने defaults Launchpad पर **Preferences** के अंतर्गत सेट करें। किसी खुले project में किया गया बदलाव सिर्फ़ उसी project पर लागू होता है और सेटिंग को एक dot से चिह्नित करता है; उस value को अपना default बनाने के लिए (**Use as my default**) या उसे हटाकर फिर से अपने default का पालन करने के लिए (**Follow my default**) dot पर क्लिक करें। जो सेटिंग्स पूरे server पर लागू होती हैं, वे **Settings** में यह बताती हैं।
+
+Undo history सेव नहीं होती। यह सिर्फ़ तब तक रहती है जब तक project आपके browser में खुला है, इसलिए पेज reload करने या project बंद करने से एक नई history शुरू होती है।
+
+## Project शुरू करना
+
+Sign in करने के बाद, Invoke खुलने पर सबसे पहले आपको **Home** पेज दिखता है। यह **Pick up where you left off** के अंतर्गत वह project दिखाता है जिसे आपने सबसे हाल में एडिट किया था, **Recent projects** की एक पंक्ति जिसमें आपके pinned projects सबसे पहले होते हैं, और कुछ नया शुरू करने के लिए tiles। अगर आपके projects लोड नहीं हो पाते, तो Home और **Projects** एक खाली library दिखाने के बजाय **Retry** बटन के साथ यह बताते हैं।
+
+Home को छोड़ने के लिए, Settings (**Behavior**) में **On startup, open** को **Most recent project** पर सेट करें। तब Invoke उन projects को फिर से खोलता है जो आपने खुले रखे थे, या अगर कोई खुला नहीं था तो वह project जिसे आपने आखिरी बार एडिट किया था। किसी खास पेज का link अब भी वही पेज खोलता है। जब वह उन्हें खोल रहा होता है, loading screen **Stay on the Launchpad** का विकल्प देती है। अगर पिछली बार Invoke शुरू होने पर वह काम खुलना पूरा नहीं हुआ था, तो Invoke एक बार उसके बजाय Launchpad खोलता है और कारण बताता है, ताकि न खुल पाने वाला project हर launch को कभी न फँसाए।
+
+Project बनाने के लिए, **New project** पर क्लिक करें। उसके बगल का arrow (**Choose how to start**) ऐसे starting points देता है जो project को काम के अनुकूल layout के साथ खोलते हैं:
+
+| शुरुआत | किसके साथ खुलता है |
+| --- | --- |
+| **Generate from text** | Compose layout, जनरेट करने के लिए तैयार |
+| **Edit on canvas** | Edit layout, canvas सामने के साथ |
+| **Upscale an image** | Compose layout, upscaling के लिए set up |
+| **Generate a video** | Video layout |
+| **Build a workflow** | Workflow layout, workflow editor के लिए |
+
+Starting point सिर्फ़ शुरुआती layout चुनता है। हर tool उपलब्ध रहता है, और आप किसी भी समय [workspace को फिर से व्यवस्थित](/users-guide/workbench/introduction/) कर सकते हैं।
+
+नए projects के नाम **Project Name #1**, **Project Name #2** इत्यादि होते हैं। अपने project को जल्दी एक सार्थक नाम दें ([Renaming](#renaming-duplicating-and-deleting) देखें), क्योंकि यही नाम gallery में project के boards का शीर्षक भी होता है।
+
+## Projects के बीच स्विच करना
+
+Active project का नाम top bar में दिखता है। Project switcher खोलने के लिए उस पर क्लिक करें, या <kbd>Ctrl</kbd>+<kbd>P</kbd> (macOS पर <kbd>⌘</kbd>+<kbd>P</kbd>) दबाएँ। इसमें ये सूचीबद्ध होते हैं:
+
+- **Open projects**: इस session में खुला हर project, जो भी जनरेट कर रहा हो उस पर एक progress ring के साथ। किसी पर स्विच करने के लिए उसे चुनें।
+- **Recent**: हाल में आपके एडिट किए हुए अधिकतम पाँच अन्य projects।
+- **New project** और **Open project**, जो हर उस saved project को सूचीबद्ध करता है जो पहले से खुला नहीं है।
+
+<Image src={projectSwitcher} alt="Top bar से खुला project switcher, जिसमें active project के commands, खुला project, हाल के projects, New project और Open project दिख रहे हैं।" width={420} />
+
+Switcher में active project के लिए commands भी होते हैं: **Rename…**, **Copy project ID**, **Export**, **Close** और **Delete project…**। **Copy project ID** project की ID को clipboard पर रख देता है।
+
+यह shortcut तब भी काम करता है जब आप किसी prompt box में type कर रहे हों। आप इसे hotkey सेटिंग्स में दोबारा bind कर सकते हैं, जहाँ इसका नाम **Open project switcher** है।
+
+### Project बंद करना
+
+**Close** किसी project को बिना कुछ डिलीट किए खुली सूची से हटा देता है। वह आपकी library में रहता है, Projects पेज या switcher से फिर से खोलने के लिए तैयार। आखिरी खुला project बंद करने पर आप Home पर लौट आते हैं। जो project अभी भी जनरेट कर रहा है, उसे तब तक बंद नहीं किया जा सकता जब तक उसके queued runs पूरे न हो जाएँ।
+
+## आपकी इमेज कहाँ जाती हैं
+
+Boards projects के होते हैं। हर project का एक **Inbox** होता है, जो उसके साथ बनता है, जहाँ नए results पहुँचते हैं; project के काम को छाँटने के लिए आप उसमें और boards जोड़ सकते हैं, और वे सिर्फ़ उसी project के होते हैं। जो boards हर project से उपलब्ध होने चाहिए — reference photos, control इमेज, style tests — वे **Library** में रहते हैं, जिसे gallery खुले project के boards के नीचे दिखाती है।
+
+Gallery की board सूची इसी हिसाब से समूहित होती है: पहले खुले project के boards, project के नाम के शीर्षक के साथ, सबसे ऊपर **Inbox** pinned; फिर **Library**, सबसे ऊपर **Uncategorized** pinned, उस media के लिए जो किसी board पर नहीं है। हर समूह का अपना **+** बटन होता है, इसलिए नया board कहाँ जाएगा, यह इस पर निर्भर करता है कि आप कौन-सा बटन दबाते हैं।
+
+नए results project के Inbox में जाते हैं जब तक आप Gallery header में **Saving to** के अंतर्गत कोई दूसरा board नहीं चुनते, इसलिए दूसरे boards browse करने से वे कभी नहीं हिलते; उन्हें उस board पर भेजने के लिए जिसे आप देख रहे हैं, वहाँ **Follow the selected board** चालू करें। [Choosing where new media goes](/users-guide/gallery/introduction/#choosing-where-new-media-goes) देखें। जब कोई project पहली बार बनाया, import या duplicate किया जाता है, तो उसका Inbox चुना होता है। Project आपके destination के चुनाव को याद रखता है।
+
+Destination उसी समय तय हो जाता है जब आप **Invoke** दबाते हैं। Job चलते समय किसी दूसरे project या board पर स्विच करने से उसके results का रास्ता नहीं बदलता।
+
+Gallery को केंद्रित रखने के लिए आपके दूसरे projects के boards उसमें छिपे रहते हैं। उन्हें देखने के लिए, gallery के board filters में **Other projects' boards** चालू करें: वे **Other projects** के अंतर्गत, project के अनुसार समूहित होकर दिखते हैं। यह सेटिंग हर project के लिए अलग से याद रखी जाती है।
+
+किसी project का Inbox उसके project के ज़रिए manage होता है: project का नाम बदलने से उसका नाम बदल जाता है, और उसे अपने-आप में rename, move, archive या delete नहीं किया जा सकता। उसका मेनू इसके बजाय **Export project (.invk)** देता है। Project के दूसरे boards सामान्य boards हैं: उन्हें rename, archive या डिलीट करें, या उन्हें Library में या किसी दूसरे project में ले जाने के लिए उनके मेनू से **Move to…** चुनें।
+
+Boards के बारे में और जानकारी के लिए [gallery](/users-guide/gallery/introduction/) देखें।
+
+## Save और sync करना
+
+बदलाव server पर अपने-आप सेव होते हैं, बदलाव करना बंद करने के लगभग आधे second बाद। अगर connection टूट जाता है, तो आपका browser unsaved बदलावों को रखता है और Invoke तब तक फिर से कोशिश करता है जब तक save पूरा नहीं हो जाता। Status bar में **Autosave** status मौजूदा स्थिति दिखाता है, उदाहरण के लिए **Saved** या **Saving…**; project आखिरी बार कब सेव हुआ और किन खुले projects पर ध्यान देने की ज़रूरत है, यह जानने के लिए उस पर hover करें। Workflow toolbar भी इसे दिखाता है, उदाहरण के लिए **Project saved to the server** या **Saving project…**।
+
+चूँकि projects server पर रहते हैं, एक ही project दो browser टैबों में या दो computers पर खुला हो सकता है। अगर दोनों में से किसी के सेव करने से पहले दोनों उसे बदल देते हैं, तो Invoke एक **Project changed elsewhere** banner दिखाता है और आपको फ़ैसला करने देता है:
+
+- **Save as new project** आपके version को एक अलग copy के रूप में रखता है, ताकि कुछ न खोए।
+- **Use server version** इस टैब के बदलाव छोड़कर server पर सहेजा गया वर्ज़न खोलता है।
+- **Export local draft** से फ़ैसला करने से पहले आप अपने वर्ज़न की फ़ाइल डाउनलोड कर सकते हैं।
+
+अगर आपका खुला हुआ project किसी दूसरे टैब या computer से डिलीट कर दिया जाता है, तो भी ऐसा ही banner दिखता है। जब तक आप तय नहीं करते कि उसका क्या करना है, आपका काम उपलब्ध रहता है।
+
+Banner उस project के ऊपर दिखता है जिससे वह संबंधित है। जब तक कोई भी खुला project आपके फ़ैसले का इंतज़ार कर रहा है, status bar में **Autosave: Needs attention** दिखता है: कौन-से projects और क्यों, यह देखने के लिए उस पर hover करें। Project switcher उन projects को **Needs attention** से चिह्नित करता है; हर एक का banner देखने के लिए उस पर स्विच करें। इस बीच आपके दूसरे projects सेव होते रहते हैं।
+
+:::tip
+Conflicts से बचने के लिए, एक समय में एक project पर एक ही टैब में काम करें। उस टैब के भीतर projects के बीच जाने के लिए switcher इस्तेमाल करें।
+:::
+
+## अपने projects manage करना
+
+**Projects** पेज पर वह सब कुछ सूचीबद्ध होता है जो आपने सेव किया है। वहाँ Home पेज (**View all projects**) से, **Home** के बगल वाले **Projects** सेक्शन से, या top-left app मेनू में **Projects** entry के ज़रिए पहुँचें।
+
+- **Search projects…** नाम से filter करता है।
+- **Sort by** सूची को **Last edited** (default), **Date created** या **Name** के अनुसार क्रमबद्ध करता है।
+- **Grid view** और **List view** cover cards और एक compact सूची के बीच स्विच करते हैं।
+- Projects **Pinned**, **Open now**, **Today**, **Earlier this week**, **Earlier this month** और **Older** के अंतर्गत समूहित होते हैं। Search करने या नाम से sort करने पर इसके बजाय एक ही सूची दिखती है।
+
+हर project का cover उसके सबसे नए result से अपने-आप चुना जाता है, या अगर अभी तक कोई result नहीं है तो उसकी सबसे ऊपरी canvas layer से।
+
+**Open**, **Pin**, **Rename…**, **Duplicate**, **Export**, **Delete intermediates…** और **Delete…** के लिए किसी project पर राइट-क्लिक करें, या उसका **Actions** बटन इस्तेमाल करें। Pinned projects सूची में सबसे ऊपर रहते हैं। आपका sort order, view और pins याद रखे जाते हैं।
+
+### Rename, duplicate और डिलीट करना
+
+**Rename…** project का नाम बदलता है; उसका Inbox और gallery में उसके boards का शीर्षक भी साथ में बदलते हैं।
+
+**Duplicate** "*name* copy" नाम की एक पूरी copy बनाता है, जिसमें project के हर board पर मौजूद हर इमेज और वीडियो की copies शामिल होती हैं। Original को छेड़े बिना कोई अलग दिशा आज़माने के लिए इसका इस्तेमाल करें।
+
+**Delete…** project को स्थायी रूप से हटा देता है। इसे वापस पाने के लिए कोई trash नहीं है।
+
+- Project का canvas, workflows, layout और सेटिंग्स डिलीट हो जाते हैं।
+- उसका Inbox भी डिलीट हो जाता है, लेकिन **उस पर मौजूद इमेज और वीडियो रखी जाती हैं**: वे gallery में **Uncategorized** में चली जाती हैं।
+- अगर project के दूसरे boards हैं, तो dialog पूछता है कि उनका क्या करना है: **उन्हें Library में रखें**, उन पर मौजूद हर चीज़ के साथ, या **उन्हें भी डिलीट करें**, जो सिर्फ़ board फ़ोल्डरों को हटाता है: उनकी इमेज और वीडियो Uncategorized में चली जाती हैं। Project डिलीट करने से कभी कोई इमेज डिलीट नहीं होती।
+- जो project अभी भी जनरेट कर रहा है, उसे तब तक डिलीट नहीं किया जा सकता जब तक उसके runs पूरे न हो जाएँ। यह बताने वाला notice queue (या, Launchpad पर, project) पेश करता है ताकि आप उनका इंतज़ार कर सकें या उन्हें cancel कर सकें।
+
+अगर आप सिर्फ़ switcher को साफ़-सुथरा करना चाहते हैं, तो project को डिलीट करने के बजाय **Close** करें।
+
+जनरेशन हर project में temporary फ़ाइलें भी छोड़ जाती है। **Delete intermediates…** वह जगह सुरक्षित रूप से वापस लेता है; [Intermediates](/users-guide/image-generation/intermediates/) देखें।
+
+## Export और import करना
+
+**Export** किसी project को उसके नाम वाली एक अकेली `.invk` फ़ाइल में package करता है। फ़ाइल में project खुद, उसके हर board पर मौजूद हर इमेज और वीडियो, और project द्वारा इस्तेमाल किया गया कोई भी अन्य media, जैसे reference इमेज, शामिल होता है, ताकि वह किसी दूसरे इंस्टॉलेशन पर boards समेत पूरा खुले। Temporary intermediates छोड़ दिए जाते हैं। अगर किसी board को imported project में नहीं रखा जा सकता, तो Invoke यह बताता है और उस board को, उस पर मौजूद हर चीज़ के साथ, Library में छोड़ देता है, जहाँ से आप उसे उसके मेनू से अंदर ले जा सकते हैं।
+
+Export करने से पहले, Invoke पूछता है कि क्या text layers द्वारा इस्तेमाल की गई **Include font files** शामिल करनी हैं। यह default रूप से बंद है। इसे बंद ही रखें जब तक आपके पास fonts को redistribute करने की अनुमति न हो; पाने वाले लोग गायब fonts को खुद इंस्टॉल या बदल सकते हैं।
+
+अगर कुछ media अब उपलब्ध नहीं है, तो भी export पूरा होता है और बताता है कि वह कितने items शामिल नहीं कर सका। जिस project के बदलाव अभी तक server तक नहीं पहुँचे हैं, उसे तब तक export नहीं किया जा सकता जब तक वह फिर से connect न हो जाए।
+
+कोई project लाने के लिए, Home या Projects पेज पर **Import…** पर क्लिक करें, या switcher में **Open project** इस्तेमाल करें, और एक `.invk` फ़ाइल चुनें। Import हमेशा एक नया project बनाता है, इसलिए एक ही फ़ाइल को दो बार import करने से आपको दो स्वतंत्र copies मिलती हैं, और यह कभी किसी मौजूदा project को overwrite नहीं करता। Imported project तुरंत खुल जाता है। Invoke के पुराने versions की फ़ाइलें, जो canvas projects को अलग तरीके से सेव करते थे, import नहीं की जा सकतीं।
+
+Export उस project का backup लेने का, जिसकी आपको परवाह है, या उसे किसी और को देने का सबसे आसान तरीका भी है। Project share करने का कोई दूसरा तरीका नहीं है, क्योंकि projects एक ही account के होते हैं।
+
+## Project में workflows
+
+एक project में कई workflows हो सकते हैं। हर एक project के हिस्से के रूप में सेव होता है और उसके साथ अपने-आप बदलता है; आपकी [workflow library](/users-guide/workflows/editor-reference/#your-workflows) सिर्फ़ तब बदलती है जब आप जान-बूझकर उसमें कोई workflow सेव करते हैं।
+
+Workflow Library dialog में, **In this project** project के अपने workflows सूचीबद्ध करता है, जबकि **Templates** और **My library** bundled templates और आपकी saved library सूचीबद्ध करते हैं। Library का कोई workflow खोलने पर उसकी एक copy मौजूदा project में जुड़ जाती है। **Fork into new project** किसी workflow को उसके अपने बिल्कुल नए project में कॉपी करता है।
+
+## Projects का पूरा फ़ायदा उठाना
+
+- **हर काम के लिए एक project।** सब कुछ एक ही में करने के बजाय, हर client job, series या experiment के लिए एक project बनाएँ। हर एक अपना layout और boards रखता है, इसलिए काम बदलने का मतलब project बदलना है।
+- **Projects बनाते समय ही उनका नाम रखें।** नाम Projects पेज को searchable बनाते हैं और आपकी gallery में boards का शीर्षक होते हैं।
+- **जिस पर आप अभी काम कर रहे हैं उसे pin करें।** Pinned projects Projects पेज पर सबसे ऊपर रहते हैं, चाहे आप कितने भी दूसरे projects बनाएँ।
+- **बड़े बदलाव से पहले duplicate करें।** जब आप कोई अलग दिशा explore करना चाहते हैं, तो duplicate एक सस्ता बीमा है।
+- **काम queue करें, फिर स्विच करें।** कोई लंबा render या batch शुरू करें, <kbd>Ctrl</kbd>+<kbd>P</kbd> से किसी दूसरे project पर स्विच करें, और काम करते रहें। Switcher में progress ring दिखाता है कि वह कब पूरा हुआ, और results मूल project के Inbox में इंतज़ार करते हैं। Queue widget में सिर्फ़ active project के jobs देखने के लिए, Settings में **Show jobs from** को **Active project** पर सेट करें।
+- **जो projects आप इस्तेमाल नहीं कर रहे उन्हें बंद करें।** इससे switcher छोटा रहता है और कुछ खर्च नहीं होता: project आपकी library में रहता है।
+- **Milestones export करें।** `.invk` फ़ाइल export करने से आपको archive या share करने के लिए एक self-contained snapshot मिलता है।
+- **कभी-कभी सफ़ाई करें।** लंबे समय तक चलने वाले projects में temporary फ़ाइलें जमा होती हैं; disk space वापस पाने के लिए project के मेनू से **Delete intermediates…** चलाएँ।
+
+## जानने योग्य बातें
+
+- **Projects एक ही account के होते हैं।** [Multiple users](/configuration/multi-user-mode/user-guide/) enabled होने पर, हर व्यक्ति सिर्फ़ अपने projects देखता है, और project sharing नहीं होती। किसी project को किसी और को देने के लिए एक `.invk` फ़ाइल export और import करें।
+- **Undo history project के साथ सेव नहीं होती**; reload करने या बंद करने पर यह साफ़ हो जाती है।
+- **Projects खोलने के लिए Invoke को server की ज़रूरत होती है।** अगर वह server तक नहीं पहुँच पाता, तो एक **Projects are temporarily unavailable** screen फिर से कोशिश करने और आपके browser में मौजूद किसी भी unsaved काम को export करने का विकल्प देती है।
+- **नए projects को नया Invoke चाहिए।** Invoke के किसी नए version द्वारा सेव किया गया project **Requires a newer Invoke** दिखाता है और अपग्रेड करने तक खोला नहीं जा सकता। कुछ features इस ज़रूरत को हमेशा के लिए बढ़ा देते हैं: एक बार किसी project के canvas पर Noise, Texture, Clarity या Dehaze adjustment लग जाने के बाद, Invoke के वे versions जिनमें ये adjustments नहीं हैं, उसे खोलने से मना कर देते हैं, adjustment हटाने के बाद भी।
+- **Size limits।** एक project फ़ाइल 2 GB तक की हो सकती है, अधिकतम 20,000 फ़ाइलों के साथ। Export उस project की जानकारी देता है जो package करने के लिए बहुत बड़ा है।
+- **Clear saved data…**, Settings में **Data & workspace** के अंतर्गत अपने अलग warning क्षेत्र में, आपके *सभी* projects और सेटिंग्स को एक साथ डिलीट करता है, और इसे पूर्ववत नहीं किया जा सकता। इसका confirmation बताता है कि कितने projects जाएँगे, **Projects** का link देता है ताकि आप पहले अपने चाहे गए projects export कर सकें, और आपसे **DELETE** type करने को कहता है। इमेज और वीडियो रखी जाती हैं: project boards Library में और Inbox items Uncategorized में चले जाते हैं।

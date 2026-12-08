@@ -49,6 +49,167 @@ afterEach(async () => {
 });
 
 describe('AppToaster', () => {
+  it('shows only three collapsed toast layers and reveals all toasts on hover or focus', async () => {
+    await renderToaster();
+
+    const titles = Array.from({ length: 5 }, (_, index) => `Stack test ${index + 1}`);
+    const ids: string[] = [];
+
+    await act(() => {
+      for (const title of titles) {
+        ids.push(
+          toaster.create({
+            duration: Number.POSITIVE_INFINITY,
+            title,
+            type: 'success',
+          })
+        );
+      }
+    });
+
+    const visibleTitles = () =>
+      titles.filter((title) => {
+        const toast = toastNamed(title);
+        return toast?.dataset.state === 'open' && Number(getComputedStyle(toast).opacity) > 0;
+      });
+
+    await expect
+      .poll(
+        () => ({
+          visible: visibleTitles(),
+          hidden: titles.slice(0, 2).map((title) => {
+            const toast = toastNamed(title);
+            return {
+              mounted: toast?.hasAttribute('data-mounted'),
+              opacity: toast ? Number(getComputedStyle(toast).opacity) : null,
+              pointerEvents: toast ? getComputedStyle(toast).pointerEvents : null,
+            };
+          }),
+        }),
+        { timeout: 3000 }
+      )
+      .toEqual({
+        visible: titles.slice(-3),
+        hidden: [
+          { mounted: true, opacity: 0, pointerEvents: 'none' },
+          { mounted: true, opacity: 0, pointerEvents: 'none' },
+        ],
+      });
+
+    const front = toastNamed(titles[4]!)!;
+
+    await act(() => userEvent.hover(front));
+    await expect.poll(visibleTitles, { timeout: 3000 }).toEqual(titles);
+
+    await act(() => userEvent.unhover(front));
+    await expect.poll(visibleTitles, { timeout: 3000 }).toEqual(titles.slice(-3));
+
+    await act(() => toaster.dismiss(ids[4]));
+    await expect.poll(() => toastNamed(titles[4]!), { timeout: 3000 }).toBeNull();
+    await expect.poll(visibleTitles, { timeout: 3000 }).toEqual(titles.slice(1, 4));
+
+    await act(() => userEvent.keyboard('{Alt>}t{/Alt}'));
+    await expect.poll(visibleTitles, { timeout: 3000 }).toEqual(titles.slice(0, 4));
+
+    const oldest = toastNamed(titles[0]!)!;
+    const close = oldest.querySelector<HTMLButtonElement>('[data-part="close-trigger"]')!;
+
+    for (let i = 0; i < 8 && document.activeElement !== close; i++) {
+      await act(() => userEvent.tab());
+    }
+    expect(document.activeElement).toBe(close);
+
+    const newest = toastNamed(titles[3]!)!;
+    await act(() => userEvent.hover(newest));
+    await act(() => userEvent.unhover(newest));
+
+    await expect.poll(() => oldest.hasAttribute('data-stack')).toBe(true);
+    expect(document.activeElement).toBe(close);
+    expect(getComputedStyle(oldest).opacity).toBe('1');
+    expect(getComputedStyle(oldest).overflowY).toBe('visible');
+    expect(getComputedStyle(close.parentElement!).opacity).toBe('1');
+
+    await act(() => userEvent.keyboard('{Enter}'));
+    await expect.poll(() => isGone(titles[0]!)).toBe(true);
+  });
+
+  it('clips taller background toasts when overlapping and reveals their actions when expanded', async () => {
+    await renderToaster();
+
+    const onRetry = vi.fn();
+
+    await act(() => {
+      createActionToast({
+        actions: [{ label: 'Retry', onClick: onRetry }],
+        description:
+          'The invocation could not be completed. Check the model configuration and available GPU memory before retrying the operation.',
+        duration: Number.POSITIVE_INFINITY,
+        title: 'Invocation failed',
+        type: 'error',
+      });
+      toaster.create({
+        duration: Number.POSITIVE_INFINITY,
+        title: 'Saved',
+        type: 'success',
+      });
+    });
+
+    await expect.poll(() => toastNamed('Saved')?.hasAttribute('data-overlap')).toBe(true);
+    await expect.poll(() => toastNamed('Invocation failed')?.hasAttribute('data-sibling')).toBe(true);
+
+    const front = toastNamed('Saved')!;
+    const back = toastNamed('Invocation failed')!;
+    const retry = [...back.querySelectorAll<HTMLButtonElement>('button')].find(
+      (button) => button.textContent === 'Retry'
+    )!;
+
+    await expect.poll(() => back.scrollHeight > back.clientHeight).toBe(true);
+    expect(getComputedStyle(back).overflowY).toBe('hidden');
+    expect([...back.children].every((child) => getComputedStyle(child).opacity === '0')).toBe(true);
+
+    await act(() => userEvent.hover(front));
+
+    await expect.poll(() => back.hasAttribute('data-stack')).toBe(true);
+    expect(getComputedStyle(back).overflowY).toBe('visible');
+
+    await act(() => userEvent.click(retry));
+
+    expect(onRetry).toHaveBeenCalledOnce();
+  });
+
+  it('disables toast transitions when application reduced motion is enabled', async () => {
+    const html = document.documentElement;
+    const previous = html.getAttribute('data-reduce-motion');
+
+    try {
+      html.setAttribute('data-reduce-motion', 'true');
+      await renderToaster();
+
+      let id: string | undefined;
+      await act(() => {
+        id = toaster.create({
+          duration: Number.POSITIVE_INFINITY,
+          title: 'Reduced motion',
+          type: 'success',
+        });
+      });
+
+      await expect.poll(() => toastNamed('Reduced motion')?.hasAttribute('data-mounted')).toBe(true);
+      const toast = toastNamed('Reduced motion')!;
+      expect(getComputedStyle(toast).transitionProperty).toBe('none');
+
+      await act(() => toaster.dismiss(id));
+      await expect.poll(() => toast.getAttribute('data-state')).toBe('closed');
+      expect(getComputedStyle(toast).transitionProperty).toBe('none');
+    } finally {
+      if (previous === null) {
+        html.removeAttribute('data-reduce-motion');
+      } else {
+        html.setAttribute('data-reduce-motion', previous);
+      }
+    }
+  });
+
   it('wraps unbroken model sources inside the toast', async () => {
     host = document.createElement('div');
     document.body.append(host);
