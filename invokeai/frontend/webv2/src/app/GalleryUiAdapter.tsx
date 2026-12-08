@@ -69,13 +69,12 @@ const loadGalleryItemMenu = (ref: GalleryItemRef, item: GalleryItem | undefined,
   import('./GalleryImageActionsBridge').then((module) => module.loadGalleryItemMenu(ref, item, signal));
 
 export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) => {
-  const { projectId, projectName, galleryValues, generateValues, liveFollowEnabled } = useWorkbenchSelector(
+  const { projectId, projectName, galleryValues, generateValues } = useWorkbenchSelector(
     ({ activeProject: project, scopedDefaults }) => ({
       projectId: project.id,
       projectName: project.name,
       galleryValues: getGalleryValues(project, scopedDefaults),
       generateValues: getProjectWidgetInstance(project, 'generate')?.state?.values ?? EMPTY_WIDGET_VALUES,
-      liveFollowEnabled: project.settings.viewerAutoSwitch === 'progress',
     })
   );
   const antialiasProgressImages = useWorkbenchPreferenceSelector((preferences) => preferences.antialiasProgressImages);
@@ -194,7 +193,7 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
       },
       ItemActionsProvider: GalleryItemActionsAdapter,
       ImageContextMenu: GalleryImageContextMenu,
-      liveFollowEnabled,
+      liveFollowEnabled: livePreview.followsLive,
       progressSessions: livePreview.gallerySessions,
       pinnedProgressSessionId: livePreview.pinnedSessionId,
       followedProgressSessionId: livePreview.followedSessionId,
@@ -253,7 +252,6 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
       gallery,
       galleryValues,
       generateValues,
-      liveFollowEnabled,
       livePreview,
       notifications,
       notify,

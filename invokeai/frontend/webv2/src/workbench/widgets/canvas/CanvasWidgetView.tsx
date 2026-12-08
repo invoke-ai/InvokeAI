@@ -29,6 +29,7 @@ import {
   useWidgetValuesSelector,
   useWorkbenchCommands,
   useWorkbenchQueries,
+  useWorkbenchSelector,
 } from '@workbench/WorkbenchContext';
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -162,6 +163,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
   const projectId = useActiveProjectId();
   const canvas = useActiveProjectSelector((project) => project.canvas);
   const queueItems = useActiveProjectSelector((project) => project.queue.items);
+  const isStagingAutoSwitchHeld = useWorkbenchSelector((snapshot) => snapshot.activeAutoSwitchHolds.canvas);
   const antialiasProgressImages = useWorkbenchPreferenceSelector((preferences) => preferences.antialiasProgressImages);
   const { document, stagingArea } = canvas;
   const fontReferences = useMemo(() => engine?.fonts.collectReferences(document) ?? [], [document, engine]);
@@ -725,6 +727,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
                 antialiasProgressImages={antialiasProgressImages}
                 areThumbnailsVisible={stagingArea.areThumbnailsVisible}
                 autoSwitchMode={stagingArea.autoSwitchMode}
+                autoSwitchPaused={isStagingAutoSwitchHeld}
                 canAccept={canAcceptStagedImage}
                 hasMultipleSlots={hasMultipleStagingSlots}
                 isGenerating={isCanvasGenerationInFlight}

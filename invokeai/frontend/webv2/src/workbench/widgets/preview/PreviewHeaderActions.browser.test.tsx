@@ -34,6 +34,8 @@ void i18n.use(initReactI18next).init({
               autoSwitchCurrent: 'Auto-switch: {{mode}}',
               autoSwitchLatest: 'Newest',
               autoSwitchOff: 'Off',
+              autoSwitchPausedCompare: 'Auto-switch: {{mode}}, paused while Compare waits for a second image',
+              autoSwitchPausedGallery: 'Auto-switch: {{mode}}, paused until the next Invoke to the Gallery',
               autoSwitchProgress: 'In progress',
             },
           },
@@ -98,6 +100,7 @@ const state = vi.hoisted(() => ({
   actionItem: null as null | Record<string, unknown>,
   cancelCompare: null as null | (() => void),
   density: 'full' as 'compact' | 'full' | 'minimal' | null,
+  held: false,
   viewerAutoSwitch: 'progress' as 'latest' | 'off' | 'progress',
   zoom: null as null | {
     fitPercent: number | null;
@@ -260,6 +263,7 @@ beforeEach(() => {
   });
   itemActions.recallImageData.mockClear();
   itemActions.sendToCanvas.mockClear();
+  state.held = false;
   state.viewerAutoSwitch = 'progress';
   state.zoom = null;
   patchValues.mockClear();
@@ -287,10 +291,21 @@ describe('preview header Auto-switch', () => {
     expect(updateProjectPreferences).toHaveBeenCalledExactlyOnceWith({ viewerAutoSwitch: 'latest' });
     expect(showAll).toHaveBeenCalledOnce();
   });
+
+  it.each([
+    { comparing: false, label: 'Auto-switch: In progress, paused until the next Invoke to the Gallery' },
+    { comparing: true, label: 'Auto-switch: In progress, paused while Compare waits for a second image' },
+  ])('says what resumes a held Preview, with a comparison waiting: $comparing', async ({ comparing, label }) => {
+    state.held = true;
+    state.cancelCompare = comparing ? vi.fn() : null;
+    await render();
+
+    expect(button(label)).toBeTruthy();
+  });
 });
 
 vi.mock('./livePreviewFollow', () => ({
-  useLivePreviewFollow: () => ({ sessions: [], pinnedSessionId: null, pin: vi.fn(), showAll }),
+  useLivePreviewFollow: () => ({ held: state.held, sessions: [], pinnedSessionId: null, pin: vi.fn(), showAll }),
 }));
 
 describe('preview zoom menu', () => {

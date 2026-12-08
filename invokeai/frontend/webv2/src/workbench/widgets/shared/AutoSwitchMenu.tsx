@@ -5,7 +5,14 @@ import { Icon, Menu, Portal, Text } from '@chakra-ui/react';
 import { Button } from '@platform/ui/Button';
 import { MenuContent } from '@platform/ui/Menu';
 import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
-import { ActivityIcon, CheckIcon, GalleryHorizontalEndIcon, LocateOffIcon, type LucideIcon } from 'lucide-react';
+import {
+  ActivityIcon,
+  CheckIcon,
+  CirclePauseIcon,
+  GalleryHorizontalEndIcon,
+  LocateOffIcon,
+  type LucideIcon,
+} from 'lucide-react';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -36,8 +43,17 @@ const TRIGGER_CHROME = {
   toolbar: { button: { size: 'md' } },
 } as const;
 
+/** A paused trigger names what resumes it: the next Invoke to where this view shows results, or a comparison ending. */
+const PAUSED_LABEL_KEYS = {
+  canvas: 'widgets.canvas.staging.autoSwitchPausedCanvas',
+  compare: 'widgets.canvas.staging.autoSwitchPausedCompare',
+  gallery: 'widgets.canvas.staging.autoSwitchPausedGallery',
+} as const;
+
 interface AutoSwitchMenuProps {
   value: AutoSwitchMode;
+  /** While a pick holds following: what resumes it besides choosing a mode. */
+  pausedUntil: keyof typeof PAUSED_LABEL_KEYS | null;
   onChange: (mode: AutoSwitchMode) => void;
   positioning: { placement: 'bottom-end' | 'top-end' };
   /** `full` shows the current mode beside the icon; `compact` is the icon alone, named by its tooltip. */
@@ -53,6 +69,7 @@ interface AutoSwitchMenuProps {
 export const AutoSwitchMenu = ({
   chrome = 'toolbar',
   density,
+  pausedUntil,
   positioning,
   triggerCss,
   value,
@@ -62,9 +79,12 @@ export const AutoSwitchMenu = ({
   const { t } = useTranslation();
   const ids = useTooltipTriggerIds();
   const title = t('widgets.canvas.staging.autoSwitch');
+  const modeLabel = t(MODE_LABEL_KEYS[value]);
   // Names the current mode on the trigger and its tooltip, so a compact, icon-only trigger still says it.
-  const currentLabel = t('widgets.canvas.staging.autoSwitchCurrent', { mode: t(MODE_LABEL_KEYS[value]) });
-  const ModeIcon = MODE_ICONS[value];
+  const currentLabel = pausedUntil
+    ? t(PAUSED_LABEL_KEYS[pausedUntil], { mode: modeLabel })
+    : t('widgets.canvas.staging.autoSwitchCurrent', { mode: modeLabel });
+  const TriggerIcon = pausedUntil ? CirclePauseIcon : MODE_ICONS[value];
   const handleValueChange = useCallback(
     ({ value }: { value: string }) => {
       const mode = AUTO_SWITCH_MODES.find((candidate) => candidate === value);
@@ -88,10 +108,10 @@ export const AutoSwitchMenu = ({
             variant="ghost"
             {...TRIGGER_CHROME[chrome].button}
           >
-            <ModeIcon aria-hidden />
+            <TriggerIcon aria-hidden />
             {density === 'full' ? (
               <Text css={valueCss} fontSize="md">
-                {t(MODE_LABEL_KEYS[value])}
+                {pausedUntil ? t('widgets.canvas.staging.autoSwitchPausedValue', { mode: modeLabel }) : modeLabel}
               </Text>
             ) : null}
           </Button>

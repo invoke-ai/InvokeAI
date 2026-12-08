@@ -84,6 +84,7 @@ interface StagingBarProps {
   antialiasProgressImages: boolean;
   areThumbnailsVisible: boolean;
   autoSwitchMode: AutoSwitchMode;
+  autoSwitchPaused: boolean;
   canAccept: boolean;
   hasMultipleSlots: boolean;
   isGenerating: boolean;
@@ -113,6 +114,7 @@ export const StagingBar = ({
   antialiasProgressImages,
   areThumbnailsVisible,
   autoSwitchMode,
+  autoSwitchPaused,
   canAccept,
   hasMultipleSlots,
   isGenerating,
@@ -428,6 +430,7 @@ export const StagingBar = ({
 
             <AutoSwitchMenu
               density="full"
+              pausedUntil={autoSwitchPaused ? 'canvas' : null}
               positioning={MENU_POSITIONING}
               triggerCss={NARROW_ICON_BUTTON_CSS}
               value={autoSwitchMode}

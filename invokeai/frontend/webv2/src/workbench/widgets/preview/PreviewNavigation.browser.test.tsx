@@ -184,6 +184,7 @@ const mocks = vi.hoisted(() => {
     },
     recentImages,
     framedProgressTargets: undefined as { queueItemId: string; itemIndex: number }[] | undefined,
+    previewHeld: false,
     runningProgressTargets: undefined as { queueItemId: string; itemIndex: number }[] | undefined,
     slotProgressImage: undefined as unknown,
     slotProgress: new Map<string, { message: string; percentage: number | null }>(),
@@ -233,7 +234,10 @@ vi.mock('@workbench/WorkbenchContext', () => ({
   useWorkbenchQueries: () => ({ getSnapshot: () => ({ activeProject: mocks.project }) }),
   useWorkbenchSubscription: () => () => () => {},
   useWorkbenchSelector: (selector: (snapshot: unknown) => unknown) =>
-    selector({ backendConnection: { status: 'connected' } }),
+    selector({
+      activeAutoSwitchHolds: { canvas: false, gallery: mocks.previewHeld },
+      backendConnection: { status: 'connected' },
+    }),
 }));
 
 const mockProgressTargets = () => {
@@ -892,6 +896,7 @@ beforeEach(() => {
   mocks.useActiveProgressTarget.mockReturnValue(null);
   mocks.useProgressImage.mockReturnValue(null);
   mocks.framedProgressTargets = undefined;
+  mocks.previewHeld = false;
   mocks.runningProgressTargets = undefined;
   mocks.slotProgressImage = undefined;
   mocks.slotProgress.clear();
@@ -1539,6 +1544,35 @@ describe('preview keyboard navigation boundary', () => {
     await rerender();
     expect(followControls.pinnedSessionId).toBe('queue-item-live:1');
     expect(mocks.commands.gallery.selectItem).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows no live frames while a picked result holds Auto-switch, and follows them once released', async () => {
+    const slot = { itemIndex: 1, queueItemId: 'queue-item-live' };
+    const liveFrames = () =>
+      [...host!.querySelectorAll<HTMLImageElement>('img:not([data-preview-filmstrip] img)')].filter((image) =>
+        image.getAttribute('src')?.startsWith('data:image/png')
+      );
+    mocks.project.queue.items = [queueItem];
+    mocks.project.settings.viewerAutoSwitch = 'progress';
+    mocks.useActiveProgressTarget.mockReturnValue(slot);
+    mocks.framedProgressTargets = [slot];
+    mocks.useProgressImage.mockReturnValue({
+      dataUrl: 'data:image/png;base64,live',
+      height: 64,
+      target: slot,
+      width: 64,
+    });
+    setGalleryValues({ selectedImage: legacyImage('oldest', '2026-07-20T00:00:00.000Z'), selectedImageName: 'oldest' });
+    mocks.previewHeld = true;
+
+    await render();
+    expect(followControls.followsLive).toBe(false);
+    expect(liveFrames()).toEqual([]);
+
+    mocks.previewHeld = false;
+    await rerender();
+    expect(followControls.followsLive).toBe(true);
+    expect(liveFrames()).toHaveLength(1);
   });
 
   it("holds the finished slot's last frame while its result routes, then shows the result until the next first frame", async () => {

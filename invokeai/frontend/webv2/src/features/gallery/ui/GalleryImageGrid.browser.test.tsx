@@ -487,6 +487,7 @@ const createAdapter = (
       ? // Every live session in these fixtures is running and has shown a frame of its own.
         (getAutoSwitchFollowedLive(
           'progress',
+          false,
           progressSessions.map((session) => ({
             hasOwnFrame: true,
             id: session.id,

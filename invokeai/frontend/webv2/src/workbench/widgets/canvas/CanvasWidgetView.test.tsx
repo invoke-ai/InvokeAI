@@ -23,6 +23,8 @@ vi.mock('@workbench/WorkbenchContext', () => ({
       Object.values(harness.project!.widgetInstances).find((instance) => instance.typeId === widgetId)?.state.values ??
         {}
     ),
+  useWorkbenchSelector: (selector: (snapshot: unknown) => unknown) =>
+    selector({ activeAutoSwitchHolds: { canvas: false, gallery: false } }),
   useWorkbenchSubscription: () => () => () => {},
   useOptionalWorkbenchCommands: () => null,
   useWorkbenchCommands: () => ({
