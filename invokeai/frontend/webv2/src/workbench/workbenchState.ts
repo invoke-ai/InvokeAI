@@ -97,6 +97,7 @@ import {
   getGalleryItemView,
   getGalleryView,
   settleGalleryValues,
+  withoutGalleryItemsLeavingView,
 } from '@features/gallery/contracts';
 import { areJsonValuesStructurallyEqual } from '@platform/core/json';
 import { describeError } from '@platform/logging/normalize';
@@ -3475,7 +3476,7 @@ const patchGalleryItemsAcrossProjects = (
           }
         : values.selectedImageQuery;
 
-    return didChange
+    const patchedValues = didChange
       ? {
           ...values,
           compareImage,
@@ -3484,6 +3485,14 @@ const patchGalleryItemsAcrossProjects = (
           ...(selectedImageMoved ? { selectedImagePage: 0, selectedImageQuery } : {}),
         }
       : values;
+    const withoutMoved =
+      changes.boardId === undefined
+        ? patchedValues
+        : withoutGalleryItemsLeavingView(patchedValues, itemKeys, { boardId: changes.boardId, kind: 'move' });
+
+    return changes.starred === undefined
+      ? withoutMoved
+      : withoutGalleryItemsLeavingView(withoutMoved, itemKeys, { kind: 'star', starred: changes.starred });
   });
 };
 
@@ -3545,7 +3554,7 @@ const removeGalleryItemsFromAllProjects = (
       const compareImage = values.compareImage;
       const selectedImageName = typeof values.selectedImageName === 'string' ? values.selectedImageName : null;
       const recentImages = getGalleryImages(values);
-      const selectedItemKeys = getPersistedSelectedGalleryItemKeys(values);
+      const withoutSelected = withoutGalleryItemsLeavingView(values, removedItemKeys, { kind: 'delete' });
       const selectedItem = getGalleryItemFromPersistedValue(values, selectedImage);
       const compareItem = getGalleryItemFromPersistedValue(values, compareImage);
       const selectedImageKey = selectedItem ? toGalleryItemKey(selectedItem) : null;
@@ -3554,7 +3563,6 @@ const removeGalleryItemsFromAllProjects = (
       const nextRecentImages = recentImages.filter(
         (image) => !removedItemKeys.has(toGalleryItemKey({ kind: 'image', name: image.imageName }))
       );
-      const nextSelectedItemKeys = selectedItemKeys.filter((key) => !removedItemKeys.has(key));
       const nextSelectedImage = selectedImageKey && removedItemKeys.has(selectedImageKey) ? null : selectedImage;
       const nextSelectedImageName = selectedNameKey && removedItemKeys.has(selectedNameKey) ? null : selectedImageName;
       const nextCompareImage =
@@ -3565,7 +3573,7 @@ const removeGalleryItemsFromAllProjects = (
 
       if (
         nextRecentImages.length === recentImages.length &&
-        nextSelectedItemKeys.length === selectedItemKeys.length &&
+        withoutSelected === values &&
         nextSelectedImage === selectedImage &&
         nextCompareImage === compareImage &&
         nextSelectedImageName === selectedImageName
@@ -3574,12 +3582,11 @@ const removeGalleryItemsFromAllProjects = (
       }
 
       return {
-        ...values,
+        ...withoutSelected,
         compareImage: nextCompareImage,
         recentImages: nextRecentImages,
         selectedImage: nextSelectedImage,
         selectedImageName: nextSelectedImageName,
-        selectedImageNames: nextSelectedItemKeys,
       };
     });
     const withoutUpscaleInput = updateProjectWidgetValues(withoutGalleryItems, 'upscale', (rawValues) => {

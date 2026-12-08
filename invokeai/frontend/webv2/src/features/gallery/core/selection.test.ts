@@ -306,4 +306,30 @@ describe('getGalleryNavigationStep', () => {
       unloaded
     );
   });
+
+  it('keeps the place of an entry that left its section, stepping first onto the entry beside it', () => {
+    const listing = ['r0', 'r1', 'r2', 'r3'].map((name) => entry(name));
+    const order = [[entry('s0', true)], listing];
+    const resolve = (current: typeof order, key: string) =>
+      selection.resolveGalleryNavigationPlace(current, { key, order });
+    const without = (name: string) => listing.filter((candidate) => candidate.item.name !== name);
+
+    expect(resolve(order, 'image:r1')).toEqual({ key: 'image:r1' });
+    // Moved to another board, or starred into the strip: r2 took its place.
+    expect(resolve([[entry('s0', true)], without('r1')], 'image:r1')).toEqual({ key: 'image:r2', vacated: 'before' });
+    expect(resolve([[entry('s0', true), entry('r1', true)], without('r1')], 'image:r1')).toEqual({
+      key: 'image:r2',
+      vacated: 'before',
+    });
+    expect(resolve([[entry('s0', true)], without('r3')], 'image:r3')).toEqual({ key: 'image:r2', vacated: 'after' });
+    expect(resolve([[entry('s0', true)], []], 'image:r0')).toBeNull();
+
+    const vacatedStep = (key: string, vacated: selection.GalleryNavigationVacancy, direction: 'left' | 'right') =>
+      selection.getGalleryNavigationStep([listing], [key], direction, 3, { vacated });
+
+    expect(vacatedStep('image:r2', 'before', 'right')).toMatchObject({ item: { name: 'r2' } });
+    expect(vacatedStep('image:r2', 'before', 'left')).toMatchObject({ item: { name: 'r1' } });
+    expect(vacatedStep('image:r2', 'after', 'left')).toMatchObject({ item: { name: 'r2' } });
+    expect(vacatedStep('image:r2', 'after', 'right')).toMatchObject({ item: { name: 'r3' } });
+  });
 });

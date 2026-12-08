@@ -206,7 +206,7 @@ void i18n.use(initReactI18next).init({
               navigationLeft: 'Left',
               navigationRight: 'Right',
               navigationUp: 'Up',
-              selectAllOnPage: 'Select all',
+              selectAll: 'Select all',
               toggleStarImage: 'Toggle star',
               toggleStarredOnly: 'Toggle starred filter',
             },
@@ -372,6 +372,7 @@ const imageActionMocks = {
   setItemsStarred: vi.fn(),
   setImagesStarred: vi.fn(),
 };
+const selectAll = { pending: false, run: vi.fn(), syncCommitted: vi.fn() };
 const noop = vi.fn();
 const registeredCommands = new Map<string, () => unknown>();
 const runtime = {
@@ -571,6 +572,7 @@ const Harness = ({
     region: 'right',
     pinRevealIndex,
     runtime,
+    selectAll,
     setVisibleRange,
     sparseListing: currentSparseListing,
     starredStrip: currentStrip,
@@ -655,6 +657,7 @@ const QueryBackedGalleryHarness = ({
     projectName: 'Project',
     region: 'right',
     runtime,
+    selectAll,
     setVisibleRange: sparseData.setVisibleRange,
     sparseListing: sparseData.sparseListing,
     starredStrip: currentStrip,
@@ -763,6 +766,7 @@ beforeEach(() => {
   requestReveal('image:__drained__');
   accountLifecycle.activate('grid-user');
   vi.clearAllMocks();
+  selectAll.pending = false;
   mocks.fetchSparsePage.mockReset();
   mocks.fetchSparseTotal.mockReset();
   mocks.getGalleryItemByRef.mockReset();
@@ -1113,7 +1117,7 @@ describe('GalleryImageGrid mixed item cells', () => {
     );
   });
 
-  it('select-all and common hotkeys target ordered same-name mixed refs independently', async () => {
+  it('common hotkeys target ordered same-name mixed refs independently, and select all runs over the whole view', async () => {
     const items = [createItem('image', 'shared'), createItem('video', 'shared')];
     await renderGallery(
       createGallery({
@@ -1127,13 +1131,8 @@ describe('GalleryImageGrid mixed item cells', () => {
     registeredCommands.get('gallery.deleteSelection')?.();
     registeredCommands.get('gallery.starImage')?.();
 
-    expect(actionMocks.selectItemRange).toHaveBeenCalledWith(
-      [
-        { kind: 'image', name: 'shared' },
-        { kind: 'video', name: 'shared' },
-      ],
-      items[0]
-    );
+    expect(selectAll.run).toHaveBeenCalledOnce();
+    expect(actionMocks.selectItemRange).not.toHaveBeenCalled();
     expect(imageActionMocks.deleteItems).toHaveBeenCalledWith(
       [
         { kind: 'image', name: 'shared' },
@@ -1148,6 +1147,20 @@ describe('GalleryImageGrid mixed item cells', () => {
       ],
       true
     );
+  });
+
+  it('acts on nothing from the keyboard while Select all is replacing the selection', async () => {
+    const items = [createItem('image', 'kept.png'), createItem('image', 'other.png')];
+    selectAll.pending = true;
+    await renderGallery(
+      createGallery({ items, selectedItemKey: 'image:kept.png', selectedItemKeys: ['image:kept.png'] })
+    );
+
+    registeredCommands.get('gallery.deleteSelection')?.();
+    registeredCommands.get('gallery.starImage')?.();
+
+    expect(imageActionMocks.deleteItems).not.toHaveBeenCalled();
+    expect(imageActionMocks.setItemsStarred).not.toHaveBeenCalled();
   });
 });
 
@@ -1517,7 +1530,7 @@ describe('GalleryImageGrid virtualization', () => {
     expect(ascendingSections.at(-1)?.dataset.gallerySection).toBe('recent');
   });
 
-  it('loads and selects the next absolute slot on keyboard navigation, while select-all excludes gaps', async () => {
+  it('loads and selects the next absolute slot on keyboard navigation', async () => {
     const lastInPage = createItem('image', 'page-0-last.png');
     const firstNextPage = createItem('image', 'page-1-first.png');
     currentSparseListing = {
@@ -1558,16 +1571,6 @@ describe('GalleryImageGrid virtualization', () => {
     await renderGallery({ ...currentGallery, items: [lastInPage, firstNextPage] });
     expect(actionMocks.selectItem).toHaveBeenLastCalledWith(firstNextPage, 1);
     expect(document.activeElement).toBe(getButton('Select page-1-first.png for preview'));
-
-    registeredCommands.get('gallery.selectAllOnPage')?.();
-    expect(actionMocks.selectItemRange).toHaveBeenLastCalledWith(
-      [
-        { kind: 'image', name: 'page-0-last.png' },
-        { kind: 'image', name: 'page-1-first.png' },
-      ],
-      lastInPage,
-      0
-    );
   });
 
   it('loads and extends a sparse range across an unloaded page boundary', async () => {
@@ -1691,6 +1694,55 @@ describe('GalleryImageGrid virtualization', () => {
       expect(document.activeElement).toBe(getButton('Select hydrated-cancel-page-0-anchor.png for preview'));
     }
   );
+
+  it('keeps focus on the tile that takes the place of one moved out of a sparse page as the listing compacts', async () => {
+    const items = Array.from({ length: 120 }, (_, index) => createItem('image', `moved-focus-${index}.png`));
+    const settled = { error: null, isLoading: false, retry: vi.fn(() => Promise.resolve()) };
+    const pageStates = new Map([
+      [0, settled],
+      [60, settled],
+    ]);
+    const showListing = (itemSlots: [number, GalleryItem][], total: number) => {
+      currentSparseListing = { itemSlots: new Map(itemSlots), pageStates, recentItems: [], total };
+
+      return renderGallery({ ...currentGallery, items: itemSlots.map(([, item]) => item) });
+    };
+    currentSparseListing = {
+      itemSlots: new Map(items.map((item, index) => [index, item])),
+      pageStates,
+      recentItems: [],
+      total: items.length,
+    };
+    await renderGallery(
+      createGallery({
+        items,
+        selectedItemKey: null,
+        selectedItemKeys: [],
+        settings: { ...DENSE_SETTINGS, paginationMode: 'infinite' },
+      })
+    );
+    await interact(() => getButton('Select moved-focus-11.png for preview').focus());
+
+    await showListing(
+      items.flatMap((item, index) => (index === 11 ? [] : [[index, item] as [number, GalleryItem]])),
+      items.length
+    );
+    expect(document.activeElement).toBe(getButton('Select moved-focus-12.png for preview'));
+
+    const remaining = items.filter((_, index) => index !== 11);
+    await showListing(
+      [
+        ...remaining.slice(0, 59).map((item, index): [number, GalleryItem] => [index, item]),
+        ...items.slice(60).map((item, index): [number, GalleryItem] => [index + 60, item]),
+      ],
+      remaining.length
+    );
+    await interact(() => undefined);
+
+    expect(document.activeElement).toBe(getButton('Select moved-focus-12.png for preview'));
+    await act(() => userEvent.keyboard('{ArrowRight}'));
+    expect(actionMocks.selectItem).toHaveBeenLastCalledWith(items[12], 0);
+  });
 
   it('hands focus to the first tile in view when the focused tile leaves with its page', async () => {
     const items = Array.from({ length: 120 }, (_, index) => createItem('image', `evicted-focus-${index}.png`));

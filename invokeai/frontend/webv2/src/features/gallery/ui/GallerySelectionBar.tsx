@@ -1,12 +1,12 @@
 import type { GalleryBoard } from '@features/gallery/core/types';
 
-import { HStack, Icon, Menu, Portal, Text } from '@chakra-ui/react';
+import { HStack, Icon, Menu, Portal, Spinner, Text } from '@chakra-ui/react';
 import {
   getGalleryBoardDestinationGroups,
   getGalleryBoardLabel,
   getGalleryMoveTargets,
 } from '@features/gallery/core/boardLabels';
-import { parseGalleryItemKey, toGalleryItemKey } from '@features/gallery/core/items';
+import { toGalleryItemKey } from '@features/gallery/core/items';
 import { IconButton } from '@platform/ui/Button';
 import { ScrollableMenuContent } from '@platform/ui/ScrollableMenuContent';
 import { Tooltip } from '@platform/ui/Tooltip';
@@ -18,7 +18,7 @@ import { BoardCover, BoardCoverIcon } from './GalleryBoardCover';
 import { focusVisibleOperable } from './GalleryLoadError';
 import { useMenuTriggerIds } from './galleryMenuIds';
 import { GALLERY_TAB_STOP_SELECTOR } from './GalleryThumbnail';
-import { useGallerySelectionStarred, useGalleryWidget } from './GalleryWidgetContext';
+import { useGalleryActionSelection, useGallerySelectionStarred, useGalleryWidget } from './GalleryWidgetContext';
 
 const MOVE_MENU_POSITIONING = { placement: 'top-end' } as const;
 const GALLERY_TILE_SELECTOR = 'button[data-gallery-item-key]';
@@ -26,11 +26,11 @@ const GALLERY_TILE_SELECTOR = 'button[data-gallery-item-key]';
 export const GallerySelectionBar = () => {
   const { t } = useTranslation();
   const { actions, gallery, itemActions, loadedItems, projectId, projectName, projectNames } = useGalleryWidget();
+  const { isReplacing, itemRefs } = useGalleryActionSelection();
   const moveTriggerIds = useMenuTriggerIds();
   const selectedItemKeys = gallery.selectedItemKeys;
   const selectionCount = selectedItemKeys.length;
 
-  const selectedItemRefs = useMemo(() => selectedItemKeys.map(parseGalleryItemKey), [selectedItemKeys]);
   // The selection is this listing's; a member no page holds is still off screen, which deletion must not skip past.
   const loadedSelection = useMemo(() => {
     const selected = new Set(selectedItemKeys);
@@ -40,7 +40,7 @@ export const GallerySelectionBar = () => {
   const hasUnloadedMembers = loadedSelection.length < selectionCount;
 
   // Star acts on the whole selection: "unstar all" only when every selected item is starred, matching the `.` hotkey.
-  const shouldStar = useGallerySelectionStarred(selectedItemRefs, loadedItems);
+  const shouldStar = useGallerySelectionStarred(itemRefs, loadedItems);
 
   const moveTargets = useMemo(
     () =>
@@ -57,23 +57,23 @@ export const GallerySelectionBar = () => {
   );
 
   const handleToggleStarred = useCallback(
-    () => void itemActions.setItemsStarred(selectedItemRefs, shouldStar),
-    [itemActions, selectedItemRefs, shouldStar]
+    () => void itemActions.setItemsStarred(itemRefs, shouldStar),
+    [itemActions, itemRefs, shouldStar]
   );
 
   const handleDownload = useCallback(
-    () => void itemActions.downloadItems(selectedItemRefs, loadedItems),
-    [itemActions, loadedItems, selectedItemRefs]
+    () => void itemActions.downloadItems(itemRefs, loadedItems),
+    [itemActions, itemRefs, loadedItems]
   );
 
   const handleDelete = useCallback(
-    () => void itemActions.deleteItems(selectedItemRefs, { targetsOffScreen: hasUnloadedMembers }),
-    [hasUnloadedMembers, itemActions, selectedItemRefs]
+    () => void itemActions.deleteItems(itemRefs, { targetsOffScreen: hasUnloadedMembers }),
+    [hasUnloadedMembers, itemActions, itemRefs]
   );
 
   const handleMoveToBoard = useCallback(
-    (boardId: string) => void itemActions.moveItemsToBoard(selectedItemRefs, boardId),
-    [itemActions, selectedItemRefs]
+    (boardId: string) => void itemActions.moveItemsToBoard(itemRefs, boardId),
+    [itemActions, itemRefs]
   );
   const handleRemoveFromBoard = useCallback(() => handleMoveToBoard('none'), [handleMoveToBoard]);
   const primaryItemKey = gallery.primarySelectedItemKey;
@@ -104,12 +104,16 @@ export const GallerySelectionBar = () => {
     [actions, primaryItemKey]
   );
 
-  if (selectionCount === 0) {
+  if (selectionCount === 0 && !isReplacing) {
     return null;
   }
 
-  const starLabel = shouldStar ? t('widgets.gallery.starSelection') : t('widgets.gallery.unstarSelection');
-  const canMove = moveTargets.canRemoveFromBoard || moveGroups.length > 0;
+  const busyReason = isReplacing ? t('widgets.gallery.selectAllBusy') : undefined;
+
+  const starLabel =
+    shouldStar || isReplacing ? t('widgets.gallery.starSelection') : t('widgets.gallery.unstarSelection');
+  // The move menu also opens from the keyboard, which an unavailable reason does not stop: it stays plainly disabled.
+  const canMove = !isReplacing && (moveTargets.canRemoveFromBoard || moveGroups.length > 0);
 
   return (
     <HStack
@@ -135,14 +139,24 @@ export const GallerySelectionBar = () => {
           <Icon as={XIcon} boxSize="3.5" />
         </IconButton>
       </Tooltip>
-      <Text color="fg.muted" fontSize="md" fontVariantNumeric="tabular-nums" me="auto">
-        {t('widgets.gallery.selectionCount', { count: selectionCount })}
-      </Text>
-      <Tooltip content={starLabel}>
-        <IconButton aria-label={starLabel} size="sm" variant="ghost" onClick={handleToggleStarred}>
-          <Icon as={StarIcon} boxSize="3.5" fill={shouldStar ? 'none' : 'currentColor'} />
-        </IconButton>
-      </Tooltip>
+      <HStack color="fg.muted" gap="1.5" me="auto" role="status">
+        {isReplacing ? <Spinner aria-hidden="true" boxSize="3.5" /> : null}
+        <Text fontSize="md" fontVariantNumeric="tabular-nums">
+          {isReplacing
+            ? t('widgets.gallery.selectingAll')
+            : t('widgets.gallery.selectionCount', { count: selectionCount })}
+        </Text>
+      </HStack>
+      <IconButton
+        aria-label={starLabel}
+        size="sm"
+        tooltip={starLabel}
+        unavailableReason={busyReason}
+        variant="ghost"
+        onClick={handleToggleStarred}
+      >
+        <Icon as={StarIcon} boxSize="3.5" fill={shouldStar || isReplacing ? 'none' : 'currentColor'} />
+      </IconButton>
       <Menu.Root ids={moveTriggerIds} positioning={MOVE_MENU_POSITIONING}>
         <Tooltip content={t('widgets.gallery.moveSelectionToBoard')} ids={moveTriggerIds}>
           <Menu.Trigger asChild>
@@ -180,27 +194,27 @@ export const GallerySelectionBar = () => {
           </Menu.Positioner>
         </Portal>
       </Menu.Root>
-      <Tooltip content={t('widgets.gallery.downloadSelection')}>
-        <IconButton
-          aria-label={t('widgets.gallery.downloadSelection')}
-          size="sm"
-          variant="ghost"
-          onClick={handleDownload}
-        >
-          <Icon as={DownloadIcon} boxSize="3.5" />
-        </IconButton>
-      </Tooltip>
-      <Tooltip content={t('widgets.gallery.deleteSelection')}>
-        <IconButton
-          aria-label={t('widgets.gallery.deleteSelection')}
-          colorPalette="red"
-          size="sm"
-          variant="ghost"
-          onClick={handleDelete}
-        >
-          <Icon as={Trash2Icon} boxSize="3.5" />
-        </IconButton>
-      </Tooltip>
+      <IconButton
+        aria-label={t('widgets.gallery.downloadSelection')}
+        size="sm"
+        tooltip={t('widgets.gallery.downloadSelection')}
+        unavailableReason={busyReason}
+        variant="ghost"
+        onClick={handleDownload}
+      >
+        <Icon as={DownloadIcon} boxSize="3.5" />
+      </IconButton>
+      <IconButton
+        aria-label={t('widgets.gallery.deleteSelection')}
+        colorPalette="red"
+        size="sm"
+        tooltip={t('widgets.gallery.deleteSelection')}
+        unavailableReason={busyReason}
+        variant="ghost"
+        onClick={handleDelete}
+      >
+        <Icon as={Trash2Icon} boxSize="3.5" />
+      </IconButton>
     </HStack>
   );
 };

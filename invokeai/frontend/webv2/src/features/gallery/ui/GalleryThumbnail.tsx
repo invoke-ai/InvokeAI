@@ -103,8 +103,8 @@ const GalleryThumbnail = ({
   item: GalleryItem;
   onClick: (item: GalleryItem, event: MouseEvent) => void;
   onContextMenu: (item: GalleryItem, x: number, y: number) => void;
-  /** Runs once the grid has committed what replaced the tile. */
-  onFocusLost: (itemKey: GalleryItemKey) => void;
+  /** Runs once the grid has committed what replaced the tile; a reused slot-keyed `tile` may still hold focus. */
+  onFocusLost: (itemKey: GalleryItemKey, tile: HTMLElement) => void;
   onOpen: (item: GalleryItem) => void;
   /** Null leaves the browser's middle-click behaviour alone. */
   onOpenInNewTab: ((item: GalleryItem) => void) | null;
@@ -167,7 +167,7 @@ const GalleryThumbnail = ({
 
       return () => {
         if (node.contains(document.activeElement)) {
-          queueMicrotask(() => onFocusLost(itemKey));
+          queueMicrotask(() => onFocusLost(itemKey, node));
         }
         tileRef.current = null;
         setNodeRef(null);

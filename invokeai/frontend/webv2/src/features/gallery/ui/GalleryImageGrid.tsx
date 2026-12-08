@@ -4,9 +4,13 @@ import { toGalleryItemKey, type GalleryItem, type GalleryItemKey } from '@featur
 import {
   getGalleryRevealRequest,
   getGallerySessionNavigationKey,
+  getGalleryNavigationCursor,
   getSelectedGalleryItemFromValues,
+  resolveGalleryNavigationPlace,
   subscribeGalleryRevealRequests,
+  type GalleryNavigationCursor,
   type GalleryNavigationEntry,
+  type GalleryNavigationPlace,
   type GalleryRevealRequest,
 } from '@features/gallery/core/selection';
 import { gallerySemanticReferenceKey } from '@features/gallery/core/semanticImageQuery';
@@ -358,13 +362,33 @@ const TILE_BUTTON_SELECTOR = '[role="listitem"] button[aria-pressed]';
 const NO_ITEMS: GalleryItem[] = [];
 const GRID_OVERSCAN_ROWS = 4;
 
-interface FocusedTile {
+/** Where the cursor stood in a listing; an item that leaves that place hands it to the item that takes it. */
+interface CursorPlace extends GalleryNavigationPlace {
   filter: GalleryItemsFilter;
-  index: number;
-  key: GalleryItemKey;
   /** The sparse slot whose next occupant inherits the Tab stop. */
   slot?: number;
 }
+
+interface FocusedTile extends CursorPlace {
+  index: number;
+  key: GalleryItemKey;
+}
+
+const getVacatedCursor = (
+  sections: readonly (readonly GalleryNavigationEntry[])[],
+  place: CursorPlace | null,
+  filter: GalleryItemsFilter,
+  isSlotLoaded: (slot: number) => boolean
+): GalleryNavigationCursor | null => {
+  // A tile whose page left the subscribed range was unloaded, not taken out: no tile took its place.
+  if (place?.filter !== filter || (place.slot !== undefined && !isSlotLoaded(place.slot))) {
+    return null;
+  }
+
+  const cursor = resolveGalleryNavigationPlace(sections, place);
+
+  return cursor?.vacated ? cursor : null;
+};
 
 const extractRangeKeeping = (range: VirtualRange, keptRow: number): number[] => {
   const indexes = defaultRangeExtractor(range);
@@ -504,7 +528,7 @@ export const GalleryImageGrid = ({
     selectedItemKeys,
     selectItemRange,
     shouldStarSelection,
-    syncRangeInteractionContext,
+    syncCommittedSelection,
     toggleItem,
   } = useGalleryGridSelection({ getItemReturnFocus, getSelectionPage });
 
@@ -645,20 +669,55 @@ export const GalleryImageGrid = ({
 
     return items.map(toGalleryItemKey);
   }, [gallery.items, shownStripItems, sparseRecentAtTop, sparseRecentItems, sparseSlotEntries, usesSparseListing]);
+  const findSparseSlot = useCallback(
+    (key: string): number | undefined => sparseSlotEntries.find(([, item]) => toGalleryItemKey(item) === key)?.[0],
+    [sparseSlotEntries]
+  );
+  // Paginated sparse listings replace their one page whole, so only infinite ones unload a page from under a tile.
+  const isSlotLoaded = useCallback(
+    (slot: number) =>
+      !sparseListing ||
+      isSparsePaginated ||
+      sparseListing.pageStates.has(Math.floor(slot / GALLERY_PAGE_SIZE) * GALLERY_PAGE_SIZE),
+    [isSparsePaginated, sparseListing]
+  );
   const [focusedTile, setFocusedTile] = useState<FocusedTile | null>(null);
+  // Recorded as the visible selection changes, which Preview and reveals do without the grid's focus.
+  const [selectionPlace, setSelectionPlace] = useState<CursorPlace | null>(null);
+
+  if (
+    gallery.selectedItemKey !== null &&
+    (selectionPlace?.key !== gallery.selectedItemKey || selectionPlace.filter !== filter)
+  ) {
+    setSelectionPlace({
+      filter,
+      key: gallery.selectedItemKey,
+      order: navigationSections,
+      slot: findSparseSlot(gallery.selectedItemKey),
+    });
+  }
+
   const selectedTileIndex = gallery.selectedItemKey === null ? -1 : tileKeys.indexOf(gallery.selectedItemKey);
   const focusedTileIndex = focusedTile === null ? -1 : tileKeys.indexOf(focusedTile.key);
   const focusedSlotItem = focusedTile?.slot === undefined ? undefined : sparseListing?.itemSlots.get(focusedTile.slot);
+  const focusVacancy = useMemo(
+    () => getVacatedCursor(navigationSections, focusedTile, filter, isSlotLoaded),
+    [filter, focusedTile, isSlotLoaded, navigationSections]
+  );
+  // The focused tile left its place: the Tab stop is the tile that took it.
+  const vacatedTabStopIndex = focusVacancy ? tileKeys.indexOf(focusVacancy.key as GalleryItemKey) : -1;
   const tabStopIndex =
-    focusedTileIndex >= 0
-      ? focusedTileIndex
-      : selectedTileIndex >= 0
-        ? selectedTileIndex
-        : focusedTile?.filter === filter
-          ? focusedTile.slot === undefined
-            ? Math.max(0, Math.min(focusedTile.index, tileKeys.length - 1))
-            : Math.max(0, focusedSlotItem ? tileKeys.indexOf(toGalleryItemKey(focusedSlotItem)) : 0)
-          : 0;
+    vacatedTabStopIndex >= 0
+      ? vacatedTabStopIndex
+      : focusedTileIndex >= 0
+        ? focusedTileIndex
+        : selectedTileIndex >= 0
+          ? selectedTileIndex
+          : focusedTile?.filter === filter
+            ? focusedTile.slot === undefined
+              ? Math.max(0, Math.min(focusedTile.index, tileKeys.length - 1))
+              : Math.max(0, focusedSlotItem ? tileKeys.indexOf(toGalleryItemKey(focusedSlotItem)) : 0)
+            : 0;
   const tabStopKey = tileKeys[tabStopIndex] ?? null;
   const tabStopItemKey = tabStopKey;
   const tabStopStripIndex =
@@ -1040,37 +1099,50 @@ export const GalleryImageGrid = ({
     }
   };
 
+  // Focus the grid hands to the tile that took a departed tile's place keeps that place as the cursor.
+  const isRestoringVacatedFocusRef = useRef(false);
   const handleGridFocus = useCallback(
     (event: FocusEvent<HTMLElement>) => {
       const key = getTileItemKey(event.target as HTMLElement);
 
-      if (key) {
+      if (key && !isRestoringVacatedFocusRef.current) {
         const index = tileKeys.indexOf(key as GalleryItemKey);
-        const slot = sparseSlotEntries.find(([, item]) => toGalleryItemKey(item) === key)?.[0];
+        const slot = findSparseSlot(key);
 
         setFocusedTile((current) =>
           current?.key === key && current.index === index && current.slot === slot && current.filter === filter
             ? current
-            : { filter, index, key: key as GalleryItemKey, slot }
+            : { filter, index, key: key as GalleryItemKey, order: navigationSections, slot }
         );
       }
     },
-    [filter, sparseSlotEntries, tileKeys]
+    [filter, findSparseSlot, navigationSections, tileKeys]
   );
 
-  // A tile that leaves the document holding focus takes it along: the same item takes it back where it now shows,
-  // else the Tab stop, first tile in view or the grid. A user who already went elsewhere keeps their focus.
-  const restoreTileFocus = useCallback((itemKey: GalleryItemKey) => {
+  // A tile that leaves the document, or stops showing its item, while holding focus takes focus along: to the tile that
+  // took its place when it left its section, else the same item where it now shows, else the Tab stop, first tile in
+  // view or the grid. A user who already went elsewhere keeps their focus.
+  const restoreTileFocus = useCallback((itemKey: GalleryItemKey, tile: HTMLElement) => {
     const viewport = viewportRef.current;
     const active = document.activeElement;
+    // A sparse cell is keyed by slot: when its slot now shows another item, DOM focus stays on that item's tile.
+    const isHeldByReusedTile = active !== null && tile.contains(active);
 
-    if (!viewport || (active !== null && active !== document.body)) {
+    if (!viewport || (active !== null && active !== document.body && !isHeldByReusedTile)) {
       return;
     }
 
+    const vacatedKey = viewport.dataset.galleryVacatedTabStop;
+    const vacatedStop = vacatedKey
+      ? viewport.querySelector<HTMLElement>(`button[data-gallery-item-key="${CSS.escape(vacatedKey)}"]`)
+      : null;
     const sameItem = viewport.querySelector<HTMLElement>(`[data-gallery-item-key="${CSS.escape(itemKey)}"]`);
 
-    if (sameItem) {
+    if (vacatedStop) {
+      isRestoringVacatedFocusRef.current = true;
+      vacatedStop.focus({ preventScroll: true });
+      isRestoringVacatedFocusRef.current = false;
+    } else if (sameItem) {
       sameItem.focus({ preventScroll: true });
     } else if (
       !focusVisibleOperable(viewport, { selector: GALLERY_TAB_STOP_SELECTOR }) &&
@@ -1092,12 +1164,43 @@ export const GalleryImageGrid = ({
 
     return sessionId ? getGallerySessionNavigationKey(sessionId) : getTileItemKey(active);
   };
-  // A followed session the grid does not show gives way to the selection.
-  const getCursorCandidates = () => [
-    getFocusedTileKey(),
-    followedProgressSessionId === null ? null : getGallerySessionNavigationKey(followedProgressSessionId),
-    hiddenStripSelection ? toGalleryItemKey(hiddenStripSelection) : gallery.selectedItemKey,
-  ];
+  // By priority: the focused tile, the followed session, the selection; the first shown wins. A followed session the
+  // grid does not show gives way to the selection. A focused tile or selection that left its place leaves the cursor
+  // there, until the tile that took the place is selected.
+  const getCursor = (mode: GalleryNavigationMode): GalleryNavigationCursor | null => {
+    const focusedKey = getFocusedTileKey();
+    const focusStandIn =
+      focusedKey === null || mode === 'focus'
+        ? null
+        : getVacatedCursor(navigationSections, focusedTile, filter, isSlotLoaded);
+
+    if (focusStandIn?.key === focusedKey && focusedKey !== gallery.selectedItemKey) {
+      return focusStandIn;
+    }
+
+    const followedKey =
+      followedProgressSessionId === null ? null : getGallerySessionNavigationKey(followedProgressSessionId);
+    const leadingKey = getGalleryNavigationCursor(navigationSections, [focusedKey, followedKey]);
+
+    if (leadingKey !== null) {
+      return { key: leadingKey };
+    }
+
+    const selectionVacancy =
+      gallery.primarySelectedItemKey === null || gallery.primarySelectedItemKey === selectionPlace?.key
+        ? getVacatedCursor(navigationSections, selectionPlace, filter, isSlotLoaded)
+        : null;
+
+    if (selectionVacancy && selectionVacancy.key !== gallery.selectedItemKey) {
+      return selectionVacancy;
+    }
+
+    const selectionKey = getGalleryNavigationCursor(navigationSections, [
+      hiddenStripSelection ? toGalleryItemKey(hiddenStripSelection) : gallery.selectedItemKey,
+    ]);
+
+    return selectionKey === null ? null : { key: selectionKey };
+  };
   const getFirstVisibleTileKey = (): string | null => {
     const viewport = viewportRef.current;
 
@@ -1145,7 +1248,13 @@ export const GalleryImageGrid = ({
       if (entry.kind === 'item') {
         const key = toGalleryItemKey(entry.item);
 
-        setFocusedTile({ filter, index: tileKeys.indexOf(key), key });
+        setFocusedTile({
+          filter,
+          index: tileKeys.indexOf(key),
+          key,
+          order: navigationSections,
+          slot: findSparseSlot(key),
+        });
       }
     });
     scrollToEntry(entry);
@@ -1167,7 +1276,7 @@ export const GalleryImageGrid = ({
   useGalleryGridHotkeys({
     actionSelectionRefs,
     columnCount,
-    getCursorCandidates,
+    getCursor,
     getDialogReturnFocus,
     getFirstVisibleTileKey,
     getFocusedItem,
@@ -1236,7 +1345,13 @@ export const GalleryImageGrid = ({
           itemKey,
           originFocusKey: pending.originFocusKey,
         };
-        setFocusedTile({ filter, index: tileKeys.indexOf(itemKey), key: itemKey });
+        setFocusedTile({
+          filter,
+          index: tileKeys.indexOf(itemKey),
+          key: itemKey,
+          order: navigationSections,
+          slot: findSparseSlot(itemKey),
+        });
       }
     }
   });
@@ -1756,7 +1871,7 @@ export const GalleryImageGrid = ({
         </Stack>
       ) : null}
       <Box
-        ref={syncRangeInteractionContext}
+        ref={syncCommittedSelection}
         flex="1"
         h="full"
         maxW="full"
@@ -1785,6 +1900,8 @@ export const GalleryImageGrid = ({
             ref={viewportRef}
             aria-label={t('widgets.gallery.contentAriaLabel')}
             data-dnd-auto-scroll="false"
+            // Read by `restoreTileFocus`, which runs after the commit that removed the focused tile.
+            data-gallery-vacated-tab-stop={vacatedTabStopIndex >= 0 ? (tabStopKey ?? undefined) : undefined}
             focusVisibleRing="inside"
             h="full"
             outline="none"

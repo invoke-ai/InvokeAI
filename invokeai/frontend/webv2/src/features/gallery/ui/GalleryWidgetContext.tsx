@@ -6,7 +6,7 @@ import type { GalleryGeneralAccess, GalleryView } from '@features/gallery/core/t
 import type { GalleryItemsFilter } from '@features/gallery/data/queries';
 import type { GalleryItemStarPatchEvent } from '@features/gallery/data/queryCache';
 
-import { toGalleryItemKey } from '@features/gallery/core/items';
+import { parseGalleryItemKey, toGalleryItemKey } from '@features/gallery/core/items';
 import { subscribeGalleryItemStarPatches } from '@features/gallery/data/queryCache';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { useQueryClient } from '@tanstack/react-query';
@@ -15,6 +15,7 @@ import { createContext, use, useEffect, useMemo, useSyncExternalStore } from 're
 import type { GalleryReadState, GalleryStateView } from './galleryStateView';
 import type { GalleryItemActions, GalleryWidgetProps, GalleryWidgetRuntime } from './GalleryUiContext';
 import type { GalleryListingState, GallerySparseListing } from './useGalleryData';
+import type { GallerySelectAll } from './useGallerySelectAll';
 
 /** Shared ImageActions owns cross-widget item operations. */
 export interface GalleryActions {
@@ -90,6 +91,7 @@ export interface GalleryWidgetContextValue {
   /** Used only to scope cached viewport measurements. */
   region: GalleryWidgetProps['region'];
   runtime: GalleryWidgetRuntime;
+  selectAll: GallerySelectAll;
 }
 
 interface SelectionStarSnapshot {
@@ -219,4 +221,34 @@ export const useGalleryWidget = (): GalleryWidgetContextValue => {
   }
 
   return value;
+};
+
+const NO_ITEM_REFS: GalleryItemRef[] = [];
+
+/**
+ * What every selection action acts on (bar, hotkeys, item menu, drag): the selection, else the primary item while a
+ * loaded page lists it. Nothing while Select all is replacing the selection, so no action reaches the one the user just
+ * asked to leave.
+ */
+export const useGalleryActionSelection = (): { isReplacing: boolean; itemRefs: GalleryItemRef[] } => {
+  const { gallery, loadedItems, selectAll } = useGalleryWidget();
+  const isReplacing = selectAll.pending;
+  const selectedItemRefs = useMemo(() => gallery.selectedItemKeys.map(parseGalleryItemKey), [gallery.selectedItemKeys]);
+  const itemRefs = useMemo(() => {
+    const primaryKey = gallery.selectedItemKey;
+
+    if (isReplacing) {
+      return NO_ITEM_REFS;
+    }
+
+    if (selectedItemRefs.length > 0) {
+      return selectedItemRefs;
+    }
+
+    return primaryKey && loadedItems.some((item) => toGalleryItemKey(item) === primaryKey)
+      ? [parseGalleryItemKey(primaryKey)]
+      : NO_ITEM_REFS;
+  }, [gallery.selectedItemKey, isReplacing, loadedItems, selectedItemRefs]);
+
+  return { isReplacing, itemRefs };
 };

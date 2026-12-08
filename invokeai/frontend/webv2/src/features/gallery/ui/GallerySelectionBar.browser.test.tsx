@@ -40,6 +40,7 @@ vi.mock('react-i18next', () => ({
 }));
 
 const actions = { clearSelection: vi.fn<(...args: unknown[]) => void>() };
+const selectAll = { pending: false, run: vi.fn(), syncCommitted: vi.fn() };
 const itemActions = {
   deleteItems: vi.fn(async () => {}),
   downloadItem: vi.fn(async () => {}),
@@ -120,6 +121,7 @@ const renderBar = async (
     projectId: 'p1',
     projectName: 'Mahogany House',
     projectNames: new Map([['p2', 'Harbor Tower']]),
+    selectAll,
     starredStrip: strip,
   } as unknown as GalleryWidgetContextValue;
 
@@ -161,6 +163,7 @@ beforeEach(() => {
   queryClient = new QueryClient();
   Object.values(itemActions).forEach((mock) => mock.mockClear());
   actions.clearSelection.mockReset();
+  selectAll.pending = false;
 });
 
 afterEach(async () => {
@@ -181,6 +184,21 @@ describe('GallerySelectionBar', () => {
     await renderBar(createGallery());
 
     expect(host?.textContent).toContain('2 selected');
+  });
+
+  it('shows a select-all run at once, holding the actions, with the reason, until it lands', async () => {
+    selectAll.pending = true;
+    await renderBar(createGallery());
+
+    expect(host?.textContent).toContain('widgets.gallery.selectingAll');
+    expect(getButton('widgets.gallery.deleteSelection').getAttribute('aria-disabled')).toBe('true');
+    expect(getButton('widgets.gallery.moveSelectionToBoard').disabled).toBe(true);
+
+    await click(getButton('widgets.gallery.deleteSelection'));
+    await click(getButton('widgets.gallery.starSelection'));
+
+    expect(itemActions.deleteItems).not.toHaveBeenCalled();
+    expect(itemActions.setItemsStarred).not.toHaveBeenCalled();
   });
 
   it('stars the whole selection when any member is unstarred', async () => {

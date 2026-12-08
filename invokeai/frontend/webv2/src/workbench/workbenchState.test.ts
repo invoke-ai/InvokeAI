@@ -3713,6 +3713,29 @@ describe('workbenchReducer Phase 5 generation flow', () => {
     expect(values.galleryPage).toBe(0);
   });
 
+  it('bounds every selection the project persists, keeping its primary', () => {
+    const itemKeys = Array.from({ length: 10_001 }, (_, index) => `image:${index}.png` as const);
+    let state = workbenchReducer(createInitialWorkbenchState(), {
+      itemKeys,
+      primaryItem: createGalleryImageItem('10000.png'),
+      type: 'setGalleryMultiSelection',
+    });
+    const getSelected = () => getProjectWidgetValues(getActiveProject(state), 'gallery').selectedImageNames as string[];
+
+    expect(getSelected()).toHaveLength(10_000);
+    expect(getSelected().at(0)).toBe('image:0.png');
+    expect(getSelected().at(-1)).toBe('image:10000.png');
+
+    state = workbenchReducer(state, {
+      item: createGalleryImageItem('added.png'),
+      nextPrimaryItem: null,
+      type: 'toggleGalleryItemInSelection',
+    });
+
+    expect(getSelected()).toHaveLength(10_000);
+    expect(getSelected().at(-1)).toBe('image:added.png');
+  });
+
   it('ties a selected semantic result page to the active ranking', () => {
     let state = createInitialWorkbenchState();
 
@@ -4128,6 +4151,48 @@ describe('workbench backend connection recovery', () => {
       expect(getProjectWidgetValues(getProject(state, projectId), 'gallery').recentImages).toEqual([]);
       expect(getProjectWidgetValues(getProject(state, projectId), 'upscale').inputImage).toBeNull();
     }
+  });
+
+  it('drops items a move or star takes out of a project’s view from its selection, keeping them where they stay listed', () => {
+    const c = createGalleryImageItem('c', 'board-a');
+    let state = createInitialWorkbenchState();
+    state = workbenchReducer(state, { type: 'createProject' });
+    state = workbenchReducer(state, { type: 'createProject' });
+    const [boardView, starredView, searchView] = state.projects.map((project) => project.id);
+    const select = (projectId: string | undefined, values: Record<string, unknown>) => {
+      state = workbenchReducer(state, {
+        projectId,
+        type: 'patchWidgetValues',
+        values: {
+          selectedImage: c,
+          selectedImageName: 'image:c',
+          selectedImageNames: ['image:a', 'image:b', 'image:c'],
+          ...values,
+        },
+        widgetId: 'gallery',
+      });
+    };
+    const selection = (projectId: string | undefined) =>
+      getProjectWidgetValues(getProject(state, projectId!), 'gallery').selectedImageNames;
+
+    select(boardView, { selectedBoardId: 'board-a' });
+    select(starredView, { selectedBoardId: 'board-a', starredOnly: true });
+    select(searchView, { searchScope: 'all', searchTerm: 'cat', selectedBoardId: 'board-a' });
+
+    state = workbenchReducer(state, {
+      changes: { boardId: 'board-b' },
+      itemKeys: ['image:a', 'image:c'],
+      type: 'patchGalleryItems',
+    });
+
+    expect(selection(boardView)).toEqual(['image:b']);
+    expect(getProjectWidgetValues(getProject(state, boardView!), 'gallery').selectedImageName).toBe('image:c');
+    expect(selection(searchView)).toEqual(['image:a', 'image:b', 'image:c']);
+
+    state = workbenchReducer(state, { changes: { starred: false }, itemKeys: ['image:b'], type: 'patchGalleryItems' });
+
+    expect(selection(boardView)).toEqual(['image:b']);
+    expect(selection(starredView)).toEqual([]);
   });
 
   it('reconciles authoritative board outcomes by deleting confirmed media and moving every survivor', () => {

@@ -13,9 +13,12 @@ import {
   type GalleryItemKind,
 } from '@features/gallery/core/items';
 import {
+  doesGalleryChangeLeaveListing,
+  GALLERY_SELECTION_MAX_ITEMS,
   getPersistedSelectedGalleryItemKeys,
   getSelectedGalleryImageFromValues,
   getSelectedGalleryItemFromValues,
+  type GalleryItemChange,
 } from '@features/gallery/core/selection';
 import {
   gallerySemanticReferenceKey,
@@ -171,6 +174,21 @@ const movesPrimaryOntoComparison = (previous: Record<string, unknown>, next: Rec
   );
 };
 
+/** Every write that grows the selection passes here; past the bound it keeps the first keys and the primary. */
+const boundGallerySelection = (values: Record<string, unknown>): Record<string, unknown> => {
+  if (!Array.isArray(values.selectedImageNames) || values.selectedImageNames.length <= GALLERY_SELECTION_MAX_ITEMS) {
+    return values;
+  }
+
+  const primaryKey = getPrimaryGalleryItemKey(values);
+  const kept = getPersistedSelectedGalleryItemKeys(values).slice(0, GALLERY_SELECTION_MAX_ITEMS);
+
+  return {
+    ...values,
+    selectedImageNames: primaryKey === null || kept.includes(primaryKey) ? kept : [...kept.slice(0, -1), primaryKey],
+  };
+};
+
 /**
  * Every write settles the search scope, ends a comparison its selection lands on, and drops a selection left in place
  * when the listing changed: Delete must never reach items another board or filter hides. A write that sets the
@@ -186,15 +204,47 @@ export const settleGalleryValues = (
     settled.selectedImageNames !== previous.selectedImageNames ||
     settled.selectedImageQuery !== previous.selectedImageQuery;
 
-  if (
-    setsSelection ||
-    getPersistedSelectedGalleryItemKeys(settled).length === 0 ||
-    isSameGalleryListing(previous, settled)
-  ) {
+  if (setsSelection) {
+    return boundGallerySelection(settled);
+  }
+
+  if (isSameGalleryListing(previous, settled) || getPersistedSelectedGalleryItemKeys(settled).length === 0) {
     return settled;
   }
 
   return { ...settled, selectedImageNames: [] };
+};
+
+/**
+ * Items a change takes out of the browsed view (the listing and the starred strip beside it) leave the multi-selection,
+ * whatever made the change, so Delete never reaches them. The primary item stays for Preview, as when the listing
+ * changes.
+ */
+export const withoutGalleryItemsLeavingView = (
+  values: Record<string, unknown>,
+  itemKeys: ReadonlySet<GalleryItemKey>,
+  change: GalleryItemChange
+): Record<string, unknown> => {
+  const hasSelection = Array.isArray(values.selectedImageNames) && values.selectedImageNames.length > 0;
+
+  if (
+    !hasSelection ||
+    !doesGalleryChangeLeaveListing(
+      {
+        boardId: getGallerySelectionBoardId(values),
+        isCluster: getGallerySemanticImageQuery(values)?.kind === 'cluster',
+        starred: getGalleryStarredOnly(values) ? true : undefined,
+      },
+      change
+    )
+  ) {
+    return values;
+  }
+
+  const selectedItemKeys = getPersistedSelectedGalleryItemKeys(values);
+  const keptItemKeys = selectedItemKeys.filter((key) => !itemKeys.has(key));
+
+  return keptItemKeys.length === selectedItemKeys.length ? values : { ...values, selectedImageNames: keptItemKeys };
 };
 
 export const getGallerySearchScope = (values: Record<string, unknown>): GallerySearchScope =>
