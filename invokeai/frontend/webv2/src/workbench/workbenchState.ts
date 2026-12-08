@@ -142,7 +142,6 @@ import {
   removeProjectWorkflow,
   replaceProjectWorkflowDocument,
   selectProjectWorkflow,
-  setProjectWorkflowDocument,
   setProjectWorkflowSource,
   undoProjectWorkflow,
   type ProjectWorkflowCollection,
@@ -212,7 +211,6 @@ import {
 import { planWorkflowSubmission } from '@features/workflow/graph';
 import {
   hasMultipleWorkflowReturnNodes,
-  projectGraphReducer,
   serializeWorkflowJsonForSubmission,
   type ProjectGraphAction,
   type WorkflowGeneratorResolutions,
@@ -3892,23 +3890,6 @@ const routeQueueItemPartialResults = (
   );
 };
 
-/** Seed advances are bookkeeping on the submitted workflow, not an undoable edit. */
-const advanceWorkflowSeeds = (
-  project: Project,
-  workflowId: string,
-  advances: WorkflowSubmissionPlan['seedAdvances']
-): Project => {
-  const entry = findProjectWorkflow(project, workflowId);
-
-  return entry
-    ? setProjectWorkflowDocument(
-        project,
-        workflowId,
-        projectGraphReducer(entry.document, { advances, type: 'advanceSeedFields' })
-      )
-    : project;
-};
-
 const recordWorkflowRunPreview = (
   project: Project,
   queueItem: QueueItem | undefined,
@@ -3985,7 +3966,7 @@ const enqueueCompiledSnapshot = (
     widgetStates: WidgetStateMap;
     workflowJson?: Record<string, unknown>;
     workflow?: Omit<WorkflowSubmissionPlan, 'graph'>;
-    /** The project workflow the graph was compiled from; results and seed advances return to it. */
+    /** The project workflow the graph was compiled from; results return to it. */
     projectWorkflowId?: string;
   },
   backendSupportsCancellation: boolean,
@@ -4025,8 +4006,6 @@ const enqueueCompiledSnapshot = (
   const expandedPositivePrompts = submissionPlan?.submission.positivePrompts;
   // Generate expands before dispatch, so the project's sample seed may have rotated since; follow the expansion.
   const expansionSampleSeed = expandedPositivePrompts ? (compiled.positivePromptsSampleSeed ?? null) : null;
-  // Compilation already reserved the starting seed; failures and cancellations do not roll the sequence back.
-  const seedPlan = submissionPlan?.seedPlan ?? null;
   const libraryWorkflowSource = compiled.projectWorkflowId
     ? project.workflows.entries.find((entry) => entry.document.id === compiled.projectWorkflowId)?.source
     : undefined;
@@ -4148,17 +4127,6 @@ const enqueueCompiledSnapshot = (
     status: 'pending',
   };
 
-  // Advance seeds atomically with enqueueing, keeping settings edited since async compilation.
-  const advancedProject =
-    seedPlan !== null && seedPlan.nextSeed !== null
-      ? updateProjectWidgetValues(project, route.sourceId === 'canvas' ? 'generate' : route.sourceId, (values) =>
-          values.seed === seedPlan.startSeed && values.seedMode === seedPlan.seedMode
-            ? { ...values, seed: seedPlan.nextSeed }
-            : values
-        )
-      : compiled.workflow && compiled.workflow.seedAdvances.length > 0 && compiled.projectWorkflowId
-        ? advanceWorkflowSeeds(project, compiled.projectWorkflowId, compiled.workflow.seedAdvances)
-        : project;
   const dynamicPromptsSettings = canvasGenerateSettings ?? generateSettings ?? videoSettings ?? upscalePromptDraft;
   // Fencing on the expansion's seed keeps a submission that drew an already-rotated sample from rotating again.
   const resampledProject =
@@ -4167,7 +4135,7 @@ const enqueueCompiledSnapshot = (
     dynamicPromptsSettings.dynamicPromptsCombinatorial === false &&
     dynamicPromptsSettings.dynamicPromptsResample
       ? updateProjectWidgetValues(
-          advancedProject,
+          project,
           route.sourceId === 'canvas' || route.sourceId === 'upscale' ? 'generate' : route.sourceId,
           (values) =>
             // Sanitized as the expansion read it: a record saved without the field drew sample seed 0.
@@ -4176,7 +4144,7 @@ const enqueueCompiledSnapshot = (
               ? { ...values, dynamicPromptsSampleSeed: createDynamicPromptsSampleSeed() }
               : values
         )
-      : advancedProject;
+      : project;
 
   return {
     ...resampledProject,

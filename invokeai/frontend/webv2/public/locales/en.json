@@ -301,9 +301,9 @@
       "fixed": "Fixed",
       "fixedDescription": "Reuse the entered seed.",
       "increment": "Increment",
-      "incrementDescription": "Use successive seeds, increasing by 1.",
+      "incrementDescription": "Each batch counts up by 1 from the entered seed.",
       "decrement": "Decrement",
-      "decrementDescription": "Use successive seeds, decreasing by 1."
+      "decrementDescription": "Each batch counts down by 1 from the entered seed."
     },
     "newSeed": "New seed",
     "shuffle": "Shuffle",

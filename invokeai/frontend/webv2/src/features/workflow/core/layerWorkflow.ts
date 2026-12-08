@@ -40,7 +40,7 @@ export interface BuildLayerWorkflowGraphOptions {
   input: WorkflowImageBinding;
   output: WorkflowImageBinding;
   imageName: string;
-  /** Seeds the caller reserved for this run (`planWorkflowSeeds`); each replaces its field's authored value. */
+  /** Seeds the caller planned for this run (`planWorkflowSeeds`); each replaces its field's authored value. */
   seeds?: readonly WorkflowSeedAssignment[];
 }
 

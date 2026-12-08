@@ -624,10 +624,3 @@ export const redoProjectWorkflow = <Session extends ProjectWorkflowSession>(
     }),
   };
 };
-
-export const setProjectWorkflowDocument = <Session extends ProjectWorkflowSession>(
-  project: Session,
-  workflowId: string,
-  document: ProjectGraphState
-): Session =>
-  replaceEntry(project, workflowId, (entry) => (entry.document === document ? entry : { ...entry, document }));

@@ -54,11 +54,11 @@ void i18n.use(initReactI18next).init({
           seed: 'Seed',
           seedMode: {
             decrement: 'Decrement',
-            decrementDescription: 'Use successive seeds, decreasing by 1.',
+            decrementDescription: 'Each batch counts down by 1 from the entered seed.',
             fixed: 'Fixed',
             fixedDescription: 'Reuse the entered seed.',
             increment: 'Increment',
-            incrementDescription: 'Use successive seeds, increasing by 1.',
+            incrementDescription: 'Each batch counts up by 1 from the entered seed.',
             label: 'Seed mode',
             random: 'Random',
             randomDescription: 'Choose a fresh starting seed for each submission.',
@@ -231,7 +231,7 @@ describe('GenerateRenderSection seed field', () => {
 
     expect(increment?.getAttribute('aria-checked')).toBe('false');
     expect(menuItem('Random')?.getAttribute('aria-checked')).toBe('true');
-    expect(increment?.textContent).toContain('Use successive seeds, increasing by 1.');
+    expect(increment?.textContent).toContain('Each batch counts up by 1 from the entered seed.');
 
     await settle(() => increment?.click());
 

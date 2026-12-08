@@ -35,7 +35,6 @@ import { useTranslation } from 'react-i18next';
 
 import { createLayerActionSession } from './layerActionSession';
 import {
-  reserveLayerWorkflowSeeds,
   runLayerWorkflow,
   type LayerWorkflowDestination,
   type LayerWorkflowFailureStage,
@@ -201,11 +200,9 @@ export const RunLayerWorkflowDialog = ({
 }: RunLayerWorkflowDialogProps) => {
   const { t } = useTranslation();
   const notify = useNotify();
-  const { canvas, workflows } = useWorkbenchCommands();
+  const { canvas } = useWorkbenchCommands();
   const queryClient = useQueryClient();
   const projectId = useActiveProjectSelector((project) => project.id);
-  // The document the dialog offers to run; seed advances after the upload return to it, not to whatever is active.
-  const workflowId = availability.document.id;
   const [session] = useState(createLayerActionSession);
   const [selectionState, setSelectionState] = useState<SelectionState>(() => ({
     availability,
@@ -342,26 +339,13 @@ export const RunLayerWorkflowDialog = ({
       selection,
       session,
       t,
-      workflows,
     }),
-    [availability, canvas, close, engine, layerId, notify, projectId, queryClient, selection, session, t, workflows]
+    [availability, canvas, close, engine, layerId, notify, projectId, queryClient, selection, session, t]
   );
 
   const run = useCallback(async (): Promise<void> => {
-    const {
-      availability,
-      canvas,
-      close,
-      engine,
-      layerId,
-      notify,
-      projectId,
-      queryClient,
-      selection,
-      session,
-      t,
-      workflows,
-    } = runContext;
+    const { availability, canvas, close, engine, layerId, notify, projectId, queryClient, selection, session, t } =
+      runContext;
     const { input, output } = selection;
 
     if (!engine || !input || !output) {
@@ -383,8 +367,6 @@ export const RunLayerWorkflowDialog = ({
       const operations = getCanvasOperations(engine);
       const result = await runLayerWorkflow({
         deps: {
-          advanceSeeds: (advances) =>
-            workflows.editGraph({ advances, type: 'advanceSeedFields' }, { projectId, workflowId }),
           appendStaging: (targetProjectId, candidate) =>
             canvas.appendStagingCandidate({ candidate, projectId: targetProjectId }),
           buildGraph: buildLayerWorkflowGraph,
@@ -394,7 +376,6 @@ export const RunLayerWorkflowDialog = ({
           getImage: galleryImages.resolve,
           isGuardCurrent: (guard) => engine.exports.isLayerExportGuardCurrent(guard),
           makeDurable: galleryDurability.makeCanvasAsset,
-          reserveSeeds: () => reserveLayerWorkflowSeeds(availability.document, availability.templatesSnapshot),
           runGraph: (options) => runUtilityGraph({ ...options, hub: socketHub }),
           saveToGallery: galleryDurability.save,
           touchGallery: () => {
@@ -447,7 +428,7 @@ export const RunLayerWorkflowDialog = ({
       }
       session.finish(request.token);
     }
-  }, [runContext, workflowId]);
+  }, [runContext]);
 
   const handleSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {

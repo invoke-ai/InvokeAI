@@ -405,7 +405,7 @@ describe('buildLayerWorkflowGraph', () => {
     expect(Object.values(built.graph.nodes).every((graphNode) => graphNode.is_intermediate === true)).toBe(true);
   });
 
-  it('writes reserved seeds into the built graph without touching the document', () => {
+  it('writes planned seeds into the built graph without touching the document', () => {
     const seededTemplate = template(
       'seeded',
       {
