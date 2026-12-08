@@ -12,7 +12,7 @@ import { Box, HStack, Text } from '@chakra-ui/react';
 import { isMainModelConfig } from '@features/generation/settings';
 import { ModelSelect, useHasModelPickerCandidates } from '@features/models/react';
 import { getVideoModelSelectionResult, isVideoModelSelectable } from '@features/video/core/videoPolicies';
-import { syncVideoWidgetValuesWithModels } from '@features/video/core/widgetValues';
+import { resolveVideoWidgetValues } from '@features/video/core/widgetValues';
 import { flushWorkbenchDrafts } from '@platform/react/draftRegistry';
 import { Field } from '@platform/ui';
 import { Button } from '@platform/ui/Button';
@@ -108,7 +108,7 @@ export const VideoModelField = ({
   const getTransition = (current: VideoWidgetValues, model: MainModelConfig, mode: 'auto' | 'ref2va' | 'fl2va') => {
     const h3TaskOverride = mode === 'auto' ? undefined : mode;
     return getVideoModelSelectionResult({
-      currentSettings: modelsLoaded ? syncVideoWidgetValuesWithModels(current, models) : current,
+      currentSettings: resolveVideoWidgetValues(current, modelsLoaded ? models : undefined),
       model,
       models,
       h3TaskOverride,

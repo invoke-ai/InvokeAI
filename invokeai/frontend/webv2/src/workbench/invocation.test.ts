@@ -17,6 +17,7 @@ import type { WidgetId } from '@workbench/widgetContracts';
 import { galleryKeys } from '@features/gallery/queries';
 import { getDefaultGenerateSettings } from '@features/generation/settings';
 import { createDefaultUpscaleWidgetValues } from '@features/upscale';
+import { createDefaultVideoWidgetValues } from '@features/video';
 import { queryClient } from '@platform/query/client';
 import { accountLifecycle, captureAccountScope } from '@platform/state/accountLifecycle';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -157,22 +158,20 @@ describe('resolveInvocationRoute — upscale source', () => {
     sourceLocked: false,
   };
 
-  const createInput = () => {
+  const inputImage = { height: 512, image_name: 'input.png', width: 768 };
+  const createInput = (
+    values: Record<string, unknown> = { ...createDefaultUpscaleWidgetValues(upscaleModels), inputImage }
+  ) => {
     let state = createInitialWorkbenchState();
 
-    state = workbenchReducer(state, {
-      type: 'patchWidgetValues',
-      values: {
-        ...createDefaultUpscaleWidgetValues(upscaleModels),
-        inputImage: { height: 512, image_name: 'input.png', width: 768 },
-      },
-      widgetId: 'upscale',
-    });
+    state = workbenchReducer(state, { type: 'patchWidgetValues', values, widgetId: 'upscale' });
 
     const project = state.projects.find((candidate) => candidate.id === state.activeProjectId)!;
 
     return getInvocationRouteInput(project);
   };
+  const reasonsFor = (input: ReturnType<typeof createInput>, models: readonly ModelConfig[] | undefined) =>
+    resolveInvocationRouteInput(input, 'global', route, models).validationReasons.map(reasonText);
 
   it('is ready only with a mounted widget and installed compatible required models', () => {
     expect(resolveInvocationRouteInput(createInput(), 'global', route, upscaleModels)).toMatchObject({
@@ -182,14 +181,32 @@ describe('resolveInvocationRoute — upscale source', () => {
 
     const input = createInput();
     const withoutWidget = { ...input, mountedWidgetIds: input.mountedWidgetIds.filter((id) => id !== 'upscale') };
-    const missingTile = upscaleModels.filter((model) => model.key !== 'tile-upscale');
 
+    expect(reasonsFor(withoutWidget, upscaleModels)).toContainEqual({
+      routeIssue: { kind: 'sourceNotMounted', sourceId: 'upscale' },
+    });
+    // An uninstalled pick reads as the panel shows it: replaced by an installed fit, or missing without one.
     expect(
-      resolveInvocationRouteInput(withoutWidget, 'global', route, upscaleModels).validationReasons.map(reasonText)
-    ).toContainEqual({ routeIssue: { kind: 'sourceNotMounted', sourceId: 'upscale' } });
+      reasonsFor(
+        input,
+        upscaleModels.filter((model) => model.key !== 'tile-upscale')
+      )
+    ).toContain('Upscale needs a Tile or Union ControlNet compatible with the main model.');
+  });
+
+  it('picks installed models the panel never stored; with the model list unread or failed, judges what is stored', () => {
+    const neverOpened = createInput({ inputImage });
+
+    expect(reasonsFor(neverOpened, upscaleModels)).toEqual([]);
+    // As Generate reads: stored picks stand, and an empty slot is missing.
+    expect(reasonsFor(createInput(), undefined)).toEqual([]);
+    expect(reasonsFor(neverOpened, undefined)).toContain('Upscale needs a Spandrel image-to-image model.');
     expect(
-      resolveInvocationRouteInput(input, 'global', route, missingTile).validationReasons.map(reasonText)
-    ).toContain('SDXL Tile ControlNet is no longer installed.');
+      reasonsFor(
+        neverOpened,
+        upscaleModels.filter((model) => model.type !== 'spandrel_image_to_image')
+      )
+    ).toEqual(['Upscale needs a Spandrel image-to-image model.']);
   });
 });
 
@@ -676,6 +693,50 @@ describe('submitResolvedInvocation', () => {
 
     expect(prepareCanvasInvocation).not.toHaveBeenCalled();
     expect(submitResolved).not.toHaveBeenCalled();
+  });
+});
+
+describe('resolveInvocationRoute — video source', () => {
+  const route: InvocationRoute = {
+    destination: 'gallery',
+    destinationLocked: false,
+    sourceId: 'video',
+    sourceLocked: false,
+  };
+  const h3: ModelConfig = {
+    base: 'minimax-h3',
+    file_size: 1,
+    format: 'diffusers',
+    hash: 'h3-hash',
+    key: 'h3',
+    name: 'MiniMax H3',
+    path: 'h3',
+    source: 'h3',
+    source_type: 'path',
+    type: 'main',
+    variant: 'fl2va',
+  };
+  const neverOpened = (stored: Record<string, unknown> = {}) => {
+    const state = workbenchReducer(createInitialWorkbenchState(), {
+      type: 'patchWidgetValues',
+      values: { positivePrompt: 'a lighthouse at dusk', ...stored },
+      widgetId: 'video',
+    });
+
+    const input = getInvocationRouteInput(state.projects.find((candidate) => candidate.id === state.activeProjectId)!);
+
+    // Placed in the layout, never rendered.
+    return { ...input, mountedWidgetIds: [...input.mountedWidgetIds, 'video' as const] };
+  };
+  const reasonsFor = (models: readonly ModelConfig[] | undefined, stored?: Record<string, unknown>) =>
+    resolveInvocationRouteInput(neverOpened(stored), 'global', route, models).validationReasons.map(reasonText);
+
+  it('picks an installed model the panel never stored; with the model list unread or failed, judges what is stored', () => {
+    expect(reasonsFor([h3])).toEqual([]);
+    expect(reasonsFor([])).toEqual(['Video needs a Wan 2.2, MiniMax H3 or LTX-2 main model.']);
+    // As Generate reads: an empty model is missing, and a stored one stands.
+    expect(reasonsFor(undefined)).toEqual(['Video needs a Wan 2.2, MiniMax H3 or LTX-2 main model.']);
+    expect(reasonsFor(undefined, { ...createDefaultVideoWidgetValues([h3]) })).toEqual([]);
   });
 });
 

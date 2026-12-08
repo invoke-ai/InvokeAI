@@ -30,8 +30,8 @@ import {
   type ProjectPromptDraft,
   sanitizeBatchCount,
 } from '@features/generation/settings';
-import { getUpscaleValidationReasons, normalizeUpscaleWidgetValues, readsUpscalePrompt } from '@features/upscale';
-import { getVideoWidgetValidationReasons, normalizeVideoWidgetValues } from '@features/video';
+import { getUpscaleReadinessReasons, readsUpscalePrompt } from '@features/upscale';
+import { getVideoReadinessReasons, normalizeVideoWidgetValues } from '@features/video';
 import { getProjectGraphReadiness } from '@features/workflow/graph';
 import { getInvocationTemplatesSnapshot } from '@features/workflow/react';
 import { localizeWorkflowReadinessReason } from '@features/workflow/utility';
@@ -379,19 +379,11 @@ export const resolveInvocationRouteInput = (
   }
 
   if (sourceId === 'upscale') {
-    const values = normalizeUpscaleWidgetValues(input.upscaleValues);
-
-    validationReasons.push(
-      ...(values ? getUpscaleValidationReasons(values, models) : ['Upscale settings are incomplete.'])
-    );
+    validationReasons.push(...getUpscaleReadinessReasons(input.upscaleValues, models));
   }
 
   if (sourceId === 'video') {
-    const values = normalizeVideoWidgetValues(input.videoValues);
-
-    validationReasons.push(
-      ...(values ? getVideoWidgetValidationReasons(values, models) : ['Video settings are incomplete.'])
-    );
+    validationReasons.push(...getVideoReadinessReasons(input.videoValues, models));
   }
 
   if (sourceId === 'canvas') {

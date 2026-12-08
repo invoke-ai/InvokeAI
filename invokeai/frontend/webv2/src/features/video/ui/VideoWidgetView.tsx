@@ -19,8 +19,6 @@ import {
   getDynamicPromptsConfig,
   getLockedAspectRatioSettings,
   isMainModelConfig,
-  normalizeDynamicPromptsSettings,
-  sanitizeBatchCount,
 } from '@features/generation/settings';
 import { ensureModelsLoaded, useModelsSelector } from '@features/models';
 import {
@@ -41,7 +39,6 @@ import {
   isConditioningClipExcludingFrames,
   isVideoAspectRatioId,
   isVideoTargetResolution,
-  normalizeVideoWidgetValues,
   resolveVideoMode,
 } from '@features/video/core/settings';
 import {
@@ -58,11 +55,7 @@ import {
   isAutoDurationActive,
   isAutoDurationSupportedForMode,
 } from '@features/video/core/videoPolicies';
-import {
-  createDefaultVideoWidgetValues,
-  getVideoPanelIssueSections,
-  syncVideoWidgetValuesWithModels,
-} from '@features/video/core/widgetValues';
+import { getVideoPanelIssueSections, resolveVideoWidgetValues } from '@features/video/core/widgetValues';
 import { flushWorkbenchDrafts } from '@platform/react/draftRegistry';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { Field, IconButton, Select } from '@platform/ui';
@@ -73,7 +66,6 @@ import { ArrowLeftRightIcon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { areVideoValuesEqual } from './videoComparators';
 import { VideoComponentsSection } from './VideoComponentsSection';
 import { VideoConceptsSection } from './VideoConceptsSection';
 import { VideoConditioningClipField } from './VideoConditioningClipField';
@@ -83,7 +75,7 @@ import { VideoLengthControls } from './VideoLengthControls';
 import { VideoModelField } from './VideoModelField';
 import { VideoReferenceListField } from './VideoReferenceListField';
 import { VideoSourceClipField } from './VideoSourceClipField';
-import { useVideoUi, useVideoUiActions, VIDEO_SECTION_IDS } from './VideoUiContext';
+import { useVideoUi, VIDEO_SECTION_IDS } from './VideoUiContext';
 
 /** Keep section props stable: project patches rerender this widget on every keystroke. */
 
@@ -118,35 +110,6 @@ const StaleMediaStub = ({ label, onClear }: { label: string; onClear: () => void
   );
 };
 
-const VideoModelReconciler = ({
-  rawValues,
-  values,
-}: {
-  rawValues: Record<string, unknown>;
-  values: VideoWidgetValues;
-}) => {
-  const { patchValues } = useVideoUiActions();
-
-  useMountEffect(() => {
-    const normalized = normalizeVideoWidgetValues(rawValues);
-
-    if (normalized && areVideoValuesEqual(normalized, values)) {
-      // Pin expansion while the record still says which kind it is; a later partial edit would make it read as saved.
-      if (typeof rawValues.dynamicPromptsEnabled !== 'boolean') {
-        patchValues(normalizeDynamicPromptsSettings(values), 'system');
-      }
-      return;
-    }
-
-    // Preserve topbar batchCount edits when seeding an otherwise uninitialized widget.
-    const batchCount = normalized ? values.batchCount : sanitizeBatchCount(rawValues.batchCount ?? values.batchCount);
-
-    patchValues({ ...values, batchCount }, 'system');
-  });
-
-  return null;
-};
-
 /** `instance` ties the sections to the header's jump menu; a view rendered outside a widget frame has none. */
 export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => {
   const { t } = useTranslation();
@@ -154,35 +117,16 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
   const models = useModelsSelector((snapshot) => snapshot.models);
   const modelsStatus = useModelsSelector((snapshot) => snapshot.status);
   const { patchValues, projectId, rawValues, readValues } = selection;
-  // Reconcile only when inputs change; it is expensive and fresh values rerender every section.
-  const values = useMemo(() => {
-    const normalized =
-      normalizeVideoWidgetValues(rawValues) ?? createDefaultVideoWidgetValues(modelsStatus === 'loaded' ? models : []);
-
-    return modelsStatus === 'loaded' ? syncVideoWidgetValuesWithModels(normalized, models) : normalized;
-  }, [models, modelsStatus, rawValues]);
-  const modelsFingerprint = useMemo(
-    () =>
-      models
-        .map(
-          (model) =>
-            `${model.key}:${model.hash}:${model.name}:${model.base}:${model.type}:${model.format}:${model.variant ?? ''}`
-        )
-        .join('|'),
-    [models]
-  );
+  const loadedModels = modelsStatus === 'loaded' ? models : undefined;
+  // Resolve only when inputs change; it is expensive and fresh values rerender every section.
+  const values = useMemo(() => resolveVideoWidgetValues(rawValues, loadedModels), [loadedModels, rawValues]);
   const policy = useMemo(() => getVideoModelPolicy(values.model ?? undefined, values), [values]);
   const seedStatus = useIdenticalIterationsStatus(values.batchCount, values.seedMode);
   const panelFields = useMemo(() => getVideoPanelFields(values.model ?? undefined, values, policy), [policy, values]);
-  // Unsynced values, so a section counts an uninstalled pick while Invoke reports it.
+  // The values Invoke checks, so each section counts what Invoke lists.
   const issueSections = useMemo(
-    () =>
-      getVideoPanelIssueSections(
-        normalizeVideoWidgetValues(rawValues),
-        panelFields,
-        modelsStatus === 'loaded' ? models : undefined
-      ).map((section) => VIDEO_SECTION_IDS[section]),
-    [models, modelsStatus, panelFields, rawValues]
+    () => getVideoPanelIssueSections(values, panelFields, loadedModels).map((section) => VIDEO_SECTION_IDS[section]),
+    [loadedModels, panelFields, values]
   );
   const dimensions = useMemo(() => getVideoDimensions(values.model ?? undefined, values), [values]);
   // A conditioning clip decides the length (and the rate in the video role); stored values stay underneath.
@@ -225,7 +169,7 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
           blocked = true;
           return {};
         }
-        const latest = modelsStatus === 'loaded' ? syncVideoWidgetValuesWithModels(current, models) : current;
+        const latest = resolveVideoWidgetValues(current, loadedModels);
         if (latest.model?.base !== 'minimax-h3' || latest.model.format !== 'checkpoint') {
           return {};
         }
@@ -249,7 +193,7 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
         });
       }
     },
-    [models, modelsStatus, patchValues, t]
+    [loadedModels, models, patchValues, t]
   );
 
   // Hidden Activity panels stop syncing and old callbacks target their project; drop writes then to avoid stale lists.
@@ -578,12 +522,6 @@ export const VideoWidgetView = ({ instance }: { instance?: { id: string } }) => 
     <GenerationSectionPanel id={instance?.id}>
       <GenerationSectionIssuesProvider issueSections={issueSections}>
         <Stack gap="0" minW="0">
-          <VideoModelReconciler
-            key={`${projectId}:${modelsStatus}:${modelsFingerprint}`}
-            rawValues={rawValues}
-            values={values}
-          />
-
           <Stack gap="1" px="2" pt="3" pb="1">
             <VideoModelField
               models={models}

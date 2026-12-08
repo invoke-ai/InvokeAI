@@ -113,6 +113,8 @@ export {
 export { compileVideoGraph, type CompiledVideoGraph } from './core/graph';
 export {
   createDefaultVideoWidgetValues,
+  getVideoReadinessReasons,
+  getVideoWidgetSyncPatch,
   getVideoWidgetValidationReasons,
   resolveVideoSeed,
   syncVideoWidgetValuesWithModels,
