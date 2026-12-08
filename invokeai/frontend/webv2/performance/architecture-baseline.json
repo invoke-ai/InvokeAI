@@ -721,7 +721,6 @@
           "source:src/features/queue/runtime/receiptAcknowledgements.ts",
           "source:src/features/queue/ui/QueueUiContext.tsx",
           "source:src/features/queue/ui/cancelCurrent.ts",
-          "source:src/features/queue/ui/currentBatchItems.ts",
           "source:src/features/queue/ui/queueActionRequests.ts",
           "source:src/features/queue/ui/queueConfirmationStore.ts",
           "source:src/features/queue/ui/queueDataStore.ts",

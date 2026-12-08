@@ -178,6 +178,22 @@ describe('Generation adapter queue insights', () => {
   });
 
   it('keeps refetching for the remaining control and stops once the last one unmounts', async () => {
+    // The submission's second item is still queued. A finished item never changes, so what a refetch can bring is
+    // this one finishing.
+    const nextRun = {
+      ...completedRun(GENERATE_ID + 1, 5678),
+      completed_at: null,
+      origin: backendItems[GENERATE_ID - 1]!.origin,
+      status: 'pending' as const,
+    };
+    backendItems.push(nextRun);
+    await act(() =>
+      store.commands.queue.markBackendSubmitted({
+        backendItemIds: [GENERATE_ID, GENERATE_ID + 1],
+        projectId: store.getSnapshot().activeProject.id,
+        queueItemId: LOCAL_RUN_ID,
+      })
+    );
     await render(
       <>
         <SeedsConsumer />
@@ -188,10 +204,10 @@ describe('Generation adapter queue insights', () => {
     expect([rendered('seeds'), rendered('duration')]).toEqual(['1234', '2']);
 
     await render(<SeedsConsumer />);
-    setGenerateSeed(5678);
+    Object.assign(nextRun, { completed_at: '2026-01-01T00:00:20', status: 'completed' });
     await invalidateQueue();
 
-    expect(rendered('seeds')).toBe('5678');
+    expect(rendered('seeds')).toBe('5678,1234');
     expect(itemIdReads()).toHaveLength(2);
 
     await render(null);

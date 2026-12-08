@@ -1,6 +1,6 @@
 import type { QueueBackendPort, QueueCounts, QueueItemReadModel, QueueReadModel } from '@features/queue/core/types';
 
-import { getCurrentBatchItems } from '@features/queue/ui/currentBatchItems';
+import { getCurrentBatchItems } from '@features/queue/core/queueTabs';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queueBackend } from './httpRealtimeQueueBackend';
 import {
   applyQueueItemStatusChange,
+  applyQueueItemStatusGuess,
   applyQueueItemStatusToReadModels,
   invalidateQueueQueries,
   QUEUE_RECENT_WINDOW,
@@ -307,8 +308,8 @@ describe('queue reads at the transport boundary', () => {
       const scoped = await queueBackend.readActiveItemIds({ originPrefix: 'webv2:p:another-project:q:' }, undefined);
       expect(scoped.itemIds).toEqual([]);
       expect(server.requests.filter((request) => request.startsWith('GET active_ids'))).toHaveLength(3);
-      expect(server.hydratedIds).toHaveLength(2);
-      expect(server.hydratedIds[1]).toHaveLength(QUEUE_RECENT_WINDOW);
+      // The refresh keeps the items it holds: none changed status.
+      expect(server.hydratedIds).toHaveLength(1);
 
       // Fallback must still respect cancellation.
       const controller = new AbortController();
@@ -371,6 +372,94 @@ describe('queue reads at the transport boundary', () => {
 
     expect(server.requests).toEqual(['GET status']);
     expect(status.queue).toMatchObject({ completed: 999, inProgress: 1, total: 1_000 });
+  });
+});
+
+describe('refreshes after events and guesses', () => {
+  const change = (status: QueueItemReadModel['status']) => ({
+    item: {
+      batchId: 'batch',
+      createdAt: '',
+      id: 1,
+      resultImageNames: [],
+      sessionId: 'session-1',
+      status,
+      updatedAt: '',
+    },
+    queueCounts: null,
+  });
+  const finishWithResult = (item: ReturnType<typeof createQueueItemDTO>) =>
+    Object.assign(item, {
+      session: { results: { output: { image: { image_name: 'done.png' } } } },
+      status: 'completed',
+    });
+
+  const readRunningItem = async () => {
+    accountLifecycle.activate('queue-refresh-provenance');
+    const items = [createQueueItemDTO(1, { status: 'in_progress' })];
+    const server = createQueueServer(items);
+    vi.stubGlobal('fetch', server.fetch);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await client.fetchQuery(queueReadModelOptions(queueBackend, {}));
+    const refresh = async () => {
+      await invalidateQueueQueries(client);
+      return (await client.fetchQuery(queueReadModelOptions(queueBackend, {}))).items[0];
+    };
+
+    return { client, item: items[0]!, refresh };
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    accountLifecycle.invalidate();
+  });
+
+  it("reads a finished item's results after the event that finished it", async () => {
+    const { client, item, refresh } = await readRunningItem();
+
+    finishWithResult(item);
+    applyQueueItemStatusToReadModels(client, change('completed'));
+
+    expect(await refresh()).toMatchObject({ resultImageNames: ['done.png'], status: 'completed' });
+  });
+
+  it('takes what the server says over a cancel guess it contradicts', async () => {
+    const { client, item, refresh } = await readRunningItem();
+    const guess = applyQueueItemStatusGuess(client, change('canceled'));
+
+    finishWithResult(item);
+
+    expect(await refresh()).toMatchObject({ resultImageNames: ['done.png'], status: 'completed' });
+    guess.settle();
+  });
+
+  it('reads in full an item an event introduced while the queue was idle, once', async () => {
+    accountLifecycle.activate('queue-refresh-introduced');
+    const items: ReturnType<typeof createQueueItemDTO>[] = [];
+    const server = createQueueServer(items);
+    vi.stubGlobal('fetch', server.fetch);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await client.fetchQuery(queueReadModelOptions(queueBackend, {}));
+
+    items.push(createQueueItemDTO(1, { status: 'in_progress', user_display_name: 'Ada' }));
+    applyQueueItemStatusToReadModels(client, change('in_progress'));
+    await invalidateQueueQueries(client);
+    const first = await client.fetchQuery(queueReadModelOptions(queueBackend, {}));
+    await invalidateQueueQueries(client);
+    await client.fetchQuery(queueReadModelOptions(queueBackend, {}));
+
+    expect(first.items[0]).toMatchObject({ hydration: 'full', userDisplayName: 'Ada' });
+    expect(server.hydratedIds).toEqual([[1]]);
+  });
+
+  it('shows an item still running after a failed cancel, though a read came between', async () => {
+    const { client, refresh } = await readRunningItem();
+    const guess = applyQueueItemStatusGuess(client, change('canceled'));
+
+    expect((await refresh())?.status).toBe('in_progress');
+    // The read replaced the guess, so there is nothing left to put back.
+    expect(guess.revert()).toBe(false);
+    expect(client.getQueryData<QueueReadModel>(queueKeys.readModel({}))?.items[0]?.status).toBe('in_progress');
   });
 });
 

@@ -6,11 +6,11 @@ import type {
 } from '@features/queue/core/types';
 import type { QueryClient } from '@tanstack/react-query';
 
+import { compareQueuedItems } from '@features/queue/core/types';
 import { CANCEL_ITEM_TIMEOUT_MS } from '@features/queue/data/httpRealtimeQueueBackend';
 import {
   applyQueueItemStatusGuess,
   applyQueueItemStatusToReadModels,
-  compareQueuedItems,
   invalidateQueueQueries,
   queueKeys,
 } from '@features/queue/data/queries';

@@ -2,6 +2,8 @@ import type { QueueItemStatus } from '@features/queue/core/types';
 
 export interface QueueStatusMeta {
   labelKey: string;
+  /** A row's visible text when the label is too long for a narrow widget; the label stays its accessible name. */
+  shortLabelKey?: string;
   colorPalette: string;
   dotColor: string;
 }
@@ -12,7 +14,13 @@ const STATUS_META: Record<QueueItemStatus, QueueStatusMeta> = {
   failed: { colorPalette: 'red', dotColor: 'red.solid', labelKey: 'common.status.failed' },
   in_progress: { colorPalette: 'accent', dotColor: 'accent.solid', labelKey: 'common.generating' },
   pending: { colorPalette: 'gray', dotColor: 'fg.muted', labelKey: 'common.status.pending' },
-  waiting: { colorPalette: 'gray', dotColor: 'fg.muted', labelKey: 'common.status.waiting' },
+  // A workflow-call parent, suspended until the workflows it called finish.
+  waiting: {
+    colorPalette: 'gray',
+    dotColor: 'accent.muted',
+    labelKey: 'widgets.queue.waitingOnCalledWorkflow',
+    shortLabelKey: 'widgets.queue.waitingOnCall',
+  },
 };
 
 export const getStatusMeta = (status: QueueItemStatus): QueueStatusMeta => STATUS_META[status];

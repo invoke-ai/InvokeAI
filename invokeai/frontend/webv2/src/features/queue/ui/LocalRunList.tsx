@@ -1,3 +1,4 @@
+import type { QueueFilterId } from '@features/queue/core/queueTabs';
 /* eslint-disable react-perf/jsx-no-jsx-as-prop */
 import type { MouseEvent as ReactMouseEvent } from 'react';
 
@@ -20,8 +21,6 @@ import {
 } from 'lucide-react';
 import { memo, useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-
-import type { QueueFilterId } from './queueFilters';
 
 import { QUEUE_FILTER_TABS_ID } from './QueueFilterTabs';
 import { useQueueUi, type QueueLocalRun } from './QueueUiContext';

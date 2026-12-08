@@ -17,8 +17,8 @@ export const createQueueItemDTO = (
 
 /**
  * A `fetch` stand-in for the backend's queue read routes. It answers `item_ids` like the server (every id, newest
- * first, or the first `limit` of them) and records each request as `METHOD route?query` so tests can assert exactly
- * what crossed the transport. `predatesItemIdsLimit` answers like a server without `limit`, with every id.
+ * first, or the first `limit` of them) and records each request as `METHOD route?query`, and the ids of each full read
+ * and summary read, so tests can assert exactly what crossed the transport. `predatesItemIdsLimit` answers like a server without `limit`, with every id.
  * `predatesActiveIdsEndpoint` simulates a backend without the active-id route (404 or HTML app shell).
  */
 export const createQueueServer = (
@@ -30,6 +30,7 @@ export const createQueueServer = (
 ) => {
   const requests: string[] = [];
   const hydratedIds: number[][] = [];
+  const summarizedIds: number[][] = [];
   const respond = (body: unknown, status = 200) =>
     Promise.resolve(new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' }, status }));
 
@@ -123,15 +124,16 @@ export const createQueueServer = (
 
       return respond({ item_ids: returned, total_count: returned.length });
     }
-    if (route === 'items_by_ids') {
+    if (route === 'items_by_ids' || route === 'item_summaries_by_ids') {
       const { item_ids: requested } = JSON.parse(String(init?.body)) as { item_ids: number[] };
-      hydratedIds.push(requested);
+      (route === 'items_by_ids' ? hydratedIds : summarizedIds).push(requested);
 
+      // A summary is the item without its session; the mapper reads only its list columns.
       return respond(requested.flatMap((itemId) => items.find((item) => item.item_id === itemId) ?? []));
     }
 
     return respond({ detail: `Unhandled queue route ${route}` }, 404);
   };
 
-  return { fetch, hydratedIds, requests };
+  return { fetch, hydratedIds, requests, summarizedIds };
 };

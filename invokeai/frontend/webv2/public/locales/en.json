@@ -283,8 +283,7 @@
       "canceled": "Canceled",
       "completed": "Completed",
       "failed": "Failed",
-      "pending": "Pending",
-      "waiting": "Waiting"
+      "pending": "Pending"
     },
     "unknownError": "Unknown error.",
     "view": "View",
@@ -4314,6 +4313,7 @@
       "itemProgress": "Queue item progress",
       "itemTitle": "Queue item #{{id}}",
       "items": "Queue items",
+      "loadMoreFailed": "Could not load more items.",
       "loadSettingsIntoGenerate": "Load these settings into Generate",
       "loading": "Loading queue…",
       "modelCache": {
@@ -4360,12 +4360,16 @@
       "retryQueuedPartialProjectClosedDescription_other": "{{count}} of {{total}} queue items were queued again; the others are not failed or canceled jobs the server can retry. Their results are staged on their project's Canvas in a tab where that project is open; with none open, they will not appear.",
       "retryQueuedProjectClosedDescription_one": "Queue item #{{id}} was queued again. Its result is staged on its project's Canvas in a tab where that project is open; with none open, it will not appear.",
       "retryQueuedProjectClosedDescription_other": "{{count}} queue items were queued again. Their results are staged on their project's Canvas in a tab where that project is open; with none open, they will not appear.",
+      "rowsShown_one": "Showing {{count}} row",
+      "rowsShown_other": "Showing {{count}} rows",
       "settingsRecalled": "Settings recalled",
       "settingsRecalledDescription": "Loaded these settings into Generate.",
       "settingsRecalledIntoVideoDescription": "Loaded these settings into Video.",
+      "showMore": "Show more",
       "took": "Took",
-      "waiting_one": "{{count}} waiting",
-      "waiting_other": "{{count}} waiting",
+      "upNext": "Up next",
+      "waitingOnCall": "Waiting on call",
+      "waitingOnCalledWorkflow": "Waiting on called workflow",
       "device": {
         "label": "GPU",
         "shortLabel": "GPU {{index}}",

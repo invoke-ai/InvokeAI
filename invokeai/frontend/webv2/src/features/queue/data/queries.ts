@@ -8,6 +8,7 @@ import type {
   QueueStatusReadModel,
 } from '@features/queue/core/types';
 
+import { compareQueuedItems, QUEUE_STATUS_COUNT_KEYS } from '@features/queue/core/types';
 import { isTerminalBackendStatus } from '@features/queue/data/events';
 import { assertAccountScopeCurrent, captureAccountScope } from '@platform/state/accountLifecycle';
 import { queryOptions, type QueryClient, type QueryKey } from '@tanstack/react-query';
@@ -17,6 +18,7 @@ export const QUEUE_RECENT_WINDOW = 50;
 export const queueKeys = {
   all: ['queue'] as const,
   itemDetail: (itemId: number) => [...queueKeys.all, 'item-detail', itemId] as const,
+  list: (scope: QueueQueryScope) => [...queueKeys.all, 'list', scope.originPrefix ?? 'all'] as const,
   readModel: (scope: QueueQueryScope) => [...queueKeys.all, 'read-model', scope.originPrefix ?? 'all'] as const,
   status: (scope: QueueQueryScope) => [...queueKeys.all, 'status', scope.originPrefix ?? 'all'] as const,
 };
@@ -39,6 +41,77 @@ export const queueStatusOptions = (backend: QueueBackendPort, scope: QueueQueryS
     });
   })();
 
+/**
+ * Reads `itemIds` in full, in that order, keeping what `known` already holds of them: an item the server read in full
+ * once finished never changes (ids are never reused), and an unfinished one is read again only when its summary shows a
+ * new status. An item whose status an event or a guess wrote is read in full once: an event carries no results or
+ * other fields (it may be the only thing that named the item), and a guess can be wrong. Ids the server no longer has
+ * are left out.
+ */
+export const readItemsKeepingKnown = async (
+  backend: Pick<QueueBackendPort, 'readItemSummaries' | 'readItemsById'>,
+  itemIds: readonly number[],
+  known: ReadonlyMap<number, QueueItemReadModel>,
+  signal: AbortSignal
+): Promise<QueueItemReadModel[]> => {
+  const kept = new Map<number, QueueItemReadModel>();
+  const open: number[] = [];
+  const toRead: number[] = [];
+
+  for (const id of itemIds) {
+    const item = known.get(id);
+
+    // Only a full read is kept: an item an event or guess wrote (or built, unknown before) lacks fields and is read.
+    if (item?.hydration !== 'full') {
+      toRead.push(id);
+    } else if (isTerminalBackendStatus(item.status)) {
+      kept.set(id, item);
+    } else if (backend.readItemSummaries) {
+      open.push(id);
+    } else {
+      toRead.push(id);
+    }
+  }
+
+  // New items and the open ones' summaries in one round; a second only for what changed without an event.
+  const [read, summaries] = await Promise.all([
+    toRead.length > 0 ? backend.readItemsById(toRead, signal) : [],
+    open.length > 0 && backend.readItemSummaries ? backend.readItemSummaries(open, signal) : [],
+  ]);
+  const readById = new Map(read.map((item) => [item.id, item]));
+  const changed: number[] = [];
+
+  for (const summary of summaries) {
+    const item = known.get(summary.id)!;
+
+    if (summary.status === item.status) {
+      kept.set(summary.id, {
+        ...item,
+        completedAt: summary.completedAt,
+        device: summary.device,
+        startedAt: summary.startedAt,
+      });
+    } else {
+      changed.push(summary.id);
+    }
+  }
+
+  for (const item of changed.length > 0 ? await backend.readItemsById(changed, signal) : []) {
+    readById.set(item.id, item);
+  }
+
+  // An open item without a summary is gone.
+  return itemIds.flatMap((id) => {
+    const item = kept.get(id) ?? readById.get(id);
+    return item ? [item] : [];
+  });
+};
+
+const knownItems = (model: QueueReadModel | undefined): Map<number, QueueItemReadModel> =>
+  new Map(
+    (model ? [model.current, model.next, ...model.items] : []).flatMap((item) => (item ? [[item.id, item]] : []))
+  );
+
 export const queueReadModelOptions = (
   backend: QueueBackendPort,
   scope: QueueQueryScope,
@@ -48,8 +121,9 @@ export const queueReadModelOptions = (
     const owner = captureAccountScope();
 
     return queryOptions({
-      queryFn: async ({ signal }): Promise<QueueReadModel> => {
+      queryFn: async ({ client, signal }): Promise<QueueReadModel> => {
         const requestSignal = AbortSignal.any([signal, owner.signal]);
+        const previous = client.getQueryData<QueueReadModel>(queueKeys.readModel(scope));
         const [status, current, next, idsResult, activeIds] = await Promise.all([
           backend.readStatus(scope, requestSignal),
           backend.readCurrent(scope, requestSignal),
@@ -64,7 +138,7 @@ export const queueReadModelOptions = (
         // Preserve the server's recent order (including enqueue order within a batch).
         // Append only active ids outside that window; the endpoint bounds waiting parents separately.
         const itemIds = [...new Set([...idsResult.itemIds.slice(0, QUEUE_RECENT_WINDOW), ...activeIds.itemIds])];
-        const items = await backend.readItemsById(itemIds, requestSignal);
+        const items = await readItemsKeepingKnown(backend, itemIds, knownItems(previous), requestSignal);
 
         assertAccountScopeCurrent(owner);
         requestSignal.throwIfAborted();
@@ -97,14 +171,22 @@ export const queueItemDetailOptions = (backend: QueueBackendPort, itemId: number
     });
   })();
 
-/** Only active observers refetch; a finished item's open details are not re-read on every queue event. */
+/**
+ * Only active observers refetch; a finished item's open details are not re-read on every queue event. The Queue
+ * widget's list read is joined, not restarted: it takes several requests, so frequent events would otherwise starve it,
+ * and it reads again on its own when the read model moved on while it ran.
+ */
 export const invalidateQueueQueries = async (queryClient: QueryClient): Promise<void> => {
-  await queryClient.invalidateQueries({
-    predicate: ({ queryKey, state }) =>
-      queryKey[0] === queueKeys.all[0] &&
-      (queryKey[1] !== 'item-detail' ||
-        !isTerminalBackendStatus((state.data as QueueItemDetailReadModel | undefined)?.status ?? 'pending')),
-  });
+  await Promise.all([
+    queryClient.invalidateQueries({
+      predicate: ({ queryKey, state }) =>
+        queryKey[0] === queueKeys.all[0] &&
+        queryKey[1] !== 'list' &&
+        (queryKey[1] !== 'item-detail' ||
+          !isTerminalBackendStatus((state.data as QueueItemDetailReadModel | undefined)?.status ?? 'pending')),
+    }),
+    queryClient.invalidateQueries({ queryKey: [...queueKeys.all, 'list'] }, { cancelRefetch: false }),
+  ]);
 };
 
 export interface QueueItemStatusChange {
@@ -113,13 +195,6 @@ export interface QueueItemStatusChange {
   queueCounts: QueueCounts | null;
 }
 
-const isFinished = (status: QueueItemReadModel['status']): boolean =>
-  status === 'completed' || status === 'failed' || status === 'canceled';
-
-/** The order the server runs pending items in: highest priority first, then oldest first. */
-export const compareQueuedItems = (left: QueueItemReadModel, right: QueueItemReadModel): number =>
-  (right.priority ?? 0) - (left.priority ?? 0) || left.id - right.id;
-
 /** The higher sequence wins, so a late event never undoes a read; without both, finished items stay finished. */
 const isNewerReading = (known: QueueItemReadModel, change: QueueItemReadModel): boolean =>
   known.statusSequence !== null &&
@@ -127,16 +202,7 @@ const isNewerReading = (known: QueueItemReadModel, change: QueueItemReadModel): 
   change.statusSequence !== null &&
   change.statusSequence !== undefined
     ? change.statusSequence > known.statusSequence
-    : !isFinished(known.status);
-
-const COUNT_KEYS: Record<QueueItemReadModel['status'], keyof QueueCounts> = {
-  canceled: 'canceled',
-  completed: 'completed',
-  failed: 'failed',
-  in_progress: 'inProgress',
-  pending: 'pending',
-  waiting: 'waiting',
-};
+    : !isTerminalBackendStatus(known.status);
 
 const withEventCounts = (counts: QueueCounts, event: QueueCounts, includePersonal: boolean): QueueCounts => ({
   ...counts,
@@ -165,9 +231,22 @@ const shiftCounts = (
     ? counts
     : {
         ...counts,
-        [COUNT_KEYS[from]]: Math.max(0, (counts[COUNT_KEYS[from]] as number) - 1),
-        [COUNT_KEYS[to]]: (counts[COUNT_KEYS[to]] as number) + 1,
+        [QUEUE_STATUS_COUNT_KEYS[from]]: Math.max(0, counts[QUEUE_STATUS_COUNT_KEYS[from]] - 1),
+        [QUEUE_STATUS_COUNT_KEYS[to]]: counts[QUEUE_STATUS_COUNT_KEYS[to]] + 1,
       };
+
+/** The status an event or guess reports, on what the item held; no longer as the server read it. */
+const withStatusChange = (known: QueueItemReadModel, item: QueueItemReadModel): QueueItemReadModel => ({
+  ...known,
+  completedAt: item.completedAt ?? known.completedAt,
+  errorMessage: item.errorMessage ?? known.errorMessage,
+  errorType: item.errorType ?? known.errorType,
+  hydration: undefined,
+  startedAt: item.startedAt ?? known.startedAt,
+  status: item.status,
+  statusSequence: item.statusSequence ?? known.statusSequence,
+  updatedAt: item.updatedAt,
+});
 
 /** Apply live item and queue counts, including personal counts for matching viewer events in the whole queue. */
 export const applyQueueItemStatusChange = (
@@ -194,18 +273,7 @@ export const applyQueueItemStatusChange = (
       : model;
   }
 
-  const updated: QueueItemReadModel = known
-    ? {
-        ...known,
-        completedAt: item.completedAt ?? known.completedAt,
-        errorMessage: item.errorMessage ?? known.errorMessage,
-        errorType: item.errorType ?? known.errorType,
-        startedAt: item.startedAt ?? known.startedAt,
-        status: item.status,
-        statusSequence: item.statusSequence ?? known.statusSequence,
-        updatedAt: item.updatedAt,
-      }
-    : item;
+  const updated: QueueItemReadModel = known ? withStatusChange(known, item) : item;
   const items = model.items.map((candidate) => (candidate.id === item.id ? updated : candidate));
   const others = items.filter((candidate) => candidate.id !== item.id);
   const current =
