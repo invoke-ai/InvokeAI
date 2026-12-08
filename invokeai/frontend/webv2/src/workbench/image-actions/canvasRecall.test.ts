@@ -406,13 +406,17 @@ describe('canvas record to recall', () => {
     async (kind) => {
       const store = createWorkbenchStore(),
         target = targetFor(store);
+      store.commands.generation.patchSettings({ seedMode: 'fixed' }, target.projectId);
       api.metadata.mockResolvedValue({ canvas_v3_metadata: record() });
       const image = { imageName: 'output.png', width: 768, height: 1024 } as GalleryImage;
       expect(
         await executeImageRecall({
           commands: store.commands,
           canvasTarget: target,
-          getGenerateValues: () => ({ modelKey: main.key }),
+          getGenerateValues: () => ({
+            ...getProjectWidgetValues(target.getProject()!, 'generate'),
+            modelKey: main.key,
+          }),
           image,
           kind,
           models,
@@ -424,6 +428,10 @@ describe('canvas record to recall', () => {
       expect(target.getProject()!.canvas.document.stacks.control[0]).toMatchObject({
         adapter: { model: controlModel.key },
       });
+      // The record restores no Generate setting, yet a remix still asks for a new seed.
+      expect(getProjectWidgetValues(target.getProject()!, 'generate').seedMode).toBe(
+        kind === 'remix' ? 'random' : 'fixed'
+      );
     }
   );
 

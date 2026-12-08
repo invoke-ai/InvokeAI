@@ -701,7 +701,8 @@ describe('video recall contract', () => {
   it.each(ALL_CASES)('G4 offers every recall verb on $label, each applying exactly its share', (testCase) => {
     const run = recorded(testCase);
     const all = recall(run, 'all')!;
-    const remix = recall(run, 'remix');
+    // From a fixed panel: PANEL's seed mode is random already, so only this shows remix switching it.
+    const remix = recall(run, 'remix', run.written, { ...PANEL, seedMode: 'fixed' });
     const allOnly = entriesOf(run).flatMap(([, entry]) =>
       isRestoring(entry, run) && !(entry.kinds ?? DEFAULT_KINDS).includes('remix') ? [entry] : []
     );
@@ -719,6 +720,7 @@ describe('video recall contract', () => {
         PANEL,
         allOnly.flatMap((entry) => restoredOn(entry, run))
       ),
+      seedMode: 'random',
     });
     expect(remix?.mediaNames, `G4 ${testCase.label}: remix media`).toEqual(all.mediaNames);
     expect(remix?.fields, `G4 ${testCase.label}: remix fields`).toEqual(

@@ -11,7 +11,8 @@ browser, a script, another application — drive a user's open **Video** panel:
 
 - **Recall / Remix** — apply video generation parameters (prompts, model and
   components, frames, steps, guidance, LoRAs, first/last frames, initial video,
-  Ref2VA references). Remix applies everything except the seed.
+  Ref2VA references). Remix applies everything except the seed, and switches the
+  seed mode to random.
 - **Send Video** — place a video in the panel's **Initial Video** slot, the same
   outcome as the gallery's *Extend in Video* action.
 - **Use as Ref Video** — append a video to the reference list of models that take
@@ -62,7 +63,7 @@ Append Image take only the name of an image already in the gallery.
 
 | Query parameter | Default | Meaning |
 |---|---|---|
-| `mode` | `recall` | `recall` sends every field. `remix` never sends `seed`, and when the remix applies, a panel whose seed mode is *fixed* switches it to *random* so the next generation is a new take; *increment* and *decrement* are left as they are. |
+| `mode` | `recall` | `recall` sends every field. `remix` never sends `seed`, and when the remix applies, the panel's seed mode switches to *random*, whatever it was, so the next generation is a new take. |
 | `strict` | `false` | `false` changes only the fields you send. `true` treats the body as a whole generation record: LoRAs, media and a MiniMax H3 hybrid base you do not send are cleared, as the gallery's *Recall All* does with a video's own metadata. |
 
 Fields naming a model or medium that cannot be used are dropped and listed in the
@@ -282,7 +283,7 @@ curl -X POST http://localhost:9090/api/v1/recall/video/default \
         "first_frame_image": {"image_name": "0b6f…png"}
       }'
 
-# Remix: the seed is never sent, and a fixed seed mode becomes random
+# Remix: the seed is never sent, and the seed mode becomes random
 curl -X POST "http://localhost:9090/api/v1/recall/video/default?mode=remix" \
   -H "Content-Type: application/json" \
   -d '{"positive_prompt": "a heron lands on a misty lake", "model": "Wan 2.2 I2V A14B"}'

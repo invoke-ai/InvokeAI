@@ -641,6 +641,9 @@ export const executeImageRecall = async ({
 
     if (result.fields.length > 0) {
       commands.generation.setSettings(result.values, projectId);
+    } else if (kind === 'remix') {
+      // A remix that restored only the Canvas still asks for a new take.
+      commands.generation.patchSettings({ seedMode: result.values.seedMode }, projectId);
     }
     // A cleared pick is often in the collapsed Advanced section, where the user would not see it go.
     const clearedMessage =
