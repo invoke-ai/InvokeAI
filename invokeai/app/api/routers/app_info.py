@@ -135,6 +135,7 @@ EXTERNAL_PROVIDER_FIELDS: dict[str, tuple[str, str]] = {
     "atlascloud": ("external_atlascloud_api_key", "external_atlascloud_base_url"),
     "gemini": ("external_gemini_api_key", "external_gemini_base_url"),
     "openai": ("external_openai_api_key", "external_openai_base_url"),
+    "openrouter": ("external_openrouter_api_key", "external_openrouter_base_url"),
     "seedream": ("external_seedream_api_key", "external_seedream_base_url"),
 }
 _EXTERNAL_PROVIDER_CONFIG_LOCK = Lock()

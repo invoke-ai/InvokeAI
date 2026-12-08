@@ -49546,6 +49546,9 @@
                   "$ref": "#/components/schemas/OpenAIImageGenerationInvocation"
                 },
                 {
+                  "$ref": "#/components/schemas/OpenRouterImageGenerationInvocation"
+                },
+                {
                   "$ref": "#/components/schemas/PBRMapsInvocation"
                 },
                 {
@@ -60505,6 +60508,9 @@
                 "$ref": "#/components/schemas/OpenAIImageGenerationInvocation"
               },
               {
+                "$ref": "#/components/schemas/OpenRouterImageGenerationInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/PBRMapsInvocation"
               },
               {
@@ -62258,6 +62264,9 @@
                 "$ref": "#/components/schemas/OpenAIImageGenerationInvocation"
               },
               {
+                "$ref": "#/components/schemas/OpenRouterImageGenerationInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/PBRMapsInvocation"
               },
               {
@@ -63481,6 +63490,9 @@
           "openai_image_generation": {
             "$ref": "#/components/schemas/ImageCollectionOutput"
           },
+          "openrouter_image_generation": {
+            "$ref": "#/components/schemas/ImageCollectionOutput"
+          },
           "pair_tile_image": {
             "$ref": "#/components/schemas/PairTileImageOutput"
           },
@@ -64081,6 +64093,7 @@
           "noise",
           "normal_map",
           "openai_image_generation",
+          "openrouter_image_generation",
           "pair_tile_image",
           "paste_image_into_bounding_box",
           "pbr_maps",
@@ -65070,6 +65083,9 @@
               },
               {
                 "$ref": "#/components/schemas/OpenAIImageGenerationInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/OpenRouterImageGenerationInvocation"
               },
               {
                 "$ref": "#/components/schemas/PBRMapsInvocation"
@@ -66404,6 +66420,9 @@
                 "$ref": "#/components/schemas/OpenAIImageGenerationInvocation"
               },
               {
+                "$ref": "#/components/schemas/OpenRouterImageGenerationInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/PBRMapsInvocation"
               },
               {
@@ -67684,6 +67703,30 @@
             ],
             "title": "External Openai Base Url",
             "description": "Base URL override for OpenAI image generation."
+          },
+          "external_openrouter_api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Openrouter Api Key",
+            "description": "API key for OpenRouter image generation."
+          },
+          "external_openrouter_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Openrouter Base Url",
+            "description": "Base URL override for OpenRouter image generation."
           },
           "external_seedream_api_key": {
             "anyOf": [
@@ -104677,6 +104720,245 @@
         "required": ["type", "id"],
         "tags": ["external", "generation", "openai"],
         "title": "OpenAI Image Generation",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/ImageCollectionOutput"
+        }
+      },
+      "OpenRouterImageGenerationInvocation": {
+        "category": "image",
+        "class": "invocation",
+        "classification": "stable",
+        "description": "Generate images through OpenRouter's unified Image API.",
+        "node_pack": "invokeai",
+        "properties": {
+          "board": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoardField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The board to save the image to",
+            "field_kind": "internal",
+            "input": "direct",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetadataField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional metadata to be saved with the image",
+            "field_kind": "internal",
+            "input": "connection",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Main model (UNet, VAE, CLIP) to load",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true,
+            "ui_model_base": ["external"],
+            "ui_model_format": ["external_api"],
+            "ui_model_provider_id": ["openrouter"],
+            "ui_model_type": ["external_image_generator"]
+          },
+          "mode": {
+            "default": "txt2img",
+            "description": "Generation mode. Not all modes are supported by every model; unsupported modes raise at runtime.",
+            "enum": ["txt2img", "img2img", "inpaint"],
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": "txt2img",
+            "orig_required": false,
+            "title": "Mode",
+            "type": "string"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Prompt",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true,
+            "title": "Prompt"
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Seed for random number generation",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Seed"
+          },
+          "num_images": {
+            "default": 1,
+            "description": "Number of images to generate",
+            "exclusiveMinimum": 0,
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": 1,
+            "orig_required": false,
+            "title": "Num Images",
+            "type": "integer"
+          },
+          "width": {
+            "default": 1024,
+            "description": "Width of output (px)",
+            "exclusiveMinimum": 0,
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": 1024,
+            "orig_required": false,
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "default": 1024,
+            "description": "Height of output (px)",
+            "exclusiveMinimum": 0,
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": 1024,
+            "orig_required": false,
+            "title": "Height",
+            "type": "integer"
+          },
+          "image_size": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Image size preset (e.g. 1K, 2K, 4K)",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Image Size"
+          },
+          "init_image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Init image for img2img/inpaint",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false
+          },
+          "mask_image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Mask image for inpaint",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "ui_hidden": true
+          },
+          "reference_images": {
+            "default": [],
+            "description": "Reference images",
+            "field_kind": "input",
+            "input": "any",
+            "items": {
+              "$ref": "#/components/schemas/ImageField"
+            },
+            "orig_default": [],
+            "orig_required": false,
+            "title": "Reference Images",
+            "type": "array"
+          },
+          "type": {
+            "const": "openrouter_image_generation",
+            "default": "openrouter_image_generation",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["external", "generation", "openrouter"],
+        "title": "OpenRouter Image Generation",
         "type": "object",
         "version": "1.0.0",
         "output": {

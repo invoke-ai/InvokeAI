@@ -802,3 +802,112 @@ seedream_4_0 = StarterModel(
     default_settings=ExternalApiModelDefaultSettings(width=2048, height=2048, num_images=1),
     panel_schema=SEEDREAM_PANEL_SCHEMA,
 )
+
+OPENROUTER_COMMON_ASPECT_RATIOS = [
+    "1:1",
+    "2:3",
+    "3:2",
+    "3:4",
+    "4:3",
+    "4:5",
+    "5:4",
+    "9:16",
+    "16:9",
+    "21:9",
+]
+
+OPENROUTER_GPT_IMAGE_ASPECT_RATIOS = [
+    "1:1",
+    "3:2",
+    "2:3",
+    "4:3",
+    "3:4",
+    "16:9",
+    "9:16",
+    "21:9",
+    "4:5",
+    "5:4",
+]
+
+openrouter_gpt_image_2_5 = StarterModel(
+    name="OpenRouter GPT Image 2.5",
+    base=BaseModelType.External,
+    source="external://openrouter/openai/gpt-image-2.5-sunburst",
+    description="OpenAI GPT Image 2.5 routed through OpenRouter's Image API. Supports txt2img, img2img, and up to 16 reference images. Requires a configured OpenRouter API key and may incur provider usage costs.",
+    type=ModelType.ExternalImageGenerator,
+    format=ModelFormat.ExternalApi,
+    capabilities=ExternalModelCapabilities(
+        supports_negative_prompt=False,
+        modes=["txt2img", "img2img"],
+        supports_reference_images=True,
+        max_reference_images=16,
+        max_images_per_request=4,
+        allowed_aspect_ratios=OPENROUTER_GPT_IMAGE_ASPECT_RATIOS,
+        aspect_ratio_sizes=_atlascloud_aspect_ratio_sizes(OPENROUTER_GPT_IMAGE_ASPECT_RATIOS),
+    ),
+    default_settings=ExternalApiModelDefaultSettings(width=1024, height=1024, num_images=1),
+    panel_schema=ExternalModelPanelSchema(prompts=[{"name": "reference_images"}], image=[{"name": "dimensions"}]),
+)
+
+openrouter_flux_3 = StarterModel(
+    name="OpenRouter FLUX.3 Image",
+    base=BaseModelType.External,
+    source="external://openrouter/black-forest-labs/flux-3-image",
+    description="Black Forest Labs FLUX.3 routed through OpenRouter's Image API. Supports txt2img, img2img, 1K/2K/4K resolution presets, and up to 10 reference images. Requires a configured OpenRouter API key and may incur provider usage costs.",
+    type=ModelType.ExternalImageGenerator,
+    format=ModelFormat.ExternalApi,
+    capabilities=ExternalModelCapabilities(
+        supports_negative_prompt=False,
+        modes=["txt2img", "img2img"],
+        supports_reference_images=True,
+        max_reference_images=10,
+        max_images_per_request=1,
+        allowed_aspect_ratios=OPENROUTER_COMMON_ASPECT_RATIOS,
+        resolution_presets=_atlascloud_resolution_presets(["1K", "2K", "4K"], OPENROUTER_COMMON_ASPECT_RATIOS),
+    ),
+    default_settings=ExternalApiModelDefaultSettings(width=1024, height=1024, num_images=1),
+    panel_schema=ExternalModelPanelSchema(prompts=[{"name": "reference_images"}], image=[{"name": "dimensions"}]),
+)
+
+openrouter_gemini_3_pro = StarterModel(
+    name="OpenRouter Gemini 3 Pro Image",
+    base=BaseModelType.External,
+    source="external://openrouter/google/gemini-3-pro-image",
+    description="Google Gemini 3 Pro Image routed through OpenRouter's Image API. Supports txt2img, img2img, 1K/2K/4K resolution presets, and up to 14 reference images. Requires a configured OpenRouter API key and may incur provider usage costs.",
+    type=ModelType.ExternalImageGenerator,
+    format=ModelFormat.ExternalApi,
+    capabilities=ExternalModelCapabilities(
+        supports_negative_prompt=False,
+        modes=["txt2img", "img2img"],
+        supports_reference_images=True,
+        max_reference_images=14,
+        max_images_per_request=1,
+        allowed_aspect_ratios=OPENROUTER_COMMON_ASPECT_RATIOS,
+        resolution_presets=_atlascloud_resolution_presets(["1K", "2K", "4K"], OPENROUTER_COMMON_ASPECT_RATIOS),
+    ),
+    default_settings=ExternalApiModelDefaultSettings(width=1024, height=1024, num_images=1),
+    panel_schema=ExternalModelPanelSchema(prompts=[{"name": "reference_images"}], image=[{"name": "dimensions"}]),
+)
+
+openrouter_seedream_5_pro = StarterModel(
+    name="OpenRouter Seedream 5.0 Pro",
+    base=BaseModelType.External,
+    source="external://openrouter/bytedance-seed/seedream-5-0-pro",
+    description="ByteDance Seedream 5.0 Pro routed through OpenRouter's Image API. Supports txt2img, img2img, seed control, 1K/2K resolution presets, and up to 14 reference images. Requires a configured OpenRouter API key and may incur provider usage costs.",
+    type=ModelType.ExternalImageGenerator,
+    format=ModelFormat.ExternalApi,
+    capabilities=ExternalModelCapabilities(
+        supports_negative_prompt=False,
+        modes=["txt2img", "img2img"],
+        supports_seed=True,
+        supports_reference_images=True,
+        max_reference_images=14,
+        max_images_per_request=1,
+        allowed_aspect_ratios=OPENROUTER_COMMON_ASPECT_RATIOS,
+        resolution_presets=_atlascloud_resolution_presets(["1K", "2K"], OPENROUTER_COMMON_ASPECT_RATIOS),
+    ),
+    default_settings=ExternalApiModelDefaultSettings(width=1024, height=1024, num_images=1),
+    panel_schema=ExternalModelPanelSchema(
+        prompts=[{"name": "reference_images"}], image=[{"name": "dimensions"}, {"name": "seed"}]
+    ),
+)

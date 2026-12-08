@@ -51,6 +51,8 @@ EXTERNAL_PROVIDER_CONFIG_FIELDS = (
     "external_gemini_base_url",
     "external_openai_api_key",
     "external_openai_base_url",
+    "external_openrouter_api_key",
+    "external_openrouter_base_url",
     "external_seedream_api_key",
     "external_seedream_base_url",
 )
@@ -333,6 +335,12 @@ class InvokeAIAppConfig(BaseSettings):
     )
     external_openai_base_url: Optional[str] = Field(
         default=None, description="Base URL override for OpenAI image generation."
+    )
+    external_openrouter_api_key: Optional[str] = Field(
+        default=None, description="API key for OpenRouter image generation."
+    )
+    external_openrouter_base_url: Optional[str] = Field(
+        default=None, description="Base URL override for OpenRouter image generation."
     )
     external_seedream_api_key: Optional[str] = Field(
         default=None, description="API key for Seedream image generation."
