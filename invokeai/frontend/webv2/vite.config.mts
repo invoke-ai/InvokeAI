@@ -151,6 +151,7 @@ const EDITOR_BOOT_SHARED_MODULES = [
   '/features/generation/core/prompt/ast.ts',
   '/features/generation/core/prompt/attention.ts',
   '/features/generation/data/dynamicPromptsQueries.ts',
+  '/features/generation/core/promptTemplateOwnership.ts',
   '/features/generation/data/promptTemplates.ts',
   '/features/generation/data/promptUtilities.ts',
   '/features/generation/data/systemPrompts.ts',
