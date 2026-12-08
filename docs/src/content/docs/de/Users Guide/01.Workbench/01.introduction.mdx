@@ -226,6 +226,29 @@ Das Löschen eines Presets entfernt nur das gespeicherte Preset. Projekte, die e
 
 Um neu zu beginnen, wählen Sie **Revert layout to saved preset** in der Befehlspalette oder **Reset layout** unter **Data & workspace** in Settings. Beides stellt die Panels des aktuellen Projekts so wieder her, wie das aktive Preset sie gespeichert hat, und der darauf folgende Hinweis bietet **Undo** an. Das ist etwas anderes als **Restore built-in** in **Manage presets**, das ein integriertes *Preset selbst* auf die Version zurücksetzt, die Invoke mitliefert.
 
+## Befehlspalette
+
+Drücken Sie <kbd>Mod</kbd>+<kbd>K</kbd> (<kbd>Ctrl</kbd>+<kbd>K</kbd>, unter macOS <kbd>Cmd</kbd>+<kbd>K</kbd>) oder klicken Sie auf die Suchschaltfläche neben dem Projektumschalter, um die Befehlspalette zu öffnen. Tippen Sie, um Befehle, Einstellungen und Panels zu finden, dazu Ihre Bilder, Boards, Modelle, Workflows, Projekte und Elemente der Warteschlange. Um nur eine Art von Ergebnis zu durchsuchen, wählen Sie ihre **Search**-Zeile, etwa **Search images…**, oder drücken Sie darauf <kbd>Tab</kbd>. Das Tastenkürzel können Sie unter [Tastenkürzel](/users-guide/workbench/hotkeys/) ändern.
+
+Beginnen Sie mit <kbd>></kbd>, um nur Befehle aufzulisten. Einige Befehle nehmen nach ihrem Namen einen Wert entgegen und ändern die Generate-Einstellungen des aktiven Projekts:
+
+| Eingabe | Wirkung |
+| --- | --- |
+| `> steps 30` | Setzt die Schritte |
+| `> cfg 6` oder `> guidance 6` | Setzt die CFG Scale oder, bei Modellen, die stattdessen Guidance verwenden, die Guidance |
+| `> size 1216x832` oder `> size 16:9` | Setzt Breite und Höhe oder ein Seitenverhältnis bei der aktuellen Pixelzahl |
+| `> seed 1234` oder `> seed random` | Legt den Seed fest oder macht ihn zufällig |
+| `> scheduler` | Listet die Scheduler des Modells auf |
+| `> add concept` | Listet die Konzepte auf, die mit dem Modell funktionieren; `> add lora` funktioniert ebenfalls |
+| `> apply preset` | Listet Ihre Generate-Presets auf |
+| `> apply template` | Listet Ihre Prompt-Vorlagen auf |
+
+Die Zeile zeigt, was <kbd>Enter</kbd> tun wird, bevor Sie die Taste drücken. Schritte und Guidance außerhalb des Bereichs des Modells werden auf den nächsten erlaubten Wert gesetzt, und eine Größe rastet im Größenraster des Modells ein; die Zeile zeigt dann den Wert, den sie setzen wird, und vermerkt die Anpassung. So lautet `> size 1210x830` mit einem SDXL-Modell **Set size to 1208×832**. Kann das Modell einen Wert nicht verwenden, zeigt die Zeile stattdessen den Grund, und <kbd>Enter</kbd> bewirkt nichts. Tippen Sie nach einem Listenbefehl weiter, um die Liste zu filtern, etwa `> add concept detail`.
+
+Wenn Sie <kbd>Enter</kbd> drücken, schließt sich die Palette, und ein Hinweis bestätigt die Änderung. Seine Schaltfläche **Undo** stellt den vorherigen Wert wieder her.
+
+Um alles zu sehen, was ein Ergebnis kann, markieren Sie es und drücken Sie <kbd>Tab</kbd>, oder klicken Sie es mit der rechten Maustaste an. Ein Bild bietet **Reveal in Gallery**, **Edit on Canvas**, **Use as reference image** und die Recall-Aktionen, ein Element der Warteschlange **Retry** oder **Cancel**, wenn Sie es ändern dürfen. <kbd>Mod</kbd>+<kbd>Enter</kbd> führt die erste Aktion eines Ergebnisses aus, ohne die Liste zu öffnen. <kbd>Esc</kbd> geht eine Ebene zurück: von den Aktionen zu den Ergebnissen, dann aus der Palette heraus.
+
 ## Tipps
 
 - **Erstellen Sie für jede Art von Arbeit ein Preset.** Ein Preset „Porträts“ könnte Generate und die Galerie nebeneinander mit einer schwebenden Vorschau anzeigen; ein Preset „Inpainting“ könnte Layers und Preview rechts vom Canvas halten.

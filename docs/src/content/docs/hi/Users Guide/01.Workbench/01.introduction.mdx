@@ -226,6 +226,29 @@ Preset मेनू खोलने के लिए सक्रिय टै�
 
 फिर से शुरू करने के लिए, command palette में **Revert layout to saved preset** चुनें, या Settings में **Data & workspace** के तहत **Reset layout** चुनें। दोनों मौजूदा project के पैनलों को वैसे वापस रखते हैं जैसे सक्रिय preset ने उन्हें सहेजा था, और इसके बाद आने वाली सूचना **Undo** देती है। यह **Manage presets** में **Restore built-in** से अलग है, जो किसी built-in *preset को ही* उस वर्ज़न पर रीसेट करता है जिसके साथ Invoke आता है।
 
+## कमांड पैलेट
+
+Command palette खोलने के लिए <kbd>Mod</kbd>+<kbd>K</kbd> (<kbd>Ctrl</kbd>+<kbd>K</kbd>, या macOS पर <kbd>Cmd</kbd>+<kbd>K</kbd>) दबाएँ, या project switcher के बगल वाले search बटन पर क्लिक करें। Commands, settings और पैनल ढूँढने के लिए टाइप करें; आपकी इमेज, boards, models, workflows, projects और queue items भी मिलते हैं। केवल एक तरह के नतीजे खोजने के लिए उसकी **Search** पंक्ति चुनें, जैसे **Search images…**, या उस पर <kbd>Tab</kbd> दबाएँ। आप यह shortcut [Hotkeys](/users-guide/workbench/hotkeys/) में बदल सकते हैं।
+
+केवल commands दिखाने के लिए <kbd>></kbd> से शुरू करें। कुछ commands अपने नाम के बाद एक मान लेते हैं और सक्रिय project की Generate settings बदलते हैं:
+
+| टाइप करें | यह क्या करता है |
+| --- | --- |
+| `> steps 30` | Steps सेट करता है |
+| `> cfg 6` या `> guidance 6` | CFG scale सेट करता है, या जो models इसके बजाय guidance का उपयोग करते हैं उनके लिए guidance |
+| `> size 1216x832` या `> size 16:9` | चौड़ाई और ऊँचाई सेट करता है, या मौजूदा pixel count पर एक aspect ratio |
+| `> seed 1234` या `> seed random` | Seed तय करता है, या उसे random बनाता है |
+| `> scheduler` | Model के schedulers की सूची दिखाता है |
+| `> add concept` | Model के साथ काम करने वाले concepts की सूची दिखाता है; `> add lora` भी काम करता है |
+| `> apply preset` | आपके Generate presets की सूची दिखाता है |
+| `> apply template` | आपके prompt templates की सूची दिखाता है |
+
+<kbd>Enter</kbd> दबाने से पहले ही पंक्ति दिखाती है कि वह क्या करेगा। Model की range से बाहर के steps और guidance सबसे नज़दीकी अनुमत मान पर चले जाते हैं, और size model के size grid पर snap हो जाता है; तब पंक्ति वह मान दिखाती है जो वह सेट करेगी और बदलाव का उल्लेख करती है। उदाहरण के लिए, SDXL model के साथ `> size 1210x830` में **Set size to 1208×832** दिखता है। जिस मान का model उपयोग नहीं कर सकता, उसके लिए पंक्ति कारण दिखाती है, और <kbd>Enter</kbd> कुछ नहीं करता। किसी सूची वाले command के बाद टाइप करके सूची को filter करें, जैसे `> add concept detail`।
+
+<kbd>Enter</kbd> दबाने पर palette बंद हो जाता है और एक सूचना बदलाव की पुष्टि करती है। उसका **Undo** बटन पहले वाला मान वापस रख देता है।
+
+कोई नतीजा क्या-क्या कर सकता है, यह देखने के लिए उसे highlight करें और <kbd>Tab</kbd> दबाएँ, या उस पर right-click करें। इमेज **Reveal in Gallery**, **Edit on Canvas**, **Use as reference image** और recall actions देती है, और queue item **Retry** या **Cancel** देता है जब आप उसे बदल सकते हैं। <kbd>Mod</kbd>+<kbd>Enter</kbd> सूची खोले बिना नतीजे की पहली action चलाता है। <kbd>Esc</kbd> एक स्तर पीछे जाता है: actions से नतीजों पर, फिर palette से बाहर।
+
 ## सुझाव
 
 - **हर तरह के काम के लिए एक preset बनाएँ।** एक "Portraits" preset, Generate और Gallery को floating Preview के साथ अगल-बगल रख सकता है; एक "Inpainting" preset, Layers और Preview को canvas के दाईं ओर रख सकता है।
