@@ -137,6 +137,7 @@ describe('CanvasEditRefusalNotices', () => {
       'No layer to remove the selection from',
       'Select a paint layer, image, control layer or mask, then try again.',
     ],
+    ['staged-result', 'A result is waiting here', 'Accept or discard it, or hide its preview, to edit here.'],
   ] as const)('explains a %s refusal once however often it is pressed', async (status, title, message) => {
     const { emit } = await mount([], null);
     await emit({ status });

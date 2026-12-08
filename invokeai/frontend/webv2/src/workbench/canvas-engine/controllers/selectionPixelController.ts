@@ -43,6 +43,8 @@ export interface SelectionPixelControllerOptions {
   readonly isGestureActive: () => boolean;
   /** The layer an open transform session previews, whose placement the selection would not match until it lands. */
   readonly getTransformSessionLayerId: () => string | null;
+  /** Reports and returns true when the shown staged preview covers `area`, where a raster-stack edit would go unseen. */
+  readonly refusesUnderStagedResult: (area: Rect) => boolean;
   readonly getFillColor: () => string;
   readonly deleteDerived: (layerId: string) => void;
   readonly invalidateLayer: (layerId: string) => void;
@@ -110,10 +112,14 @@ export class SelectionPixelController {
       return null;
     }
     const node = getDocumentNode(document, document.selectedLayerId);
-    const refusal = selectionPixelEditRefusal(node ? (lookupDocumentLeaf(document, node.id) ?? 'group') : null, kind);
+    const leaf = node ? lookupDocumentLeaf(document, node.id) : null;
+    const refusal = selectionPixelEditRefusal(node ? (leaf ?? 'group') : null, kind);
     const layer = getDocumentLayer(document, document.selectedLayerId);
     if (refusal || !layer) {
       this.reportTargetRefusal(document, kind, refusal ?? 'no-target');
+      return null;
+    }
+    if (leaf?.stack === 'raster' && this.deps.refusesUnderStagedResult(bounds)) {
       return null;
     }
     const sessionLayerId = this.deps.getTransformSessionLayerId();

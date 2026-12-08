@@ -4977,6 +4977,8 @@
         "unpaintableMessage": "Its shape is empty, so there is nothing to paint on or erase.",
         "transformSession": "“{{name}}” is being transformed",
         "transformSessionMessage": "Apply or cancel the transform first.",
+        "stagedResult": "A result is waiting here",
+        "stagedResultMessage": "Accept or discard it, or hide its preview, to edit here.",
         "paintOnNewLayer": "Paint on a new layer"
       },
       "restorePoints": {

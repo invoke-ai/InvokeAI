@@ -9533,6 +9533,80 @@ describe('edit feedback on the surface', () => {
     h.engine.lifecycle.dispose();
   });
 
+  describe('raster edits under a shown staged result', () => {
+    const placement = { height: 40, opacity: 1, width: 40, x: 0, y: 0 };
+    const stagedEngine = async () => {
+      const h = attachEngine({
+        ...makeDoc(),
+        selectedLayerId: 'paint',
+        stacks: stacksFrom([
+          maskLayer('mask'),
+          {
+            ...(rasterLayer('paint') as CanvasRasterLayerContractV2),
+            source: { bitmap: null, type: 'paint' as const },
+          },
+        ]),
+      });
+      h.engine.previews.setStagedPreview({ dataUrl: 'data:image/png;base64,AAAA', placement });
+      await flushMicrotasks();
+      h.overlay.fire('pointerenter', pointerAt(0, 0));
+      return h;
+    };
+
+    it('refuses raster writes the result covers, and paints outside it, on a mask or while the result is hidden', async () => {
+      const h = await stagedEngine();
+      h.engine.tools.setTool('brush');
+      const stroke = (from: number, to: number) => {
+        h.overlay.fire('pointerdown', pointerAt(from, from));
+        h.overlay.fire('pointermove', pointerAt(to, to));
+        h.overlay.fire('pointerup', pointerAt(to, to, { buttons: 0 }));
+      };
+      const document = h.engine.document.getDocument();
+
+      stroke(20, 60);
+      expect(h.refusals).toEqual([{ status: 'staged-result' }]);
+      expect(h.engine.history.getEntries().past).toEqual([]);
+      expect(h.engine.document.getDocument()).toBe(document);
+
+      stroke(60, 20);
+      expect(h.engine.history.getEntries().past).toHaveLength(1);
+
+      // A new gradient fills the bbox, so a drag from outside the result is refused too.
+      h.engine.tools.setTool('gradient');
+      stroke(60, 90);
+      expect(h.refusals).toHaveLength(2);
+      expect(getDocumentLeaves(h.engine.document.getDocument())).toHaveLength(2);
+
+      h.engine.tools.setTool('brush');
+      h.dispatch({ id: 'mask', type: 'setCanvasSelectedLayer' });
+      stroke(20, 30);
+      expect(h.engine.history.getEntries().past).toHaveLength(2);
+
+      h.dispatch({ id: 'paint', type: 'setCanvasSelectedLayer' });
+      h.engine.previews.setStagedPreview({ hidden: true, imageName: 'staged.png', placement });
+      stroke(20, 30);
+      expect(h.engine.history.getEntries().past).toHaveLength(3);
+      expect(h.refusals).toHaveLength(2);
+      h.engine.lifecycle.dispose();
+    });
+
+    it('refuses Fill selection and Paste where the result covers them', async () => {
+      const h = await stagedEngine();
+      const document = h.engine.document.getDocument();
+      h.engine.selection.selectAll();
+      const steps = h.engine.history.getEntries().past;
+
+      h.engine.selection.fillSelection();
+      expect(h.engine.selection.pasteImage({ height: 10, width: 10 } as ImageData, { x: 20, y: 20 })).toEqual({
+        status: 'staged-result',
+      });
+      expect(h.refusals).toEqual([{ status: 'staged-result' }, { status: 'staged-result' }]);
+      expect(h.engine.history.getEntries().past).toEqual(steps);
+      expect(h.engine.document.getDocument()).toBe(document);
+      h.engine.lifecycle.dispose();
+    });
+  });
+
   describe('shape tool through the pointer pipeline', () => {
     const paintDoc = (): CanvasDocumentContractV3 => ({
       ...makeDoc(),

@@ -34,6 +34,14 @@ export interface NewRasterLayerControllerOptions {
   readonly selection: SelectionState;
 }
 
+/** Where Paste places `pixels`: centered on `center`, else at the document origin. */
+export const pastedRect = (pixels: Pick<ImageData, 'width' | 'height'>, center?: Vec2): Rect => ({
+  height: pixels.height,
+  width: pixels.width,
+  x: center ? Math.round(center.x - pixels.width / 2) : 0,
+  y: center ? Math.round(center.y - pixels.height / 2) : 0,
+});
+
 /** Shared undoable insertion for Paste and Layer via Copy, inserted above and selecting the active layer. */
 export class NewRasterLayerController {
   private disposed = false;
@@ -121,13 +129,10 @@ export class NewRasterLayerController {
     if (pixels.width <= 0 || pixels.height <= 0) {
       return { status: 'empty' };
     }
-    const origin = center
-      ? { x: Math.round(center.x - pixels.width / 2), y: Math.round(center.y - pixels.height / 2) }
-      : { x: 0, y: 0 };
     const surface = this.deps.backend.createSurface(pixels.width, pixels.height);
     surface.ctx.setTransform(1, 0, 0, 1, 0, 0);
     surface.ctx.putImageData(pixels, 0, 0);
-    return this.insert({ height: pixels.height, width: pixels.width, x: origin.x, y: origin.y }, surface, name, label);
+    return this.insert(pastedRect(pixels, center), surface, name, label);
   }
 
   dispose(): void {

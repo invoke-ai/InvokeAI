@@ -435,7 +435,8 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
         return;
       }
       const result = mountedEngine.selection.pasteImage(pixels);
-      if (result.status !== 'created') {
+      // The engine reports a paste under a staged result itself.
+      if (result.status !== 'created' && result.status !== 'staged-result') {
         reportLayerOperation(result.status, notify.error, t);
       }
     })();

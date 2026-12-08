@@ -141,6 +141,9 @@ export interface ToolContext {
   beginSelectedLayerEdit?(): void;
 }
 
+/** `press`: from the press point on, following the pointer. A rect: that whole document-space area, wherever pressed. */
+export type RasterWrite = 'press' | Rect;
+
 export interface ToolActivationOptions {
   temporary?: boolean;
 }
@@ -168,4 +171,10 @@ export interface Tool {
   readonly usesAltKey?: boolean;
   /** Asked once as each gesture starts; absent means unknown then. Drives overlay stacks above staged previews. */
   editsSelectedLayer?(ctx: ToolContext): boolean;
+  /**
+   * Asked before a primary press reaches the tool: where the gesture it starts writes raster-stack pixels, in place or
+   * as a new raster layer. The engine refuses it where a shown staged preview covers that. Absent or null means
+   * nowhere; a press the tool refuses itself may answer null.
+   */
+  pressRasterWrite?(ctx: ToolContext, input: PointerInput): RasterWrite | null;
 }

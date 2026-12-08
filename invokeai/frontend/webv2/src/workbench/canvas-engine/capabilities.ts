@@ -393,12 +393,18 @@ export interface CanvasNoTargetRefusal {
   readonly status: 'cutout-no-target' | 'erase-no-target' | 'selection-erase-no-target';
 }
 
+/** A raster-stack edit where the shown staged preview covers it, so the user could not see what it changed. */
+export interface CanvasStagedResultRefusal {
+  readonly status: 'staged-result';
+}
+
 /** Edits the user started with no caller to report a refusal to (a stroke, a shape). */
 export type CanvasEditRefusal =
   | SubsetOf<CanvasTransactionOutcome, 'busy' | 'gesture-active' | 'not-ready' | 'over-budget'>
   | AdjustmentRefusal
   | CanvasLayerEditRefusal
-  | CanvasNoTargetRefusal;
+  | CanvasNoTargetRefusal
+  | CanvasStagedResultRefusal;
 
 export type LayerThumbnailRequestResult =
   | 'ready'
@@ -465,7 +471,8 @@ export interface CanvasSelectionCapability {
   invertSelection(): void;
   /** Null if empty. The widget owns system clipboard writes. */
   exportSelectionBlob(): Promise<Blob | null>;
-  pasteImage(pixels: ImageData, center?: Vec2): NewRasterLayerResult;
+  /** A `staged-result` refusal was already reported through `tools.onEditRefused`. */
+  pasteImage(pixels: ImageData, center?: Vec2): NewRasterLayerResult | CanvasStagedResultRefusal;
   liftSelectionToLayer(): NewRasterLayerResult;
   replaceSelectionFromImage(
     guard: LayerExportGuard,
