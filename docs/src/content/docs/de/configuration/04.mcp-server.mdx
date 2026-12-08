@@ -1,0 +1,56 @@
+---
+title: MCP-Server
+sidebar:
+  order: 4
+---
+
+InvokeAI kann einen Model Context Protocol (MCP)-Server bereitstellen, um gemeinsam genutzte Workflows aufzulisten, einen Workflow-Lauf zu übermitteln und dessen Status sowie Bildergebnisse abzurufen. Der Server ist standardmäßig deaktiviert und verwendet den vorhandenen InvokeAI-API-Listener.
+
+## Server aktivieren
+
+Starte InvokeAI für einen manuell oder ohne Benutzeroberfläche betriebenen Server mit aktiviertem MCP-Server:
+
+```bash
+invokeai-web --enable-mcp-server
+```
+
+Der Streamable-HTTP-Endpunkt ist `/api/mcp`. Er verwendet Host und Port des API-Listeners und öffnet keinen weiteren Port. Wenn InvokeAI unter `base_url: /invoke` bereitgestellt wird, lautet der Endpunkt `/invoke/api/mcp`. Starte InvokeAI neu, nachdem du das Flag aktiviert hast.
+
+## Authentifizierung
+
+Im Mehrbenutzermodus muss jede Anfrage ein InvokeAI-Bearer-Token des anfragenden Benutzers enthalten. MCP bietet weder eine OAuth-Anmeldung noch einen Ablauf zur Token-Erneuerung. InvokeAIs API fügt erfolgreichen authentifizierten `POST`-, `PUT`-, `PATCH`- und `DELETE`-Antworten den Header `X-Refreshed-Token` hinzu, auch erfolgreichen MCP-HTTP-`POST`-Antworten. Ein Client, der dieses Ersatz-Token übernimmt, kann seine Sitzung aktiv halten. Bei einem lokalen Test mit Codex CLI 0.166.0 und konfiguriertem `bearer_token_env_var` verwendete Codex nach Erhalt von `X-Refreshed-Token` erneut das vorherige Bearer-Token. Stelle bei dieser Konfiguration nach Ablauf des Tokens die Verbindung wieder her oder konfiguriere Codex neu. Andere MCP-Clients wurden nicht überprüft.
+
+Im Einzelbenutzermodus stellt InvokeAI seine Systemidentität bereit und verlangt kein Token. Jeder Client, der den MCP-Endpunkt erreichen kann, erhält diese Identität. Schütze den Netzwerkzugriff daher genauso sorgfältig wie den API-Zugriff, einschließlich TLS und Zugriffskontrollen am Reverse-Proxy.
+
+## Fernzugriff und Reverse-Proxys
+
+Der MCP-Transport prüft den Anfrage-Header `Host` und, sofern vorhanden, `Origin`, um DNS-Rebinding-Anfragen einzuschränken. Lokale Hosts und der konfigurierte Bind-Host von InvokeAI sind standardmäßig zulässig. Um einen öffentlichen Hostnamen zuzulassen, füge dessen exakten Origin in `invokeai.yaml` unter `allow_origins` hinzu:
+
+```yaml
+allow_origins:
+  - "https://invoke.example.com"
+```
+
+Verwende das öffentliche Schema, den Hostnamen und den Port, wenn dieser nicht dem Standard entspricht; `Origin`-Werte enthalten keinen Pfad. Damit wird auch CORS konfiguriert. Verwende keinen Platzhalter für den MCP-Hostnamen.
+
+Wenn ein Reverse-Proxy InvokeAI unter einem Pfad wie `/invoke` bereitstellt, setze `base_url: /invoke`, sofern der Proxy diesen Pfad in Anfragen an InvokeAI beibehält. Entfernt der Proxy das Präfix, ist `base_url` optional, kann aber weiterhin gesetzt werden, damit generierte API- und Dokumentations-URLs das öffentliche Präfix enthalten. Wenn `base_url` gesetzt ist, konfiguriere `forwarded_allow_ips` mit der IP-Adresse des Reverse-Proxys, damit InvokeAI dessen `X-Forwarded-*`-Header vertraut.
+
+MCP-Tools verwenden die InvokeAI-Berechtigungen des Aufrufers. Der Workflow-Katalog enthält Workflows der Kategorie „Default“ sowie öffentliche Workflows. Allein der Systembesitz macht einen privaten Workflow nicht sichtbar.
+
+## Workflows durchsuchen und übermitteln
+
+`list_shared_workflows` listet die Workflows auf, die dem Aufrufer zur Verfügung stehen. `describe_workflow` gibt die aktuelle Revision und die unterstützten freigegebenen Eingaben an, einschließlich Schema, Pflichtangabe und Standardwert jeder Eingabe. Ein gespeicherter Wert wird als Standardwert angegeben, wenn er für dieses Schema gültig ist; andernfalls wird der Schema-Standardwert verwendet. Seed-Eingaben geben außerdem ihren gespeicherten Seed-Modus an; fehlt er, gilt `fixed`.
+
+Übermittle einen beschriebenen Workflow mit seiner Revision und den Werten der freigegebenen Parameter. Die Übermittlung lehnt eine veraltete Revision, unbekannte Parameter und Werte ab, die nicht zu den Eingabeschemas passen. Sie reiht einen Lauf ein. Die zurückgegebenen Beleg-IDs identifizieren nur die Aufnahme des Root-Laufs; vom Workflow erstellte untergeordnete Workflow-Aufrufe können unter den üblichen InvokeAI-Berechtigungen und Warteschlangenlimits untergeordnete Arbeit einreihen. Knoten zur Stapelerweiterung der Warteschlange und Generator-Knoten werden nicht unterstützt, auch nicht, wenn sie nicht verbunden sind; gewöhnliche Sammlungsknoten wie `range` bleiben zulässig. Die Seed-Modi `fixed` und `random` werden unterstützt. Inkrement- und Dekrement-Modi werden abgelehnt. Wenn kein Seed angegeben wird, wird einmalig ein zufälliger Seed gezogen; ein expliziter Seed-Wert gilt als feste Überschreibung.
+
+Gib jeder logischen Übermittlung einen Idempotenzschlüssel. Wird eine angenommene Anfrage mit demselben Schlüssel und denselben Anfragewerten wiederholt, werden die ursprünglichen Batch- und Element-IDs zurückgegeben, ohne einen weiteren Lauf zu kompilieren oder einzureihen. Eine andere Anfrage mit diesem Schlüssel führt zu einem Konflikt. Speichere die angenommene Antwort und rufe anschließend `acknowledge_submission` auf; bestätigte Belege können sieben Tage lang erneut abgerufen werden. Ein bereits angenommener Wiederholungsversuch gibt seinen Beleg auch während der Wartung des Bildspeichers zurück; neue Übermittlungen warten, bis die Wartung beendet ist.
+
+## Aufträge und Bildergebnisse prüfen
+
+`get_job_status` und `get_job_results` benötigen die Batch-ID und die exakten Element-IDs, die bei der Übermittlung zurückgegeben wurden. Sie melden nur Elemente aus der Standardwarteschlange, die der authentifizierte Aufruferin oder dem authentifizierten Aufrufer und diesem Batch gehören. Unbekannte, entfernte oder nicht zugängliche Elemente liefern ein nicht verfügbares Ergebnis ohne Elementdetails. Nach der Übertragung von Arbeit im Einzelbenutzermodus kann der neue Besitzer der Warteschlange den Auftrag anhand seiner exakten IDs lesen, vorbehaltlich der Bildberechtigungen; Wiederholungsversuche und Bestätigungen verbleiben beim einreichenden Konto.
+
+Die Ergebnisse stammen aus diesen Warteschlangenelementen, nicht aus den neuesten Galeriebildern. Sie enthalten zugängliche endgültige Bildausgaben; Zwischenbilder werden ausgelassen. Bevor Metadaten, URLs oder Bilddaten zurückgegeben werden, wird geprüft, ob der Aufrufer auf die Bilder zugreifen darf. Gelöschte Datensätze oder Dateien werden als nicht verfügbar markiert. Ein teilweise erfolgreicher Auftrag kann sowohl verfügbare Bilder als auch fehlgeschlagene Elementstatus enthalten. Auftragsstatus und Fehlertyp bleiben erhalten, rohe Fehlermeldungen werden jedoch ausgelassen.
+
+Jeder Ergebnisaufruf bettet höchstens vier Bilder und insgesamt höchstens 16 MiB Rohbilddaten ein. Zugängliche Ausgaben, die diese Grenzen überschreiten, enthalten weiterhin Bild- und Vorschaubild-URLs, jedoch keine eingebetteten Bilddaten. Im Mehrbenutzermodus erfordert das Abrufen dieser URLs dasselbe gültige Bearer-Token. Während der Wartung des Bildspeichers gibt das Ergebnis-Tool einen wiederholbaren Fehler zurück; versuche es nach Ende der Wartung erneut.
+
+Der Workflow-Katalog listet die Kompatibilität mit Modellen, LoRAs oder ControlNets noch nicht auf. Ein Workflow kann daher aufgelistet und zur Warteschlange angenommen werden, selbst wenn seine Ressourcen zur Ausführungszeit nicht verfügbar oder inkompatibel sind.

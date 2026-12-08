@@ -4,6 +4,7 @@ import re
 import tempfile
 import traceback
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, BinaryIO, Optional
 
@@ -30,6 +31,7 @@ from invokeai.app.api.routers._access import (
 from invokeai.app.api.routers._access import (
     assert_project_owned,
     item_action_for_changes,
+    partition_video_action,
     redact_project_ids,
 )
 from invokeai.app.api.routers._access import (
@@ -43,6 +45,7 @@ from invokeai.app.api.routers.images import WorkflowAndGraphResponse
 from invokeai.app.invocations.fields import MetadataField, MetadataFieldValidator
 from invokeai.app.services.board_access.board_access_common import ItemAction
 from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin, is_gallery_category
+from invokeai.app.services.shared.created_at import InvalidCreatedAtError
 from invokeai.app.services.shared.pagination import MAX_PAGE_SIZE, OffsetPaginatedResults, SQLiteDirection
 from invokeai.app.services.video_files.video_files_common import VideoFileNotFoundException
 from invokeai.app.services.video_records.video_records_common import (
@@ -436,6 +439,7 @@ async def ingest_uploaded_video(
     board_id: Optional[str],
     session_id: Optional[str] = None,
     project_id: Optional[str] = None,
+    created_at: Optional[datetime] = None,
 ) -> VideoDTO:
     """Stream a multipart video upload from `request` into the gallery and announce it.
 
@@ -546,8 +550,11 @@ async def ingest_uploaded_video(
                     is_intermediate=is_intermediate,
                     user_id=current_user.user_id,
                     project_id=project_id,
+                    created_at=created_at,
                 )
             )
+        except InvalidCreatedAtError as error:
+            raise HTTPException(status_code=422, detail=str(error))
         except Exception:
             ApiDependencies.invoker.services.logger.error(traceback.format_exc())
             raise HTTPException(status_code=500, detail="Failed to create video")
@@ -593,6 +600,14 @@ async def upload_video(
         max_length=255,
         description="The caller's project this upload originates in, if any; recorded for intermediates cleanup",
     ),
+    created_at: Optional[datetime] = Query(
+        default=None,
+        description=(
+            "When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the"
+            " gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself"
+            " above newer media. Times before 1970 are refused, and so is a time on an intermediate upload."
+        ),
+    ),
 ) -> VideoDTO:
     """Uploads a video for the current user."""
     video_dto = await ingest_uploaded_video(
@@ -603,6 +618,7 @@ async def upload_video(
         board_id=board_id,
         session_id=session_id,
         project_id=project_id,
+        created_at=created_at,
     )
     response.status_code = 201
     response.headers["Location"] = video_dto.video_url
@@ -648,37 +664,12 @@ def delete_videos_from_list(
     current_user: CurrentUserOrDefault,
     batch: VideoNamesBatch,
 ) -> DeleteVideosResult:
-    # Skip — but do not re-raise — auth failures so a foreign name mid-batch doesn't
-    # discard the response payload for items the caller had already legitimately deleted.
-    # Without this, the client cache never learns about the partial successes and the
-    # already-deleted records reappear in the UI until the next full refresh.
-    #
-    # HTTPException here means an intentional skip (a foreign name, or a 404 because a
-    # concurrent session deleted it first) — not a failed deletion. Reporting those in
-    # failed_videos would toast a spurious "could not be deleted" warning; the images
-    # endpoints skip them silently, and mixed selections must behave consistently.
-    deleted_videos: set[str] = set()
-    failed_videos: set[str] = set()
-    affected_boards: set[str] = set()
-    # Dedup while preserving order: a name repeated in the request would otherwise be
-    # processed twice, and the second pass's not-found error would land the same name
-    # in both deleted_videos and failed_videos.
-    for video_name in dict.fromkeys(batch.video_names):
-        try:
-            _assert_video_action(video_name, current_user, ItemAction.Delete)
-            video_dto = ApiDependencies.invoker.services.videos.get_dto(video_name)
-            board_id = video_dto.board_id or "none"
-            ApiDependencies.invoker.services.videos.delete(video_name)
-            deleted_videos.add(video_name)
-            affected_boards.add(board_id)
-        except HTTPException:
-            continue
-        except Exception:
-            failed_videos.add(video_name)
+    names = partition_video_action(batch.video_names, current_user, ItemAction.Delete)
+    outcome = ApiDependencies.invoker.services.videos.delete_many(names.allowed)
     return DeleteVideosResult(
-        deleted_videos=list(deleted_videos),
-        failed_videos=list(failed_videos),
-        affected_boards=list(affected_boards),
+        deleted_videos=outcome.done,
+        failed_videos=outcome.failed + names.undecided,
+        affected_boards=outcome.affected_boards,
     )
 
 
@@ -696,25 +687,12 @@ def delete_uncategorized_videos(
         user_id=current_user.user_id,
         is_admin=current_user.is_admin,
     )
-    deleted_videos: set[str] = set()
-    failed_videos: set[str] = set()
-    affected_boards: set[str] = set()
-    for video_name in names_result.video_names:
-        try:
-            _assert_video_action(video_name, current_user, ItemAction.Delete)
-            ApiDependencies.invoker.services.videos.delete(video_name)
-            deleted_videos.add(video_name)
-            affected_boards.add("none")
-        except HTTPException:
-            # Skip videos not owned by the current user — an intentional skip, not a
-            # failed deletion, so it must not be reported (and toasted) as one.
-            continue
-        except Exception:
-            failed_videos.add(video_name)
+    names = partition_video_action(names_result.video_names, current_user, ItemAction.Delete)
+    outcome = ApiDependencies.invoker.services.videos.delete_many(names.allowed)
     return DeleteVideosResult(
-        deleted_videos=list(deleted_videos),
-        failed_videos=list(failed_videos),
-        affected_boards=list(affected_boards),
+        deleted_videos=outcome.done,
+        failed_videos=outcome.failed + names.undecided,
+        affected_boards=outcome.affected_boards,
     )
 
 
@@ -1119,29 +1097,12 @@ def star_videos_in_list(
     current_user: CurrentUserOrDefault,
     batch: VideoNamesBatch,
 ) -> StarredVideosResult:
-    # Skip — but do not re-raise — auth failures so a foreign name mid-batch doesn't
-    # discard the response payload for items that were already starred. Mirrors
-    # delete_videos_from_list: re-raising turned partial successes into an error-shaped
-    # response, so the client never invalidated caches for the videos that did change.
-    starred_videos: set[str] = set()
-    failed_videos: set[str] = set()
-    affected_boards: set[str] = set()
-    for video_name in dict.fromkeys(batch.video_names):
-        try:
-            _assert_video_action(video_name, current_user, ItemAction.Star)
-            updated = ApiDependencies.invoker.services.videos.update(
-                video_name, changes=VideoRecordChanges(starred=True)
-            )
-            starred_videos.add(video_name)
-            affected_boards.add(updated.board_id or "none")
-        except HTTPException:
-            continue
-        except Exception:
-            failed_videos.add(video_name)
+    names = partition_video_action(batch.video_names, current_user, ItemAction.Star)
+    outcome = ApiDependencies.invoker.services.videos.set_starred(names.allowed, starred=True)
     return StarredVideosResult(
-        starred_videos=list(starred_videos),
-        failed_videos=list(failed_videos),
-        affected_boards=list(affected_boards),
+        starred_videos=outcome.done,
+        failed_videos=outcome.failed + names.undecided,
+        affected_boards=outcome.affected_boards,
     )
 
 
@@ -1150,26 +1111,12 @@ def unstar_videos_in_list(
     current_user: CurrentUserOrDefault,
     batch: VideoNamesBatch,
 ) -> UnstarredVideosResult:
-    # See star_videos_in_list: skip foreign names instead of re-raising mid-batch.
-    unstarred_videos: set[str] = set()
-    failed_videos: set[str] = set()
-    affected_boards: set[str] = set()
-    for video_name in dict.fromkeys(batch.video_names):
-        try:
-            _assert_video_action(video_name, current_user, ItemAction.Star)
-            updated = ApiDependencies.invoker.services.videos.update(
-                video_name, changes=VideoRecordChanges(starred=False)
-            )
-            unstarred_videos.add(video_name)
-            affected_boards.add(updated.board_id or "none")
-        except HTTPException:
-            continue
-        except Exception:
-            failed_videos.add(video_name)
+    names = partition_video_action(batch.video_names, current_user, ItemAction.Star)
+    outcome = ApiDependencies.invoker.services.videos.set_starred(names.allowed, starred=False)
     return UnstarredVideosResult(
-        unstarred_videos=list(unstarred_videos),
-        failed_videos=list(failed_videos),
-        affected_boards=list(affected_boards),
+        unstarred_videos=outcome.done,
+        failed_videos=outcome.failed + names.undecided,
+        affected_boards=outcome.affected_boards,
     )
 
 

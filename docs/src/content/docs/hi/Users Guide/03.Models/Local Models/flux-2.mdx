@@ -1,0 +1,260 @@
+---
+title: FLUX.2
+description: FLUX.2 Klein (4B और 9B, distilled और Base) और FLUX.2 [dev] से इमेज जनरेट और एडिट करें, जिसमें multi-reference इमेज editing और FLUX.2 [dev] Fun-ControlNet-Union शामिल हैं।
+lastUpdated: 2026-11-07
+sidebar:
+  order: 5
+---
+
+FLUX.2, Black Forest Labs की दूसरी पीढ़ी की rectified-flow transformer family है। यह 32-channel VAE
+और text encoder के रूप में एक large language model इस्तेमाल करती है। InvokeAI ये variants सपोर्ट करता है और इंस्टॉल के समय
+इन्हें पहचान लेता है:
+
+| Variant | Text encoder | नोट्स |
+| --- | --- | --- |
+| **Klein 4B** | Qwen3 4B | **4 steps** के लिए distilled |
+| **Klein 9B** | Qwen3 8B | **4 steps** के लिए distilled |
+| **Klein 4B Base** / **Klein 9B Base** | Qwen3 4B / Qwen3 8B | Undistilled foundation models; **28 steps** |
+| **FLUX.2 [dev]** | Mistral Small 3.2 | 32B guidance-distilled transformer; **28 steps**; non-commercial license |
+
+हर variant इमेज editing के लिए reference इमेज ले सकता है ([Reference इमेज](#reference-images) देखें)।
+
+:::note[Klein बनाम Klein Base]
+Klein model और उसके Base model का architecture एक जैसा है, इसलिए InvokeAI इन्हें फ़ाइल या
+repository के नाम से अलग पहचानता है: जिस नाम में "base" हो (और "distilled" न हो), उसे Base माना जाता है। अगर कोई model
+गलत पहचाना गया है, तो Model Manager में model के edit form में उसका **Variant** बदलें। इससे फ़र्क पड़ता है:
+Base models को 28 steps चाहिए, distilled को 4।
+:::
+
+## लाइसेंस
+
+| Model | License | Commercial इस्तेमाल | Gated |
+|---|---|---|---|
+| FLUX.2 Klein 4B | Apache 2.0 | अनुमति है | नहीं |
+| FLUX.2 Klein 9B | FLUX Non-Commercial License | Weights का commercial इस्तेमाल नहीं किया जा सकता; जनरेट की गई इमेज का किया जा सकता है, सिवाय किसी प्रतिस्पर्धी model को train करने के | हाँ, Black Forest Labs की repositories पर |
+| FLUX.2 [dev] | FLUX [dev] Non-Commercial License | Klein 9B की तरह | हाँ, Black Forest Labs की repositories पर |
+
+Qwen3 और Mistral text encoders Apache 2.0 हैं। FLUX.2 [dev] ControlNet Union, FLUX.2 [dev] की तरह ही FLUX [dev] Non-Commercial License के तहत जारी किया गया है। कुछ repackaged copies अपने metadata में अलग license दिखाती हैं; लागू license मूल model का ही होता है।
+
+यह एक सारांश है, कानूनी सलाह नहीं। किसी model का commercial इस्तेमाल करने से पहले उसके HuggingFace पेज पर पूरा license पढ़ें।
+
+## हार्डवेयर
+
+[System Requirements](/start-here/system-requirements/) table देखें:
+
+- **Klein 4B** — 1024×1024 पर 12 GB VRAM और 16 GB RAM; FP8 build 8 GB+ के साथ काम करता है। int8 build
+  किसी भी सपोर्टेड GPU पर लगभग 4.1 GB है। GGUF Q4 build 6–8 GB पर चलता है।
+- **Klein 9B** — 12 GB VRAM और 32 GB RAM। int8 build किसी भी सपोर्टेड GPU पर 9.5 GB है। FP8 build भी
+  लगभग 9.5 GB रहता है: इसे इंस्टॉल करने पर FP8 Storage चालू हो जाता है और इसके weights fp8 में रखता है। RTX
+  40-series (या नए) card पर, `fp8_compute` speed के लिए इन्हें FP8 tensor cores पर भी चला सकता है। Qwen3 8B
+  encoder लगभग 15 GB का है और 12 GB card पर stream होता है।
+- **FLUX.2 [dev]** — पूरी Diffusers pipeline लगभग 80 GB की है। NF4 Diffusers build offloading के साथ लगभग 18 GB
+  VRAM पर चलता है, और GGUF Q3_K_M transformer offloading के साथ लगभग 12 GB में आ जाता है। FP8 mixed
+  transformer लोड होने पर लगभग 35.5 GB लेता है, जो 24 GB card की क्षमता से ज़्यादा है, इसलिए partial loading बाकी हिस्सा
+  stream करता है।
+
+[FP8 Storage](/configuration/optimization/fp8-storage/) और [SDNQ
+quantization](/configuration/optimization/sdnq-quantization/) भी देखें।
+
+## इंस्टॉल करना
+
+Model Manager में **FLUX.2** bundle शुरू करने का सबसे तेज़ तरीका है। यह *FLUX.2 Klein 4B (GGUF Q4)*
+को FLUX.2 VAE और Qwen3 4B encoder के साथ इंस्टॉल करता है, लगभग 11 GB। तीनों Apache 2.0 हैं और gated नहीं हैं, इसलिए
+bundle को HuggingFace token की ज़रूरत नहीं। Klein 9B और FLUX.2 [dev] (non-commercial, Black Forest
+Labs की repositories पर gated; [License](#license) देखें) और [PiD decoders](#pid-super-resolution-decode)
+(non-commercial / research weights) अलग starter models हैं।
+
+FLUX.2 model को तीन components चाहिए:
+
+| Component | Diffusers इंस्टॉल | Single-file / GGUF / FP8 / int8 इंस्टॉल |
+| --- | --- | --- |
+| Transformer | bundled | checkpoint खुद |
+| VAE (FLUX.2) | bundled | अलग से इंस्टॉल किया जाता है |
+| Text encoder | bundled | Klein 4B: Qwen3 4B · Klein 9B: Qwen3 8B · [dev]: Mistral |
+
+जो starter models Diffusers pipelines नहीं हैं, वे VAE और मेल खाने वाला encoder dependencies के रूप में इंस्टॉल करते हैं।
+Model के बगल में **Components** सेक्शन में इन्हें चुनें। InvokeAI इन्हें किसी दूसरी इंस्टॉल की गई
+FLUX.2 pipeline से भी अपने-आप ले लेता है, इसलिए आपको standalone components की ज़रूरत नहीं:
+
+- **Klein** एक Diffusers या self-contained SDNQ pipeline इस्तेमाल करता है: VAE के लिए कोई भी, encoder के लिए उसी साइज़ (4B या 9B)
+  की।
+- **[dev]** सिर्फ़ Diffusers pipelines इस्तेमाल करता है: VAE के लिए कोई भी FLUX.2 pipeline, Mistral encoder के लिए एक [dev] pipeline।
+  SDNQ [dev] इंस्टॉल अपनी कोई pipeline नहीं है: उसे standalone VAE और Mistral encoder चाहिए, या ऊपर बताई गई Diffusers
+  pipeline।
+
+### Klein के शुरुआती models
+
+| Starter model | Format | Size |
+| --- | --- | --- |
+| FLUX.2 Klein 4B (Diffusers) / 9B (Diffusers) | Diffusers pipeline | ~16 GB / ~35 GB |
+| FLUX.2 Klein 4B | bf16 single file | ~8 GB |
+| FLUX.2 Klein 4B (FP8) / 9B (FP8) | FP8 single file | ~4 GB / ~9.5 GB |
+| FLUX.2 Klein 4B (int8) | int8 single file (community repack) | ~4.1 GB, हर सपोर्टेड GPU पर memory में भी उतना ही |
+| FLUX.2 Klein 9B (int8) | int8 single file (community repack) | ~9.5 GB, हर सपोर्टेड GPU पर memory में भी उतना ही |
+| FLUX.2 Klein 4B (GGUF Q4 / Q8) | GGUF | ~2.6 GB / ~4.3 GB |
+| FLUX.2 Klein 9B (GGUF Q4 / Q8) | GGUF | ~5.8 GB / ~10 GB |
+| FLUX.2 Klein 4B (SDNQ dynamic 4-bit) / 9B (SDNQ dynamic 4-bit + SVD) | SDNQ Diffusers pipeline | ~5 GB / ~13 GB, self-contained |
+
+Standalone Qwen3 encoders भी starter models के रूप में उपलब्ध हैं: *FLUX.2 Klein Qwen3 4B Encoder* (~8 GB) और
+उसका *FP4 mixed* build (~3.6 GB डाउनलोड), और *FLUX.2 Klein Qwen3 8B Encoder* (~16 GB), *FP4 mixed*
+(~6.3 GB डाउनलोड) और *int8* (~9.4 GB) builds के साथ। 4B encoder सिर्फ़ Klein 4B models के साथ काम करता है, 8B encoder
+सिर्फ़ Klein 9B के साथ। Scaled-fp8 Qwen3 encoder फ़ाइल उसे संभाल सकने वाले GPU पर memory में fp8 ही रहती है, 4B के लिए
+लगभग 4.4 GB और 8B के लिए लगभग 8.2 GB, bf16 तक चौड़ी होने (लगभग 8.0 GB और 15.1 GB) की जगह। सही साइज़ का पूरा Qwen3 फ़ोल्डर
+जो Text LLM के रूप में इंस्टॉल किया गया हो (जैसे `Qwen/Qwen3-4B`), Qwen3 encoder के रूप में भी चुना जा सकता है;
+roles इंस्टॉल या Re-identify के समय दर्ज होते हैं। उस साइज़ का कोई भी Qwen3 fine-tune पेश किया जाता है, और conditioning
+उसके weights के अनुसार होती है ([विवरण](/users-guide/models/model-format-support/#text-llms))।
+
+जब आप FP8 checkpoint इंस्टॉल करते हैं, तो उसके लिए FP8 Storage अपने-आप चालू हो जाता है, जो फ़ाइल के
+fp8 weights को फैलाने की जगह वैसे ही रखता है।
+
+### FLUX.2 [dev] के शुरुआती models
+
+| Starter model | Format | Size |
+| --- | --- | --- |
+| FLUX.2 [dev] (Diffusers) | Diffusers pipeline | ~80 GB |
+| FLUX.2 [dev] (Diffusers, NF4) | NF4-quantized transformer और text encoder | offload के साथ ~18 GB VRAM |
+| FLUX.2 [dev] Transformer (GGUF Q3_K_M / Q4_K_M / Q5_K_M / Q6_K / Q8_0) | GGUF | ~15.9 / 20 / 24 / 27.9 / 35.5 GB |
+| FLUX.2 [dev] Transformer (FP8 mixed) | Comfy-Org scaled fp8 mixed single file | ~35.5 GB, FP8 Storage के साथ लोड होने पर भी उतना ही; 24 GB card पर partial loading लगभग आधा stream करता है |
+| FLUX.2 [dev] ControlNet Union | bf16 single file; [ControlNet](#controlnet) देखें | ~8.2 GB |
+
+GGUF और FP8 mixed transformers को अलग Mistral encoder चाहिए। Q3_K_M और Q4_K_M, GGUF Q4
+encoder इंस्टॉल करते हैं, बड़े quants और FP8 mixed build, GGUF Q8 encoder। दूसरे encoder starters Comfy-Org
+builds हैं — *FP8* (~18 GB, अपने साइज़ के लिए सबसे अच्छी quality), *BF16* (~35.6 GB) और *FP4 mixed* (~12.3 GB डाउनलोड) — और
+एक GGUF *IQ4_XS* build (~11.1 GB)। Mistral Small 3.2 के llama.cpp conversions, जैसे unsloth या bartowski के GGUFs, वही
+encoder हैं; 3.0 और 3.1 GGUFs भी लोड होते हैं, लेकिन वे अलग weights हैं। इन फ़ाइलों में कोई Tekken tokenizer नहीं होता, इसलिए
+पहली बार लोड होने पर ये उसे gated `black-forest-labs/FLUX.2-dev` repository से लाती हैं (नीचे देखें)। उसी आकार का
+GGUF जो scaled RoPE या attention temperature घोषित करता है, जैसे Devstral Small 2, एक अलग model है
+और unknown के रूप में इंस्टॉल होता है।
+
+:::caution[License और access]
+FLUX.2 [dev] एक non-commercial license के तहत जारी किया गया है। Black Forest Labs की कुछ repositories
+HuggingFace पर gated हैं: अगर कोई डाउनलोड access token माँगता है, तो model के HuggingFace पेज पर license स्वीकार करें और
+Model Manager में **API Keys** के तहत अपना HuggingFace token जोड़ें।
+:::
+
+## जनरेशन सेटिंग्स
+
+FLUX.2 model चुनने पर ये defaults लागू होते हैं:
+
+| Variant | Steps | Guidance | Scheduler | Size |
+| --- | --- | --- | --- | --- |
+| Klein 4B / 9B | 4 | — | Euler | 1024×1024 |
+| Klein 4B Base / 9B Base | 28 | — | Euler | 1024×1024 |
+| [dev] | 28 | 3.5 | Euler | 1024×1024 |
+
+- **Guidance** — Steps के बगल वाला slider FLUX.2 [dev] का distilled guidance (0–20) सेट करता है। इसका
+  Klein models पर कोई असर नहीं होता।
+- **Scheduler** — Euler, Heun (2nd order; हर step पर लगभग दोगुने समय में बेहतर quality) या LCM (कम
+  steps के लिए)।
+- **Size** — width और height 16 के गुणज होने चाहिए।
+- **Negative prompt** — Generate टैब में या Canvas पर उपलब्ध नहीं है।
+
+Text-to-image, image-to-image, inpainting और outpainting सभी Canvas पर काम करते हैं। FLUX.2 [dev] एक
+[ControlNet](#controlnet) लेता है; Klein models कोई नहीं लेते, और FLUX.2 में IP-Adapter सपोर्ट नहीं है।
+
+## Reference इमेज
+
+हर FLUX.2 model **पाँच** तक reference इमेज से इमेज edit या combine कर सकता है। इन्हें
+Generate टैब या Canvas पर जोड़ें और prompt में मनचाहे नतीजे का वर्णन करें। किसी अतिरिक्त model की ज़रूरत नहीं।
+
+Workflow editor में, हर इमेज को **Kontext Conditioning - FLUX** node में रखें और उसे (या उनके
+collection को) **FLUX2 Denoise** के **Reference Images** input से जोड़ें।
+
+## ControlNet
+
+**FLUX.2 [dev] ControlNet Union** starter model, FLUX.2 [dev] के लिए alibaba-pai का *Fun-ControlNet-Union* है
+(~8.2 GB, FLUX [dev] Non-Commercial License)। एक ही model हर condition संभालता है: **Canny**, **HED**, **Depth**,
+**Pose**, **MLSD**, **Scribble** और **Gray** control इमेज, साथ में **inpainting**। Starter model
+`FLUX.2-dev-Fun-Controlnet-Union-2602.safetensors` इंस्टॉल करता है, जो इस्तेमाल करने वाला build है: Scribble और Gray सिर्फ़ इसी में हैं, और
+repository की पिछली फ़ाइल control training के दौरान FLUX.2 [dev] का CFG distillation खो चुकी थी और खराब प्रदर्शन करती है, जिसे
+2602 build वापस लाता है। यह सिर्फ़ FLUX.2 [dev] के साथ काम करता है:
+Klein transformers उस transformer से संकरे हैं जिसके साथ इसे train किया गया था। Klein model चुना होने पर, control
+layer की सेटिंग्स और **Invoke** बटन बताते हैं कि ControlNet compatible नहीं है, और जब तक
+layer disable न की जाए या model बदला न जाए, कुछ जनरेट नहीं होता।
+
+Canvas पर, FLUX.2 [dev] model चुना होने पर एक **Control Layer** जोड़ें। इसका adapter type **FLUX.2 [dev]
+ControlNet** है और इसके pixels control इमेज हैं; layer का **Filter** एक raster को किसी condition में बदलता है
+(Canny, HED, Depth Anything, DW Openpose, MLSD, Scribble या Grayscale)। Layer का **Weight** model का control
+scale है: इसकी सीमा `0` से `2` है, यह `0.75` से शुरू होता है, और `0.65` से `0.80` अनुशंसित सीमा है। **Step range**
+उन steps को सीमित करता है जिन पर control लागू होता है। हर जनरेशन में **सिर्फ़ एक** FLUX.2 [dev] ControlNet layer इस्तेमाल की जा सकती है, और
+इसे reference इमेज के साथ जोड़ा जा सकता है।
+
+जब Canvas control layer मौजूद होने पर inpaint या outpaint करता है, तो ControlNet को दोबारा जनरेट हो रही इमेज
+और region का mask भी अपनी inpainting condition के रूप में मिलते हैं। Control layer के बिना, inpainting और
+outpainting सिर्फ़ inpaint mask से निर्देशित होते हैं।
+
+Workflow editor में, यही चीज़ **FLUX.2 [dev] ControlNet** node है जो
+**FLUX2 Denoise** के **Control** input को feed करता है। इसे एक control **Image**, अपने **Inpaint Mask** के साथ एक **Inpaint Image** (सफ़ेद हिस्सा
+दोबारा जनरेट होता है), या दोनों दें। इसके **Control Scale**, **Begin Step Percent** और **End Step Percent** layer के weight
+और step range हैं। इमेज को जनरेशन size पर resize किया जाता है और **FLUX2
+Denoise** से जुड़े VAE से encode किया जाता है; **Tiled** और **Tile Size** उस encode को tile करते हैं, और memory खत्म होने वाले untiled encode को
+tiles में दोबारा आज़माया जाता है। जब ControlNet किसी Klein model से मिलता है, तो **FLUX2 Denoise** संदेश के साथ रुक जाता है।
+
+:::note[Memory]
+ControlNet के 8.2 GB weights पूरे जनरेशन के दौरान [dev] transformer के साथ लोड रहते हैं, और इसके
+blocks activation memory जोड़ते हैं जो इमेज size और reference इमेज की संख्या के साथ बढ़ती है। जो GPU
+यह सब नहीं संभाल सकता, उस पर Invoke models का एक हिस्सा system RAM में रखता है, और हर step धीमा होता है।
+:::
+
+## Regional guidance
+
+Prompt वाली regional guidance layers Canvas पर सपोर्टेड हैं। Regional reference इमेज सपोर्टेड नहीं हैं।
+Regional prompts **reference इमेज जुड़ी होने पर अनदेखे किए जाते हैं**; ऐसा होने पर InvokeAI एक warning log करता
+है।
+
+## LoRA
+
+FLUX.2 LoRAs पर उस variant का label होता है जिसके लिए उन्हें train किया गया था, और Generate टैब सिर्फ़ वही LoRAs पेश करता है
+जो चुने गए model के variant से मेल खाते हैं। LoRAs transformer को patch करते हैं और, जहाँ उनमें text-encoder
+layers हों, Qwen3 या Mistral encoder को भी। Workflows में **Apply LoRA - Flux2 Klein** या **Apply LoRA -
+FLUX.2 [dev]** (और उनके *Collection* versions) इस्तेमाल करें। सपोर्टेड layouts में LyCORIS, Diffusers/PEFT और
+ऐसी ComfyUI/OneTrainer PEFT फ़ाइलें शामिल हैं जिनके module नाम `diffusion_model.` से शुरू होते हैं। इन
+`diffusion_model.` फ़ाइलों में per-layer `.alpha` values LoRA scale सेट करती हैं।
+LyCORIS LoKr और LoHA फ़ाइलें BFL, kohya और SimpleTuner के flattened `lycoris_` layouts में सपोर्टेड हैं; हर LoKr
+operand पूरा या factorized `_a` / `_b` जोड़ी के रूप में रखा जा सकता है। ऐसे kohya LoRAs जो
+transformer blocks के बाहर की layers भी train करते हैं (`img_in`, `txt_in`, time embedder, FLUX.2 [dev] का guidance embedder, आखिरी layer और
+shared modulations), सपोर्टेड हैं, बशर्ते वे कम से कम एक block train करें।
+
+BFL और kohya DoRA adapters के लिए, fused image/text QKV projections input-axis magnitudes
+(`(1, in_features)` आकार का `dora_scale`, one-dimensional vectors सहित) और output-axis magnitudes
+(`(out_features, 1)`) दोनों, dense floating-point base weights के साथ, native FP8 storage सहित, सपोर्ट करते हैं। Input-axis
+normalization, strength लागू करने से पहले सभी Q, K और V base rows को साथ इस्तेमाल करता है। OneTrainer default रूप से input
+axis इस्तेमाल करता है; इसकी **Apply on output axis (DoRA Only)** सेटिंग default रूप से बंद है। दोनों orientations
+Q, K और V अलग किए जाने पर अपना normalization बनाए रखते हैं, तब भी जब fused weight square हो।
+
+Output-axis DoRA सपोर्टेड FLUX.2 int8 checkpoints पर भी काम करता है। Fused QKV
+input-axis DoRA के लिए, shared norm फ़िलहाल सामान्य floating-point Q/K/V weights (native
+FP8 storage सहित) माँगता है। Packed modules और GGUF या SDNQ tensor subclasses के लिए, fused QKV group को एक
+warning के साथ छोड़ दिया जाता है और adapter की बाकी सपोर्टेड layers फिर भी लागू होती हैं। Fused input-axis group लागू करने के लिए
+सामान्य floating-point Q/K/V weights इस्तेमाल करें।
+
+## PiD से सुपर-रिज़ॉल्यूशन डिकोडिंग
+
+FLUX.2 Klein latents को 4× super-resolved इमेज के लिए PiD decoder से decode किया जा सकता है। *PiD Decoder
+FLUX.2 (2K)*, *PiD Decoder FLUX.2 (2K to 4K)* या नया *PiD 1.5 Decoder FLUX.2 (2K to 4K)* (int8 build के रूप में भी)
+इंस्टॉल करें; [PiD Super-Resolution
+Decode](/users-guide/image-generation/advanced-topics/pid-decode/) देखें।
+
+## Workflow के nodes
+
+| Node | उद्देश्य |
+| --- | --- |
+| **Main Model - Flux2 Klein** / **Main Model - FLUX.2 [dev]** | Transformer, encoder और VAE लोड करता है |
+| **Prompt - Flux2 Klein** / **Prompt - FLUX.2 [dev]** | Prompt को encode करता है |
+| **FLUX2 Denoise** | Diffusion चलाता है; VAE, वैकल्पिक reference इमेज और, [dev] के लिए, एक ControlNet लेता है |
+| **FLUX.2 [dev] ControlNet** | ControlNet Union कॉन्फ़िगर करता है: control इमेज और/या mask के साथ inpaint इमेज, scale, step range |
+| **Latents to Image - FLUX2** / **Image to Latents - FLUX2** | VAE decode / encode |
+
+**FLUX2 Denoise** में एक **CFG Scale** और एक negative conditioning input भी है, जिन्हें Generate टैब
+बंद रखता है (CFG 1.0)।
+
+:::note[Tiled VAE decode]
+**Latents to Image - FLUX2** और **Image to Latents - FLUX2** में **Tiled** और **Tile Size** fields हैं।
+इनके बिना भी, Invoke ऐसे decode को tile करता है जो GPU के लिए बहुत बड़ा हो (`auto_tiled_decode`) या जिसकी
+memory खत्म हो गई हो, और `force_tiled_decode` हर decode और encode को tile करता है; [Tiled VAE decode and
+encode](/configuration/optimization/low-vram-mode/#tiled-vae-decode-and-encode) देखें। Tiled नतीजा untiled नतीजे से
+pixel-identical नहीं होता: फ़र्क बारीक, texture-स्तर का noise है जो पूरी इमेज में फैला होता है,
+seams नहीं, इसलिए वही seed untiled इमेज को ठीक-ठीक दोबारा नहीं बनाता। 1024×1024 FLUX.2 Klein इमेज पर,
+tiled decode untiled वाले से प्रति pixel value औसतन 255 में से 5.6 (लगभग 2%) अलग था, बिना किसी
+दिखने वाले seam के; 2048×2048 पर 255 में से 3.3।
+:::

@@ -49,6 +49,8 @@ Give each logical submission an idempotency key. Repeating an accepted request w
 
 `get_job_status` and `get_job_results` take the batch ID and exact item IDs returned by submission. They only report items in the default queue that belong to the authenticated caller and that batch. Unknown, pruned, or inaccessible items return an unavailable result without item details.
 
+After transfer of single-user work, the new queue owner can read the job by its exact IDs subject to image permissions; retry and acknowledgement remain with the submitting account.
+
 Results come from those queue items, not from the newest gallery images. They include accessible final image outputs; intermediate images are omitted. Images are checked against the caller's image access before metadata, URLs, or image data are returned. Deleted records or files are marked unavailable. A partially successful job can include both available images and failed item statuses. Job status and error type are kept, but raw error messages are omitted.
 
 Each results call embeds at most four images and at most 16 MiB of raw image data in total. Accessible outputs that do not fit those limits still include image and thumbnail URLs without embedded image data. In multi-user mode, fetching those URLs requires the same valid bearer token. During image-storage maintenance, the results tool returns a retryable error; retry after it ends.

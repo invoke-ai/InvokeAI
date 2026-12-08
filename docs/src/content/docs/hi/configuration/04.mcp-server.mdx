@@ -1,0 +1,56 @@
+---
+title: MCP सर्वर
+sidebar:
+  order: 4
+---
+
+InvokeAI साझा किए गए वर्कफ़्लो सूचीबद्ध करने, किसी एक वर्कफ़्लो रन को सबमिट करने, और उस रन की स्थिति तथा छवि परिणाम देखने के लिए Model Context Protocol (MCP) सर्वर उपलब्ध करा सकता है। यह सर्वर वैकल्पिक है और InvokeAI के मौजूदा API listener का उपयोग करता है।
+
+## सर्वर चालू करें
+
+मैन्युअल या बिना ग्राफ़िकल इंटरफ़ेस वाले सर्वर के लिए, MCP सर्वर चालू करके InvokeAI शुरू करें:
+
+```bash
+invokeai-web --enable-mcp-server
+```
+
+Streamable HTTP endpoint `/api/mcp` है। यह API listener के मौजूदा host और port का उपयोग करता है; कोई दूसरा port नहीं खोलता। यदि InvokeAI को `base_url: /invoke` के अंतर्गत सेवा दी जाती है, तो endpoint `/invoke/api/mcp` होगा। फ़्लैग चालू करने के बाद InvokeAI को पुनः शुरू करें।
+
+## प्रमाणीकरण
+
+मल्टी-यूज़र मोड में, हर अनुरोध में अनुरोध करने वाले उपयोगकर्ता का InvokeAI bearer token होना चाहिए। MCP OAuth साइन-इन या token नवीनीकरण की प्रक्रिया नहीं देता। InvokeAI का API सफलतापूर्वक प्रमाणित `POST`, `PUT`, `PATCH` और `DELETE` प्रतिक्रियाओं में `X-Refreshed-Token` header जोड़ता है; इसमें MCP HTTP `POST` की सफल प्रतिक्रियाएँ भी शामिल हैं। इस नए token को अपनाने वाला client अपना session सक्रिय रख सकता है। `bearer_token_env_var` सेट करके Codex CLI 0.166.0 के साथ किए गए स्थानीय परीक्षण में, `X-Refreshed-Token` मिलने के बाद Codex ने पुराना bearer token फिर इस्तेमाल किया। इस सेटअप में token की अवधि समाप्त होने पर फिर से कनेक्ट करें या Codex को दोबारा कॉन्फ़िगर करें। अन्य MCP clients का सत्यापन नहीं हुआ है।
+
+सिंगल-यूज़र मोड में, InvokeAI अपनी सिस्टम पहचान देता है और token की आवश्यकता नहीं होती। MCP endpoint तक पहुँचने वाला कोई भी client यह पहचान प्राप्त कर सकता है, इसलिए नेटवर्क पहुँच की सुरक्षा API जैसी ही सावधानी से करें; इसमें TLS और reverse proxy के access control भी शामिल हैं।
+
+## दूरस्थ पहुँच और reverse proxy
+
+DNS rebinding अनुरोधों को सीमित करने के लिए MCP transport अनुरोध के `Host` और, मौजूद होने पर, `Origin` header की जाँच करता है। स्थानीय hosts और InvokeAI का कॉन्फ़िगर किया हुआ bind host डिफ़ॉल्ट रूप से अनुमत हैं। किसी सार्वजनिक hostname को अनुमति देने के लिए, उसका सटीक origin `invokeai.yaml` में `allow_origins` के अंतर्गत जोड़ें:
+
+```yaml
+allow_origins:
+  - "https://invoke.example.com"
+```
+
+यदि public port मानक नहीं है, तो public scheme, hostname और port का उपयोग करें; `Origin` मान में path नहीं होता। इससे CORS भी कॉन्फ़िगर होता है। MCP hostname के लिए wildcard का उपयोग न करें।
+
+यदि reverse proxy InvokeAI को `/invoke` जैसे path के अंतर्गत सेवा देता है, तो `base_url: /invoke` सेट करें, बशर्ते proxy InvokeAI को भेजे गए अनुरोधों में उस path को बनाए रखे। यदि proxy prefix हटा देता है, तो `base_url` वैकल्पिक है, लेकिन इसे सेट करने से बनाई गई API और दस्तावेज़ के URL में public prefix शामिल हो सकता है। `base_url` सेट होने पर `forwarded_allow_ips` में reverse proxy का IP कॉन्फ़िगर करें, ताकि InvokeAI उसके `X-Forwarded-*` headers पर भरोसा करे।
+
+MCP tools अनुरोधकर्ता की InvokeAI अनुमतियों का उपयोग करते हैं। वर्कफ़्लो कैटलॉग में Default श्रेणी के वर्कफ़्लो और public वर्कफ़्लो शामिल हैं। केवल system का मालिक होना किसी private वर्कफ़्लो को देखने की अनुमति नहीं देता।
+
+## वर्कफ़्लो देखें और सबमिट करें
+
+`list_shared_workflows` अनुरोधकर्ता के लिए उपलब्ध वर्कफ़्लो सूचीबद्ध करता है। `describe_workflow` मौजूदा revision और समर्थित exposed inputs बताता है, जिनमें हर input का schema, उसकी अनिवार्यता और default शामिल हैं। कोई सहेजा गया मान तभी default के रूप में दिखाया जाता है जब वह उस schema के लिए वैध हो; अन्यथा schema का default उपयोग होता है। Seed inputs अपने सहेजे गए seed mode की जानकारी भी देते हैं; mode न होने पर `fixed` माना जाता है।
+
+किसी वर्णित वर्कफ़्लो को उसकी revision और exposed parameter मानों के साथ सबमिट करें। सबमिशन पुरानी revision, अज्ञात parameters, और input schema से मेल न खाने वाले मानों को अस्वीकार करता है। यह एक run को queue में रखता है। लौटाई गई receipt IDs केवल root run की स्वीकृति बताती हैं; बनाए गए child workflow calls, InvokeAI की सामान्य अनुमतियों और queue सीमाओं के अंतर्गत child work को queue में रख सकते हैं। Queue batch-expansion nodes और generator nodes समर्थित नहीं हैं, भले ही वे जुड़े न हों; `range` जैसे सामान्य collection nodes अनुमत रहते हैं। `fixed` और `random` seed modes समर्थित हैं। Increment और decrement seed modes अस्वीकार किए जाते हैं। Seed न देने पर एक बार random seed चुना जाता है; seed का स्पष्ट मान fixed override की तरह काम करता है।
+
+हर तार्किक सबमिशन को idempotency key दें। उसी key और उन्हीं अनुरोध मानों के साथ स्वीकार किया गया अनुरोध दोहराने पर, नया run compile या queue करने के बजाय वही batch और item IDs मिलते हैं। उसी key के साथ कोई अलग अनुरोध conflict होता है। स्वीकार की गई प्रतिक्रिया सहेजें, फिर `acknowledge_submission` कॉल करें; acknowledged receipts सात दिनों तक दोबारा प्राप्त किए जा सकते हैं। पहले से स्वीकार किया गया retry, image storage maintenance के दौरान भी अपनी receipt लौटाता है; नए सबमिशन maintenance समाप्त होने तक प्रतीक्षा करते हैं।
+
+## जॉब और छवि परिणाम देखें
+
+`get_job_status` और `get_job_results` में सबमिशन से मिली batch ID और सटीक item IDs दें। ये केवल default queue के उन items की जानकारी देते हैं जो प्रमाणित अनुरोधकर्ता और उस batch से संबंधित हैं। अज्ञात, हटाए गए या पहुँच से बाहर items, item विवरण के बिना अनुपलब्ध परिणाम देते हैं। सिंगल-यूज़र काम का transfer होने के बाद, नया queue owner सटीक IDs से उस job को पढ़ सकता है, बशर्ते उसे छवियों की अनुमति हो; retry और acknowledgement सबमिट करने वाले खाते के पास ही रहते हैं।
+
+परिणाम उन्हीं queue items से आते हैं, गैलरी की सबसे नई छवियों से नहीं। उनमें पहुँच योग्य अंतिम छवि outputs शामिल होते हैं; intermediate images छोड़ी जाती हैं। Metadata, URLs या image data लौटाने से पहले, अनुरोधकर्ता की image access की जाँच होती है। हटाए गए records या files को अनुपलब्ध दिखाया जाता है। आंशिक रूप से सफल job में उपलब्ध छवियाँ और विफल item स्थितियाँ, दोनों हो सकती हैं। Job status और error type बनाए रखे जाते हैं, लेकिन कच्चे error messages नहीं लौटाए जाते।
+
+हर results call में अधिकतम चार छवियाँ और कुल 16 MiB तक raw image data embed होता है। इन सीमाओं में न समाने वाले पहुँच योग्य outputs में भी image और thumbnail URLs रहते हैं, लेकिन embedded image data नहीं होता। मल्टी-यूज़र मोड में इन URLs को पाने के लिए वही वैध bearer token चाहिए। Image storage maintenance के दौरान results tool ऐसा error लौटाता है जिसे फिर से आज़माया जा सकता है; maintenance समाप्त होने के बाद retry करें।
+
+वर्कफ़्लो कैटलॉग अभी model, LoRA या ControlNet compatibility नहीं बताता। इसलिए किसी वर्कफ़्लो को सूचीबद्ध और queue में स्वीकार किया जा सकता है, भले ही उसके resources execution के समय उपलब्ध न हों या संगत न हों।

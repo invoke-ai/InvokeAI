@@ -1,0 +1,271 @@
+---
+title: Canvas-Leitfaden
+description: Ein ausführlicher Leitfaden zum Canvas — seine Werkzeuge und deren Optionen, Navigation, die Schaltflächen in der Kopfzeile, der Generierungsrahmen, Auswahlen, Transformieren, Filter, der Staging-Bereich, Menüs, Einstellungen und Tastenkürzel.
+lastUpdated: 2026-11-15
+---
+
+import { Image } from 'astro:assets';
+import toolbar from '../assets/canvas-toolbar.webp';
+import frameProps from '../assets/canvas-frame-properties.webp';
+import contextMenu from '../assets/canvas-context-menu.webp';
+import canvasSettings from '../assets/canvas-settings.webp';
+
+Diese Seite beschreibt den Canvas selbst: seine Werkzeuge, Steuerelemente und Menüs. Eine Einführung in die Arbeit mit dem Canvas finden Sie unter [Bilder mit dem Canvas gestalten](/users-guide/canvas/introduction/). Das Layers-Panel, in dem Layer und ihre Einstellungen verwaltet werden, hat einen eigenen [Leitfaden](/users-guide/canvas/layers-panel/).
+
+Jedes Projekt hat einen Canvas. Er öffnet sich in der Mitte des Layouts **Edit** (**Alt+2**), oder drücken Sie **2**, um ihn in den Vordergrund zu holen.
+
+<Image src={toolbar} alt="Der Canvas mit seiner Werkzeugleiste links und den Schaltflächen der Kopfzeile oben: das Zoom-Menü, das Menü Frame, Rückgängig und Wiederholen, Speichern, Canvas leeren, Einstellungen und mehr." width={560} />
+
+## Werkzeuge
+
+Die Werkzeugleiste am linken Rand des Canvas enthält die Zeichen- und Bearbeitungswerkzeuge; fahren Sie mit der Maus über ein Werkzeug, um seine Taste zu sehen. Die Optionen eines Werkzeugs erscheinen im Abschnitt **Tool** des Tabs **Properties** im Layers-Panel, nicht auf dem Canvas. Ein neuer Canvas öffnet sich mit dem Pinsel (ein älteres Projekt, in dem eine leere Inpaint-Maske ausgewählt ist, öffnet sich mit Pan, damit ein erster Strich nie überraschend die Maske bemalt); danach merkt sich jedes Projekt das Werkzeug, das Sie zuletzt verwendet haben.
+
+Ein Werkzeug, das den ausgewählten Layer nicht ändern kann, sagt das, statt nichts zu tun: Der Mauszeiger zeigt über dem Canvas ein Verbotszeichen, und ein Klick erklärt, dass der Layer ausgeblendet, von der Generierung ausgenommen, gesperrt oder noch am Laden ist. Pinsel, Radierer, Form sowie **Fill** und **Erase** der Auswahl verweigern auch einen mit **Hide on canvas** ausgeblendeten Layer, damit nichts unsichtbar bemalt wird. Der Radierer funktioniert auf Mal-Layern, Bildern, Control-Layern und Masken: Ist ein Gruppen-, Text-, Form- oder Verlaufs-Layer ausgewählt oder gar nichts, meldet er das, statt einen leeren Layer hinzuzufügen. Das Verlaufswerkzeug fügt keinen Verlauf hinzu, solange eine Inpaint-Maske oder ein Regional-Guidance-Layer ausgewählt ist. Ist ein gesperrter oder ausgeblendeter Bild-Layer ausgewählt, bietet der Pinsel **Paint on a new layer** an, statt ungefragt einen hinzuzufügen. Der neue Layer kommt über diesen Layer oder über die Gruppe, die ihn sperrt oder ausblendet, und wird ausgewählt; ein erneuter Klick ersetzt das Angebot, statt ein weiteres hinzuzufügen.
+
+| Werkzeug | Taste | Funktion |
+|---|---|---|
+| **Pan** | **H** | Ansicht durch Ziehen verschieben. Halten Sie **Space**, um mit jedem Werkzeug zu verschieben. |
+| **Move** | **V** | Die ausgewählten Layer verschieben. **Shift** fixiert die Richtung. Ziehen innerhalb einer Auswahl hebt die ausgewählten Pixel an, damit Sie sie verschieben können; **Enter** setzt sie ab. |
+| **Transform** | **Shift+T** | Den ausgewählten Layer mit Anfassern skalieren und drehen. Siehe [Layer transformieren](#transforming-layers). |
+| **Generation frame** | **C** | Den Generierungsrahmen verschieben und in der Größe ändern. Tippen Sie **C**, um dazu zu wechseln, oder halten Sie **C**, um ihn kurz zu verwenden. |
+| **Brush** | **B** | Auf dem ausgewählten Raster-Layer malen oder auf der ausgewählten Inpaint-Maske bzw. dem ausgewählten Regional-Guidance-Layer eine Maske oder Region malen. **Shift**-Klick zieht eine gerade Linie vom Ende des letzten Strichs auf diesem Layer. |
+| **Eraser** | **E** | Farbe oder Maske radieren. **Shift**-Klick radiert wie beim Pinsel eine gerade Linie. |
+| **Shape** | **U** | Ein Rechteck, eine Ellipse, ein Dreieck, einen Stern, ein Polygon oder eine Freihandform auf einem Raster-Layer zeichnen oder der ausgewählten Inpaint-Maske bzw. dem ausgewählten Regional-Guidance-Layer einen geformten Bereich hinzufügen. Auf einem Vektor-Layer werden stattdessen bearbeitbare Pfade statt Pixel gezeichnet. Drücken Sie erneut **U**, um durch die Formen zu wechseln. |
+| **Spline Edit** | **S** | Punkte, Kurven und einzelne Pfade auf dem ausgewählten Vektor-Layer bearbeiten. Siehe [Vektor-Layer und Splines](#vector-layers-and-splines). |
+| **Gradient** | **G** | Einen linearen oder radialen Verlauf erstellen. |
+| **Text** | **T** | Bearbeitbaren Text hinzufügen. |
+| **Marquee select** / **Lasso select** | **M** / **L** | Einen Pixelbereich auswählen. Drücken Sie erneut **M**, um zwischen Rechteck und Ellipse zu wechseln, oder erneut **L** für Freihand und Polygon. |
+| **Color picker** | **I** | Eine Farbe vom Canvas aufnehmen (siehe unten). |
+
+Die Schaltflächen Shape und Select enthalten jeweils mehrere Werkzeuge. Klicken Sie, um das aktuelle zu verwenden, oder halten Sie die Schaltfläche gedrückt (oder klicken Sie mit der rechten Maustaste darauf oder drücken Sie **→** darauf), um ein anderes aus einem Menü zu wählen, das jedes Werkzeug mit seinem Tastenkürzel auflistet. Um eine Farbe vom Canvas aufzunehmen, halten Sie mit dem Pinsel, Radierer, Verlaufs-, Text- oder Pan-Werkzeug **Alt** gedrückt und klicken Sie, oder drücken Sie **I** für das Werkzeug Color picker. Move, Transform, Generation frame, Shape und die Auswahlwerkzeuge verwenden **Alt** selbst, daher ändert das Halten dort stattdessen ihr Ziehverhalten. Während Sie aufnehmen, folgt eine runde **Lupe** dem Mauszeiger: Sie vergrößert die Pixel um ihn herum, rahmt in der Mitte das Pixel ein, das aufgenommen wird, und zeigt dessen RGB-Werte. Lupe und Pipette lesen das Bild unter den Überlagerungen von Inpaint Mask und Regional Guidance. Um die Füllfarbe einer Maske wiederzuverwenden, wählen Sie die Maske aus und öffnen Sie ihr Steuerelement für die Füllfarbe in Properties. Der Mauszeiger selbst ist ausgeblendet, zielen Sie also mit dem eingerahmten Pixel. Sie können ziehen, um laufend Farben aufzunehmen; die Farbe wird beim Loslassen gesetzt, und **Escape** bricht die Aufnahme ab und stellt die vorherige Farbe wieder her. Die aufgenommene Farbe geht an das, was Sie gerade bearbeiten:
+
+* den Farbton der ausgewählten Maske, solange im Tab [Color](/users-guide/canvas/layers-panel/#color) **Mask tint** gewählt ist;
+* die Füllung des ausgewählten Form-Layers, wenn der Vordergrund-Chip aktiv ist, oder seine Kontur, wenn der Hintergrund-Chip aktiv ist. Eine Aufnahme schaltet nie eine Füllung oder Kontur ein, die die Form nicht hat; sie setzt stattdessen die aktive Farbe;
+* die Farbe des ausgewählten Text-Layers;
+* andernfalls die aktive Vorder- oder Hintergrundfarbe.
+
+Eine Aufnahme, die einen Layer ändert, ist ein rückgängig zu machender Schritt. In Verlaufsstopps wird nicht aufgenommen; mit dem Verlaufswerkzeug setzt die Aufnahme die Vorder- oder Hintergrundfarbe.
+
+### Werkzeugoptionen
+
+* **Brush** — **Size**, **Opacity** und **Hardness**; die Farbe **Foreground**; und unter **Dynamics**, ob der Stiftdruck die Breite oder die Deckkraft beeinflusst. **[** und **]** verkleinern bzw. vergrößern den Pinsel, ebenso **Ctrl**+Scrollen mit einem Mausrad. Auf einem Trackpad zoomt **Ctrl**+Scrollen stattdessen. Malen auf einem Bild-Layer, etwa einem übernommenen Ergebnis oder einem hinzugefügten Bild, malt auf diesem Layer selbst, statt einen neuen hinzuzufügen; ein einziges Rückgängigmachen stellt das Originalbild wieder her. **Shift**-Klick verbindet den Klick mit einer geraden Linie mit dem Ende des letzten Pinsel- oder Radiererstrichs auf demselben Layer. Die Linie folgt wie jeder Strich der Auswahl und dem Zuschnitt auf den Rahmen, und ein einziges Rückgängigmachen entfernt sie. Rückgängig, Wiederholen oder das Löschen des Layers setzen den gemerkten Punkt zurück, sodass der nächste **Shift**-Klick einen Punkt malt.
+* **Eraser** — **Size**, **Opacity** und **Hardness**; und unter **Dynamics**, ob der Stiftdruck die Breite beeinflusst. Der Druck ändert nie, wie stark der Radierer radiert.
+
+Die Optionen für Brush, Eraser, Shape und Text werden für Ihr Konto gespeichert, sind also in jedem Projekt und nach einem Neuladen gleich. Farben gehören zum jeweiligen Projekt.
+* **Shape** — Einstellungen für die nächste Form: ihre **Kind**, eine Reihe von Schaltflächen mit jeder Form (zeigen Sie auf eine, um ihren Namen zu sehen), und **Place on**, das auf dem **Selected layer** oder auf einem eigenen **New layer** zeichnet. Auf einem ausgewählten Vektor-Layer zeichnet Shape bearbeitbare Pfade; siehe [Vektor-Layer und Splines](#vector-layers-and-splines). Nur ein Mal-Layer, eine Inpaint-Maske oder ein Regional-Guidance-Layer nimmt Form-Pixel auf. Ist ein anderer Nicht-Vektor-Layer oder nichts ausgewählt, ist **Selected layer** nicht verfügbar, und **New layer** zeigt, wohin die Form kommt; ein Hinweis darunter erklärt den Grund. Ihre bevorzugte Platzierung kehrt zurück, wenn Sie einen Mal-Layer oder eine Maske auswählen. In der Gruppe **Appearance** des Werkzeugs legen **Fill**, **Stroke** und die Konturbreite **Width** die Standardwerte für die nächste Form fest. Um das Aussehen einer vorhandenen Form zu bearbeiten, verwenden Sie den Abschnitt **Layer** unter den Werkzeugoptionen; diese Steuerelemente bleiben bei jedem aktiven Werkzeug verfügbar, und jede Geste ist ein rückgängig zu machender Schritt. **Shift** erzwingt die Proportionen, **Alt** zeichnet von der Mitte aus, und **Shift+Alt** macht beides. **Ctrl** (**Cmd** unter macOS) schneidet die Form aus dem ausgewählten Mal-Layer oder der ausgewählten Maske aus, statt sie zu zeichnen, unabhängig von **Place on**: Es radiert wie der Radierer und fügt nie einen Layer hinzu. Ist kein Mal-Layer und keine Maske ausgewählt, weist ein Hinweis darauf hin, und es wird nichts gezeichnet. Bei Polygonen klicken Sie, um Punkte zu setzen, und doppelklicken Sie, drücken Sie **Enter** oder klicken Sie auf den ersten Punkt, um die Form zu schließen; **Escape** verwirft die Punkte, ohne etwas zu zeichnen. Ist eine Inpaint-Maske oder ein Regional-Guidance-Layer ausgewählt, wird die Form der Maske bzw. Region hinzugefügt, wodurch Formen ein schneller Weg sind, rechteckige oder geometrische Bereiche zu markieren; die Farben werden ignoriert.
+* **Gradient** — **Kind** (Linear oder Radial), **Angle** und die Farb-**Stops**, die hinzugefügt und entfernt werden oder den Vorder- und Hintergrundfarben folgen können. Ziehen erstellt einen Verlaufs-Layer in der Größe des Generierungsrahmens oder positioniert den ausgewählten Verlaufs-Layer neu.
+* **Text** — Schrift-**Family**, **Style** oder **Weight**, **Size**, **Line height**, **Align** und die Farbe **Fill**. Klicken Sie auf den Canvas, um mit der Eingabe zu beginnen; **Ctrl+Enter** oder ein Klick an eine andere Stelle schließt den Text ab, und **Escape** bricht ihn ab. Der Text bleibt als Text-Layer bearbeitbar.
+* **Marquee select** und **Lasso select** — die **Shape** und der Auswahl-**Mode** (Replace, Add, Subtract oder Intersect). **Shift** erweitert die Auswahl und **Alt** zieht davon ab. Ein Polygon-Lasso schließt sich wie eine Polygonform, und **Escape** verwirft seine Punkte, behält aber die aktuelle Auswahl. Die **Actions** füllen oder radieren die Auswahl auf dem ausgewählten Mal-Layer, dem Bild, dem Control-Layer oder der Maske (eine Maske erhält volle Abdeckung), heben sie auf eine **New layer**, kehren sie mit **Invert** um, wählen alles aus oder heben sie mit **Deselect** auf.
+
+### Vektor-Layer und Splines
+
+Erstellen Sie über das Menü **+** im Layers-Panel einen **Vector layer**, wählen Sie ihn aus und zeichnen Sie dann mit **Shape** Pfade. Vektorpfade sind Hilfslinien, keine Bildpixel. Bei Bedarf können Sie ihre **Guide color** in den Properties des Layers ändern.
+
+Wählen Sie in der Canvas-Werkzeugleiste **Spline Edit** (**S**) und klicken Sie auf einen Pfad oder einen seiner Kontrollpunkte, um ihn zu bearbeiten. Ziehen Sie einen Kontrollpunkt, um ihn zu verschieben, oder ziehen Sie seine Anfasser, um die Kurve auf beiden Seiten umzuformen. **Shift**-Klick auf eine Kurve fügt einen Kontrollpunkt hinzu. **Ctrl**-Klick (**Cmd** unter macOS) oder Aufziehen eines Auswahlrechtecks wählt mehrere Kontrollpunkte aus.
+
+In den Properties des Werkzeugs gelten **Corner**, **Smooth** und **Symmetric** für die ausgewählten Kontrollpunkte:
+
+* **Corner** lässt jeden Anfasser unabhängig bewegen und ermöglicht so eine scharfe Ecke.
+* **Smooth** hält die beiden Anfasser mit unabhängigen Längen ausgerichtet, für eine glatte Kurve durch den Punkt.
+* **Symmetric** hält die Anfasser ausgerichtet und gleich lang, sodass das Anpassen des einen den anderen spiegelt.
+
+**Split** teilt einen Pfad am ausgewählten Kontrollpunkt; **Join** verbindet kompatible ausgewählte Endpunkte. Unter **Path** können Sie mit den Glättungsreglern den gesamten aktiven Pfad oder nur seine ausgewählten Kontrollpunkte glätten. Die übrigen Aktionen kopieren den aktiven Pfad, extrahieren eine Kopie in einen neuen Vektor-Layer oder löschen den Pfad.
+
+Klicken Sie mit der rechten Maustaste auf einen einzelnen Pfad des ausgewählten Vektor-Layers oder wählen Sie einen Pfad aus und drücken Sie bei fokussiertem Canvas **Shift+F10**, um **Transform Path**, **Trace Path** und **Fill Path** (nur geschlossene Pfade) aufzurufen. Diese Operationen betreffen nur den ausgewählten Pfad, nicht den gesamten Vektor-Layer.
+
+Um den gesamten Vektor-Layer zu rendern, wählen Sie **Trace/Fill** in den Properties des Vektor-Layers. **Fill** und **Stroke** bestimmen, ob dabei gefüllte Bereiche, nachgezogene Linien oder beides gerendert werden. **Trace Path** zieht immer den einzelnen Pfad nach; **Fill Path** füllt den einzelnen geschlossenen Pfad.
+
+Sowohl Operationen auf einzelnen Pfaden als auch das Rendern des ganzen Layers verwenden die Füllfarbe, die Konturfarbe, **Stroke width** und optionale Einstellungen zur Verjüngung in den Properties des Vektor-Layers. Diese Einstellungen werden zusammen mit den Schaltern **Fill** und **Stroke** für jeden Vektor-Layer separat gespeichert. Sie zu ändern, ändert weder das Pinselwerkzeug noch andere Vektor-Layer.
+
+Das Rendern erstellt einen Raster-Layer für Generierung und Export, während die ursprünglichen Vektorpfade bearbeitbar bleiben.
+
+### Schriften
+
+Das Textwerkzeug bietet integrierte Schriftfamilien sowie alle Schriften, die Sie hinzufügen. Um Schriften hinzuzufügen, öffnen Sie **Fonts** im Launchpad und laden Sie mit **Add Fonts** `.ttf`-, `.otf`-, `.woff`- oder `.woff2`-Dateien hoch. Hochgeladene Schriften sind privat für Ihr Konto (**My fonts**); Administratoren können außerdem gemeinsame Schriften für alle auf dem Server hochladen. Wählen Sie eine Schrift in der Bibliothek aus, um eine Vorschau sowie ihre Variationsachsen und benannten Instanzen zu sehen. Variable Schriften stellen diese Achsen in den Optionen des Textwerkzeugs bereit.
+
+Schriften im Schriftenverzeichnis des Servers stehen ebenfalls allen zur Verfügung. Standardmäßig ist es `fonts` im InvokeAI-Stammordner und kann mit `fonts_dir` in `invokeai.yaml` geändert werden. Es darf Unterordner enthalten. Laden Sie die App neu, nachdem Sie dort Dateien hinzugefügt oder entfernt haben.
+
+Verwendet ein Projekt eine Schrift, die nicht installiert ist, können Sie in einem Dialog erneut versuchen, die Schrift hochladen oder einen Ersatz wählen. Sie können mit einer markierten Ersatzschrift weiterarbeiten, aber zum Generieren oder Speichern des betroffenen Texts wird die Schrift benötigt. Wenn Sie ein Projekt exportieren, bündelt **Include font files** die verwendeten Schriften, sofern Sie das Recht haben, sie weiterzugeben.
+
+Auswahlen beschränken das Malen: Solange ein Bereich ausgewählt ist, bleiben Pinselstriche darin. **Ctrl+A** wählt alles aus, **Ctrl+D** hebt die Auswahl auf und **Ctrl+Shift+I** kehrt die Auswahl um.
+
+:::note[Geändert gegenüber v6]
+In InvokeAI 6 zeichnete das Lasso direkt in eine Inpaint-Maske und erstellte bei Bedarf eine. In v7 erstellen Lasso und Marquee stattdessen Pixelauswahlen auf jedem Layer. Um einen unregelmäßigen Bereich zu maskieren, wählen Sie ihn mit dem Lasso aus, wählen Sie die Inpaint-Maske oder den Regional-Guidance-Layer aus und wählen Sie **Fill** in den Aktionen der Auswahl (oder malen Sie über den Bereich: Pinselstriche bleiben innerhalb der Auswahl).
+:::
+
+## Auf dem Canvas navigieren
+
+* **Zoomen** Sie mit dem Mausrad, das um den Mauszeiger herum zoomt, oder wählen Sie eine Stufe im Zoom-Menü der Kopfzeile (25 % bis 500 %). **Ctrl+1**, **Ctrl+2**, **Ctrl+3** und **Ctrl+4** zoomen um die Mitte der Ansicht auf 100 %, 200 %, 400 % und 800 %. Viele Browser verwenden diese Tasten zum Wechseln von Tabs und geben sie nicht an die Seite weiter; wählen Sie dort **Zoom to 100%**, **Zoom to 200%**, **Zoom to 400%** oder **Zoom to 800%** aus der Befehlspalette (**Ctrl+K**) oder weisen Sie unter **Settings → Hotkeys** andere Tasten zu. Auf einem Trackpad verschiebt Scrollen mit zwei Fingern die Ansicht, und Aufziehen/Zusammenziehen zoomt um den Mauszeiger. Der Canvas erkennt ein Trackpad, sobald Sie zum ersten Mal darauf zoomen oder diagonal scrollen, und merkt es sich in diesem Browser; ein Mausrad zoomt weiterhin. Erkennt er Ihr Gerät falsch, stellen Sie **Scroll input** in den Canvas-Einstellungen ein.
+* **Verschieben** Sie die Ansicht mit dem Pan-Werkzeug, durch Halten von **Space** oder durch Ziehen mit der mittleren Maustaste.
+* **Fit to view** oben im Zoom-Menü der Kopfzeile passt den Generierungsrahmen und alle Layer ins Fenster ein.
+
+## Die Kopfzeile
+
+Die Schaltflächen am oberen Rand des Canvas, von links nach rechts:
+
+* **Zoom** — zeigt die aktuelle Zoomstufe. Sein Menü bietet **Fit to view** und dann die Zoomstufen von 25 % bis 500 %.
+* **Frame** — ein Menü für den Generierungsrahmen:
+  * **Edit frame** wählt das Werkzeug Frame aus, damit Sie seine Anfasser ziehen oder in den Werkzeugoptionen eine Größe eingeben können.
+  * **Fit frame to layers** (**Shift+N**) passt den Generierungsrahmen an den Bereich an, den alle Layer abdecken. Ist **Snap to grid** eingeschaltet, schrumpft der Rahmen anschließend nach innen auf das Raster des Modells, sodass er an jedem Rand der Layer bis zu einen Rasterschritt minus ein Pixel abschneiden kann.
+  * **Fit frame to masks** (**Shift+B**) passt den Generierungsrahmen so an, dass er die Inpaint-Masken umschließt, mit einem Rand aus **Mask blur** (im Abschnitt **Compositing** des Generate-Panels) plus 8 Pixeln, damit der weichgezeichnete Rand der Maske im Rahmen bleibt. Beim Standard-Blur von 16 beträgt der Rand 24 Pixel. Ist **Snap to grid** eingeschaltet, wächst der Rahmen anschließend nach außen auf das Raster des Modells, sodass der Rand breiter, aber nie schmaler sein kann.
+  * **Use frame as** erstellt einen Schnappschuss des Rahmeninhalts als **New global reference image**, **New regional reference image**, **New control layer** oder **New raster layer**, genau wie **Create from frame** im Kontextmenü. Spätere Änderungen am Canvas ändern den Schnappschuss nicht.
+* **Undo** (**Ctrl+Z**) und **Redo** (**Ctrl+Shift+Z** oder **Ctrl+Y**). Ihre Tooltips nennen den Schritt, den sie rückgängig machen bzw. wiederholen würden.
+* **Save to Gallery** — ein Menü mit **Save Frame to Gallery**, das nur den Inhalt des Generierungsrahmens speichert, und **Save Canvas to Gallery**, das den Bereich speichert, den die sichtbaren Raster-Layer abdecken. Jeder Eintrag zeigt die Größe, die er speichern würde, und das Board, in das es geht: das Board, in das neue Ergebnisse gehen und das in der Kopfzeile der Galerie unter **Saving to** genannt wird (siehe [Festlegen, wohin neue Medien gehen](/users-guide/gallery/introduction/#choosing-where-new-media-goes)). Eine Meldung nennt das Board, in das das Bild ging; ihre Schaltfläche **Show in Gallery** wählt das Bild in der Galerie aus und lässt den Canvas in der Mitte.
+* **Clear canvas** (**Ctrl+Alt+N**, **Cmd+Option+N** unter macOS) — löscht alle Layer und gestagten Ergebnisse und beginnt einen neuen Canvas mit einer leeren Inpaint-Maske. Die Bestätigung nennt, wie viele Layer und gestagte Ergebnisse entfernt werden, und wenn für diesen Canvas noch Generierungen laufen, bietet sie an, sie zu stoppen (andernfalls werden ihre Ergebnisse nach Abschluss verworfen). Noch zu speichernde Striche werden zuerst gespeichert; wenn das nicht möglich ist, wird nichts gelöscht. Ein Wiederherstellungspunkt im Tab [History](/users-guide/canvas/layers-panel/#history) bewahrt den geleerten Canvas auf, und der folgende Hinweis bietet **Undo** (ein leerer Canvas hinterlässt keinen Wiederherstellungspunkt). Der Rückgängig-Verlauf des Canvas wird gelöscht.
+* **Canvas settings** — siehe [unten](#canvas-settings).
+
+## Der Generierungsrahmen
+
+Der Generierungsrahmen ist der Bereich, der generiert wird. Ziehen Sie bei ausgewähltem Werkzeug **Generation frame** innerhalb des Rahmens, um ihn zu verschieben, und ziehen Sie seine Anfasser, um seine Größe zu ändern. **Shift** behält die Proportionen bei, **Ctrl** ändert die Größe von der Mitte aus, und **Alt**, vor oder während des Ziehens gehalten, schaltet das Einrasten am Raster des Modells aus.
+
+<Image src={frameProps} alt="Die Optionen des Werkzeugs Generation frame: Position X und Y sowie Size und Aspect des Rahmens mit einer Sperrschaltfläche." width={420} />
+
+Die Werkzeugoptionen zeigen **Position** und **Size** des Rahmens sowie eine Auswahl **Aspect** mit den gängigen Seitenverhältnissen und Ihren gespeicherten Verhältnissen, mit einer Sperre. Die Wahl eines Verhältnisses behält die Pixelzahl des Rahmens bei und ändert seine Größe um seine Mitte, genau wie die Wahl im Generate-Panel; die Sperre allein behält die Größe des Rahmens bei. Solange Sie auf dem Canvas generieren, haben der Rahmen und der Abschnitt **Size** des Generate-Panels eine gemeinsame Größe: Der Abschnitt zeigt *Linked to the canvas frame*, die Seitenverhältnissperre wird geteilt, und eine an einer der beiden Stellen eingegebene Breite oder Höhe ändert die Größe des Rahmens um seine Mitte. Eine Größenänderung des Rahmens über das Generate-Panel ist ein Canvas-Schritt, daher stellt **Ctrl+Z** auf dem Canvas Rahmen und Größe gemeinsam wieder her. Die Größe rastet auf die Größen ein, die das ausgewählte Modell unterstützt.
+
+### Was das Modell sieht
+
+Wenn Sie **Invoke** drücken, wird der aktivierte Rasterinhalt innerhalb des Rahmens zu dem Bild kombiniert, von dem das Modell ausgeht. Inhalt außerhalb des Rahmens wird nicht einbezogen, auch wenn er auf dem Canvas sichtbar bleibt. Control-Layer und Regional Guidance werden ebenfalls nur innerhalb des Rahmens gelesen.
+
+Deshalb ist die Platzierung wichtig. Wenn das Modell eine Form fortsetzen, eine Textur angleichen oder einen Teil eines Motivs erhalten soll, nehmen Sie genug davon in den Rahmen auf, um dem Modell Kontext zu geben. Das Verschieben des Rahmens ändert, welchen Teil des Bildes die nächste Generierung verwenden kann.
+
+Der Rahmen ist keine Maske: Bei Bild-zu-Bild kann sich alles darin ändern. Um nur einen Teil des Bereichs neu zu generieren, fügen Sie eine [Inpaint-Maske](/users-guide/canvas/introduction/#inpainting) hinzu.
+
+### Rahmengröße und Verarbeitungsgröße
+
+Der Rahmen ist die endgültige Fläche der Generierung auf dem Canvas. Steht **Render at** (unten im Abschnitt **Size** des Generate-Panels; ältere Versionen nannten es *Scale before processing*) auf **Optimal for model** oder **Custom**, generiert InvokeAI in einer anderen Auflösung, etwa der optimalen Größe des Modells, und passt das Ergebnis anschließend an den Rahmen an. Weichen die beiden voneinander ab, zeigt die Kennzeichnung des Abschnitts Size beide an, den Rahmen zuerst, und ihre Vorschau umreißt die Render-Größe mit einer gestrichelten Linie. Auch die obere rechte Ecke des Canvas zeigt sie: **Frame** ist die Größe des Rahmens, und **Render**, nur angezeigt, wenn es abweicht, ist die Größe, in der das Modell generiert. Es folgt dem Rahmen, während Sie ihn ziehen, und wird ausgeblendet, wenn der Canvas zu klein dafür ist. **Optimal for model** vergrößert nur einen Rahmen, der kleiner als die optimale Größe des Modells ist; einen größeren verkleinert es nie. Wählen Sie einen Rahmen, der groß genug ist, um den vom Modell benötigten Kontext aufzunehmen, aber in einer Größe bleibt, die das Modell und Ihr GPU-Speicher gut bewältigen.
+
+**Optimal for model** ist die Standardeinstellung, auch für ältere Projekte, die nie eine Wahl gespeichert haben. Diese Projekte haben zuvor in Rahmengröße generiert. Die Verarbeitung in einer anderen Auflösung kann bei gleichem Seed das Ergebnis, die Generierungszeit und den GPU-Speicherbedarf ändern. Um genau in Rahmengröße zu generieren, wählen Sie **Frame size**; gespeicherte Auswahlen bleiben erhalten.
+
+## Layer transformieren
+
+Wählen Sie **Transform** im Menü eines Layers oder drücken Sie **Shift+T**, um den ausgewählten Layer zu skalieren und zu drehen. Die Anfasser erscheinen sofort, auch wenn das Transform-Werkzeug bereits aktiv ist; wird gerade noch ein Pinselstrich gespeichert, wechselt das Werkzeug sofort, und die Anfasser erscheinen, sobald der Strich gespeichert ist. Transform funktioniert auf jedem aktivierten Layer mit Inhalt, einschließlich Inpaint-Masken und Regional Guidance. Gemalte Pixel (ein Mal-Layer oder ein Control-Layer, auf dem Sie gemalt haben) werden in ihrer neuen Größe neu gezeichnet; jeder andere Layer, einschließlich Inpaint-Masken und Regional Guidance, behält seine Pixel, und nur seine Platzierung ändert sich. Das Füllmuster und neue Pinselstriche einer transformierten Maske folgen ihrer Skalierung und Drehung, und **Invert mask** auf einer gedrehten Maske kehrt das Begrenzungsrechteck des Generierungsrahmens so um, wie die Maske es sieht; die Generierung liest die Maske durch ihre Transformation, daher sind die Ergebnisse nicht betroffen.
+
+* Ziehen Sie einen Eck- oder Kantenanfasser, um zu skalieren. Solange die Seitenverhältnissperre neben **Size** eingeschaltet ist (Standard), behält jeder Anfasser die Proportionen des Layers bei; **Shift** skaliert für diesen Zug frei bzw. proportional, wenn die Sperre aus ist. **Alt**, vor oder während des Ziehens gehalten, skaliert von der Mitte aus.
+* Ziehen Sie knapp außerhalb einer Ecke, um zu drehen. **Shift** dreht in 15°-Schritten.
+* Ziehen Sie innen, um zu verschieben.
+
+Drücken Sie **Enter** oder klicken Sie auf **Apply**, um abzuschließen, oder auf **Escape** bzw. **Cancel**, um die Transformation zu verwerfen. Die Werkzeugoptionen und der Tab **Transform** des Layers-Panels legen Position, Größe und Drehung numerisch fest. **Size** ist die eigene Breite und Höhe des Layers in Canvas-Pixeln; bei eingeschalteter Seitenverhältnissperre ändert eine Änderung des einen Werts den anderen um denselben Faktor. Neben einer Pixelzahl nehmen **W** und **H** auch eine Änderung des aktuellen Werts an: Geben Sie `50%` für die Hälfte, `*2` zum Verdoppeln oder `/4` für ein Viertel ein (oder zuerst den Operator, dann die Zahl) und drücken Sie **Enter**. **Escape** verwirft die Änderung. Die Referenzpunkt-Schaltfläche neben **Position** wählt, welchen Punkt des Layers (eine Ecke, die Mitte einer Kante oder das Zentrum, standardmäßig das Zentrum) **X** und **Y** anzeigen und platzieren und welcher Punkt fest bleibt, wenn Sie eine Größe oder Drehung eingeben. Die Schaltflächen **Flip horizontal** und **Flip vertical** neben **Rotation** spiegeln den Layer an Ort und Stelle über seine Mitte, unabhängig vom Referenzpunkt; sie finden sich für den ausgewählten Layer auch im Menü des Layers unter **Flip** und in der Befehlspalette. Während Sie ausgewählte Pixel verschieben, spiegelt das Spiegeln ihres Layers stattdessen diese Pixel, bis Sie das Verschieben anwenden oder abbrechen.
+
+Um einen Layer auf den Generierungsrahmen zuzuschneiden, wählen Sie **Crop layer to frame** in seinem Menü; ein Layer, der vollständig außerhalb des Rahmens liegt, bleibt unverändert. **Fit to frame** skaliert einen Layer so, dass er in den Rahmen passt. Um alle Layer auf einmal zuzuschneiden, verwenden Sie **Crop all layers to frame** im [Canvas-Menü](#the-canvas-menu).
+
+## Filter und Objektauswahl
+
+**Filter** im Menü eines Raster-Layers oder in seinen Properties verarbeitet den Layer. Ein Control-Layer hat keinen Filter: Seine Map stammt aus der Zeile **Detection** in seinen [Properties](/users-guide/canvas/layers-panel/#control-layer). Beim Start von Filter öffnet sich der Tab **Properties** des Layers-Panels mit der Überschrift *Operation: Filter*, wo Sie den Filter auswählen und eine Vorschau anzeigen. Die Filter sind nach Zweck gruppiert:
+
+* **Edge detection** — Canny, HED, Lineart, Lineart Anime, MLSD, PiDiNet und Scribble.
+* **Depth & normal** — Depth Anything und Normal map.
+* **Pose & face** — DW Openpose und Mediapipe Face.
+* **Color & tone** — Color map, Adjust image und Grayscale.
+* **Blur & noise** — Content shuffle, Blur und Noise.
+* **Upscale** — ein Upscaling-Modell.
+
+Wählen Sie in Properties einen Filter und seine Einstellungen, klicken Sie auf **Process** (oder schalten Sie **Auto-update preview** ein), um eine Vorschau des Ergebnisses zu sehen, und wenden Sie es dann mit **Apply** an. Schlägt eine Vorschau fehl, erscheint **Process** mit dem Fehler, auch wenn die automatische Aktualisierung eingeschaltet ist, damit Sie dieselben Einstellungen erneut ausführen können. Der Pfeil neben Apply bietet **Apply as** an, um stattdessen einen neuen Raster- oder Control-Layer zu erstellen. Kanten-, Tiefen- und Posenfilter erzeugen die Vorlagebilder, die Control-Layer benötigen.
+
+**Select object** im Menü eines Layers findet ein Objekt automatisch mit einem Segmentierungsmodell. Seine Einstellungen öffnen sich im Tab **Properties** mit der Überschrift *Operation: Select Object*. Wählen Sie unter **Select by** entweder **Points & box** und klicken Sie auf das Objekt, um Punkte hinzuzufügen (Shift-Klick markiert auszuschließende Bereiche), oder ziehen Sie ein Rechteck darum, oder wählen Sie **Prompt** und beschreiben Sie es per Text; beim Wechsel zwischen beiden bleibt erhalten, was Sie jeweils eingegeben haben. Ist **Auto-update preview** eingeschaltet (Standard, unter **Settings**), folgt die Vorschau jeder Änderung; ist es ausgeschaltet, klicken Sie auf **Find object**. Schlägt ein Lauf fehl, erscheint **Find object** in jedem Fall mit dem Fehler, damit Sie dieselben Punkte, dasselbe Rechteck oder denselben Prompt erneut versuchen können. Enter im Prompt findet das Objekt sofort. Wenden Sie das Ergebnis dann mit **Apply** an oder speichern Sie es über den Pfeil neben Apply als Auswahl oder neuen Layer. **Reset** löscht Punkte, Rechteck und Prompt und setzt **Invert**, **Model**, **Refine edges** und **Show only the object** auf ihre Standardwerte zurück; **Auto-update preview** bleibt, wie Sie es eingestellt haben.
+
+## Einen Workflow auf einen Layer anwenden
+
+**Run workflow** im Menü eines Raster- oder Control-Layers verarbeitet den Layer mit dem aktiven Workflow des Projekts, dem im Workflow-Editor geöffneten. Wählen Sie im Dialog **Run workflow from layer**:
+
+* **Workflow image input** — das Bildfeld des Workflows, das den Layer erhält.
+* **Workflow image output** — den Node, dessen Bild das Ergebnis ist.
+* **Destination** — **Canvas staging**, **Replace layer**, **Copy as raster layer** oder **Gallery**.
+
+Klicken Sie dann auf **Run**. Hat der Workflow keinen Bildeingang und -ausgang, die verbunden werden können, weist der Dialog darauf hin. Der Layer muss aktiviert, nicht gesperrt und nicht leer sein.
+
+## Der Staging-Bereich
+
+Wenn der Canvas das Ziel ist, erscheinen Ergebnisse im Staging-Bereich am unteren Rand des Canvas, nicht direkt darauf. Mit der Staging-Leiste können Sie:
+
+* Die Ergebnisse durchblättern, mit den Pfeilen in der Leiste, mit **Alt+[** und **Alt+]** auf dem Canvas oder mit **←** und **→** auf dem Canvas oder in der Staging-Leiste (die Pfeiltasten wechseln zwischen den Miniaturen und wählen sie aus, während <kbd>Tab</kbd> die Miniaturen in einem Schritt auf der ausgewählten überspringt; ist das Werkzeug Move oder Transform aktiv, verschieben **←** und **→** auf dem Canvas stattdessen den ausgewählten Layer ein Stück), und die Miniaturen der Ergebnisse ein- oder ausblenden.
+* **Accept to layer** — das aktuelle Ergebnis als neuen Raster-Layer oberhalb der Raster-Layer hinzufügen und den Staging-Bereich schließen.
+  * Ein ausgewählter Regional-Guidance- oder Control-Layer oder eine ausgewählte Inpaint-Maske, die Sie noch bearbeiten können, bleibt ausgewählt, damit Sie weiter darauf malen können. Andernfalls wird der neue Layer ausgewählt.
+  * Die übrigen gestagten Ergebnisse werden beiseitegelegt; der Hinweis nennt ihre Anzahl, und seine Schaltfläche **Review the other** holt sie zur Durchsicht zurück. Das Rückgängigmachen des übernommenen Layers auf dem Canvas entfernt den Layer, bringt das Ergebnis aber nicht in den Staging-Bereich zurück.
+  * Solange der Rest des Batches des Ergebnisses noch in der Warteschlange steht oder generiert wird, bricht das Übernehmen auch diese verbleibenden Bilder ab. Der Batch wird dann in der Warteschlange als abgebrochen angezeigt, und das Rückgängigmachen des übernommenen Layers startet ihn nicht neu.
+  * Der Pfeil daneben bietet **Keep as hidden layer** an, das das Ergebnis als ausgeblendeten Layer hinzufügt (von der Generierung ausgenommen), den Staging-Bereich geöffnet und den Batch laufen lässt.
+* Das aktuelle Ergebnis mit **Save to gallery** speichern, es verwerfen mit **Discard** (**Delete**, solange die Staging-Leiste den Fokus hat) oder **Discard all**. Jedes Verwerfen bietet **Undo**. **Discard all** stoppt außerdem, was für diesen Canvas noch generiert wird (Undo bringt die Ergebnisse zurück, nicht die gestoppte Generierung), und legt einen Wiederherstellungspunkt im Tab History an.
+* Die Vorschau des aktuellen Ergebnisses ausblenden, um es mit dem darunterliegenden Canvas zu vergleichen.
+* **Auto-switch** — jedes neue Ergebnis bei seinem Eintreffen anzeigen (**Newest**), dem laufenden folgen (**In progress**) oder beim aktuellen bleiben (**Off**). Es funktioniert wie das von Preview. **In progress** hält jedes fertige Ergebnis ausgewählt, bis das nächste Bild seine erste Vorschau zeigt, sodass der Canvas zwischen den Bildern nie leer wird. Wenn Sie selbst ein Ergebnis wählen — durch Klicken oder Rechtsklicken auf seine Miniatur oder durch Ansteuern mit den Pfeilen in der Leiste oder den Pfeiltasten —, steuert das Auto-switch; das Verschieben des Fokus mit <kbd>Tab</kbd> tut das nicht. Die Wahl eines fertigen Ergebnisses schaltet Auto-switch auf **Off**, bis Sie wieder einen Modus wählen; die Wahl eines Bildes, das noch generiert wird, schaltet auf **In progress** und hält dieses Bild ausgewählt, während es generiert wird, auch wenn daneben ein anderes startet. Die Wahl von **In progress** im Menü zeigt sofort ein bereits generierendes Bild.
+* **Stop generating** — jede Generierung stoppen, die für diesen Canvas noch läuft, solange noch ein Bild aussteht. Die bereits gestagten Ergebnisse bleiben zur Durchsicht erhalten.
+
+Klicken Sie mit der rechten Maustaste auf die Miniatur eines Ergebnisses, um seine Einstellungen in das Generate-Panel zu übernehmen. Die Leiste zeigt außerdem, wie viele Ergebnisse ausstehen, einschließlich der noch generierenden.
+
+Der Canvas bleibt bearbeitbar, während Ergebnisse gestagt sind oder eine Canvas-Generierung läuft: Jedes Werkzeug, jede Layer-Aktion und jedes Tastenkürzel funktioniert wie gewohnt. Jedes Ergebnis behält seinen Platz. Es landet dort, wo der Generierungsrahmen war, als Sie **Invoke** gedrückt haben, und der Canvas umreißt diese Stelle für jedes ausstehende Ergebnis mit einem gestrichelten bernsteinfarbenen Rahmen (dicker für das ausgewählte). Das spätere Verschieben oder Ändern der Größe des Generierungsrahmens betrifft nur das nächste **Invoke**; die Ergebnisse und das Live-Fortschrittsbild bleiben, wo sie waren. **Accept to layer** fügt das Ergebnis über allen Raster-Layern in ihrem aktuellen Zustand hinzu, unabhängig davon, was Sie inzwischen gemalt, hinzugefügt oder gelöscht haben, und setzt zuvor noch verschobene Pixel ab und wendet eine noch nicht angewendete Transformation an.
+
+Solange ein Fortschrittsbild oder ein gestagtes Ergebnis angezeigt wird, werden nur Raster-Layer gezeichnet: Control-Layer, Inpaint-Masken, Regional Guidance und Regenerierungsbereiche sind ausgeblendet, damit sie das Ergebnis nicht verdecken. An der Generierung nehmen sie weiterhin teil. Sie bleiben ausgeblendet, während Sie die Vorschau mit der Augen-Schaltfläche ausblenden, um das Ergebnis mit dem darunterliegenden Canvas zu vergleichen, und erscheinen wieder, wenn Sie die Ergebnisse übernehmen oder verwerfen. Während Sie einen Control-Layer ändern (bemalen, radieren, verschieben oder transformieren oder eine Auswahl ihrer Pixel verschieben) oder auf einer Inpaint-Maske bzw. einem Regional-Guidance-Layer malen, radieren, verschieben, transformieren oder eine Form aufziehen, werden die ausgeblendeten Layer über dem Ergebnis und die Regenerierungsbereiche darum herum angezeigt, damit Sie sehen, was Sie ändern. Sie werden wieder ausgeblendet, wenn Sie loslassen oder die Transformation bzw. die verschobenen Pixel anwenden oder abbrechen. Verschieben der Ansicht, Zoomen, Farbaufnahme und das schrittweise Verschieben eines Layers mit den Pfeiltasten lassen sie ausgeblendet. Ebenso **Fill** und **Erase** der Auswahl, **Delete** auf einer Auswahl und **Cut** (**Ctrl+X**, **Cmd+X** unter macOS): Auf einem Control-Layer, einer Inpaint-Maske oder einem Regional-Guidance-Layer nehmen sie ihre Änderung unsichtbar vor, und Sie sehen sie, sobald Sie die Ergebnisse übernehmen oder verwerfen. Solange ein Ergebnis einen Control-Layer verdeckt, bietet der Canvas dessen Ansichten Original, Map und Overlay nicht an.
+
+## Das Canvas-Menü
+
+Klicken Sie mit der rechten Maustaste auf den Canvas, um das Menü des ausgewählten Layers zu öffnen, dasselbe Menü wie im Layers-Panel (siehe den [Leitfaden zum Layers-Panel](/users-guide/canvas/layers-panel/#the-layer-menu)), mit einem zusätzlichen Abschnitt **Canvas**:
+
+<Image src={contextMenu} alt="Das Kontextmenü des Canvas für einen Raster-Layer mit den Layer-Aktionen, gefolgt von einem Abschnitt Canvas mit Save to Gallery und Create From Frame." width={420} />
+
+* **Save to Gallery** — **Save Canvas to Gallery** oder **Save Frame to Gallery**.
+* **Create from frame** — kopiert den Inhalt des Generierungsrahmens in ein **New global reference image**, **New regional reference image**, eine **New control layer** oder **New raster layer**.
+* **Crop all layers to frame** — schneidet jeden Raster-Layer und Control-Layer, jede Inpaint-Maske und jeden Regional-Guidance-Layer auf den Generierungsrahmen zu, einschließlich ausgeblendeter und deaktivierter Layer und Layer in Gruppen, als ein rückgängig zu machender Schritt. Gruppen, Layer-Reihenfolge und Sichtbarkeit bleiben unverändert. Ein Layer, der vollständig außerhalb des Rahmens liegt, wird geleert statt gelöscht. Gesperrte Layer und Layer in einer gesperrten Gruppe werden übersprungen, ebenso Layer, deren Bild nicht gelesen werden konnte, etwa weil es aus der Galerie gelöscht wurde; die übrigen Layer werden trotzdem zugeschnitten. Lässt sich ein Bild vorübergehend nicht abrufen, etwa während der Server neu startet, wird nichts zugeschnitten, und der Hinweis bittet Sie, es erneut zu versuchen. Ein noch zu speichernder Pinselstrich wird zuerst gespeichert. Ein Hinweis nennt, wie viele Layer zugeschnitten wurden, wobei nur die geänderten gezählt werden, und wie viele gesperrte Layer übersprungen wurden; er nennt einen Layer, der nicht gelesen werden konnte, und zählt alle weiteren. Sind alle Layer gesperrt oder gibt es keine Layer, ist der Eintrag nicht verfügbar; beim Hervorheben wird der Grund angezeigt.
+
+Ist kein Layer ausgewählt, enthält das Menü nur den Abschnitt Canvas.
+
+## Canvas-Einstellungen
+
+Die Zahnrad-Schaltfläche in der Kopfzeile öffnet die Canvas-Einstellungen. Sie werden mit dem Projekt gespeichert.
+
+<Image src={canvasSettings} alt="Das Popover Canvas settings mit den Optionen Behavior, Display und Grid." width={420} />
+
+* **Behavior**
+  * **Scroll input** — **Auto-detect** (Standard) zoomt mit einem Mausrad und verschiebt bzw. zoomt per Fingergeste mit einem Trackpad. Wird Ihr Gerät falsch erkannt, wählen Sie es aus: Eine Maus mit sanftem Scrollen kann wie ein Trackpad wirken, sobald einmal eines erkannt wurde. Mit **Mouse wheel** zoomt Scrollen, und **Ctrl**+Scrollen ändert die Pinselgröße. Mit **Trackpad** verschiebt Scrollen die Ansicht, und **Ctrl**+Scrollen zoomt. **[** und **]** ändern die Pinselgröße in jedem Modus.
+  * **Invert scroll for brush size** — kehrt die Pinselgrößenänderung mit **Ctrl**+Scrollen um.
+  * **Clip strokes to frame** — hält das Malen innerhalb des Generierungsrahmens.
+  * **Output only generated regions** — wenn eingeschaltet, enthält ein Inpainting- oder Outpainting-Ergebnis nur den neu generierten Bereich, der Rest ist transparent; wenn ausgeschaltet, enthält es den gesamten Rahmen.
+* **Display**
+  * **Show progress on canvas** — zeigt, wie das Bild während der Generierung entsteht.
+  * **Dim outside frame** — dunkelt alles außerhalb des Generierungsrahmens ab.
+  * **Show generation frame** — zeigt den gestrichelten Umriss des Rahmens.
+  * **Checkerboard background** — zeigt transparente Bereiche als Schachbrettmuster.
+* **Grid**
+  * **Show grid** — zeigt das Größenraster des Modells.
+  * **Snap to grid** — lässt den Generierungsrahmen, Verschiebungen und Transformationen am Raster einrasten. Halten Sie **Alt**, um das zu umgehen.
+  * **Rule of thirds** — zeigt Kompositionshilfslinien innerhalb des Rahmens.
+
+## Einen Canvas speichern und teilen
+
+Der Canvas gehört zu seinem Projekt und wird automatisch mit ihm gespeichert. Um ein fertiges Bild zu behalten, verwenden Sie **Save Canvas to Gallery** oder **Save Frame to Gallery**, oder übernehmen Sie Ergebnisse und speichern Sie einzelne Layer mit **Save layer to board** in einem Board. Um einen ganzen Canvas mit seinen Layern, Masken und Einstellungen zu teilen, exportieren Sie das Projekt als `.invk`-Datei; siehe [Projekte](/users-guide/projects/introduction/#exporting-and-importing).
+
+## Kopieren und Einfügen
+
+* **Ctrl+C** kopiert die ausgewählten Pixel, und **Ctrl+X** schneidet sie aus: Es kopiert sie und entfernt sie dann aus dem ausgewählten Mal-Layer, dem Bild, dem Control-Layer oder der Maske. Kann der Layer sie nicht hergeben (eine Gruppe, ein Text- oder Form-Layer, ein gesperrter Layer), kopiert Cut nichts und nennt den Grund.
+* **Ctrl+V** fügt ein Bild aus der Zwischenablage als neuen Raster-Layer am Generierungsrahmen ein.
+* **Ctrl+J** dupliziert den ausgewählten Layer oder kopiert die ausgewählten Pixel in einen neuen Layer.
+
+## Tastenkürzel
+
+Diese Tastenkürzel funktionieren, solange der Canvas den Fokus hat; dann übernehmen sie die Taste von einem Workbench-Tastenkürzel, das sie mitbenutzt, etwa **T** und **G** für die Seitenpanels, wie unter **Settings → Hotkeys** vermerkt. Verwenden Sie unter macOS **Cmd** statt **Ctrl**. Die Tastenkürzel-Hinweise des Canvas zeigen die Gesten des aktiven Werkzeugs.
+
+Die Werkzeugtasten, **Shift+T**, **[** und **]** sowie **X** und **D** funktionieren auch, nachdem Sie in das Layers-Panel oder dessen Bereich Color geklickt haben, sodass Sie einen Layer oder eine Farbe wählen und das Werkzeug wechseln können, ohne zurück auf den Canvas zu klicken. **Escape** sowie das Halten oder Tippen von **C** funktionieren auch im Layers-Panel, aber **Enter** wendet eine Transformation, einen Text oder einen Filter nur an, solange der Canvas den Fokus hat. Keine dieser Tasten wirkt, während Sie in ein Textfeld tippen.
+
+Um einen Raster-Layer per Tastatur zu erstellen, weisen Sie **New raster layer** unter **Settings → Keyboard shortcuts → Canvas** ein Tastenkürzel zu. Standardmäßig ist keines belegt, damit vom Browser reservierte Tastenkürzel unberührt bleiben. Bei fokussiertem Canvas fügt es einen leeren Raster-Layer hinzu und wählt ihn aus, mit demselben Einfüge- und Rückgängig-Verhalten wie im Layers-Panel.
+
+| Tastenkürzel | Aktion |
+|---|---|
+| **H**, **V**, **Shift+T**, **C**, **B**, **E**, **U**, **S**, **G**, **T**, **M**, **L**, **I** | Ein Werkzeug auswählen (siehe [Werkzeuge](#tools)) |
+| **Shift+F10** | Das Menü des aktiven Spline-Pfads öffnen, solange der Canvas den Fokus hat |
+| **Space** halten | Ansicht vorübergehend verschieben |
+| **Alt** halten | Eine Farbe aufnehmen (bei Werkzeugen, die **Alt** nicht selbst verwenden) |
+| **C** halten / tippen | Das Werkzeug Generation frame bis zum Loslassen verwenden / dazu wechseln |
+| **[** / **]** | Pinsel oder Radierer verkleinern / vergrößern |
+| **X** / **D** | Farben tauschen / Farben auf Schwarz und Weiß zurücksetzen |
+| **Ctrl+Z** / **Ctrl+Shift+Z**, **Ctrl+Y** | Rückgängig / Wiederholen |
+| **Ctrl+A** / **Ctrl+D** / **Ctrl+Shift+I** | Alles auswählen / Auswahl aufheben / Auswahl umkehren |
+| **Ctrl+C** / **Ctrl+X** / **Ctrl+V** | Kopieren / Ausschneiden / Einfügen |
+| **Delete** | Die Auswahl radieren oder den ausgewählten Layer löschen |
+| **Shift+C** | Die ausgewählte Maske leeren |
+| Pfeiltasten (**Shift**: 10 px) | Den ausgewählten Layer schrittweise verschieben |
+| **Ctrl+J** / **Ctrl+E** | Layer duplizieren / Layer nach unten zusammenführen |
+| **Ctrl+G** / **Ctrl+Shift+G** | Layer gruppieren / Gruppierung aufheben. Sind Layer einer Gruppe ausgewählt, verschiebt **Ctrl+Shift+G** sie aus der Gruppe heraus |
+| **Ctrl+]** / **Ctrl+[** (mit **Shift** ganz nach vorne / hinten) | Layer nach vorne / hinten verschieben |
+| **Alt+[** / **Alt+]** | Vorheriger / nächster Layer (umlaufend, in der Reihenfolge des Layers-Panels) bzw. vorheriges / nächstes Ergebnis, solange mehr als ein Ergebnis gestagt ist oder generiert wird |
+| **Q** | Zu dem Layer wechseln, der mit **Bookmark for quick switch** in seinem Menü markiert ist, oder zurück zum zuvor ausgewählten Layer |
+| **Shift+H** | Control-, Guidance- und Masken-Layer ausblenden |
+| **Shift+N** / **Shift+B** | Den Generierungsrahmen an die Layer / an die Masken anpassen |
+| **Ctrl+1** / **Ctrl+2** / **Ctrl+3** / **Ctrl+4** | Auf 100 % / 200 % / 400 % / 800 % zoomen, sofern der Browser diese Tasten an die Seite weitergibt |
+| **Enter** / **Escape** | Eine Transformation, einen Text, einen Filter oder ein Polygon anwenden / abbrechen |

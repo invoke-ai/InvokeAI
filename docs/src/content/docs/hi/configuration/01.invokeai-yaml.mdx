@@ -1,0 +1,397 @@
+---
+title: YAML Config
+sidebar:
+  order: 1
+---
+
+import { FileTree } from '@astrojs/starlight/components';
+import SettingsDocs from '@lib/components/SettingsDocs.astro';
+
+Runtime सेटिंग्स, जिनमें फ़ाइलों और डायरेक्टरियों की location, memory उपयोग, और performance शामिल हैं, `invokeai.yaml` config फ़ाइल या environment variables के माध्यम से manage की जाती हैं। सेटिंग्स का एक हिस्सा commandline arguments से भी सेट किया जा सकता है।
+
+सेटिंग्स के स्रोत इस क्रम में उपयोग होते हैं:
+
+- CLI args
+- Environment variables
+- `invokeai.yaml` settings
+- Fallback: defaults
+
+### InvokeAI की रूट डायरेक्टरी
+
+Startup पर, InvokeAI अपनी "root" डायरेक्टरी खोजता है। यह वह डायरेक्टरी है जिसमें models, इमेज, database, आदि होते हैं। इसमें `invokeai.yaml` नाम की एक configuration फ़ाइल भी होती है।
+
+<FileTree>
+
+- models/
+
+- outputs/
+
+- databases/
+
+- workflow_thumbnails/
+
+- style_presets/
+
+- nodes/
+
+- configs/
+
+- invokeai.example.yaml
+
+- **invokeai.yaml**
+
+</FileTree>
+
+InvokeAI root डायरेक्टरी को इस क्रम में खोजता है:
+
+1. `--root <path>` CLI arg।
+2. Environment variable INVOKEAI_ROOT।
+3. वह डायरेक्टरी जिसमें मौजूदा सक्रिय virtual environment है।
+4. Fallback: मौजूदा user की home डायरेक्टरी में `invokeai` नाम की डायरेक्टरी।
+
+Launcher इंस्टॉल के लिए, root डायरेक्टरी वह फ़ोल्डर है जिसमें आपने Invoke इंस्टॉल किया।
+
+### InvokeAI की कॉन्फ़िगरेशन फ़ाइल
+
+Root डायरेक्टरी के अंदर, हम `invokeai.yaml` फ़ाइल से सेटिंग्स पढ़ते हैं।
+
+इसके दो सेक्शन हैं - एक आंतरिक उपयोग के लिए और एक user सेटिंग्स के लिए:
+
+```yaml
+# Internal metadata - do not edit:
+schema_version: 4.0.3
+
+# Put user settings here - see https://invoke.ai/configuration/invokeai-yaml/:
+host: 127.0.0.1 # serve the app on this computer
+models_dir: D:\invokeai\models # store models on an external drive
+precision: float16 # always use fp16 precision
+```
+
+इस फ़ाइल की सेटिंग्स defaults को override करेंगी। आपको इस फ़ाइल को
+केवल तब बदलना होगा जब किसी विशेष सेटिंग का default आपके लिए
+काम न करे।
+
+नई फ़ाइल को `multiuser: true` मिलता है। अगर किसी मौजूदा फ़ाइल में कोई `multiuser` line नहीं है, तो InvokeAI शुरू होने पर फ़ाइल के अंत में `multiuser: true` line जोड़ देता है। फ़ाइल में और कुछ नहीं बदलता, इसलिए आपके comments और सेटिंग्स वैसे ही रहते हैं जैसे आपने लिखे थे। अगर फ़ाइल read-only है, या फ़ाइल के पढ़े जाने का तरीका बदले बिना line नहीं जोड़ी जा सकती, तो InvokeAI फ़ाइल को नहीं छेड़ता और हर start पर warning log करता है। जब InvokeAI फ़ाइल सेव करता है, उदाहरण के लिए UI में सेटिंग्स बदलने के बाद या किसी पुरानी फ़ाइल को अपडेट करते समय, तो यह पूरी फ़ाइल फिर से लिखता है। यह फ़ाइल की `multiuser` value बनाए रखता है, लेकिन आपके जोड़े गए comments खो जाते हैं। Environment variables कभी नहीं बदलते कि क्या लिखा जाता है।
+
+यह line तब मायने रखती है जब आप किसी पुराने release पर वापस जाते हैं: v6.12 से v7.0.0-beta.2 तक default रूप से single-user mode में होते हैं, इसलिए इसके बिना वे sign-in के बिना शुरू होते। v6.13 और बाद के versions फ़ाइल पढ़ते हैं और sign-in चालू रखते हैं। v6.12 और पहले के versions ऐसी फ़ाइल के साथ शुरू होने से इनकार करते हैं जिसे v7 ने अपडेट किया है; उन्हें वह `invokeai.yaml.bak` चाहिए जो v7 ने अपने पहले start पर उसके बगल में सेव की थी। [Upgrading to v7](/start-here/upgrading/#which-backup-to-restore) देखें।
+
+अपने network पर InvokeAI साझा करने के लिए, host address बदलने से पहले [पहला administrator निजी रूप से बनाएँ](/configuration/multi-user-mode/admin-guide/#set-up-multi-user-mode)।
+
+आपको `invokeai.yaml` के बगल में एक example फ़ाइल मिलेगी जो default values दिखाती है।
+
+कुछ सेटिंग्स, जैसे [Model Marketplace API Keys], के लिए YAML का
+सही format में होना ज़रूरी है। यहाँ [YAML फ़ाइलों की एक बुनियादी गाइड][basic guide to YAML files] है।
+
+#### कॉन्फ़िगरेशन फ़ाइल का कस्टम स्थान
+
+आप `--config` CLI arg के साथ कोई भी config फ़ाइल उपयोग कर सकते हैं। जिस `invokeai.yaml` फ़ाइल का उपयोग करना चाहते हैं उसका path दें।
+
+ध्यान दें कि environment variables, config फ़ाइल की किसी भी सेटिंग पर भारी पड़ेंगे।
+
+#### दान के लिंक
+
+**Help & resources** और app मेनू एक heart icon दिखाते हैं जिस पर **Donate to InvokeAI** लिखा है, जो नए टैब में [GitHub Sponsors](https://github.com/sponsors/invoke-ai) खोलता है। Hosted deployments `invokeai.yaml` में यह सेटिंग जोड़कर दोनों entries छिपा सकते हैं:
+
+```yaml
+show_donation_link: false
+```
+
+Default `true` है। यह सेटिंग बदलने के बाद InvokeAI को रीस्टार्ट करें और browser को reload करें। इसे `INVOKEAI_SHOW_DONATION_LINK` environment variable से भी सेट किया जा सकता है।
+
+#### Model मार्केटप्लेस की API keys
+
+कुछ model marketplaces को models डाउनलोड करने के लिए API key चाहिए। वह API key देने के लिए आप अपनी `invokeai.yaml` फ़ाइल में एक URL pattern और उपयुक्त token दे सकते हैं।
+
+Pattern कोई भी मान्य regex हो सकता है (आपको pattern को quotes में रखना पड़ सकता है):
+
+```yaml
+remote_api_tokens:
+  # Any URL containing `models.com` will automatically use `your_models_com_token`
+  - url_regex: models.com
+    token: your_models_com_token
+  # Any URL matching this contrived regex will use `some_other_token`
+  - url_regex: '^[a-z]{3}whatever.*\.com$'
+    token: some_other_token
+```
+
+दिया गया token model फ़ाइलें डाउनलोड करने के network requests में `Bearer` token के रूप में जोड़ा जाएगा। जहाँ तक हम जानते हैं, यह उन सभी model marketplaces के लिए काम करता है जिन्हें authorization चाहिए।
+
+:::tip[Hugging face Models]
+अगर repo id के बजाय URL का उपयोग करके HF model इंस्टॉल करते समय error आए, तो आपको [HF API token सेट करना](https://huggingface.co/settings/tokens) और `remote_api_tokens` के अंतर्गत उसके लिए entry जोड़नी पड़ सकती है। `url_regex` के लिए `huggingface.co` का उपयोग करें।
+:::
+
+#### Model की हैशिंग
+
+Models को इंस्टॉलेशन के दौरान hash किया जाता है, जिससे सभी platforms पर models के लिए एक स्थिर identifier मिलता है। Hashing एक बार का operation है।
+
+```yaml
+hashing_algorithm: blake3_single # default value
+```
+
+आप अपने system के अनुसार यह सेटिंग बदलना चाह सकते हैं:
+
+- `blake3_single` (default): Single-threaded - spinning HDDs के लिए सबसे अच्छा, SSDs के लिए भी ठीक
+- `blake3_multi`: Parallelized, memory-mapped implementation - SSDs के लिए सबसे अच्छा, spinning disks के लिए बहुत खराब
+- `random`: Hashing पूरी तरह छोड़ दें - सबसे तेज़ लेकिन ज़ाहिर है कोई hash नहीं
+
+v4 पर अपग्रेड करने के बाद पहले startup के दौरान, आपके सभी models hash किए जाएँगे। इसमें कुछ मिनट लग सकते हैं।
+
+अधिकांश सामान्य algorithms supported हैं, जैसे `md5`, `sha256`, और `sha512`। ये आमतौर पर किसी भी BLAKE3 variant से बहुत, बहुत धीमे होते हैं।
+
+#### पाथ की सेटिंग्स
+
+ये options InvokeAI द्वारा उपयोग की जाने वाली विभिन्न डायरेक्टरियाँ और फ़ाइलों के paths सेट करते हैं। User द्वारा तय किए गए कोई भी paths absolute paths होने चाहिए।
+
+#### एक से ज़्यादा GPU पर जनरेशन
+
+एक से अधिक GPU वाली machine पर, InvokeAI queue को एक बार में एक job process करने के बजाय एक साथ कई जनरेशन sessions चला सकता है — प्रति GPU एक। Default `session_queue_mode: round_robin` वाले multi-user deployments में, jobs users के बीच निष्पक्ष रूप से बाँटे जाते हैं, इसलिए किसी एक user का बड़ा batch हर GPU पर कब्ज़ा नहीं कर सकता जबकि दूसरे इंतज़ार करें।
+
+यह `generation_devices` सेटिंग से नियंत्रित होता है:
+
+```yaml
+generation_devices: auto # default value
+```
+
+| Value             | व्यवहार |
+| ----------------- | --- |
+| `auto`            | हर उपलब्ध CUDA GPU का उपयोग करें, प्रति GPU एक जनरेशन session एक साथ चलाते हुए। यह default है। अपवाद: अगर legacy `device` सेटिंग किसी विशिष्ट device पर pinned है, तो `auto` केवल उसी device का उपयोग करता है (नीचे Notes देखें)। |
+| `[cuda:0,cuda:1]` | सूचीबद्ध विशिष्ट devices का उपयोग करें, प्रति device एक session। किसी GPU को दूसरे काम के लिए आरक्षित रखने में उपयोगी। |
+| `[cuda:0]`        | एक विशिष्ट device का उपयोग करें। जनरेशन क्रमिक रूप से चलता है, जैसे multi-GPU support से पहले चलता था। |
+
+सूची की हर entry `cpu`, `cuda`, `mps`, या `cuda:N` में से एक होनी चाहिए, जहाँ `N` शून्य-आधारित device संख्या है (`cuda:0` पहला GPU है, `cuda:1` दूसरा, आदि)। सूची खाली नहीं हो सकती — इसके बजाय `auto` (या single-device सूची) का उपयोग करें।
+
+```yaml
+# Use the first and third GPUs, leaving the second free for other tasks
+generation_devices: [cuda:0, cuda:2]
+```
+
+Notes:
+
+- अगर legacy `device` सेटिंग किसी विशिष्ट device पर pinned है (जैसे `device: cuda:1`), तो `auto` हर GPU के बजाय उसी एक device पर resolve होता है। यह उन इंस्टॉलेशनों का व्यवहार बनाए रखता है जिन्होंने multi-GPU support आने से पहले `device` को pin किया था (उदाहरण के लिए, जनरेशन को display GPU से दूर रखने के लिए)। एक स्पष्ट `generation_devices` सूची `device` को override करती है।
+- CUDA GPU के बिना system पर, `auto` सबसे अच्छे उपलब्ध एक device पर resolve होता है (Apple Silicon पर `mps`, अन्यथा `cpu`), इसलिए जनरेशन क्रमिक रूप से चलता है।
+- हर सक्रिय GPU को अपना model cache मिलता है, लेकिन हर model के weights की CPU (system RAM) copy caches के बीच साझा होती है, इसलिए कई GPUs पर लोड किया गया model RAM में केवल एक बार रखा जाता है। कई GPUs को parallel में चलाने से फिर भी RAM उपयोग बढ़ सकता है (अलग-अलग GPUs अलग-अलग models रख सकते हैं), इसलिए बड़ी device सूची चालू करने से पहले सुनिश्चित करें कि आपके पास पर्याप्त system memory है।
+- जब कोई GPU job पूरा करता है, तो धीमे model reloads से बचने के लिए वह उन queued jobs को प्राथमिकता देता है जिनके models उसके पास पहले से loaded हैं (उसी user के समान-प्राथमिकता वाले jobs में से)। इस पुनर्व्यवस्था को बंद करने और सख्त submission क्रम लागू करने के लिए `session_queue_mode: FIFO` सेट करें।
+- दोहराई गई entries अनदेखी की जाती हैं; `[cuda:0, cuda:0]` को `[cuda:0]` माना जाता है।
+- आप `CUDA_VISIBLE_DEVICES` environment variable से सीमित कर सकते हैं कि InvokeAI कौन-से physical GPUs देखे। सेट होने पर, `auto` केवल दिखने वाले subset को सूचीबद्ध करता है, और `cuda:N` indices उस subset के भीतर की स्थितियों को दर्शाते हैं।
+
+Parallel जनरेशन के दौरान, progress display हर सक्रिय session के लिए एक progress bar दिखाता है, ऊपर-नीचे रखे हुए, और हर एक अपने session के पूरा होने पर गायब हो जाता है।
+
+#### Idle GPUs पर Text Encoder Offload
+
+जब जनरेशन के लिए एक से अधिक GPU configured हों लेकिन सभी व्यस्त न हों, तो InvokeAI किसी session के text/prompt encoder को उस GPU के बजाय जो उसकी denoise pipeline चला रहा है, किसी मौजूदा idle GPU पर चला सकता है। इससे केवल encoder के लिए जगह बनाने हेतु denoise model को VRAM से निकालने से बचा जाता है, और cached encoder को जनरेशनों के बीच दोबारा उपयोग किया जा सकता है — जिससे बार-बार के जनरेशन काफ़ी smooth हो जाते हैं।
+
+यह `offload_text_encoders_to_idle_gpus` सेटिंग से नियंत्रित होता है:
+
+```yaml
+offload_text_encoders_to_idle_gpus: true # default value
+```
+
+| Value   | व्यवहार |
+| ------- | --- |
+| `true`  | जब कोई idle GPU उपलब्ध हो तो text encoders उस पर चलाएँ। यह default है। |
+| `false` | Text encoders को हमेशा pipeline के बाकी हिस्से वाले GPU पर ही चलाएँ (इस feature के आने से पहले का व्यवहार)। |
+
+Notes:
+
+- जब तक कम से कम दो `generation_devices` configured न हों, इसका कोई प्रभाव नहीं होता। एक device पर — या जब हर GPU पहले से अपने session में व्यस्त हो — encoders session के अपने GPU पर चलते हैं, ठीक वैसे ही जैसे सेटिंग `false` हो।
+- यह केवल placement optimization है और जनरेट की गई इमेज को नहीं बदलता।
+- उधार लिया गया GPU encoder के चलने तक केवल उसी के लिए उपयोग होता है, इसलिए यह उसी GPU पर चल रहे किसी जनरेशन session में कभी हस्तक्षेप नहीं करता।
+
+#### कई GPUs पर Prompt Tools और Image Indexing
+
+**Expand Prompt**, **Image to Prompt** और Image Map तथा search by image के लिए इमेज embedding, जनरेशन queue के बाहर चलते हैं। दो या अधिक GPUs configured होने पर, ऐसा हर request अपने चलने तक एक idle GPU लेता है — `generation_devices` क्रम में पहला idle — इसलिए यह अब किसी दूसरे GPU पर चल रहे जनरेशन से memory के लिए प्रतिस्पर्धा नहीं करता। जब कोई GPU इस तरह उधार दिया गया हो, तो queued जनरेशन उसका इंतज़ार करने के बजाय दूसरे GPUs पर शुरू होते हैं, और ये requests कभी एक साथ सभी GPUs नहीं लेते, इसलिए queue के पास शुरू करने के लिए हमेशा एक होता है। जब कोई GPU नहीं लिया जा सकता, तो request पहले की तरह default device पर चलता है। इसके लिए कोई सेटिंग नहीं है, और single-GPU इंस्टॉल हमेशा की तरह व्यवहार करता है।
+
+नई इमेज का background indexing पहले से ही तब तक इंतज़ार करता है जब तक कोई जनरेशन न चल रहा हो, इसलिए यह बस पहला idle GPU लेता है; जनरेशन के दौरान लाभ search by इमेज को होता है।
+
+#### Attention kernel का चुनाव
+
+`attention_backend` तय करता है कि attention कैसे चलता है। Default, `auto`, PyTorch के exact attention kernels को flash, cuDNN, memory-efficient, math क्रम में रखकर उपयोग करता है: हर call पहला ऐसा kernel लेती है जिसे GPU और PyTorch build उसके लिए सपोर्ट करते हैं। `sage` वहाँ सूचीबद्ध models के लिए [SageAttention](/configuration/optimization/sage-attention/) का उपयोग करता है।
+
+Measurements और support प्रश्नों के लिए आप इसके बजाय PyTorch के किसी एक kernel को पहले स्थान पर रख सकते हैं, CUDA और ROCm GPUs पर हर model के attention के लिए। यह InvokeAI को रीस्टार्ट करने के बाद प्रभावी होता है:
+
+```yaml
+attention_backend: cudnn
+```
+
+| Value       | पहले स्थान पर रखा गया kernel |
+| ----------- | --- |
+| `cudnn`     | cuDNN attention। PyTorch के ROCm builds में यह नहीं है। |
+| `flash`     | Flash attention। PyTorch के Windows builds में यह नहीं है। |
+| `efficient` | Memory-efficient attention। |
+| `math`      | PyTorch का unfused fallback। यह पूरा attention score matrix बनाता है, इसलिए यह बहुत धीमा है और इसे कहीं अधिक memory चाहिए। Debugging के लिए। |
+
+अधिकांश model परिवारों के working-memory अनुमानों में वह score matrix शामिल नहीं है जो `math` बनाता है, इसलिए `math` के साथ जनरेशनों की memory खत्म हो सकती है; startup यह बताते हुए एक warning log करता है।
+
+Pinned kernel कभी exclusive नहीं होता। जिस call को यह संभाल नहीं सकता — build या GPU में ऐसा kernel नहीं है, या call का precision, head size, mask या grouped-query heads इसे रोकते हैं — वह default क्रम के अगले kernel पर चलती है, और log प्रति node type और कारण एक बार यह बताता है:
+
+```
+attention_backend 'flash' is not possible for attention in flux_denoise: this PyTorch build or GPU (cuda:0) has no flash kernel; it runs on CUDNN_ATTENTION.
+```
+
+PiD decoder का attention भी इसी तरह क्रम में रखा जाता है, लेकिन report नहीं होता। एक ही seed पर kernels के बीच इमेज थोड़ी अलग हो सकती हैं। CPU पर और Apple Silicon पर, PyTorch अपने kernels खुद चुनता है और यह क्रम लागू नहीं होता।
+
+#### इमेज के सबफ़ोल्डर की व्यवस्था
+
+Default रूप से, जनरेट की गई इमेज `outputs/images/` के अंतर्गत एक single flat डायरेक्टरी में स्टोर होती हैं। `image_subfolder_strategy` सेटिंग आपको नई बनाई गई इमेज को अपने आप subfolders में व्यवस्थित करने देती है। आप यह सेटिंग `invokeai.yaml` में एडिट कर सकते हैं या, admin user के रूप में, **Settings → Server → Image storage** के अंतर्गत।
+
+```yaml
+image_subfolder_strategy: flat # default value
+```
+
+उपलब्ध strategies:
+
+| Strategy | उदाहरण Path                           | विवरण |
+| -------- | -------------------------------------- | --- |
+| `flat`   | `outputs/images/abc123.png`            | इमेज को सीधे images डायरेक्टरी में स्टोर करें। |
+| `date`   | `outputs/images/2026/03/17/abc123.png` | इमेज को बनाने की तारीख के अनुसार व्यवस्थित करें। |
+| `type`   | `outputs/images/general/abc123.png`    | इमेज को इमेज category के अनुसार व्यवस्थित करें। |
+| `hash`   | `outputs/images/ab/abc123.png`         | बड़े collections के साथ filesystem performance के लिए इमेज UUID के पहले दो अक्षरों का उपयोग करें। |
+
+यह सेटिंग बदलने से केवल नई बनाई गई इमेज प्रभावित होती हैं। मौजूदा इमेज अपनी मौजूदा जगहों पर रहती हैं, जब तक आप [Image Storage Maintenance](/users-guide/gallery/image-storage-maintenance/) नहीं चलाते।
+
+#### Response का कंप्रेशन
+
+API responses (JSON, HTML, JS, CSS, SVG) भेजने से पहले gzip किए जाते हैं। पहले से compressed responses — PNG, WebP, JPEG, MP4 — बिना छुए आगे भेजे जाते हैं, क्योंकि उन्हें compress करने में CPU लगता है और body original से छोटी नहीं होती।
+
+Compression server के event loop पर चलता है, जिसका मतलब है कि अपनी अवधि में यह _बाकी सब कुछ_ block कर देता है: इसके चलने के दौरान कोई दूसरा request serve नहीं होता और कोई progress event नहीं पहुँचता। `http_compression_level` सेटिंग इस संतुलन को नियंत्रित करती है:
+
+```yaml
+http_compression_level: 9 # default value
+```
+
+| Value   | व्यवहार |
+| ------- | --- |
+| `0`     | कोई compression नहीं। Responses जैसे हैं वैसे भेजे जाते हैं और compression middleware इंस्टॉल नहीं होता। |
+| `1`     | सबसे तेज़ compression, थोड़ा बड़ा output। |
+| `2`–`8` | क्रमशः धीमा, थोड़ा-सा छोटा। |
+| `9`     | सबसे छोटा output, कहीं सबसे धीमा। यह default है। |
+
+यह सेटिंग `INVOKEAI_HTTP_COMPRESSION_LEVEL` environment variable के रूप में भी दी जा सकती है।
+
+अगर बड़ी library browse करते समय UI सुस्त लगे, तो इसे कम करना उपलब्ध सबसे सस्ते सुधारों में से एक है। 200,000-image library की image-name list (8.48 MB JSON) पर मापा गया:
+
+| Level |    समय |        Output |
+| ----- | ------: | ------------: |
+| `1`   | 16.4 ms | input का 6.1% |
+| `6`   | 36.1 ms | input का 5.9% |
+| `9`   | 90.2 ms | input का 5.7% |
+
+Level 9, bandwidth के 0.4 percentage points बचाने के लिए 5.5× event-loop समय खर्च करता है। Locally-served इंस्टॉल पर bandwidth मुफ़्त है लेकिन रुकावट नहीं, इसलिए वहाँ `http_compression_level: 1` आमतौर पर बेहतर सेटिंग है — default `9` पर केवल इसलिए रहता है ताकि अपग्रेड करने से किसी का इंस्टॉल चुपचाप अलग व्यवहार न करने लगे।
+
+:::tip[Reverse proxy के पीछे]
+अगर आप InvokeAI को nginx, Caddy, या इसी तरह के किसी proxy से serve करते हैं, तो `http_compression_level: 0` सेट करें और इसके बजाय proxy को compress करने दें। Proxy यह काम InvokeAI के event loop के बजाय अपनी process में करता है, और एक ही bytes को दो बार compress करने से बचाता है।
+:::
+
+#### डेटाबेस में बदलावों की सुरक्षा
+
+यह सेक्शन default SQLite database से संबंधित है। `db_url` से सेट किए गए [MySQL या MariaDB database](/configuration/external-database/) की durability server पर सेट होती है।
+
+InvokeAI के SQLite database में हर write, request लौटने से पहले disk पर commit होता है। उस commit को physical disk तक कितनी मज़बूती से पहुँचाया जाता है, यह `db_synchronous` से नियंत्रित होता है:
+
+```yaml
+db_synchronous: full # default value
+```
+
+| Value    | व्यवहार |
+| -------- | --- |
+| `full`   | हर commit को acknowledge किए जाने से पहले disk पर flush किया जाता है। InvokeAI हमेशा से यही उपयोग करता आया है, और standard builds पर यह SQLite का default है। |
+| `normal` | Commits को flush का इंतज़ार किए बिना acknowledge किया जाता है। काफ़ी तेज़; power loss से आखिरी कुछ खो सकते हैं। |
+
+यह सेटिंग `INVOKEAI_DB_SYNCHRONOUS` environment variable के रूप में भी दी जा सकती है।
+
+**जब तक WAL प्रभावी है, `normal` database को corrupt नहीं कर सकता।** InvokeAI, SQLite को WAL mode में चलाता है, और WAL दोनों ही स्थितियों में एक सुसंगत database की गारंटी देता है। `normal` जो छोड़ता है वह है _सबसे हाल के transactions_, अगर machine की power चली जाए या write के बीच OS crash हो जाए — जैसे अभी लिखा गया इमेज record या queue status। इमेज फ़ाइल खुद disk पर बची रहती है, लेकिन कुछ भी row को फिर से नहीं बनाता, और gallery database से चलती है: इमेज बस उसमें से गायब हो जाती है। एक administrator **Settings > Data & workspace > Gallery maintenance** का उपयोग करके उन database records की समीक्षा कर सकता है और उन्हें हटा सकता है जिनकी इमेज फ़ाइलें missing हैं, या untracked इमेज फ़ाइलों को बाद में समीक्षा के लिए archive कर सकता है। Maintenance archived फ़ाइलों को import नहीं करता; इमेज import करने के लिए अलग `invokeai/frontend/install/import_images.py` script का उपयोग करें।
+
+Database को network share पर चलाना supported configuration नहीं है -- NFS और SMB पर SQLite की locking अविश्वसनीय है, और durability से कहीं आगे के कारणों से इससे बचना चाहिए। `db_dir` को local storage पर रखें।
+
+यह सुरक्षा फिर भी मौजूद है, क्योंकि WAL को shared memory चाहिए और कुछ setups इसे नहीं दे सकते: network share पर database, कुछ container volume drivers, और WAL के बिना compile किए गए SQLite builds सभी इसके बजाय एक rollback journal रखते हैं — और rollback journal पर, `normal` power loss पर database को corrupt _कर सकता है_। InvokeAI वास्तव में मिला journal mode वापस पढ़ता है, इसलिए उस स्थिति में यह `normal` को अनदेखा करता है, `full` का उपयोग करता है, और mode का नाम बताते हुए एक warning log करता है। In-memory database (`use_memory_db`) के पास छोड़ने के लिए कोई durability नहीं है और यह अप्रभावित है।
+
+`db_synchronous` application के अपने database connection पर लागू होता है, जिसका उपयोग gallery maintenance (Settings में एक administrator action) भी करता है, और इमेज import script, `invokeai/frontend/install/import_images.py`, पर भी, जो वही `invokeai.yaml` पढ़ती है। नीचे दिए गए measurements चल रहे app का वर्णन करते हैं।
+
+एक असली library की copy पर मापा गया, 300 single-row inserts, हर एक अलग से commit किया गया:
+
+| Setting  | Median commit | p95 commit |
+| -------- | ------------: | ---------: |
+| `full`   |      0.427 ms |   0.811 ms |
+| `normal` |      0.035 ms |   0.121 ms |
+
+माध्यिका के हिसाब से commit में लगभग बारह गुना कम समय लगता है। इसका असर इन आँकड़ों से ज़्यादा है, क्योंकि एक ही lock सारे database काम को क्रम से चलाता है। Write जल्दी पूरा होने पर हर read को कम इंतज़ार करना पड़ता है।
+
+Default `full` पर रहता है, जिसके साथ InvokeAI हमेशा चला है, इसलिए अपग्रेड करने से किसी की durability कमज़ोर नहीं होती। इसे अब स्पष्ट रूप से लागू किया जाता है, जो `SQLITE_DEFAULT_WAL_SYNCHRONOUS=1` के साथ compile किए गए असामान्य SQLite build पर इसे और सख्त करता है, जहाँ WAL connections पहले `normal` पर शुरू होते थे। अगर आप भरोसेमंद power वाली machine पर बड़े batches में जनरेट करते हैं, तो `normal` पर commits में कम समय लगता है।
+
+#### लॉगिंग
+
+कई अलग-अलग log handler destinations उपलब्ध हैं, और सूची देकर कई destinations supported हैं:
+
+```yaml
+log_handlers:
+  - console
+  - syslog=localhost
+  - file=/var/log/invokeai.log
+```
+
+- `console` default है। यह log messages को उस command-line window में print करता है जिससे InvokeAI launch किया गया था।
+
+- `syslog` केवल Linux और Macintosh systems पर उपलब्ध है। यह
+  log फ़ाइल entries को locally या किसी remote logging machine पर लिखने के लिए
+  operating system की "syslog" सुविधा का उपयोग करता है। `syslog` कई
+  configuration options देता है:
+
+```yaml
+syslog=/dev/log`      - log to the /dev/log device
+syslog=localhost`     - log to the network logger running on the local machine
+syslog=localhost:512` - same as above, but using a non-standard port
+syslog=fredserver,facility=LOG_USER,socktype=SOCK_DRAM`
+- Log to LAN-connected server "fredserver" using the facility LOG_USER and datagram packets.
+```
+
+- `http` का उपयोग किसी remote web server पर log करने के लिए किया जा सकता है। Server को
+  log messages प्राप्त करने और उन पर कार्य करने के लिए ठीक से configured होना चाहिए। यह option
+  web server का URL स्वीकार करता है, और एक `method` argument जो
+  बताता है कि message GET या
+  POST method से submit किया जाना चाहिए।
+
+```yaml
+http=http://my.server/path/to/logger,method=POST
+```
+
+`log_format` option कई वैकल्पिक formats देता है:
+
+- `color` - default format जो time, date और message देता है, अलग-अलग log severities को अलग दिखाने के लिए text colors का उपयोग करते हुए
+- `plain` - ऊपर जैसा ही, लेकिन केवल monochrome text
+- `syslog` - केवल log level और error message, ताकि syslog system time और date जोड़ सके
+- `legacy` - legacy 2.3 InvokeAI releases द्वारा उपयोग किए गए format जैसा एक format।
+
+### एनवायरनमेंट वेरिएबल
+
+सभी सेटिंग्स को variable नाम के आगे `INVOKEAI_` लगाकर
+environment variables से सेट किया जा सकता है। उदाहरण के लिए, `INVOKEAI_HOST`, `host`
+सेटिंग को सेट करेगा।
+
+Non-primitive values के लिए, एक JSON-encoded string दें:
+
+```sh
+export INVOKEAI_REMOTE_API_TOKENS='[{"url_regex":"modelmarketplace", "token": "12345"}]'
+```
+
+हम `invokeai.yaml` का उपयोग करने का सुझाव देते हैं, क्योंकि यह अधिक user-friendly है।
+
+### CLI आर्ग्युमेंट
+
+सेटिंग्स का एक हिस्सा CLI args से निर्दिष्ट किया जा सकता है:
+
+- `--root`: root डायरेक्टरी निर्दिष्ट करें
+- `--config`: default `invokeai.yaml` फ़ाइल location को override करें
+
+### Low-VRAM Mode
+
+इस feature को चालू करने के विवरण के लिए [Low-VRAM mode docs][low-vram] देखें।
+
+### सभी सेटिंग्स
+
+पूरा सेटिंग्स reference नीचे है। चुनी गई सेटिंग्स के लिए अतिरिक्त स्पष्टीकरण इस पेज पर पहले दिए गए हैं।
+
+<SettingsDocs />
+
+[basic guide to yaml files]: https://circleci.com/blog/what-is-yaml-a-beginner-s-guide/
+[Model Marketplace API Keys]: #model-marketplace-api-keys
+[low-vram]: /configuration/optimization/low-vram-mode/

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import insert
+from sqlalchemy import insert, select
 
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.invocations.fields import ImageField
@@ -15,9 +15,11 @@ from invokeai.app.services.image_records.image_records_common import ImageCatego
 from invokeai.app.services.session_queue.session_queue_common import DEFAULT_QUEUE_ID, Batch
 from invokeai.app.services.session_queue.session_queue_default import SessionQueue
 from invokeai.app.services.shared.database.database import Database
+from invokeai.app.services.shared.database.schema.session_queue import session_queue_enqueue_receipts
 from invokeai.app.services.shared.database.schema.users import users
 from invokeai.app.services.shared.graph import Graph
 from invokeai.app.services.urls.urls_default import LocalUrlService
+from invokeai.app.services.users.users_common import SYSTEM_USER_ID, UserCreateRequest, UserUpdateRequest
 from invokeai.mcp.auth import MCP_USER_SCOPE_KEY
 
 
@@ -49,6 +51,12 @@ def _call_tool(
     return asyncio.run(
         create_mcp_server().call_tool(tool_name, args, context=_ctx(user_id, is_admin=is_admin, root_path=root_path))
     )
+
+
+@pytest.fixture
+def mock_sqlite_database(database: Database) -> Database:
+    """Use the queue and the mock invoker services against the same real SQLite database."""
+    return database
 
 
 @pytest.fixture
@@ -214,6 +222,116 @@ def test_status_and_results_return_queue_state_and_final_image_content(job_env: 
     assert "/mnt/AI/InvokeAI3/outputs/private.png" not in str(structured)
     assert len(result.content) == 1
     assert base64.b64decode(result.content[0].data) == image_bytes
+
+
+def test_system_job_transfer_preserves_mcp_access_and_scopes_its_receipt(
+    job_env: SimpleNamespace, database: Database
+) -> None:
+    from invokeai.mcp.submission import _request_fingerprint
+
+    image_name = "transferred-output.png"
+    image_bytes = b"transferred image bytes"
+    foreign_image_name = "other-account-output.png"
+    _save_image(job_env, image_name, image_bytes, user_id=SYSTEM_USER_ID)
+    _save_image(job_env, foreign_image_name, b"private image", user_id="other-user")
+    submit_args = {
+        "workflow_id": "public-workflow",
+        "revision": 4,
+        "parameters": {},
+        "idempotency_key": "system-mcp-transfer",
+    }
+    batch = Batch(graph=Graph(), idempotency_key=submit_args["idempotency_key"])
+    enqueued = asyncio.run(
+        job_env.queue.enqueue_batch(
+            DEFAULT_QUEUE_ID,
+            batch,
+            prepend=False,
+            user_id=SYSTEM_USER_ID,
+            request_fingerprint=_request_fingerprint(
+                submit_args["workflow_id"], submit_args["revision"], submit_args["parameters"]
+            ),
+        )
+    )
+    batch_id = enqueued.batch.batch_id
+    item_ids = enqueued.item_ids
+    item_id = item_ids[0]
+    _set_results(
+        job_env,
+        item_id,
+        {
+            "transferred-node": ImageOutput(image=ImageField(image_name=image_name), width=8, height=8),
+            "foreign-node": ImageOutput(image=ImageField(image_name=foreign_image_name), width=8, height=8),
+        },
+    )
+    job_env.queue.complete_queue_item(item_id)
+    arguments = {"batch_id": batch_id, "item_ids": item_ids}
+
+    source_status = _call_tool("get_job_status", arguments, user_id=SYSTEM_USER_ID).structured_content
+    source_result = _call_tool("get_job_results", arguments, user_id=SYSTEM_USER_ID)
+    assert source_status == {
+        "status": "available",
+        "batch_id": batch_id,
+        "items": [{"item_id": item_id, "status": "completed", "error_type": None, "error_message": None}],
+    }
+    assert source_result.structured_content["batch_id"] == batch_id
+    assert source_result.structured_content["items"][0]["item_id"] == item_id
+    assert [
+        (image["node_id"], image["status"]) for image in source_result.structured_content["items"][0]["images"]
+    ] == [
+        ("transferred-node", "available"),
+        ("foreign-node", "unavailable"),
+    ]
+    assert base64.b64decode(source_result.content[0].data) == image_bytes
+
+    users_service = job_env.invoker.services.users
+    first_admin = users_service.create_admin(
+        UserCreateRequest(email="first-admin@mcp.test", password="test-password"), strict_password_checking=False
+    )
+    users_service.create(
+        UserCreateRequest(email="second-admin@mcp.test", password="test-password", is_admin=True),
+        strict_password_checking=False,
+    )
+    users_service.update(first_admin.user_id, UserUpdateRequest(is_admin=False), strict_password_checking=False)
+
+    assert _call_tool("get_job_status", arguments, user_id=SYSTEM_USER_ID).structured_content == {
+        "status": "unavailable",
+        "batch_id": batch_id,
+        "item_ids": item_ids,
+    }
+    owner_status = _call_tool("get_job_status", arguments, user_id=first_admin.user_id).structured_content
+    owner_result = _call_tool("get_job_results", arguments, user_id=first_admin.user_id)
+    assert owner_status == source_status
+    assert owner_result.structured_content == source_result.structured_content
+    assert owner_result.content == source_result.content
+
+    replay = _call_tool("submit_workflow", submit_args, user_id=SYSTEM_USER_ID).structured_content
+    assert replay == {
+        "status": "accepted",
+        "batch_id": batch_id,
+        "item_ids": item_ids,
+        "requested": 1,
+        "enqueued": 1,
+    }
+    assert (
+        job_env.queue.get_enqueue_receipt(DEFAULT_QUEUE_ID, submit_args["idempotency_key"], first_admin.user_id) is None
+    )
+
+    receipt_ack = select(session_queue_enqueue_receipts.c.acknowledged_at).where(
+        session_queue_enqueue_receipts.c.queue_id == DEFAULT_QUEUE_ID,
+        session_queue_enqueue_receipts.c.user_id == SYSTEM_USER_ID,
+        session_queue_enqueue_receipts.c.idempotency_key == submit_args["idempotency_key"],
+    )
+    assert _call_tool(
+        "acknowledge_submission", {"idempotency_key": submit_args["idempotency_key"]}, user_id=first_admin.user_id
+    ).structured_content == {"status": "acknowledged"}
+    with database.begin(write=False) as conn:
+        acknowledged_at = conn.execute(receipt_ack).scalar_one()
+    assert acknowledged_at is None
+
+    _call_tool("acknowledge_submission", {"idempotency_key": submit_args["idempotency_key"]}, user_id=SYSTEM_USER_ID)
+    with database.begin(write=False) as conn:
+        acknowledged_at = conn.execute(receipt_ack).scalar_one()
+    assert acknowledged_at is not None
 
 
 def test_status_and_results_read_queue_items_through_the_api_projection(

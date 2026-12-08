@@ -1,0 +1,59 @@
+---
+title: HiDiffusion
+sidebar:
+  order: 12
+---
+
+# HiDiffusion
+
+HiDiffusion एक वैकल्पिक denoising enhancement है जो SD 1.5, SD 2.1 और SDXL के लिए ऊँचे resolutions पर detail और structure सुधार सकता है। यह denoising के दौरान UNet को बदलता है और 1536px और उससे ऊपर सबसे ज़्यादा दिखता है।
+
+Vendored implementation में SD 1.5 और SDXL के लिए module-key definitions शामिल हैं। SD 2.1 जान-बूझकर SD 1.5 की module-key mapping को दोबारा इस्तेमाल करता है।
+
+और जानें: https://github.com/megvii-research/HiDiffusion
+
+## Switches कहाँ मिलेंगे
+
+1. **Generate** widget खोलें और एक SD 1.5 या SDXL model चुनें।
+2. **Advanced** को expand करें।
+3. **HiDiffusion** enable करें और चाहें तो इसके switches और ratios adjust करें:
+   - **HiDiffusion: RAU‑Net**
+   - **HiDiffusion: Window Attention**
+   - **HiDiffusion: Automatic Ratios**
+   - **HiDiffusion: T1 Ratio**
+   - **HiDiffusion: T2 Ratio**
+
+## Switches क्या करते हैं
+
+- **HiDiffusion**: Denoising के लिए HiDiffusion patch enable करता है। इसे high‑resolution जनरेशनों के लिए इस्तेमाल करें; छोटे sizes पर असर हल्का होता है।
+
+- **HiDiffusion: RAU‑Net**: RAU‑Net blocks enable करता है। यह आमतौर पर structure और mid‑frequency detail सुधारता है, खासकर बड़े resolutions पर।
+
+- **HiDiffusion: Window Attention**: Windowed attention blocks enable करता है। यह local texture/detail बढ़ा सकता है, लेकिन कुछ prompts में global coherence पर थोड़ा असर डाल सकता है।
+
+- **HiDiffusion: Automatic Ratios**: पर्दे के पीछे HiDiffusion के मूल discrete model- और resolution-specific T1/T2 presets इस्तेमाल करता है। SDXL 2048 preset इस्तेमाल करता है जब तक कोई भी latent dimension 4096 reference threshold से नीचे है, और 4096 preset सिर्फ़ तब जब दोनों dimensions उस तक पहुँचें। नई Generate सेटिंग्स के लिए automatic ratios default रूप से enabled होते हैं। इन्हें चालू करने से जनरेशन के लिए automatic presets इस्तेमाल होते हैं और manual slider positions disabled रहती हैं। इन्हें बंद करने से वे manual values वापस आ जाती हैं, project को सेव करके फिर से खोलने के बाद भी। बदले जाने तक manual values T1 0.4 और T2 0 से शुरू होती हैं। मौजूदा saved numeric सेटिंग्स अपनी values बनाए रखती हैं, explicit zero समेत।
+
+- **HiDiffusion: T1 Ratio**: नियंत्रित करता है कि primary RAU-Net stage कितनी देर active रहता है। Extreme resolutions पर, यह दोनों RAU-Net cutoffs में से बाद वाला है। कम values पहले स्विच करती हैं।
+
+- **HiDiffusion: T2 Ratio**: अतिरिक्त शुरुआती RAU-Net stage के अंत को manually नियंत्रित करता है। सामान्य SDXL जनरेशन के लिए, यह यह भी नियंत्रित करता है कि primary stage कब शुरू हो। जब automatic ratios enabled होते हैं, तो मूल implementation 2048 preset पर इस शुरुआती stage के लिए एक fixed `8 / 50` boundary इस्तेमाल करता है। बहुत ज़्यादा manual values pose और background की विविधता कम कर सकती हैं या artifacts ला सकती हैं। T2, T1 से ज़्यादा नहीं हो सकता; बराबर values, 0/0 समेत, की अनुमति है। T2 window attention को नियंत्रित नहीं करता।
+
+Denoise node में एक **Automatic Ratios** switch है जो दोनों ratios को नियंत्रित करता है। Disabled रहने पर इसके numeric inputs अपनी manual values बनाए रखते हैं। API requests presets चुनने के लिए `hidiffusion_auto_ratios` इस्तेमाल करती हैं; explicit numeric zero एक manual value बनी रहती है। Denoise node और API default रूप से manual ratios इस्तेमाल करते हैं; automatic ratios इस switch से opt-in होते हैं। Generate नए projects के लिए automatic ratios enable करता है और mode को स्पष्ट रूप से भेजता है। Null numeric API input zero बन जाता है। पुराने saved workflows जिनमें दोनों ratios स्पष्ट रूप से null हैं, खोले जाने पर automatic mode वापस पा लेते हैं; आने वाले ratio connections manual mode बनाए रखते हैं।
+
+T1/T2 input names upstream implementation की code keys के साथ API compatibility के लिए बनाए रखे गए हैं। T2 पहले वाली boundary है और T1 बाद वाली boundary है; names को कालक्रम के रूप में न समझें। SDXL 2048 preset पर automatic ratios के साथ, अतिरिक्त stage हर 50 denoising steps में से पहले 8 के लिए चलता है, फिर primary stage T1 तक चलता है, और उसके बाद सामान्य UNet इस्तेमाल होता है। Inpainting upstream non-aggressive schedule का पालन करता है और अतिरिक्त शुरुआती stage इस्तेमाल नहीं करता।
+
+img2img और inpainting के लिए, ये phases पूरे denoising schedule में अपनी positions बनाए रखते हैं। InvokeAI HiDiffusion को पहले बचे हुए step पर फिर से शुरू करने के बजाय इन्हें sampler के वास्तव में चुने गए steps तक clip करता है। इससे Karras जैसे nonlinear schedules के लिए भी cutoffs सुरक्षित रहते हैं, जहाँ denoising strength inference steps का linear fraction नहीं होती। अगर denoising T1 के बाद शुरू होती है, तो RAU-Net लागू नहीं होता।
+
+### Manual ratio की शर्त
+
+Ratios को manually सेट करते समय, **T2 का T1 से कम या उसके बराबर होना ज़रूरी है**। T2 एक अतिरिक्त resolution-reduction stage नियंत्रित करता है जो primary T1 stage पर निर्भर है। T1 खत्म होने के बाद T2 को active रहने देने से एक invalid RAU-Net stage order बनेगा और गंभीर structural artifacts हो सकते हैं।
+
+दोनों manual inputs 0 से 1 तक की values स्वीकार करते हैं। जब दोनों overrides सेट हों और `T2 > T1` हो, तो जनरेशन एक स्पष्टीकरण के साथ block हो जाती है; जनरेट करने से पहले कोई भी value ठीक करें। Invalid resolved ratio order वाले workflows या API requests backend द्वारा अस्वीकार कर दिए जाते हैं। Zero एक explicit override है, जो automatic ratios से अलग है।
+
+## सुझाव
+
+- SDXL के लिए लगभग **1536–2048 px** से शुरू करें। Automatic ratios interpolate नहीं करते: upstream 4096 preset सिर्फ़ तब चुना जाता है जब इमेज की दोनों dimensions 4096 px (512 latent pixels) तक पहुँचें। किसी भी ratio को manually बढ़ाने से पहले बीच के और non-square sizes को स्पष्ट रूप से test करें।
+- सामान्य SDXL जनरेशन upstream staged schedule इस्तेमाल करता है: पहले अतिरिक्त RAU-Net path active होता है, शुरुआती boundary पर primary path कमान संभालता है, और T1 पर सामान्य UNet कमान संभालता है। Inpainting शुरुआती aggressive stage इस्तेमाल नहीं करता।
+- HiDiffusion सिर्फ़ SDXL base denoise stage पर लागू होता है, वैकल्पिक refiner stage पर नहीं।
+- जब किसी feature-map dimension को उसके 2x2 window layout में बाँटा नहीं जा सकता, तो Window Attention सामान्य global attention पर लौट आता है। इससे सिर्फ़ window partitioning के लिए feature map को resize करने से होने वाला detail loss बचता है।
+- अगर results बदतर दिखते हैं, तो पहले **Window Attention** disable करें, फिर RAU‑Net।
+- असर scheduler और model के अनुसार बदलता है; निष्पक्ष test के लिए एक ही seed के साथ तुलना करें।

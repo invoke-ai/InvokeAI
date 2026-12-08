@@ -1,0 +1,135 @@
+---
+title: अक्सर पूछे जाने वाले सवाल
+lastUpdated: 2026-10-20
+---
+
+import { LinkCard } from '@astrojs/starlight/components';
+
+अगर इस पेज पर दिए गए troubleshooting steps से आपकी समस्या हल नहीं होती, तो कृपया [एक issue बनाएँ][create an issue] या मदद के लिए [discord] पर आएँ।
+
+## इंस्टॉल कैसे करें
+
+<LinkCard
+  title="इंस्टॉलेशन गाइड"
+  description="Invoke को इंस्टॉल करके चालू करने के लिए चरण-दर-चरण निर्देश।"
+  href="../../start-here/installation"
+/>
+
+## Models डाउनलोड करना और मौजूदा models का उपयोग करना
+
+UI में Model Manager टैब models इंस्टॉल करने के कुछ तरीके देता है, जिनमें आपके पहले से डाउनलोड किए गए models का उपयोग भी शामिल है। पहली बार शुरू करने पर आपको एक popup दिखेगा जो आपको वहाँ ले जाता है। ज़्यादा जानकारी के लिए, [model इंस्टॉल docs][model install docs] देखें।
+
+## v3 से अपडेट करने के बाद models गायब हैं
+
+अगर v3 से अपडेट करने के बाद आपको कुछ models गायब मिलते हैं, तो संभव है कि वे अपडेट से पहले सही तरह से रजिस्टर नहीं थे और माइग्रेशन में शामिल नहीं हुए।
+
+इसे ठीक करने के लिए आप Model Manager UI में `Scan Folder` टैब का उपयोग कर सकते हैं। Models या तो पुराने, अब अनुपयोगी `autoimport` फ़ोल्डर में होंगे, या आपके `models` फ़ोल्डर में।
+
+- मुख्य इंस्टॉल फ़ोल्डर के अंदर, अपने इंस्टॉल के पुराने `autoimport` फ़ोल्डर का path ढूँढें और कॉपी करें।
+- Model Manager पर जाएँ और `Scan Folder` पर क्लिक करें।
+- Path पेस्ट करें और scan करें।
+- ज़रूरी: `Inplace install` को अनचेक करें।
+- मिले हुए सभी models इंस्टॉल करने के लिए `Install All` पर क्लिक करें, या केवल वे models इंस्टॉल करें जो आप चाहते हैं।
+
+इसके बाद, अपने इंस्टॉल के `models` फ़ोल्डर का path ढूँढें और कॉपी करें (यह आपके कस्टम models फ़ोल्डर का path हो सकता है, या मुख्य इंस्टॉल फ़ोल्डर के अंदर का `models` फ़ोल्डर)।
+
+गायब models को scan और import करने के लिए वही steps दोहराएँ।
+
+## v7 आज़माने के बाद v6 शुरू नहीं होता
+
+किसी इंस्टॉल पर v7 एक बार चल जाने के बाद, वह डेटाबेस को अपडेट कर चुका होता है, और पुराने वर्ज़न उसका उपयोग नहीं कर सकते। v6.14 और बाद के वर्ज़न शुरू होते समय `Database contains unknown applied migration IDs` के साथ रुक जाते हैं। v6.13 और पहले के वर्ज़न शुरू हो सकते हैं, लेकिन ऐसे डेटाबेस पर जिसके लिए वे नहीं लिखे गए थे, जहाँ वे गलत व्यवहार कर सकते हैं या उसे नुकसान पहुँचा सकते हैं: उन्हें बंद करें। v7 का उपयोग करते रहें, या कोई पुराना वर्ज़न चलाने से पहले वह बैकअप रीस्टोर करें जो v7 ने आपके v6 डेटाबेस का बनाया था। [v7 में अपग्रेड करना](/start-here/upgrading/) बताता है कि कौन सा बैकअप और कैसे रीस्टोर करना है।
+
+## धीमा जनरेशन
+
+- यह सुनिश्चित करने के लिए कि आपका सिस्टम इमेज जनरेट करने में सक्षम है, [सिस्टम आवश्यकताएँ][system requirements] जाँचें।
+- परफ़ॉर्मेंस बेहतर करने के लिए [Low VRAM मोड गाइड][Low VRAM mode guide] का पालन करें।
+- जाँचें कि आपके जनरेशन आपके GPU पर हो रहे हैं (अगर आपके पास GPU है)। Invoke शुरू होते समय log करता है कि जनरेशन के लिए किसका उपयोग हो रहा है। अगर आपके GPU का उपयोग नहीं हो रहा, तो दोबारा इंस्टॉल करें और सुनिश्चित करें कि आप सही GPU विकल्प चुनें।
+- अगर आप Nvidia GPU के साथ Windows पर हैं, तो हो सकता है कि आपने अपने GPU की VRAM क्षमता पार कर ली हो और Nvidia का "sysmem fallback" ट्रिगर हो रहा हो। इस व्यवहार से बाहर निकलने की गाइड [Low VRAM मोड गाइड][Low VRAM mode guide] में है।
+
+## शुरू होते समय Triton error
+
+Invoke, Triton का उपयोग केवल [SageAttention](/configuration/optimization/sage-attention/) के लिए करता है, जो तब तक बंद रहता है जब तक आप उसे सक्षम न करें। जिन इंस्टॉल में Triton नहीं है, वे इस error को अनदेखा कर सकते हैं: CPU, macOS, Windows पर AMD, ARM64 पर Windows, और `cuda` extra के बिना मैन्युअल Windows इंस्टॉल (`--torch-backend=cu126` वाले इंस्टॉल भी)। बाकी NVIDIA इंस्टॉल में Triton शामिल होता है (Windows पर `triton-windows` पैकेज), इसलिए वहाँ इस error का मतलब है कि Triton टूटा हुआ है या PyTorch से मेल नहीं खाता; launcher से इंस्टॉल को repair करें, या मैन्युअल इंस्टॉल कमांड फिर से चलाएँ।
+
+## No ffmpeg exe could be found (ARM64 पर Windows)
+
+वीडियो nodes और वीडियो thumbnails `ffmpeg` का उपयोग करते हैं। बाकी हर प्लेटफ़ॉर्म पर `imageio-ffmpeg` पैकेज binary साथ में देता है; उसका कोई Windows ARM64 build नहीं है, इसलिए ARM64 पर Invoke आपके `PATH` पर मौजूद `ffmpeg` का उपयोग करता है। एक इंस्टॉल करें (x64 build, Windows के emulation में चलता है) या `IMAGEIO_FFMPEG_EXE` environment variable को किसी `ffmpeg.exe` पर सेट करें, फिर Invoke को रीस्टार्ट करें।
+
+## ARM64 पर Windows में torch या `win_amd64` error के साथ अपडेट विफल होता है
+
+आपका इंस्टॉल Windows के emulation में चलने वाले x86_64 Python का उपयोग करता है, जो Invoke Launcher और `uv` ARM64 Windows पर तब तक सेट अप करते हैं जब तक native interpreter न माँगा जाए। Python 3.12 emulation में भी भौतिक ARM64 CPU रिपोर्ट करता है, इसलिए इंस्टॉलर ARM64 पैकेज चुनता है, जिन्हें x86_64 Python इंस्टॉल नहीं कर सकता: Windows ARM64 के लिए एकमात्र torch build NVIDIA का native build है। [मैन्युअल इंस्टॉल](../../start-here/manual) गाइड में बताए अनुसार native ARM64 Python के साथ दोबारा इंस्टॉल करें (`cpython-3.12-windows-aarch64-none` माँगें); आपके models, इमेज और डेटाबेस जहाँ हैं वहीं रहते हैं।
+
+## Firefox पर कॉपी नहीं हो पाता
+
+Firefox डिफ़ॉल्ट रूप से Invoke को clipboard तक सीधे पहुँचने की अनुमति नहीं देता। इस वजह से, आप कुछ कॉपी फ़ंक्शन का उपयोग नहीं कर पाएँगे। आप Firefox को clipboard में लिखने की अनुमति देने के लिए कॉन्फ़िगर करके इसे ठीक कर सकते हैं:
+
+- `about:config` पर जाएँ और Accept बटन पर क्लिक करें
+- `dom.events.asyncClipboard.clipboardItem` खोजें
+- toggle बटन पर क्लिक करके इसे `true` पर सेट करें
+- Firefox को रीस्टार्ट करें
+
+## ऑनलाइन मिली इमेज को दोबारा बनाना
+
+इंटरनेट पर मिलने वाली prompts वाली ज़्यादातर उदाहरण इमेज अलग सॉफ़्टवेयर से जनरेट की गई हैं, इसलिए आप एक जैसे नतीजों की उम्मीद नहीं कर सकते। किसी इमेज को दोबारा बनाने के लिए, आपको ठीक वही सेटिंग्स और प्रोसेसिंग steps दोहराने होंगे, जिनमें (लेकिन इन्हीं तक सीमित नहीं) model, positive और negative prompts, seed, sampler, इमेज का सटीक साइज़, कोई भी upscaling steps, आदि शामिल हैं।
+
+## अपडेट के बाद वही seed, अलग इमेज
+
+Invoke अब अपना seeded noise `float32` में बनाता है, क्योंकि PyTorch 2.13 ने अपने half-precision random numbers बदल दिए। इस वजह से SD1.5, SDXL, SD3, FLUX.1, FLUX.2, CogView4 और Z-Image के seed variance enhancer में वही seed इस अपडेट से पहले वाली इमेज से अलग इमेज देता है। Windows और Linux पर पुरानी इमेज को ठीक-ठीक दोबारा नहीं बनाया जा सकता। macOS पर, अपने seeds से पहले मिलने वाली इमेज बनाए रखने के लिए [कॉन्फ़िगरेशन फ़ाइल][configuration docs] में `noise_dtype: float16` सेट करें।
+
+## अमान्य कॉन्फ़िगरेशन फ़ाइल
+
+सब कुछ ठीक से इंस्टॉल होता दिखता है, लेकिन ऐप शुरू करते समय आपको `ValidationError` मिलता है।
+
+यह `invokeai.yaml` कॉन्फ़िगरेशन फ़ाइल में किसी अमान्य सेटिंग के कारण होता है। Error संदेश आपको बताना चाहिए कि क्या गलत है।
+
+सेटिंग्स और उन्हें निर्दिष्ट करने के तरीके के बारे में ज़्यादा जानकारी के लिए [कॉन्फ़िगरेशन docs][configuration docs] देखें।
+
+## मेमोरी कम पड़ने की त्रुटियाँ
+
+Models बड़े हैं, VRAM महँगी है, और इमेज जनरेट करते समय आपको Out of Memory errors का सामना करना पड़ सकता है। इन्हें रोकने के लिए Invoke को कॉन्फ़िगर करने हेतु हमारी [Low VRAM मोड गाइड][Low VRAM mode guide] का पालन करें।
+
+अगर out-of-memory error के बाद भी जनरेशन GPU errors के साथ विफल होते रहते हैं, तो model cache साफ़ करें: **Queue** पैनल हेडर में **Cache** खोलें और **Models** पंक्ति में **Clear** पर क्लिक करें। कई लोगों द्वारा साझा किए गए server पर, केवल administrators को **Cache** दिखता है। अगर इसके बाद Invoke बताता है कि GPU memory रिलीज़ नहीं हुई, तो Invoke को रीस्टार्ट करें।
+
+## मेमोरी लीक (Linux)
+
+अगर आपको memory leak दिखता है, तो यह memory fragmentation के कारण हो सकता है, जब models लोड किए जाते हैं और/या CPU से GPU पर ले जाए जाते हैं।
+
+एक workaround है environment variable से memory allocation को ट्यून करना:
+
+```bash
+# Force blocks >1MB to be allocated with `mmap` so that they are released to the system immediately when they are freed.
+MALLOC_MMAP_THRESHOLD_=1048576
+```
+
+:::caution[स्पीड बनाम memory का समझौता]
+  यह environment variable सेट करने पर आपके जनरेशन कुल मिलाकर धीमे हो सकते हैं।
+:::
+
+:::note[संभवतः `libc` implementation पर निर्भर]
+  यह ज्ञात नहीं है कि यह समस्या `musl` जैसे दूसरे `libc` implementations के साथ होती है या नहीं।
+
+  अगर आपको यह समस्या आती है और आपका सिस्टम कोई दूसरा implementation उपयोग करता है, तो कृपया यह environment variable आज़माएँ और हमें बताएँ कि इससे समस्या ठीक होती है या नहीं।
+:::
+
+<h3>विस्तृत चर्चा</h3>
+
+Python (और PyTorch), C Standard Library (`libc`) के memory allocator पर निर्भर है। Linux पर, GNU C Standard Library implementation (`glibc`) के साथ, हमारे memory access patterns से गंभीर memory fragmentation होते देखा गया है।
+
+इस fragmentation के कारण बड़ी मात्रा में ऐसी memory बनती है जो free तो हो चुकी है लेकिन OS को वापस रिलीज़ नहीं की जा सकती। Disk से models लोड करना और उन्हें CPU/CUDA के बीच ले जाना, ऐसे ऑपरेशन लगते हैं जो fragmentation में सबसे ज़्यादा योगदान देते हैं।
+
+यह memory fragmentation समस्या बार-बार model बदलने के दौरान OOM crashes का कारण बन सकती है, भले ही `max_cache_ram_gb` (अधिकतम RAM cache साइज़) एक उचित मान पर सेट हो (उदाहरण के लिए, 32GB RAM वाले सिस्टम पर `max_cache_ram_gb: 16` के साथ OOM crash)।
+
+यह समस्या दूसरे OS और दूसरे `libc` implementations पर भी हो सकती है। लेकिन, लिखे जाने के समय, इसकी जाँच केवल `glibc` के साथ Linux पर की गई है।
+
+`glibc` memory allocator कैसे काम करता है, इसे बेहतर समझने के लिए ये संदर्भ देखें:
+
+- बुनियादी बातें: [The GNU Allocator](https://www.gnu.org/software/libc/manual/html_node/The-GNU-Allocator.html)
+- विवरण: [Malloc Internals](https://sourceware.org/glibc/wiki/MallocInternals)
+
+किसी arena में chunks के रूप में allocate की गई memory और `mmap` से allocate की गई memory के बीच के अंतर पर ध्यान दें। `glibc` के डिफ़ॉल्ट कॉन्फ़िगरेशन में, ज़्यादातर model tensors किसी arena में chunks के रूप में allocate होते हैं, जिससे वे fragmentation की समस्या के प्रति संवेदनशील हो जाते हैं।
+
+[model install docs]: /users-guide/models/introduction/
+[system requirements]: ../../start-here/system-requirements
+[Low VRAM mode guide]: /configuration/optimization/low-vram-mode/
+[create an issue]: https://github.com/invoke-ai/InvokeAI/issues
+[discord]: https://discord.gg/ZmtBAhwWhy
+[configuration docs]: ../../configuration/invokeai-yaml
