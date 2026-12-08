@@ -1,6 +1,6 @@
 ---
 title: Mit Projekten arbeiten
-description: Bewahren Sie jede Arbeit in einem eigenen Projekt auf, mit Canvas, Workflows, Layout und Boards, und wechseln Sie zwischen Projekten, ohne den Faden zu verlieren.
+description: Bewahren Sie jede Arbeit in einem eigenen Projekt auf, mit Canvas, Workflows, Anordnung und Boards, und wechseln Sie zwischen Projekten, ohne den Faden zu verlieren.
 lastUpdated: 2026-11-20
 sidebar:
   order: 0
@@ -8,14 +8,14 @@ sidebar:
 import { Image } from 'astro:assets';
 import projectSwitcher from '../assets/project-switcher.webp';
 
-Ein **Projekt** ist ein in sich geschlossener Arbeitsbereich. Alles, was Sie bei der Arbeit an einer Idee einrichten, bleibt darin beisammen: der Canvas und seine Layer, die geöffneten Workflows, das Panel-Layout, Ihr Prompt-Verlauf und die Galerie-Boards, die die Bilder und Videos des Projekts sammeln. Öffnen Sie das Projekt später erneut, auf demselben oder einem anderen Computer, und es ist genau so, wie Sie es verlassen haben.
+Ein **Projekt** hält eine Arbeit zusammen. Alles, was Sie bei der Arbeit an einer Idee einrichten, bleibt darin: der Canvas und seine Layer, die geöffneten Workflows, wie es jeden Arbeitsbereich sieht, Ihr Prompt-Verlauf und die Galerie-Boards, die die Bilder und Videos des Projekts sammeln. Öffnen Sie das Projekt später erneut, auf demselben oder einem anderen Computer, und es ist genau so, wie Sie es verlassen haben.
 
 Invoke speichert Projekte automatisch auf dem Server, Sie müssen also an keine Speichern-Schaltfläche denken. Sie können mehrere Projekte gleichzeitig geöffnet haben und mit einem Tastendruck zwischen ihnen wechseln.
 
 ## Warum Projekte verwenden
 
 - **Dort weitermachen, wo Sie aufgehört haben.** Wenn Sie den Browser schließen, die Seite neu laden oder an einen anderen Computer wechseln, geht Ihre Anordnung nicht verloren. Die Startseite bietet Ihr zuletzt bearbeitetes Projekt mit einer einzigen Schaltfläche **Resume** an.
-- **Unabhängige Arbeiten getrennt halten.** Eine Charakterstudie, ein Produktshooting und ein Videoexperiment können jeweils ein eigenes Canvas, eigene Workflows, ein eigenes Layout und eigene Boards haben, statt um einen einzigen Arbeitsbereich zu konkurrieren.
+- **Unabhängige Arbeiten getrennt halten.** Eine Charakterstudie, ein Produktshooting und ein Videoexperiment können jeweils ein eigenes Canvas, eigene Workflows und eigene Boards haben, statt um ein einziges Projekt zu konkurrieren.
 - **Ohne Wartezeit wechseln.** Generierungen laufen weiter, wenn Sie zu einem anderen Projekt wechseln. Ihre Ergebnisse landen trotzdem in dem Projekt, das sie gestartet hat.
 - **Ergebnisse leicht finden.** Die Bilder und Videos jedes Projekts sammeln sich in dessen eigenen Boards – einer **Inbox** für neue Ergebnisse sowie allen Boards, die Sie darin anlegen –, statt sich in einer langen Galerie anzuhäufen.
 - **Arbeit sichern und weitergeben.** Ein Projekt lässt sich als einzelne `.invk`-Datei exportieren, die seine Bilder und Videos enthält, und in jede Invoke-Installation importieren.
@@ -26,7 +26,7 @@ Invoke speichert Projekte automatisch auf dem Server, Sie müssen also an keine 
 | --- | --- |
 | Canvas-Layer und -Einstellungen | Installierte Modelle |
 | Geöffnete Workflows und welcher davon aktiv ist | Ihre Workflow-Bibliothek |
-| Panel-Layout und schwebende Widgets | Gespeicherte Layout-Vorlagen |
+| Wie es jeden Arbeitsbereich sieht: die Panels im Vordergrund, Panelgrößen, eingeklappte Panels und die Positionen schwebender Fenster (**Reset view** im Tab-Menü eines Arbeitsbereichs vergisst das) | Arbeitsbereiche (welche Panels jeder hat und wo) und **Rearrange without Customize** |
 | Prompt-Verlauf und das Invoke-Routing (Quelle und Ziel) | Einstellungen, Theme und Tastenkürzel |
 | Widget-Einstellungen, die Sie innerhalb des Projekts ändern, etwa Galerie-Filter oder der **NSFW checker** | Ihre Standardwerte für diese Einstellungen |
 | Der **Auto-switch**-Modus der Vorschau | Boards in der Library |
@@ -42,17 +42,17 @@ Die Seite **Home** ist das Erste, was Sie sehen, wenn Invoke nach der Anmeldung 
 
 Um Home zu überspringen, setzen Sie in Settings (**Behavior**) **On startup, open** auf **Most recent project**. Invoke öffnet dann die Projekte erneut, die Sie geöffnet hatten, oder das zuletzt bearbeitete Projekt, falls keines geöffnet war. Ein Link auf eine bestimmte Seite öffnet weiterhin diese Seite. Während Invoke sie öffnet, bietet der Ladebildschirm **Stay on the Launchpad** an. Wenn diese Arbeit beim letzten Start von Invoke nicht fertig geöffnet wurde, öffnet Invoke einmalig stattdessen das Launchpad und nennt den Grund, sodass ein Projekt, das sich nicht öffnen lässt, nie jeden Start blockiert.
 
-Um ein Projekt anzulegen, klicken Sie auf **New project**. Der Pfeil daneben (**Choose how to start**) bietet Ausgangspunkte, die das Projekt mit einem für die Aufgabe passenden Layout öffnen:
+Um ein Projekt anzulegen, klicken Sie auf **New project**. Der Pfeil daneben (**Choose how to start**) bietet Ausgangspunkte, die das Projekt in dem für die Aufgabe passenden Arbeitsbereich öffnen:
 
 | Start | Öffnet mit |
 | --- | --- |
-| **Generate from text** | Dem Compose-Layout, bereit zum Generieren |
-| **Edit on canvas** | Dem Edit-Layout, mit dem Canvas im Vordergrund |
-| **Upscale an image** | Dem Compose-Layout, eingerichtet für Upscaling |
-| **Generate a video** | Dem Video-Layout |
-| **Build a workflow** | Dem Workflow-Layout, für den Workflow-Editor |
+| **Generate from text** | Dem Arbeitsbereich Compose, bereit zum Generieren |
+| **Edit on canvas** | Dem Arbeitsbereich Edit, mit dem Canvas im Vordergrund |
+| **Upscale an image** | Dem Arbeitsbereich Compose, eingerichtet für Upscaling |
+| **Generate a video** | Dem Arbeitsbereich Video |
+| **Build a workflow** | Dem Arbeitsbereich Workflow, für den Workflow-Editor |
 
-Der Ausgangspunkt bestimmt nur das anfängliche Layout. Alle Werkzeuge bleiben verfügbar, und Sie können [den Arbeitsbereich](/users-guide/workbench/introduction/) jederzeit neu anordnen.
+Der Ausgangspunkt bestimmt nur den ersten Arbeitsbereich. Alle Werkzeuge bleiben verfügbar, und Sie können [Arbeitsbereiche](/users-guide/workbench/introduction/) jederzeit wechseln oder anpassen.
 
 Neue Projekte heißen **Project Name #1**, **Project Name #2** und so weiter. Geben Sie Ihrem Projekt früh einen aussagekräftigen Namen (siehe [Umbenennen](#renaming-duplicating-and-deleting)), denn der Name steht auch über den Boards des Projekts in der Galerie.
 
@@ -129,7 +129,7 @@ Klicken Sie mit der rechten Maustaste auf ein Projekt oder verwenden Sie seine S
 
 **Delete…** entfernt das Projekt dauerhaft. Es gibt keinen Papierkorb, aus dem Sie es wiederherstellen könnten.
 
-- Canvas, Workflows, Layout und Einstellungen des Projekts werden gelöscht.
+- Canvas, Workflows, Anordnung und Einstellungen des Projekts werden gelöscht.
 - Seine Inbox wird ebenfalls gelöscht, aber **die Bilder und Videos darauf bleiben erhalten**: Sie werden in der Galerie nach **Uncategorized** verschoben.
 - Wenn das Projekt weitere Boards hat, fragt der Dialog, was mit ihnen geschehen soll: **keep them in the Library**, mit allem, was darauf liegt, oder **also delete them**, wodurch nur die Board-Ordner entfernt werden: Ihre Bilder und Videos werden nach Uncategorized verschoben. Das Löschen eines Projekts löscht nie ein Bild.
 - Ein Projekt, das noch generiert, kann erst gelöscht werden, wenn seine Läufe abgeschlossen sind. Der entsprechende Hinweis bietet die Warteschlange (oder im Launchpad das Projekt) an, damit Sie auf die Läufe warten oder sie abbrechen können.
@@ -158,7 +158,7 @@ Im Dialog Workflow Library listet **In this project** die eigenen Workflows des 
 
 ## Projekte optimal nutzen
 
-- **Ein Projekt pro Arbeit.** Legen Sie für jeden Kundenauftrag, jede Serie oder jedes Experiment ein Projekt an, statt alles in einem zu erledigen. Jedes behält sein eigenes Layout und seine eigenen Boards, sodass ein Aufgabenwechsel einen Projektwechsel bedeutet.
+- **Ein Projekt pro Arbeit.** Legen Sie für jeden Kundenauftrag, jede Serie oder jedes Experiment ein Projekt an, statt alles in einem zu erledigen. Jedes behält seinen eigenen Canvas, seine eigenen Workflows und seine eigenen Boards, sodass ein Aufgabenwechsel einen Projektwechsel bedeutet.
 - **Benennen Sie Projekte beim Anlegen.** Namen machen die Projects-Seite durchsuchbar und stehen über den Boards in Ihrer Galerie.
 - **Heften Sie an, woran Sie aktiv arbeiten.** Angeheftete Projekte bleiben oben auf der Projects-Seite, egal wie viele andere Sie anlegen.
 - **Duplizieren Sie vor einer großen Änderung.** Ein Duplikat ist eine günstige Absicherung, wenn Sie eine andere Richtung erkunden möchten.
@@ -174,4 +174,4 @@ Im Dialog Workflow Library listet **In this project** die eigenen Workflows des 
 - **Invoke benötigt den Server, um Projekte zu öffnen.** Wenn der Server nicht erreichbar ist, bietet ein Bildschirm **Projects are temporarily unavailable** an, es erneut zu versuchen und alle ungespeicherten Arbeiten zu exportieren, die Ihr Browser noch vorhält.
 - **Neuere Projekte benötigen ein neueres Invoke.** Ein Projekt, das von einer neueren Invoke-Version gespeichert wurde, zeigt **Requires a newer Invoke** an und kann erst nach einem Upgrade geöffnet werden. Manche Funktionen heben diese Anforderung dauerhaft an: Sobald ein Projekt eine Noise-, Texture-, Clarity- oder Dehaze-Anpassung auf dem Canvas hatte, verweigern Invoke-Versionen ohne diese Anpassungen das Öffnen, selbst nachdem Sie die Anpassung entfernt haben.
 - **Größenbeschränkungen.** Eine Projektdatei kann bis zu 2 GB groß sein und bis zu 20.000 Dateien enthalten. Der Export meldet ein Projekt, das zu groß zum Verpacken ist.
-- **Clear saved data…**, in einem eigenen Warnbereich unter **Data & workspace** in Settings, löscht *alle* Ihre Projekte und Einstellungen auf einmal und kann nicht rückgängig gemacht werden. Die Bestätigung nennt die Anzahl der betroffenen Projekte, verlinkt auf **Projects**, damit Sie die gewünschten zuerst exportieren können, und fordert Sie auf, **DELETE** einzugeben. Bilder und Videos bleiben erhalten: Projekt-Boards werden in die Library verschoben und Inbox-Elemente nach Uncategorized.
+- **Clear saved data…**, in einem eigenen Warnbereich unter **Workspaces & data** in Settings, löscht *alle* Ihre Projekte und Einstellungen auf einmal und kann nicht rückgängig gemacht werden. Die Bestätigung nennt die Anzahl der betroffenen Projekte, verlinkt auf **Projects**, damit Sie die gewünschten zuerst exportieren können, und fordert Sie auf, **DELETE** einzugeben. Bilder und Videos bleiben erhalten: Projekt-Boards werden in die Library verschoben und Inbox-Elemente nach Uncategorized.

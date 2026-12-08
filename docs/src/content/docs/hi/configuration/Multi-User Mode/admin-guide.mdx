@@ -458,7 +458,7 @@ SQLite database update से पहले, InvokeAI `db_dir` में `invokea
 | दूसरे computers connect नहीं कर पाते | Administrator sign-in की local रूप से पुष्टि करें, फिर अपने इच्छित network route के लिए listener, port mapping या proxy जाँचें। [Multi-user mode सेट करना](#set-up-multi-user-mode) देखें। Docker Compose सेटअप अपडेट करने के बाद, [Run the Container](/configuration/docker/#run-the-container) देखें। |
 | "Database is locked" | InvokeAI पहले से write-ahead logging इस्तेमाल करता है और lock के लिए 5 सेकंड इंतज़ार करता है। कोई दूसरा program database को पकड़े हुए है: एक खुला `sqlite3` shell, कोई backup या sync tool। Linux पर इसे `fuser databases/invokeai.db` से ढूँढें। Database को local disk पर रखें: network फ़ाइल systems पर write-ahead logging शायद काम न करे। |
 | Startup पर database update विफल होता है | Error देखने के लिए `invokeai.yaml` में `log_level: debug` सेट करें और फिर से शुरू करें। SQLite के साथ, database का पहले backup लिया गया था और हर migration विफल होने पर roll back होता है; backup restore करने के लिए [Upgrading](/start-here/upgrading/) देखें। MySQL या MariaDB के साथ कोई automatic backup नहीं है, और विफल migration के बदलाव roll back नहीं होते: यह अगली बार शुरू होने पर शुरुआत से फिर चलता है। अगर यह विफल होता रहे, तो अपना backup restore करें। |
-| बड़ी library पर धीमा | Administrator **Settings → Data & workspace** के तहत **Compact database** चला सकता है। इसमें काफ़ी समय लग सकता है और चलने के दौरान यह database गतिविधि को रोक देता है। |
+| बड़ी library पर धीमा | Administrator **Settings → Workspaces & data** के तहत **Compact database** चला सकता है। इसमें काफ़ी समय लग सकता है और चलने के दौरान यह database गतिविधि को रोक देता है। |
 
 ## सपोर्टेड नहीं
 

@@ -1,6 +1,6 @@
 ---
 title: Trabajar con proyectos
-description: Mantén cada trabajo en su propio proyecto, con su lienzo, sus workflows, su diseño y sus tableros, y cambia entre ellos sin perder el punto en el que estabas.
+description: Mantén cada trabajo en su propio proyecto, con su lienzo, sus workflows, su disposición y sus tableros, y cambia entre ellos sin perder el punto en el que estabas.
 lastUpdated: 2026-11-20
 sidebar:
   order: 0
@@ -8,14 +8,14 @@ sidebar:
 import { Image } from 'astro:assets';
 import projectSwitcher from '../assets/project-switcher.webp';
 
-Un **proyecto** es un espacio de trabajo independiente. Todo lo que organizas mientras trabajas en una idea se mantiene junto en él: el lienzo y sus capas, los workflows que tienes abiertos, el diseño de los paneles, tu historial de prompts y los tableros de la galería que reúnen las imágenes y los videos del proyecto. Si vuelves a abrir el proyecto más adelante, en el mismo equipo o en otro, aparece exactamente como lo dejaste.
+Un **proyecto** mantiene junto un mismo trabajo. Todo lo que organizas mientras trabajas en una idea se queda en él: el lienzo y sus capas, los workflows que tienes abiertos, cómo ve cada espacio de trabajo, tu historial de prompts y los tableros de la galería que reúnen las imágenes y los videos del proyecto. Si vuelves a abrir el proyecto más adelante, en el mismo equipo o en otro, aparece exactamente como lo dejaste.
 
 Invoke guarda los proyectos automáticamente en el servidor, así que no tienes que acordarte de ningún botón de guardar. Puedes tener varios proyectos abiertos a la vez y cambiar entre ellos con una combinación de teclas.
 
 ## Por qué usar proyectos
 
 - **Retoma el trabajo donde lo dejaste.** Cerrar el navegador, recargar la página o pasar a otro equipo no hace que pierdas tu organización. La página de inicio te ofrece tu proyecto más reciente con un único botón **Resume**.
-- **Mantén separados los trabajos que no tienen relación.** Un estudio de personaje, una sesión de fotos de producto y un experimento de video pueden tener cada uno su propio lienzo, workflows, diseño y tableros, en lugar de competir por un único espacio de trabajo.
+- **Mantén separados los trabajos que no tienen relación.** Un estudio de personaje, una sesión de fotos de producto y un experimento de video pueden tener cada uno su propio lienzo, workflows y tableros, en lugar de competir por un único proyecto.
 - **Cambia sin esperar.** Las generaciones siguen ejecutándose cuando cambias a otro proyecto. Sus resultados llegan igualmente al proyecto que las inició.
 - **Encuentra los resultados con facilidad.** Las imágenes y los videos de cada proyecto se reúnen en sus propios tableros (un **Inbox** para los resultados nuevos, más los tableros que crees dentro del proyecto) en lugar de amontonarse en una única galería interminable.
 - **Haz copias de seguridad y comparte tu trabajo.** Un proyecto se puede exportar como un único archivo `.invk` que incluye sus imágenes y videos, e importarse en cualquier instalación de Invoke.
@@ -26,7 +26,7 @@ Invoke guarda los proyectos automáticamente en el servidor, así que no tienes 
 | --- | --- |
 | Capas y ajustes del lienzo | Modelos instalados |
 | Workflows abiertos, y cuál está activo | Tu biblioteca de workflows |
-| Diseño de los paneles y widgets flotantes | Presets de diseño guardados |
+| Cómo ve cada espacio de trabajo: los paneles al frente, los tamaños de los paneles, los paneles contraídos y las posiciones de las ventanas flotantes (**Reset view** en el menú de la pestaña de un espacio de trabajo lo olvida) | Espacios de trabajo (qué paneles tiene cada uno y dónde), y **Rearrange without Customize** |
 | Historial de prompts y el enrutamiento de Invoke (origen y destino) | Preferencias, tema y atajos de teclado |
 | Ajustes de widgets que cambies dentro del proyecto, como los filtros de la galería o el **NSFW checker** | Tus valores predeterminados para esos ajustes |
 | El modo **Auto-switch** de Preview | Tableros de la Library |
@@ -42,17 +42,17 @@ La página **Home** es lo primero que ves al abrir Invoke, después de iniciar s
 
 Para saltarte Home, configura **On startup, open** como **Most recent project** en Settings (**Behavior**). Entonces Invoke vuelve a abrir los proyectos que tenías abiertos o, si no tenías ninguno abierto, el último que editaste. Un enlace a una página concreta sigue abriendo esa página. Mientras los abre, la pantalla de carga ofrece **Stay on the Launchpad**. Si ese trabajo no terminó de abrirse la última vez que se inició Invoke, Invoke abre el Launchpad en su lugar, una sola vez, y explica por qué, para que un proyecto que no se abre nunca bloquee todos los inicios.
 
-Para crear un proyecto, haz clic en **New project**. La flecha que hay al lado (**Choose how to start**) ofrece puntos de partida que abren el proyecto con un diseño adecuado para la tarea:
+Para crear un proyecto, haz clic en **New project**. La flecha que hay al lado (**Choose how to start**) ofrece puntos de partida que abren el proyecto en el espacio de trabajo adecuado para la tarea:
 
 | Inicio | Se abre con |
 | --- | --- |
-| **Generate from text** | El diseño Compose, listo para generar |
-| **Edit on canvas** | El diseño Edit, con el lienzo en primer plano |
-| **Upscale an image** | El diseño Compose, preparado para el escalado |
-| **Generate a video** | El diseño Video |
-| **Build a workflow** | El diseño Workflow, para el editor de workflows |
+| **Generate from text** | El espacio de trabajo Compose, listo para generar |
+| **Edit on canvas** | El espacio de trabajo Edit, con el lienzo en primer plano |
+| **Upscale an image** | El espacio de trabajo Compose, preparado para el escalado |
+| **Generate a video** | El espacio de trabajo Video |
+| **Build a workflow** | El espacio de trabajo Workflow, para el editor de workflows |
 
-El punto de partida solo elige el diseño inicial. Todas las herramientas siguen disponibles y puedes [reorganizar el espacio de trabajo](/users-guide/workbench/introduction/) en cualquier momento.
+El punto de partida solo elige el primer espacio de trabajo. Todas las herramientas siguen disponibles y puedes [cambiar de espacio de trabajo o personalizarlos](/users-guide/workbench/introduction/) en cualquier momento.
 
 Los proyectos nuevos se llaman **Project Name #1**, **Project Name #2**, etc. Ponle pronto un nombre significativo al tuyo (consulta [Cambiar el nombre](#renaming-duplicating-and-deleting)), porque el nombre también encabeza los tableros del proyecto en la galería.
 
@@ -129,7 +129,7 @@ Haz clic con el botón derecho en un proyecto, o usa su botón **Actions**, para
 
 **Delete…** elimina el proyecto de forma permanente. No hay papelera de la que recuperarlo.
 
-- Se eliminan el lienzo, los workflows, el diseño y los ajustes del proyecto.
+- Se eliminan el lienzo, los workflows, la disposición y los ajustes del proyecto.
 - También se elimina su Inbox, pero **las imágenes y los videos que contiene se conservan**: pasan a **Uncategorized** en la galería.
 - Si el proyecto tiene otros tableros, el diálogo pregunta qué hacer con ellos: **conservarlos en la Library**, con todo su contenido, o **eliminarlos también**, lo que solo elimina las carpetas de los tableros: sus imágenes y videos pasan a Uncategorized. Eliminar un proyecto nunca elimina una imagen.
 - Un proyecto que todavía está generando no se puede eliminar hasta que terminen sus ejecuciones. El aviso que lo indica ofrece la cola (o, en el Launchpad, el proyecto) para que puedas esperar a que terminen o cancelarlas.
@@ -158,7 +158,7 @@ En el diálogo Workflow Library, **In this project** muestra los workflows propi
 
 ## Sacar el máximo partido a los proyectos
 
-- **Un proyecto por cada trabajo.** Crea un proyecto para cada encargo de cliente, serie o experimento, en lugar de hacerlo todo en uno. Cada uno conserva su propio diseño y sus tableros, así que cambiar de tarea significa cambiar de proyecto.
+- **Un proyecto por cada trabajo.** Crea un proyecto para cada encargo de cliente, serie o experimento, en lugar de hacerlo todo en uno. Cada uno conserva su propio lienzo, sus workflows y sus tableros, así que cambiar de tarea significa cambiar de proyecto.
 - **Pon nombre a los proyectos al crearlos.** Los nombres permiten buscar en la página Projects y encabezan los tableros de tu galería.
 - **Fija aquello en lo que estás trabajando.** Los proyectos fijados se quedan al principio de la página Projects, por muchos otros que crees.
 - **Duplica antes de un cambio importante.** Un duplicado es un seguro barato cuando quieres explorar otra dirección.
@@ -174,4 +174,4 @@ En el diálogo Workflow Library, **In this project** muestra los workflows propi
 - **Invoke necesita el servidor para abrir proyectos.** Si no puede conectarse al servidor, una pantalla **Projects are temporarily unavailable** ofrece reintentar y exportar el trabajo sin guardar que conserve tu navegador.
 - **Los proyectos más nuevos necesitan un Invoke más nuevo.** Un proyecto guardado con una versión más nueva de Invoke muestra **Requires a newer Invoke** y no se puede abrir hasta que actualices. Algunas funciones elevan este requisito de forma definitiva: en cuanto un proyecto ha tenido un ajuste Noise, Texture, Clarity o Dehaze en el lienzo, las versiones de Invoke sin esos ajustes se niegan a abrirlo, incluso después de quitar el ajuste.
 - **Límites de tamaño.** Un archivo de proyecto puede ocupar hasta 2 GB, con hasta 20,000 archivos. La exportación avisa si un proyecto es demasiado grande para empaquetarlo.
-- **Clear saved data…**, en su propia zona de advertencia dentro de **Data & workspace** en Settings, elimina *todos* tus proyectos y ajustes a la vez, y no se puede deshacer. Su confirmación indica cuántos proyectos se eliminarán, enlaza a **Projects** para que puedas exportar antes los que quieras y te pide que escribas **DELETE**. Las imágenes y los videos se conservan: los tableros de los proyectos pasan a la Library y los elementos del Inbox a Uncategorized.
+- **Clear saved data…**, en su propia zona de advertencia dentro de **Workspaces & data** en Settings, elimina *todos* tus proyectos y ajustes a la vez, y no se puede deshacer. Su confirmación indica cuántos proyectos se eliminarán, enlaza a **Projects** para que puedas exportar antes los que quieras y te pide que escribas **DELETE**. Las imágenes y los videos se conservan: los tableros de los proyectos pasan a la Library y los elementos del Inbox a Uncategorized.

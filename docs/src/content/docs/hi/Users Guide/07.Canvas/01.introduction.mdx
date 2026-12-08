@@ -18,7 +18,7 @@ import inpaintResult from '../assets/canvas-inpaint-result.webp';
 
 Canvas **Edit** layout (**Alt+2**) में रहता है: Canvas बीच में है, बाईं ओर **Generate** पैनल model, prompt और सेटिंग्स देता है, और दाईं ओर **Layers** पैनल canvas की layers और उनकी सेटिंग्स की सूची दिखाता है।
 
-<Image src={editLayout} alt="Edit layout: बाईं ओर Generate पैनल, बीच में Canvas जिस पर शाम के समय एक शहर के ऊपर चमकती jellyfish है, उसके inpaint masks और regional guidance क्षेत्र दिखाई दे रहे हैं, और दाईं ओर color picker, layer list और Properties वाला Layers पैनल।" />
+<Image src={editLayout} alt="Edit वर्कस्पेस: बाईं ओर Generate पैनल, बीच में Canvas जिस पर शाम के समय एक शहर के ऊपर चमकती jellyfish है, उसके inpaint masks और regional guidance क्षेत्र दिखाई दे रहे हैं, और दाईं ओर color picker, layer list और Properties वाला Layers पैनल।" />
 
 यह पेज मुख्य विचारों और कामों का परिचय देता है। [Canvas guide](/users-guide/canvas/canvas-guide/) और [Layers panel guide](/users-guide/canvas/layers-panel/) हर tool, मेनू और सेटिंग का वर्णन करते हैं।
 
@@ -62,7 +62,7 @@ Canvas पर dashed rectangle **generation frame** है, जिसे boundin
 
 ## जनरेशनों को Canvas पर भेजना
 
-Edit layout में, **Invoke** Canvas को अपने source के रूप में इस्तेमाल करता है और नतीजे वापस Canvas पर भेजता है। Route उसके card में देखने के लिए **Invoke** पर hover करें। Canvas एडिट करने पर route अपने-आप वापस Canvas पर आ जाता है, जब तक routing locked न हो। [इमेज को Gallery या Canvas पर भेजना](/users-guide/image-generation/introduction/#routing-images-to-the-gallery-or-the-canvas) देखें।
+Edit वर्कस्पेस में, **Invoke** Canvas को अपने source के रूप में इस्तेमाल करता है और नतीजे वापस Canvas पर भेजता है। Route उसके card में देखने के लिए **Invoke** पर hover करें। Canvas एडिट करने पर route अपने-आप वापस Canvas पर आ जाता है, जब तक routing locked न हो। [इमेज को Gallery या Canvas पर भेजना](/users-guide/image-generation/introduction/#routing-images-to-the-gallery-or-the-canvas) देखें।
 
 जब source Canvas हो, तो **Size** सेक्शन की width और height frame की होती हैं, और सेक्शन के नीचे **Render at** वह size चुनता है जिस पर model जनरेट करता है, उससे पहले कि नतीजा वापस frame पर scale हो (legacy versions इसे *Scale before processing* कहते थे): frame का अपना size, model का optimal size, या एक custom size। **Render** सेक्शन guidance scale के नीचे **Denoising strength** जोड़ता है: image-to-image, inpainting और outpainting मौजूदा content को कितना बदल सकते हैं। Default 75% है, और सेक्शन header मौजूदा value दिखाता है। Generate पैनल नीचे एक **Compositing** सेक्शन भी जोड़ता है, जो तय करता है कि inpaint और outpaint किए गए क्षेत्र कैसे भरे और मिलाए जाएँ: **Infill method**, **Coherence pass mode**, **Coherence edge size**, **Coherence min denoise** और **Mask blur**।
 
@@ -175,7 +175,7 @@ Tool strip में shape, gradient और text tools भी हैं, जि�
 
 किसी मौजूदा इमेज को canvas पर लाने के चार तरीके हैं:
 
-* **इसे Gallery से खींचें।** Gallery और Canvas दोनों screen पर होने पर (उदाहरण के लिए, Compose layout जिसका center view Canvas पर स्विच किया गया हो), एक इमेज canvas पर खींचें। Drop zones दिखते हैं: **Add as raster layer**, **Add as control layer**, **Add as regional reference image**, **Add as inpaint mask** और **Add as resized control layer**, जो इमेज को model के optimal size पर scale करता है।
+* **इसे Gallery से खींचें।** Gallery और Canvas दोनों screen पर होने पर (उदाहरण के लिए, Compose वर्कस्पेस जिसका center view Canvas पर स्विच किया गया हो), एक इमेज canvas पर खींचें। Drop zones दिखते हैं: **Add as raster layer**, **Add as control layer**, **Add as regional reference image**, **Add as inpaint mask** और **Add as resized control layer**, जो इमेज को model के optimal size पर scale करता है।
 * **इसे अपने computer से खींचें।** अपने फ़ाइल manager या desktop से एक या ज़्यादा इमेज फ़ाइलें (PNG, JPEG या WebP) canvas पर खींचें। वही drop zones दिखते हैं। फ़ाइलें Gallery में, उस board पर जहाँ नए नतीजे जाते हैं, अपलोड होती हैं, और फिर zone के अनुसार जोड़ी जाती हैं। दूसरी तरह की फ़ाइलें एक notice के साथ अस्वीकार की जाती हैं। जब filter जैसा कोई operation चल रहा हो, तो canvas बताता है कि वह व्यस्त है और कोई drop नहीं लेता, और जब तक कोई अपलोड पूरा न हो, दूसरा drop अस्वीकार किया जाता है। किसी web पेज से खींची गई इमेज अक्सर फ़ाइल की जगह link के रूप में आती है; पहले उसे सहेजें, फिर फ़ाइल खींचें।
 * **इमेज का मेनू इस्तेमाल करें।** Gallery या Preview में किसी इमेज पर राइट-क्लिक करें, या Preview के header में **Edit** खोलें। **Edit on Canvas** इसे इमेज layer के रूप में जोड़ता है और Canvas खोलता है; **Add to Canvas as…** आपको layer का प्रकार चुनने देता है। **New project from image** इसकी जगह एक नया project शुरू करता है जिसके canvas में वह इमेज होती है, उसके अनुसार size के साथ; मौजूदा project जैसा है वैसा ही रहता है।
 * **इसे पेस्ट करें।** कोई इमेज कॉपी करें, canvas पर क्लिक करें और **Ctrl+V** (macOS पर **Cmd+V**) दबाएँ। यह generation frame पर एक नई raster layer के रूप में जुड़ती है।

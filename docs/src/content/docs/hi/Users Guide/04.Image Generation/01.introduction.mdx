@@ -60,15 +60,15 @@ Generate पैनल **Compose** layout (**Alt+1**) की बाईं rail �
 * **Gallery** — इमेज Gallery में, वहाँ चुने गए board पर, सहेजी जाती है और Preview में दिखाई जाती है।
 * **Canvas** — इमेज Canvas के staging area में आती है, जहाँ आप नतीजों की तुलना कर सकते हैं और किसी एक को नई layer के रूप में canvas पर स्वीकार कर सकते हैं।
 
-हर layout preset उस route से शुरू होता है जो उसके उद्देश्य के अनुकूल है। **Compose** preset, Generate पैनल को **Gallery** पर भेजता है। **Edit** preset, Canvas की layers और bounding box को source के रूप में इस्तेमाल करते हुए, **Canvas** पर भेजता है, ताकि नतीजे आगे editing के लिए canvas पर वापस आएँ। Presets बदलने पर नए preset का route लागू होता है, जब तक routing locked न हो।
+हर वर्कस्पेस उस route से शुरू होता है जो उसके उद्देश्य के अनुकूल है। **Compose** वर्कस्पेस, Generate पैनल को **Gallery** पर भेजता है। **Edit** वर्कस्पेस, Canvas की layers और bounding box को source के रूप में इस्तेमाल करते हुए, **Canvas** पर भेजता है, ताकि नतीजे आगे editing के लिए canvas पर वापस आएँ। वर्कस्पेस बदलने पर नए वर्कस्पेस का route लागू होता है, जब तक routing locked न हो।
 
 Route **Invoke** card में रहता है। इसे देखने के लिए **Invoke** पर hover करें, या बदलाव करने के लिए इसे खोलें: **Invoke** पर राइट-क्लिक करें, या जब **Invoke** पर keyboard focus हो तब <kbd>↓</kbd> दबाएँ। Route बदलते समय card खुला रहता है:
 
-* **Source** मौजूदा layout के उन पैनलों की सूची दिखाता है जो जनरेशन चला सकते हैं, जैसे Generate, Canvas, Upscale और Video।
+* **Source** मौजूदा वर्कस्पेस के उन पैनलों की सूची दिखाता है जो जनरेशन चला सकते हैं, जैसे Generate, Canvas, Upscale और Video।
 * **Destination** **Gallery** या **Canvas** चुनता है। Video हमेशा Gallery पर जाता है, इसलिए Video source होने पर चुनने को कुछ नहीं होता।
 * **Source** के बगल वाला lock बटन route को स्थिर रखता है। Route locked रहने पर, **Invoke** के कोने पर एक छोटा बिंदु दिखता है।
 
-Route आपके काम का भी अनुसरण करता है। जब आप किसी दूसरे पैनल में कोई सेटिंग बदलते हैं, तो वह पैनल source बन जाता है, और destination उसके अनुसार बदल जाता है: Canvas नतीजे Canvas पर भेजता है, और दूसरे पैनल उन्हें Gallery पर। उदाहरण के लिए, Edit layout में रहते हुए Generate पैनल में prompt बदलने पर अगले नतीजे Gallery पर जाते हैं। अगर आप चाहते हैं कि कई पैनलों में काम करते समय नतीजे एक ही जगह जाते रहें, तो routing lock करें। Route बदले बिना किसी एक run को दूसरे destination पर भेजने के लिए, **Alt+Ctrl+Enter** (macOS पर **Alt+Cmd+Enter**) दबाएँ।
+Route आपके काम का भी अनुसरण करता है। जब आप किसी दूसरे पैनल में कोई सेटिंग बदलते हैं, तो वह पैनल source बन जाता है, और destination उसके अनुसार बदल जाता है: Canvas नतीजे Canvas पर भेजता है, और दूसरे पैनल उन्हें Gallery पर। उदाहरण के लिए, Edit वर्कस्पेस में रहते हुए Generate पैनल में prompt बदलने पर अगले नतीजे Gallery पर जाते हैं। अगर आप चाहते हैं कि कई पैनलों में काम करते समय नतीजे एक ही जगह जाते रहें, तो routing lock करें। Route बदले बिना किसी एक run को दूसरे destination पर भेजने के लिए, **Alt+Ctrl+Enter** (macOS पर **Alt+Cmd+Enter**) दबाएँ।
 
 Route project के साथ सहेजा जाता है, इसलिए हर project याद रखता है कि उसके नतीजे कहाँ जाते हैं। Project जो कुछ रखता है, उसके लिए [Projects](/users-guide/projects/introduction/#what-a-project-keeps) देखें।
 

@@ -62,27 +62,28 @@ Invoke हर बदलाव को सेव करने से पहले 
 | <kbd>Mod</kbd>+<kbd>P</kbd> | Open Project Switcher | Project switcher खोलता है |
 | <kbd>Mod</kbd>+<kbd>,</kbd> | Open Settings | Settings खोलता है |
 | <kbd>1</kbd> | Open Generate | Generate पैनल दिखाता है |
-| <kbd>2</kbd> | Open Canvas | बीच में Canvas दिखाता है |
+| <kbd>2</kbd> | Open Canvas | बीच में Canvas दिखाता है; अगर इस वर्कस्पेस में Canvas नहीं है, तो उस वर्कस्पेस (Edit) पर चला जाता है जिसमें वह है |
 | <kbd>3</kbd> | Open Upscale | Upscale पैनल दिखाता है |
-| <kbd>4</kbd> | Open Workflow editor | बीच में Workflow editor दिखाता है |
+| <kbd>4</kbd> | Open Workflow editor | बीच में Workflow editor दिखाता है; अगर इस वर्कस्पेस में Workflow editor नहीं है, तो उस वर्कस्पेस (Workflow) पर चला जाता है जिसमें वह है |
 | <kbd>5</kbd> | Open Model Manager | Model Manager खोलता है |
 | <kbd>6</kbd> | Open Queue | Queue पैनल दिखाता है |
 
-### Layout और फ़ोकस
+### वर्कस्पेस और फ़ोकस
 
 | कुंजियाँ | कमांड | यह क्या करता है |
 | --- | --- | --- |
 | <kbd>T</kbd> या <kbd>O</kbd> | Toggle Left Panel | बाएँ पैनल को छोटा या बड़ा करता है |
 | <kbd>G</kbd> | Toggle Right Panel | दाएँ पैनल को छोटा या बड़ा करता है |
 | <kbd>F</kbd> | Toggle Panels | सभी साइड और नीचे के पैनलों को एक साथ छोटा या बड़ा करता है |
-| <kbd>Z</kbd> | Toggle Preview | Preview को बीच में लाता है या वहाँ से हटाता है |
-| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd> | Undo layout change | Layout के आखिरी बदलाव को undo करता है |
-| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Redo layout change | Undo किए गए layout बदलाव को redo करता है |
-| <kbd>Alt</kbd>+<kbd>1</kbd> से <kbd>Alt</kbd>+<kbd>4</kbd> | Select Compose Preset, Select Edit Preset, Select Video Preset, Select Workflow Preset | उस built-in layout preset पर बदल देता है |
+| <kbd>Z</kbd> | Toggle Preview | Preview को बीच में लाता है, और दोबारा दबाने पर वर्कस्पेस के main view पर लौटता है। जहाँ Preview ही main view है, वहाँ उसे बीच के दूसरे view से बदलता है; जहाँ बीच में Preview नहीं है, वहाँ उसे guest के रूप में दिखाता है |
+| <kbd>Esc</kbd> | Back to main view | बीच वाले हिस्से पर फ़ोकस हो, तो उसे वर्कस्पेस के main view पर लौटाता है। Text fields, खुले मेनू और Preview comparison अपना <kbd>Esc</kbd> खुद रखते हैं, और Canvas व Workflow editor भी, जब उनके पास cancel या deselect करने को कुछ हो |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd> | Undo workspace change | वर्कस्पेस की व्यवस्था में, या इस project में उसके view में, आखिरी बदलाव को undo करता है; Customize में नाम, icon, route और reset को भी |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Redo workspace change | Undo किए गए वर्कस्पेस बदलाव को redo करता है |
+| <kbd>Alt</kbd>+<kbd>1</kbd> से <kbd>Alt</kbd>+<kbd>4</kbd> | Switch to Compose workspace, Switch to Edit workspace, Switch to Video workspace, Switch to Workflow workspace | उस built-in वर्कस्पेस पर चला जाता है। Active वर्कस्पेस पर, व्यवस्था बदले बिना उसके main view और उसके Invoke source पर लौटाता है। वर्कस्पेस customize करते समय उपलब्ध नहीं |
 | <kbd>Alt</kbd>+<kbd>Shift</kbd>+arrow keys (macOS पर <kbd>Ctrl</kbd>+<kbd>Cmd</kbd>+arrow keys) | Focus Region Left, Right, Up, Down | कीबोर्ड फ़ोकस को workbench के पड़ोसी region पर ले जाता है |
 | <kbd>Alt</kbd>+<kbd>Page Up</kbd> / <kbd>Alt</kbd>+<kbd>Page Down</kbd> | Select Previous Widget / Select Next Widget | फ़ोकस वाले region में पिछला या अगला पैनल दिखाता है |
 
-**Revert layout to saved preset**, **Save Layout Preset** और **Show widgets** की कोई डिफ़ॉल्ट keys नहीं हैं; अगर आप इनका अक्सर उपयोग करते हैं, तो Settings में इन्हें keys दें। Layouts और presets के लिए [गाइडेड टूर](/users-guide/workbench/introduction/) देखें।
+**Customize workspace**, **Reset workspace view**, **Show widgets** और **Back to previous workspace** की कोई डिफ़ॉल्ट keys नहीं हैं; अगर आप इनका अक्सर उपयोग करते हैं, तो Settings में इन्हें keys दें। वर्कस्पेस और Customize के लिए [गाइडेड टूर](/users-guide/workbench/introduction/) देखें।
 
 ## Canvas
 

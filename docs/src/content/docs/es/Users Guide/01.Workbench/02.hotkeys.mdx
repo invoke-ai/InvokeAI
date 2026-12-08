@@ -12,7 +12,7 @@ En las tablas, <kbd>Mod</kbd> significa <kbd>Ctrl</kbd> en Windows y Linux y <kb
 
 ## Dónde funcionan los atajos
 
-- Los atajos de **App** funcionan en cualquier parte del espacio de trabajo.
+- Los atajos de **App** funcionan en cualquier parte de la mesa de trabajo.
 - Los atajos de **panel** (Canvas, Workflows, Viewer, Gallery, Queue) solo funcionan mientras ese panel tiene el foco del teclado. Haz clic en un panel, o mueve el foco a él, para dar prioridad a sus teclas. El panel central tiene el foco cuando se abre un proyecto, y lo recupera cuando una ventana con el foco se acopla o se cierra. Los atajos de Viewer pertenecen al panel **Preview**.
 - Cuando un atajo de panel usa la misma tecla que un atajo de App, el atajo del panel tiene prioridad mientras ese panel tiene el foco, y el atajo de App funciona en todos los demás lugares. Por ejemplo, <kbd>T</kbd> selecciona la herramienta de texto en el Canvas y contrae el panel izquierdo en otros lugares.
 - Mientras escribes en un campo de texto, los atajos de una sola tecla no hacen nada, para que nunca se interrumpa lo que escribes. Los atajos que tienen sentido al escribir un prompt siguen funcionando ahí: Invoke, Invoke Front, Invoke To Other Destination, Focus Prompt, las teclas del historial de prompts y del peso del prompt, Open Project Switcher, Open Settings, la paleta de comandos y las teclas de foco de regiones y widgets.
@@ -46,7 +46,7 @@ Invoke comprueba cada cambio antes de que lo guardes:
 
 ## App
 
-Estos funcionan en cualquier parte del espacio de trabajo.
+Estos funcionan en cualquier parte de la mesa de trabajo.
 
 | Teclas | Comando | Qué hace |
 | --- | --- | --- |
@@ -62,27 +62,28 @@ Estos funcionan en cualquier parte del espacio de trabajo.
 | <kbd>Mod</kbd>+<kbd>P</kbd> | Open Project Switcher | Abre el selector de proyectos |
 | <kbd>Mod</kbd>+<kbd>,</kbd> | Open Settings | Abre Settings |
 | <kbd>1</kbd> | Open Generate | Muestra el panel Generate |
-| <kbd>2</kbd> | Open Canvas | Muestra el Canvas en el centro |
+| <kbd>2</kbd> | Open Canvas | Muestra el Canvas en el centro y, si este espacio de trabajo no lo tiene, cambia a uno que lo tenga (Edit) |
 | <kbd>3</kbd> | Open Upscale | Muestra el panel Upscale |
-| <kbd>4</kbd> | Open Workflow editor | Muestra el Workflow editor en el centro |
+| <kbd>4</kbd> | Open Workflow editor | Muestra el Workflow editor en el centro y, si este espacio de trabajo no lo tiene, cambia a uno que lo tenga (Workflow) |
 | <kbd>5</kbd> | Open Model Manager | Abre el Model Manager |
 | <kbd>6</kbd> | Open Queue | Muestra el panel Queue |
 
-### Diseño y foco
+### Espacios de trabajo y foco
 
 | Teclas | Comando | Qué hace |
 | --- | --- | --- |
 | <kbd>T</kbd> o <kbd>O</kbd> | Toggle Left Panel | Contrae o expande el panel izquierdo |
 | <kbd>G</kbd> | Toggle Right Panel | Contrae o expande el panel derecho |
 | <kbd>F</kbd> | Toggle Panels | Contrae o expande a la vez todos los paneles laterales e inferiores |
-| <kbd>Z</kbd> | Toggle Preview | Mueve la Preview al centro o la saca de él |
-| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd> | Undo layout change | Deshace el último cambio en el diseño |
-| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Redo layout change | Rehace el cambio de diseño que deshiciste |
-| <kbd>Alt</kbd>+<kbd>1</kbd> a <kbd>Alt</kbd>+<kbd>4</kbd> | Select Compose Preset, Select Edit Preset, Select Video Preset, Select Workflow Preset | Cambia a ese preset de diseño integrado |
-| <kbd>Alt</kbd>+<kbd>Shift</kbd>+teclas de flecha (<kbd>Ctrl</kbd>+<kbd>Cmd</kbd>+teclas de flecha en macOS) | Focus Region Left, Right, Up, Down | Mueve el foco del teclado a la región vecina del espacio de trabajo |
+| <kbd>Z</kbd> | Toggle Preview | Lleva la Preview al centro y vuelve a la vista principal del espacio de trabajo. Donde la Preview es la vista principal, la intercambia con la otra vista del centro; donde el centro no tiene Preview, la muestra ahí como invitada |
+| <kbd>Esc</kbd> | Back to main view | Con el foco en el centro, lo devuelve a la vista principal del espacio de trabajo. Los campos de texto, los menús abiertos y una comparación de la Preview conservan su propio <kbd>Esc</kbd>, igual que el Canvas y el Workflow editor mientras tienen algo que cancelar o deseleccionar |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd> | Undo workspace change | Deshace el último cambio en la disposición del espacio de trabajo o en cómo lo ve este proyecto; en Customize, también el nombre, el icono, la ruta y un restablecimiento |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Redo workspace change | Rehace el cambio del espacio de trabajo que deshiciste |
+| <kbd>Alt</kbd>+<kbd>1</kbd> a <kbd>Alt</kbd>+<kbd>4</kbd> | Switch to Compose workspace, Switch to Edit workspace, Switch to Video workspace, Switch to Workflow workspace | Cambia a ese espacio de trabajo integrado. En el espacio de trabajo activo, vuelve a su vista principal y a su origen de Invoke sin cambiar la disposición. No está disponible mientras personalizas un espacio de trabajo |
+| <kbd>Alt</kbd>+<kbd>Shift</kbd>+teclas de flecha (<kbd>Ctrl</kbd>+<kbd>Cmd</kbd>+teclas de flecha en macOS) | Focus Region Left, Right, Up, Down | Mueve el foco del teclado a la región vecina de la mesa de trabajo |
 | <kbd>Alt</kbd>+<kbd>Page Up</kbd> / <kbd>Alt</kbd>+<kbd>Page Down</kbd> | Select Previous Widget / Select Next Widget | Muestra el panel anterior o siguiente de la región con el foco |
 
-**Revert layout to saved preset**, **Save Layout Preset** y **Show widgets** no tienen teclas predeterminadas; asígnalas en Settings si las usas a menudo. Consulta la [visita guiada](/users-guide/workbench/introduction/) para conocer los diseños y los presets.
+**Customize workspace**, **Reset workspace view**, **Show widgets** y **Back to previous workspace** no tienen teclas predeterminadas; asígnalas en Settings si las usas a menudo. Consulta la [visita guiada](/users-guide/workbench/introduction/) para conocer los espacios de trabajo y Customize.
 
 ## Canvas
 

@@ -62,27 +62,28 @@ Diese funktionieren überall in der Workbench.
 | <kbd>Mod</kbd>+<kbd>P</kbd> | Open Project Switcher | Öffnet den Projektwechsler |
 | <kbd>Mod</kbd>+<kbd>,</kbd> | Open Settings | Öffnet die Settings |
 | <kbd>1</kbd> | Open Generate | Zeigt das Panel Generate an |
-| <kbd>2</kbd> | Open Canvas | Zeigt den Canvas in der Mitte an |
+| <kbd>2</kbd> | Open Canvas | Zeigt den Canvas in der Mitte an und wechselt zu einem Arbeitsbereich, der ihn enthält (Edit), wenn der aktuelle ihn nicht hat |
 | <kbd>3</kbd> | Open Upscale | Zeigt das Panel Upscale an |
-| <kbd>4</kbd> | Open Workflow editor | Zeigt den Workflow-Editor in der Mitte an |
+| <kbd>4</kbd> | Open Workflow editor | Zeigt den Workflow-Editor in der Mitte an und wechselt zu einem Arbeitsbereich, der ihn enthält (Workflow), wenn der aktuelle ihn nicht hat |
 | <kbd>5</kbd> | Open Model Manager | Öffnet den Model Manager |
 | <kbd>6</kbd> | Open Queue | Zeigt das Panel Queue an |
 
-### Layout und Fokus
+### Arbeitsbereiche und Fokus
 
 | Tasten | Befehl | Funktion |
 | --- | --- | --- |
 | <kbd>T</kbd> oder <kbd>O</kbd> | Toggle Left Panel | Klappt das linke Panel ein oder aus |
 | <kbd>G</kbd> | Toggle Right Panel | Klappt das rechte Panel ein oder aus |
 | <kbd>F</kbd> | Toggle Panels | Klappt alle seitlichen und unteren Panels auf einmal ein oder aus |
-| <kbd>Z</kbd> | Toggle Preview | Holt die Preview in die Mitte oder nimmt sie dort heraus |
-| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd> | Undo layout change | Macht die letzte Änderung am Layout rückgängig |
-| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Redo layout change | Stellt die rückgängig gemachte Layout-Änderung wieder her |
-| <kbd>Alt</kbd>+<kbd>1</kbd> bis <kbd>Alt</kbd>+<kbd>4</kbd> | Select Compose Preset, Select Edit Preset, Select Video Preset, Select Workflow Preset | Wechselt zu diesem integrierten Layout-Preset |
+| <kbd>Z</kbd> | Toggle Preview | Holt die Preview in die Mitte und wechselt wieder zur Hauptansicht des Arbeitsbereichs zurück. Wo die Preview die Hauptansicht ist, wird sie mit der anderen Ansicht der Mitte getauscht; wo die Mitte keine Preview hat, wird sie dort als Gast angezeigt |
+| <kbd>Esc</kbd> | Back to main view | Bringt die fokussierte Mitte zurück zur Hauptansicht des Arbeitsbereichs. Textfelder, geöffnete Menüs und ein Vergleich in der Preview behalten ihr eigenes <kbd>Esc</kbd>, ebenso der Canvas und der Workflow-Editor, solange es dort etwas abzubrechen oder abzuwählen gibt |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd> | Undo workspace change | Macht die letzte Änderung an der Anordnung des Arbeitsbereichs oder an der Ansicht dieses Projekts darauf rückgängig; in Customize auch Änderungen an Name, Symbol und Route sowie ein Zurücksetzen |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Redo workspace change | Stellt die rückgängig gemachte Änderung am Arbeitsbereich wieder her |
+| <kbd>Alt</kbd>+<kbd>1</kbd> bis <kbd>Alt</kbd>+<kbd>4</kbd> | Switch to Compose workspace, Switch to Edit workspace, Switch to Video workspace, Switch to Workflow workspace | Wechselt zu diesem integrierten Arbeitsbereich. Im aktiven Arbeitsbereich kehrt es zu seiner Hauptansicht und seiner Invoke-Quelle zurück, ohne die Anordnung zu ändern. Nicht verfügbar, während Sie einen Arbeitsbereich anpassen |
 | <kbd>Alt</kbd>+<kbd>Shift</kbd>+Pfeiltasten (<kbd>Ctrl</kbd>+<kbd>Cmd</kbd>+Pfeiltasten unter macOS) | Focus Region Left, Right, Up, Down | Verschiebt den Tastaturfokus in den benachbarten Bereich der Workbench |
 | <kbd>Alt</kbd>+<kbd>Page Up</kbd> / <kbd>Alt</kbd>+<kbd>Page Down</kbd> | Select Previous Widget / Select Next Widget | Zeigt das vorherige oder nächste Panel im fokussierten Bereich an |
 
-**Revert layout to saved preset**, **Save Layout Preset** und **Show widgets** haben keine Standardtasten; weisen Sie ihnen in den Settings Tasten zu, wenn Sie sie häufig verwenden. Siehe [Rundgang](/users-guide/workbench/introduction/) zu Layouts und Presets.
+**Customize workspace**, **Reset workspace view**, **Show widgets** und **Back to previous workspace** haben keine Standardtasten; weisen Sie ihnen in den Settings Tasten zu, wenn Sie sie häufig verwenden. Siehe [Rundgang](/users-guide/workbench/introduction/) zu Arbeitsbereichen und Customize.
 
 ## Canvas
 
