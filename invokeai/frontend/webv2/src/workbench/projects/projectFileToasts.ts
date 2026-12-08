@@ -68,6 +68,11 @@ export const startProjectFileReport = (
   let redrawTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingDescription: string | null = null;
 
+  const updateDescription = (description: string): void => {
+    // Do not recreate a loading toast that the user has dismissed.
+    toaster.update(id, (toast) => ({ ...toast, description }));
+  };
+
   const clearRedraw = (): void => {
     if (redrawTimer !== null) {
       clearTimeout(redrawTimer);
@@ -115,13 +120,13 @@ export const startProjectFileReport = (
       }
 
       // Publish the leading update immediately and retain the latest trailing count.
-      toaster.update(id, { description: pendingDescription });
+      updateDescription(pendingDescription);
       pendingDescription = null;
       redrawTimer = setTimeout(() => {
         redrawTimer = null;
 
         if (pendingDescription !== null && !isSettled) {
-          toaster.update(id, { description: pendingDescription });
+          updateDescription(pendingDescription);
           pendingDescription = null;
         }
       }, PROGRESS_REDRAW_INTERVAL_MS);

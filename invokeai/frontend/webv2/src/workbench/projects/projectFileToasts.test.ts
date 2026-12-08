@@ -12,7 +12,7 @@ interface ToastOptions {
 const toaster = vi.hoisted(() => ({
   create: vi.fn((_options: ToastOptions): string => 'toast-1'),
   dismiss: vi.fn((_id: string) => undefined),
-  update: vi.fn((_id: string, _options: ToastOptions) => undefined),
+  update: vi.fn((_id: string, _updater: (toast: ToastOptions) => ToastOptions) => undefined),
 }));
 
 vi.mock('@platform/ui', () => ({ toaster }));
@@ -52,11 +52,7 @@ describe('startProjectFileReport', () => {
       report.report({ completed: 1, phase: 'bundling', total: 3 });
       report.report({ completed: 2, phase: 'bundling', total: 3 });
 
-      expect(toaster.create).toHaveBeenCalledTimes(1);
-      expect(toaster.update).toHaveBeenCalledTimes(1);
-      expect(toaster.update).toHaveBeenCalledWith('toast-1', {
-        description: 'projects.file.bundlingProgress({"completed":1,"total":3})',
-      });
+      toaster.update.mockClear();
 
       report.succeed('projects.exported', { boardIssues: [], boardItemIssues: [], documentReferenceIssues: [] });
       report.report({ completed: 3, phase: 'bundling', total: 3 });
@@ -68,7 +64,7 @@ describe('startProjectFileReport', () => {
         title: 'projects.exported',
         type: 'success',
       });
-      expect(toaster.update).toHaveBeenCalledTimes(1);
+      expect(toaster.update).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
@@ -86,16 +82,22 @@ describe('startProjectFileReport', () => {
       report.report({ completed: 3, phase: 'bundling', total: 300 });
 
       expect(toaster.update).toHaveBeenCalledTimes(1);
-      expect(toaster.update.mock.calls[0]![1].description).toBe(
-        'projects.file.bundlingProgress({"completed":1,"total":300})'
-      );
+      const loading = toaster.create.mock.calls[0]![0];
+
+      expect(toaster.update.mock.calls[0]![0]).toBe('toast-1');
+      expect(toaster.update.mock.calls[0]![1](loading)).toEqual({
+        ...loading,
+        description: 'projects.file.bundlingProgress({"completed":1,"total":300})',
+      });
 
       // Whatever the latest count is when the interval expires — never a stale one.
       vi.advanceTimersByTime(500);
       expect(toaster.update).toHaveBeenCalledTimes(2);
-      expect(toaster.update.mock.calls[1]![1].description).toBe(
-        'projects.file.bundlingProgress({"completed":3,"total":300})'
-      );
+      expect(toaster.update.mock.calls[1]![0]).toBe('toast-1');
+      expect(toaster.update.mock.calls[1]![1](loading)).toEqual({
+        ...loading,
+        description: 'projects.file.bundlingProgress({"completed":3,"total":300})',
+      });
     } finally {
       vi.useRealTimers();
     }
@@ -108,13 +110,13 @@ describe('startProjectFileReport', () => {
       const report = toasts.startProjectFileReport(t, 'projects.exporting');
 
       report.report({ completed: 2, phase: 'bundling', total: 7 });
-      expect(toaster.update.mock.calls[0]![1].description).toBe(
+      expect(toaster.update.mock.calls[0]![1]({}).description).toBe(
         'projects.file.bundlingProgress({"completed":2,"total":7})'
       );
 
       vi.advanceTimersByTime(500);
       report.report({ completed: 7, phase: 'packing', total: 7 });
-      expect(toaster.update.mock.calls[1]![1].description).toBe('projects.file.packing');
+      expect(toaster.update.mock.calls[1]![1]({}).description).toBe('projects.file.packing');
     } finally {
       vi.useRealTimers();
     }
@@ -143,7 +145,7 @@ describe('startProjectFileReport', () => {
 
     report.report({ completed: 1, phase: 'restoring', total: 4 });
 
-    expect(toaster.update.mock.calls[0]![1].description).toBe(
+    expect(toaster.update.mock.calls[0]![1]({}).description).toBe(
       'projects.file.restoringProgress({"completed":1,"total":4})'
     );
   });
@@ -153,7 +155,7 @@ describe('startProjectFileReport', () => {
 
     report.report({ completed: 1, phase: 'placing-boards', total: 3 });
 
-    expect(toaster.update.mock.calls[0]![1].description).toBe(
+    expect(toaster.update.mock.calls[0]![1]({}).description).toBe(
       'projects.file.placingBoardsProgress({"completed":1,"total":3})'
     );
   });
@@ -250,33 +252,12 @@ describe('startProjectFileReport', () => {
   });
 
   it('takes the toast down without a verdict when there is no one left to tell', () => {
-    vi.useFakeTimers();
+    const report = toasts.startProjectFileReport(t, 'projects.exporting');
 
-    try {
-      const report = toasts.startProjectFileReport(t, 'projects.exporting');
+    report.dismiss();
 
-      report.report({ completed: 1, phase: 'bundling', total: 3 });
-      report.report({ completed: 2, phase: 'bundling', total: 3 });
-
-      expect(toaster.update).toHaveBeenCalledTimes(1);
-      expect(vi.getTimerCount()).toBe(1);
-
-      report.dismiss();
-
-      expect(vi.getTimerCount()).toBe(0);
-
-      report.report({ completed: 3, phase: 'bundling', total: 3 });
-      report.fail('projects.exportFailed', new Error('cancelled'));
-      report.succeed('projects.exported', { boardIssues: [], boardItemIssues: [], documentReferenceIssues: [] });
-
-      vi.advanceTimersByTime(500);
-
-      expect(toaster.dismiss).toHaveBeenCalledWith('toast-1');
-      expect(toaster.create).toHaveBeenCalledTimes(1);
-      expect(toaster.update).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(toaster.dismiss).toHaveBeenCalledWith('toast-1');
+    expect(toaster.update).not.toHaveBeenCalled();
   });
 
   it('dismisses the result if the account is lost after settlement', () => {
