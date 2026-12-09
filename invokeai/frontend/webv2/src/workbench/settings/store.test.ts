@@ -229,7 +229,7 @@ describe('patchWorkbenchPreferences', () => {
     resolveWrite?.();
 
     await expect(write).resolves.toBeUndefined();
-    expect(store.getWorkbenchPreferences().themeId).toBe('classic');
+    expect(store.getWorkbenchPreferences().themeId).toBe('studio');
   });
 });
 
@@ -240,7 +240,7 @@ describe('clearWorkbenchSettings', () => {
 
     await store.clearWorkbenchSettings();
 
-    expect(store.getWorkbenchPreferences().themeId).toBe('classic');
+    expect(store.getWorkbenchPreferences().themeId).toBe('studio');
     expect(api.__clientState.has(SETTINGS_KEY)).toBe(false);
   });
 
@@ -271,7 +271,7 @@ describe('clearWorkbenchSettings', () => {
 
     expect(api.__clientState.has(SETTINGS_KEY)).toBe(false);
     expect(storage.has('invokeai:v7:webv2:settings')).toBe(false);
-    expect(store.getWorkbenchPreferences().themeId).toBe('classic');
+    expect(store.getWorkbenchPreferences().themeId).toBe('studio');
   });
 });
 

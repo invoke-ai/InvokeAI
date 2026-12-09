@@ -1,4 +1,4 @@
-export type WorkbenchThemeId = 'classic' | 'light' | 'osakaJade' | 'mono' | 'ultradark' | 'catppuccinMocha';
+export type WorkbenchThemeId = 'studio' | 'classic' | 'light' | 'osakaJade' | 'mono' | 'ultradark';
 
 /** Keep the ramp absolute: 50 lightest, 950 darkest, matching Chakra gray. */
 export type NeutralStep = 50 | 100 | 200 | 300 | 400 | 500 | 600 | 700 | 800 | 900 | 950;
@@ -27,6 +27,33 @@ export interface ThemeDefinition {
   /** 0–100 lean from foreground toward accent: near-grey surfaces want a trace, strongly tinted ones more. */
   interactionTint: number;
 }
+
+// Zero-chroma surfaces: any tint around the canvas skews color judgment. Lime is the only hue, and it means "Invoke"
+// (the generate action, live progress, the mark); selection and focus stay neutral and bright.
+const studio: ThemeColors = {
+  neutral: {
+    50: 'oklch(96% 0 0)',
+    100: 'oklch(91.5% 0 0)',
+    200: 'oklch(82.5% 0 0)',
+    300: 'oklch(73.5% 0 0)',
+    400: 'oklch(57.5% 0 0)',
+    500: 'oklch(42% 0 0)',
+    600: 'oklch(36.5% 0 0)',
+    700: 'oklch(31.5% 0 0)',
+    800: 'oklch(26.3% 0 0)',
+    900: 'oklch(21.3% 0 0)',
+    950: 'oklch(16.5% 0 0)',
+  },
+  brand: { solid: 'oklch(92.041% 0.2103 116.59)', contrast: 'oklch(16.5% 0 0)' },
+  accent: { solid: 'oklch(82.5% 0 0)', contrast: 'oklch(16.5% 0 0)' },
+  danger: 'oklch(71% 0.125 22)',
+  success: 'oklch(79% 0.125 150)',
+  warning: 'oklch(80% 0.115 78)',
+  inset: 'oklch(16.5% 0 0)',
+  fill: 'oklch(33.5% 0 0)',
+  grid: 'oklch(36% 0 0)',
+  control: 'oklch(31.5% 0 0)',
+};
 
 // A near-neutral cool grey: enough blue to sit with the accent, not enough to read as a blue interface.
 const classic: ThemeColors = {
@@ -156,35 +183,16 @@ const ultradark: ThemeColors = {
   control: 'oklch(19% 0.004 250)',
 };
 
-// Catppuccin Mocha palette (https://catppuccin.com), converted from published sRGB; Mauve brand, Blue accent.
-const catppuccinMocha: ThemeColors = {
-  neutral: {
-    50: 'oklch(87.87% 0.0426 272.28)', // Text
-    100: 'oklch(81.68% 0.0403 272.86)', // Subtext1
-    200: 'oklch(75.1% 0.0396 273.93)', // Subtext0
-    300: 'oklch(68.65% 0.0374 274.73)', // Overlay2
-    400: 'oklch(61.76% 0.0367 276)', // Overlay1
-    500: 'oklch(47.65% 0.034 278.64)', // Surface2
-    600: 'oklch(40.37% 0.032 280.15)', // Surface1
-    700: 'oklch(32.4% 0.0319 281.98)', // Surface0
-    800: 'oklch(24.29% 0.0304 283.91)', // Base
-    900: 'oklch(21.55% 0.0254 284.06)', // Mantle
-    950: 'oklch(18.28% 0.0204 284.2)', // Crust
-  },
-  brand: { solid: 'oklch(78.71% 0.1187 304.77)', contrast: 'oklch(18.28% 0.0204 284.2)' }, // Mauve on Crust
-  accent: { solid: 'oklch(76.64% 0.1113 259.88)', contrast: 'oklch(18.28% 0.0204 284.2)' }, // Blue on Crust
-  danger: 'oklch(75.56% 0.1297 2.76)', // Red
-  success: 'oklch(85.77% 0.1092 142.72)', // Green
-  warning: 'oklch(82.37% 0.1015 52.63)', // Peach
-  inset: 'oklch(18.28% 0.0204 284.2)', // Crust
-  // Interpolate fill between Surface0 and Surface1 so hover and badges remain visible on controls.
-  fill: 'oklch(36.4% 0.0319 281.06)',
-  grid: 'oklch(40.37% 0.032 280.15)', // Surface1
-  control: 'oklch(32.4% 0.0319 281.98)', // Surface0
-};
-
 /** Registry order is Settings display order. */
 export const THEMES: ThemeDefinition[] = [
+  {
+    id: 'studio',
+    label: 'Studio',
+    description: 'Neutral gray surfaces that keep color judgment true.',
+    colorScheme: 'dark',
+    colors: studio,
+    interactionTint: 15,
+  },
   {
     id: 'classic',
     label: 'Classic',
@@ -223,14 +231,6 @@ export const THEMES: ThemeDefinition[] = [
     description: 'Deep jade stone with a cool green accent.',
     colorScheme: 'dark',
     colors: osakaJade,
-    interactionTint: 55,
-  },
-  {
-    id: 'catppuccinMocha',
-    label: 'Catppuccin Mocha',
-    description: 'Soothing pastel accents on deep violet-gray surfaces.',
-    colorScheme: 'dark',
-    colors: catppuccinMocha,
     interactionTint: 55,
   },
 ];
