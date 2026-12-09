@@ -106,15 +106,15 @@ _SUMMARIES = (
 )
 
 
-def _origin_matches(glob: bool) -> ColumnElement[bool]:
-    return CaseInsensitiveLike(_Q.origin, "origin_pattern", glob)
+def _origin_matches(globs: int) -> ColumnElement[bool]:
+    return CaseInsensitiveLike(_Q.origin, "origin_pattern", globs)
 
 
 class _Origin(NamedTuple):
-    """The origin prefix of a call: whether its pattern is a GLOB one, which its statement is built with (None: no
+    """The origin prefix of a call: the number of GLOB patterns, which its statement is built with (None: no
     origin condition), and the values it binds."""
 
-    glob: Optional[bool]
+    globs: Optional[int]
     parameters: dict[str, Any]
 
 
@@ -122,17 +122,17 @@ def _origin(origin_prefix: Optional[str], dialect_name: str) -> _Origin:
     if origin_prefix is None:
         return _Origin(None, {})
     pattern = like_prefix(origin_prefix, dialect_name)
-    return _Origin(pattern.glob, {"origin_pattern": pattern.value})
+    return _Origin(pattern.globs, pattern.bind("origin_pattern"))
 
 
 # The origin is tested on the listing index; only the matching items' rows are read.
 @functools.cache
-def _lineage_query(glob: bool) -> Select[Any]:
-    return select(_Q.item_id, _Q.status, _Q.origin, _Q.retried_from_item_id).where(_IN_QUEUE, _origin_matches(glob))
+def _lineage_query(globs: int) -> Select[Any]:
+    return select(_Q.item_id, _Q.status, _Q.origin, _Q.retried_from_item_id).where(_IN_QUEUE, _origin_matches(globs))
 
 
 @functools.cache
-def _item_by_status(status: str, by_owner: bool, origin: Optional[bool]) -> Select[Any]:
+def _item_by_status(status: str, by_owner: bool, origin: Optional[int]) -> Select[Any]:
     """The pending item to run next, or an item in progress (the earliest enqueued of several)."""
     conditions = [_IN_QUEUE_UNINDEXED, _Q.status == literal(status)]
     if origin is not None:
@@ -179,7 +179,7 @@ def _page(by_status: bool, by_destination: bool, after: bool) -> Select[Any]:
 
 
 @functools.cache
-def _item_ids(descending: bool, by_owner: bool, limited: bool, origin: Optional[bool]) -> Select[Any]:
+def _item_ids(descending: bool, by_owner: bool, limited: bool, origin: Optional[int]) -> Select[Any]:
     """The ids, in an order the listing index yields on SQLite without a sort (newest first), or sorting only the items
     that share a creation time (oldest first); so a limited read stops after its window."""
     conditions = [_IN_QUEUE]
@@ -196,7 +196,7 @@ def _item_ids(descending: bool, by_owner: bool, limited: bool, origin: Optional[
 
 
 @functools.cache
-def _status_counts(with_own: bool, by_owner: bool, origin: Optional[bool]) -> Select[Any]:
+def _status_counts(with_own: bool, by_owner: bool, origin: Optional[int]) -> Select[Any]:
     """Every status's count in the queue (or one account's part of it, `by_owner`) and, `with_own`, in the caller's
     part of it, in one pass: on SQLite the listing index holds every column read, so no row is."""
     conditions = [_IN_QUEUE]
@@ -209,7 +209,7 @@ def _status_counts(with_own: bool, by_owner: bool, origin: Optional[bool]) -> Se
 
 
 @functools.cache
-def _current(by_owner: bool, origin: Optional[bool]) -> Select[Any]:
+def _current(by_owner: bool, origin: Optional[int]) -> Select[Any]:
     """The identifiers of the item in progress, the earliest enqueued of several."""
     conditions = [_IN_QUEUE_UNINDEXED, _IN_PROGRESS]
     if origin is not None:
@@ -515,11 +515,11 @@ _ACTIVE_WORK = (
 # The unfinished items found by their status, the origin then tested on their rows: the read costs the queue's live
 # items, where the listing index would walk its whole history.
 @functools.cache
-def _unfinished_origins_query(glob: bool) -> Select[Any]:
+def _unfinished_origins_query(globs: int) -> Select[Any]:
     return select(_Q.origin).where(
         _IN_QUEUE_UNINDEXED,
         _Q.status.in_([literal(status) for status in ACTIVE_QUEUE_STATUSES]),
-        _origin_matches(glob),
+        _origin_matches(globs),
     )
 
 
@@ -618,7 +618,7 @@ def _scoped(
     statuses: tuple[str, ...],
     locked: bool,
     ordered: bool,
-    origin: Optional[bool],
+    origin: Optional[int],
 ) -> Select[Any]:
     """The (item id, owner) of the scope's items of these statuses (all, for none), locked for a change if `locked`;
     unlocked, only their ids. (`user_id` and `status` follow the session in the row, which SQLite reaches through
@@ -659,7 +659,7 @@ def _scoped_rows(conn: Connection, scope: Scope, statuses: tuple[str, ...], lock
         statuses,
         locked,
         conn.dialect.name != "sqlite",
-        origin.glob,
+        origin.globs,
     )
     return conn.execute(statement, {**scope.parameters(), **origin.parameters}).all()
 
@@ -810,7 +810,7 @@ class SessionQueueQueries(QueryModule):
         """The `pending` item that runs next (highest priority, then oldest), or the `in_progress` one first
         claimed; of the account's items only, with `owner_id`."""
         origin = _origin(origin_prefix, conn.dialect.name)
-        statement = _item_by_status(status, owner_id is not None, origin.glob)
+        statement = _item_by_status(status, owner_id is not None, origin.globs)
         parameters = {"queue_id": queue_id, "owner_id": owner_id, **origin.parameters}
         return _row_of(conn, conn.execute(statement, parameters).scalar())
 
@@ -870,7 +870,7 @@ class SessionQueueQueries(QueryModule):
         """The ids of the queue's items (the account's, with the origin, if given) by creation time; with `limit`, the
         first `limit` of that order."""
         origin = _origin(origin_prefix, conn.dialect.name)
-        statement = _item_ids(descending, owner_id is not None, limit is not None, origin.glob)
+        statement = _item_ids(descending, owner_id is not None, limit is not None, origin.globs)
         parameters = {"queue_id": queue_id, "owner_id": owner_id, "limit": limit, **origin.parameters}
         return list(conn.execute(statement, parameters).scalars().all())
 
@@ -880,13 +880,13 @@ class SessionQueueQueries(QueryModule):
         """Id, status, origin and retry source of the queue's items with the origin, in no order."""
         origin = _origin(origin_prefix, conn.dialect.name)
         parameters = {"queue_id": queue_id, **origin.parameters}
-        return conn.execute(_lineage_query(origin.glob), parameters).all()
+        return conn.execute(_lineage_query(origin.globs), parameters).all()
 
     @read
     def unfinished_origins(self, conn: Connection, queue_id: str, origin_prefix: str) -> list[str]:
         """The origin of each of the queue's items pending, in progress or waiting with the origin, in no order."""
         origin = _origin(origin_prefix, conn.dialect.name)
-        statement = _unfinished_origins_query(origin.glob)
+        statement = _unfinished_origins_query(origin.globs)
         parameters = {"queue_id": queue_id, **origin.parameters}
         return list(conn.execute(statement, parameters).scalars().all())
 
@@ -909,9 +909,9 @@ class SessionQueueQueries(QueryModule):
         them besides."""
         origin, by_owner = _origin(origin_prefix, conn.dialect.name), owner_id is not None
         parameters = {"queue_id": queue_id, "user_id": user_id, "owner_id": owner_id, **origin.parameters}
-        counts = _status_counts(user_id is not None, by_owner, origin.glob)
+        counts = _status_counts(user_id is not None, by_owner, origin.globs)
         rows = conn.execute(counts, parameters).all()
-        current = conn.execute(_current(by_owner, origin.glob), parameters).first()
+        current = conn.execute(_current(by_owner, origin.globs), parameters).first()
         return StatusCounts(
             counts={str(row[0]): int(row[1]) for row in rows},
             own_counts={str(row[0]): int(row[2]) for row in rows if row[2]},

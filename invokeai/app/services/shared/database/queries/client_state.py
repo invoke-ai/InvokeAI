@@ -29,12 +29,12 @@ _DELETE_KEYS = delete(client_state).where(
 
 # Case-insensitive, as SQLite's LIKE always matched these prefixes. Most recently written first.
 @functools.cache
-def _keys_with_prefix(glob: bool) -> Select[Any]:
+def _keys_with_prefix(globs: int) -> Select[Any]:
     return (
         select(client_state.c.key)
         .where(
             client_state.c.user_id == bindparam("user_id"),
-            CaseInsensitiveLike(client_state.c.key, "pattern", glob),
+            CaseInsensitiveLike(client_state.c.key, "pattern", globs),
         )
         .order_by(client_state.c.updated_at.desc())
     )
@@ -54,8 +54,8 @@ class ClientStateQueries(QueryModule):
     def keys_with_prefix(self, conn: Connection, user_id: str, prefix: str) -> list[str]:
         """The account's keys that start with `prefix`, ignoring case; `%` and `_` in it match only themselves."""
         pattern = like_prefix(prefix, conn.dialect.name)
-        parameters = {"user_id": user_id, "pattern": pattern.value}
-        return list(conn.execute(_keys_with_prefix(pattern.glob), parameters).scalars().all())
+        parameters = {"user_id": user_id, **pattern.bind("pattern")}
+        return list(conn.execute(_keys_with_prefix(pattern.globs), parameters).scalars().all())
 
     @write
     def set(self, conn: Connection, user_id: str, key: str, value: str) -> None:

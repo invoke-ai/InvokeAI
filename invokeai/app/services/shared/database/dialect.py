@@ -238,36 +238,52 @@ def _preimages() -> dict[str, tuple[str, ...]]:
 
 @dataclass(frozen=True, slots=True)
 class LikePattern:
-    """What a `CaseInsensitiveLike` is matched with: `value`, the one parameter to bind, and `glob`, which of the two
-    statement shapes it needs (the statement is built with `CaseInsensitiveLike(column, name, pattern.glob)`).
+    """What a `CaseInsensitiveLike` is matched with: `values`, the parameters to bind (`bind`), and `globs`, the
+    statement shape they need: 0 for a LIKE pattern, else the number of GLOB patterns, any one of which matches
+    (the statement is built with `CaseInsensitiveLike(column, name, pattern.globs)`).
 
     On SQLite, a text of ASCII letters (and of characters with no case) is a LIKE pattern of the text in lowercase:
     SQLite's LIKE ignores the case of ASCII letters, and that is all the text needs. It costs what the plain LIKE
     did. One exception: a value that holds the KELVIN SIGN (which `fold_case` folds to `k`) is not found by a text
     with a `k`.
 
-    Any other text is a GLOB pattern with a character class for each letter that has other cases, holding every
+    Any other text is GLOB patterns with a character class for each letter that has other cases, holding every
     character `fold_case` maps to it: `å` becomes a class of `å`, `Å` and the ANGSTROM SIGN, and the `k` of a text
     with other letters one of `k`, `K` and the KELVIN SIGN (GLOB is case sensitive, so the capitals of ASCII letters
-    are in it). It matches exactly the values whose `fold_case` holds the `fold_case` of the text: no value more,
+    are in it). They match exactly the values whose `fold_case` holds the `fold_case` of the text: no value more,
     none fewer, and no normalization of the text is needed. SQLite has no escape character for GLOB, so `*`, `?` and
     `[` are written as classes of their own.
 
-    On a server, `value` is the LIKE pattern of the text as given, which the statement lowers itself. A server's
+    A pattern that contains the text starts with `*`, and SQLite skips ahead to the next character of a pattern only
+    when that is a literal; after a class it tries every position, several times slower. So when the first letter
+    has a class, there is one pattern per member of it, each starting with the member as a literal (`*å...`, `*Å...`).
+    A prefix pattern does not start with `*` and has one.
+
+    On a server, `values` is the one LIKE pattern of the text as given, which the statement lowers itself. A server's
     LOWER() keeps some characters `fold_case` folds (MariaDB keeps `ẞ`) and folds some it keeps (`İ`), so a pattern
     folded in Python could miss the very value it was taken from there. (MySQL 8.4 lowers `ẞ` to `ß`.)
     """
 
-    value: str
-    glob: bool
+    values: tuple[str, ...]
+    globs: int
+
+    def bind(self, name: str) -> dict[str, str]:
+        """The parameters of `CaseInsensitiveLike(column, name, self.globs)`."""
+        return {name if index == 0 else f"{name}_{index}": value for index, value in enumerate(self.values)}
+
+
+def bind_no_pattern(name: str, globs: int) -> dict[str, None]:
+    """The parameters of `CaseInsensitiveLike(column, name, globs)` that match nothing (a NULL pattern)."""
+    return {name if index == 0 else f"{name}_{index}": None for index in range(max(globs, 1))}
 
 
 class CaseInsensitiveLike(FunctionElement[bool]):
-    """`expression` matches the pattern `name`, ignoring case; see `LikePattern`. `glob` is the pattern's, and part
-    of the statement's shape: bind `pattern.value` to `name`.
+    """`expression` matches the pattern `name`, ignoring case; see `LikePattern`. `globs` is the pattern's, and part
+    of the statement's shape: bind `pattern.bind(name)`.
 
-    On SQLite, `expression LIKE pattern ESCAPE '\\'` or, for a GLOB pattern, `expression GLOB pattern`. On a server,
-    `lower(expression) LIKE lower(pattern) ESCAPE '\\'`, with backslash escaping `%` and `_` in the pattern.
+    On SQLite, `expression LIKE pattern ESCAPE '\\'` or, for GLOB patterns, `expression GLOB pattern` for each of
+    them, ORed. On a server, `lower(expression) LIKE lower(pattern) ESCAPE '\\'`, with backslash escaping `%` and `_`
+    in the pattern.
     """
 
     inherit_cache = True
@@ -278,12 +294,15 @@ class CaseInsensitiveLike(FunctionElement[bool]):
     _is_implicitly_boolean = True
     _traverse_internals = [
         *FunctionElement._traverse_internals,
-        ("glob", InternalTraversal.dp_boolean),
+        ("globs", InternalTraversal.dp_plain_obj),
     ]
 
-    def __init__(self, expression: ColumnElement[str], name: str, glob: bool) -> None:
-        super().__init__(expression, bindparam(name))
-        self.glob = glob
+    def __init__(self, expression: ColumnElement[str], name: str, globs: int) -> None:
+        super().__init__(
+            expression,
+            *(bindparam(name if index == 0 else f"{name}_{index}") for index in range(max(globs, 1))),
+        )
+        self.globs = globs
 
 
 class ContainsText(FunctionElement[bool]):
@@ -316,25 +335,36 @@ def _escape_like(text: str) -> str:
     return escaped.replace("%", _LIKE_ESCAPE + "%").replace("_", _LIKE_ESCAPE + "_")
 
 
-def _glob_character(character: str) -> str:
-    """The GLOB pattern of one folded character: a class of every character that folds to it, else the character
-    (`*`, `?` and `[` as a class of their own, the only ones GLOB reads as more than themselves outside a class).
+def _glob_class(character: str) -> list[str]:
+    """The characters that match `character` in a GLOB pattern: it and everything that folds to it."""
+    return [character, *_preimages().get(character, ())]
 
-    No character that folds to another holds `]`, `^` or `-`, which a class reads specially (`test_dialect` checks it).
-    """
-    variants = _preimages().get(character)
-    if variants:
-        return "[" + character + "".join(variants) + "]"
+
+def _glob_literal(character: str) -> str:
+    # `*`, `?` and `[` are the only characters GLOB reads as more than themselves outside a class.
     return f"[{character}]" if character in "*?[" else character
+
+
+def _glob_character(character: str) -> str:
+    members = _glob_class(character)
+    return "[" + "".join(members) + "]" if len(members) > 1 else _glob_literal(character)
 
 
 def _like_pattern(text: str, dialect_name: str, prefix: str, suffix: str, *, glob: bool) -> LikePattern:
     if dialect_name != "sqlite":
-        return LikePattern(prefix + _escape_like(text) + suffix, glob=False)
+        return LikePattern((prefix + _escape_like(text) + suffix,), 0)
     if not glob:
-        return LikePattern(prefix + _escape_like(text.lower()) + suffix, glob=False)
-    classes = "".join(_glob_character(character) for character in fold_case(text))
-    return LikePattern(("*" if prefix else "") + classes + ("*" if suffix else ""), glob=True)
+        return LikePattern((prefix + _escape_like(text.lower()) + suffix,), 0)
+    folded = fold_case(text)
+    if not folded:
+        return LikePattern(("*",), 1)
+    rest = "".join(_glob_character(character) for character in folded[1:])
+    if prefix:
+        # Starts with `*`: the first letter is a literal in each pattern, so that SQLite skips ahead to it.
+        values = tuple("*" + _glob_literal(member) + rest + "*" for member in _glob_class(folded[0]))
+    else:
+        values = (_glob_character(folded[0]) + rest + "*",)
+    return LikePattern(values, len(values))
 
 
 def _needs_glob(dialect_name: str, texts: Iterable[str]) -> bool:
@@ -354,24 +384,30 @@ def like_contains(text: str, dialect_name: str) -> LikePattern:
 
 
 def like_contains_any(texts: Sequence[str], dialect_name: str) -> list[LikePattern]:
-    """The `like_contains` patterns of `texts`, all of one shape (`glob`): the statement that matches them has one,
+    """The `like_contains` patterns of `texts`, all of one shape (`globs`): the statement that matches them has one,
     and a statement for each combination would be many. On SQLite one text with a non-ASCII character makes them
-    all GLOB patterns."""
+    all GLOB patterns, and one with fewer alternatives repeats its last."""
     glob = _needs_glob(dialect_name, texts)
-    return [_like_pattern(text, dialect_name, "%", "%", glob=glob) for text in texts]
+    patterns = [_like_pattern(text, dialect_name, "%", "%", glob=glob) for text in texts]
+    width = max((pattern.globs for pattern in patterns), default=0)
+    return [
+        LikePattern((*pattern.values, *[pattern.values[-1]] * (width - len(pattern.values))), pattern.globs and width)
+        for pattern in patterns
+    ]
 
 
 @compiles(CaseInsensitiveLike, "sqlite")
 def _compile_case_insensitive_like_sqlite(element: CaseInsensitiveLike, compiler: SQLCompiler, **kw: Any) -> str:
-    expression, pattern = (compiler.process(clause, **kw) for clause in element.clauses)
-    if element.glob:
-        return f"{expression} GLOB {pattern}"
-    return f"{expression} LIKE {pattern} ESCAPE {_literal(compiler, _LIKE_ESCAPE)}"
+    expression, *patterns = (compiler.process(clause, **kw) for clause in element.clauses)
+    if element.globs:
+        matches = " OR ".join(f"{expression} GLOB {pattern}" for pattern in patterns)
+        return f"({matches})" if len(patterns) > 1 else matches
+    return f"{expression} LIKE {patterns[0]} ESCAPE {_literal(compiler, _LIKE_ESCAPE)}"
 
 
 @compiles(CaseInsensitiveLike)
 def _compile_case_insensitive_like(element: CaseInsensitiveLike, compiler: SQLCompiler, **kw: Any) -> str:
-    expression, pattern = (compiler.process(clause, **kw) for clause in element.clauses)
+    expression, pattern, *_ = (compiler.process(clause, **kw) for clause in element.clauses)
     return f"lower({expression}) LIKE lower({pattern}) ESCAPE {_literal(compiler, _LIKE_ESCAPE)}"
 
 

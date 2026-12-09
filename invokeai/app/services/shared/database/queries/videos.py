@@ -135,8 +135,8 @@ class _Shape(NamedTuple):
     board: str
     # Whether the listing is limited to what one account may see; else everything, as for an administrator.
     scoped: bool
-    # Whether the search pattern is a GLOB one (`LikePattern.glob`); None without a search.
-    search: Optional[bool]
+    # The number of GLOB patterns of the search pattern (`LikePattern.globs`, 0: LIKE); None without a search.
+    search: Optional[int]
 
 
 def _shape(
@@ -155,7 +155,7 @@ def _shape(
         intermediate=is_intermediate is not None,
         board="any" if board_id is None else "none" if board_id == "none" else "one",
         scoped=user_id is not None and not is_admin,
-        search=pattern.glob if pattern is not None else None,
+        search=pattern.globs if pattern is not None else None,
     )
 
 
@@ -171,7 +171,7 @@ def _parameters(
         "video_origin": video_origin.value if video_origin is not None else None,
         "is_intermediate": is_intermediate,
         "board_id": board_id,
-        "pattern": pattern.value if pattern is not None else None,
+        **(pattern.bind("pattern") if pattern is not None else {}),
         "user_id": user_id,
     }
 

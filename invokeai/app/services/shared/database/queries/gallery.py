@@ -91,8 +91,8 @@ class _Shape(NamedTuple):
     board: str
     # Whether the listing is limited to one account's items; else everything, as for an administrator.
     scoped: bool
-    # Whether the search pattern is a GLOB one (`LikePattern.glob`); None without a search.
-    search: Optional[bool]
+    # The number of GLOB patterns of the search pattern (`LikePattern.globs`, 0: LIKE); None without a search.
+    search: Optional[int]
     created_date: bool
     created_from: bool
     created_to: bool
@@ -128,7 +128,7 @@ class Filters(NamedTuple):
             starred=self.starred is not None,
             board="any" if self.board_id is None else self.board_id if self.board_id in ("none", "all") else "one",
             scoped=self.user_id is not None and not self.is_admin,
-            search=pattern.glob if pattern is not None else None,
+            search=pattern.globs if pattern is not None else None,
             created_date=self.created_date is not None,
             created_from=self.created_from is not None,
             created_to=self.created_to is not None,
@@ -139,7 +139,7 @@ class Filters(NamedTuple):
             "starred": self.starred,
             "board_id": self.board_id,
             "user_id": self.user_id,
-            "pattern": pattern.value if pattern is not None else None,
+            **(pattern.bind("pattern") if pattern is not None else {}),
             "created_date": self.created_date,
             "created_date_before": day_after(self.created_date) if self.created_date is not None else None,
             "created_from": self.created_from,

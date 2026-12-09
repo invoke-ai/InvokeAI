@@ -73,7 +73,7 @@ def test_an_upsert_refuses_a_table_without_a_primary_key() -> None:
 @pytest.mark.parametrize("dialect", [sqlite.dialect(), mysql.dialect()])
 def test_a_case_insensitive_like_is_a_condition_as_it_stands(dialect: object) -> None:
     # Compared with 1, a LIKE keeps SQLite from searching an index with its collation by range.
-    statement = select(client_state.c.key).where(CaseInsensitiveLike(client_state.c.key, "pattern", False))
+    statement = select(client_state.c.key).where(CaseInsensitiveLike(client_state.c.key, "pattern", 0))
 
     sql = str(statement.compile(dialect=dialect))  # type: ignore[arg-type]
 
@@ -129,9 +129,9 @@ def _store(database: Database, names: list[str]) -> None:
 
 
 def _names_like(database: Database, pattern: LikePattern) -> set[str]:
-    statement = select(images.c.image_name).where(CaseInsensitiveLike(images.c.image_name, "pattern", pattern.glob))
+    statement = select(images.c.image_name).where(CaseInsensitiveLike(images.c.image_name, "pattern", pattern.globs))
     with database.begin(write=False) as conn:
-        return set(conn.execute(statement, {"pattern": pattern.value}).scalars())
+        return set(conn.execute(statement, pattern.bind("pattern")).scalars())
 
 
 @pytest.fixture
@@ -199,18 +199,35 @@ def test_a_text_of_ascii_letters_does_not_find_the_kelvin_sign_on_sqlite(stored_
     assert _names_like(stored_names, like_contains("kelvin", "sqlite")) == {"Kelvin"}
 
 
-def test_the_pattern_of_a_text_of_ascii_letters_is_a_like_pattern_on_sqlite() -> None:
-    assert like_prefix("Abc_1", "sqlite") == LikePattern("abc\\_1%", glob=False)
-    assert like_contains("kit", "sqlite") == LikePattern("%kit%", glob=False)
-    assert like_contains("åland", "sqlite").glob is True
-    # A server lowers the text itself, as typed; it never takes a GLOB pattern.
-    assert like_contains("Åland", "mysql") == LikePattern("%Åland%", glob=False)
+def test_only_a_text_with_a_non_ascii_character_is_matched_by_glob_on_sqlite() -> None:
+    # The plain LIKE is what keeps a text of ASCII letters as fast as on main; a server never takes a GLOB pattern.
+    assert like_prefix("Abc_1", "sqlite").globs == like_contains("kit", "sqlite").globs == 0
+    assert like_contains("åland", "sqlite").globs > 0
+    assert like_contains("Åland", "mysql").globs == 0
 
 
 def test_the_patterns_of_a_list_of_texts_are_all_of_one_shape() -> None:
-    assert {pattern.glob for pattern in like_contains_any(["alpha", "åland", "beta"], "sqlite")} == {True}
-    assert {pattern.glob for pattern in like_contains_any(["alpha", "beta"], "sqlite")} == {False}
-    assert {pattern.glob for pattern in like_contains_any(["alpha", "åland"], "mysql")} == {False}
+    mixed = like_contains_any(["alpha", "åland", "beta", "ωmega"], "sqlite")
+
+    assert len({pattern.globs for pattern in mixed}) == 1 and mixed[0].globs > 0
+    assert {pattern.globs for pattern in like_contains_any(["alpha", "beta"], "sqlite")} == {0}
+    assert {pattern.globs for pattern in like_contains_any(["alpha", "åland"], "mysql")} == {0}
+
+
+@pytest.mark.sqlite_only
+def test_a_text_whose_first_letter_has_other_forms_finds_every_stored_form_on_sqlite(database: Database) -> None:
+    # The first letter of a contains pattern is a literal, so a pattern is made per form of it: the KELVIN SIGN
+    # and the OHM SIGN, which only canonically equal `k` and `ω`, must not drop out.
+    kelvin = ["kå", "KÅ", "Kå", "KÅ", "xKåy"]
+    ohm = ["ωå", "ΩÅ", "Ωå", "ΩÅ"]
+    others = ["jå", "ψå", "å"]
+    _store(database, [*kelvin, *ohm, *others])
+
+    assert _names_like(database, like_contains("Kå", "sqlite")) == set(kelvin)
+    assert _names_like(database, like_contains("kÅ", "sqlite")) == set(kelvin)
+    assert _names_like(database, like_contains("Ωå", "sqlite")) == set(ohm)
+    assert _names_like(database, like_prefix("Ωå", "sqlite")) == set(ohm)
+    assert _names_like(database, like_prefix("K", "sqlite")) == set(kelvin[:4])
 
 
 @pytest.mark.sqlite_only

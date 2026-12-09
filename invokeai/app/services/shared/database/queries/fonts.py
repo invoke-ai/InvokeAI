@@ -136,8 +136,8 @@ class UploadedFont(NamedTuple):
 class _Shape(NamedTuple):
     scope: FontScope
     by_hash: bool
-    # Whether the search pattern is a GLOB one (`LikePattern.glob`); None without a search.
-    searched: Optional[bool]
+    # The number of GLOB patterns of the search pattern (`LikePattern.globs`, 0: LIKE); None without a search.
+    searched: Optional[int]
 
 
 def _json_axes(axes: tuple[FontAxis, ...]) -> str:
@@ -288,12 +288,12 @@ class FontQueries(QueryModule):
         how many there are. `scope` keeps only the account's private uploads, or only the shared fonts; `search`
         keeps the fonts whose family, label or file name contains it, ignoring case."""
         pattern = like_contains(search, conn.dialect.name) if search else None
-        shape = _Shape(scope, content_hash is not None, pattern.glob if pattern is not None else None)
+        shape = _Shape(scope, content_hash is not None, pattern.globs if pattern is not None else None)
         parameters: dict[str, Any] = {"user": user_id}
         if content_hash is not None:
             parameters["hash"] = content_hash
         if pattern is not None:
-            parameters["pattern"] = pattern.value
+            parameters.update(pattern.bind("pattern"))
         rows = conn.execute(_listing(shape), {**parameters, "limit": limit, "offset": offset}).all()
         if len(rows) < limit and (rows or offset == 0):
             # The page ends the listing, so it tells how many there are.

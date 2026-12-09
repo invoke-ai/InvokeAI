@@ -26,6 +26,7 @@ from sqlalchemy import (
 
 from invokeai.app.services.shared.database.dialect import (
     CaseInsensitiveLike,
+    bind_no_pattern,
     fold_case,
     like_contains,
     like_contains_any,
@@ -60,9 +61,9 @@ class _Shape(NamedTuple):
     categories: tuple[WorkflowCategory, ...]
     # How many tags a workflow is looked for under, any of them.
     tags: int
-    # Whether the patterns the tags and the text are matched with are GLOB ones (`LikePattern.glob`).
-    tags_glob: bool
-    query_glob: bool
+    # The number of GLOB patterns of the ones the tags and the text are matched with (`LikePattern.globs`).
+    tags_globs: int
+    query_globs: int
     has_been_opened: Optional[bool]
     # Whether a text is looked for in the name, description and tags.
     searching: bool
@@ -107,8 +108,8 @@ def _where(
     shape = _Shape(
         categories=tuple(sorted({WorkflowCategory(category) for category in categories or ()})),
         tags=slots,
-        tags_glob=bool(tag_patterns) and tag_patterns[0].glob,
-        query_glob=query_pattern is not None and query_pattern.glob,
+        tags_globs=tag_patterns[0].globs if tag_patterns else 0,
+        query_globs=query_pattern.globs if query_pattern is not None else 0,
         has_been_opened=_flag(has_been_opened),
         searching=bool(searched),
         scoped=user_id is not None,
@@ -116,9 +117,11 @@ def _where(
     )
     parameters: dict[str, Any] = {}
     for i in range(slots):
-        parameters[f"tag_{i}"] = tag_patterns[i].value if i < len(tags) else None
+        parameters.update(
+            tag_patterns[i].bind(f"tag_{i}") if i < len(tags) else bind_no_pattern(f"tag_{i}", shape.tags_globs)
+        )
     if query_pattern is not None:
-        parameters["query"] = query_pattern.value
+        parameters.update(query_pattern.bind("query"))
     if user_id is not None:
         parameters["user_id"] = user_id
     return shape, parameters
@@ -184,15 +187,15 @@ def _conditions(shape: _Shape) -> list[ColumnElement[bool]]:
     if shape.categories:
         conditions.append(_W.category.in_([literal(category.value) for category in shape.categories]))
     if shape.tags:
-        conditions.append(or_(*(CaseInsensitiveLike(_W.tags, f"tag_{i}", shape.tags_glob) for i in range(shape.tags))))
+        conditions.append(or_(*(CaseInsensitiveLike(_W.tags, f"tag_{i}", shape.tags_globs) for i in range(shape.tags))))
     if shape.has_been_opened is not None:
         conditions.append(_W.opened_at.is_not(None) if shape.has_been_opened else _W.opened_at.is_(None))
     if shape.searching:
         conditions.append(
             or_(
-                CaseInsensitiveLike(_W.name, "query", shape.query_glob),
-                CaseInsensitiveLike(_W.description, "query", shape.query_glob),
-                CaseInsensitiveLike(_W.tags, "query", shape.query_glob),
+                CaseInsensitiveLike(_W.name, "query", shape.query_globs),
+                CaseInsensitiveLike(_W.description, "query", shape.query_globs),
+                CaseInsensitiveLike(_W.tags, "query", shape.query_globs),
             )
         )
     if shape.scoped:
@@ -230,10 +233,10 @@ def _count(shape: _Shape) -> Select[Any]:
 
 
 @functools.lru_cache(maxsize=256)
-def _tag_counts(slots: int, glob: bool, shape: _Shape) -> Select[Unpack[tuple[Any, ...]]]:
+def _tag_counts(slots: int, globs: int, shape: _Shape) -> Select[Unpack[tuple[Any, ...]]]:
     """How many of the workflows `shape` covers have each tag, in one pass."""
     counts: list[ColumnElement[int]] = [
-        func.count(case((CaseInsensitiveLike(_W.tags, f"count_{i}", glob), 1))) for i in range(slots)
+        func.count(case((CaseInsensitiveLike(_W.tags, f"count_{i}", globs), 1))) for i in range(slots)
     ]
     return select(*counts).where(*_conditions(shape))
 
@@ -376,8 +379,11 @@ class WorkflowQueries(QueryModule):
         for chunk in itertools.batched(tags, _TAG_SLOTS):
             slots = _slots(len(chunk))
             like = like_contains_any([tag.strip() for tag in chunk], conn.dialect.name)
-            patterns = {f"count_{i}": like[i].value if i < len(chunk) else None for i in range(slots)}
-            statement = _tag_counts(slots, like[0].glob, shape)
+            globs = like[0].globs
+            patterns: dict[str, Any] = {}
+            for i in range(slots):
+                patterns.update(like[i].bind(f"count_{i}") if i < len(chunk) else bind_no_pattern(f"count_{i}", globs))
+            statement = _tag_counts(slots, globs, shape)
             row: Sequence[Any] = conn.execute(statement, {**parameters, **patterns}).one()
             counts.extend(row[: len(chunk)])
         return counts
