@@ -5,6 +5,7 @@ import { isEditableHotkeyTarget } from '@workbench/hotkeys/keys';
 import {
   attachRecallParametersRuntime,
   attachVideoRecallRuntime,
+  registerInvokeTarget,
 } from '@workbench/image-actions/recallParametersBridge';
 import { useWorkbenchInternalStore } from '@workbench/WorkbenchContext';
 import { useWorkbenchWidgetRegistry } from '@workbench/WorkbenchWidgetRegistryContext';
@@ -12,7 +13,8 @@ import { useTranslation } from 'react-i18next';
 
 /**
  * App-owned composition: external `POST /api/v1/recall` updates land in the active project's Generate panel, and `POST
- * /api/v1/recall/video` updates in its Video panel; each brings its panel to the front.
+ * /api/v1/recall/video` updates in its Video panel; each brings its panel to the front. The tab also offers itself as
+ * the one a requested generation (an MCP `generate_*` call) is queued from.
  */
 export const RecallParametersRuntime = () => {
   const store = useWorkbenchInternalStore();
@@ -42,7 +44,10 @@ export const RecallParametersRuntime = () => {
       t,
     });
 
+    const unregister = registerInvokeTarget({ hasFocus: () => document.hasFocus(), hub: socketHub, target: window });
+
     return () => {
+      unregister();
       recall.dispose();
       videoRecall.dispose();
     };

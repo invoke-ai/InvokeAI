@@ -6413,6 +6413,7 @@
           "success_other": "Moved {{count}} items to {{board}}."
         },
         "recall": {
+          "invokeProjectChanged": "Another project was opened before the requested generation was queued, so nothing was queued.",
           "appliedFields": "Applied {{fields, list}}.",
           "cannotRecallImage": "Cannot recall image data",
           "cannotRecallVideo": "Cannot recall video data",

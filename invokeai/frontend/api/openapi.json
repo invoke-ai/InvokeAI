@@ -113538,9 +113538,22 @@
             "description": "The recall parameters that were updated",
             "title": "Parameters",
             "type": "object"
+          },
+          "invoke_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When set, the receiving client queues a generation after applying the parameters and uses this id as the queue item's local id, then reports `invoke_queued` or `invoke_failed`. Sent to one of the owner's sockets only.",
+            "title": "Invoke Id"
           }
         },
-        "required": ["timestamp", "queue_id", "user_id", "parameters"],
+        "required": ["timestamp", "queue_id", "user_id", "parameters", "invoke_id"],
         "title": "RecallParametersUpdatedEvent",
         "type": "object"
       },
@@ -131109,6 +131122,19 @@
             "description": "For `image`: add the image after the panel's own instead of replacing them -- to the reference images of a model that takes references, otherwise to the free frame slot",
             "title": "Append",
             "type": "boolean"
+          },
+          "invoke_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "When set, the receiving client queues a generation after applying the parameters and uses this id as the queue item's local id, then reports `invoke_queued` or `invoke_failed`. Sent to one of the owner's sockets only.",
+            "title": "Invoke Id"
           }
         },
         "required": [
@@ -131122,7 +131148,8 @@
           "video",
           "conditioning_role",
           "image",
-          "append"
+          "append",
+          "invoke_id"
         ],
         "title": "VideoRecallRequestedEvent",
         "type": "object"

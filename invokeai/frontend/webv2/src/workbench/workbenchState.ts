@@ -444,6 +444,8 @@ type WorkbenchReducerAction =
       models?: readonly ModelConfig[];
       /** The project the submission was prepared from; a switch in between never redirects it. */
       projectId: string;
+      /** The local queue item id to create; generated when absent. */
+      queueItemId?: string;
       workflowId?: string;
       upscaleSourceMetadata?: UpscaleSourceMetadata;
     } & Partial<ExpandedPositivePrompts>)
@@ -3991,10 +3993,10 @@ const enqueueCompiledSnapshot = (
   backendSupportsCancellation: boolean,
   canvasSnapshot?: CanvasStateContractV3,
   prepend = false,
-  keepInvocationRoute = false
+  keepInvocationRoute = false,
+  queueItemId = createId('queue-item')
 ): Project => {
   const submittedAt = now();
-  const queueItemId = createId('queue-item');
   const { generate, graph } = compiled;
   const widgetStates = Object.fromEntries(
     Object.entries(applyQueueGenerateSnapshotToWidgetStates(compiled.widgetStates, generate)).map(
@@ -4279,7 +4281,8 @@ const submitInvocationSnapshot = (
   workflowGenerators?: WorkflowGeneratorResolutions,
   workflowDocument?: ProjectGraphState,
   prepend = false,
-  upscaleSourceMetadata?: UpscaleSourceMetadata
+  upscaleSourceMetadata?: UpscaleSourceMetadata,
+  queueItemId?: string
 ): Project => {
   if (!isInvocationRouteValid(route)) {
     return project;
@@ -4308,7 +4311,9 @@ const submitInvocationSnapshot = (
     { ...compiledSnapshot, ...expansion },
     backendSupportsCancellation,
     undefined,
-    prepend
+    prepend,
+    false,
+    queueItemId
   );
 };
 
@@ -5528,7 +5533,8 @@ const reduceWorkbenchAction = (
             action.workflowGenerators,
             workflow?.document,
             action.prepend === true,
-            action.upscaleSourceMetadata
+            action.upscaleSourceMetadata,
+            action.queueItemId
           )
         ),
         action.projectId

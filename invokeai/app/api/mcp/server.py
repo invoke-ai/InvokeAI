@@ -1,0 +1,263 @@
+"""The MCP endpoint: registers the functions in `tools` with an MCP server and serves it over streamable HTTP."""
+
+import json
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any, Literal, Optional
+
+import anyio
+from fastapi import HTTPException
+from mcp.server.fastmcp import Context, FastMCP, Image
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from pydantic import ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import Headers
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.types import Receive, Scope, Send
+
+from invokeai.app.api.auth_dependencies import get_current_user_or_default, security
+from invokeai.app.api.mcp import tools
+from invokeai.app.api.routers.recall_parameters import (
+    ControlNetRecallParameter,
+    IPAdapterRecallParameter,
+    LoRARecallParameter,
+    RecallParameter,
+    ReferenceImageRecallParameter,
+)
+from invokeai.app.api.routers.video_recall import VideoRecallParameter
+from invokeai.app.services.auth.token_service import TokenData
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
+
+# Where the endpoint leaves the authenticated user for the tools; the SDK hands tools the request that carried them.
+USER_SCOPE_KEY = "invokeai.mcp_user"
+
+
+# The image recall models nested in the REST request accept unknown keys; an assistant's misnamed key must fail here
+# rather than be dropped. (The video models already forbid them.)
+class LoRAParameter(LoRARecallParameter):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ControlLayerParameter(ControlNetRecallParameter):
+    model_config = ConfigDict(extra="forbid")
+
+
+class IPAdapterParameter(IPAdapterRecallParameter):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ReferenceImageParameter(ReferenceImageRecallParameter):
+    model_config = ConfigDict(extra="forbid")
+
+
+def _described(field: str) -> Any:
+    return Field(None, description=RecallParameter.model_fields[field].description)
+
+
+class ImageParameters(RecallParameter):
+    __doc__ = RecallParameter.__doc__
+
+    loras: Optional[list[LoRAParameter]] = _described("loras")
+    control_layers: Optional[list[ControlLayerParameter]] = _described("control_layers")
+    ip_adapters: Optional[list[IPAdapterParameter]] = _described("ip_adapters")
+    reference_images: Optional[list[ReferenceImageParameter]] = _described("reference_images")
+
+
+INSTRUCTIONS = """\
+InvokeAI generates images and videos with locally installed models.
+- Read the invokeai://models resource or call list_models to see what is installed; a model's default_settings hold \
+the steps, CFG and size its installer recommends.
+- generate_image / generate_video apply parameters to the user's most recently focused InvokeAI editor tab and \
+queue a generation from it, always to the gallery (never the canvas), so the result is a gallery image or video. They \
+need an open editor tab; run_workflow queues a saved workflow without one.
+- They generate with whatever the tab could apply and return requested (what you asked for), effective (the \
+settings the first queued item runs with, read from its graph: the expanded prompt, the real seed; seeds lists each \
+item's seed when a batch differs only by seed; computed_at_run_time names settings a node computes as it runs) \
+and adjusted (what was dropped or changed, such as a snapped size or frame count, or a LoRA that does not fit). \
+Compare them and tell the user what differs. They refuse, generating nothing, only when the main model or a \
+requested image or video cannot be used. denoise_strength and control_layers are canvas-only and \
+always refused.
+- Settings go inside parameters, never at the top level: generate_image({"parameters": {"model": "<name or key>", \
+"positive_prompt": "a red fox", "steps": 25, "seed": 1234}}). Every tool refuses arguments it does not take.
+- Every queueing tool returns queue item ids: pass one to wait_for_result, then show results with get_image. A \
+generate_* call that returns status "unconfirmed" may still be queued: call wait_for_result with its invoke_id before \
+generating again.
+- To refine, read an image's parameters with get_image_parameters and generate again with the changes."""
+
+
+def _user(ctx: Context) -> TokenData:
+    request = ctx.request_context.request
+    assert request is not None, "MCP tools are served over HTTP only"
+    return request.scope[USER_SCOPE_KEY]
+
+
+def create_mcp_server(targets: tools.InvokeTargets) -> FastMCP:
+    """The MCP server; `targets` finds the editor tab a generate_* request is sent to."""
+    # FastMCP's constructor calls logging.basicConfig, which would add a handler to the root logger and lower its
+    # level, so every library's INFO messages would print. Keep the root logger as InvokeAI configured it.
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    try:
+        mcp = FastMCP("InvokeAI", instructions=INSTRUCTIONS)
+    finally:
+        root.handlers[:] = handlers
+        root.setLevel(level)
+
+    @mcp.tool()
+    async def list_models(
+        model_type: Optional[ModelType] = None, base: Optional[BaseModelType] = None
+    ) -> list[dict[str, Any]]:
+        """List installed models (name, key, base, type, format, description, default settings, trigger phrases).
+
+        Filter by model_type (e.g. "main", "lora", "vae") and/or base architecture (e.g. "sdxl", "flux")."""
+        return await anyio.to_thread.run_sync(tools.list_models, model_type, base)
+
+    @mcp.tool()
+    async def get_image_parameters(image_name: str, ctx: Context) -> dict[str, Any]:
+        """The generation parameters recorded in a gallery image's metadata."""
+        return await anyio.to_thread.run_sync(tools.get_image_parameters, _user(ctx), image_name)
+
+    @mcp.tool()
+    async def set_image_parameters(parameters: ImageParameters, ctx: Context, strict: bool = False) -> dict[str, Any]:
+        """Apply parameters to the Generate panel of the user's open InvokeAI tabs, without generating.
+
+        Models are given by name. With strict, parameters not given are reset. Unknown models are reported under
+        `unresolved` and left unchanged."""
+        return await anyio.to_thread.run_sync(tools.set_image_parameters, _user(ctx), parameters, strict)
+
+    @mcp.tool()
+    async def set_video_parameters(
+        parameters: VideoRecallParameter,
+        ctx: Context,
+        mode: Literal["recall", "remix"] = "recall",
+        strict: bool = False,
+    ) -> dict[str, Any]:
+        """Apply parameters to the Video panel of the user's open InvokeAI tabs, without generating.
+
+        `remix` applies everything except the seed. With strict, LoRAs and media not given are cleared."""
+        return await anyio.to_thread.run_sync(tools.set_video_parameters, _user(ctx), parameters, mode, strict)
+
+    @mcp.tool()
+    async def generate_image(
+        ctx: Context, parameters: Optional[ImageParameters] = None, strict: bool = False
+    ) -> dict[str, Any]:
+        """Apply parameters (as set_image_parameters) and queue an image generation from the user's InvokeAI tab.
+
+        Uses the most recently focused editor tab. Omit parameters to generate again with the panel's current
+        settings. Generates with what the tab could apply and returns invoke_id, the queued item_ids (pass one to
+        wait_for_result), requested, effective (the settings the queued graph runs with) and adjusted (what was dropped
+        or changed). Refuses
+        only when the model or a requested image cannot be used, or for the canvas-only denoise_strength and
+        control_layers. Returns status "unconfirmed" when the tab has not reported in time: it may still queue, so call
+        wait_for_result(invoke_id=...) before generating again. Fails when no editor tab is open."""
+        return await tools.generate_image(_user(ctx), targets, parameters or ImageParameters(), strict)
+
+    @mcp.tool()
+    async def generate_video(
+        ctx: Context,
+        parameters: Optional[VideoRecallParameter] = None,
+        mode: Literal["recall", "remix"] = "recall",
+        strict: bool = False,
+    ) -> dict[str, Any]:
+        """Apply parameters (as set_video_parameters) and queue a video generation from the user's InvokeAI tab.
+
+        Uses the most recently focused editor tab. Refuses only when the model or a requested image or video cannot be
+        used. Returns like generate_image."""
+        return await tools.generate_video(_user(ctx), targets, parameters or VideoRecallParameter(), mode, strict)
+
+    @mcp.tool()
+    async def run_workflow(
+        workflow_id: str, ctx: Context, field_overrides: Optional[dict[str, Any]] = None
+    ) -> dict[str, Any]:
+        """Queue a saved workflow without a browser tab. Returns the queued item_ids.
+
+        field_overrides maps "<node_id>.<field_name>" to a value (an image is {"image_name": "..."}). Workflows
+        with batch or generator nodes need the workflow editor."""
+        return await tools.run_workflow(_user(ctx), workflow_id, field_overrides or {})
+
+    @mcp.tool()
+    async def wait_for_result(
+        ctx: Context, item_id: Optional[int] = None, invoke_id: Optional[str] = None, timeout_s: float = 60
+    ) -> dict[str, Any]:
+        """Wait (up to timeout_s, at most 60) for a queue item to finish. Pass item_id, or the invoke_id a generate_*
+        call returned (it first waits for the editor tab to queue that request, then lists the items it queued).
+
+        Returns its status (pending, in_progress, waiting, completed, failed, canceled, or deleted; not_queued for an
+        invoke_id your queue holds no item for yet, or whose items were cleared; a tab that lost its connection may
+        still queue it after reconnecting, so check again before generating again), the error of a failed item, and
+        the image and video names a completed one produced. Call again while it is still running."""
+        return await tools.wait_for_result(_user(ctx), item_id, timeout_s, invoke_id)
+
+    @mcp.tool()
+    async def get_image(image_name: str, ctx: Context, max_size: int = 1024) -> Image:
+        """Show a gallery image, scaled to fit max_size pixels (64 to 2048)."""
+        data = await anyio.to_thread.run_sync(tools.get_image_preview, _user(ctx), image_name, max_size)
+        return Image(data=data, format="jpeg")
+
+    @mcp.resource("invokeai://models", mime_type="application/json")
+    async def models_resource() -> str:
+        """Every installed model, with its recommended default settings."""
+        return json.dumps(await anyio.to_thread.run_sync(tools.list_models), default=str)
+
+    @mcp.resource("invokeai://models/{key}", mime_type="application/json")
+    async def model_resource(key: str) -> str:
+        """One installed model's full record: default settings, trigger phrases, source, format."""
+        return json.dumps(await anyio.to_thread.run_sync(tools.get_model, key), default=str)
+
+    _forbid_unknown_arguments(mcp)
+    return mcp
+
+
+def _forbid_unknown_arguments(mcp: FastMCP) -> None:
+    """Make every tool refuse arguments it does not take, and say so in its schema. FastMCP's argument models ignore
+    them, so a flattened call (`{"positive_prompt": ...}` for `{"parameters": {...}}`) would run with none of them."""
+    # FastMCP offers no public hook for this; its tool manager holds the registered tools.
+    for tool in mcp._tool_manager.list_tools():
+        model = tool.fn_metadata.arg_model
+        tool.fn_metadata.arg_model = type(model.__name__, (model,), {"model_config": ConfigDict(extra="forbid")})
+        tool.parameters = tool.fn_metadata.arg_model.model_json_schema(by_alias=True)
+
+
+class McpEndpoint:
+    """ASGI endpoint at `/mcp`. Authenticates each request as the REST API does, then hands it to the MCP server."""
+
+    def __init__(self, server: FastMCP) -> None:
+        self._server = server
+        self._manager: StreamableHTTPSessionManager | None = None
+
+    @asynccontextmanager
+    async def run(self) -> AsyncIterator[None]:
+        """Serve requests for the duration of the app's lifespan. A session manager runs once, so each run makes one."""
+        # Stateless: no session survives a request, so a session can never be reused by another credential.
+        manager = StreamableHTTPSessionManager(app=self._server._mcp_server, json_response=True, stateless=True)
+        async with manager.run():
+            self._manager = manager
+            try:
+                yield
+            finally:
+                self._manager = None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            return
+        # MCP clients are not browsers. Refusing every browser request shuts out cross-site and DNS-rebinding
+        # pages, which could otherwise drive an unauthenticated single-user server.
+        if "origin" in Headers(scope=scope):
+            await JSONResponse({"detail": "Browser requests are not accepted"}, status_code=403)(scope, receive, send)
+            return
+        try:
+            credentials = await security(Request(scope))
+            user = await run_in_threadpool(get_current_user_or_default, credentials)
+        except HTTPException as e:
+            response = JSONResponse(
+                {"detail": e.detail}, status_code=e.status_code, headers={"WWW-Authenticate": "Bearer"}
+            )
+            await response(scope, receive, send)
+            return
+        if self._manager is None:
+            await JSONResponse({"detail": "The MCP server is not running"}, status_code=503)(scope, receive, send)
+            return
+        scope[USER_SCOPE_KEY] = user
+        await self._manager.handle_request(scope, receive, send)

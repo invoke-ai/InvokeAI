@@ -159,6 +159,28 @@ const pruneUnusablePartialMedia = ({
   }
 };
 
+const mediaNamesOf = (names: VideoRecallMediaNames): string[] =>
+  [
+    names.firstFrameName,
+    names.lastFrameName,
+    names.sourceVideoName,
+    names.conditioningClip?.name,
+    ...names.references.map((reference) => reference.name),
+  ].filter((name): name is string => Boolean(name));
+
+const heldMediaNames = (values: VideoWidgetValues): Set<string> =>
+  new Set(
+    [
+      values.firstFrameImage?.image_name,
+      values.lastFrameImage?.image_name,
+      values.sourceVideo?.video_name,
+      values.conditioningClip?.clip.video_name,
+      ...values.references.map((reference) =>
+        reference.kind === 'image' ? reference.image.image_name : reference.clip.video_name
+      ),
+    ].filter((name): name is string => Boolean(name))
+  );
+
 interface VideoRecallNotice {
   message: string;
   title: string;
@@ -290,6 +312,7 @@ export const applyVideoRecallMetadata = async ({
   kind,
   metadata,
   models,
+  onDroppedMedia,
   owner,
   partial = false,
   projectId,
@@ -298,6 +321,8 @@ export const applyVideoRecallMetadata = async ({
 }: {
   commands: Pick<WorkbenchCommands, 'notifications' | 'widgets'>;
   emptyNotice: VideoRecallNotice;
+  /** Called before the panel changes with the requested media names the recall leaves out (pruned, missing, unusable). */
+  onDroppedMedia?: (names: string[]) => void;
   getVideoValues: () => Record<string, unknown>;
   kind: VideoRecallKind;
   metadata: unknown;
@@ -321,10 +346,11 @@ export const applyVideoRecallMetadata = async ({
         requireGenerationMode,
       });
 
+      const requestedMedia = result ? mediaNamesOf(result.mediaNames) : [];
       if (result && partial) {
         pruneUnusablePartialMedia(result);
       }
-      return { currentValues, result };
+      return { currentValues, requestedMedia, result };
     };
     // A first build only decides what to read, so a recall that ends early or drops a medium never reads it.
     const planned = build(getVideoValues()).result;
@@ -335,7 +361,7 @@ export const applyVideoRecallMetadata = async ({
     assertAccountScopeCurrent(owner);
     // Snapshot the panel after every read: an edit made while media loaded must survive. A medium only this build names
     // was not read and is left out like a deleted one.
-    const { currentValues, result } = build(getVideoValues());
+    const { currentValues, requestedMedia, result } = build(getVideoValues());
 
     if (!result) {
       commands.notifications.add({ kind: 'info', ...emptyNotice });
@@ -551,6 +577,14 @@ export const applyVideoRecallMetadata = async ({
     }
 
     ({ fields: result.fields, values: result.values } = settleMediaSizedRecall(result));
+
+    if (onDroppedMedia) {
+      const held = heldMediaNames(result.values);
+      const dropped = requestedMedia.filter((name) => !held.has(name));
+      if (dropped.length > 0) {
+        onDroppedMedia(dropped);
+      }
+    }
 
     if (result.fields.length === 0) {
       commands.notifications.add({ kind: 'info', ...emptyNotice });

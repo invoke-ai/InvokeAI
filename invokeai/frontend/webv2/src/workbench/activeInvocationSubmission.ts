@@ -11,7 +11,7 @@ import {
 import type { InvocationSourceId, ResultDestination } from './invocationContracts';
 import type { SubmitResolvedInvocationDeps } from './invocationSubmit';
 import type { PrepareCanvasInvocationArgs } from './widgets/canvas/invoke/prepareCanvasInvocation';
-import type { WorkbenchCommands, WorkbenchQueries } from './workbenchStore';
+import type { WorkbenchQueries } from './workbenchStore';
 
 import { createDeferredResource } from './deferredResource';
 import { isInvocationRouteValid, resolveInvocationRoute } from './invocation';
@@ -19,14 +19,16 @@ import { beginInvocationPreparation, endInvocationPreparation } from './invocati
 import { submitResolvedInvocation } from './invocationSubmit';
 
 export interface ActiveInvocationSubmissionArgs {
-  commands: WorkbenchCommands;
+  commands: SubmitResolvedInvocationDeps['commands'];
   destinationOverride?: ResultDestination;
   formatCanvasInvocationFailure: PrepareCanvasInvocationArgs['formatCanvasInvocationFailure'];
   formatUpscaleMetadataFailure: SubmitResolvedInvocationDeps['formatUpscaleMetadataFailure'];
   getModels: () => readonly ModelConfig[] | undefined;
   /** Invoke Front: the backend runs this batch ahead of the user's other pending work. */
   prepend?: boolean;
-  queries: WorkbenchQueries;
+  queries: Pick<WorkbenchQueries, 'getSnapshot'>;
+  /** Submit under this local queue item id (see `SubmitResolvedInvocationDeps.queueItemId`). */
+  queueItemId?: string;
   /**
    * Runs this source's route, its source fixed, as a graph preview of that source does, rather than the active route.
    * Video uses Gallery; other sources keep the active route's destination.
@@ -34,7 +36,11 @@ export interface ActiveInvocationSubmissionArgs {
   sourceId?: InvocationSourceId;
   /** Hears that the submission has started: it is valid and holds the project's preparation lease. */
   onStarted?: () => void;
+  /** Hears why nothing was submitted: the route cannot run, the backend is offline, or another submission is preparing. */
+  onSkipped?: (reason: InvocationSkipReason) => void;
 }
+
+export type InvocationSkipReason = 'busy' | 'disconnected' | 'invalid';
 
 export interface ActiveInvocationSubmissionRuntime {
   assertCurrent: (owner: AccountScope) => void;
@@ -79,8 +85,10 @@ export const submitActiveInvocation = async (
     getModels,
     prepend,
     queries,
+    queueItemId,
     sourceId,
     onStarted,
+    onSkipped,
   }: ActiveInvocationSubmissionArgs,
   activeRuntime: ActiveInvocationSubmissionRuntime = runtime
 ): Promise<void> => {
@@ -97,7 +105,12 @@ export const submitActiveInvocation = async (
   const models = getModels();
   const route = resolveInvocationRoute(snapshot.activeProject, sourceId ? 'dialog' : 'global', invocation, models);
 
-  if (!isInvocationRouteValid(route) || snapshot.backendConnection.status !== 'connected') {
+  if (!isInvocationRouteValid(route)) {
+    onSkipped?.('invalid');
+    return;
+  }
+  if (snapshot.backendConnection.status !== 'connected') {
+    onSkipped?.('disconnected');
     return;
   }
 
@@ -106,6 +119,7 @@ export const submitActiveInvocation = async (
   const preparationLease = beginInvocationPreparation(snapshot.activeProject.id);
 
   if (!preparationLease) {
+    onSkipped?.('busy');
     return;
   }
 
@@ -126,6 +140,7 @@ export const submitActiveInvocation = async (
       prepareCanvasInvocation,
       ...(prepend ? { prepend } : {}),
       project: snapshot.activeProject,
+      ...(queueItemId ? { queueItemId } : {}),
       route,
       scopedDefaults: snapshot.scopedDefaults,
     });

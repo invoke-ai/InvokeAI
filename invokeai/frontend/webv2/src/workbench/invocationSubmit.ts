@@ -82,6 +82,8 @@ export interface SubmitResolvedInvocationDeps {
   workflowId?: string;
   owner: AccountScope;
   prepend?: boolean;
+  /** The local queue item id to submit under, for a caller that finds the item by origin; generated otherwise. */
+  queueItemId?: string;
   commands: Pick<WorkbenchCommands, 'generation' | 'notifications'>;
   prepareCanvasInvocation: (args: PrepareCanvasInvocationArgs) => Promise<void> | void;
   formatCanvasInvocationFailure: PrepareCanvasInvocationArgs['formatCanvasInvocationFailure'];
@@ -186,6 +188,7 @@ export const submitResolvedInvocation = async ({
   prepareCanvasInvocation,
   prepend,
   project,
+  queueItemId,
   route,
   scopedDefaults,
   workflowId,
@@ -257,6 +260,7 @@ export const submitResolvedInvocation = async ({
         prepareCanvasInvocation,
         prepend,
         project,
+        queueItemId,
         route,
         scopedDefaults,
         workflowId,
@@ -281,6 +285,7 @@ export const submitResolvedInvocation = async ({
       prepareCanvasInvocation,
       prepend,
       project,
+      queueItemId,
       route,
       scopedDefaults,
       workflowId,
@@ -303,6 +308,7 @@ const dispatchResolvedInvocation = async (
     prepareCanvasInvocation,
     prepend,
     project,
+    queueItemId,
     route,
     scopedDefaults,
   }: SubmitResolvedInvocationDeps,
@@ -366,6 +372,7 @@ const dispatchResolvedInvocation = async (
     ...expansion,
     ...(prepend ? { prepend } : {}),
     projectId: project.id,
+    ...(queueItemId ? { queueItemId } : {}),
     route,
     ...(upscaleSourceMetadata ? { upscaleSourceMetadata } : {}),
     ...(workflowGenerators ? { workflowGenerators } : {}),

@@ -336,6 +336,20 @@ const getReferences = (recorded: unknown[]): VideoRecallReferenceName[] =>
     return [];
   });
 
+/** The video model a recall names: undefined when it names none, null when this tab has no usable model by that name. */
+export const findRecalledVideoModel = (
+  metadata: unknown,
+  models: readonly ModelConfig[]
+): MainModelConfig | null | undefined => {
+  const named = isRecord(metadata) ? metadata.model : undefined;
+  if (named === undefined || named === null) {
+    return undefined;
+  }
+  const ref = parseVideoRecallRecord(metadata)?.model ?? null;
+  const installed = ref ? resolveVideoModel(ref, models) : null;
+  return installed && isSupportedVideoModel(installed) ? (installed as MainModelConfig) : null;
+};
+
 export const parseVideoRecallRecord = (metadata: unknown): VideoRecallRecord | null => {
   if (!isRecord(metadata)) {
     return null;

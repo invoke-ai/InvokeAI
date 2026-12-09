@@ -235,6 +235,12 @@ def like_prefix(prefix: str) -> str:
     return _escape_like(prefix) + "%"
 
 
+def like_suffix(suffix: str) -> str:
+    """The `CaseInsensitiveLike` pattern of the values that end with `suffix`; `%`, `_` and `\\` in it match only
+    themselves."""
+    return "%" + _escape_like(suffix)
+
+
 def like_contains(text: str) -> str:
     """The `CaseInsensitiveLike` pattern of the values that contain `text`; `%`, `_` and `\\` in it match only
     themselves."""

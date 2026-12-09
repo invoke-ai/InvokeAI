@@ -365,11 +365,16 @@ describe('active invocation submission for a graph preview’s source', () => {
     });
 
   /** The real submission with the real route, Canvas preparation recorded rather than run. */
-  const submitPreview = async (project: TestProject, sourceId: 'canvas' | 'generate') => {
+  const submitPreview = async (
+    project: TestProject,
+    sourceId: 'canvas' | 'generate',
+    connection: 'connected' | 'disconnected' = 'connected'
+  ) => {
     const store = createWorkbenchStore();
     const submitResolved = vi.spyOn(store.commands.generation, 'submitResolved');
     const prepareCanvasInvocation = vi.fn(() => Promise.resolve());
     const onStarted = vi.fn();
+    const onSkipped = vi.fn();
     const runtime: ActiveInvocationSubmissionRuntime = {
       assertCurrent: () => undefined,
       // The current account, which the submission checks before it dispatches.
@@ -386,11 +391,12 @@ describe('active invocation submission for a graph preview’s source', () => {
         formatCanvasInvocationFailure,
         formatUpscaleMetadataFailure: (name: string) => name,
         getModels: () => undefined,
+        onSkipped,
         onStarted,
         queries: {
           getSnapshot: () => ({
             activeProject: project,
-            backendConnection: { status: 'connected' },
+            backendConnection: { status: connection },
             scopedDefaults: {},
           }),
         } as unknown as WorkbenchQueries,
@@ -401,6 +407,7 @@ describe('active invocation submission for a graph preview’s source', () => {
 
     return {
       prepared: prepareCanvasInvocation.mock.calls as unknown as [{ projectId: string }][],
+      skipped: onSkipped.mock.calls.map(([reason]) => reason as string),
       started: onStarted.mock.calls.length,
       submitted: submitResolved.mock.calls.length,
     };
@@ -491,7 +498,12 @@ describe('active invocation submission for a graph preview’s source', () => {
     const lease = beginInvocationPreparation(project.id);
 
     try {
-      expect(await submitPreview(project, 'generate')).toEqual({ prepared: [], started: 0, submitted: 0 });
+      expect(await submitPreview(project, 'generate')).toEqual({
+        prepared: [],
+        skipped: ['busy'],
+        started: 0,
+        submitted: 0,
+      });
     } finally {
       endInvocationPreparation(lease!);
     }
@@ -500,6 +512,20 @@ describe('active invocation submission for a graph preview’s source', () => {
   });
 
   it('starts nothing for a route that cannot run (a source the layout does not hold)', async () => {
-    expect(await submitPreview(animaProject(), 'canvas')).toEqual({ prepared: [], started: 0, submitted: 0 });
+    expect(await submitPreview(animaProject(), 'canvas')).toEqual({
+      prepared: [],
+      skipped: ['invalid'],
+      started: 0,
+      submitted: 0,
+    });
+  });
+
+  it('starts nothing while the backend is offline, and says why', async () => {
+    expect(await submitPreview(animaProject(), 'generate', 'disconnected')).toEqual({
+      prepared: [],
+      skipped: ['disconnected'],
+      started: 0,
+      submitted: 0,
+    });
   });
 });
