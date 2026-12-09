@@ -1,6 +1,6 @@
 ---
 title: FAQ
-lastUpdated: 2026-10-20
+lastUpdated: 2026-12-08
 ---
 
 import { LinkCard } from '@astrojs/starlight/components';
@@ -87,7 +87,7 @@ Check the [configuration docs] for more detail about the settings and how to spe
 
 The models are large, VRAM is expensive, and you may find yourself faced with Out of Memory errors when generating images. Follow our [Low VRAM mode guide] to configure Invoke to prevent these.
 
-If generations keep failing with GPU errors after an out-of-memory error, clear the model cache: open **Cache** in the **Queue** panel header and click **Clear** in the **Models** row. On a server shared by several people, only administrators see **Cache**. If Invoke then reports that the GPU memory was not released, restart Invoke.
+If generations keep failing with GPU errors after an out-of-memory error, free the model cache: open **Server caches**, the memory button in the **Queue** panel header, and click **Unload idle**. Models in use stay loaded; to unload every model, use **Empty model cache** in the Model Manager's library menu. On a server shared by several people, only administrators can unload models. If Invoke then reports that the GPU kept its memory, restart Invoke.
 
 ## Memory Leak (Linux)
 
