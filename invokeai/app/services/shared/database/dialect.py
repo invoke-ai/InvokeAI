@@ -379,8 +379,7 @@ _SQLITE_MAX_PATTERN_BYTES = 50_000
 
 
 def _within_sqlite_limit(value: str) -> Optional[str]:
-    """`value`, or NULL (which matches nothing) when SQLite would refuse it. A text whose pattern is over the limit
-    finds nothing on SQLite, though a value may hold it (the pattern is larger than its text); it replaced an error."""
+    """`value`, or NULL (which matches nothing) when SQLite would refuse it (see `LikePattern`)."""
     too_long = len(value) > _SQLITE_MAX_PATTERN_BYTES or (
         len(value) > _SQLITE_MAX_PATTERN_BYTES // 10 and len(value.encode()) > _SQLITE_MAX_PATTERN_BYTES
     )

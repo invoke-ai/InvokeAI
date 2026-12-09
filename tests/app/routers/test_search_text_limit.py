@@ -1,7 +1,6 @@
-"""A search text is bounded: SQLite refuses a LIKE/GLOB pattern of more than 50,000 bytes, so an unbounded text of
-letters beyond ASCII would be a 500 instead of a refusal. The limit holds for every route that takes a search text, or a
-prefix of a key or an origin, of every method (the routes are read from the API's OpenAPI document). Tags are not bounded (they are not when written, and the library
-asks for the counts of all of them in one request); the query layer answers for a tag too long for a pattern."""
+"""A search text is bounded (`MAX_SEARCH_TEXT_LENGTH`, with the reason in `LikePattern`), so a too long one is a 422 and
+not a 500. The bound holds for every route that takes a search text, or a prefix of a key or an origin, of every method
+(the routes are read from the API's OpenAPI document). Workflow tags are not bounded: the query layer answers for them."""
 
 from fastapi import status
 from fastapi.testclient import TestClient
@@ -10,9 +9,9 @@ from invokeai.app.api.routers._limits import MAX_SEARCH_TEXT_LENGTH
 from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin
 from invokeai.app.services.invoker import Invoker
 
-# The widest class of `fold_case` is 10 bytes for a letter, and the first letter is written once per member.
-WORST_TEXT = "é" + "k" * (MAX_SEARCH_TEXT_LENGTH - 1)
-TOO_LONG = "é" + "k" * MAX_SEARCH_TEXT_LENGTH
+# The widest class of `fold_case` is 10 bytes for a letter: a cased letter beyond the BMP, `[𐐨𐐀]`.
+WORST_TEXT = "𐐨" * MAX_SEARCH_TEXT_LENGTH
+TOO_LONG = "𐐨" * (MAX_SEARCH_TEXT_LENGTH + 1)
 PATH_VALUES = {"date": "2026-01-01", "queue_id": "default", "board_id": "none", "video_id": "none"}
 SEARCH_PARAMETERS = {"search_term", "query", "prefix", "origin_prefix"}
 
@@ -59,22 +58,26 @@ def test_the_tags_of_a_workflow_filter_are_not_bounded(client: TestClient) -> No
 
 def test_a_search_text_over_the_limit_is_refused(client: TestClient, user1_token: str) -> None:
     headers = {"Authorization": f"Bearer {user1_token}"}
-    outcomes = {}
-
+    unbounded = []
     for method, path, parameter in _search_routes(client):
         # A prefix names a key or an origin, at most 255 characters.
         value = "k" * 256 if parameter.endswith("prefix") else TOO_LONG
         response = client.request(method, _url(path), params={parameter: value}, headers=headers)
-        outcomes[f"{method} {path} {parameter}"] = response.status_code
+        # The error itself: a route can answer 422 for another reason (a required parameter that is missing).
+        detail = (
+            response.json().get("detail", []) if response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY else []
+        )
+        if not any(error["loc"] == ["query", parameter] and error["type"] == "string_too_long" for error in detail):
+            unbounded.append(f"{method} {path} {parameter}")
 
-    assert [route for route, code in outcomes.items() if code != status.HTTP_422_UNPROCESSABLE_ENTITY] == []
+    assert unbounded == []
 
 
 def test_a_search_text_at_the_limit_is_searched_on_sqlite(
     client: TestClient, user1_token: str, mock_invoker: Invoker
 ) -> None:
-    # The pattern of the longest allowed text stays under SQLite's 50,000 bytes, where the pattern of a longer one
-    # raised "LIKE or GLOB pattern too complex" and the route answered 500.
+    # The longest allowed text of the widest classes still builds a pattern SQLite accepts (it raised "LIKE or GLOB
+    # pattern too complex", an HTTP 500, past 50,000 bytes).
     user1 = mock_invoker.services.users.get_by_email("user1@test.com")
     assert user1 is not None
     mock_invoker.services.image_records.save(
