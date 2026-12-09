@@ -19,6 +19,12 @@ from invokeai.backend.model_manager.configs.main import (
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
+from invokeai.backend.model_manager.load.model_util import (
+    QWEN3VL_PROCESSOR_PARSE_OVERLAP_COPIES,
+    calc_tokenizer_host_bytes_needed_by_fs,
+    calc_tokenizer_size_by_fs,
+    resolve_local_tokenizer_file_overrides,
+)
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.model_manager.util.qwen3_vl import drop_qwen3vl_visual_tower
 from invokeai.backend.quantization.fp8_scaled import (
@@ -75,6 +81,15 @@ class QwenImage21DiffusersModel(GenericDiffusersLoader):
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:
+        if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
+            return calc_tokenizer_size_by_fs(
+                model_path,
+                SubModelType.Processor.value,
+                include_processor_config=submodel_type is SubModelType.Processor,
+                include_model_config=True,
+                allow_tokenizer_file_override=True,
+                allow_vocab_file_override=True,
+            )
         if submodel_type is SubModelType.VisionEncoder:
             # A few hundred tensors of the encoder's folder, not the folder: reserving its ~17 GB for the tower
             # would evict models for nothing. Sized at the dtype they load in, whatever the file stores.
@@ -85,6 +100,29 @@ class QwenImage21DiffusersModel(GenericDiffusersLoader):
             )
         return super().get_size_fs(config, model_path, submodel_type)
 
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
+            host_bytes_needed = calc_tokenizer_host_bytes_needed_by_fs(
+                model_path,
+                SubModelType.Processor.value,
+                include_chat_template_json=submodel_type is SubModelType.Processor,
+                chat_template_json_parse_overlap_copies=(
+                    QWEN3VL_PROCESSOR_PARSE_OVERLAP_COPIES if submodel_type is SubModelType.Processor else 0
+                ),
+                include_processor_config=submodel_type is SubModelType.Processor,
+                include_model_config=True,
+                processor_config_parse_overlap_copies=QWEN3VL_PROCESSOR_PARSE_OVERLAP_COPIES,
+                allow_inline_vocabulary=True,
+                allow_external_vocabulary_symlinks=True,
+                require_inspectable_files=True,
+                allow_tokenizer_file_override=True,
+                allow_vocab_file_override=True,
+            )
+            return host_bytes_needed
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
         if isinstance(config, Checkpoint_Config_Base):
             raise NotImplementedError(
@@ -94,12 +132,21 @@ class QwenImage21DiffusersModel(GenericDiffusersLoader):
             raise Exception("A submodel type must be provided when loading main pipelines.")
 
         model_path = Path(config.path)
+        tokenizer_file_override = (
+            resolve_local_tokenizer_file_overrides(model_path / SubModelType.Processor.value)
+            if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor)
+            else {}
+        )
         if submodel_type is SubModelType.Tokenizer:
-            return AutoTokenizer.from_pretrained(model_path / "processor", local_files_only=True)
+            return AutoTokenizer.from_pretrained(
+                model_path / SubModelType.Processor.value, local_files_only=True, **tokenizer_file_override
+            )
         if submodel_type is SubModelType.Processor:
             from transformers import AutoProcessor
 
-            return AutoProcessor.from_pretrained(model_path / "processor", local_files_only=True)
+            return AutoProcessor.from_pretrained(
+                model_path / SubModelType.Processor.value, local_files_only=True, **tokenizer_file_override
+            )
 
         dtype = self._decision(config, submodel_type).dtype
 

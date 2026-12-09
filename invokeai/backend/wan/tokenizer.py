@@ -2,6 +2,13 @@ import json
 from pathlib import Path
 from typing import Any
 
+from invokeai.backend.model_manager.load.model_util import (
+    read_tokenizer_config_for_construction,
+    resolve_local_fast_tokenizer_file,
+    resolve_local_tokenizer_file,
+    resolve_local_tokenizer_file_overrides,
+)
+
 _UMT5_SPECIAL_TOKENS = (
     ("pad_token", "<pad>"),
     ("eos_token", "</s>"),
@@ -29,7 +36,7 @@ def _install_umt5_eos_post_processor(tokenizer: Any) -> None:
     )
 
 
-def _load_sentencepiece_tokenizer(tokenizer_path: Path) -> Any:
+def _load_sentencepiece_tokenizer(tokenizer_path: Path, tokenizer_options: dict[str, str]) -> Any:
     """Convert a standalone UMT5 SentencePiece model without rebuilding it as T5."""
     from sentencepiece import sentencepiece_model_pb2
     from tokenizers import AddedToken, Regex, Tokenizer, decoders, normalizers, pre_tokenizers, processors
@@ -81,32 +88,41 @@ def _load_sentencepiece_tokenizer(tokenizer_path: Path) -> Any:
         )
 
     tokenizer = PreTrainedTokenizerFast.from_pretrained(
-        str(tokenizer_path), tokenizer_object=backend, local_files_only=True
+        str(tokenizer_path), tokenizer_object=backend, local_files_only=True, **tokenizer_options
     )
     return _apply_umt5_special_token_defaults(tokenizer)
 
 
 def load_wan_tokenizer(tokenizer_path: Path) -> Any:
     """Load a tokenizer for a standalone Wan UMT5 encoder."""
-    if (tokenizer_path / "tokenizer.json").is_file():
+    config, selected = read_tokenizer_config_for_construction(tokenizer_path, reject_malformed=True)
+    fast_file = selected or resolve_local_fast_tokenizer_file(tokenizer_path, config)
+    tokenizer_options = resolve_local_tokenizer_file_overrides(tokenizer_path, config)
+    has_root_json = resolve_local_tokenizer_file(tokenizer_path, "tokenizer.json") is not None
+    if not has_root_json and (tokenizer_path / "spiece.model").is_file():
+        return _load_sentencepiece_tokenizer(tokenizer_path, tokenizer_options)
+    if has_root_json:
         from transformers import PreTrainedTokenizerFast
 
-        with (tokenizer_path / "tokenizer.json").open(encoding="utf-8") as tokenizer_file:
-            has_serialized_post_processor = json.load(tokenizer_file).get("post_processor") is not None
+        selected_file = (
+            Path(tokenizer_options["tokenizer_file"]) if "tokenizer_file" in tokenizer_options else fast_file
+        )
+        # Transformers synthesizes an identity template when the selected file has no processor.
+        with selected_file.open(encoding="utf-8") as file:
+            has_serialized_post_processor = json.load(file).get("post_processor") is not None
 
         # Transformers 5's T5Tokenizer rebuilds a Unigram pipeline with unk_id=2.
         # UMT5 uses id 2 for <s> and serializes the correct unk_id=3 in tokenizer.json,
         # so load that pipeline directly while still applying the folder's token config.
-        tokenizer = PreTrainedTokenizerFast.from_pretrained(str(tokenizer_path), local_files_only=True)
+        tokenizer = PreTrainedTokenizerFast.from_pretrained(
+            str(tokenizer_path), local_files_only=True, **tokenizer_options
+        )
         tokenizer = _apply_umt5_special_token_defaults(tokenizer)
         if not has_serialized_post_processor:
             _install_umt5_eos_post_processor(tokenizer)
         return tokenizer
 
-    if (tokenizer_path / "spiece.model").is_file():
-        return _load_sentencepiece_tokenizer(tokenizer_path)
-
     from transformers import AutoTokenizer
 
     # Keep support for non-standard tokenizer layouts handled by Transformers.
-    return AutoTokenizer.from_pretrained(str(tokenizer_path), local_files_only=True)
+    return AutoTokenizer.from_pretrained(str(tokenizer_path), local_files_only=True, **tokenizer_options)

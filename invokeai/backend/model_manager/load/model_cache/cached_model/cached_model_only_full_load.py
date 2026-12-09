@@ -55,35 +55,34 @@ class CachedModelOnlyFullLoad:
         self._shared_key: str | None = None
         self._shared_release_finalizer: weakref.finalize | None = None
 
-        # The keys of every tied weight, so a device change can re-point them at one tensor (see
-        # `_retie_shared_weights`). Empty for models that are not `nn.Module`s and for the usual untied ones.
-        self._alias_groups: dict[str, tuple[str, ...]] = (
-            analyze_state_dict(model.state_dict()).groups if isinstance(model, torch.nn.Module) else {}
-        )
-        specialized_parameter_keys = (
-            {
-                f"{module_name + '.' if module_name else ''}{name}"
-                for module_name, module in model.named_modules(remove_duplicate=False)
-                for name, parameter in module._parameters.items()
-                if parameter is not None and type(parameter).cuda is not torch.Tensor.cuda
+        state_dict = model.state_dict() if isinstance(model, torch.nn.Module) else None
+        self._alias_groups: dict[str, tuple[str, ...]] = {}
+        self._specialized_alias_groups: set[tuple[str, ...]] = set()
+        self._specialized_parameter_keys: set[str] = set()
+        self._shared_nf4_keys: list[list[str]] = []
+        self._shadow_restore_offset_bytes = 0
+        if state_dict is not None:
+            registered: dict[str, torch.Tensor] = dict(model.named_parameters(remove_duplicate=False))
+            specialized_keys = {key for key, p in registered.items() if type(p).cuda is not torch.Tensor.cuda}
+            nf4_keys: dict[int, list[str]] = {}
+            for key, param in registered.items():
+                if f"{key}.quant_state.bitsandbytes__nf4" in state_dict:
+                    nf4_keys.setdefault(id(param), []).append(key)
+                    if keep_ram_copy and f"{key}.nested_absmax" in state_dict:
+                        # Each load hook rebuilds its own offset, including for two layers sharing a weight.
+                        self._shadow_restore_offset_bytes += param.quant_state.offset.nbytes
+            self._shared_nf4_keys = [keys for keys in nf4_keys.values() if len(keys) > 1]
+            registered.update(model.named_buffers(remove_duplicate=False))
+            # Serialization hooks expose additional tensors (NF4 scales, codebooks and markers) that are not slots.
+            self._alias_groups = analyze_state_dict({k: v for k, v in registered.items() if k in state_dict}).groups
+            self._specialized_alias_groups = {
+                group for key, group in self._alias_groups.items() if key in specialized_keys
             }
-            if isinstance(model, torch.nn.Module)
-            else set()
-        )
-        self._specialized_alias_groups = {
-            group
-            for group in dict.fromkeys(self._alias_groups.values())
-            if any(key in specialized_parameter_keys for key in group)
-        }
-        self._specialized_parameter_keys = specialized_parameter_keys | {
-            key for group in self._specialized_alias_groups for key in group
-        }
-        # The dtype the cache counted each weight in, which the last unlock returns weights a holder cast in place to
-        # (see `restore_counted_dtypes`). None for models that are not `nn.Module`s.
-        self._counted_dtypes: dict[str, torch.dtype] | None = (
-            {key: tensor.dtype for key, tensor in model.state_dict().items()}
-            if isinstance(model, torch.nn.Module)
-            else None
+            self._specialized_parameter_keys = specialized_keys | {
+                key for group in self._specialized_alias_groups for key in group
+            }
+        self._counted_dtypes = (
+            {key: tensor.dtype for key, tensor in state_dict.items()} if state_dict is not None else None
         )
         self._has_packed_params = isinstance(model, torch.nn.Module) and any(
             isinstance(p, _PACKED_TENSOR_TYPES) for p in model.parameters()
@@ -91,8 +90,8 @@ class CachedModelOnlyFullLoad:
 
         # A CPU read-only copy of the model's state dict.
         self._cpu_state_dict: dict[str, torch.Tensor] | None = None
-        if isinstance(model, torch.nn.Module) and keep_ram_copy:
-            cpu_state_dict = model.state_dict()
+        if state_dict is not None and keep_ram_copy:
+            cpu_state_dict = state_dict
             # In multi-GPU mode, share one canonical CPU copy across the per-device caches (see
             # SharedCpuWeightsStore). If another device already registered this key, re-point our
             # module at the shared tensors and drop our duplicate so the weights live once in RAM.
@@ -104,6 +103,7 @@ class CachedModelOnlyFullLoad:
                 try:
                     if canonical is not cpu_state_dict:
                         model.load_state_dict(canonical, assign=True)
+                        self._move_shared_nf4(self._offload_device)
                     cpu_state_dict = canonical
                     # A cache dropped without a shutdown() never routes its records through
                     # _delete_cache_entry, so nothing would call release_shared_weights() and the
@@ -186,14 +186,14 @@ class CachedModelOnlyFullLoad:
             return 0
 
     def host_bytes_needed_for_full_unload(self) -> int:
-        """Get accelerator buffers that unloading must newly materialize on the CPU."""
+        """Get host bytes needed for buffers and quantization state absent from a retained CPU shadow."""
         if not self._is_in_vram or not isinstance(self._model, torch.nn.Module):
             return 0
         if self._cpu_state_dict is None:
             return 0
         accounted_keys = self._cpu_state_dict
         compute_device = self._compute_device
-        return sum(
+        return self._shadow_restore_offset_bytes + sum(
             buffer.nbytes
             for module_name, module in self._model.named_modules()
             for buffer_name, buffer in module.named_buffers(recurse=False, remove_duplicate=False)
@@ -232,7 +232,12 @@ class CachedModelOnlyFullLoad:
             new_state_dict: dict[str, torch.Tensor] = {}
             specialized_keys = {key for group in self._specialized_alias_groups for key in group}
             for k, v in self._cpu_state_dict.items():
-                if k in specialized_keys:
+                # A specialized tie moves through its Parameter.to, with its sidecars. NF4 markers are read on CPU.
+                if (
+                    k in specialized_keys
+                    or k.rpartition(".")[0] in specialized_keys
+                    or k.endswith("quant_state.bitsandbytes__nf4")
+                ):
                     new_state_dict[k] = v
                     continue
                 key = storage_key(v)
@@ -241,14 +246,15 @@ class CachedModelOnlyFullLoad:
                 new_state_dict[k] = copied[key]
             self._model.load_state_dict(new_state_dict, assign=True)
         elif isinstance(self._model, torch.nn.Module) and self._alias_groups:
-            self._move_alias_groups_to_device(self._model.state_dict(), self._compute_device)
+            self._bind_ordinary_aliases(self._compute_device)
 
+        self._move_shared_nf4(self._compute_device)
         if self._has_packed_params:
             self._move_packed_params(self._compute_device)
         self._model.to(self._compute_device)
         self._move_quantized_param_sidecars(self._compute_device)
 
-        self._retie_shared_weights()
+        self._bind_ordinary_aliases()
         self._is_in_vram = True
         return self._total_bytes
 
@@ -265,14 +271,15 @@ class CachedModelOnlyFullLoad:
             # The RAM copy still has its tied names pointing at one tensor, so this restores the tie as well.
             self._model.load_state_dict(self._cpu_state_dict, assign=True)
         elif isinstance(self._model, torch.nn.Module) and self._alias_groups:
-            self._move_alias_groups_to_device(self._model.state_dict(), self._offload_device)
+            self._bind_ordinary_aliases(self._offload_device)
 
+        self._move_shared_nf4(self._offload_device)
         if self._has_packed_params:
             self._move_packed_params(self._offload_device)
         self._model.to(self._offload_device)
         self._move_quantized_param_sidecars(self._offload_device)
 
-        self._retie_shared_weights()
+        self._bind_ordinary_aliases()
         self._is_in_vram = False
         return self._total_bytes
 
@@ -301,7 +308,7 @@ class CachedModelOnlyFullLoad:
         only the wrapper's tensor metadata: the packed data, a Python attribute, stays behind, and every forward
         dequantizes there and copies the result over. Torch's global `set_overwrite_module_params_on_conversion` would
         replace them instead, but per-device caches load concurrently and would race on it. A parameter shared by
-        several modules is moved once, since `_retie_shared_weights` cannot recognize packed copies as one weight.
+        several modules is moved once, since the alias pass cannot recognize packed copies as one weight.
         """
         moved_by_id: dict[int, torch.nn.Parameter] = {}
         for module in self._model.modules():
@@ -334,53 +341,37 @@ class CachedModelOnlyFullLoad:
                     elif sidecar.device != device:
                         setattr(param, name, sidecar.to(device))
 
-    def _move_alias_groups_to_device(self, state_dict: dict[str, torch.Tensor], device: torch.device) -> None:
-        """Move ordinary tied groups once; `.to()` handles all remaining tensors and buffers."""
+    def _move_shared_nf4(self, device: torch.device) -> None:
+        # Restore one whole Params4bit, including its quantization state, before Module.to visits its owners.
+        for keys in self._shared_nf4_keys:
+            parameter = self._model.get_parameter(keys[0])
+            if parameter.device != device:
+                parameter = parameter.to(device)
+            for key in keys:
+                prefix, _, name = key.rpartition(".")
+                self._model.get_submodule(prefix)._parameters[name] = parameter
+
+    def _bind_ordinary_aliases(self, device: torch.device | None = None) -> None:
+        """Bind each ordinary tie to one registered tensor, optionally moving it before Module.to."""
         moved: dict[StorageKey, torch.Tensor] = {}
         for group in dict.fromkeys(self._alias_groups.values()):
             if group in self._specialized_alias_groups:
                 continue
-            source = state_dict[group[0]]
-            if not isinstance(source, _PACKED_TENSOR_TYPES):
-                self._bind_alias_group(group, move_shared(source, device, moved))
-
-    def _bind_alias_group(self, group: tuple[str, ...], tensor: torch.Tensor) -> None:
-        """Bind registered parameters or buffers directly, avoiding partial state-dict hooks."""
-        parameter_slots: list[tuple[torch.nn.Module, str, torch.nn.Parameter]] = []
-        buffer_slots: list[tuple[torch.nn.Module, str]] = []
-        for key in group:
-            prefix, name = key.rsplit(".", 1) if "." in key else ("", key)
-            module = self._model.get_submodule(prefix) if prefix else self._model
-            parameter = module._parameters.get(name)
-            if parameter is not None:
-                parameter_slots.append((module, name, parameter))
-            elif name in module._buffers:
-                buffer_slots.append((module, name))
-        if parameter_slots:
-            for module, name, parameter in parameter_slots:
-                if torch._has_compatible_shallow_copy_type(parameter, tensor):
-                    parameter.data = tensor
-                else:
-                    module._parameters[name] = torch.nn.Parameter(tensor, requires_grad=parameter.requires_grad)
-            for module, name in buffer_slots:
-                module._buffers[name] = tensor
-        else:
-            for module, name in buffer_slots:
-                module._buffers[name] = tensor
-
-    def _retie_shared_weights(self) -> None:
-        """Re-point the names of a tied weight at one tensor after a device change.
-
-        The no-shadow path pre-moves each tied group once before `nn.Module.to()` handles the remaining tensors, so
-        `.to()` sees those parameters already on the target device. The RAM-shadow path similarly moves one copy per
-        distinct tensor above. This final bind preserves aliases directly without invoking partial state-dict hooks.
-        """
-        if not self._alias_groups:
-            return
-        state_dict = self._model.state_dict()
-        for group in dict.fromkeys(self._alias_groups.values()):
-            if group in self._specialized_alias_groups:
+            prefix, _, name = group[0].rpartition(".")
+            source = getattr(self._model.get_submodule(prefix), name)
+            if isinstance(source, _PACKED_TENSOR_TYPES):
                 continue
-            source = state_dict[group[0]]
-            if not isinstance(source, _PACKED_TENSOR_TYPES):
-                self._bind_alias_group(group, source)
+            tensor = source.detach()
+            if device is not None:
+                tensor = move_shared(tensor, device, moved)
+            for key in group:
+                prefix, _, name = key.rpartition(".")
+                module = self._model.get_submodule(prefix)
+                parameter = module._parameters.get(name)
+                if parameter is not None:
+                    if torch._has_compatible_shallow_copy_type(parameter, tensor):
+                        parameter.data = tensor
+                    else:
+                        module._parameters[name] = torch.nn.Parameter(tensor, requires_grad=parameter.requires_grad)
+                elif name in module._buffers:
+                    module._buffers[name] = tensor

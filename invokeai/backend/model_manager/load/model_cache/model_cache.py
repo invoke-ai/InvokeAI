@@ -2387,6 +2387,8 @@ class ModelCache:
             )
 
         working_mem_reserve = self._working_mem_reserve(working_mem_bytes)
+        # A below-reserve budget can still leave pool headroom; reject only at zero physical capacity, where the next
+        # activation allocation can OOM-kill Linux.
         if (
             integrated_cuda
             and hasattr(cache_entry.cached_model.model, "to")
@@ -2819,10 +2821,7 @@ class ModelCache:
         try:
             if isinstance(cache_entry.cached_model, CachedModelWithPartialLoad):
                 host_bytes_available = None
-                if (
-                    device_is_integrated_cuda(cache_entry.cached_model.compute_device)
-                    and cache_entry.cached_model.get_cpu_state_dict() is None
-                ):
+                if device_is_integrated_cuda(cache_entry.cached_model.compute_device):
                     host_bytes_available = weight_streaming.PINNED_STORAGES.host_memory_available(
                         _host_memory_available
                     )
@@ -3396,6 +3395,7 @@ class ModelCache:
                 )
                 remaining_pool_bytes: int | None = None
                 remaining_device_bytes = 0
+                pool_ceiling_is_sound: bool | None = None
                 for key, stage in candidates:
                     cache_entry = self._cached_models.get(key)
                     if cache_entry is None:
@@ -3450,14 +3450,27 @@ class ModelCache:
                         continue
                     entry_pool_bytes, cache_entry_bytes_freed = self._integrated_eviction_bytes(cache_entry)
                     if all_or_nothing:
-                        if remaining_pool_bytes is None:
-                            remaining_pool_bytes, remaining_device_bytes = self._integrated_eviction_ceiling(
-                                entry
+                        if pool_ceiling_is_sound is None:
+                            eligible_keys = [
+                                entry.key
                                 for entry in self._cached_models.values()
                                 if not entry.is_locked and not entry.in_first_use_window and not entry.live_handles
+                            ]
+                            pool_ceiling_is_sound = all(
+                                self._has_sound_host_eviction_ceiling(self._cached_models[eligible_key])
+                                for eligible_key in eligible_keys
+                            )
+                            remaining_pool_bytes, remaining_device_bytes = self._integrated_eviction_ceiling(
+                                self._cached_models[eligible_key] for eligible_key in eligible_keys
                             )
                         required_device_room = vram_bytes_required - remaining_device_bytes
-                        missing = max(vram_bytes_shortfall - remaining_pool_bytes, required_device_room - device_room)
+                        # An entry without a sound host-size estimate makes the host ceiling unreliable, but the
+                        # device ceiling remains useful: if every eligible device byte still cannot satisfy the
+                        # request, keep the cache intact.
+                        missing = required_device_room - device_room
+                        if pool_ceiling_is_sound:
+                            assert remaining_pool_bytes is not None
+                            missing = max(vram_bytes_shortfall - remaining_pool_bytes, missing)
                         # A device entry can be the last live block in a native segment. Only its
                         # inactive splits are missing from the measured physical budget. A segment
                         # release cannot grow the cap. The caller measures again after the drop.
@@ -3476,7 +3489,9 @@ class ModelCache:
                             continue
                         # A mapped weight may return fewer pages than its size. Recheck the next
                         # measured shortfall against only the entries we can still drop.
-                        remaining_pool_bytes -= entry_pool_bytes
+                        if pool_ceiling_is_sound:
+                            assert remaining_pool_bytes is not None
+                            remaining_pool_bytes -= entry_pool_bytes
                         remaining_device_bytes -= cache_entry_bytes_freed
                     if cache_entry_bytes_freed == 0 and device_room <= host_room:
                         # Only the cap or CUDA pool is short; a CPU-only entry cannot increase either.
@@ -3709,6 +3724,12 @@ class ModelCache:
             and not cache_entry.admission_in_flight
         )
 
+    @staticmethod
+    def _has_sound_host_eviction_ceiling(cache_entry: CacheRecord) -> bool:
+        """Whether the cached model's byte count is a usable upper bound for host reclamation."""
+        cached_model = cache_entry.cached_model
+        return cached_model.total_bytes() > 0 and isinstance(cached_model.model, torch.nn.Module)
+
     def host_admission_applies(self) -> bool:
         """Whether this cache's host-RAM admission can act: the gate `_make_room_internal` applies, exposed so
         callers can skip host-only estimation it would discard."""
@@ -3766,23 +3787,30 @@ class ModelCache:
         # allocator blocks the no-eviction path below would return to the driver) cannot cover the
         # host request, no eviction sequence can satisfy it. Refusing after evicting anyway would
         # force every later load to reload the idle cache (the retry pattern the Ideogram 4 loader's
-        # comments call out to avoid), so return the refusal with the cache intact. Two skips keep
-        # existing satisfaction paths: with nothing evictable there is no cache to protect and the
-        # allocator-block retry still runs; with budget peers, their eviction releases host RAM this
-        # ceiling cannot sample, so only the peer path can prove a fit. The shared-cache cap path is
+        # comments call out to avoid), so return the refusal with the cache intact. Skip this proof
+        # when an eligible record has no sound byte estimate: valid cached objects such as tokenizers
+        # can retain host memory without a tensor-size estimate, and dropping one may make the next
+        # host sample fit. Two other skips keep existing satisfaction paths: with budget peers, their
+        # eviction releases host RAM this ceiling cannot sample; the shared-cache cap path is
         # deliberately untouched.
         if check_host_memory and (self._ram_budget is None or not self._ram_budget.peer_caches(exclude=self)):
             host_available = weight_streaming.PINNED_STORAGES.host_memory_available(_host_memory_available)
             shortfall = host_bytes_needed - host_available
             evictable_bytes = device_bytes = 0
+            ceiling_is_sound = True
             if shortfall > 0:
-                evictable_bytes, device_bytes = self._integrated_eviction_ceiling(
-                    self._cached_models[key]
-                    for key in self._cache_stack
-                    if self._is_evictable_by_make_room(self._cached_models[key])
+                eligible_keys = [
+                    key for key in self._cache_stack if self._is_evictable_by_make_room(self._cached_models[key])
+                ]
+                ceiling_is_sound = all(
+                    self._has_sound_host_eviction_ceiling(self._cached_models[key]) for key in eligible_keys
                 )
+                if ceiling_is_sound:
+                    evictable_bytes, device_bytes = self._integrated_eviction_ceiling(
+                        self._cached_models[key] for key in eligible_keys
+                    )
             reclaimable = 0
-            if 0 < evictable_bytes < shortfall:
+            if ceiling_is_sound and 0 < evictable_bytes < shortfall:
                 # Evicting the final live block in a native segment can return its inactive splits too.
                 # Use an upper bound here and the measured host headroom after eviction for admission.
                 try:
@@ -3795,7 +3823,11 @@ class ModelCache:
                 except RuntimeError:
                     # Without a ceiling, only the measured post-eviction headroom can decide.
                     reclaimable = shortfall
-            if evictable_bytes > 0 and host_available + evictable_bytes + reclaimable < host_bytes_needed:
+            if (
+                ceiling_is_sound
+                and evictable_bytes > 0
+                and host_available + evictable_bytes + reclaimable < host_bytes_needed
+            ):
                 self._logger.debug(
                     f"Refusing {host_bytes_needed / MB:.2f}MB of host admission without evicting: "
                     f"{host_available / MB:.2f}MB of headroom plus {evictable_bytes / MB:.2f}MB evictable "

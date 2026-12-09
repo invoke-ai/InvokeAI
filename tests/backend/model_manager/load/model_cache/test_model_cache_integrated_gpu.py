@@ -248,6 +248,34 @@ def test_integrated_cuda_partial_load_refuses_when_required_weights_do_not_fit_a
         cache.shutdown()
 
 
+def test_integrated_cuda_refused_minimum_weight_lock_does_not_serialize_bnb_state_dict(mock_logger: MagicMock):
+    cache = _make_cuda_cache(mock_logger, enable_partial_loading=True)
+    try:
+        with _patch_integrated_cuda():
+            cache.put("m", DummyModule())
+            entry = _entry(cache, "m")
+            cached_model = entry.cached_model
+            cached_model._bnb_parameter_keys.add("linear1.weight")
+            cached_model._keys_in_modules_that_do_not_support_autocast = {"linear1.weight"}
+            cache._offload_unlocked_models = MagicMock(return_value=0)  # type: ignore[method-assign]
+            cache._move_model_to_ram = MagicMock(return_value=0)  # type: ignore[method-assign]
+            cache._get_vram_available = MagicMock(return_value=0)  # type: ignore[method-assign]
+            cache._move_model_to_vram = MagicMock()  # type: ignore[method-assign]
+
+            with patch.object(
+                cached_model.model, "state_dict", side_effect=AssertionError("serialized BnB state")
+            ) as serialize:
+                with pytest.raises(torch.OutOfMemoryError, match="minimum required weights"):
+                    cache.lock(entry, None)
+
+            serialize.assert_not_called()
+            cache._move_model_to_vram.assert_not_called()
+            assert cache._cached_models["m"] is entry
+            assert not entry.is_locked
+    finally:
+        cache.shutdown()
+
+
 @pytest.mark.parametrize(
     ("requested_working_mem", "held_back_mb"),
     [(None, "3072"), (4 * GB, "4096")],
@@ -824,6 +852,7 @@ def test_integrated_cuda_make_room_prices_full_shadow_without_nonpersistent_buff
             with (
                 patch.object(cache, "_integrated_cuda_budget_limits", return_value=(0, 61)),
                 patch.object(cache, "_get_physical_vram_available", return_value=61),
+                patch.object(cache, "_inactive_cuda_split_bytes", return_value=0),
                 patch.object(model_cache_module, "_host_memory_available", return_value=0),
                 patch.object(cache, "_delete_cache_entry", wraps=cache._delete_cache_entry) as drop,
                 MODEL_LOAD_LOCK.read_lock(),
@@ -1166,6 +1195,307 @@ def test_integrated_cuda_full_load_refusal_keeps_the_cache_entry(mock_logger: Ma
             assert not entry.detached
             assert not entry.is_locked
             assert any("VRAM budget for 'm' is short by" in message for message in _logged_messages(mock_logger))
+    finally:
+        cache.shutdown()
+
+
+@pytest.mark.parametrize("distinct_cb", [False, True], ids=["aliased-CB", "separate-CB"])
+def test_integrated_cuda_no_shadow_int8_full_unload_admits_row_scales(mock_logger: MagicMock, distinct_cb: bool):
+    pytest.importorskip("bitsandbytes")
+
+    from invokeai.backend.quantization.bnb_llm_int8 import InvokeLinear8bitLt
+
+    layer = InvokeLinear8bitLt(64, 256, bias=False, has_fp16_weights=False)
+    weight = torch.zeros(256, 64, dtype=torch.int8)
+    layer.load_state_dict({"weight": weight, "SCB": torch.ones(256, dtype=torch.float32)})
+    layer.weight.CB = weight.clone() if distinct_cb else weight.view_as(weight)
+    expected = (2 if distinct_cb else 1) * 64 * 256 + 256 * 4
+    cache = _make_cuda_cache(mock_logger, keep_ram_copy=False, working_mem_gb=0)
+    try:
+        with _patch_integrated_cuda():
+            cache.put("int8", torch.nn.Sequential(layer))
+            entry = _entry(cache, "int8")
+            cached = entry.cached_model
+            cached._is_in_vram = True
+            with patch.object(cached, "full_unload_from_vram", wraps=cached.full_unload_from_vram) as unload:
+                with patch.object(model_cache_module, "_host_memory_available", return_value=expected - 1):
+                    with pytest.raises(torch.OutOfMemoryError, match="resident tensors/state"):
+                        cache.unload_model_from_vram(entry, expected)
+                unload.assert_not_called()
+                assert cached.is_in_vram()
+                assert cache._cached_models["int8"] is entry
+                with patch.object(model_cache_module, "_host_memory_available", return_value=expected):
+                    assert cache.unload_model_from_vram(entry, expected) == expected
+                unload.assert_called_once_with()
+                assert not cached.is_in_vram()
+    finally:
+        cache.shutdown()
+
+
+@pytest.mark.parametrize("keep_ram_copy", [True, False], ids=["shadow", "no-shadow"])
+def test_integrated_cuda_nf4_full_load_and_unload_admit_quant_state(mock_logger: MagicMock, keep_ram_copy: bool):
+    pytest.importorskip("bitsandbytes")
+
+    import bitsandbytes as bnb
+
+    from invokeai.backend.quantization.bnb_nf4 import InvokeLinearNF4
+
+    cache = _make_cuda_cache(mock_logger, keep_ram_copy=keep_ram_copy, working_mem_gb=0)
+    try:
+        with _patch_integrated_cuda():
+            layer = InvokeLinearNF4(256, 256, bias=False)
+            dense_weight = torch.arange(256 * 256, dtype=torch.float32).reshape(256, 256)
+            packed_weight, quant_state = bnb.functional.quantize_4bit(
+                dense_weight, blocksize=64, quant_type="nf4", quant_storage=torch.uint8
+            )
+            layer.weight = bnb.nn.Params4bit(
+                packed_weight,
+                requires_grad=False,
+                quant_state=quant_state,
+                blocksize=64,
+                compress_statistics=False,
+                quant_type="nf4",
+                quant_storage=torch.uint8,
+                bnb_quantized=True,
+                module=layer,
+            )
+            model = torch.nn.Sequential(layer)
+            expected_bytes = packed_weight.nbytes + quant_state.absmax.nbytes + quant_state.code.nbytes
+            cache.put("nf4", model)
+            entry = _entry(cache, "nf4")
+            cached_model = entry.cached_model
+            assert isinstance(cached_model, CachedModelOnlyFullLoad)
+            if keep_ram_copy:
+                assert cached_model.get_cpu_state_dict() is not None
+            else:
+                assert cached_model.get_cpu_state_dict() is None
+
+            load_calls = 0
+
+            def simulate_load() -> int:
+                nonlocal load_calls
+                load_calls += 1
+                cached_model._is_in_vram = True
+                return expected_bytes
+
+            with patch.object(cached_model, "full_load_to_vram", side_effect=simulate_load) as load:
+                with pytest.raises(torch.OutOfMemoryError, match="shares memory with the CPU"):
+                    cache._move_model_to_vram(entry, expected_bytes - 1)
+                assert load_calls == 0
+                assert cached_model.total_bytes() == expected_bytes
+                assert cache._cached_models.get("nf4") is entry
+                assert not entry.detached
+                assert not cached_model.is_in_vram()
+
+                assert cache._move_model_to_vram(entry, expected_bytes) == (expected_bytes, False)
+                load.assert_called_once_with()
+                assert cached_model.cur_vram_bytes() == expected_bytes
+                assert cached_model.is_in_vram()
+
+            unload_calls = 0
+
+            def simulate_unload() -> int:
+                nonlocal unload_calls
+                unload_calls += 1
+                cached_model._is_in_vram = False
+                return expected_bytes
+
+            cached_model._is_in_vram = True
+            host_bytes_needed = 0 if keep_ram_copy else expected_bytes
+            host_bytes_short = max(host_bytes_needed - 1, 0)
+            with (
+                patch.object(model_cache_module, "_host_memory_available", return_value=host_bytes_short),
+                patch.object(cached_model, "full_unload_from_vram", side_effect=simulate_unload) as unload,
+            ):
+                if keep_ram_copy:
+                    assert cached_model.host_bytes_needed_for_full_unload() == 0
+                    assert cache.unload_model_from_vram(entry, expected_bytes) == expected_bytes
+                    unload.assert_called_once_with()
+                    assert unload_calls == 1
+                    assert not cached_model.is_in_vram()
+                else:
+                    with pytest.raises(torch.OutOfMemoryError, match="resident tensors/state"):
+                        cache.unload_model_from_vram(entry, expected_bytes)
+                    unload.assert_not_called()
+                    assert unload_calls == 0
+                    assert cached_model.is_in_vram()
+                    assert cache._cached_models.get("nf4") is entry
+                    assert not entry.detached
+
+            if not keep_ram_copy:
+                with (
+                    patch.object(model_cache_module, "_host_memory_available", return_value=expected_bytes),
+                    patch.object(cached_model, "full_unload_from_vram", side_effect=simulate_unload) as unload,
+                ):
+                    assert cache.unload_model_from_vram(entry, expected_bytes) == expected_bytes
+                    unload.assert_called_once_with()
+                    assert unload_calls == 1
+                    assert not cached_model.is_in_vram()
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_nf4_shadow_unload_admits_nested_quant_offset(mock_logger: MagicMock):
+    pytest.importorskip("bitsandbytes")
+
+    import bitsandbytes as bnb
+
+    from invokeai.backend.quantization.bnb_nf4 import InvokeLinearNF4
+
+    cache = _make_cuda_cache(mock_logger, keep_ram_copy=True, working_mem_gb=0)
+    try:
+        with _patch_integrated_cuda():
+            layer = InvokeLinearNF4(256, 256, bias=False, compress_statistics=True)
+            packed_weight, quant_state = bnb.functional.quantize_4bit(
+                torch.arange(256 * 256, dtype=torch.float32).reshape(256, 256),
+                blocksize=64,
+                quant_type="nf4",
+                quant_storage=torch.uint8,
+                compress_statistics=True,
+            )
+            layer.weight = bnb.nn.Params4bit(
+                packed_weight,
+                requires_grad=False,
+                quant_state=quant_state,
+                blocksize=64,
+                compress_statistics=True,
+                quant_type="nf4",
+                quant_storage=torch.uint8,
+                bnb_quantized=True,
+                module=layer,
+            )
+            model = torch.nn.Sequential(layer)
+            assert quant_state.offset is not None and quant_state.offset.nbytes == 4
+            cache.put("nf4-nested", model)
+            entry = _entry(cache, "nf4-nested")
+            cached_model = entry.cached_model
+            assert isinstance(cached_model, CachedModelOnlyFullLoad)
+            cpu_shadow = cached_model.get_cpu_state_dict()
+            assert cpu_shadow is not None
+            assert "0.weight.quant_state.bitsandbytes__nf4" in cpu_shadow
+
+            unload_calls = 0
+
+            def simulate_unload() -> int:
+                nonlocal unload_calls
+                unload_calls += 1
+                cached_model._is_in_vram = False
+                return cached_model.total_bytes()
+
+            cached_model._is_in_vram = True
+            with (
+                patch.object(model_cache_module, "_host_memory_available", return_value=3),
+                patch.object(cached_model, "full_unload_from_vram", side_effect=simulate_unload) as unload,
+            ):
+                with pytest.raises(torch.OutOfMemoryError, match="resident tensors/state"):
+                    cache.unload_model_from_vram(entry, cached_model.total_bytes())
+            unload.assert_not_called()
+            assert unload_calls == 0
+            assert cache._cached_models.get("nf4-nested") is entry
+            assert not entry.detached
+            assert cached_model.is_in_vram()
+
+            assert cached_model.host_bytes_needed_for_full_unload() == 4
+            with (
+                patch.object(model_cache_module, "_host_memory_available", return_value=4),
+                patch.object(cached_model, "full_unload_from_vram", side_effect=simulate_unload) as unload,
+            ):
+                assert cache.unload_model_from_vram(entry, cached_model.total_bytes()) == cached_model.total_bytes()
+            unload.assert_called_once_with()
+            assert unload_calls == 1
+            assert not cached_model.is_in_vram()
+    finally:
+        cache.shutdown()
+
+
+@pytest.mark.parametrize("host_bytes_delta", [0, -1], ids=["exact-fit", "one-byte-short"])
+def test_integrated_cuda_partial_nf4_shadow_unload_admits_nested_quant_offset(
+    mock_logger: MagicMock, host_bytes_delta: int, monkeypatch: pytest.MonkeyPatch
+):
+    pytest.importorskip("bitsandbytes")
+
+    import bitsandbytes as bnb
+
+    from invokeai.backend.quantization.bnb_nf4 import InvokeLinearNF4
+
+    cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, keep_ram_copy=True, working_mem_gb=0)
+    try:
+        with _patch_integrated_cuda():
+            layer = InvokeLinearNF4(256, 256, bias=False, compress_statistics=True)
+            packed_weight, quant_state = bnb.functional.quantize_4bit(
+                torch.arange(256 * 256, dtype=torch.float32).reshape(256, 256),
+                blocksize=64,
+                quant_type="nf4",
+                quant_storage=torch.uint8,
+                compress_statistics=True,
+            )
+            layer.weight = bnb.nn.Params4bit(
+                packed_weight,
+                requires_grad=False,
+                quant_state=quant_state,
+                blocksize=64,
+                compress_statistics=True,
+                quant_type="nf4",
+                quant_storage=torch.uint8,
+                bnb_quantized=True,
+                module=layer,
+            )
+            model = torch.nn.Sequential(layer)
+            offset = layer.weight.quant_state.offset
+            assert offset is not None and offset.device.type == "cpu" and offset.nbytes == 4
+            cache.put("partial-nf4-nested", model)
+            entry = _entry(cache, "partial-nf4-nested")
+            cached_model = entry.cached_model
+            assert isinstance(cached_model, CachedModelWithPartialLoad)
+            cpu_shadow = cached_model.get_cpu_state_dict()
+            assert cpu_shadow is not None
+            cpu_shadow_snapshot = dict(cpu_shadow)
+            marker_key = "0.weight.quant_state.bitsandbytes__nf4"
+            assert marker_key in cpu_shadow
+
+            expected_bytes = cached_model.total_bytes()
+            expected_host_bytes = (
+                cpu_shadow[marker_key].nbytes + cpu_shadow["0.weight.nested_quant_map"].nbytes + offset.nbytes
+            )
+            host_bytes = expected_host_bytes + host_bytes_delta
+            cpu_state_dict = model.state_dict()
+            offload_state_dict = {
+                key: tensor if key == marker_key else torch.empty(tensor.shape, dtype=tensor.dtype, device="meta")
+                for key, tensor in cpu_state_dict.items()
+            }
+            cached_model._cur_vram_bytes = expected_bytes
+            transfer = MagicMock()
+            state_dict_calls = 0
+
+            def tracked_state_dict(*_args, **_kwargs):
+                nonlocal state_dict_calls
+                state_dict_calls += 1
+                return offload_state_dict
+
+            with monkeypatch.context() as scoped_patch:
+                # Fake device residency on CPU CI while leaving the retained real BnB shadow intact.
+                scoped_patch.setattr(model, "state_dict", tracked_state_dict)
+                scoped_patch.setattr(cached_model, "_state_dict_for_residency", lambda: offload_state_dict)
+                scoped_patch.setattr(cached_model, "_load_state_dict_with_device_conversion", transfer)
+                with patch.object(model_cache_module, "_host_memory_available", return_value=host_bytes):
+                    if host_bytes == expected_host_bytes:
+                        assert cache.unload_model_from_vram(entry, expected_bytes) == expected_bytes
+                    else:
+                        with pytest.raises(torch.OutOfMemoryError, match="host memory"):
+                            cache.unload_model_from_vram(entry, expected_bytes)
+
+            if host_bytes == expected_host_bytes:
+                transfer.assert_called_once()
+                assert state_dict_calls == 1
+                assert cached_model.cur_vram_bytes() == 0
+            else:
+                transfer.assert_not_called()
+                assert state_dict_calls == 0
+                assert cached_model.cur_vram_bytes() == expected_bytes
+                assert cache._cached_models.get("partial-nf4-nested") is entry
+                assert not entry.detached
+                assert cached_model.get_cpu_state_dict() is cpu_shadow
+                assert all(cpu_shadow[key] is value for key, value in cpu_shadow_snapshot.items())
     finally:
         cache.shutdown()
 
@@ -3079,6 +3409,237 @@ def test_integrated_cuda_admission_counts_unique_buffers_released_by_a_whole_rec
                         freed = cache._offload_unlocked_models(request_mib * mib, all_or_nothing=True)
                     assert freed == (4 * mib if should_evict else 0)
             assert ("m" not in cache._cached_models) == should_evict
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_host_admission_resamples_after_zero_accounted_tokenizer_eviction(mock_logger: MagicMock):
+    from transformers import Qwen2Tokenizer
+
+    from invokeai.backend.model_manager.load.model_util import calc_model_size_by_data
+
+    cache = _make_cuda_cache(mock_logger, working_mem_gb=0)
+    try:
+        with _patch_integrated_cuda():
+            vocab = {"<|endoftext|>": 0, **{f"token_{i}": i + 1 for i in range(49_999)}}
+            tokenizer = Qwen2Tokenizer(vocab=vocab)
+            tokenizer_ref = weakref.ref(tokenizer)
+            assert len(tokenizer) == 50_000
+            assert calc_model_size_by_data(mock_logger, tokenizer) == 0
+            cache.put("tokenizer", tokenizer, prefetch=True)
+            del tokenizer
+
+            tiny_model = torch.nn.Linear(1, 1, bias=False)
+            cache.put("tiny", tiny_model, prefetch=True)
+            del tiny_model
+            assert cache._cached_models["tokenizer"].cached_model.total_bytes() == 0
+            assert cache._cached_models["tiny"].cached_model.total_bytes() == 4
+            assert tokenizer_ref() is not None
+
+            host_bytes_needed = 128
+            with (
+                patch.object(model_cache_module, "_host_memory_available", return_value=host_bytes_needed),
+                patch.object(torch.cuda, "memory_reserved", return_value=0),
+                patch.object(torch.cuda, "memory_allocated", return_value=0),
+                patch.object(cache, "_inactive_cuda_split_bytes", return_value=0),
+            ):
+                no_eviction = cache.make_room(0, host_bytes_needed=host_bytes_needed)
+            assert no_eviction.ram_headroom_satisfied
+            assert no_eviction.models_cleared == 0
+            assert set(cache._cached_models) == {"tokenizer", "tiny"}
+
+            host_samples: list[int] = []
+
+            def host_headroom() -> int:
+                available = host_bytes_needed if tokenizer_ref() is None else 0
+                host_samples.append(available)
+                return available
+
+            with (
+                patch.object(model_cache_module, "_host_memory_available", side_effect=host_headroom),
+                patch.object(torch.cuda, "memory_reserved", return_value=0),
+                patch.object(torch.cuda, "memory_allocated", return_value=0),
+                patch.object(cache, "_inactive_cuda_split_bytes", return_value=0),
+            ):
+                result = cache.make_room(0, host_bytes_needed=host_bytes_needed)
+
+            assert result.ram_headroom_satisfied
+            assert result.models_cleared == 1
+            assert "tokenizer" not in cache._cached_models
+            assert "tiny" in cache._cached_models
+            assert tokenizer_ref() is None
+            assert host_samples[-1] == host_bytes_needed
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_public_make_room_evicts_zero_accounted_tokenizer_before_ceiling_refusal(
+    mock_logger: MagicMock,
+):
+    from transformers import Qwen2Tokenizer
+
+    from invokeai.backend.model_manager.load.model_util import calc_model_size_by_data
+
+    cache = _make_cuda_cache(mock_logger, keep_ram_copy=False, working_mem_gb=0)
+    try:
+        with _patch_integrated_cuda():
+            vocab = {"<|endoftext|>": 0, **{f"token_{i}": i + 1 for i in range(49_999)}}
+            tokenizer = Qwen2Tokenizer(vocab=vocab)
+            tokenizer_ref = weakref.ref(tokenizer)
+            assert len(tokenizer) == 50_000
+            assert calc_model_size_by_data(mock_logger, tokenizer) == 0
+            cache.put("tokenizer", tokenizer, prefetch=True)
+            del tokenizer
+
+            tiny_model = torch.nn.Linear(1, 1, bias=False)
+            cache.put("tiny", tiny_model, prefetch=True)
+            del tiny_model
+            cache._cached_models["tokenizer"].awaiting_first_use = False
+            cache._cached_models["tiny"].awaiting_first_use = False
+            assert cache._cached_models["tokenizer"].cached_model.total_bytes() == 0
+            assert cache._cached_models["tiny"].cached_model.total_bytes() == 4
+            assert tokenizer_ref() is not None
+
+            host_samples: list[int] = []
+
+            def available_after_eviction(*_args) -> int:
+                available = 128 if tokenizer_ref() is None else 0
+                host_samples.append(available)
+                return available
+
+            with (
+                patch.object(
+                    cache,
+                    "_integrated_cuda_budget_limits",
+                    side_effect=lambda *_args: (available_after_eviction(), 128),
+                ),
+                patch.object(cache, "_get_physical_vram_available", side_effect=available_after_eviction),
+                MODEL_LOAD_LOCK.read_lock(),
+            ):
+                available = cache.make_room_in_vram(128)
+
+            assert available == 128
+            assert "tokenizer" not in cache._cached_models
+            assert "tiny" in cache._cached_models
+            assert tokenizer_ref() is None
+            assert host_samples[-1] == 128
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_host_admission_drops_real_t5_tokenizer_before_ceiling_refusal(mock_logger: MagicMock):
+    from transformers import T5Tokenizer
+
+    from invokeai.backend.t5.t5_tokenizer import _TOKENIZER_DIR
+
+    cache = _make_cuda_cache(mock_logger, keep_ram_copy=False, working_mem_gb=0)
+    try:
+        with _patch_integrated_cuda():
+            tokenizer = T5Tokenizer.from_pretrained(_TOKENIZER_DIR, local_files_only=True)
+            tokenizer_ref = weakref.ref(tokenizer)
+            assert len(tokenizer) == 32_100
+            cache.put("tokenizer", tokenizer, prefetch=True)
+            del tokenizer
+
+            entry = _entry(cache, "tokenizer")
+            tokenizer_size = entry.cached_model.total_bytes()
+            host_bytes_needed = tokenizer_size + 1
+            assert tokenizer_size == len(tokenizer_ref())
+            del entry
+
+            def host_headroom() -> int:
+                return 0 if tokenizer_ref() is not None else host_bytes_needed
+
+            with (
+                patch.object(model_cache_module, "_host_memory_available", side_effect=host_headroom),
+                patch.object(torch.cuda, "memory_reserved", return_value=0),
+                patch.object(torch.cuda, "memory_allocated", return_value=0),
+                patch.object(cache, "_inactive_cuda_split_bytes", return_value=0),
+            ):
+                result = cache.make_room(0, host_bytes_needed=host_bytes_needed)
+
+            assert result.ram_headroom_satisfied
+            assert result.models_cleared == 1
+            assert "tokenizer" not in cache._cached_models
+            assert tokenizer_ref() is None
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_make_room_keeps_resident_tensor_when_device_request_is_impossible_with_t5_tokenizer(
+    mock_logger: MagicMock,
+):
+    from transformers import T5Tokenizer
+
+    from invokeai.backend.t5.t5_tokenizer import _TOKENIZER_DIR
+
+    cache = _make_cuda_cache(mock_logger, keep_ram_copy=False, working_mem_gb=0)
+    try:
+        with _patch_integrated_cuda():
+            cache.put("resident", torch.nn.Linear(2, 4, bias=False), prefetch=True)
+            resident = _entry(cache, "resident")
+            resident.cached_model._is_in_vram = True
+            tokenizer = T5Tokenizer.from_pretrained(_TOKENIZER_DIR, local_files_only=True)
+            cache.put("tokenizer", tokenizer, prefetch=True)
+            del tokenizer
+
+            with (
+                patch.object(cache, "_integrated_cuda_budget_limits", return_value=(1024, 10)),
+                patch.object(cache, "_get_physical_vram_available", return_value=10),
+                patch.object(cache, "_inactive_cuda_split_bytes", return_value=0),
+                patch.object(torch.cuda, "memory_reserved", return_value=0),
+                patch.object(torch.cuda, "memory_allocated", return_value=0),
+                patch.object(TorchDevice, "empty_cache", return_value=EmptyCacheOutcome.RAN),
+                MODEL_LOAD_LOCK.read_lock(),
+            ):
+                available = cache.make_room_in_vram(128)
+
+            assert available == 10
+            assert cache._cached_models.get("resident") is resident
+            assert resident.cached_model.is_in_vram()
+            assert "tokenizer" in cache._cached_models
+    finally:
+        cache.shutdown()
+
+
+@pytest.mark.parametrize("include_zero_accounted_tokenizer", [False, True], ids=["model-only", "with-tokenizer"])
+def test_integrated_cuda_make_room_keeps_entries_when_device_request_is_impossible(
+    mock_logger: MagicMock, include_zero_accounted_tokenizer: bool
+):
+    from transformers import Qwen2Tokenizer
+
+    from invokeai.backend.model_manager.load.model_util import calc_model_size_by_data
+
+    cache = _make_cuda_cache(mock_logger, keep_ram_copy=False, working_mem_gb=0)
+    try:
+        with _patch_integrated_cuda():
+            cache.put("resident", torch.nn.Linear(2, 4, bias=False))
+            resident = _entry(cache, "resident")
+            resident.awaiting_first_use = False
+            resident.cached_model._is_in_vram = True
+            assert resident.cached_model.total_bytes() == 32
+
+            if include_zero_accounted_tokenizer:
+                tokenizer = Qwen2Tokenizer(vocab={"<|endoftext|>": 0})
+                assert calc_model_size_by_data(mock_logger, tokenizer) == 0
+                cache.put("tokenizer", tokenizer)
+                cache._cached_models["tokenizer"].awaiting_first_use = False
+                del tokenizer
+
+            with (
+                patch.object(cache, "_integrated_cuda_budget_limits", return_value=(1024, 10)),
+                patch.object(cache, "_get_physical_vram_available", return_value=10),
+                patch.object(cache, "_inactive_cuda_split_bytes", return_value=0),
+                patch.object(torch.cuda, "memory_reserved", return_value=0),
+                patch.object(torch.cuda, "memory_allocated", return_value=0),
+                patch.object(TorchDevice, "empty_cache", return_value=EmptyCacheOutcome.RAN),
+                MODEL_LOAD_LOCK.read_lock(),
+            ):
+                cache.make_room_in_vram(128)
+
+            assert cache._cached_models.get("resident") is resident
+            assert not resident.detached
+            assert resident.cached_model.is_in_vram()
     finally:
         cache.shutdown()
 

@@ -115,9 +115,12 @@ def test_cpu_execution_uses_float32_and_matches_the_dense_fixture(
         torch.testing.assert_close(actual, expected, rtol=1e-2, atol=1e-2)
 
 
-def test_cache_keeps_encoder_dtypes_separate_and_reuses_the_tokenizer(written, make_loader, bfloat16_host) -> None:
+def test_cache_keeps_encoder_dtypes_separate_and_reuses_the_tokenizer(
+    written, make_loader, bfloat16_host, monkeypatch
+) -> None:
     path, _ = written
     loader = make_loader("cuda:0")
+    monkeypatch.setattr(loader.ram_cache, "host_admission_applies", lambda: False)
     accelerated = _config(path)
     cpu = _config(path, cpu_only=True)
 

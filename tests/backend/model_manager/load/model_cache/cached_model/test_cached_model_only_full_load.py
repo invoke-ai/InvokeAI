@@ -97,6 +97,122 @@ def test_cached_model_full_load_and_unload(device: str, keep_ram_copy: bool):
     assert all(p.device.type == "cpu" for p in cached_model.model.parameters())
 
 
+def _nf4_layer(compress_statistics: bool):
+    pytest.importorskip("bitsandbytes")
+
+    import bitsandbytes as bnb
+
+    from invokeai.backend.quantization.bnb_nf4 import InvokeLinearNF4
+
+    layer = InvokeLinearNF4(256, 256, bias=False, compress_statistics=compress_statistics)
+    packed_weight, quant_state = bnb.functional.quantize_4bit(
+        torch.arange(256 * 256, dtype=torch.float32).reshape(256, 256),
+        blocksize=64,
+        quant_type="nf4",
+        quant_storage=torch.uint8,
+        compress_statistics=compress_statistics,
+    )
+    layer.weight = bnb.nn.Params4bit(
+        packed_weight,
+        requires_grad=False,
+        quant_state=quant_state,
+        blocksize=64,
+        compress_statistics=compress_statistics,
+        quant_type="nf4",
+        quant_storage=torch.uint8,
+        bnb_quantized=True,
+        module=layer,
+    )
+    return layer
+
+
+@pytest.mark.parametrize("compress_statistics", [False, True], ids=["single-quant", "nested-quant"])
+def test_nf4_shadow_restore_keeps_serialized_quant_state_marker_on_cpu(monkeypatch, compress_statistics: bool):
+    layer = _nf4_layer(compress_statistics)
+    model = torch.nn.Sequential(layer)
+    marker_key = "0.weight.quant_state.bitsandbytes__nf4"
+    cpu_shadow = model.state_dict()
+    if not compress_statistics:
+        assert cpu_shadow[marker_key].nbytes == 79
+
+    cached_model = CachedModelOnlyFullLoad(
+        model=model,
+        compute_device=torch.device("meta"),
+        total_bytes=layer.weight.nbytes,
+        keep_ram_copy=True,
+    )
+    restored_markers: list[torch.Tensor] = []
+    original_load_state_dict = model.load_state_dict
+
+    def track_restore(state_dict, *args, **kwargs):
+        restored_markers.append(state_dict[marker_key])
+        return original_load_state_dict(state_dict, *args, **kwargs)
+
+    monkeypatch.setattr(model, "load_state_dict", track_restore)
+
+    cached_model.full_load_to_vram()
+    assert restored_markers[0].device.type == "cpu"
+    assert model[0].weight.device.type == "meta"
+    loaded_offset = model[0].weight.quant_state.offset
+    if compress_statistics:
+        assert loaded_offset is not None and loaded_offset.device.type == "meta" and loaded_offset.nbytes == 4
+
+    cached_model.full_unload_from_vram()
+    assert restored_markers[1].device.type == "cpu"
+    assert model[0].weight.device.type == "cpu"
+    if compress_statistics:
+        unloaded_offset = model[0].weight.quant_state.offset
+        assert unloaded_offset is not None and unloaded_offset.device.type == "cpu" and unloaded_offset.nbytes == 4
+        assert unloaded_offset is not loaded_offset
+
+
+@parameterize_keep_ram_copy
+def test_shared_nf4_weight_survives_full_transfer(keep_ram_copy: bool):
+    first = _nf4_layer(compress_statistics=True)
+    second = type(first)(256, 256, bias=False)
+    second.weight = first.weight
+    model = torch.nn.Sequential(first, second)
+    original_data = first.weight.data
+    state = first.weight.quant_state
+    total_bytes = sum(
+        t.nbytes
+        for t in (original_data, state.code, state.absmax, state.offset, state.state2.code, state.state2.absmax)
+    )
+    # A shadow supports a real move to meta and back. CPU-only move mode keeps data available for the return trip.
+    device = torch.device("meta" if keep_ram_copy else "cpu:0")
+    cached_model = CachedModelOnlyFullLoad(model, device, total_bytes=total_bytes, keep_ram_copy=keep_ram_copy)
+
+    assert cached_model.full_load_to_vram() == total_bytes
+    assert first.weight is second.weight
+    assert first.weight.device.type == first.weight.quant_state.absmax.device.type == device.type
+    if not keep_ram_copy:
+        assert first.weight.data_ptr() != original_data.data_ptr()
+    # Each child load hook reconstructs its own four-byte offset before the two weights are retied.
+    assert cached_model.host_bytes_needed_for_full_unload() == (8 if keep_ram_copy else 0)
+    assert cached_model.full_unload_from_vram() == total_bytes
+    assert first.weight is second.weight
+    assert first.weight.device == first.weight.quant_state.absmax.device == torch.device("cpu")
+    torch.testing.assert_close(first.weight.data, original_data)
+
+
+@parameterize_keep_ram_copy
+def test_nf4_full_unload_preserves_ordinary_ties_without_serialization(keep_ram_copy: bool, monkeypatch):
+    model = TiedWeightsModule()
+    model.quantized = _nf4_layer(compress_statistics=False)
+    model.register_buffer("tied_buffer", model.embed.weight.detach())
+    cached_model = CachedModelOnlyFullLoad(model, torch.device("cpu"), total_bytes=100, keep_ram_copy=keep_ram_copy)
+    cached_model.full_load_to_vram()
+    assert cached_model.host_bytes_needed_for_full_unload() == 0
+
+    def reject_serialization(*args, **kwargs):
+        pytest.fail("serializing NF4 would allocate a quant-state marker after unload admission")
+
+    monkeypatch.setattr(model, "state_dict", reject_serialization)
+    monkeypatch.setattr(type(model.quantized.weight.quant_state), "as_dict", reject_serialization)
+    assert cached_model.full_unload_from_vram() == 100
+    assert model.embed.weight.data_ptr() == model.head.weight.data_ptr() == model.tied_buffer.data_ptr()
+
+
 @parameterize_keep_ram_copy
 def test_a_tie_broken_by_the_move_is_restored(keep_ram_copy: bool):
     """A tied weight is in the state dict under both names, and `nn.Module.to()` copies each module's parameters

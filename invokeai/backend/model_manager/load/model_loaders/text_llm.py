@@ -18,7 +18,6 @@ from transformers import (
     AutoProcessor,
     AutoTokenizer,
 )
-from transformers.models.auto.tokenization_auto import TOKENIZER_MAPPING_NAMES
 from transformers.utils import GENERATION_CONFIG_NAME
 
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
@@ -31,10 +30,13 @@ from invokeai.backend.model_manager.configs.text_llm import (
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_util import (
+    _TOKENIZER_CONFIG_MAX_BYTES,
+    QWEN3VL_PROCESSOR_PARSE_OVERLAP_COPIES,
     QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
     TOKENIZER_RUNTIME_OVERHEAD_BYTES,
     calc_tokenizer_host_bytes_needed_by_fs,
     calc_tokenizer_size_by_fs,
+    local_text_llm_tokenizer_file_overrides,
 )
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint, safetensors_backend
@@ -67,12 +69,28 @@ _QWEN3_5_TOKENIZER_MODEL_TYPES = _QWEN3_5_MODEL_TYPES | frozenset({"qwen3_5_moe"
 _DEQUANTIZED_ON_LOAD = ("lm_head",)
 
 
-def _tokenizer_model_type(model_path: Path) -> str | None:
+def _tokenizer_model_config(model_path: Path, *, reject_oversized_config: bool = True) -> dict[str, object] | None:
     try:
-        config = json.loads((model_path / "config.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        with (model_path / "config.json").open("rb") as config_file:
+            config_bytes = config_file.read(_TOKENIZER_CONFIG_MAX_BYTES + 1)
+    except OSError:
         return None
-    model_type = config.get("model_type") if isinstance(config, dict) else None
+    if len(config_bytes) > _TOKENIZER_CONFIG_MAX_BYTES:
+        if reject_oversized_config:
+            raise ValueError(
+                f"Cannot estimate tokenizer host memory: config.json in '{model_path}' exceeds "
+                f"the {_TOKENIZER_CONFIG_MAX_BYTES:,}-byte inspection limit."
+            )
+        return None
+    try:
+        config = json.loads(config_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return None
+    return config if isinstance(config, dict) else None
+
+
+def _tokenizer_model_type(config: dict[str, object] | None) -> str | None:
+    model_type = config.get("model_type") if config is not None else None
     return model_type if isinstance(model_type, str) else None
 
 
@@ -84,31 +102,49 @@ class _TextLLMLoader(ModelLoader):
     ) -> int:
         # The text side is loaded from the model folder but must not reserve its weight files.
         if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
-            return calc_tokenizer_size_by_fs(model_path)
+            model_metadata = _tokenizer_model_config(model_path, reject_oversized_config=False)
+            model_type = _tokenizer_model_type(model_metadata)
+            return calc_tokenizer_size_by_fs(
+                model_path,
+                include_processor_config=submodel_type is SubModelType.Processor,
+                include_model_config=True,
+                model_type=model_type,
+                infer_auto_tokenizer_vocabulary=True,
+                auto_tokenizer_model_config=model_metadata,
+                allow_tokenizer_file_override=True,
+                allow_vocab_file_override=True,
+            )
         return super().get_size_fs(config, model_path, submodel_type)
 
     def _get_host_bytes_needed(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int | None:
         if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
-            model_type = _tokenizer_model_type(model_path)
+            model_metadata = _tokenizer_model_config(model_path)
+            model_type = _tokenizer_model_type(model_metadata)
             runtime_overhead = (
                 QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES
                 if model_type in _QWEN3_5_TOKENIZER_MODEL_TYPES
                 else TOKENIZER_RUNTIME_OVERHEAD_BYTES
             )
-            # AutoTokenizer prefers the local Tekken file for models mapped to MistralCommonBackend.
-            tekken = (
-                TOKENIZER_MAPPING_NAMES.get(model_type) == "MistralCommonBackend"
-                and (model_path / "tekken.json").is_file()
-            )
             return calc_tokenizer_host_bytes_needed_by_fs(
                 model_path,
                 runtime_overhead_bytes=runtime_overhead,
-                vocabulary_names=("tekken.json",) if tekken else None,
+                infer_auto_tokenizer_vocabulary=True,
+                auto_tokenizer_model_config=model_metadata,
                 include_chat_template_json=submodel_type is SubModelType.Processor,
+                chat_template_json_parse_overlap_copies=(
+                    QWEN3VL_PROCESSOR_PARSE_OVERLAP_COPIES if submodel_type is SubModelType.Processor else 0
+                ),
+                include_processor_config=submodel_type is SubModelType.Processor,
+                include_model_config=True,
+                processor_config_parse_overlap_copies=None,
+                model_type=model_type,
+                allow_inline_vocabulary=True,
                 allow_external_vocabulary_symlinks=True,
                 require_inspectable_files=True,
+                allow_tokenizer_file_override=True,
+                allow_vocab_file_override=True,
             )
         return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
@@ -155,10 +191,22 @@ class TextLLMModelLoader(_TextLLMLoader):
                     model.generation_config.eos_token_id = vendored.eos_token_id
                     model.generation_config.pad_token_id = vendored.pad_token_id
                 return model
-            case SubModelType.Tokenizer:
-                return AutoTokenizer.from_pretrained(model_path, local_files_only=True)
-            case SubModelType.Processor:
-                return AutoProcessor.from_pretrained(model_path, local_files_only=True)
+            case SubModelType.Tokenizer | SubModelType.Processor:
+                model_metadata = _tokenizer_model_config(model_path, reject_oversized_config=False)
+                model_type = _tokenizer_model_type(model_metadata)
+                is_processor = submodel_type is SubModelType.Processor
+                parser = AutoProcessor if is_processor else AutoTokenizer
+                return parser.from_pretrained(
+                    model_path,
+                    local_files_only=True,
+                    **local_text_llm_tokenizer_file_overrides(
+                        model_path,
+                        infer_auto_tokenizer_vocabulary=True,
+                        auto_tokenizer_model_config=model_metadata,
+                        model_type=model_type,
+                        include_processor_config=is_processor,
+                    ),
+                )
 
         raise ValueError(
             "Only the model, its Tokenizer and its Processor can be loaded from a TextLLM. "

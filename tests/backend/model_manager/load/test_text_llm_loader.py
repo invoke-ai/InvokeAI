@@ -594,7 +594,9 @@ class TestTheFolderLoader:
         config = _folder_config(folder)
         loader = prepare(FOLDER_SEAM, monkeypatch).loader
 
-        tokenizer_bytes = (folder / "tokenizer.json").stat().st_size + (folder / "tokenizer_config.json").stat().st_size
+        tokenizer_bytes = sum(
+            (folder / name).stat().st_size for name in ("tokenizer.json", "tokenizer_config.json", "config.json")
+        )
         assert loader.get_size_fs(config, folder, submodel) == tokenizer_bytes
         assert loader.get_size_fs(config, folder, None) == 1024
 
