@@ -434,6 +434,7 @@ const IMAGE_ACTIONS_MODULES = [
   '/workbench/image-actions/RecallActionButtons.tsx',
   '/workbench/image-actions/appendReferenceImage.ts',
   '/workbench/image-actions/canvasImportError.ts',
+  '/workbench/image-actions/editRecall.ts',
   '/workbench/image-actions/executeVideoRecall.ts',
   '/workbench/image-actions/executeImageRecall.ts',
   '/workbench/image-actions/imageRecall.ts',
