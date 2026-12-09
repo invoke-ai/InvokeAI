@@ -180,6 +180,29 @@ def _compile_json_string_mysql(element: JsonString, compiler: SQLCompiler, **kw:
     return f"CASE WHEN JSON_VALID({document}) THEN {member} END"
 
 
+class SecondsBetween(FunctionElement[float]):
+    """The seconds from one timestamp column (canonical UTC text, see `Timestamp`) to another; NULL if either is."""
+
+    inherit_cache = True
+    name = "seconds_between"
+
+    def __init__(self, start: ColumnElement[Any], end: ColumnElement[Any]) -> None:
+        super().__init__(start, end)
+
+
+@compiles(SecondsBetween, "sqlite")
+def _compile_seconds_between_sqlite(element: SecondsBetween, compiler: SQLCompiler, **kw: Any) -> str:
+    start, end = (compiler.process(clause, **kw) for clause in element.clauses)
+    return f"((julianday({end}) - julianday({start})) * 86400.0)"
+
+
+@compiles(SecondsBetween, "mysql")
+@compiles(SecondsBetween, "mariadb")
+def _compile_seconds_between_mysql(element: SecondsBetween, compiler: SQLCompiler, **kw: Any) -> str:
+    start, end = (compiler.process(clause, **kw) for clause in element.clauses)
+    return f"(TIMESTAMPDIFF(MICROSECOND, {start}, {end}) / 1000000.0)"
+
+
 class CaseInsensitiveLike(FunctionElement[bool]):
     """`expression LIKE pattern`, ignoring case, with backslash as the escape character in `pattern` (see
     `like_prefix`).

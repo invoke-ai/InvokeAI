@@ -4,6 +4,7 @@ from sqlalchemy import Column, ForeignKey, Index
 
 from invokeai.app.services.shared.database.schema.metadata import (
     ENUM_LENGTH,
+    ON_SERVERS,
     USER_ID_LENGTH,
     default,
     inserted_at,
@@ -50,6 +51,9 @@ session_queue = table(
     Column("delivery_claimant", LongText()),
     Column("delivery_claimed_at", Timestamp()),
     Column("delivered_at", Timestamp()),
+    # JSON `[{"kind": "image" | "video", "name": ...}]` of the item's deliverable results, written once it finishes.
+    Column("result_refs", LongText()),
+    Column("result_count", BigInt()),
     sqlite_autoincrement=True,
 )
 
@@ -87,6 +91,40 @@ Index("idx_session_queue_user_id", session_queue.c.user_id).ddl_if(dialect="sqli
 Index("idx_session_queue_user_started_at", session_queue.c.user_id, session_queue.c.started_at)
 Index("idx_session_queue_workflow_call_depth", session_queue.c.workflow_call_depth)
 Index("idx_session_queue_workflow_call_id", session_queue.c.workflow_call_id)
+_BATCH_ROLLUP = (
+    session_queue.c.parent_item_id,
+    session_queue.c.user_id,
+    session_queue.c.batch_id,
+    session_queue.c.status,
+    session_queue.c.retried_from_item_id,
+    session_queue.c.priority,
+    session_queue.c.started_at,
+    session_queue.c.completed_at,
+    session_queue.c.updated_at,
+    session_queue.c.result_count,
+)
+# Answers the batch listing from the index alone. Led by root items' NULL and ending in `queue_id` (long text on a
+# server, so left out there) so that reads by account or queue keep to their own indexes.
+Index("idx_session_queue_batch_rollup", *_BATCH_ROLLUP, session_queue.c.queue_id).ddl_if(dialect="sqlite")
+Index("idx_session_queue_batch_rollup", *_BATCH_ROLLUP).ddl_if(dialect=ON_SERVERS)
+# The newest member of a retry family, which alone the batch reads count.
+Index("idx_session_queue_retried_from", session_queue.c.retried_from_item_id)
+
+# What a batch was enqueued as: facts that never change. Its counts and state are read from its items.
+session_queue_batches = table(
+    "session_queue_batches",
+    Column("queue_id", Key(), primary_key=True),
+    Column("batch_id", Key(), primary_key=True),
+    Column("user_id", LongText(), nullable=False),
+    Column("project_id", LongText()),
+    Column("origin", LongText()),
+    Column("destination", LongText()),
+    inserted_at(),
+    Column("runs", BigInt(), nullable=False),
+    Column("workflow_name", LongText()),
+    Column("sample_field_values", LongText()),
+    Column("variations", LongText()),
+)
 
 # What an enqueue request with an idempotency key did, so that sending it again does not enqueue it twice.
 session_queue_enqueue_receipts = table(

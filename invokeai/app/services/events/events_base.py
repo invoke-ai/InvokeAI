@@ -2,6 +2,7 @@ from typing import TYPE_CHECKING, Literal, Optional
 
 from invokeai.app.services.events.events_common import (
     BatchEnqueuedEvent,
+    BatchOrderChangedEvent,
     BulkDownloadCompleteEvent,
     BulkDownloadErrorEvent,
     BulkDownloadStartedEvent,
@@ -38,6 +39,7 @@ from invokeai.app.services.events.events_common import (
     QueueItemsCanceledEvent,
     QueueItemsRetriedEvent,
     QueueItemStatusChangedEvent,
+    QueueProcessorStatusChangedEvent,
     RecallParametersUpdatedEvent,
     UserAccessChangedEvent,
     VideoRecallAction,
@@ -58,7 +60,7 @@ if TYPE_CHECKING:
     from invokeai.app.services.images.images_common import ImageDTO
     from invokeai.app.services.intermediates.intermediates_common import IntermediatesOperation
     from invokeai.app.services.model_install.model_install_common import ModelInstallJob
-    from invokeai.app.services.session_processor.session_processor_common import ProgressImage
+    from invokeai.app.services.session_processor.session_processor_common import ProgressImage, SessionProcessorStatus
     from invokeai.app.services.session_queue.session_queue_common import (
         BatchStatus,
         EnqueueBatchResult,
@@ -91,10 +93,12 @@ class EventServiceBase:
         percentage: float | None = None,
         image: "ProgressImage | None" = None,
         revision: int | None = None,
+        step: int | None = None,
+        total_steps: int | None = None,
     ) -> InvocationProgressEvent:
         """Emitted periodically during an invocation. Returns the event so the caller can retain it."""
         event = InvocationProgressEvent.build(
-            queue_item, invocation.get_event_invocation(), message, percentage, image, revision
+            queue_item, invocation.get_event_invocation(), message, percentage, image, revision, step, total_steps
         )
         self.dispatch(event)
         return event
@@ -151,6 +155,14 @@ class EventServiceBase:
     def emit_queue_cleared(self, queue_id: str, user_id: str | None = None) -> None:
         """Emitted when a queue is cleared. `user_id` scopes the clear to one user's items; None means all."""
         self.dispatch(QueueClearedEvent.build(queue_id, user_id))
+
+    def emit_batch_order_changed(self, queue_id: str, batch_id: str, user_id: str, priority: int) -> None:
+        """Emitted when a batch's pending items move to another band"""
+        self.dispatch(BatchOrderChangedEvent.build(queue_id, batch_id, user_id, priority))
+
+    def emit_queue_processor_status_changed(self, queue_id: str, status: "SessionProcessorStatus") -> None:
+        """Emitted when the processor pauses or resumes, or its pause-after marker is set, cleared or fires"""
+        self.dispatch(QueueProcessorStatusChangedEvent.build(queue_id, status))
 
     def emit_recall_parameters_updated(self, queue_id: str, user_id: str, parameters: dict) -> None:
         """Emitted when recall parameters are updated"""

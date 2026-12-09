@@ -24,6 +24,7 @@ from sqlalchemy import (
     bindparam,
     case,
     delete,
+    exists,
     func,
     insert,
     literal,
@@ -42,12 +43,17 @@ from invokeai.app.services.shared.database.dialect import (
     like_prefix,
 )
 from invokeai.app.services.shared.database.queries.base import IN_CHUNK, QueryModule, locking, mapped, read, write
-from invokeai.app.services.shared.database.schema.session_queue import session_queue, session_queue_enqueue_receipts
+from invokeai.app.services.shared.database.schema.session_queue import (
+    session_queue,
+    session_queue_batches,
+    session_queue_enqueue_receipts,
+)
 from invokeai.app.services.shared.database.schema.users import users
 from invokeai.app.services.shared.database.types import now_text, timestamp_text
 
 _Q = session_queue.c
 _R = session_queue_enqueue_receipts.c
+_B = session_queue_batches.c
 
 _DELIVERY_COLUMNS = frozenset({"delivery_claimant", "delivery_claimed_at", "delivered_at"})
 _ROW = tuple(column for column in session_queue.c if column.name not in _DELIVERY_COLUMNS)
@@ -363,6 +369,12 @@ _STATUS_COLUMNS = (
 _STATUS_NAMES = tuple(column.name for column in _STATUS_COLUMNS)
 _STATUS_ROW = select(*_STATUS_COLUMNS).where(_Q.item_id == bindparam("item_id"))
 _ITEM_EXISTS = select(literal(1)).where(_Q.item_id == bindparam("item_id"))
+_STORED_SESSION = select(_Q.session).where(_Q.item_id == bindparam("item_id"))
+_SET_RESULTS = (
+    update(session_queue)
+    .where(_THE_ITEM)
+    .values(result_refs=bindparam("new_result_refs"), result_count=bindparam("new_result_count"))
+)
 _LOCK_STATUS = select(_Q.status).where(_Q.item_id == bindparam("item_id")).with_for_update()
 # Locks the item's own row only: on a server a FOR UPDATE over a join would lock the owner's account row as well.
 _LOCK_ITEM = select(*_ROW).where(_Q.item_id == bindparam("item_id")).with_for_update()
@@ -463,6 +475,14 @@ _CANCEL_IDS = (
     .values(status=literal("canceled"), status_sequence=_NEXT_SEQUENCE, completed_at=bindparam("now"))
 )
 _DELETE_IDS = delete(session_queue).where(_Q.item_id.in_(bindparam("item_ids", expanding=True)))
+_BATCHES_OF_IDS = (
+    select(_Q.queue_id, _Q.batch_id).where(_Q.item_id.in_(bindparam("item_ids", expanding=True))).distinct()
+)
+_DELETE_EMPTY_BATCHES = delete(session_queue_batches).where(
+    _B.queue_id == bindparam("queue_id"),
+    _B.batch_id.in_(bindparam("batch_ids", expanding=True)),
+    ~exists().where(Unindexed(_Q.queue_id) == _B.queue_id, _Q.batch_id == _B.batch_id),
+)
 _INTERRUPTED = select(_Q.item_id).where(_Q.status.in_([literal("in_progress"), literal("waiting")]))
 
 _SET_SESSION = (
@@ -494,7 +514,7 @@ _IN_BATCH = and_(
     Unindexed(_Q.user_id) == bindparam("user_id"),
     _Q.batch_id == bindparam("batch_id"),
 )
-_BATCH_TAKEN = select(literal(1)).where(_IN_BATCH).limit(fixed_limit(1))
+_BATCH_TAKEN = select(literal(1)).where(_B.queue_id == bindparam("queue_id"), _B.batch_id == bindparam("batch_id"))
 _BATCH_ITEM_IDS = select(_Q.item_id).where(_IN_BATCH).order_by(_Q.item_id)
 # Whether any queue has work to finish, for maintenance that must not run beside it.
 _ACTIVE_WORK = (
@@ -669,19 +689,29 @@ def _cancel(conn: Connection, item_ids: Sequence[int], statuses: Sequence[str]) 
 
 
 def _delete(conn: Connection, item_ids: Iterable[int]) -> int:
-    """Deletes the items, by id; how many."""
-    return sum(
-        conn.execute(_DELETE_IDS, {"item_ids": list(chunk)}).rowcount for chunk in itertools.batched(item_ids, IN_CHUNK)
-    )
+    """Deletes the items, by id, and the records of the batches it empties; how many items."""
+    deleted = 0
+    batches: dict[str, set[str]] = {}
+    for chunk in itertools.batched(item_ids, IN_CHUNK):
+        for queue_id, batch_id in conn.execute(_BATCHES_OF_IDS, {"item_ids": list(chunk)}).all():
+            batches.setdefault(queue_id, set()).add(batch_id)
+        deleted += conn.execute(_DELETE_IDS, {"item_ids": list(chunk)}).rowcount
+    for queue_id, batch_ids in batches.items():
+        for batch_chunk in itertools.batched(sorted(batch_ids), IN_CHUNK):
+            conn.execute(_DELETE_EMPTY_BATCHES, {"queue_id": queue_id, "batch_ids": list(batch_chunk)})
+    return deleted
 
 
 @functools.cache
-def _prunable(by_user: bool, latest: bool) -> Select[Any]:
-    """The ids of the queue's history (the account's, if given); with `latest`, its `keep` latest items. (Found
-    through the status index: the listing index holds no `root_item_id`, so it would read every row as well.)"""
+def _prunable(by_user: bool, by_origin: bool, latest: bool) -> Select[Any]:
+    """The ids of the queue's history (the account's, and of an origin prefix, if given); with `latest`, its `keep`
+    latest items. (Found through the status index: the listing index holds no `root_item_id`, so it would read every
+    row as well.)"""
     conditions = [_IN_QUEUE_UNINDEXED, _PRUNABLE]
     if by_user:
         conditions.append(_Q.user_id == bindparam("user_id"))
+    if by_origin:
+        conditions.append(_origin_matches())
     statement = select(_Q.item_id).where(*conditions)
     return statement.order_by(*_LATEST_FIRST).limit(bindparam("keep")) if latest else statement
 
@@ -1015,6 +1045,17 @@ class SessionQueueQueries(QueryModule):
             return Transition(exists=conn.execute(_ITEM_EXISTS, {"item_id": item_id}).first() is not None, changed=None)
         return Transition(exists=True, changed=_status_row(conn.execute(_STATUS_ROW, {"item_id": item_id}).first()))
 
+    @read
+    def stored_session(self, conn: Connection, item_id: int) -> Optional[str]:
+        """The item's stored session document; None if the item does not exist."""
+        return conn.execute(_STORED_SESSION, {"item_id": item_id}).scalar()
+
+    @write
+    def set_results(self, conn: Connection, item_id: int, result_refs: str, result_count: int) -> None:
+        """Records the results the item delivers."""
+        parameters = {"target_item_id": item_id, "new_result_refs": result_refs, "new_result_count": result_count}
+        conn.execute(_SET_RESULTS, parameters)
+
     @write
     def cancel_interrupted(self, conn: Connection) -> None:
         """Cancels every item in progress or waiting, and the unfinished items of their workflow-call chains: none can
@@ -1087,13 +1128,27 @@ class SessionQueueQueries(QueryModule):
         _delete(conn, item_ids)
 
     @write
-    def prune(self, conn: Connection, queue_id: str, *, user_id: Optional[str], keep: Optional[int] = None) -> int:
-        """Deletes the queue's history (the account's, if given), all of it or all but its `keep` latest items; how
-        many items it deleted."""
-        parameters = {"queue_id": queue_id, "user_id": user_id, "keep": keep}
-        prunable: set[int] = set(conn.execute(_prunable(user_id is not None, False), parameters).scalars().all())
+    def prune(
+        self,
+        conn: Connection,
+        queue_id: str,
+        *,
+        user_id: Optional[str],
+        origin_prefix: Optional[str] = None,
+        keep: Optional[int] = None,
+    ) -> int:
+        """Deletes the queue's history (the account's, and of an origin prefix, if given), all of it or all but its
+        `keep` latest items; how many items it deleted."""
+        parameters = {
+            "queue_id": queue_id,
+            "user_id": user_id,
+            "origin_pattern": _origin_pattern(origin_prefix),
+            "keep": keep,
+        }
+        shape = (user_id is not None, origin_prefix is not None)
+        prunable: set[int] = set(conn.execute(_prunable(*shape, False), parameters).scalars().all())
         if keep is not None:
-            prunable.difference_update(conn.execute(_prunable(user_id is not None, True), parameters).scalars().all())
+            prunable.difference_update(conn.execute(_prunable(*shape, True), parameters).scalars().all())
         # Counted as deleted: a clear or prune running meanwhile may have deleted some of them first.
         return _delete(conn, sorted(prunable))
 
@@ -1101,10 +1156,11 @@ class SessionQueueQueries(QueryModule):
 
     @write
     def set_session(self, conn: Connection, item_id: int, session: str, *, only_unfinished: bool) -> Optional[bool]:
-        """Stores the item's session, with `only_unfinished` only while it is not finished. Whether it was stored; None
-        if the item does not exist."""
+        """Stores the item's session, with `only_unfinished` only while it is not finished. Whether it was stored;
+        None if the item does not exist."""
         statement = _SET_ACTIVE_SESSION if only_unfinished else _SET_SESSION
-        if conn.execute(statement, {"target_item_id": item_id, "new_session": session}).rowcount != 0:
+        parameters = {"target_item_id": item_id, "new_session": session}
+        if conn.execute(statement, parameters).rowcount != 0:
             return True
         return False if conn.execute(_ITEM_EXISTS, {"item_id": item_id}).first() is not None else None
 
@@ -1130,7 +1186,11 @@ class SessionQueueQueries(QueryModule):
     def wait_for_children(self, conn: Connection, item_id: int, *, session: str, expected_session: str) -> bool:
         """Suspends the item with its new session for the children it enqueued; False if its session is no longer
         `expected_session` or it finished meanwhile."""
-        parameters = {"target_item_id": item_id, "new_session": session, "expected_session": expected_session}
+        parameters = {
+            "target_item_id": item_id,
+            "new_session": session,
+            "expected_session": expected_session,
+        }
         return conn.execute(_WAIT_FOR_CHILDREN, parameters).rowcount != 0
 
     @read
@@ -1189,9 +1249,9 @@ class SessionQueueQueries(QueryModule):
         return int(conn.execute(_TOP_PENDING_PRIORITY, {"queue_id": queue_id}).scalar() or 0)
 
     @read
-    def batch_taken(self, conn: Connection, queue_id: str, user_id: str, batch_id: str) -> bool:
-        parameters = {"queue_id": queue_id, "user_id": user_id, "batch_id": batch_id}
-        return conn.execute(_BATCH_TAKEN, parameters).first() is not None
+    def batch_taken(self, conn: Connection, queue_id: str, batch_id: str) -> bool:
+        """Whether any account's batch of the queue has the id."""
+        return conn.execute(_BATCH_TAKEN, {"queue_id": queue_id, "batch_id": batch_id}).first() is not None
 
     @write
     def insert_items(self, conn: Connection, rows: Sequence[Sequence[Any]]) -> None:

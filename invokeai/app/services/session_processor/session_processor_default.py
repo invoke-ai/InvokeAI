@@ -3,7 +3,7 @@ import gc
 import time
 import traceback
 from contextlib import contextmanager, nullcontext, suppress
-from threading import BoundedSemaphore, Thread
+from threading import BoundedSemaphore, Lock, Thread
 from threading import Event as ThreadEvent
 from typing import Callable, Iterator, Literal, Optional
 
@@ -35,12 +35,18 @@ from invokeai.app.services.session_processor.session_processor_base import (
     SessionProcessorBase,
     SessionRunnerBase,
 )
-from invokeai.app.services.session_processor.session_processor_common import CanceledException, SessionProcessorStatus
+from invokeai.app.services.session_processor.session_processor_common import (
+    CanceledException,
+    PauseAfterBatchFinishedError,
+    PauseAfterBatchNotFoundError,
+    SessionProcessorStatus,
+)
 from invokeai.app.services.session_processor.workflow_call_runtime import (
     WorkflowCallCoordinator,
     WorkflowCallQueueLifecycle,
 )
 from invokeai.app.services.session_queue.session_queue_common import (
+    DEFAULT_QUEUE_ID,
     SessionQueueItem,
     SessionQueueItemChangedError,
     SessionQueueItemNotFoundError,
@@ -936,6 +942,9 @@ class DefaultSessionProcessor(SessionProcessorBase):
         self._workers: list[_SessionWorker] = []
         # One per worker, once `register_generation_devices` resolved them.
         self._devices: Optional[list[Optional[torch.device]]] = None
+        # Guards the pause flag and the pause-after marker (queue id, batch id).
+        self._pause_lock = Lock()
+        self._pause_after: Optional[tuple[str, str]] = None
 
     def register_generation_devices(self, configuration: InvokeAIAppConfig) -> list[Optional[torch.device]]:
         """Resolve the workers' devices and register them in `GENERATION_DEVICE_POOL`, so the model loader can find
@@ -992,6 +1001,7 @@ class DefaultSessionProcessor(SessionProcessorBase):
 
         self._resume_event = ThreadEvent()
         self._stop_event = ThreadEvent()
+        self._pause_after = None
 
         register_events(QueueClearedEvent, self._on_queue_cleared)
         register_events(BatchEnqueuedEvent, self._on_batch_enqueued)
@@ -1322,20 +1332,96 @@ class DefaultSessionProcessor(SessionProcessorBase):
         )
 
     def resume(self) -> SessionProcessorStatus:
-        if not self._resume_event.is_set():
-            self._resume_event.set()
-        return self.get_status()
+        with self._pause_lock:
+            if not self._resume_event.is_set():
+                # A marked batch that finished while paused was paused after already.
+                if self._pause_after is not None and self._has_finished(self._pause_after):
+                    self._pause_after = None
+                self._resume_event.set()
+                self._emit_status_changed()
+            return self.get_status()
 
     def pause(self) -> SessionProcessorStatus:
-        if self._resume_event.is_set():
-            self._resume_event.clear()
-        return self.get_status()
+        with self._pause_lock:
+            if self._resume_event.is_set():
+                self._resume_event.clear()
+                self._emit_status_changed()
+            return self.get_status()
+
+    def set_pause_after(self, queue_id: str, batch_id: Optional[str]) -> SessionProcessorStatus:
+        with self._pause_lock:
+            marker = (queue_id, batch_id) if batch_id is not None else None
+            if marker is not None:
+                open_rows = self._open_rows(marker)
+                if open_rows is None:
+                    raise PauseAfterBatchNotFoundError(f"Batch {batch_id} not found in queue {queue_id}")
+                if open_rows == 0:
+                    raise PauseAfterBatchFinishedError(f"Batch {batch_id} has nothing left to run")
+            if marker != self._pause_after:
+                self._pause_after = marker
+                self._emit_status_changed()
+            return self.get_status()
+
+    def get_pause_after(self) -> Optional[tuple[str, str]]:
+        return self._pause_after
+
+    @contextmanager
+    def bulk_removal(self, queue_id: str) -> Iterator[None]:
+        marker = self._pause_after
+        if marker is None or marker[0] != queue_id:
+            yield
+            return
+        # Held through the removal, so that no worker's check sees its effect before it is judged here.
+        with self._pause_lock:
+            marker = self._pause_after
+            if marker is None or marker[0] != queue_id:
+                yield
+                return
+            before = self._invoker.services.session_queue.get_batch_status(*marker)
+            yield
+            after = self._invoker.services.session_queue.get_batch_status(*marker)
+            # Completions and dequeues change neither the total nor the canceled count: only a removal does.
+            if after.pending == 0 and (after.total < before.total or after.canceled > before.canceled):
+                self._pause_after = None
+                self._emit_status_changed()
 
     def get_status(self) -> SessionProcessorStatus:
+        marker = self._pause_after
         return SessionProcessorStatus(
             is_started=self._resume_event.is_set(),
             is_processing=any(worker.queue_item is not None for worker in self._workers),
+            pause_after_batch_id=marker[1] if marker is not None else None,
         )
+
+    def _has_finished(self, marker: tuple[str, str]) -> bool:
+        """Whether the batch has no open rows; False when that cannot be read."""
+        try:
+            return not self._open_rows(marker)
+        except Exception:
+            self._invoker.services.logger.exception(
+                "Could not read the pause-after batch; resuming with it still marked"
+            )
+            return False
+
+    def _open_rows(self, marker: tuple[str, str]) -> Optional[int]:
+        """The batch's pending, in-progress and waiting rows; None when the queue holds none of its rows."""
+        status = self._invoker.services.session_queue.get_batch_status(*marker)
+        return status.pending + status.in_progress + status.waiting if status.total else None
+
+    def _emit_status_changed(self) -> None:
+        # Under the lock, so that the events leave in the order of the changes they report.
+        self._invoker.services.events.emit_queue_processor_status_changed(DEFAULT_QUEUE_ID, self.get_status())
+
+    def _pause_if_marked_batch_done(self, stop_event: ThreadEvent, resume_event: ThreadEvent) -> None:
+        """Before a dequeue: once the marked batch has no pending, in-progress or waiting rows, pauses, clears the
+        marker and emits, once however many workers check."""
+        with self._pause_lock:
+            if self._pause_after is None or stop_event.is_set() or not resume_event.is_set():
+                return
+            if not self._open_rows(self._pause_after):
+                resume_event.clear()
+                self._pause_after = None
+                self._emit_status_changed()
 
     def get_running_queue_item_owners(self) -> set[str]:
         # `worker.queue_item` is written by the worker thread and read here from the event
@@ -1464,6 +1550,9 @@ class DefaultSessionProcessor(SessionProcessorBase):
                         worker.poll_now_event.wait(self._polling_interval)
                         continue
 
+                    self._pause_if_marked_batch_done(stop_event, resume_event)
+                    if not resume_event.is_set():
+                        continue
                     # Get the next session to process. dequeue() atomically claims the item, so concurrent
                     # workers never receive the same item. Pass this worker's device so the item is
                     # tagged with the GPU that ran it (None in single-device/legacy mode).

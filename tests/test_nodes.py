@@ -270,12 +270,16 @@ class TestEventService(EventServiceBase):
         percentage: float | None = None,
         image: "ProgressImage | None" = None,
         revision: int | None = None,
+        step: int | None = None,
+        total_steps: int | None = None,
     ) -> InvocationProgressEvent:
         if invocation is None:
             # Model-load tests signal imageless progress outside any invocation; nothing retains
             # the (unbuildable) event in that case.
             return None  # type: ignore[return-value]
-        return super().emit_invocation_progress(queue_item, invocation, message, percentage, image, revision)
+        return super().emit_invocation_progress(
+            queue_item, invocation, message, percentage, image, revision, step, total_steps
+        )
 
 
 def wait_until(condition: Callable[[], bool], timeout: int = 10, interval: float = 0.1) -> None:

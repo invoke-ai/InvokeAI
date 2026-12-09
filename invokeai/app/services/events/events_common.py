@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from invokeai.app.services.image_records.image_records_common import ImageCategory
 from invokeai.app.services.intermediates.intermediates_common import IntermediatesOperation
 from invokeai.app.services.model_install.model_install_common import ModelInstallJob, ModelSource
-from invokeai.app.services.session_processor.session_processor_common import ProgressImage
+from invokeai.app.services.session_processor.session_processor_common import ProgressImage, SessionProcessorStatus
 from invokeai.app.services.session_queue.session_queue_common import (
     QUEUE_ITEM_STATUS,
     BatchStatus,
@@ -181,6 +181,8 @@ class InvocationProgressEvent(InvocationEventBase):
             "reconnect replay) and must never move the preview backwards."
         ),
     )
+    step: int | None = Field(default=None, ge=0, description="Steps completed, for a stepped operation like denoising")
+    total_steps: int | None = Field(default=None, ge=1, description="Total steps of the stepped operation")
 
     @classmethod
     def build(
@@ -191,6 +193,8 @@ class InvocationProgressEvent(InvocationEventBase):
         percentage: float | None = None,
         image: ProgressImage | None = None,
         revision: int | None = None,
+        step: int | None = None,
+        total_steps: int | None = None,
     ) -> "InvocationProgressEvent":
         # Report the GPU executing the session. Prefer the queue item's persisted device: the
         # thread-local session device is temporarily re-pinned to a borrowed idle GPU during
@@ -227,6 +231,8 @@ class InvocationProgressEvent(InvocationEventBase):
             message=message,
             device=device,
             revision=revision,
+            step=step,
+            total_steps=total_steps,
         )
 
 
@@ -438,6 +444,42 @@ class QueueClearedEvent(QueueEventBase):
     @classmethod
     def build(cls, queue_id: str, user_id: str | None = None) -> "QueueClearedEvent":
         return cls(queue_id=queue_id, user_id=user_id)
+
+
+@payload_schema.register
+class BatchOrderChangedEvent(QueueEventBase):
+    """Event model for batch_order_changed: a batch's pending items moved to another band"""
+
+    __event_name__ = "batch_order_changed"
+
+    batch_id: str = Field(description="The ID of the batch")
+    user_id: str = Field(description="The ID of the user who owns the batch")
+    priority: int = Field(description="The priority the batch's pending items now have")
+
+    @classmethod
+    def build(cls, queue_id: str, batch_id: str, user_id: str, priority: int) -> "BatchOrderChangedEvent":
+        return cls(queue_id=queue_id, batch_id=batch_id, user_id=user_id, priority=priority)
+
+
+@payload_schema.register
+class QueueProcessorStatusChangedEvent(QueueEventBase):
+    """Event model for queue_processor_status_changed: the processor paused or resumed, or its pause-after marker
+    was set, cleared or fired"""
+
+    __event_name__ = "queue_processor_status_changed"
+
+    is_started: bool = Field(description="Whether the session processor is started")
+    is_processing: bool = Field(description="Whether a session is being processed")
+    pause_after: bool = Field(description="Whether the processor pauses once a marked batch is done")
+
+    @classmethod
+    def build(cls, queue_id: str, status: SessionProcessorStatus) -> "QueueProcessorStatusChangedEvent":
+        return cls(
+            queue_id=queue_id,
+            is_started=status.is_started,
+            is_processing=status.is_processing,
+            pause_after=status.pause_after_batch_id is not None,
+        )
 
 
 class WorkflowEventBase(EventBase):

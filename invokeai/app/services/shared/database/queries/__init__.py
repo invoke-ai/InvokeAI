@@ -40,6 +40,7 @@ from invokeai.app.services.shared.database.queries.model_relationships import Mo
 from invokeai.app.services.shared.database.queries.models import ModelQueries
 from invokeai.app.services.shared.database.queries.projects import ProjectQueries
 from invokeai.app.services.shared.database.queries.session_queue import SessionQueueQueries
+from invokeai.app.services.shared.database.queries.session_queue_batches import SessionQueueBatchQueries
 from invokeai.app.services.shared.database.queries.style_presets import StylePresetQueries
 from invokeai.app.services.shared.database.queries.system_prompts import SystemPromptQueries
 from invokeai.app.services.shared.database.queries.users import UserQueries
@@ -132,6 +133,10 @@ class Queries:
     @cached_property
     def session_queue(self) -> SessionQueueQueries:
         return SessionQueueQueries(self._scope)
+
+    @cached_property
+    def session_queue_batches(self) -> SessionQueueBatchQueries:
+        return SessionQueueBatchQueries(self._scope)
 
     @cached_property
     def style_presets(self) -> StylePresetQueries:
