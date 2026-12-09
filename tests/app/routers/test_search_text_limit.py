@@ -1,5 +1,7 @@
 """A search text is bounded: SQLite refuses a LIKE/GLOB pattern of more than 50,000 bytes, so an unbounded text of
-letters beyond ASCII would be a 500 instead of a refusal. The limit holds for every route that matches a text."""
+letters beyond ASCII would be a 500 instead of a refusal. The limit holds for every route that takes a search text, or a
+prefix of a key or an origin, whatever its method. Tags are not bounded (they are not when written, and the library
+asks for the counts of all of them in one request); the query layer answers for a tag too long for a pattern."""
 
 from fastapi import status
 from fastapi.testclient import TestClient
@@ -12,7 +14,7 @@ from invokeai.app.services.invoker import Invoker
 WORST_TEXT = "é" + "k" * (MAX_SEARCH_TEXT_LENGTH - 1)
 TOO_LONG = "é" + "k" * MAX_SEARCH_TEXT_LENGTH
 PATH_VALUES = {"date": "2026-01-01", "queue_id": "default", "board_id": "none", "video_id": "none"}
-SEARCH_PARAMETERS = {"search_term", "query", "tags", "prefix"}
+SEARCH_PARAMETERS = {"search_term", "query", "prefix", "origin_prefix"}
 
 
 def _search_routes(client: TestClient) -> list[tuple[str, str]]:

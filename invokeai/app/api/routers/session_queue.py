@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from invokeai.app.api.auth_dependencies import AdminUserOrDefault, CurrentUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
+from invokeai.app.api.routers._limits import MAX_ORIGIN_PREFIX_LENGTH
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.api.routers.working_memory import coded_conflict
 from invokeai.app.invocations.fields import ImageField, VideoField
@@ -382,6 +383,7 @@ def get_queue_item_ids(
             "Only include queue items whose origin starts with this prefix. For a non-admin caller, only their own"
             " items match"
         ),
+        max_length=MAX_ORIGIN_PREFIX_LENGTH,
     ),
     limit: Optional[int] = Query(
         default=None,
@@ -429,6 +431,7 @@ def get_active_queue_item_ids(
     origin_prefix: Optional[str] = Query(
         default=None,
         description="Only include active items whose origin starts with this prefix; non-admins see only their own",
+        max_length=MAX_ORIGIN_PREFIX_LENGTH,
     ),
 ) -> ActiveItemIdsResult:
     """Read all executing ids followed by up to 50 waiting parent ids, independently of recent history.
@@ -553,7 +556,9 @@ def cancel_all_except_current(
     current_user: CurrentUserOrDefault,
     queue_id: str = Path(description="The queue id to perform this operation on"),
     origin_prefix: Optional[str] = Query(
-        default=None, description="Only cancel queue items whose origin starts with this prefix"
+        default=None,
+        description="Only cancel queue items whose origin starts with this prefix",
+        max_length=MAX_ORIGIN_PREFIX_LENGTH,
     ),
 ) -> CancelAllExceptCurrentResult:
     """Immediately cancels all queue items except in-processing items. Non-admin users can only cancel their own items."""
@@ -576,7 +581,9 @@ def cancel_all(
     current_user: CurrentUserOrDefault,
     queue_id: str = Path(description="The queue id to perform this operation on"),
     origin_prefix: Optional[str] = Query(
-        default=None, description="Only cancel queue items whose origin starts with this prefix"
+        default=None,
+        description="Only cancel queue items whose origin starts with this prefix",
+        max_length=MAX_ORIGIN_PREFIX_LENGTH,
     ),
 ) -> CancelByQueueIDResult:
     """Immediately cancels all queue items, in-progress items included. Non-admin users can only cancel their own items."""
@@ -786,6 +793,7 @@ def get_current_queue_item(
             "Only include queue items whose origin starts with this prefix. For a non-admin caller, only their own"
             " items match"
         ),
+        max_length=MAX_ORIGIN_PREFIX_LENGTH,
     ),
 ) -> Optional[SessionQueueItem]:
     """Gets the currently execution queue item"""
@@ -838,6 +846,7 @@ def get_next_queue_item(
             "Only include queue items whose origin starts with this prefix. For a non-admin caller, only their own"
             " items match"
         ),
+        max_length=MAX_ORIGIN_PREFIX_LENGTH,
     ),
 ) -> Optional[SessionQueueItem]:
     """Gets the next queue item, without executing it"""
@@ -868,6 +877,7 @@ def get_queue_status(
             "Only include queue items whose origin starts with this prefix. For a non-admin caller, only their own"
             " items match"
         ),
+        max_length=MAX_ORIGIN_PREFIX_LENGTH,
     ),
 ) -> SessionQueueAndProcessorStatus:
     """Gets the status of the session queue. Returns global counts (a non-admin's counts are their own when

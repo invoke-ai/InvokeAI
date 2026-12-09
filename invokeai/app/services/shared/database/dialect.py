@@ -266,6 +266,11 @@ class LikePattern:
     has a class, there is one pattern per member of it, each starting with the member as a literal (`*å...`, `*Å...`).
     A prefix pattern does not start with `*` and has one.
 
+    SQLite refuses a pattern of more than 50,000 bytes (a text of about 5,000 letters beyond ASCII, or 50,000 of ASCII).
+    A pattern over it is NULL, which matches nothing: no value holds a text that long, so none is missed, and the search
+    answers instead of failing. (The API bounds the search texts it takes, so only a text that is stored, such as a
+    workflow tag, gets here.)
+
     On a server, `values` is the one LIKE pattern of the text as given, which the statement lowers itself. A server's
     LOWER() keeps some characters `fold_case` folds (MariaDB keeps `ẞ`) and folds some it keeps (`İ`), so a pattern
     folded in Python could miss the very value it was taken from there. (MySQL 8.4 lowers `ẞ` to `ß`.)
@@ -367,9 +372,27 @@ def _glob_character(character: str) -> str:
     return "[" + "".join(members) + "]" if len(members) > 1 else _glob_literal(character)
 
 
+# SQLite raises "LIKE or GLOB pattern too complex" for a pattern of more than this many bytes.
+_SQLITE_MAX_PATTERN_BYTES = 50_000
+
+
+def _within_sqlite_limit(value: str) -> Optional[str]:
+    """`value`, or NULL (which matches nothing) when SQLite would refuse it: no value can hold a text that long, so
+    the text finds nothing, as it would on a server, where the text is simply not in any value."""
+    too_long = len(value) > _SQLITE_MAX_PATTERN_BYTES or (
+        len(value) > _SQLITE_MAX_PATTERN_BYTES // 10 and len(value.encode()) > _SQLITE_MAX_PATTERN_BYTES
+    )
+    return None if too_long else value
+
+
 def _like_pattern(text: str, dialect_name: str, prefix: str, suffix: str, *, glob: bool) -> LikePattern:
     if dialect_name != "sqlite":
         return LikePattern((prefix + _escape_like(text) + suffix,), 0)
+    pattern = _sqlite_like_pattern(text, prefix, suffix, glob=glob)
+    return LikePattern(tuple(_within_sqlite_limit(value) for value in pattern.values), pattern.globs)
+
+
+def _sqlite_like_pattern(text: str, prefix: str, suffix: str, *, glob: bool) -> LikePattern:
     if not glob:
         return LikePattern((prefix + _escape_like(text.lower()) + suffix,), 0)
     folded = fold_case(text)
