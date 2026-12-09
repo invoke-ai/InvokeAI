@@ -10,6 +10,7 @@ import type {
   WorkflowNode,
 } from './types';
 
+import { getRandomWorkflowFieldValue, isWorkflowFieldValueValid } from './fields';
 import { judgeWorkflowFields } from './fieldState';
 
 const type = (name: string, cardinality: FieldType['cardinality'] = 'SINGLE'): FieldType => ({
@@ -61,6 +62,7 @@ const template = (nodeType: string, inputs: FieldInputTemplate[]): InvocationTem
 const ratio = (name: string) => input(name, { maximum: 1, minimum: 0, type: type('FloatField') });
 
 const templates = {
+  boarded: template('boarded', [input('board', { required: true, type: type('BoardField') })]),
   call_saved_workflow: template('call_saved_workflow', [input('workflow_id', { type: type('SavedWorkflowField') })]),
   denoise_latents: template('denoise_latents', [
     input('hidiffusion', { type: type('BooleanField') }),
@@ -128,7 +130,7 @@ const form = (exposed: { fieldName: string; nodeId: string; settings?: Record<st
 });
 
 const judge = (nodes: WorkflowNode[], edges: WorkflowEdge[] = [], exposed: Parameters<typeof form>[0] = []) =>
-  judgeWorkflowFields({ edges, form: form(exposed), nodes }, templates);
+  judgeWorkflowFields({ edges, form: form(exposed), nodes }, templates, { hasAutoBoard: false });
 
 const RATIO_ORDER = 'HiDiffusion T2 ratio must be less than or equal to the T1 ratio.';
 
@@ -290,19 +292,101 @@ describe('judgeWorkflowFields', () => {
     const exposed = form([{ fieldName: 'steps', nodeId: 'b', settings: { max: 50 } }]);
     const a = node('a', 'sink', { secret: 'x', steps: 1 });
     const b = node('b', 'sink', { secret: 'x', steps: 80 });
-    const before = judgeWorkflowFields({ edges: [], form: exposed, nodes: [a, b] }, templates);
+    const before = judgeWorkflowFields({ edges: [], form: exposed, nodes: [a, b] }, templates, { hasAutoBoard: false });
     const editedA = node('a', 'sink', { secret: 'x', steps: 2 });
-    const after = judgeWorkflowFields({ edges: [], form: exposed, nodes: [editedA, b] }, templates);
+    const after = judgeWorkflowFields({ edges: [], form: exposed, nodes: [editedA, b] }, templates, {
+      hasAutoBoard: false,
+    });
 
     expect(after.nodes.get('b')).toBe(before.nodes.get('b'));
     expect(after.nodes.get('a')).not.toBe(before.nodes.get('a'));
 
     const loosened = judgeWorkflowFields(
       { edges: [], form: form([{ fieldName: 'steps', nodeId: 'b', settings: { max: 90 } }]), nodes: [editedA, b] },
-      templates
+      templates,
+      { hasAutoBoard: false }
     );
 
     expect(loosened.nodes.get('a')).toBe(after.nodes.get('a'));
     expect(loosened.nodes.get('b')!.fields.get('steps')!.issue).toBeNull();
+  });
+
+  it('rejudges only required boards when Auto starts or stops naming one, and keeps both answers', () => {
+    const document = {
+      edges: [],
+      form: form([]),
+      nodes: [node('sink', 'sink', { secret: 'x' }), node('boarded', 'boarded', { board: 'auto' })],
+    };
+    const unnamed = judgeWorkflowFields(document, templates, { hasAutoBoard: false });
+    const named = judgeWorkflowFields(document, templates, { hasAutoBoard: true });
+
+    expect(unnamed.nodes.get('boarded')!.fields.get('board')!.issue).toEqual({
+      kind: 'missingValue',
+      reason: 'Required value.',
+    });
+    expect(named.nodes.get('boarded')!.issues).toEqual([]);
+    expect(named.nodes.get('sink')).toBe(unnamed.nodes.get('sink'));
+    expect(judgeWorkflowFields(document, templates, { hasAutoBoard: false })).toBe(unnamed);
+
+    const edited = { ...document, nodes: [...document.nodes] };
+
+    expect(judgeWorkflowFields(edited, templates, { hasAutoBoard: true }).nodes.get('boarded')).toBe(
+      named.nodes.get('boarded')
+    );
+  });
+
+  it.each([
+    ['steps 2 and 3', { step: 2 }, { step: 3 }, false],
+    ['steps 3 and 2', { step: 3 }, { step: 2 }, false],
+    ['steps 2 and 4', { step: 2 }, { step: 4 }, true],
+    ['steps 4 and 2', { step: 4 }, { step: 2 }, true],
+    ['ranges that overlap', { max: 8 }, { min: 4 }, true],
+    ['ranges that do not', { max: 4 }, { min: 8 }, false],
+  ] as const)('offers Shuffle only when every card takes its values: %s', (_case, first, second, canShuffle) => {
+    const field = judge(
+      [node('sink', 'sink', { secret: 'x', steps: 12 })],
+      [],
+      [first, second].map((settings) => ({
+        fieldName: 'steps',
+        nodeId: 'sink',
+        settings: { max: 12, min: 0, ...settings },
+      }))
+    )
+      .nodes.get('sink')!
+      .fields.get('steps')!;
+
+    expect(field.canShuffle).toBe(canShuffle);
+
+    if (canShuffle) {
+      for (const draw of [0, 0.2, 0.5, 0.999]) {
+        const value = getRandomWorkflowFieldValue(field.template, () => draw);
+
+        expect([...field.formTemplates.values()].map((limits) => isWorkflowFieldValueValid(limits, value))).toEqual([
+          true,
+          true,
+        ]);
+      }
+    }
+  });
+
+  it('withholds Shuffle when the companion HiDiffusion ratio leaves a card no value', () => {
+    const withT1Max = (max: number) =>
+      judge(
+        [
+          node('denoise', 'denoise_latents', {
+            hidiffusion: true,
+            hidiffusion_auto_ratios: false,
+            hidiffusion_t1_ratio: 0.6,
+            hidiffusion_t2_ratio: 0.5,
+          }),
+        ],
+        [],
+        [{ fieldName: 'hidiffusion_t1_ratio', nodeId: 'denoise', settings: { max } }]
+      )
+        .nodes.get('denoise')!
+        .fields.get('hidiffusion_t1_ratio')!.canShuffle;
+
+    expect(withT1Max(0.8)).toBe(true);
+    expect(withT1Max(0.3)).toBe(false);
   });
 });

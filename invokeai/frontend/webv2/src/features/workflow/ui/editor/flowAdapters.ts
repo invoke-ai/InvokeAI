@@ -194,10 +194,11 @@ export const toFlowNodes = (
   index: WorkflowGraphIndex = createWorkflowGraphIndex(document.nodes, document.edges),
   isCompact = false,
   canUseCache = false,
-  templateStatus: InvocationTemplateStatus = 'loaded'
+  templateStatus: InvocationTemplateStatus = 'loaded',
+  hasAutoBoard = false
 ): WorkflowFlowNode[] => {
   const previousById = new Map(previousNodes.map((node) => [node.id, node]));
-  const judgement = judgeWorkflowFields(document, templates ?? NO_TEMPLATES);
+  const judgement = judgeWorkflowFields(document, templates ?? NO_TEMPLATES, { hasAutoBoard });
   const connectedSourcesByNode = getConnectedSourceHandlesByNode(document);
   const exposedByNode = getExposedFieldsByNode(document);
   const templateViews = getInvocationNodeTemplateViews(templates);

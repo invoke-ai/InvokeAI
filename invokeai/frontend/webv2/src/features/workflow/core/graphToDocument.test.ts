@@ -116,7 +116,11 @@ describe('storedGraphToDocument', () => {
     );
     const loaded = updateWorkflowNodes(parseWorkflowJson(serializeWorkflowJson(document)).document, frameTemplates);
     expect(
-      getProjectGraphReadiness(loaded.document, { status: 'loaded', error: null, templates: frameTemplates })
+      getProjectGraphReadiness(
+        loaded.document,
+        { status: 'loaded', error: null, templates: frameTemplates },
+        { hasAutoBoard: false }
+      )
     ).toMatchObject({ canInvoke: true, reasons: [] });
     const compiled = compileProjectGraph(loaded.document, frameTemplates).backendGraph;
     expect(compiled.nodes.valid?.num_frames).toBe('90');
@@ -158,7 +162,11 @@ describe('storedGraphToDocument', () => {
       collectionTemplates
     );
     expect(
-      getProjectGraphReadiness(loaded.document, { status: 'loaded', error: null, templates: collectionTemplates })
+      getProjectGraphReadiness(
+        loaded.document,
+        { status: 'loaded', error: null, templates: collectionTemplates },
+        { hasAutoBoard: false }
+      )
     ).toMatchObject({ canInvoke: true, reasons: [] });
     const compiled = compileProjectGraph(loaded.document, collectionTemplates).backendGraph;
     expect(compiled.nodes.legacy?.images).toEqual(oldImages);

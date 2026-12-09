@@ -48,6 +48,8 @@ export interface WorkflowProjectPersistence {
 }
 
 export interface WorkflowProjectSnapshot {
+  /** The board Auto board fields take now; null or `none` is Uncategorized. Invoke's readiness reads the same one. */
+  autoBoardId: string | null;
   galleryValues: ResolvedValues;
   id: string;
   isWorkflowRunning: boolean;

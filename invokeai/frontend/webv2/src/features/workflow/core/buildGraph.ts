@@ -22,7 +22,13 @@ import {
 } from './batch';
 import { CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX, getCallSavedWorkflowGate } from './callSavedWorkflow';
 import { createWorkflowId, nodeAcceptsExtraInputs } from './document';
-import { isDirectInputField, type WorkflowFieldIssueKind } from './fields';
+import {
+  isDirectInputField,
+  isNamedAutoBoard,
+  isRequiredBoardField,
+  type WorkflowFieldContext,
+  type WorkflowFieldIssueKind,
+} from './fields';
 import { judgeWorkflowFields } from './fieldState';
 import {
   createForLoopValidationReason,
@@ -30,7 +36,7 @@ import {
   getCanonicalWorkflowEdges,
   validateForLoopGraph,
 } from './forLoops';
-import { getNodeInputTemplate } from './inputTemplates';
+import { getNodeInputTemplate, getNodeInputTemplates } from './inputTemplates';
 import {
   createWorkflowIssue,
   type WorkflowIssueReason,
@@ -89,7 +95,7 @@ const resolveBoardSentinel = (
     value === 'auto' ||
     (explicitBoardId !== null && isBoardDestination !== undefined && !isBoardDestination(explicitBoardId))
   ) {
-    return autoBoardId && autoBoardId !== 'none' ? { board_id: autoBoardId } : 'auto';
+    return isNamedAutoBoard(autoBoardId) ? { board_id: autoBoardId } : 'auto';
   }
 
   return value;
@@ -102,7 +108,7 @@ export interface ProjectGraphReadiness {
   batch: { size: number | null } | null;
 }
 
-export interface ProjectGraphReadinessOptions {
+export interface ProjectGraphReadinessOptions extends WorkflowFieldContext {
   /** Required connection inputs supplied by an ephemeral caller after document compilation. */
   externallySatisfiedInputs?: ReadonlySet<string>;
   batchCount?: number;
@@ -122,7 +128,7 @@ const READINESS_KIND_BY_ISSUE = {
 export const getProjectGraphReadiness = (
   document: ProjectGraphState,
   templatesSnapshot: InvocationTemplatesSnapshot,
-  options: ProjectGraphReadinessOptions = {}
+  options: ProjectGraphReadinessOptions
 ): ProjectGraphReadiness => {
   if (templatesSnapshot.status === 'error') {
     return { batch: null, canInvoke: false, reasons: [createWorkflowIssue('templatesFailed')] };
@@ -141,7 +147,7 @@ export const getProjectGraphReadiness = (
   }
 
   const reasons: WorkflowReadinessReason[] = [];
-  const judgement = judgeWorkflowFields(document, templates);
+  const judgement = judgeWorkflowFields(document, templates, options);
 
   for (const node of invocationNodes) {
     const nodeStates = judgement.nodes.get(node.id);
@@ -277,7 +283,12 @@ export const compileProjectGraph = (
 
     const workflowInputs: Record<string, unknown> = {};
 
-    for (const instance of Object.values(node.data.inputs)) {
+    // An imported node can lack the instance; readiness counts a required board as Auto all the same.
+    const absentBoards = getNodeInputTemplates(node, template)
+      .filter((input) => isRequiredBoardField(input) && !Object.hasOwn(node.data.inputs, input.name))
+      .map(({ name }) => ({ name, value: undefined }));
+
+    for (const instance of [...Object.values(node.data.inputs), ...absentBoards]) {
       const inputTemplate = getNodeInputTemplate(node, template, instance.name);
 
       if (
@@ -421,10 +432,11 @@ export interface WorkflowSeedPlan {
 export const planWorkflowSeeds = (
   document: ProjectGraphState,
   templates: InvocationTemplates,
+  context: WorkflowFieldContext,
   batchCount: number,
   batchSize = 1
 ): WorkflowSeedPlan => {
-  const judgement = judgeWorkflowFields(document, templates);
+  const judgement = judgeWorkflowFields(document, templates, context);
   const seeds: WorkflowSeedAssignment[] = [];
   const seedAdvances: WorkflowSeedFieldAdvance[] = [];
 
@@ -532,7 +544,13 @@ export const planWorkflowSubmission = (
     return null;
   }
 
-  const seedPlan = planWorkflowSeeds(document, templates, batchCount, batchPlan.batchSize);
+  const seedPlan = planWorkflowSeeds(
+    document,
+    templates,
+    { hasAutoBoard: isNamedAutoBoard(autoBoardId) },
+    batchCount,
+    batchPlan.batchSize
+  );
 
   return {
     ...seedPlan,

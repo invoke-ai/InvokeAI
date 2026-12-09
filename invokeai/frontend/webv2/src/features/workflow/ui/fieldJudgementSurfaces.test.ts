@@ -91,7 +91,11 @@ it('blames the same fields for Invoke readiness, editor rows and builder markers
   const document = buildFixture();
   const key = (nodeId: string, fieldName: string) => `${nodeId}.${fieldName}`;
   const blamed = new Set(
-    getProjectGraphReadiness(document, { error: null, status: 'loaded', templates }).reasons.flatMap((reason) =>
+    getProjectGraphReadiness(
+      document,
+      { error: null, status: 'loaded', templates },
+      { hasAutoBoard: false }
+    ).reasons.flatMap((reason) =>
       isWorkflowIssueReason(reason) &&
       FIELD_READINESS_KEYS.has(reason.workflowIssue.messageKey) &&
       reason.workflowIssue.nodeId !== undefined &&
@@ -115,7 +119,7 @@ it('blames the same fields for Invoke readiness, editor rows and builder markers
     )
   );
   const markerKeys = new Set(
-    [...getInvalidNodeFieldElementIds(document, 'loaded', templates)].map((elementId) => {
+    [...getInvalidNodeFieldElementIds(document, 'loaded', templates, { hasAutoBoard: false })].map((elementId) => {
       const element = document.form.elements[elementId];
 
       return element?.type === 'node-field'
@@ -163,14 +167,16 @@ it('gives each card exposing a field its own limits, and blames the field when a
     twice
   );
   const fieldIn = (document: ProjectGraphState) =>
-    judgeWorkflowFields(document, templates).nodes.get('integer')!.fields.get('value')!;
+    judgeWorkflowFields(document, templates, { hasAutoBoard: false }).nodes.get('integer')!.fields.get('value')!;
   const field = fieldIn(limited);
 
   expect(field.formTemplates.get(first.id)!.maximum).toBe(10);
   expect(field.formTemplates.get('second')!.maximum).toBe(5);
   expect(field.template.maximum).toBe(5);
   expect(field.issue?.code).toBe('outsideFormLimits');
-  expect(getInvalidNodeFieldElementIds(limited, 'loaded', templates)).toEqual(new Set([first.id, 'second']));
+  expect(getInvalidNodeFieldElementIds(limited, 'loaded', templates, { hasAutoBoard: false })).toEqual(
+    new Set([first.id, 'second'])
+  );
 
   const loosened = projectGraphReducer(limited, {
     elementId: 'second',
@@ -179,4 +185,28 @@ it('gives each card exposing a field its own limits, and blames the field when a
   });
 
   expect(fieldIn(loosened).issue).toBeNull();
+});
+
+it.each([true, false])('agrees on a required board left on Auto while Auto names a board: %s', (hasAutoBoard) => {
+  const [type, base] = Object.entries(templates).find(([, { inputs }]) => inputs.board?.type.name === 'BoardField')!;
+  const boardTemplates = {
+    [type]: { ...base, inputs: { board: { ...base.inputs.board!, required: true } } },
+  };
+  const actions: ProjectGraphAction[] = [
+    { node: { ...buildInvocationNode(boardTemplates[type]!, { x: 0, y: 0 }), id: 'boarded' }, type: 'addNode' },
+    { fieldName: 'board', nodeId: 'boarded', type: 'setFieldValue', value: 'auto' },
+    { fieldIdentifier: { fieldName: 'board', nodeId: 'boarded' }, type: 'exposeField' },
+  ];
+  const document = actions.reduce(projectGraphReducer, createProjectGraph('board'));
+  const [row] = toFlowNodes(document, [], boardTemplates, undefined, false, false, 'loaded', hasAutoBoard);
+
+  expect({
+    invoke: getProjectGraphReadiness(
+      document,
+      { error: null, status: 'loaded', templates: boardTemplates },
+      { hasAutoBoard }
+    ).canInvoke,
+    markers: getInvalidNodeFieldElementIds(document, 'loaded', boardTemplates, { hasAutoBoard }).size === 0,
+    row: row?.type === 'invocation' && row.data.fieldStates?.issues.length === 0,
+  }).toEqual({ invoke: hasAutoBoard, markers: hasAutoBoard, row: hasAutoBoard });
 });

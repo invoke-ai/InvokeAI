@@ -258,7 +258,11 @@ export const buildLayerWorkflowGraph = (options: BuildLayerWorkflowGraphOptions)
     };
   }
 
-  const readiness = getProjectGraphReadiness(cloned, templatesSnapshot, { externallySatisfiedInputs });
+  // Compiled below without an auto-add board, so Auto names none.
+  const readiness = getProjectGraphReadiness(cloned, templatesSnapshot, {
+    externallySatisfiedInputs,
+    hasAutoBoard: false,
+  });
 
   if (!readiness.canInvoke) {
     throw new Error(`Workflow is not ready: ${readiness.reasons.map(formatWorkflowReadinessReason).join(' ')}`);

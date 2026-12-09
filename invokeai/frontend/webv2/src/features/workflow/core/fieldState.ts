@@ -13,11 +13,14 @@ import {
   getWorkflowFieldIssue,
   isHiDiffusionNode,
   isHiDiffusionRatioField,
+  isRequiredBoardField,
+  isShuffleableField,
   WORKFLOW_FIELD_MISSING_VALUE,
+  type WorkflowFieldContext,
   type WorkflowFieldIssue,
 } from './fields';
 import { getCanonicalWorkflowEdges } from './forLoops';
-import { applyNodeFieldFormSettings, getNodeFieldFormSettings } from './formFieldSettings';
+import { applyNodeFieldFormSettings, getNodeFieldFormSettings, isTemplateWithinLimits } from './formFieldSettings';
 import { getNodeInputTemplates } from './inputTemplates';
 import { isInvocationNode } from './types';
 
@@ -28,6 +31,8 @@ export interface WorkflowFieldState {
   template: FieldInputTemplate;
   /** Per exposing form element id: narrowed by that element's settings alone and by node rules, for its own control. */
   formTemplates: ReadonlyMap<string, FieldInputTemplate>;
+  /** `template` holds only values every exposing element accepts, so a random one is valid on each card. */
+  canShuffle: boolean;
   isConnected: boolean;
   /** A node rule holds the value (automatic HiDiffusion ratios); the control shows disabled. */
   isLocked: boolean;
@@ -135,12 +140,11 @@ const getHiDiffusionRatioTemplate = (
 const getValueIssue = (
   nodeTemplate: FieldInputTemplate,
   formLimits: readonly FieldInputTemplate[],
-  isConnected: boolean,
-  value: unknown
+  field: Omit<Parameters<typeof getWorkflowFieldIssue>[0], 'template'>
 ): WorkflowFieldIssue | null =>
-  getWorkflowFieldIssue({ isConnected, template: nodeTemplate, value }) ??
+  getWorkflowFieldIssue({ ...field, template: nodeTemplate }) ??
   (formLimits.some(
-    (limits) => limits !== nodeTemplate && getWorkflowFieldIssue({ isConnected, template: limits, value }) !== null
+    (limits) => limits !== nodeTemplate && getWorkflowFieldIssue({ ...field, template: limits }) !== null
   )
     ? OUTSIDE_FORM_LIMITS
     : null);
@@ -149,7 +153,8 @@ const judgeNodeFields = (
   node: WorkflowInvocationNode,
   invocationTemplate: InvocationTemplate,
   connectedNames: readonly string[],
-  bindings: readonly FormFieldBinding[]
+  bindings: readonly FormFieldBinding[],
+  { hasAutoBoard }: WorkflowFieldContext
 ): WorkflowNodeFieldStates => {
   const connected = new Set(connectedNames);
   const gate = getCallSavedWorkflowGate(node);
@@ -182,9 +187,11 @@ const judgeNodeFields = (
 
       formLimits.push(limits);
       formTemplates.set(binding.elementId, toControlTemplate(limits));
-      // Best effort where imported elements conflict (step 2 then 3, min 20 then max 5): the issue judges each alone.
+      // Conflicting elements (step 2 then 3, min 20 then max 5) keep the first one's limit; `canShuffle` tells them apart.
       template = applyNodeFieldFormSettings(template, settings);
     }
+
+    template = toControlTemplate(template);
 
     let issue: WorkflowFieldIssue | null;
 
@@ -206,16 +213,18 @@ const judgeNodeFields = (
         issue = reason === null ? null : { kind: 'invalidValue', reason };
       }
     } else {
-      issue = getValueIssue(nodeTemplate, formLimits, isConnected, instanceValue);
+      issue = getValueIssue(nodeTemplate, formLimits, { hasAutoBoard, isConnected, value: instanceValue });
     }
 
     fields.set(name, {
+      canShuffle:
+        isShuffleableField(template) && formLimits.every((limits) => isTemplateWithinLimits(template, limits)),
       formTemplates: formTemplates.size === 0 ? EMPTY_FORM_TEMPLATES : formTemplates,
       isConnected,
       isLocked: isRatio && ratiosLocked,
       issue,
       nodeTemplate,
-      template: toControlTemplate(template),
+      template,
       value: isRatio ? (instanceValue ?? 0) : instanceValue,
     });
 
@@ -239,7 +248,8 @@ interface NodeJudgementEntry {
   bindings: readonly FormFieldBinding[];
   connectedNames: readonly string[];
   invocationTemplate: InvocationTemplate;
-  states: WorkflowNodeFieldStates;
+  /** By `hasAutoBoard`; one object under both unless the node has a required board. */
+  states: Map<boolean, WorkflowNodeFieldStates>;
 }
 
 const sameNames = (a: readonly string[], b: readonly string[]): boolean =>
@@ -259,7 +269,8 @@ const documentJudgementCache = new WeakMap<
   {
     edges: JudgedDocument['edges'];
     form: JudgedDocument['form'];
-    judgement: WorkflowFieldJudgement;
+    /** By `hasAutoBoard`, so callers that differ (a layer run, the editor) do not evict each other. */
+    judgements: Map<boolean, WorkflowFieldJudgement>;
     templates: InvocationTemplates;
   }
 >();
@@ -312,12 +323,19 @@ const getFormBindingsByNode = (form: JudgedDocument['form']): Map<string, FormFi
  */
 export const judgeWorkflowFields = (
   document: JudgedDocument,
-  templates: InvocationTemplates
+  templates: InvocationTemplates,
+  context: WorkflowFieldContext
 ): WorkflowFieldJudgement => {
+  const { hasAutoBoard } = context;
   const cached = documentJudgementCache.get(document.nodes);
+  const judgements =
+    cached && cached.edges === document.edges && cached.form === document.form && cached.templates === templates
+      ? cached.judgements
+      : new Map<boolean, WorkflowFieldJudgement>();
+  const judged = judgements.get(hasAutoBoard);
 
-  if (cached && cached.edges === document.edges && cached.form === document.form && cached.templates === templates) {
-    return cached.judgement;
+  if (judged) {
+    return judged;
   }
 
   const connectedInputs = getConnectedInputs(document);
@@ -338,24 +356,32 @@ export const judgeWorkflowFields = (
     const connectedNames = connectedInputs.get(node.id) ?? EMPTY_NAMES;
     const bindings = bindingsByNode.get(node.id) ?? EMPTY_BINDINGS;
     const previous = nodeJudgementCache.get(node);
-
-    if (
+    const statesByAutoBoard =
       previous &&
       previous.invocationTemplate === invocationTemplate &&
       sameNames(previous.connectedNames, connectedNames) &&
       sameBindings(previous.bindings, bindings)
-    ) {
-      nodes.set(node.id, previous.states);
-      continue;
+        ? previous.states
+        : new Map<boolean, WorkflowNodeFieldStates>();
+    let states = statesByAutoBoard.get(hasAutoBoard);
+
+    if (!states) {
+      states = judgeNodeFields(node, invocationTemplate, connectedNames, bindings, context);
+      statesByAutoBoard.set(hasAutoBoard, states);
+
+      if (![...states.fields.values()].some((field) => isRequiredBoardField(field.nodeTemplate))) {
+        statesByAutoBoard.set(!hasAutoBoard, states);
+      }
+
+      nodeJudgementCache.set(node, { bindings, connectedNames, invocationTemplate, states: statesByAutoBoard });
     }
 
-    const states = judgeNodeFields(node, invocationTemplate, connectedNames, bindings);
-    nodeJudgementCache.set(node, { bindings, connectedNames, invocationTemplate, states });
     nodes.set(node.id, states);
   }
 
   const judgement: WorkflowFieldJudgement = { connectedInputs, nodes };
-  documentJudgementCache.set(document.nodes, { edges: document.edges, form: document.form, judgement, templates });
+  judgements.set(hasAutoBoard, judgement);
+  documentJudgementCache.set(document.nodes, { edges: document.edges, form: document.form, judgements, templates });
 
   return judgement;
 };

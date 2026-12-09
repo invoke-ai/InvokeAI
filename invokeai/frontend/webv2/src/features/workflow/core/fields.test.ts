@@ -50,33 +50,47 @@ const input = (overrides: Partial<FieldInputTemplate> = {}): FieldInputTemplate 
 
 describe('workflow field validation', () => {
   it('flags missing required direct values and ignores optional fields', () => {
-    expect(issueReason({ isConnected: false, template: input(), value: undefined })).toBe('Required value.');
-    expect(issueReason({ isConnected: false, template: input({ required: false }), value: '' })).toBe(null);
+    expect(issueReason({ hasAutoBoard: false, isConnected: false, template: input(), value: undefined })).toBe(
+      'Required value.'
+    );
+    expect(
+      issueReason({ hasAutoBoard: false, isConnected: false, template: input({ required: false }), value: '' })
+    ).toBe(null);
   });
 
   it('flags missing required connections', () => {
-    expect(issueReason({ isConnected: false, template: input({ input: 'connection' }), value: undefined })).toBe(
-      'Required connection.'
-    );
-    expect(issueReason({ isConnected: false, template: input({ input: 'connection' }), value: 'value' })).toBe(
-      'Required connection.'
-    );
+    expect(
+      issueReason({
+        hasAutoBoard: false,
+        isConnected: false,
+        template: input({ input: 'connection' }),
+        value: undefined,
+      })
+    ).toBe('Required connection.');
+    expect(
+      issueReason({ hasAutoBoard: false, isConnected: false, template: input({ input: 'connection' }), value: 'value' })
+    ).toBe('Required connection.');
   });
 
   it('names what a blocking field lacks, so callers can say what to do about it', () => {
     const integer = input({ minimum: 1, type: single('IntegerField') });
 
-    expect(getWorkflowFieldIssue({ isConnected: false, template: integer, value: undefined })?.kind).toBe(
-      'missingValue'
-    );
-    expect(getWorkflowFieldIssue({ isConnected: false, template: integer, value: 0 })).toEqual({
+    expect(
+      getWorkflowFieldIssue({ hasAutoBoard: false, isConnected: false, template: integer, value: undefined })?.kind
+    ).toBe('missingValue');
+    expect(getWorkflowFieldIssue({ hasAutoBoard: false, isConnected: false, template: integer, value: 0 })).toEqual({
       kind: 'invalidValue',
       reason: 'Invalid value.',
     });
     expect(
-      getWorkflowFieldIssue({ isConnected: false, template: input({ input: 'connection' }), value: undefined })?.kind
+      getWorkflowFieldIssue({
+        hasAutoBoard: false,
+        isConnected: false,
+        template: input({ input: 'connection' }),
+        value: undefined,
+      })?.kind
     ).toBe('missingConnection');
-    expect(getWorkflowFieldIssue({ isConnected: false, template: integer, value: 3 })).toBeNull();
+    expect(getWorkflowFieldIssue({ hasAutoBoard: false, isConnected: false, template: integer, value: 3 })).toBeNull();
   });
 
   it('validates numeric constraints', () => {
@@ -98,7 +112,7 @@ describe('workflow field validation', () => {
     const list = (name: string, overrides: Partial<FieldInputTemplate> = {}) =>
       input({ type: { batch: false, cardinality: 'COLLECTION', name }, ...overrides });
     const reason = (template: FieldInputTemplate, value: unknown) =>
-      issueReason({ isConnected: false, template, value });
+      issueReason({ hasAutoBoard: false, isConnected: false, template, value });
 
     it('validates each entry with the scalar rules and reports the first bad one by position', () => {
       const integers = list('IntegerField', { minimum: 0, multipleOf: 2 });
@@ -126,7 +140,8 @@ describe('workflow field validation', () => {
     const generator = input({
       type: { batch: false, cardinality: 'SINGLE', name: 'FloatGeneratorField' },
     });
-    const reasonFor = (value: unknown) => issueReason({ isConnected: false, template: generator, value });
+    const reasonFor = (value: unknown) =>
+      issueReason({ hasAutoBoard: false, isConnected: false, template: generator, value });
 
     expect(reasonFor({ count: 3, start: 0, step: 0.5, type: 'float_generator_arithmetic_sequence' })).toBeNull();
     expect(reasonFor({ count: null, start: 0, step: 0.5, type: 'float_generator_arithmetic_sequence' })).toBe(
@@ -152,7 +167,7 @@ describe('workflow field validation', () => {
     // A key alone would render a nameless row and be rejected at enqueue time.
     expect(isWorkflowFieldValueValid(loras, [{ lora: { key: 'lora-key' }, weight: 0.75 }])).toBe(false);
     expect(isWorkflowFieldValueValid(loras, [{ ...LORA_ENTRY, lora: { ...LORA_ENTRY.lora, hash: '' } }])).toBe(false);
-    expect(issueReason({ isConnected: false, template: loras, value: [{ weight: 1 }] })).toBe(
+    expect(issueReason({ hasAutoBoard: false, isConnected: false, template: loras, value: [{ weight: 1 }] })).toBe(
       'Item 1 is not a readable LoRA.'
     );
   });
@@ -168,6 +183,7 @@ describe('workflow field validation', () => {
     expect(isWorkflowFieldValueValid(generator, undefined)).toBe(false);
     expect(
       issueReason({
+        hasAutoBoard: false,
         isConnected: false,
         template: generator,
         value: { type: 'integer_generator_parse_string' },

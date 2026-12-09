@@ -119,6 +119,7 @@ const graphNodes: unknown[] = [];
 const graphEdges: unknown[] = [];
 const workflowValues: Record<string, unknown> = {};
 const projectSnapshot = {
+  autoBoardId: 'none',
   galleryValues,
   id: 'project-1',
   projectGraph: { edges: graphEdges, nodes: graphNodes },
@@ -906,7 +907,8 @@ describe('WorkflowFieldInput board field', () => {
     boardSharing: boolean | undefined,
     galleryHost: Partial<GalleryUiAdapter> = {},
     onChange: (value: unknown) => void = vi.fn(),
-    template = BOARD_TEMPLATE
+    template = BOARD_TEMPLATE,
+    value: unknown = 'auto'
   ) => {
     const adapter = { boardSharing, ...galleryHost } as unknown as GalleryUiAdapter;
     await act(() => {
@@ -915,7 +917,7 @@ describe('WorkflowFieldInput board field', () => {
           <ChakraProvider value={system}>
             <QueryClientProvider client={queryClient}>
               <GalleryUiProvider adapter={adapter}>
-                <WorkflowFieldInput template={template} value="auto" onChange={onChange} />
+                <WorkflowFieldInput template={template} value={value} onChange={onChange} />
               </GalleryUiProvider>
             </QueryClientProvider>
           </ChakraProvider>
@@ -943,9 +945,7 @@ describe('WorkflowFieldInput board field', () => {
   });
 
   afterEach(() => {
-    delete galleryValues.autoAddBoardId;
-    delete galleryValues.projectBoardId;
-    delete galleryValues.selectedBoardId;
+    projectSnapshot.autoBoardId = 'none';
   });
 
   it("offers the boards the caller may add to under the gallery's own groups", async () => {
@@ -956,12 +956,26 @@ describe('WorkflowFieldInput board field', () => {
     });
   });
 
-  it('offers a required board only real boards, and shows Auto as no choice yet', async () => {
-    expect(await renderBoardField(true, {}, vi.fn(), { ...BOARD_TEMPLATE, required: true })).toEqual({
+  it('offers a required board Auto but not Uncategorized, and shows an unset one as Auto', async () => {
+    projectSnapshot.autoBoardId = 'team';
+
+    expect(await renderBoardField(true, {}, vi.fn(), { ...BOARD_TEMPLATE, required: true }, null)).toEqual({
       groups: ['Library', 'Shared with me'],
-      items: ['mine', 'team'],
-      selected: ['Select…'],
+      items: ['Auto (team)', 'mine', 'team'],
+      selected: ['Auto (team)'],
     });
+  });
+
+  it('names an archived auto-add board from the listing that holds it', async () => {
+    projectSnapshot.autoBoardId = 'shelved';
+    workflowApiMock.apiFetchJson.mockImplementation((path: string) =>
+      Promise.resolve(
+        path.includes('include_archived=true') ? [...listing, boardDto('shelved', { archived: true })] : listing
+      )
+    );
+    const { selected } = await renderBoardField(true);
+
+    expect(selected).toEqual(['Auto (shelved)']);
   });
 
   it('writes a picked board as its id', async () => {
@@ -1275,7 +1289,7 @@ const StatefulField = ({
     },
     [echo, onCommit]
   );
-  const invalid = getWorkflowFieldIssue({ isConnected: false, template, value }) !== null;
+  const invalid = getWorkflowFieldIssue({ hasAutoBoard: false, isConnected: false, template, value }) !== null;
 
   return (
     <Field.Root invalid={invalid}>

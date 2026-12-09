@@ -14,7 +14,7 @@ import {
   getNodeFieldFormSettings,
   getRandomWorkflowFieldValue,
   isDirectInputField,
-  isShuffleableField,
+  isNamedAutoBoard,
   isWorkflowFieldValueDefault,
   getWorkflowBatchGroupId,
   isWorkflowBatchNodeType,
@@ -34,7 +34,14 @@ export const useNodeFieldBinding = (element: NodeFieldFormElement, projectGraph:
   const { fieldName, nodeId } = element.data.fieldIdentifier;
   const node = projectGraph.nodes.find((candidate) => candidate.id === nodeId);
   const invocationNode = node && isInvocationNode(node) ? node : null;
-  const fieldState = judgeWorkflowFields(projectGraph, templates).nodes.get(nodeId)?.fields.get(fieldName);
+  // One subscription for both: every mounted card has this binding.
+  const { hasAutoBoard, projectId } = useWorkflowProjectSelector((project) => ({
+    hasAutoBoard: isNamedAutoBoard(project.autoBoardId),
+    projectId: project.id,
+  }));
+  const fieldState = judgeWorkflowFields(projectGraph, templates, { hasAutoBoard })
+    .nodes.get(nodeId)
+    ?.fields.get(fieldName);
   const template = fieldState?.nodeTemplate;
   const instance = invocationNode?.data.inputs[fieldName];
   const formSettings = template ? getNodeFieldFormSettings(element.data.settings, template) : null;
@@ -47,7 +54,7 @@ export const useNodeFieldBinding = (element: NodeFieldFormElement, projectGraph:
     ? `${invocationNode.data.label || templates[invocationNode.data.type]?.title || invocationNode.data.type}${groupSuffix}`
     : '';
 
-  return { fieldName, fieldState, formSettings, instance, invocationNode, nodeContext, nodeId, template };
+  return { fieldName, fieldState, formSettings, instance, invocationNode, nodeContext, nodeId, projectId, template };
 };
 
 export const NodeFieldControl = ({
@@ -62,8 +69,7 @@ export const NodeFieldControl = ({
 }) => {
   const { t } = useTranslation();
   const { editGraph } = useProjectGraphCommands();
-  const projectId = useWorkflowProjectSelector((project) => project.id);
-  const { fieldName, fieldState, formSettings, instance, invocationNode, nodeContext, nodeId, template } =
+  const { fieldName, fieldState, formSettings, instance, invocationNode, nodeContext, nodeId, projectId, template } =
     useNodeFieldBinding(element, projectGraph);
   // The form stays mounted across a workflow switch; a value that arrives later (an upload) must still land in the
   // workflow this control rendered.
@@ -112,17 +118,12 @@ export const NodeFieldControl = ({
     (seedMode: SeedMode) => editGraph({ fieldName, nodeId, seedMode, type: 'setFieldSeedMode' }),
     [editGraph, fieldName, nodeId]
   );
-  // Read the field's template, narrowed by every card exposing it, so a shuffled value suits them all and every card,
-  // the node row and the seed planner agree on whether it is a seed.
+  // The field's template, narrowed by every card exposing it, so each card, the node row and the seed planner agree on
+  // whether it is a seed.
   const effectiveTemplate = fieldState?.template;
   const isSeed = !!effectiveTemplate && isSeedInputField(effectiveTemplate);
   const showsShuffle =
-    element.data.showShuffle &&
-    !!effectiveTemplate &&
-    !isConnected &&
-    !isLocked &&
-    isShuffleableField(effectiveTemplate) &&
-    !isSeed;
+    element.data.showShuffle && !!effectiveTemplate && !isConnected && !isLocked && fieldState.canShuffle && !isSeed;
   const onShuffleClick = useCallback(() => {
     if (effectiveTemplate) {
       editGraph({ fieldName, nodeId, type: 'setFieldValue', value: getRandomWorkflowFieldValue(effectiveTemplate) });

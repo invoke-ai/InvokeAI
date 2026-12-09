@@ -32,8 +32,14 @@ import { requestNodeSelection, workflowSelectionStore } from '@features/workflow
 import { FieldDescriptionPopover } from '@features/workflow/ui/fields/FieldDescriptionPopover';
 import { getWorkflowNodeChromeProps } from '@features/workflow/ui/nodeChrome';
 import { useProjectGraphCommands } from '@features/workflow/ui/useProjectGraphCommands';
-import { useWorkflowHostCommands } from '@features/workflow/ui/WorkflowUiContext';
-import { getFormChildren, isShuffleableField, judgeWorkflowFields } from '@features/workflow/utility';
+import { useWorkflowHostCommands, useWorkflowProjectSelector } from '@features/workflow/ui/WorkflowUiContext';
+import {
+  getFormChildren,
+  isNamedAutoBoard,
+  isShuffleableField,
+  judgeWorkflowFields,
+  type WorkflowFieldContext,
+} from '@features/workflow/utility';
 import { Button, DropZone, IconButton, Tooltip } from '@platform/ui';
 import { MenuContent } from '@platform/ui/Menu';
 import {
@@ -556,7 +562,8 @@ const AddElementMenu = () => {
 export const getInvalidNodeFieldElementIds = (
   projectGraph: ProjectGraphState,
   templatesStatus: InvocationTemplatesSnapshot['status'],
-  templates: InvocationTemplates
+  templates: InvocationTemplates,
+  context: WorkflowFieldContext
 ): Set<string> => {
   const invalidElementIds = new Set<string>();
 
@@ -564,7 +571,7 @@ export const getInvalidNodeFieldElementIds = (
     return invalidElementIds;
   }
 
-  const judgement = judgeWorkflowFields(projectGraph, templates);
+  const judgement = judgeWorkflowFields(projectGraph, templates, context);
 
   for (const element of Object.values(projectGraph.form.elements)) {
     if (element.type !== 'node-field') {
@@ -588,6 +595,7 @@ export const FormBuilderTab = ({ projectGraph }: { projectGraph: ProjectGraphSta
   const templates = useInvocationTemplatesSelector((snapshot) => snapshot.templates);
   const hoveredNodeId = workflowSelectionStore.useSelector((snapshot) => snapshot.hoveredNodeId);
   const selectedNodeIds = workflowSelectionStore.useSelector((snapshot) => snapshot.selectedNodeIds);
+  const hasAutoBoard = useWorkflowProjectSelector((project) => isNamedAutoBoard(project.autoBoardId));
   const { editGraph } = useProjectGraphCommands();
   const [activeElementId, setActiveElementId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<FormDropTarget | null>(null);
@@ -683,8 +691,8 @@ export const FormBuilderTab = ({ projectGraph }: { projectGraph: ProjectGraphSta
   );
   const selectedNodeIdSet = useMemo(() => new Set(selectedNodeIds), [selectedNodeIds]);
   const invalidElementIds = useMemo(
-    () => getInvalidNodeFieldElementIds(projectGraph, templatesStatus, templates),
-    [projectGraph, templatesStatus, templates]
+    () => getInvalidNodeFieldElementIds(projectGraph, templatesStatus, templates, { hasAutoBoard }),
+    [hasAutoBoard, projectGraph, templatesStatus, templates]
   );
   const rootChildren = getFormChildren(projectGraph.form);
   const activeElement = activeElementId ? projectGraph.form.elements[activeElementId] : undefined;

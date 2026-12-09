@@ -97,6 +97,9 @@ const exactStepIndex = (value: number, step: number): number | null => {
   return Math.abs(quotient - nearest) <= tolerance ? nearest : null;
 };
 
+export const isWorkflowFieldStepMultiple = (value: number, step: number): boolean =>
+  exactStepIndex(value, step) !== null;
+
 const stepIndex = (value: number, step: number, round: (quotient: number) => number): number =>
   exactStepIndex(value, step) ?? round(value / step);
 
@@ -133,13 +136,16 @@ export const getWorkflowFieldStepIndexBounds = (
   };
 };
 
-/** False when the bounds admit no multiple of the field's step (every integer for an integer field without one). */
+/** False when the bounds cross, or admit no multiple of the step (every integer for an integer field without one). */
 export const admitsWorkflowFieldStepValue = (template: FieldInputTemplate): boolean => {
   const multipleOf = finiteNumberOrNull(template.multipleOf);
   const step = multipleOf !== null && multipleOf > 0 ? multipleOf : template.type.name === 'IntegerField' ? 1 : null;
 
   if (step === null) {
-    return true;
+    const lowest = finiteNumberOrNull(template.minimum) ?? finiteNumberOrNull(template.exclusiveMinimum);
+    const highest = finiteNumberOrNull(template.maximum) ?? finiteNumberOrNull(template.exclusiveMaximum);
+
+    return lowest === null || highest === null || lowest <= highest;
   }
 
   const { first, last } = getWorkflowFieldStepIndexBounds(template, step);
@@ -290,7 +296,7 @@ const isNumberFieldValueValid = (template: FieldInputTemplate, value: unknown): 
 
   const multipleOf = finiteNumberOrNull(template.multipleOf);
 
-  return multipleOf === null || multipleOf <= 0 || exactStepIndex(value, multipleOf) !== null;
+  return multipleOf === null || multipleOf <= 0 || isWorkflowFieldStepMultiple(value, multipleOf);
 };
 
 const isStringFieldValueValid = (template: FieldInputTemplate, value: unknown): boolean => {
@@ -461,11 +467,25 @@ export const WORKFLOW_FIELD_MISSING_VALUE: WorkflowFieldIssue = { kind: 'missing
 const toInvalidValueIssue = (reason: string | null): WorkflowFieldIssue | null =>
   reason === null ? null : { kind: 'invalidValue', reason };
 
+export interface WorkflowFieldContext {
+  /** Auto board fields land on a named board; false while they save to Uncategorized, which no graph can name. */
+  hasAutoBoard: boolean;
+}
+
+/** Whether automatic results have a board a graph can name; Uncategorized has no id. */
+export const isNamedAutoBoard = (autoBoardId: string | null | undefined): autoBoardId is string =>
+  !!autoBoardId && autoBoardId !== 'none';
+
+/** A field whose issue depends on {@link WorkflowFieldContext}: Auto supplies a required board only when it names one. */
+export const isRequiredBoardField = (template: FieldInputTemplate): boolean =>
+  template.required && template.type.name === 'BoardField';
+
 export const getWorkflowFieldIssue = ({
+  hasAutoBoard,
   isConnected,
   template,
   value,
-}: {
+}: WorkflowFieldContext & {
   isConnected: boolean;
   template: FieldInputTemplate;
   value: unknown;
@@ -507,11 +527,10 @@ export const getWorkflowFieldIssue = ({
     return MISSING_CONNECTION;
   }
 
-  // A compiled graph drops None, and Auto too while the auto-add board is Uncategorized: only a chosen board counts.
+  // An unset board compiles as Auto; None never names a board.
   if (
-    template.type.name === 'BoardField' &&
-    !hasNonEmptyStringProp(value, 'board_id') &&
-    isWorkflowFieldValueValid(template, value)
+    isRequiredBoardField(template) &&
+    (value === 'none' || (!hasAutoBoard && (value === 'auto' || isEmptyOptionalValue(value))))
   ) {
     return WORKFLOW_FIELD_MISSING_VALUE;
   }

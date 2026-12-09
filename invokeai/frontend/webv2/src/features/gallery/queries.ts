@@ -30,6 +30,8 @@ export {
   ensureGalleryBoardDestinations,
   getCachedGalleryBoard,
   getGalleryBoardDestinationIds,
+  mayAddToCachedGalleryBoard,
+  subscribeGalleryBoardListings,
 } from './data/queryCache';
 export type {
   CanonicalGalleryItemsFilter,

@@ -4,7 +4,13 @@ import { describe, expect, it, vi } from 'vitest';
 import type * as Connectors from './connectors';
 import type { FieldInputTemplate, InvocationTemplate, InvocationTemplatesSnapshot, ProjectGraphState } from './types';
 
-import { compileProjectGraph, getProjectGraphReadiness, isSeedInputField, planWorkflowSubmission } from './buildGraph';
+import {
+  compileProjectGraph,
+  getProjectGraphReadiness,
+  isSeedInputField,
+  planWorkflowSubmission,
+  type ProjectGraphReadinessOptions,
+} from './buildGraph';
 import { CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX } from './callSavedWorkflow';
 import { getResolvedWorkflowEdgesIndexed } from './connectors';
 import {
@@ -14,6 +20,7 @@ import {
   createProjectGraph,
   projectGraphReducer,
 } from './document';
+import { isNamedAutoBoard } from './fields';
 import { formatWorkflowReadinessReason } from './readinessIssues';
 
 vi.mock('./connectors', async (importOriginal) => {
@@ -103,8 +110,12 @@ const buildDocument = (): { doc: ProjectGraphState; sinkId: string; sourceId: st
 };
 
 /** Readiness with each reason in its English wording, so expectations read as the user would. */
-const readinessInEnglish = (...args: Parameters<typeof getProjectGraphReadiness>) => {
-  const readiness = getProjectGraphReadiness(...args);
+const readinessInEnglish = (
+  document: ProjectGraphState,
+  templatesSnapshot: InvocationTemplatesSnapshot,
+  options: Partial<ProjectGraphReadinessOptions> = {}
+) => {
+  const readiness = getProjectGraphReadiness(document, templatesSnapshot, { hasAutoBoard: false, ...options });
 
   return { ...readiness, reasons: readiness.reasons.map(formatWorkflowReadinessReason) };
 };
@@ -158,34 +169,46 @@ describe('getProjectGraphReadiness', () => {
     expect(getResolvedWorkflowEdgesIndexed).toHaveBeenCalledTimes(1);
   });
 
-  it('lets Invoke run a required board only when the compiled graph supplies one', () => {
+  it('lets Invoke run a required board exactly when the compiled graph supplies one', () => {
     const boarded = template('boarded', {
       board: input('board', { required: true, type: { batch: false, cardinality: 'SINGLE', name: 'BoardField' } }),
     });
-    const node = { ...buildInvocationNode(boarded, { x: 0, y: 0 }), id: 'boarded' };
+    const built = { ...buildInvocationNode(boarded, { x: 0, y: 0 }), id: 'boarded' };
+    const withValue = (value: unknown) => ({ board: { label: '', name: 'board', value } });
     const snapshot: InvocationTemplatesSnapshot = { error: null, status: 'loaded', templates: { boarded } };
-    const runnable = ['none', 'auto-board'].flatMap((autoBoardId) =>
-      [undefined, 'auto', 'none', { board_id: 'chosen' }].flatMap((value) => {
-        const document = projectGraphReducer(
-          { ...createProjectGraph('required-board'), nodes: [node] },
-          { fieldName: 'board', nodeId: node.id, type: 'setFieldValue', value }
-        );
+    const inputsByCase = {
+      absent: {},
+      auto: withValue('auto'),
+      chosen: withValue({ board_id: 'chosen' }),
+      cleared: withValue(null),
+      none: withValue('none'),
+      unset: withValue(undefined),
+    };
+    const boardsFor = (autoBoardId: string) =>
+      Object.fromEntries(
+        Object.entries(inputsByCase).map(([name, inputs]) => {
+          const node = { ...built, data: { ...built.data, inputs } };
+          const document = { ...createProjectGraph('required-board'), nodes: [node] };
+          const { canInvoke } = getProjectGraphReadiness(document, snapshot, {
+            hasAutoBoard: isNamedAutoBoard(autoBoardId),
+          });
+          const { backendGraph } = compileProjectGraph(document, { boarded }, { autoBoardId });
+          const board = backendGraph.nodes[node.id]?.board;
 
-        return getProjectGraphReadiness(document, snapshot).canInvoke
-          ? [
-              {
-                autoBoardId,
-                board: compileProjectGraph(document, { boarded }, { autoBoardId }).backendGraph.nodes[node.id]?.board,
-              },
-            ]
-          : [];
-      })
-    );
+          expect(canInvoke, `${name} with ${autoBoardId}`).toBe(board !== undefined);
 
-    expect(runnable).toEqual([
-      { autoBoardId: 'none', board: { board_id: 'chosen' } },
-      { autoBoardId: 'auto-board', board: { board_id: 'chosen' } },
-    ]);
+          return [name, (board as { board_id: string } | undefined)?.board_id];
+        })
+      );
+
+    expect(boardsFor('none')).toEqual({ chosen: 'chosen' });
+    expect(boardsFor('team')).toEqual({
+      absent: 'team',
+      auto: 'team',
+      chosen: 'chosen',
+      cleared: 'team',
+      unset: 'team',
+    });
   });
 
   it('reports missing required inputs and unknown node types', () => {

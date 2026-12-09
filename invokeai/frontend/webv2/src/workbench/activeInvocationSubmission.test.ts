@@ -1,3 +1,4 @@
+import type { GalleryBoard } from '@features/gallery/contracts';
 import type {
   ComponentModelConfig,
   GenerateWidgetValues,
@@ -6,12 +7,12 @@ import type {
 } from '@features/generation/contracts';
 import type { AccountScope } from '@platform/state/accountLifecycle';
 
-import { galleryKeys } from '@features/gallery/queries';
+import { galleryBoardsOptions, galleryKeys } from '@features/gallery/queries';
 import { getDefaultGenerateSettings } from '@features/generation/settings';
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { queryClient } from '@platform/query/client';
 import { captureAccountScope } from '@platform/state/accountLifecycle';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CanvasRegionalGuidanceLayerContract } from './canvas-engine/api';
 import type { WorkbenchCommands, WorkbenchQueries } from './workbenchStore';
@@ -29,6 +30,22 @@ vi.mock('@features/workflow/react', async (importOriginal) => ({
     error: null,
     status: 'loaded',
     templates: {
+      boarded: {
+        inputs: {
+          board: {
+            input: 'any',
+            name: 'board',
+            required: true,
+            title: 'Board',
+            type: { batch: false, cardinality: 'SINGLE', name: 'BoardField' },
+          },
+        },
+        nodePack: 'invokeai',
+        outputs: {},
+        outputType: 'boarded_output',
+        title: 'Boarded',
+        type: 'boarded',
+      },
       noop: { inputs: {}, nodePack: 'invokeai', outputs: {}, outputType: 'noop_output', title: 'Noop', type: 'noop' },
     },
   }),
@@ -54,6 +71,7 @@ const createArgs = (state = createInitialWorkbenchState()) => {
         hasHydrated: true,
         notifications: state.notifications,
         projects: state.projects,
+        scopedDefaults: state.scopedDefaults,
       }),
     } as WorkbenchQueries,
   };
@@ -321,6 +339,109 @@ describe('active invocation submission', () => {
 
     await expect(submitActiveInvocation(createArgs(state), runtime)).rejects.toThrow('current failure');
     expect(isInvocationPreparing(state.activeProjectId)).toBe(false);
+  });
+});
+
+describe('active invocation submission for a required board left on Auto', () => {
+  const listing = (boards: GalleryBoard[]) =>
+    queryClient.setQueryData(galleryBoardsOptions({ includeArchived: true }).queryKey, boards);
+  const team: GalleryBoard = {
+    archived: false,
+    assetCount: 0,
+    assetVideoCount: 0,
+    id: 'team',
+    imageCount: 0,
+    isInbox: false,
+    kind: 'board',
+    name: 'Team',
+    projectId: null,
+    videoCount: 0,
+  };
+  const runtime: ActiveInvocationSubmissionRuntime = {
+    assertCurrent: () => undefined,
+    capture: captureAccountScope,
+    flushDrafts: () => undefined,
+    isCurrent: () => true,
+    loadPrepareCanvasInvocation: () => Promise.reject(new Error('Only Canvas loads the Canvas chunk')),
+    submit: submitResolvedInvocation,
+  };
+
+  const createBoardedStore = () => {
+    const store = createWorkbenchStore();
+
+    store.commands.layout.applyPreset('automate');
+    store.commands.workflows.editGraph({
+      node: {
+        data: {
+          inputs: { board: { label: '', name: 'board', value: 'auto' } },
+          isIntermediate: true,
+          isOpen: true,
+          label: '',
+          nodePack: 'invokeai',
+          notes: '',
+          type: 'boarded',
+          useCache: true,
+          version: '1.0.0',
+        },
+        id: 'boarded-1',
+        position: { x: 0, y: 0 },
+        type: 'invocation',
+      },
+      type: 'addNode',
+    });
+    store.commands.generation.setSource('workflow');
+    store.commands.queue.setConnectionStatus({ status: 'connected' });
+
+    const onStarted = vi.fn();
+
+    return {
+      invoke: () =>
+        submitActiveInvocation(
+          { ...createArgs(), commands: store.commands, onStarted, queries: store.queries },
+          runtime
+        ),
+      onStarted,
+      queue: () => store.getSnapshot().activeProject.queue.items,
+      saveTo: (autoAddBoardId: string) => store.commands.widgets.patchValues('gallery', { autoAddBoardId }),
+      store,
+    };
+  };
+
+  beforeEach(() => queryClient.clear());
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('follows "Saving to": refused on Uncategorized, queued into the board once it names one', async () => {
+    const { invoke, onStarted, queue, saveTo } = createBoardedStore();
+    listing([team]);
+
+    saveTo('none');
+    await invoke();
+    expect(onStarted).not.toHaveBeenCalled();
+
+    saveTo('team');
+    await invoke();
+    expect(queue()).toHaveLength(1);
+    expect(queue()[0]!.snapshot.backendSubmission).toMatchObject({
+      graph: { nodes: { 'boarded-1': { board: { board_id: 'team' } } } },
+    });
+  });
+
+  it('starts before any listing is cached, then says why nothing was queued when the listing refuses the board', async () => {
+    const { invoke, onStarted, queue, saveTo, store } = createBoardedStore();
+    vi.stubGlobal('fetch', () => Promise.resolve(Response.json([])));
+
+    saveTo('team');
+    await invoke();
+
+    expect(onStarted).toHaveBeenCalledTimes(1);
+    expect(queue()).toHaveLength(0);
+    expect(store.getSnapshot().notifications).toEqual([
+      expect.objectContaining({ kind: 'error', messageKey: 'nodes.readiness.missingInput' }),
+    ]);
+
+    // The listing has ruled, so Invoke no longer offers the run.
+    await invoke();
+    expect(onStarted).toHaveBeenCalledTimes(1);
   });
 });
 

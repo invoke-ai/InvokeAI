@@ -4,6 +4,7 @@ import {
   admitsWorkflowFieldStepValue,
   finiteNumberOrNull,
   getWorkflowFieldStepIndexBounds,
+  isWorkflowFieldStepMultiple,
   toWorkflowFieldStepMultiple,
 } from './fields';
 
@@ -174,12 +175,6 @@ export const serializeNodeFieldFormSettings = (
   };
 };
 
-const isMultipleOf = (step: number, base: number): boolean => {
-  const ratio = step / base;
-
-  return Math.abs(ratio - Math.round(ratio)) < 1e-9;
-};
-
 // A bound beyond the template's opposite end leaves no value in range, so the form ignores it like an inverted pair.
 const isMinimumInsideTemplate = (template: FieldInputTemplate, min: number): boolean => {
   const maximum = finiteNumberOrNull(template.maximum);
@@ -198,7 +193,7 @@ const isMaximumInsideTemplate = (template: FieldInputTemplate, max: number): boo
 /** A whole step for an integer field, and a multiple of the node's own step when it has one. */
 const isStepAcceptedByTemplate = (template: FieldInputTemplate, step: number): boolean =>
   (template.type.name !== 'IntegerField' || Number.isInteger(step)) &&
-  (template.multipleOf === null || template.multipleOf <= 0 || isMultipleOf(step, template.multipleOf));
+  (template.multipleOf === null || template.multipleOf <= 0 || isWorkflowFieldStepMultiple(step, template.multipleOf));
 
 /**
  * A bound applies only where it tightens the template's end and stays inside the other; a step only when it keeps every
@@ -244,6 +239,27 @@ export const applyNodeFieldFormSettings = (
 
   return next;
 };
+
+const atLeast = (value: number | null, bound: number): boolean => value !== null && value >= bound;
+const atMost = (value: number | null, bound: number): boolean => value !== null && value <= bound;
+
+/** Whether every value `template` admits is one `limits` admits too: its bounds inside, its step a multiple. */
+export const isTemplateWithinLimits = (template: FieldInputTemplate, limits: FieldInputTemplate): boolean =>
+  (limits.minimum === null ||
+    atLeast(template.minimum, limits.minimum) ||
+    atLeast(template.exclusiveMinimum, limits.minimum)) &&
+  (limits.maximum === null ||
+    atMost(template.maximum, limits.maximum) ||
+    atMost(template.exclusiveMaximum, limits.maximum)) &&
+  (limits.exclusiveMinimum === null ||
+    (template.minimum !== null && template.minimum > limits.exclusiveMinimum) ||
+    atLeast(template.exclusiveMinimum, limits.exclusiveMinimum)) &&
+  (limits.exclusiveMaximum === null ||
+    (template.maximum !== null && template.maximum < limits.exclusiveMaximum) ||
+    atMost(template.exclusiveMaximum, limits.exclusiveMaximum)) &&
+  (limits.multipleOf === null ||
+    limits.multipleOf <= 0 ||
+    (template.multipleOf !== null && isWorkflowFieldStepMultiple(template.multipleOf, limits.multipleOf)));
 
 export interface NodeFieldSliderRange {
   max: number;

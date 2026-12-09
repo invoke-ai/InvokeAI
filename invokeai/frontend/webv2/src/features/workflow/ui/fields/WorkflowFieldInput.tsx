@@ -30,7 +30,6 @@ import {
 } from '@features/gallery';
 import {
   canOnBoard,
-  getGalleryAutoAddBoardId,
   getGalleryBoardDestinationGroups,
   getGalleryBoardLabel,
   getSelectedGalleryImageFromValues,
@@ -42,7 +41,6 @@ import {
   canAddToCachedGalleryBoard,
   ensureGalleryBoardDestinations,
   galleryBoardsOptions,
-  getCachedGalleryBoard,
   invalidateGallery,
 } from '@features/gallery/queries';
 import {
@@ -92,6 +90,7 @@ import {
   getResolvedWorkflowEdges,
   isLoraFieldCollectionEntry,
   isLoraFieldWeightValid,
+  isNamedAutoBoard,
   isWorkflowCollectionItemValid,
   isWorkflowGeneratorFieldTypeName,
   LORA_FIELD_WEIGHT_RANGE,
@@ -522,22 +521,14 @@ const BoardInput = ({ id, invalid, onChange, template, value }: WorkflowFieldInp
     () => listedBoards.filter((board) => board.kind === 'board' && canOnBoard(board, 'add_media')),
     [listedBoards]
   );
-  const queryClient = useQueryClient();
-  // The auto-add board as chosen, before any refusal: one the live listing lacks may be archived, which compilation
-  // still accepts, so its label waits on the listing of archived boards too (shared, and read only then).
-  const chosenAutoBoardId = useWorkflowProjectSelector((project) =>
-    getGalleryAutoAddBoardId(project.galleryValues, () => true)
-  );
-  const needsArchivedListing =
-    data !== undefined &&
-    chosenAutoBoardId !== null &&
-    chosenAutoBoardId !== 'none' &&
-    !listedBoards.some((board) => board.id === chosenAutoBoardId);
-  useQuery({ ...galleryBoardsOptions({ includeArchived: true }), enabled: needsArchivedListing });
-  // The board compilation's Auto resolves to from the cached listings; either listing arriving re-renders the field.
-  const autoBoardId = useWorkflowProjectSelector((project) =>
-    getGalleryAutoAddBoardId(project.galleryValues, (boardId) => canAddToCachedGalleryBoard(boardId, queryClient))
-  );
+  const autoBoardId = useWorkflowProjectSelector((project) => project.autoBoardId);
+  const listedAutoBoard = listedBoards.find((board) => board.id === autoBoardId);
+  // One the live listing lacks may be archived, which compilation still accepts, so its label waits on the listing of
+  // archived boards too (shared, and read only then).
+  const { data: allBoards } = useQuery({
+    ...galleryBoardsOptions({ includeArchived: true }),
+    enabled: data !== undefined && isNamedAutoBoard(autoBoardId) && !listedAutoBoard,
+  });
   const translate = useCallback((key: string) => t(key), [t]);
   const groups = useMemo(
     () =>
@@ -552,27 +543,19 @@ const BoardInput = ({ id, invalid, onChange, template, value }: WorkflowFieldInp
         : [{ boards, id: 'boards', label: '' }],
     [boards, host, translate]
   );
-  const autoBoard =
-    autoBoardId === null
-      ? undefined
-      : (listedBoards.find((board) => board.id === autoBoardId) ?? getCachedGalleryBoard(autoBoardId, queryClient));
-  const autoBoardLabel =
-    autoBoardId === null || autoBoardId === 'none'
-      ? t('widgets.gallery.uncategorized')
-      : // The listing has not arrived yet.
-        autoBoard
-        ? getGalleryBoardLabel(autoBoard, translate)
-        : '…';
-  // A required board needs a chosen one: compiled graphs drop Auto and Uncategorized.
+  const autoBoard = listedAutoBoard ?? allBoards?.find((board) => board.id === autoBoardId);
+  const autoBoardLabel = !isNamedAutoBoard(autoBoardId)
+    ? t('widgets.gallery.uncategorized')
+    : // The listing has not arrived yet.
+      autoBoard
+      ? getGalleryBoardLabel(autoBoard, translate)
+      : '…';
+  // Uncategorized is no board a graph can name, so a required field cannot choose it.
   const isRequired = template.required;
   const options = useMemo<BoardOption[]>(
     () => [
-      ...(isRequired
-        ? []
-        : [
-            { group: FIXED_BOARD_GROUP, label: t('nodes.boardAuto', { board: autoBoardLabel }), value: 'auto' },
-            { group: FIXED_BOARD_GROUP, label: t('widgets.gallery.uncategorized'), value: 'none' },
-          ]),
+      { group: FIXED_BOARD_GROUP, label: t('nodes.boardAuto', { board: autoBoardLabel }), value: 'auto' },
+      ...(isRequired ? [] : [{ group: FIXED_BOARD_GROUP, label: t('widgets.gallery.uncategorized'), value: 'none' }]),
       ...groups.flatMap((group) =>
         group.boards.map((board) => ({
           group: host ? group.id : FIXED_BOARD_GROUP,
