@@ -8,7 +8,7 @@ import { CUE_WIDTH, OverflowCue, ROW_PADDING_X, useOverflowEdges } from './overf
 
 /** Narrowest island showing `controlWidth` of its row clear of the end cue. */
 export const getChromeIslandMinWidth = (controlWidth: string): string =>
-  `calc(${controlWidth} + {spacing.${ROW_PADDING_X}} + ${CUE_WIDTH} + 2px)`;
+  `calc(${controlWidth} + ${ROW_PADDING_X} + ${CUE_WIDTH} + 2px)`;
 
 export const ChromeIsland = ({
   children,
