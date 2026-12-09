@@ -522,7 +522,8 @@ export const GalleryPickerView = ({
   return (
     <Stack borderRadius="inherit" flex="1" gap="0" minH="0" overflow="hidden">
       <input {...uploadInputProps} />
-      <HStack gap="1" minW="0" pt="2" px="2">
+      {/* The view tabs' strip adds 2px above its tabs. */}
+      <HStack gap="1" minW="0" pt="1.5" px="2">
         <Button
           _expanded={BOARD_BUTTON_EXPANDED_PROPS}
           aria-controls={scope.pane === 'boards' ? boardsId : undefined}
@@ -662,8 +663,7 @@ export const GalleryPickerView = ({
             borderColor="border.subtle"
             borderTopWidth="1px"
             message={t(pickerNotice.message)}
-            pe="1"
-            ps="2"
+            px="2"
             py="1"
             read={data.listing}
             retryLabel={t(pickerNotice.retryLabel)}
@@ -671,7 +671,7 @@ export const GalleryPickerView = ({
           />
         ) : null}
       </Stack>
-      <HStack borderColor="border.subtle" borderTopWidth="1px" gap="2" justify="space-between" pe="1" ps="2" py="1">
+      <HStack borderColor="border.subtle" borderTopWidth="1px" gap="2" justify="space-between" p="2">
         <Text color="fg.subtle" fontSize="xs" fontVariantNumeric="tabular-nums" minW="0" role="status" truncate>
           {status}
         </Text>

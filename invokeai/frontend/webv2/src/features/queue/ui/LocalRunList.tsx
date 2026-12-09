@@ -141,6 +141,7 @@ const LocalRunRow = memo(
               display="flex"
               flexShrink={0}
               justifyContent="center"
+              my="0.5"
               rounded="xs"
             >
               <Icon as={meta.icon} boxSize="4" />

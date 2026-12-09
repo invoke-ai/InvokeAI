@@ -668,7 +668,7 @@ const ModelOptionContent = ({
           ) : null}
         </HStack>
         {showDetail && enableDescription && model.description ? (
-          <Text color="fg.subtle" fontSize="xs" lineClamp={2}>
+          <Text color="fg.subtle" fontSize="xs" lineClamp={2} lineHeight="shorter">
             {model.description}
           </Text>
         ) : null}

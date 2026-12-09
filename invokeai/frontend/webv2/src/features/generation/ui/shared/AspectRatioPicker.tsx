@@ -163,6 +163,7 @@ const useDeferredFocus = () => {
 type DeferredFocus = ReturnType<typeof useDeferredFocus>;
 
 const PresetForm = ({
+  endsPopover = false,
   getSizeForRatio,
   registerFocusTarget,
   initial,
@@ -171,6 +172,8 @@ const PresetForm = ({
   onCancel,
   onSubmit,
 }: {
+  /** Last in the popover, whose own padding is then the only space below the buttons. */
+  endsPopover?: boolean;
   getSizeForRatio: (ratio: number) => Size;
   registerFocusTarget: DeferredFocus['registerTarget'];
   initial: { label: string; terms: AspectRatioTerms };
@@ -243,7 +246,7 @@ const PresetForm = ({
   };
 
   return (
-    <Stack asChild gap="2" py="1">
+    <Stack asChild gap="2" pb={endsPopover ? '0' : '1'} pt="1">
       <form aria-label={title} noValidate onSubmit={handleSubmit}>
         {/* Fixed-size preview and an always-filled hint line, so errors never move the layout. */}
         <HStack alignItems="flex-start" gap="2">
@@ -591,6 +594,7 @@ export const AspectRatioPicker = (props: AspectRatioPickerProps) => {
       />
     ) : (
       <PresetForm
+        endsPopover
         getSizeForRatio={getSizeForRatio}
         registerFocusTarget={registerTarget}
         // A new ratio starts from the locked ratio (a snapped size is only close to it), else from the size itself.

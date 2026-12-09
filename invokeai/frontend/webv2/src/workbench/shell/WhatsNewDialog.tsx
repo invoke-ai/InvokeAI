@@ -116,7 +116,7 @@ export const WhatsNewDialog = ({ onExitComplete }: { onExitComplete?: () => void
             </Dialog.Header>
             <Dialog.Body px="6">
               <Stack gap="5">
-                <Grid gap="3" templateColumns="repeat(auto-fit, minmax(15rem, 1fr))">
+                <Grid gap="2" templateColumns="repeat(auto-fit, minmax(15rem, 1fr))">
                   {highlights.map(({ descriptionKey, icon: HighlightIcon, titleKey }) => (
                     <Flex
                       key={titleKey}
@@ -125,8 +125,8 @@ export const WhatsNewDialog = ({ onExitComplete }: { onExitComplete?: () => void
                       borderColor="border.subtle"
                       borderRadius="lg"
                       borderWidth="1px"
-                      gap="3"
-                      p="3"
+                      gap="2.5"
+                      p="2"
                     >
                       <Flex
                         align="center"
@@ -140,10 +140,10 @@ export const WhatsNewDialog = ({ onExitComplete }: { onExitComplete?: () => void
                         <HighlightIcon aria-hidden size={16} />
                       </Flex>
                       <Box minW="0">
-                        <Text fontWeight="600" textStyle="lg">
+                        <Text fontWeight="600" lineHeight="shorter" textStyle="lg">
                           {t(titleKey)}
                         </Text>
-                        <Text color="fg.muted" textStyle="md">
+                        <Text color="fg.muted" lineHeight="shorter" textStyle="md">
                           {t(descriptionKey)}
                         </Text>
                       </Box>

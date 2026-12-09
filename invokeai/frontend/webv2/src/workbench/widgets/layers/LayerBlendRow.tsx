@@ -394,7 +394,7 @@ const OpacityRow = ({
         <Portal>
           <Popover.Positioner>
             <PopoverContent aria-label={t('widgets.layers.actions.opacity')} w="auto">
-              <Popover.Body px="3" py="2.5">
+              <Popover.Body p="3">
                 <Slider
                   aria-label={sliderLabel}
                   disabled={disabled}
