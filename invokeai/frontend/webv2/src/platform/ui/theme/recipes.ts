@@ -1453,10 +1453,9 @@ export const resizeHandleSlotRecipe = defineSlotRecipe({
     root: {
       flexShrink: '0',
       position: 'relative',
-      // Above region outlines (zIndex 4) so the capsule masks an outline passing through it.
-      zIndex: 5,
+      // No stacking context of its own: a region outline (zIndex 4) paints over the line (3) but under the capsule (5).
       // A border, not a 1px background: backgrounds can round to two device pixels at fractional scales.
-      _before: { borderColor: 'border.subtle', content: '""', inset: '0', position: 'absolute' },
+      _before: { borderColor: 'border.subtle', content: '""', inset: '0', position: 'absolute', zIndex: 3 },
       '&[data-line-hidden]::before, &:has([data-collapse-armed])::before': { borderColor: 'transparent' },
     },
     handle: {
@@ -1475,20 +1474,20 @@ export const resizeHandleSlotRecipe = defineSlotRecipe({
           left: '-1px',
           top: '0',
           w: '9px',
+          zIndex: 5,
           _after: { ...resizeCapsule, h: '25px', left: '-3px', top: '50%', transform: 'translateY(-50%)', w: '9px' },
           ...resizeCapsuleStates,
         },
       },
       horizontal: {
-        // No stacking context of its own: an outline covering part of the line paints between the line and the capsule.
-        root: { alignSelf: 'stretch', h: '1px', zIndex: 'auto', _before: { borderTopWidth: '1px', zIndex: 3 } },
+        root: { alignSelf: 'stretch', h: '1px', _before: { borderTopWidth: '1px' } },
         handle: {
-          zIndex: 5,
           cursor: 'row-resize',
           h: '9px',
           left: '0',
           right: '0',
           top: '-1px',
+          zIndex: 5,
           _after: { ...resizeCapsule, h: '9px', left: '50%', top: '-3px', transform: 'translateX(-50%)', w: '25px' },
           ...resizeCapsuleStates,
         },

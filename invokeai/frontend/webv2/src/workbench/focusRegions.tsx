@@ -295,7 +295,7 @@ const highlightBase = {
   opacity: 0,
   pointerEvents: 'none',
   position: 'absolute',
-  // Above resize handles, so the outline runs through the middle of their grips.
+  // Over a resize divider's line and under its grip.
   zIndex: 4,
 } as const;
 
