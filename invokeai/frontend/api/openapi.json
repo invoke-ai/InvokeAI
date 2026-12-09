@@ -7409,7 +7409,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 1000
                 },
                 {
                   "type": "null"
@@ -8509,7 +8510,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 1000
                 },
                 {
                   "type": "null"
@@ -10670,7 +10672,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 1000
                 },
                 {
                   "type": "null"
@@ -10824,7 +10827,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 1000
                 },
                 {
                   "type": "null"
@@ -11241,7 +11245,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 1000
                 },
                 {
                   "type": "null"
@@ -11478,7 +11483,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 1000
                 },
                 {
                   "type": "null"
@@ -11762,7 +11768,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 1000
                 },
                 {
                   "type": "null"
@@ -11953,7 +11960,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 1000
                 },
                 {
                   "type": "null"
@@ -13075,7 +13083,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 1000
                 },
                 {
                   "type": "null"
@@ -13204,7 +13213,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 1000
                 },
                 {
                   "type": "null"
@@ -16088,7 +16098,8 @@
                 {
                   "type": "array",
                   "items": {
-                    "type": "string"
+                    "type": "string",
+                    "maxLength": 1000
                   }
                 },
                 {
@@ -16107,7 +16118,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 1000
                 },
                 {
                   "type": "null"
@@ -16503,7 +16515,8 @@
             "schema": {
               "type": "array",
               "items": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 1000
               },
               "description": "The tags to get counts for",
               "title": "Tags"
@@ -17718,6 +17731,7 @@
             "required": true,
             "schema": {
               "type": "string",
+              "maxLength": 255,
               "description": "Prefix to filter keys by",
               "title": "Prefix"
             },
