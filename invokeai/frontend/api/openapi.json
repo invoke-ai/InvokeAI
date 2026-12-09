@@ -6215,6 +6215,108 @@
         ]
       }
     },
+    "/api/v2/models/model_cache": {
+      "get": {
+        "tags": ["model_manager"],
+        "summary": "Get what the model caches hold, per device and per model.",
+        "description": "RAM totals, one line per generation device with the model it holds, and every cached model with its state.",
+        "operationId": "get_model_cache_state",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelCacheState"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v2/models/model_cache/totals": {
+      "get": {
+        "tags": ["model_manager"],
+        "summary": "Get the model caches' RAM totals, without model names.",
+        "description": "RAM used and limit and the number of cached models. Readable by every user.",
+        "operationId": "get_model_cache_totals",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelCacheTotals"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v2/models/model_cache/unload": {
+      "post": {
+        "tags": ["model_manager"],
+        "summary": "Unload idle models from the model caches.",
+        "description": "Unload the named idle models, or every idle model when no keys are given. Models in use are never unloaded;\nnamed ones are reported in `skipped_in_use`.",
+        "operationId": "unload_idle_models",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/UnloadModelsRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Request"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnloadModelsResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v2/models/hf_login": {
       "get": {
         "tags": ["model_manager"],
@@ -13966,7 +14068,7 @@
       "get": {
         "tags": ["app"],
         "summary": "Get Invocation Cache Status",
-        "description": "Clears the invocation cache",
+        "description": "Returns the invocation cache's status. Readable by every user; changing the cache is admin-only.",
         "operationId": "get_invocation_cache_status",
         "responses": {
           "200": {
@@ -14622,6 +14724,69 @@
         }
       }
     },
+    "/api/v1/queue/{queue_id}/processor/pause_after": {
+      "put": {
+        "tags": ["queue"],
+        "summary": "Pause After",
+        "description": "Pauses the processor once the batch has no pending, in-progress or waiting items, or clears that marker. A bulk\ncancel, clear or delete that leaves the batch nothing pending clears the marker without pausing; canceling a single\nitem does not. Kept in memory: a restart clears it, as it does a pause. Admin only.",
+        "operationId": "pause_after",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "queue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The queue id to perform this operation on",
+              "title": "Queue Id"
+            },
+            "description": "The queue id to perform this operation on"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_pause_after"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionProcessorStatus"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The queue holds no item of the batch"
+          },
+          "409": {
+            "description": "The batch has nothing left to run"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/queue/{queue_id}/cancel_all_except_current": {
       "put": {
         "tags": ["queue"],
@@ -14662,6 +14827,19 @@
               "title": "Origin Prefix"
             },
             "description": "Only cancel queue items whose origin starts with this prefix"
+          },
+          {
+            "name": "owner",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": ["me", "all"],
+              "type": "string",
+              "description": "The caller's items, or everyone's (an admin's 'all'; a non-admin's are their own)",
+              "default": "all",
+              "title": "Owner"
+            },
+            "description": "The caller's items, or everyone's (an admin's 'all'; a non-admin's are their own)"
           }
         ],
         "responses": {
@@ -14728,6 +14906,19 @@
               "title": "Origin Prefix"
             },
             "description": "Only cancel queue items whose origin starts with this prefix"
+          },
+          {
+            "name": "owner",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": ["me", "all"],
+              "type": "string",
+              "description": "The caller's items, or everyone's (an admin's 'all'; a non-admin's are their own)",
+              "default": "all",
+              "title": "Owner"
+            },
+            "description": "The caller's items, or everyone's (an admin's 'all'; a non-admin's are their own)"
           }
         ],
         "responses": {
@@ -14988,6 +15179,72 @@
         }
       }
     },
+    "/api/v1/queue/{queue_id}/retry_by_selector": {
+      "put": {
+        "tags": ["queue"],
+        "summary": "Retry By Selector",
+        "description": "Retries the counted items (root items, and of an item and its retries only the newest) of the statuses, as\nmany as the queue has room for, oldest first. Without `batch_id`, only the caller's own items, admins included.",
+        "operationId": "retry_by_selector",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "queue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The queue id to perform this operation on",
+              "title": "Queue Id"
+            },
+            "description": "The queue id to perform this operation on"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_retry_by_selector"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetryItemsResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No batch of the caller's (or any, for an admin) has the id"
+          },
+          "409": {
+            "description": "As for retry_items_by_id"
+          },
+          "503": {
+            "description": "As for retry_items_by_id"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/queue/{queue_id}/clear": {
       "put": {
         "tags": ["queue"],
@@ -15058,6 +15315,37 @@
               "title": "Queue Id"
             },
             "description": "The queue id to perform this operation on"
+          },
+          {
+            "name": "origin_prefix",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only prune items whose origin starts with this",
+              "title": "Origin Prefix"
+            },
+            "description": "Only prune items whose origin starts with this"
+          },
+          {
+            "name": "owner",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": ["me", "all"],
+              "type": "string",
+              "description": "The caller's items, or everyone's (an admin's 'all'; a non-admin's are their own)",
+              "default": "all",
+              "title": "Owner"
+            },
+            "description": "The caller's items, or everyone's (an admin's 'all'; a non-admin's are their own)"
           }
         ],
         "responses": {
@@ -15348,6 +15636,350 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/queue/{queue_id}/batches": {
+      "get": {
+        "tags": ["queue"],
+        "summary": "List Queue Batches",
+        "description": "A page of a section's batches, in its order, with each batch's counts and results. A batch counts its root\nitems, and of an item and its retries only the newest.",
+        "operationId": "list_queue_batches",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "queue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The queue id to perform this operation on",
+              "title": "Queue Id"
+            },
+            "description": "The queue id to perform this operation on"
+          },
+          {
+            "name": "section",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": ["now", "next", "history"],
+              "type": "string",
+              "description": "now: batches with an item in progress or waiting; next: batches with pending items and none running; history: batches with nothing left to run",
+              "title": "Section"
+            },
+            "description": "now: batches with an item in progress or waiting; next: batches with pending items and none running; history: batches with nothing left to run"
+          },
+          {
+            "name": "owner",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": ["me", "all"],
+              "type": "string",
+              "description": "The caller's batches, or everyone's (admins)",
+              "default": "me",
+              "title": "Owner"
+            },
+            "description": "The caller's batches, or everyone's (admins)"
+          },
+          {
+            "name": "origin_prefix",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only batches whose origin starts with this",
+              "title": "Origin Prefix"
+            },
+            "description": "Only batches whose origin starts with this"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": ["failed", "canceled"],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "history only: batches with a counted item in this status",
+              "title": "Status"
+            },
+            "description": "history only: batches with a counted item in this status"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The next_cursor of the previous page",
+              "title": "Cursor"
+            },
+            "description": "The next_cursor of the previous page"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "The most batches to return",
+              "default": 30,
+              "title": "Limit"
+            },
+            "description": "The most batches to return"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A cursor this read did not return"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/queue/{queue_id}/b/{batch_id}/band": {
+      "put": {
+        "tags": ["queue"],
+        "summary": "Set Queue Batch Band",
+        "description": "Moves the batch's pending items to a band, by their priority. Owner or admin.",
+        "operationId": "set_queue_batch_band",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "queue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The queue id to perform this operation on",
+              "title": "Queue Id"
+            },
+            "description": "The queue id to perform this operation on"
+          },
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The batch to move",
+              "title": "Batch Id"
+            },
+            "description": "The batch to move"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_set_queue_batch_band"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchBandResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No batch of the caller's (or any, for an admin) has the id"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/queue/{queue_id}/b/{batch_id}/items": {
+      "get": {
+        "tags": ["queue"],
+        "summary": "List Queue Batch Items",
+        "description": "A page of a batch's counted items of a group, in its order. Owner or admin.",
+        "operationId": "list_queue_batch_items",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "queue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The queue id to perform this operation on",
+              "title": "Queue Id"
+            },
+            "description": "The queue id to perform this operation on"
+          },
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The batch whose items to list",
+              "title": "Batch Id"
+            },
+            "description": "The batch whose items to list"
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": ["open", "finished"],
+              "type": "string",
+              "description": "open: running, then pending; finished: failed, completed, canceled",
+              "title": "Group"
+            },
+            "description": "open: running, then pending; finished: failed, completed, canceled"
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this account's items (admins): a batch id was unique per account only before batches had owners, so two accounts' batches may share one",
+              "title": "User Id"
+            },
+            "description": "Only this account's items (admins): a batch id was unique per account only before batches had owners, so two accounts' batches may share one"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The next_cursor of the previous page",
+              "title": "Cursor"
+            },
+            "description": "The next_cursor of the previous page"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "description": "The most items to return",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "The most items to return"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchItemList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A cursor this read did not return"
+          },
+          "404": {
+            "description": "No batch of the caller's (or any, for an admin) has the id"
           },
           "422": {
             "description": "Validation Error",
@@ -23176,6 +23808,34 @@
         "required": ["graph", "runs"],
         "title": "Batch"
       },
+      "BatchBandResult": {
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "title": "Batch Id",
+            "description": "The ID of the batch"
+          },
+          "band": {
+            "type": "string",
+            "enum": ["first", "normal", "last"],
+            "title": "Band",
+            "description": "The band the batch's pending items moved to"
+          },
+          "priority": {
+            "type": "integer",
+            "title": "Priority",
+            "description": "The priority the batch's pending items now have; with several owners moved, the largest"
+          },
+          "updated": {
+            "type": "integer",
+            "title": "Updated",
+            "description": "How many pending items moved"
+          }
+        },
+        "type": "object",
+        "required": ["batch_id", "band", "priority", "updated"],
+        "title": "BatchBandResult"
+      },
       "BatchDatum": {
         "properties": {
           "node_path": {
@@ -23296,6 +23956,220 @@
         "title": "BatchEnqueuedEvent",
         "type": "object"
       },
+      "BatchFirstError": {
+        "properties": {
+          "item_id": {
+            "type": "integer",
+            "title": "Item Id",
+            "description": "The failed counted item with the smallest id"
+          },
+          "error_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Type",
+            "description": "Its error type"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message",
+            "description": "Its error message"
+          }
+        },
+        "type": "object",
+        "required": ["item_id", "error_type", "error_message"],
+        "title": "BatchFirstError"
+      },
+      "BatchItemList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SessionQueueItemSummary"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "A page of the group's counted items, in its order"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "The cursor of the next page; null after the last"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "The group's counted items across pages"
+          }
+        },
+        "type": "object",
+        "required": ["items", "next_cursor", "total"],
+        "title": "BatchItemList"
+      },
+      "BatchList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BatchSummary"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "A page of the section's batches, in its order"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "The cursor of the next page; null after the last"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/BatchListTotals",
+            "description": "The section's batches across pages, whatever the status filter"
+          }
+        },
+        "type": "object",
+        "required": ["items", "next_cursor", "totals"],
+        "title": "BatchList"
+      },
+      "BatchListTotals": {
+        "properties": {
+          "all": {
+            "type": "integer",
+            "title": "All",
+            "description": "Batches in the section"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed",
+            "description": "Batches in the section with a failed counted item"
+          },
+          "canceled": {
+            "type": "integer",
+            "title": "Canceled",
+            "description": "Batches in the section with a canceled counted item"
+          }
+        },
+        "type": "object",
+        "required": ["all", "failed", "canceled"],
+        "title": "BatchListTotals"
+      },
+      "BatchOrderChangedEvent": {
+        "description": "Event model for batch_order_changed: a batch's pending items moved to another band",
+        "properties": {
+          "timestamp": {
+            "description": "The timestamp of the event",
+            "title": "Timestamp",
+            "type": "integer"
+          },
+          "queue_id": {
+            "description": "The ID of the queue",
+            "title": "Queue Id",
+            "type": "string"
+          },
+          "batch_id": {
+            "description": "The ID of the batch",
+            "title": "Batch Id",
+            "type": "string"
+          },
+          "user_id": {
+            "description": "The ID of the user who owns the batch",
+            "title": "User Id",
+            "type": "string"
+          },
+          "priority": {
+            "description": "The priority the batch's pending items now have",
+            "title": "Priority",
+            "type": "integer"
+          }
+        },
+        "required": ["timestamp", "queue_id", "batch_id", "user_id", "priority"],
+        "title": "BatchOrderChangedEvent",
+        "type": "object"
+      },
+      "BatchResultPreview": {
+        "properties": {
+          "refs": {
+            "items": {
+              "$ref": "#/components/schemas/ResultRef"
+            },
+            "type": "array",
+            "title": "Refs",
+            "description": "Up to six results that exist, of the newest completed items first"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "How many results the batch's completed counted items delivered, media deleted since included"
+          }
+        },
+        "type": "object",
+        "required": ["refs", "total"],
+        "title": "BatchResultPreview"
+      },
+      "BatchRunningItem": {
+        "properties": {
+          "item_id": {
+            "type": "integer",
+            "title": "Item Id",
+            "description": "The running item"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device",
+            "description": "The device running it"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At",
+            "description": "When it started"
+          }
+        },
+        "type": "object",
+        "required": ["item_id", "device", "started_at"],
+        "title": "BatchRunningItem"
+      },
       "BatchStatus": {
         "properties": {
           "queue_id": {
@@ -23383,6 +24257,317 @@
           "total"
         ],
         "title": "BatchStatus"
+      },
+      "BatchSummary": {
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "title": "Queue Id",
+            "description": "The ID of the queue"
+          },
+          "batch_id": {
+            "type": "string",
+            "title": "Batch Id",
+            "description": "The ID of the batch"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id",
+            "description": "The ID of the account that owns the batch's items"
+          },
+          "user_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Display Name",
+            "description": "The display name of that account"
+          },
+          "user_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Email",
+            "description": "The email of that account"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id",
+            "description": "The project the batch was enqueued for"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin",
+            "description": "The origin of the batch"
+          },
+          "destination": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination",
+            "description": "The destination of the batch"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Created At",
+            "description": "When the batch was enqueued"
+          },
+          "workflow_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Name",
+            "description": "The name of the batch's workflow"
+          },
+          "sample_field_values": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/NodeFieldValue"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Field Values",
+            "description": "The first item's field values"
+          },
+          "variations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BatchVariation"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variations",
+            "description": "What each batch datum varies; null for batches enqueued before they were recorded"
+          },
+          "runs": {
+            "type": "integer",
+            "title": "Runs",
+            "description": "How many times the batch runs its data"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/BatchSummaryCounts",
+            "description": "The counted items by status"
+          },
+          "priority": {
+            "type": "integer",
+            "title": "Priority",
+            "description": "The highest priority of the batch's pending counted items; 0 without any"
+          },
+          "running": {
+            "items": {
+              "$ref": "#/components/schemas/BatchRunningItem"
+            },
+            "type": "array",
+            "title": "Running",
+            "description": "The counted items in progress or waiting"
+          },
+          "avg_duration_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Duration S",
+            "description": "The mean run time of the completed counted items"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At",
+            "description": "When its first counted item started"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At",
+            "description": "When its last counted item finished"
+          },
+          "first_error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BatchFirstError"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its first failed counted item"
+          },
+          "result_preview": {
+            "$ref": "#/components/schemas/BatchResultPreview",
+            "description": "Its results that exist"
+          },
+          "pause_after": {
+            "type": "boolean",
+            "title": "Pause After",
+            "description": "Whether the processor pauses once this batch is done",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "queue_id",
+          "batch_id",
+          "user_id",
+          "user_display_name",
+          "user_email",
+          "project_id",
+          "origin",
+          "destination",
+          "created_at",
+          "workflow_name",
+          "sample_field_values",
+          "variations",
+          "runs",
+          "counts",
+          "priority",
+          "running",
+          "avg_duration_s",
+          "started_at",
+          "completed_at",
+          "first_error",
+          "result_preview"
+        ],
+        "title": "BatchSummary",
+        "description": "A batch as the queue's views show it. Counts cover root items, and of each retry family its newest member."
+      },
+      "BatchSummaryCounts": {
+        "properties": {
+          "pending": {
+            "type": "integer",
+            "title": "Pending",
+            "description": "Counted items pending"
+          },
+          "in_progress": {
+            "type": "integer",
+            "title": "In Progress",
+            "description": "Counted items in progress"
+          },
+          "waiting": {
+            "type": "integer",
+            "title": "Waiting",
+            "description": "Counted items waiting for their workflow-call children"
+          },
+          "completed": {
+            "type": "integer",
+            "title": "Completed",
+            "description": "Counted items completed"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed",
+            "description": "Counted items failed"
+          },
+          "canceled": {
+            "type": "integer",
+            "title": "Canceled",
+            "description": "Counted items canceled"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "Counted items"
+          }
+        },
+        "type": "object",
+        "required": ["pending", "in_progress", "waiting", "completed", "failed", "canceled", "total"],
+        "title": "BatchSummaryCounts"
+      },
+      "BatchVariation": {
+        "properties": {
+          "node_path": {
+            "type": "string",
+            "title": "Node Path",
+            "description": "The node a batch datum substitutes into"
+          },
+          "field_name": {
+            "type": "string",
+            "title": "Field Name",
+            "description": "The field a batch datum substitutes into"
+          },
+          "distinct": {
+            "type": "integer",
+            "title": "Distinct",
+            "description": "How many distinct values the datum has"
+          }
+        },
+        "type": "object",
+        "required": ["node_path", "field_name", "distinct"],
+        "title": "BatchVariation"
       },
       "BlankImageInvocation": {
         "category": "image",
@@ -24000,6 +25185,12 @@
             "type": "array",
             "title": "Batch Ids",
             "description": "The list of batch_ids to cancel all queue items for"
+          },
+          "include_in_progress": {
+            "type": "boolean",
+            "title": "Include In Progress",
+            "description": "Whether to cancel the running items too; without, only pending and waiting items are canceled, and the workflow-call chains of the running items are left alone",
+            "default": true
           }
         },
         "type": "object",
@@ -24357,6 +25548,24 @@
         "required": ["prompt"],
         "title": "Body_parse_dynamicprompts"
       },
+      "Body_pause_after": {
+        "properties": {
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id",
+            "description": "The batch to pause after; null clears the marker"
+          }
+        },
+        "type": "object",
+        "title": "Body_pause_after"
+      },
       "Body_remove_image_from_board": {
         "properties": {
           "image_name": {
@@ -24398,6 +25607,65 @@
         "required": ["video_name"],
         "title": "Body_remove_video_from_board"
       },
+      "Body_retry_by_selector": {
+        "properties": {
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id",
+            "description": "Only this batch's items (owner or admin)"
+          },
+          "origin_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin Prefix",
+            "description": "Only items whose origin starts with this"
+          },
+          "statuses": {
+            "items": {
+              "type": "string",
+              "enum": ["failed", "canceled"]
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Statuses",
+            "description": "The statuses to retry",
+            "default": ["failed"]
+          },
+          "except_origin_prefixes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 128,
+                  "minLength": 1
+                },
+                "type": "array",
+                "maxItems": 8
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Except Origin Prefixes",
+            "description": "Leave out the items whose origin starts with any of these"
+          }
+        },
+        "type": "object",
+        "title": "Body_retry_by_selector"
+      },
       "Body_search_image_map_by_image": {
         "properties": {
           "image": {
@@ -24416,6 +25684,19 @@
         },
         "type": "object",
         "title": "Body_search_image_map_by_image"
+      },
+      "Body_set_queue_batch_band": {
+        "properties": {
+          "band": {
+            "type": "string",
+            "enum": ["first", "normal", "last"],
+            "title": "Band",
+            "description": "first: above its owner's other pending items; normal; last"
+          }
+        },
+        "type": "object",
+        "required": ["band"],
+        "title": "Body_set_queue_batch_band"
       },
       "Body_set_workflow_thumbnail": {
         "properties": {
@@ -65499,6 +66780,34 @@
             "default": null,
             "description": "Monotonic per queue item and session, set on image-bearing frames. A frame at or below a revision already shown is stale: the same frame may reach a client twice (live stream and reconnect replay) and must never move the preview backwards.",
             "title": "Revision"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Steps completed, for a stepped operation like denoising",
+            "title": "Step"
+          },
+          "total_steps": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Total steps of the stepped operation",
+            "title": "Total Steps"
           }
         },
         "required": [
@@ -65519,7 +66828,9 @@
           "percentage",
           "image",
           "device",
-          "revision"
+          "revision",
+          "step",
+          "total_steps"
         ],
         "title": "InvocationProgressEvent",
         "type": "object"
@@ -98517,6 +99828,249 @@
         "title": "MistralVariantType",
         "description": "Mistral text encoder variants used by FLUX.2 [dev] and ERNIE-Image."
       },
+      "ModelCacheDevice": {
+        "properties": {
+          "device": {
+            "type": "string",
+            "title": "Device",
+            "description": "Device id, as in generation_devices (e.g. 'cuda:0')"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "The device's name"
+          },
+          "vram_used_bytes": {
+            "type": "integer",
+            "title": "Vram Used Bytes",
+            "description": "Bytes of cached model weights on the device"
+          },
+          "vram_limit_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vram Limit Bytes",
+            "description": "max_cache_vram_gb when set, else the device's total memory; null when unknown"
+          },
+          "held_cache_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Held Cache Key",
+            "description": "The entry the device holds: in use first, then most VRAM"
+          },
+          "held_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Held Name",
+            "description": "Name of the held entry's model"
+          }
+        },
+        "type": "object",
+        "required": ["device", "name", "vram_used_bytes", "vram_limit_bytes", "held_cache_key", "held_name"],
+        "title": "ModelCacheDevice"
+      },
+      "ModelCacheEntry": {
+        "properties": {
+          "cache_key": {
+            "type": "string",
+            "title": "Cache Key",
+            "description": "Stable id of the entry; pass it to unload"
+          },
+          "model_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Key",
+            "description": "Key of the installed model, or null for a file loaded by path"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "The model's name, or the file name of one loaded by path"
+          },
+          "submodel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submodel",
+            "description": "The submodel or part of the model this entry holds"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "vram_bytes": {
+            "type": "integer",
+            "title": "Vram Bytes",
+            "description": "Bytes of the weights on `device`"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device",
+            "description": "Generation device holding some of the weights; null when all are in RAM"
+          },
+          "cache_device": {
+            "type": "string",
+            "title": "Cache Device",
+            "description": "Generation device whose cache holds the entry"
+          },
+          "state": {
+            "type": "string",
+            "enum": ["in_use", "idle"],
+            "title": "State",
+            "description": "in_use: locked, or about to be locked; never unloaded"
+          },
+          "idle_since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idle Since",
+            "description": "Admission or last release; null while in use"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cache_key",
+          "model_key",
+          "name",
+          "submodel",
+          "size_bytes",
+          "vram_bytes",
+          "device",
+          "cache_device",
+          "state",
+          "idle_since"
+        ],
+        "title": "ModelCacheEntry"
+      },
+      "ModelCacheState": {
+        "properties": {
+          "ram_used_bytes": {
+            "type": "integer",
+            "title": "Ram Used Bytes",
+            "description": "RAM the model caches use (shared weights counted once)"
+          },
+          "ram_limit_bytes": {
+            "type": "integer",
+            "title": "Ram Limit Bytes",
+            "description": "RAM the model caches may use"
+          },
+          "model_count": {
+            "type": "integer",
+            "title": "Model Count",
+            "description": "Cache entries held; a submodel is its own entry, per device"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "description": "A device cache was busy (e.g. moving a model to VRAM), so its entries are from its last read"
+          },
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/ModelCacheDevice"
+            },
+            "type": "array",
+            "title": "Devices",
+            "description": "One per generation device with VRAM; none on CPU"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelCacheEntry"
+            },
+            "type": "array",
+            "title": "Models"
+          },
+          "idle_count": {
+            "type": "integer",
+            "title": "Idle Count"
+          },
+          "idle_bytes": {
+            "type": "integer",
+            "title": "Idle Bytes",
+            "description": "Sum of idle entries' sizes; shared weights free RAM only once"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ram_used_bytes",
+          "ram_limit_bytes",
+          "model_count",
+          "stale",
+          "devices",
+          "models",
+          "idle_count",
+          "idle_bytes"
+        ],
+        "title": "ModelCacheState"
+      },
+      "ModelCacheTotals": {
+        "properties": {
+          "ram_used_bytes": {
+            "type": "integer",
+            "title": "Ram Used Bytes",
+            "description": "RAM the model caches use (shared weights counted once)"
+          },
+          "ram_limit_bytes": {
+            "type": "integer",
+            "title": "Ram Limit Bytes",
+            "description": "RAM the model caches may use"
+          },
+          "model_count": {
+            "type": "integer",
+            "title": "Model Count",
+            "description": "Cache entries held; a submodel is its own entry, per device"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "description": "A device cache was busy (e.g. moving a model to VRAM), so its entries are from its last read"
+          }
+        },
+        "type": "object",
+        "required": ["ram_used_bytes", "ram_limit_bytes", "model_count", "stale"],
+        "title": "ModelCacheTotals",
+        "description": "What the model caches hold, without naming any model."
+      },
       "ModelFormat": {
         "type": "string",
         "enum": [
@@ -107693,6 +109247,39 @@
         "title": "QueueItemsRetriedEvent",
         "type": "object"
       },
+      "QueueProcessorStatusChangedEvent": {
+        "description": "Event model for queue_processor_status_changed: the processor paused or resumed, or its pause-after marker\nwas set, cleared or fired",
+        "properties": {
+          "timestamp": {
+            "description": "The timestamp of the event",
+            "title": "Timestamp",
+            "type": "integer"
+          },
+          "queue_id": {
+            "description": "The ID of the queue",
+            "title": "Queue Id",
+            "type": "string"
+          },
+          "is_started": {
+            "description": "Whether the session processor is started",
+            "title": "Is Started",
+            "type": "boolean"
+          },
+          "is_processing": {
+            "description": "Whether a session is being processed",
+            "title": "Is Processing",
+            "type": "boolean"
+          },
+          "pause_after": {
+            "description": "Whether the processor pauses once a marked batch is done",
+            "title": "Pause After",
+            "type": "boolean"
+          }
+        },
+        "required": ["timestamp", "queue_id", "is_started", "is_processing", "pause_after"],
+        "title": "QueueProcessorStatusChangedEvent",
+        "type": "object"
+      },
       "Qwen35EncoderField": {
         "description": "Field for a Qwen3.5 text encoder: the 4B Anima-3.8B's semantic connector reads, or MOSS-Image's 9B.",
         "properties": {
@@ -113943,6 +115530,25 @@
         "title": "ResourceOrigin",
         "description": "The origin of a resource (eg image).\n\n- INTERNAL: The resource was created by the application.\n- EXTERNAL: The resource was not created by the application.\nThis may be a user-initiated upload, or an internal application upload (eg Canvas init image)."
       },
+      "ResultRef": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["image", "video"],
+            "title": "Kind",
+            "description": "Whether the result is an image or a video"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "description": "The image_name or video_name of the result"
+          }
+        },
+        "type": "object",
+        "required": ["kind", "name"],
+        "title": "ResultRef",
+        "description": "An image or video a queue item's results name."
+      },
       "RetriedQueueItem": {
         "properties": {
           "source_item_id": {
@@ -117536,6 +119142,18 @@
             "type": "boolean",
             "title": "Is Processing",
             "description": "Whether a session is being processed"
+          },
+          "pause_after_batch_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pause After Batch Id",
+            "description": "The batch after which the processor pauses; null without one, and for non-administrators"
           }
         },
         "type": "object",
@@ -117549,10 +119167,21 @@
           },
           "processor": {
             "$ref": "#/components/schemas/SessionProcessorStatus"
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["FIFO", "round_robin"],
+            "title": "Mode",
+            "description": "The order the queue dequeues in"
+          },
+          "multiuser": {
+            "type": "boolean",
+            "title": "Multiuser",
+            "description": "Whether the server serves several accounts"
           }
         },
         "type": "object",
-        "required": ["queue", "processor"],
+        "required": ["queue", "processor", "mode", "multiuser"],
         "title": "SessionQueueAndProcessorStatus",
         "description": "The overall status of session queue and processor"
       },
@@ -118110,6 +119739,81 @@
             ],
             "title": "Parent Item Id",
             "description": "The ID of the parent queue item, if this is a child item"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority",
+            "description": "The priority of this queue item"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id",
+            "description": "The ID of the session of this queue item"
+          },
+          "error_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Type",
+            "description": "The error type if this queue item errored"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message",
+            "description": "The error message if this queue item errored"
+          },
+          "result_refs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ResultRef"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Refs",
+            "description": "The images and videos a finished item delivered that still exist, in result order"
+          },
+          "retried_from_item_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retried From Item Id",
+            "description": "The item_id of the queue item that this item was retried from"
           }
         },
         "type": "object",
@@ -126347,6 +128051,55 @@
         ],
         "title": "Unknown_Config",
         "description": "Model config for unknown models, used as a fallback when we cannot positively identify a model."
+      },
+      "UnloadModelsRequest": {
+        "properties": {
+          "cache_keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Keys",
+            "description": "Cache keys from get_model_cache_state to unload; null unloads every idle model"
+          }
+        },
+        "type": "object",
+        "title": "UnloadModelsRequest"
+      },
+      "UnloadModelsResult": {
+        "properties": {
+          "models_unloaded": {
+            "type": "integer",
+            "title": "Models Unloaded"
+          },
+          "bytes_freed": {
+            "type": "integer",
+            "title": "Bytes Freed"
+          },
+          "skipped_in_use": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Skipped In Use",
+            "description": "Cache keys left loaded because they are in use"
+          },
+          "vram_release_refused": {
+            "type": "boolean",
+            "title": "Vram Release Refused",
+            "description": "The device kept its cached memory after the models were dropped; the models were still dropped"
+          }
+        },
+        "type": "object",
+        "required": ["models_unloaded", "bytes_freed", "skipped_in_use", "vram_release_refused"],
+        "title": "UnloadModelsResult"
       },
       "UnsharpMaskInvocation": {
         "category": "image",
