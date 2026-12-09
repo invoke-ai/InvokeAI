@@ -36,8 +36,8 @@ reader's error; if the file is incomplete or corrupt, download it again.
 |---|---|---|---|---|---|---|---|---|---|---|
 | [SD 1.x / 2.x](/users-guide/models/local-models/stable-diffusion-1-2/), [SDXL](/users-guide/models/local-models/sdxl/) | ✓ | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | R | ✗ | ✗ |
 | [SD 3](/users-guide/models/local-models/sd-3/) | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ (transformer only: T5, CLIP-L, CLIP-G and VAE installed separately) | ✗ | ✗ |
-| [FLUX.1](/users-guide/models/local-models/flux-1/) | ✓ | ✓ | ✓ | ✓ | L | ✗ | ✓ | ✓ | ✓ | ✓ |
-| [FLUX.2](/users-guide/models/local-models/flux-2/) | ✓ | ✓ | ✓ | ✓ | L | ✗ | ✓ | ✓ | ✓ | inside the Diffusers folder (FLUX.2 [dev]) |
+| [FLUX.1](/users-guide/models/local-models/flux-1/) | ✓ | ✓ | ✓ | ✓ | L | R | ✓ | ✓ | ✓ | ✓ |
+| [FLUX.2](/users-guide/models/local-models/flux-2/) | ✓ | ✓ | ✓ | ✓ | L | R | ✓ | ✓ | ✓ | inside the Diffusers folder (FLUX.2 [dev]) |
 | [FLUX.3](/users-guide/models/local-models/flux-3/) | ✓ | ✓ | ✓ | ✓ | R | ✓ | – | ✓ | – | – |
 | [CogView4](/users-guide/models/local-models/cogview4/) | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | [Z-Image](/users-guide/models/local-models/z-image/) | ✓ | ✓ | ✓ | ✓ | L | ✓ | ✓ | ✓ | ✓ | ✗ |
@@ -192,6 +192,10 @@ post-trained Qwen3-0.6B folder conditions differently.
 | Qwen-Image-2.1 | ✓ | ✓ | Qwen-Image-2.1 |
 | CogView4, LTX-2, MiniMax H3 | – | bundled | taken from the model's own folder |
 
+Wan VAE single files load in the diffusers layout and in the original Wan layout ComfyUI repackages use. A 48-channel
+file is always Wan 2.2's VAE. A 16-channel file is filed under Wan when its name contains `wan`; otherwise it goes to
+Anima (original layout) or Qwen-Image (diffusers layout).
+
 A standalone single-file LTX-2 or MiniMax H3 VAE, video or audio, is not identified and stays Unknown.
 
 Quantized VAE files (fp8, int8, nvfp4) are not supported; use the unquantized VAE. The SD 3, FLUX.2, Qwen-Image,
@@ -256,6 +260,10 @@ starter models do, needs no name. TAEF2, TAEQI2.1 and TAEW2.2 are recognized by 
 | MOSS-Image | ✓ (diffusers/PEFT, ComfyUI/ai-toolkit and kohya files and Diffusers folders; LyCORIS LoKr and LoHa and DoRA too, as noted on the family page) | ✗ | |
 | CogView4 | ✗ | ✗ | |
 
+For supported Diffusers LoRA folders, InvokeAI uses `pytorch_lora_weights.safetensors` for both identification
+and loading. If that file is absent, it uses `pytorch_lora_weights.bin`. Both names refer to files at the top level
+of the folder. Copied weights in `checkpoint-*/` subfolders are ignored.
+
 FLUX.1 and FLUX.2 also accept ComfyUI/OneTrainer PEFT LoRAs whose module names start with `diffusion_model.`.
 Per-layer `.alpha` values in these `diffusion_model.` files set the LoRA scale.
 
@@ -317,6 +325,15 @@ projection is not recognized as one. See the [family page](/users-guide/models/l
 On Z-Image, Qwen-Image, Anima and MOSS-Image, DoRA in the `lora_A`/`lora_B` layout (`dora_scale`, PEFT
 `lora_magnitude_vector`, ai-toolkit `.magnitude`) applies with its magnitude. DoRA works wherever the transformer weight can be dequantized (GGUF, SDNQ, int8/int4-convrot, nvfp4, fp8), but not
 on bitsandbytes NF4/LLM.int8 bases.
+
+LyCORIS LoKr and LoHa layers that carry a DoRA magnitude (`dora_wd`, "DoKr" and "DoHa") apply it wherever the file
+loads as LoKr or LoHa: the magnitude normalizes the weight with the update added, as it does for a low-rank DoRA, on
+the same weight formats. The exception is bitsandbytes NF4 and LLM.int8, where such a layer applies without its
+magnitude, as a plain LoKr or LoHa, and a warning says so once. DoKr and DoHa files are refused at install by the
+families whose LoRA column above refuses DoRA files, and by FLUX.3, MOSS-Image and Qwen-Image-2.1, which accept
+low-rank DoRA only. On a fused FLUX.2 QKV projection an output-axis magnitude splits exactly; an
+input-axis one cannot be split across Q, K and V, so that layer applies as a plain LoKr or LoHa and the conversion
+logs one warning with the count of such layers.
 
 Anima's Diffusers PEFT LoRAs share their layer names with other transformers (LTX-2, LTX-Video, CogView4, PixArt,
 Sana and others). A file whose attention widths are not Anima's is not recognized as Anima. If no other supported

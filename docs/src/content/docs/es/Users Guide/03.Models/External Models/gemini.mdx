@@ -1,0 +1,61 @@
+---
+title: Google Gemini
+---
+
+import { Steps } from '@astrojs/starlight/components'
+
+Invoke admite los modelos de generación de imágenes Gemini de Google a través de la API de Gemini. Este proveedor es una buena opción si quieres generación de texto a imagen de alta calidad y ediciones basadas en imágenes de referencia sin ejecutar un modelo local.
+
+## Obtener una clave de API
+
+<Steps>
+1. Abre [Google AI Studio](https://aistudio.google.com/) e inicia sesión con tu cuenta de Google.
+2. Genera una nueva clave de API.
+3. Anota la clave: solo se mostrará una vez.
+</Steps>
+
+## Configuración
+
+Añade tu clave a `api_keys.yaml` en el directorio raíz de Invoke:
+
+```yaml
+external_gemini_api_key: "your-gemini-api-key"
+
+# Optional — only set this if you need to route requests through a different endpoint
+external_gemini_base_url: "https://generativelanguage.googleapis.com"
+```
+
+Reinicia Invoke para que el cambio surta efecto.
+
+## Modelos disponibles
+
+| Modelo | Modos | Imágenes de referencia | Notas |
+| --- | --- | --- | --- |
+| **Gemini 2.5 Flash Image** | txt2img | Sí | 10 relaciones de aspecto, resoluciones fijas por relación. |
+| **Gemini 3 Pro Image Preview** | txt2img | Hasta 14 (6 de objeto + 5 de personaje) | Presets de resolución 1K / 2K / 4K. |
+| **Gemini 3.1 Flash Image Preview** | txt2img | Hasta 14 (10 de objeto + 4 de personaje) | Presets de resolución 512 / 1K / 2K / 4K. |
+
+La entrada de imágenes de referencia se usa para condicionar la generación, pero cuenta como txt2img: Gemini no admite img2img (intensidad de eliminación de ruido) ni inpaint (máscara).
+
+Todos los modelos Gemini generan una sola imagen por solicitud: el tamaño de lote está fijado en 1. Para generar varias variaciones, pon en cola varias invocaciones.
+
+## Opciones específicas del proveedor
+
+Al seleccionar un modelo Gemini se añade una sección **Provider options** al panel Generate:
+
+- **Temperature**: sustituye la temperatura de muestreo (0–2; el valor predeterminado del proveedor es 1).
+- **Thinking level**: `minimal` o `high`, o el valor predeterminado del proveedor.
+
+Los modelos Gemini 3 muestran sus presets de resolución en **Provider size**, dentro de la sección Size. Al elegir uno, el ancho y el alto se ajustan al preset y se envía su tamaño con nombre (`1K`, `2K`, `4K`) a la API. El tamaño con nombre y las opciones de muestreo se registran en los metadatos de la imagen y se restauran con **Recall All** y **Remix**.
+
+## Lienzo
+
+Los modelos Gemini generan solo a partir de texto, así que en el Canvas el cuadro delimitador no debe contener contenido ráster: oculta las capas ráster o saca su contenido del cuadro para generar. Invoke solicita el tamaño cuya relación de aspecto se acerque más a la del cuadro delimitador; en Gemini 3 es el tamaño con nombre más pequeño que cubre el cuadro con esa relación, como `2K` para un cuadro de 2000×2000. El resultado se escala para cubrir el cuadro delimitador y se recorta a él desde el centro, de modo que nunca se estira.
+
+## Consejos
+
+<Steps>
+1. Las imágenes de referencia se envían directamente a la API como datos PNG incrustados. Las referencias grandes aumentan la latencia y el coste de la solicitud: recórtalas al máximo cuando sea posible.
+2. Las relaciones de aspecto se asignan a la relación admitida por Gemini más cercana. En los modelos Gemini 3, usa los presets de resolución para mantener los tamaños de salida nativos del proveedor y evitar reescalados innecesarios.
+3. Los precios varían según el modelo y la región. Consulta la documentación de Google antes de ejecutar lotes grandes.
+</Steps>

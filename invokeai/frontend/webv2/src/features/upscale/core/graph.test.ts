@@ -168,6 +168,7 @@ describe('model-only upscale graph', () => {
     metadata_version: 1,
     model: { key: 'legacy-main', model_name: 'old shape' },
     positive_prompt: 'a lighthouse',
+    rand_device: 'cpu',
     seed: 42,
     upscale_initial_image: { height: 1, image_name: 'older.png', width: 1 },
     upscale_model: { key: 'older-upscaler' },
@@ -235,7 +236,7 @@ describe('model-only upscale graph', () => {
     });
   });
 
-  it("copies the source image's metadata verbatim, replacing only what it says about an earlier upscale", () => {
+  it("copies the source image's metadata, replacing what it says about an earlier upscale and leaving out `rand_device`", () => {
     const metadata = compileModelOnlyUpscaleGraph({
       destination: 'gallery',
       image,
@@ -650,13 +651,16 @@ describe('Creativity on index-clipping architectures', () => {
 });
 
 describe('schedulers on the upscale pass', () => {
+  // A scheduler stored from another base is coerced to one the base offers. FLUX.2 steps with Euler
+  // whenever the pass starts above pure noise.
   it.each([
-    ['flux', () => createFluxValues(), 'lcm', 'euler'],
+    ['flux', () => createFluxValues(), 'lcm', 'lcm'],
     ['flux', () => createFluxValues(), 'heun', 'heun'],
     ['flux2', () => createFlux2Values('klein_4b'), 'heun', 'euler'],
-    ['z-image', () => createZImageValues(), 'lcm', 'euler'],
+    ['z-image', () => createZImageValues(), 'lcm', 'lcm'],
     ['z-image', () => createZImageValues(), 'heun', 'heun'],
-    ['anima', () => createAnimaValues(), 'heun', 'euler'],
+    ['anima', () => createAnimaValues(), 'heun', 'heun'],
+    ['anima', () => createAnimaValues(), 'lcm', 'lcm'],
     ['anima', () => createAnimaValues(), 'dpmpp_2m', 'dpmpp_2m'],
     ['sd-1', () => createValues('sd-1'), 'heun', 'heun'],
   ] as const)('runs %s with %s stored as %s, and records what ran', (_base, createBaseValues, stored, runs) => {

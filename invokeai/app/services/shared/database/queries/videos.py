@@ -396,8 +396,10 @@ class VideoQueries(QueryModule):
         user_id: str,
         video_subfolder: str,
         project_id: Optional[str],
+        created_at: Optional[str] = None,
     ) -> None:
-        """Adds the video, unless a video of that name exists."""
+        """Adds the video, unless a video of that name exists. It was created now, unless `created_at` (a timestamp
+        text, see `types.timestamp_text`) says when."""
         conn.execute(
             _insert(conn.dialect.name),
             {
@@ -417,6 +419,7 @@ class VideoQueries(QueryModule):
                 "user_id": user_id,
                 "video_subfolder": video_subfolder,
                 "project_id": project_id,
+                **({"created_at": created_at} if created_at is not None else {}),
             },
         )
 

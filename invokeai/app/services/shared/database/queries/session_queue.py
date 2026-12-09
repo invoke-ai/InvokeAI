@@ -7,6 +7,7 @@ An origin prefix matches as SQLite's `LIKE` always has, ignoring case; its `%` a
 """
 
 import functools
+import heapq
 import itertools
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta, timezone
@@ -369,6 +370,8 @@ _STATUS_COLUMNS = (
     _Q.started_at,
     _Q.completed_at,
     _Q.device,
+    # The owner too: it can change between reading a pending item and claiming it (a transfer of single-user work).
+    _Q.user_id,
 )
 _STATUS_NAMES = tuple(column.name for column in _STATUS_COLUMNS)
 _STATUS_ROW = select(*_STATUS_COLUMNS).where(_Q.item_id == bindparam("item_id"))
@@ -650,7 +653,10 @@ def _scoped(
     return statement.with_for_update() if locked else statement
 
 
-def _scoped_rows(conn: Connection, scope: Scope, statuses: tuple[str, ...], locked: bool) -> Sequence[Row[Any]]:
+def _scoped_statement(
+    conn: Connection, scope: Scope, statuses: tuple[str, ...], locked: bool
+) -> tuple[Select[Any], dict[str, Any]]:
+    """`_scoped` for the scope on this connection's backend, and the parameters to execute it with."""
     origin = _origin(scope.origin_prefix, conn.dialect.name)
     statement = _scoped(
         scope.user_id is not None,
@@ -661,7 +667,12 @@ def _scoped_rows(conn: Connection, scope: Scope, statuses: tuple[str, ...], lock
         conn.dialect.name != "sqlite",
         origin.globs,
     )
-    return conn.execute(statement, {**scope.parameters(), **origin.parameters}).all()
+    return statement, {**scope.parameters(), **origin.parameters}
+
+
+def _scoped_rows(conn: Connection, scope: Scope, statuses: tuple[str, ...], locked: bool) -> Sequence[Row[Any]]:
+    statement, parameters = _scoped_statement(conn, scope, statuses, locked)
+    return conn.execute(statement, parameters).all()
 
 
 def _locked_scope(conn: Connection, scope: Scope, statuses: tuple[str, ...]) -> Sequence[Sequence[Any]]:
@@ -1043,8 +1054,41 @@ class SessionQueueQueries(QueryModule):
 
     @read
     def in_progress(self, conn: Connection, scope: Scope) -> list[int]:
-        """The ids of the scope's items in progress."""
+        """The ids of the scope's items in progress, in ascending order for cancellation."""
+        # SQLite stays on the status index rather than ordering by id across the queue's history.
         return sorted(int(row[0]) for row in _scoped_rows(conn, scope, ("in_progress",), False))
+
+    @read
+    def active_ids(self, conn: Connection, scope: Scope) -> tuple[list[int], list[int] | None]:
+        """Hydration ids and distinct executing roots; only actual execution contributes to the latter."""
+        # One SQL statement establishes simultaneous execution. Separate item reads can span a worker hand-off.
+        statement, parameters = _scoped_statement(conn, scope, ("in_progress",), False)
+        rows = conn.execute(
+            statement.with_only_columns(_Q.item_id, func.coalesce(_Q.root_item_id, _Q.item_id)), parameters
+        ).all()
+        executing_ids = sorted((int(row[0]) for row in rows), reverse=True)
+        # Unscoped hydration must not preferentially expose other users' workflow lineage.
+        executing_roots = {int(row[1]) for row in rows} if scope.origin_prefix is not None else set()
+
+        # Retain waiting roots of executing children before filling the bounded waiting-parent allowance.
+        # Read only waiting ids within the same scope, so a root cannot bypass its filters.
+        statement, parameters = _scoped_statement(conn, scope, ("waiting",), False)
+        required_waiting_ids: list[int] = []
+
+        def ordinary_waiting_ids() -> Iterable[int]:
+            for item_id in conn.execute(statement, parameters).scalars():
+                item_id = int(item_id)
+                if item_id in executing_roots:
+                    required_waiting_ids.append(item_id)
+                else:
+                    yield item_id
+
+        newest_waiting_ids = heapq.nlargest(50, ordinary_waiting_ids())
+        remaining_capacity = max(0, 50 - len(required_waiting_ids))
+        waiting_ids = sorted(required_waiting_ids + newest_waiting_ids[:remaining_capacity], reverse=True)
+
+        # The unscoped queue list includes other users' items, whose workflow lineage must remain private.
+        return executing_ids + waiting_ids, sorted(executing_roots) if scope.origin_prefix is not None else None
 
     @read
     def has_active_work(self, conn: Connection) -> bool:

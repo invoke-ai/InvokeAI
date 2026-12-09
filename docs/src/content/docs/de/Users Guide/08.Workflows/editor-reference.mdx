@@ -1,0 +1,129 @@
+---
+title: Referenz zum Workflow-Editor
+description: Details zum Workflow-Editor – Nodes hinzufügen und verbinden, Connectors, welche Ergebnisse in die Galerie gelangen, Workflows und Bibliothek verwalten, gängige Node-Muster, Community-Nodes und Tastenkürzel.
+lastUpdated: 2026-09-30
+sidebar:
+  order: 2
+---
+
+import { Image } from 'astro:assets';
+import nodePicker from './assets/workflow-node-picker.webp';
+
+Diese Seite beschreibt die Arbeit im Workflow-Editor im Detail. Eine Einführung in Workflows, einen Rundgang durch den Editor und eine Schritt-für-Schritt-Anleitung finden Sie unter [Automatisieren mit Workflows](/users-guide/workflows/introduction/).
+
+## Arbeiten im Editor
+
+### Nodes hinzufügen und verbinden
+
+Um einen Node hinzuzufügen, drücken Sie im Editor **Shift+A** oder **Space** oder klicken Sie in der Kopfzeile des Editors auf **+** (**Add node**). Tippen Sie, um zu suchen: Jedes eingegebene Wort muss im Namen, Typ, in den Tags oder in der Kategorie des Nodes vorkommen. Nodes sind nach Kategorie gruppiert, jeweils mit einer kurzen Beschreibung und dem Node-Paket, aus dem sie stammen; Nodes, die noch in Entwicklung sind, tragen ein Hammersymbol (*Beta*). Klicken Sie auf einen Node, um ihn in der Nähe der Mitte der Ansicht hinzuzufügen.
+
+<Image src={nodePicker} alt="Die Node-Auswahl bei der Suche nach „compositor“ mit dem Node Image Compositor in der Kategorie Image." width={420} />
+
+Schneller fügen Sie einen bereits verbundenen Node hinzu, indem Sie von einem Verbindungspunkt aus ziehen und über einer leeren Fläche loslassen. Die Auswahl öffnet sich und zeigt nur die Nodes, die sich mit diesem Punkt verbinden lassen, und der neue Node wird für Sie verdrahtet.
+
+Um zwei Nodes zu verbinden, ziehen Sie von einem Ausgang rechts an einem Node zu einem Eingang links an einem anderen. Nur kompatible Verbindungspunkte nehmen die Verbindung an. Ein Eingang nimmt eine Verbindung an, ein Ausgang kann dagegen beliebig viele Eingänge speisen. Um neu zu verbinden, ziehen Sie das Ende einer Verbindung zu einem anderen Punkt; um eine Verbindung zu trennen, ziehen Sie sie weg und lassen Sie sie über einer leeren Fläche los, oder wählen Sie die Verbindung aus und drücken Sie **Delete**.
+
+Klicken Sie mit der rechten Maustaste auf einen Node, um ihn zu kopieren (**Copy**), einzufügen (**Paste**), zu duplizieren (**Duplicate**), einzuklappen (**Collapse**) oder zu löschen (**Delete**), und doppelklicken Sie auf seinen Titel, um ihn umzubenennen. Der Pfeil in der Titelleiste eines Nodes klappt ihn ein, damit ein großer Graph übersichtlich bleibt: Ein eingeklappter Node zeigt auf jeder Seite einen Anschluss, und seine Verbindungen laufen von diesen Anschlüssen aus. Verbindungen zwischen zwei eingeklappten Nodes werden als eine Linie mit einer Anzahl gezeichnet; Auswählen oder Löschen wirkt auf alle. Um eine neue Verbindung zu oder von einem eingeklappten Node herzustellen, klappen Sie ihn zuerst auf. Eingefügte Nodes landen am Zeiger, wenn der Editor den Fokus hat und sich der Zeiger darüber befindet, an der Klickstelle, wenn Sie mit der rechten Maustaste auf eine leere Fläche klicken und **Paste** wählen, und andernfalls in der Mitte der sichtbaren Ansicht.
+
+Klicken Sie mit der rechten Maustaste auf einen nicht ausgewählten Node und wählen Sie **Fit selection**, um diesen Node einzurahmen. Um mehrere Nodes einzurahmen, wählen Sie sie aus, klicken Sie dann mit der rechten Maustaste auf einen ausgewählten Node oder den Auswahlrahmen und wählen Sie **Fit selection**. Verwenden Sie **Fit view** in der Werkzeugleiste des Editors, um den gesamten Workflow einzurahmen.
+
+Die Gruppe **Utility** der Auswahl enthält drei besondere Nodes:
+
+* **Notes** – eine Haftnotiz, um anderen oder später sich selbst einen Workflow zu erklären.
+* **Current Image** – zeigt das gerade generierte Bild und das neueste Ergebnis, um lange Workflows im Blick zu behalten.
+* **Connector** – ein kleiner Punkt zum Umleiten von Verbindungen (siehe unten).
+
+#### Connectors
+
+Connectors ordnen die Verdrahtung eines großen Graphen. Sie reichen einen Wert direkt durch und werden entfernt, bevor der Workflow läuft, daher können sie nicht ändern, was er tut. Um einen hinzuzufügen, klicken Sie mit der rechten Maustaste auf eine leere Fläche im Editor, wählen Sie **Add connector** und verbinden Sie dann zu ihm und von ihm. Sie können zuerst den Ausgang eines Connectors verdrahten und später seinen Eingang; er akzeptiert nur eine Quelle, deren Typ zu dem passt, was er speist. Wenn Sie einen Connector löschen, wird seine eingehende Verbindung direkt mit allem verbunden, was er gespeist hat.
+
+Ein Node zeigt seinen Zustand in seiner Titelleiste. Ein roter Umriss und eine rote Titelleiste bedeuten, dass der Node so nicht laufen kann, weil ein Wert fehlt oder ungültig ist oder weil sein letzter Lauf fehlgeschlagen ist; das betroffene Feld hat einen roten Namen und einen roten Rahmen um sein Bedienelement. Ein bernsteinfarbener Umriss und eine bernsteinfarbene Titelleiste bedeuten, dass die Version des Nodes nicht zu dieser Installation passt: Eine neuere Version des Nodes ist verfügbar, der Node ist neuer, als diese Installation unterstützt, oder seine Version lässt sich nicht an Ort und Stelle aktualisieren (die Status-Schaltfläche sagt, welcher Fall vorliegt und was zu tun ist). Neben dem Titel zeigt die Status-Schaltfläche einen Fortschrittsring, während der Node läuft (und der Node leuchtet), ein Häkchen, sobald er fertig ist, oder ein Warnzeichen; zeigen Sie darauf oder bewegen Sie den Tastaturfokus darauf, um zu sehen, was es bedeutet, etwa *Model is required. Pick a model.* oder den Fehler eines fehlgeschlagenen Laufs. Die Info-Schaltfläche daneben zeigt Typ, Node-Paket, Version, Beschreibung und Notizen des Nodes. Nodes, die noch nicht stabil sind, tragen ein Symbol vor dem Titel (Beta, Prototyp, intern oder speziell), das sich beim Darüberfahren selbst erklärt.
+
+Jede Feldzeile zeigt ihre Aktionen, wenn Sie darauf zeigen oder den Tastaturfokus hineinbewegen: die Beschreibung des Feldes bearbeiten, es auf seinen Standardwert zurücksetzen und es dem Formular hinzufügen oder daraus entfernen. Ein Feld im Formular hat einen blauen Namen mit einem Link-Zeichen, und ein Sternchen kennzeichnet ein Pflichtfeld. Jeder Verbindungspunkt reagiert etwas über seinen Punkt hinaus, sodass sich eine Verbindung leicht beginnen lässt.
+
+Die Auswahl eines Nodes hebt seine eigenen Verbindungen hervor und blendet die anderen ab; ist nichts ausgewählt, sehen alle Verbindungen gleich aus. Bei eingeschalteter Minimap erscheinen Nodes, die nicht laufen können oder fehlgeschlagen sind, darauf rot, und der laufende Node erscheint in der Akzentfarbe.
+
+Nach einem Lauf zeigt **Latest output** an einem Bild-Node dessen Ergebnis. Ein Node, dessen Typ diese Installation nicht hat, meist aus einem nicht installierten Node-Paket, weist darauf hin; wählen Sie ihn aus, um **Open Nodes Manager** zu erhalten, wo Sie das Paket installieren können (bei einer Mehrbenutzer-Installation nur Administratoren; andere werden gebeten, sich an einen Administrator zu wenden).
+
+Wenn der Workflow nicht laufen kann, listet das Darüberfahren oder Klicken auf **Invoke** die Gründe auf. Probleme mit einem Node, etwa ein fehlender Pflichteingang, nennen Node und Eingang, und wenn Sie eines auswählen, wird dieser Node ausgewählt und der Editor zoomt zu ihm.
+
+### Wohin die Ergebnisse gehen
+
+Nur Nodes, bei denen das Kästchen **Save to Gallery** unten an bilderzeugenden Nodes angehakt ist, senden ihre Bilder in die Galerie. Die Bilder anderer Nodes sind Zwischenergebnisse, die verwendet und dann verworfen werden. Neue Nodes beginnen mit ausgeschaltetem **Save to Gallery**, haken Sie es daher an dem Node an, der Ihr endgültiges Bild erzeugt.
+
+Das Feld **Board** eines Bild-Nodes legt fest, wohin seine gespeicherten Bilder gehen. **Auto**, der Standard, verwendet das Ziel der Galerie, also das unter **Saving to** genannte Board (siehe [Festlegen, wohin neue Medien gehen](/users-guide/gallery/introduction/#choosing-where-new-media-goes)). **None** speichert in Uncategorized, und Sie können auch ein bestimmtes Board auswählen. Bilder von Nodes ohne Board-Feld gehen nach Uncategorized.
+
+Daneben lässt **Use cache** InvokeAI das vorherige Ergebnis eines Nodes wiederverwenden, wenn sich seine Eingaben nicht geändert haben, was wiederholte Läufe beschleunigt. Bei einer Mehrbenutzer-Installation sehen nur Administratoren diese Option.
+
+### Ihre Workflows
+
+Jedes Projekt hat seine eigenen Workflows, und einer davon ist **aktiv**: derjenige, der im Editor angezeigt und von Invoke ausgeführt wird. Änderungen werden automatisch mit dem Projekt gespeichert. Klicken Sie auf den Namen des Workflows, um zu wechseln: Sein Menü listet die Workflows des Projekts in Projektreihenfolge auf, der aktive ist angehakt, und die Auswahl eines anderen macht diesen aktiv. Unter der Liste fügt **New workflow** einen leeren Workflow hinzu und macht ihn aktiv, und **Workflow library…** öffnet die Bibliothek **Workflows** auf **In this project**. Ihre linke Leiste listet die Orte auf, an denen Sie suchen können:
+
+* **In this project** – die Workflows des Projekts. Öffnen Sie einen, um ihn aktiv zu machen, oder beginnen Sie über die Werkzeugleiste einen **New workflow**.
+* **Recent** – Ihre gespeicherten Workflows, die Sie geöffnet haben, die zuletzt geöffneten zuerst. Das Öffnen mitgelieferter Vorlagen wird nicht erfasst. Auf Mehrbenutzer-Servern können Vorlagen, die zuvor ein Administrator geöffnet hat, weiterhin für alle erscheinen; Vorlagen, die ein Nicht-Administrator geöffnet hat, gelangen nicht in Recent.
+* **My library** – Workflows, die Sie mit **Save to library…** gespeichert haben, zur Verwendung in anderen Projekten.
+* **Templates** – die Workflows, die mit InvokeAI ausgeliefert werden, etwa *Text to Image - SDXL*, *Flux Text to Image* und die Video-Workflows. Das Öffnen eines davon fügt Ihrem Projekt eine Kopie hinzu.
+* **Shared with me** – öffentliche Workflows auf einem Mehrbenutzer-Server, einschließlich Ihrer eigenen.
+
+Unter den Orten listet **Tags** die am aktuellen Ort verwendeten Tags auf, jeweils mit der Anzahl der Workflows, die ihn tragen. Haken Sie mehrere an, um Workflows mit einem davon zu sehen; **Clear** entfernt alle Häkchen.
+
+Die Werkzeugleiste über den Karten ist überall gleich. Die Suche durchsucht an jedem Ort Namen, Beschreibungen und Tags. Das Menü **Sort** nennt die aktuelle Reihenfolge und legt sowohl den Schlüssel als auch die Richtung fest, etwa **Newest first** oder **A to Z**: **My library** und **Shared with me** sortieren nach **Last opened**, **Last updated**, **Last run**, **Date created** oder **Name**; **In this project** sortiert nach **Project order**, **Name**, **Last updated** oder **Last run**; **Templates** listet immer nach Namen; **Recent** listet immer die zuletzt geöffneten zuerst. Bei Sortierung nach **Last run** oder **Last opened** kommen nie ausgeführte bzw. nie geöffnete Workflows in beiden Richtungen zuletzt. **Last run** einer Bibliotheksvorlage richtet sich nach den Läufen ihrer verknüpften Kopien in Ihren Projekten. Das Ansichtsmenü daneben, dessen Symbol das aktuelle Layout zeigt, stellt die Workflows als **Grid** aus Karten oder als **List** dar; beim Raster wechselt es außerdem zwischen kleinen und großen Karten und legt fest, ob Miniaturansichten ihre Karten ausfüllen (**Fill**), an den Rändern beschnitten, oder vollständig hineinpassen (**Fit**). Eine Listenzeile zeigt Miniaturansicht, Name, Basismodell, Einsatzbereitschaft und das Datum der aktuellen Reihenfolge (wann der Workflow zuletzt geöffnet, ausgeführt, erstellt oder aktualisiert wurde) sowie ein Menü **…** an ihrem Ende. **Open** und **Preview** erscheinen daneben, wenn Sie auf die Zeile zeigen; das Menü **…** bietet immer **Open** und die Detailleiste **Preview**. Klicken Sie mit der rechten Maustaste auf eine Karte oder Zeile oder verwenden Sie ihr Menü **…**, um die Aktionen dieses Workflows aufzurufen, ohne zu ändern, welchen Workflow die Detailleiste zeigt. Bei **In this project** steht **New workflow** am Ende der Werkzeugleiste. Die Zeile unter der Werkzeugleiste zählt die passenden Workflows und nennt die angehakten Tags.
+
+Ein Punkt neben den Angaben jeder Karte oder Zeile zeigt, ob der Workflow hier laufen kann: grün, wenn er bereit ist, bernsteinfarben, wenn er Modelle benötigt, die Sie nicht installiert haben, und rot, wenn er Node-Typen verwendet, die diese Installation nicht hat. Die Detailleiste rechts listet die Anforderungen auf, bietet die Installationen an und nennt die fehlenden Node-Pakete.
+
+Die Detailleiste beschreibt den ausgewählten Workflow, bevor Sie ihn öffnen: woher er stammt (eine Vorlage, Ihre Bibliothek, ein geteilter Workflow oder dieses Projekt), Autor und Version, wie viele Nodes und Eingaben er hat, **You set** (die Eingaben, die sein Formular bereitstellt, gruppiert unter den Überschriften des Formulars) und die Notizen des Autors, gekürzt auf drei Zeilen bis **Read all notes**.
+
+Durch Drücken von <kbd>Space</kbd> oder <kbd>Enter</kbd> auf einer Karte oder Zeile wird sie ausgewählt. **Preview**, die **Preview**-Aktion einer Karte oder Zeile oder ein Klick auf die Miniaturansicht der Leiste zeigt den Workflow anstelle der Orte und Karten an; die Detailleiste mit **Open**, den Installationen und ihrem Menü **…** bleibt daneben. Drei Tabs am Anfang der Leiste darüber wechseln, was angezeigt wird. **Nodes** zeichnet den Workflow wie gespeichert, mit jedem Node so benannt wie im Editor, selbst wenn er hier nicht laufen würde. Die Ansicht öffnet vereinfacht: Kleine Wert-Nodes wie ein Prompt oder die Schritte werden zu Beschriftungen an dem Node zusammengefaltet, den sie speisen, und Collect- und Metadaten-Nodes sind ausgeblendet; **Show all** zeichnet jeden Node dort, wo sein Autor ihn platziert hat. Markierungen zeigen die Nodes, deren Werte Sie festlegen, diejenigen, die ein nicht installiertes Modell benötigen, und das Ergebnis. Wählen Sie einen Node aus oder drücken Sie darauf <kbd>Enter</kbd>, um eine Karte mit seiner Notiz, seinen Werten und den Nodes, mit denen er verbunden ist, zu sehen; **Find a node** am Ende der Leiste, solange **Nodes** angezeigt wird, hebt Nodes nach Namen hervor, und <kbd>Enter</kbd> springt zwischen den Treffern. Ein Workflow, der in voller Größe zu groß zum Lesen ist, öffnet in lesbarer Größe von seinem Anfang an, mit einer Minimap. **Inputs** zeigt das Formular des Workflows so, wie sein Autor es angeordnet hat, mit den gespeicherten Werten und den noch zu installierenden Modellen; jede Eingabe verlinkt auf den Node, den sie setzt. **Graph** zeigt den Graphen, zu dem der Workflow kompiliert wird, also das JSON, das beim Ausführen an den Server gesendet wird, oder nennt den Grund, warum er nicht kompilieren würde. Das Menü **…** am Ende der Leiste kopiert oder lädt das eigene JSON des Workflows herunter, die Datei, die der Editor importiert. Während der Vorschau zählt der obere Bereich der Detailleiste die Position des Workflows in den aktuellen Ergebnissen, mit Pfeilen zum vorherigen und nächsten (<kbd>↑</kbd> und <kbd>↓</kbd> darauf blättern ebenfalls). Die Zurück-Schaltfläche oder <kbd>Esc</kbd> kehrt zu den Karten zurück, so wie Sie sie verlassen haben; das nächste <kbd>Esc</kbd> schließt die Bibliothek.
+
+Stammt ein Projekt-Workflow aus einer Bibliotheksvorlage, zeigt seine Detailleiste die verknüpfte Vorlage und deren Revision an und weist darauf hin, wenn die Vorlage neuer ist als die Kopie. **Update from template** ersetzt die Kopie durch die aktuelle Version der Vorlage (Undo stellt Ihre Bearbeitungen wieder her), und **Update library template** überschreibt die Vorlage mit der Kopie.
+
+In einem schmalen Fenster werden die Orte zu einem Menü am Anfang der Werkzeugleiste mit einer Schaltfläche **Tags** daneben, die die angehakten Tags zählt, und die Details des ausgewählten Workflows öffnen sich über eine Leiste unter den Karten. Eine Vorschau füllt das Fenster oberhalb dieser Leiste, ohne **Find a node**, und die Pfeile stehen neben dem Namen des Workflows in der Leiste.
+
+Die Bibliothek merkt sich den Ort und die Reihenfolge von **In this project**, bis Sie die App verlassen, und **Nodes**, **Inputs** oder **Graph**, bis Sie sie schließen, sowie für Ihr Konto die Reihenfolge der anderen Orte, das Layout, die Kartengröße und die Wahl der Miniaturansicht. Beim Schließen werden die Suche und die angehakten Tags zurückgesetzt.
+
+Das Öffnen eines Bibliotheks-Workflows fügt dem Projekt eine unabhängige Kopie hinzu; die Version in der Bibliothek bleibt unberührt. Hat das Projekt bereits eine Kopie, fragt das Öffnen der Vorlage, was zu tun ist: **Open copy** wechselt zur vorhandenen Kopie, **Add new copy** erstellt eine weitere, und **Replace copy** ersetzt den Graphen der Kopie durch die Bibliotheksversion und behält dabei ihren Namen. Ein Ersetzen lässt sich in einem Schritt rückgängig machen.
+
+Änderungen an den Workflows eines Projekts ändern die Bibliothek nie von selbst. **Save to library…** in der Kopfzeile des Editors speichert den Workflow als neue Bibliotheksvorlage unter dem von Ihnen vergebenen Namen, einschließlich seines Formulars und seiner aktuellen Einstellungen als Standardwerte. Besitzer können ihre eigenen verknüpften gespeicherten Workflow-Vorlagen aktualisieren, und Administratoren einer Mehrbenutzer-Installation können jede gespeicherte, nicht mitgelieferte Vorlage eines beliebigen Benutzers aktualisieren; mitgelieferte Vorlagen bleiben schreibgeschützt. Wurde die Vorlage geändert, seit Sie sie geöffnet haben, können Sie stattdessen als neue Vorlage speichern oder die aktuelle prüfen und bewusst ersetzen. Das Ersetzen einer Vorlage wirkt sich auch auf Workflows aus, die sie über den Node **Call Saved Workflow** verwenden.
+
+Fügen Sie in den **Details** des Workflows durch Kommas getrennte Tags hinzu, etwa `portrait, SDXL, upscaling`; sie erscheinen in der Bibliothek unter **Tags**. Jeder Workflow hat außerdem seinen eigenen Rückgängig-Verlauf, solange das Projekt geöffnet ist.
+
+:::note[Geändert gegenüber v6]
+In InvokeAI 6 wurde beim Bearbeiten eines aus der Bibliothek geöffneten Workflows jede Änderung direkt in die Bibliothek zurückgespeichert. Workflows gehören jetzt zu ihrem Projekt und werden dort automatisch gespeichert; die Bibliothek ändert sich nur, wenn Sie **Save to library…** oder **Update library template** wählen.
+:::
+
+Um einen Workflow zu teilen, verwenden Sie **Export** → **Export JSON** im Menü **⋯** oder **Copy JSON** daneben; andere können ihn mit **Import from JSON…** laden. Lassen sich Teile einer Datei nicht laden, etwa Nodes einer unbekannten Art, listet ein einziger Hinweis alles auf, was übersprungen wurde. Ein von einem Workflow erzeugtes Bild trägt den Workflow außerdem in seinen Metadaten: Klicken Sie mit der rechten Maustaste auf das Bild und wählen Sie **Load Workflow**. **Download workflow as PNG** in der Werkzeugleiste des Editors oder **Export** → **Download as PNG** im Menü **⋯** speichert ein Bild des gesamten Graphen in bis zu doppelter Bildschirmauflösung, für Dokumentation oder zum Teilen. Ein großer Graph wird in geringerer Auflösung gespeichert, mit einem Hinweis, wenn diese unter die Bildschirmauflösung fällt; ein Graph, der zu groß ist, um als Bild lesbar zu bleiben, wird nicht exportiert. Teilen Sie stattdessen sein JSON. Wenn Sie den Workflow-Editor schließen, während das Bild vorbereitet wird, wird der Export abgebrochen.
+
+## Gängige Node-Muster
+
+Einige Gruppen von Nodes kommen in fast jedem Bild-Workflow vor. Wenn Sie wissen, was sie tun, fällt es leichter, die mitgelieferten Workflows zu lesen und eigene zu erstellen.
+
+* **Modell, Prompts und Denoising.** Ein Model Loader wie **Main Model - SDXL** stellt die Bestandteile des Modells bereit: das UNet oder den Transformer, der entrauscht, die Text-Encoder (CLIP) und das VAE. Prompt-Nodes wandeln Text mithilfe der Text-Encoder in *Konditionierung* um. Der Denoise-Node benötigt sowohl positive als auch negative Konditionierung, selbst wenn der negative Prompt leer ist.
+* **Rauschen und Seeds.** Text-zu-Bild beginnt mit zufälligem Rauschen, das **Create Latent Noise** aus **Seed**, **Width** und **Height** erzeugt. Sein **Noise Type** muss zur Modellfamilie passen: **SD** für SD 1.5 und SDXL oder die passende Familie für FLUX, FLUX.2, SD3, CogView4, Z-Image oder Anima. Geben Sie einen Seed für wiederholbare Ergebnisse ein, oder verbinden Sie einen Node **Random Integer** mit dem Seed, um bei jedem Lauf einen neuen zu erhalten.
+* **Bilder und Latents.** Modelle arbeiten mit komprimierten *Latents*, nicht mit Pixeln. **Image to Latents** kodiert ein Bild mit einem VAE, für Bild-zu-Bild; **Latents to Image** dekodiert das Ergebnis zurück in Pixel.
+* **Skalierung.** **Scale Image** und **Resize Image** ändern die Größe von Pixeln, **Scale Latents** und **Resize Latents** die Größe von Latents, und **Image-to-Image** führt ein Upscaling-Modell aus. Latents sind bereits komprimiert, daher liefert es oft mehr Details, das Bild zu vergrößern und dann zu verfeinern, als die Latents zu vergrößern.
+* **Steuerung und LoRAs.** Ein Node **ControlNet** wandelt ein Kontrollbild, meist von einem Verarbeitungs-Node wie **Canny Edge Detection** oder **Depth Anything Depth Estimation** vorbereitet, in eine Steuerungseingabe für den Denoise-Node um. **Apply LoRA**-Nodes (einer pro Modellfamilie, etwa **Apply LoRA - SDXL**) fügen dem UNet und den Text-Encodern des Modells eine LoRA hinzu.
+* **Iteration und Batches.** **Iterate** führt den Rest des Graphen einmal für jedes Element einer Sammlung aus, und **Collect** sammelt mehrere Werte in einer Sammlung. **Random Range** erzeugt zum Beispiel eine Liste von Seeds, und **Iterate** übergibt sie nacheinander an den Noise-Node, sodass pro Seed ein Bild entsteht. Für komplexere Wiederholungen siehe [Loop Nodes](/users-guide/workflows/loop-nodes/).
+
+## Community-Nodes hinzufügen
+
+Die Community hat viele weitere Nodes geschrieben, von Bildeffekten bis zu Prompt-Werkzeugen. Am einfachsten installieren Sie ein Node-Paket über den [Custom Node Manager](/users-guide/workflows/custom-node-manager/): Fügen Sie die Git-URL des Pakets ein, und es wird ohne Neustart heruntergeladen und geladen. Um eines von Hand zu installieren, klonen oder laden Sie es in den Ordner `nodes` Ihres InvokeAI-Root-Verzeichnisses und klicken Sie dann im Custom Node Manager auf **Reload** oder starten Sie InvokeAI neu. `git clone` ist die bessere Wahl, weil `git pull` das Paket dann aktualisiert. Die Seite [Community-Nodes](/users-guide/workflows/community-nodes/) listet verfügbare Pakete auf.
+
+## Tastenkürzel
+
+Wenn sich der Fokus im Graph-Editor des Workflows oder im linken Workflow-Panel befindet, drücken Sie **Shift+Z**, um den Fokus in die andere Ansicht zu verschieben. Um das Tastenkürzel zu ändern, suchen Sie **Switch workflow view** unter **Settings → Hotkeys**.
+
+Die folgenden Tastenkürzel funktionieren, während der Workflow-Editor den Fokus hat. Verwenden Sie unter macOS **Cmd** anstelle von **Ctrl**.
+
+| Tastenkürzel | Aktion |
+|---|---|
+| **Shift+A** oder **Space** | Einen Node hinzufügen |
+| **Ctrl+C** / **Ctrl+V** | Nodes kopieren / einfügen, mit den Verbindungen zwischen ihnen |
+| **Ctrl+Shift+V** | Nodes einfügen und dabei die Verbindungen beibehalten, die sie aus dem Rest des Graphen gespeist haben |
+| **Ctrl+D** | Die ausgewählten Nodes duplizieren |
+| **Ctrl+A** | Alle Nodes auswählen |
+| **Delete** / **Backspace** | Die ausgewählten Nodes löschen |
+| **Ctrl+Z** / **Ctrl+Shift+Z**, **Ctrl+Y** | Rückgängig / Wiederholen |
+| **Shift**-Ziehen | Nodes mit einem Rahmen auswählen |
+| Ziehen mit mittlerer oder rechter Maustaste | Die Ansicht verschieben, während das Rahmenauswahl-, Lasso- oder Radierwerkzeug aktiv ist (mit dem Verschiebewerkzeug ziehen Sie auf einer leeren Fläche) |
+| **Ctrl** beim Ziehen gedrückt halten | Am Raster einrasten |
+| **Ctrl+Enter** | Invoke |
