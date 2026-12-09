@@ -6,8 +6,8 @@ import type {
   ReactNode,
 } from 'react';
 
-import { Box, ScrollArea, Textarea } from '@chakra-ui/react';
-import { useCallback, useState } from 'react';
+import { Box, ScrollArea, Textarea, useFieldContext } from '@chakra-ui/react';
+import { useCallback, useMemo, useState } from 'react';
 
 type TextareaProps = ComponentProps<typeof Textarea>;
 
@@ -117,6 +117,10 @@ export const ResizableTextarea = ({
   const [heightPx, setHeightPx] = useState(initialHeightPx);
   const [dragHeightPx, setDragHeightPx] = useState<number | null>(null);
   const displayHeightPx = dragHeightPx ?? heightPx;
+  // The viewport's id replaces the textarea's own, so it must be the one the field's label points at.
+  const field = useFieldContext();
+  const textareaId = textareaProps.id ?? field?.ids.control;
+  const scrollAreaIds = useMemo(() => (textareaId ? { viewport: textareaId } : undefined), [textareaId]);
 
   const commitHeight = useCallback(
     (nextHeightPx: number) => {
@@ -187,6 +191,7 @@ export const ResizableTextarea = ({
       <Box position="relative" css={resizeHandleFade}>
         {underlay}
         <ScrollArea.Root
+          ids={scrollAreaIds}
           borderRadius="sm"
           h={`${displayHeightPx}px`}
           variant="hover"

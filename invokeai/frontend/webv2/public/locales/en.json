@@ -5167,7 +5167,9 @@
       "persistenceSaved": "Project saved to the server",
       "persistenceSaving": "Saving project…",
       "preparingGraph": "Preparing workflow graph",
+      "resizeDescription": "Resize description",
       "resizeNodeInspector": "Resize node inspector",
+      "resizeNotes": "Resize notes",
       "runStatus": {
         "completed": "Completed",
         "failed": "Failed",
