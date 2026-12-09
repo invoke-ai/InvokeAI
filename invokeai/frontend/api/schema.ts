@@ -53534,7 +53534,7 @@ export type components = {
         };
         /**
          * String Split
-         * @description Splits string into two strings, based on the first occurance of the delimiter. The delimiter will be removed from the string
+         * @description Splits string into two strings, based on the first occurrence of the delimiter. The delimiter will be removed from the string
          */
         StringSplitInvocation: {
             /**
@@ -53562,7 +53562,7 @@ export type components = {
             string?: string;
             /**
              * Delimiter
-             * @description Delimiter to spilt with. blank will split on the first whitespace
+             * @description Delimiter to split with. blank will split on the first whitespace
              * @default
              */
             delimiter?: string;
@@ -53575,7 +53575,7 @@ export type components = {
         };
         /**
          * String Split Negative
-         * @description Splits string into two strings, inside [] goes into negative string everthing else goes into positive string. Each [ and ] character is replaced with a space
+         * @description Splits string into two strings, inside [] goes into negative string everything else goes into positive string. Each [ and ] character is replaced with a space
          */
         StringSplitNegInvocation: {
             /**
