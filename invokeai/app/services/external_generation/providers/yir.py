@@ -20,6 +20,7 @@ from invokeai.app.services.external_generation.external_generation_common import
 )
 from invokeai.app.services.external_generation.image_utils import decode_image_bytes
 from invokeai.app.util.ssrf import UnsafeDownloadURLException, build_guarded_session
+from invokeai.version import __version__
 
 _DEFAULT_BASE_URL = "https://gateway.yir.ai"
 _REQUEST_TIMEOUT = 30
@@ -53,7 +54,11 @@ class YirProvider(ExternalProvider):
             raise ExternalProviderRequestError("Yir API key is not configured")
 
         base_url = (self._app_config.external_yir_base_url or _DEFAULT_BASE_URL).rstrip("/")
-        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "User-Agent": f"InvokeAI/{__version__}",
+        }
 
         try:
             response = requests.post(

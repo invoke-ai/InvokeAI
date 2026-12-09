@@ -23,6 +23,7 @@ from invokeai.app.services.external_generation.providers.yir import YirProvider
 from invokeai.app.util.ssrf import UnsafeDownloadURLException
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig
 from invokeai.backend.model_manager.starter_models import STARTER_MODELS
+from invokeai.version import __version__
 
 _IMAGE_URL = "https://files.yir.test/result.png"
 _YIR_STARTERS = [model for model in STARTER_MODELS if model.source.startswith("external://yir/")]
@@ -196,6 +197,7 @@ def test_yir_submits_polls_and_downloads(monkeypatch: pytest.MonkeyPatch) -> Non
     assert post["url"] == "https://gateway.yir.ai/v1/images/generations"
     assert post["headers"]["Authorization"] == "Bearer yir-key"
     assert post["headers"]["Idempotency-Key"]
+    assert post["headers"]["User-Agent"] == f"InvokeAI/{__version__}"
     assert post["json"] == {
         "model": "google/nano-banana-pro",
         "input": {"type": "text", "prompt": "a blue square"},
@@ -203,6 +205,7 @@ def test_yir_submits_polls_and_downloads(monkeypatch: pytest.MonkeyPatch) -> Non
     }
     assert [poll["url"] for poll in polls] == ["https://gateway.yir.ai/v1/jobs/job_1"] * 2
     assert all(poll["headers"]["Authorization"] == "Bearer yir-key" for poll in polls)
+    assert all(poll["headers"]["User-Agent"] == f"InvokeAI/{__version__}" for poll in polls)
     # The short-lived result URL is fetched without the Yir key.
     [download] = downloads
     assert download["url"] == _IMAGE_URL
