@@ -14290,7 +14290,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 255
                 },
                 {
                   "type": "null"
@@ -14376,7 +14377,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 255
                 },
                 {
                   "type": "null"
@@ -14662,7 +14664,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 255
                 },
                 {
                   "type": "null"
@@ -14728,7 +14731,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 255
                 },
                 {
                   "type": "null"
@@ -15124,7 +15128,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 255
                 },
                 {
                   "type": "null"
@@ -15256,7 +15261,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 255
                 },
                 {
                   "type": "null"
@@ -15336,7 +15342,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 255
                 },
                 {
                   "type": "null"
@@ -16098,8 +16105,7 @@
                 {
                   "type": "array",
                   "items": {
-                    "type": "string",
-                    "maxLength": 1000
+                    "type": "string"
                   }
                 },
                 {
@@ -16515,8 +16521,7 @@
             "schema": {
               "type": "array",
               "items": {
-                "type": "string",
-                "maxLength": 1000
+                "type": "string"
               },
               "description": "The tags to get counts for",
               "title": "Tags"
