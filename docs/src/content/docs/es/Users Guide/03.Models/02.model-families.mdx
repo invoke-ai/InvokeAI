@@ -55,6 +55,8 @@ InvokeAI reconoce el formato a partir del contenido del archivo, así que los in
 
 Los codificadores de texto de T5, Qwen-Image, Z-Image, Krea-2, FLUX.3, Ideogram 4, Qwen-Image-2.1 y MOSS-Image traen su tokenizador y su configuración con InvokeAI, así que los codificadores de un solo archivo y GGUF se cargan sin acceso a la red.
 
+Si una carpeta local del tokenizador T5 contiene un archivo `tokenizer_config.json`, su tamaño no debe superar 1 MiB. Consulta [Formatos de modelo compatibles](/users-guide/models/model-format-support/#text-encoders).
+
 ### Convertir a Diffusers
 
 Un modelo de un solo archivo de Stable Diffusion 1.x, 2.x o SDXL se puede convertir

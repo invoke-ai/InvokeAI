@@ -86,6 +86,8 @@ etwa die Hälfte des VRAM) und ihn hier auswählen; siehe
 in den Formaten Einzeldatei, Diffusers-Ordner und GGUF in float32 gehalten (etwa 19 GB RAM für T5-XXL, außer bei GGUF, das
 quantisiert bleibt); Details auf jener Seite.
 
+Wenn ein lokaler T5-Tokenizerordner eine Datei namens `tokenizer_config.json` enthält, darf sie höchstens 1 MiB groß sein. Details siehe [Unterstützte Modellformate](/users-guide/models/model-format-support/#text-encoders).
+
 Wählen Sie sie im Abschnitt **Components** neben dem Modell aus. Die SDNQ-Pipeline bringt eigene Encoder
 und ein eigenes VAE mit, daher bleiben ihre Komponentenauswahlen leer.
 

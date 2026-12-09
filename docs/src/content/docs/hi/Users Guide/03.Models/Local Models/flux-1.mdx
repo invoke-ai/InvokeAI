@@ -86,6 +86,8 @@ components चाहिए। Starter model इंस्टॉल करने �
 single-file, Diffusers-folder और GGUF formats में float32 में रखा जाता है (T5-XXL के लिए लगभग 19 GB RAM, GGUF को छोड़कर, जो
 quantized ही रहता है); विवरण उसी पेज पर है।
 
+अगर स्थानीय T5 tokenizer फ़ोल्डर में `tokenizer_config.json` है, तो उसका आकार 1 MiB से अधिक नहीं हो सकता। [Model Format Support](/users-guide/models/model-format-support/#text-encoders) देखें।
+
 इन्हें model के पास **Components** सेक्शन में चुनें। SDNQ pipeline अपने encoders
 और VAE साथ लाती है, इसलिए उसके component pickers खाली रहते हैं।
 

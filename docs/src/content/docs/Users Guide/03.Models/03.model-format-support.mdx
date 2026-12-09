@@ -103,6 +103,9 @@ slowly where the CPU has no native bf16 support. That takes about 19 GB of RAM f
 if the RAM cache (`max_cache_ram_gb`) is smaller than that, raise it or use a GGUF T5. A GGUF T5 keeps its quantized
 weights packed; only its dequantized embeddings and the per-layer dequantization transients are float32.
 
+If a local T5 tokenizer folder contains `tokenizer_config.json`, the file must be 1 MiB or smaller.
+InvokeAI rejects larger configs before loading the tokenizer because it cannot determine which vocabulary file to use.
+
 Single-file Qwen3 and Qwen2.5-VL (`qwen_2.5_vl_7b_fp8_scaled`) encoders in ComfyUI's scaled fp8 layout also keep their
 Linear layers in fp8, with the file's own scales, on a GPU that can hold fp8: about 4.4 GB instead of about 8.0 GB for
 Qwen3 4B, about 8.2 GB instead of about 15.1 GB for Qwen3 8B, and about 8.3 GB (the file less its unused LM head) instead
