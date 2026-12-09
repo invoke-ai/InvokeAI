@@ -530,7 +530,7 @@ const PresetTab = ({
         onPointerEnter={handlePreload}
       >
         <Box as="span" display="inline-flex" flexShrink={0} position="relative">
-          <Icon as={icon} boxSize="3.5" color={isActive ? 'brand.fg' : undefined} />
+          <Icon as={icon} boxSize="3.5" />
           {isUnsaved ? <UnsavedDot /> : null}
         </Box>
         <Text as="span" css={HIDE_BELOW_PRESET_LABEL_WIDTH}>

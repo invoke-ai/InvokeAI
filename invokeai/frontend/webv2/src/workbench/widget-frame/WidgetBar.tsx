@@ -222,7 +222,6 @@ const RailGroup = ({
   );
 };
 
-/** Use brand color on active icons over neutral fill for cross-theme contrast. */
 export const WIDGET_ITEM_SX: SystemStyleObject = {
   display: 'flex',
   alignItems: 'center',
@@ -235,9 +234,11 @@ export const WIDGET_ITEM_SX: SystemStyleObject = {
     bg: 'bg.hover',
     color: 'fg',
   },
+  // The ring keeps pressed distinct from hover; their fills are too close on the light theme.
   '&[aria-pressed="true"]': {
     bg: 'bg.emphasized',
-    color: 'brand.fg',
+    boxShadow: 'inset 0 0 0 1px {colors.border.emphasized}',
+    color: 'fg',
   },
   // A floating marker reads as a placeholder for the window: outlined, not filled, with a popped-out badge.
   '&[data-floating]': {

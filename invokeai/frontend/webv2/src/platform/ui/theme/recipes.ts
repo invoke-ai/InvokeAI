@@ -1097,11 +1097,6 @@ const rowTones = {
   muted: { bg: 'bg.muted' },
   selected: { bg: 'bg.emphasized/60', [ROW_POINTED]: { bg: 'bg.emphasized/60' } },
   emphasized: { bg: 'bg.emphasized', [ROW_POINTED]: { bg: 'bg.emphasized' } },
-  brand: {
-    bg: 'brand.subtle',
-    color: 'brand.fg',
-    [ROW_POINTED]: { bg: 'brand.subtle' },
-  },
   accent: {
     bg: 'accent.solid',
     color: 'accent.contrast',
@@ -1326,7 +1321,6 @@ export const chipRecipe = defineRecipe({
   variants: {
     tone: {
       neutral: {},
-      brand: { bg: 'brand.subtle', color: 'brand.fg' },
       accent: { color: 'accent.solid' },
       error: { color: 'fg.error' },
       success: { color: 'fg.success' },

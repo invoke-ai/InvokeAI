@@ -69,7 +69,6 @@ interface BottomWidgetItem extends PlacedWidgetRegionItem<WidgetPlacementInstanc
 const BOTTOM_MENU_POSITIONING = { placement: 'top-end' } as const;
 const WIDGET_POPOVER_POSITIONING = { placement: 'top-end' } as const;
 const BOTTOM_MENU_TRIGGER = { kind: 'bottom' } as const;
-/** Use content color for active brand accents; background tint is indistinguishable on the light theme. */
 const COMPACT_ROW_HOVER_PROPS = { bg: 'bg.hover', color: 'fg' };
 /** Chips read as SegmentTabs segments; gaps sit inside clusters, so capacity already excludes them. */
 const CHIP_GAP = '0.5';
@@ -116,8 +115,12 @@ const BottomEndCluster = ({
     </Flex>
   );
 };
-const COMPACT_ROW_ACTIVE_PROPS = { bg: 'bg.emphasized', color: 'brand.fg' };
-const COMPACT_ROW_ACTIVE_HOVER_PROPS = { bg: 'bg.emphasized', color: 'brand.fg' };
+/** The ring keeps an open row distinct from a hovered one; their fills are too close on the light theme. */
+const COMPACT_ROW_ACTIVE_PROPS = {
+  bg: 'bg.emphasized',
+  boxShadow: 'inset 0 0 0 1px {colors.border.emphasized}',
+  color: 'fg',
+};
 const TOOLTIP_POSITIONING = { placement: 'top' } as const;
 
 export const StatusBar = ({ dropState }: { dropState: WidgetRegionDropState }) => {
@@ -437,7 +440,7 @@ const CompactBottomWidget = ({
       rounded="control"
       w="auto"
       {...(isRowActive ? COMPACT_ROW_ACTIVE_PROPS : null)}
-      _hover={isRowActive ? COMPACT_ROW_ACTIVE_HOVER_PROPS : COMPACT_ROW_HOVER_PROPS}
+      _hover={isRowActive ? COMPACT_ROW_ACTIVE_PROPS : COMPACT_ROW_HOVER_PROPS}
       {...activationProps}
       onClick={handleClick}
       onContextMenu={handleContextMenu}
