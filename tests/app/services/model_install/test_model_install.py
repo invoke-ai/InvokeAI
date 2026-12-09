@@ -6731,6 +6731,130 @@ def test_download_and_cache_model_never_looks_up_a_commit(
     assert len(branch.gets) == 1
 
 
+class _StallMidBodyAdapter(BaseAdapter):
+    """Serves `data`, but its body stops after `first` bytes until `release` is set.
+
+    `first_chunk_sent` is set once the client came back for more, so the first bytes are already written to disk.
+    """
+
+    def __init__(self, data: bytes, first: int) -> None:
+        super().__init__()
+        self._data = data
+        self._first = first
+        self.release = threading.Event()
+        self.first_chunk_sent = threading.Event()
+        self.gets = 0
+
+    def send(self, request, **kwargs):
+        self.gets += 1
+        remaining = [self._data[: self._first], self._data[self._first :]]
+        adapter = self
+
+        class _Body:
+            def read(self, amt: Optional[int] = None) -> bytes:
+                if not remaining:
+                    return b""
+                if len(remaining) == 1:
+                    adapter.first_chunk_sent.set()
+                    adapter.release.wait(timeout=30)
+                return remaining.pop(0)
+
+            def close(self) -> None:
+                pass
+
+        response = Response()
+        response.status_code = 200
+        response.headers["Content-Length"] = str(len(self._data))
+        response.url = request.url
+        response.request = request
+        response.raw = _Body()
+        return response
+
+    def close(self) -> None:
+        pass
+
+
+def test_download_and_cache_model_ignores_a_partial_left_by_an_earlier_run(
+    mm2_installer: ModelInstallService, mm2_session, embedding_file: Path
+) -> None:
+    """A `.downloading` file in the cache, as a stopped process leaves it, is not a download that can be returned."""
+    data = embedding_file.read_bytes()
+    url = _ti_url("main") + "?download=true"
+    mm2_session.mount(url, _HFFileAdapter(data, _TI_COMMIT))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    cache_dir.mkdir(parents=True)
+    (cache_dir / f"{_TI_FILE}.downloading").write_bytes(b"\x00\x01")
+
+    path = mm2_installer.download_and_cache_model(url)
+
+    assert path.name == _TI_FILE
+    assert path.read_bytes() == data
+    assert [p.name for p in cache_dir.iterdir()] == [_TI_FILE]
+
+
+def test_download_and_cache_model_ignores_a_partial_file_in_a_repo_directory_left_by_an_earlier_run(
+    mm2_installer: ModelInstallService, mm2_session, diffusers_dir: Path
+) -> None:
+    """A repo directory holding a `.downloading` file is not a finished download; the repo is downloaded again."""
+    cache_dir = ModelInstallService._download_cache_path("stabilityai/sdxl-turbo", mm2_installer.app_config)
+    # The layout an interrupted repo download leaves: a finished part next to a partial one.
+    repo_dir = cache_dir / "sdxl-turbo"
+    (repo_dir / "vae").mkdir(parents=True)
+    (repo_dir / "model_index.json").write_bytes((diffusers_dir / "model_index.json").read_bytes())
+    (repo_dir / "vae" / "diffusion_pytorch_model.fp16.safetensors.downloading").write_bytes(b"partial")
+
+    path = mm2_installer.download_and_cache_model("stabilityai/sdxl-turbo")
+
+    assert path == repo_dir
+    assert [p.name for p in (path / "vae").iterdir() if p.name.endswith(".safetensors")]
+    assert (path / "model_index.json").read_bytes() == (diffusers_dir / "model_index.json").read_bytes()
+    assert not [p for p in cache_dir.rglob("*") if p.name.endswith(".downloading")]
+    downloaded = {p.relative_to(path).as_posix() for p in path.rglob("*") if p.is_file()}
+    assert "model_index.json" in downloaded
+    assert all(p.stat().st_size == (diffusers_dir / name).stat().st_size for name in downloaded for p in [path / name])
+
+
+def test_download_and_cache_model_waits_for_a_download_that_has_written_a_chunk(
+    mm2_installer: ModelInstallService, mm2_session, embedding_file: Path
+) -> None:
+    """A second request for a source whose download is under way waits for it instead of taking its partial file."""
+    data = embedding_file.read_bytes()
+    url = _ti_url("main") + "?download=true"
+    stalled = _StallMidBodyAdapter(data, first=len(data) // 2)
+    mm2_session.mount(url, _HFFileAdapter(data, _TI_COMMIT, get=stalled))
+    cache_dir = ModelInstallService._download_cache_path(url, mm2_installer.app_config)
+    results: dict[str, Path] = {}
+    errors: list[BaseException] = []
+
+    def _request(name: str) -> None:
+        try:
+            results[name] = mm2_installer.download_and_cache_model(url)
+        except BaseException as excp:  # surfaced by the assertions below
+            errors.append(excp)
+
+    first = threading.Thread(target=_request, args=("first",))
+    second = threading.Thread(target=_request, args=("second",))
+    first.start()
+    try:
+        assert stalled.first_chunk_sent.wait(timeout=10)
+        assert [p.name for p in cache_dir.iterdir()] == [f"{_TI_FILE}.downloading"]
+
+        second.start()
+        second.join(timeout=0.5)  # a hang guard in reverse: with the bug, the partial is returned at once
+        assert second.is_alive(), f"second request returned {results.get('second')} while the download was running"
+    finally:
+        stalled.release.set()
+        first.join(timeout=10)
+        if second.ident is not None:
+            second.join(timeout=10)
+
+    assert errors == []
+    assert not first.is_alive() and not second.is_alive()
+    assert results["first"] == results["second"]
+    assert results["second"].read_bytes() == data
+    assert stalled.gets == 1
+
+
 def test_single_file_hugging_face_install_sends_its_configured_token_to_the_pinned_url(
     mm2_installer: ModelInstallService, mm2_session, embedding_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

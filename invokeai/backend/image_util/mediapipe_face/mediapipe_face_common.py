@@ -45,15 +45,20 @@ iris_landmark_spec: dict[int, tuple[int, int, int]] = {468: (10, 200, 250), 473:
 def face_landmarker(
     model_path: Path, num_faces: int, min_detection_confidence: float
 ) -> Iterator["mp_vision.FaceLandmarker"]:
-    """A FaceLandmarker for single images. Creating one is not free (~50 ms and native logging): reuse it."""
+    """A FaceLandmarker for single images.
+
+    Creating one takes tens of ms and closing it can take up to a few hundred ms, and it logs natively: reuse one
+    for several images.
+    """
     options = mp_vision.FaceLandmarkerOptions(
         base_options=BaseOptions(model_asset_path=str(model_path)),
         running_mode=mp_vision.RunningMode.IMAGE,
         num_faces=num_faces,
-        min_face_detection_confidence=min_detection_confidence,
-        # Not tied to the user's confidence: the landmark model's presence score is lower than the detector's
-        # on stylized faces (anime), so the default 0.5 drops faces the legacy FaceMesh kept on single images.
-        min_face_presence_confidence=0.0,
+        # At 0 with many faces the graph fails with "ROI contains NaN values", so keep the detector above 0.
+        min_face_detection_confidence=max(min_detection_confidence, 1e-3),
+        # A small floor, not tied to the user's confidence: stylized (anime) faces score low on presence, so a low
+        # floor keeps them, while at 0 the detector's false hits (lamps, feathers) pass.
+        min_face_presence_confidence=0.03,
     )
     with mp_vision.FaceLandmarker.create_from_options(options) as landmarker:
         yield landmarker
@@ -119,8 +124,9 @@ def generate_annotation(img_rgb: NDArray[Any], model_path: Path, max_faces: int,
         return np.zeros_like(img_rgb)
 
     def face_size_pixels(landmarks: NDArray[Any]) -> float:
-        width = (landmarks[:, 0].max() - landmarks[:, 0].min()) * img_width
-        height = (landmarks[:, 1].max() - landmarks[:, 1].min()) * img_height
-        return float(min(width, height))
+        # Subtract in double: float32 rounding can lift a face just under the 64 px cutoff onto it.
+        width = (float(landmarks[:, 0].max()) - float(landmarks[:, 0].min())) * img_width
+        height = (float(landmarks[:, 1].max()) - float(landmarks[:, 1].min())) * img_height
+        return min(width, height)
 
     return draw_annotation(img_rgb.shape, [f for f in faces if face_size_pixels(f) >= min_face_size_pixels])

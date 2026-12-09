@@ -188,6 +188,9 @@ def _combined_subfolder_name(subfolder_names: List[str]) -> str:
 
 _TRANSIENT_HTTP_STATUSES = frozenset({408, 429})
 
+# The suffix the download queue gives a file until it is complete (see `in_progress_path`).
+_IN_PROGRESS_SUFFIX = in_progress_path(Path("x")).suffix
+
 
 def _is_certificate_failure(excp: BaseException) -> bool:
     """Return True if a TLS error was caused by the server's certificate failing verification.
@@ -1556,23 +1559,35 @@ class ModelInstallService(ModelInstallServiceBase):
         # We expect the cache directory to contain one and only one downloaded file or directory.
         # We don't know the file's name in advance, as it is set by the download
         # content-disposition header.
-        if model_path.exists():
-            contents: List[Path] = list(model_path.iterdir())
-            if len(contents) > 0:
-                return contents[0]
+        #
+        # Look the entry up only under the lock. A multi-file source (a Hugging Face repo) downloads its parts one
+        # after another, so between parts the directory holds finished files and no `.downloading` entry, and a
+        # lookup outside the lock would take that incomplete directory for a finished download.
+        #
+        # The lock also serializes concurrent downloads of the same source. Parallel multi-GPU sessions can each
+        # request the same remote model (e.g. the LaMa infill model) at once; without it they both download into the
+        # same cache directory and collide on the final rename, which fails on Windows with "WinError 32: the file
+        # is being used by another process". It is keyed by the cache directory, so every spelling of one source
+        # shares it. The other waiters find the completed download below and skip downloading.
+        with self._download_cache_lock(str(model_path)):
+            cached = self._completed_cache_entry(model_path)
+            if cached is not None:
+                return cached
 
-        # Serialize concurrent downloads of the same source. Parallel multi-GPU sessions can each
-        # request the same remote model (e.g. the LaMa infill model) at once; without this lock they
-        # both download into the same cache directory and collide on the final rename, which fails on
-        # Windows with "WinError 32: the file is being used by another process". The other waiters
-        # find the completed download on the post-lock re-check below and skip downloading.
-        with self._download_cache_lock(str(source)):
-            if model_path.exists():
-                contents = list(model_path.iterdir())
-                if len(contents) > 0:
-                    return contents[0]
-
+            # Only partial files are left, by a download that stopped before it finished. The download queue would
+            # continue the one it finds with a Range request, but this job has no validator to prove the server's
+            # file is still the one the partial holds, so the continuation could splice two revisions together.
+            # The lock keeps other downloads of this source in this process from writing them.
             model_path.mkdir(parents=True, exist_ok=True)
+            for partial in list(model_path.rglob("*" + _IN_PROGRESS_SUFFIX)):
+                try:
+                    partial.unlink(missing_ok=True)
+                except OSError as e:
+                    raise InstallDownloadConflictError(
+                        f"Could not delete {partial.name} to restart its download; retry once no other program is "
+                        f"using it: {e}"
+                    ) from e
+
             model_source = self._guess_source(str(source))
             remote_files, _ = self._remote_files_from_source(model_source)
             # Handle multiple subfolders for HFModelSource
@@ -1594,13 +1609,30 @@ class ModelInstallService(ModelInstallServiceBase):
             else:
                 raise Exception(job.error)
 
-    def _download_cache_lock(self, source: str) -> threading.Lock:
-        """Return the lock that serializes downloads for a given source, creating it on first use."""
+    @staticmethod
+    def _completed_cache_entry(model_path: Path) -> Optional[Path]:
+        """The finished download in a cache directory, or None.
+
+        An entry still being written (or left by a download that stopped) is a `.downloading` file, or a directory
+        holding one; neither is a usable model.
+        """
+        if not model_path.exists():
+            return None
+        for entry in model_path.iterdir():
+            if entry.name.endswith(_IN_PROGRESS_SUFFIX):
+                continue
+            if entry.is_dir() and any(entry.rglob("*" + _IN_PROGRESS_SUFFIX)):
+                continue
+            return entry
+        return None
+
+    def _download_cache_lock(self, key: str) -> threading.Lock:
+        """Return the lock that serializes downloads into one cache directory, creating it on first use."""
         with self._download_cache_locks_guard:
-            lock = self._download_cache_locks.get(source)
+            lock = self._download_cache_locks.get(key)
             if lock is None:
                 lock = threading.Lock()
-                self._download_cache_locks[source] = lock
+                self._download_cache_locks[key] = lock
             return lock
 
     def _remote_files_from_source(
