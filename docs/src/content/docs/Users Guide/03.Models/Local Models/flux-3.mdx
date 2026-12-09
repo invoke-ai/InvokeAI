@@ -151,8 +151,9 @@ are always encoded in 512 px tiles. Tiling keeps memory bounded but changes the 
 ## LoRAs
 
 FLUX.3 LoRAs install like any other and appear under **Concepts** in the Generate panel. Install the LoRA's
-`.safetensors` file, for example by pasting its download URL into the Model Manager, or a Diffusers LoRA folder
-(`pytorch_lora_weights.safetensors`). A LoRA may name the transformer's layers in either of two ways:
+`.safetensors` file, for example by pasting its download URL into the Model Manager, or a
+[Diffusers LoRA folder](/users-guide/models/model-format-support/#loras-and-adapters). A LoRA may name the
+transformer's layers in either of two ways:
 
 - diffusers' module names: under `transformer.`, as diffusers' and SimpleTuner's trainers save a pipeline's LoRA;
   without a prefix, as diffusers saves the transformer's own adapter (`save_lora_adapter`) and PEFT a model's state

@@ -1,0 +1,224 @@
+---
+import { pageLang } from './memory/page-lang.mjs';
+import { calloutCopy } from './workbench-layout-copy';
+
+type Props = {
+  role: 'group';
+  'aria-label': string;
+  style: string;
+};
+
+const copy = calloutCopy[pageLang(Astro.locals) as keyof typeof calloutCopy] ?? calloutCopy.en;
+
+// The pin is [x, y]. The tooltip box is [x, y, width] and grows with the number of text lines.
+const positions = [
+  { key: 'appMenu', id: '1', number: 1, pin: [50, 12], box: [4, 34, 458] },
+  { key: 'projects', id: '2', number: 2, pin: [140, 12], box: [4, 34, 480] },
+  { key: 'presets', id: '3', number: 3, pin: [590, 12], box: [328, 34, 525] },
+  { key: 'savePreset', id: '4', number: 4, pin: [765, 12], box: [525, 34, 480] },
+  { key: 'invoke', id: '5', number: 5, pin: [1000, 12], box: [682, 34, 514] },
+  { key: 'leftRail', id: '6a', number: 6, pin: [46, 260], box: [4, 282, 502] },
+  { key: 'rightRail', id: '6b', number: 6, pin: [1154, 260], box: [694, 282, 502] },
+  { key: 'railMenu', id: '7', number: 7, pin: [46, 206], box: [4, 228, 458] },
+  { key: 'leftPanel', id: '8a', number: 8, pin: [221, 600], box: [15, 622, 413] },
+  { key: 'rightPanel', id: '8b', number: 8, pin: [979, 600], box: [767, 622, 424] },
+  { key: 'resize', id: '9', number: 9, pin: [370, 340], box: [152, 362, 435] },
+  { key: 'center', id: '10', number: 10, pin: [600, 440], box: [377, 462, 446] },
+  { key: 'centerMenu', id: '11', number: 11, pin: [522, 92], box: [260, 114, 525] },
+  { key: 'floating', id: '12', number: 12, pin: [580, 515], box: [306, 537, 547] },
+  { key: 'floatingSlot', id: '13', number: 13, pin: [1118, 143], box: [727, 165, 469] },
+  { key: 'status', id: '14', number: 14, pin: [460, 715], box: [192, 560, 536] },
+] as const;
+---
+
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -10 1200 770" width="1200" height="770" font-family="Inter, 'Helvetica Neue', Arial, sans-serif" {...Astro.props}>
+  <defs>
+    <pattern id="wbl-dots" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#2c3139"/>
+    </pattern>
+  </defs>
+
+  <!-- Window -->
+  <rect x="20" y="20" width="1160" height="720" rx="12" fill="#1c1f23" stroke="#3a3f47" stroke-width="2"/>
+
+  <!-- Top bar -->
+  <path d="M20 32a12 12 0 0 1 12-12h1136a12 12 0 0 1 12 12v42H20z" fill="#25282d"/>
+  <line x1="20" y1="74" x2="1180" y2="74" stroke="#3a3f47" stroke-width="2"/>
+  <!-- App menu -->
+  <rect x="38" y="35" width="24" height="24" rx="5" fill="#e4fd1d"/>
+  <path d="M44 42h12M44 47h12M44 52h8" stroke="#1c1f23" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M68 45l4 4 4-4" fill="none" stroke="#9aa1ab" stroke-width="2" stroke-linecap="round"/>
+  <!-- Project switcher -->
+  <text x="94" y="52" fill="#e8eaed" font-size="15" font-weight="600">My Project</text>
+  <path d="M184 44l4-4 4 4M184 52l4 4 4-4" fill="none" stroke="#9aa1ab" stroke-width="1.8" stroke-linecap="round"/>
+  <!-- Preset tabs -->
+  <rect x="412" y="31" width="136" height="32" rx="7" fill="#353a42"/>
+  <text x="426" y="52" fill="#e4fd1d" font-size="14" font-weight="700">T</text>
+  <text x="444" y="52" fill="#e8eaed" font-size="14" font-weight="600">Compose</text>
+  <circle cx="518" cy="47" r="3.5" fill="#6cc4f0"/>
+  <path d="M530 45l4 4 4-4" fill="none" stroke="#9aa1ab" stroke-width="1.8" stroke-linecap="round"/>
+  <text x="564" y="52" fill="#b5bbc4" font-size="14">Edit</text>
+  <text x="614" y="52" fill="#b5bbc4" font-size="14">Video</text>
+  <text x="672" y="52" fill="#b5bbc4" font-size="14">Workflow</text>
+  <path d="M758 47h14M765 40v14" stroke="#e8eaed" stroke-width="2.2" stroke-linecap="round"/>
+  <!-- Invoke cluster -->
+  <rect x="908" y="31" width="40" height="32" rx="6" fill="#1c1f23" stroke="#454b55"/>
+  <text x="923" y="52" fill="#e8eaed" font-size="14">1</text>
+  <rect x="948" y="31" width="104" height="32" fill="#b8cc1a"/>
+  <path d="M962 40l10 7-10 7z" fill="none" stroke="#1c1f23" stroke-width="2" stroke-linejoin="round"/>
+  <text x="980" y="52" fill="#1c1f23" font-size="14" font-weight="700">Invoke</text>
+  <rect x="1052" y="31" width="36" height="32" rx="6" fill="#1c1f23" stroke="#454b55"/>
+  <path d="M1062 42h16l-4-4M1078 52h-16l4 4" fill="none" stroke="#b5bbc4" stroke-width="1.8" stroke-linecap="round"/>
+  <!-- Queue -->
+  <rect x="1100" y="31" width="64" height="32" rx="6" fill="#1c1f23" stroke="#454b55"/>
+  <path d="M1110 41h10M1110 47h10M1110 53h10" stroke="#b5bbc4" stroke-width="1.8" stroke-linecap="round"/>
+  <text x="1128" y="52" fill="#e8eaed" font-size="14">0</text>
+  <path d="M1146 45l4 4 4-4" fill="none" stroke="#9aa1ab" stroke-width="1.8" stroke-linecap="round"/>
+
+  <!-- Left rail -->
+  <rect x="20" y="75" width="52" height="615" fill="#1f2226"/>
+  <line x1="72" y1="75" x2="72" y2="690" stroke="#3a3f47" stroke-width="2"/>
+  <rect x="28" y="86" width="36" height="36" rx="7" fill="#353a42"/>
+  <path d="M36 97h20M36 104h20M36 111h20" stroke="#e4fd1d" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="42" cy="97" r="2.5" fill="#353a42" stroke="#e4fd1d" stroke-width="2"/>
+  <circle cx="51" cy="111" r="2.5" fill="#353a42" stroke="#e4fd1d" stroke-width="2"/>
+  <rect x="36" y="134" width="20" height="18" rx="3" fill="none" stroke="#9aa1ab" stroke-width="2"/>
+  <path d="M40 148l5-6 4 4 3-3 4 5" fill="none" stroke="#9aa1ab" stroke-width="1.6"/>
+  <circle cx="36" cy="182" r="2.2" fill="#9aa1ab"/><circle cx="46" cy="182" r="2.2" fill="#9aa1ab"/><circle cx="56" cy="182" r="2.2" fill="#9aa1ab"/>
+
+  <!-- Left panel -->
+  <rect x="73" y="75" width="297" height="615" fill="#1c1f23"/>
+  <line x1="73" y1="113" x2="370" y2="113" stroke="#30353c" stroke-width="2"/>
+  <text x="88" y="100" fill="#e8eaed" font-size="14" font-weight="600">Generate</text>
+  <circle cx="318" cy="95" r="2" fill="#9aa1ab"/><circle cx="326" cy="95" r="2" fill="#9aa1ab"/><circle cx="334" cy="95" r="2" fill="#9aa1ab"/>
+  <text x="88" y="140" fill="#9aa1ab" font-size="12">Model</text>
+  <rect x="88" y="148" width="266" height="30" rx="6" fill="#25282d" stroke="#3a3f47"/>
+  <text x="88" y="202" fill="#9aa1ab" font-size="12">Prompt</text>
+  <rect x="88" y="210" width="266" height="90" rx="6" fill="#25282d" stroke="#3a3f47"/>
+  <rect x="88" y="316" width="266" height="34" rx="6" fill="#25282d"/>
+  <rect x="88" y="358" width="266" height="34" rx="6" fill="#25282d"/>
+  <rect x="88" y="400" width="266" height="34" rx="6" fill="#25282d"/>
+  <text x="221" y="560" fill="#5d6570" font-size="22" font-weight="700" text-anchor="middle" letter-spacing="2">LEFT PANEL</text>
+
+  <!-- Left resize handle -->
+  <line x1="370" y1="75" x2="370" y2="690" stroke="#3a3f47" stroke-width="2"/>
+  <rect x="365" y="364" width="10" height="36" rx="5" fill="#1c1f23" stroke="#6b737e" stroke-width="2"/>
+
+  <!-- Center -->
+  <rect x="371" y="75" width="458" height="615" fill="#14161a"/>
+  <rect x="371" y="75" width="458" height="615" fill="url(#wbl-dots)"/>
+  <rect x="385" y="88" width="122" height="34" rx="8" fill="#25282d" stroke="#454b55"/>
+  <circle cx="404" cy="105" r="6" fill="none" stroke="#e8eaed" stroke-width="2"/>
+  <circle cx="404" cy="105" r="2" fill="#e8eaed"/>
+  <text x="418" y="110" fill="#e8eaed" font-size="14" font-weight="600">Preview</text>
+  <path d="M484 102l4 4 4-4" fill="none" stroke="#9aa1ab" stroke-width="1.8" stroke-linecap="round"/>
+  <rect x="746" y="88" width="70" height="34" rx="8" fill="#25282d" stroke="#454b55"/>
+  <rect x="756" y="96" width="18" height="18" rx="4" fill="#6cc4f0"/>
+  <rect x="784" y="96" width="18" height="18" rx="4" fill="none" stroke="#9aa1ab" stroke-width="2"/>
+  <rect x="460" y="170" width="280" height="230" rx="8" fill="#23272d" stroke="#3a3f47"/>
+  <path d="M470 380l70-80 50 50 40-35 100 65z" fill="#2f353d"/>
+  <circle cx="690" cy="220" r="18" fill="#2f353d"/>
+  <text x="600" y="470" fill="#5d6570" font-size="22" font-weight="700" text-anchor="middle" letter-spacing="2">CENTER PANEL</text>
+
+  <!-- Floating window -->
+  <g>
+    <rect x="596" y="508" width="222" height="164" rx="9" fill="#1c1f23" stroke="#6cc4f0" stroke-width="2"/>
+    <path d="M596 517a9 9 0 0 1 9-9h204a9 9 0 0 1 9 9v21H596z" fill="#2a2e34"/>
+    <text x="610" y="528" fill="#e8eaed" font-size="12.5" font-weight="600">Image Map</text>
+    <path d="M760 523h10" stroke="#b5bbc4" stroke-width="1.8" stroke-linecap="round"/>
+    <rect x="778" y="517" width="11" height="11" rx="2" fill="none" stroke="#b5bbc4" stroke-width="1.6"/>
+    <path d="M797 528l8-8M799 520h6v6" fill="none" stroke="#b5bbc4" stroke-width="1.6" stroke-linecap="round"/>
+    <circle cx="640" cy="580" r="5" fill="#e4a53d"/><circle cx="652" cy="592" r="4" fill="#e4a53d"/><circle cx="662" cy="575" r="4" fill="#e4a53d"/>
+    <circle cx="720" cy="610" r="5" fill="#6cc4f0"/><circle cx="734" cy="600" r="4" fill="#6cc4f0"/><circle cx="728" cy="624" r="4" fill="#6cc4f0"/>
+    <circle cx="770" cy="570" r="4" fill="#9b7de8"/><circle cx="782" cy="582" r="5" fill="#9b7de8"/>
+    <circle cx="660" cy="640" r="4" fill="#5fc47a"/><circle cx="674" cy="648" r="4" fill="#5fc47a"/>
+  </g>
+
+  <!-- Right resize handle -->
+  <line x1="830" y1="75" x2="830" y2="690" stroke="#3a3f47" stroke-width="2"/>
+  <rect x="825" y="364" width="10" height="36" rx="5" fill="#1c1f23" stroke="#6b737e" stroke-width="2"/>
+
+  <!-- Right panel -->
+  <rect x="831" y="75" width="297" height="615" fill="#1c1f23"/>
+  <line x1="831" y1="113" x2="1128" y2="113" stroke="#30353c" stroke-width="2"/>
+  <text x="846" y="100" fill="#e8eaed" font-size="14" font-weight="600">Gallery</text>
+  <circle cx="1102" cy="95" r="6" fill="none" stroke="#9aa1ab" stroke-width="2"/>
+  <rect x="846" y="128" width="266" height="28" rx="6" fill="#25282d" stroke="#3a3f47"/>
+  <g fill="#2f353d">
+    <rect x="846" y="170" width="84" height="84" rx="5"/><rect x="937" y="170" width="84" height="84" rx="5"/><rect x="1028" y="170" width="84" height="84" rx="5"/>
+    <rect x="846" y="261" width="84" height="84" rx="5"/><rect x="937" y="261" width="84" height="84" rx="5"/><rect x="1028" y="261" width="84" height="84" rx="5"/>
+    <rect x="846" y="352" width="84" height="84" rx="5"/><rect x="937" y="352" width="84" height="84" rx="5"/><rect x="1028" y="352" width="84" height="84" rx="5"/>
+  </g>
+  <text x="979" y="560" fill="#5d6570" font-size="22" font-weight="700" text-anchor="middle" letter-spacing="2">RIGHT PANEL</text>
+
+  <!-- Right rail -->
+  <line x1="1128" y1="75" x2="1128" y2="690" stroke="#3a3f47" stroke-width="2"/>
+  <rect x="1129" y="75" width="51" height="615" fill="#1f2226"/>
+  <rect x="1136" y="86" width="36" height="36" rx="7" fill="#353a42"/>
+  <rect x="1144" y="95" width="20" height="18" rx="3" fill="none" stroke="#e4fd1d" stroke-width="2"/>
+  <path d="M1148 109l5-6 4 4 3-3 4 5" fill="none" stroke="#e4fd1d" stroke-width="1.6"/>
+  <rect x="1144" y="134" width="20" height="18" rx="2" fill="none" stroke="#6cc4f0" stroke-width="2" stroke-dasharray="3 2"/>
+  <path d="M1144 182h20M1144 189h20M1144 196h20" stroke="#9aa1ab" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="1144" cy="224" r="2.2" fill="#9aa1ab"/><circle cx="1154" cy="224" r="2.2" fill="#9aa1ab"/><circle cx="1164" cy="224" r="2.2" fill="#9aa1ab"/>
+
+  <!-- Status bar -->
+  <line x1="20" y1="690" x2="1180" y2="690" stroke="#3a3f47" stroke-width="2"/>
+  <path d="M20 690h1160v38a12 12 0 0 1-12 12H32a12 12 0 0 1-12-12z" fill="#25282d"/>
+  <circle cx="40" cy="715" r="4" fill="#5fc47a"/>
+  <text x="50" y="719" fill="#b5bbc4" font-size="12">Server Status</text>
+  <text x="150" y="719" fill="#b5bbc4" font-size="12">Queue idle</text>
+  <text x="230" y="719" fill="#b5bbc4" font-size="12">Gallery</text>
+  <text x="292" y="719" fill="#b5bbc4" font-size="12">Autosave: Saved</text>
+  <circle cx="404" cy="715" r="2" fill="#9aa1ab"/><circle cx="411" cy="715" r="2" fill="#9aa1ab"/><circle cx="418" cy="715" r="2" fill="#9aa1ab"/>
+  <text x="1164" y="719" fill="#b5bbc4" font-size="12" text-anchor="end">Notifications</text>
+
+  {/* Tooltips follow all the pins so they paint above them and can be shown with sibling selectors. */}
+  <g>
+    {positions.map(({ key, id, number, pin: [x, y] }) => {
+      const [title, ...lines] = copy[key];
+      return (
+        <g class="wbl-callout" id={`wbl-c${id}`} tabindex="0" role="img" aria-label={`${number}. ${title}. ${lines.join(' ')}`}>
+          <circle cx={x} cy={y} r="14" fill="#e4fd1d" stroke="#14161a" stroke-width="3"/>
+          <text x={x} y={y + 5}>{number}</text>
+        </g>
+      );
+    })}
+    {positions.map(({ key, id, box: [x, y, width] }) => {
+      const [title, ...lines] = copy[key];
+      return (
+        <g class="wbl-tip" id={`wbl-t${id}`} aria-hidden="true">
+          <rect x={x} y={y} width={width} height={52 + 28 * lines.length} rx="9"/>
+          <text x={x + 16} y={y + 34} class="wbl-tip-title">{title}</text>
+          {lines.map((line, index) => <text x={x + 16} y={y + 62 + 28 * index}>{line}</text>)}
+        </g>
+      );
+    })}
+  </g>
+</svg>
+
+<style>
+  .wbl-callout { cursor: help; outline: none; }
+  .wbl-callout text { font-size: 15px; font-weight: 800; fill: #14161a; text-anchor: middle; pointer-events: none; }
+  .wbl-callout circle { transition: r 120ms ease-out; }
+  .wbl-callout:is(:hover, :focus) circle { r: 17px; stroke: #ffffff; }
+  .wbl-tip { opacity: 0; pointer-events: none; transition: opacity 120ms ease-out; }
+  .wbl-tip rect { fill: #0e1013; stroke: #e4fd1d; stroke-width: 2; }
+  .wbl-tip text { fill: #d7dbe0; font-size: 20px; }
+  .wbl-tip .wbl-tip-title { fill: #ffffff; font-size: 23px; font-weight: 700; }
+  #wbl-c1:is(:hover, :focus) ~ #wbl-t1,
+  #wbl-c2:is(:hover, :focus) ~ #wbl-t2,
+  #wbl-c3:is(:hover, :focus) ~ #wbl-t3,
+  #wbl-c4:is(:hover, :focus) ~ #wbl-t4,
+  #wbl-c5:is(:hover, :focus) ~ #wbl-t5,
+  #wbl-c6a:is(:hover, :focus) ~ #wbl-t6a,
+  #wbl-c6b:is(:hover, :focus) ~ #wbl-t6b,
+  #wbl-c7:is(:hover, :focus) ~ #wbl-t7,
+  #wbl-c8a:is(:hover, :focus) ~ #wbl-t8a,
+  #wbl-c8b:is(:hover, :focus) ~ #wbl-t8b,
+  #wbl-c9:is(:hover, :focus) ~ #wbl-t9,
+  #wbl-c10:is(:hover, :focus) ~ #wbl-t10,
+  #wbl-c11:is(:hover, :focus) ~ #wbl-t11,
+  #wbl-c12:is(:hover, :focus) ~ #wbl-t12,
+  #wbl-c13:is(:hover, :focus) ~ #wbl-t13,
+  #wbl-c14:is(:hover, :focus) ~ #wbl-t14 { opacity: 1; }
+</style>

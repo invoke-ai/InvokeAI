@@ -1,0 +1,183 @@
+---
+title: Organizar tus medios
+description: Usa la galería para organizar imágenes y videos en tableros, elegir adónde van los resultados nuevos, buscar por metadatos o por contenido, subir medios y moverlos, marcarlos con estrella, descargarlos o eliminarlos.
+lastUpdated: 2026-10-19
+sidebar:
+  order: 1
+---
+
+import { Image } from 'astro:assets';
+import overview from '../assets/gallery-overview.webp';
+import createBoard from '../assets/gallery-create-board.png';
+import boardFilters from '../assets/gallery-board-filters.png';
+import searchHelp from '../assets/gallery-search-help.png';
+import semanticSearch from '../assets/gallery-semantic-search.png';
+import selection from '../assets/gallery-selection.webp';
+
+La **galería** contiene todas las imágenes y los videos que generas o subes. Está organizada en **tableros**. Cada tablero pertenece a un proyecto (cada proyecto tiene un **Inbox** para los resultados nuevos, más los tableros que le añadas) o a la **Library**, cuyos tableros están disponibles desde todos los proyectos e incluyen el tablero **Uncategorized**, que siempre está presente. Desde la galería eliges adónde van los resultados nuevos, encuentras medios por su prompt o por lo que muestran, y los mueves, los marcas con estrella, los descargas o los eliminas.
+
+<Image src={overview} alt="La galería con el tablero Concept Art seleccionado: la lista de tableros arriba, las pestañas Media y Uploads, el campo de búsqueda y una cuadrícula de imágenes con los elementos con estrella fijados arriba." width={420} />
+
+## La galería de un vistazo
+
+La galería tiene tres partes:
+
+* **El encabezado** muestra el tablero seleccionado después de *Gallery /*. Haz clic en el nombre del tablero para ocultar o mostrar la lista de tableros. El botón del engranaje abre los [ajustes de la galería](/users-guide/gallery/gallery-reference/#gallery-settings).
+* **La lista de tableros** tiene un campo de búsqueda (**Search or create boards**), un botón **Filter & sort boards** y los propios tableros, agrupados bajo el nombre del proyecto abierto, **Library** y, cuando están activados, **Other projects**, **By Date** y **Archived**. Cada grupo se puede contraer; el grupo del proyecto muestra cuántos tableros tiene, incluido su Inbox; **Library**, cuántos tiene además de **Uncategorized**; y **Other projects**, cuántos proyectos enumera.
+* **El área de medios** muestra el contenido del tablero seleccionado, en dos pestañas:
+  * **Media**: imágenes y videos generados en InvokeAI.
+  * **Uploads**: imágenes, videos y audio que has subido.
+
+  Encima de la cuadrícula están el campo **Search items**, el filtro **Starred only**, el botón **Filter & sort media** y el botón de subida.
+
+Cuando la galería es estrecha, o está acoplada en una barra lateral, la lista de tableros se sitúa encima de la cuadrícula de medios. Cuando es ancha, la lista de tableros se convierte en una columna a la izquierda. Arrastra el divisor entre ambas para cambiar el tamaño de la lista.
+
+Cada tablero muestra su imagen de portada, su nombre y un recuento como **76 | 12**: 76 elementos en la pestaña Media y 12 en la pestaña Uploads. El Inbox de un proyecto está fijado en la parte superior de su grupo con un icono de bandeja de entrada. En una instalación multiusuario, los tableros que otras personas te permiten abrir aparecen en **Shared with me**, cada uno con su propietario y lo que puedes hacer, como **Ana · Can view**; los administradores también ven **Other users' boards**.
+
+## Tableros
+
+### Crear un tablero
+
+Escribe un nombre en **Search or create boards**. Si ningún tablero tiene ese nombre, aparece una fila **Create board "…" in …** tanto en el grupo del proyecto abierto como en el grupo **Library**; haz clic en la del lugar donde debe estar el tablero, o pulsa **Enter** para crearlo en el proyecto. Cada uno de esos dos grupos también tiene un botón **+**, que pide el nombre del tablero y lo crea en ese grupo; lo que ya hayas escrito en el campo de búsqueda se rellena por ti.
+
+<Image src={createBoard} alt="Al escribir Seascapes en el campo de búsqueda de tableros aparece una fila Create board &quot;Seascapes&quot;." width={420} />
+
+El tablero nuevo se selecciona de inmediato, así que también pasa a ser el destino de los resultados nuevos. La portada de un tablero se elige automáticamente: su elemento con estrella más reciente, o su elemento más reciente si no hay ninguno con estrella.
+
+### Elegir adónde van los medios nuevos
+
+**Los resultados nuevos van al tablero indicado en Saving to, en el encabezado de la galería**, que de forma predeterminada es el **Inbox** del proyecto abierto, y que la lista de tableros marca con el mismo icono que **Saving to**. Mientras **Follow the selected board** está desactivado, explorar otros tableros, **Find in Gallery**, el **Open Gallery** de un selector y los resultados mostrados desde otras aplicaciones nunca lo cambian. El destino se fija al pulsar Invoke, así que puedes cambiarlo y poner en cola más trabajo mientras los trabajos anteriores siguen en ejecución, sin redirigirlos.
+
+* Para enviar los resultados a otro sitio, abre **Saving to** y elige un tablero, o elige **Save new results here** en el menú de un tablero. Las generaciones nuevas, los guardados del Canvas, los medios pegados y los resultados de los nodos de workflow cuyo **Board** está configurado como **Auto** van todos allí. **Stop saving new results here** en el menú de ese tablero vuelve al Inbox.
+* Para que los resultados sigan al tablero que estés viendo, activa **Follow the selected board** en el menú **Saving to** o en los [ajustes de la galería](/users-guide/gallery/gallery-reference/#gallery-settings). Mientras está activado, un tablero de fecha envía los resultados al Inbox del proyecto, porque los tableros de fecha son solo una vista. Elegir un tablero en **Saving to** lo desactiva.
+* Si el destino es un tablero que otra persona comparte contigo y que solo puedes ver, los resultados van al Inbox del proyecto, que la lista de tableros marca entonces con ese icono.
+* Si archivas o eliminas el tablero al que van los resultados, estos vuelven al Inbox.
+* La primera vez que te alejas del destino mientras exploras, un aviso indica que explorar no mueve los resultados nuevos.
+
+Las subidas hechas en la galería van al tablero seleccionado; un tablero que solo puedes ver no admite subidas.
+
+### Buscar, filtrar y ordenar tableros
+
+Escribir en **Search or create boards** reduce la lista a los tableros cuyo nombre contiene el texto. Al seleccionar un tablero se borra la búsqueda.
+
+El botón **Filter & sort boards**, junto al campo de búsqueda, controla qué tableros se muestran y en qué orden:
+
+<Image src={boardFilters} alt="El menú Filter & sort boards con las opciones de Board visibility (Date boards, Archived boards, Other projects' boards) y las opciones de Sort by." width={420} />
+
+* **Board visibility**
+  * **Date boards**: añade un grupo **By Date** con un tablero por cada día en el que creaste medios. Los tableros de fecha son vistas de solo lectura: no puedes subir medios a ellos, soltar medios en ellos ni cambiarles el nombre o eliminarlos.
+  * **Archived boards**: añade un grupo **Archived** con los tableros que has archivado.
+  * **Other projects' boards**: añade un grupo **Other projects** con los tableros de tus otros proyectos, agrupados por proyecto. Están ocultos de forma predeterminada para mantener la lista centrada; los tableros del proyecto abierto siempre se muestran. Haz clic en el nombre de un proyecto, o ponle el foco y pulsa **Enter** o **Space**, para contraer o expandir solo los tableros de ese proyecto. Mientras buscas tableros, todos los proyectos con un tablero coincidente se muestran expandidos, y los proyectos contraídos siguen contraídos después. Aun así, puedes arrastrar un tablero sobre el nombre de un proyecto contraído para moverlo allí.
+* **Sort by**: **Created** (el valor predeterminado) o **Name**, en orden descendente o ascendente. El **Inbox** de cada proyecto y el **Uncategorized** de la Library siempre se quedan en la parte superior de su grupo.
+
+Estas opciones, y qué proyectos de **Other projects** están contraídos, se guardan con el proyecto, así que cada proyecto puede mostrar los tableros de forma distinta.
+
+### Cambiar el nombre, archivar, descargar y eliminar tableros
+
+Haz clic derecho en un tablero, o pasa el cursor sobre él y haz clic en su botón **⋯**, para cambiarle el nombre, moverlo, archivarlo, descargarlo o eliminarlo. [Gestionar tableros](/users-guide/gallery/gallery-reference/#managing-boards), en la referencia de la galería, describe cada acción, incluido lo que eliminar un tablero hace con sus medios.
+
+## Encontrar medios en un tablero
+
+La búsqueda, el filtro de estrellas y el orden se aplican al tablero seleccionado y a la pestaña actual (Media o Uploads). Una búsqueda también puede abarcar todos los tableros; consulta [Buscar en todos los tableros](#searching-all-boards).
+
+### Buscar por metadatos
+
+Escribe en **Search items** para encontrar medios cuyos metadatos de generación contengan el texto, como una palabra del prompt, el nombre de un modelo o una semilla. La búsqueda no distingue mayúsculas de minúsculas y coincide con el texto exactamente como se escribió, espacios incluidos. Los medios sin metadatos, como la mayoría de las subidas, solo se pueden encontrar por fecha.
+
+Para limitar los resultados por fecha, añade un token de fecha. El botón **?** del campo de búsqueda muestra la sintaxis:
+
+<Image src={searchHelp} alt="La ayuda de sintaxis de búsqueda, con los tokens from:, to: y date: y ejemplos." width={420} />
+
+* `from:`: en un día o después, p. ej. `from:2026-07-14`
+* `to:`: en un día o antes, p. ej. `to:yesterday`
+* `date:`: un solo día, p. ej. `date:today`
+
+Los días se pueden escribir como `YYYY-MM-DD`, `today`, `yesterday` o en relación con hoy: `7d`, `2w` y `1m` significan hace 7 días, 2 semanas y 1 mes. Por ejemplo, `lighthouse from:2w` encuentra los medios de las dos últimas semanas cuyos metadatos mencionan un faro. Un token que no se puede interpretar se muestra en rojo.
+
+### Buscar por contenido
+
+Cuando la indexación de imágenes está activada, la galería también puede buscar por lo que *muestran* los medios, dijera lo que dijera el prompt: encuentra "sunset on the beach" incluso en imágenes que nunca se generaron con esas palabras. Esta **búsqueda semántica** usa el mismo índice que el [Image Map](/users-guide/image-map/introduction/). Para empezar a indexar, instala el modelo `DFN2B-CLIP-ViT-L-14-39B` desde los modelos iniciales; no hace falta reiniciar. Consulta [Activar el Image Map](/users-guide/image-map/introduction/#activating-the-image-map). Cuando la indexación está desactivada, el botón de búsqueda semántica no se muestra.
+
+<Image src={semanticSearch} alt="Una búsqueda semántica de &quot;a wizard holding a torch&quot;, con las imágenes más parecidas primero." width={420} />
+
+* **Buscar por texto.** Haz clic en el botón de destellos del extremo derecho del campo de búsqueda (**Search semantically**). El campo cambia a **Describe what to find…**; describe lo que buscas. El texto que ya hubiera en el campo se usa de inmediato.
+* **Buscar por imagen.** Arrastra una imagen al campo de búsqueda: una miniatura de la galería, una imagen de la vista Preview, un archivo de imagen de tu equipo o una imagen de otra pestaña del navegador. La galería muestra entonces los medios más parecidos a ella, con la etiqueta **Similar to …**.
+
+Los resultados se ordenan por similitud, los más parecidos primero, hasta 500 elementos del tablero seleccionado, o de todos los tableros con [All boards](#searching-all-boards). Los videos se incluyen a menos que el filtro de tipo de medio los oculte. Las pestañas Media y Uploads, el orden, el filtro de estrellas y los tokens de fecha no se aplican a los resultados ordenados por similitud.
+
+Para salir de la búsqueda semántica, haz clic en la **✕** del campo de búsqueda, vuelve a hacer clic en el botón de destellos (**Exit semantic search**) o cambia de pestaña. Si el modelo de índice no está instalado, la galería lo indica cuando intentas buscar. Los tableros archivados no se indexan.
+
+### Buscar en todos los tableros
+
+Mientras hay una búsqueda activa, por metadatos o por contenido, aparece un interruptor **All boards** dentro del campo de búsqueda, junto a los demás botones del campo; su tooltip indica dónde busca (**Search in: This board** o **Search in: All boards**). Actívalo para buscar en todo lo que puedes ver: tus medios de **Uncategorized** y todos los tableros que puedes abrir y que no están archivados, incluidos los tableros de otros proyectos y los que otras personas comparten contigo. Todo lo demás funciona como en un solo tablero: las pestañas, los filtros de estrellas y de tipo de medio, el orden y los tokens de fecha se aplican a una búsqueda por metadatos como antes. Seleccionar un resultado te mantiene en la búsqueda: las teclas de flecha y la vista Preview recorren sus resultados.
+
+Buscar en todos los tableros no cambia ni el tablero seleccionado ni el destino de los resultados nuevos. No puedes subir medios mientras está activado, ya que la búsqueda no tiene un tablero propio. Borrar la búsqueda, o cualquier otra cosa que la borre, como **Find in Gallery**, la devuelve a **This board**.
+
+### Ordenar y filtrar
+
+El botón de estrella (**Starred only**) muestra solo los elementos con estrella. El botón **Filter & sort media**, a su lado, abre un menú con dos grupos:
+
+* **Show** elige qué tipos de medios muestra la galería: **Both** (el valor predeterminado), **Images only** o **Videos only**. El botón aparece resaltado mientras oculta un tipo.
+* **Sort by** ordena los medios por fecha de creación, **Newest** primero (el valor predeterminado) u **Oldest** primero.
+
+La elección del tipo de medio se guarda con el proyecto y también se aplica al [Image Map](/users-guide/image-map/introduction/). Si un tablero no tiene nada del tipo elegido, la galería lo indica y ofrece **Show all media**. Mostrar un elemento que el filtro oculta, por ejemplo con **Find in Gallery** desde la vista Preview, vuelve a poner el filtro en **Both**. El selector de la galería que elige medios para otras funciones siempre muestra ambos tipos.
+
+### Explorar tableros grandes
+
+La cuadrícula de medios recorre todo el listado a medida que te desplazas, incluidos los elementos más antiguos más allá de las primeras pantallas. También puedes arrastrar la barra de desplazamiento para saltar a una parte lejana de la lista; la galería carga los elementos cercanos a esa posición sin cargar antes todos los intermedios. Desplázate hacia arriba para explorar posiciones anteriores.
+
+Mientras se carga una parte de la lista, las posiciones de sus miniaturas se mantienen en su sitio. Si una página no se puede cargar, la galería marca su primera miniatura vacía con un error y **Retry**, y mantiene disponibles los elementos cargados cercanos.
+
+## Marcar favoritos con estrella
+
+Marca un elemento con estrella para tenerlo a mano. Pasa el cursor sobre una miniatura y haz clic en la estrella de su esquina, elige **Star image** (o **Star video**) en su menú, o selecciona elementos y pulsa **.** (punto). Las miniaturas con estrella conservan una estrella amarilla.
+
+Los elementos con estrella se reúnen en una sección **Starred** en la parte superior del tablero, encima del resto de los medios, que se puede contraer. Si hay más de los que caben, **Show all** activa el filtro **Starred only**. Marcar con estrella también afecta a la portada del tablero, que es su elemento con estrella más reciente.
+
+## Subir medios
+
+Haz clic en el botón de subida a la derecha de la barra de pestañas (**Upload media to …**) y elige archivos, o arrastra archivos desde tu equipo a la cuadrícula de medios. Un tablero vacío también muestra **Drop media here or click to upload**. Las subidas van al tablero seleccionado. Las imágenes subidas aparecen en su pestaña **Uploads** y los videos subidos en **Media**; si nada de lo que subiste llega a la pestaña que estás viendo, la galería cambia a la pestaña que lo recibió y selecciona la subida más reciente. No puedes subir medios a un tablero de fecha. Los archivos que sueltas en el [Canvas](/users-guide/canvas/introduction/#adding-a-gallery-image-to-a-layer) o en la vista Preview también se suben, al tablero al que van los resultados nuevos.
+
+Puedes subir:
+
+* **Imágenes**: PNG, JPEG y WebP.
+* **Videos**: se almacenan y reproducen como MP4 H.264/AAC. El video H.264 en otro contenedor, como un `.mov` de iPhone grabado como "Most Compatible", se reempaqueta casi al instante. Otros formatos, como HEVC, ProRes, VP9 y `.wmv`, se convierten, lo que tarda aproximadamente lo mismo que dura el clip en una CPU típica. El metraje HDR de 10 bits se convierte a 8 bits sin mapeo de tonos, así que se verá más plano que el original.
+* **Audio**: los archivos MP3, M4A, WAV, FLAC, OGG y similares se convierten en un video que muestra la forma de onda. Se comporta como cualquier otro video, por ejemplo como banda sonora para la generación de [audio a video](/users-guide/video-generation/introduction/).
+
+También puedes pegar una imagen o un video desde el portapapeles mientras ningún campo de texto tiene el foco. Un diálogo pregunta si quieres subirlo a la galería, añadirlo al Canvas o usarlo como imagen de referencia.
+
+## Seleccionar, mover y eliminar medios
+
+Haz clic en un elemento para seleccionarlo, y haz doble clic en él (o pulsa **Enter** mientras su miniatura tiene el foco del teclado) para abrirlo en la vista Preview, en el centro del espacio de trabajo. **Shift**+clic selecciona un rango, y **Ctrl**+clic (**Cmd**+clic en macOS) añade o quita elementos sueltos. **Ctrl+A** selecciona todo lo cargado en la página. Mantén pulsada **Alt** (**Option** en macOS) mientras haces clic en una imagen para compararla con la seleccionada.
+
+La selección pertenece a lo que muestra la galería: cambiar de tablero o de pestaña, escribir o borrar una búsqueda, o cambiar el filtro de estrellas o de tipo de medio la borra, mientras que el elemento abierto en la vista Preview se queda allí. Las acciones de teclado como **Delete** solo actúan sobre los elementos que aparecen en la vista actual.
+
+Mientras hay algo seleccionado, una barra en la parte inferior de la galería muestra cuántos elementos hay seleccionados, con botones para borrar la selección, marcar los elementos con estrella, moverlos a otro tablero, descargarlos o eliminarlos. También puedes borrar la selección con la **×** que hay tras el nombre del elemento en el título de la vista Preview. Marcar con estrella, mover y archivar informan de lo que hicieron con un botón **Undo**, que devuelve cada elemento al estado que tenía antes de esa acción, aunque lo hayas cambiado de nuevo desde entonces.
+
+<Image src={selection} alt="Tres imágenes seleccionadas con la barra de selección en la parte inferior de la galería mostrando 3 seleccionadas." width={420} />
+
+### Mover medios a otro tablero
+
+Arrastra los elementos a un tablero de la lista de tableros; si la lista está oculta, se abre mientras arrastras. También puedes usar **Move to board** en el menú de un elemento, o el botón de mover de la barra de selección; ambos ofrecen los mismos tableros, excepto los archivados y el tablero en el que ya están los elementos. Mover nunca copia: cada elemento está en un solo tablero a la vez. **Move to Uncategorized** saca los elementos de su tablero; se ofrece mientras alguno de ellos esté en uno.
+
+### Eliminar medios
+
+Pulsa **Delete** (o **Backspace**), elige **Delete image**, **Delete video** o **Delete selection** en el menú, o usa el botón de eliminar de la barra de selección. Eliminar quita permanentemente los elementos de todos los tableros y del disco, y no se puede deshacer. Antes aparece una confirmación, que cuenta las imágenes y los videos y muestra sus miniaturas. Cuando eliminas un solo elemento que puedes ver, puedes marcar **Don't ask again when deleting one item** y confirmar para que deje de preguntar en esos casos (cancelar lo deja activado); eliminar varios elementos, o un elemento que no está en pantalla, siempre pregunta. Puedes volver a activar la confirmación, o desactivarla, con **Confirm image deletion** en Settings, dentro de la galería.
+
+Antes de eliminar, InvokeAI comprueba qué sigue usando los elementos, y la confirmación muestra **Checking where this media is used…** hasta que lo sabe. Después indica cuántos de los elementos están en uso, como **3 of these 5 images are still in use**, y enumera dónde:
+
+* **This project** y tus otros proyectos, con los lugares de cada uno: capas del lienzo, resultados del lienzo en preparación, instantáneas del lienzo, imágenes de referencia, la entrada de escalado o de video, workflows del proyecto, y **Elsewhere in the project** para cualquier otra cosa del proyecto que haga referencia a ellos. Un proyecto que no se pudo abrir para comprobarlo aparece con el número de elementos que contiene.
+* Los workflows guardados en tu Library, el estado guardado del editor heredado y los proyectos conservados para su reparación.
+* Tus trabajos en cola o en ejecución que usan los elementos. Esos trabajos fallan si eliminas los medios.
+* **Other accounts' work**, en un servidor con varias cuentas: cuántos elementos usan los proyectos, workflows o trabajos de otras personas, sin decir de quién.
+
+Cuando algo usa los elementos, la confirmación siempre aparece, aunque hayas desactivado las confirmaciones; eliminar un solo elemento visible sin confirmación espera unos segundos a la comprobación y sigue preguntando cuando encuentra un uso o no puede terminar. **Delete** sigue disponible, así que puedes eliminar de todos modos, y todo lo que usaba los medios apuntará entonces a un archivo que falta. En los proyectos que InvokeAI abre para comprobar, no cuentan como usos una selección o búsqueda de imágenes de la galería, la tira de resultados recientes, la imagen de comparación, la última ejecución de un workflow ni el último grafo enviado de Generate, Upscale o Video; tampoco la cola, el registro de ejecuciones y el historial de deshacer de esta sesión. Un proyecto abierto en esta pestaña se comprueba tal como lo tienes ahora, cambios sin guardar incluidos; si se guardó desde otra pestaña u otro dispositivo después de que esta pestaña lo cargara o guardara por última vez, también se comprueba la versión guardada, y cuenta un uso en cualquiera de las dos; si la versión guardada no se puede comprobar, el proyecto conserva todos los elementos que el servidor encontró en él, con una nota que lo indica. Un proyecto que no se pudo abrir para comprobarlo (es muy grande, no se pudo leer o está más allá de los pocos que abre) aparece con todos los elementos que menciona, incluidos estos, y lo mismo ocurre con el trabajo de otras cuentas. Si la comprobación no puede llegar al servidor, la confirmación lo indica: solo se comprobaron los proyectos abiertos en esta pestaña. Cuando la comprobación falla, **Retry** la vuelve a ejecutar. Con las confirmaciones desactivadas, una eliminación que necesita preguntar mientras hay otra confirmación abierta no se lleva a cabo, y un aviso indica que respondas primero a la que está abierta, o que esperes a que termine una eliminación que ya está en curso.
+
+Si la eliminación se interrumpe, InvokeAI limpia los archivos sobrantes la próxima vez que se inicia.
+
+## Páginas relacionadas
+
+* [Referencia de la galería](/users-guide/gallery/gallery-reference/): los menús de tableros y de medios, los ajustes de la galería y los atajos de teclado.
+* [Image Map](/users-guide/image-map/introduction/): explora toda tu galería como un mapa de imágenes parecidas.
+* [Mantenimiento del almacenamiento de imágenes](/users-guide/gallery/image-storage-maintenance/): para administradores; reorganiza cómo se almacenan los archivos de imagen en el disco.
+* [Intermedios](/users-guide/image-generation/intermediates/): recupera el espacio que ocupan los archivos temporales que nunca llegaron a la galería.

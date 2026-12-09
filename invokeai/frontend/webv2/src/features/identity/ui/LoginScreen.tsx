@@ -1,10 +1,15 @@
 import { chakra, Checkbox, Input } from '@chakra-ui/react';
 import { loginSchema } from '@features/identity/core/schemas';
-import { isLoginAttemptSupersededError, loginWithCredentials, useAuthSession } from '@features/identity/session';
+import {
+  getAuthSession,
+  isLoginAttemptSupersededError,
+  loginWithCredentials,
+  useAuthSession,
+} from '@features/identity/session';
 import { useZodForm } from '@platform/react/useZodForm';
 import { getApiErrorMessage } from '@platform/transport/http';
 import { Button, Field } from '@platform/ui';
-import { Navigate, useSearch } from '@tanstack/react-router';
+import { Navigate, useNavigate, useSearch } from '@tanstack/react-router';
 import { useCallback, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -37,6 +42,7 @@ export const LoginScreen = () => {
   // Captured as the screen opens: a successful sign-in clears the session's record of who expired.
   const [returnFor] = useState(() => (returnTo === undefined ? null : session.expiredUserId));
   const form = useZodForm(loginSchema, { email: '', password: '', rememberMe: false });
+  const navigate = useNavigate();
 
   const submit = useCallback(
     () =>
@@ -52,8 +58,17 @@ export const LoginScreen = () => {
 
           throw new Error(getApiErrorMessage(error, t('auth.signInFailed')));
         }
+        const { user } = getAuthSession();
+        if (user?.is_admin === true) {
+          // Loaded on demand: the sign-in screen is in the initial bundle, and only an administrator gets the notice.
+          void import('./singleUserWorkNotice')
+            .then(({ announceSingleUserWork }) =>
+              announceSingleUserWork(t, user.user_id, () => void navigate({ to: '/users' }))
+            )
+            .catch(() => undefined); // Only a hint; the Users page shows the same state.
+        }
       }),
-    [form, t]
+    [form, navigate, t]
   );
 
   const handleSubmit = useCallback(

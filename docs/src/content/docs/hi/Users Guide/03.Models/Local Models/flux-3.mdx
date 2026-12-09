@@ -1,0 +1,412 @@
+---
+title: FLUX.3
+description: FLUX.3 Image Klein (step-distilled) और Klein Base से इमेज जनरेट और एडिट करें, जिसमें दस तक reference इमेज से एडिटिंग, LoRAs, Canvas regional guidance से layout boxes और GGUF, single-file तथा quantized builds शामिल हैं।
+lastUpdated: 2026-11-15
+sidebar:
+  order: 6
+---
+
+FLUX.3 Image Klein, Black Forest Labs का 5.6B diffusion transformer है जो text से इमेज जनरेट करता है
+और दस तक reference इमेज को एडिट करता है या उन्हें आपस में मिलाता है। InvokeAI दोनों प्रकाशित checkpoints सपोर्ट करता है:
+
+- **FLUX.3 Klein**: step-distilled, रोज़मर्रा के उपयोग के लिए। **CFG बंद** (CFG Scale `1.0`) के साथ **16 steps** पर चलता है।
+  यह हमेशा CFG के बिना sample करता है, इसलिए जब तक CFG Scale 1 से ऊपर है, Invoke उपलब्ध नहीं रहता।
+- **FLUX.3 Klein Base**: undistilled checkpoint। **CFG 3.5** और एक negative
+  prompt के साथ **50 steps** पर चलता है। यह मुख्य रूप से fine-tuning और LoRA training के लिए है, लेकिन सामान्य रूप से जनरेट भी करता है।
+
+Variant इंस्टॉल के समय पहचाना जाता है। एक नया FLUX.3 model अपने variant के डिफ़ॉल्ट्स (steps, CFG,
+1024×1024) के साथ शुरू होता है; जब आप एक variant से दूसरे पर बदलते हैं, तो नए डिफ़ॉल्ट्स लेने के लिए
+Generate पैनल header के ↺ मेनू में **Apply model defaults** का उपयोग करें।
+
+## लाइसेंस
+
+दोनों checkpoints, **FLUX Kommunity License v1.0** के तहत रिलीज़ किए गए हैं: गैर-व्यावसायिक उपयोग, या US$5M से कम सालाना राजस्व वाली
+कंपनियों के लिए व्यावसायिक उपयोग। Black Forest Labs की repositories gated हैं:
+model के HuggingFace पेज पर license स्वीकार करें और Model Manager में **API Keys** के नीचे अपना HuggingFace token जोड़ें। GGUF
+कॉपियाँ gated नहीं हैं, लेकिन वही license लागू होता है।
+
+यह एक सारांश है, कानूनी सलाह नहीं। किसी model का व्यावसायिक उपयोग करने से पहले model के HuggingFace पेज पर पूरा
+license पढ़ें।
+
+## हार्डवेयर
+
+| Transformer build           | Transformer का आकार | नोट्स                                   |
+| --------------------------- | ---------------- | --------------------------------------- |
+| bf16 (Diffusers या single file) | ≈ 10.3 GiB   | reference quality                       |
+| int8 (starter model)        | ≈ 5.4 GiB        | हर GPU पर int8 ही रहता है                 |
+| fp8r (Black Forest Labs)    | ≈ 5.8 GiB        | FP8 Storage (इंस्टॉल के समय चालू होता है) या `fp8_compute` के साथ; वरना ≈ 10.3 GiB |
+| nvfp4 (starter model, या Black Forest Labs) | ≈ 4.9 GiB | 4-bit weights, हर step पर decode होते हैं |
+| GGUF Q8_0 (starter model)   | ≈ 5.6 GiB        | bf16 के करीब                           |
+| GGUF Q4_K_M (starter model) | ≈ 3.1 GiB        | सबसे कम VRAM; बारीक detail, bf16 से अलग होती है |
+
+Qwen3-VL 4B encoder (bf16 के रूप में ≈ 8.5 GB, fp8 के रूप में लगभग आधा) और FLUX.2 VAE इसके अलावा हैं। Encoder,
+transformer से पहले चलता है, इसलिए दोनों को एक ही समय में GPU पर फ़िट होने की ज़रूरत नहीं है।
+
+Reference इमेज हर step के काम को बढ़ाती हैं। RTX 4090 पर, models पहले से लोड होने पर मापने पर, Klein bf16 अपने डिफ़ॉल्ट्स पर
+एक पूरी 1024² इमेज (text encoder, denoise और decode) बिना reference के 6.5 s में, एक 1 MP reference के साथ 13.5 s में
+और तीन के साथ 31.7 s में बनाता है। 50 steps और CFG 3.5 पर Klein Base 36.7 s लेता है।
+
+### Build के अनुसार गति और quality
+
+उसी RTX 4090 (24 GB) पर Klein को उसके डिफ़ॉल्ट्स (16 steps, CFG 1.0) और 1024² पर, तीन prompts और
+हर एक के लिए तीन seeds के साथ मापा गया:
+
+| Build | प्रति इमेज denoise | int8 Compute / `fp8_compute` के साथ | VRAM peak | bf16 के मुकाबले PSNR |
+| --- | --- | --- | --- | --- |
+| bf16 | 6.22 s | 6.20 s | 19.5 GiB | reference |
+| int8 | 7.01 s | 4.07 s | 14.4 GiB | 33.2 dB; int8 Compute के साथ 34.5 dB |
+| GGUF Q8_0 | 6.78 s | असर नहीं | 14.5 GiB | 34.4 dB |
+| fp8r (FP8 Storage चालू, जैसा इंस्टॉल होता है) | 6.61 s | 5.35 s | 15.0 GiB | 26.8 dB; `fp8_compute` के साथ 25.4 dB |
+| nvfp4 (Comfy-Org या Black Forest Labs: एक जैसी इमेज) | 6.82–6.84 s | असर नहीं | 14.1–14.3 GiB | 22.8 dB |
+
+VRAM peak वह है जो `nvidia-smi` बताता है, text encoder और desktop सहित। PSNR नौ
+इमेज का औसत है। `fp8_compute` चालू होने पर, यहाँ इस्तेमाल किया गया text encoder (एक scaled-fp8 checkpoint) भी fp8 में गणना करता है, इसलिए switches चालू होने वाले
+PSNR मानों की तुलना उसी encoder से बनी bf16 इमेज से की गई है।
+
+- **bf16 के सबसे करीब** int8 और GGUF Q8_0 हैं, फिर fp8r, फिर nvfp4। Sign वाले prompt के लिए, हर build ने अपना
+  text तीनों seeds में सही लिखा, compute switches के साथ और उनके बिना भी। Switches के बिना, हर quantized build
+  अपना सबसे कम प्रति-इमेज PSNR, sign prompt के उसी seed पर पाता है, जिसके अक्षरों के रंग सभी में खिसक जाते हैं, Q8_0
+  सहित।
+- **गति:** compute switch के बिना, हर quantized layer हर forward पर dequantize होता है, इसलिए इस card पर
+  quantized builds, bf16 से 13 % तक ज़्यादा समय लेते हैं। [int8 Compute](/configuration/optimization/int8-compute/)
+  int8 build को सबसे तेज़ बनाता है, bf16 से 1.52× तेज़, और
+  [`fp8_compute`](/configuration/optimization/fp8-compute/), fp8r को bf16 से 1.16× तेज़ बनाता है। इनमें से कोई भी
+  nvfp4 या GGUF पर असर नहीं डालता।
+- **Memory:** quantized builds का peak, bf16 से लगभग 5 GiB कम है।
+
+## इंस्टॉल करना
+
+Model Manager में **FLUX.3** bundle, GGUF Q4_K_M transformer, Qwen3-VL 4B encoder
+और FLUX.2 VAE इंस्टॉल करता है। इनमें से कोई भी gated नहीं है।
+
+FLUX.3 को तीन components चाहिए:
+
+| Component                 | Diffusers इंस्टॉल       | GGUF / single-file इंस्टॉल |
+| ------------------------- | ----------------------- | -------------------------- |
+| Transformer               | bundled                 | `.gguf` या `.safetensors` फ़ाइल |
+| VAE (FLUX.2)              | bundled                 | अलग से इंस्टॉल किया गया       |
+| Text encoder (Qwen3-VL 4B) | bundled                | अलग से इंस्टॉल किया गया       |
+
+- **Diffusers** (`black-forest-labs/flux-3-image-klein`, `black-forest-labs/flux-3-image-klein-base`): लगभग 20 GB का
+  इंस्टॉल जो VAE और text encoder को bundle करता है। Repository id से इंस्टॉल करने पर सिर्फ़
+  Diffusers फ़ोल्डर डाउनलोड होते हैं, repository में उनके बगल में रखी single-file कॉपी नहीं।
+- **GGUF / single file**: फ़ाइल में सिर्फ़ transformer होता है। **FLUX.2 VAE** और **Qwen3-VL 4B
+  encoder** भी इंस्टॉल करें। ये वही models हैं जिन्हें FLUX.2 और Krea-2 इस्तेमाल करते हैं, इसलिए मौजूदा इंस्टॉल FLUX.3 के भी काम आता है।
+
+जब आप GGUF या single-file FLUX.3 model चुनते हैं, तो अगर VAE और Qwen3-VL encoder भरे न हों, तो उन्हें **Components** के नीचे
+चुनें। Diffusers model अपने bundled components इस्तेमाल करता है, जब तक आप उन्हें वहाँ override न करें।
+
+### क्वांटाइज़ की गई एकल फ़ाइलें
+
+दोनों checkpoints के Comfy-Org के int8 और nvfp4 builds, starter models हैं। Black Forest Labs भी हर एक का एक fp8 build
+(`fp8r`) और एक nvfp4 build प्रकाशित करता है, अपनी repositories के `variants/` फ़ोल्डर में। ये starter models नहीं हैं,
+क्योंकि Klein और Klein Base दोनों की फ़ाइलों का नाम `model.safetensors` है। Model Manager में URL से एक इंस्टॉल करें,
+फिर उसका नाम बदलें ताकि models को अलग-अलग पहचाना जा सके। URLs उन revisions पर pin किए गए हैं जिनके साथ InvokeAI की जाँच की गई थी:
+Klein फ़ाइल पूरी लोड की गई थी, और Klein Base फ़ाइल की तुलना उसके header से की गई थी।
+
+- Klein: `https://huggingface.co/black-forest-labs/flux-3-image-klein/resolve/337337621b8526e120f2275d250242f4a6bedd75/variants/fp8r/model.safetensors`
+- Klein Base: `https://huggingface.co/black-forest-labs/flux-3-image-klein-base/resolve/3f7fa5ee22ca1d5a5cc095ac7cc96e6a173b4c86/variants/fp8r/model.safetensors`
+
+हर Black Forest Labs repository की तरह, इन्हें भी आपका HuggingFace token चाहिए। nvfp4 के लिए, `variants/nvfp4/` के बजाय
+Comfy-Org starter model को प्राथमिकता दें: InvokeAI, Black Forest Labs की फ़ाइल को लोड करते समय ठीक Comfy-Org के bytes में बदलता है, जो
+हर लोड पर weights के ऊपर एक अतिरिक्त pass है।
+
+- **int8** अपने quantized layers को हर GPU पर int8 में रखता है और उन्हें हर step पर decode करता है। RTX 30-series या
+  नए GPU पर, [int8 Compute](/configuration/optimization/int8-compute/) इसके बजाय उन्हें int8 में गुणा करता है।
+- **nvfp4**, 43 में से 33 transformer blocks को 4 bits में रखता है और उन्हें हर GPU पर, हर step पर decode करता है।
+- **fp8r**, प्रति row एक scale के साथ fp8 weights स्टोर करता है। [FP8 Storage](/configuration/optimization/fp8-storage/) के साथ, जिसे
+  इसे इंस्टॉल करना चालू कर देता है, या `fp8_compute` के साथ, weights fp8 ही रहते हैं; वरना model लोड होते समय वे bf16 में
+  फैला दिए जाते हैं।
+
+- **unsloth का FP8 build** (`flux-3-image-klein-FP8.safetensors`, सिर्फ़ Klein) प्रति output row एक scale वाला fp8 है,
+  जो Diffusers के key नामों के तहत सेव है, और fp8r जैसा व्यवहार करता है: fp8 सपोर्ट वाले GPU पर यह FP8 Storage या
+  [`fp8_compute`](/configuration/optimization/fp8-compute/) के साथ fp8 ही रहता है (fp8 हार्डवेयर पर `fp8_compute` के साथ
+  matmul सीधे fp8 weights पर चलता है), और वरना model लोड होते समय bf16 में फैला दिया जाता है। unsloth का INT8 build और दूसरे
+  torchao layouts, जैसे per-tensor या block-wise fp8, इंस्टॉल के समय कारण बताने वाले संदेश के साथ अस्वीकार कर दिए जाते हैं।
+  Diffusers नामों वाली ऐसी फ़ाइल जो torchao export नहीं है, पहचानी नहीं जाती।
+
+FP8 Storage, int8 और nvfp4 builds पर लागू नहीं होता: इनके quantized layers पहले से छोटे हैं, और जो layers
+ये bf16 में रखते हैं वे bf16 ही रहते हैं। इन builds के लिए toggle फिर भी दिखता है और चालू हो सकता है; वहाँ इसका कोई
+असर नहीं होता। दूसरी quantized फ़ाइलें, जैसे AWQ या bitsandbytes exports या दूसरे टूल्स की nvfp4 फ़ाइलें,
+इंस्टॉल के समय कारण बताने वाले संदेश के साथ अस्वीकार कर दी जाती हैं।
+
+## Reference इमेज
+
+Generate टैब या Canvas पर **दस** तक reference इमेज जोड़ें और prompt में एडिट का वर्णन करें। किसी अतिरिक्त
+model की ज़रूरत नहीं है। एक अकेला reference 4 MP तक इस्तेमाल होता है; कई होने पर, हर एक 1 MP तक सीमित रहता है।
+
+FLUX.3 अपने references को prompt में `<ref_image_0>`, `<ref_image_1>` आदि नाम से बुलाता है, उदाहरण के लिए
+`The fox from <ref_image_0> sitting next to the fox from <ref_image_1>`। हर reference row अपना tag दिखाती है; tag कॉपी करने के लिए
+उस पर क्लिक करें। सिर्फ़ इमेज वाले चालू references को क्रमांक मिलता है, इसलिए किसी एक को बंद करने से उसके नीचे वालों के
+क्रमांक बदल जाते हैं। किसी reference का नाम सिर्फ़ एक label है: tag उसकी स्थिति के अनुसार चलता है।
+
+Workflow editor में, हर इमेज को एक **Kontext Conditioning - FLUX** node में लपेटें और उन्हें, या उनके एक collection को,
+**Denoise - FLUX.3** के **Reference Images** input से जोड़ें।
+
+Nvidia GPUs पर reference इमेज पूरी की पूरी encode होती हैं, जैसे reference pipelines में, जब तक card किसी
+बड़े reference के लिए बहुत छोटा न हो (4 MP reference को पूरा encode करने के लिए लगभग 8.5 GB चाहिए, इसलिए 24 GB से कम वाले cards इसे tile करते हैं)। AMD GPUs और
+Apple Silicon पर, जहाँ encoder के attention को ऐसी memory चाहिए होती जो इमेज size के वर्ग के साथ बढ़ती है, वे
+हमेशा 512 px tiles में encode होती हैं। Tiling से memory सीमित रहती है, लेकिन एडिट थोड़ा बदल जाता है।
+
+## LoRAs
+
+FLUX.3 LoRAs किसी भी दूसरे LoRA की तरह इंस्टॉल होते हैं और Generate पैनल में **Concepts** के नीचे दिखते हैं। LoRA की
+`.safetensors` फ़ाइल इंस्टॉल करें, उदाहरण के लिए उसका डाउनलोड URL, Model Manager में पेस्ट करके, या एक Diffusers LoRA फ़ोल्डर
+(`pytorch_lora_weights.safetensors`)। कोई LoRA, transformer के layers को इन दो में से किसी भी तरीके से नाम दे सकता है:
+
+- diffusers के module नाम: `transformer.` के नीचे, जैसे diffusers और SimpleTuner के trainers किसी pipeline का LoRA सेव करते हैं;
+  बिना prefix के, जैसे diffusers, transformer का अपना adapter सेव करता है (`save_lora_adapter`) और PEFT किसी model का state
+  dict, जिसमें हर key में adapter का नाम होता है (`lora_A.default.weight`); या `base_model.model.` के नीचे, जैसे PEFT
+  एक adapter सेव करता है;
+- Black Forest Labs के native module नाम, `diffusion_model.` के नीचे, जैसे ai-toolkit उन्हें लिखता है और ComfyUI conversions
+  उन्हें स्टोर करते हैं।
+
+फ़ाइल में प्रति-layer `.alpha` उस layer का scale सेट करता है। जिस layer में यह नहीं है, वह वह scale लेता है जो PEFT उसे
+फ़ाइल के header में diffusers द्वारा सेव की गई PEFT सेटिंग्स से देता है: `lora_alpha` को rank से भाग देकर, या rsLoRA के साथ rank के वर्गमूल से।
+Pipeline का save उन्हें `transformer.r`, `transformer.lora_alpha` आदि keys देता है, और transformer का अपना
+save उन्हें prefix के बिना लिखता है। दोनों वाला header उसकी `transformer.` सेटिंग्स से पढ़ा जाता है। जिस फ़ाइल का header
+rank या alpha को प्रति layer सेट करता है (`rank_pattern`, `alpha_pattern`), वह अस्वीकार कर दी जाती है।
+
+Klein और Klein Base एक ही transformer साझा करते हैं, इसलिए किसी एक पर train किया गया LoRA दोनों पर चलता है; ज़्यादातर प्रकाशित FLUX.3 LoRAs
+Klein Base पर train किए गए हैं। Klein के step count पर कोई LoRA कितना अच्छा टिकता है, यह LoRA पर निर्भर करता है।
+
+- LoRAs सिर्फ़ transformer को बदलते हैं। जिस फ़ाइल में text-encoder layers भी हैं, वह अस्वीकार कर दी जाती है।
+- Low-rank (`lora_A`/`lora_B` या `lora_down`/`lora_up`), DoRA, LoKR और LoHA layers पहचाने जाते हैं, और transformer के linear layers पर
+  पूरे weight differences (`diff`) भी। LoKR और LoHA layers (`lokr_*` और `hada_*`
+  parameters) ऊपर दिए गए diffusers या Black Forest Labs module नामों के तहत लोड होते हैं, ऐसी फ़ाइल में जिसमें diffusers का PEFT
+  header न हो। LyCORIS के अपने flattened key नाम (`lycoris_…`, जैसे SimpleTuner का LyCORIS output उन्हें लिखता है) पहचाने नहीं
+  जाते, इसलिए ऐसी फ़ाइल FLUX.3 LoRA के रूप में इंस्टॉल नहीं होती। diffusers के header (`peft_type` LOKR या LOHA) के साथ सेव किया गया
+  PEFT LoKr या LoHa adapter इंस्टॉल के समय अस्वीकार कर दिया जाता है: PEFT उन layers को कैसे scale करता है, इसकी पुष्टि
+  InvokeAI के तरीके से नहीं की गई है।
+- Klein के flow-map embedder (`ref_time_in`) पर एक layer का Klein Base में कोई समकक्ष नहीं है और वहाँ उसे छोड़ दिया जाता है, log में एक
+  चेतावनी के साथ।
+- GGUF transformers पर, और FP8 Storage चालू होने पर, LoRA weights में merge होने के बजाय उनके साथ-साथ चलता है।
+- कोई FLUX.3 LoRA तभी इंस्टॉल होता है जब उसका सब कुछ लागू हो: वह जिस भी layer को लक्षित करता है, वह FLUX.3 transformer में मौजूद हो,
+  पूरा हो और उसका shape उस weight जैसा हो जिसे वह बदलता है। किसी और हिस्से वाला LoRA इंस्टॉल के समय अस्वीकार कर दिया जाता है, एक संदेश के साथ
+  जो बताता है कि क्या लागू नहीं होता। इसमें वे distillation extracts भी शामिल हैं जो norm scales बदलते हैं या flow-map embedder जोड़ते हैं
+  (`delta.*` tensors, `set_weight`), जैसे terminusresearch का Klein extract: distilled weights से sample करने के लिए,
+  खुद FLUX.3 Klein इंस्टॉल करें।
+- किसी LoRA को FLUX.3 LoRA के रूप में कम से कम एक ऐसे module से पहचाना जाता है जो सिर्फ़ FLUX.3 के transformer में है: इसके mode blocks,
+  modulations, embedders या इसके single blocks के feed-forward layers (`ff.linear_in`, `ff.linear_out`)। जो LoRA
+  सिर्फ़ ऐसे modules बदलता है जिन्हें दूसरे transformers भी साझा करते हैं, जैसे single blocks के attention layers (`attn.to_q` और
+  ऐसे ही), वह FLUX.3 LoRA के रूप में नहीं पहचाना जाता। उसे एक unknown model के रूप में दर्ज किया जाता है, जिसे LoRA के रूप में इस्तेमाल नहीं किया जा सकता,
+  या, `allow_unknown_models` बंद होने पर, इंस्टॉल के समय अस्वीकार कर दिया जाता है।
+- PDD few-step LoRAs में प्रति-step output heads (`proj_out.weight` या `pdd.heads`) होते हैं, जिन्हें PDD का अपना sampler हर
+  jump पर fuse करता है। InvokeAI ऐसा LoRA उनके बिना लोड करता है और log में यह बताता है। इसे Klein Base पर CFG Scale `1.0` और
+  4 से 8 steps के साथ इस्तेमाल करें; नतीजे PDD के अपने sampler के नतीजों से अलग होते हैं।
+- InvokeAI के पुराने संस्करण से इंस्टॉल किए गए LoRAs, FLUX.1 LoRAs या unknown models के रूप में दर्ज हुए थे। Model Manager में
+  ऐसे किसी को चुनें और उसे FLUX.3 LoRA के रूप में दर्ज करने के लिए **Re-identify model** का उपयोग करें।
+
+## Canvas
+
+Image-to-image, inpainting और outpainting, Canvas पर वैसे ही काम करते हैं जैसे FLUX.2 के लिए। खुद canvas को
+reference इमेज के रूप में इस्तेमाल करना एक मैन्युअल कदम है: bounding box से एक reference इमेज बनाएँ।
+
+### Regional guidance से layout boxes
+
+Canvas पर, हर चालू **Regional Guidance** layer, prompt में एक box बन जाता है। Layer का **Positive prompt**
+बताता है कि box में क्या जाता है, और box वह आयत है जो generation frame के भीतर layer पर पेंट की गई हर चीज़ को घेरता है।
+आकार मायने नहीं रखता, और एक layer पर पेंट किए गए अलग-अलग हिस्से एक ही box साझा करते हैं। बिना
+positive prompt वाला layer छोड़ दिया जाता है।
+
+Reference इमेज के बिना, हर box एक object रखता है। Reference इमेज के साथ, FLUX.3 उन्हें एडिट करता है, और हर box बताता है
+कि उसकी सामग्री output में कहाँ जाती है: boxes, `"from": "target"` वाली edit rows बन जाते हैं (नीचे देखें)।
+
+FLUX.3 में एक ही तरह का box है, इसलिए layer कोई **Region type** नहीं देता। Regional negative prompts, auto-negative और
+regional reference इमेज, FLUX.3 के साथ इस्तेमाल नहीं होतीं; layer अपने negative prompt और auto-negative controls छिपा देता है।
+जब positive prompt वाले किसी layer में generation frame के भीतर पेंट हो, तो मुख्य prompt खाली नहीं हो सकता: Invoke,
+*FLUX.3 needs a prompt to place regional guidance in its layout. Enter a prompt or disable the regional
+guidance layers.* के साथ disabled हो जाता है।
+
+Boxes, जनरेशन चलने पर नीचे बताई गई box table के रूप में जोड़े जाते हैं, इसलिए dynamic prompts और batches
+उनके आगे वाले prompt को बदलते हैं। [Prompt upsampler](#prompt-upsampler-in-generation) चालू होने पर, upsampler को
+इसके बजाय boxes मिलते हैं और वह उन्हें अपनी लिखी box table में बनाए रखता है। FLUX.3 द्वारा encode किया गया caption, इमेज के metadata में `flux3_caption` के रूप में सेव होता है; इमेज को
+recall करने पर आपका टाइप किया हुआ prompt वापस आता है।
+
+## Prompt में layout और box edits
+
+FLUX.3 एक layout को इस रूप में पढ़ता है: caption, एक space, और prompt के अंत में rows की एक JSON सूची, यानी box table।
+
+:::caution[हाथ से लिखी tables और dynamic prompts]
+Prompt में हाथ से लिखी गई table, workflow editor से और API के ज़रिए FLUX.3 तक पहुँचती है। Generate
+पैनल में और Canvas पर, `{` और `}` वाला हर prompt dynamic prompts से होकर जाता है, जो braces को
+variant syntax के रूप में पढ़ते हैं और हटा देते हैं, इसलिए वहाँ लिखी गई table, table के रूप में FLUX.3 तक नहीं पहुँचती, और regional
+guidance के boxes उसके बाद अपनी एक अलग table शुरू करते हैं। वे boxes dynamic prompts चलने के बाद जोड़े जाते हैं और उन पर
+असर नहीं पड़ता।
+:::
+
+Boxes, `[y_min, x_min, y_max, x_max]` होते हैं, पूरी इमेज पर 0 से 1000 तक की पूर्ण संख्याओं में, जिसमें (0, 0) ऊपर
+बाईं ओर है। एक object row एक object रखती है:
+
+```text
+A misty coast at dawn. [{"id": "obj_1", "bbox": [80, 100, 450, 420], "desc": "a red hot-air balloon"}, {"id": "obj_2", "bbox": [300, 600, 950, 900], "desc": "a lighthouse on a cliff"}]
+```
+
+एक edit row, `{"id", "from", "src_bbox", "tgt_bbox", "desc"}`, किसी reference इमेज से एक object लेती है
+(`"from": "ref_image_0"`) या एक नया जोड़ती है (`"from": "target"`, `"src_bbox": null` के साथ): `src_bbox` बताता है कि वह
+reference में कहाँ है, `tgt_bbox` बताता है कि वह output में कहाँ जाता है। Regional guidance सिर्फ़ object rows और target rows लिखता है।
+
+Regional guidance के बिना, InvokeAI prompt में कुछ नहीं जोड़ता। Prompt के अंत में ऐसी सूची जिसके सभी items इन जैसी rows
+न हों, जैसे `["SALE"]`, caption का हिस्सा होती है। जब ऐसे prompt में boxes जोड़े जाते हैं जो पहले से box table पर खत्म होता है,
+तो उसकी rows बनी रहती हैं, edit rows सहित, और नई rows उनके बाद आती हैं, जिनके ids सबसे ऊँचे `obj_N` के बाद से
+क्रमांकित होते हैं।
+
+## Prompt upsampler का model
+
+FLUX.3 Klein लंबे, विस्तृत captions के साथ सबसे अच्छा काम करता है। Black Forest Labs एक prompt upsampler प्रकाशित करता है जो उन्हें लिखता है:
+एक 9B vision-language model, जिसे Qwen3.5-9B से fine-tune किया गया है और Apache-2.0 के तहत रिलीज़ किया गया है। InvokeAI इसे एक
+**Text LLM** के रूप में इंस्टॉल करता है:
+
+| Starter model | Download | Source |
+| --- | --- | --- |
+| **FLUX.3 Prompt Upsampler** | ≈ 17.5 GiB (bf16) | `black-forest-labs/flux-3-image-klein-pup`, gated नहीं |
+| **FLUX.3 Prompt Upsampler (int8)** | ≈ 9.1 GiB | gated `flux-3-image-klein-comfy` repository से ComfyUI की `int8_convrot` फ़ाइल |
+
+इसका उपयोग दो जगहों पर करें। [Expand Prompt](/users-guide/image-generation/prompt-tools/#the-flux3-prompt-upsampler) में
+इसके लिए एक built-in system prompt है और यह जनरेट करने से पहले prompt box में आपके text prompt को दोबारा लिखता है; Generate
+पैनल में यह upsampler को आपकी reference इमेज नहीं भेजता।
+[जनरेशन में prompt upsampler](#prompt-upsampler-in-generation) इसे हर जनरेशन के अंदर चलाता है, reference
+इमेज और Regional Guidance boxes के साथ।
+
+int8 फ़ाइल लोड होने के बाद लगभग 10.7 GiB लेती है, जबकि bf16 model 17.5 GiB लेता है, क्योंकि इसका language model अपने
+weights को int8 में रखता है; यह जनरेट होने वाले हर token के लिए उन्हें dequantize करता है।
+[int8 Compute](/configuration/optimization/int8-compute/) चालू होने पर, NVIDIA GPU इसके बजाय language model के layers को अपने
+int8 tensor cores पर चलाता है। Vision tower के layers, 308 int8 layers में से 108, हमेशा dequantize होते हैं; वे इमेज वाले
+हर prompt पर एक बार चलते हैं। RTX 4090 (24 GB) पर Expand Prompt के ज़रिए Black Forest Labs के `t2i` और `i2i`
+system prompts के साथ मापा गया, 237–305 tokens के captions, model पहले से लोड, डिफ़ॉल्ट 3 GB working memory और
+`reserve_vram_gb: 1`:
+
+| Build | लोड होने पर, पूरा GPU पर | Tokens/s, text prompt | Tokens/s, इमेज वाला prompt | VRAM peak (nvidia-smi, desktop के साथ) |
+| --- | --- | --- | --- | --- |
+| bf16 फ़ोल्डर | 17.5 GiB | 21.3 | 18.7 | 19.7 GiB |
+| int8 फ़ाइल | 10.7 GiB | 8.9 | 8.6 | 12.8 GiB |
+| int8 फ़ाइल, int8 Compute चालू | 10.7 GiB | 14.5 | 14.4 | 12.8 GiB |
+
+शुरू होने के बाद पहला expansion model भी लोड करता है: उसी caption के लिए bf16 model के साथ इसमें 13.0 s के बजाय 21.3 s
+लगे, और int8 फ़ाइल के साथ 34 s के बजाय 45 s। int8 Compute चालू करने के बाद, इमेज वाले पहले prompt में
+लगभग 8 s ज़्यादा लगे, जबकि kernels उसके लंबे prompt के लिए
+[tune](/configuration/optimization/int8-compute/#turning-it-on) हो रहे थे; tuning disk पर
+रखी जाती है।
+
+bf16 model सिर्फ़ तभी तेज़ है जब वह पूरा GPU पर हो: जो फ़िट नहीं होता, वह हर token के लिए stream होकर आता है। उसी
+card पर 5 GB working memory और उसी 1 GB reserve के साथ, इसका सिर्फ़ 89 % फ़िट हुआ, और इसने 21.3 के बजाय 4.2 tokens/s
+जनरेट किए। Model को पूरी तरह GPU पर रखने के लिए,
+[`device_working_mem_gb`](/configuration/optimization/low-vram-mode/#settings) कम करें (4090 पर, डिफ़ॉल्ट 3 GB ने
+bf16 model के लिए जगह छोड़ी) या int8 फ़ाइल इस्तेमाल करें, जो दोनों runs में पूरी फ़िट हुई।
+
+ComfyUI का w4a8 build और fp8 scaled, nvfp4 या mxfp8 वाली single files इंस्टॉल के समय अस्वीकार कर दी जाती हैं, और
+upsampler का GGUF पहचाना नहीं जाता; [Model Format Support](/users-guide/models/model-format-support/#text-llms) बताता है कि क्या
+लोड होता है।
+
+ComfyUI की दोनों single files, Qwen3.5 9B encoder के रूप में भी काम करती हैं, इसलिए MOSS-Image का encoder picker उन्हें दिखाता है। MOSS-Image
+को stock encoder पर train किया गया था, इसलिए इसके लिए Comfy-Org की MOSS-Image encoder फ़ाइल इस्तेमाल करें। Qwen3.5 Encoder के रूप में
+इंस्टॉल की गई upsampler फ़ाइल, re-identify होने के बाद (Model Manager में **Re-identify**) Text LLM के रूप में भी काम करती है।
+
+## जनरेशन में prompt upsampler
+
+Prompt upsampler हर FLUX.3 जनरेशन के हिस्से के रूप में चल सकता है। यह आपके prompt को उस लंबे caption में दोबारा लिखता है जिस पर FLUX.3
+train किया गया है, और फिर text encoder उस caption को encode करता है। पहले
+[upsampler models](#prompt-upsampler-model) में से एक इंस्टॉल करें।
+
+**उपयोग कैसे करें:** FLUX.3 model के लिए Generate पैनल के **Render** सेक्शन में **Prompt upsampler** चालू करें। यह
+डिफ़ॉल्ट रूप से बंद है। **Prompt Upsampler** slot, FLUX.3 models के लिए हमेशा **Components** का हिस्सा होता है और सिर्फ़
+switch चालू होने पर ज़रूरी होता है: जब तक आप वहाँ इमेज पढ़ने वाला कोई Text LLM न चुनें, Invoke रुका रहता है। कोई दूसरी
+model family चुनने पर, किसी भी दूसरे component की तरह, चुनाव हट जाता है; switch की सेटिंग बनी रहती है। Slot हर इंस्टॉल किए गए ऐसे Text
+LLM को दिखाता है जो इमेज पढ़ता है, लेकिन system prompts वही हैं जिनके साथ Black Forest Labs upsampler को train किया गया था, इसलिए
+**FLUX.3 Prompt Upsampler** या **FLUX.3 Prompt Upsampler (int8)** चुनें। Switch, Generate में और Canvas पर काम करता है।
+
+सिर्फ़ positive prompt दोबारा लिखा जाता है। CFG के साथ Klein Base का negative prompt वैसे ही encode होता है जैसा आपने लिखा।
+
+### Upsampler क्या देखता है
+
+Upsampler को वह मिलता है जो जनरेशन के पास है, और mode उसी के अनुसार चलता है:
+
+- **सिर्फ़ prompt**: यह prompt को एक caption में विस्तारित करता है।
+- **Prompt और reference इमेज**: एक एडिट। यह इमेज से एडिट निर्देश लिखता है, जिन्हें यह उसी क्रम में देखता है जिसमें वे
+  जुड़ी हैं। उन्हें वैसे ही तैयार किया जाता है जैसे Black Forest Labs करता है: सफ़ेद पर, एक इमेज के लिए 1 MP, दो के लिए हर एक 724²,
+  तीन से 512² हर एक, quality 92 पर JPEG के रूप में सेव।
+- **इनमें से कोई भी layout के साथ**: Canvas पर Regional Guidance layers हैं, या prompt एक
+  [box table](#layout-and-box-edits-in-the-prompt) पर खत्म होता है।
+
+Layout के साथ, regions के ids और boxes, और prompt के अंत में आपके द्वारा टाइप की गई box table की rows के ids और boxes,
+upsampler द्वारा लौटाई गई box table में ठीक वैसे ही रखे जाते हैं। विवरण upsampler के होते हैं: किसी
+region के लिए आपका टाइप किया text उसे बताता है कि वहाँ क्या जाता है, लेकिन caption में row का विवरण वह है जो उसने लिखा। यह
+दृश्य के दूसरे तत्वों के लिए अपनी rows भी जोड़ सकता है। Reference इमेज के बिना regions, object rows होते हैं; reference इमेज के साथ वे
+ऐसी rows होते हैं जो output में नई सामग्री रखती हैं, वही नियम जो upsampler के बिना है। Regions वाला खाली prompt
+अस्वीकार कर दिया जाता है, जैसे upsampler के बिना।
+
+### Metadata और recall
+
+Encode किया गया caption, इमेज के metadata में `flux3_caption` के रूप में सेव होता है, और upsampler model
+`flux3_prompt_upsampler` के रूप में। इमेज को recall करने पर caption नहीं, बल्कि आपका टाइप किया prompt वापस आता है, switch चालू होता है और
+model इंस्टॉल होने पर चुना जाता है। Upsampler के बिना बनी किसी FLUX.3 इमेज को recall करने पर switch बंद हो जाता है और
+आपका model चुनाव बना रहता है।
+
+### दोहराव और लागत
+
+Decoding greedy है, इसलिए उसी मशीन और सेटिंग्स पर वही prompt, इमेज, regions और model वही
+caption देते हैं। दूसरा GPU, driver या torch संस्करण, या कोई दूसरा `attention_backend`, कुछ tokens के बाद caption बदल सकता है,
+और इस तरह recall की गई सेटिंग्स से मिलने वाली इमेज भी। जब सिर्फ़ seed, या upsampler के inputs के बाहर की कोई दूसरी सेटिंग,
+बदलती है, तो caption, node cache से आता है और upsampler फिर से नहीं चलता। हर नया prompt एक
+upsampler run है, हर [Dynamic Prompts](/users-guide/image-generation/prompting-guide/#dynamic-prompts) variant
+सहित।
+
+Run खत्म होने पर upsampler को VRAM से बाहर कर दिया जाता है, इसलिए text encoder और transformer उसके साथ VRAM साझा नहीं करते।
+अगर RAM cache में जगह है, तो यह RAM में रहता है। जब upsampler लिख रहा हो, तो cancel उसे दो tokens के बीच रोक देता है;
+उसका model अभी लोड हो रहा हो तब किया गया cancel, लोड पूरा होने पर असर करता है।
+
+Windows पर RTX 4090 (24 GB) पर मापा गया, Klein bf16 को single file के रूप में 1024 × 1024 और 16 steps पर, fp8
+Qwen3-VL 4B encoder, डिफ़ॉल्ट working memory, `reserve_vram_gb: 1` और GPU पर गणना करने वाले किसी दूसरे प्रोग्राम के बिना (हर
+run से पहले इसका utilization 0-6 % था)। Desktop और दूसरे खुले प्रोग्राम फिर भी कुछ VRAM रखे हुए थे। हर आँकड़ा
+एक warm-up के बाद तीन runs का median है।
+
+- **सिर्फ़ upsampler node, bf16 model पहले से RAM cache में:** text prompt के लिए 15.9 s (300
+  tokens का caption), एक reference इमेज के साथ 13.6 s (224 tokens), दो के साथ 14.0 s (228 tokens), दो
+  regions वाले layout के लिए 27.0 s (649 tokens) और एक reference इमेज और एक region वाले layout के लिए 16.2 s (287 tokens)। हर एक में
+  model को RAM से VRAM में ले जाने के लगभग 2.5 s शामिल हैं। `nvidia-smi` के अनुसार VRAM peak 19.5-20.3 GiB था, जिसमें से लगभग 1.8
+  GiB desktop के पास था।
+- **सिर्फ़ upsampler node, int8 फ़ाइल, int8 Compute के बिना:** text prompt के लिए 34.5 s, एक reference
+  इमेज के साथ 32.8 s और दो regions वाले layout के लिए 64.0 s। VRAM peak 13.5-14.3 GiB था, जिसमें से लगभग 2.4 GiB
+  desktop और दूसरे खुले प्रोग्रामों के पास था।
+- **bf16 upsampler के साथ पूरी जनरेशन** और `max_cache_ram_gb: 40`: एक text prompt ने upsampler के बिना 8.4 s और
+  उसके साथ 28.6 s लिए; एक reference इमेज के एडिट ने बिना 15.6 s और उसके साथ 33.7 s लिए। Upsampler ने
+  हर नए prompt पर लगभग 18-20 s जोड़े।
+- Cancel, request किए जाने के 0.5 s बाद असर में आया। बिना बदले inputs वाला दोहराव, model लोड किए बिना, एक सेकंड से कम में
+  node cache से आया।
+
+जिन models का आप साथ में उपयोग करते हैं, वे RAM cache में फ़िट होने चाहिए। Unset होने पर, `max_cache_ram_gb` system RAM का आधा माइनस 2 GB होता है,
+लेकिन dedicated GPU के साथ यह GPU के VRAM माइनस `device_working_mem_gb` पर सीमित होता है: डिफ़ॉल्ट working memory के साथ
+24 GB card पर लगभग 21 GB। ऐसे card पर डिफ़ॉल्ट, आगे दिए गए दोनों सेट में से किसी को नहीं रखता, और जब तक आप
+system RAM की अनुमति के अनुसार `max_cache_ram_gb` को ऊँचा सेट न करें, models हर नए prompt के लिए disk से फिर से पढ़े जाते हैं। लोड होने पर, bf16
+upsampler 17.5 GiB, bf16 transformer 10.3 GiB, fp8 text encoder 4.1 GiB और VAE 0.2 GiB है: कुल 32.1 GiB,
+या int8 upsampler (10.7 GiB) के साथ 25.3 GiB। `max_cache_ram_gb: 24` के साथ bf16 सेट फ़िट नहीं हुआ: models
+RAM cache से हटा दिए गए और हर नए prompt के लिए disk से फिर से पढ़े गए, और उसी text-prompt जनरेशन में
+28.6 s के बजाय 40.5 s लगे। जिन models का आप साथ में उपयोग करते हैं उनके लिए [`max_cache_ram_gb`](/configuration/optimization/low-vram-mode/#settings) का आकार तय करें,
+या int8 upsampler या छोटा transformer build इस्तेमाल करें।
+
+### Reference के प्रति सटीकता
+
+Node, diffusers के implementation का पालन करता है: greedy decoding और कोई presence penalty नहीं, जिसे Black Forest Labs का अपना
+reference text-to-image के लिए लागू करता है। एक text prompt, एक और दो reference इमेज, और reference इमेज के साथ और उसके बिना
+layout के लिए, caption, token-दर-token diffusers से मेल खाया, जब diffusers को InvokeAI जैसे attention kernel
+क्रम के साथ चलाया गया।
+
+## PiD से सुपर-रिज़ॉल्यूशन डिकोडिंग
+
+FLUX.3 latents, FLUX.2 latents ही हैं, इसलिए FLUX.2 PiD decoders उन्हें decode करते हैं। देखें
+[PiD Super-Resolution Decode](/users-guide/image-generation/advanced-topics/pid-decode/)।
+
+## Workflow के nodes
+
+| Node | उद्देश्य |
+| --- | --- |
+| **Main Model - FLUX.3** | Transformer, encoder और VAE लोड करता है |
+| **Apply LoRA - FLUX.3** / **Apply LoRA Collection - FLUX.3** | Transformer पर एक LoRA, या उनका एक collection, लागू करता है |
+| **Prompt Upsampler - FLUX.3** | [Prompt upsampler](#prompt-upsampler-in-generation) से वह caption लिखता है जिसे FLUX.3 encode करता है। Prompt, upsampler model, वैकल्पिक reference इमेज और वैकल्पिक regions लेता है। यह **Layout Prompt - FLUX.3** की जगह लेता है, और इसका **Reference Images** input वही collection लेता है जो denoise node का |
+| **Layout Prompt - FLUX.3** | Prompt में boxes को उसकी box table के रूप में जोड़ता है, या उस table में जिस पर वह पहले से खत्म होता है: object rows, या **Edit Targets** चालू होने पर, ऐसी rows जो किसी एडिट के output में नई सामग्री रखती हैं। हर region एक विवरण और 0 से 1000 तक का एक box `[y_min, x_min, y_max, x_max]` है। Generate और Canvas graphs, prompt को इससे होकर भेजते हैं, reference इमेज जुड़ी होने पर Edit Targets चालू करते हैं, और Canvas पर regional guidance से इसके regions भरते हैं; regions input का कोई editor widget नहीं है |
+| **Prompt - FLUX.3** | Prompt encode करता है |
+| **Denoise - FLUX.3** | Diffusion चलाता है; VAE, वैकल्पिक reference इमेज और, Klein Base के लिए, CFG और एक negative prompt लेता है |
+| **Latents to Image - FLUX2** / **Image to Latents - FLUX2** | VAE decode / encode |
+
+**Denoise - FLUX.3** का कोई scheduler input नहीं है: Klein अपने flow map पर step करता है और Klein Base, Euler से sample करता है, जैसे
+reference implementation में।

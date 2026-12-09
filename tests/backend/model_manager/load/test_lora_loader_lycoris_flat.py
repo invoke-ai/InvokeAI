@@ -14,8 +14,11 @@ import pytest
 import torch
 
 import invokeai.backend.model_manager.load.model_loaders.lora as lora_loader_module
+import invokeai.backend.patches.lora_conversions.sd3_lora_conversion_utils as sd3_conversion_module
+import invokeai.backend.patches.lora_conversions.sd_lora_conversion_utils as sd_conversion_module
+import invokeai.backend.patches.lora_conversions.sdxl_lora_conversion_utils as sdxl_conversion_module
 from invokeai.backend.model_manager.load.model_loaders.lora import LoRALoader
-from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat
+from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, ModelType
 from tests.backend.patches.lora_conversions.lora_state_dicts import (
     flux1_lycoris_flat_lokr_format,
     sd3_lokr_simpletuner_format,
@@ -38,11 +41,10 @@ def _state_dict(keys: dict) -> dict[str, torch.Tensor]:
     return {key: torch.zeros((), dtype=torch.float32).expand(_shape(value)) for key, value in keys.items()}
 
 
-def _loader(base: BaseModelType, state_dict: dict[str, torch.Tensor], monkeypatch) -> LoRALoader:
+def _loader(state_dict: dict[str, torch.Tensor], monkeypatch) -> LoRALoader:
     monkeypatch.setattr(lora_loader_module, "load_file", lambda *_args, **_kwargs: state_dict)
     loader = LoRALoader.__new__(LoRALoader)
     loader._logger = MagicMock(spec=Logger)
-    loader._model_base = base
     loader._torch_dtype = torch.float32
     return loader
 
@@ -51,6 +53,7 @@ def _config(tmp_path, base: BaseModelType) -> SimpleNamespace:
     return SimpleNamespace(
         path=tmp_path / "lycoris-flat.safetensors",
         name="lycoris-flat",
+        type=ModelType.LoRA,
         base=base,
         format=ModelFormat.LyCORIS,
     )
@@ -59,7 +62,7 @@ def _config(tmp_path, base: BaseModelType) -> SimpleNamespace:
 def test_a_flat_file_registered_under_another_base_raises(tmp_path, monkeypatch) -> None:
     """A FLUX.1 flat file registered as SDXL by an earlier version must not patch SDXL modules."""
     state_dict = _state_dict(flux1_lycoris_flat_lokr_format.state_dict_keys)
-    loader = _loader(BaseModelType.StableDiffusionXL, state_dict, monkeypatch)
+    loader = _loader(state_dict, monkeypatch)
 
     with pytest.raises(ValueError, match="keys are those of a flux LoRA"):
         loader._load_model(_config(tmp_path, BaseModelType.StableDiffusionXL))  # type: ignore[arg-type]
@@ -73,9 +76,9 @@ def test_the_sd3_flat_spelling_still_goes_through_the_sd3_converter(tmp_path, mo
         routed.append(state_dict)
         return _MockPatch()
 
-    monkeypatch.setattr(lora_loader_module, "lora_model_from_sd3_state_dict", _spy)
+    monkeypatch.setattr(sd3_conversion_module, "lora_model_from_sd3_state_dict", _spy)
     state_dict = _state_dict(sd3_lokr_simpletuner_format.state_dict_keys)
-    loader = _loader(BaseModelType.StableDiffusion3, state_dict, monkeypatch)
+    loader = _loader(state_dict, monkeypatch)
 
     loader._load_model(_config(tmp_path, BaseModelType.StableDiffusion3))  # type: ignore[arg-type]
 
@@ -94,10 +97,10 @@ def test_an_sd1_or_sd2_flat_file_falls_through_to_the_sd_dispatcher(tmp_path, mo
         routed.append(state_dict)
         return _MockPatch()
 
-    monkeypatch.setattr(lora_loader_module, "convert_sdxl_keys_to_diffusers_format", lambda state_dict: state_dict)
-    monkeypatch.setattr(lora_loader_module, "lora_model_from_sd_state_dict", _spy)
+    monkeypatch.setattr(sdxl_conversion_module, "convert_sdxl_keys_to_diffusers_format", lambda state_dict: state_dict)
+    monkeypatch.setattr(sd_conversion_module, "lora_model_from_sd_state_dict", _spy)
     state_dict = _state_dict(sd15_lycoris_flat_lokr_format.state_dict_keys)
-    loader = _loader(BaseModelType.StableDiffusion1, state_dict, monkeypatch)
+    loader = _loader(state_dict, monkeypatch)
 
     loader._load_model(_config(tmp_path, BaseModelType.StableDiffusion1))  # type: ignore[arg-type]
 
