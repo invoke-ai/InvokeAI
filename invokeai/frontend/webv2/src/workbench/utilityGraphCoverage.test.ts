@@ -1,9 +1,11 @@
 /** Cover the utility graphs Canvas and the gallery run against the backend-validated node/field/literal fixture. */
 
-import type { TransformResamplingDeps } from '@workbench/canvas-operations/transformResampling';
+import type { TransformOptions } from '@workbench/canvas-engine/api';
+import type { SamModel } from '@workbench/canvas-operations/api';
 import type { BackendGraphContract } from '@workbench/graphContracts';
 
 import { createGraphContractRecorder } from '@platform/core/graphContractRecorder.testing';
+import { createTestStubRasterBackend } from '@workbench/canvas-engine/render/raster.testStub';
 import { buildFilterDefaults, buildFilterGraph, CONTROL_FILTERS } from '@workbench/canvas-operations/filterGraphs';
 import { buildSamGraph } from '@workbench/canvas-operations/samGraph';
 import { createTransformResampler } from '@workbench/canvas-operations/transformResampling';
@@ -12,8 +14,17 @@ import { describe, expect, it } from 'vitest';
 
 type Operations = Record<string, BackendGraphContract[]>;
 
-const SAM_MODELS = ['segment-anything-2-large', 'segment-anything-huge'] as const;
-const RESAMPLE_MODES = ['bilinear', 'bicubic', 'hamming', 'lanczos'] as const;
+// Typed as exhaustive records so a new option is a type error here instead of a silently uncovered graph.
+const SAM_MODELS = Object.keys({
+  'segment-anything-2-large': true,
+  'segment-anything-huge': true,
+} satisfies Record<SamModel, true>) as SamModel[];
+const RESAMPLE_MODES = Object.keys({
+  bicubic: true,
+  bilinear: true,
+  hamming: true,
+  lanczos: true,
+} satisfies Record<TransformOptions['resampleMode'], true>) as TransformOptions['resampleMode'][];
 
 const SPANDREL_MODEL = {
   base: 'any',
@@ -82,7 +93,11 @@ const samGraphs = (): Operations => {
   };
 };
 
-/** Each filter at its defaults, then with every enum option and flipped boolean, plain and over a transparent layer. */
+/**
+ * Each filter at its defaults, then with every enum option, flipped boolean and number bound (min, max and the value a
+ * param coerces below its min to), plain and over a transparent layer. Several frontend maxima sit exactly on a backend
+ * limit, and the blur radius of 0 skips the padding nodes.
+ */
 const filterGraphs = (): Operations =>
   Object.fromEntries(
     CONTROL_FILTERS.map((definition) => {
@@ -92,6 +107,11 @@ const filterGraphs = (): Operations =>
         ...definition.params.flatMap((param) => {
           if (param.kind === 'enum') {
             return param.options.map(({ value }) => ({ ...defaults, [param.key]: value }));
+          }
+          if (param.kind === 'number') {
+            return [
+              ...new Set([param.min, param.max, ...(param.coerceMin === undefined ? [] : [param.coerceMin])]),
+            ].map((value) => ({ ...defaults, [param.key]: value }));
           }
           return param.kind === 'boolean' ? [{ ...defaults, [param.key]: !param.default }] : [];
         }),
@@ -114,23 +134,31 @@ const filterGraphs = (): Operations =>
 
 const resampleGraphs = async (): Promise<BackendGraphContract[]> => {
   const graphs: BackendGraphContract[] = [];
+  const target = { height: 32, width: 48 };
+  const backend = createTestStubRasterBackend();
+  backend.createImageBitmap = () => Promise.resolve({ ...target, close: () => undefined } as unknown as ImageBitmap);
   const resample = createTransformResampler({
-    backend: { encodeSurface: () => Promise.resolve(new Blob()) },
+    backend,
     lifetime: new AbortController().signal,
-    runGraph: ({ graph }: { graph: BackendGraphContract }) => {
+    resolveImage: () => Promise.resolve(new Blob()),
+    runGraph: ({ graph }) => {
       graphs.push(graph);
-      return Promise.reject(new Error('captured'));
+      return Promise.resolve({ ...target, imageName: 'resized.png' });
     },
     upload: () => Promise.resolve({ imageName: 'source.png' }),
-  } as unknown as TransformResamplingDeps);
+  });
 
   for (const mode of RESAMPLE_MODES) {
-    await expect(resample({} as never, { height: 32, width: 48 }, mode, new AbortController().signal)).rejects.toThrow(
-      'captured'
-    );
+    await resample(backend.createSurface(96, 64), target, mode, new AbortController().signal);
   }
 
   return graphs;
+};
+
+/** Object values the builders construct themselves (SAM points and boxes, blank-image colors), as opposed to model identifiers and fixture images. */
+const isBuilderMadeObject = (value: object): boolean => {
+  const record = value as Record<string, unknown>;
+  return !('image_name' in record) && !('key' in record && 'hash' in record);
 };
 
 describe('utility graph coverage', () => {
@@ -145,11 +173,10 @@ describe('utility graph coverage', () => {
       ] as BackendGraphContract[],
       resample: await resampleGraphs(),
     };
-    const recorder = createGraphContractRecorder();
+    const recorder = createGraphContractRecorder({ keepObject: isBuilderMadeObject });
     const byBase: Record<string, { nodeTypes: string[] }> = {};
 
     for (const [operation, graphs] of Object.entries(operations)) {
-      expect(graphs.length, `${operation} produced no graph`).toBeGreaterThan(0);
       byBase[operation] = {
         nodeTypes: [...new Set(graphs.flatMap((graph) => Object.values(graph.nodes).map((node) => node.type)))].sort(),
       };
@@ -165,7 +192,7 @@ describe('utility graph coverage', () => {
           'which checks every node type, edge field and literal input value below against the ' +
           'backend invocation registry, and every connection for whether the backend considers ' +
           'the two field types compatible. An empty literalInputs value list means the field is ' +
-          'set to something other than a scalar, so only its name is checked.',
+          'set to a model identifier or an image, so only its name is checked.',
         byBase
       )
     ).toMatchFileSnapshot('./__snapshots__/utilityGraphNodeTypes.json');

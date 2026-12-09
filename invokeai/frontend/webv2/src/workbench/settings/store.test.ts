@@ -354,13 +354,6 @@ describe('Select Object prompt model preference', () => {
   });
 });
 
-describe('normalizeWorkbenchPreferences queue scope', () => {
-  it('treats a dismissed alpha notice as a dismissed beta notice', () => {
-    expect(store.normalizeWorkbenchPreferences({ alphaNoticeAcknowledged: true }).betaNoticeAcknowledged).toBe(true);
-    expect(store.normalizeWorkbenchPreferences({}).betaNoticeAcknowledged).toBe(false);
-  });
-});
-
 describe('normalizeWorkbenchPreferences language', () => {
   it('migrates legacy ua preferences to the uk locale file', () => {
     expect(store.normalizeWorkbenchPreferences({ language: 'ua' as never }).language).toBe('uk');

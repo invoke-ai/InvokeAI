@@ -72,7 +72,6 @@ export interface StoredGeneratePreset {
 }
 
 export interface WorkbenchPreferences {
-  betaNoticeAcknowledged: boolean;
   whatsNewSeenVersion: string | null;
   themeId: WorkbenchThemeId;
   reduceMotion: boolean;

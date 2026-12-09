@@ -1,0 +1,147 @@
+---
+title: Erweiterte Prompt-Syntax
+description: Feine Kontrolle über Prompts – Attention-Gewichtung, Blending und Konjunktionen für SD 1.5, SD 2.x und SDXL sowie die erweiterte Syntax dynamischer Prompts für Mehrfachauswahl, Gewichte, Variablen und Kommentare.
+lastUpdated: 2026-10-28
+sidebar:
+  order: 3
+---
+
+Die meisten Prompts brauchen nicht mehr als einfachen Text, vielleicht mit einer [Prompt-Vorlage](/users-guide/image-generation/prompting-guide/#prompt-templates) oder ein paar Alternativen per [dynamischem Prompt](/users-guide/image-generation/prompting-guide/#dynamic-prompts). Diese Seite behandelt die Syntax für feinere Kontrolle: Teile eines Prompts stärker oder schwächer gewichten, Prompts mischen und die erweiterten Formen dynamischer Prompts.
+
+## Attention-Gewichtung
+
+Die Attention-Gewichtung lässt Teile des Prompts stärker oder schwächer zählen als den Rest. Sie verwendet die Compel-Syntax, die für **SD 1.5, SD 2.x und SDXL** gilt. Neuere Modellfamilien, darunter FLUX, Z-Image, CogView4 und Qwen Image, verwenden sie nicht, und die Symbole werden als gewöhnlicher Text an das Modell übergeben.
+
+:::note[Hinweis zur Kompatibilität]
+  Wenn ein gewichteter Prompt ignoriert zu werden scheint, prüfen Sie, welches Modell Sie verwenden. Die Syntax in diesem Abschnitt wirkt sich nur auf SD 1.5, SD 2.x und SDXL aus. Das Prompt-Feld färbt Gewichte, Gruppen und Embeddings nur ein, solange eines dieser Modelle ausgewählt ist; bei jedem anderen Modell oder ohne Modell erscheinen sie als einfacher Text.
+:::
+
+| Syntax | Wirkung |
+|---|---|
+| `trees+` / `fog-` | Ein einzelnes Wort verstärken oder abschwächen |
+| `(golden hour light)+` | Eine Phrase gewichten |
+| `(cinematic lighting)1.25` | Ein exaktes numerisches Gewicht verwenden |
+| `(portrait with (blue eyes)1.3)1.1` | Gewichte verschachteln |
+| `("portrait photo", "oil painting").blend(0.7, 0.3)` | Prompts mischen |
+| `("red silk dress", "studio portrait", "soft rim light").and()` | Satzteile getrennt kodieren |
+| `colored pencil \(medium\)` | Wörtliche Klammern verwenden |
+
+### Gewichtung mit `+` und `-`
+
+Hängen Sie `+` an, um den Einfluss zu erhöhen, oder `-`, um ihn zu verringern.
+
+```text
+freckles+
+background crowd-
+(soft rim light)++
+```
+
+- Einzelne Wörter können direkt gewichtet werden. Setzen Sie Phrasen aus mehreren Wörtern in Klammern.
+- Jedes weitere `+` oder `-` verstärkt die Wirkung in Schritten von etwa 10 %.
+- Ein oder zwei Schritte reichen meist aus. Extreme Gewichtung kann den Rest des Prompts überlagern.
+
+### Numerische Gewichte
+
+Verwenden Sie numerische Gewichte, wenn Sie statt wiederholter Plus- oder Minuszeichen präzise Kontrolle möchten.
+
+```text
+(cinematic lighting)1.25
+(background crowd)0.8
+```
+
+`1` ist neutral, Werte über `1` verstärken die Betonung, und Werte zwischen `0` und `1` verringern sie. Setzen Sie die gewichtete Phrase in Klammern.
+
+Gruppen können verschachtelt werden, und die Gewichte kombinieren sich. In `(portrait with (blue eyes)1.3)1.1` verstärkt die äußere Gruppe die gesamte Phrase, und `blue eyes` erhält noch mehr Betonung.
+
+### Gewichte mit der Tastatur anpassen
+
+Markieren Sie in einem Prompt-Feld Text und drücken Sie **Ctrl+Up** oder **Ctrl+Down**, um seine Attention zu erhöhen oder zu verringern. Ohne Auswahl wirkt das Tastenkürzel auf das Wort am Cursor. Die Auswahl der Klammern oder des Gewichts einer Gruppe wirkt auf deren Inhalt. Das Tastenkürzel funktioniert, solange ein SD-1.5-, SD-2.x- oder SDXL-Modell ausgewählt ist; bei jedem anderen Modell behalten die Tasten ihr übliches Textbearbeitungsverhalten.
+
+- Eine Auswahl innerhalb einer Gruppe ändert nur die ausgewählten Wörter. Eine Auswahl über eine Gruppengrenze hinweg ändert die ausgewählten Wörter auf beiden Seiten.
+- Symbolische Gewichte bewegen sich um einen `+`- oder `-`-Schritt. Numerische Gewichte ändern sich um `0.1` der effektiven Attention, einschließlich geerbter Gruppengewichte.
+- Die Einstellung für numerische Attention steuert neue Gewichte; bestehende Gruppengewichte behalten ihren Stil.
+- Angrenzende Inhalte mit gleichen Gewichten werden zusammengeführt, und der angepasste Inhalt bleibt für den nächsten Tastendruck ausgewählt.
+- Innerhalb von Prompt-Funktionen passt das Tastenkürzel Prompt-Argumente an und behält Funktionsparameter bei. Verwenden Sie **Ctrl+Z**, um eine Gewichtsänderung rückgängig zu machen.
+
+### Mischen mit `.blend()`
+
+Verwenden Sie `.blend()`, um die Bedeutung von zwei oder mehr Prompts zu mischen.
+
+```text
+("portrait photo, 85mm lens", "oil painting, visible brushstrokes").blend(0.7, 0.3)
+```
+
+Geben Sie für jeden Prompt ein Gewicht an. Wenn die Gewichte in der Summe nahe bei `1` liegen, ist das Ergebnis leichter nachzuvollziehen, und es ist am sichersten, jeden Prompt in Anführungszeichen zu setzen, besonders wenn er Kommas enthält.
+
+### Satzteile mit `.and()` kombinieren
+
+Verwenden Sie `.and()`, wenn getrennte Prompt-Satzteile einzeln kodiert werden sollen statt als ein langer, kommagetrennter Satz.
+
+```text
+("red silk dress", "studio portrait", "soft rim light").and()
+```
+
+Das kann sich anders verhalten als `red silk dress, studio portrait, soft rim light`. Wenn ein normaler Prompt Ideen immer wieder vermischt, lohnt sich ein Test mit `.and()`.
+
+### Wörtliche Klammern
+
+Nicht maskierte Klammern werden als Gewichtungssyntax behandelt. Um echte Klammern in den Text aufzunehmen, maskieren Sie sie mit Backslashes:
+
+```text
+colored pencil \(medium\)
+A bear \(with razor-sharp teeth\) in a forest
+```
+
+## Erweiterte Syntax dynamischer Prompts
+
+Diese Ergänzungen der Syntax für [dynamische Prompts](/users-guide/image-generation/prompting-guide/#dynamic-prompts) geben Ihnen feinere Kontrolle darüber, wie Variationen gebildet werden.
+
+### Mehr als eine Option wählen
+
+Setzen Sie eine Zahl und `$$` an den Anfang einer Gruppe, um mehrere verschiedene Optionen daraus auszuwählen. Sie werden mit einem Komma verbunden:
+
+```text
+portrait, {2$$rim light|fog|rain}
+```
+
+ergibt Prompts wie `portrait, rim light,fog` und `portrait, fog,rain`. Um sie anders zu verbinden, setzen Sie das Trennzeichen zwischen zwei `$$`:
+
+```text
+portrait, {2$$ and $$rim light|fog|rain}
+```
+
+ergibt Prompts wie `portrait, rim light and fog`. Ein Bereich wählt eine wechselnde Anzahl von Optionen: `{1-3$$rim light|fog|rain}` wählt eine, zwei oder drei.
+
+### Optionen gewichten
+
+Im Modus **Random sample** können Sie manche Optionen wahrscheinlicher machen als andere, indem Sie ein Gewicht und `::` davorsetzen:
+
+```text
+a {0.7::red|0.2::green|0.1::blue} balloon
+```
+
+macht rote Ballons am häufigsten. Im Modus All combinations, in dem jede Option einmal vorkommt, werden Gewichte ignoriert.
+
+### Variablen
+
+Eine Variable gibt einer Gruppe einen Namen, sodass Sie sie einmal definieren und an mehreren Stellen verwenden können. `${name={...}}` definiert sie und `${name}` verwendet sie:
+
+```text
+${color={red|blue}} a ${color} hat with a ${color} scarf
+```
+
+Jede Verwendung variiert für sich, wie eine vollständig ausgeschriebene Gruppe, daher ergibt dies alle vier Kombinationen von `a red hat with a red scarf` bis `a blue hat with a blue scarf`. Variablen sind am nützlichsten für lange Listen, die Sie sonst wiederholen würden; für Listen, die Sie in vielen Prompts verwenden, ist eine [Wildcard](/users-guide/image-generation/prompting-guide/#wildcards) praktischer.
+
+### Kommentare
+
+Dynamische Prompts erkennen drei Kommentarzeichen und lassen den Kommentar aus dem Prompt weg:
+
+| Zeichen | Lässt weg |
+|---|---|
+| `#` | Den Rest seiner Zeile |
+| `//` | Den Rest seiner Zeile |
+| `/* … */` | Alles zwischen den Zeichen |
+
+Es gibt keine Möglichkeit, diese Zeichen zu maskieren. `#` macht jeden Prompt zu einem dynamischen Prompt, daher generiert `wall painted #ff0000` den Prompt `wall painted`; `//` und `/* */` wirken nur in einem Prompt, der aus anderen Gründen dynamisch ist, etwa weil er `{red|blue}` enthält. Wenn ein Zeichen Text verwerfen wird, erscheint unter dem Prompt eine Warnung mit einer Schaltfläche **Turn off dynamic prompts**.
+
+Um diese Zeichen als gewöhnlichen Text zu behalten, schalten Sie dynamische Prompts aus: Deaktivieren Sie **Use dynamic prompts** oben im Popover **Dynamic**. Der Prompt wird dann genau so verwendet, wie er eingegeben wurde, mit geschweiften Klammern, `__wildcards__` und Kommentarzeichen. Die Einstellung gehört zum Projekt, und **Dynamic** zeigt **Off** an, solange sie ausgeschaltet ist.

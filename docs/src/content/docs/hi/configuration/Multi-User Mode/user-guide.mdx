@@ -1,0 +1,117 @@
+---
+title: Multi-User गाइड
+description: किसी साझा InvokeAI server में sign in करें, boards और workflows साझा करें, और दूसरे users के साथ काम करें।
+lastUpdated: 2026-11-20
+sidebar:
+  order: 3
+---
+
+import { LinkCard, Badge } from '@astrojs/starlight/components';
+
+Multi-user मोड में, कई लोग एक ही InvokeAI server साझा करते हैं। हर व्यक्ति अपने अकाउंट से sign in करता है और उसके अपने projects, boards, workflows और सेटिंग्स होते हैं। यह गाइड ऐसे server का उपयोग करने वाले हर व्यक्ति के लिए है।
+
+<LinkCard title="Server सेट कर रहे हैं?" href="/configuration/multi-user-mode/admin-guide/" description="Administrator गाइड में पहला administrator बनाना, और users को जोड़ना, एडिट करना या हटाना शामिल है।" />
+
+## Sign in करना
+
+आपका administrator आपको एक ईमेल पता और पासवर्ड देता है। अपने browser में server का पता खोलें और उन्हें **Welcome to Invoke** पर डालें। सिर्फ़ उस कंप्यूटर पर **Keep me signed in for a week** चुनें जिसे केवल आप इस्तेमाल करते हैं।
+
+आप अपने आखिरी बदलाव के बाद 24 घंटे तक sign in रहते हैं, या **Keep me signed in for a week** के साथ एक हफ़्ते तक। आपका हर बदलाव इसे फिर से बढ़ा देता है, और किसी निष्क्रिय session के खत्म होने से पाँच मिनट पहले, Invoke समय के साथ **Your session ends soon** दिखाता है। उसी अकाउंट से फिर sign in करने पर आप उसी पेज पर लौटते हैं जिस पर आप थे, अपने खुले projects के साथ; किसी और के रूप में sign in करने पर शुरुआत Home से होती है। आप एक साथ कई browsers और डिवाइस से sign in कर सकते हैं।
+
+### आपका अकाउंट
+
+अकाउंट मेनू खोलें: Launchpad के sidebar में सबसे नीचे आपका नाम (sidebar संकरा होने पर सिर्फ़ आपके initials)। किसी project के अंदर से, पहले Launchpad पर जाएँ: app मेनू (ऊपर बाईं ओर Invoke logo) खोलें और **Launchpad** चुनें। मेनू में ये हैं:
+
+- **Account settings**: अपना display name बदलें, जो दूसरे users को आपके ईमेल के बजाय दिखता है, और अपना पासवर्ड बदलें। पासवर्ड बदलने के लिए आपका मौजूदा पासवर्ड चाहिए, और इससे आपके दूसरे browsers और डिवाइस sign out हो जाते हैं। आपका ईमेल बदला नहीं जा सकता।
+- **Manage users**: सिर्फ़ administrators को दिखता है, जिन्हें अपने नाम के नीचे एक **Admin** badge भी दिखता है।
+- **Sign out**।
+
+आपकी preferences, जैसे theme और hotkeys, आपके अकाउंट में सेव होती हैं और दूसरे browsers में भी आपके साथ रहती हैं।
+
+## आप क्या कर सकते हैं
+
+| | User | Administrator |
+| --- | --- | --- |
+| Projects, boards और workflows बनाना; हर इंस्टॉल किए गए model से जनरेट करना | ✓ | ✓ |
+| दूसरों द्वारा आपके साथ साझा किए गए boards खोलना | ✓ | ✓ |
+| अपने queue items को पूरा देखना और उन्हें रद्द करना | ✓ | ✓ |
+| दूसरे users के queue items देखना | सिर्फ़ स्थिति, GPU और समय | पूरा |
+| दूसरे users के jobs रद्द करना, queue को रोकना | — | ✓ |
+| हर user के boards और Library workflows खोलना | — | ✓ |
+| Models और custom nodes इंस्टॉल और एडिट करना (Launchpad **Models** और **Nodes**) | — | ✓ |
+| Users और server सेटिंग्स मैनेज करना | — | ✓ |
+
+Administrator बनने के लिए, किसी administrator से आपको यह भूमिका देने को कहें।
+
+## Multi-User मोड में अपनी सामग्री के साथ काम करना
+
+### इमेज Boards
+
+आपके boards आपके हैं, चाहे Library में हों या किसी project में। दूसरे users किसी board को तभी खोल सकते हैं जब आप उन्हें एक्सेस दें, और वे क्या कर सकते हैं यह उनकी भूमिका पर निर्भर करता है:
+
+| भूमिका | इस रूप में दिखती है | क्या कर सकते हैं |
+| --- | --- | --- |
+| **Viewer** | Can view | Board ब्राउज़ करना, उसकी इमेज और वीडियो खोलना और डाउनलोड करना, उन्हें अपने boards में कॉपी करना, और उन्हें अपनी जनरेशनों में इस्तेमाल करना। |
+| **Contributor** | Can add | वह सब जो viewer कर सकता है, और अपनी इमेज और वीडियो जोड़ना। वे सिर्फ़ वही हटा, star या डिलीट कर सकते हैं जो उन्होंने जोड़ा है। |
+| **Editor** | Can edit | वह सब जो contributor कर सकता है, और किसी के भी आइटम हटाना या star करना, board का नाम बदलना, उसका cover सेट करना और उसे archive करना। इंटरफ़ेस में अभी कुछ भी यह भूमिका नहीं देता। |
+| **Owner** | | सब कुछ, जिसमें यह बदलना कि किसके पास एक्सेस है, board को Library और किसी project के बीच ले जाना, और उसे डिलीट करना शामिल है। |
+
+किसी board का **general access** यह तय करता है कि हर दूसरे user को कौन-सी भूमिका मिलती है। इसे board के मेनू से बदलें (board पर **⋮**, या उस पर राइट-क्लिक करें): **Access**, फिर इनमें से एक:
+
+- <Badge text="Restricted" variant="note" /> डिफ़ॉल्ट। सिर्फ़ आप और administrators board खोल सकते हैं।
+- <Badge text="Everyone can view" variant="tip" /> हर sign in किया हुआ user viewer होता है।
+- <Badge text="Everyone can contribute" variant="caution" /> हर sign in किया हुआ user contributor होता है।
+
+बदलाव तुरंत लागू होता है। आप अभी एक-एक व्यक्ति को अलग से भूमिका नहीं दे सकते। अगर v6 से अपग्रेड किए गए किसी डेटाबेस में प्रति-व्यक्ति board shares थे, तो उनमें से हर व्यक्ति viewer बन गया और उसे board **Shared with me** के नीचे दिखता है, भले ही उसका general access **Restricted** हो। ये प्रति-व्यक्ति भूमिकाएँ अभी इंटरफ़ेस में न तो सूचीबद्ध की जा सकती हैं और न हटाई जा सकती हैं।
+
+दूसरों द्वारा आपके लिए खोले गए boards, Gallery में **Shared with me** के नीचे दिखते हैं, उनके owner और आपकी भूमिका के साथ, उदाहरण के लिए **Ana · Can view**। Board सूची में खोजने पर वे owner के नाम से भी मिल जाते हैं।
+
+<details>
+<summary>खास स्थितियाँ</summary>
+
+- **सिर्फ़ देखने वाले boards।** आप ऐसे board में मीडिया नहीं जोड़ सकते जिसे आप सिर्फ़ देख सकते हैं: मीडिया ले जाते समय यह विकल्प के रूप में नहीं आता, उस पर मीडिया छोड़ने से कुछ नहीं होता, और उसमें अपलोड अस्वीकार कर दिए जाते हैं। उसका मेनू बताता है कि एक्सेस के लिए किससे पूछना है। अगर नए नतीजे उसमें जाने वाले हों (वह **Saving to** के नीचे नामित board हो, या **Follow the selected board** चालू रहते हुए चुना गया board हो), तो वे इसके बजाय आपके project के **Inbox** में जाते हैं, **Auto** के निशान के साथ।
+- **काम करते समय एक्सेस में बदलाव।** Board सूची अपने अगले रीफ़्रेश पर अपडेट होती है: जिस board को आप अब नहीं खोल सकते वह उससे हट जाता है, और नए नतीजे उसमें जाना बंद हो जाते हैं। तब तक, उसके मेनू से किए गए आपके बदलाव, moves और अपलोड एक सूचना के साथ अस्वीकार कर दिए जाते हैं। जिस board का एक्सेस आप खो देते हैं और बाद में फिर पा लेते हैं, वह वैसा ही वापस आता है जैसा था।
+- **डिलीट करना।** किसी इमेज या वीडियो को सिर्फ़ वही व्यक्ति जिसने उसे जोड़ा था, या कोई administrator, स्थायी रूप से डिलीट कर सकता है। जब कोई owner या editor किसी और के आइटम को board से हटाता है, तो वह उस व्यक्ति के **Uncategorized** board में लौट जाता है। किसी board को उसके मीडिया के साथ डिलीट करने पर सिर्फ़ आपका अपना मीडिया डिलीट होता है, administrator के लिए भी; दूसरे लोगों के आइटम उनके Uncategorized boards में लौट जाते हैं। सिर्फ़ तब, जब कोई administrator किसी दूसरे user का board डिलीट करता है, उस पर मौजूद सब कुछ डिलीट होता है।
+- **Projects।** किसी project का **Inbox** restricted ही रहता है, और उसका एक्सेस project के अनुसार चलता है। किसी project के दूसरे boards का कोई भी general access हो सकता है, और Library और project के बीच ले जाने पर वह बना रहता है।
+- **Administrators** हर user के boards खोल और मैनेज कर सकते हैं, और किसी भी board का general access बदल सकते हैं। जो boards उनके साथ साझा नहीं हैं, वे उन्हें **Shared with me** के बाद **Other users' boards** के नीचे मिलते हैं।
+
+</details>
+
+### Workflows
+
+Library workflows की एक visibility होती है:
+
+| Visibility | इसे कौन देख सकता है | इसे कौन बदल सकता है |
+| --- | --- | --- |
+| **Private** (नए workflows के लिए डिफ़ॉल्ट) | आप और administrators | आप |
+| **Public** | इस server का हर sign in किया हुआ user, **Shared with me** के नीचे। यह इंटरनेट पर प्रकाशित नहीं होता | आप; दूसरे इसे खोल, duplicate या डाउनलोड कर सकते हैं |
+| Single-user मोड में, या workflows के owners होने से पहले सेव किया गया | हर sign in किया हुआ user, **Shared with me** के नीचे | किसी को भी rename, delete या visibility controls नहीं दिए जाते; कोई भी इसे खोल, duplicate या डाउनलोड कर सकता है |
+
+- Visibility बदलने के लिए, **My library** के नीचे workflow चुनें और उसके detail पैनल में **Visibility** का उपयोग करें।
+- **Save to library…** में नई Library कॉपी के लिए एक **Public workflow** विकल्प है। यह project के अपने workflow को public नहीं बनाता।
+- Visibility बदलने से project के बिना सेव हुए एडिट प्रकाशित नहीं होते। **Update library template** उन्हें Library कॉपी में लिखता है और उसकी visibility बनाए रखता है। Template को सिर्फ़ उसका owner या कोई administrator अपडेट कर सकता है; कोई और अपना खुद का बनाने के लिए **Save as new** का उपयोग कर सकता है।
+- जिन public workflows को दूसरे workflows से कॉल किया जा सकता है, वे **Call Saved Workflow** node के picker में भी दिखते हैं।
+
+### जनरेशन की कतार
+
+सभी के jobs एक ही queue साझा करते हैं। डिफ़ॉल्ट रूप से, users बारी-बारी से चलते हैं: किसी को दूसरा job मिलने से पहले हर user को एक job मिलता है, ताकि किसी और का बड़ा batch आपके काम को न रोके। आपका administrator इसे बदल सकता है; देखें [साझा queue](/configuration/multi-user-mode/admin-guide/#the-shared-queue)।
+
+आप अपने jobs पूरे देखते हैं और उन्हें रद्द कर सकते हैं। दूसरे users के jobs सिर्फ़ उनकी स्थिति, GPU और समय दिखाते हैं: कोई prompts, इमेज, या यह नहीं कि उन्हें किसने queue किया।
+
+### Single-User और Multi-User मोड के बीच बदलना
+
+पहले administrator को single-user mode में बनाया गया काम मिलता है; वापस बदलने से पहले, कोई administrator उसे `invoke-usermod --email <their email> --return-to-single-user` से लौटाता है। इसके अलावा, मोड बदलने से यह नहीं बदलता कि किस चीज़ का owner कौन है, लेकिन यह बदल जाता है कि उसे कौन देख सकता है। Administrator गाइड बताती है कि [मौजूदा डेटा का क्या होता है](/configuration/multi-user-mode/admin-guide/#what-happens-to-existing-data)।
+
+## समस्या निवारण
+
+| लक्षण | समाधान |
+| --- | --- |
+| "Incorrect email or password" | ईमेल पता और Caps Lock जाँचें। अगर आप अपना पासवर्ड भूल गए हैं, तो किसी administrator से उसे रीसेट करने को कहें; sign-in स्क्रीन फ़ॉर्म के नीचे यही बताती है। |
+| "User account is disabled" | किसी administrator ने आपका अकाउंट निष्क्रिय कर दिया है। किसी administrator से उसे फिर से सक्रिय करने को कहें। |
+| "Your session expired. Sign in again to pick up where you left off." | आप 24 घंटे तक निष्क्रिय रहे (**Keep me signed in for a week** के साथ एक हफ़्ता), आपका पासवर्ड बदला गया, या आपका अकाउंट निष्क्रिय या डिलीट कर दिया गया। फिर से sign in करें; निष्क्रिय अकाउंट "User account is disabled" दिखाता है। |
+| Launchpad में **Models**, **Nodes** या **Users** नहीं हैं | ये administrators के लिए हैं। आप फिर भी हर इंस्टॉल किए गए model से जनरेट कर सकते हैं; कोई model इंस्टॉल करने या बदलने के लिए किसी administrator से कहें। इनमें से किसी पेज का लिंक **Projects** खोलता है, एक सूचना के साथ कि इसके लिए ऐसी अनुमति चाहिए जो आपके पास नहीं है। जब तक कोई model इंस्टॉल नहीं है, **Home** आपसे किसी administrator से पूछने को कहता है, और **Start something** tiles बताती हैं कि जनरेट करने के लिए एक model चाहिए। |
+| कोई board गायब है | Gallery में **Filter & sort boards** खोलें और **Archived boards** या **Other projects' boards** चालू करें। जाँचें कि आप सही अकाउंट में sign in हैं। |
+| कोई साझा board गायब हो गया | उसके owner ने उसका एक्सेस बदल दिया या उसे डिलीट कर दिया। |
+| आपका job queue में इंतज़ार कर रहा है | दूसरे users के jobs चल रहे हैं, या किसी administrator ने queue रोक दी है। आपकी बारी क्रम से आएगी। |
+
+Scripts से API का उपयोग करने के लिए, [Multi-User API गाइड](/configuration/multi-user-mode/api-guide/) देखें। दूसरी समस्याओं के लिए, अपने administrator से, [Discord](https://discord.gg/ZmtBAhwWhy) कम्युनिटी से पूछें, या [issue दर्ज करें](https://github.com/invoke-ai/InvokeAI/issues)।

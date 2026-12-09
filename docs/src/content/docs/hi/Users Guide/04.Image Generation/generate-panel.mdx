@@ -1,0 +1,203 @@
+---
+title: Generate पैनल संदर्भ
+description: Generate पैनल का हर सेक्शन विस्तार से — size, render सेटिंग्स, negative prompts, advanced विकल्प, डिफ़ॉल्ट पर रीसेट करना, concepts, reference इमेज और prompt टूल्स।
+lastUpdated: 2026-11-12
+sidebar:
+  order: 1
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+यह पेज **Generate** पैनल के हर सेक्शन का विस्तार से वर्णन करता है। पहली बार पूरी प्रक्रिया समझने के लिए — model चुनना, पहली इमेज जनरेट करना, और नतीजों को Gallery या Canvas पर भेजना — देखें [स्थिर इमेज जनरेट और संशोधित करना](/users-guide/image-generation/introduction/)।
+
+## सेक्शन के साथ काम करना
+
+Model और prompt के नीचे, पैनल की सेटिंग्स सेक्शन में बँटी होती हैं, जैसे **Size**, **Guidance**, **Render** और **Advanced**। **Upscale** और **Video** पैनल भी यही सेक्शन इस्तेमाल करते हैं।
+
+* किसी सेक्शन के शीर्षक, यानी chevron वाले टैब, पर क्लिक करके उसे **खोलें और समेटें**। पैनल याद रखता है कि आप कौन-से सेक्शन खुले रखते हैं। जब आप किसी खुले सेक्शन में scroll करते हैं, तो उसका शीर्षक पैनल के ऊपर टिका रहता है।
+* किसी शीर्षक पर **Alt-click** करने से वह सेक्शन खुलता है और पैनल के बाकी सभी सेक्शन समेट दिए जाते हैं। किसी शीर्षक पर **Shift-click** करने से हर सेक्शन खुल जाता है, या सब पहले से खुले हों तो सब समेट दिए जाते हैं।
+* किसी शीर्षक पर फ़ोकस होने पर, **↑** और **↓** पिछले और अगले शीर्षक पर, **Home** और **End** पहले और आखिरी पर ले जाते हैं, **→** सेक्शन खोलता है, **←** उसे समेटता है, और **Enter** या **Space** उसे toggle करते हैं।
+* समेटा हुआ सेक्शन अपने शीर्षक के बाद अपने मानों का सारांश दिखाता है, जैसे size, या steps, CFG और seed। खुला होने पर, वह इसके बजाय अपने फ़ील्ड दिखाता है। कुछ बताने वाले badges, जैसे Guidance में **Incompatible** या Upscale में **Shared**, दोनों हालत में दिखते हैं।
+* जिस सेक्शन की सेटिंग्स अपने डिफ़ॉल्ट से अलग हैं, उसके शीर्षक पर एक बिंदु होता है। जिस सेक्शन में कोई ऐसी समस्या हो जो Invoke को चलने से रोकती है, उसका शीर्षक लाल हो जाता है और दिखाता है कि उसमें कितनी समस्याएँ हैं।
+* किसी शीर्षक पर **right-click** करें (या फ़ोकस होने पर मेनू key या Shift+F10 दबाएँ) ताकि ये विकल्प मिलें: **Fold others**, **Expand all** या **Fold all**, **Copy summary**, जो शीर्षक और उसका सारांश कॉपी करता है, और, जहाँ सेक्शन अपनी सेटिंग्स रीसेट कर सकता है, एक reset आइटम जो बताता है कि वह क्या रीसेट करता है और मान कहाँ से आते हैं: Size में **Reset size to model defaults** (*to SDXL defaults*, या कोई दूसरी family, जब model कोई size सेट नहीं करता; *to model and SDXL defaults* जब वह सिर्फ़ width या height सेट करता है), Render में **Reset steps, CFG and scheduler to model defaults** (*to SDXL defaults*, या कोई दूसरी family, जब model इनमें से कुछ भी सेट नहीं करता; *to model and SDXL defaults* जब वह कुछ सेट करता है), hosted model के विकल्पों में **Reset to provider defaults**, और Canvas compositing सेक्शन में **Reset section to defaults**।
+* **Jump to section**, पैनल के title bar में सूची वाला बटन, सेक्शन को क्रम से दिखाता है। किसी एक को चुनने पर वह खुलता है और पैनल में सबसे ऊपर आ जाता है।
+
+जिस फ़ील्ड का मान अपने डिफ़ॉल्ट से अलग है, वह अपनी बाईं ओर हाशिये में एक छोटा बिंदु दिखाता है। फ़ील्ड को रीसेट करने के लिए बिंदु पर क्लिक करें; कीबोर्ड फ़ोकस फ़ील्ड पर ही रहता है। आप फ़ील्ड पर राइट-क्लिक भी कर सकते हैं (या फ़ोकस होने पर मेनू key या Shift+F10 दबाएँ) और उसका reset आइटम, या **Copy value**, चुन सकते हैं। Reset बताता है कि उसका मान कहाँ से आता है: जब model की डिफ़ॉल्ट सेटिंग्स वह मान सेट करती हैं तो **Reset to model default**, जब नहीं करतीं तो **Reset to SDXL default** (या model की family), और उन सेटिंग्स के लिए **Reset to default** जिन्हें कोई model सेट नहीं करता, जैसे HiDiffusion। Size, Render, Refiner और Advanced में फ़ील्ड यह बिंदु दिखाते हैं, जिनमें वहाँ के VAE, VAE precision और on/off सेटिंग्स भी शामिल हैं; जो सेटिंग बंद है या इस्तेमाल नहीं हो रही, वह कोई बिंदु नहीं दिखाती।
+
+## इमेज का size सेट करना
+
+**Size** सेक्शन इमेज की width और height सेट करता है।
+
+* **Width** और **Height** को खींचकर, मान टाइप करके, या छोटे size preview के कोने को खींचकर सेट किया जा सकता है। Sizes 64 से 4096 pixels तक होते हैं और उस गुणज पर snap होते हैं जिसकी model को ज़रूरत है, आमतौर पर 8, 16 या 32।
+* **Aspect ratio** सामान्य आकारों वाला एक picker खोलता है: 21:9, 16:9, 3:2, 4:3, 1:1, 3:4, 2:3, 9:16 और 9:21, या **Free**। कोई ratio चुनने पर वह lock हो जाता है और मौजूदा pixel count बना रहता है, इसलिए width बदलने पर height उसी के अनुसार बदलती है। दोनों फ़ील्ड के बीच का lock बटन मौजूदा ratio को lock या unlock करता है। Arrow keys आकारों के बीच ले जाती हैं।
+* उसी picker में **Your ratios** उन ratios को रखता है जिन्हें आप खुद नाम देते हैं, जैसे 2.39:1 पर *Cinema*। **Add ratio**, lock चालू होने पर lock किए गए ratio से शुरू होता है, वरना मौजूदा size के ratio से; हर सेव किया गया ratio वह size दिखाता है जो उसे चुनने पर सेट होगा, और उसे एडिट या डिलीट (Undo के साथ) किया जा सकता है। आप 50 तक रख सकते हैं। सेव किए गए ratios सिर्फ़ आकार होते हैं, कभी sizes नहीं, इसलिए वे हर model के साथ काम करते हैं, और वे आपके अकाउंट के होते हैं, जिन्हें हर project और canvas frame tool साझा करते हैं। जिस lock किए गए ratio को आपने नाम नहीं दिया है, वह अपने पदों के रूप में दिखता है, जैसे 12:5।
+* **Swap width and height** landscape इमेज को portrait में और वापस बदल देता है।
+* हर model का एक इष्टतम इमेज क्षेत्र होता है, आमतौर पर नए models के लिए लगभग एक megapixel और SD 1.5 के लिए कम। फ़ील्ड के नीचे की लाइन इमेज का size megapixels में दिखाती है, सुझाए गए size को चिह्नित करती है, और आपके हाल के runs से run time का अनुमान लगाती है।
+* **Reset size**, **Swap width and height** के बगल वाला बटन, एक मेनू खोलता है। हर आइटम वह size दिखाता है जो वह सेट करता है, और मौजूदा size से मेल खाने वाला आइटम चेक किया हुआ होता है; उसे फिर से चुनने पर कुछ नहीं बदलता:
+  * मौजूदा ratio के लिए **Optimal for** — मौजूदा aspect ratio पर model का इष्टतम क्षेत्र, अगर उसका कोई सेव किया गया नाम है तो उसी नाम से। यह 1:1 पर नहीं होता, जहाँ यह native square ही होता।
+  * **Model default** — model की डिफ़ॉल्ट सेटिंग्स में सेट किया गया size। यह सिर्फ़ तब दिखता है जब model कोई size सेट करता है। Lock किया गया ratio lock ही रहता है और डिफ़ॉल्ट size का ratio ले लेता है; unlock वाला unlock ही रहता है।
+  * **Native square** — model के native size पर 1:1 square, जैसे SDXL और FLUX के लिए 1024×1024 या SD 1.5 के लिए 512×512, ratio lock के साथ।
+
+  Width और height पर राइट-क्लिक करके **Reset to model default** चुनने से भी size इसी तरह रीसेट होता है; जो model कोई size सेट नहीं करता, उसके लिए आइटम पर **Reset to** उसकी family का **default** लिखा होता है और वह family का native size सेट करता है, और जो सिर्फ़ width या height सेट करता है, उसके लिए यह **Reset to model and** family **default** पढ़ता है और model वाली भुजा को सेट करता है, दूसरी के लिए family का मान लेते हुए।
+
+जब आप Canvas पर जनरेट करते हैं, तो सेक्शन में *Linked to the canvas frame* लिखा आता है: width, height और aspect lock, generation frame के होते हैं, और frame का aspect lock यही होता है। यहाँ कोई भी बदलाव, चाहे टाइप किया गया हो, खींचा गया हो या रीसेट किया गया हो, frame को उसके केंद्र के चारों ओर resize करता है, और जब तक canvas खुला है, वह resize एक canvas step होता है, इसलिए canvas पर उसे undo करने से frame और size दोनों वापस आ जाते हैं। Canvas पर frame को resize करने से ये फ़ील्ड बदलते हैं; जिस frame को आप खुलकर resize करते हैं, वह ratio को **Free** ही छोड़ता है, भले ही वह संयोग से किसी preset से मेल खाता हो, इसलिए सिर्फ़ वही ratio टिकता है जिसे आप चुनते या lock करते हैं।
+
+Models अपने इष्टतम size के आसपास सबसे अच्छे नतीजे देते हैं। बहुत बड़ी इमेज में subjects दोहराए हुए या शरीर की बनावट बिगड़ी हुई दिख सकती है। बड़ी इमेज बनाने के लिए, इष्टतम size पर जनरेट करें और फिर upscale करें।
+
+## Render सेटिंग्स
+
+**Render** सेक्शन नियंत्रित करता है कि इमेज कैसे जनरेट होती है। हर slider पर model के सुझाए गए मान का एक निशान होता है। जिस फ़ील्ड को आपने बदला है, वह अपनी बाईं ओर reset बिंदु दिखाता है (देखें [सेक्शन के साथ काम करना](#working-with-sections)); आप किसी slider को रीसेट करने के लिए उस पर डबल-क्लिक भी कर सकते हैं।
+
+### स्टेप की संख्या
+
+**Steps**, model द्वारा किए जाने वाले denoising passes की संख्या है। ज़्यादा steps, detail जोड़ते हैं और इमेज को निखारते हैं, एक सीमा तक, जिसके बाद और steps से बहुत कम बदलता है और सिर्फ़ समय ज़्यादा लगता है। Distilled "Turbo" और "Lightning" models कुछ ही steps (अक्सर 4 से 9) के लिए बने हैं, जबकि standard models को आमतौर पर 25 से 50 चाहिए। शुरुआत के लिए model का डिफ़ॉल्ट एक अच्छी जगह है।
+
+### CFG और Guidance
+
+**CFG** (classifier-free guidance) तय करता है कि model आपके prompt का कितनी सख्ती से पालन करता है। ऊँचे मान prompt का ज़्यादा शाब्दिक पालन करते हैं लेकिन कठोर या ज़रूरत से ज़्यादा saturated दिख सकते हैं; कम मान ज़्यादा ढीले और स्वाभाविक होते हैं। ज़्यादातर models के लिए सामान्य मान 3 से 7 हैं, और distilled models के लिए 1, जिन्हें CFG के बिना काम करने के लिए train किया गया है। कुछ models, FLUX सहित, इसके बजाय **Guidance** दिखाते हैं: model में बना हुआ एक मान जो वही भूमिका निभाता है, आमतौर पर लगभग 3.5। Local Models के नीचे model का पेज सुझाए गए मान बताता है।
+
+### Scheduler
+
+**Scheduler** वह algorithm है जो तय करता है कि हर step पर कितना noise हटाना है। Schedulers गति में, उन्हें कितने steps चाहिए इसमें, और नतीजे के स्वरूप में अलग होते हैं। Euler, DPM++ family और UniPC सामान्य उपयोग के अच्छे विकल्प हैं; LCM सिर्फ़ LCM और ऐसे ही distilled models के लिए है। Schedulers की सूची model पर निर्भर करती है, और कुछ models एक तय schedule का उपयोग करते हैं और यह फ़ील्ड नहीं दिखाते। जब आपने कोई दूसरा scheduler चुना हो, तो फ़ील्ड की बाईं ओर का बिंदु डिफ़ॉल्ट पर लौटा देता है: अगर model कोई scheduler सेट करता है तो उसका अपना चुनाव, वरना उसकी family का।
+
+### Seed
+
+**Seed** इमेज के लिए शुरुआती noise सेट करता है। वही model, prompt, seed और सेटिंग्स वही इमेज दोबारा बनाते हैं, जिससे आप एक बार में एक सेटिंग बदलकर नतीजों की तुलना कर सकते हैं।
+
+* **New seed** एक random seed चुनता है।
+* **Seed mode** तय करता है कि seeds कैसे चुने जाते हैं: **Random** हर बार Invoke दबाने पर एक नया शुरुआती seed चुनता है, **Fixed** फ़ील्ड में दिए seed को दोबारा इस्तेमाल करता है, और **Increment** और **Decrement** एक के बाद एक seeds इस्तेमाल करते हैं, एक-एक करके ऊपर या नीचे गिनते हुए। फ़ील्ड के नीचे की एक लाइन वे seeds दिखाती है जिन्हें अगला batch इस्तेमाल करेगा।
+* **Recent seeds** हाल की इमेज के thumbnails दिखाता है। किसी एक का seed दोबारा इस्तेमाल करने के लिए उस पर क्लिक करें; mode, Fixed पर बदल जाता है।
+
+### Model-विशिष्ट विकल्प
+
+कुछ families, Render सेक्शन में अपने controls जोड़ती हैं:
+
+* **DyPE** (FLUX.1) — 1024px training resolution से बड़े sizes के लिए position extrapolation। **Auto** इसे 1536px से ऊपर चालू करता है, **Area** इमेज क्षेत्र के अनुसार, और **4K optimized** एक तय tuning है; **Manual**, **scale (λs)** और **exponent (λt)** दिखाता है।
+* **Shift** (Z-Image, Qwen Image) — sampling schedule के timestep shift के लिए override, 0.1 से 10 तक। Auto पर छोड़ने पर, model इसे इमेज size से निकालता है; Qwen Image के Lightning LoRAs को `3` के लिए train किया गया है।
+* **Seed variance** (Krea-2, Z-Image) — prompt conditioning में हल्का बदलाव करता है ताकि पास-पास के seeds ज़्यादा विविध इमेज दें; **Variance strength** और **Randomized channels** तय करते हैं कि कितना।
+* **Conditioning rebalance** (Krea-2) — देखें [Krea-2](/users-guide/models/local-models/krea-2/)।
+* **Prompt upsampler** (FLUX.3) — हर जनरेशन से पहले prompt को एक विस्तृत caption में दोबारा लिखता है, reference इमेज और Regional Guidance boxes को पढ़ते हुए; देखें [FLUX.3](/users-guide/models/local-models/flux-3/#prompt-upsampler-in-generation)।
+* **Low-noise guidance** (Wan) — low-noise expert के लिए guidance; सेट न करने पर, यह मुख्य guidance को दोबारा इस्तेमाल करता है।
+* **Skip layers (negative branch)** (MOSS-Image) — वे transformer blocks जिन्हें negative-prompt pass छोड़ देता है; देखें [MOSS-Image](/users-guide/models/local-models/moss-image/#skip-layers)।
+
+### Negative prompt
+
+Negative prompt उन चीज़ों की सूची देता है जो आप इमेज में *नहीं* चाहते, जैसे *blurry, watermark, extra fingers*। जो models इसे सपोर्ट करते हैं, वे prompt के नीचे एक **+ Negative prompt…** बटन दिखाते हैं; box खोलने के लिए उस पर क्लिक करें, और text खोए बिना उसे फिर से छिपाने के लिए **Turn off negative prompt** पर क्लिक करें।
+
+हर model negative prompt का उपयोग नहीं करता। SD 1.5, SDXL, SD 3.5 और CogView4 हमेशा इसका उपयोग करते हैं। कई नए models, जिनमें Z-Image, Qwen Image, Qwen-Image-2.1, Krea-2, FLUX.3 Klein Base और MOSS-Image शामिल हैं, इसका उपयोग सिर्फ़ तब करते हैं जब CFG 1 से ऊपर हो, और box यह बताता है। FLUX.1, FLUX.2 और Ideogram 4 negative prompt का उपयोग नहीं करते, और उनके लिए box नहीं दिखाया जाता।
+
+### Refiner
+
+**Refiner** सेक्शन SDXL models के लिए दिखता है। Denoising schedule का आखिरी हिस्सा पूरा करवाने के लिए एक **SDXL Refiner** model चुनें; base model **Refiner start** पर रुकता है (डिफ़ॉल्ट रूप से 0.8, इसलिए refiner आखिरी 20% संभालता है) और refiner वहाँ से अपने **Refiner steps**, **Refiner CFG** और **Refiner scheduler** के साथ आगे बढ़ता है। **Positive** और **Negative aesthetic score**, refiner को उस aesthetic rating पर condition करते हैं जिसके साथ उसे train किया गया था। 1 का **Refiner start**, refiner को **Off** कर देता है और उसके tuning controls को disable कर देता है। चुने गए refiner को फिर से सक्रिय करने के लिए **Refiner start** कम करें; बंद होने पर भी start control और model picker उपलब्ध रहते हैं। जब तक कोई refiner चुना न जाए, controls disabled रहते हैं, और refiner models सिर्फ़ यहीं दिए जाते हैं, main model के रूप में कभी नहीं। Refiner, Canvas से होने वाले SDXL जनरेशनों के लिए भी चलता है। इसे **PiD Decode** के साथ नहीं जोड़ा जा सकता। देखें [SDXL](/users-guide/models/local-models/sdxl/#sdxl-refiner)।
+
+### Advanced सेटिंग्स
+
+**Advanced** सेक्शन अतिरिक्त विकल्पों वाले models के लिए दिखता है। Model के डिफ़ॉल्ट से बदली गई हर सेटिंग reset बिंदु दिखाती है, और सेक्शन समेटा होने पर उसका शीर्षक बताता है कि ऐसी कितनी हैं। Model के अनुसार इसमें ये शामिल हो सकते हैं:
+
+* **VAE** और **VAE precision** — SD 1.5 और SDXL के लिए, कोई दूसरा VAE चुनें या FP32 precision पर decode करें। VAE का बिंदु, **Use the bundled VAE**, model के साथ आए VAE पर लौटा देता है। Model की डिफ़ॉल्ट सेटिंग्स जिस VAE का नाम लेती हैं, उसे बिना बदला हुआ माना जाता है, इसलिए वह कोई बिंदु नहीं दिखाता और कोई override नहीं जोड़ता; इसके बजाय bundled VAE इस्तेमाल करने के लिए, VAE फ़ील्ड को उसके × बटन से खाली करें। दूसरी families अपना VAE, Components सेक्शन में सेट करती हैं।
+* **CLIP skip** और **CFG rescale** — सिर्फ़ SD 1.5 और SD 2.x।
+* **HiDiffusion** — SD 1.5 और SDXL के लिए बड़े sizes पर संरचना सुधारता है; देखें [HiDiffusion](/users-guide/image-generation/advanced-topics/hidiffusion/)।
+* **Color compensation** — सिर्फ़ SDXL।
+* **PiD Decode** — इमेज को उसके size के चार गुना तक decode करता है; देखें [PiD Super-Resolution Decode](/users-guide/image-generation/advanced-topics/pid-decode/)।
+* **Encoder quantization** — सिर्फ़ Qwen Image; VRAM बचाने के लिए लोड होते समय Qwen VL text encoder को 8-bit या 4-bit में quantize करता है। Quantized encoder, model cache में नहीं रह सकता, इसलिए वह हर जनरेशन पर disk से लोड होता है, और CFG 1 से ऊपर होने पर दो बार।
+* **Reference K/V cache** — सिर्फ़ Krea-2, और सिर्फ़ सक्रिय **Edit** references और **Concepts** में चालू किसी LoRA के साथ। इसे उन edit LoRAs के लिए चालू करें जिन्हें isolated references (ai-toolkit का `kv_cache` विकल्प) के साथ train किया गया है, जैसे thedeoxen Krea-2 pose LoRA; तब references हर जनरेशन में एक बार model से होकर गुज़रते हैं, जो तेज़ है। दूसरे edit LoRAs के लिए इसे बंद रखें। देखें [Krea-2](/users-guide/models/local-models/krea-2/#reference-kv-cache)।
+* **Seamless tiling** — इमेज को X axis, Y axis, या दोनों के साथ tile होने लायक बनाता है।
+
+दो output filters, पैनल के फ़ॉर्म के बजाय Generate widget की सेटिंग्स (उसके header में cog, या **Settings** › **Generate**) में रहते हैं, क्योंकि वे project के Generate पैनल और Canvas से बनने वाली हर इमेज पर लागू होते हैं: **NSFW checker** उन इमेज को blur करता है जिन्हें वह explicit के रूप में चिह्नित करता है, और **Invisible watermark** हर सेव की गई इमेज पर मुहर लगाता है। दोनों डिफ़ॉल्ट रूप से बंद हैं। किसी खुले project में इनमें से किसी को बदलने पर वह सिर्फ़ उसी project के लिए बदलता है; हर project के लिए अपना डिफ़ॉल्ट Launchpad पर **Preferences** के नीचे सेट करें। Upscale के नतीजे, workflow runs और बाहरी models की इमेज filter नहीं की जातीं।
+
+### डिफ़ॉल्ट पर रीसेट करना
+
+हर model की डिफ़ॉल्ट सेटिंग्स हो सकती हैं, जिन्हें आप Model Manager में सेट करते हैं। Generate पैनल के title bar में ↺ बटन, **Reset settings**, दो विकल्पों वाला एक मेनू खोलता है, और हर विकल्प अपने नाम के नीचे बताता है कि वह क्या बदलेगा, जैसे *Steps 30 → 8, CFG 7 → 1*:
+
+* **Apply model defaults** सिर्फ़ वे मान लागू करता है जो model वहाँ सेट करता है: size, steps, CFG या guidance, scheduler, VAE, डिफ़ॉल्ट components, VAE precision और CFG rescale में से कोई भी। जो सेटिंग model सेट नहीं करता, उसमें आपका मान बना रहता है, इसलिए बिना डिफ़ॉल्ट size वाला model आपके size को नहीं छूता; मेनू उन चीज़ों की सूची देता है जिन्हें model सेट नहीं करता। जब model सिर्फ़ width या सिर्फ़ height सेट करता है, तो वह भुजा ऐसे लागू होती है मानो आपने उसे टाइप किया हो: lock किया गया aspect ratio दूसरी भुजा को भी साथ बदलता है, unlock वाला उसे छोड़ देता है। जब model के मान पहले से लागू हों या model कोई डिफ़ॉल्ट सेट न करता हो, तो यह विकल्प उपलब्ध नहीं होता, और यह बताता है कि कौन-सी बात है।
+* **Reset everything to defaults** उन सभी सेटिंग्स को रीसेट करता है: जहाँ model उन्हें सेट करता है वहाँ model के मानों पर, और बाकी हर जगह उसकी family के लिए Invoke के डिफ़ॉल्ट्स पर, size सहित। आपका VAE और components बने रहते हैं, जब तक model उन्हें सेट न करे; जो reset aspect ratio को lock करता है, वह यह बताता है (*Aspect ratio Free → 1:1*)।
+
+Model के अपने VAE पर सेट किया गया डिफ़ॉल्ट VAE (Model Manager में "Default VAE") का मतलब है model के साथ आया VAE, और दोनों में से कोई भी विकल्प उसी पर लौटाता है, उन families को छोड़कर, जैसे FLUX.1, जिनका VAE एक अलग, ज़रूरी component है। जिस VAE का नाम model लेता है लेकिन जो इंस्टॉल नहीं है, या model में फ़िट नहीं होता, वह कभी लागू नहीं होता: दोनों विकल्प आपका VAE बनाए रखते हैं, और मेनू यह बताता है। ऐसे model पर बदलने वाली किसी इमेज या parameters को recall करने पर इसके बजाय bundled VAE इस्तेमाल होता है, ताकि उससे बनी इमेज दोबारा बन सके; सिर्फ़ वहीं, जहाँ VAE ज़रूरी हो और कोई bundled न हो, आपका VAE बना रहता है। नए इंस्टॉल किए गए models में उनकी family के सुझाए गए मान उनकी डिफ़ॉल्ट सेटिंग्स के रूप में भरे होते हैं, size सहित, इसलिए **Apply model defaults** उनके लिए size तब तक सेट करता है जब तक आप Model Manager में **Default Settings** के नीचे Width और Height खाली न कर दें।
+
+दोनों में से किसी भी तरह, आपके prompts और concepts नहीं छुए जाते, और एक notification बताता है कि क्या बदला और आपके पिछले मान वापस लाने के लिए **Undo** देता है।
+
+इसके बजाय किसी पिछली इमेज की सेटिंग्स पर लौटने के लिए, Preview के header में **Use** खोलें, या Gallery या Preview में इमेज पर राइट-क्लिक करके **Reuse from image** खोलें। **All settings** उसका model, concepts, prompts, seed, size, render और refiner सेटिंग्स वापस लाता है; **Remix image** यही काम एक नए seed के साथ करता है; और **Use prompt**, **Use seed** और **Use size** एक बार में एक चीज़ वापस लाते हैं। Recall किए गए concepts, पैनल के concepts की जगह उन weights पर ले लेते हैं जिनका उपयोग इमेज ने किया था; जो इंस्टॉल नहीं हैं या model में फ़िट नहीं होते, वे एक सूचना में दिए जाते हैं। अगर इमेज का model इंस्टॉल नहीं है, या इमेज canvas से सेव की गई थी, तो आपके मौजूदा concepts बने रहते हैं।
+
+सेटिंग्स के किसी combination को बाद के लिए रखने के लिए, पैनल के title bar में **Presets** का उपयोग करके मौजूदा सेटिंग्स को एक नाम से सेव करें और उन्हें फिर से लागू करें। सेव करते समय, **Include prompts** तय करता है कि preset आपके prompts भी रखे या नहीं; पैनल आपकी पसंद याद रखता है। बिना prompts के सेव किया गया preset लागू करने पर आपके मौजूदा prompts बने रहते हैं। Preset लागू करने पर **Undo** वाला एक notification दिखता है, जो पहले की सेटिंग्स वापस लाता है। किसी preset को लागू या सेव करने के बाद सेटिंग्स बदलने पर, **Save preset** के बगल वाला floppy-disk बटन उस preset को मौजूदा सेटिंग्स से overwrite करता है, prompts के बारे में उसका चुनाव बनाए रखते हुए; **Undo** वाला एक notification पुरानी सेटिंग्स वापस लाता है। किसी preset, या सेव किए गए Krea-2 conditioning rebalance curve, को डिलीट करना तुरंत लागू होता है; **Undo** वाला एक notification उसे वापस लाता है।
+
+## Concepts जोड़ना
+
+Concepts, जिन्हें LoRAs भी कहा जाता है, छोटे add-on models हैं जो main model को कोई style, character, object या look सिखाते हैं। इन्हें **Guidance** सेक्शन में जोड़ा जाता है।
+
+<Steps>
+
+1. **Concepts** के नीचे, search फ़ील्ड पर क्लिक करें और कोई LoRA चुनें। सूची में सिर्फ़ चुने गए model की family के लिए बने LoRAs दिखते हैं।
+
+2. उसका **Weight** समायोजित करें, जो तय करता है कि वह कितनी मज़बूती से असर करता है। डिफ़ॉल्ट, LoRA का अपना सुझाया गया weight, या 0.75 है। 0.5 और 1 के बीच के मान सामान्य हैं; ऊँचे मान इमेज पर हावी हो सकते हैं, और negative मान इमेज को concept से दूर धकेलते हैं।
+
+3. LoRA को जिन trigger words की ज़रूरत है, उन्हें अपने prompt में जोड़ें। वे LoRA के नाम के नीचे दिखाए जाते हैं, और prompt toolbar में **+** बटन उन्हें आपके लिए डाल देता है (देखें [Prompt Triggers](/users-guide/image-generation/prompt-tools/#prompt-triggers))।
+
+</Steps>
+
+आप जितने चाहें उतने concepts जोड़ सकते हैं और उन्हें मिला सकते हैं। किसी concept को हटाए बिना बंद करने के लिए हर row पर switch का, और उसे हटाने के लिए trash बटन का उपयोग करें। अगर आप किसी दूसरी family के model पर बदलते हैं, तो जिन concepts का वह उपयोग नहीं कर सकता, वे सूची में बने रहते हैं, **Incompatible** के निशान और बंद हालत में; जब आप ऐसे model पर लौटते हैं जिसमें वे फ़िट होते हैं, तो वे फिर से चलते हैं। जो concept अब इंस्टॉल नहीं है, वह **Not installed** के रूप में चिह्नित होता है, उसके switch के बगल में एक चेतावनी icon के साथ: समस्या पढ़ने के लिए उस पर hover करें, या **Remove** के लिए उस पर क्लिक करें। CogView4 और बाहरी API models, concepts सपोर्ट नहीं करते, इसलिए इनमें से कोई चुना होने पर सेक्शन LoRAs देने के बजाय यही बताता है।
+
+## Reference इमेज जोड़ना
+
+Reference इमेज, शब्दों के बजाय उदाहरण से नई इमेज का मार्गदर्शन करती है: उसकी style, उसका composition, उसमें मौजूद कोई व्यक्ति या object। Reference इमेज **Guidance** सेक्शन के ऊपर जोड़ी जाती हैं, और सिर्फ़ उन models के लिए दिखती हैं जो उन्हें सपोर्ट करते हैं।
+
+एक जोड़ने के लिए, **Reference images** सूची की आखिरी row, **Add reference image**, पर क्लिक करें और Gallery से इमेज चुनें या नई अपलोड करें, या Gallery से इमेज को सूची पर खींचकर छोड़ें। आप किसी भी इमेज पर राइट-क्लिक करके **Use as reference image** भी चुन सकते हैं। ज़्यादातर models पाँच तक स्वीकार करते हैं; add row गिनती दिखाती है कि कितनी उपयोग में हैं।
+
+हर reference, concept की तरह एक row होता है: इमेज का thumbnail जैसा उसका उपयोग होगा (crop होने पर एक crop निशान दिखता है), उसका नाम, उसकी सेटिंग्स का सारांश, एक switch, और एक **⋯** मेनू। Row का मुख्य control, जैसे **Weight**, row पर ही होता है; उसके बगल का chevron बाकी सेटिंग्स खोलता है। Switch किसी reference को हटाए बिना बंद कर देता है; बंद reference अपनी सेटिंग्स रखता है और एक धूसर thumbnail दिखाता है।
+
+- किसी reference का **नाम बदलने** के लिए उसके नाम पर डबल-क्लिक करें, <kbd>F2</kbd> दबाएँ, या उसके मेनू में **Rename** चुनें। <kbd>Enter</kbd> या कहीं और क्लिक करने से नाम रहता है, <kbd>Esc</kbd> रद्द करता है। खाली नाम, या ऐसा नाम जो डिफ़ॉल्ट जैसा लगे, डिफ़ॉल्ट पर लौट जाता है, यानी स्थिति के अनुसार *Reference image 1*, *Reference image 2* आदि। किसी reference के बारे में चेतावनियाँ उसका नाम इस्तेमाल करती हैं। नाम project के साथ और उनसे बनी इमेज के metadata में सेव होते हैं, और जब आप किसी इमेज की सेटिंग्स दोबारा इस्तेमाल करते हैं तो वापस आ जाते हैं।
+- मेनू में **Move up** और **Move down** से, या row पर कीबोर्ड फ़ोकस होने पर <kbd>Alt</kbd>+<kbd>↑</kbd> और <kbd>Alt</kbd>+<kbd>↓</kbd> से **क्रम बदलें**। कुछ models के लिए क्रम मायने रखता है।
+- **Crop…**, इमेज के सिर्फ़ एक हिस्से का उपयोग करने के लिए, **Use size**, जनरेशन का size reference से मिलाने के लिए, और **Find in Gallery**, मेनू में हैं, और row की खुली सेटिंग्स के नीचे बटन के रूप में भी।
+- किसी reference को उसके मेनू से **हटाएँ**, या उसकी row पर कीबोर्ड फ़ोकस होने पर <kbd>Delete</kbd> दबाएँ। एक notification **Undo** देता है, जो उसे उसके नाम, crop और सेटिंग्स के साथ वहीं वापस रख देता है जहाँ वह था।
+- मेनू राइट-क्लिक से, **⋯** बटन से, या फ़ोकस वाली row पर <kbd>Enter</kbd> से खुलता है। <kbd>→</kbd> और <kbd>←</kbd> किसी row की सेटिंग्स खोलते और बंद करते हैं।
+- जो reference Invoke को चलने से रोकता है, वह अपने switch के बगल में एक चेतावनी icon दिखाता है, उदाहरण के लिए जब उसे अभी भी IP-Adapter model चाहिए। कारण पढ़ने के लिए icon पर hover करें, या उस पर क्लिक करें: **Choose model**, row की सेटिंग्स को उसके model picker पर खोलता है, और **Turn off** reference को बंद कर देता है।
+
+Crop dialog में, crop box या उसके handles को खींचें, या resize करते समय box का अनुपात बनाए रखने के लिए कोई **Aspect ratio** (16:9, 3:2, 4:3, 1:1, 3:4, 2:3 या 9:16) चुनें। इमेज पर zoom in करने के लिए scroll करें, view खिसकाने के लिए **Space** दबाए रखें (या mouse का बीच वाला बटन इस्तेमाल करें) और खींचें, और **Fit image**, **Actual size**, **Zoom in** और **Zoom out** बटनों का उपयोग करें। **Apply**, reference के लिए crop का उपयोग करता है; **Save to Uploads**, reference बदले बिना crop की गई इमेज को Gallery में एक अपलोड के रूप में भी स्टोर करता है।
+
+कोई reference क्या करता है, और उसके क्या विकल्प हैं, यह model family पर निर्भर करता है:
+
+| Model family | References कैसे काम करते हैं | विकल्प |
+|---|---|---|
+| **SD 1.5, SDXL** | एक IP-Adapter model, reference का look इमेज में लाता है। | Row पर **Weight**। इसकी सेटिंग्स में: **Mode** (**Style**, **Composition** या **Both**), Style के लिए एक **Style variant**, वह **Steps** range जिसके लिए यह सक्रिय है, और अपने CLIP Vision encoder के साथ IP-Adapter model। |
+| **FLUX.1** | एक IP-Adapter, या एक **FLUX Redux** model, जो reference की सामग्री को स्थानांतरित करता है। | ऊपर जैसे IP-Adapter विकल्प, या Redux के लिए row पर **Image influence** (Lowest से Highest), इसकी सेटिंग्स में Redux model के साथ। |
+| **Anima** (Anima-3.8B नहीं) | एक Anima IP-Adapter, किसी character का रूप (बाल, पोशाक, accessories) इमेज में लाता है। चार तक references (प्रायोगिक); एक character की इमेज अच्छी तरह मिलती हैं, अलग-अलग characters आपस में घुल-मिल जाते हैं। | Row पर **Strength** (0 से 2; 0 इसे बंद करता है)। इसकी सेटिंग्स में: **Steps** range और IP-Adapter model। |
+| **FLUX.1 Kontext** | Kontext, आपके prompt के अनुसार reference इमेज को एडिट करता है या फिर से जोड़ता है। | Row पर Kontext model। |
+| **FLUX.2, Qwen Image Edit, Qwen-Image-2.1** | Model references को सीधे पढ़ता है और उनका उपयोग वैसे करता है जैसा आपका prompt निर्देश देता है, उदाहरण के लिए *put the jacket from the first image on the person in the second*। | कोई नहीं। |
+| **FLUX.3** | FLUX.2 की तरह, दस तक references के साथ। Prompt उन्हें हर row पर दिए tag से बुलाता है, जैसे `<ref_image_0>`; tag कॉपी करने के लिए उस पर क्लिक करें। Tag, row की स्थिति के अनुसार चलता है, उसके नाम के अनुसार नहीं। | कोई नहीं। |
+| **Krea-2** | **Style**: एक reference का look — palette, texture, rendering — इमेज में स्थानांतरित होता है जबकि prompt सामग्री तय करता रहता है। **Edit**: किसी edit LoRA के लिए तीन तक references, जैसे pose skeleton या depth map, सूची के क्रम में पढ़े जाते हैं। देखें [Krea-2 style reference](/users-guide/models/local-models/krea-2/#style-reference) और [edit LoRAs](/users-guide/models/local-models/krea-2/#edit-loras-and-reference-images)। | Style के लिए row पर **Style strength** (0–2; 0 reference को बंद करता है), इसकी सेटिंग्स में **Mode** (**Style** या **Edit**) के साथ; Edit reference में **Mode** row पर होता है। |
+
+SD 1.5, SDXL, FLUX.1 और Anima के लिए reference इमेज को एक अतिरिक्त model (IP-Adapter या FLUX Redux model) चाहिए। ये Model Manager में starter models के रूप में उपलब्ध हैं, और इंस्टॉल किया गया IP-Adapter अपने-आप चुन लिया जाता है।
+
+Qwen-Image-2.1 अपने references को Qwen3-VL vision tower से पढ़ता है, इसलिए इसे एक Diffusers model, एक non-GGUF Qwen3-VL 8B encoder, या **Components** के नीचे उसके **Vision Tower** (`mmproj` फ़ाइल) के साथ एक GGUF 8B encoder चाहिए। इनमें से किसी के बिना (ऐसा single-file model जिसमें कोई encoder चुना न गया हो, या बिना Vision Tower वाला GGUF encoder) Guidance सेक्शन references देने के बजाय यही बताता है। देखें [Qwen-Image-2.1 reference इमेज](/users-guide/models/local-models/qwen-image-2-1/#reference-images)।
+
+नया Krea-2 reference, अकेला सक्रिय reference होने पर **Style** के रूप में शुरू होता है; दूसरे सक्रिय references के साथ, या एक साथ कई जोड़े जाने पर, यह **Edit** के रूप में शुरू होता है। Strength 0 वाला Style reference सक्रिय नहीं होता। अपनी डिफ़ॉल्ट strength पर मौजूद किसी अकेले Style reference के साथ इमेज जोड़ने पर वह reference भी **Edit** बन जाता है; जिसकी strength बदली गई थी, वह अपना mode बनाए रखता है। Krea-2 या तो एक Style reference चलाता है या तीन तक Edit references, कभी दोनों नहीं; जब तक सक्रिय references फ़िट न हों, Invoke disabled रहता है और कारण बताता है। Reference बंद होने पर भी **Mode** बदला जा सकता है। किसी reference को वापस Style पर बदलने से उसकी strength 1 पर रीसेट हो जाती है।
+
+## Prompt टूल्स
+
+Prompt box के ऊपर का toolbar ऐसे टूल्स रखता है जो prompts लिखने में आपकी मदद करते हैं। बाएँ से दाएँ: **Templates**, **Dynamic**, **Add prompt trigger**, **Expand prompt**, **Image to prompt** और **Prompt history**।
+
+### Prompt सुधारना
+
+**Expand prompt** एक लोकल language model का उपयोग करके छोटे prompt को विस्तृत विवरण में बदल देता है। कुछ शब्द लिखें, टूल खोलें, एक Text LLM और एक **System prompt** (वे निर्देश जो language model को बताते हैं कि कैसे दोबारा लिखना है) चुनें, और **Expand** पर क्लिक करें। विस्तारित text आपके prompt की जगह ले लेता है, और आप Invoke दबाने से पहले उसे एडिट कर सकते हैं। InvokeAI के साथ कई system prompts आते हैं, कुछ खास model families के लिए tune किए गए, और आप अपने खुद के भी लिख सकते हैं।
+
+आपके पास एक Text LLM model इंस्टॉल होना चाहिए; अगर कोई नहीं है, तो टूल Model Manager खोलने का विकल्प देता है। उपयुक्त models और system prompts मैनेज करने के लिए [Prompt Tools](/users-guide/image-generation/prompt-tools/#expand-prompt) देखें।
+
+### Image to prompt
+
+**Image to prompt** एक vision-language model (LLaVA OneVision) का उपयोग करके ऐसा prompt लिखता है जो किसी मौजूदा इमेज का वर्णन करता है। Gallery या Preview में कोई इमेज चुनें, या उसे prompt box पर खींचकर छोड़ें, फिर टूल खोलें, model चुनें और **Generate Prompt** पर क्लिक करें। विवरण आपके prompt की जगह ले लेता है। यह किसी पसंदीदा इमेज को दूसरे model में दोबारा बनाने के लिए, या किसी करीबी विवरण से शुरू करके उसे एडिट करने के लिए उपयोगी है। देखें [Prompt Tools](/users-guide/image-generation/prompt-tools/#image-to-prompt)।
+
+### Prompt का इतिहास
+
+Invoke से सबमिट किया गया आपका हर prompt, उसके negative prompt के साथ, project की **Prompt history** में रखा जाता है, आखिरी 100 तक। अपने पिछले prompts खोजने के लिए इसे घड़ी वाले बटन से खोलें, किसी एक को वापस लाने के लिए **Use prompt** पर क्लिक करें, या जिन प्रविष्टियों की अब ज़रूरत नहीं है उन्हें डिलीट करें। **Clear** बिना पूछे, एक बार में history खाली कर देता है।
+
+History खोले बिना उसमें आगे-पीछे जाने के लिए, prompt box पर फ़ोकस होने पर **Alt+Up** और **Alt+Down** दबाएँ। सबसे नई प्रविष्टि से आगे जाने पर वह वापस आ जाता है जो आप टाइप कर रहे थे। History, project की होती है और Generate, Video और Upscale पैनल इसे साझा करते हैं।
+
+## Prompting की और सुविधाएँ
+
+ये सुविधाएँ बदलती हैं कि prompt क्या कहता है या model उसे कैसे पढ़ता है। Prompt triggers का वर्णन [Prompt Tools](/users-guide/image-generation/prompt-tools/) पेज पर है, और बाकी का [Prompting Guide](/users-guide/image-generation/prompting-guide/) में।
+
+| सुविधा | यह क्या करती है |
+|---|---|
+| **[Prompt templates](/users-guide/image-generation/prompting-guide/#prompt-templates)** | अपने prompt को दोबारा टाइप किए बिना किसी दोबारा इस्तेमाल होने वाली style में लपेटें, जैसे photographic या concept-art look। इसमें 18 built-in templates शामिल हैं, और आप अपने खुद के बना, import और export कर सकते हैं। |
+| **[Dynamic prompts](/users-guide/image-generation/prompting-guide/#dynamic-prompts)** | हर combination के लिए एक इमेज, या उनका random sample, जनरेट करने के लिए `a {red\|green\|blue} car` जैसे विकल्प लिखें। Wildcards आपको मानों की नाम वाली सूचियाँ दोबारा इस्तेमाल करने देते हैं। Prompt को ठीक वैसे ही इस्तेमाल करने के लिए जैसा टाइप किया गया है, popover में **Use dynamic prompts** बंद करें, उदाहरण के लिए ऐसा `#` रखने के लिए जो वरना एक [comment](/users-guide/image-generation/advanced-prompt-syntax/#comments) शुरू कर देता। |
+| **[Attention weighting](/users-guide/image-generation/advanced-prompt-syntax/#attention-weighting)** | Prompt के हिस्सों को ज़्यादा या कम महत्व दें, उदाहरण के लिए `(red car)++` या `(red car)1.3`, और prompts को blend या combine करें। Text चुनें और उसका weight समायोजित करने के लिए **Ctrl+Up** या **Ctrl+Down** दबाएँ। SD 1.5, SD 2.x और SDXL पर लागू होता है। |
+| **[Prompt triggers](/users-guide/image-generation/prompt-tools/#prompt-triggers)** | अपने model और concepts के trigger phrases, compatible embeddings और wildcards, एक खोजने लायक मेनू से डालें। |

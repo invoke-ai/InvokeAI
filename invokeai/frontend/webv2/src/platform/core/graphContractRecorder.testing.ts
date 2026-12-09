@@ -11,7 +11,16 @@ interface NodeFields {
   outputs: Set<string>;
 }
 
-export const createGraphContractRecorder = () => {
+interface RecorderOptions {
+  /**
+   * Whether to keep an object (or array) value so the backend validates it against the field's annotation. Off by
+   * default: most object values are model identifiers and images from the fixtures, which would churn the snapshot
+   * and say nothing about the contract. Opt in for builders that construct their own structured values.
+   */
+  keepObject?: (value: object) => boolean;
+}
+
+export const createGraphContractRecorder = ({ keepObject }: RecorderOptions = {}) => {
   const fields: Record<string, NodeFields> = {};
   const connections = new Set<string>();
   const fieldsFor = (nodeType: string) =>
@@ -32,8 +41,8 @@ export const createGraphContractRecorder = () => {
           const values = literals.get(field) ?? new Map<string, unknown>();
           literals.set(field, values);
 
-          // Scalars only: object values are model identifiers and images from the fixtures.
-          if (value === null || typeof value !== 'object') {
+          // Objects are model identifiers and images from the fixtures unless the caller opts a value in.
+          if (value === null || typeof value !== 'object' || keepObject?.(value)) {
             values.set(JSON.stringify(value), value);
           }
         }

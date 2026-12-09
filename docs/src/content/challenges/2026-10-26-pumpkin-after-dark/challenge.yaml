@@ -1,0 +1,22 @@
+theme: Pumpkin After Dark
+brief: >-
+  Halloween is here, and it's time to give its most iconic symbol a creative twist! From terrifying pumpkin monsters and haunted kingdoms to adorable creatures, bizarre mutations, and surreal worlds.
+startDate: 2026-10-26
+endDate: 2026-11-02
+discordUrl: https://discord.com/channels/1020123559063990373/1020355799945580585/1566746102269485158
+winners:
+  - place: 1
+    image: ./1-lontrastella.webp
+    artist: "LontraStella"
+  - place: runner-up
+    image: ./runner-up-bob.webp
+    artist: "Bob"
+  - place: runner-up
+    image: ./runner-up-jpphoto.webp
+    artist: "JPPhoto"
+  - place: runner-up
+    image: ./runner-up-kylie.webp
+    artist: "KYLIE"
+  - place: runner-up
+    image: ./runner-up-xorpio.webp
+    artist: "Xorpio"
