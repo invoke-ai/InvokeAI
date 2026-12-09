@@ -156,13 +156,21 @@ export const popoverSlotRecipe = defineSlotRecipe({
   },
 });
 
-/** White status text stays AA: success and warning use 700 fills, since Chakra's green/orange 600 are too light. */
+const NEUTRAL_TOAST = { bg: 'bg.panel', color: 'fg' } as const;
+
 export const toastSlotRecipe = defineSlotRecipe({
   ...chakraSlotRecipes.toast,
   base: {
     ...chakraSlotRecipes.toast.base,
     root: {
       ...chakraSlotRecipes.toast.base?.root,
+      ...NEUTRAL_TOAST,
+      borderColor: 'border',
+      borderRadius: 'lg',
+      borderWidth: '1px',
+      pe: '3',
+      ps: '3',
+      py: '3',
       '&[data-overlap][data-sibling]': { overflow: 'hidden' },
       '&[data-overlap][data-sibling] > *': {
         opacity: 0,
@@ -179,25 +187,15 @@ export const toastSlotRecipe = defineSlotRecipe({
         transition: 'none',
         _closed: { transition: 'none' },
       },
-      // The 700 steps need white text in dark modes, and Chakra's lightening hover fails AA on red, so hover darkens.
-      '&[data-type=error]': {
-        ...chakraSlotRecipes.toast.base?.root?.['&[data-type=error]'],
-        '--toast-trigger-bg': '{black/20}',
-      },
-      '&[data-type=success]': {
-        ...chakraSlotRecipes.toast.base?.root?.['&[data-type=success]'],
-        bg: 'green.700',
-        color: 'white',
-        '--toast-trigger-bg': '{black/20}',
-      },
-      '&[data-type=warning]': {
-        ...chakraSlotRecipes.toast.base?.root?.['&[data-type=warning]'],
-        bg: 'orange.700',
-        color: 'white',
-        '--toast-trigger-bg': '{black/20}',
-      },
+      // Every type shares one neutral card; the kind tile alone carries the status.
+      '&[data-type=error]': NEUTRAL_TOAST,
+      '&[data-type=success]': NEUTRAL_TOAST,
+      '&[data-type=warning]': NEUTRAL_TOAST,
     },
-    description: { ...chakraSlotRecipes.toast.base?.description, opacity: 1 },
+    title: { ...chakraSlotRecipes.toast.base?.title, fontWeight: 'semibold', marginEnd: '0' },
+    description: { ...chakraSlotRecipes.toast.base?.description, color: 'fg.muted', opacity: 1 },
+    // In the card's flow, so text never runs under it. Chakra merges its own recipe in, so an omitted `position` stays.
+    closeTrigger: { position: 'static' },
   },
 });
 

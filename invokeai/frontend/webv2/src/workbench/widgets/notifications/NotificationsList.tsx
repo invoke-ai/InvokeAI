@@ -2,17 +2,18 @@
 import type { ListRowProps } from '@platform/ui/list/List';
 import type { ListContextMenuAnchor } from '@platform/ui/list/ListItem';
 import type { ToastAction } from '@platform/ui/toaster';
-import type { WorkbenchNotification, WorkbenchNotificationKind } from '@workbench/projectContracts';
+import type { WorkbenchNotification } from '@workbench/projectContracts';
 
-import { Badge, Box, chakra, HStack, Icon, Menu, Portal, VisuallyHidden } from '@chakra-ui/react';
+import { Badge, Box, chakra, Icon, Menu, Portal, VisuallyHidden } from '@chakra-ui/react';
 import { queueCommands } from '@features/queue';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
-import { Button, IconButton } from '@platform/ui/Button';
+import { IconButton } from '@platform/ui/Button';
 import { EmptyState } from '@platform/ui/EmptyState';
 import { List } from '@platform/ui/list/List';
 import { ListItem } from '@platform/ui/list/ListItem';
 import { listRowsFromItems } from '@platform/ui/list/listRows';
 import { MenuActionItem, MenuContent } from '@platform/ui/Menu';
+import { NoticeActions, NoticeKindTile } from '@platform/ui/toaster';
 import { useWorkbenchFocus } from '@workbench/focusRegions';
 import { formatRelativeTime } from '@workbench/launchpad/formatRelativeTime';
 import { createEditorNotificationActionContext } from '@workbench/shell/notifications/editorNotificationActions';
@@ -24,15 +25,9 @@ import { resolveNotificationText } from '@workbench/shell/notifications/notifica
 import { hasNotificationUndo, subscribeNotificationUndos } from '@workbench/shell/notifications/undoRegistry';
 import { useWorkbenchCommands, useWorkbenchQueries, useWorkbenchSelector } from '@workbench/WorkbenchContext';
 import { useWorkbenchWidgetRegistry } from '@workbench/WorkbenchWidgetRegistryContext';
-import { BellIcon, CircleCheckIcon, CircleXIcon, InfoIcon, XIcon, type LucideIcon } from 'lucide-react';
+import { BellIcon, XIcon } from 'lucide-react';
 import { memo, useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
-
-const kindMeta = {
-  error: { color: 'fg.error', icon: CircleXIcon },
-  info: { color: 'accent.fg', icon: InfoIcon },
-  success: { color: 'fg.success', icon: CircleCheckIcon },
-} satisfies Record<WorkbenchNotificationKind, { color: string; icon: LucideIcon }>;
 
 /** How long a new notice must be on screen before it counts as read. */
 const SEEN_AFTER_MS = 1_500;
@@ -156,8 +151,10 @@ export const NotificationsList = () => {
       focusVisibleRing="inside"
       gridTemplateRows="minmax(0, 1fr)"
       minH="0"
+      // The List leaves its 2px row gap under the last row too, so 4px here makes the bottom match the other sides.
+      pb="1"
+      pt="1.5"
       px="1.5"
-      py="1.5"
       // Holds focus for the moment between dismissing the last notice and the empty state appearing.
       tabIndex={-1}
     >
@@ -333,7 +330,6 @@ const NotificationRow = memo(
     const actions = useNotificationActions(notification, actionContext);
     const { message, title } = resolveNotificationText(notification, actionContext.t);
     const repeats = notification.occurrenceCount ?? 1;
-    const kind = kindMeta[notification.kind];
     const dismiss = useCallback(() => onDismiss(notification.id), [notification.id, onDismiss]);
     // The row's button opens its menu (keyboard, assistive tech, touch); a mouse right-clicks.
     const openMenu = useCallback(
@@ -347,12 +343,13 @@ const NotificationRow = memo(
         <ListItem
           actions={
             // Level with the title rather than centred on a message that wraps over several lines.
-            <Box alignSelf="flex-start" pt="1">
+            <Box alignSelf="flex-start" display="flex" pt="1">
               <IconButton
                 aria-label={t('common.dismissNotification')}
                 color="fg.muted"
                 data-notification-dismiss={notification.id}
-                size="xs"
+                rounded="xs"
+                size="sm"
                 tooltip={t('common.dismissNotification')}
                 variant="ghost"
                 onClick={dismiss}
@@ -381,20 +378,17 @@ const NotificationRow = memo(
           detail={
             actions.length > 0 ? (
               // Inset past the kind tile, under the text the actions belong to.
-              <HStack flexWrap="wrap" gap="1" ps="10">
-                {actions.map((action) => (
-                  <Button key={action.label} size="xs" variant="outline" onClick={action.onClick}>
-                    {action.label}
-                  </Button>
-                ))}
-              </HStack>
+              <NoticeActions actions={actions} ps="10" />
             ) : undefined
           }
           isMenuOpen={isMenuOpen}
           itemKey={itemKey}
           leading={
             <>
-              <KindTile color={kind.color} icon={kind.icon} isUnread={!notification.isRead} />
+              {/* The row pads 8px at the side but 6px above and below; the margin evens the tile's inset. */}
+              <chakra.span alignSelf="flex-start" my="0.5">
+                <NoticeKindTile isUnread={!notification.isRead} kind={notification.kind} />
+              </chakra.span>
               {/* Kind and unread state lead the row's name; the tile's icon shape and dot are their visual cues. */}
               <VisuallyHidden>
                 {notification.isRead ? null : `${t('notifications.unread')}, `}
@@ -411,35 +405,4 @@ const NotificationRow = memo(
       </Box>
     );
   }
-);
-
-/** The kind's icon on a tile, as the queue's rows show their state; an unread notice adds a dot to its corner. */
-const KindTile = ({ color, icon, isUnread }: { color: string; icon: LucideIcon; isUnread: boolean }) => (
-  <chakra.span
-    alignItems="center"
-    alignSelf="flex-start"
-    aria-hidden
-    bg="bg.subtle"
-    boxSize="8"
-    color={color}
-    display="flex"
-    flexShrink={0}
-    justifyContent="center"
-    position="relative"
-    rounded="md"
-  >
-    <Icon as={icon} boxSize="4" />
-    {isUnread ? (
-      <chakra.span
-        bg="accent.solid"
-        borderColor="bg.panel"
-        borderWidth="2px"
-        boxSize="2.5"
-        insetEnd="-0.5"
-        position="absolute"
-        rounded="full"
-        top="-0.5"
-      />
-    ) : null}
-  </chakra.span>
 );
