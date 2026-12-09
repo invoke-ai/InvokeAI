@@ -7,7 +7,7 @@ import { isConvertibleToDiffusers } from '@features/models/core/baseIdentity';
 import { useModelActions } from '@features/models/ui/detail/useModelActions';
 import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
 import { HuggingFaceIcon } from '@platform/ui/VendoredIcon';
-import { RefreshCcwIcon, Trash2Icon } from 'lucide-react';
+import { Trash2Icon, FileSearchIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 /**
@@ -51,7 +51,7 @@ export const ModelActionMenuItems = ({
   return (
     <>
       <Menu.Item value="reidentify" onClick={() => void handleReidentify()}>
-        <Icon as={RefreshCcwIcon} boxSize="3.5" />
+        <Icon as={FileSearchIcon} boxSize="3.5" />
         <Menu.ItemText fontSize="md">{t('models.reidentify')}</Menu.ItemText>
       </Menu.Item>
       {showConvertItem && isConvertibleToDiffusers(model) ? (

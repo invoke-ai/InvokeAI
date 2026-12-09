@@ -9,7 +9,7 @@ import {
   usePropertyGroupCollapsed,
 } from '@workbench/widgets/canvas/tool-presentation/propertyGroupStore';
 import { PropertyControlRow } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
-import { CircleAlertIcon, RotateCcwIcon, ScanSearchIcon, SlidersHorizontalIcon } from 'lucide-react';
+import { CircleAlertIcon, ScanSearchIcon, SlidersHorizontalIcon, RotateCwIcon } from 'lucide-react';
 import { useCallback, useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -148,7 +148,7 @@ export const ControlDetectionRow = ({
               w={ACTION_SIZE}
               onClick={onDetect}
             >
-              {model.action === 'retry' ? <RotateCcwIcon /> : <ScanSearchIcon />}
+              {model.action === 'retry' ? <RotateCwIcon /> : <ScanSearchIcon />}
             </IconButton>
           ) : null}
           <IconButton

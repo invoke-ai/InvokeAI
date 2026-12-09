@@ -9,7 +9,7 @@ import { describeDateRange, findInvalidDateToken, formatIsoDate, parseDateTokens
 import { CloseButton, INSET_BUTTON_PROPS, ToggleIconButton } from '@platform/ui/Button';
 import { InputShell } from '@platform/ui/InputShell';
 import { useQuery } from '@tanstack/react-query';
-import { ImageIcon, LibraryBigIcon, MapIcon, SparklesIcon } from 'lucide-react';
+import { ImageIcon, LibraryBigIcon, MapIcon, SearchSparklesIcon } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -277,7 +277,7 @@ export const GalleryItemSearch = () => {
           {...INSET_BUTTON_PROPS}
           checked={isSemanticMode}
           color={isSemanticMode ? 'fg.warning' : 'fg.muted'}
-          icon={SparklesIcon}
+          icon={SearchSparklesIcon}
           label={t('widgets.gallery.semanticSearchAriaLabel')}
           tooltip={isSemanticMode ? t('widgets.gallery.exitSemanticSearch') : t('widgets.gallery.searchSemantically')}
           variant="ghost"
@@ -417,7 +417,7 @@ const GallerySemanticChip = ({
   const kindIcon = useMemo(
     () => (
       <Icon
-        as={isText ? SparklesIcon : isCluster ? MapIcon : ImageIcon}
+        as={isText ? SearchSparklesIcon : isCluster ? MapIcon : ImageIcon}
         boxSize="3.5"
         color="fg.subtle"
         flexShrink={0}

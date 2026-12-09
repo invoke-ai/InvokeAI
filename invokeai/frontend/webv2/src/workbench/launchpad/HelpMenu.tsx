@@ -5,7 +5,7 @@ import { MenuContent } from '@platform/ui/Menu';
 import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
 import { DiscordIcon, GithubIcon } from '@platform/ui/VendoredIcon';
 import { useQueryClient } from '@tanstack/react-query';
-import { BookOpenTextIcon, ChevronRightIcon, ClapperboardIcon, CircleQuestionMarkIcon } from 'lucide-react';
+import { BookOpenTextIcon, ChevronRightIcon, CircleQuestionMarkIcon, CirclePlayIcon } from 'lucide-react';
 import { useCallback, useState, type ComponentType, type ElementType } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -33,7 +33,7 @@ const GUIDES: HelpLink[] = [
   },
   {
     href: 'https://www.youtube.com/@invokeai',
-    icon: ClapperboardIcon,
+    icon: CirclePlayIcon,
     labelKey: 'launchpad.help.youtube',
     value: 'youtube',
   },

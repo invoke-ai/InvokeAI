@@ -12,7 +12,6 @@ import {
   DropletIcon,
   EyeIcon,
   EyeOffIcon,
-  FilmIcon,
   FingerprintPatternIcon,
   FocusIcon,
   GaugeIcon,
@@ -24,6 +23,7 @@ import {
   SunMediumIcon,
   WavesIcon,
   type LucideIcon,
+  ChartScatterIcon,
 } from 'lucide-react';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -49,7 +49,7 @@ const CHILD_ROW_GLYPHS: Record<LayerChildRowKind, LucideIcon> = {
   'adjustment-hue': RainbowIcon,
   'adjustment-invert': ContrastIcon,
   'adjustment-levels': SlidersVerticalIcon,
-  'adjustment-noise': FilmIcon,
+  'adjustment-noise': ChartScatterIcon,
   'adjustment-texture': FingerprintPatternIcon,
   'layer-region': WandSparklesIcon,
   'mask-denoise': GaugeIcon,

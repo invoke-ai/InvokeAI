@@ -31,9 +31,9 @@ import {
   LockOpenIcon,
   PaletteIcon,
   PencilIcon,
-  SlidersHorizontalIcon,
   Trash2Icon,
   UngroupIcon,
+  SunMediumIcon,
 } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -251,7 +251,7 @@ export const LayerGroupContextMenu = ({
         locked || frozen || group.isLocked ? (
           <MenuActionItem
             disabled
-            icon={SlidersHorizontalIcon}
+            icon={SunMediumIcon}
             label={t('widgets.layers.menu.addAdjustment')}
             value="add-adjustment"
             onSelect={noop}
@@ -260,7 +260,7 @@ export const LayerGroupContextMenu = ({
           <Menu.Root positioning={SUBMENU_POSITIONING}>
             <Menu.TriggerItem aria-label={t('widgets.layers.menu.addAdjustment')}>
               <HStack gap="2" minW="0" w="full">
-                <Icon as={SlidersHorizontalIcon} boxSize="3.5" color="fg.subtle" flexShrink={0} />
+                <Icon as={SunMediumIcon} boxSize="3.5" color="fg.subtle" flexShrink={0} />
                 <Text flex="1" fontSize="md">
                   {t('widgets.layers.menu.addAdjustment')}
                 </Text>

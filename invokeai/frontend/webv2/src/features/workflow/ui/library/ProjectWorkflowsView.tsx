@@ -26,15 +26,7 @@ import { RenameDialog } from '@platform/ui/RenameDialog';
 import { Scrollable } from '@platform/ui/Scrollable';
 import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
 import { useQuery } from '@tanstack/react-query';
-import {
-  BookmarkIcon,
-  CopyIcon,
-  EllipsisIcon,
-  PencilIcon,
-  RefreshCwIcon,
-  Trash2Icon,
-  WorkflowIcon,
-} from 'lucide-react';
+import { BookmarkIcon, CopyIcon, EllipsisIcon, PencilIcon, Trash2Icon, WorkflowIcon, BookUpIcon } from 'lucide-react';
 import { type RefObject, useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -356,7 +348,7 @@ const useProjectWorkflowActions = ({
       />
       {canUpdateSource ? (
         <MenuActionItem
-          icon={RefreshCwIcon}
+          icon={BookUpIcon}
           label={t('workflowLibrary.updateTemplate')}
           value="update-template"
           onSelect={updateTemplate}

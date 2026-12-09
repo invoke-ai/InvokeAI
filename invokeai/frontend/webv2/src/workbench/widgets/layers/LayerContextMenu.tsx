@@ -63,10 +63,10 @@ import {
   ChevronRightIcon,
   CopyIcon,
   TrianglesCenterlineDashedVerticalIcon,
-  MergeIcon,
   MoreVerticalIcon,
   PaletteIcon,
-  SlidersHorizontalIcon,
+  SquaresUniteIcon,
+  SunMediumIcon,
 } from 'lucide-react';
 import { Fragment, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -1211,11 +1211,15 @@ const stopPropagation = (event: { stopPropagation: () => void }): void => event.
 const SUBMENU_META: Record<LayerContextSubmenuId, { defaultLabel: string; icon: LucideIcon; labelKey: string }> = {
   'add-adjustment': {
     defaultLabel: 'Add adjustment',
-    icon: SlidersHorizontalIcon,
+    icon: SunMediumIcon,
     labelKey: 'widgets.layers.menu.addAdjustment',
   },
   arrange: { defaultLabel: 'Arrange', icon: ArrowUpDownIcon, labelKey: 'widgets.layers.menu.arrange' },
-  boolean: { defaultLabel: 'Boolean operations', icon: MergeIcon, labelKey: 'widgets.layers.menu.booleanOperations' },
+  boolean: {
+    defaultLabel: 'Boolean operations',
+    icon: SquaresUniteIcon,
+    labelKey: 'widgets.layers.menu.booleanOperations',
+  },
   'color-label': { defaultLabel: 'Color label', icon: PaletteIcon, labelKey: 'widgets.layers.menu.colorLabel' },
   'convert-to': { defaultLabel: 'Convert to', icon: ArrowRightLeftIcon, labelKey: 'widgets.layers.menu.convertTo' },
   'copy-to': { defaultLabel: 'Copy to', icon: CopyIcon, labelKey: 'widgets.layers.menu.copyTo' },

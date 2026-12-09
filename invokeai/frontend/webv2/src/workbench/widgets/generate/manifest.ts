@@ -1,13 +1,13 @@
 import type { WidgetManifest } from '@workbench/widgetContracts';
 
-import { Settings2Icon } from 'lucide-react';
+import { ImageSparklesIcon } from 'lucide-react';
 
 export const generateWidgetManifest: WidgetManifest = {
   allowMultiple: false,
   allowedRegions: ['left'],
   failurePolicy: { isolateRenderFailure: true, onRegistrationFailure: 'disable' },
   graphBearing: { defaultGraphId: 'generate-graph', sourceId: 'generate', surfaces: ['left'] },
-  icon: Settings2Icon,
+  icon: ImageSparklesIcon,
   id: 'generate',
   label: (t) => t('widgets.labels.generate'),
   // The project's generation flags: they apply to every generation the project runs (Canvas and Upscale included), and

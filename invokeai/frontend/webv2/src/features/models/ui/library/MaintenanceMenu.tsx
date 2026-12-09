@@ -8,7 +8,7 @@ import { useExitPresence } from '@platform/react/useExitRetainedValue';
 import { useScopedAction } from '@platform/react/useScopedAction';
 import { assertAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { ConfirmDialog, IconButton, MenuContent } from '@platform/ui';
-import { BrushCleaningIcon, FolderSearchIcon, MoreHorizontalIcon, RefreshCcwIcon } from 'lucide-react';
+import { BrushCleaningIcon, FolderSearchIcon, MoreHorizontalIcon, RefreshCwIcon } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -67,7 +67,7 @@ export const MaintenanceMenu = () => {
           <Menu.Positioner>
             <MenuContent minW="14rem">
               <Menu.Item value="refresh" onClick={() => void handleRefresh()}>
-                <Icon as={RefreshCcwIcon} boxSize="3.5" />
+                <Icon as={RefreshCwIcon} boxSize="3.5" />
                 <Menu.ItemText>{t('models.refreshList')}</Menu.ItemText>
               </Menu.Item>
               <Menu.Item value="sync" onClick={() => setIsSyncDialogOpen(true)}>

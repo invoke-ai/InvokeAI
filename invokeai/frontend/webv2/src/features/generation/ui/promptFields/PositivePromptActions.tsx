@@ -58,7 +58,14 @@ import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import { PopoverContent } from '@platform/ui/Popover';
 import { Scrollable } from '@platform/ui/Scrollable';
 import { Tooltip } from '@platform/ui/Tooltip';
-import { ArrowUpLeftIcon, HistoryIcon, ImageUpIcon, PencilSparklesIcon, PlusIcon, TrashIcon } from 'lucide-react';
+import {
+  ArrowUpLeftIcon,
+  HistoryIcon,
+  PencilSparklesIcon,
+  PlusIcon,
+  TrashIcon,
+  FileTextSparklesIcon,
+} from 'lucide-react';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -943,7 +950,7 @@ const ImageToPromptButton = ({
             size="sm"
             variant="ghost"
           >
-            {rewrite.isRunning ? <Spinner /> : <ImageUpIcon />}
+            {rewrite.isRunning ? <Spinner /> : <FileTextSparklesIcon />}
           </IconButton>
         </Popover.Trigger>
       </Tooltip>

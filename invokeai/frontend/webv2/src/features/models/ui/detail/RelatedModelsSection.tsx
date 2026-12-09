@@ -32,7 +32,7 @@ import { getApiErrorMessage } from '@platform/transport/http';
 import { IconButton, FieldLabel, Tooltip } from '@platform/ui';
 import { ListItem } from '@platform/ui/list/ListItem';
 import { ListStack } from '@platform/ui/list/ListStack';
-import { Link2OffIcon } from 'lucide-react';
+import { LinkOffIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -203,7 +203,7 @@ const RelatedModelsForModel = ({ model, onError }: RelatedModelsSectionProps) =>
                       void handleRemove(key);
                     }}
                   >
-                    <Icon as={Link2OffIcon} boxSize="3" />
+                    <Icon as={LinkOffIcon} boxSize="3" />
                   </IconButton>
                 </Tooltip>
               }

@@ -21,12 +21,12 @@ import { Tooltip } from '@platform/ui/Tooltip';
 import {
   BoxIcon,
   EqualIcon,
-  ExternalLinkIcon,
   PowerIcon,
   PowerOffIcon,
   RotateCcwIcon,
   Trash2Icon,
   XIcon,
+  ArrowRightIcon,
 } from 'lucide-react';
 import { createContext, memo, use, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -472,7 +472,7 @@ const ConceptRowContent = ({
               <MenuContent minW="12rem">
                 {openInModelManager ? (
                   <MenuActionItem
-                    icon={ExternalLinkIcon}
+                    icon={ArrowRightIcon}
                     label={t('widgets.generate.conceptMenu.openInModelManager')}
                     value="open-in-model-manager"
                     onSelect={() => openInModelManager(key)}
