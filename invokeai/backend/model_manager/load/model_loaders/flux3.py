@@ -42,7 +42,7 @@ from invokeai.backend.model_manager.configs.main import (
 )
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
-from invokeai.backend.model_manager.load.model_util import calc_tokenizer_size_by_fs
+from invokeai.backend.model_manager.load.model_util import TOKENIZER_RUNTIME_OVERHEAD_BYTES, calc_tokenizer_size_by_fs
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.model_manager.util.qwen3_vl import drop_qwen3vl_visual_tower, normalize_qwen3vl_rope_config
 from invokeai.backend.quantization.dequantizing_linear import DequantizingLinear
@@ -235,7 +235,9 @@ class Flux3DiffusersModel(ModelLoader):
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int | None:
         if submodel_type is SubModelType.Tokenizer:
-            return calc_tokenizer_size_by_fs(model_path, "text_encoder", include_runtime_overhead=True)
+            return calc_tokenizer_size_by_fs(
+                model_path, "text_encoder", runtime_overhead_bytes=TOKENIZER_RUNTIME_OVERHEAD_BYTES
+            )
         return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:

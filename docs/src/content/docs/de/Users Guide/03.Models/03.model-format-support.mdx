@@ -103,9 +103,6 @@ langsam emuliert, wo die CPU keine native bf16-Unterstützung hat. Das benötigt
 Ist der RAM-Cache (`max_cache_ram_gb`) kleiner, erhöhen Sie ihn oder verwenden Sie einen GGUF-T5. Ein GGUF-T5 hält seine quantisierten
 Gewichte gepackt; nur seine dequantisierten Embeddings und die temporären Daten der Dequantisierung pro Schicht liegen in float32.
 
-Wenn ein lokaler T5-Tokenizerordner eine Datei namens `tokenizer_config.json` enthält, darf sie höchstens 1 MiB groß sein.
-InvokeAI lehnt größere Konfigurationsdateien vor dem Laden des Tokenizers ab, weil es die zu verwendende Vokabulardatei nicht bestimmen kann.
-
 Einzeldatei-Encoder für Qwen3 und Qwen2.5-VL (`qwen_2.5_vl_7b_fp8_scaled`) im skalierten fp8-Layout von ComfyUI behalten ebenfalls ihre
 Linear-Schichten in fp8, mit den eigenen Skalen der Datei, auf einer GPU, die fp8 halten kann: etwa 4,4 GB statt etwa 8,0 GB für
 Qwen3 4B, etwa 8,2 GB statt etwa 15,1 GB für Qwen3 8B und etwa 8,3 GB (die Datei ohne ihren ungenutzten LM-Head) statt

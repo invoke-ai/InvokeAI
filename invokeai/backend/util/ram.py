@@ -18,8 +18,9 @@ def require_ram_headroom(reservation_result: Any, bytes_needed: int, *, name: st
     """
     if getattr(reservation_result, "ram_headroom_satisfied", True) is False:
         named = f" for model '{name}'" if name is not None else ""
+        size = f"{bytes_needed / 2**20:.2f} MiB" if bytes_needed < 2**30 else f"{bytes_needed / 2**30:.2f} GiB"
         raise MemoryError(
-            f"Insufficient host memory for a {bytes_needed / 2**30:.2f} GiB model-load allocation{named}; "
+            f"Insufficient host memory for a {size} model-load allocation{named}; "
             "close other applications or load a smaller model."
         )
 

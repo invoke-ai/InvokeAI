@@ -4,12 +4,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 import torch
 
+from invokeai.backend.model_manager.load.model_cache.cached_model.bnb_state_dict import NF4_SERIALIZED_STATE_SUFFIX
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
-    _NF4_SERIALIZED_STATE_SUFFIX,
     CachedModelWithPartialLoad,
     HostMemoryAdmissionError,
 )
-from invokeai.backend.model_manager.load.model_cache.tensor_aliases import storage_key
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custom_modules.custom_module_mixin import (
     CustomModuleMixin,
 )
@@ -23,6 +22,7 @@ from tests.backend.model_manager.load.model_cache.cached_model.utils import (
     TiedWeightsModule,
     parameterize_keep_ram_copy,
     parameterize_mps_and_cuda,
+    real_nf4_layer,
 )
 
 
@@ -80,39 +80,10 @@ def _nf4_cached_model(
     return model.linear, cached_model
 
 
-def _real_nf4_layer(compress_statistics: bool) -> torch.nn.Module:
-    pytest.importorskip("bitsandbytes")
-
-    import bitsandbytes as bnb
-
-    from invokeai.backend.quantization.bnb_nf4 import InvokeLinearNF4
-
-    layer = InvokeLinearNF4(256, 256, bias=False, compress_statistics=compress_statistics)
-    packed_weight, quant_state = bnb.functional.quantize_4bit(
-        torch.arange(256 * 256, dtype=torch.float32).reshape(256, 256),
-        blocksize=64,
-        quant_type="nf4",
-        quant_storage=torch.uint8,
-        compress_statistics=compress_statistics,
-    )
-    layer.weight = bnb.nn.Params4bit(
-        packed_weight,
-        requires_grad=False,
-        quant_state=quant_state,
-        blocksize=64,
-        compress_statistics=compress_statistics,
-        quant_type="nf4",
-        quant_storage=torch.uint8,
-        bnb_quantized=True,
-        module=layer,
-    )
-    return layer
-
-
 def _real_nf4_cached_model(
     keep_ram_copy: bool, compress_statistics: bool
 ) -> tuple[torch.nn.Module, torch.nn.Module, CachedModelWithPartialLoad, dict[str, torch.Tensor]]:
-    layer = _real_nf4_layer(compress_statistics)
+    layer = real_nf4_layer(compress_statistics)
     model = torch.nn.Module()
     model.linear = layer
     cpu_state_dict = {key: tensor.clone() for key, tensor in model.state_dict().items()}
@@ -151,9 +122,7 @@ def test_real_nf4_flat_marker_admission_precedes_state_dict(
     keep_ram_copy: bool, fits: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     model, layer, cached_model, cpu_state_dict = _real_nf4_cached_model(keep_ram_copy, compress_statistics=False)
-    marker_key = "linear.weight.quant_state.bitsandbytes__nf4"
-    marker_bytes = cpu_state_dict[marker_key].nbytes
-    host_bytes_needed = marker_bytes + (0 if keep_ram_copy else cached_model.total_bytes())
+    host_bytes_needed = 2048 + (0 if keep_ram_copy else cached_model.total_bytes())
     assert cached_model.partial_load_to_vram(cached_model.total_bytes()) == cached_model.total_bytes()
 
     real_state_dict = model.state_dict
@@ -325,40 +294,14 @@ def test_nf4_regenerated_cpu_sidecar_does_not_recharge_resident_weight(
 def test_real_nf4_nested_offset_and_marker_admission(
     keep_ram_copy: bool, load_method: str, fits: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pytest.importorskip("bitsandbytes")
-
-    import bitsandbytes as bnb
-
-    from invokeai.backend.quantization.bnb_nf4 import InvokeLinearNF4
-
-    layer = InvokeLinearNF4(256, 256, bias=False, compress_statistics=True)
-    packed_weight, quant_state = bnb.functional.quantize_4bit(
-        torch.arange(256 * 256, dtype=torch.float32).reshape(256, 256),
-        blocksize=64,
-        quant_type="nf4",
-        quant_storage=torch.uint8,
-        compress_statistics=True,
-    )
-    layer.weight = bnb.nn.Params4bit(
-        packed_weight,
-        requires_grad=False,
-        quant_state=quant_state,
-        blocksize=64,
-        compress_statistics=True,
-        quant_type="nf4",
-        quant_storage=torch.uint8,
-        bnb_quantized=True,
-        module=layer,
-    )
+    layer = real_nf4_layer(compress_statistics=True)
     model = torch.nn.Sequential(layer)
     cpu_state_dict = model.state_dict()
     marker_key = "0.weight.quant_state.bitsandbytes__nf4"
     offset = layer.weight.quant_state.offset
     assert offset is not None and offset.device.type == "cpu" and offset.nbytes == 4
     expected_bytes = sum(tensor.nbytes for key, tensor in cpu_state_dict.items() if key != marker_key) + offset.nbytes
-    marker_bytes = cpu_state_dict[marker_key].nbytes
-    nested_map_bytes = cpu_state_dict["0.weight.nested_quant_map"].nbytes
-    unload_host_bytes = marker_bytes + nested_map_bytes + (offset.nbytes if keep_ram_copy else 0)
+    unload_host_bytes = 2048
     if not keep_ram_copy:
         unload_host_bytes += expected_bytes
 
@@ -436,44 +379,18 @@ def test_real_nf4_nested_offset_and_marker_admission(
 
 
 def test_real_nf4_nested_offset_is_admitted_when_owner_stays_on_cpu(monkeypatch: pytest.MonkeyPatch) -> None:
-    pytest.importorskip("bitsandbytes")
-
-    import bitsandbytes as bnb
-
-    from invokeai.backend.quantization.bnb_nf4 import InvokeLinearNF4
-
-    layer = InvokeLinearNF4(256, 256, bias=False, compress_statistics=True)
-    packed_weight, quant_state = bnb.functional.quantize_4bit(
-        torch.arange(256 * 256, dtype=torch.float32).reshape(256, 256),
-        blocksize=64,
-        quant_type="nf4",
-        quant_storage=torch.uint8,
-        compress_statistics=True,
-    )
-    layer.weight = bnb.nn.Params4bit(
-        packed_weight,
-        requires_grad=False,
-        quant_state=quant_state,
-        blocksize=64,
-        compress_statistics=True,
-        quant_type="nf4",
-        quant_storage=torch.uint8,
-        bnb_quantized=True,
-        module=layer,
-    )
+    layer = real_nf4_layer(compress_statistics=True)
     layer.weight.quant_state.state2.absmax = layer.weight.quant_state.state2.absmax.to("meta")
     layer.weight.quant_state.state2.code = layer.weight.quant_state.state2.code.to("meta")
     model = torch.nn.Module()
     model.linear = layer
     initial_state_dict = model.state_dict()
-    marker_bytes = initial_state_dict["linear.weight.quant_state.bitsandbytes__nf4"].nbytes
     nested_absmax_bytes = initial_state_dict["linear.weight.nested_absmax"].nbytes
     nested_map_bytes = initial_state_dict["linear.weight.nested_quant_map"].nbytes
-    offset_bytes = layer.weight.quant_state.offset.nbytes
     cached_model = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=False)
 
     selected_bytes = nested_absmax_bytes + nested_map_bytes
-    host_bytes_needed = marker_bytes + nested_map_bytes + selected_bytes + offset_bytes
+    host_bytes_needed = 2048 + selected_bytes
     real_state_dict = model.state_dict
     state_dict_calls = 0
 
@@ -492,7 +409,7 @@ def test_real_nf4_nested_offset_is_admitted_when_owner_stays_on_cpu(monkeypatch:
     monkeypatch.setattr(cached_model, "_load_state_dict_with_device_conversion", track_transfer)
 
     with pytest.raises(HostMemoryAdmissionError):
-        cached_model.partial_unload_from_vram(selected_bytes, host_bytes_available=host_bytes_needed - offset_bytes)
+        cached_model.partial_unload_from_vram(selected_bytes, host_bytes_available=host_bytes_needed - 1)
     assert state_dict_calls == 0
     assert transfer_calls == 0
     assert layer.weight.device.type == "cpu"
@@ -508,7 +425,7 @@ def test_real_nf4_nested_offset_is_admitted_when_owner_stays_on_cpu(monkeypatch:
 
 @pytest.mark.parametrize("fits", [True, False], ids=["exact-fit", "one-byte-short"])
 def test_real_nf4_unselected_meta_owner_reconstruction_is_admitted(fits: bool, monkeypatch: pytest.MonkeyPatch) -> None:
-    nested_layer = _real_nf4_layer(compress_statistics=True)
+    nested_layer = real_nf4_layer(compress_statistics=True)
     model = torch.nn.Module()
     model.dense = torch.nn.Linear(2, 2, bias=False)
     model.nf4 = nested_layer
@@ -518,15 +435,8 @@ def test_real_nf4_unselected_meta_owner_reconstruction_is_admitted(fits: bool, m
     cached_model._cur_vram_bytes = cached_model.total_bytes()
 
     marker_key = "nf4.weight.quant_state.bitsandbytes__nf4"
-    nested_map_key = "nf4.weight.nested_quant_map"
     dense_bytes = cached_model._state_dict_bytes["dense.weight"]
-    offset_bytes = nested_layer.weight.quant_state.offset.nbytes
-    host_bytes_needed = (
-        initial_state_dict[marker_key].nbytes
-        + initial_state_dict[nested_map_key].nbytes
-        + dense_bytes
-        + 2 * offset_bytes
-    )
+    host_bytes_needed = 2048 + dense_bytes
     offload_state_dict = {
         key: tensor if key == marker_key else torch.empty(tensor.shape, dtype=tensor.dtype, device="meta")
         for key, tensor in initial_state_dict.items()
@@ -563,9 +473,12 @@ def test_real_nf4_unselected_meta_owner_reconstruction_is_admitted(fits: bool, m
 
 
 @pytest.mark.parametrize("fits", [True, False], ids=["exact-fit", "one-byte-short"])
-def test_real_nf4_aliased_nested_offsets_reconstruct_per_module(fits: bool, monkeypatch: pytest.MonkeyPatch) -> None:
-    layer_a = _real_nf4_layer(compress_statistics=True)
-    layer_b = _real_nf4_layer(compress_statistics=True)
+@pytest.mark.parametrize("shared_module", [True, False], ids=["repeated-module", "distinct-modules"])
+def test_real_nf4_aliased_nested_offsets_reconstruct_per_module(
+    fits: bool, shared_module: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layer_a = real_nf4_layer(compress_statistics=True)
+    layer_b = layer_a if shared_module else type(layer_a)(256, 256, bias=False)
     shared_weight = layer_a.weight
     layer_b.weight = shared_weight
     model = torch.nn.Module()
@@ -573,34 +486,28 @@ def test_real_nf4_aliased_nested_offsets_reconstruct_per_module(fits: bool, monk
     model.b = layer_b
     assert model.a.weight is model.b.weight
     assert model.a.weight.quant_state.offset is model.b.weight.quant_state.offset
-    offset_bytes = shared_weight.quant_state.offset.nbytes
     initial_state_dict = model.state_dict()
     cached_model = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=False)
-    unique_state_dict_bytes = {}
-    for key, tensor in initial_state_dict.items():
-        if key.endswith(_NF4_SERIALIZED_STATE_SUFFIX):
-            continue
-        unique_state_dict_bytes[storage_key(tensor)] = tensor.nbytes
-    projected_total_bytes = sum(unique_state_dict_bytes.values()) + 2 * offset_bytes
-    assert cached_model.total_bytes() == projected_total_bytes
     assert cached_model.cur_vram_bytes() == 0
-    assert cached_model.partial_load_to_vram(cached_model.total_bytes()) == cached_model.total_bytes()
-    assert model.a.weight.quant_state.offset is not model.b.weight.quant_state.offset
+    moved = cached_model.full_load_to_vram()
+    # Read live packed and sidecar storage, not state_dict()'s temporary nested-map clones.
+    live_storages = set()
+    for layer in (model.a, model.b):
+        weight = layer.weight
+        state = weight.quant_state
+        for tensor in (weight, state.absmax, state.code, state.offset, state.state2.absmax, state.state2.code):
+            assert tensor.device.type == "meta"
+            live_storages.add(tensor.untyped_storage())
+    projected_total_bytes = sum(storage.nbytes() for storage in live_storages)
+    assert (model.a.weight.quant_state.offset is model.b.weight.quant_state.offset) is shared_module
+    assert (model.a.weight.quant_state.state2.code is model.b.weight.quant_state.state2.code) is shared_module
+    assert moved == cached_model.total_bytes() == cached_model.cur_vram_bytes() == projected_total_bytes
+    cached_model._cur_vram_bytes = None
     assert cached_model.cur_vram_bytes() == projected_total_bytes
 
-    marker_bytes = sum(
-        tensor.nbytes for key, tensor in initial_state_dict.items() if key.endswith(_NF4_SERIALIZED_STATE_SUFFIX)
-    )
-    nested_map_bytes = sum(
-        tensor.nbytes for key, tensor in initial_state_dict.items() if key.endswith("nested_quant_map")
-    )
-    transferred_bytes = sum(unique_state_dict_bytes.values()) + 2 * offset_bytes
-    reconstructed_offset_bytes = 2 * offset_bytes
-    transferred_offset_credit = 2 * offset_bytes
-    host_bytes_needed = (
-        marker_bytes + nested_map_bytes + transferred_bytes + reconstructed_offset_bytes - transferred_offset_credit
-    )
-    marker_keys = {key for key in initial_state_dict if key.endswith(_NF4_SERIALIZED_STATE_SUFFIX)}
+    # Serialization visits both registration paths even when there is only one live slot.
+    host_bytes_needed = 2 * 2048 + projected_total_bytes
+    marker_keys = {key for key in initial_state_dict if key.endswith(NF4_SERIALIZED_STATE_SUFFIX)}
     offload_state_dict = {
         key: tensor if key in marker_keys else torch.empty(tensor.shape, dtype=tensor.dtype, device="meta")
         for key, tensor in initial_state_dict.items()
@@ -639,56 +546,11 @@ def test_real_nf4_aliased_nested_offsets_reconstruct_per_module(fits: bool, monk
         assert cached_model.cur_vram_bytes() == projected_total_bytes
 
 
-def test_real_nf4_repeated_module_paths_project_one_nested_offset() -> None:
-    layer = _real_nf4_layer(compress_statistics=True)
-    model = torch.nn.Module()
-    model.a = layer
-    model.b = layer
-    assert model.a is model.b
-    assert model.a.weight.quant_state.offset is model.b.weight.quant_state.offset
-
-    initial_state_dict = model.state_dict()
-    offset_bytes = layer.weight.quant_state.offset.nbytes
-    unique_state_dict_bytes = {}
-    for key, tensor in initial_state_dict.items():
-        if key.endswith(_NF4_SERIALIZED_STATE_SUFFIX):
-            continue
-        unique_state_dict_bytes[storage_key(tensor)] = tensor.nbytes
-
-    cached_model = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=False)
-    assert cached_model.total_bytes() == sum(unique_state_dict_bytes.values()) + offset_bytes
-    assert cached_model.cur_vram_bytes() == 0
-
-
 @pytest.mark.parametrize("keep_ram_copy", [True, False], ids=["shadow", "no-shadow"])
 def test_real_nf4_serializer_scratch_is_admitted_before_state_dict(
     keep_ram_copy: bool, monkeypatch: pytest.MonkeyPatch
 ):
-    pytest.importorskip("bitsandbytes")
-
-    import bitsandbytes as bnb
-
-    from invokeai.backend.quantization.bnb_nf4 import InvokeLinearNF4
-
-    nf4 = InvokeLinearNF4(256, 256, bias=False, compress_statistics=True)
-    packed_weight, quant_state = bnb.functional.quantize_4bit(
-        torch.arange(256 * 256, dtype=torch.float32).reshape(256, 256),
-        blocksize=64,
-        quant_type="nf4",
-        quant_storage=torch.uint8,
-        compress_statistics=True,
-    )
-    nf4.weight = bnb.nn.Params4bit(
-        packed_weight,
-        requires_grad=False,
-        quant_state=quant_state,
-        blocksize=64,
-        compress_statistics=True,
-        quant_type="nf4",
-        quant_storage=torch.uint8,
-        bnb_quantized=True,
-        module=nf4,
-    )
+    nf4 = real_nf4_layer(compress_statistics=True)
     model = torch.nn.Module()
     model.nf4 = nf4
     model.dense = torch.nn.Linear(2, 2, bias=False)
@@ -701,7 +563,8 @@ def test_real_nf4_serializer_scratch_is_admitted_before_state_dict(
     nested_map = initial_state_dict["nf4.weight.nested_quant_map"]
     offset = nf4.weight.quant_state.offset
     assert offset is not None
-    serializer_bytes = marker.nbytes + nested_map.nbytes + offset.nbytes
+    serializer_bytes = 2048
+    assert marker.nbytes + nested_map.nbytes + 2 * offset.nbytes < serializer_bytes
     selected_bytes = model.dense.weight.nbytes
     host_transfer_bytes = selected_bytes if not keep_ram_copy else 0
 
@@ -776,11 +639,7 @@ def test_nf4_quant_state_sidecars_move_with_weight(keep_ram_copy: bool):
     assert (
         cached_model.partial_unload_from_vram(
             cached_model.total_bytes(),
-            host_bytes_available=(
-                state_dict["weight.quant_state.bitsandbytes__nf4"].nbytes
-                + state_dict["weight.nested_quant_map"].nbytes
-                + (model.linear.weight.quant_state.offset.nbytes if keep_ram_copy else cached_model.total_bytes())
-            ),
+            host_bytes_available=2048 + (0 if keep_ram_copy else cached_model.total_bytes()),
         )
         == resident_bytes
     )
@@ -1467,3 +1326,66 @@ def test_eviction_counts_only_buffer_storage_beyond_live_weights_and_their_shado
 
     # The CPU view extends beyond the retained weight shadow. The device buffer aliases the live weight exactly.
     assert cached.non_persistent_eviction_bytes(torch.device("meta")) == (backing[8:].nbytes, 0)
+
+
+@pytest.mark.parametrize("keep_ram_copy", [True, False])
+def test_real_nf4_resident_marker_does_not_reconstruct_weight(keep_ram_copy: bool):
+    model, layer, cached, cpu_state_dict = _real_nf4_cached_model(keep_ram_copy, compress_statistics=False)
+    total = cached.total_bytes()
+    assert cached.full_load_to_vram() == total
+    weight = layer.weight
+    assert weight.device.type == weight.quant_state.absmax.device.type == weight.quant_state.code.device.type == "meta"
+    assert model.state_dict()["linear.weight.quant_state.bitsandbytes__nf4"].device.type == "cpu"
+
+    assert cached.partial_load_to_vram(total) == 0
+    assert cached.repair_required_tensors_on_compute_device() == 0
+    assert layer.weight is weight  # Zero bytes alone does not detect a redundant deserialization.
+    assert cached.cur_vram_bytes() == total
+    if keep_ram_copy:
+        # The real flat NF4 serializer and the retained CPU shadow can complete the return leg from meta.
+        assert cached.partial_unload_from_vram(total, host_bytes_available=2048) == total
+        assert cached.cur_vram_bytes() == 0
+        assert layer.weight.device.type == "cpu"
+        torch.testing.assert_close(layer.weight.data, cpu_state_dict["linear.weight"])
+        torch.testing.assert_close(layer.weight.quant_state.absmax, cpu_state_dict["linear.weight.absmax"])
+        torch.testing.assert_close(layer.weight.quant_state.code, cpu_state_dict["linear.weight.quant_map"])
+
+
+def test_prequantized_int8_marker_is_not_a_resident_weight():
+    pytest.importorskip("bitsandbytes")
+    from invokeai.backend.quantization.bnb_llm_int8 import InvokeLinear8bitLt
+
+    layer = InvokeLinear8bitLt(8, 4, bias=False, has_fp16_weights=False)
+    packed = torch.arange(32, dtype=torch.int8).reshape(4, 8)
+    scales = torch.ones(4)
+    layer.load_state_dict({"weight": packed, "SCB": scales})
+    model = torch.nn.Sequential(layer)
+    cached = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=True)
+    expected_bytes = packed.nbytes + scales.nbytes
+    assert cached.total_bytes() == expected_bytes
+
+    for _ in range(2):
+        assert cached.full_load_to_vram() == expected_bytes
+        assert layer.weight.device.type == layer.weight.SCB.device.type == "meta"
+        assert model.state_dict()["0.weight_format"].device.type == "cpu"
+        assert cached.partial_load_to_vram(expected_bytes) == 0
+        assert cached.cur_vram_bytes() == expected_bytes
+        assert cached.full_unload_from_vram() == expected_bytes
+        assert cached.cur_vram_bytes() == 0
+        torch.testing.assert_close(layer.weight.data, packed)
+        torch.testing.assert_close(layer.weight.SCB, scales)
+
+
+def test_registered_weight_format_buffer_moves_and_counts():
+    model = torch.nn.Module()
+    model.weight = torch.nn.Parameter(torch.ones(2))
+    model.register_buffer("SCB", torch.ones(4))
+    model.weight.SCB = model.SCB
+    model.register_buffer("weight_format", torch.ones(2, dtype=torch.uint8))
+    cached = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=True)
+    expected_bytes = model.weight.nbytes + model.SCB.nbytes + model.weight_format.nbytes
+    assert cached.total_bytes() == expected_bytes
+    assert cached.full_load_to_vram() == expected_bytes
+    assert model.weight_format.device.type == "meta"
+    assert cached.full_unload_from_vram() == expected_bytes
+    assert model.weight_format.device.type == "cpu"

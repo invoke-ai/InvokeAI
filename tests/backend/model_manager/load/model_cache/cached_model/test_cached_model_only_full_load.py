@@ -19,6 +19,7 @@ from tests.backend.model_manager.load.model_cache.cached_model.utils import (
     TiedWeightsModule,
     parameterize_keep_ram_copy,
     parameterize_mps_and_cuda,
+    real_nf4_layer,
 )
 
 pytestmark = pytest.mark.usefixtures("stable_host_headroom")
@@ -97,38 +98,9 @@ def test_cached_model_full_load_and_unload(device: str, keep_ram_copy: bool):
     assert all(p.device.type == "cpu" for p in cached_model.model.parameters())
 
 
-def _nf4_layer(compress_statistics: bool):
-    pytest.importorskip("bitsandbytes")
-
-    import bitsandbytes as bnb
-
-    from invokeai.backend.quantization.bnb_nf4 import InvokeLinearNF4
-
-    layer = InvokeLinearNF4(256, 256, bias=False, compress_statistics=compress_statistics)
-    packed_weight, quant_state = bnb.functional.quantize_4bit(
-        torch.arange(256 * 256, dtype=torch.float32).reshape(256, 256),
-        blocksize=64,
-        quant_type="nf4",
-        quant_storage=torch.uint8,
-        compress_statistics=compress_statistics,
-    )
-    layer.weight = bnb.nn.Params4bit(
-        packed_weight,
-        requires_grad=False,
-        quant_state=quant_state,
-        blocksize=64,
-        compress_statistics=compress_statistics,
-        quant_type="nf4",
-        quant_storage=torch.uint8,
-        bnb_quantized=True,
-        module=layer,
-    )
-    return layer
-
-
 @pytest.mark.parametrize("compress_statistics", [False, True], ids=["single-quant", "nested-quant"])
 def test_nf4_shadow_restore_keeps_serialized_quant_state_marker_on_cpu(monkeypatch, compress_statistics: bool):
-    layer = _nf4_layer(compress_statistics)
+    layer = real_nf4_layer(compress_statistics)
     model = torch.nn.Sequential(layer)
     marker_key = "0.weight.quant_state.bitsandbytes__nf4"
     cpu_shadow = model.state_dict()
@@ -167,9 +139,10 @@ def test_nf4_shadow_restore_keeps_serialized_quant_state_marker_on_cpu(monkeypat
 
 
 @parameterize_keep_ram_copy
-def test_shared_nf4_weight_survives_full_transfer(keep_ram_copy: bool):
-    first = _nf4_layer(compress_statistics=True)
-    second = type(first)(256, 256, bias=False)
+@pytest.mark.parametrize("shared_module", [True, False], ids=["repeated-module", "distinct-modules"])
+def test_shared_nf4_weight_survives_full_transfer(keep_ram_copy: bool, shared_module: bool):
+    first = real_nf4_layer(compress_statistics=True)
+    second = first if shared_module else type(first)(256, 256, bias=False)
     second.weight = first.weight
     model = torch.nn.Sequential(first, second)
     original_data = first.weight.data
@@ -198,7 +171,7 @@ def test_shared_nf4_weight_survives_full_transfer(keep_ram_copy: bool):
 @parameterize_keep_ram_copy
 def test_nf4_full_unload_preserves_ordinary_ties_without_serialization(keep_ram_copy: bool, monkeypatch):
     model = TiedWeightsModule()
-    model.quantized = _nf4_layer(compress_statistics=False)
+    model.quantized = real_nf4_layer(compress_statistics=False)
     model.register_buffer("tied_buffer", model.embed.weight.detach())
     cached_model = CachedModelOnlyFullLoad(model, torch.device("cpu"), total_bytes=100, keep_ram_copy=keep_ram_copy)
     cached_model.full_load_to_vram()
@@ -273,9 +246,10 @@ def test_tied_full_load_without_ram_copy_moves_one_source_copy_before_module_to(
     assert module_to.call_count == 2
 
 
-def test_scb_sidecar_moves_with_plain_parameter_on_load_and_unload():
+def test_cb_and_scb_sidecars_move_with_plain_parameter_on_load_and_unload():
     model = torch.nn.Module()
     model.weight = torch.nn.Parameter(torch.tensor([[1.0, 2.0], [3.0, 4.0]]), requires_grad=False)
+    model.weight.CB = model.weight.detach()
     model.weight.SCB = torch.tensor([0.25, 0.5])
     original_weight = model.weight.detach()
     original_scb = model.weight.SCB
@@ -291,6 +265,7 @@ def test_scb_sidecar_moves_with_plain_parameter_on_load_and_unload():
 
     assert model.weight.data_ptr() != original_weight.data_ptr()
     assert model.weight.SCB.data_ptr() != original_scb.data_ptr()
+    assert model.weight.CB.data_ptr() == model.weight.data_ptr()
     assert torch.equal(model.weight, expected_weight)
     assert torch.equal(model.weight.SCB, expected_scb)
     loaded_weight = model.weight.detach()
@@ -301,17 +276,24 @@ def test_scb_sidecar_moves_with_plain_parameter_on_load_and_unload():
     assert model.weight.data_ptr() != loaded_weight.data_ptr()
     assert isinstance(model.weight.SCB, torch.Tensor)
     assert model.weight.SCB.data_ptr() != loaded_scb.data_ptr()
+    assert model.weight.CB.data_ptr() == model.weight.data_ptr()
     assert torch.equal(model.weight, expected_weight)
     assert torch.equal(model.weight.SCB, expected_scb)
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA to exercise both transfer directions")
-def test_tied_transfer_does_not_call_child_state_dict_hooks():
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu:0",
+        pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is not available")),
+    ],
+)
+def test_tied_transfer_does_not_call_child_state_dict_hooks(device: str):
     model = TiedWeightsModule()
     model.head = HookCheckingLinear()
     model.head.weight = model.embed.weight
     cached_model = CachedModelOnlyFullLoad(
-        model=model, compute_device=torch.device("cuda"), total_bytes=100, keep_ram_copy=False
+        model=model, compute_device=torch.device(device), total_bytes=100, keep_ram_copy=False
     )
 
     cached_model.full_load_to_vram()
@@ -320,15 +302,21 @@ def test_tied_transfer_does_not_call_child_state_dict_hooks():
     assert model.head.weight.data_ptr() == model.embed.weight.data_ptr()
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA to exercise both transfer directions")
-def test_tied_transfer_preserves_parameter_subclass():
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu:0",
+        pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is not available")),
+    ],
+)
+def test_tied_transfer_preserves_parameter_subclass(device: str):
     model = TiedWeightsModule()
     ordinary = model.embed.weight
     tagged = TaggedParameter(ordinary.detach())
     model.head.weight = tagged
     model.register_buffer("shared_buffer", ordinary.data)
     cached_model = CachedModelOnlyFullLoad(
-        model=model, compute_device=torch.device("cuda"), total_bytes=100, keep_ram_copy=False
+        model=model, compute_device=torch.device(device), total_bytes=100, keep_ram_copy=False
     )
 
     cached_model.full_load_to_vram()
@@ -347,11 +335,17 @@ def test_tied_transfer_preserves_parameter_subclass():
     assert model.shared_buffer.data_ptr() == model.embed.weight.data_ptr()
 
 
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu:0",
+        pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is not available")),
+    ],
+)
 @pytest.mark.parametrize("keep_ram_copy", [False, True])
-def test_tied_invoke_int8_parameter_uses_specialized_conversion(keep_ram_copy: bool):
-    """An InvokeInt8Params tie must quantize through its own CUDA conversion path."""
-    if not torch.cuda.is_available():
-        pytest.skip("requires CUDA to exercise bitsandbytes conversion")
+def test_tied_invoke_int8_parameter_uses_specialized_conversion(keep_ram_copy: bool, device: str):
+    """The specialized tie must reach BnB conversion and survive dtype restoration."""
+    pytest.importorskip("bitsandbytes")
     from invokeai.backend.quantization.bnb_llm_int8 import InvokeInt8Params, InvokeLinear8bitLt
 
     model = torch.nn.Module()
@@ -365,41 +359,55 @@ def test_tied_invoke_int8_parameter_uses_specialized_conversion(keep_ram_copy: b
         SCB=None,
     )
     cached_model = CachedModelOnlyFullLoad(
-        model=model, compute_device=torch.device("cuda"), total_bytes=100, keep_ram_copy=keep_ram_copy
+        model=model, compute_device=torch.device(device), total_bytes=100, keep_ram_copy=keep_ram_copy
     )
 
+    inputs = torch.randn(2, 64, device=device)
+    expected = None
     for _ in range(2):
         cached_model.full_load_to_vram()
         assert model.linear.weight.CB is not None
         assert model.linear.weight.SCB is not None
-        output = model.linear(torch.randn(2, 64, device="cuda"))
+        cached_model.restore_counted_dtypes()
+        assert model.linear.weight.dtype == torch.int8
+        output = model.linear(inputs)
         assert output.shape == (2, 128)
+        if expected is not None:
+            torch.testing.assert_close(output, expected)
+        expected = output
         cached_model.full_unload_from_vram()
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA and bitsandbytes int8 kernels")
-def test_prequantized_int8_sidecars_move_with_weight_without_ram_copy():
+@pytest.mark.parametrize(
+    "device",
+    [
+        "cpu:0",
+        pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is not available")),
+    ],
+)
+def test_prequantized_int8_sidecars_move_with_weight_without_ram_copy(device: str):
     """A no-shadow full transfer must move pre-quantized CB and SCB with the parameter and preserve inference."""
+    pytest.importorskip("bitsandbytes")
     from invokeai.backend.quantization.bnb_llm_int8 import InvokeLinear8bitLt
 
     torch.manual_seed(0)
     source = torch.nn.Linear(64, 32)
     layer = InvokeLinear8bitLt(input_features=64, output_features=32, has_fp16_weights=False)
     layer.load_state_dict(source.state_dict())
-    layer.to("cuda")
-    inputs = torch.randn(2, 64, device="cuda")
+    layer.to(device)
+    inputs = torch.randn(2, 64, device=device)
     expected = layer(inputs)
 
     # Start from a pre-quantized CPU layer, as the model loader does.
     cpu_state_dict = {key: value.to("cpu") for key, value in layer.state_dict().items()}
     layer.load_state_dict(cpu_state_dict)
 
-    cached_model = CachedModelOnlyFullLoad(layer, torch.device("cuda"), total_bytes=100, keep_ram_copy=False)
+    cached_model = CachedModelOnlyFullLoad(layer, torch.device(device), total_bytes=100, keep_ram_copy=False)
     cached_model.full_load_to_vram()
-    assert layer.weight.device.type == "cuda"
-    assert layer.weight.CB is not None and layer.weight.CB.device.type == "cuda"
+    assert layer.weight.device.type == torch.device(device).type
+    assert layer.weight.CB is not None and layer.weight.CB.device.type == torch.device(device).type
     assert layer.weight.CB.data_ptr() == layer.weight.data.data_ptr()
-    assert layer.weight.SCB is not None and layer.weight.SCB.device.type == "cuda"
+    assert layer.weight.SCB is not None and layer.weight.SCB.device.type == torch.device(device).type
     assert torch.allclose(layer(inputs), expected, atol=1e-5)
 
     cached_model.full_unload_from_vram()
@@ -409,9 +417,9 @@ def test_prequantized_int8_sidecars_move_with_weight_without_ram_copy():
     assert layer.weight.SCB is not None and layer.weight.SCB.device.type == "cpu"
 
     cached_model.full_load_to_vram()
-    assert layer.weight.CB is not None and layer.weight.CB.device.type == "cuda"
+    assert layer.weight.CB is not None and layer.weight.CB.device.type == torch.device(device).type
     assert layer.weight.CB.data_ptr() == layer.weight.data.data_ptr()
-    assert layer.weight.SCB is not None and layer.weight.SCB.device.type == "cuda"
+    assert layer.weight.SCB is not None and layer.weight.SCB.device.type == torch.device(device).type
     assert torch.allclose(layer(inputs), expected, atol=1e-5)
 
 

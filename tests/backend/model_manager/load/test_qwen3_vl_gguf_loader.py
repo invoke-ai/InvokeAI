@@ -109,7 +109,7 @@ def test_the_bundled_tokenizer_is_sized_from_its_assets(monkeypatch, tmp_path) -
     ) == calc_tokenizer_size_by_fs(QWEN3_VL_TOKENIZER_DIR)
     assert loader._get_host_bytes_needed(
         config, tmp_path / "qwen3vl_tiny.gguf", SubModelType.Tokenizer
-    ) == calc_tokenizer_size_by_fs(QWEN3_VL_TOKENIZER_DIR, include_runtime_overhead=True, include_compressed_json=True)
+    ) == calc_tokenizer_size_by_fs(QWEN3_VL_TOKENIZER_DIR, runtime_overhead_bytes=130 * 2**20)
 
 
 def test_a_krea2_shaped_forward_produces_hidden_states(loaded_encoder) -> None:

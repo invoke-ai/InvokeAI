@@ -4,7 +4,6 @@ Both serve the model, its tokenizer and its processor as submodels, so a caller 
 container the same way, through the model cache (`load_text_llm_tokenizer_and_processor`).
 """
 
-import json
 from logging import Logger
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
@@ -30,13 +29,9 @@ from invokeai.backend.model_manager.configs.text_llm import (
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_util import (
-    _TOKENIZER_CONFIG_MAX_BYTES,
-    QWEN3VL_PROCESSOR_PARSE_OVERLAP_COPIES,
+    GEMMA_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
     QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
-    TOKENIZER_RUNTIME_OVERHEAD_BYTES,
-    calc_tokenizer_host_bytes_needed_by_fs,
     calc_tokenizer_size_by_fs,
-    local_text_llm_tokenizer_file_overrides,
 )
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint, safetensors_backend
@@ -61,37 +56,11 @@ _GATED_DELTANET_MODEL_TYPES = frozenset({"qwen3_5", "qwen3_5_text", "qwen3_5_moe
 # only at `<|endoftext|>`, while the chat template ends the assistant's turn with `<|im_end|>`. Such a folder takes the
 # end-of-turn and padding ids of the vendored generation config, written for this tokenizer.
 _QWEN3_5_MODEL_TYPES = frozenset({"qwen3_5", "qwen3_5_text"})
-_QWEN3_5_TOKENIZER_MODEL_TYPES = _QWEN3_5_MODEL_TYPES | frozenset({"qwen3_5_moe", "qwen3_5_moe_text"})
 
 # Widened on load although the int8 build stores it quantized. The LM head is 248320 x 4096: as an
 # `Int8ConvrotLinear` it would materialize two bf16 copies on every forward -- 3.8 GiB, more than the default working
 # memory -- and every generated token would dequantize all of it for a one-row matmul. Dense, it costs 0.95 GiB more.
 _DEQUANTIZED_ON_LOAD = ("lm_head",)
-
-
-def _tokenizer_model_config(model_path: Path, *, reject_oversized_config: bool = True) -> dict[str, object] | None:
-    try:
-        with (model_path / "config.json").open("rb") as config_file:
-            config_bytes = config_file.read(_TOKENIZER_CONFIG_MAX_BYTES + 1)
-    except OSError:
-        return None
-    if len(config_bytes) > _TOKENIZER_CONFIG_MAX_BYTES:
-        if reject_oversized_config:
-            raise ValueError(
-                f"Cannot estimate tokenizer host memory: config.json in '{model_path}' exceeds "
-                f"the {_TOKENIZER_CONFIG_MAX_BYTES:,}-byte inspection limit."
-            )
-        return None
-    try:
-        config = json.loads(config_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError, RecursionError):
-        return None
-    return config if isinstance(config, dict) else None
-
-
-def _tokenizer_model_type(config: dict[str, object] | None) -> str | None:
-    model_type = config.get("model_type") if config is not None else None
-    return model_type if isinstance(model_type, str) else None
 
 
 class _TextLLMLoader(ModelLoader):
@@ -102,50 +71,16 @@ class _TextLLMLoader(ModelLoader):
     ) -> int:
         # The text side is loaded from the model folder but must not reserve its weight files.
         if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
-            model_metadata = _tokenizer_model_config(model_path, reject_oversized_config=False)
-            model_type = _tokenizer_model_type(model_metadata)
-            return calc_tokenizer_size_by_fs(
-                model_path,
-                include_processor_config=submodel_type is SubModelType.Processor,
-                include_model_config=True,
-                model_type=model_type,
-                infer_auto_tokenizer_vocabulary=True,
-                auto_tokenizer_model_config=model_metadata,
-                allow_tokenizer_file_override=True,
-                allow_vocab_file_override=True,
-            )
+            return calc_tokenizer_size_by_fs(model_path)
         return super().get_size_fs(config, model_path, submodel_type)
 
     def _get_host_bytes_needed(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int | None:
         if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
-            model_metadata = _tokenizer_model_config(model_path)
-            model_type = _tokenizer_model_type(model_metadata)
-            runtime_overhead = (
-                QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES
-                if model_type in _QWEN3_5_TOKENIZER_MODEL_TYPES
-                else TOKENIZER_RUNTIME_OVERHEAD_BYTES
-            )
-            return calc_tokenizer_host_bytes_needed_by_fs(
-                model_path,
-                runtime_overhead_bytes=runtime_overhead,
-                infer_auto_tokenizer_vocabulary=True,
-                auto_tokenizer_model_config=model_metadata,
-                include_chat_template_json=submodel_type is SubModelType.Processor,
-                chat_template_json_parse_overlap_copies=(
-                    QWEN3VL_PROCESSOR_PARSE_OVERLAP_COPIES if submodel_type is SubModelType.Processor else 0
-                ),
-                include_processor_config=submodel_type is SubModelType.Processor,
-                include_model_config=True,
-                processor_config_parse_overlap_copies=None,
-                model_type=model_type,
-                allow_inline_vocabulary=True,
-                allow_external_vocabulary_symlinks=True,
-                require_inspectable_files=True,
-                allow_tokenizer_file_override=True,
-                allow_vocab_file_override=True,
-            )
+            # The generic config has no tokenizer family; use the largest measured local-family allowance
+            # (Gemma-3 at 307 MiB and UMT5 through TextLLM at 299 MiB).
+            return calc_tokenizer_size_by_fs(model_path, runtime_overhead_bytes=GEMMA_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
         return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     def _without_mtp_head(self, names: dict[str, str], what: str) -> dict[str, str]:
@@ -191,22 +126,10 @@ class TextLLMModelLoader(_TextLLMLoader):
                     model.generation_config.eos_token_id = vendored.eos_token_id
                     model.generation_config.pad_token_id = vendored.pad_token_id
                 return model
-            case SubModelType.Tokenizer | SubModelType.Processor:
-                model_metadata = _tokenizer_model_config(model_path, reject_oversized_config=False)
-                model_type = _tokenizer_model_type(model_metadata)
-                is_processor = submodel_type is SubModelType.Processor
-                parser = AutoProcessor if is_processor else AutoTokenizer
-                return parser.from_pretrained(
-                    model_path,
-                    local_files_only=True,
-                    **local_text_llm_tokenizer_file_overrides(
-                        model_path,
-                        infer_auto_tokenizer_vocabulary=True,
-                        auto_tokenizer_model_config=model_metadata,
-                        model_type=model_type,
-                        include_processor_config=is_processor,
-                    ),
-                )
+            case SubModelType.Tokenizer:
+                return AutoTokenizer.from_pretrained(model_path, local_files_only=True)
+            case SubModelType.Processor:
+                return AutoProcessor.from_pretrained(model_path, local_files_only=True)
 
         raise ValueError(
             "Only the model, its Tokenizer and its Processor can be loaded from a TextLLM. "
@@ -236,9 +159,7 @@ class TextLLMCheckpointLoader(_TextLLMLoader):
 
             return calc_tokenizer_size_by_fs(
                 _TOKENIZER_DIR,
-                include_runtime_overhead=True,
                 runtime_overhead_bytes=QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
-                include_compressed_json=True,
             )
         return super()._get_host_bytes_needed(config, model_path, submodel_type)
 

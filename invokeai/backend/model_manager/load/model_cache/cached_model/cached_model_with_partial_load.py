@@ -6,6 +6,10 @@ from typing import Iterator
 
 import torch
 
+from invokeai.backend.model_manager.load.model_cache.cached_model.bnb_state_dict import (
+    NF4_SERIALIZER_SCRATCH_BYTES,
+    bnb_state_dict_metadata,
+)
 from invokeai.backend.model_manager.load.model_cache.counted_dtypes import return_to_counted_dtypes
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
 from invokeai.backend.model_manager.load.model_cache.tensor_aliases import (
@@ -21,7 +25,6 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.custo
 from invokeai.backend.util.calc_tensor_size import calc_tensor_size
 from invokeai.backend.util.logging import InvokeAILogger
 
-_NF4_SERIALIZED_STATE_SUFFIX = ".quant_state.bitsandbytes__nf4"
 MB = 2**20
 
 
@@ -102,46 +105,12 @@ class CachedModelWithPartialLoad:
         # Bitsandbytes serializes NF4 quantization metadata below the packed parameter key (for example,
         # `weight.quant_state.bitsandbytes__nf4`). These tensors have distinct storage, but moving only the packed
         # bytes leaves the quantization state on the source device and makes the layer unusable.
-        parameter_keys: set[str] = set()
-        bnb_parameter_keys: set[str] = set()
-        parameter_offset_bytes: dict[str, int] = {}
-        nested_parameter_keys: set[str] = set()
-        counted_offset_slots: set[tuple[int, str]] = set()
-        # Nested BnB state reconstructs this live offset from marker metadata, so it is absent from state_dict sizes.
-        for module_name, module in self._model.named_modules(remove_duplicate=False):
-            for name, parameter in module._parameters.items():
-                if parameter is None:
-                    continue
-                key = f"{module_name + '.' if module_name else ''}{name}"
-                parameter_keys.add(key)
-                quant_state = getattr(parameter, "quant_state", None)
-                if quant_state is not None and f"{key}{_NF4_SERIALIZED_STATE_SUFFIX}" in model_state_dict:
-                    bnb_parameter_keys.add(key)
-                state2 = getattr(quant_state, "state2", None)
-                if state2 is not None:
-                    nested_parameter_keys.add(key)
-                offset = getattr(quant_state, "offset", None)
-                if isinstance(offset, torch.Tensor):
-                    # A state-dict load reconstructs one offset per module slot. Repeated paths for the same module
-                    # still refer to one slot, while distinct modules sharing a Params4bit need separate projections.
-                    offset_slot = (id(module), name)
-                    if offset_slot not in counted_offset_slots:
-                        parameter_offset_bytes[key] = offset.nbytes
-                        counted_offset_slots.add(offset_slot)
-        self._parameter_keys = parameter_keys
-        self._bnb_parameter_keys = bnb_parameter_keys
-        self._parameter_offset_bytes = parameter_offset_bytes
-        self._nested_parameter_keys = nested_parameter_keys
-        self._bnb_marker_bytes_by_parameter = {
-            key: tensor.nbytes
-            for key in bnb_parameter_keys
-            if isinstance(tensor := model_state_dict.get(f"{key}{_NF4_SERIALIZED_STATE_SUFFIX}"), torch.Tensor)
-        }
-        self._bnb_nested_map_bytes_by_parameter = {
-            key: tensor.nbytes
-            for key in nested_parameter_keys
-            if isinstance(tensor := model_state_dict.get(f"{key}.nested_quant_map"), torch.Tensor)
-        }
+        parameter_keys = {key for key, _ in model.named_parameters(remove_duplicate=False)}
+        nf4_params, parameter_offset_bytes, _, self._serialized_marker_keys = bnb_state_dict_metadata(
+            model, model_state_dict
+        )
+        self._bnb_parameter_keys = set(nf4_params)
+        self._bnb_serializer_scratch_bytes = NF4_SERIALIZER_SCRATCH_BYTES * len(nf4_params)
         self._state_dict_key_to_parameter_key: dict[str, str] = {}
         for key in model_state_dict:
             parts = key.split(".")
@@ -155,10 +124,16 @@ class CachedModelWithPartialLoad:
                     alias_groups[group_key] = group
                 break
         self._aliases = {key: tuple(group) for key, group in alias_groups.items() if len(group) > 1}
-        self._state_dict_bytes = {
-            key: (0 if key.endswith(_NF4_SERIALIZED_STATE_SUFFIX) else size) + parameter_offset_bytes.get(key, 0)
-            for key, size in aliases.bytes_by_key.items()
-        }
+        self._state_dict_bytes: dict[str, int] = {}
+        for key, size in aliases.bytes_by_key.items():
+            parent = self._state_dict_key_to_parameter_key.get(key)
+            # BnB clones the nested map for each serialized path. Like the offset, only one
+            # live map exists per distinct nested module slot, not per repeated registration.
+            if key in self._serialized_marker_keys or (
+                parent in nf4_params and key == f"{parent}.nested_quant_map" and parent not in parameter_offset_bytes
+            ):
+                size = 0
+            self._state_dict_bytes[key] = size + parameter_offset_bytes.get(key, 0)
         self._total_bytes = sum(self._state_dict_bytes.values())
         # The dtype each of those byte counts is in. A holder may cast weights in place (the SD VAE nodes upcast the
         # VAE to fp32); the last unlock returns them to these dtypes (see `restore_counted_dtypes`), so between locks
@@ -251,64 +226,13 @@ class CachedModelWithPartialLoad:
             state_dict[key] = tensor
         return state_dict
 
-    def _bnb_unload_host_bytes_needed(
-        self,
-        state_dict: dict[str, torch.Tensor],
-        keys_to_offload: set[str],
-        transferred_bytes: int,
-    ) -> int:
-        """Estimate host allocations not already covered by retained state or selected transfer bytes."""
-        if not keys_to_offload:
-            return 0
-        if not self._bnb_parameter_keys:
-            return transferred_bytes if self._cpu_state_dict is None else 0
-
-        selected_parameter_keys = {
-            key if key in self._parameter_keys else self._state_dict_key_to_parameter_key.get(key)
-            for key in keys_to_offload
-        }
-        selected_parameter_keys.discard(None)
-
-        # BnB always packs non-tensor metadata into a newly allocated CPU marker and clones each nested quant map while
-        # serializing, regardless of the map's source device. A selected device-to-CPU map is already charged as a
-        # transferred tensor below, but the serializer clone is an additional allocation.
-        serializer_bytes = sum(self._bnb_marker_bytes_by_parameter.values())
-        serializer_bytes += sum(self._bnb_nested_map_bytes_by_parameter.values())
-
-        # ``load_state_dict(assign=True)`` reconstructs every nested QuantState offset, even for owners that are not
-        # selected for this partial unload. CPU targets allocate the scalar once; non-CPU targets briefly retain the
-        # CPU scalar and allocate a destination scalar. Count this per parameter/module rather than per backing
-        # storage because aliased Params4bit instances each rebuild their own offset. A selected non-CPU owner whose
-        # offset was counted in the transferred state-dict bytes gets that one offset credited back below.
-        offset_reconstruction_bytes = 0
-        offset_transfer_credit = 0
-        for key in self._nested_parameter_keys:
-            offset_bytes = self._parameter_offset_bytes.get(key, 0)
-            if not offset_bytes:
-                continue
-            target_device_type = "cpu" if key in selected_parameter_keys else state_dict[key].device.type
-            offset_reconstruction_bytes += offset_bytes if target_device_type == "cpu" else 2 * offset_bytes
-            if self._cpu_state_dict is None and key in selected_parameter_keys and state_dict[key].device.type != "cpu":
-                offset_transfer_credit += self._parameter_offset_bytes.get(key, 0)
-        offset_reconstruction_bytes -= offset_transfer_credit
-
-        return (
-            serializer_bytes + offset_reconstruction_bytes + (transferred_bytes if self._cpu_state_dict is None else 0)
-        )
-
     def _group_off_device_keys(
         self, state_dict: dict[str, torch.Tensor], key: str, device: torch.device
     ) -> tuple[str, ...]:
-        group = self._aliases.get(key, (key,))
-        owner_on_device = any(
-            group_key in self._parameter_keys and state_dict[group_key].device.type == device.type
-            for group_key in group
-        )
         return tuple(
             group_key
-            for group_key in group
-            if state_dict[group_key].device.type != device.type
-            and not (owner_on_device and group_key.endswith(_NF4_SERIALIZED_STATE_SUFFIX))
+            for group_key in self._aliases.get(key, (key,))
+            if group_key not in self._serialized_marker_keys and state_dict[group_key].device.type != device.type
         )
 
     def _find_modules_that_support_autocast(self) -> dict[str, torch.nn.Module]:
@@ -724,7 +648,7 @@ class CachedModelWithPartialLoad:
     def _load_state_dict_with_device_conversion(
         self, state_dict: dict[str, torch.Tensor], keys_to_convert: set[str], target_device: torch.device
     ):
-        keys_to_convert = {key for key in keys_to_convert if not key.endswith(_NF4_SERIALIZED_STATE_SUFFIX)}
+        keys_to_convert = keys_to_convert - self._serialized_marker_keys
         if self._cpu_state_dict is not None:
             # Run the fast version.
             self._load_state_dict_with_fast_device_conversion(
@@ -952,7 +876,12 @@ class CachedModelWithPartialLoad:
             keys_to_offload.update(group)
 
         if available is not None:
-            host_bytes_needed = self._bnb_unload_host_bytes_needed(cur_state_dict, keys_to_offload, vram_bytes_freed)
+            host_bytes_needed = 0
+            if keys_to_offload:
+                # Serialization reconstructs NF4 metadata for every path, even those not selected to move.
+                host_bytes_needed = self._bnb_serializer_scratch_bytes
+                if self._cpu_state_dict is None:
+                    host_bytes_needed += vram_bytes_freed
 
         if available is not None and host_bytes_needed > available:
             raise HostMemoryAdmissionError(

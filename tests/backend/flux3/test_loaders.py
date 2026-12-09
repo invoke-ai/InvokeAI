@@ -19,7 +19,6 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch
 )
 from invokeai.backend.model_manager.load.model_loaders import flux3 as flux3_loaders
 from invokeai.backend.model_manager.load.model_loaders.flux3 import Flux3CheckpointModel, Flux3GGUFCheckpointModel
-from invokeai.backend.model_manager.load.model_util import calc_tokenizer_size_by_fs
 from invokeai.backend.model_manager.taxonomy import Flux3VariantType, SubModelType
 from invokeai.backend.quantization import single_file_checkpoint
 from invokeai.backend.quantization.gguf.ggml_tensor import HOST_DEQUANT_PEAK_COPIES, GGMLTensor
@@ -44,13 +43,12 @@ def test_diffusers_tokenizer_size_uses_text_encoder_assets(tmp_path) -> None:
     tokenizer_dir = tmp_path / "text_encoder"
     tokenizer_dir.mkdir()
     (tokenizer_dir / "tokenizer.json").write_bytes(b"tokenizer assets")
-    (tokenizer_dir / "config.json").write_bytes(b"not a tokenizer asset")
+    (tokenizer_dir / "config.json").write_bytes(b"model config for auto tokenizer")
     loader = object.__new__(flux3_loaders.Flux3DiffusersModel)
 
     size = loader.get_size_fs(SimpleNamespace(), tmp_path, SubModelType.Tokenizer)
 
-    assert size == calc_tokenizer_size_by_fs(tokenizer_dir)
-    assert size == len(b"tokenizer assets")
+    assert size == len(b"tokenizer assets") + len(b"model config for auto tokenizer")
 
 
 @pytest.mark.parametrize(

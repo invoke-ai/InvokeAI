@@ -3,6 +3,7 @@ from typing import Any
 
 import torch
 
+from invokeai.backend.model_manager.load.model_cache.cached_model.bnb_state_dict import bnb_state_dict_metadata
 from invokeai.backend.model_manager.load.model_cache.counted_dtypes import return_to_counted_dtypes
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
 from invokeai.backend.model_manager.load.model_cache.tensor_aliases import (
@@ -61,16 +62,18 @@ class CachedModelOnlyFullLoad:
         self._specialized_parameter_keys: set[str] = set()
         self._shared_nf4_keys: list[list[str]] = []
         self._shadow_restore_offset_bytes = 0
+        self._serialized_marker_keys: set[str] = set()
         if state_dict is not None:
             registered: dict[str, torch.Tensor] = dict(model.named_parameters(remove_duplicate=False))
             specialized_keys = {key for key, p in registered.items() if type(p).cuda is not torch.Tensor.cuda}
+            nf4_parameters, _, restore_offset_bytes, self._serialized_marker_keys = bnb_state_dict_metadata(
+                model, state_dict
+            )
+            if keep_ram_copy:
+                self._shadow_restore_offset_bytes = restore_offset_bytes
             nf4_keys: dict[int, list[str]] = {}
-            for key, param in registered.items():
-                if f"{key}.quant_state.bitsandbytes__nf4" in state_dict:
-                    nf4_keys.setdefault(id(param), []).append(key)
-                    if keep_ram_copy and f"{key}.nested_absmax" in state_dict:
-                        # Each load hook rebuilds its own offset, including for two layers sharing a weight.
-                        self._shadow_restore_offset_bytes += param.quant_state.offset.nbytes
+            for key, param in nf4_parameters.items():
+                nf4_keys.setdefault(id(param), []).append(key)
             self._shared_nf4_keys = [keys for keys in nf4_keys.values() if len(keys) > 1]
             registered.update(model.named_buffers(remove_duplicate=False))
             # Serialization hooks expose additional tensors (NF4 scales, codebooks and markers) that are not slots.
@@ -236,7 +239,7 @@ class CachedModelOnlyFullLoad:
                 if (
                     k in specialized_keys
                     or k.rpartition(".")[0] in specialized_keys
-                    or k.endswith("quant_state.bitsandbytes__nf4")
+                    or k in self._serialized_marker_keys
                 ):
                     new_state_dict[k] = v
                     continue

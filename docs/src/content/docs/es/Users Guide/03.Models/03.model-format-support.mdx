@@ -103,9 +103,6 @@ lentamente donde la CPU no tiene compatibilidad nativa con bf16. Eso ocupa unos 
 si la caché de RAM (`max_cache_ram_gb`) es más pequeña, auméntala o usa un T5 GGUF. Un T5 GGUF mantiene empaquetados sus pesos
 cuantizados; solo sus embeddings descuantizados y los valores transitorios de la descuantización por capa están en float32.
 
-Si una carpeta local del tokenizador T5 contiene un archivo `tokenizer_config.json`, su tamaño no debe superar 1 MiB.
-InvokeAI rechaza los archivos de configuración más grandes antes de cargar el tokenizador porque no puede determinar qué archivo de vocabulario usar.
-
 Los codificadores Qwen3 y Qwen2.5-VL (`qwen_2.5_vl_7b_fp8_scaled`) de archivo único en el formato fp8 escalado de ComfyUI también mantienen sus
 capas Linear en fp8, con las escalas propias del archivo, en una GPU que pueda contener fp8: unos 4.4 GB en lugar de unos 8.0 GB para
 Qwen3 4B, unos 8.2 GB en lugar de unos 15.1 GB para Qwen3 8B, y unos 8.3 GB (el archivo menos su LM head sin usar) en lugar

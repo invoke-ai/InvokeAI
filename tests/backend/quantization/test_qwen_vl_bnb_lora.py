@@ -104,7 +104,7 @@ def test_sidecar_lora_on_a_bnb_quantized_encoder(
     # before its first forward, as in the node. Quantization is deterministic, so the two instances agree.
     reference = _load(checkpoint, quantization)
     with torch.no_grad():
-        reference_hidden = reference(input_ids=input_ids, output_hidden_states=True).hidden_states[-1]
+        reference_hidden = reference.model(input_ids=input_ids, output_hidden_states=True).hidden_states[-1]
     del reference
 
     model = _load(checkpoint, quantization)
@@ -118,7 +118,7 @@ def test_sidecar_lora_on_a_bnb_quantized_encoder(
 
     with torch.no_grad():
         # Wrapped layers without a patch compute what the unwrapped model did.
-        wrapped_hidden = model(input_ids=input_ids, output_hidden_states=True).hidden_states[-1]
+        wrapped_hidden = model.model(input_ids=input_ids, output_hidden_states=True).hidden_states[-1]
         assert torch.equal(wrapped_hidden, reference_hidden)
 
         unpatched = layer(x)

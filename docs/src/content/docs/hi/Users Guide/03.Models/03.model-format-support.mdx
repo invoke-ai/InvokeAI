@@ -103,9 +103,6 @@ fp8 builds उन्हें संभाल सकने वाले GPU प�
 अगर RAM cache (`max_cache_ram_gb`) उससे छोटा है, तो उसे बढ़ाएँ या GGUF T5 इस्तेमाल करें। GGUF T5 अपने quantized
 weights packed रखता है; सिर्फ़ उसके dequantized embeddings और per-layer dequantization transients float32 होते हैं।
 
-अगर स्थानीय T5 tokenizer फ़ोल्डर में `tokenizer_config.json` है, तो उसका आकार 1 MiB से अधिक नहीं हो सकता।
-इससे बड़ी कॉन्फ़िगरेशन फ़ाइल होने पर InvokeAI तय नहीं कर पाता कि कौन-सी vocabulary फ़ाइल इस्तेमाल करनी है, इसलिए वह tokenizer लोड करने से पहले ही उसे अस्वीकार कर देता है।
-
 ComfyUI के scaled fp8 layout में single-file Qwen3 और Qwen2.5-VL (`qwen_2.5_vl_7b_fp8_scaled`) encoders भी fp8 संभाल सकने वाले GPU पर
 अपनी Linear layers fp8 में, फ़ाइल के अपने scales के साथ, रखते हैं: Qwen3 4B के लिए लगभग 8.0 GB की जगह लगभग 4.4 GB,
 Qwen3 8B के लिए लगभग 15.1 GB की जगह लगभग 8.2 GB, और Qwen2.5-VL के लिए लगभग 15.5 GB की जगह लगभग 8.3 GB (फ़ाइल, उसके

@@ -28,7 +28,7 @@ from invokeai.backend.model_manager.load.load_default import (
 )
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
-from invokeai.backend.model_manager.load.model_util import calc_tokenizer_size_by_fs
+from invokeai.backend.model_manager.load.model_util import TOKENIZER_RUNTIME_OVERHEAD_BYTES, calc_tokenizer_size_by_fs
 from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
 from invokeai.backend.model_manager.qwen3_vl_labels import variant_label
 from invokeai.backend.model_manager.taxonomy import (
@@ -508,7 +508,9 @@ class Krea2DiffusersModel(GenericDiffusersLoader):
 
     def _get_host_bytes_needed(self, config, model_path, submodel_type=None) -> int | None:
         if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
-            return calc_tokenizer_size_by_fs(model_path / SubModelType.Tokenizer.value, include_runtime_overhead=True)
+            return calc_tokenizer_size_by_fs(
+                model_path / SubModelType.Tokenizer.value, runtime_overhead_bytes=TOKENIZER_RUNTIME_OVERHEAD_BYTES
+            )
         return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     def _load_model(
@@ -851,7 +853,9 @@ class Qwen3VLEncoderLoader(ModelLoader):
 
     def _get_host_bytes_needed(self, config, model_path, submodel_type=None) -> int | None:
         if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
-            return calc_tokenizer_size_by_fs(self._component_paths(model_path)[1], include_runtime_overhead=True)
+            return calc_tokenizer_size_by_fs(
+                self._component_paths(model_path)[1], runtime_overhead_bytes=TOKENIZER_RUNTIME_OVERHEAD_BYTES
+            )
         return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     def _load_model(
@@ -998,9 +1002,7 @@ class _Qwen3VLEncoderSingleFileLoader(ModelLoader, Generic[_Qwen3VLSingleFileCon
 
             if load_bundled_qwen3_vl_tokenizer.cache_info().currsize:
                 return 0
-            return calc_tokenizer_size_by_fs(
-                _TOKENIZER_DIR, include_runtime_overhead=True, include_compressed_json=True
-            )
+            return calc_tokenizer_size_by_fs(_TOKENIZER_DIR, runtime_overhead_bytes=TOKENIZER_RUNTIME_OVERHEAD_BYTES)
         return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     @abstractmethod

@@ -93,7 +93,6 @@ class GenericDiffusersLoader(ModelLoader):
             require_ram_headroom(
                 self._ram_cache.make_room(fallback_bytes, host_bytes_needed=fallback_bytes),
                 fallback_bytes,
-                name=path.name,
             )
         return model_class.from_pretrained(path, **kwargs)
 

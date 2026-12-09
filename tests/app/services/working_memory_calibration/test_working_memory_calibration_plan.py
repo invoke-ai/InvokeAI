@@ -525,6 +525,8 @@ def test_the_plan_sizes_for_what_the_cache_gives_a_calibration_lock(
 ) -> None:
     """A dedicated card: the calibration's offload moves every other model out, so what they hold counts; the cache's
     reserve and cap apply."""
+    # The simulated card has dedicated VRAM even on a host with integrated CUDA.
+    monkeypatch.setattr(devices, "device_is_integrated", lambda device: False)
     monkeypatch.setattr(
         TorchDevice, "cuda_mem_get_info", classmethod(lambda cls, device: ((process_mib - 2048) * MIB, 16304 * MIB))
     )
@@ -543,6 +545,7 @@ def test_a_working_memory_floor_beyond_what_the_cache_gives_leaves_nothing_to_pl
     """A lock never reserves less than `device_working_mem_gb`. Set beyond what the cache can give a calibration on
     the card (the 16 GB card of the test above, 2048px at the default), even the smallest case's lock would leave the
     VAE partly loaded: the plan says the card cannot calibrate rather than queue cases whose windows fit no line."""
+    monkeypatch.setattr(devices, "device_is_integrated", lambda device: False)
     monkeypatch.setattr(TorchDevice, "cuda_mem_get_info", classmethod(lambda cls, device: (14256 * MIB, 16304 * MIB)))
     monkeypatch.setattr(torch.cuda, "memory_allocated", lambda device=None: 2048 * MIB)
     monkeypatch.setattr(mock_invoker.services.configuration, "device_working_mem_gb", 15.0)

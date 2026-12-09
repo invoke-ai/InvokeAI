@@ -270,14 +270,20 @@ def test_missing_diffusers_variant_admits_default_weights_before_retry(cold_load
             )
 
     config = Main_Diffusers_Wan_Config.model_construct(
-        key="wan", name="wan", path=str(tmp_path), repo_variant=ModelRepoVariant.FP16, cpu_only=True
+        key="wan", name="Wan fp16 variant", path=str(tmp_path), repo_variant=ModelRepoVariant.FP16, cpu_only=True
     )
     loader = cold_loader(WanDiffusersModel, checkpoint_size if fits else checkpoint_size - 1)
     if fits:
         loader.load_model(config, SubModelType.Transformer)
     else:
-        with pytest.raises(torch.OutOfMemoryError, match="Insufficient host memory"):
+        with pytest.raises(torch.OutOfMemoryError, match="Insufficient host memory") as refusal:
             loader.load_model(config, SubModelType.Transformer)
+
+        assert type(refusal.value) is torch.OutOfMemoryError
+        message = str(refusal.value)
+        assert message.count("model '") == 1
+        assert message.startswith("Loading model 'Wan fp16 variant (transformer)' failed:")
+        assert f"{checkpoint_size / 2**20:.2f} MiB model-load allocation" in message
 
 
 def test_missing_transformers_variant_prefers_the_single_file_to_a_stale_index(cold_loader, tmp_path):

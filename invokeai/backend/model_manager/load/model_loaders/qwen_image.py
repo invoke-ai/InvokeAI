@@ -23,7 +23,7 @@ from invokeai.backend.model_manager.load.load_default import (
 )
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
-from invokeai.backend.model_manager.load.model_util import calc_tokenizer_size_by_fs
+from invokeai.backend.model_manager.load.model_util import TOKENIZER_RUNTIME_OVERHEAD_BYTES, calc_tokenizer_size_by_fs
 from invokeai.backend.model_manager.qwen_image_controlnet_keys import is_qwen_image_instantx_controlnet
 from invokeai.backend.model_manager.taxonomy import (
     AnyModel,
@@ -118,7 +118,7 @@ class _QwenVLEncoderTokenizerSizing:
 
         if load_bundled_qwen2_5_vl_tokenizer.cache_info().currsize:
             return 0
-        return calc_tokenizer_size_by_fs(_TOKENIZER_DIR, include_runtime_overhead=True, include_compressed_json=True)
+        return calc_tokenizer_size_by_fs(_TOKENIZER_DIR, runtime_overhead_bytes=TOKENIZER_RUNTIME_OVERHEAD_BYTES)
 
 
 def _build_qwen_image_transformer_config(sd: dict, is_edit: bool) -> dict:

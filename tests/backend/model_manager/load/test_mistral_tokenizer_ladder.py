@@ -22,7 +22,6 @@ from safetensors.torch import save_file
 from transformers import AutoProcessor, AutoTokenizer, PreTrainedTokenizerBase
 
 from invokeai.backend.model_manager.load.model_loaders import mistral_encoder
-from invokeai.backend.model_manager.load.model_util import calc_tokenizer_host_bytes_needed_by_fs
 from invokeai.backend.model_manager.taxonomy import MistralVariantType
 
 # These rungs exist for the encoders that consume FLUX.2's template, so that is the variant they
@@ -76,6 +75,9 @@ def test_root_directory_falls_back_to_autotokenizer(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(mistral_encoder, "_TOKENIZER_LOADER_CLASSES", (processor, auto_tokenizer))
     _no_hf_fallback(monkeypatch)
 
+    assert mistral_encoder._mistral_tokenizer_size(model_dir) == sum(
+        file.stat().st_size for file in model_dir.iterdir()
+    )
     assert mistral_encoder._load_tokenizer_for_model(model_dir, MagicMock(), FLUX2_VARIANT) is tokenizer
     # Order matters: AutoProcessor stays the preferred loader, AutoTokenizer is the fallback.
     assert processor.calls == [model_dir]
@@ -93,29 +95,6 @@ def test_sibling_tokenizer_dir_falls_back_to_autotokenizer(monkeypatch: pytest.M
 
     assert mistral_encoder._load_tokenizer_for_model(model_dir, MagicMock(), FLUX2_VARIANT) is tokenizer
     assert auto_tokenizer.calls == [tokenizer_dir]
-
-
-def test_sibling_wordpiece_tokenizer_is_admitted_at_its_native_size(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from transformers import BertTokenizer
-
-    sibling = tmp_path / "tokenizer"
-    sibling.mkdir()
-    (sibling / "config.json").write_text('{"model_type":"electra"}')
-    vocab = sibling / "vocab.txt"
-    vocab.write_text("[PAD]\n[UNK]\n[CLS]\n[SEP]\n[MASK]\nbright\n##er\n", encoding="utf-8")
-    _no_hf_fallback(monkeypatch)
-    tokenizer = mistral_encoder._load_tokenizer_for_model(tmp_path, MagicMock(), FLUX2_VARIANT)
-    assert isinstance(tokenizer, BertTokenizer)
-    assert tokenizer.tokenize("brighter") == ["bright", "##er"]
-    assert mistral_encoder._mistral_tokenizer_host_bytes_needed(tmp_path) == (
-        130 * 2**20 + vocab.stat().st_size + (sibling / "config.json").stat().st_size
-    )
-    assert (
-        mistral_encoder._mistral_tokenizer_size(tmp_path)
-        == vocab.stat().st_size + (sibling / "config.json").stat().st_size
-    )
 
 
 def test_tekken_only_dir_keyerror_does_not_escape(monkeypatch: pytest.MonkeyPatch, model_dir: Path) -> None:
@@ -258,130 +237,6 @@ def test_valid_tekken_file_is_read_before_transformers_sees_the_dir(
     assert isinstance(tokenizer, mistral_encoder._TekkenRawTextAdapter)
     assert tokenizer is not probe_result
     assert probe.calls == [], "the directory must never be handed to transformers"
-    expected_later_probe = calc_tokenizer_host_bytes_needed_by_fs(
-        tekken_model_dir, runtime_overhead_bytes=130 * 2**20, include_model_config=True
-    )
-    assert mistral_encoder._mistral_tokenizer_host_bytes_needed(tekken_model_dir) == max(
-        108 * 2**20, expected_later_probe
-    )
-
-
-def test_valid_tekken_does_not_inspect_unused_oversized_hf_config(tekken_model_dir: Path) -> None:
-    (tekken_model_dir / "tokenizer_config.json").write_bytes(b"x" * (2**20 + 1))
-
-    assert mistral_encoder._mistral_tokenizer_host_bytes_needed(tekken_model_dir) == 108 * 2**20
-
-
-def test_sibling_tekken_does_not_inspect_unused_oversized_root_config(tmp_path: Path) -> None:
-    model_dir = tmp_path / "mistral"
-    tokenizer_dir = model_dir / "tokenizer"
-    tokenizer_dir.mkdir(parents=True)
-    _write_valid_tekken(tokenizer_dir / "tekken.json")
-    (model_dir / "tokenizer_config.json").write_bytes(b"x" * (2**20 + 1))
-
-    assert mistral_encoder._mistral_tokenizer_host_bytes_needed(model_dir) == 108 * 2**20
-    tokenizer = mistral_encoder._load_tokenizer_for_model(model_dir, MagicMock(), FLUX2_VARIANT)
-    assert isinstance(tokenizer, mistral_encoder._TekkenRawTextAdapter)
-
-
-def test_invalid_root_tekken_keeps_sibling_hf_host_estimate_before_oversized_root_config(tmp_path: Path) -> None:
-    from transformers import T5Tokenizer
-
-    from invokeai.backend.model_manager.load.model_loaders.flux import _T5_TOKENIZER_DIR
-
-    model_dir = tmp_path / "mistral"
-    model_dir.mkdir()
-    (model_dir / "config.json").write_text('{"model_type":"mistral3"}', encoding="utf-8")
-    (model_dir / "tekken.json").write_text("not-json", encoding="utf-8")
-    (model_dir / "tokenizer_config.json").write_bytes(b"x" * (2**20 + 1))
-    tokenizer_dir = model_dir / "tokenizer"
-    tokenizer_dir.mkdir()
-    for name in ("tokenizer.json", "tokenizer_config.json"):
-        shutil.copyfile(_T5_TOKENIZER_DIR / name, tokenizer_dir / name)
-
-    host_bytes_needed = mistral_encoder._mistral_tokenizer_host_bytes_needed(model_dir)
-    tokenizer = mistral_encoder._load_tokenizer_for_model(model_dir, MagicMock(), FLUX2_VARIANT)
-
-    assert isinstance(tokenizer, T5Tokenizer)
-    assert host_bytes_needed > mistral_encoder._TEKKEN_RUNTIME_MEMORY_BYTES
-
-
-@pytest.fixture
-def root_t5_with_oversized_sibling(tmp_path: Path) -> Path:
-    from invokeai.backend.model_manager.load.model_loaders.flux import _T5_TOKENIZER_DIR
-
-    for name in ("tokenizer.json", "tokenizer_config.json"):
-        shutil.copyfile(_T5_TOKENIZER_DIR / name, tmp_path / name)
-    sibling = tmp_path / "tokenizer"
-    sibling.mkdir()
-    (sibling / "tekken.json").write_text("not-json", encoding="utf-8")
-    (sibling / "tokenizer_config.json").write_bytes(b"{}".ljust(2**20 + 1))
-    return tmp_path
-
-
-def test_oversized_sibling_hf_probe_falls_back_to_real_root_tokenizer(
-    root_t5_with_oversized_sibling: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from transformers import T5Tokenizer
-
-    _no_hf_fallback(monkeypatch)
-    tokenizer = mistral_encoder._load_tokenizer_for_model(root_t5_with_oversized_sibling, MagicMock(), FLUX2_VARIANT)
-    assert isinstance(tokenizer, T5Tokenizer)
-    assert Path(tokenizer.name_or_path) == root_t5_with_oversized_sibling
-    assert len(tokenizer) == 32100
-
-
-def test_oversized_sibling_hf_probe_admits_the_root_tokenizer(root_t5_with_oversized_sibling: Path) -> None:
-    root = root_t5_with_oversized_sibling
-    expected = 130 * 2**20 + (root / "tokenizer.json").stat().st_size + (root / "tokenizer_config.json").stat().st_size
-    assert mistral_encoder._mistral_tokenizer_host_bytes_needed(root) == expected
-
-
-def test_oversized_sibling_hf_probe_admits_a_larger_embedded_fallback(
-    root_t5_with_oversized_sibling: Path, embedded_tekken_file: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = root_t5_with_oversized_sibling
-    encoder_dir = root / "text_encoder"
-    encoder_dir.mkdir()
-    checkpoint = embedded_tekken_file.rename(encoder_dir / "encoder.safetensors")
-    _no_hf_fallback(monkeypatch)
-    tokenizer = mistral_encoder._load_tokenizer_for_model(root, MagicMock(), FLUX2_VARIANT)
-    assert isinstance(tokenizer, mistral_encoder._TekkenRawTextAdapter)
-
-    # Use a release-sized metadata result so the embedded peak dominates without writing a large test checkpoint.
-    monkeypatch.setattr(mistral_encoder, "_embedded_tekken_size", lambda path: 32 * 2**20 if path == checkpoint else 0)
-    assert mistral_encoder._mistral_tokenizer_host_bytes_needed(root) == (
-        32 * 2**20 * mistral_encoder.TOKENIZER_EMBEDDED_RUNTIME_MULTIPLIER
-    )
-
-
-def test_tekken_host_estimate_does_not_parse_the_payload(
-    monkeypatch: pytest.MonkeyPatch, tekken_model_dir: Path
-) -> None:
-    from mistral_common.tokens.tokenizers.mistral import MistralTokenizer
-
-    (tekken_model_dir / "tokenizer_config.json").write_bytes(b"x" * (2**20 + 1))
-    parse = MagicMock(wraps=MistralTokenizer.from_file)
-    monkeypatch.setattr(MistralTokenizer, "from_file", parse)
-
-    assert mistral_encoder._mistral_tokenizer_host_bytes_needed(tekken_model_dir) == 108 * 2**20
-    parse.assert_not_called()
-
-
-def test_malformed_tekken_rejects_uninspectable_hf_fallback_before_transformers(
-    monkeypatch: pytest.MonkeyPatch, tekken_model_dir: Path
-) -> None:
-    (tekken_model_dir / "tekken.json").write_bytes(b"not-json")
-    (tekken_model_dir / "tokenizer_config.json").write_bytes(b"x" * (2**20 + 1))
-    probe = _FakeLoader("AutoTokenizer")
-    monkeypatch.setattr(mistral_encoder, "_TOKENIZER_LOADER_CLASSES", (probe,))
-    from_hf = MagicMock()
-    monkeypatch.setattr(mistral_encoder, "_load_tokenizer_from_hf", from_hf)
-
-    with pytest.raises(ValueError, match=r"tokenizer_config\.json.*inspection limit"):
-        mistral_encoder._load_tokenizer_for_model(tekken_model_dir, MagicMock(), FLUX2_VARIANT)
-    assert probe.calls == []
-    from_hf.assert_not_called()
 
 
 def test_tekken_markers_encode_as_single_special_ids(tekken_model_dir: Path) -> None:
@@ -465,6 +320,65 @@ def embedded_tekken_file(tmp_path: Path) -> Path:
     path = tmp_path / "ministral-3-3b.safetensors"
     save_file({"tekken_model": torch.frombuffer(bytearray(vocab.read_bytes()), dtype=torch.uint8)}, str(path))
     return path
+
+
+@pytest.mark.parametrize("layout", ["sibling-tekken", "root-tekken", "sibling-tokenizer"])
+def test_folder_with_local_tokenizer_does_not_size_encoder_shard_headers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: str
+) -> None:
+    import safetensors
+
+    from invokeai.backend.t5.t5_tokenizer import _TOKENIZER_DIR
+
+    root = tmp_path / "encoder"
+    tokenizer_dir = root if layout == "root-tekken" else root / "tokenizer"
+    tokenizer_dir.mkdir(parents=True)
+    if layout == "sibling-tokenizer":
+        shutil.copyfile(_TOKENIZER_DIR / "tokenizer.json", tokenizer_dir / "tokenizer.json")
+        shutil.copyfile(_TOKENIZER_DIR / "tokenizer_config.json", tokenizer_dir / "tokenizer_config.json")
+    else:
+        _write_valid_tekken(tokenizer_dir / "tekken.json")
+    expected_bytes = sum(file.stat().st_size for file in tokenizer_dir.iterdir())
+    weights_dir = root / "text_encoder"
+    weights_dir.mkdir()
+    for i in range(3):
+        save_file({"weight": torch.ones(2)}, str(weights_dir / f"model-{i}.safetensors"))
+
+    open_header = MagicMock(wraps=safetensors.safe_open)
+    monkeypatch.setattr(safetensors, "safe_open", open_header)
+    _no_hf_fallback(monkeypatch)
+
+    assert mistral_encoder._mistral_tokenizer_size(root) == expected_bytes
+    open_header.assert_not_called()
+    tokenizer = mistral_encoder._load_tokenizer_for_model(root, MagicMock(), FLUX2_VARIANT)
+    assert tokenizer is not None
+    open_header.assert_not_called()
+
+
+def test_embedded_folder_fallback_keeps_dynamic_host_admission(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, embedded_tekken_file: Path
+) -> None:
+    root = tmp_path / "encoder"
+    tokenizer_dir = root / "tokenizer"
+    tokenizer_dir.mkdir(parents=True)
+    (tokenizer_dir / "tekken.json").write_text("not valid Tekken", encoding="utf-8")
+    weights_dir = root / "text_encoder"
+    weights_dir.mkdir()
+    embedded = embedded_tekken_file.rename(weights_dir / "model.safetensors")
+    assert mistral_encoder._embedded_tekken_size(embedded) > 0
+
+    # Bound an arbitrarily larger serialized blob without allocating it in a unit test.
+    large_payload = 32 * 2**20
+    monkeypatch.setattr(mistral_encoder, "_embedded_tekken_size", lambda file: large_payload if file == embedded else 0)
+    assert mistral_encoder._mistral_tokenizer_host_bytes_needed(root) == 8 * large_payload
+    _no_hf_fallback(monkeypatch)
+    tokenizer = mistral_encoder._load_tokenizer_for_model(root, MagicMock(), FLUX2_VARIANT)
+    assert isinstance(tokenizer, mistral_encoder._TekkenRawTextAdapter)
+
+    # Metadata alone is not enough to skip the embedded rung for disk sizing.
+    (tokenizer_dir / "tekken.json").unlink()
+    (tokenizer_dir / "tokenizer_config.json").write_text("{}", encoding="utf-8")
+    assert mistral_encoder._mistral_tokenizer_size(root) == large_payload
 
 
 def test_the_embedded_blob_rung_serves_each_family_its_own_form(

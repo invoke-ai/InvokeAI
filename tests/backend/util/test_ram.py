@@ -8,14 +8,18 @@ import torch
 from invokeai.backend.util.ram import require_ram_headroom, state_dict_cast_bytes
 
 
-def test_require_ram_headroom_names_the_model_when_given() -> None:
+@pytest.mark.parametrize(
+    ("bytes_needed", "expected_size"),
+    [(512 * 2**20, "512.00 MiB"), (1023 * 2**20, "1023.00 MiB"), (2**30, "1.00 GiB"), (3 * 2**30, "3.00 GiB")],
+)
+def test_require_ram_headroom_names_the_model_when_given(bytes_needed: int, expected_size: str) -> None:
     """A refusal must tell the user which model did not fit, not just how many bytes were asked for."""
     reservation = SimpleNamespace(ram_headroom_satisfied=False)
 
     with pytest.raises(MemoryError, match="Insufficient host memory") as exc_info:
-        require_ram_headroom(reservation, 3 * 1024**3, name="Flux Fill")
+        require_ram_headroom(reservation, bytes_needed, name="Flux Fill")
 
-    assert "Flux Fill" in str(exc_info.value)
+    assert f"{expected_size} model-load allocation for model 'Flux Fill'" in str(exc_info.value)
 
 
 def test_state_dict_cast_bytes_same_dtype_has_no_additional_bytes() -> None:

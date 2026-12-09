@@ -42,7 +42,7 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch
 from invokeai.backend.util import devices as devices_module
 from invokeai.backend.util.devices import EmptyCacheOutcome, TorchDevice
 from tests.backend.model_manager.conftest import patch_integrated_cuda
-from tests.backend.model_manager.load.model_cache.cached_model.utils import DummyModule
+from tests.backend.model_manager.load.model_cache.cached_model.utils import DummyModule, real_nf4_layer
 
 
 @pytest.fixture
@@ -456,22 +456,35 @@ def test_integrated_cuda_public_partial_unload_refuses_before_cpu_transfer(mock_
         cache.shutdown()
 
 
-def test_integrated_cuda_partial_relock_still_attempts_shadow_shedding(mock_logger: MagicMock):
-    """CPU fixture marks partial residency and stubs transfer to retain the shadow-shedding path."""
+@pytest.mark.parametrize("integrated", [False, True], ids=["dedicated", "integrated"])
+@pytest.mark.parametrize("shed_weights", [False, True], ids=["resident", "shed"])
+def test_partial_relock_warns_only_after_shedding_weights(integrated: bool, shed_weights: bool, mock_logger: MagicMock):
+    """CPU fixture models wrapper residency and stubs the physical transfer."""
     cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, keep_ram_copy=True)
     try:
-        with _patch_integrated_cuda():
+        with (
+            _patch_integrated_cuda(),
+            patch.object(model_cache_module, "device_is_integrated_cuda", return_value=integrated),
+            patch.object(model_cache_module, "device_has_dedicated_vram", return_value=not integrated),
+        ):
             cache.put("m", DummyModule())
             entry = _entry(cache, "m")
-            entry.cached_model._cur_vram_bytes = entry.cached_model.total_bytes()
+            total = entry.cached_model.total_bytes()
+            entry.cached_model._cur_vram_bytes = total
             entry.cached_model.required_weight_bytes_to_load = lambda: 0  # type: ignore[method-assign]
             entry.cached_model.non_persistent_bytes_to_load = lambda: 0  # type: ignore[method-assign]
             cache._offload_unlocked_models = MagicMock(return_value=0)  # type: ignore[method-assign]
-            cache._get_vram_available = MagicMock(return_value=-1)  # type: ignore[method-assign]
+            shortfall = 4 * 2**20
+            freed = total // 2 if shed_weights else 0
+            available = -(shortfall + freed)
+            cache._get_vram_available = MagicMock(side_effect=lambda *_args: available)  # type: ignore[method-assign]
+            cache._get_physical_vram_available = MagicMock(return_value=2**30)  # type: ignore[method-assign]
 
             def shed_shadowed_weights(cache_entry, _bytes_to_free):
-                cache_entry.cached_model._cur_vram_bytes = 0
-                return cache_entry.cached_model.total_bytes()
+                nonlocal available
+                cache_entry.cached_model._cur_vram_bytes -= freed
+                available += freed
+                return freed
 
             cache._move_model_to_ram = MagicMock(side_effect=shed_shadowed_weights)  # type: ignore[method-assign]
             move = MagicMock(return_value=(0, False))
@@ -479,12 +492,24 @@ def test_integrated_cuda_partial_relock_still_attempts_shadow_shedding(mock_logg
             cache._release_allocator_blocks_for_reserve = MagicMock()  # type: ignore[method-assign]
 
             assert cache.lock(entry, None)
-            cache._move_model_to_ram.assert_called_once()
+            cache._move_model_to_ram.assert_called_once_with(entry, shortfall + freed)
             assert entry.cached_model.get_cpu_state_dict() is not None
-            move.assert_called_once_with(entry, 0, None, working_mem_bytes=None)
+            assert entry.cached_model.cur_vram_bytes() == total - freed
+            move.assert_called_once_with(entry, 0 if integrated else -shortfall + 2**20, None, working_mem_bytes=None)
+            budget_warnings = [
+                call.args[1]
+                for call in mock_logger.log.call_args_list
+                if call.args[0] == logging.WARNING and "VRAM budget for 'm' is short by 4MB" in call.args[1]
+            ]
+            assert len(budget_warnings) == int(shed_weights)
             cache.unlock(entry)
     finally:
         cache.shutdown()
+
+
+def _unload_to_shadow(cache_entry, _bytes_to_free):
+    cache_entry.cached_model._cur_vram_bytes = 0
+    return cache_entry.cached_model.total_bytes()
 
 
 def test_integrated_cuda_partial_lock_refuses_zero_physical_room_and_can_retry(mock_logger: MagicMock):
@@ -501,11 +526,7 @@ def test_integrated_cuda_partial_lock_refuses_zero_physical_room_and_can_retry(m
             cache._offload_unlocked_models = MagicMock(return_value=0)  # type: ignore[method-assign]
             cache._get_vram_available = MagicMock(return_value=-1)  # type: ignore[method-assign]
 
-            def unload_to_shadow(cache_entry, _bytes_to_free):
-                cache_entry.cached_model._cur_vram_bytes = 0
-                return cache_entry.cached_model.total_bytes()
-
-            unload = MagicMock(side_effect=unload_to_shadow)
+            unload = MagicMock(side_effect=_unload_to_shadow)
             move = MagicMock(return_value=(0, False))
             cache._move_model_to_ram = unload  # type: ignore[method-assign]
             cache._move_model_to_vram = move  # type: ignore[method-assign]
@@ -554,11 +575,7 @@ def test_integrated_cuda_partial_lock_allows_positive_physical_room_below_cache_
                 return_value=1 - cache._working_mem_reserve(None)
             )
 
-            def unload_to_shadow(cache_entry, _bytes_to_free):
-                cache_entry.cached_model._cur_vram_bytes = 0
-                return cache_entry.cached_model.total_bytes()
-
-            cache._move_model_to_ram = MagicMock(side_effect=unload_to_shadow)  # type: ignore[method-assign]
+            cache._move_model_to_ram = MagicMock(side_effect=_unload_to_shadow)  # type: ignore[method-assign]
             move = MagicMock(return_value=(0, False))
             cache._move_model_to_vram = move  # type: ignore[method-assign]
             cache._release_allocator_blocks_for_reserve = MagicMock()  # type: ignore[method-assign]
@@ -586,11 +603,7 @@ def test_integrated_cuda_partial_lock_counts_safe_allocator_credit_as_physical_r
             cached_model.non_persistent_bytes_to_load = lambda: 0  # type: ignore[method-assign]
             cache._offload_unlocked_models = MagicMock(return_value=0)  # type: ignore[method-assign]
 
-            def unload_to_shadow(cache_entry, _bytes_to_free):
-                cache_entry.cached_model._cur_vram_bytes = 0
-                return cache_entry.cached_model.total_bytes()
-
-            cache._move_model_to_ram = MagicMock(side_effect=unload_to_shadow)  # type: ignore[method-assign]
+            cache._move_model_to_ram = MagicMock(side_effect=_unload_to_shadow)  # type: ignore[method-assign]
             move = MagicMock(return_value=(0, False))
             cache._move_model_to_vram = move  # type: ignore[method-assign]
             cache._release_allocator_blocks_for_reserve = MagicMock()  # type: ignore[method-assign]
@@ -1234,31 +1247,11 @@ def test_integrated_cuda_no_shadow_int8_full_unload_admits_row_scales(mock_logge
 
 @pytest.mark.parametrize("keep_ram_copy", [True, False], ids=["shadow", "no-shadow"])
 def test_integrated_cuda_nf4_full_load_and_unload_admit_quant_state(mock_logger: MagicMock, keep_ram_copy: bool):
-    pytest.importorskip("bitsandbytes")
-
-    import bitsandbytes as bnb
-
-    from invokeai.backend.quantization.bnb_nf4 import InvokeLinearNF4
-
     cache = _make_cuda_cache(mock_logger, keep_ram_copy=keep_ram_copy, working_mem_gb=0)
     try:
         with _patch_integrated_cuda():
-            layer = InvokeLinearNF4(256, 256, bias=False)
-            dense_weight = torch.arange(256 * 256, dtype=torch.float32).reshape(256, 256)
-            packed_weight, quant_state = bnb.functional.quantize_4bit(
-                dense_weight, blocksize=64, quant_type="nf4", quant_storage=torch.uint8
-            )
-            layer.weight = bnb.nn.Params4bit(
-                packed_weight,
-                requires_grad=False,
-                quant_state=quant_state,
-                blocksize=64,
-                compress_statistics=False,
-                quant_type="nf4",
-                quant_storage=torch.uint8,
-                bnb_quantized=True,
-                module=layer,
-            )
+            layer = real_nf4_layer(compress_statistics=False)
+            packed_weight, quant_state = layer.weight, layer.weight.quant_state
             model = torch.nn.Sequential(layer)
             expected_bytes = packed_weight.nbytes + quant_state.absmax.nbytes + quant_state.code.nbytes
             cache.put("nf4", model)
@@ -1336,34 +1329,11 @@ def test_integrated_cuda_nf4_full_load_and_unload_admit_quant_state(mock_logger:
 
 
 def test_integrated_cuda_nf4_shadow_unload_admits_nested_quant_offset(mock_logger: MagicMock):
-    pytest.importorskip("bitsandbytes")
-
-    import bitsandbytes as bnb
-
-    from invokeai.backend.quantization.bnb_nf4 import InvokeLinearNF4
-
     cache = _make_cuda_cache(mock_logger, keep_ram_copy=True, working_mem_gb=0)
     try:
         with _patch_integrated_cuda():
-            layer = InvokeLinearNF4(256, 256, bias=False, compress_statistics=True)
-            packed_weight, quant_state = bnb.functional.quantize_4bit(
-                torch.arange(256 * 256, dtype=torch.float32).reshape(256, 256),
-                blocksize=64,
-                quant_type="nf4",
-                quant_storage=torch.uint8,
-                compress_statistics=True,
-            )
-            layer.weight = bnb.nn.Params4bit(
-                packed_weight,
-                requires_grad=False,
-                quant_state=quant_state,
-                blocksize=64,
-                compress_statistics=True,
-                quant_type="nf4",
-                quant_storage=torch.uint8,
-                bnb_quantized=True,
-                module=layer,
-            )
+            layer = real_nf4_layer(compress_statistics=True)
+            quant_state = layer.weight.quant_state
             model = torch.nn.Sequential(layer)
             assert quant_state.offset is not None and quant_state.offset.nbytes == 4
             cache.put("nf4-nested", model)
@@ -1412,34 +1382,10 @@ def test_integrated_cuda_nf4_shadow_unload_admits_nested_quant_offset(mock_logge
 def test_integrated_cuda_partial_nf4_shadow_unload_admits_nested_quant_offset(
     mock_logger: MagicMock, host_bytes_delta: int, monkeypatch: pytest.MonkeyPatch
 ):
-    pytest.importorskip("bitsandbytes")
-
-    import bitsandbytes as bnb
-
-    from invokeai.backend.quantization.bnb_nf4 import InvokeLinearNF4
-
     cache = _make_cuda_cache(mock_logger, enable_partial_loading=True, keep_ram_copy=True, working_mem_gb=0)
     try:
         with _patch_integrated_cuda():
-            layer = InvokeLinearNF4(256, 256, bias=False, compress_statistics=True)
-            packed_weight, quant_state = bnb.functional.quantize_4bit(
-                torch.arange(256 * 256, dtype=torch.float32).reshape(256, 256),
-                blocksize=64,
-                quant_type="nf4",
-                quant_storage=torch.uint8,
-                compress_statistics=True,
-            )
-            layer.weight = bnb.nn.Params4bit(
-                packed_weight,
-                requires_grad=False,
-                quant_state=quant_state,
-                blocksize=64,
-                compress_statistics=True,
-                quant_type="nf4",
-                quant_storage=torch.uint8,
-                bnb_quantized=True,
-                module=layer,
-            )
+            layer = real_nf4_layer(compress_statistics=True)
             model = torch.nn.Sequential(layer)
             offset = layer.weight.quant_state.offset
             assert offset is not None and offset.device.type == "cpu" and offset.nbytes == 4
@@ -1454,9 +1400,7 @@ def test_integrated_cuda_partial_nf4_shadow_unload_admits_nested_quant_offset(
             assert marker_key in cpu_shadow
 
             expected_bytes = cached_model.total_bytes()
-            expected_host_bytes = (
-                cpu_shadow[marker_key].nbytes + cpu_shadow["0.weight.nested_quant_map"].nbytes + offset.nbytes
-            )
+            expected_host_bytes = 2048
             host_bytes = expected_host_bytes + host_bytes_delta
             cpu_state_dict = model.state_dict()
             offload_state_dict = {
@@ -1688,19 +1632,6 @@ def test_integrated_cuda_full_load_refusal_names_the_requested_working_memory(mo
                 match=r"6144\.00MB of host memory is free, with 4096\.00MB held back for working memory",
             ):
                 cache.lock(entry, 4 * GB)
-    finally:
-        cache.shutdown()
-
-
-def test_relocking_a_resident_integrated_cuda_model_is_not_refused(mock_logger: MagicMock):
-    cache = _make_cuda_cache(mock_logger)
-    try:
-        with _patch_integrated_cuda():
-            cache.put("m", DummyModule())
-            entry = _entry(cache, "m")
-            entry.cached_model._is_in_vram = True
-            assert cache._move_model_to_vram(entry, vram_available=0) == (0, False)
-            assert "m" in cache._cached_models
     finally:
         cache.shutdown()
 

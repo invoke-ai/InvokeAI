@@ -2420,7 +2420,11 @@ class ModelCache:
                     f"CPU, so proceeding would exhaust system memory. {advice}"
                 )
 
-        if vram_available < 0 and model_vram_needed > 0 and stream_started_at is None:
+        if (
+            vram_available < 0
+            and stream_started_at is None
+            and model_total_bytes - cache_entry.cached_model.cur_vram_bytes() + buffer_bytes_needed > 0
+        ):
             # The budget is still short after offloading everything offloadable: the model will run
             # with its minimum weight set streamed from RAM. Name what is occupying the device —
             # in particular anything still LOCKED, which the offload pass cannot touch — so a

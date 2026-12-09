@@ -50,13 +50,8 @@ from invokeai.backend.model_manager.load.load_default import (
 )
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_util import (
-    HF_TOKENIZER_VOCABULARY_FILES,
-    QWEN3VL_PROCESSOR_PARSE_OVERLAP_COPIES,
-    TOKENIZER_EMBEDDED_RUNTIME_MULTIPLIER,
     TOKENIZER_RUNTIME_OVERHEAD_BYTES,
-    calc_tokenizer_host_bytes_needed_by_fs,
     calc_tokenizer_size_by_fs,
-    resolve_local_tokenizer_file_overrides,
 )
 from invokeai.backend.model_manager.load.quantized_embedding import materialize_quantized_embedding
 from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
@@ -774,116 +769,43 @@ def _embedded_tekken_size(model_path: Path) -> int:
     return 0
 
 
-def _mistral_local_tokenizer_bytes(model_path: Path, *, cold: bool) -> int:
-    """Size the selected local layout, and for cold admission the peak across fallthrough probes."""
-    tokenizer_dir = model_path / "tokenizer"
-    probe_peak = 0
-    oversized_root_hf_config = False
-    for directory in (tokenizer_dir, model_path):
-        tekken = directory / _TEKKEN_FILENAME
-        if tekken.is_file():
-            size = tekken.stat().st_size
-            if not cold:
-                return size
-            if directory == model_path:
-                config = directory / "tokenizer_config.json"
-                oversized_root_hf_config = config.is_file() and config.stat().st_size > 2**20
-            probe_peak = max(probe_peak, size, _TEKKEN_RUNTIME_MEMORY_BYTES)
-
-    def hf_tokenizer_bytes(directory: Path) -> tuple[bool, int]:
-        # Probe bytes count even when this rung has no usable vocabulary; eligibility comes only
-        # from the vocabulary selector, so metadata alone cannot mask a later tokenizer rung.
-        try:
-            base_bytes = _mistral_hf_vocabulary_bytes(directory, TOKENIZER_RUNTIME_OVERHEAD_BYTES if cold else 0)
-        except ValueError:
-            # An unusable later root probe cannot allocate or invalidate an earlier viable rung.
-            if directory == tokenizer_dir or probe_peak:
-                return False, 0
-            raise
-        selected = base_bytes > 0
-        if cold:
-            # Probe the real AutoProcessor rung separately from vocabulary eligibility. It can parse
-            # processor metadata and a legacy chat template, then fail on a missing/unusable tokenizer
-            # before the loader falls through to a later tokenizer rung.
-            probe_bytes = calc_tokenizer_host_bytes_needed_by_fs(
-                directory,
-                runtime_overhead_bytes=TOKENIZER_RUNTIME_OVERHEAD_BYTES if selected else 0,
-                vocabulary_names=HF_TOKENIZER_VOCABULARY_FILES,
-                include_chat_template_json=True,
-                chat_template_json_parse_overlap_copies=QWEN3VL_PROCESSOR_PARSE_OVERLAP_COPIES,
-                include_processor_config=True,
-                include_model_config=True,
-                processor_config_parse_overlap_copies=None,
-                allow_inline_vocabulary=True,
-                allow_external_vocabulary_symlinks=True,
-                allow_tokenizer_file_override=True,
-                allow_vocab_file_override=True,
-                require_inspectable_files=False,
-                skip_invalid_fast_tokenizer_selection=True,
-            )
-            return selected, probe_bytes
-
-        with_processor_configs = calc_tokenizer_size_by_fs(
-            directory,
-            include_processor_config=True,
-            include_model_config=True,
-            allow_tokenizer_file_override=True,
-            allow_vocab_file_override=True,
-        )
-        without_processor_configs = calc_tokenizer_size_by_fs(
-            directory,
-            include_chat_template_json=True,
-            allow_tokenizer_file_override=True,
-            allow_vocab_file_override=True,
-        )
-        processor_bytes = with_processor_configs - without_processor_configs
-        if selected:
-            return True, base_bytes + processor_bytes
-        return False, processor_bytes
-
-    sibling_selected, sibling_bytes = hf_tokenizer_bytes(tokenizer_dir)
-    if cold:
-        probe_peak = max(probe_peak, sibling_bytes)
-    elif sibling_selected:
-        return sibling_bytes
-    for checkpoint in sorted((model_path / "text_encoder").glob("*.safetensors")):
-        embedded = _embedded_tekken_size(checkpoint)
-        if embedded:
-            selected_bytes = embedded * TOKENIZER_EMBEDDED_RUNTIME_MULTIPLIER if cold else embedded
-            if not cold:
-                return selected_bytes
-            probe_peak = max(probe_peak, selected_bytes)
-    if oversized_root_hf_config:
-        # The sibling HF rung precedes root validation; the root HF parser itself will be refused.
-        return max(probe_peak, sibling_bytes, _TEKKEN_RUNTIME_MEMORY_BYTES)
-    root_selected, root_bytes = hf_tokenizer_bytes(model_path)
-    if cold:
-        probe_peak = max(probe_peak, root_bytes)
-    if root_selected:
-        return max(probe_peak, root_bytes)
-    return max(probe_peak, _TEKKEN_RUNTIME_MEMORY_BYTES) if cold else 0
-
-
 def _mistral_tokenizer_size(model_path: Path) -> int:
-    """Estimate the cache footprint of the tokenizer selected by the loader's local probes."""
+    """Size local tokenizer assets without reserving the encoder weights."""
     if model_path.is_file():
-        if model_path.suffix.lower() == ".gguf":
-            return _TEKKEN_RUNTIME_MEMORY_BYTES
-        return _embedded_tekken_size(model_path)
-    return _mistral_local_tokenizer_bytes(model_path, cold=False)
+        return (
+            _TEKKEN_RUNTIME_MEMORY_BYTES if model_path.suffix.lower() == ".gguf" else _embedded_tekken_size(model_path)
+        )
+    tokenizer_dir = model_path / "tokenizer"
+    local_bytes = max(calc_tokenizer_size_by_fs(tokenizer_dir), calc_tokenizer_size_by_fs(model_path))
+    # These common local vocabularies precede the embedded shard probes. Disk sizing need not
+    # open every encoder shard; cold host admission still covers a failed local parser's fallback.
+    if (
+        (tokenizer_dir / _TEKKEN_FILENAME).is_file()
+        or (model_path / _TEKKEN_FILENAME).is_file()
+        or (tokenizer_dir / "tokenizer.json").is_file()
+    ):
+        return local_bytes
+    return max(
+        local_bytes,
+        max((_embedded_tekken_size(file) for file in (model_path / "text_encoder").glob("*.safetensors")), default=0),
+    )
 
 
 def _mistral_tokenizer_host_bytes_needed(model_path: Path) -> int:
-    """Cold peak for the selected tokenizer: Tekken parsing is the dominant allocation."""
+    """Cold admission covers any local rung or the canonical HF fallback."""
     if model_path.is_file():
         if model_path.suffix.lower() == ".gguf":
-            # Avoid parsing GGUF to estimate it; reserve the 8x decode peak for a 20 MiB Tekken JSON.
             return _TEKKEN_GGUF_COLD_HOST_BYTES
-        embedded_size = _embedded_tekken_size(model_path)
-        # Missing or malformed Tekken falls through to the canonical HF tokenizer, which also needs admission.
-        return max(_TEKKEN_RUNTIME_MEMORY_BYTES, embedded_size * TOKENIZER_EMBEDDED_RUNTIME_MULTIPLIER)
-    # With no local vocabulary, the wrapper parses the canonical HF tokenizer.
-    return _mistral_local_tokenizer_bytes(model_path, cold=True) or _TEKKEN_RUNTIME_MEMORY_BYTES
+        return max(_TEKKEN_RUNTIME_MEMORY_BYTES, _embedded_tekken_size(model_path) * _TEKKEN_EMBEDDED_DECODE_MULTIPLIER)
+    return max(
+        _TEKKEN_RUNTIME_MEMORY_BYTES,
+        calc_tokenizer_size_by_fs(model_path / "tokenizer", runtime_overhead_bytes=TOKENIZER_RUNTIME_OVERHEAD_BYTES),
+        calc_tokenizer_size_by_fs(model_path, runtime_overhead_bytes=TOKENIZER_RUNTIME_OVERHEAD_BYTES),
+        *(
+            _embedded_tekken_size(file) * _TEKKEN_EMBEDDED_DECODE_MULTIPLIER
+            for file in (model_path / "text_encoder").glob("*.safetensors")
+        ),
+    )
 
 
 def _try_load_embedded_tekken(model_path: Path, logger: Any, *, flux2_template: bool) -> Optional[AnyModel]:
@@ -949,7 +871,9 @@ _TEKKEN_FILENAME = "tekken.json"
 # Real 14.1-18.4 MiB Tekken files peaked at 105.0-105.8 MiB while parsing; leave margin.
 _TEKKEN_RUNTIME_MEMORY_BYTES = 108 * 2**20
 # GGUF F16 Tekken decoding peaked at 8x a 15.3 MiB payload; bound the largest known JSON (~18.4 MiB) at 20 MiB.
-_TEKKEN_GGUF_COLD_HOST_BYTES = max(_TEKKEN_RUNTIME_MEMORY_BYTES, 8 * 20 * 2**20)
+# Embedded FP16 Tekken decoding measured about 8x the recovered byte payload before parsing.
+_TEKKEN_EMBEDDED_DECODE_MULTIPLIER = 8
+_TEKKEN_GGUF_COLD_HOST_BYTES = max(_TEKKEN_RUNTIME_MEMORY_BYTES, _TEKKEN_EMBEDDED_DECODE_MULTIPLIER * 20 * 2**20)
 
 
 def _tekken_adapter_from_file(tekken_path: Path, description: str, logger: Any) -> Optional[AnyModel]:
@@ -1083,21 +1007,11 @@ def _log_tokenizer_probe_failure(loader_cls: Any, description: str, exc: Excepti
         logger.warning(message)
 
 
-def _try_load_tokenizer_from_dir(
-    path: Path, description: str, logger: Any, *, flux2_template: bool, optional_sibling: bool = False
-) -> AnyModel | None:
+def _try_load_tokenizer_from_dir(path: Path, description: str, logger: Any, *, flux2_template: bool) -> AnyModel | None:
     """Try both loader classes against a local directory. Returns None if neither works."""
-    try:
-        _mistral_hf_vocabulary_bytes(path, 0)
-        overrides = resolve_local_tokenizer_file_overrides(path)
-    except ValueError as exc:
-        if not optional_sibling:
-            raise
-        logger.debug("Skipping %s: %s", description, exc)
-        return None
     for loader_cls in _TOKENIZER_LOADER_CLASSES:
         try:
-            obj = loader_cls.from_pretrained(path, local_files_only=True, **overrides)
+            obj = loader_cls.from_pretrained(path, local_files_only=True)
         except Exception as e:  # noqa: BLE001 - a probe rung must never kill the load
             _log_tokenizer_probe_failure(loader_cls, description, e, logger)
             continue
@@ -1107,22 +1021,6 @@ def _try_load_tokenizer_from_dir(
         logger.info(f"Loaded Mistral tokenizer from {description}: {type(normalized).__name__}")
         return normalized
     return None
-
-
-def _mistral_hf_vocabulary_bytes(path: Path, runtime_overhead_bytes: int) -> int:
-    """Validate the files a local HF probe may read, and size its selected vocabulary."""
-    return calc_tokenizer_host_bytes_needed_by_fs(
-        path,
-        runtime_overhead_bytes=runtime_overhead_bytes,
-        vocabulary_names=HF_TOKENIZER_VOCABULARY_FILES,
-        include_chat_template_json=True,
-        allow_inline_vocabulary=True,
-        allow_external_vocabulary_symlinks=True,
-        allow_tokenizer_file_override=True,
-        allow_vocab_file_override=True,
-        require_inspectable_files=True,
-        skip_invalid_fast_tokenizer_selection=True,
-    )
 
 
 def _load_tokenizer_from_hf(logger: Any, *, policy: _TokenizerPolicy) -> AnyModel:
@@ -1200,7 +1098,7 @@ def _load_tokenizer_for_model(model_path: Path, logger: Any, variant: MistralVar
         # 3. Diffusers folder with sibling tokenizer/
         if tokenizer_dir.exists():
             obj = _try_load_tokenizer_from_dir(
-                tokenizer_dir, "sibling tokenizer/", logger, flux2_template=flux2_template, optional_sibling=True
+                tokenizer_dir, "sibling tokenizer/", logger, flux2_template=flux2_template
             )
             if obj is not None:
                 return obj

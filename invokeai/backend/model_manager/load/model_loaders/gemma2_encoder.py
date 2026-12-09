@@ -22,9 +22,8 @@ from invokeai.backend.model_manager.configs.gemma2_encoder import (
 from invokeai.backend.model_manager.load.load_default import ModelLoader
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_util import (
-    calc_tokenizer_host_bytes_needed_by_fs,
+    GEMMA_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
     calc_tokenizer_size_by_fs,
-    local_text_llm_tokenizer_file_overrides,
 )
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.util.devices import TorchDevice
@@ -89,27 +88,14 @@ class Gemma2EncoderLoader(ModelLoader):
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:
         if submodel_type is SubModelType.Tokenizer:
-            return calc_tokenizer_size_by_fs(
-                model_path,
-                include_model_config=True,
-                allow_tokenizer_file_override=True,
-                allow_vocab_file_override=True,
-            )
+            return calc_tokenizer_size_by_fs(model_path)
         return super().get_size_fs(config, model_path, submodel_type)
 
     def _get_host_bytes_needed(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int | None:
         if submodel_type is SubModelType.Tokenizer:
-            return calc_tokenizer_host_bytes_needed_by_fs(
-                model_path,
-                include_model_config=True,
-                allow_external_vocabulary_symlinks=True,
-                require_inspectable_files=True,
-                allow_inline_vocabulary=True,
-                allow_tokenizer_file_override=True,
-                allow_vocab_file_override=True,
-            )
+            return calc_tokenizer_size_by_fs(model_path, runtime_overhead_bytes=GEMMA_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
         return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     def _load_model(
@@ -124,9 +110,7 @@ class Gemma2EncoderLoader(ModelLoader):
 
         match submodel_type:
             case SubModelType.Tokenizer:
-                return AutoTokenizer.from_pretrained(
-                    model_path, local_files_only=True, **local_text_llm_tokenizer_file_overrides(model_path)
-                )
+                return AutoTokenizer.from_pretrained(model_path, local_files_only=True)
             case SubModelType.TextEncoder:
                 target_device = TorchDevice.choose_torch_device()
                 model_dtype = TorchDevice.choose_bfloat16_safe_dtype(target_device)

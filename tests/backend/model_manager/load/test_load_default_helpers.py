@@ -260,7 +260,7 @@ class TestGetSizeFs:
         )
         loader = self._qwen_loader(model_format)
         cold_parse_bytes = calc_tokenizer_size_by_fs(
-            qwen2_5_vl_assets._TOKENIZER_DIR, include_runtime_overhead=True, include_compressed_json=True
+            qwen2_5_vl_assets._TOKENIZER_DIR, runtime_overhead_bytes=130 * 2**20
         )
         monkeypatch.setattr(
             qwen2_5_vl_assets.load_bundled_qwen2_5_vl_tokenizer, "cache_info", lambda: SimpleNamespace(currsize=0)

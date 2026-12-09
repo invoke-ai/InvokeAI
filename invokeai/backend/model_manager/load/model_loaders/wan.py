@@ -34,10 +34,6 @@ from invokeai.backend.model_manager.load.model_loader_registry import ModelLoade
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
 from invokeai.backend.model_manager.load.model_util import (
     calc_tokenizer_size_by_fs,
-    read_bounded_tokenizer_config,
-    resolve_local_fast_tokenizer_file,
-    resolve_local_tokenizer_file,
-    resolve_local_tokenizer_file_overrides,
 )
 from invokeai.backend.model_manager.model_on_disk import (
     read_safetensors_header,
@@ -97,12 +93,12 @@ from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.ram import require_ram_headroom
 from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_extras, reject_incomplete_load
 
-# Official local UMT5 construction peaked at +429 MiB (JSON) and +395 MiB (SentencePiece); a reviewer wide-vocabulary
-# 256,384-token JSON tokenizer peaked at +811 MiB, so reserve 896 MiB plus selected file bytes.
+# Official local UMT5 construction peaked at +429 MiB (JSON) and +395 MiB (SentencePiece).
+# Reserve 896 MiB plus files for the wide 256,384-token vocabulary.
 _WAN_T5_TOKENIZER_RUNTIME_OVERHEAD_BYTES = 896 * 2**20
 # GGUF calibration: city96/umt5-xxl-encoder-gguf@b535255bee98c2b0a59ea7c0ae2dcd0c6657b3b7,
 # umt5-xxl-encoder-Q3_K_S.gguf (SHA256 f64f8d6dc4d8a24276df69d0ccea789aae686f7417950a41e6568c30cb478a5c),
-# 256,384 tokens; two fresh Python 3.12 runs of the real tokenizer path peaked +1,521,000,448 B (~1,450 MiB) RSS.
+# 256,384 tokens; two fresh Python 3.12 runs of the real tokenizer path peaked +1,521,000,448 B (~1,450 MiB) anonymous RSS.
 # city96/umt5-xxl-encoder-gguf@81c2b6f Q8_0 (256,384 tokens) peaked at +1,379,319,808 anonymous RSS bytes.
 # The 1.5 GiB bound leaves ~85 MiB beyond the higher Q3_K_S measurement.
 _WAN_T5_GGUF_TOKENIZER_HOST_BYTES = 1536 * 2**20
@@ -119,81 +115,9 @@ def _wan_t5_tokenizer_path(model_path: Path) -> Path:
     return model_path
 
 
-def _wan_t5_tokenizer_files_size(tokenizer_path: Path, *, cold: bool) -> int | None:
-    """Size the files consumed by Wan's serialized and SentencePiece tokenizers."""
-    tokenizer_config = read_bounded_tokenizer_config(tokenizer_path, reject_oversized=cold)
-    tokenizer_config_path = tokenizer_path / "tokenizer_config.json"
-    root_tokenizer_file = resolve_local_tokenizer_file(tokenizer_path, "tokenizer.json")
-    spiece_model = tokenizer_path / "spiece.model"
-
-    if tokenizer_config is None:
-        if root_tokenizer_file is None and not spiece_model.is_file():
-            return None
-        versioned_tokenizer_files = [
-            file
-            for candidate in tokenizer_path.glob("tokenizer.*.json")
-            if (file := resolve_local_tokenizer_file(tokenizer_path, candidate.name)) is not None
-        ]
-        files = [
-            root_tokenizer_file or spiece_model,
-            tokenizer_config_path,
-            tokenizer_path / "special_tokens_map.json",
-            tokenizer_path / "added_tokens.json",
-            tokenizer_path / "chat_template.jinja",
-        ]
-        if versioned_tokenizer_files:
-            files.append(max(versioned_tokenizer_files, key=lambda file: file.stat().st_size))
-        additional_templates = tokenizer_path / "additional_chat_templates"
-        if additional_templates.is_dir():
-            files.extend(file for file in additional_templates.glob("*.jinja") if file.is_file())
-        size = sum(file.stat().st_size for file in dict.fromkeys(files) if file.is_file())
-        # shortcut: an oversized config cannot be resolved safely before admission; this standard sibling-layout
-        # estimate includes the largest versioned file, while arbitrary configured paths remain unresolved.
-        return size
-
-    tokenizer_file = resolve_local_fast_tokenizer_file(tokenizer_path, tokenizer_config)
-    if root_tokenizer_file is None and not spiece_model.is_file():
-        return None
-    files = [tokenizer_config_path, tokenizer_path / "chat_template.jinja"]
-    overrides = resolve_local_tokenizer_file_overrides(tokenizer_path, tokenizer_config)
-    selected_file = Path(overrides["tokenizer_file"]) if "tokenizer_file" in overrides else tokenizer_file
-    if root_tokenizer_file is not None:
-        if not selected_file.is_file():
-            return None
-        files.append(selected_file)
-    else:
-        # Wan reads SentencePiece first. Transformers still constructs from its selected fast file when present.
-        files.extend([spiece_model, selected_file])
-        if not selected_file.is_file():
-            native = overrides.get("vocab_file")
-            if native is not None:
-                files.append(Path(native))
-            if "merges_file" in overrides and (native is None or not native.endswith((".model", "tekken.json"))):
-                files.append(Path(overrides["merges_file"]))
-    if "added_tokens_decoder" not in tokenizer_config:
-        # Transformers reads legacy added tokens from its resolved fast file even with an explicit override.
-        files.extend([tokenizer_file, tokenizer_path / "special_tokens_map.json", tokenizer_path / "added_tokens.json"])
-    size = sum(file.stat().st_size for file in {file.resolve() for file in files if file.is_file()})
-    additional_templates = tokenizer_path / "additional_chat_templates"
-    if additional_templates.is_dir():
-        size += sum(file.stat().st_size for file in additional_templates.glob("*.jinja") if file.is_file())
-    # shortcut: this mirrors current Wan files; conditional config.json reads remain outside this estimator, while
-    # versioned fast_tokenizer_files are resolved above.
-    return size
-
-
 def _wan_t5_tokenizer_size_at(tokenizer_path: Path, *, cold: bool) -> int:
-    """Size a Wan tokenizer's files and cold construction."""
-    size = _wan_t5_tokenizer_files_size(tokenizer_path, cold=cold)
-    if size is not None:
-        return size + (_WAN_T5_TOKENIZER_RUNTIME_OVERHEAD_BYTES if cold else 0)
     return calc_tokenizer_size_by_fs(
-        tokenizer_path,
-        include_runtime_overhead=cold,
-        include_model_config=True,
-        allow_tokenizer_file_override=True,
-        allow_vocab_file_override=True,
-        runtime_overhead_bytes=_WAN_T5_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+        tokenizer_path, runtime_overhead_bytes=_WAN_T5_TOKENIZER_RUNTIME_OVERHEAD_BYTES if cold else 0
     )
 
 
