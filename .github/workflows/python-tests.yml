@@ -2,7 +2,7 @@
 #
 # Checks for changes to python files before running the tests.
 # If always_run is true, always runs the tests.
-# A push to main skips each job that already ran its tests on the same commit in the merge queue.
+# A push to main skips each paid-runner job that already ran its tests on the same commit in the merge queue.
 #
 # Windows ARM64 runs in shards, in jobs of its own, whenever the Python tests run. The
 # `py3.12: windows-arm64` job is its single status, meant to be marked required by a maintainer.
@@ -54,8 +54,8 @@ jobs:
   # succeeded in a merge-group run of this SHA. The step check matters because an entry of a multi-entry group
   # diffs only against the previous entry, so its jobs can succeed with pytest skipped. No such run, a job that
   # did not succeed there (failed, skipped, cancelled, still running) or any API error leaves the list empty or
-  # short and the job runs. The ARM64 jobs and `windows-ffmpeg` are not deduplicated: they run on free runners
-  # and are the post-merge signal for their lanes (the latter is dropped from the list below).
+  # short and the job runs. Only matrix lanes flagged `dedupe: true` (the paid runners) can be skipped; the
+  # ARM64 jobs and `windows-ffmpeg` run on free runners and are the post-merge signal for their lanes.
   # Assumptions: the jobs endpoint returns the latest attempt of a run (`filter=latest`, the default), and a
   # success in any merge-group run of the SHA counts.
   merge-queue-results:
@@ -85,13 +85,13 @@ jobs:
             run_ids=''
           fi
           for run_id in $run_ids; do
-            if ! found=$(gh api --paginate "repos/$REPO/actions/runs/$run_id/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "success" and any(.steps[]?; .name == "run pytest" and .conclusion == "success")) | select(.name != "py3.12: windows-ffmpeg") | [.name, .html_url] | @tsv' | tr -d '\r'); then
+            if ! found=$(gh api --paginate "repos/$REPO/actions/runs/$run_id/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "success" and any(.steps[]?; .name == "run pytest" and .conclusion == "success")) | [.name, .html_url] | @tsv' | tr -d '\r'); then
               echo "could not list the jobs of merge-group run $run_id; its jobs run"
               continue
             fi
             while IFS=$'\t' read -r name url; do
               [ -n "$name" ] || continue
-              echo "verified in https://github.com/$REPO/actions/runs/$run_id: $name ($url)"
+              echo "passed in https://github.com/$REPO/actions/runs/$run_id: $name ($url)"
               lines+="$name"$'\n'
             done <<< "$found"
           done
@@ -118,17 +118,20 @@ jobs:
         include:
           - platform: linux-cpu
             os: blacksmith-4vcpu-ubuntu-2404
+            dedupe: true
             extra-index-url: 'https://download.pytorch.org/whl/cpu'
             github-env: $GITHUB_ENV
             pytest-workers: logical
             timeout-minutes: 30
           - platform: macos-default
             os: blacksmith-6vcpu-macos-15
+            dedupe: true
             github-env: $GITHUB_ENV
             pytest-workers: logical
             timeout-minutes: 30
           - platform: windows-cpu
             os: blacksmith-8vcpu-windows-2025
+            dedupe: true
             github-env: $env:GITHUB_ENV
             pytest-workers: logical
             # This runner is Windows Server 2025 Core, which lacks the Video for Windows DLLs
@@ -153,7 +156,7 @@ jobs:
             # of checkout and install, plus margin.
             timeout-minutes: 15
     name: 'py${{ matrix.python-version }}: ${{ matrix.platform }}'
-    runs-on: "${{ (inputs.always_run != true && contains(fromJSON(needs.merge-queue-results.outputs.verified || '[]'), format('py{0}: {1}', matrix.python-version, matrix.platform))) && 'ubuntu-24.04' || matrix.os }}"
+    runs-on: "${{ (matrix.dedupe == true && contains(fromJSON(needs.merge-queue-results.outputs.verified || '[]'), format('py{0}: {1}', matrix.python-version, matrix.platform))) && 'ubuntu-24.04' || matrix.os }}"
     # Per platform: expected run time is 8-14 min on linux and macos. See the matrix for windows.
     timeout-minutes: ${{ matrix.timeout-minutes }}
     env:
@@ -165,7 +168,7 @@ jobs:
       MKL_NUM_THREADS: '1'
       # 'true' when the merge queue already passed this job on this commit. Like a change that touches no Python
       # file, it leaves no step to run: change detection is skipped, so every gated step below skips too.
-      MERGE_QUEUE_VERIFIED: "${{ inputs.always_run != true && contains(fromJSON(needs.merge-queue-results.outputs.verified || '[]'), format('py{0}: {1}', matrix.python-version, matrix.platform)) }}"
+      MERGE_QUEUE_VERIFIED: "${{ matrix.dedupe == true && contains(fromJSON(needs.merge-queue-results.outputs.verified || '[]'), format('py{0}: {1}', matrix.python-version, matrix.platform)) }}"
 
     steps:
       - name: checkout
