@@ -226,6 +226,7 @@ const WORKBENCH_RUNTIME_SHARED_MODULES = [
   '/features/generation/core/catalogSearch.ts',
   '/features/generation/core/componentCompatibility.ts',
   '/features/generation/core/componentDefaults.ts',
+  '/features/generation/core/componentSlots.ts',
   '/features/generation/core/conditioningRebalance.ts',
   '/features/generation/core/dimensionLimits.ts',
   '/features/generation/core/dynamicPrompts.ts',

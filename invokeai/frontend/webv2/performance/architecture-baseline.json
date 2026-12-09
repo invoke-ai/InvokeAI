@@ -2,15 +2,15 @@
   "build": {
     "launchpad": {
       "baseline": {
-        "brotliBytes": 831672,
+        "brotliBytes": 831479,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 830695,
+        "gzipBytes": 830637,
         "imageRawBytes": 44398,
-        "initialRawBytes": 2156775,
+        "initialRawBytes": 2156646,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 118958,
+        "ownedRawBytes": 118915,
         "requestCount": 34,
         "scriptRequestCount": 18,
         "sourceOwners": [
@@ -368,17 +368,17 @@
     },
     "editor": {
       "baseline": {
-        "brotliBytes": 1326112,
+        "brotliBytes": 1325680,
         "cssRawBytes": 2159,
         "fontRawBytes": 219480,
-        "gzipBytes": 1320630,
+        "gzipBytes": 1320291,
         "imageRawBytes": 44398,
-        "initialRawBytes": 3681743,
+        "initialRawBytes": 3681143,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 190466,
-        "requestCount": 71,
-        "scriptRequestCount": 55,
+        "ownedRawBytes": 190384,
+        "requestCount": 70,
+        "scriptRequestCount": 54,
         "sourceOwners": [
           "package:@ark-ui/react",
           "package:@chakra-ui/react",
