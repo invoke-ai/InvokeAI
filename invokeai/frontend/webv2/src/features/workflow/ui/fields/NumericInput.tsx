@@ -1,6 +1,7 @@
 import type { FieldInputTemplate } from '@features/workflow/contracts';
 
 import { Input } from '@chakra-ui/react';
+import { getWorkflowFieldNumericBounds } from '@features/workflow/utility';
 import { Slider } from '@platform/ui/Slider';
 import { SliderNumberField } from '@platform/ui/SliderNumberField';
 import {
@@ -88,8 +89,7 @@ export const NumericInput = ({
   // alone cannot tell the field apart from a cleared one.
   const [hasBadInput, setHasBadInput] = useState(false);
   const text = draft ?? (typeof value === 'number' && Number.isFinite(value) ? String(value) : '');
-  const min = finiteNumberOrUndefined(template.minimum) ?? finiteNumberOrUndefined(template.exclusiveMinimum);
-  const max = finiteNumberOrUndefined(template.maximum) ?? finiteNumberOrUndefined(template.exclusiveMaximum);
+  const { highest, lowest } = getWorkflowFieldNumericBounds(template);
   const multipleOf = positiveFiniteNumberOrUndefined(template.multipleOf);
   const onInputChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
@@ -152,8 +152,8 @@ export const NumericInput = ({
       className="nodrag"
       disabled={disabled}
       id={id ? `${id}-number-input` : undefined}
-      max={max !== undefined ? String(max) : undefined}
-      min={min !== undefined ? String(min) : undefined}
+      max={highest !== null ? String(highest) : undefined}
+      min={lowest !== null ? String(lowest) : undefined}
       fontVariantNumeric="tabular-nums"
       step={
         multipleOf !== undefined ? String(multipleOf) : step !== undefined ? String(step) : isInteger ? '1' : FLOAT_STEP

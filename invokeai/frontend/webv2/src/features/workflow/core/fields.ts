@@ -103,6 +103,34 @@ export const isWorkflowFieldStepMultiple = (value: number, step: number): boolea
 const stepIndex = (value: number, step: number, round: (quotient: number) => number): number =>
   exactStepIndex(value, step) ?? round(value / step);
 
+export interface WorkflowFieldNumericBounds {
+  /** Null while the upper end is open. */
+  highest: number | null;
+  isHighestExcluded: boolean;
+  isLowestExcluded: boolean;
+  /** Null while the lower end is open. */
+  lowest: number | null;
+}
+
+/** The tighter bound at each end; a template can declare both kinds, and the exclusive one wins a tie. */
+export const getWorkflowFieldNumericBounds = (
+  template: Pick<FieldInputTemplate, 'exclusiveMaximum' | 'exclusiveMinimum' | 'maximum' | 'minimum'>
+): WorkflowFieldNumericBounds => {
+  const exclusiveMaximum = finiteNumberOrNull(template.exclusiveMaximum);
+  const exclusiveMinimum = finiteNumberOrNull(template.exclusiveMinimum);
+  const maximum = finiteNumberOrNull(template.maximum);
+  const minimum = finiteNumberOrNull(template.minimum);
+  const isHighestExcluded = exclusiveMaximum !== null && (maximum === null || exclusiveMaximum <= maximum);
+  const isLowestExcluded = exclusiveMinimum !== null && (minimum === null || exclusiveMinimum >= minimum);
+
+  return {
+    highest: isHighestExcluded ? exclusiveMaximum : maximum,
+    isHighestExcluded,
+    isLowestExcluded,
+    lowest: isLowestExcluded ? exclusiveMinimum : minimum,
+  };
+};
+
 export interface WorkflowFieldStepIndexBounds {
   /** Index of the first multiple of the step the bounds admit; null while the lower end is open. */
   first: number | null;
@@ -115,36 +143,21 @@ export const getWorkflowFieldStepIndexBounds = (
   template: FieldInputTemplate,
   step: number
 ): WorkflowFieldStepIndexBounds => {
-  const exclusiveMaximum = finiteNumberOrNull(template.exclusiveMaximum);
-  const exclusiveMinimum = finiteNumberOrNull(template.exclusiveMinimum);
-  const maximum = finiteNumberOrNull(template.maximum);
-  const minimum = finiteNumberOrNull(template.minimum);
+  const { highest, isHighestExcluded, isLowestExcluded, lowest } = getWorkflowFieldNumericBounds(template);
 
   return {
     first:
-      minimum !== null
-        ? stepIndex(minimum, step, Math.ceil)
-        : exclusiveMinimum !== null
-          ? stepIndex(exclusiveMinimum, step, Math.floor) + 1
-          : null,
+      lowest === null
+        ? null
+        : isLowestExcluded
+          ? stepIndex(lowest, step, Math.floor) + 1
+          : stepIndex(lowest, step, Math.ceil),
     last:
-      maximum !== null
-        ? stepIndex(maximum, step, Math.floor)
-        : exclusiveMaximum !== null
-          ? stepIndex(exclusiveMaximum, step, Math.ceil) - 1
-          : null,
-  };
-};
-
-const getContinuousBounds = (template: FieldInputTemplate) => {
-  const maximum = finiteNumberOrNull(template.maximum);
-  const minimum = finiteNumberOrNull(template.minimum);
-
-  return {
-    highest: maximum ?? finiteNumberOrNull(template.exclusiveMaximum),
-    isHighestExcluded: maximum === null,
-    isLowestExcluded: minimum === null,
-    lowest: minimum ?? finiteNumberOrNull(template.exclusiveMinimum),
+      highest === null
+        ? null
+        : isHighestExcluded
+          ? stepIndex(highest, step, Math.ceil) - 1
+          : stepIndex(highest, step, Math.floor),
   };
 };
 
@@ -154,7 +167,7 @@ export const admitsWorkflowFieldStepValue = (template: FieldInputTemplate): bool
   const step = multipleOf !== null && multipleOf > 0 ? multipleOf : template.type.name === 'IntegerField' ? 1 : null;
 
   if (step === null) {
-    const { highest, isHighestExcluded, isLowestExcluded, lowest } = getContinuousBounds(template);
+    const { highest, isHighestExcluded, isLowestExcluded, lowest } = getWorkflowFieldNumericBounds(template);
 
     return (
       lowest === null ||
@@ -186,7 +199,7 @@ export const getRandomWorkflowFieldValue = (template: FieldInputTemplate, random
   const step = multipleOf !== null && multipleOf > 0 ? multipleOf : isInteger ? 1 : 0;
 
   if (step <= 0) {
-    const { highest, isHighestExcluded, isLowestExcluded, lowest } = getContinuousBounds(template);
+    const { highest, isHighestExcluded, isLowestExcluded, lowest } = getWorkflowFieldNumericBounds(template);
     const [low, high] = closeOpenEnds(lowest, highest, SEED_MAX);
     const value = Math.min(high, low + random() * (high - low));
     const isExcluded = (isLowestExcluded && value === lowest) || (isHighestExcluded && value === highest);

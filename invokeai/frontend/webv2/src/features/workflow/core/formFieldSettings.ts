@@ -3,6 +3,7 @@ import type { FieldInputTemplate } from './types';
 import {
   admitsWorkflowFieldStepValue,
   finiteNumberOrNull,
+  getWorkflowFieldNumericBounds,
   getWorkflowFieldStepIndexBounds,
   isWorkflowFieldStepMultiple,
   toWorkflowFieldStepMultiple,
@@ -177,17 +178,15 @@ export const serializeNodeFieldFormSettings = (
 
 // A bound beyond the template's opposite end leaves no value in range, so the form ignores it like an inverted pair.
 const isMinimumInsideTemplate = (template: FieldInputTemplate, min: number): boolean => {
-  const maximum = finiteNumberOrNull(template.maximum);
-  const exclusiveMaximum = finiteNumberOrNull(template.exclusiveMaximum);
+  const { highest, isHighestExcluded } = getWorkflowFieldNumericBounds(template);
 
-  return maximum !== null ? min <= maximum : exclusiveMaximum === null || min < exclusiveMaximum;
+  return highest === null || min < highest || (min === highest && !isHighestExcluded);
 };
 
 const isMaximumInsideTemplate = (template: FieldInputTemplate, max: number): boolean => {
-  const minimum = finiteNumberOrNull(template.minimum);
-  const exclusiveMinimum = finiteNumberOrNull(template.exclusiveMinimum);
+  const { isLowestExcluded, lowest } = getWorkflowFieldNumericBounds(template);
 
-  return minimum !== null ? max >= minimum : exclusiveMinimum === null || max > exclusiveMinimum;
+  return lowest === null || max > lowest || (max === lowest && !isLowestExcluded);
 };
 
 /** A whole step for an integer field, and a multiple of the node's own step when it has one. */
@@ -288,12 +287,9 @@ export const getNodeFieldSliderRange = (template: FieldInputTemplate): NodeField
     return { max: toWorkflowFieldStepMultiple(last, step), min: toWorkflowFieldStepMultiple(first, step), step };
   }
 
-  const exclusiveMinimum = finiteNumberOrNull(template.exclusiveMinimum);
-  const exclusiveMaximum = finiteNumberOrNull(template.exclusiveMaximum);
-  const min =
-    finiteNumberOrNull(template.minimum) ?? (exclusiveMinimum !== null ? exclusiveMinimum + FLOAT_SLIDER_STEP : null);
-  const max =
-    finiteNumberOrNull(template.maximum) ?? (exclusiveMaximum !== null ? exclusiveMaximum - FLOAT_SLIDER_STEP : null);
+  const { highest, isHighestExcluded, isLowestExcluded, lowest } = getWorkflowFieldNumericBounds(template);
+  const min = lowest !== null && isLowestExcluded ? lowest + FLOAT_SLIDER_STEP : lowest;
+  const max = highest !== null && isHighestExcluded ? highest - FLOAT_SLIDER_STEP : highest;
 
   if (min === null || max === null || min >= max) {
     return null;
