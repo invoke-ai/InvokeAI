@@ -7,7 +7,7 @@ import { ArrowLeftIcon, PlusIcon, RotateCcwIcon, SearchIcon, SlidersHorizontalIc
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { Button, IconButton } from './Button';
+import { Button, INSET_BUTTON_PROPS, IconButton } from './Button';
 import { MenuActionItem } from './Menu';
 import { isModalPresent } from './modalPresence';
 import { Tooltip, useTooltipTriggerIds } from './Tooltip';
@@ -355,11 +355,18 @@ export const ManagerSearchField = ({
     }
 
     return clearLabel ? (
-      <IconButton aria-label={clearLabel} me="-2" size="sm" tooltip={clearLabel} variant="ghost" onClick={clear}>
+      <IconButton
+        {...INSET_BUTTON_PROPS}
+        aria-label={clearLabel}
+        me={size === 'lg' ? '-2' : '-2.5'}
+        tooltip={clearLabel}
+        variant="ghost"
+        onClick={clear}
+      >
         <XIcon />
       </IconButton>
     ) : undefined;
-  }, [clear, clearLabel, value]);
+  }, [clear, clearLabel, size, value]);
 
   return (
     <InputGroup endElement={endElement} startElement={SEARCH_ICON}>

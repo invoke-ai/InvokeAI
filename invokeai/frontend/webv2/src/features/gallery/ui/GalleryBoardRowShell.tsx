@@ -81,7 +81,7 @@ export const GalleryBoardRowShell = ({
   }, [isDraggable, isDropTarget, isSelected]);
 
   return (
-    <HStack ref={ref} css={containerCss} gap="0" pe="1" w="full" {...dragListeners}>
+    <HStack ref={ref} css={containerCss} gap="0" pe="0.5" w="full" {...dragListeners}>
       <Row active="none" asChild css={ROW_BUTTON_CSS} flex="1" gap="2" minH="7" minW="0" px="1" py="1">
         <button
           aria-current={isSelected ? 'true' : undefined}

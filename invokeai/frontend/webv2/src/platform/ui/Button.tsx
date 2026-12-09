@@ -83,6 +83,20 @@ export const useUnavailableControl = (reason: string | undefined, describedBy: s
   };
 };
 
+/**
+ * A button inside a 28px field or row. Its fill stops 2px short of its 24px target: filled to the edge it would leave a
+ * sliver against the field's border or the row's edge, too thin to read as even around the corner.
+ */
+export const INSET_BUTTON_PROPS = {
+  css: {
+    backgroundClip: 'padding-box',
+    borderColor: 'transparent',
+    borderRadius: 'calc({radii.xs} + 2px)',
+    borderWidth: '2px',
+  },
+  size: 'sm',
+} as const;
+
 /** Solid defaults to accent; other variants to gray. Explicit colorPalette overrides both. */
 const defaultPalette = (variant: ButtonProps['variant']): ButtonProps['colorPalette'] =>
   variant === undefined || variant === 'solid' ? 'accent' : 'gray';

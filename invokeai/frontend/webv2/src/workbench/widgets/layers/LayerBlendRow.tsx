@@ -25,7 +25,7 @@ import {
   Portal,
 } from '@chakra-ui/react';
 import { Select } from '@platform/ui';
-import { IconButton } from '@platform/ui/Button';
+import { INSET_BUTTON_PROPS, IconButton } from '@platform/ui/Button';
 import { PopoverContent } from '@platform/ui/Popover';
 import { Slider } from '@platform/ui/Slider';
 import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
@@ -379,11 +379,11 @@ const OpacityRow = ({
         <Tooltip content={t('widgets.layers.actions.opacitySlider')} ids={sliderTriggerIds}>
           <Popover.Trigger asChild>
             <IconButton
+              {...INSET_BUTTON_PROPS}
               aria-label={t('widgets.layers.actions.opacitySlider')}
               color="fg.muted"
               disabled={disabled}
               minW="5"
-              size="sm"
               variant="ghost"
               w="5"
             >

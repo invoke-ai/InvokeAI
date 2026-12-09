@@ -2,7 +2,7 @@ import type { GalleryBoardOrderBy, GalleryOrderDir } from '@features/gallery/cor
 
 import { HStack, Icon, Input, InputGroup, Menu } from '@chakra-ui/react';
 import { DEFAULT_GALLERY_SETTINGS } from '@features/gallery/core/settings';
-import { CloseButton } from '@platform/ui/Button';
+import { CloseButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { ArchiveIcon, CalendarIcon, CheckIcon, FolderIcon, SearchIcon, type LucideIcon } from 'lucide-react';
 import { useCallback, useMemo, type ChangeEvent, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -77,7 +77,12 @@ export const GalleryBoardFilters = ({
   const clearSearchButton = useMemo(
     () =>
       searchTerm ? (
-        <CloseButton aria-label={t('common.clearSearch')} me="-2" size="sm" onClick={handleClearSearch} />
+        <CloseButton
+          {...INSET_BUTTON_PROPS}
+          aria-label={t('common.clearSearch')}
+          me="-2.5"
+          onClick={handleClearSearch}
+        />
       ) : null,
     [searchTerm, handleClearSearch, t]
   );

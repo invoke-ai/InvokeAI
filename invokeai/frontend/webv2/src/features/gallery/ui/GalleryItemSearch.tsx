@@ -6,7 +6,7 @@ import { imageIndexAvailabilityOptions } from '@features/gallery/data/queries';
 import { isImeComposing } from '@platform/browser/imeComposition';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { describeDateRange, findInvalidDateToken, formatIsoDate, parseDateTokens } from '@platform/search/dateTokens';
-import { CloseButton, ToggleIconButton } from '@platform/ui/Button';
+import { CloseButton, INSET_BUTTON_PROPS, ToggleIconButton } from '@platform/ui/Button';
 import { InputShell } from '@platform/ui/InputShell';
 import { useQuery } from '@tanstack/react-query';
 import { ImageIcon, LibraryBigIcon, MapIcon, SparklesIcon } from 'lucide-react';
@@ -153,6 +153,7 @@ export const GalleryItemSearch = () => {
     () =>
       gallery.isSearchActive ? (
         <ToggleIconButton
+          {...INSET_BUTTON_PROPS}
           checked={isSearchingAllBoards}
           color={isSearchingAllBoards ? 'accent.fg' : 'fg.muted'}
           data-gallery-search-scope=""
@@ -273,6 +274,7 @@ export const GalleryItemSearch = () => {
     () =>
       showSemanticToggle ? (
         <ToggleIconButton
+          {...INSET_BUTTON_PROPS}
           checked={isSemanticMode}
           color={isSemanticMode ? 'fg.warning' : 'fg.muted'}
           icon={SparklesIcon}
@@ -302,8 +304,8 @@ export const GalleryItemSearch = () => {
         {semanticToggle}
         {isSemanticMode || gallery.searchTerm ? (
           <CloseButton
+            {...INSET_BUTTON_PROPS}
             aria-label={isSemanticMode ? t('widgets.gallery.clearSemanticSearch') : t('common.clearSearch')}
-            size="sm"
             onClick={handleClearSearch}
           />
         ) : null}
@@ -398,6 +400,7 @@ const GallerySemanticChip = ({
       <HStack flexShrink={0} gap="0">
         {toggle}
         <CloseButton
+          {...INSET_BUTTON_PROPS}
           aria-label={
             isText
               ? t('widgets.gallery.clearSemanticSearch')
@@ -405,7 +408,6 @@ const GallerySemanticChip = ({
                 ? t('widgets.gallery.clearClusterSearch')
                 : t('widgets.gallery.clearImageSearch')
           }
-          size="sm"
           onClick={onClear}
         />
       </HStack>

@@ -20,7 +20,7 @@ import { useGalleryUploadInput } from '@features/gallery/ui/useGalleryUploadInpu
 import { isImeComposing } from '@platform/browser/imeComposition';
 import { isKeyboardContextMenu } from '@platform/react/contextMenuPoint';
 import { getApiErrorMessage } from '@platform/transport/http';
-import { Button, CloseButton, IconButton } from '@platform/ui/Button';
+import { Button, CloseButton, INSET_BUTTON_PROPS, IconButton } from '@platform/ui/Button';
 import { LoadError } from '@platform/ui/LoadError';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import { segmentTabsPanelId, segmentTabsTabId } from '@platform/ui/SegmentTabs';
@@ -455,7 +455,7 @@ export const GalleryPickerView = ({
     () => (
       <HStack flexShrink={0} gap="0">
         {scope.searchTerm ? (
-          <CloseButton aria-label={t('common.clearSearch')} size="sm" onClick={handleClearSearch} />
+          <CloseButton {...INSET_BUTTON_PROPS} aria-label={t('common.clearSearch')} onClick={handleClearSearch} />
         ) : null}
         {scope.pane === 'items' ? <GallerySearchHelp /> : null}
       </HStack>

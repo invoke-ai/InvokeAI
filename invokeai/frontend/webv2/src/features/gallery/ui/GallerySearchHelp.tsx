@@ -1,5 +1,5 @@
 import { Code, HStack, Icon, Popover, Portal, Stack, Text } from '@chakra-ui/react';
-import { IconButton } from '@platform/ui/Button';
+import { INSET_BUTTON_PROPS, IconButton } from '@platform/ui/Button';
 import { PopoverContent } from '@platform/ui/Popover';
 import { Tooltip, useTooltipTriggerIds } from '@platform/ui/Tooltip';
 import { CircleHelpIcon } from 'lucide-react';
@@ -24,7 +24,12 @@ export const GallerySearchHelp = () => {
     <Popover.Root ids={triggerIds} positioning={HELP_POSITIONING}>
       <Tooltip content={t('widgets.gallery.searchHelpTitle')} ids={triggerIds}>
         <Popover.Trigger asChild>
-          <IconButton aria-label={t('widgets.gallery.searchHelpTitle')} color="fg.subtle" size="sm" variant="ghost">
+          <IconButton
+            {...INSET_BUTTON_PROPS}
+            aria-label={t('widgets.gallery.searchHelpTitle')}
+            color="fg.subtle"
+            variant="ghost"
+          >
             <Icon as={CircleHelpIcon} boxSize="3.5" />
           </IconButton>
         </Popover.Trigger>

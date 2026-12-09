@@ -7,7 +7,7 @@ import { CSS } from '@dnd-kit/utilities';
 import { getGalleryBoardLabel } from '@features/gallery/core/boardLabels';
 import { toGalleryItemKey } from '@features/gallery/core/items';
 import { formatGalleryMediaCounts } from '@features/gallery/core/mediaCounts';
-import { IconButton } from '@platform/ui/Button';
+import { IconButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { MoreVerticalIcon, SquareArrowDownIcon } from 'lucide-react';
@@ -33,6 +33,7 @@ import { getBoardCounts } from './galleryStateView';
  * take the row's contrast colour and tint with it instead.
  */
 const SELECTED_ACTIONS_CSS: SystemStyleObject = {
+  ...INSET_BUTTON_PROPS.css,
   _expanded: { bg: 'accent.contrast/15' },
   _hover: { bg: 'accent.contrast/15' },
   color: 'inherit',
@@ -188,12 +189,11 @@ export const GalleryBoardRow = ({
           <IconButton
             aria-label={t('widgets.gallery.boardActionsForBoard', { name: spokenLabel })}
             className="board-row-actions"
-            css={isSelected ? SELECTED_ACTIONS_CSS : undefined}
+            css={isSelected ? SELECTED_ACTIONS_CSS : INSET_BUTTON_PROPS.css}
             flexShrink={0}
             // Its menu anchors to this button, so it must not fade out beneath it.
             opacity={isMenuOpen ? 1 : 0}
-            // 24px: the target-size floor, and short enough for the 28px row.
-            size="sm"
+            size={INSET_BUTTON_PROPS.size}
             transition="opacity var(--wb-motion-duration-medium) ease"
             variant="ghost"
             onClick={handleActionsClick}
