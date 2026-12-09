@@ -56,6 +56,7 @@ export const appearanceSettings = section('appearance', 'Appearance', [
   preference('reduceMotion', 'Reduce motion', 'animation'),
   preference('highContrast', 'High contrast', 'accessibility a11y readability'),
   preference('showFocusRegionHighlight', 'Highlight focused regions', 'panel outline'),
+  preference('swapTopBarControls', 'Swap top bar controls', 'invoke queue project search left right'),
   {
     id: 'promptFontSize',
     label: text('promptFontSize.label', 'Prompt text size'),

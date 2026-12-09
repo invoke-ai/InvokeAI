@@ -2649,6 +2649,10 @@
         "label": "Highlight focused regions",
         "description": "Highlight the region receiving keyboard shortcuts."
       },
+      "swapTopBarControls": {
+        "label": "Swap top bar controls",
+        "description": "Swap the positions of the project and search controls with the Invoke and queue controls."
+      },
       "autoSwitchInvocationRoute": {
         "label": "Auto-switch Invoke to what you're editing",
         "description": "When you edit in Generate, Canvas, Upscale, Video or a workflow, the Invoke button switches to run that. A route you locked never changes."

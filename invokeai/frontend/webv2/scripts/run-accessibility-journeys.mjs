@@ -637,44 +637,74 @@ const runResponsiveTopbarJourney = async (browser) => {
       .getByRole('button', { name: /^167 (?:images remaining|items waiting for the connection)\. Open queue$/ })
       .waitFor();
 
-    for (const width of [1_024, 900]) {
-      await page.setViewportSize({ height: 900, width });
-      await waitForSettledDocument(page);
+    for (const swapped of [false, true]) {
+      if (swapped) {
+        await page.setViewportSize({ height: 900, width: 1_024 });
+        await page.getByRole('button', { exact: true, name: 'Open menu' }).click();
+        await page.getByRole('menuitem', { exact: true, name: 'Settings' }).click();
+        const settings = page.getByRole('dialog', { name: /^Settings:/ });
+        await settings.getByRole('button', { exact: true, name: 'Appearance' }).click();
+        await settings.getByText('Swap top bar controls', { exact: true }).click();
+        assert.equal(
+          await settings.getByRole('checkbox', { exact: true, name: 'Swap top bar controls' }).isChecked(),
+          true
+        );
+        await page.keyboard.press('Escape');
+        await settings.waitFor({ state: 'hidden' });
+      }
 
-      const metrics = await page.locator('header').evaluate((header) => {
-        const bounds = header.getBoundingClientRect();
-        const zones = [...header.children].map((element) => element.getBoundingClientRect());
-        const centerZone = zones[1];
+      for (const width of [1_024, 900]) {
+        await page.setViewportSize({ height: 900, width });
+        await waitForSettledDocument(page);
+        const layout = `${swapped ? 'swapped' : 'default'} layout at ${width}px`;
 
-        return {
-          centerOffset: Math.abs(bounds.left + bounds.width / 2 - (centerZone.left + centerZone.width / 2)),
-          clientWidth: header.clientWidth,
-          controlsInsideHeader: [...header.querySelectorAll('button')].every((button) => {
-            const controlBounds = button.getBoundingClientRect();
+        const metrics = await page.locator('header').evaluate((header) => {
+          const bounds = header.getBoundingClientRect();
+          const children = [...header.children];
+          const zones = children.map((element) => element.getBoundingClientRect());
+          const presetZone = children.find((element) => element.querySelector('[data-layout-preset-scroll]'));
+          if (!presetZone) {
+            throw new Error('The layout preset zone is missing from the topbar.');
+          }
+          const centerZone = presetZone.getBoundingClientRect();
 
-            return controlBounds.left >= bounds.left && controlBounds.right <= bounds.right;
-          }),
-          scrollWidth: header.scrollWidth,
-          zonesDoNotOverlap: zones.every((zone, index) => index === 0 || zones[index - 1].right <= zone.left),
-        };
-      });
+          return {
+            centerOffset: Math.abs(bounds.left + bounds.width / 2 - (centerZone.left + centerZone.width / 2)),
+            clientWidth: header.clientWidth,
+            controlsInsideHeader: [...header.querySelectorAll('button')].every((button) => {
+              const controlBounds = button.getBoundingClientRect();
 
-      assert.equal(metrics.scrollWidth, metrics.clientWidth, `The topbar must not overflow at ${width}px.`);
-      const documentHeights = await page.evaluate(() => ({
-        clientHeight: document.documentElement.clientHeight,
-        scrollHeight: document.documentElement.scrollHeight,
-      }));
-      assert.equal(
-        documentHeights.scrollHeight,
-        documentHeights.clientHeight,
-        `The workbench must not scroll the document at ${width}px.`
-      );
-      assert.equal(metrics.controlsInsideHeader, true, `Every topbar control must remain visible at ${width}px.`);
-      assert.equal(metrics.zonesDoNotOverlap, true, `Topbar zones must not overlap at ${width}px.`);
-      assert.ok(
-        metrics.centerOffset <= 0.5,
-        `The preset strip must be centered at ${width}px (offset: ${metrics.centerOffset.toFixed(2)}px).`
-      );
+              return controlBounds.left >= bounds.left && controlBounds.right <= bounds.right;
+            }),
+            scrollWidth: header.scrollWidth,
+            zonesDoNotOverlap: zones.every((zone, index) => index === 0 || zones[index - 1].right <= zone.left),
+          };
+        });
+
+        const searchBounds = await page.getByRole('button', { exact: true, name: 'Command palette' }).boundingBox();
+        assert.ok(searchBounds, `The command palette trigger must be visible in the ${layout}.`);
+        assert.equal(
+          searchBounds.x + searchBounds.width / 2 > width / 2,
+          swapped,
+          `The command palette trigger must be on the expected side in the ${layout}.`
+        );
+        assert.equal(metrics.scrollWidth, metrics.clientWidth, `The topbar must not overflow in the ${layout}.`);
+        const documentHeights = await page.evaluate(() => ({
+          clientHeight: document.documentElement.clientHeight,
+          scrollHeight: document.documentElement.scrollHeight,
+        }));
+        assert.equal(
+          documentHeights.scrollHeight,
+          documentHeights.clientHeight,
+          `The workbench must not scroll the document in the ${layout}.`
+        );
+        assert.equal(metrics.controlsInsideHeader, true, `Every topbar control must remain visible in the ${layout}.`);
+        assert.equal(metrics.zonesDoNotOverlap, true, `Topbar zones must not overlap in the ${layout}.`);
+        assert.ok(
+          metrics.centerOffset <= 0.5,
+          `The preset strip must be centered in the ${layout} (offset: ${metrics.centerOffset.toFixed(2)}px).`
+        );
+      }
     }
 
     if (pageErrors.length > 0) {

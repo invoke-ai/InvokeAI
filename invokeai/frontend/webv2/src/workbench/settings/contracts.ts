@@ -70,6 +70,7 @@ export interface WorkbenchPreferences {
   themeId: WorkbenchThemeId;
   reduceMotion: boolean;
   showFocusRegionHighlight: boolean;
+  swapTopBarControls: boolean;
   confirmImageDeletion: boolean;
   galleryDestinationNoticeShown: boolean;
   /** Auto-switch the Invoke source/destination to match the surface being edited; locks always win. */

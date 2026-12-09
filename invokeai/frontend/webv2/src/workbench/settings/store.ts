@@ -76,6 +76,7 @@ export const DEFAULT_PREFERENCES: WorkbenchPreferences = {
   showPromptSyntaxHighlighting: true,
   showFocusRegionHighlight: true,
   startupDestination: 'launchpad',
+  swapTopBarControls: false,
   themeId: DEFAULT_THEME_ID,
   whatsNewSeenVersion: null,
   workflowEdgeStyle: 'curved',
@@ -496,6 +497,10 @@ export const normalizeWorkbenchPreferences = (preferences?: WorkbenchPreferences
     preferences?.startupDestination === 'launchpad' || preferences?.startupDestination === 'recentProject'
       ? preferences.startupDestination
       : DEFAULT_PREFERENCES.startupDestination,
+  swapTopBarControls:
+    typeof preferences?.swapTopBarControls === 'boolean'
+      ? preferences.swapTopBarControls
+      : DEFAULT_PREFERENCES.swapTopBarControls,
   themeId: resolveWorkbenchThemeId(preferences?.themeId) ?? DEFAULT_PREFERENCES.themeId,
   whatsNewSeenVersion:
     typeof preferences?.whatsNewSeenVersion === 'string'

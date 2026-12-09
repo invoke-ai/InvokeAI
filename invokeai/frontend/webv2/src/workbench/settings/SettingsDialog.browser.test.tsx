@@ -126,6 +126,22 @@ afterEach(async () => {
 });
 
 describe('settings dialog', () => {
+  it('toggles the top bar layout from Appearance', async () => {
+    await render();
+    await open();
+    await act(() => page.getByRole('button', { name: 'Appearance', exact: true }).click());
+    const setting = page.getByRole('checkbox', { name: 'Swap top bar controls', exact: true });
+    await expect.element(setting).not.toBeChecked();
+
+    await act(() => page.getByText('Swap top bar controls', { exact: true }).click());
+    await expect.element(setting).toBeChecked();
+    await expect.poll(() => getWorkbenchPreferences().swapTopBarControls).toBe(true);
+
+    await act(() => page.getByText('Swap top bar controls', { exact: true }).click());
+    await expect.element(setting).not.toBeChecked();
+    await expect.poll(() => getWorkbenchPreferences().swapTopBarControls).toBe(false);
+  });
+
   it('edits a matching preference and reveals it in its section without losing its value', async () => {
     await render();
     await open();

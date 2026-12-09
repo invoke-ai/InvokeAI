@@ -163,6 +163,21 @@ describe('patchWorkbenchPreferences', () => {
     expect(store.getWorkbenchReduceMotion()).toBe(true);
   });
 
+  it('restores swapped top bar controls from the saved account preference', async () => {
+    await store.loadWorkbenchSettings();
+    expect(store.getWorkbenchPreferences().swapTopBarControls).toBe(false);
+
+    await store.patchWorkbenchPreferences({ swapTopBarControls: true });
+    expect(readBackendPreferences().swapTopBarControls).toBe(true);
+
+    vi.resetModules();
+    store = await import('./store');
+    expect((await store.loadWorkbenchSettings()).swapTopBarControls).toBe(true);
+
+    await store.patchWorkbenchPreferences({ swapTopBarControls: false });
+    expect(readBackendPreferences().swapTopBarControls).toBe(false);
+  });
+
   it('replays an offline edit on the next load instead of reverting to the server copy', async () => {
     seedBackendPreferences({ themeId: 'osakaJade' });
     await store.loadWorkbenchSettings();
@@ -288,6 +303,7 @@ describe('normalizeWorkbenchPreferences boolean preferences', () => {
     ['workflowEdgesBehindNodes', false, 'yes'],
     ['autoSwitchInvocationRoute', true, 'off'],
     ['antialiasProgressImages', false, 'yes'],
+    ['swapTopBarControls', false, 'yes'],
   ] as const)('keeps %s at %s unless a boolean is stored', (key, fallback, nonBoolean) => {
     expect(read(key)).toBe(fallback);
     expect(read(key, !fallback)).toBe(!fallback);
