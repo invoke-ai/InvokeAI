@@ -1,5 +1,6 @@
+import time
 import weakref
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_only_full_load import (
@@ -108,6 +109,8 @@ class CacheRecord:
     # releases are deliberately not coalesced - each one retires exactly one hold - and are
     # bounded instead by the holds themselves, which are armed only while a worker is alive.
     abandonment_release_pending: bool = False
+    # Wall-clock time of admission or of the last unlock that left the record unlocked.
+    idle_since: float = field(default_factory=time.time)
 
     def lock(self) -> None:
         """Lock this record."""
@@ -124,6 +127,12 @@ class CacheRecord:
     def is_locked(self) -> bool:
         """Return true if record is locked."""
         return self._locks > 0
+
+    @property
+    def in_use(self) -> bool:
+        """True while the record is locked or a holder is about to lock it (a first-use hold or a live admission
+        claim). The synchronous eviction paths (make_room, drop_model) never evict such a record."""
+        return self.is_locked or self.first_use_holds > 0 or self.admission_in_flight
 
     @property
     def admission_in_flight(self) -> bool:

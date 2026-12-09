@@ -435,6 +435,68 @@ def test_get_stats_returns_null_when_no_stats(monkeypatch: Any, client: TestClie
     assert response.json() is None
 
 
+@pytest.fixture
+def model_cache_routes(monkeypatch: Any) -> Any:
+    """The model-cache route over a real CPU cache holding a locked FLUX transformer, its idle VAE, and an idle
+    upscaler loaded by path; the store names only the FLUX model."""
+    import torch
+
+    from invokeai.app.services.config import InvokeAIAppConfig
+    from invokeai.app.services.model_load.model_load_default import ModelLoadService
+    from invokeai.app.services.model_records import UnknownModelException
+    from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+
+    cache = ModelCache(
+        execution_device_working_mem_gb=1.0,
+        enable_partial_loading=False,
+        keep_ram_copy_of_weights=True,
+        execution_device="cpu",
+        storage_device="cpu",
+    )
+    for key in ("flux-key:transformer", "flux-key:vae", "/models/upscalers/4x.pth"):
+        cache.put(key, torch.randn(128))
+    transformer = cache.get("flux-key:transformer")
+    cache.lock(transformer, None)
+
+    def get_model(key: str) -> Any:
+        if key != "flux-key":
+            raise UnknownModelException(key)
+        return type("Record", (), {"name": "FLUX.1 dev"})()
+
+    load = ModelLoadService(InvokeAIAppConfig(), ram_cache=cache)
+    services = _make_stats_services({})
+    services.model_manager.load = load
+    services.model_manager.store = type("Store", (), {"get_model": staticmethod(get_model)})()
+    invoker = DummyInvoker(services)
+    load.start(invoker)  # type: ignore[arg-type]
+    monkeypatch.setattr("invokeai.app.api.routers.model_manager.ApiDependencies", MockApiDependencies(invoker))
+    monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(invoker))
+    yield cache
+    cache.unlock(transformer)
+    cache.shutdown()
+
+
+def test_model_cache_state_names_models_and_counts_the_idle_ones(client: TestClient, model_cache_routes: Any) -> None:
+    size = model_cache_routes.get("flux-key:vae").cached_model.total_bytes()
+
+    response = client.get("/api/v2/models/model_cache")
+
+    assert response.status_code == 200
+    state = response.json()
+    models = {model["cache_key"]: model for model in state["models"]}
+    transformer = models["flux-key:transformer"]
+    assert (transformer["name"], transformer["submodel"], transformer["model_key"]) == (
+        "FLUX.1 dev",
+        "transformer",
+        "flux-key",
+    )
+    upscaler = models["/models/upscalers/4x.pth"]
+    assert (upscaler["name"], upscaler["model_key"], upscaler["submodel"]) == ("4x.pth", None, None)
+    assert (state["model_count"], state["ram_used_bytes"], state["stale"]) == (3, 3 * size, False)
+    assert (state["idle_count"], state["idle_bytes"]) == (2, 2 * size)
+    assert state["devices"] == []
+
+
 @pytest.mark.anyio
 async def test_update_model_record_runs_sync_work_off_the_event_loop(monkeypatch: Any) -> None:
     """The record write, its cache invalidation and the response preparation must not run on the event loop."""

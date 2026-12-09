@@ -39,6 +39,9 @@ PROTECTED_ROUTES = [
     ("get", "/api/v2/models/hugging_face?hugging_face_repo=x/y"),
     ("get", "/api/v2/models/starter_models"),
     ("get", "/api/v2/models/stats"),
+    ("get", "/api/v2/models/model_cache"),
+    ("get", "/api/v2/models/model_cache/totals"),
+    ("post", "/api/v2/models/model_cache/unload"),
     ("get", "/api/v2/models/hf_login"),
     ("get", "/api/v1/app/runtime_config"),
     ("get", "/api/v1/app/app_deps"),
@@ -60,12 +63,13 @@ ADMIN_ONLY_ROUTES = [
     ("get", "/api/v2/models/hugging_face?hugging_face_repo=x/y"),
     ("get", "/api/v2/models/starter_models"),
     ("get", "/api/v2/models/stats"),
+    ("get", "/api/v2/models/model_cache"),
+    ("post", "/api/v2/models/model_cache/unload"),
     ("get", "/api/v2/models/hf_login"),
     ("get", "/api/v1/app/external_providers/config"),
     ("get", "/api/v1/app/runtime_config"),
     ("get", "/api/v1/app/logging"),
     ("post", "/api/v1/app/logging"),
-    ("get", "/api/v1/app/invocation_cache/status"),
     ("delete", "/api/v1/app/invocation_cache"),
     ("put", "/api/v1/app/invocation_cache/enable"),
     ("put", "/api/v1/app/invocation_cache/disable"),
@@ -88,6 +92,24 @@ def test_route_rejects_non_admin(
     """Model-management routes are administrator-only, per the documented multi-user model."""
     response = getattr(client, method)(path, headers=_auth(user1_token))
     assert response.status_code == status.HTTP_403_FORBIDDEN
+
+
+def test_member_reads_model_cache_totals_and_invocation_cache_status(
+    enable_multiuser: Any, client: TestClient, user1_token: str, mock_invoker: Invoker
+) -> None:
+    """The queue's cache chip shows members how full the caches are, without naming anyone's models."""
+    from invokeai.app.services.model_load.model_load_common import ModelCacheTotals
+
+    totals = ModelCacheTotals(ram_used_bytes=5, ram_limit_bytes=10, model_count=2, stale=False)
+    mock_invoker.services.model_manager.load.get_cache_totals.return_value = totals
+
+    response = client.get("/api/v2/models/model_cache/totals", headers=_auth(user1_token))
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json() == {"ram_used_bytes": 5, "ram_limit_bytes": 10, "model_count": 2, "stale": False}
+
+    response = client.get("/api/v1/app/invocation_cache/status", headers=_auth(user1_token))
+    assert response.status_code == status.HTTP_200_OK
+    assert set(response.json()) >= {"enabled", "size", "hits", "misses"}
 
 
 def test_scan_folder_allows_admin(enable_multiuser: Any, client: TestClient, admin_token: str) -> None:

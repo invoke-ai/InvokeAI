@@ -1,8 +1,11 @@
 """Shared rules for when a model record change invalidates loaded instances of that model, and for visiting the
 per-device caches that hold them."""
 
+from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterable, Optional, TypeVar
+from typing import Any, Iterable, Literal, Optional, TypeVar
+
+from pydantic import BaseModel, Field
 
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 
@@ -71,3 +74,54 @@ def distinct_caches(caches: Iterable[_Cache]) -> list[_Cache]:
     visit each once.
     """
     return list(dict.fromkeys(caches))
+
+
+class ModelCacheTotals(BaseModel):
+    """What the model caches hold, without naming any model."""
+
+    ram_used_bytes: int = Field(description="RAM the model caches use (shared weights counted once)")
+    ram_limit_bytes: int = Field(description="RAM the model caches may use")
+    model_count: int = Field(description="Cache entries held; a submodel is its own entry, per device")
+    stale: bool = Field(
+        description="A device cache was busy (e.g. moving a model to VRAM), so its entries are from its last read"
+    )
+
+
+class ModelCacheEntry(BaseModel):
+    cache_key: str = Field(description="Stable id of the entry; pass it to unload")
+    model_key: Optional[str] = Field(description="Key of the installed model, or null for a file loaded by path")
+    name: str = Field(description="The model's name, or the file name of one loaded by path")
+    submodel: Optional[str] = Field(description="The submodel or part of the model this entry holds")
+    size_bytes: int
+    vram_bytes: int = Field(description="Bytes of the weights on `device`")
+    device: Optional[str] = Field(description="Generation device holding some of the weights; null when all are in RAM")
+    cache_device: str = Field(description="Generation device whose cache holds the entry")
+    state: Literal["in_use", "idle"] = Field(description="in_use: locked, or about to be locked; never unloaded")
+    idle_since: Optional[datetime] = Field(description="Admission or last release; null while in use")
+
+
+class ModelCacheDevice(BaseModel):
+    device: str = Field(description="Device id, as in generation_devices (e.g. 'cuda:0')")
+    name: str = Field(description="The device's name")
+    vram_used_bytes: int = Field(description="Bytes of cached model weights on the device")
+    vram_limit_bytes: Optional[int] = Field(
+        description="max_cache_vram_gb when set, else the device's total memory; null when unknown"
+    )
+    held_cache_key: Optional[str] = Field(description="The entry the device holds: in use first, then most VRAM")
+    held_name: Optional[str] = Field(description="Name of the held entry's model")
+
+
+class ModelCacheState(ModelCacheTotals):
+    devices: list[ModelCacheDevice] = Field(description="One per generation device with VRAM; none on CPU")
+    models: list[ModelCacheEntry]
+    idle_count: int
+    idle_bytes: int = Field(description="Sum of idle entries' sizes; shared weights free RAM only once")
+
+
+class UnloadModelsResult(BaseModel):
+    models_unloaded: int
+    bytes_freed: int
+    skipped_in_use: list[str] = Field(description="Cache keys left loaded because they are in use")
+    vram_release_refused: bool = Field(
+        description="The device kept its cached memory after the models were dropped; the models were still dropped"
+    )

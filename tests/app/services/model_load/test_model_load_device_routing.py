@@ -94,3 +94,36 @@ def test_unknown_device_falls_back_to_default():
     t.join()
 
     assert results["cache"] is cache0
+
+
+def test_cache_totals_count_a_shared_ram_budget_once():
+    """Every device cache reports the one global RamBudget; summing them would multiply RAM by the GPU count."""
+    from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+    from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
+
+    budget = RamBudget(max_bytes=10**9, shared_store=None)
+    caches = []
+    for _ in range(2):
+        cache = ModelCache(
+            execution_device_working_mem_gb=1.0,
+            enable_partial_loading=False,
+            keep_ram_copy_of_weights=True,
+            execution_device="cpu",
+            storage_device="cpu",
+            shared_cpu_weights=None,
+        )
+        cache.set_ram_budget(budget)
+        cache.put("model", torch.randn(256))
+        caches.append(cache)
+    service = ModelLoadService(
+        app_config=InvokeAIAppConfig(),
+        ram_cache=caches[0],
+        ram_caches={"cuda:0": caches[0], "cuda:1": caches[1]},
+    )
+
+    totals = service.get_cache_totals()
+
+    model_bytes = caches[0].get("model").cached_model.total_bytes()
+    assert (totals.ram_used_bytes, totals.ram_limit_bytes, totals.model_count) == (2 * model_bytes, 10**9, 2)
+    for cache in caches:
+        cache.shutdown()

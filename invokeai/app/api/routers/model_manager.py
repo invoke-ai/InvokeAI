@@ -35,7 +35,12 @@ from invokeai.app.services.model_install.model_install_common import (
     InstallRecoveryRequiredError,
     ModelInstallJob,
 )
-from invokeai.app.services.model_load.model_load_common import distinct_caches
+from invokeai.app.services.model_load.model_load_common import (
+    ModelCacheState,
+    ModelCacheTotals,
+    UnloadModelsResult,
+    distinct_caches,
+)
 from invokeai.app.services.model_records import (
     InvalidModelException,
     ModelRecordChanges,
@@ -59,6 +64,7 @@ from invokeai.backend.model_manager.configs.main import (
 from invokeai.backend.model_manager.configs.roles import role_variant, serves_as
 from invokeai.backend.model_manager.load.fp8_capability import Fp8StorageSupport, fp8_storage_support
 from invokeai.backend.model_manager.load.model_cache.cache_stats import CacheStats
+from invokeai.backend.model_manager.load.model_cache.model_cache import EMPTY_CACHE_BYTES
 from invokeai.backend.model_manager.metadata.fetch.huggingface import HuggingFaceMetadataFetch
 from invokeai.backend.model_manager.metadata.metadata_base import (
     ModelMetadataWithFiles,
@@ -1608,19 +1614,64 @@ def get_stats(current_admin: AdminUserOrDefault) -> Optional[CacheStats]:
 )
 def empty_model_cache(current_admin: AdminUserOrDefault) -> EmptyModelCacheResponse:
     """Drop all models from the model cache to free RAM/VRAM. 'Locked' models that are in active use will not be dropped."""
-    # Request 1000GB of room in order to force each per-device cache to drop all models.
+    # Request more room than any cache holds in order to force each per-device cache to drop all models.
     ApiDependencies.invoker.services.logger.info("Emptying model cache.")
     models_cleared = 0
     bytes_freed = 0
     vram_release_refused = False
     for cache in distinct_caches(ApiDependencies.invoker.services.model_manager.load.ram_caches.values()):
-        result = cache.make_room(1000 * 2**30)
+        result = cache.make_room(EMPTY_CACHE_BYTES)
         models_cleared += result.models_cleared
         bytes_freed += result.bytes_freed
         vram_release_refused = vram_release_refused or result.vram_release_refused
     return EmptyModelCacheResponse(
         models_cleared=models_cleared, bytes_freed=bytes_freed, vram_release_refused=vram_release_refused
     )
+
+
+@model_manager_router.get(
+    "/model_cache",
+    operation_id="get_model_cache_state",
+    response_model=ModelCacheState,
+    summary="Get what the model caches hold, per device and per model.",
+)
+def get_model_cache_state(current_admin: AdminUserOrDefault) -> ModelCacheState:
+    """RAM totals, one line per generation device with the model it holds, and every cached model with its state."""
+    return ApiDependencies.invoker.services.model_manager.load.get_cache_state()
+
+
+@model_manager_router.get(
+    "/model_cache/totals",
+    operation_id="get_model_cache_totals",
+    response_model=ModelCacheTotals,
+    summary="Get the model caches' RAM totals, without model names.",
+)
+def get_model_cache_totals(current_user: CurrentUserOrDefault) -> ModelCacheTotals:
+    """RAM used and limit and the number of cached models. Readable by every user."""
+    return ApiDependencies.invoker.services.model_manager.load.get_cache_totals()
+
+
+class UnloadModelsRequest(BaseModel):
+    cache_keys: Optional[list[str]] = Field(
+        default=None, description="Cache keys from get_model_cache_state to unload; null unloads every idle model"
+    )
+
+
+@model_manager_router.post(
+    "/model_cache/unload",
+    operation_id="unload_idle_models",
+    response_model=UnloadModelsResult,
+    summary="Unload idle models from the model caches.",
+)
+def unload_idle_models(
+    current_admin: AdminUserOrDefault,
+    request: Optional[UnloadModelsRequest] = Body(default=None),
+) -> UnloadModelsResult:
+    """Unload the named idle models, or every idle model when no keys are given. Models in use are never unloaded;
+    named ones are reported in `skipped_in_use`."""
+    cache_keys = request.cache_keys if request is not None else None
+    ApiDependencies.invoker.services.logger.info("Unloading idle models from the model cache.")
+    return ApiDependencies.invoker.services.model_manager.load.unload_idle_models(cache_keys)
 
 
 class HFTokenStatus(str, Enum):
