@@ -401,7 +401,7 @@
     "stayOnLaunchpad": "Stay on the Launchpad",
     "launchSkippedTitle": "Opened the Launchpad instead",
     "launchSkippedDescription": "Your last work didn't finish opening the last time Invoke started, so it wasn't reopened. Open it from Home when you're ready.",
-    "tagline": "Image Generation for Creatives"
+    "tagline": "Generate and edit visual media with full control"
   },
   "notifications": {
     "empty": "Successful operations, errors, and system messages appear here.",

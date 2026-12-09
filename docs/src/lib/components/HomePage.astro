@@ -23,10 +23,8 @@ import GalleryDemo from './tour/GalleryDemo.astro';
 import WorkflowDemo from './tour/WorkflowDemo.astro';
 import Trans from './Trans.astro';
 import WhatsNewBento from './WhatsNewBento.astro';
-// A copy of the app's `invokeai/frontend/webv2/src/assets/V7Logo.webp`; `src/lib/app-assets.test.mjs` keeps them equal.
 import sushiAfter from '../../assets/tour/canvas/sushi-after.webp';
 import sushiBefore from '../../assets/tour/canvas/sushi-before.webp';
-import v7Logo from '../../assets/v7-logo.webp';
 import blacksmithLogo from '../../content/docs/assets/blacksmith-logo.png';
 import workbenchImage from '../../content/docs/Users Guide/assets/canvas-edit-layout.webp';
 
@@ -396,7 +394,9 @@ const installLinks: Record<string, string> = {
   <section class="section" aria-labelledby="home-new">
     <WhatsNewBento>
       <div class="section__header">
-        <Image class="logo" src={v7Logo} alt="" widths={[96, 128, 256]} sizes="(min-width: 50rem) 7rem, 5rem" />
+        <svg class="logo" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+          <path d="M29.1951 10.6667H42V2H2V10.6667H14.8049L29.1951 33.3333H42V42H2V33.3333H14.8049" stroke-width="2.8" />
+        </svg>
         <div class="heading">
           <p class="eyebrow">{t('home.whatsNew.eyebrow')}</p>
           <h2 id="home-new">{t('home.whatsNew.title')}</h2>
@@ -971,7 +971,11 @@ const installLinks: Record<string, string> = {
   .logo {
     flex-shrink: 0;
     width: 5rem;
-    height: auto;
+    aspect-ratio: 1;
+  }
+
+  .logo path {
+    stroke: var(--docs-brand);
   }
 
   @media (min-width: 50rem) {

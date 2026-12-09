@@ -41,8 +41,8 @@ export const LaunchpadTopBar = () => (
   >
     <HStack gap="3">
       <InvokeMark size={20} />
-      <Text fontSize="lg" fontWeight="700">
-        Invoke
+      <Text fontFamily="display" fontSize="xl" lineHeight="1">
+        invoke
       </Text>
     </HStack>
     <HStack gap="2">

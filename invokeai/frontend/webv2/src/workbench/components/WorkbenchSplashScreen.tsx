@@ -53,7 +53,10 @@ export const WorkbenchSplashScreen = ({
           </Flex>
           <VStack align="start" flex="1" gap="3" minH="full" minW={TEXT_MIN_WIDTH} textAlign="start" py="2">
             <VStack align="start" gap="1.5">
-              <Heading size="4xl">{t('app.name')}</Heading>
+              {/* The wordmark is the brand's own spelling, never translated or case-mapped. */}
+              <Heading fontFamily="display" lineHeight="1" size="4xl">
+                invoke
+              </Heading>
               <Badge fontFamily="mono" size="lg" variant="subtle">
                 v{APP_VERSION}
               </Badge>

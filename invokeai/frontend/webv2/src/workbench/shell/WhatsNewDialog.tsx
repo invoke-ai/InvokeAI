@@ -1,11 +1,11 @@
 import type { LucideIcon } from 'lucide-react';
 
-import v7LogoUrl from '@assets/V7Logo.webp';
-import { Badge, Box, Flex, Grid, Image, Link, List, Portal, Stack, Text, VStack } from '@chakra-ui/react';
+import { Badge, Box, Flex, Grid, Link, List, Portal, Stack, Text, VStack } from '@chakra-ui/react';
 import { useAuthSession } from '@features/identity';
 import { DOCS_URL, getReleaseNotesUrl } from '@platform/runtime/appMetadata';
 import { Button, CloseButton } from '@platform/ui';
 import { Dialog } from '@platform/ui/Dialog';
+import { InvokeMark } from '@platform/ui/InvokeMark';
 import { patchWorkbenchPreferences } from '@workbench/settings/store';
 import {
   BookOpenIcon,
@@ -101,7 +101,7 @@ export const WhatsNewDialog = ({ onExitComplete }: { onExitComplete?: () => void
           <Dialog.Content ref={contentRef} overflow="hidden">
             <Dialog.Header justifyContent="center" pb="4" pt="8">
               <VStack gap="3">
-                <Image alt="" boxSize="24" draggable={false} src={v7LogoUrl} />
+                <InvokeMark size={72} />
                 <VStack gap="1.5">
                   <Dialog.Title fontFamily="display" textStyle="3xl">
                     {t('whatsNew.whatsNewInInvoke')}
