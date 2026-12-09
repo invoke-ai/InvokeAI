@@ -299,6 +299,24 @@ describe('AppToaster', () => {
     await expect.poll(() => isGone('Invocation failed')).toBe(true);
   });
 
+  it("anchors the close button's tooltip to the button", async () => {
+    await renderToaster();
+    await act(() => {
+      toaster.create({ duration: Number.POSITIVE_INFINITY, title: 'Saved', type: 'success' });
+    });
+    await expect.poll(() => toastNamed('Saved')?.hasAttribute('data-mounted')).toBe(true);
+    const close = toastNamed('Saved')!.querySelector<HTMLButtonElement>('[data-part="close-trigger"]')!;
+
+    await act(() => userEvent.hover(close));
+
+    const gap = () => {
+      const tip = document.querySelector('[data-scope="tooltip"][data-part="content"]')?.getBoundingClientRect();
+      const button = close.getBoundingClientRect();
+      return tip ? Math.max(button.top - tip.bottom, tip.top - button.bottom) : Number.POSITIVE_INFINITY;
+    };
+    await expect.poll(gap, { timeout: 3000 }).toBeLessThan(24);
+  });
+
   it('dismisses an action toast when the scope its buttons act for ends', async () => {
     await renderToaster();
     const scope = new AbortController();

@@ -334,9 +334,6 @@
       "volume": "Volume"
     }
   },
-  "app": {
-    "name": "Invoke"
-  },
   "errorScreen": {
     "copied": "Details copied.",
     "copyDetails": "Copy details",
@@ -414,7 +411,9 @@
     "kind": {
       "error": "Error",
       "info": "Info",
-      "success": "Success"
+      "loading": "In progress",
+      "success": "Success",
+      "warning": "Warning"
     },
     "markRead": "Mark read",
     "unread": "Unread",

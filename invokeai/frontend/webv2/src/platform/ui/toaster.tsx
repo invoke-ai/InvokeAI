@@ -12,13 +12,15 @@ import {
   Toaster as ChakraToaster,
   ToastRoot,
   ToastTitle,
+  VisuallyHidden,
   createToaster,
 } from '@chakra-ui/react';
 import { CircleCheckIcon, CircleXIcon, InfoIcon, TriangleAlertIcon, XIcon, type LucideIcon } from 'lucide-react';
-import { type MouseEventHandler, useMemo } from 'react';
+import { type ComponentProps, type MouseEventHandler, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button, IconButton } from './Button';
+import { Tooltip, useTooltipTriggerIds } from './Tooltip';
 
 export const toaster = createToaster({
   offsets: { bottom: '1rem', left: '1rem', right: '1rem', top: '1rem' },
@@ -170,6 +172,19 @@ const ToastActions = ({ actions, toastId }: { actions: readonly ToastAction[]; t
   return <NoticeActions actions={dismissing} pt="1" />;
 };
 
+/** Rendered by `ToastCloseTrigger`, whose own id would otherwise leave the tooltip without an anchor. */
+const ToastCloseButton = (props: ComponentProps<typeof IconButton> & { 'aria-label': string }) => {
+  const ids = useTooltipTriggerIds();
+
+  return (
+    <Tooltip content={props['aria-label']} ids={ids}>
+      <IconButton {...props} id={ids.trigger}>
+        <Icon as={XIcon} boxSize="3.5" />
+      </IconButton>
+    </Tooltip>
+  );
+};
+
 const TOAST_KINDS: Record<string, NoticeKind> = {
   error: 'error',
   loading: 'loading',
@@ -196,12 +211,14 @@ export const AppToaster = () => {
       <ChakraToaster toaster={toaster} onMouseLeave={keepFocusedToastsExpanded}>
         {(toast) => {
           const actions = getToastActions(toast.meta);
+          const kind = TOAST_KINDS[toast.type ?? ''] ?? 'info';
 
           return (
             <ToastRoot maxW="calc(100vw - 2rem)" w="24rem">
               {/* Unbroken model names, paths, and URLs wrap only once the flex chain may shrink below them. */}
               <HStack align="start" gap="3" minW="0" w="full">
-                <NoticeKindTile kind={TOAST_KINDS[toast.type ?? ''] ?? 'info'} />
+                <NoticeKindTile kind={kind} />
+                <VisuallyHidden>{`${t(`notifications.kind.${kind}`)}: `}</VisuallyHidden>
                 {/* Centres a one-line title on the tile; longer text flows down from there. */}
                 <Stack flex="1" gap="0.5" minH="8" minW="0" justify="center">
                   {toast.title ? <ToastTitle>{toast.title}</ToastTitle> : null}
@@ -209,18 +226,15 @@ export const AppToaster = () => {
                   {actions.length > 0 ? <ToastActions actions={actions} toastId={toast.id} /> : null}
                 </Stack>
                 <ToastCloseTrigger asChild>
-                  <IconButton
+                  <ToastCloseButton
                     aria-label={closeLabel}
                     color="fg.muted"
                     // Into the card's padding, 4px from the corner, as the popover's rows hold theirs.
                     me="-2"
                     mt="-2"
                     size="sm"
-                    tooltip={closeLabel}
                     variant="ghost"
-                  >
-                    <Icon as={XIcon} boxSize="3.5" />
-                  </IconButton>
+                  />
                 </ToastCloseTrigger>
               </HStack>
               <Box display="none" />
