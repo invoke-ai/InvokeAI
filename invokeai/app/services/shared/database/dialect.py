@@ -5,7 +5,7 @@ import json
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Optional
 
 from sqlalchemy import (
     Boolean,
@@ -221,6 +221,12 @@ def fold_case(text: str) -> str:
 _CASED_CODE_POINTS = 0x20000
 
 
+def warm_glob_classes() -> None:
+    """Builds the table of the GLOB classes (about 15 ms), so that the first search of a text beyond ASCII does not
+    build it while it holds the SQLite lock."""
+    _preimages()
+
+
 @functools.cache
 def _preimages() -> dict[str, tuple[str, ...]]:
     # The characters `fold_case` maps to another one, grouped by it: every one, the canonical singletons too (the
@@ -240,7 +246,8 @@ def _preimages() -> dict[str, tuple[str, ...]]:
 class LikePattern:
     """What a `CaseInsensitiveLike` is matched with: `values`, the parameters to bind (`bind`), and `globs`, the
     statement shape they need: 0 for a LIKE pattern, else the number of GLOB patterns, any one of which matches
-    (the statement is built with `CaseInsensitiveLike(column, name, pattern.globs)`).
+    (the statement is built with `CaseInsensitiveLike(column, name, pattern.globs)` and takes `pattern.bind(name,
+    globs)` as its parameters).
 
     On SQLite, a text of ASCII letters (and of characters with no case) is a LIKE pattern of the text in lowercase:
     SQLite's LIKE ignores the case of ASCII letters, and that is all the text needs. It costs what the plain LIKE
@@ -264,17 +271,30 @@ class LikePattern:
     folded in Python could miss the very value it was taken from there. (MySQL 8.4 lowers `ẞ` to `ß`.)
     """
 
-    values: tuple[str, ...]
+    values: tuple[Optional[str], ...]
     globs: int
 
-    def bind(self, name: str) -> dict[str, str]:
-        """The parameters of `CaseInsensitiveLike(column, name, self.globs)`."""
-        return {name if index == 0 else f"{name}_{index}": value for index, value in enumerate(self.values)}
+    def __post_init__(self) -> None:
+        if len(self.values) != max(self.globs, 1):
+            raise ValueError(f"a pattern of {self.globs} GLOB patterns has {len(self.values)} values")
+
+    def bind(self, name: str, globs: int) -> dict[str, Optional[str]]:
+        """The parameters of `CaseInsensitiveLike(column, name, globs)`. A statement of another shape than the
+        pattern's would drop alternatives of it without an error, so that is an error here."""
+        if globs != self.globs:
+            raise ValueError(f"the statement takes {globs} GLOB patterns of `{name}`, the pattern has {self.globs}")
+        return dict(zip(_bind_names(name, globs), self.values, strict=True))
+
+
+def _bind_names(name: str, globs: int) -> list[str]:
+    """The names of the parameters of `CaseInsensitiveLike(column, name, globs)`: the one of a LIKE pattern, else one
+    for each GLOB pattern. The statement and its parameters both take their names from here."""
+    return [name if index == 0 else f"{name}_{index}" for index in range(max(globs, 1))]
 
 
 def bind_no_pattern(name: str, globs: int) -> dict[str, None]:
     """The parameters of `CaseInsensitiveLike(column, name, globs)` that match nothing (a NULL pattern)."""
-    return {name if index == 0 else f"{name}_{index}": None for index in range(max(globs, 1))}
+    return dict.fromkeys(_bind_names(name, globs))
 
 
 class CaseInsensitiveLike(FunctionElement[bool]):
@@ -298,10 +318,7 @@ class CaseInsensitiveLike(FunctionElement[bool]):
     ]
 
     def __init__(self, expression: ColumnElement[str], name: str, globs: int) -> None:
-        super().__init__(
-            expression,
-            *(bindparam(name if index == 0 else f"{name}_{index}") for index in range(max(globs, 1))),
-        )
+        super().__init__(expression, *(bindparam(bind_name) for bind_name in _bind_names(name, globs)))
         self.globs = globs
 
 
@@ -386,12 +403,12 @@ def like_contains(text: str, dialect_name: str) -> LikePattern:
 def like_contains_any(texts: Sequence[str], dialect_name: str) -> list[LikePattern]:
     """The `like_contains` patterns of `texts`, all of one shape (`globs`): the statement that matches them has one,
     and a statement for each combination would be many. On SQLite one text with a non-ASCII character makes them
-    all GLOB patterns, and one with fewer alternatives repeats its last."""
+    all GLOB patterns, and one with fewer alternatives has NULL (which matches nothing) for the rest."""
     glob = _needs_glob(dialect_name, texts)
     patterns = [_like_pattern(text, dialect_name, "%", "%", glob=glob) for text in texts]
     width = max((pattern.globs for pattern in patterns), default=0)
     return [
-        LikePattern((*pattern.values, *[pattern.values[-1]] * (width - len(pattern.values))), pattern.globs and width)
+        LikePattern((*pattern.values, *[None] * (width - len(pattern.values))), pattern.globs and width)
         for pattern in patterns
     ]
 

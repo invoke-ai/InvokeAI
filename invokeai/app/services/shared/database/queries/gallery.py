@@ -139,7 +139,7 @@ class Filters(NamedTuple):
             "starred": self.starred,
             "board_id": self.board_id,
             "user_id": self.user_id,
-            **(pattern.bind("pattern") if pattern is not None else {}),
+            **(pattern.bind("pattern", shape.search) if pattern is not None else {}),
             "created_date": self.created_date,
             "created_date_before": day_after(self.created_date) if self.created_date is not None else None,
             "created_from": self.created_from,

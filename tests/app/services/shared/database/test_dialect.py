@@ -2,6 +2,7 @@
 
 import random
 import sys
+import unicodedata
 
 import pytest
 from sqlalchemy import Column, Index, Integer, MetaData, String, Table, bindparam, insert, select
@@ -90,6 +91,15 @@ def test_fold_case_lowers_each_character_on_its_own() -> None:
     assert fold_case("Hello, World_1%") == "hello, world_1%"
 
 
+def test_the_unicode_version_is_the_one_the_stored_sort_keys_were_written_with() -> None:
+    # `fold_case` is Python's `str.lower()`, which follows the Unicode version of the interpreter. The sort keys that
+    # `workflow_library` and `fonts` store hold its result, so a version that changes a lowercase leaves them stale
+    # (the order differs from a freshly written key's). When this fails after an upgrade of Python, compare the
+    # `fold_case` of every code point between the two versions: if one differs, write a migration that recomputes the
+    # keys (`2026_11_23_add_case_folded_name_keys` is the model) before changing the version here.
+    assert unicodedata.unidata_version == "15.0.0"
+
+
 def test_no_character_beyond_the_scanned_planes_has_a_lowercase() -> None:
     # The pattern of a text with other letters scans code points below 0x20000: a new Unicode version with cased
     # letters above fails here.
@@ -131,7 +141,7 @@ def _store(database: Database, names: list[str]) -> None:
 def _names_like(database: Database, pattern: LikePattern) -> set[str]:
     statement = select(images.c.image_name).where(CaseInsensitiveLike(images.c.image_name, "pattern", pattern.globs))
     with database.begin(write=False) as conn:
-        return set(conn.execute(statement, pattern.bind("pattern")).scalars())
+        return set(conn.execute(statement, pattern.bind("pattern", pattern.globs)).scalars())
 
 
 @pytest.fixture
@@ -212,6 +222,46 @@ def test_the_patterns_of_a_list_of_texts_are_all_of_one_shape() -> None:
     assert len({pattern.globs for pattern in mixed}) == 1 and mixed[0].globs > 0
     assert {pattern.globs for pattern in like_contains_any(["alpha", "beta"], "sqlite")} == {0}
     assert {pattern.globs for pattern in like_contains_any(["alpha", "åland"], "mysql")} == {0}
+
+
+def test_a_pattern_is_bound_only_to_a_statement_of_its_own_shape() -> None:
+    three = like_contains("kå", "sqlite")  # K, k, KELVIN SIGN
+    assert three.globs == 3
+
+    assert list(three.bind("pattern", 3)) == ["pattern", "pattern_1", "pattern_2"]
+    with pytest.raises(ValueError, match="takes 1 GLOB"):
+        three.bind("pattern", 1)  # the extra alternatives would be dropped, and the search under-match
+    with pytest.raises(ValueError, match="the pattern has 0"):
+        like_contains("kit", "sqlite").bind("pattern", 3)
+
+
+def test_a_pattern_has_a_value_for_each_of_its_glob_patterns() -> None:
+    with pytest.raises(ValueError):
+        LikePattern(("*a*", "*b*"), 1)
+    with pytest.raises(ValueError):
+        LikePattern(("a%",), 3)
+
+
+def test_a_text_with_fewer_alternatives_than_the_others_matches_nothing_in_the_rest() -> None:
+    patterns = like_contains_any(["kå", "xå"], "sqlite")  # 3 alternatives, then 2
+
+    assert patterns[0].globs == patterns[1].globs == 3
+    assert patterns[1].values[2] is None
+
+
+@pytest.mark.sqlite_only
+def test_a_padded_alternative_does_not_change_what_a_text_finds(database: Database) -> None:
+    _store(database, ["xÅ", "Kå", "KÅ", "other"])
+    narrow, wide = like_contains_any(["xå", "kå"], "sqlite")
+    statement = select(images.c.image_name).where(CaseInsensitiveLike(images.c.image_name, "pattern", wide.globs))
+
+    with database.begin(write=False) as conn:
+        found = {
+            text: set(conn.execute(statement, pattern.bind("pattern", pattern.globs)).scalars())
+            for text, pattern in (("narrow", narrow), ("wide", wide))
+        }
+
+    assert found == {"narrow": {"xÅ"}, "wide": {"Kå", "KÅ"}}
 
 
 @pytest.mark.sqlite_only

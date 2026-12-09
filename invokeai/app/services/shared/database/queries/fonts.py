@@ -293,7 +293,7 @@ class FontQueries(QueryModule):
         if content_hash is not None:
             parameters["hash"] = content_hash
         if pattern is not None:
-            parameters.update(pattern.bind("pattern"))
+            parameters.update(pattern.bind("pattern", shape.searched))
         rows = conn.execute(_listing(shape), {**parameters, "limit": limit, "offset": offset}).all()
         if len(rows) < limit and (rows or offset == 0):
             # The page ends the listing, so it tells how many there are.

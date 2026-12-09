@@ -161,6 +161,7 @@ def _shape(
 
 def _parameters(
     *,
+    shape: _Shape,
     video_origin: Optional[ResourceOrigin],
     is_intermediate: Optional[bool],
     board_id: Optional[str],
@@ -171,7 +172,7 @@ def _parameters(
         "video_origin": video_origin.value if video_origin is not None else None,
         "is_intermediate": is_intermediate,
         "board_id": board_id,
-        **(pattern.bind("pattern") if pattern is not None else {}),
+        **(pattern.bind("pattern", shape.search) if pattern is not None else {}),
         "user_id": user_id,
     }
 
@@ -326,6 +327,7 @@ class VideoQueries(QueryModule):
             is_admin=is_admin,
         )
         parameters = _parameters(
+            shape=shape,
             video_origin=video_origin,
             is_intermediate=is_intermediate,
             board_id=board_id,
@@ -365,6 +367,7 @@ class VideoQueries(QueryModule):
             is_admin=is_admin,
         )
         parameters = _parameters(
+            shape=shape,
             video_origin=video_origin,
             is_intermediate=is_intermediate,
             board_id=board_id,

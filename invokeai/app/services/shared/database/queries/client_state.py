@@ -54,7 +54,7 @@ class ClientStateQueries(QueryModule):
     def keys_with_prefix(self, conn: Connection, user_id: str, prefix: str) -> list[str]:
         """The account's keys that start with `prefix`, ignoring case; `%` and `_` in it match only themselves."""
         pattern = like_prefix(prefix, conn.dialect.name)
-        parameters = {"user_id": user_id, **pattern.bind("pattern")}
+        parameters = {"user_id": user_id, **pattern.bind("pattern", pattern.globs)}
         return list(conn.execute(_keys_with_prefix(pattern.globs), parameters).scalars().all())
 
     @write

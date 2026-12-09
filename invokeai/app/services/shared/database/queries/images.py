@@ -175,6 +175,7 @@ def _shape(
 
 def _parameters(
     *,
+    shape: _Shape,
     image_origin: Optional[ResourceOrigin],
     is_intermediate: Optional[bool],
     board_id: Optional[str],
@@ -187,7 +188,7 @@ def _parameters(
         "image_origin": image_origin.value if image_origin is not None else None,
         "is_intermediate": is_intermediate,
         "board_id": board_id,
-        **(pattern.bind("pattern") if pattern is not None else {}),
+        **(pattern.bind("pattern", shape.search) if pattern is not None else {}),
         "created_from": created_from,
         "created_before": day_after(created_to) if created_to is not None else None,
         "user_id": user_id,
@@ -372,6 +373,7 @@ class ImageQueries(QueryModule):
             is_admin=is_admin,
         )
         parameters = _parameters(
+            shape=shape,
             image_origin=image_origin,
             is_intermediate=is_intermediate,
             board_id=board_id,
@@ -417,6 +419,7 @@ class ImageQueries(QueryModule):
             is_admin=is_admin,
         )
         parameters = _parameters(
+            shape=shape,
             image_origin=image_origin,
             is_intermediate=is_intermediate,
             board_id=board_id,

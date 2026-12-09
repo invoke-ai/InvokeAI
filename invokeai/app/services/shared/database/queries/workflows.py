@@ -118,10 +118,12 @@ def _where(
     parameters: dict[str, Any] = {}
     for i in range(slots):
         parameters.update(
-            tag_patterns[i].bind(f"tag_{i}") if i < len(tags) else bind_no_pattern(f"tag_{i}", shape.tags_globs)
+            tag_patterns[i].bind(f"tag_{i}", shape.tags_globs)
+            if i < len(tags)
+            else bind_no_pattern(f"tag_{i}", shape.tags_globs)
         )
     if query_pattern is not None:
-        parameters.update(query_pattern.bind("query"))
+        parameters.update(query_pattern.bind("query", shape.query_globs))
     if user_id is not None:
         parameters["user_id"] = user_id
     return shape, parameters
@@ -382,7 +384,9 @@ class WorkflowQueries(QueryModule):
             globs = like[0].globs
             patterns: dict[str, Any] = {}
             for i in range(slots):
-                patterns.update(like[i].bind(f"count_{i}") if i < len(chunk) else bind_no_pattern(f"count_{i}", globs))
+                patterns.update(
+                    like[i].bind(f"count_{i}", globs) if i < len(chunk) else bind_no_pattern(f"count_{i}", globs)
+                )
             statement = _tag_counts(slots, globs, shape)
             row: Sequence[Any] = conn.execute(statement, {**parameters, **patterns}).one()
             counts.extend(row[: len(chunk)])

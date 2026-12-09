@@ -12,7 +12,7 @@ from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.schema.migrator import applied_migrations
 from invokeai.app.services.shared.database.schema.workflows import workflow_library
 from invokeai.app.services.shared.sqlite_migrator.migration_loader import MigrationBuildContext, build_migrations
-from invokeai.app.services.shared.sqlite_migrator.sqlite_migrator_common import MigrationBase, MigrationSet
+from invokeai.app.services.shared.sqlite_migrator.sqlite_migrator_common import MigrationBase
 from invokeai.app.services.shared.sqlite_migrator.sqlite_migrator_impl import Migrator
 from tests.fixtures.database import migrate_to_newest
 
@@ -111,20 +111,21 @@ def test_the_backfill_fills_rows_without_keys_and_running_again_changes_nothing(
     assert _keys(database) == first
 
 
-def test_the_migration_runs_after_the_ones_it_relies_on(tmp_path: Path) -> None:
-    """A dependency names one migration, so the plan is what shows the others come first: the fonts, the end of
-    the triggers (the backfill would bump every `updated_at` with them) and the workflow revision (`name_key` is
-    the last column)."""
+def test_the_migration_depends_on_the_ones_it_relies_on(tmp_path: Path) -> None:
+    """The plan runs migrations in id order whatever they declare, so the declared chain is what is checked: the end of
+    the triggers (the backfill would bump every `updated_at` with them) and the workflow revision (`name_key` is the
+    last column) must be ancestors. The fonts table is ordered before it by its id only, not by the declared chain."""
     config = DefaultInvokeAIAppConfig(use_memory_db=True, node_cache_size=0)
     config._root = tmp_path
     migrations = build_migrations(
         MigrationBuildContext(app_config=config, logger=Logger("test"), image_files=MagicMock())
     )
-    migration_set = MigrationSet()
-    for migration in migrations:
-        migration_set.register(migration)
+    depends_on = {migration.id: migration.depends_on for migration in migrations}
 
-    order = [migration.id for migration in migration_set.get_migration_plan(set())]
+    ancestors: set[str] = set()
+    current = depends_on[MIGRATION_ID]
+    while current is not None:
+        ancestors.add(current)
+        current = depends_on[current]
 
-    for required in ("2026_09_07_add_fonts", "2026_10_07_drop_sqlite_triggers", "2026_09_26_add_workflow_revision"):
-        assert order.index(required) < order.index(MIGRATION_ID)
+    assert {"2026_10_07_drop_sqlite_triggers", "2026_09_26_add_workflow_revision"} <= ancestors
