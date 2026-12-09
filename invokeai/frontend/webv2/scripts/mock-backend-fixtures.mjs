@@ -360,43 +360,257 @@ const createBoards = (images, videos, projectCount) => [
   ),
 ];
 
-const QUEUE_STATUSES = ['pending', 'waiting', 'in_progress', 'completed', 'failed', 'canceled'];
+const QUEUE_FILLER_PROMPTS = [
+  'misty pine forest at sunrise',
+  'brutalist library interior, soft daylight',
+  'koi pond from above, ink style',
+  'desert caravan at night, starfield',
+  'glass greenhouse in the rain',
+  'vintage motorcycle, studio product shot',
+  'alpine village in winter, aerial view',
+  'origami crane on a wooden desk',
+];
+const QUEUE_FILLER_SIZES = [4, 1, 8, 2, 6, 3];
+const QUEUE_OOM_MESSAGE =
+  'CUDA out of memory. Tried to allocate 2.50 GiB. GPU 0 has 1.12 GiB free of 23.99 GiB.\nTraceback (most recent call last): ...';
+const OTHER_QUEUE_USER = { display_name: 'Dana', email: 'dana@example.test', user_id: 'fixture-user-dana' };
+const PORTRAIT_SUBJECTS = ['a sailor', 'a nun', 'a boxer', 'a child', 'a chef'];
+const SDXL_SETTINGS = {
+  cfg_scale: 7,
+  height: 1536,
+  model: { name: 'SDXL Base' },
+  scheduler: 'euler',
+  steps: 40,
+  width: 1536,
+};
+const PORTRAIT_SETTINGS = {
+  cfg_scale: 6,
+  height: 1280,
+  loras: [{ weight: 0.8 }, { weight: 0.5 }],
+  model: { name: 'Juggernaut XL' },
+  scheduler: 'dpmpp_2m',
+  steps: 30,
+  width: 1024,
+};
+const FLUX_SETTINGS = { guidance: 3.5, height: 768, model: { name: 'FLUX.1 dev' }, steps: 28, width: 1344 };
+const UPSCALE_WORKFLOW = {
+  name: 'Upscale 4x',
+  nodes: [
+    {
+      data: { inputs: { scale: { label: 'Scale' } }, label: 'Upscale', type: 'spandrel_image_to_image' },
+      id: 'upscale_scale',
+    },
+  ],
+};
 
-const createQueueItems = (count) =>
-  range(count, (index) => {
-    const itemId = index + 1;
-    const status = QUEUE_STATUSES[index % QUEUE_STATUSES.length];
-    const createdAt = timestampAt(index);
-    const isSettled = status === 'completed' || status === 'failed' || status === 'canceled';
+/** In enqueue order, as the server's item ids and times rise: history, then Now, then Up next. */
+const QUEUE_SCENES = [
+  {
+    key: 'fox',
+    prompt: 'red fox in snow, telephoto, overcast',
+    settings: SDXL_SETTINGS,
+    statuses: ['failed'],
+    device: 'cuda:0',
+    seconds: 4,
+  },
+  {
+    key: 'lighthouse',
+    prompt: 'a lighthouse at dusk',
+    retriedIndex: 7,
+    seeds: 12,
+    settings: SDXL_SETTINGS,
+    statuses: Array.from({ length: 12 }, (_, index) => (index === 4 || index === 7 ? 'failed' : 'completed')),
+  },
+  {
+    key: 'market',
+    project: 2,
+    prompt: 'night market, neon signs',
+    seeds: 4,
+    statuses: ['completed', 'completed', 'canceled', 'canceled'],
+  },
+  { key: 'upscale-done', statuses: ['completed'], workflow: 'Upscale 4x' },
+  {
+    key: 'portrait-done',
+    prompts: PORTRAIT_SUBJECTS,
+    seeds: 2,
+    settings: PORTRAIT_SETTINGS,
+    statuses: Array(10).fill('completed'),
+  },
+  {
+    key: 'castle',
+    prompt: 'a castle on a hill, golden hour, volumetric light, 35mm',
+    seeds: 20,
+    settings: FLUX_SETTINGS,
+    statuses: [...Array(4).fill('completed'), 'in_progress', ...Array(15).fill('pending')],
+  },
+  {
+    key: 'train',
+    device: 'cuda:1',
+    prompt: 'night train crossing a viaduct, long exposure, light trails',
+    seconds: 22,
+    seeds: 4,
+    statuses: ['completed', 'in_progress', 'pending', 'pending'],
+  },
+  { key: 'upscale', priority: 1, statuses: ['pending'], workflow: 'Upscale 4x' },
+  { key: 'harbor', prompt: 'harbor at dusk, fog', seeds: 14, statuses: Array(14).fill('pending') },
+  {
+    key: 'portrait',
+    prompts: PORTRAIT_SUBJECTS,
+    seeds: 2,
+    settings: PORTRAIT_SETTINGS,
+    statuses: Array(10).fill('pending'),
+  },
+  { key: 'dana', prompt: 'ink wash landscape', seeds: 12, statuses: Array(12).fill('pending'), user: OTHER_QUEUE_USER },
+  {
+    key: 'texture',
+    priority: -1,
+    project: 2,
+    prompt: 'texture study, tileable',
+    seeds: 8,
+    statuses: Array(8).fill('pending'),
+  },
+];
 
-    return {
-      batch_id: `fixture-batch-${ordinal(Math.floor(index / 4), 3)}`,
-      completed_at: isSettled ? createdAt : null,
-      created_at: createdAt,
-      destination: index % 2 === 0 ? 'gallery' : 'canvas',
-      error_message: status === 'failed' ? 'Synthetic fixture failure' : null,
-      error_traceback: null,
-      error_type: status === 'failed' ? 'FixtureError' : null,
-      field_values: [
-        {
-          field_name: 'prompt',
-          node_path: 'fixture_prompt',
-          value: `Representative prompt ${itemId}`,
-        },
-      ],
-      item_id: itemId,
-      origin: `webv2:fixture-project-${ordinal(index % 40, 3)}:generate`,
-      retried_from_item_id: null,
-      session: { prepared_source_mapping: {}, results: {} },
-      session_id: `fixture-session-${ordinal(index, 4)}`,
-      started_at: status === 'pending' || status === 'waiting' ? null : createdAt,
-      status,
-      updated_at: createdAt,
-      user_display_name: 'Fixture User',
-      user_email: 'fixture@example.test',
-      user_id: 'fixture-user',
+const countSceneItems = (scene) => scene.statuses.length + (scene.retriedIndex === undefined ? 0 : 1);
+
+const createQueueFillerScenes = (itemCount) => {
+  const scenes = [];
+
+  for (let left = itemCount, index = 0; left > 0; index += 1) {
+    const size = Math.min(left, QUEUE_FILLER_SIZES[index % QUEUE_FILLER_SIZES.length]);
+
+    scenes.push({
+      backfilled: index % 5 === 4,
+      key: `history-${ordinal(index, 3)}`,
+      project: 1 + (index % 40),
+      prompt: QUEUE_FILLER_PROMPTS[index % QUEUE_FILLER_PROMPTS.length],
+      seeds: size,
+      statuses: Array(size).fill('completed'),
+    });
+    left -= size;
+  }
+
+  return scenes;
+};
+
+const createQueue = (count) => {
+  if (count === 0) {
+    return { queueBatches: [], queueItems: [] };
+  }
+
+  const curatedCount = QUEUE_SCENES.reduce((sum, scene) => sum + countSceneItems(scene), 0);
+  const scenes = [...createQueueFillerScenes(count - curatedCount), ...QUEUE_SCENES];
+  const queueItems = [];
+  const queueBatches = [];
+  const startMs = FIXED_EPOCH_MS - count * 60_000;
+  let nextImage = 0;
+
+  scenes.forEach((scene, sceneIndex) => {
+    const user = scene.user ?? {
+      display_name: 'Fixture User',
+      email: 'fixture@example.test',
+      user_id: FIXTURE_USER_ID,
     };
+    const projectId = fixtureProjectId((scene.project ?? 1) - 1);
+    const batchId = `fixture-batch-${scene.key}`;
+    const origin = `webv2:p:${projectId}:q:fixture-run-${scene.key}`;
+    const createdMs = startMs + queueItems.length * 60_000;
+    const seconds = scene.seconds ?? 14;
+    const prompts = scene.prompts?.map((subject) => `portrait of ${subject}, studio light, 85mm, film grain`) ?? [
+      scene.prompt,
+    ];
+    const fieldValuesAt = (index) =>
+      scene.workflow
+        ? [{ field_name: 'scale', node_path: 'upscale_scale', value: 4 }]
+        : [
+            { field_name: 'value', node_path: 'positive_prompt', value: prompts[index % prompts.length] },
+            { field_name: 'value', node_path: 'negative_prompt', value: 'blurry, lowres, watermark' },
+            {
+              field_name: 'value',
+              node_path: 'seed',
+              value: 3812044771 + Math.floor(index / prompts.length) + sceneIndex * 100,
+            },
+          ];
+    const addItem = (index, status, extra = {}) => {
+      const itemId = queueItems.length + 1;
+      const isSettled = status === 'completed' || status === 'failed' || status === 'canceled';
+      const startedAt = status === 'pending' || status === 'canceled' ? null : createdMs + index * seconds * 1_000;
+      const completedAt = isSettled ? (startedAt ?? createdMs) + seconds * 1_000 : null;
+      const imageName = `fixture-image-${ordinal((nextImage += 1) % 1_000, 4)}.png`;
+
+      queueItems.push({
+        batch_id: batchId,
+        completed_at: completedAt === null ? null : new Date(completedAt).toISOString(),
+        created_at: new Date(createdMs).toISOString(),
+        destination: sceneIndex % 3 === 0 ? 'canvas' : 'gallery',
+        device: startedAt === null ? null : (scene.device ?? 'cuda:0'),
+        error_message: status === 'failed' ? QUEUE_OOM_MESSAGE : null,
+        error_traceback: null,
+        error_type: status === 'failed' ? 'torch.OutOfMemoryError' : null,
+        field_values: fieldValuesAt(index),
+        item_id: itemId,
+        origin,
+        parent_item_id: null,
+        priority: status === 'pending' ? (scene.priority ?? 0) : 0,
+        result_refs: status === 'completed' ? [{ kind: 'image', name: imageName }] : null,
+        retried_from_item_id: null,
+        session: {
+          ...(scene.settings
+            ? { graph: { nodes: { [`core_metadata_${scene.key}`]: { type: 'core_metadata', ...scene.settings } } } }
+            : {}),
+          prepared_source_mapping: {},
+          results: {},
+        },
+        session_id: `fixture-session-${ordinal(itemId - 1, 4)}`,
+        started_at: startedAt === null ? null : new Date(startedAt).toISOString(),
+        status,
+        updated_at: new Date(completedAt ?? startedAt ?? createdMs).toISOString(),
+        user_display_name: user.display_name,
+        user_email: user.email,
+        user_id: user.user_id,
+        workflow: scene.workflow ? UPSCALE_WORKFLOW : null,
+        ...extra,
+      });
+    };
+
+    scene.statuses.forEach((status, index) => addItem(index, status));
+    if (scene.retriedIndex !== undefined) {
+      const source = queueItems[queueItems.length - scene.statuses.length + scene.retriedIndex];
+
+      addItem(scene.statuses.length, 'completed', {
+        field_values: source.field_values,
+        retried_from_item_id: source.item_id,
+      });
+    }
+
+    const variations = scene.workflow
+      ? []
+      : [
+          ...(prompts.length > 1
+            ? [{ distinct: prompts.length, field_name: 'value', node_path: 'positive_prompt' }]
+            : []),
+          ...(scene.seeds > 1 ? [{ distinct: scene.seeds, field_name: 'value', node_path: 'seed' }] : []),
+        ];
+
+    queueBatches.push({
+      batch_id: batchId,
+      created_at: new Date(createdMs).toISOString(),
+      destination: sceneIndex % 3 === 0 ? 'canvas' : 'gallery',
+      enqueued: scene.statuses.length,
+      origin,
+      project_id: projectId,
+      queue_id: 'default',
+      requested: scene.statuses.length,
+      runs: 1,
+      sample_field_values: fieldValuesAt(0),
+      user_id: user.user_id,
+      variations: scene.backfilled ? null : variations,
+      workflow_name: scene.workflow ?? null,
+    });
   });
+
+  return { queueBatches, queueItems };
+};
 
 const MODEL_BASES = ['sd-1', 'sdxl', 'flux', 'flux2', 'qwen-image'];
 const MODEL_TYPES = ['main', 'lora', 'controlnet', 'vae', 'embedding'];
@@ -1196,6 +1410,7 @@ const createEmptyFixture = () => ({
   openApiDocument: createOpenApiDocument(0),
   profile: 'empty',
   projects: [],
+  queueBatches: [],
   queueItems: [],
   videos: [],
   workflows: [],
@@ -1218,11 +1433,41 @@ const createRepresentativeFixture = () => {
     openApiDocument: createOpenApiDocument(counts.nodes),
     profile: 'representative',
     projects: createProjects(counts.projects, counts.workflowNodes, counts.layers),
-    queueItems: createQueueItems(counts.queueItems),
+    ...createQueue(counts.queueItems),
     videos,
     workflows: createWorkflows(100),
   };
 };
+
+const GIB = 2 ** 30;
+
+/** Two GPUs and what their caches hold; `idleForMs` dates `idle_since` from the request time. */
+export const createModelCacheFixture = (profile) => ({
+  devices: [
+    { device: 'cuda:0', name: 'NVIDIA GeForce RTX 4090', vram_limit_bytes: 24 * GIB },
+    { device: 'cuda:1', name: 'NVIDIA GeForce RTX 4090', vram_limit_bytes: 24 * GIB },
+  ],
+  models:
+    profile === 'representative'
+      ? [
+          ['fixture-flux:transformer', 'FLUX.1 dev', 'transformer', 9.8, 9.8, 'cuda:0', null],
+          ['fixture-flux:text_encoder_2', 'FLUX.1 dev', 'text_encoder_2', 4.9, 0, 'cuda:0', null],
+          ['fixture-juggernaut:unet', 'Juggernaut XL', 'unet', 6.6, 6.6, 'cuda:1', 60_000],
+          ['fixture-juggernaut:vae', 'Juggernaut XL', 'vae', 0.3, 0, 'cuda:1', 4 * 60_000],
+          ['/models/upscalers/4x-UltraSharp.pth', '4x-UltraSharp.pth', null, 0.1, 0, 'cuda:0', 12 * 60_000],
+        ].map(([cache_key, name, submodel, sizeGib, vramGib, cache_device, idleForMs]) => ({
+          cache_device,
+          cache_key,
+          idleForMs,
+          model_key: submodel ? cache_key.split(':')[0] : null,
+          name,
+          size_bytes: Math.round(sizeGib * GIB),
+          submodel,
+          vram_bytes: Math.round(vramGib * GIB),
+        }))
+      : [],
+  ram_limit_bytes: 32 * GIB,
+});
 
 export const createMockBackendFixture = (profile = 'empty') => {
   assertMockBackendProfileName(profile);
