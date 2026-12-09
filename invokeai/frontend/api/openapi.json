@@ -120493,7 +120493,7 @@
         "category": "strings",
         "class": "invocation",
         "classification": "stable",
-        "description": "Splits string into two strings, based on the first occurance of the delimiter. The delimiter will be removed from the string",
+        "description": "Splits string into two strings, based on the first occurrence of the delimiter. The delimiter will be removed from the string",
         "node_pack": "invokeai",
         "properties": {
           "id": {
@@ -120533,7 +120533,7 @@
           },
           "delimiter": {
             "default": "",
-            "description": "Delimiter to spilt with. blank will split on the first whitespace",
+            "description": "Delimiter to split with. blank will split on the first whitespace",
             "field_kind": "input",
             "input": "any",
             "orig_default": "",
@@ -120562,7 +120562,7 @@
         "category": "strings",
         "class": "invocation",
         "classification": "stable",
-        "description": "Splits string into two strings, inside [] goes into negative string everthing else goes into positive string. Each [ and ] character is replaced with a space",
+        "description": "Splits string into two strings, inside [] goes into negative string everything else goes into positive string. Each [ and ] character is replaced with a space",
         "node_pack": "invokeai",
         "properties": {
           "id": {
