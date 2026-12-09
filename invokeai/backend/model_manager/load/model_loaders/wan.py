@@ -88,12 +88,19 @@ from invokeai.backend.util.state_dict_loading import load_state_dict_ignoring_ex
 class WanDiffusersModel(GenericDiffusersLoader):
     """Loader for Wan 2.2 diffusers-format models (T2V-A14B and TI2V-5B).
 
-    Forces bfloat16 for the transformer and VAE — fp16 is unstable on Wan VAE
-    (same issue affects the Flux VAE). Resolves the appropriate Hugging Face
+    Uses the device's bfloat16-safe dtype for transformers, retaining bfloat16 for
+    the VAE, where fp16 is unstable. Resolves the appropriate Hugging Face
     class for each submodel via the parent loader's ``get_hf_load_class``.
     """
 
-    _fixed_dtype = torch.bfloat16
+    _bfloat16_safe = True
+
+    def _select_model_dtype(
+        self, config: AnyModelConfig, submodel_type: Optional[SubModelType], device: torch.device
+    ) -> torch.dtype:
+        if submodel_type in {SubModelType.Transformer, SubModelType.Transformer2}:
+            return TorchDevice.choose_bfloat16_safe_dtype(device)
+        return torch.bfloat16
 
     def _load_model(
         self,
@@ -139,8 +146,7 @@ class WanDiffusersModel(GenericDiffusersLoader):
                     return load_class.from_pretrained(model_path, **dtype_kwarg, local_files_only=True)
                 raise
 
-        # bfloat16 across the board: matches Diffusers WanPipeline reference and
-        # avoids the fp16 instability seen in the Wan VAE.
+        # Match the denoise input dtype while keeping the VAE out of unstable fp16.
         dtype = self._decision(config, submodel_type).dtype
         try:
             result: AnyModel = _load_with_variant_fallback({"dtype": dtype})
@@ -149,7 +155,7 @@ class WanDiffusersModel(GenericDiffusersLoader):
             result = _load_with_variant_fallback({"torch_dtype": dtype})
         _copy_tensors_left_on_the_mapping(result, dtype)
 
-        # This override exists to force bfloat16, and in doing so it replaced the parent's whole
+        # This override selects component dtypes, and in doing so it replaced the parent's whole
         # `_load_model` -- including the cast at `GenericDiffusersLoader._load_model`, which every
         # other subclass either keeps or reapplies. So FP8 Storage was offered for Wan diffusers folders
         # and silently did nothing. The weights here are the same `WanTransformer3DModel` the

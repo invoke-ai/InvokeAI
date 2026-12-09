@@ -711,7 +711,7 @@ class TorchDevice:
 
     @classmethod
     def choose_bfloat16_safe_dtype(cls, device: Optional[torch.device] = None) -> torch.dtype:
-        """Return bfloat16 if supported on the device, else fallback to float16/float32.
+        """Return bfloat16 where supported, avoiding emulation on pre-Ampere CUDA.
 
         This is useful for models that require bfloat16 precision (e.g., Z-Image, Flux)
         but need to run on hardware that may not support bfloat16.
@@ -724,10 +724,19 @@ class TorchDevice:
             device: The target device. If None, uses choose_torch_device().
 
         Returns:
-            torch.bfloat16 if supported, torch.float16 for CUDA that rejects bfloat16, or
+            torch.bfloat16 if supported, torch.float16 for pre-Ampere CUDA or CUDA that rejects bfloat16, or
             torch.float32 for any other device that rejects it (CPU, MPS, XPU).
         """
         device = device or cls.choose_torch_device()
+        # Pre-Ampere NVIDIA GPUs accept bf16 storage but emulate its math. ROCm also uses
+        # the CUDA API, but its capability numbers are not NVIDIA compute capabilities.
+        if (
+            device.type == "cuda"
+            and torch.version.hip is None
+            and torch.cuda.is_available()
+            and torch.cuda.get_device_capability(device)[0] < 8
+        ):
+            return torch.float16
         try:
             # Zero elements, because this is a question about the dtype and not about memory. A
             # backend rejects an unsupported dtype from a size-independent check it runs before

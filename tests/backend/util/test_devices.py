@@ -343,6 +343,7 @@ def test_the_bfloat16_probe_asks_the_named_device_for_nothing(monkeypatch):
     how a dtype query once failed a run -- and it must be asked of the device in question, not of
     whichever device is convenient."""
     asked = _record_constructors(monkeypatch)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     device = torch.device("cuda:0")
 
     assert TorchDevice.choose_bfloat16_safe_dtype(device) is torch.bfloat16
@@ -350,7 +351,46 @@ def test_the_bfloat16_probe_asks_the_named_device_for_nothing(monkeypatch):
     assert all(request["device"] == device for request in asked)
 
 
-def test_an_unreachable_device_still_raises_rather_than_guessing(monkeypatch):
+@pytest.mark.parametrize("use_session_device", [False, True])
+@pytest.mark.parametrize(
+    ("capability", "expected"),
+    [((7, 5), torch.float16), ((8, 0), torch.bfloat16), ((9, 0), torch.bfloat16)],
+)
+def test_cuda_bfloat16_dtype_uses_the_target_gpu_capability(monkeypatch, capability, expected, use_session_device):
+    """Accepting bf16 storage does not imply native bf16 math, and another GPU may have different support."""
+    asked = _record_constructors(monkeypatch)
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    device = torch.device("cuda:1")
+    monkeypatch.setattr(
+        torch.cuda, "get_device_capability", lambda target=None: capability if target == device else (8, 0)
+    )
+
+    if use_session_device:
+        TorchDevice.set_session_device(device)
+    try:
+        assert TorchDevice.choose_bfloat16_safe_dtype(None if use_session_device else device) is expected
+    finally:
+        if use_session_device:
+            TorchDevice.clear_session_device()
+    assert all(request["size"] in (0, (), []) and request["device"] == device for request in asked)
+
+
+@pytest.mark.parametrize("device_name", ["cpu", "mps", "xpu", "cuda"])
+def test_bfloat16_probe_keeps_non_nvidia_backends(monkeypatch, device_name):
+    _record_constructors(monkeypatch)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.version, "hip", "7.15" if device_name == "cuda" else None)
+
+    def no_nvidia_capability(*args, **kwargs):
+        pytest.fail("NVIDIA compute capability does not describe this backend")
+
+    monkeypatch.setattr(torch.cuda, "get_device_capability", no_nvidia_capability)
+    assert TorchDevice.choose_bfloat16_safe_dtype(torch.device(device_name)) is torch.bfloat16
+
+
+@pytest.mark.parametrize("failure_source", ["capability", "allocation"])
+def test_an_unreachable_device_still_raises_rather_than_guessing(monkeypatch, failure_source):
     """A device that cannot be reached -- an out-of-range ordinal, a backend this build lacks --
     is a broken configuration, not a dtype verdict. Answering it with a plausible dtype buries
     the real error in whichever loader allocates first."""
@@ -358,7 +398,14 @@ def test_an_unreachable_device_still_raises_rather_than_guessing(monkeypatch):
     def invalid_device(*args, **kwargs):
         raise RuntimeError("CUDA error: invalid device ordinal")
 
-    monkeypatch.setattr(torch, "empty", invalid_device)
+    _record_constructors(monkeypatch)
+    monkeypatch.setattr(torch.version, "hip", None)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device: (8, 0))
+    if failure_source == "capability":
+        monkeypatch.setattr(torch.cuda, "get_device_capability", invalid_device)
+    else:
+        monkeypatch.setattr(torch, "empty", invalid_device)
 
     with pytest.raises(RuntimeError, match="invalid device ordinal"):
         TorchDevice.choose_bfloat16_safe_dtype(torch.device("cuda:9"))

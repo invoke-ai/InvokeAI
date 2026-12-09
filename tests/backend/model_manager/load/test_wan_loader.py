@@ -17,6 +17,7 @@ from invokeai.backend.model_manager.load.model_loaders.wan import (
 )
 from invokeai.backend.model_manager.taxonomy import ModelRepoVariant, SubModelType, WanVariantType
 from invokeai.backend.quantization.gguf.ggml_tensor import GGMLTensor
+from invokeai.backend.util.devices import TorchDevice
 from tests.fixtures.safetensors_files import needs_mapping_that_shows_file_writes, overwrite_payloads
 
 
@@ -440,6 +441,22 @@ class TestDiffusersFolderLoad:
         loader.get_hf_load_class = lambda *_args, **_kwargs: Recorded
         loader._apply_fp8_layerwise_casting = lambda model, _config, _submodel: model
         return loader._load_model(config, SubModelType.Transformer), as_loaded
+
+    def test_transformer_accepts_the_device_inference_dtype(self, tmp_path, monkeypatch):
+        """Patch embedding is Conv3d: unlike wrapped Linear layers, it cannot cast mismatched inputs."""
+        monkeypatch.setattr(TorchDevice, "choose_bfloat16_safe_dtype", lambda *_args: torch.float16)
+        self._model().save_pretrained(tmp_path / "transformer")
+
+        model, _ = self._load(self._config(tmp_path))
+        result = model.patch_embedding(torch.zeros(1, 16, 1, 4, 4, dtype=torch.float16))
+
+        assert result.dtype is torch.float16
+        assert result.shape == (1, 128, 1, 2, 2)
+        loader = object.__new__(WanDiffusersModel)
+        assert (
+            loader._select_model_dtype(self._config(tmp_path), SubModelType.VAE, torch.device("cuda:0"))
+            is torch.bfloat16
+        )
 
     @staticmethod
     def _tensors_reading_the_file(root: Path, model: torch.nn.Module) -> set[str]:
