@@ -223,6 +223,27 @@ describe('getRandomWorkflowFieldValue', () => {
     expect(getRandomWorkflowFieldValue(tiny, () => 0.5)).toBe(5e-7);
   });
 
+  it.each([
+    ['a negative maximum', { maximum: -2 }],
+    ['a maximum of zero', { maximum: 0 }],
+    ['an excluded maximum of zero', { exclusiveMaximum: 0 }],
+    ['a minimum past the default range', { minimum: 1e10 }],
+    ['excluded ends', { exclusiveMaximum: 1, exclusiveMinimum: 0 }],
+  ])('draws only admitted values with %s', (_case, bounds) => {
+    for (const shape of [
+      { type: single('FloatField') },
+      { multipleOf: 0.25, type: single('FloatField') },
+      { type: single('IntegerField') },
+    ]) {
+      const template = input({ ...bounds, ...shape });
+      const draws = isShuffleableField(template)
+        ? [0, 0.2, 0.999].map((draw) => getRandomWorkflowFieldValue(template, () => draw))
+        : [];
+
+      expect(draws.filter((value) => !isWorkflowFieldValueValid(template, value))).toEqual([]);
+    }
+  });
+
   it('shuffles only direct numeric fields with a value in range', () => {
     expect(isShuffleableField(input({ type: single('IntegerField') }))).toBe(true);
     expect(isShuffleableField(input({ type: single('FloatField') }))).toBe(true);

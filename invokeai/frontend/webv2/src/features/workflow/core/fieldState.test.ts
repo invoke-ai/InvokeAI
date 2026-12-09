@@ -71,6 +71,7 @@ const templates = {
     ratio('hidiffusion_t1_ratio'),
     ratio('hidiffusion_t2_ratio'),
   ]),
+  float: template('float', [input('value', { type: type('FloatField') })]),
   integer_batch: template('integer_batch', [
     input('integers', { maxItems: 2, required: true, type: type('IntegerField', 'COLLECTION') }),
   ]),
@@ -367,6 +368,22 @@ describe('judgeWorkflowFields', () => {
         ]);
       }
     }
+  });
+
+  it('keeps a shuffled value valid on cards that set only a negative maximum', () => {
+    const judgeValue = (value: number) =>
+      judge(
+        [node('float', 'float', { value })],
+        [],
+        [-1, -2].map((max) => ({ fieldName: 'value', nodeId: 'float', settings: { max } }))
+      )
+        .nodes.get('float')!
+        .fields.get('value')!;
+    const field = judgeValue(-3);
+
+    expect(field.issue).toBeNull();
+    expect(field.canShuffle).toBe(true);
+    expect(judgeValue(getRandomWorkflowFieldValue(field.template, () => 0.2)).issue).toBeNull();
   });
 
   it('withholds Shuffle when the companion HiDiffusion ratio leaves a card no value', () => {

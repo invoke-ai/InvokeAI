@@ -136,16 +136,32 @@ export const getWorkflowFieldStepIndexBounds = (
   };
 };
 
+const getContinuousBounds = (template: FieldInputTemplate) => {
+  const maximum = finiteNumberOrNull(template.maximum);
+  const minimum = finiteNumberOrNull(template.minimum);
+
+  return {
+    highest: maximum ?? finiteNumberOrNull(template.exclusiveMaximum),
+    isHighestExcluded: maximum === null,
+    isLowestExcluded: minimum === null,
+    lowest: minimum ?? finiteNumberOrNull(template.exclusiveMinimum),
+  };
+};
+
 /** False when the bounds cross, or admit no multiple of the step (every integer for an integer field without one). */
 export const admitsWorkflowFieldStepValue = (template: FieldInputTemplate): boolean => {
   const multipleOf = finiteNumberOrNull(template.multipleOf);
   const step = multipleOf !== null && multipleOf > 0 ? multipleOf : template.type.name === 'IntegerField' ? 1 : null;
 
   if (step === null) {
-    const lowest = finiteNumberOrNull(template.minimum) ?? finiteNumberOrNull(template.exclusiveMinimum);
-    const highest = finiteNumberOrNull(template.maximum) ?? finiteNumberOrNull(template.exclusiveMaximum);
+    const { highest, isHighestExcluded, isLowestExcluded, lowest } = getContinuousBounds(template);
 
-    return lowest === null || highest === null || lowest <= highest;
+    return (
+      lowest === null ||
+      highest === null ||
+      lowest < highest ||
+      (lowest === highest && !isLowestExcluded && !isHighestExcluded)
+    );
   }
 
   const { first, last } = getWorkflowFieldStepIndexBounds(template, step);
@@ -157,22 +173,29 @@ export const admitsWorkflowFieldStepValue = (template: FieldInputTemplate): bool
 export const toWorkflowFieldStepMultiple = (index: number, step: number): number =>
   Number((index * step).toFixed(countDecimals(step)));
 
-/** A random value inside the template's bounds, snapped to its step; unbounded ends default to 0…SEED_MAX. */
+/** Open ends default to 0…`span`, moved past a bound that leaves no room there (a maximum of -2, say). */
+const closeOpenEnds = (low: number | null, high: number | null, span: number): [low: number, high: number] => [
+  low ?? (high !== null && high <= 0 ? high - span : 0),
+  high ?? (low !== null && low >= span ? low + span : span),
+];
+
+/** A random value the template admits, on its step; meaningful only while `isShuffleableField` holds. */
 export const getRandomWorkflowFieldValue = (template: FieldInputTemplate, random = Math.random): number => {
   const isInteger = template.type.name === 'IntegerField';
   const multipleOf = finiteNumberOrNull(template.multipleOf);
   const step = multipleOf !== null && multipleOf > 0 ? multipleOf : isInteger ? 1 : 0;
 
   if (step <= 0) {
-    const min = finiteNumberOrNull(template.minimum) ?? finiteNumberOrNull(template.exclusiveMinimum) ?? 0;
-    const max = finiteNumberOrNull(template.maximum) ?? finiteNumberOrNull(template.exclusiveMaximum) ?? SEED_MAX;
+    const { highest, isHighestExcluded, isLowestExcluded, lowest } = getContinuousBounds(template);
+    const [low, high] = closeOpenEnds(lowest, highest, SEED_MAX);
+    const value = Math.min(high, low + random() * (high - low));
+    const isExcluded = (isLowestExcluded && value === lowest) || (isHighestExcluded && value === highest);
 
-    return min + random() * (max - min);
+    return isExcluded ? low + (high - low) / 2 : value;
   }
 
   const bounds = getWorkflowFieldStepIndexBounds(template, step);
-  const first = bounds.first ?? 0;
-  const last = bounds.last ?? Math.floor(SEED_MAX / step);
+  const [first, last] = closeOpenEnds(bounds.first, bounds.last, Math.floor(SEED_MAX / step));
   const index = first + Math.floor(random() * (last - first + 1));
 
   return toWorkflowFieldStepMultiple(Math.min(last, index), step);
