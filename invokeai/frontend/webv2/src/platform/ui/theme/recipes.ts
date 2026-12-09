@@ -1443,7 +1443,7 @@ const resizeCapsuleStates = {
   '&:hover::after, &[data-dragging]::after': { borderColor: 'fg.subtle' },
   '&:focus-visible::after': { outline: '2px solid {colors.accent.solid}', outlineOffset: '1px' },
   '&[data-collapse-armed]::after': { opacity: 0 },
-  '[data-line-hidden] > &::after': { borderColor: 'accent.solid' },
+  '[data-outlined] > &::after': { borderColor: 'accent.solid' },
 } as const;
 
 /** The hit strip extends toward the end side, away from the previous pane's scrollbar. */
@@ -1480,8 +1480,10 @@ export const resizeHandleSlotRecipe = defineSlotRecipe({
         },
       },
       horizontal: {
-        root: { alignSelf: 'stretch', h: '1px', _before: { borderTopWidth: '1px' } },
+        // No stacking context of its own: an outline covering part of the line paints between the line and the capsule.
+        root: { alignSelf: 'stretch', h: '1px', zIndex: 'auto', _before: { borderTopWidth: '1px', zIndex: 3 } },
         handle: {
+          zIndex: 5,
           cursor: 'row-resize',
           h: '9px',
           left: '0',
