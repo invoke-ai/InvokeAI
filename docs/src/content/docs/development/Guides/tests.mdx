@@ -1,6 +1,6 @@
 ---
 title: Writing Tests
-lastUpdated: 2026-07-13
+lastUpdated: 2026-12-09
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
@@ -78,7 +78,7 @@ Tests do not download models routinely, and there is no shared helper that insta
 
 ### Pushes to main reuse the merge queue's results
 
-The merge queue fast-forwards `main` to the commit its group tested, so a push to `main` skips each of `py3.12: linux-cpu`, `macos-default`, `windows-cpu` and `windows-ffmpeg` that already ran its tests on the same commit in the merge-group run (pytest step succeeded); the `merge queue results` job in the push run lists the run that verified them. The two database jobs (`linux-mysql`, `linux-mariadb`) are skipped together, only when both ran their tests there. A job that did not succeed there, or has no merge-group run (a direct push), runs as usual. The Windows ARM64 jobs always run on pushes. A post-merge flake on `main` therefore no longer shows for a skipped job: the identical tree passed in the queue.
+The merge queue fast-forwards `main` to the commit its group tested, so a push to `main` skips each of `py3.12: linux-cpu`, `macos-default` and `windows-cpu` that already ran its tests on the same commit in the merge-group run (pytest step succeeded); the `merge queue results` job in the push run lists the run that verified them. The two database jobs (`linux-mysql`, `linux-mariadb`) are skipped together, only when both ran their tests there. A job that did not succeed there, or has no merge-group run (a direct push), runs as usual. `windows-ffmpeg` and the Windows ARM64 jobs are never skipped this way; they run on free runners. A skipped job starts no paid runner and runs no checkout, so it also saves no LFS cache entry; the next push that runs the job refreshes it. A post-merge flake on `main` therefore no longer shows for a skipped job: the identical tree passed in the queue.
 
 ### Windows ARM64 in CI
 
