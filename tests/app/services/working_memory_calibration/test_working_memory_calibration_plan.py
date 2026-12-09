@@ -1049,8 +1049,10 @@ def test_the_service_reads_a_standalone_flux_vaes_dtype_from_the_precision_setti
 ):
     """On a CUDA card `auto` is fp16, which the FLUX loaders turn into bf16 where the card has it."""
     monkeypatch.setattr(get_config(), "precision", precision)
+    monkeypatch.setattr(torch.version, "hip", None)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "get_device_name", lambda device=None: "NVIDIA GeForce RTX 4090")
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device=None: (8, 9))
     empty = torch.empty
     # The bf16 probe on a card that has it; no CUDA device is needed for the answer.
     monkeypatch.setattr(torch, "empty", lambda *args, dtype, device: empty(0, dtype=dtype))
