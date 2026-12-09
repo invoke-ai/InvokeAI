@@ -348,7 +348,6 @@ const config = defineConfig({
         xs: { value: '0.125rem' },
         sm: { value: '0.3125rem' },
         md: { value: '0.3125rem' },
-        control: { value: '0.3125rem' },
         lg: { value: '0.5rem' },
         xl: { value: '0.5rem' },
         '2xl': { value: '0.5rem' },

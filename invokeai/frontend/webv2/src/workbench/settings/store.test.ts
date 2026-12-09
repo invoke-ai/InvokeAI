@@ -93,6 +93,14 @@ describe('loadWorkbenchSettings', () => {
     expect(preferences.themeId).toBe('osakaJade');
   });
 
+  it('falls back to the default theme when the stored one was removed', async () => {
+    seedBackendPreferences({ themeId: 'catppuccinMocha' });
+
+    const preferences = await store.loadWorkbenchSettings();
+
+    expect(preferences.themeId).toBe('studio');
+  });
+
   it('migrates legacy session-blob preferences once when the settings key is missing', async () => {
     api.__clientState.set(
       SESSION_KEY,

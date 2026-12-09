@@ -33,7 +33,7 @@ export const QueueCircularProgress = ({
     >
       <ProgressCircle.Circle>
         <ProgressCircle.Track stroke="{colors.border.subtle}" />
-        <ProgressCircle.Range stroke="{colors.accent.solid}" />
+        <ProgressCircle.Range stroke="{colors.brand.fg}" />
       </ProgressCircle.Circle>
     </ProgressCircle.Root>
   );
