@@ -1,7 +1,5 @@
 """Starter entries for externally hosted models, and the provider-specific presets they carry."""
 
-import math
-
 from invokeai.backend.model_manager.configs.external_api import (
     ExternalApiModelDefaultSettings,
     ExternalImageSize,
@@ -342,7 +340,7 @@ def _atlascloud_aspect_ratio_sizes(aspect_ratios: list[str], base: int = 1024) -
     return sizes
 
 
-def _atlascloud_resolution_presets(
+def _exact_ratio_resolution_presets(
     image_sizes: list[str],
     aspect_ratios: list[str],
 ) -> list[ExternalResolutionPreset]:
@@ -377,7 +375,7 @@ ATLASCLOUD_MAI_IMAGE_SIZES = {
     "2:3": ExternalImageSize(width=832, height=1248),
 }
 
-ATLASCLOUD_NANO_BANANA_RESOLUTION_PRESETS = _atlascloud_resolution_presets(
+ATLASCLOUD_NANO_BANANA_RESOLUTION_PRESETS = _exact_ratio_resolution_presets(
     ["1K", "2K", "4K"], ATLASCLOUD_NANO_BANANA_ASPECT_RATIOS
 )
 
@@ -807,37 +805,12 @@ seedream_4_0 = StarterModel(
 
 
 # Every Yir image model takes an `aspect_ratio` and a `resolution` tier from its published list.
-# Only ratios the UI can select are listed.
+# Only ratios the UI can select are listed. Presets put the long edge at the tier's nominal size, so
+# 4K stays within the 4096 px generation limit and each tier keeps distinct dimensions.
 YIR_COMMON_ASPECT_RATIOS = ["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9"]
 YIR_WIDE_ASPECT_RATIOS = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"]
 YIR_GPT_IMAGE_ASPECT_RATIOS = [*YIR_WIDE_ASPECT_RATIOS, "9:21"]
 YIR_NANO_BANANA_2_ASPECT_RATIOS = [*YIR_WIDE_ASPECT_RATIOS, "1:4", "4:1", "1:8", "8:1"]
-
-
-def _yir_resolution_presets(resolutions: list[str], aspect_ratios: list[str]) -> list[ExternalResolutionPreset]:
-    """Pair each aspect ratio with each resolution tier at about the tier's pixel area (1K is about 1024x1024).
-
-    Sides are exact multiples of the ratio and of 16, so a request at a preset keeps its ratio. The provider infers
-    the tier from the pixel area when a client sends plain dimensions, which this sizing keeps unambiguous.
-    """
-    tier_sides = {"1K": 1024, "2K": 2048, "4K": 4096}
-    presets: list[ExternalResolutionPreset] = []
-    for resolution in resolutions:
-        area = tier_sides[resolution] ** 2
-        for ratio in aspect_ratios:
-            w_part, h_part = (int(part) for part in ratio.split(":"))
-            step = 16 * max(1, round(math.sqrt(area / (w_part * h_part)) / 16))
-            width, height = w_part * step, h_part * step
-            presets.append(
-                ExternalResolutionPreset(
-                    label=f"{ratio} ({resolution}) — {width}×{height}",
-                    aspect_ratio=ratio,
-                    image_size=resolution,
-                    width=width,
-                    height=height,
-                )
-            )
-    return presets
 
 
 def _yir_starter(
@@ -857,7 +830,7 @@ def _yir_starter(
             supports_seed=False,
             max_images_per_request=1,
             allowed_aspect_ratios=aspect_ratios,
-            resolution_presets=_yir_resolution_presets(resolutions, aspect_ratios),
+            resolution_presets=_exact_ratio_resolution_presets(resolutions, aspect_ratios),
         ),
         default_settings=ExternalApiModelDefaultSettings(width=1024, height=1024, num_images=1),
         panel_schema=ExternalModelPanelSchema(image=[{"name": "dimensions"}]),

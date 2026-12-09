@@ -92,7 +92,9 @@ class _ImageHandler(http.server.BaseHTTPRequestHandler):
 
 
 @pytest.fixture(autouse=True)
-def _no_poll_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+def _isolate(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A developer's real key in the environment must never reach a test that expects no key.
+    monkeypatch.delenv("INVOKEAI_EXTERNAL_YIR_API_KEY", raising=False)
     monkeypatch.setattr(yir, "_POLL_INTERVAL", 0.0)
 
 
@@ -290,6 +292,31 @@ def test_yir_failed_job_reports_error_code(monkeypatch: pytest.MonkeyPatch) -> N
         _provider().generate(_request())
 
 
+def test_yir_job_failed_at_submission_is_not_polled(monkeypatch: pytest.MonkeyPatch) -> None:
+    failed = _job("failed", error={"code": "YIR_INPUT_REJECTED", "message": "Prompt too long", "retryable": False})
+    monkeypatch.setattr("requests.post", lambda *_args, **_kwargs: DummyResponse(json_data=failed))
+    monkeypatch.setattr("requests.get", lambda *_args, **_kwargs: pytest.fail("a terminal job must not be polled"))
+
+    with pytest.raises(ExternalProviderRequestError, match="job_1 failed: YIR_INPUT_REJECTED: Prompt too long"):
+        _provider().generate(_request())
+
+
+def test_yir_download_error_does_not_expose_signed_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    signed_url = "https://files.yir.test/result.png?signature=secret-token"
+
+    def fake_download(*_args: Any, **_kwargs: Any) -> DummyResponse:
+        raise requests.ConnectionError(f"Max retries exceeded with url: {signed_url}")
+
+    monkeypatch.setattr("requests.post", lambda *_args, **_kwargs: DummyResponse(json_data=_succeeded_job(signed_url)))
+    monkeypatch.setattr("requests.Session.get", fake_download)
+
+    with pytest.raises(ExternalProviderRequestError) as error:
+        _provider().generate(_request())
+
+    assert "secret-token" not in str(error.value)
+    assert error.value.__cause__ is None and error.value.__suppress_context__
+
+
 def test_yir_cancels_job_after_poll_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     posts: list[str] = []
 
@@ -309,7 +336,7 @@ def test_yir_cancels_job_after_poll_timeout(monkeypatch: pytest.MonkeyPatch) -> 
 def test_yir_refuses_non_public_result_url(monkeypatch: pytest.MonkeyPatch) -> None:
     _ImageHandler.requests_served = 0
     server = http.server.HTTPServer(("127.0.0.1", 0), _ImageHandler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
     result_url = f"http://127.0.0.1:{server.server_address[1]}/x.png"
     monkeypatch.setattr("requests.post", lambda *_args, **_kwargs: DummyResponse(json_data=_job("queued")))
     monkeypatch.setattr("requests.get", lambda *_args, **_kwargs: DummyResponse(json_data=_succeeded_job(result_url)))
@@ -337,7 +364,9 @@ def test_yir_refuses_non_public_result_url(monkeypatch: pytest.MonkeyPatch) -> N
 def test_yir_preset_dimensions_round_trip_to_their_parameters(
     monkeypatch: pytest.MonkeyPatch, starter: Any, preset: Any
 ) -> None:
-    """The active UI sends only a preset's dimensions, so they alone must select the preset's ratio and tier."""
+    """The active UI sends only a preset's dimensions, so they alone must select the preset's ratio and tier, and they
+    must fit its 64-4096 px generation limits."""
+    assert 64 <= min(preset.width, preset.height) and max(preset.width, preset.height) <= 4096
     payload = _submitted_payload(
         monkeypatch, starter.source.removeprefix("external://yir/"), preset.width, preset.height
     )

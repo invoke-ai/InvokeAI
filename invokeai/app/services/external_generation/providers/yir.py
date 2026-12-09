@@ -77,7 +77,10 @@ class YirProvider(ExternalProvider):
         if not isinstance(job_id, str) or not job_id:
             raise ExternalProviderRequestError("Yir job submission response is missing the job id")
 
-        if job.get("status") != "succeeded":
+        status = job.get("status")
+        if status in _FAILURE_STATUSES:
+            raise ExternalProviderRequestError(f"Yir job {job_id} {status}: {_job_error_message(job)}")
+        if status != "succeeded":
             job = self._poll_job(base_url, headers, job_id)
 
         result = job.get("result")
@@ -101,13 +104,18 @@ class YirProvider(ExternalProvider):
                 request.width, request.height, capabilities.allowed_aspect_ratios
             )
 
-        resolutions = list(dict.fromkeys(preset.image_size for preset in capabilities.resolution_presets or []))
+        presets = capabilities.resolution_presets or []
+        resolutions = list(dict.fromkeys(preset.image_size for preset in presets))
         if resolutions:
-            # The active UI sends plain dimensions without a preset name, so the tier is inferred from the pixel area.
+            # The active UI sends a preset's dimensions without its name, so the tier comes from the preset with those
+            # dimensions; dimensions that match no preset take the tier nearest their pixel area.
+            preset_resolution = next(
+                (p.image_size for p in presets if (p.width, p.height) == (request.width, request.height)), None
+            )
             parameters["resolution"] = (
                 request.image_size
                 if request.image_size in resolutions
-                else _resolution_for_area(request.width * request.height, resolutions)
+                else preset_resolution or _resolution_for_area(request.width * request.height, resolutions)
             )
 
         # Every starter model generates one image per job; only a custom model may accept more.
@@ -170,7 +178,9 @@ class YirProvider(ExternalProvider):
         except UnsafeDownloadURLException as exc:
             raise ExternalProviderRequestError("Yir returned an unsafe image URL") from exc
         except requests.RequestException as exc:
-            raise ExternalProviderRequestError(f"Failed to download image from Yir: {exc}") from exc
+            # The exception text carries the signed result URL, which grants access to the image while it is valid,
+            # and this message ends up in logs and the queue item's error.
+            raise ExternalProviderRequestError(f"Failed to download image from Yir: {type(exc).__name__}") from None
 
         try:
             return decode_image_bytes(bytes(buffer))
