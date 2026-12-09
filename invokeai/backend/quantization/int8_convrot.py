@@ -1265,28 +1265,6 @@ def install_int8_convrot_layers(
         cast_peak = 0
     else:
         _, cast_peak = state_dict_cast_bytes(cast_sd, dtype, in_place=True, source_tensors_mapped=source_tensors_mapped)
-        if isinstance(source_tensors_mapped, Collection):
-            mapped_source_bytes = sum(
-                tensor.nelement() * tensor.element_size()
-                for tensor in sd.values()
-                if isinstance(tensor, torch.Tensor) and _source_is_mapped(tensor, source_tensors_mapped)
-            )
-            mapped_dequant_source_bytes = 0
-            for path in quantized:
-                if path in surviving:
-                    continue
-                for suffix in ("weight", "weight_scale"):
-                    tensor = sd.get(f"{path}.{suffix}")
-                    if isinstance(tensor, torch.Tensor) and _source_is_mapped(tensor, source_tensors_mapped):
-                        mapped_dequant_source_bytes += tensor.nelement() * tensor.element_size()
-            # `dequant_delta` replaces each marked source with its decoded output. Mapped source pages are
-            # reclaimable and therefore removed from the anonymous baseline; add back mapped inputs here because
-            # their old bytes were never part of that baseline and must not be subtracted from their outputs.
-            cast_peak = (
-                max(0, source_bytes - mapped_source_bytes + dequant_delta + mapped_dequant_source_bytes) + cast_peak
-            )
-        else:
-            cast_peak = materialized_source_bytes + dequant_delta + cast_peak
         mapped_cast_bytes = 0
     del cast_sd
     int8_target_bytes = reserved_bytes - extra_reserved_bytes
@@ -1315,6 +1293,10 @@ def install_int8_convrot_layers(
                 tensor = sd.get(f"{path}.{suffix}")
                 if isinstance(tensor, torch.Tensor) and _source_is_mapped(tensor, source_tensors_mapped):
                     mapped_dequant_source_bytes += tensor.nelement() * tensor.element_size()
+        # Mapped inputs were never charged to the anonymous baseline, so the split cannot credit their release.
+        post_dequant_live_bytes = anonymous_source_bytes + dequant_delta + mapped_dequant_source_bytes
+        if not has_meta:
+            cast_peak += max(0, post_dequant_live_bytes)
         cast_final_delta = 0
         mapped_unchanged_cast_bytes = 0
         for key, tensor in sd.items():
@@ -1328,9 +1310,7 @@ def install_int8_convrot_layers(
                 else:
                     cast_final_delta += target_bytes - tensor.nelement() * tensor.element_size()
             del tensor
-        post_cast_live_bytes = (
-            anonymous_source_bytes + cast_final_delta + dequant_delta + mapped_dequant_source_bytes + extra_host_bytes
-        )
+        post_cast_live_bytes = post_dequant_live_bytes + cast_final_delta + extra_host_bytes
         mixed_peak = max(
             dequant_peak,
             cast_peak,
@@ -1342,6 +1322,8 @@ def install_int8_convrot_layers(
             int8_target_bytes - anonymous_source_bytes - mapped_pinned_bytes - mapped_unchanged_cast_bytes,
         )
     else:
+        if not has_meta:
+            cast_peak += materialized_source_bytes + dequant_delta
         host_peak = max(int8_target_bytes, dequant_peak, cast_peak)
         host_peak = max(host_peak, read_peak)
         host_bytes_needed = max(0, host_peak - source_bytes, int8_target_bytes - source_bytes + extra_host_bytes)

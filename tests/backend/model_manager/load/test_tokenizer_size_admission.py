@@ -82,6 +82,39 @@ def _loader(cls: type):
     return loader
 
 
+def _t5_loader_with_host_budget(
+    monkeypatch: pytest.MonkeyPatch, available_host_bytes: int
+) -> tuple[T5EncoderCheckpointModel, list[Path]]:
+    from invokeai.backend.model_manager.load.model_loaders import flux as flux_loaders
+
+    loader = _loader(T5EncoderCheckpointModel)
+    loader._app_config = SimpleNamespace(log_memory_usage=False)
+    loader._logger = MagicMock()
+    loader.config_check = None
+    loader._get_model_path = lambda model_config: Path(model_config.path)
+    real_from_pretrained = flux_loaders.T5Tokenizer.from_pretrained
+    parser_calls: list[Path] = []
+
+    def tracking_from_pretrained(path: str | Path, **kwargs: object) -> object:
+        parser_calls.append(Path(path))
+        return real_from_pretrained(path, **kwargs)
+
+    monkeypatch.setattr(flux_loaders.T5Tokenizer, "from_pretrained", tracking_from_pretrained)
+    loader._ram_cache = SimpleNamespace(
+        get_with_first_use_claim=MagicMock(side_effect=[IndexError, IndexError, (object(), None)]),
+        shared_cpu_weights=None,
+        execution_device=torch.device("cpu"),
+        host_admission_applies=lambda: True,
+        make_room=MagicMock(
+            side_effect=lambda _size, *, host_bytes_needed: SimpleNamespace(
+                ram_headroom_satisfied=host_bytes_needed <= available_host_bytes
+            )
+        ),
+        put=MagicMock(return_value=None),
+    )
+    return loader, parser_calls
+
+
 def _fake_t5_tokenizer_cache(monkeypatch: pytest.MonkeyPatch, *, warm: bool) -> None:
     from invokeai.backend.t5 import t5_tokenizer
 
@@ -3475,9 +3508,6 @@ def test_tokenizer_cold_size_uses_canonical_json_when_fast_file_metadata_is_malf
 def test_tokenizer_snapshot_symlinks_are_admitted_and_loaded_by_t5(
     fits: bool, absolute_blob_links: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
-    from invokeai.backend.model_manager.configs.t5_encoder import T5Encoder_T5Encoder_Config
-    from invokeai.backend.model_manager.load.model_loaders import flux as flux_loaders
-
     repo = tmp_path / "hf-repo"
     blobs = repo / "blobs"
     snapshot = repo / "snapshots" / "revision"
@@ -3508,37 +3538,15 @@ def test_tokenizer_snapshot_symlinks_are_admitted_and_loaded_by_t5(
     expected_disk_bytes = selected_blob.stat().st_size + config_blob.stat().st_size + additional_template.stat().st_size
     expected_host_bytes = expected_disk_bytes + 130 * 2**20
     config = T5Encoder_T5Encoder_Config.model_construct(path=str(tmp_path), name="t5", key="t5")
-    loader = _loader(T5EncoderCheckpointModel)
-    loader._app_config = SimpleNamespace(log_memory_usage=False)
-    loader._logger = MagicMock()
-    loader.config_check = None
-    loader._get_model_path = lambda model_config: Path(model_config.path)
-    real_from_pretrained = flux_loaders.T5Tokenizer.from_pretrained
-    parser_calls: list[Path] = []
-
-    def tracking_from_pretrained(path: str | Path, **kwargs: object) -> object:
-        parser_calls.append(Path(path))
-        return real_from_pretrained(path, **kwargs)
-
-    monkeypatch.setattr(flux_loaders.T5Tokenizer, "from_pretrained", tracking_from_pretrained)
-    loader._ram_cache = SimpleNamespace(
-        get_with_first_use_claim=MagicMock(side_effect=[IndexError, IndexError, (object(), None)]),
-        shared_cpu_weights=None,
-        execution_device=torch.device("cpu"),
-        host_admission_applies=lambda: True,
-        make_room=MagicMock(
-            side_effect=lambda _size, *, host_bytes_needed: SimpleNamespace(
-                ram_headroom_satisfied=host_bytes_needed <= (expected_host_bytes if fits else expected_host_bytes - 1)
-            )
-        ),
-        put=MagicMock(return_value=None),
+    loader, parser_calls = _t5_loader_with_host_budget(
+        monkeypatch, expected_host_bytes if fits else expected_host_bytes - 1
     )
 
     assert loader.get_size_fs(config, tmp_path, SubModelType.Tokenizer2) == expected_disk_bytes
     if fits:
         loader._load_and_cache(config, SubModelType.Tokenizer2)
         assert parser_calls == [tmp_path / "tokenizer_2"]
-        assert len(real_from_pretrained(tmp_path / "tokenizer_2", local_files_only=True)) == 32100
+        assert len(loader._ram_cache.put.call_args.kwargs["model"]) == 32100
     else:
         with pytest.raises(torch.OutOfMemoryError, match="host memory"):
             loader._load_and_cache(config, SubModelType.Tokenizer2)
@@ -3552,9 +3560,6 @@ def test_tokenizer_snapshot_symlinks_are_admitted_and_loaded_by_t5(
 def test_local_t5_external_vocab_symlink_is_admitted_and_parsed(
     fits: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
-    from invokeai.backend.model_manager.configs.t5_encoder import T5Encoder_T5Encoder_Config
-    from invokeai.backend.model_manager.load.model_loaders import flux as flux_loaders
-
     tokenizer_dir = tmp_path / "tokenizer_2"
     tokenizer_dir.mkdir()
     shared_vocab = tmp_path / "shared" / "tokenizer.json"
@@ -3567,41 +3572,19 @@ def test_local_t5_external_vocab_symlink_is_admitted_and_parsed(
     tokenizer_config.write_text(json.dumps(tokenizer_config_data))
 
     config = T5Encoder_T5Encoder_Config.model_construct(path=str(tmp_path), name="t5", key="t5")
-    loader = _loader(T5EncoderCheckpointModel)
     expected_disk_bytes = shared_vocab.stat().st_size + tokenizer_config.stat().st_size
     expected_host_bytes = expected_disk_bytes + 130 * 2**20
     assert calc_tokenizer_host_bytes_needed_by_fs(tokenizer_dir) == 0
 
-    loader._app_config = SimpleNamespace(log_memory_usage=False)
-    loader._logger = MagicMock()
-    loader.config_check = None
-    loader._get_model_path = lambda model_config: Path(model_config.path)
-    real_from_pretrained = flux_loaders.T5Tokenizer.from_pretrained
-    parser_calls: list[Path] = []
-
-    def tracking_from_pretrained(path: str | Path, **kwargs: object) -> object:
-        parser_calls.append(Path(path))
-        return real_from_pretrained(path, **kwargs)
-
-    monkeypatch.setattr(flux_loaders.T5Tokenizer, "from_pretrained", tracking_from_pretrained)
-    loader._ram_cache = SimpleNamespace(
-        get_with_first_use_claim=MagicMock(side_effect=[IndexError, IndexError, (object(), None)]),
-        shared_cpu_weights=None,
-        execution_device=torch.device("cpu"),
-        host_admission_applies=lambda: True,
-        make_room=MagicMock(
-            side_effect=lambda _size, *, host_bytes_needed: SimpleNamespace(
-                ram_headroom_satisfied=host_bytes_needed <= (expected_host_bytes if fits else expected_host_bytes - 1)
-            )
-        ),
-        put=MagicMock(return_value=None),
+    loader, parser_calls = _t5_loader_with_host_budget(
+        monkeypatch, expected_host_bytes if fits else expected_host_bytes - 1
     )
 
     assert loader.get_size_fs(config, tmp_path, SubModelType.Tokenizer2) == expected_disk_bytes
     if fits:
         loader._load_and_cache(config, SubModelType.Tokenizer2)
         assert parser_calls == [tokenizer_dir]
-        assert len(real_from_pretrained(tokenizer_dir, local_files_only=True)) == 32100
+        assert len(loader._ram_cache.put.call_args.kwargs["model"]) == 32100
     else:
         with pytest.raises(torch.OutOfMemoryError, match="host memory"):
             loader._load_and_cache(config, SubModelType.Tokenizer2)
