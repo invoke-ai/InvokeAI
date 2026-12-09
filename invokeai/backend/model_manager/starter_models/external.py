@@ -1,5 +1,7 @@
 """Starter entries for externally hosted models, and the provider-specific presets they carry."""
 
+import math
+
 from invokeai.backend.model_manager.configs.external_api import (
     ExternalApiModelDefaultSettings,
     ExternalImageSize,
@@ -801,4 +803,134 @@ seedream_4_0 = StarterModel(
     ),
     default_settings=ExternalApiModelDefaultSettings(width=2048, height=2048, num_images=1),
     panel_schema=SEEDREAM_PANEL_SCHEMA,
+)
+
+
+# Every Yir image model takes an `aspect_ratio` and a `resolution` tier from its published list.
+# Only ratios the UI can select are listed.
+YIR_COMMON_ASPECT_RATIOS = ["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9"]
+YIR_WIDE_ASPECT_RATIOS = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"]
+YIR_GPT_IMAGE_ASPECT_RATIOS = [*YIR_WIDE_ASPECT_RATIOS, "9:21"]
+YIR_NANO_BANANA_2_ASPECT_RATIOS = [*YIR_WIDE_ASPECT_RATIOS, "1:4", "4:1", "1:8", "8:1"]
+
+
+def _yir_resolution_presets(resolutions: list[str], aspect_ratios: list[str]) -> list[ExternalResolutionPreset]:
+    """Pair each aspect ratio with each resolution tier at about the tier's pixel area (1K is about 1024x1024).
+
+    Sides are exact multiples of the ratio and of 16, so a request at a preset keeps its ratio. The provider infers
+    the tier from the pixel area when a client sends plain dimensions, which this sizing keeps unambiguous.
+    """
+    tier_sides = {"1K": 1024, "2K": 2048, "4K": 4096}
+    presets: list[ExternalResolutionPreset] = []
+    for resolution in resolutions:
+        area = tier_sides[resolution] ** 2
+        for ratio in aspect_ratios:
+            w_part, h_part = (int(part) for part in ratio.split(":"))
+            step = 16 * max(1, round(math.sqrt(area / (w_part * h_part)) / 16))
+            width, height = w_part * step, h_part * step
+            presets.append(
+                ExternalResolutionPreset(
+                    label=f"{ratio} ({resolution}) — {width}×{height}",
+                    aspect_ratio=ratio,
+                    image_size=resolution,
+                    width=width,
+                    height=height,
+                )
+            )
+    return presets
+
+
+def _yir_starter(
+    name: str, model_id: str, summary: str, resolutions: list[str], aspect_ratios: list[str]
+) -> StarterModel:
+    return StarterModel(
+        name=f"Yir {name}",
+        base=BaseModelType.External,
+        source=f"external://yir/{model_id}",
+        description=f"{summary} through Yir, which routes each job to an available upstream channel and falls back "
+        "to another when an attempt fails. Requires a configured Yir API key and may incur provider usage costs.",
+        type=ModelType.ExternalImageGenerator,
+        format=ModelFormat.ExternalApi,
+        capabilities=ExternalModelCapabilities(
+            modes=["txt2img"],
+            supports_negative_prompt=False,
+            supports_seed=False,
+            max_images_per_request=1,
+            allowed_aspect_ratios=aspect_ratios,
+            resolution_presets=_yir_resolution_presets(resolutions, aspect_ratios),
+        ),
+        default_settings=ExternalApiModelDefaultSettings(width=1024, height=1024, num_images=1),
+        panel_schema=ExternalModelPanelSchema(image=[{"name": "dimensions"}]),
+    )
+
+
+yir_flux_fast_schnell = _yir_starter(
+    "FLUX Fast Schnell",
+    "prodia/flux-fast-schnell",
+    "FLUX.1 Schnell text-to-image generation in 4 steps, square 1K only,",
+    ["1K"],
+    ["1:1"],
+)
+yir_z_image_turbo = _yir_starter(
+    "Z-Image Turbo",
+    "alibaba/z-image-turbo",
+    "Alibaba Z-Image Turbo text-to-image generation",
+    ["1K", "2K"],
+    YIR_COMMON_ASPECT_RATIOS,
+)
+yir_qwen_image_2_1 = _yir_starter(
+    "Qwen Image 2.1",
+    "alibaba/qwen-image-2.1",
+    "Alibaba Qwen Image 2.1 text-to-image generation",
+    ["1K", "2K"],
+    YIR_COMMON_ASPECT_RATIOS,
+)
+yir_seedream_5_0_pro = _yir_starter(
+    "Seedream 5.0 Pro",
+    "bytedance/seedream-5.0-pro",
+    "ByteDance Seedream 5.0 Pro text-to-image generation",
+    ["1K", "2K"],
+    ["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9"],
+)
+yir_seedream_5_5 = _yir_starter(
+    "Seedream 5.5",
+    "bytedance/seedream-5.5",
+    "ByteDance Seedream 5.5 text-to-image generation",
+    ["1K", "2K", "4K"],
+    ["1:1", "2:3", "3:2", "3:4", "4:3", "9:16", "16:9", "21:9"],
+)
+yir_gpt_image_2 = _yir_starter(
+    "GPT Image 2",
+    "openai/gpt-image-2",
+    "OpenAI GPT Image 2 text-to-image generation",
+    ["1K", "2K", "4K"],
+    YIR_GPT_IMAGE_ASPECT_RATIOS,
+)
+yir_nano_banana_2 = _yir_starter(
+    "Nano Banana 2",
+    "google/nano-banana-2",
+    "Google Nano Banana 2 text-to-image generation",
+    ["1K", "2K", "4K"],
+    YIR_NANO_BANANA_2_ASPECT_RATIOS,
+)
+yir_nano_banana_pro = _yir_starter(
+    "Nano Banana Pro",
+    "google/nano-banana-pro",
+    "Google Nano Banana Pro text-to-image generation",
+    ["1K", "2K", "4K"],
+    YIR_WIDE_ASPECT_RATIOS,
+)
+yir_grok_imagine_image_2 = _yir_starter(
+    "Grok Imagine Image 2.0",
+    "spacexai/grok-imagine-image-2.0",
+    "xAI Grok Imagine Image 2.0 text-to-image generation",
+    ["1K", "2K"],
+    YIR_COMMON_ASPECT_RATIOS,
+)
+yir_minimax_h3_image = _yir_starter(
+    "MiniMax H3 Image",
+    "minimax/minimax-h3-image",
+    "MiniMax H3 Image text-to-image generation",
+    ["1K", "2K", "4K"],
+    YIR_WIDE_ASPECT_RATIOS,
 )

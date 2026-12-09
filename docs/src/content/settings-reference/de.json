@@ -120,6 +120,8 @@
     "external_gemini_base_url": "Abweichende Basis-URL für die Bildgenerierung mit Gemini.",
     "external_openai_base_url": "Abweichende Basis-URL für die Bildgenerierung mit OpenAI.",
     "external_seedream_api_key": "API-Schlüssel für die Bildgenerierung mit Seedream.",
-    "external_seedream_base_url": "Abweichende Basis-URL für die Bildgenerierung mit Seedream."
+    "external_seedream_base_url": "Abweichende Basis-URL für die Bildgenerierung mit Seedream.",
+    "external_yir_api_key": "API-Schlüssel für die Bildgenerierung mit Yir.",
+    "external_yir_base_url": "Abweichende Basis-URL für die Bildgenerierung mit Yir."
   }
 }
