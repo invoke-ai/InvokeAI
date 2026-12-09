@@ -11,6 +11,7 @@ Shared generated API contracts and their CI gates: [../api/AGENTS.md](../api/AGE
 - Production Canvas callers use `src/workbench/canvas-engine/api.ts`. Engine changes follow `src/workbench/canvas-engine/ARCHITECTURE.md`. Contracts live with the owner of their invariants. Check the ownership manifest before adding Workbench modules.
 - `pnpm architecture:check` enforces these import boundaries; failures name rule, source, target, and repair. Never add architecture exceptions to pass checks. Passing does not prove an interface has the right owner.
 - Typography: `xs` = 10px, `sm` = 11px, `lg` = 14px. [The typography guard](src/architecture/typographyPolicy.test.ts) rejects retired `2xs` literals; review must still catch indirect values and `sm` used with its old 14px meaning.
+- Radii: `xs` = 2px (small marks, image edges), `sm` = 5px (controls and anything inside a panel), `lg` = 8px (surfaces that float or stand alone: dialogs, popovers, menus, hover cards, toasts, floating windows, launchpad cards). [The radius guard](src/architecture/radiusPolicy.test.ts) rejects retired names and raw lengths; review must still check a surface gets the step its role calls for. A rounded element within 8px of a rounded surface's corner needs a smaller radius than that surface (`sm` inside `lg`, `xs` inside `sm`); the accessibility journeys reject the rest with [the corner check](scripts/accessibility/concentricCorners.mjs).
 
 ## Ownership and state decisions
 
