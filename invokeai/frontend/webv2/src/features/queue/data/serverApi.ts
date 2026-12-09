@@ -9,7 +9,7 @@ import type {
   RetryItemsResultDTO,
 } from '@features/queue/data/serverTypes';
 
-import { assertAccountScopeCurrent, captureAccountScope, type AccountScope } from '@platform/state/accountLifecycle';
+import { assertAccountScopeCurrent, captureAccountScope } from '@platform/state/accountLifecycle';
 import { ApiError, apiFetch, apiFetchJson } from '@platform/transport/http';
 
 const QUEUE_ID = 'default';
@@ -59,47 +59,11 @@ export const getQueueStatus = (
 export const getProgressPreviews = (signal?: AbortSignal): Promise<QueueProgressPreviewPayload[]> =>
   apiFetchJson<QueueProgressPreviewPayload[]>(buildQueueUrl('previews'), { signal });
 
-export const getCurrentQueueItem = (
-  scope: QueueQueryScope = {},
-  signal?: AbortSignal
-): Promise<QueueServerItemDTO | null> =>
-  apiFetchJson<QueueServerItemDTO | null>(
-    buildQueueUrl(`current${buildQueryString({ origin_prefix: scope.originPrefix })}`),
-    { signal }
-  );
-
-export const getNextQueueItem = (
-  scope: QueueQueryScope = {},
-  signal?: AbortSignal
-): Promise<QueueServerItemDTO | null> =>
-  apiFetchJson<QueueServerItemDTO | null>(
-    buildQueueUrl(`next${buildQueryString({ origin_prefix: scope.originPrefix })}`),
-    { signal }
-  );
-
 export const getQueueItem = (itemId: number, signal?: AbortSignal): Promise<QueueServerItemDTO> =>
   apiFetchJson<QueueServerItemDTO>(buildQueueUrl(`i/${itemId}`), { signal });
 
 export const listAllQueueItems = (signal?: AbortSignal): Promise<QueueServerItemDTO[]> =>
   apiFetchJson<QueueServerItemDTO[]>(buildQueueUrl('list_all'), { signal });
-
-/** Every matching id, or with `limit` (at most `QUEUE_ITEM_IDS_PER_REQUEST`) the first ids of that order. */
-export const getQueueItemIds = (
-  orderDir: 'asc' | 'desc' = 'desc',
-  scope: QueueQueryScope = {},
-  signal?: AbortSignal,
-  limit?: number
-): Promise<QueueItemIdsResultDTO> =>
-  apiFetchJson<QueueItemIdsResultDTO>(
-    buildQueueUrl(
-      `item_ids${buildQueryString({
-        limit: limit === undefined ? undefined : String(limit),
-        order_dir: orderDir.toUpperCase(),
-        origin_prefix: scope.originPrefix,
-      })}`
-    ),
-    { signal }
-  );
 
 /**
  * Fetch active ids separately; older servers may return a 404 or the app's HTML shell.
@@ -136,16 +100,12 @@ export const getActiveQueueItemIds = async (
   return result;
 };
 
-/** Reads `action`'s answer for `itemIds` in request order, one bounded request per page of ids. */
-const readQueueItemIdPages = async <T>(
-  action: 'item_summaries_by_ids' | 'items_by_ids',
-  itemIds: number[],
-  signal?: AbortSignal
-): Promise<T[]> => {
-  const results: T[] = [];
+/** Hydrates items in request order, one bounded request per page of ids. */
+export const getQueueItemsByIds = async (itemIds: number[], signal?: AbortSignal): Promise<QueueServerItemDTO[]> => {
+  const results: QueueServerItemDTO[] = [];
 
   for (let start = 0; start < itemIds.length; start += QUEUE_ITEM_IDS_PER_REQUEST) {
-    const page = await apiFetchJson<T[]>(buildQueueUrl(action), {
+    const page = await apiFetchJson<QueueServerItemDTO[]>(buildQueueUrl('items_by_ids'), {
       body: JSON.stringify({ item_ids: itemIds.slice(start, start + QUEUE_ITEM_IDS_PER_REQUEST) }),
       method: 'POST',
       signal,
@@ -156,111 +116,21 @@ const readQueueItemIdPages = async <T>(
   return results;
 };
 
-/** Hydrates items in request order. */
-export const getQueueItemsByIds = (itemIds: number[], signal?: AbortSignal): Promise<QueueServerItemDTO[]> =>
-  readQueueItemIdPages<QueueServerItemDTO>('items_by_ids', itemIds, signal);
-
-type QueueItemSummaryDTO = Pick<QueueServerItemDTO, 'item_id' | 'parent_item_id' | 'status'>;
-
-/** The roots in `scope` whose status `include` accepts; deleting a root removes its whole workflow-call chain. */
-const readScopedRootIds = async (
-  scope: QueueQueryScope,
-  include: (status: QueueServerItemDTO['status']) => boolean,
-  owner: AccountScope
-): Promise<number[]> => {
-  const idsResult = await getQueueItemIds('desc', scope, owner.signal);
-
-  assertAccountScopeCurrent(owner);
-  // Just status and lineage: choosing roots needs no sessions.
-  const summaries = await readQueueItemIdPages<QueueItemSummaryDTO>(
-    'item_summaries_by_ids',
-    idsResult.item_ids,
-    owner.signal
-  );
-
-  assertAccountScopeCurrent(owner);
-  return summaries
-    .filter((item) => include(item.status) && (item.parent_item_id ?? null) === null)
-    .map((item) => item.item_id);
-};
-
-export const clearQueue = (signal?: AbortSignal): Promise<unknown> =>
-  apiFetchJson(buildQueueUrl('clear'), { method: 'PUT', signal });
-
-export const pruneQueue = (signal?: AbortSignal): Promise<unknown> =>
-  apiFetchJson(buildQueueUrl('prune'), { method: 'PUT', signal });
-
-export const deleteQueueItem = (itemId: number, signal?: AbortSignal): Promise<unknown> =>
-  apiFetchJson(buildQueueUrl(`i/${itemId}`), { method: 'DELETE', signal });
-
-export const deleteQueueItems = async (itemIds: number[], signal?: AbortSignal): Promise<void> => {
-  await runConcurrent(itemIds, (itemId) => deleteQueueItem(itemId, signal));
-};
-
 export const cancelQueueItems = async (itemIds: number[], signal?: AbortSignal): Promise<void> => {
   await runConcurrent(itemIds, (itemId) => cancelQueueItem(itemId, signal));
 };
 
-/**
- * Deletes failed roots with their workflow-call chains. A child that failed under a root that is still active, or was
- * then canceled, stays with its root, so Clear Failed never deletes a running tree.
- */
-export const clearFailedQueueItems = async (scope: QueueQueryScope = {}): Promise<void> => {
-  const owner = captureAccountScope();
+/** `owner: 'all'` reaches other users' items for an administrator; anything else keeps the cancel to the caller's. */
+export type QueueCancelScope = QueueQueryScope & { owner?: 'all' | 'me' };
 
-  await deleteQueueItems(await readScopedRootIds(scope, (status) => status === 'failed', owner), owner.signal);
-  assertAccountScopeCurrent(owner);
-};
+const cancelAllQuery = ({ originPrefix, owner }: QueueCancelScope): string =>
+  buildQueryString({ origin_prefix: originPrefix, owner: owner === 'all' ? 'all' : 'me' });
 
-const isTerminalStatus = (status: QueueServerItemDTO['status']): boolean =>
-  status === 'completed' || status === 'canceled' || status === 'failed';
+const cancelAllExceptCurrent = (scope: QueueCancelScope, signal?: AbortSignal): Promise<unknown> =>
+  apiFetchJson(buildQueueUrl(`cancel_all_except_current${cancelAllQuery(scope)}`), { method: 'PUT', signal });
 
-/**
- * Removes finished history and keeps pending, waiting and running items. Without a scope the server prunes in one
- * sweep; a scoped prune deletes the scope's terminal root items individually, as the clear commands do. Deleting a root
- * removes its whole workflow-call chain, so children are never addressed on their own: a second delete would miss, and
- * a finished child must not take a still-waiting parent with it.
- */
-export const clearFinishedQueueItems = async (scope: QueueQueryScope = {}): Promise<void> => {
-  const owner = captureAccountScope();
-
-  if (!scope.originPrefix) {
-    await pruneQueue(owner.signal);
-    assertAccountScopeCurrent(owner);
-    return;
-  }
-
-  await deleteQueueItems(await readScopedRootIds(scope, isTerminalStatus, owner), owner.signal);
-  assertAccountScopeCurrent(owner);
-};
-
-export const clearScopedQueue = async (scope: QueueQueryScope = {}): Promise<void> => {
-  const owner = captureAccountScope();
-
-  if (!scope.originPrefix) {
-    await clearQueue(owner.signal);
-    assertAccountScopeCurrent(owner);
-    return;
-  }
-
-  const idsResult = await getQueueItemIds('desc', scope, owner.signal);
-
-  assertAccountScopeCurrent(owner);
-  await deleteQueueItems(idsResult.item_ids, owner.signal);
-  assertAccountScopeCurrent(owner);
-};
-
-export const cancelAllExceptCurrent = (scope: QueueQueryScope = {}, signal?: AbortSignal): Promise<unknown> =>
-  apiFetchJson(buildQueueUrl(`cancel_all_except_current${buildQueryString({ origin_prefix: scope.originPrefix })}`), {
-    method: 'PUT',
-    signal,
-  });
-
-export const cancelAll = (scope: QueueQueryScope = {}, signal?: AbortSignal): Promise<unknown> =>
-  apiFetchJson(buildQueueUrl(`cancel_all${buildQueryString({ origin_prefix: scope.originPrefix })}`), {
-    method: 'PUT',
-    signal,
-  });
+const cancelAll = (scope: QueueCancelScope, signal?: AbortSignal): Promise<unknown> =>
+  apiFetchJson(buildQueueUrl(`cancel_all${cancelAllQuery(scope)}`), { method: 'PUT', signal });
 
 /** The item as the cancel left it: unchanged, and so not canceled, when it had already finished. */
 export const cancelQueueItem = (itemId: number, signal?: AbortSignal): Promise<QueueServerItemDTO> =>
@@ -268,7 +138,7 @@ export const cancelQueueItem = (itemId: number, signal?: AbortSignal): Promise<Q
 
 /** Cancels the scope in one server-side sweep; `keepCurrent` spares whatever is in progress. */
 export const cancelScopedQueueItems = async (
-  scope: QueueQueryScope = {},
+  scope: QueueCancelScope = {},
   options: { keepCurrent?: boolean } = {}
 ): Promise<void> => {
   const owner = captureAccountScope();
@@ -322,7 +192,7 @@ export const claimQueueItemDelivery = async (
 
 const INVOCATION_CACHE_URL = '/api/v1/app/invocation_cache';
 
-/** Admin-only: the invocation (node output) cache, distinct from the model cache. */
+/** The invocation (node output) cache, distinct from the model cache. Members read it; changes are admin-only. */
 export const getInvocationCacheStatus = (signal?: AbortSignal): Promise<InvocationCacheStatusDTO> =>
   apiFetchJson<InvocationCacheStatusDTO>(`${INVOCATION_CACHE_URL}/status`, { signal });
 

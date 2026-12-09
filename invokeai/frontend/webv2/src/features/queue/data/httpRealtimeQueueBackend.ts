@@ -1,10 +1,13 @@
+import type { QueueRetrySelector } from '@features/queue/core/lane';
 import type { QueueBackendPort } from '@features/queue/core/types';
 import type { QueueItemsRetriedEvent } from '@features/queue/data/events';
+import type { RetryItemsResultDTO } from '@features/queue/data/serverTypes';
 
 import { assertAccountScopeCurrent, captureAccountScope } from '@platform/state/accountLifecycle';
 import { withRequestDeadline } from '@platform/transport/http';
 import { socketHub } from '@platform/transport/socketHub';
 
+import { retryQueueItemsBySelector } from './batchApi';
 import {
   mapQueueBackendItemDTO,
   mapQueueItemDetailDTO,
@@ -18,15 +21,9 @@ import {
   cancelQueueItem,
   cancelQueueItems,
   cancelScopedQueueItems,
-  clearFailedQueueItems,
-  clearFinishedQueueItems,
-  clearScopedQueue,
   getActiveQueueItemIds,
-  getCurrentQueueItem,
-  getNextQueueItem,
   getProgressPreviews,
   getQueueItem,
-  getQueueItemIds,
   getQueueItemsByIds,
   getQueueStatus,
   listAllQueueItems,
@@ -49,6 +46,26 @@ import {
  * socket misses that event; handlers ignore the pairs they have already seen.
  */
 const ownRetryHandlers = new Set<(payload: never) => void>();
+
+const announceOwnRetry = (result: RetryItemsResultDTO): number[] => {
+  if (result.retried_items?.length) {
+    const event: QueueItemsRetriedEvent = {
+      queue_id: result.queue_id,
+      retried_item_ids: result.retried_item_ids,
+      retried_item_ids_by_user: {},
+      retried_items: result.retried_items,
+      timestamp: Date.now(),
+      user_ids: [],
+    };
+    for (const handler of ownRetryHandlers) {
+      handler(event as never);
+    }
+  }
+  return result.retried_item_ids;
+};
+
+export const retryQueueBySelector = async (selector: QueueRetrySelector): Promise<number[]> =>
+  announceOwnRetry(await retryQueueItemsBySelector(selector));
 
 /**
  * How long one item's cancel may take. A request the server never answers would otherwise hold cancel-current, which
@@ -77,9 +94,6 @@ export const queueBackend: QueueBackendPort = {
     return mapQueueItemDTO(item);
   },
   cancelScopedItems: cancelScopedQueueItems,
-  clearFailedItems: clearFailedQueueItems,
-  clearFinishedItems: clearFinishedQueueItems,
-  clearItems: clearScopedQueue,
   emit: socketHub.emit,
   enqueueGenerate,
   enqueueWorkflow,
@@ -105,21 +119,9 @@ export const queueBackend: QueueBackendPort = {
     await pauseQueueProcessor();
   },
   readItemDetail: async (itemId, signal) => mapQueueItemDetailDTO(await getQueueItem(itemId, signal)),
-  readCurrent: async (scope, signal) => {
-    const item = await getCurrentQueueItem(scope, signal);
-
-    return item ? mapQueueItemDTO(item) : null;
-  },
-  readItemIds: async (order, scope, signal, limit) =>
-    mapQueueItemIdsDTO(await getQueueItemIds(order, scope, signal, limit)),
   readActiveItemIds: async (scope, signal) => mapQueueItemIdsDTO(await getActiveQueueItemIds(scope, signal)),
   readItemsById: async (itemIds, signal) => (await getQueueItemsByIds(itemIds, signal)).map(mapQueueItemDTO),
   readProgressPreviews: getProgressPreviews,
-  readNext: async (scope, signal) => {
-    const item = await getNextQueueItem(scope, signal);
-
-    return item ? mapQueueItemDTO(item) : null;
-  },
   readStatus: async (scope, signal) => mapQueueStatusDTO(await getQueueStatus(scope, signal)),
   claimItemDelivery: async (itemId, action, claimant) => {
     const result = await claimQueueItemDelivery(itemId, action, claimant);
@@ -128,23 +130,7 @@ export const queueBackend: QueueBackendPort = {
       ? { kind: 'held', retryInMs: Math.max(1, result.retry_after_ms ?? 0) }
       : { kind: result.status };
   },
-  retryItems: async (itemIds) => {
-    const result = await retryItemsById(itemIds);
-    if (result.retried_items?.length) {
-      const event: QueueItemsRetriedEvent = {
-        queue_id: result.queue_id,
-        retried_item_ids: result.retried_item_ids,
-        retried_item_ids_by_user: {},
-        retried_items: result.retried_items,
-        timestamp: Date.now(),
-        user_ids: [],
-      };
-      for (const handler of ownRetryHandlers) {
-        handler(event as never);
-      }
-    }
-    return result.retried_item_ids;
-  },
+  retryItems: async (itemIds) => announceOwnRetry(await retryItemsById(itemIds)),
   resumeProcessor: async () => {
     await resumeQueueProcessor();
   },

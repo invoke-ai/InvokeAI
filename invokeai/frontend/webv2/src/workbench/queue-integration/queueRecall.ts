@@ -62,7 +62,7 @@ export const getQueueRecallSource = (snapshotSourceId: string | null, isNonGener
 
 /** A webv2 item without named prompts and seed ran something else; its other values are never read by type and order. */
 export const readQueueItemRecallInput = (
-  item: QueueItemReadModel
+  item: Pick<QueueItemReadModel, 'fieldValues' | 'origin' | 'workflowName'>
 ): { isNonGenerateRun: boolean; meta: QueueGenerationMeta } => {
   const ranWorkflow = typeof item.workflowName === 'string';
 
@@ -91,6 +91,10 @@ const EMPTY_CAPABILITIES: ImageRecallCapabilities = {
   seed: false,
   workflow: false,
 };
+
+/** Reasons that hold whatever the user does: the kind never applies to the run, so a menu leaves it out. */
+export const isQueueRecallReasonInherent = (reason: string | undefined): boolean =>
+  reason === 'widgets.queue.recallNotForVideo' || reason === 'widgets.queue.recallUnavailableForItem';
 
 const getUnrecordedReason = (kind: ImageRecallKind, source: QueueRecallSource, hasSnapshot: boolean): string =>
   source === 'video' && (kind === 'dimensions' || kind === 'clipSkip')

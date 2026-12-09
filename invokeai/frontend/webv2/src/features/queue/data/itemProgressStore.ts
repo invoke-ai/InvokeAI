@@ -14,6 +14,8 @@ export interface ItemProgress {
   image?: QueueProgressImage | null;
   /** The accelerator running this session, e.g. `cuda:1` or `xpu:1`. Null on unindexed and single-device installs. */
   device?: string | null;
+  step?: number | null;
+  totalSteps?: number | null;
 }
 
 const progressByItemId = createKeyedTransientStore<number, ItemProgress>();

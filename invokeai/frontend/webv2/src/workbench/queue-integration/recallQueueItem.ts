@@ -1,4 +1,4 @@
-import type { QueueItemReadModel } from '@features/queue/contracts';
+import type { QueueBatchRecallTarget } from '@features/queue/react';
 import type { AccountScope } from '@platform/state/accountLifecycle';
 import type { QueryClient } from '@tanstack/react-query';
 import type { ImageRecallKind } from '@workbench/image-actions';
@@ -11,9 +11,9 @@ import { readQueueItemRecallInput } from './queueRecall';
 import { loadLocalRecallSnapshot } from './useLocalRecallSnapshot';
 
 /**
- * Recalls from an item no menu has open, such as the focused queue row on a key press: what the open menus read as they
- * mount (the snapshot, the model catalog) is read first. The caller captures the account and project at the press,
- * before loading this module, so a switch while anything loads drops the recall.
+ * Recalls a queue batch from outside React: what the open menus read as they mount (the snapshot, the model catalog) is
+ * read first. The caller captures the account and project at the press, before loading this module, so a switch while
+ * anything loads drops the recall.
  */
 export const recallQueueItem = async ({
   context,
@@ -24,7 +24,7 @@ export const recallQueueItem = async ({
   queryClient,
 }: {
   context: QueueItemRecallContext;
-  item: QueueItemReadModel;
+  item: QueueBatchRecallTarget;
   kind: ImageRecallKind;
   owner: AccountScope;
   projectId: string;

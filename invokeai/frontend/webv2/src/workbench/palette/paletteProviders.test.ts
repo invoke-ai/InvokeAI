@@ -1,6 +1,7 @@
 import type { GalleryBoard, GalleryImage } from '@features/gallery/contracts';
 import type { GenerationModelCatalogItem } from '@features/generation/contracts';
 import type { ModelConfig } from '@features/models';
+import type { QueueBatchSummary } from '@features/queue/contracts';
 import type { TFunction } from 'i18next';
 
 import { ApiError } from '@platform/transport/http';
@@ -36,6 +37,7 @@ import {
   createImagesProvider,
   createModelsProvider,
   createPromptHistoryProvider,
+  createQueueBatchesProvider,
   createSemanticImagesProvider,
 } from './paletteProviders';
 
@@ -272,5 +274,60 @@ describe('createPromptHistoryProvider', () => {
     expect(createProvider('project-1', history, vi.fn()).contextKey).toBe(first.contextKey);
     expect(createProvider('project-2', history).contextKey).not.toBe(first.contextKey);
     expect(createProvider('project-1', [...history]).contextKey).not.toBe(first.contextKey);
+  });
+});
+
+describe('createQueueBatchesProvider', () => {
+  const queueBatch = (batchId: string, fields: Partial<QueueBatchSummary>): QueueBatchSummary =>
+    ({
+      batchId,
+      counts: { canceled: 0, completed: 1, failed: 0, inProgress: 0, pending: 0, total: 1, waiting: 0 },
+      createdAt: '2026-07-30T00:00:00.000Z',
+      resultPreview: { refs: [{ kind: 'image', name: `${batchId}.png` }], total: 1 },
+      sampleFieldValues: null,
+      userDisplayName: null,
+      variations: null,
+      workflowName: null,
+      ...fields,
+    }) as QueueBatchSummary;
+
+  it("finds batches by title or prompt across the lane's sections and reveals the chosen one", async () => {
+    const openQueueWidget = vi.fn();
+    const revealBatch = vi.fn();
+    const provider = createQueueBatchesProvider({
+      contextKey: 'me:all-projects',
+      loadBatches: () =>
+        Promise.resolve([
+          {
+            batch: queueBatch('castle', {
+              sampleFieldValues: [{ fieldName: 'value', nodePath: 'positive_prompt', value: 'a castle at dawn' }],
+            }),
+            section: 'now' as const,
+          },
+          { batch: queueBatch('upscale', { workflowName: 'Upscale 4x' }), section: 'history' as const },
+          {
+            batch: queueBatch('harbor', {
+              sampleFieldValues: [{ fieldName: 'value', nodePath: 'positive_prompt', value: 'harbor in fog' }],
+            }),
+            section: 'next' as const,
+          },
+        ]),
+      openQueueWidget,
+      revealBatch,
+      t,
+    });
+
+    const castle = await provider.search({ text: 'castle' }, searchContext());
+    const upscale = await provider.search({ text: 'upscale' }, searchContext());
+
+    expect(castle.map((entry) => [entry.title, entry.subtitle])).toEqual([
+      ['a castle at dawn', 'commandPalette.queueStatuses.in_progress'],
+    ]);
+    expect(upscale.map((entry) => [entry.title, entry.subtitle])).toEqual([
+      ['Upscale 4x', 'commandPalette.queueStatuses.completed'],
+    ]);
+    castle[0]!.run();
+    expect(openQueueWidget).toHaveBeenCalledOnce();
+    expect(revealBatch).toHaveBeenCalledExactlyOnceWith('castle');
   });
 });

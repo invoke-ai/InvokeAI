@@ -35,8 +35,8 @@ describe('queue cancel requests', () => {
     expect(wasRequested()).toBe(true);
   });
 
-  it('leaves out the running item a cancel-all-but-current kept', () => {
-    noteQueueCancelRequested({ exceptItemId: 41, kind: 'scope', originPrefix: null });
+  it('leaves out the running items a cancel-all-but-current kept', () => {
+    noteQueueCancelRequested({ exceptItemIds: [41], kind: 'scope', originPrefix: null });
 
     expect(wasRequested()).toBe(false);
     expect(wasRequested({ ...run, backendItemIds: [43] })).toBe(true);

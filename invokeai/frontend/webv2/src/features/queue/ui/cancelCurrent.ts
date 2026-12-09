@@ -1,88 +1,54 @@
-import type {
-  QueueItemReadModel,
-  QueueQueryScope,
-  QueueReadModel,
-  QueueStatusReadModel,
-} from '@features/queue/core/types';
-import type { QueryClient } from '@tanstack/react-query';
+import type { QueueBatchOwner, QueueBatchPage, QueueBatchSummary, QueueLaneScope } from '@features/queue/core/lane';
+import type { QueueStatusReadModel } from '@features/queue/core/types';
+import type { InfiniteData, QueryClient, QueryKey } from '@tanstack/react-query';
 
-import { CANCEL_ITEM_TIMEOUT_MS } from '@features/queue/data/httpRealtimeQueueBackend';
-import {
-  applyQueueItemStatusGuess,
-  applyQueueItemStatusToReadModels,
-  compareQueuedItems,
-  invalidateQueueQueries,
-  queueKeys,
-} from '@features/queue/data/queries';
-import { getQueueReadModelOptions, queueCommands } from '@features/queue/publicApi';
+import { getQueueOpenCounts } from '@features/queue/core/queueActivity';
+import { readQueueBatchItems, readQueueBatches } from '@features/queue/data/batchApi';
+import { QUEUE_BATCH_PAGE_SIZE, queueBatchKeys, readCurrentQueryData } from '@features/queue/data/batchQueries';
+import { CANCEL_ITEM_TIMEOUT_MS, queueBackend } from '@features/queue/data/httpRealtimeQueueBackend';
+import { queueKeys } from '@features/queue/data/queries';
+import { getQueueRefresher } from '@features/queue/data/queueRefresh';
+import { queueCommands } from '@features/queue/publicApi';
 import { noteQueueCancelRequested } from '@features/queue/runtime/cancelRequests';
 import { captureAccountScope, isAccountScopeCurrent, type AccountScope } from '@platform/state/accountLifecycle';
 import { sleep, withRequestDeadline } from '@platform/transport/http';
 
-import { readQueueReadModel, readWholeQueueStatus } from './queueDataStore';
-
-/** A scoped reading counts only its scope, so a scoped view needs the whole-queue status read. Null while unknown. */
-export const getInProgressAnywhere = (
-  scope: QueueQueryScope,
-  model: Pick<QueueReadModel, 'status'> | null | undefined,
-  wholeQueueStatus: QueueStatusReadModel | null | undefined
-): number | null =>
-  scope.originPrefix ? (wholeQueueStatus?.queue.inProgress ?? null) : (model?.status.queue.inProgress ?? null);
-
 /**
- * The manageable in-progress item, else the next waiting item only in the gap between items (processor running,
- * nothing in progress anywhere). `skippedItemId` leaves out an item a cancel just found already finished.
+ * What a cancel-current press stops, from the scope's status alone: its running item, else in the gap between items
+ * (processor started, no worker busy) the viewer's next one waiting. Every item in the scope is the viewer's to manage.
  */
-export const getCancelCurrentTarget = (
-  model: Pick<QueueReadModel, 'current' | 'items' | 'next' | 'status'> | null | undefined,
-  {
-    canManageItem,
-    inProgressAnywhere,
-    skippedItemId,
-  }: {
-    canManageItem: (item: QueueItemReadModel) => boolean;
-    inProgressAnywhere: number | null;
-    skippedItemId?: number;
-  }
-): QueueItemReadModel | null => {
-  if (!model) {
+export const getCancelCurrentKind = (
+  status: QueueStatusReadModel | null | undefined,
+  owner: QueueBatchOwner
+): 'in_progress' | 'pending' | null => {
+  if (!status) {
     return null;
   }
 
-  const inRunOrder = [...model.items].sort(compareQueuedItems);
-  const isTarget = (item: QueueItemReadModel | null, status: 'in_progress' | 'pending'): item is QueueItemReadModel =>
-    item?.status === status && item.id !== skippedItemId && canManageItem(item);
-  const running = [model.current, ...inRunOrder].find((item) => isTarget(item, 'in_progress'));
+  const { queued, running } = getQueueOpenCounts(status.queue, owner);
 
-  if (running) {
-    return running;
+  if (running > 0) {
+    return 'in_progress';
   }
 
-  const isBetweenItems =
-    model.status.processor.isStarted &&
-    model.current === null &&
-    model.status.queue.inProgress === 0 &&
-    inProgressAnywhere === 0;
-
-  if (!isBetweenItems) {
-    return null;
-  }
-
-  const windowHoldsEveryPending =
-    inRunOrder.filter((item) => item.status === 'pending').length === model.status.queue.pending;
-
-  return (
-    (isTarget(model.next, 'pending') ? model.next : null) ??
-    (windowHoldsEveryPending ? (inRunOrder.find((item) => isTarget(item, 'pending')) ?? null) : null)
-  );
+  // `isProcessing` reads every worker, so someone else's running item is no gap. Across users the server serves owners
+  // in turn, which no Up next read shows, so the Everyone scope has no next item to name.
+  return owner === 'me' && status.processor.isStarted && !status.processor.isProcessing && queued > 0
+    ? 'pending'
+    : null;
 };
+
+export interface CancelCurrentTarget {
+  batch: QueueBatchSummary;
+  itemId: number;
+}
 
 export type CancelCurrentOutcome =
   | { kind: 'busy' }
-  | { item: QueueItemReadModel; kind: 'canceled' }
+  | { kind: 'canceled'; target: CancelCurrentTarget }
   | { error: unknown; kind: 'failed' }
   /** The item it read as current had already finished, and what is current now could not be read: nothing stopped. */
-  | { item: QueueItemReadModel; kind: 'finished' }
+  | { kind: 'finished'; target: CancelCurrentTarget }
   | { kind: 'nothing' }
   /** The account changed meanwhile; nothing is reported for the one that asked. */
   | { kind: 'superseded' };
@@ -94,45 +60,151 @@ const CANCEL_CURRENT_SETTLE_LIMIT_MS = 2_000;
 /** One at a time, so a held key, a double click or a double tap stops one item. */
 let inFlightOwner: AccountScope | null = null;
 
-/** A failed request takes the guess back only while the same account is signed in and no event confirmed the cancel. */
-const cancelItem = async (client: QueryClient, owner: AccountScope, item: QueueItemReadModel): Promise<boolean> => {
-  const dropNote = noteQueueCancelRequested({ itemId: item.id, kind: 'item' });
-  const guess = applyQueueItemStatusGuess(client, {
-    item: { ...item, status: 'canceled', statusSequence: null },
-    queueCounts: null,
-  });
+const readFreshNow = async (scope: QueueLaneScope, signal?: AbortSignal): Promise<QueueBatchSummary[]> =>
+  (await readQueueBatches({ cursor: null, limit: QUEUE_BATCH_PAGE_SIZE, scope, section: 'now' }, signal)).items;
+
+/** The cached read only while the lane or peek keeps it current: one kept after it closed may predate any event. */
+const readCurrent = <T>(client: QueryClient, queryKey: QueryKey): T | undefined =>
+  readCurrentQueryData<T>(client, queryKey, getQueueRefresher(client).isRefreshDue);
+
+/** The scope's running items, for a bulk cancel that keeps them. */
+export const readRunningItemIds = async (client: QueryClient, scope: QueueLaneScope): Promise<number[]> =>
+  (
+    readCurrent<InfiniteData<QueueBatchPage>>(client, queueBatchKeys.section('now', scope))?.pages.flatMap(
+      (page) => page.items
+    ) ?? (await readFreshNow(scope))
+  ).flatMap((batch) => batch.running.map(({ itemId }) => itemId));
+
+const findRunning = (
+  batches: readonly QueueBatchSummary[],
+  skippedItemId: number | null
+): CancelCurrentTarget | null => {
+  for (const batch of batches) {
+    const running = batch.running.find(({ itemId }) => itemId !== skippedItemId);
+
+    if (running) {
+      return { batch, itemId: running.itemId };
+    }
+  }
+
+  return null;
+};
+
+/** `fresh` skips cached reads, after a cached one named an item that had already finished. */
+const findTarget = async (
+  client: QueryClient,
+  scope: QueueLaneScope,
+  { fresh, skippedItemId }: { fresh: boolean; skippedItemId: number | null },
+  signal: AbortSignal
+): Promise<CancelCurrentTarget | null> => {
+  const cachedNow = fresh
+    ? undefined
+    : readCurrent<InfiniteData<QueueBatchPage>>(client, queueBatchKeys.section('now', scope));
+  const running = findRunning(
+    cachedNow?.pages.flatMap((page) => page.items) ?? (await readFreshNow(scope, signal)),
+    skippedItemId
+  );
+
+  if (running) {
+    return running;
+  }
+
+  const status =
+    (fresh ? undefined : readCurrent<QueueStatusReadModel>(client, queueKeys.status(scope))) ??
+    (await queueBackend.readStatus(scope, signal));
+  const kind = getCancelCurrentKind(status, scope.owner);
+
+  if (kind === 'in_progress' && cachedNow) {
+    // The cached Now and the status disagree: read Now once before concluding nothing runs.
+    return findRunning(await readFreshNow(scope, signal), skippedItemId);
+  }
+
+  if (kind !== 'pending') {
+    return null;
+  }
+
+  const [batch] = (await readQueueBatches({ cursor: null, limit: 1, scope, section: 'next' }, signal)).items;
+
+  if (!batch) {
+    return null;
+  }
+
+  const { items } = await readQueueBatchItems(batch.batchId, { cursor: null, group: 'open', limit: 2 }, signal);
+  const waiting = items.find((item) => item.status === 'pending' && item.id !== skippedItemId);
+
+  return waiting ? { batch, itemId: waiting.id } : null;
+};
+
+/** False when the item had already finished. The note is dropped unless the server canceled it. */
+const cancelItem = async (itemId: number): Promise<boolean> => {
+  const dropNote = noteQueueCancelRequested({ itemId, kind: 'item' });
 
   try {
-    const answer = await queueCommands.cancelItem(item.id);
+    const answer = await queueCommands.cancelItem(itemId);
 
-    guess.settle();
-    // The server's answer, a canceled item or one that had already finished, supersedes the guess.
-    applyQueueItemStatusToReadModels(client, { item: answer, queueCounts: null });
     if (answer.status !== 'canceled') {
       dropNote();
     }
 
     return answer.status === 'canceled';
   } catch (error) {
-    if (!isAccountScopeCurrent(owner)) {
-      guess.settle();
-    } else if (guess.revert()) {
-      return true;
-    }
     dropNote();
     throw error;
   }
 };
 
+const cancelCurrent = async (
+  client: QueryClient,
+  owner: AccountScope,
+  scope: QueueLaneScope
+): Promise<CancelCurrentOutcome> => {
+  try {
+    const target = await withRequestDeadline(
+      (signal) => findTarget(client, scope, { fresh: false, skippedItemId: null }, signal),
+      CANCEL_ITEM_TIMEOUT_MS
+    );
+
+    if (!isAccountScopeCurrent(owner)) {
+      return { kind: 'superseded' };
+    }
+    if (!target) {
+      return { kind: 'nothing' };
+    }
+    if (await cancelItem(target.itemId)) {
+      return { kind: 'canceled', target };
+    }
+    if (!isAccountScopeCurrent(owner)) {
+      return { kind: 'superseded' };
+    }
+
+    // Bounded so a stalled read cannot hold the command busy; a failed read reports the finished item instead.
+    const retarget = await withRequestDeadline(
+      (signal) => findTarget(client, scope, { fresh: true, skippedItemId: target.itemId }, signal),
+      CANCEL_ITEM_TIMEOUT_MS
+    ).catch(() => undefined);
+
+    if (!isAccountScopeCurrent(owner)) {
+      return { kind: 'superseded' };
+    }
+    if (retarget === undefined) {
+      return { kind: 'finished', target };
+    }
+
+    return retarget && (await cancelItem(retarget.itemId))
+      ? { kind: 'canceled', target: retarget }
+      : { kind: 'nothing' };
+  } catch (error) {
+    return isAccountScopeCurrent(owner) ? { error, kind: 'failed' } : { kind: 'superseded' };
+  }
+};
+
 /** Shared by every surface; picks its target when it runs. Calls while busy or settling return `busy` at once. */
 export const cancelCurrentQueueItem = async ({
-  canManageItem,
   client,
   scope,
 }: {
-  canManageItem: (item: QueueItemReadModel) => boolean;
   client: QueryClient;
-  scope: QueueQueryScope;
+  scope: QueueLaneScope;
 }): Promise<CancelCurrentOutcome> => {
   if (inFlightOwner && isAccountScopeCurrent(inFlightOwner)) {
     return { kind: 'busy' };
@@ -143,10 +215,10 @@ export const cancelCurrentQueueItem = async ({
   let outcome: CancelCurrentOutcome = { kind: 'nothing' };
 
   try {
-    outcome = await cancelCurrent(client, owner, scope, canManageItem);
+    outcome = await cancelCurrent(client, owner, scope);
     return outcome;
   } finally {
-    const reconcile = isAccountScopeCurrent(owner) ? invalidateQueueQueries(client) : Promise.resolve();
+    const reconcile = isAccountScopeCurrent(owner) ? getQueueRefresher(client).refreshAll() : Promise.resolve();
     const release = () => {
       if (inFlightOwner === owner) {
         inFlightOwner = null;
@@ -161,65 +233,5 @@ export const cancelCurrentQueueItem = async ({
     } else {
       release();
     }
-  }
-};
-
-const cancelCurrent = async (
-  client: QueryClient,
-  owner: AccountScope,
-  scope: QueueQueryScope,
-  canManageItem: (item: QueueItemReadModel) => boolean
-): Promise<CancelCurrentOutcome> => {
-  try {
-    const model = client.getQueryData<QueueReadModel>(getQueueReadModelOptions(scope).queryKey);
-    const target = getCancelCurrentTarget(model, {
-      canManageItem,
-      inProgressAnywhere: getInProgressAnywhere(
-        scope,
-        model,
-        client.getQueryData<QueueStatusReadModel>(queueKeys.status({}))
-      ),
-    });
-
-    if (!target) {
-      return { kind: 'nothing' };
-    }
-    if (await cancelItem(client, owner, target)) {
-      return { item: target, kind: 'canceled' };
-    }
-    if (!isAccountScopeCurrent(owner)) {
-      return { kind: 'superseded' };
-    }
-
-    // Read afresh, bounded so a stalled read cannot hold the command busy; a failed read means it already finished.
-    const reading = await withRequestDeadline(
-      (signal) =>
-        Promise.all([
-          readQueueReadModel(client, scope, signal),
-          scope.originPrefix ? readWholeQueueStatus(client, signal) : Promise.resolve(null),
-        ]),
-      CANCEL_ITEM_TIMEOUT_MS
-    ).catch(() => null);
-
-    if (!isAccountScopeCurrent(owner)) {
-      return { kind: 'superseded' };
-    }
-    if (!reading) {
-      return { item: target, kind: 'finished' };
-    }
-
-    const [fresh, wholeQueueStatus] = reading;
-
-    const retarget = getCancelCurrentTarget(fresh, {
-      canManageItem,
-      inProgressAnywhere: getInProgressAnywhere(scope, fresh, wholeQueueStatus),
-      skippedItemId: target.id,
-    });
-
-    return retarget && (await cancelItem(client, owner, retarget))
-      ? { item: retarget, kind: 'canceled' }
-      : { kind: 'nothing' };
-  } catch (error) {
-    return isAccountScopeCurrent(owner) ? { error, kind: 'failed' } : { kind: 'superseded' };
   }
 };

@@ -17,19 +17,14 @@ export const createQueueItemDTO = (
 
 /**
  * A `fetch` stand-in for the backend's queue read routes. It answers `item_ids` like the server (every id, newest
- * first, or the first `limit` of them) and records each request as `METHOD route?query` so tests can assert exactly
- * what crossed the transport. `predatesItemIdsLimit` answers like a server without `limit`, with every id.
+ * first) and records each request as `METHOD route?query` so tests can assert exactly what crossed the transport.
  * `predatesActiveIdsEndpoint` simulates a backend without the active-id route (404 or HTML app shell).
  */
 export const createQueueServer = (
   items: readonly QueueServerItemDTO[],
-  {
-    predatesItemIdsLimit = false,
-    predatesActiveIdsEndpoint = false,
-  }: { predatesItemIdsLimit?: boolean; predatesActiveIdsEndpoint?: boolean | 'html' } = {}
+  { predatesActiveIdsEndpoint = false }: { predatesActiveIdsEndpoint?: boolean | 'html' } = {}
 ) => {
   const requests: string[] = [];
-  const hydratedIds: number[][] = [];
   const respond = (body: unknown, status = 200) =>
     Promise.resolve(new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' }, status }));
 
@@ -118,20 +113,15 @@ export const createQueueServer = (
               : left.created_at.localeCompare(right.created_at)) || left.item_id - right.item_id
         )
         .map((item) => item.item_id);
-      const limit = predatesItemIdsLimit ? null : url.searchParams.get('limit');
-      const returned = limit === null ? ids : ids.slice(0, Number(limit));
-
-      return respond({ item_ids: returned, total_count: returned.length });
+      return respond({ item_ids: ids, total_count: ids.length });
     }
     if (route === 'items_by_ids') {
       const { item_ids: requested } = JSON.parse(String(init?.body)) as { item_ids: number[] };
-      hydratedIds.push(requested);
-
       return respond(requested.flatMap((itemId) => items.find((item) => item.item_id === itemId) ?? []));
     }
 
     return respond({ detail: `Unhandled queue route ${route}` }, 404);
   };
 
-  return { fetch, hydratedIds, requests };
+  return { fetch, requests };
 };

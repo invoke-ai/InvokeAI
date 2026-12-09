@@ -6,8 +6,8 @@ import { useActiveProjectId } from '@workbench/WorkbenchContext';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { settingsCatalog } from './catalog';
 import { SettingsEntryView } from './SettingsEntryView';
+import { useAvailableSettings } from './useAvailableSettings';
 
 const QUICK_GROUP_STYLES = { '& > h3:first-of-type': { paddingTop: '0' } };
 
@@ -15,7 +15,7 @@ const WidgetQuickSettings = ({ manifest, instance }: WidgetViewProps) => {
   const { t } = useTranslation();
   const projectId = useActiveProjectId();
   const target = useMemo(() => ({ projectId, instanceId: instance.id }), [projectId, instance.id]);
-  const section = settingsCatalog.find((candidate) => candidate.id === manifest.settings?.id);
+  const section = useAvailableSettings().find((candidate) => candidate.id === manifest.settings?.id);
   if (!section) {
     return null;
   }

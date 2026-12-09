@@ -1,15 +1,15 @@
-import type { components } from '@api/schema';
 import type { TFunction } from 'i18next';
 
+import { queueKeys } from '@features/queue/data/queries';
 import { formatBytes } from '@platform/i18n/languages';
+import { queryClient } from '@platform/query/client';
 import {
   assertAccountScopeCurrent,
   captureAccountScope,
   isAccountScopeCurrent,
-  registerAccountOwnedResource,
 } from '@platform/state/accountLifecycle';
-import { createExternalStore } from '@platform/state/externalStore';
-import { apiFetchJson, getApiErrorMessage } from '@platform/transport/http';
+import { apiFetchJson } from '@platform/transport/http';
+import { queryOptions } from '@tanstack/react-query';
 
 /** The backend sizes the model cache in binary gigabytes (GiB). */
 export const formatModelCacheBytes = (bytes: number | null | undefined): string => formatBytes(bytes, { binary: true });
@@ -18,161 +18,206 @@ export const formatModelCacheBytes = (bytes: number | null | undefined): string 
 export const formatModelCacheRange = (used: number, total: number): string => {
   const usedText = formatModelCacheBytes(used);
   const totalText = formatModelCacheBytes(total);
-  const unitStart = usedText.lastIndexOf('\u00a0');
+  const unitStart = usedText.lastIndexOf(' ');
 
   return unitStart >= 0 && totalText.endsWith(usedText.slice(unitStart))
     ? `${usedText.slice(0, unitStart)}/${totalText}`
     : `${usedText}/${totalText}`;
 };
 
-/** Cache statistics have no socket stream; they refresh while watched (on watch and model load) and after a clear. */
-
-export interface ModelCacheStats {
-  hits: number;
-  misses: number;
-  /** Peak bytes resident in the cache. */
-  high_watermark: number;
-  /** Current bytes resident in the cache. */
-  cache_used?: number;
-  /** Number of models currently held in the cache. */
-  in_cache: number;
-  cleared: number;
-  /** Configured cache budget, in bytes. */
-  cache_size: number;
-  loaded_model_sizes?: Record<string, number>;
+interface ModelCacheTotalsDTO {
+  model_count: number;
+  ram_limit_bytes: number;
+  ram_used_bytes: number;
+  stale: boolean;
 }
 
-export type ModelCacheClearResult = components['schemas']['EmptyModelCacheResponse'];
+interface ModelCacheDeviceDTO {
+  device: string;
+  held_cache_key: string | null;
+  held_name: string | null;
+  name: string;
+  vram_limit_bytes: number | null;
+  vram_used_bytes: number;
+}
 
-const EMPTY_MODEL_CACHE_CLEAR_RESULT: ModelCacheClearResult = {
-  bytes_freed: 0,
-  models_cleared: 0,
-  vram_release_refused: false,
-};
+interface ModelCacheEntryDTO {
+  cache_device: string;
+  cache_key: string;
+  device: string | null;
+  idle_since: string | null;
+  model_key: string | null;
+  name: string;
+  size_bytes: number;
+  state: 'idle' | 'in_use';
+  submodel: string | null;
+  vram_bytes: number;
+}
 
-export const normalizeModelCacheClearResult = (result: ModelCacheClearResult | null): ModelCacheClearResult =>
-  result ?? EMPTY_MODEL_CACHE_CLEAR_RESULT;
+interface ModelCacheStateDTO extends ModelCacheTotalsDTO {
+  devices: ModelCacheDeviceDTO[];
+  idle_bytes: number;
+  idle_count: number;
+  models: ModelCacheEntryDTO[];
+}
 
-export const getModelCacheUsage = (stats: ModelCacheStats | null): { used: number; total: number } => ({
-  total: stats?.cache_size ?? 0,
-  used: stats?.cache_used ?? stats?.high_watermark ?? 0,
+interface UnloadModelsResultDTO {
+  bytes_freed: number;
+  models_unloaded: number;
+  skipped_in_use: string[];
+  vram_release_refused: boolean;
+}
+
+export interface ModelCacheTotals {
+  modelCount: number;
+  ramLimitBytes: number;
+  ramUsedBytes: number;
+  /** A device cache was busy, so the model list is its last snapshot; RAM figures stay live. */
+  stale: boolean;
+}
+
+export interface ModelCacheDevice {
+  device: string;
+  heldName: string | null;
+  name: string;
+  /** Null on devices that report no limit (MPS, integrated GPUs). */
+  vramLimitBytes: number | null;
+  vramUsedBytes: number;
+}
+
+export interface ModelCacheEntry {
+  cacheDevice: string;
+  cacheKey: string;
+  /** The GPU holding some of the weights; null when all of them sit in RAM. */
+  device: string | null;
+  idleSince: string | null;
+  inUse: boolean;
+  name: string;
+  sizeBytes: number;
+  submodel: string | null;
+  vramBytes: number;
+}
+
+export interface ModelCacheState extends ModelCacheTotals {
+  devices: ModelCacheDevice[];
+  idleCount: number;
+  models: ModelCacheEntry[];
+}
+
+export interface UnloadModelsResult {
+  bytesFreed: number;
+  modelsUnloaded: number;
+  skippedInUse: number;
+  vramReleaseRefused: boolean;
+}
+
+const mapTotals = (dto: ModelCacheTotalsDTO): ModelCacheTotals => ({
+  modelCount: dto.model_count,
+  ramLimitBytes: dto.ram_limit_bytes,
+  ramUsedBytes: dto.ram_used_bytes,
+  stale: dto.stale,
 });
 
-export const getModelCacheClearToast = (
-  { bytes_freed, models_cleared, vram_release_refused }: ModelCacheClearResult,
-  t: TFunction
-): { title: string; description: string; status: 'error' | 'info' | 'success' } => {
-  if (vram_release_refused) {
-    return {
-      description: t('widgets.queue.modelCache.vramNotReleasedDescription', { count: models_cleared }),
-      status: 'error',
-      title: t('widgets.queue.modelCache.vramNotReleased'),
-    };
-  }
+const mapState = (dto: ModelCacheStateDTO): ModelCacheState => ({
+  ...mapTotals(dto),
+  devices: dto.devices.map((device) => ({
+    device: device.device,
+    heldName: device.held_name,
+    name: device.name,
+    vramLimitBytes: device.vram_limit_bytes,
+    vramUsedBytes: device.vram_used_bytes,
+  })),
+  idleCount: dto.idle_count,
+  models: dto.models.map((model) => ({
+    cacheDevice: model.cache_device,
+    cacheKey: model.cache_key,
+    device: model.device,
+    idleSince: model.idle_since,
+    inUse: model.state === 'in_use',
+    name: model.name,
+    sizeBytes: model.size_bytes,
+    submodel: model.submodel,
+    vramBytes: model.vram_bytes,
+  })),
+});
 
-  if (models_cleared === 0) {
-    return {
-      description: t('widgets.queue.modelCache.noModelsClearedDescription'),
-      status: 'info',
-      title: t('widgets.queue.modelCache.noModelsCleared'),
-    };
+const MODEL_CACHE_URL = '/api/v2/models/model_cache';
+
+// Under the queue's key, so every queue refresh (an item starting or finishing) also rereads which models are in use.
+const modelCacheKeys = {
+  all: [...queueKeys.all, 'model-cache'] as const,
+  state: [...queueKeys.all, 'model-cache', 'state'] as const,
+  totals: [...queueKeys.all, 'model-cache', 'totals'] as const,
+};
+
+const readModelCache = <DTO, T>(path: string, map: (dto: DTO) => T) => {
+  const owner = captureAccountScope();
+
+  return async ({ signal }: { signal: AbortSignal }): Promise<T> => {
+    const dto = await apiFetchJson<DTO>(path, { signal: AbortSignal.any([signal, owner.signal]) });
+
+    assertAccountScopeCurrent(owner);
+
+    return map(dto);
+  };
+};
+
+/** Administrators only: members get a 403 and read the totals instead. */
+export const modelCacheStateOptions = () =>
+  queryOptions({ queryFn: readModelCache(MODEL_CACHE_URL, mapState), queryKey: modelCacheKeys.state });
+
+export const modelCacheTotalsOptions = () =>
+  queryOptions({ queryFn: readModelCache(`${MODEL_CACHE_URL}/totals`, mapTotals), queryKey: modelCacheKeys.totals });
+
+/** The realtime runtime's model-load hook; only a mounted (open) popover's reads refetch. */
+export const refreshWatchedModelCacheStats = (): Promise<void> =>
+  queryClient.invalidateQueries({ queryKey: modelCacheKeys.all });
+
+/** Unloads the named idle models, or every idle one for null; resolves null when the account changed meanwhile. */
+export const unloadIdleModels = async (cacheKeys: readonly string[] | null): Promise<UnloadModelsResult | null> => {
+  const owner = captureAccountScope();
+  let result: UnloadModelsResultDTO;
+
+  try {
+    result = await apiFetchJson<UnloadModelsResultDTO>(`${MODEL_CACHE_URL}/unload`, {
+      body: JSON.stringify({ cache_keys: cacheKeys }),
+      method: 'POST',
+      signal: owner.signal,
+    });
+  } catch (error) {
+    if (!isAccountScopeCurrent(owner)) {
+      return null;
+    }
+    throw error;
   }
+  if (!isAccountScopeCurrent(owner)) {
+    return null;
+  }
+  await refreshWatchedModelCacheStats();
 
   return {
-    description: t('widgets.queue.modelCache.clearedDescription', {
-      bytes: formatModelCacheBytes(bytes_freed),
-      count: models_cleared,
-    }),
-    status: 'success',
-    title: t('widgets.queue.modelCache.cleared'),
+    bytesFreed: result.bytes_freed,
+    modelsUnloaded: result.models_unloaded,
+    skippedInUse: result.skipped_in_use.length,
+    vramReleaseRefused: result.vram_release_refused,
   };
 };
 
-export interface ModelCacheSnapshot {
-  stats: ModelCacheStats | null;
-  loadState: 'idle' | 'loading' | 'loaded' | 'error';
-  error: string | null;
+export interface CacheNotice {
+  lines: string[];
+  tone: 'error' | 'info' | 'warning';
 }
 
-const EMPTY_MODEL_CACHE_SNAPSHOT: ModelCacheSnapshot = { error: null, loadState: 'idle', stats: null };
-const store = createExternalStore<ModelCacheSnapshot>(EMPTY_MODEL_CACHE_SNAPSHOT);
-
-let inflight: Promise<void> | null = null;
-
-registerAccountOwnedResource({
-  clear: () => {
-    inflight = null;
-    store.setSnapshot(EMPTY_MODEL_CACHE_SNAPSHOT);
-  },
-  name: 'model-cache-stats',
+export const describeUnloadResult = (
+  { bytesFreed, modelsUnloaded, skippedInUse, vramReleaseRefused }: UnloadModelsResult,
+  t: TFunction
+): CacheNotice => ({
+  lines: [
+    modelsUnloaded > 0
+      ? t('widgets.queue.caches.unloaded', { bytes: formatModelCacheBytes(bytesFreed), count: modelsUnloaded })
+      : t('widgets.queue.caches.nothingUnloaded'),
+    ...(skippedInUse > 0 ? [t('widgets.queue.caches.skippedInUse', { count: skippedInUse })] : []),
+    ...(vramReleaseRefused ? [t('widgets.queue.caches.vramKept')] : []),
+  ],
+  tone: vramReleaseRefused ? 'warning' : 'info',
 });
-
-export const refreshModelCacheStats = (): Promise<void> => {
-  if (inflight) {
-    return inflight;
-  }
-
-  const owner = captureAccountScope();
-
-  if (store.getSnapshot().loadState === 'idle') {
-    store.patchSnapshot({ loadState: 'loading' });
-  }
-
-  const refresh = apiFetchJson<ModelCacheStats | null>('/api/v2/models/stats', { signal: owner.signal })
-    .then((stats) => {
-      if (!isAccountScopeCurrent(owner)) {
-        return;
-      }
-
-      store.patchSnapshot({ error: null, loadState: 'loaded', stats });
-    })
-    .catch((error: unknown) => {
-      if (!isAccountScopeCurrent(owner)) {
-        return;
-      }
-
-      store.patchSnapshot({ error: getApiErrorMessage(error, 'Failed to load model cache stats'), loadState: 'error' });
-    })
-    .finally(() => {
-      if (inflight === refresh) {
-        inflight = null;
-      }
-    });
-
-  inflight = refresh;
-  return inflight;
-};
-
-let watchers = 0;
-
-/** Marks the stats as on screen and reads them; returns the release. */
-export const watchModelCacheStats = (): (() => void) => {
-  watchers += 1;
-  void refreshModelCacheStats();
-
-  return () => {
-    watchers -= 1;
-  };
-};
-
-/** The realtime runtime's model-load hook: a reading nobody shows is not worth a request. */
-export const refreshWatchedModelCacheStats = (): Promise<void> =>
-  watchers > 0 ? refreshModelCacheStats() : Promise.resolve();
-
-export const clearModelCache = async (): Promise<ModelCacheClearResult> => {
-  const owner = captureAccountScope();
-  const result = await apiFetchJson<ModelCacheClearResult | null>('/api/v2/models/empty_model_cache', {
-    method: 'POST',
-    signal: owner.signal,
-  });
-
-  assertAccountScopeCurrent(owner);
-  await refreshModelCacheStats();
-  assertAccountScopeCurrent(owner);
-
-  return normalizeModelCacheClearResult(result);
-};
-
-export const getModelCacheSnapshot = (): ModelCacheSnapshot => store.getSnapshot();
-
-export const useModelCacheStats = (): ModelCacheSnapshot => store.useSnapshot();

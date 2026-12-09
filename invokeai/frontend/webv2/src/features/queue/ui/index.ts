@@ -1,4 +1,2 @@
-export { QueueHeaderActions } from './QueueHeaderActions';
-export { QueueHeaderLabel } from './QueueHeaderLabel';
-export { QueueHeaderMenu } from './QueueHeaderMenu';
+export { QueueLaneHeaderActions, QueueLaneHeaderLabel, QueueLaneHeaderMenu } from './lane/LaneHeader';
 export { QueueWidgetView } from './QueueWidgetView';

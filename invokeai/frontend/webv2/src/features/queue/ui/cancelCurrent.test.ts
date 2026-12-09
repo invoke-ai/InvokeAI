@@ -1,118 +1,87 @@
-import type { QueueItemReadModel, QueueReadModel, QueueStatusReadModel } from '@features/queue/core/types';
+import type { QueueBatchPage, QueueBatchSummary, QueueLaneScope } from '@features/queue/core/lane';
+import type { QueueBackendPort, QueueItemReadModel, QueueStatusReadModel } from '@features/queue/core/types';
 
-import { applyQueueItemStatusToReadModels } from '@features/queue/data/queries';
-import { accountLifecycle, captureAccountScope, registerAccountOwnedResource } from '@platform/state/accountLifecycle';
-import { QueryClient } from '@tanstack/react-query';
+import { accountLifecycle } from '@platform/state/accountLifecycle';
+import { InfiniteQueryObserver, QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const server = vi.hoisted(() => ({
   cancelItem: vi.fn<(id: number) => Promise<unknown>>(),
-  /** What a fresh read of the queue finds; a function gives each read its own answer. */
-  model: null as unknown,
-  reads: 0,
+  /** Running item ids per Now batch, as a fresh read of the section finds them. */
+  now: [] as number[][],
+  nowReads: 0,
+  status: null as QueueStatusReadModel | null,
 }));
 
 vi.mock('@features/queue/publicApi', () => ({
   getQueueItemDetailOptions: (itemId: number) => ({ queryFn: () => null, queryKey: ['queue', 'item-detail', itemId] }),
-  getQueueReadModelOptions: () => ({
-    queryFn: () => {
-      server.reads += 1;
-      return typeof server.model === 'function' ? (server.model as () => unknown)() : server.model;
-    },
-    queryKey: ['queue', 'read-model', 'all'],
-    staleTime: Number.POSITIVE_INFINITY,
-  }),
   queueCommands: { cancelItem: (id: number) => server.cancelItem(id) },
 }));
+vi.mock('@features/queue/data/httpRealtimeQueueBackend', async (importOriginal) => {
+  const original = await importOriginal<{ queueBackend: QueueBackendPort }>();
 
-const { CANCEL_CURRENT_SETTLE_MS, cancelCurrentQueueItem, getCancelCurrentTarget, getInProgressAnywhere } =
-  await import('./cancelCurrent');
-
-const item = (
-  id: number,
-  status: QueueItemReadModel['status'],
-  overrides: Partial<QueueItemReadModel> = {}
-): QueueItemReadModel => ({
-  batchId: 'batch-1',
-  createdAt: '2026-11-14T00:00:00.000Z',
-  id,
-  resultImageNames: [],
-  sessionId: `session-${id}`,
-  status,
-  statusSequence: 1,
-  updatedAt: '2026-11-14T00:00:00.000Z',
-  userId: 'me',
-  ...overrides,
+  return { ...original, queueBackend: { ...original.queueBackend, readStatus: () => Promise.resolve(server.status) } };
 });
+vi.mock('@features/queue/data/batchApi', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  readQueueBatches: ({ section }: { section: string }) => {
+    server.nowReads += section === 'now' ? 1 : 0;
+    return Promise.resolve(nowPage(section === 'now' ? server.now : []));
+  },
+}));
 
-/** A reading of the scope: its counts are the items', unless `pending` says more wait than the window shows. */
-const readModel = (
-  items: QueueItemReadModel[],
-  { isStarted = true, pending }: { isStarted?: boolean; pending?: number } = {}
-): QueueReadModel => {
-  const waiting = items.filter((candidate) => candidate.status === 'pending').sort((left, right) => left.id - right.id);
-  const running = items.filter((candidate) => candidate.status === 'in_progress');
-  return {
-    current: running[0] ?? null,
-    items,
-    next: waiting[0] ?? null,
-    scope: {},
-    status: {
-      processor: { isProcessing: running.length > 0, isStarted },
-      queue: {
-        canceled: 0,
-        completed: 0,
-        failed: 0,
-        inProgress: running.length,
-        pending: pending ?? waiting.length,
-        queueId: 'default',
-        total: items.length,
-        waiting: 0,
-      },
-    },
-  };
-};
+const { CANCEL_CURRENT_SETTLE_MS, cancelCurrentQueueItem, getCancelCurrentKind } = await import('./cancelCurrent');
+const { queueBatchSectionOptions } = await import('@features/queue/data/batchQueries');
 
-const mine = (candidate: QueueItemReadModel) => candidate.userId === 'me';
-const batch = () => readModel([item(9, 'pending'), item(8, 'pending'), item(7, 'in_progress')]);
-/** The server's answer to a cancel: the item canceled, or unchanged when it had already finished. */
-const answer = (id: number, status: QueueItemReadModel['status'] = 'canceled') =>
-  Promise.resolve(item(id, status, { statusSequence: 5 }));
+const batch = (batchId: string, running: number[]): QueueBatchSummary =>
+  ({ batchId, running: running.map((itemId) => ({ device: null, itemId, startedAt: null })) }) as QueueBatchSummary;
+const nowPage = (batches: number[][]): QueueBatchPage => ({
+  items: batches.map((running, index) => batch(`batch-${index}`, running)),
+  nextCursor: null,
+  totals: { all: batches.length, canceled: 0, failed: 0 },
+});
+const status = (
+  { inProgress, pending, userInProgress }: { inProgress: number; pending: number; userInProgress?: number },
+  processor: QueueStatusReadModel['processor']
+): QueueStatusReadModel => ({
+  processor,
+  queue: {
+    canceled: 0,
+    completed: 0,
+    failed: 0,
+    inProgress,
+    pending,
+    queueId: 'default',
+    total: inProgress + pending,
+    userInProgress,
+    userPending: pending,
+    waiting: 0,
+  },
+});
+const answer = (id: number, value: QueueItemReadModel['status']) => Promise.resolve({ id, status: value });
 
-const deferred = <T>() => {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((onResolve, onReject) => {
-    resolve = onResolve;
-    reject = onReject;
-  });
-  return { promise, reject, resolve };
-};
-
+const SCOPE: QueueLaneScope = { owner: 'me' };
 let client: QueryClient;
-// As the app does with its query client: a sign-out clears the cache before the next account arrives.
-registerAccountOwnedResource({ clear: () => client.clear(), name: 'cancel-current-test-query-client' });
-/** A cancel the server has not answered, which an account change aborts, as the production adapter's does. */
-const unansweredCancel = () => {
-  const signal = captureAccountScope().signal;
-  return new Promise<never>((_resolve, reject) => {
-    signal.addEventListener('abort', () => reject(new Error('Account is no longer active')), { once: true });
-  });
+const cancelCurrent = () => cancelCurrentQueueItem({ client, scope: SCOPE });
+const NOW_KEY = ['queue', 'batches', 'now', 'me', null, null];
+/** The lane shows Now: its read is observed and current. */
+const openLane = (batches: number[][]) => {
+  client.setQueryData(NOW_KEY, { pageParams: [null], pages: [nowPage(batches)] });
+  return new InfiniteQueryObserver(client, {
+    ...queueBatchSectionOptions('now', SCOPE),
+    staleTime: Infinity,
+  }).subscribe(() => undefined);
 };
-const cached = () => client.getQueryData<QueueReadModel>(['queue', 'read-model', 'all'])!;
-/** The whole queue's counts, from the status read the Launchpad shares. */
-const wholeQueue = () => client.getQueryData<QueueStatusReadModel>(['queue', 'status', 'all'])?.queue;
-const cancelCurrent = () => cancelCurrentQueueItem({ canManageItem: mine, client, scope: {} });
 
 beforeEach(() => {
   vi.useFakeTimers();
   accountLifecycle.activate('user-a');
   client = new QueryClient();
-  client.setQueryData(['queue', 'read-model', 'all'], batch());
   server.cancelItem.mockReset();
-  server.cancelItem.mockImplementation((id) => answer(id));
-  server.model = batch();
-  server.reads = 0;
+  server.cancelItem.mockImplementation((id) => answer(id, 'canceled'));
+  server.now = [[7]];
+  server.nowReads = 0;
+  server.status = null;
 });
 
 afterEach(async () => {
@@ -121,144 +90,74 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-describe('cancel-current target', () => {
-  /** In an unscoped view, whose own counts are the whole queue's. */
-  const targetId = (model: Parameters<typeof getCancelCurrentTarget>[0], skippedItemId?: number) =>
-    getCancelCurrentTarget(model, {
-      canManageItem: mine,
-      inProgressAnywhere: getInProgressAnywhere({}, model, null),
-      skippedItemId,
-    })?.id ?? null;
+describe('cancel-current kind', () => {
+  it('stops the scope’s running item, else only in a real gap between items the next one waiting', () => {
+    const working = { isProcessing: true, isStarted: true };
+    const between = { isProcessing: false, isStarted: true };
 
-  it('stops the running item, else between items the next one waiting', () => {
-    expect(targetId(batch())).toBe(7);
-    // The hand-off between items, or a canceled item's worker still finishing: nothing is in progress.
-    expect(targetId(readModel([item(9, 'pending'), item(8, 'pending'), item(7, 'canceled')]))).toBe(8);
-    expect(targetId(readModel([item(6, 'completed')]))).toBeNull();
-    expect(targetId(null)).toBeNull();
-    expect(targetId(batch(), 7)).toBeNull();
-  });
-
-  it("stops nothing waiting while someone else's item runs, but the viewer's own item running beside it", () => {
-    const theirs = item(20, 'in_progress', { userId: 'someone' });
-
-    expect(targetId(readModel([item(22, 'pending'), item(21, 'pending'), theirs]))).toBeNull();
-    // Another GPU runs one of the viewer's items.
-    expect(targetId(readModel([item(22, 'pending'), item(21, 'in_progress'), theirs]))).toBe(21);
+    expect(getCancelCurrentKind(status({ inProgress: 1, pending: 3 }, working), 'me')).toBe('in_progress');
+    expect(getCancelCurrentKind(status({ inProgress: 0, pending: 3 }, between), 'me')).toBe('pending');
+    expect(getCancelCurrentKind(status({ inProgress: 0, pending: 3 }, between), 'all')).toBeNull();
+    // Someone else's item runs: the worker is busy, so the viewer's next item is not "current".
+    expect(getCancelCurrentKind(status({ inProgress: 1, pending: 3, userInProgress: 0 }, working), 'me')).toBeNull();
+    expect(getCancelCurrentKind(status({ inProgress: 0, pending: 3 }, { ...between, isStarted: false }), 'me')).toBe(
+      null
+    );
+    expect(getCancelCurrentKind(null, 'me')).toBeNull();
   });
 });
 
 describe('cancelCurrentQueueItem', () => {
-  it('stops one item for a double click, a double tap or a held key, and the next on a later press', async () => {
-    const first = deferred<QueueItemReadModel>();
-    server.cancelItem.mockReturnValueOnce(first.promise);
+  it('stops one item for a double click or held key, read from Now when the lane is closed, and the next later', async () => {
+    let answerFirst!: (value: unknown) => void;
+    server.cancelItem.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerFirst = resolve;
+      })
+    );
 
     const pressed = cancelCurrent();
-    // A held key's repeats while the request is out.
     const repeats = await Promise.all([cancelCurrent(), cancelCurrent()]);
-    first.resolve(item(7, 'canceled', { statusSequence: 5 }));
-    expect(repeats).toEqual([{ kind: 'busy' }, { kind: 'busy' }]);
-    expect(await pressed).toMatchObject({ item: { id: 7 }, kind: 'canceled' });
+    answerFirst({ id: 7, status: 'canceled' });
 
-    // The second click of a double click, 150 ms after the first settled.
+    expect(repeats).toEqual([{ kind: 'busy' }, { kind: 'busy' }]);
+    expect(await pressed).toMatchObject({ kind: 'canceled', target: { itemId: 7 } });
+    expect(server.nowReads).toBe(1);
+
     await vi.advanceTimersByTimeAsync(150);
     await expect(cancelCurrent()).resolves.toEqual({ kind: 'busy' });
 
-    // The read that reconciles the queue lands (the app's queue views keep the read model observed); then a deliberate
-    // press after the settle window stops the next item.
-    client.setQueryData(
-      ['queue', 'read-model', 'all'],
-      readModel([item(9, 'pending'), item(8, 'pending'), item(7, 'canceled', { statusSequence: 5 })])
-    );
+    // The lane opened meanwhile: its current Now read names the next running item, which no fresh read would.
+    const closeLane = openLane([[8]]);
     await vi.advanceTimersByTimeAsync(CANCEL_CURRENT_SETTLE_MS);
-    await expect(cancelCurrent()).resolves.toMatchObject({ item: { id: 8 }, kind: 'canceled' });
+    await expect(cancelCurrent()).resolves.toMatchObject({ kind: 'canceled', target: { itemId: 8 } });
     expect(server.cancelItem.mock.calls).toEqual([[7], [8]]);
+    closeLane();
   });
 
-  it('puts the item back as running when the cancel fails, so the next press tries it again at once', async () => {
-    const failure = new Error('Server unavailable');
-    server.cancelItem.mockRejectedValueOnce(failure);
-
-    await expect(cancelCurrent()).resolves.toEqual({ error: failure, kind: 'failed' });
-    expect(cached().current).toMatchObject({ id: 7, status: 'in_progress' });
-    expect(cached().items.find((candidate) => candidate.id === 7)?.status).toBe('in_progress');
-
-    await expect(cancelCurrent()).resolves.toMatchObject({ item: { id: 7 }, kind: 'canceled' });
-  });
-
-  it('cancels nothing it cannot know is next: a long batch whose oldest waiting items are outside the window', async () => {
-    // Items 101 to 200 wait; the window shows the newest 50, and the server names 101 next.
-    const window = Array.from({ length: 50 }, (_, index) => item(200 - index, 'pending'));
-    client.setQueryData(['queue', 'read-model', 'all'], {
-      ...readModel(window, { pending: 100 }),
-      next: item(101, 'pending'),
-    });
-
-    await expect(cancelCurrent()).resolves.toMatchObject({ item: { id: 101 }, kind: 'canceled' });
-    await vi.advanceTimersByTimeAsync(CANCEL_CURRENT_SETTLE_MS);
-    // Before a read names 102, the next is unknown: nothing is stopped, rather than 151.
-    expect(cached().next).toBeNull();
-    await expect(cancelCurrent()).resolves.toEqual({ kind: 'nothing' });
-    expect(server.cancelItem.mock.calls).toEqual([[101]]);
-  });
-
-  it('stops what is current now when the item it read had already finished, once', async () => {
+  it('stops what runs now when the item it read had already finished, reading Now afresh past the cache', async () => {
+    const closeLane = openLane([[7]]);
     server.cancelItem.mockImplementation((id) => answer(id, id === 7 ? 'completed' : 'canceled'));
-    server.model = readModel([item(9, 'pending'), item(8, 'in_progress'), item(7, 'completed')]);
+    server.now = [[7, 9]];
 
-    await expect(cancelCurrent()).resolves.toMatchObject({ item: { id: 8 }, kind: 'canceled' });
-    expect(server.cancelItem.mock.calls).toEqual([[7], [8]]);
+    await expect(cancelCurrent()).resolves.toMatchObject({ kind: 'canceled', target: { itemId: 9 } });
+    expect(server.cancelItem.mock.calls).toEqual([[7], [9]]);
+    closeLane();
   });
 
-  it('puts nothing back, reads nothing and retargets nothing once the account has signed out', async () => {
-    server.cancelItem.mockImplementationOnce(unansweredCancel);
+  it('never trusts an empty Now kept from an idle lane while the status says an item runs', async () => {
+    server.status = status({ inProgress: 1, pending: 0, userInProgress: 1 }, { isProcessing: true, isStarted: true });
+    // Closed while idle: the empty read stays cached but nothing keeps it current.
+    client.setQueryData(NOW_KEY, { pageParams: [null], pages: [nowPage([])] });
 
-    const pressed = cancelCurrent();
-    // The sign-out clears the cache, then the request it aborted fails.
-    accountLifecycle.invalidate();
-    accountLifecycle.activate('user-b');
+    await expect(cancelCurrent()).resolves.toMatchObject({ kind: 'canceled', target: { itemId: 7 } });
 
-    await expect(pressed).resolves.toEqual({ kind: 'superseded' });
-    // The next account must not see this one's queue.
-    expect(client.getQueryData(['queue', 'read-model', 'all'])).toBeUndefined();
-    expect(server.reads).toBe(0);
-    expect(server.cancelItem.mock.calls).toEqual([[7]]);
-  });
-
-  it("keeps a fresh read that lands after a sign-out out of the next account's cache", async () => {
-    server.cancelItem.mockImplementation((id) => answer(id, 'completed'));
-    const read = deferred<QueueReadModel>();
-    server.model = () => read.promise;
-
-    const pressed = cancelCurrent();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(server.reads).toBe(1);
-    accountLifecycle.invalidate();
-    accountLifecycle.activate('user-b');
-    await expect(pressed).resolves.toEqual({ kind: 'superseded' });
-
-    // The old account's server answers only now.
-    read.resolve(batch());
-    await vi.advanceTimersByTimeAsync(0);
-    expect(client.getQueryData(['queue', 'read-model', 'all'])).toBeUndefined();
-  });
-
-  it("keeps the item canceled when the server's event confirmed it before the request failed", async () => {
-    const request = deferred<QueueItemReadModel>();
-    server.cancelItem.mockReturnValueOnce(request.promise);
-    client.setQueryData(['queue', 'status', 'all'], batch().status);
-    const guessed = { ...batch().status.queue, canceled: 1, inProgress: 0 };
-
-    const pressed = cancelCurrent();
-    // The server cancels item 7 and says so, exactly as guessed; then its answer to the request is lost.
-    applyQueueItemStatusToReadModels(client, {
-      item: item(7, 'canceled', { statusSequence: 5 }),
-      queueCounts: guessed,
-    });
-    request.reject(new Error('Connection lost'));
-
-    await expect(pressed).resolves.toMatchObject({ item: { id: 7 }, kind: 'canceled' });
-    expect(cached().items.find((candidate) => candidate.id === 7)?.status).toBe('canceled');
-    expect(wholeQueue()).toEqual(guessed);
+    // Open but behind the event that started the item: the status disagrees, so Now is read once more.
+    await vi.advanceTimersByTimeAsync(CANCEL_CURRENT_SETTLE_MS * 5);
+    server.now = [[11]];
+    const closeLane = openLane([]);
+    await expect(cancelCurrent()).resolves.toMatchObject({ kind: 'canceled', target: { itemId: 11 } });
+    expect(server.cancelItem.mock.calls).toEqual([[7], [11]]);
+    closeLane();
   });
 });

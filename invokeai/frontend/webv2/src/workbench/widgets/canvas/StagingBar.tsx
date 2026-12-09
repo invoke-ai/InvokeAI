@@ -1,13 +1,14 @@
 import type { CanvasStagingAreaContractV2, CanvasStagingCandidateContract } from '@workbench/canvas-engine/api';
-/* oxlint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-function-as-prop */
+/* oxlint-disable react-perf/jsx-no-new-object-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-jsx-as-prop */
 import type { CanvasStagingSlot } from '@workbench/canvasStagingView';
 
-import { Box, HStack, Menu, Portal, ScrollArea, Skeleton, Spinner, Stack, Text } from '@chakra-ui/react';
+import { Box, HStack, Menu, ScrollArea, Skeleton, Spinner, Stack, Text } from '@chakra-ui/react';
 import { galleryImageUrls } from '@features/gallery/utility';
 import { getDeterminateProgressPercent } from '@features/queue/contracts';
 import { useQueueItemProgressImage, useQueueItemSlotProgress } from '@features/queue/react';
-import { Button, Group, IconButton, MenuContent, Tooltip, useTooltipTriggerIds } from '@platform/ui';
+import { Button, IconButton, Tooltip } from '@platform/ui';
 import { ProgressBadge } from '@platform/ui/ProgressBadge';
+import { SplitButton } from '@platform/ui/SplitButton';
 import { StreamingImageFrame } from '@platform/ui/streaming-image/StreamingImageFrame';
 import { progressImageToStreamingSource } from '@platform/ui/streaming-image/streamingImageSource';
 import { wheelScrollsHorizontally } from '@platform/ui/wheelScrollsHorizontally';
@@ -148,7 +149,6 @@ export const StagingBar = ({
   const canStopGenerating = slots.some((slot) => slot.kind === 'placeholder');
   const stopGeneratingLabel = t('widgets.canvas.staging.stopGenerating');
   const acceptLabel = t('widgets.canvas.acceptToLayer');
-  const acceptMenuIds = useTooltipTriggerIds();
   const thumbnailsLabel = areThumbnailsVisible
     ? t('widgets.canvas.hideStagingThumbnails')
     : t('widgets.canvas.showStagingThumbnails');
@@ -491,45 +491,26 @@ export const StagingBar = ({
                   </IconButton>
                 </Tooltip>
 
-                <Menu.Root ids={acceptMenuIds} positioning={MENU_POSITIONING}>
-                  <Group attached flexShrink="0">
-                    <Tooltip content={acceptLabel}>
-                      <Button
-                        aria-label={acceptLabel}
-                        css={NARROW_ICON_BUTTON_CSS}
-                        disabled={!canAccept}
-                        onClick={onAccept}
-                      >
-                        <CheckIcon />
-                        <Box as="span" css={NARROW_SR_ONLY_CSS}>
-                          {acceptLabel}
-                        </Box>
-                      </Button>
-                    </Tooltip>
-                    <Tooltip content={t('widgets.canvas.staging.moreAcceptOptions')} ids={acceptMenuIds}>
-                      <Menu.Trigger asChild>
-                        <IconButton
-                          aria-label={t('widgets.canvas.staging.moreAcceptOptions')}
-                          disabled={!canAccept}
-                          minW="0"
-                          w="6"
-                        >
-                          <ChevronDownIcon />
-                        </IconButton>
-                      </Menu.Trigger>
-                    </Tooltip>
-                  </Group>
-                  <Portal>
-                    <Menu.Positioner>
-                      <MenuContent minW="13rem" py="1">
-                        <Menu.Item value="save-disabled-layer" onClick={onSaveToLayerAndContinue}>
-                          <EyeOffIcon size={14} />
-                          <Menu.ItemText fontSize="md">{t('widgets.canvas.staging.saveAsDisabledLayer')}</Menu.ItemText>
-                        </Menu.Item>
-                      </MenuContent>
-                    </Menu.Positioner>
-                  </Portal>
-                </Menu.Root>
+                <SplitButton
+                  aria-label={acceptLabel}
+                  css={NARROW_ICON_BUTTON_CSS}
+                  disabled={!canAccept}
+                  menu={
+                    <Menu.Item value="save-disabled-layer" onClick={onSaveToLayerAndContinue}>
+                      <EyeOffIcon size={14} />
+                      <Menu.ItemText fontSize="md">{t('widgets.canvas.staging.saveAsDisabledLayer')}</Menu.ItemText>
+                    </Menu.Item>
+                  }
+                  menuLabel={t('widgets.canvas.staging.moreAcceptOptions')}
+                  positioning={MENU_POSITIONING}
+                  tooltip={acceptLabel}
+                  onClick={onAccept}
+                >
+                  <CheckIcon />
+                  <Box as="span" css={NARROW_SR_ONLY_CSS}>
+                    {acceptLabel}
+                  </Box>
+                </SplitButton>
               </>
             ) : null}
           </>

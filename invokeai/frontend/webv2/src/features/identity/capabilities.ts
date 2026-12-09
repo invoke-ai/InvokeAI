@@ -16,6 +16,8 @@ export interface Capabilities {
   canManageUsers: boolean;
   /** Clear intermediates of other accounts or of everyone; the routes are admin-only. */
   canClearOthersIntermediates: boolean;
+  /** Read every user's queue batches (`owner=all`); the route is admin-only, and a single user has no other users. */
+  canViewEveryonesQueue: boolean;
 }
 
 export const getCapabilities = (session: AuthSession): Capabilities => {
@@ -30,6 +32,7 @@ export const getCapabilities = (session: AuthSession): Capabilities => {
       canManageSharedSystemPrompts: false,
       canManageUsers: false,
       canClearOthersIntermediates: false,
+      canViewEveryonesQueue: false,
     };
   }
 
@@ -49,6 +52,7 @@ export const getCapabilities = (session: AuthSession): Capabilities => {
     canManageSharedSystemPrompts: isAdmin,
     canManageUsers: session.multiuserEnabled && session.user?.is_admin === true,
     canClearOthersIntermediates: session.multiuserEnabled && session.user?.is_admin === true,
+    canViewEveryonesQueue: session.multiuserEnabled && session.user?.is_admin === true,
   };
 };
 

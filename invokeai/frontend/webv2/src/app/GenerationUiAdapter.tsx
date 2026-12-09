@@ -1,5 +1,5 @@
 import type { GenerationUiAdapter } from '@features/generation/react';
-import type { QueueItem, QueueItemReadModel } from '@features/queue/contracts';
+import type { QueueBatchPage, QueueBatchSummary, QueueItem } from '@features/queue/contracts';
 import type { ReadableExternalStore } from '@platform/state/projectedExternalStore';
 import type { ReactNode } from 'react';
 
@@ -24,19 +24,19 @@ import {
   useModelsSelector,
   useOpenModelInManager,
 } from '@features/models';
-import { getQueueReadModelOptions } from '@features/queue';
 import {
   buildProjectQueueItemOriginPrefix,
   extractGenerationMeta,
-  getResultImageName,
+  parseQueueItemOrigin,
 } from '@features/queue/contracts';
+import { queueBatchSectionOptions } from '@features/queue/react';
 import { createUuid } from '@platform/browser/randomUuid';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { captureAccountScope } from '@platform/state/accountLifecycle';
 import { createProjectedExternalStore } from '@platform/state/projectedExternalStore';
 import { shallowEqual } from '@platform/state/selectors';
 import { createActionToast } from '@platform/ui/toaster';
-import { type QueryClient, QueryObserver, useQueryClient } from '@tanstack/react-query';
+import { type InfiniteData, InfiniteQueryObserver, type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { useFindGalleryItem } from '@workbench/image-actions/useFindGalleryItem';
 import { useAspectRatioPresets } from '@workbench/settings/aspectRatioPresets';
 import {
@@ -86,58 +86,63 @@ const reinsertPreset = <Preset extends { id: string }>(
 
 const EMPTY_QUEUE_INSIGHTS: GenerationQueueInsights = { secondsPerRun: null, seedHistory: [] };
 
-/** Excludes other queue sources; randomized runs use executed session-meta seeds. */
+/**
+ * From the project's history batches, newest first, excluding other queue sources. A batch names one sample seed (its
+ * first run's); its thumbnail shows only for a single-run batch, where that seed made it.
+ */
 const getQueueInsights = (
-  backendItems: readonly QueueItemReadModel[],
+  batches: readonly QueueBatchSummary[],
   localQueueItems: readonly QueueItem[]
 ): GenerationQueueInsights => {
-  const generateBackendIds = new Set<number>();
+  const generateIds = new Set(
+    localQueueItems.filter((item) => item.snapshot.sourceId === 'generate').map((item) => item.id)
+  );
+  const completed = batches.filter((batch) => {
+    const localId = parseQueueItemOrigin(batch.origin);
 
-  for (const item of localQueueItems) {
-    if (item.snapshot.sourceId === 'generate') {
-      for (const backendId of item.backendItemIds ?? []) {
-        generateBackendIds.add(backendId);
-      }
-    }
-  }
-
-  const completed = backendItems
-    .filter((item) => item.status === 'completed' && generateBackendIds.has(item.id))
-    .sort((a, b) => (b.completedAt ?? b.updatedAt).localeCompare(a.completedAt ?? a.updatedAt));
+    return batch.counts.completed > 0 && localId !== null && generateIds.has(localId);
+  });
 
   const seenSeeds = new Set<number>();
   const seedHistory: GenerationQueueInsights['seedHistory'][number][] = [];
 
-  for (const item of completed) {
-    const seed = extractGenerationMeta(item).seed;
+  for (const batch of completed) {
+    const seed = extractGenerationMeta({ fieldValues: batch.sampleFieldValues }).seed;
 
     if (seed === undefined || seenSeeds.has(seed)) {
       continue;
     }
 
     seenSeeds.add(seed);
-    const imageName = getResultImageName(item);
-    seedHistory.push({ seed, thumbnailUrl: imageName ? galleryImageUrls.thumbnail(imageName) : null });
+    const image = batch.counts.total === 1 ? batch.resultPreview.refs.find((ref) => ref.kind === 'image') : undefined;
+    seedHistory.push({ seed, thumbnailUrl: image ? galleryImageUrls.thumbnail(image.name) : null });
 
     if (seedHistory.length >= SEED_HISTORY_LIMIT) {
       break;
     }
   }
 
-  const durations = completed
-    .slice(0, RECENT_RUN_WINDOW)
-    .map((item) =>
-      item.startedAt && item.completedAt ? (Date.parse(item.completedAt) - Date.parse(item.startedAt)) / 1000 : null
-    )
-    .filter((seconds): seconds is number => seconds !== null && Number.isFinite(seconds) && seconds > 0);
-  const secondsPerRun =
-    durations.length === 0 ? null : durations.reduce((total, seconds) => total + seconds, 0) / durations.length;
+  // Weighted by completed runs, over the newest batches until the window's runs are counted.
+  let runs = 0;
+  let seconds = 0;
 
-  return { secondsPerRun, seedHistory };
+  for (const batch of completed) {
+    if (runs >= RECENT_RUN_WINDOW) {
+      break;
+    }
+    if (batch.avgDurationSeconds !== null && batch.avgDurationSeconds > 0) {
+      const counted = Math.min(batch.counts.completed, RECENT_RUN_WINDOW - runs);
+
+      runs += counted;
+      seconds += batch.avgDurationSeconds * counted;
+    }
+  }
+
+  return { secondsPerRun: runs === 0 ? null : seconds / runs, seedHistory };
 };
 
 /**
- * Observed only while a Generate control subscribes; structural sharing keeps `items` stable on status refetches.
+ * Observed only while a Generate control subscribes; structural sharing keeps the history data stable on a no-op refetch.
  * Comparing against the cached snapshot instead would miss a change a render already pulled in.
  */
 const createQueueInsightsStore = (
@@ -145,20 +150,25 @@ const createQueueInsightsStore = (
   localQueueItems: ReadableExternalStore<readonly QueueItem[]>,
   projectId: string
 ): ReadableExternalStore<GenerationQueueInsights> => {
-  const scope = { originPrefix: buildProjectQueueItemOriginPrefix(projectId) };
-  const { queryKey } = getQueueReadModelOptions(scope);
+  const scope = { originPrefix: buildProjectQueueItemOriginPrefix(projectId), owner: 'me' as const };
+  const { queryKey } = queueBatchSectionOptions('history', scope);
   const listeners = new Set<() => void>();
   let stopObserving: (() => void) | null = null;
-  let inputs: { backendItems: readonly QueueItemReadModel[] | undefined; local: readonly QueueItem[] } | null = null;
+  let inputs: { history: InfiniteData<QueueBatchPage> | undefined; local: readonly QueueItem[] } | null = null;
   let snapshot = EMPTY_QUEUE_INSIGHTS;
 
   const getSnapshot = (): GenerationQueueInsights => {
-    const backendItems = queryClient.getQueryData(queryKey)?.items;
+    const history = queryClient.getQueryData(queryKey);
     const local = localQueueItems.getSnapshot();
 
-    if (inputs === null || inputs.backendItems !== backendItems || inputs.local !== local) {
-      inputs = { backendItems, local };
-      snapshot = backendItems ? getQueueInsights(backendItems, local) : EMPTY_QUEUE_INSIGHTS;
+    if (inputs === null || inputs.history !== history || inputs.local !== local) {
+      inputs = { history, local };
+      snapshot = history
+        ? getQueueInsights(
+            history.pages.flatMap((page) => page.items),
+            local
+          )
+        : EMPTY_QUEUE_INSIGHTS;
     }
 
     return snapshot;
@@ -176,7 +186,9 @@ const createQueueInsightsStore = (
 
       if (!stopObserving) {
         // Options are built per observation so the read captures the account scope current at subscription.
-        const stopQuery = new QueryObserver(queryClient, getQueueReadModelOptions(scope)).subscribe(notify);
+        const stopQuery = new InfiniteQueryObserver(queryClient, queueBatchSectionOptions('history', scope)).subscribe(
+          notify
+        );
         const stopLocal = localQueueItems.subscribe(notify);
 
         stopObserving = () => {

@@ -1,32 +1,33 @@
 import { createMenuPartLoader } from '@platform/ui/Menu';
 
-import type { QueueLocalRun, QueueUiAdapter } from './QueueUiContext';
-import type { QueueWidgetRuntime } from './QueueWidgetView';
+import type { QueueLocalRun, QueueUiAdapter, QueueWidgetRuntime } from './QueueUiContext';
 
 const noLoadingModel = { getLabel: (): string | null => null, subscribe: () => () => undefined };
 
 /** A single-user adapter that can manage everything, connected, with nothing queued locally. */
 export const createTestQueueUiAdapter = (overrides: Partial<QueueUiAdapter> = {}): QueueUiAdapter => ({
-  ItemActions: () => null,
   activeProjectId: null,
   activeProjectName: null,
+  batchRecall: createMenuPartLoader(() => Promise.resolve(() => null)),
   canManageInvocationCache: false,
   canManageModelCache: false,
   canManageItem: () => true,
   canManageProcessor: true,
-  canViewItemDetails: () => true,
   cancelLocalRun: () => undefined,
   cancelLocalRuns: () => undefined,
+  currentUserId: null,
   isConnected: true,
   isProjectOpen: () => true,
-  itemRecallMenuGroup: createMenuPartLoader(() => Promise.resolve(() => null)),
   loadingModel: noLoadingModel,
   localRuns: [],
-  notify: { error: () => undefined, info: () => undefined, success: () => undefined },
+  notify: { error: () => undefined, info: () => undefined, success: () => undefined, undoable: () => undefined },
+  findResultInGallery: () => undefined,
   openQueue: () => undefined,
-  preloadItemActions: () => undefined,
-  queueJobsScope: 'all',
-  recallAllFromItem: () => undefined,
+  openResult: () => undefined,
+  openWorkflow: () => undefined,
+  queueJobsScope: 'mine',
+  recallBatch: () => undefined,
+  setQueueJobsScope: () => undefined,
   viewer: 'single',
   ...overrides,
 });
@@ -41,7 +42,17 @@ export const createTestLocalRun = (overrides: Partial<QueueLocalRun> = {}): Queu
   ...overrides,
 });
 
-/** A widget runtime that takes registrations and runs nothing. */
-export const createTestQueueWidgetRuntime = (): QueueWidgetRuntime => ({
-  commands: { register: () => () => undefined },
-});
+/** A widget runtime that keeps its state in memory and takes command registrations without running them. */
+export const createTestQueueWidgetRuntime = (initial: Record<string, unknown> = {}): QueueWidgetRuntime => {
+  let values: Readonly<Record<string, unknown>> = initial;
+
+  return {
+    commands: { register: () => () => undefined },
+    state: {
+      getSnapshot: () => values,
+      patch: (patch) => {
+        values = { ...values, ...patch };
+      },
+    },
+  };
+};

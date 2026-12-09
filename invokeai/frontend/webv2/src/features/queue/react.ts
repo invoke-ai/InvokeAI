@@ -1,6 +1,17 @@
 /** React-facing Queue read models, kept separate from widget registration. */
 export type { QueueItemProgress } from './core/types';
-export { QueueUiProvider, type QueueLocalRun, type QueueUiAdapter } from './ui/QueueUiContext';
+export {
+  QUEUE_RECALL_KINDS,
+  QueueUiProvider,
+  type QueueBatchRecallScope,
+  type QueueBatchRecallState,
+  type QueueBatchRecallTarget,
+  type QueueBatchSubmission,
+  type QueueLocalRun,
+  type QueueRecallKind,
+  type QueueRecallOption,
+  type QueueUiAdapter,
+} from './ui/QueueUiContext';
 export {
   useActiveProgressTarget,
   useActiveProgressTargets,
@@ -19,10 +30,7 @@ export {
 } from './data/progressImageStore';
 export { type QueueItemProgressSink, useQueueItemProgress } from './data/progressStore';
 export { getQueueItemAccess } from './ui/queueOwnership';
-export {
-  type QueueItemDetailState,
-  useIsProcessorPaused,
-  useQueueItemDetail,
-  useQueueOpenWorkElsewhere,
-} from './ui/queueDataStore';
-export type { QueueItemDetailReadModel } from './core/types';
+export { useScopedRunningItemId } from './ui/queueDataStore';
+export { useQueueChromeActivity } from './ui/useQueueChromeActivity';
+export { loadQueuePeek, QueuePeekTooltip } from './ui/QueuePeekTooltip';
+export { queueBatchSectionOptions } from './data/batchQueries';

@@ -9,10 +9,10 @@ export type QueueCancelRequest =
   | { kind: 'item'; itemId: number }
   | { kind: 'batch'; batchId: string }
   /**
-   * `originPrefix` null: every item the caller may cancel. `exceptItemId`: the running item a cancel-all-but-current
+   * `originPrefix` null: every item the caller may cancel. `exceptItemIds`: the running items a cancel-all-but-current
    * left alone.
    */
-  | { exceptItemId?: number; kind: 'scope'; originPrefix: string | null };
+  | { exceptItemIds?: readonly number[]; kind: 'scope'; originPrefix: string | null };
 
 /** A run the queue runtime asks about: its backend items, batch, origin, and when it was submitted. */
 export interface QueueCancelRequestRun {
@@ -45,7 +45,7 @@ const covers = (request: QueueCancelRequest, run: QueueCancelRequestRun): boolea
     case 'scope':
       return (
         (request.originPrefix === null || run.origin.startsWith(request.originPrefix)) &&
-        (request.exceptItemId === undefined || !run.backendItemIds.includes(request.exceptItemId))
+        !(request.exceptItemIds ?? []).some((itemId) => run.backendItemIds.includes(itemId))
       );
   }
 };

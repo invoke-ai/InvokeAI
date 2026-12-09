@@ -9,23 +9,34 @@ export interface QueueConfirmation {
   cancelLabel: string;
   confirmLabel: string;
   onConfirm: () => Promise<void> | void;
+  /** Where focus goes as the dialog closes, when its opener may have left with the batch it acted on. */
+  returnFocus?: () => HTMLElement | null;
   title: string;
 }
 
-const queueConfirmationStore = createExternalStore<{ confirmation: QueueConfirmation | null }>({ confirmation: null });
+type ReturnFocus = QueueConfirmation['returnFocus'];
+
+// The return target outlives the confirmation, which clears as the dialog starts closing.
+const queueConfirmationStore = createExternalStore<{
+  confirmation: QueueConfirmation | null;
+  returnFocus: ReturnFocus;
+}>({ confirmation: null, returnFocus: undefined });
 
 export const requestQueueConfirmation = (confirmation: QueueConfirmation): void => {
-  queueConfirmationStore.setSnapshot({ confirmation });
+  queueConfirmationStore.setSnapshot({ confirmation, returnFocus: confirmation.returnFocus });
 };
 
 export const clearQueueConfirmation = (): void => {
-  queueConfirmationStore.setSnapshot({ confirmation: null });
+  queueConfirmationStore.setSnapshot({ ...queueConfirmationStore.getSnapshot(), confirmation: null });
 };
 
 registerAccountOwnedResource({
-  clear: clearQueueConfirmation,
+  clear: () => queueConfirmationStore.setSnapshot({ confirmation: null, returnFocus: undefined }),
   name: 'queue-confirmation',
 });
+
+export const getQueueConfirmationReturnFocus = (): HTMLElement | null =>
+  queueConfirmationStore.getSnapshot().returnFocus?.() ?? null;
 
 export const getQueueConfirmation = (): QueueConfirmation | null => queueConfirmationStore.getSnapshot().confirmation;
 

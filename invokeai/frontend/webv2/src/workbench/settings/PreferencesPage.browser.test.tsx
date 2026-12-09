@@ -191,6 +191,13 @@ describe('Launchpad preferences page', () => {
     await expect.element(detailHeading('Behavior')).toBeVisible();
   });
 
+  it('shows a stored Everyone queue scope the account may not use as the default the Queue falls back to', async () => {
+    await patchWorkbenchPreferences({ queueJobsScope: 'everyone' });
+    await render('/preferences/queue');
+
+    await expect.element(page.getByRole('combobox', { name: 'Show jobs from' })).toHaveTextContent('All my projects');
+  });
+
   it('edits a per-project setting found by search as the default, and resets it to the built-in', async () => {
     await render('/preferences/appearance');
 

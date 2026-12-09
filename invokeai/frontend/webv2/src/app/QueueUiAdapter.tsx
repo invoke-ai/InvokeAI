@@ -5,12 +5,14 @@ import { useAuthSession, useCapabilities } from '@features/identity';
 import { getModelLoads, subscribeModelLoads } from '@features/models';
 import { getQueueItemSnapshotLabel } from '@features/queue/contracts';
 import { getQueueItemAccess, QueueUiProvider, type QueueLocalRun, type QueueUiAdapter } from '@features/queue/react';
+import { requestWorkflowDocumentLoad } from '@features/workflow/react';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { areArraysEqual, shallowEqual } from '@platform/state/selectors';
 import { createMenuPartLoader } from '@platform/ui/Menu';
 import { useQueryClient } from '@tanstack/react-query';
 import { isUnsubmittedQueueItem } from '@workbench/canvasStagingView';
-import { useWorkbenchPreferences } from '@workbench/settings/store';
+import { useFindGalleryItem } from '@workbench/image-actions/useFindGalleryItem';
+import { patchWorkbenchPreferences, useWorkbenchPreferences } from '@workbench/settings/store';
 import { useNotify } from '@workbench/useNotify';
 import { useOpenWorkbenchWidget } from '@workbench/useOpenWorkbenchWidget';
 import {
@@ -19,14 +21,11 @@ import {
   useWorkbenchQueries,
   useWorkbenchSelector,
 } from '@workbench/WorkbenchContext';
-import { lazy, useMemo, type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
-const importQueueItemActions = () => import('@workbench/queue-integration/QueueItemActions');
-const QueueItemActions = lazy(() => importQueueItemActions().then((module) => ({ default: module.QueueItemActions })));
-// The row menu's recall entries share the details' chunk: one request warms both.
-const queueItemRecallMenuGroup = createMenuPartLoader(() =>
-  importQueueItemActions().then((module) => module.QueueItemRecallMenuGroup)
+const batchRecall = createMenuPartLoader(() =>
+  import('@workbench/queue-integration/QueueBatchRecallScope').then((module) => module.QueueBatchRecallScope)
 );
 
 const toQueueLocalRun = (projectId: string, item: QueueItem): QueueLocalRun => {
@@ -73,10 +72,11 @@ export const QueueUiAdapterProvider = ({ children }: { children: ReactNode }) =>
   const queryClient = useQueryClient();
   const activeProjectId = useActiveProjectSelector((project) => project.id);
   const activeProjectName = useActiveProjectSelector((project) => project.name);
-  const { canManageAppConfig, canManageModels } = useCapabilities();
+  const { canManageAppConfig, canManageModels, canViewEveryonesQueue } = useCapabilities();
   const session = useAuthSession();
   const { queueJobsScope } = useWorkbenchPreferences();
   const openWorkbenchWidget = useOpenWorkbenchWidget();
+  const findGalleryItem = useFindGalleryItem();
   const isConnected = useWorkbenchSelector((snapshot) => snapshot.backendConnection.status === 'connected');
   const openProjectIds = useWorkbenchSelector(
     (snapshot) => snapshot.projects.map((project) => project.id),
@@ -93,25 +93,33 @@ export const QueueUiAdapterProvider = ({ children }: { children: ReactNode }) =>
     return {
       activeProjectId,
       activeProjectName,
-      ItemActions: QueueItemActions,
+      batchRecall,
       canManageInvocationCache: canManageAppConfig,
       canManageModelCache: canManageModels,
       canManageProcessor: canManageModels,
       canManageItem: (item) => getQueueItemAccess(item, viewer).canManage,
-      canViewItemDetails: (item) => getQueueItemAccess(item, viewer).canViewDetails,
       cancelLocalRun: (projectId, runId) => queue.cancel(projectId, runId),
       cancelLocalRuns: (projectId) => queue.cancelUnsubmitted(projectId ?? undefined),
+      currentUserId: viewer.currentUserId,
       isConnected,
       isProjectOpen: (projectId) => openProjectIds.includes(projectId),
-      itemRecallMenuGroup: queueItemRecallMenuGroup,
       loadingModel,
       localRuns,
       notify,
+      findResultInGallery: (ref) => findGalleryItem(ref, { revealPreview: false }),
       openQueue: () => openWorkbenchWidget('queue'),
-      // A failed warm-up is no error: the details' own load reports it when they open.
-      preloadItemActions: () => void importQueueItemActions().catch(() => undefined),
-      queueJobsScope,
-      recallAllFromItem: (item) => {
+      openResult: (ref) => findGalleryItem(ref),
+      openWorkflow: (workflow, name) => {
+        if (!openWorkbenchWidget('workflow', { preferredRegions: ['center'], requireCenterView: true }).ok) {
+          notify.error(t('widgets.gallery.itemActions.loadWorkflow.editorUnavailable'));
+          return;
+        }
+
+        requestWorkflowDocumentLoad(workflow, t('widgets.queue.lane.workflowLoaded', { name }));
+      },
+      // A stored Everyone from a session that could see it reads as Mine.
+      queueJobsScope: queueJobsScope === 'everyone' && !canViewEveryonesQueue ? 'mine' : queueJobsScope,
+      recallBatch: (target, kind) => {
         // Taken at the press: the recall's module may still be loading when the account or project changes.
         const owner = captureAccountScope();
         const projectId = queries.getSnapshot().activeProject.id;
@@ -120,8 +128,8 @@ export const QueueUiAdapterProvider = ({ children }: { children: ReactNode }) =>
           .then(({ recallQueueItem }) =>
             recallQueueItem({
               context: { commands, notify, openWidget: openWorkbenchWidget, queries, t },
-              item,
-              kind: 'all',
+              item: target,
+              kind,
               owner,
               projectId,
               queryClient,
@@ -129,10 +137,11 @@ export const QueueUiAdapterProvider = ({ children }: { children: ReactNode }) =>
           )
           .catch((error: unknown) => {
             if (isAccountScopeCurrent(owner)) {
-              notify.error(t('widgets.queue.recallAll'), error instanceof Error ? error.message : undefined);
+              notify.error(t('widgets.queue.lane.recall.failed'), error instanceof Error ? error.message : undefined);
             }
           });
       },
+      setQueueJobsScope: (scope) => void patchWorkbenchPreferences({ queueJobsScope: scope }),
       viewer: !viewer.multiuserEnabled ? 'single' : viewer.isAdmin ? 'admin' : 'member',
     };
   }, [
@@ -140,7 +149,9 @@ export const QueueUiAdapterProvider = ({ children }: { children: ReactNode }) =>
     activeProjectName,
     canManageAppConfig,
     canManageModels,
+    canViewEveryonesQueue,
     commands,
+    findGalleryItem,
     isConnected,
     localRuns,
     notify,

@@ -7,9 +7,9 @@ import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import * as LocalRunListModule from './LocalRunList';
+import { createLocalRunListLoader, LocalRunsSection, type LocalRunListLoader } from './LocalRunsSection';
 import { createTestLocalRun, createTestQueueUiAdapter } from './queueUiAdapter.testing';
 import { QueueUiProvider } from './QueueUiContext';
-import { createLocalRunListLoader, LocalRunsSection, type LocalRunListLoader } from './QueueWidgetView';
 
 const i18n = createInstance();
 await i18n.use(initReactI18next).init({
@@ -43,7 +43,7 @@ const render = (rows: LocalRunListLoader) =>
         <ChakraProvider value={system}>
           <QueueUiProvider adapter={createTestQueueUiAdapter()}>
             <button type="button">Elsewhere in the widget</button>
-            <LocalRunsSection filter="all" rows={rows} runs={runs} />
+            <LocalRunsSection rows={rows} runs={runs} />
           </QueueUiProvider>
         </ChakraProvider>
       </I18nextProvider>

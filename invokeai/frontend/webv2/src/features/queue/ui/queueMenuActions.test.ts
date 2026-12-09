@@ -43,13 +43,7 @@ describe('queue action model', () => {
       .map((action) => action.id);
 
     expect(find(describeActions(), 'cancel-current').confirmation).toBeNull();
-    expect(confirmed).toEqual([
-      'cancel-all',
-      'cancel-all-except-current',
-      'clear-failed',
-      'clear-finished',
-      'clear-queue',
-    ]);
+    expect(confirmed).toEqual(['cancel-all', 'cancel-all-except-current']);
   });
 
   it('names the scope in a whole sentence and says how many items each confirmation reaches', () => {
@@ -59,8 +53,6 @@ describe('queue action model', () => {
       'widgets.queue.cancelAllConfirmationBody.project {"count":4,"project":"Portraits"}'
     );
     expect(find(actions, 'cancel-all-except-current').confirmation?.body).toContain('"count":3');
-    expect(find(actions, 'clear-finished').confirmation?.body).toContain('"count":7');
-    expect(find(actions, 'clear-failed').confirmation?.body).toContain('"count":2');
   });
 
   it('disables what needs the server while it is disconnected, but still opens the queue', () => {
@@ -106,14 +98,17 @@ describe('queue action counts', () => {
     waiting: 0,
   };
 
-  it("counts a member's own unfinished work, and no history across all projects, where the server counts everyone's", () => {
-    expect(getQueueActionCounts(server, { kind: 'mine' }, 'member')).toEqual({
-      hasHistory: true,
-      history: null,
-      inProgress: 1,
-      pending: 2,
-    });
-  });
+  it.each(['member', 'admin'] as const)(
+    "counts a %s's own unfinished work in the Mine scope, and no history, where the server counts everyone's",
+    (viewer) => {
+      expect(getQueueActionCounts(server, { kind: 'mine' }, viewer)).toEqual({
+        hasHistory: true,
+        history: null,
+        inProgress: 1,
+        pending: 2,
+      });
+    }
+  );
 
   it("counts everyone's work for an administrator, whose cancel-all stops it all", () => {
     expect(getQueueActionCounts(server, { kind: 'allUsers' }, 'admin')).toMatchObject({

@@ -30,6 +30,7 @@ describe('Identity route capabilities', () => {
       canManageSharedSystemPrompts: false,
       canManageUsers: false,
       canClearOthersIntermediates: false,
+      canViewEveryonesQueue: false,
     });
   });
 
@@ -44,6 +45,7 @@ describe('Identity route capabilities', () => {
       canManageSharedSystemPrompts: true,
       canManageUsers: false,
       canClearOthersIntermediates: false,
+      canViewEveryonesQueue: false,
     });
   });
 
@@ -68,6 +70,7 @@ describe('Identity route capabilities', () => {
       canManageSharedSystemPrompts: false,
       canManageUsers: false,
       canClearOthersIntermediates: false,
+      canViewEveryonesQueue: false,
     });
     expect(getCapabilities(session({ user: { ...baseUser, is_admin: true } }))).toEqual({
       canManageAppConfig: true,
@@ -79,6 +82,7 @@ describe('Identity route capabilities', () => {
       canManageSharedSystemPrompts: true,
       canManageUsers: true,
       canClearOthersIntermediates: true,
+      canViewEveryonesQueue: true,
     });
   });
 });

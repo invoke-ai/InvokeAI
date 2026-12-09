@@ -155,7 +155,7 @@ describe('settings availability', () => {
     [widget(contribution('preview', [field('filmstrip', { scope: 'project' })]))]
   );
   const shown = (canManageAppConfig: boolean) =>
-    getAvailableSettings(sections, { canManageAppConfig }).map((section) => [
+    getAvailableSettings(sections, { canManageAppConfig, canViewEveryonesQueue: canManageAppConfig }).map((section) => [
       section.id,
       section.entries.map((entry) => entry.field.id),
     ]);
@@ -171,6 +171,17 @@ describe('settings availability', () => {
 
   it('shows the server section only to accounts that can manage the app configuration', () => {
     expect(shown(false).map(([id]) => id)).toEqual(['appearance', 'behavior', 'preview']);
+  });
+
+  it("offers the queue's Everyone scope to administrators alone", () => {
+    const scopes = (canViewEveryonesQueue: boolean) =>
+      getAvailableSettings(settingsCatalog, { canManageAppConfig: false, canViewEveryonesQueue })
+        .flatMap((section) => section.entries)
+        .flatMap(({ field }) => (field.id === 'queueJobsScope' && field.kind === 'select' ? field.options : []))
+        .map((option) => option.value);
+
+    expect(scopes(true)).toEqual(['active-project', 'mine', 'everyone']);
+    expect(scopes(false)).toEqual(['active-project', 'mine']);
   });
 });
 

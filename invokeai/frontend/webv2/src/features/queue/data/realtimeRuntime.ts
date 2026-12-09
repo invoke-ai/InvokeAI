@@ -4,10 +4,9 @@ import type {
   InvocationStartedEvent,
   QueueItemStatusChangedEvent,
 } from '@features/queue/data/events';
-import type { QueueItemStatusChange } from '@features/queue/data/queries';
+import type { QueueRefresher } from '@features/queue/data/queueRefresh';
 
 import { isTerminalBackendStatus } from '@features/queue/data/events';
-import { mapQueueItemStatusChangedEvent } from '@features/queue/data/mappers';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 
 export interface QueueItemProgressPort {
@@ -21,6 +20,8 @@ export interface QueueItemProgressPort {
       image?: { dataUrl: string; height: number; width: number };
       message: string;
       percentage: number | null;
+      step?: number | null;
+      totalSteps?: number | null;
     }
   ): void;
 }
@@ -31,44 +32,31 @@ export interface QueueRealtimeRuntime {
 }
 
 /**
- * Own one realtime subscription. Status changes apply to the read model at once and invalidate it, coalesced, to
- * reconcile; progress frames update transient stores directly.
+ * Own one realtime subscription. Each queue event refreshes the reads it can have changed, throttled by the refresher;
+ * progress frames update transient stores directly and refresh nothing.
  */
 export const createQueueRealtimeRuntime = ({
-  applyStatusChange,
   backend,
-  coalesceMs = 50,
-  invalidate,
   progress,
   refreshModelCache,
+  refresher,
 }: {
-  /** Applies one item's status change to the loaded read models, which fence it against what they already hold. */
-  applyStatusChange: (change: QueueItemStatusChange) => void;
   backend: Pick<QueueBackendPort, 'on' | 'onConnectionChange'>;
-  coalesceMs?: number;
-  invalidate: () => void | Promise<void>;
   progress: QueueItemProgressPort;
   refreshModelCache: () => void | Promise<void>;
+  refresher: Pick<QueueRefresher, 'refresh' | 'refreshAll'>;
 }): QueueRealtimeRuntime => {
   const owner = captureAccountScope();
   const detachers: Array<() => void> = [];
-  let invalidationTimer: ReturnType<typeof setTimeout> | null = null;
   let isStarted = false;
   const isActive = (): boolean => isStarted && isAccountScopeCurrent(owner);
-
-  const scheduleInvalidation = (): void => {
-    if (!isActive() || invalidationTimer !== null) {
-      return;
-    }
-
-    invalidationTimer = setTimeout(() => {
-      invalidationTimer = null;
-
+  const on = (event: Parameters<typeof backend.on>[0], handle: (payload: never) => void) =>
+    backend.on(event, (payload: never) => {
       if (isActive()) {
-        void invalidate();
+        handle(payload);
       }
-    }, coalesceMs);
-  };
+    });
+  const refreshOn = (kind: 'bulk' | 'enqueued' | 'order' | 'processor') => () => void refresher.refresh({ kind });
 
   const start = (): void => {
     if (isStarted || !isAccountScopeCurrent(owner)) {
@@ -77,44 +65,44 @@ export const createQueueRealtimeRuntime = ({
 
     isStarted = true;
     void refreshModelCache();
-    scheduleInvalidation();
+    // Events sent before this subscription were missed.
+    void refresher.refreshAll();
 
     detachers.push(
-      backend.on('queue_item_status_changed', (payload: never) => {
-        if (!isActive()) {
-          return;
-        }
-
+      on('queue_item_status_changed', (payload) => {
         const event = payload as unknown as QueueItemStatusChangedEvent;
+        const batch = event.batch_status as QueueItemStatusChangedEvent['batch_status'] | undefined;
+        const refreshed = refresher.refresh({
+          batchId: event.batch_id,
+          batchOpen: batch ? batch.pending + batch.in_progress + batch.waiting > 0 : false,
+          itemId: event.item_id,
+          kind: 'item',
+          status: event.status,
+        });
 
-        if (isTerminalBackendStatus(event.status) && event.status !== 'completed') {
+        if (event.status === 'completed') {
+          // A completed item keeps its last frame until the read that brings its results lands.
+          void refreshed.finally(() => {
+            if (isActive()) {
+              progress.clear(event.item_id);
+            }
+          });
+        } else if (isTerminalBackendStatus(event.status)) {
           progress.clear(event.item_id);
         }
-
-        if (event.queue_status) {
-          applyStatusChange(mapQueueItemStatusChangedEvent(event));
-        }
-
-        scheduleInvalidation();
       }),
-      backend.on('batch_enqueued', scheduleInvalidation),
-      backend.on('queue_cleared', scheduleInvalidation),
-      backend.on('queue_items_retried', scheduleInvalidation),
-      backend.on('queue_items_canceled', scheduleInvalidation),
-      backend.on('invocation_started', (payload: never) => {
-        if (!isActive()) {
-          return;
-        }
-
+      on('batch_enqueued', refreshOn('enqueued')),
+      on('queue_cleared', refreshOn('bulk')),
+      on('queue_items_retried', refreshOn('bulk')),
+      on('queue_items_canceled', refreshOn('bulk')),
+      on('batch_order_changed', refreshOn('order')),
+      on('queue_processor_status_changed', refreshOn('processor')),
+      on('invocation_started', (payload) => {
         const event = payload as unknown as InvocationStartedEvent;
 
         progress.set(event.item_id, { message: '', percentage: null });
       }),
-      backend.on('invocation_progress', (payload: never) => {
-        if (!isActive()) {
-          return;
-        }
-
+      on('invocation_progress', (payload) => {
         const event = payload as unknown as InvocationProgressEvent;
 
         progress.set(event.item_id, {
@@ -124,21 +112,15 @@ export const createQueueRealtimeRuntime = ({
             : undefined,
           message: event.message,
           percentage: event.percentage,
+          step: event.step ?? null,
+          totalSteps: event.total_steps ?? null,
         });
       }),
-      backend.on('model_load_complete', () => {
-        if (isActive()) {
-          void refreshModelCache();
-        }
-      }),
+      on('model_load_complete', () => void refreshModelCache()),
       backend.onConnectionChange((status) => {
-        if (!isActive()) {
-          return;
-        }
-
-        if (status === 'connected') {
+        if (isActive() && status === 'connected') {
           progress.clearAll();
-          scheduleInvalidation();
+          void refresher.refreshAll();
           void refreshModelCache();
         }
       })
@@ -150,11 +132,6 @@ export const createQueueRealtimeRuntime = ({
 
     for (const detach of detachers.splice(0)) {
       detach();
-    }
-
-    if (invalidationTimer !== null) {
-      clearTimeout(invalidationTimer);
-      invalidationTimer = null;
     }
 
     progress.clearAll();
