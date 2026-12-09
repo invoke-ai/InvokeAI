@@ -19,3 +19,8 @@ MAX_COPY_BATCH_SIZE = 1000
 # route gets a laxer one: the oversized selections this cap rejects are split client-side instead.
 MAX_IMAGE_BATCH_SIZE = 1000
 MAX_VIDEO_BATCH_SIZE = 1000
+
+# A search text is matched with a LIKE or GLOB pattern, and SQLite refuses one of more than 50,000 bytes. A text with a
+# character beyond ASCII becomes a GLOB class per letter, at most 10 bytes for the widest class (`database/dialect.py`
+# `_preimages`), so 1,000 characters make about 10 KB: five times under the limit, and far more than any search needs.
+MAX_SEARCH_TEXT_LENGTH = 1000

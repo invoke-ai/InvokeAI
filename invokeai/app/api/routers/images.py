@@ -32,7 +32,11 @@ from invokeai.app.api.routers._access import (
     partition_image_action,
     redact_project_ids,
 )
-from invokeai.app.api.routers._limits import MAX_COPY_BATCH_SIZE, MAX_IMAGE_BATCH_SIZE
+from invokeai.app.api.routers._limits import (
+    MAX_COPY_BATCH_SIZE,
+    MAX_IMAGE_BATCH_SIZE,
+    MAX_SEARCH_TEXT_LENGTH,
+)
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.invocations.fields import MetadataField
 from invokeai.app.services.board_access.board_access_common import ItemAction
@@ -556,7 +560,9 @@ def list_image_dtos(
     limit: int = Query(default=10, ge=0, le=MAX_PAGE_SIZE, description="The number of images per page"),
     order_dir: SQLiteDirection = Query(default=SQLiteDirection.Descending, description="The order of sort"),
     starred_first: bool = Query(default=True, description="Whether to sort by starred images first"),
-    search_term: Optional[str] = Query(default=None, description="The term to search for"),
+    search_term: Optional[str] = Query(
+        default=None, description="The term to search for", max_length=MAX_SEARCH_TEXT_LENGTH
+    ),
     created_from: Optional[date] = Query(
         default=None, description="Inclusive start date (YYYY-MM-DD) to filter by created_at."
     ),
@@ -924,7 +930,9 @@ def get_image_names(
     ),
     order_dir: SQLiteDirection = Query(default=SQLiteDirection.Descending, description="The order of sort"),
     starred_first: bool = Query(default=True, description="Whether to sort by starred images first"),
-    search_term: Optional[str] = Query(default=None, description="The term to search for"),
+    search_term: Optional[str] = Query(
+        default=None, description="The term to search for", max_length=MAX_SEARCH_TEXT_LENGTH
+    ),
     created_from: Optional[date] = Query(
         default=None, description="Inclusive start date (YYYY-MM-DD) to filter by created_at."
     ),

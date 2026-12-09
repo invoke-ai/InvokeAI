@@ -2,14 +2,16 @@ import asyncio
 import io
 import math
 import traceback
-from typing import Optional
+from typing import Annotated, Optional
 
 from fastapi import APIRouter, Body, File, HTTPException, Path, Query, UploadFile
 from fastapi.responses import FileResponse
 from PIL import Image
+from pydantic import Field
 
 from invokeai.app.api.auth_dependencies import CurrentUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
+from invokeai.app.api.routers._limits import MAX_SEARCH_TEXT_LENGTH
 from invokeai.app.services.shared.pagination import MAX_PAGE_SIZE, PaginatedResults, SQLiteDirection
 from invokeai.app.services.shared.workflow_call_compatibility import get_workflow_call_compatibility
 from invokeai.app.services.workflow_records.workflow_records_common import (
@@ -253,8 +255,14 @@ def list_workflows(
     ),
     direction: SQLiteDirection = Query(default=SQLiteDirection.Ascending, description="The direction to order by"),
     categories: Optional[list[WorkflowCategory]] = Query(default=None, description="The categories of workflow to get"),
-    tags: Optional[list[str]] = Query(default=None, description="The tags of workflow to get"),
-    query: Optional[str] = Query(default=None, description="The text to query by (matches name and description)"),
+    tags: Optional[list[Annotated[str, Field(max_length=MAX_SEARCH_TEXT_LENGTH)]]] = Query(
+        default=None, description="The tags of workflow to get"
+    ),
+    query: Optional[str] = Query(
+        default=None,
+        description="The text to query by (matches name and description)",
+        max_length=MAX_SEARCH_TEXT_LENGTH,
+    ),
     has_been_opened: Optional[bool] = Query(default=None, description="Whether to include/exclude recent workflows"),
     is_public: Optional[bool] = Query(default=None, description="Filter by public/shared status"),
     is_callable: Optional[bool] = Query(
@@ -500,7 +508,9 @@ def get_all_tags(
 @workflows_router.get("/counts_by_tag", operation_id="get_counts_by_tag")
 def get_counts_by_tag(
     current_user: CurrentUserOrDefault,
-    tags: list[str] = Query(description="The tags to get counts for"),
+    tags: list[Annotated[str, Field(max_length=MAX_SEARCH_TEXT_LENGTH)]] = Query(
+        description="The tags to get counts for"
+    ),
     categories: Optional[list[WorkflowCategory]] = Query(default=None, description="The categories to include"),
     has_been_opened: Optional[bool] = Query(default=None, description="Whether to include/exclude recent workflows"),
     is_public: Optional[bool] = Query(default=None, description="Filter by public/shared status"),

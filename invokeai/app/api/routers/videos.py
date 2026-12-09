@@ -40,7 +40,7 @@ from invokeai.app.api.routers._access import (
 from invokeai.app.api.routers._access import (
     assert_video_read_access as _assert_video_read_access,
 )
-from invokeai.app.api.routers._limits import MAX_COPY_BATCH_SIZE, MAX_VIDEO_BATCH_SIZE
+from invokeai.app.api.routers._limits import MAX_COPY_BATCH_SIZE, MAX_SEARCH_TEXT_LENGTH, MAX_VIDEO_BATCH_SIZE
 from invokeai.app.api.routers.images import WorkflowAndGraphResponse
 from invokeai.app.invocations.fields import MetadataField, MetadataFieldValidator
 from invokeai.app.services.board_access.board_access_common import ItemAction
@@ -976,7 +976,9 @@ def list_video_dtos(
     limit: int = Query(default=10, ge=0, le=MAX_PAGE_SIZE, description="The number of videos per page"),
     order_dir: SQLiteDirection = Query(default=SQLiteDirection.Descending, description="The order of sort"),
     starred_first: bool = Query(default=True, description="Whether to sort by starred videos first"),
-    search_term: Optional[str] = Query(default=None, description="The term to search for"),
+    search_term: Optional[str] = Query(
+        default=None, description="The term to search for", max_length=MAX_SEARCH_TEXT_LENGTH
+    ),
 ) -> OffsetPaginatedResults[VideoDTO]:
     """Gets a list of video DTOs for the current user."""
     # Validate that the caller can read from this board. "none" is handled by the SQL layer.
@@ -1012,7 +1014,9 @@ def get_video_names(
     ),
     order_dir: SQLiteDirection = Query(default=SQLiteDirection.Descending, description="The order of sort"),
     starred_first: bool = Query(default=True, description="Whether to sort by starred videos first"),
-    search_term: Optional[str] = Query(default=None, description="The term to search for"),
+    search_term: Optional[str] = Query(
+        default=None, description="The term to search for", max_length=MAX_SEARCH_TEXT_LENGTH
+    ),
 ) -> VideoNamesResult:
     """Gets ordered list of video names with metadata for optimistic updates.
 
