@@ -1,0 +1,336 @@
+---
+title: Instalación manual
+lastUpdated: 2026-11-20
+---
+
+import { LinkCard, Steps, LinkButton } from '@astrojs/starlight/components'
+import SystemRequirementsLink from '@components/SystemRequirmentsLink.astro'
+import SetupPicker from '@components/SetupPicker.astro'
+import SetupVariant from '@components/SetupVariant.astro'
+import SetupSwitch from '@components/SetupSwitch.astro'
+
+<SystemRequirementsLink />
+
+## ¿Estás en el lugar correcto?
+
+<LinkCard
+  title="Guía de instalación local"
+  description="Si quieres usar Invoke en local, probablemente te conviene usar el Launcher."
+  href="../installation"
+/>
+
+<LinkCard
+  title="Guía de instalación para desarrolladores"
+  description="Si quieres contribuir a InvokeAI o ejecutar la aplicación desde la rama main, sigue la guía de instalación para desarrolladores."
+  href="../../development"
+/>
+
+## Tu configuración
+
+<SetupPicker />
+
+## Guía paso a paso
+
+Usaremos [`uv`](https://github.com/astral-sh/uv) para instalar Python y crear un entorno virtual, y después instalaremos el paquete `invokeai`. `uv` es una alternativa moderna y muy rápida a `pip`.
+
+Los siguientes comandos varían según la versión de Invoke que se instale y el sistema en el que se instale.
+
+<Steps>
+
+  1. Instala `uv` como se describe en su [documentación](https://docs.astral.sh/uv/getting-started/installation/#standalone-installer). Te recomendamos usar el método del instalador independiente.
+
+      Ejecuta `uv --version` para confirmar que `uv` está instalado y funciona. Después de la instalación, puede que tengas que reiniciar el terminal para poder usar `uv`.
+
+  2. Crea un directorio para tu instalación, normalmente en tu directorio personal (por ejemplo, `~/invokeai` o `$Home/invokeai`):
+
+      <SetupSwitch>
+      <SetupVariant os="windows">
+        ```ps
+        mkdir $Home/invokeai
+        cd $Home/invokeai
+        ```
+      </SetupVariant>
+      <SetupVariant os="macos linux">
+        ```bash
+        mkdir ~/invokeai
+        cd ~/invokeai
+        ```
+      </SetupVariant>
+      </SetupSwitch>
+
+  3. Crea un entorno virtual en ese directorio:
+
+      <SetupSwitch>
+      <SetupVariant gpu="nvidia amd intel none apple" label="Todas las configuraciones excepto Windows · ARM64">
+        ```sh
+        uv venv --relocatable --prompt invoke --python 3.12 --python-preference only-managed .venv
+        ```
+      </SetupVariant>
+      <SetupVariant os="windows" gpu="arm64">
+        ```ps
+        uv venv --relocatable --prompt invoke `
+          --python cpython-3.12-windows-aarch64-none --python-preference only-managed .venv
+        ```
+      </SetupVariant>
+      </SetupSwitch>
+
+      Este comando crea un entorno virtual portátil en `.venv` con un Python 3.12 portátil incluido. No importa si tu sistema no tiene Python instalado o tiene otra versión: `uv` se encarga de todo.
+
+      <SetupVariant os="windows" gpu="arm64">
+        :::note[Windows en ARM64 (RTX Spark)]
+          `uv` instala un Python x86_64 en Windows ARM64 salvo que se pida la compilación nativa, y un Python x86_64 no puede cargar el torch para ARM64, así que este comando solicita explícitamente el intérprete nativo. El comando de instalación de más abajo usa el mismo `--python cpython-3.12-windows-aarch64-none` en lugar de `--python 3.12`.
+        :::
+      </SetupVariant>
+
+  4. Activa el entorno virtual:
+
+      <SetupSwitch>
+      <SetupVariant os="windows">
+        ```ps
+        .venv\Scripts\activate
+        ```
+      </SetupVariant>
+      <SetupVariant os="macos linux">
+        ```bash
+        source .venv/bin/activate
+        ```
+      </SetupVariant>
+      </SetupSwitch>
+
+  5. Elige una versión para instalar.
+
+      <LinkButton
+        icon="github"
+        iconPlacement="start"
+        href="https://github.com/invoke-ai/InvokeAI/releases"
+        rel="noopener noreferrer"
+      >
+        Ver versiones
+      </LinkButton>
+
+  6. Determina el especificador de paquete que usarás al instalar: `invokeai`, más cualquiera de estos extras entre corchetes, separados por comas.
+
+      <SetupSwitch>
+      <SetupVariant os="windows linux" gpu="nvidia">
+        - `cuda`, si usas `--torch-backend=cu130` en el paso siguiente (GPU Nvidia en Windows x64 o Linux x86_64). Instala la compilación de PyTorch con la que se prueba Invoke y, en Windows, Triton. Añádelo solo para Invoke 7 o posterior, y nunca con otro backend de torch: fija la compilación CUDA 13 de PyTorch, que ningún otro backend proporciona.
+        - `xformers`, si tienes una GPU Nvidia de la serie 16xx o 20xx. Es una optimización de rendimiento.
+
+        Por ejemplo, `invokeai[cuda]` para una GPU de la serie 30xx o posterior, o `invokeai[cuda,xformers]` para una GPU de la serie 16xx o 20xx.
+      </SetupVariant>
+      <SetupVariant gpu="amd intel none apple arm64" label="Todas las configuraciones excepto NVIDIA">
+        Usa `invokeai` sin extras. El extra `cuda` es solo para `--torch-backend=cu130` (GPU Nvidia en Windows x64 o Linux x86_64): fija la compilación CUDA 13 de PyTorch, que ningún otro backend proporciona. El extra `xformers` es solo para GPU Nvidia de las series 16xx o 20xx.
+      </SetupVariant>
+      </SetupSwitch>
+
+  7. Determina el backend de torch que usarás en la instalación, si corresponde. Es necesario para que se instale la versión correcta de torch. Esto se consigue con la [compatibilidad integrada de UV con torch.](https://docs.astral.sh/uv/guides/integration/pytorch/#automatic-backend-selection)
+
+      :::note[Selección del backend de torch]
+        Elige un backend de torch solo cuando se aplique a tu sistema. En todos los demás casos, no uses ningún backend de torch.
+      :::
+
+      <SetupSwitch>
+      <SetupVariant os="windows linux" gpu="nvidia">
+        Usa:
+        ```sh
+        --torch-backend=cu130
+        ```
+      </SetupVariant>
+      <SetupVariant os="windows linux" gpu="intel">
+        Usa:
+        ```sh
+        --torch-backend=xpu
+        ```
+      </SetupVariant>
+      <SetupVariant os="windows" gpu="amd">
+        No uses ningún backend de torch. AMD publica sus wheels de ROCm en su propio índice, con los kernels de GPU en un paquete independiente para cada arquitectura de GPU. En el paso siguiente, fíjalos para la arquitectura de tu GPU y apunta `uv` a ese índice.
+      </SetupVariant>
+      <SetupVariant os="linux" gpu="amd">
+        No uses ningún backend de torch. En el paso siguiente, instala los wheels de ROCm 10 de AMD desde el índice de AMD, como hace el Launcher, con los kernels de GPU fijados para la arquitectura de tu GPU.
+
+        ROCm 10 no tiene kernels para las tarjetas basadas en Vega (gfx900/gfx906). Para ellas, usa en su lugar la compilación ROCm 7.2 de PyTorch:
+        ```sh
+        --torch-backend=rocm7.2
+        ```
+
+        :::tip[Versiones de ROCm y torch]
+          Es preferible torch 2.13+ en el índice `rocm7.2`: sus kernels de atención incluidos (AOTriton
+          0.12b) son unas 3 veces más rápidos en tarjetas RDNA3 que los de la generación 2.10/`rocm7.1`.
+          Se informó de que torch 2.12.x en el índice `rocm7.1`, más antiguo, rompía la generación
+          ([#9410](https://github.com/invoke-ai/InvokeAI/issues/9410)); si tienes que quedarte en
+          `rocm7.1`, pasa también `"torch<2.12"` para restringir el resolvedor.
+        :::
+      </SetupVariant>
+      <SetupVariant os="windows" gpu="arm64">
+        No uses ningún backend de torch. torch viene del índice propio de NVIDIA, y tres paquetes que no tienen compilación ARM64 en PyPI (OpenCV, blake3, tiktoken) vienen de wheels que publica Invoke. Usa estas dos opciones en lugar de `--torch-backend`:
+        ```sh
+        --index https://pypi.nvidia.com/nvtorch_oot/ --find-links https://github.com/invoke-ai/InvokeAI/releases/download/win-arm64-wheels-v1/index.html
+        ```
+        Con o sin GPU NVIDIA: es la única compilación de torch para Windows ARM64. Consulta los [requisitos del sistema](../system-requirements#windows-on-arm64-rtx-spark) para ver las diferencias de funciones de la plataforma.
+      </SetupVariant>
+      <SetupVariant os="linux" gpu="none">
+        En `x86_64`, usa:
+        ```sh
+        --torch-backend=cpu
+        ```
+        En ARM64 (`aarch64`, por ejemplo Raspberry Pi 5), **no** uses ningún backend de torch. Los wheels predeterminados de PyPI son solo para CPU en ARM64 y funcionan sin más.
+      </SetupVariant>
+      <SetupVariant os="windows" gpu="none">
+        No uses ningún backend de torch.
+      </SetupVariant>
+      <SetupVariant os="macos">
+        No uses ningún backend de torch.
+      </SetupVariant>
+      </SetupSwitch>
+
+  8. Instala el paquete `invokeai`. Sustituye el especificador de paquete y la versión.
+
+      <SetupSwitch>
+      <SetupVariant os="windows" gpu="nvidia">
+        ```ps
+        uv pip install "<PACKAGE_SPECIFIER>==<VERSION>" `
+          --python 3.12 --python-preference only-managed `
+          --torch-backend=cu130 --force-reinstall
+        ```
+      </SetupVariant>
+      <SetupVariant os="linux" gpu="nvidia">
+        ```sh
+        uv pip install "<PACKAGE_SPECIFIER>==<VERSION>" \
+          --python 3.12 --python-preference only-managed \
+          --torch-backend=cu130 --force-reinstall
+        ```
+      </SetupVariant>
+      <SetupVariant os="windows" gpu="intel">
+        ```ps
+        uv pip install "<PACKAGE_SPECIFIER>==<VERSION>" `
+          --python 3.12 --python-preference only-managed `
+          --torch-backend=xpu --force-reinstall
+        ```
+      </SetupVariant>
+      <SetupVariant os="linux" gpu="intel">
+        ```sh
+        uv pip install "<PACKAGE_SPECIFIER>==<VERSION>" \
+          --python 3.12 --python-preference only-managed \
+          --torch-backend=xpu --force-reinstall
+        ```
+      </SetupVariant>
+      <SetupVariant os="windows" gpu="amd">
+        Sustituye también el `<TARGET>` de tu GPU (consulta más abajo).
+
+        ```ps
+        uv pip install <PACKAGE_SPECIFIER>==<VERSION> `
+          "torch[device-<TARGET>]==2.13.0+rocm10.1.0" `
+          "torchvision[device-<TARGET>]==0.28.0+rocm10.1.0" `
+          --index https://stable.repo.amd.com/rocm/whl-next/ `
+          --index-strategy unsafe-best-match `
+          --python 3.12 --python-preference only-managed `
+          --force-reinstall
+        ```
+      </SetupVariant>
+      <SetupVariant os="linux" gpu="amd">
+        Sustituye también el `<TARGET>` de tu GPU (consulta más abajo).
+
+        ```sh
+        uv pip install <PACKAGE_SPECIFIER>==<VERSION> \
+          "torch[device-<TARGET>]==2.13.0+rocm10.1.0" \
+          "torchvision[device-<TARGET>]==0.28.0+rocm10.1.0" \
+          --index https://stable.repo.amd.com/rocm/whl-next/ \
+          --index-strategy unsafe-best-match \
+          --python 3.12 --python-preference only-managed \
+          --force-reinstall
+        ```
+      </SetupVariant>
+      <SetupVariant os="windows" gpu="arm64">
+        ```ps
+        uv pip install <PACKAGE_SPECIFIER>==<VERSION> `
+          --python cpython-3.12-windows-aarch64-none --python-preference only-managed `
+          --index https://pypi.nvidia.com/nvtorch_oot/ `
+          --find-links https://github.com/invoke-ai/InvokeAI/releases/download/win-arm64-wheels-v1/index.html `
+          --force-reinstall
+        ```
+      </SetupVariant>
+      <SetupVariant os="linux" gpu="none">
+        En `x86_64`:
+
+        ```sh
+        uv pip install "<PACKAGE_SPECIFIER>==<VERSION>" \
+          --python 3.12 --python-preference only-managed \
+          --torch-backend=cpu --force-reinstall
+        ```
+
+        En ARM64 (`aarch64`), sin backend de torch:
+
+        ```sh
+        uv pip install <PACKAGE_SPECIFIER>==<VERSION> \
+          --python 3.12 --python-preference only-managed \
+          --force-reinstall
+        ```
+      </SetupVariant>
+      <SetupVariant os="windows" gpu="none">
+        ```ps
+        uv pip install <PACKAGE_SPECIFIER>==<VERSION> `
+          --python 3.12 --python-preference only-managed `
+          --force-reinstall
+        ```
+      </SetupVariant>
+      <SetupVariant os="macos">
+        ```sh
+        uv pip install <PACKAGE_SPECIFIER>==<VERSION> \
+          --python 3.12 --python-preference only-managed \
+          --force-reinstall
+        ```
+      </SetupVariant>
+      </SetupSwitch>
+      <SetupVariant os="windows linux" gpu="amd">
+        | `<TARGET>` | GPU |
+        | --- | --- |
+        | `gfx1201` | Serie RX 9070 y Radeon AI PRO R9700 |
+        | `gfx1200` | Serie RX 9060 |
+        | `gfx1100` | Serie RX 7900 |
+        | `gfx1101` | Series RX 7700 y 7800 |
+        | `gfx1102` | Serie RX 7600 |
+        | `gfx1151` | Ryzen AI Max |
+
+        Para otras GPU, consulta la [tabla de arquitecturas de GPU](https://github.com/ROCm/TheRock/blob/main/RELEASES.md#gfx-target-lookup-table) de AMD.
+      </SetupVariant>
+      <SetupVariant os="linux" gpu="amd">
+        Para una tarjeta basada en Vega (gfx900/gfx906), instala en su lugar la compilación ROCm 7.2 de PyTorch:
+
+        ```sh
+        uv pip install "<PACKAGE_SPECIFIER>==<VERSION>" \
+          --python 3.12 --python-preference only-managed \
+          --torch-backend=rocm7.2 --force-reinstall
+        ```
+      </SetupVariant>
+
+  9. Desactiva y vuelve a activar tu venv para que los comandos específicos de invokeai estén disponibles en el entorno:
+
+      <SetupSwitch>
+      <SetupVariant os="windows">
+        ```ps
+        deactivate
+        .venv\Scripts\activate
+        ```
+      </SetupVariant>
+      <SetupVariant os="macos linux">
+        ```bash
+        deactivate && source .venv/bin/activate
+        ```
+      </SetupVariant>
+      </SetupSwitch>
+
+  10. Ejecuta la aplicación indicando como directorio raíz el directorio que creaste antes:
+
+      ```sh
+      invokeai-web --root ~/invokeai
+      ```
+
+      Abre `http://localhost:9090` en tu navegador. En el primer arranque, **Set up Invoke** te pide que [crees la cuenta de administrador](/configuration/multi-user-mode/admin-guide/#set-up-multi-user-mode).
+
+      Para conservar una instalación existente tal como está, dale a v7 un directorio propio: consulta [Ejecutar v7 junto a v6](/start-here/upgrading/#run-v7-alongside-v6).
+</Steps>
+
+Si ejecutas Invoke en un servidor sin interfaz gráfica, puede que quieras instalar y ejecutar Invoke desde la línea de comandos.
+
+No tenemos previsto mantener scripts para esto en adelante; en su lugar, centramos nuestros recursos de desarrollo en el [Launcher](../installation) con interfaz gráfica.
+
+Puedes crear tus propios scripts para esto copiando los pocos comandos de esta guía. La [documentación de la interfaz `pip`](https://docs.astral.sh/uv/reference/cli/#uv-pip-install) de `uv` puede resultarte útil.

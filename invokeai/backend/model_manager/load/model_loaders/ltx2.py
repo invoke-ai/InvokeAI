@@ -286,7 +286,7 @@ class _LTX2ComponentLoading:
         )
 
     def _load_connectors(self, config: Main_Diffusers_LTX2_Config) -> AnyModel:
-        from diffusers.pipelines.ltx2.connectors import LTX2TextConnectors
+        from diffusers import LTX2TextConnectors
 
         dtype = self._decision(config, SubModelType.Connectors).dtype
         sd: dict[str, torch.Tensor] = {}
@@ -304,7 +304,7 @@ class _LTX2ComponentLoading:
         )
 
     def _load_upsampler(self, path: Path, temporal: bool, dtype: torch.dtype) -> AnyModel:
-        from diffusers.pipelines.ltx2.latent_upsampler import LTX2LatentUpsamplerModel
+        from diffusers import LTX2LatentUpsamplerModel
 
         what = "LTX-2 temporal latent upsampler" if temporal else "LTX-2 spatial latent upsampler"
         params = cc.LTX2_5_TEMPORAL_UPSAMPLER_CONFIG if temporal else cc.LTX2_5_SPATIAL_UPSAMPLER_CONFIG

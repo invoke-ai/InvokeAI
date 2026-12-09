@@ -1,0 +1,271 @@
+---
+title: Guía del Canvas
+description: Una guía detallada del Canvas, con sus herramientas y sus opciones, la navegación, los botones del encabezado, el marco de generación, las selecciones, la transformación, los filtros, el área de preparación, los menús, los ajustes y los atajos de teclado.
+lastUpdated: 2026-11-15
+---
+
+import { Image } from 'astro:assets';
+import toolbar from '../assets/canvas-toolbar.webp';
+import frameProps from '../assets/canvas-frame-properties.webp';
+import contextMenu from '../assets/canvas-context-menu.webp';
+import canvasSettings from '../assets/canvas-settings.webp';
+
+Esta página describe el propio Canvas: sus herramientas, controles y menús. Para una introducción al trabajo con el Canvas, consulta [Crear imágenes con el Canvas](/users-guide/canvas/introduction/). El panel Layers, donde se gestionan las capas y sus ajustes, tiene su propia [guía](/users-guide/canvas/layers-panel/).
+
+Cada proyecto tiene un lienzo. Se abre en el centro del diseño **Edit** (**Alt+2**), o pulsa **2** para traerlo al frente.
+
+<Image src={toolbar} alt="El Canvas con su barra de herramientas a la izquierda y los botones del encabezado en la parte superior: el menú de zoom, el menú Frame, deshacer y rehacer, guardar, borrar el lienzo, ajustes y más." width={560} />
+
+## Herramientas
+
+La barra de herramientas del borde izquierdo del lienzo contiene las herramientas de dibujo y edición; pasa el puntero sobre una herramienta para ver su tecla. Las opciones de una herramienta aparecen en la sección **Tool** de la pestaña **Properties** del panel Layers, no en el lienzo. Un lienzo nuevo se abre con el Brush (un proyecto antiguo cuya máscara de inpainting vacía está seleccionada se abre con Pan, para que un primer trazo nunca pinte la máscara por sorpresa); a partir de ahí, cada proyecto recuerda la herramienta que estabas usando.
+
+Una herramienta que no puede cambiar la capa seleccionada lo indica en lugar de no hacer nada: el puntero muestra una señal de prohibido sobre el lienzo, y al pulsar se explica que la capa está oculta, excluida de la generación, bloqueada o todavía cargándose. El Brush, el Eraser, Shape y las acciones **Fill** y **Erase** de la selección también rechazan una capa ocultada con **Hide on canvas**, para que no se pinte nada fuera de la vista. El Eraser funciona en capas de pintura, imágenes, capas de control y máscaras: con una capa de grupo, texto, forma o degradado seleccionada, o sin nada seleccionado, lo indica en lugar de añadir una capa vacía. La herramienta Gradient no añade un degradado mientras hay seleccionada una máscara de inpainting o una capa de guía regional. Con una capa de imagen bloqueada u oculta seleccionada, el Brush ofrece **Paint on a new layer** en lugar de añadir una sin preguntar. La nueva capa va encima de esa capa, o encima del grupo que la bloquea u oculta, y queda seleccionada; pulsar de nuevo reemplaza el ofrecimiento en lugar de añadir otro.
+
+| Herramienta | Tecla | Qué hace |
+|---|---|---|
+| **Pan** | **H** | Desplaza la vista arrastrando. Mantén pulsada **Space** para desplazarte desde cualquier herramienta. |
+| **Move** | **V** | Mueve las capas seleccionadas. **Shift** bloquea la dirección. Arrastrar dentro de una selección levanta los píxeles seleccionados para que puedas moverlos; **Enter** los coloca. |
+| **Transform** | **Shift+T** | Escala y gira la capa seleccionada con controladores. Consulta [Transformar capas](#transforming-layers). |
+| **Generation frame** | **C** | Mueve y redimensiona el marco de generación. Toca **C** para cambiar a ella, o mantén pulsada **C** para usarla brevemente. |
+| **Brush** | **B** | Pinta en la capa ráster seleccionada, o pinta una máscara o una región en la máscara de inpainting o la capa de guía regional seleccionada. **Shift**-clic dibuja una línea recta desde el final del último trazo en esa capa. |
+| **Eraser** | **E** | Borra pintura o máscara. **Shift**-clic borra una línea recta, como con el Brush. |
+| **Shape** | **U** | Dibuja un rectángulo, una elipse, un triángulo, una estrella, un polígono o una forma a mano alzada en una capa ráster, o añade un área con forma a la máscara de inpainting o la capa de guía regional seleccionada. En una capa vectorial, dibuja trazados editables en lugar de píxeles. Pulsa **U** de nuevo para recorrer las formas. |
+| **Spline Edit** | **S** | Edita puntos, curvas y trazados individuales en la capa vectorial seleccionada. Consulta [Capas vectoriales y splines](#vector-layers-and-splines). |
+| **Gradient** | **G** | Crea un degradado lineal o radial. |
+| **Text** | **T** | Añade texto editable. |
+| **Marquee select** / **Lasso select** | **M** / **L** | Selecciona un área de píxeles. Pulsa **M** de nuevo para alternar entre rectángulo y elipse, o **L** de nuevo para mano alzada y polígono. |
+| **Color picker** | **I** | Toma un color del lienzo (consulta más abajo). |
+
+Los botones Shape y Select contienen varias herramientas. Haz clic para usar la actual, o mantén pulsado el botón (o haz clic derecho en él, o pulsa **→** sobre él) para elegir otra en un menú que muestra cada herramienta con su atajo. Para tomar un color del lienzo, mantén pulsada **Alt** con la herramienta Brush, Eraser, Gradient, Text o Pan y haz clic, o pulsa **I** para la herramienta Color picker. Move, Transform, Generation frame, Shape y las herramientas de selección usan **Alt** ellas mismas, así que mantenerla pulsada ahí cambia su arrastre. Mientras tomas el color, una **lupa** redonda sigue al puntero: amplía los píxeles que lo rodean, enmarca en el centro el píxel que se tomará y muestra los valores RGB de ese píxel. La lupa y el selector leen la imagen que hay bajo las superposiciones de Inpaint Mask y Regional Guidance. Para reutilizar el color de relleno de una máscara, selecciona la máscara y abre su control de color de relleno en Properties. El propio puntero está oculto, así que apunta con el píxel enmarcado. Puedes arrastrar para ir tomando muestras; el color se establece al soltar, y **Escape** cancela la selección y restaura el color anterior. El color tomado va a lo que estés editando:
+
+* el tinte de la máscara seleccionada, mientras **Mask tint** está elegido en la pestaña [Color](/users-guide/canvas/layers-panel/#color);
+* el relleno de la capa de forma seleccionada cuando la muestra de primer plano está activa, o su trazo cuando la muestra de fondo está activa. Tomar un color nunca activa un relleno o un trazo que la forma no tenga; en su lugar establece el color activo;
+* el color de la capa de texto seleccionada;
+* en otro caso, el color de primer plano o de fondo activo.
+
+Tomar un color que cambia una capa es un paso que se puede deshacer. Las paradas de un degradado no reciben el color tomado; con la herramienta Gradient, el color tomado establece el color de primer plano o de fondo.
+
+### Opciones de las herramientas
+
+* **Brush**: **Size**, **Opacity** y **Hardness**; el color de **Foreground**; y, en **Dynamics**, si la presión del lápiz afecta al ancho o a la opacidad. **[** y **]** hacen el pincel más pequeño o más grande, igual que **Ctrl**+desplazamiento con la rueda del ratón. En un trackpad, **Ctrl**+desplazamiento hace zoom en su lugar. Pintar en una capa de imagen, como un resultado aceptado o una imagen añadida, pinta en esa misma capa en lugar de añadir una nueva; deshacer una vez restaura la imagen original. **Shift**-clic une el clic con el final del último trazo de Brush o Eraser en la misma capa mediante una línea recta. La línea respeta la selección y el recorte del marco como cualquier trazo, y deshacer una vez la elimina. Deshacer, rehacer o eliminar la capa borra el punto recordado, así que el siguiente **Shift**-clic pinta un punto.
+* **Eraser**: **Size**, **Opacity** y **Hardness**; y, en **Dynamics**, si la presión del lápiz afecta al ancho. La presión nunca cambia la intensidad con la que borra el borrador.
+
+Las opciones de Brush, Eraser, Shape y Text se recuerdan para tu cuenta, así que son las mismas en todos los proyectos y después de recargar. Los colores son propios de cada proyecto.
+* **Shape**: los ajustes de la siguiente forma: su **Kind**, una fila de botones que muestra cada forma (apunta a una para ver su nombre), y **Place on**, que dibuja en la **Selected layer** o en una **New layer** propia. En una capa vectorial seleccionada, Shape dibuja trazados editables; consulta [Capas vectoriales y splines](#vector-layers-and-splines). Solo una capa de pintura, una máscara de inpainting o una capa de guía regional aceptan píxeles de forma. Con cualquier otra capa no vectorial seleccionada, o sin nada seleccionado, **Selected layer** no está disponible y **New layer** muestra adónde irá la forma; una nota debajo explica por qué. Tu preferencia de ubicación vuelve cuando seleccionas una capa de pintura o una máscara. En el grupo **Appearance** de la herramienta, **Fill**, **Stroke** y el **Width** del trazo establecen los valores predeterminados de la siguiente forma. Para editar el aspecto de una forma existente, usa la sección **Layer** bajo las opciones de la herramienta; esos controles siguen disponibles con cualquier herramienta activa y cada gesto es un paso que se puede deshacer. **Shift** restringe las proporciones, **Alt** dibuja desde el centro y **Shift+Alt** hace ambas cosas. **Ctrl** (**Cmd** en macOS) recorta la forma de la capa de pintura o la máscara seleccionada en lugar de dibujarla, diga lo que diga **Place on**: borra como el Eraser y nunca añade una capa. Si no hay ninguna capa de pintura o máscara seleccionada, un aviso lo indica y no se dibuja nada. Para los polígonos, haz clic para colocar puntos y haz doble clic, pulsa **Enter** o haz clic en el primer punto para cerrar la forma; **Escape** descarta los puntos sin dibujar nada. Con una máscara de inpainting o una capa de guía regional seleccionada, la forma se añade a la máscara o a la región, lo que convierte las formas en una manera rápida de marcar áreas rectangulares o geométricas; los colores se ignoran.
+* **Gradient**: **Kind** (Linear o Radial), **Angle** y las **Stops** de color, que se pueden añadir y quitar o seguir los colores de primer plano y de fondo. Arrastrar crea una capa de degradado del tamaño del marco de generación, o recoloca la capa de degradado seleccionada.
+* **Text**: **Family**, **Style** o **Weight** de la fuente, **Size**, **Line height**, **Align** y el color de **Fill**. Haz clic en el lienzo para empezar a escribir; **Ctrl+Enter** o hacer clic en otro lugar termina el texto, y **Escape** lo cancela. El texto sigue siendo editable como capa de texto.
+* **Marquee select** y **Lasso select**: la **Shape** y el **Mode** de selección (Replace, Add, Subtract o Intersect). **Shift** añade a la selección y **Alt** resta de ella. Un lazo poligonal se cierra como una forma de polígono, y **Escape** descarta sus puntos y conserva la selección actual. Las **Actions** rellenan o borran la selección en la capa de pintura, imagen, capa de control o máscara seleccionada (una máscara recibe cobertura completa), la levantan a una **New layer**, la invierten con **Invert**, seleccionan todo o la anulan con **Deselect**.
+
+### Capas vectoriales y splines
+
+Crea una **Vector layer** desde el menú **+** del panel Layers, selecciónala y luego usa **Shape** para dibujar trazados. Los trazados vectoriales son guías, no píxeles de imagen. Si quieres, puedes cambiar su **Guide color** en las Properties de la capa.
+
+Elige **Spline Edit** (**S**) en la barra de herramientas del Canvas y haz clic en un trazado o en uno de sus puntos de control para editarlo. Arrastra un punto de control para moverlo, o arrastra sus manejadores para cambiar la forma de la curva a cada lado. **Shift**-clic en una curva añade un punto de control. **Ctrl**-clic (**Cmd** en macOS) o arrastrar un cuadro de selección selecciona varios puntos de control.
+
+En las Properties de la herramienta, **Corner**, **Smooth** y **Symmetric** se aplican a los puntos de control seleccionados:
+
+* **Corner** permite que cada manejador se mueva de forma independiente, lo que permite una esquina afilada.
+* **Smooth** mantiene los dos manejadores alineados, con longitudes independientes, para una curva suave que pasa por el punto.
+* **Symmetric** mantiene los manejadores alineados y de igual longitud, de modo que ajustar uno refleja el otro.
+
+**Split** divide un trazado en el punto de control seleccionado; **Join** une los extremos seleccionados compatibles. En **Path**, los controles de suavizado te permiten suavizar todo el trazado activo o solo sus puntos de control seleccionados. Las acciones restantes copian el trazado activo, extraen una copia a una nueva capa vectorial o eliminan el trazado.
+
+Haz clic derecho en un trazado individual de la capa vectorial seleccionada, o selecciona un trazado y pulsa **Shift+F10** con el lienzo enfocado, para acceder a **Transform Path**, **Trace Path** y **Fill Path** (solo trazados cerrados). Estas operaciones solo afectan al trazado seleccionado, no a toda la capa vectorial.
+
+Para renderizar toda la capa vectorial, elige **Trace/Fill** en las Properties de la capa vectorial. **Fill** y **Stroke** determinan si se renderizan regiones rellenas, líneas trazadas o ambas. **Trace Path** siempre traza el trazado individual; **Fill Path** rellena el trazado cerrado individual.
+
+Tanto las operaciones sobre trazados individuales como el renderizado de toda la capa usan el color de relleno, el color de trazo, **Stroke width** y los ajustes opcionales de afilado de las Properties de la capa vectorial. Estos ajustes, junto con los interruptores **Fill** y **Stroke**, se guardan de forma independiente para cada capa vectorial. Cambiarlos no cambia la herramienta Brush ni otras capas vectoriales.
+
+El renderizado crea una capa ráster para la generación y la exportación, y mantiene editables los trazados vectoriales originales.
+
+### Fuentes
+
+La herramienta Text ofrece familias de fuentes integradas, además de las fuentes que añadas. Para añadir fuentes, abre **Fonts** en el Launchpad y usa **Add Fonts** para subir archivos `.ttf`, `.otf`, `.woff` o `.woff2`. Las fuentes subidas son privadas de tu cuenta (**My fonts**); los administradores también pueden subir fuentes compartidas para todos los usuarios del servidor. Selecciona una fuente en la biblioteca para previsualizarla y ver sus ejes de variación e instancias con nombre. Las fuentes variables muestran esos ejes en las opciones de la herramienta Text.
+
+Las fuentes colocadas en el directorio de fuentes del servidor también están disponibles para todos. Es `fonts` en la carpeta raíz de InvokeAI de forma predeterminada y se puede cambiar con `fonts_dir` en `invokeai.yaml`. Puede contener subcarpetas. Actualiza la aplicación después de añadir o quitar archivos allí.
+
+Si un proyecto usa una fuente que no está instalada, un cuadro de diálogo te permite reintentar, subir la fuente o elegir una sustituta. Puedes seguir editando con una fuente alternativa marcada, pero generar o guardar el texto afectado necesita la fuente. Cuando exportas un proyecto, **Include font files** incluye las fuentes que usa, si tienes derecho a redistribuirlas.
+
+Las selecciones restringen la pintura: mientras hay un área seleccionada, los trazos de pincel se quedan dentro de ella. **Ctrl+A** selecciona todo, **Ctrl+D** anula la selección y **Ctrl+Shift+I** invierte la selección.
+
+:::note[Cambios respecto a v6]
+En InvokeAI 6, el Lasso dibujaba directamente en una máscara de inpainting y creaba una si hacía falta. En v7, el Lasso y el Marquee crean selecciones de píxeles en cualquier capa. Para enmascarar un área irregular, selecciónala con el Lasso, selecciona la máscara de inpainting o la capa de guía regional y elige **Fill** en las acciones de la selección (o pinta sobre el área: los trazos de pincel se quedan dentro de la selección).
+:::
+
+## Navegar por el lienzo
+
+* **Zoom** con la rueda del ratón, que hace zoom alrededor del puntero, o elige un nivel en el menú de zoom del encabezado (del 25% al 500%). **Ctrl+1**, **Ctrl+2**, **Ctrl+3** y **Ctrl+4** hacen zoom al 100%, 200%, 400% y 800% alrededor del centro de la vista. Muchos navegadores usan estas teclas para cambiar de pestaña y no las pasan a la página; en ese caso, elige **Zoom to 100%**, **Zoom to 200%**, **Zoom to 400%** o **Zoom to 800%** en la paleta de comandos (**Ctrl+K**), o asigna otras teclas en **Settings → Hotkeys**. En un trackpad, desplazar con dos dedos mueve la vista y pellizcar hace zoom alrededor del puntero. El lienzo reconoce un trackpad la primera vez que pellizcas o te desplazas en diagonal sobre él, y lo recuerda en ese navegador; una rueda de ratón sigue haciendo zoom. Si identifica mal tu dispositivo, configura **Scroll input** en los ajustes del lienzo.
+* **Desplázate** con la herramienta Pan, manteniendo pulsada **Space** o arrastrando con el botón central del ratón.
+* **Fit to view**, en la parte superior del menú de zoom del encabezado, ajusta el marco de generación y todas las capas a la ventana.
+
+## El encabezado
+
+Los botones de la parte superior del lienzo, de izquierda a derecha:
+
+* **Zoom**: muestra el nivel de zoom actual. Su menú ofrece **Fit to view** y luego los niveles de zoom del 25% al 500%.
+* **Frame**: un menú para el marco de generación:
+  * **Edit frame** selecciona la herramienta Frame, para que puedas arrastrar sus controladores o escribir un tamaño en las opciones de la herramienta.
+  * **Fit frame to layers** (**Shift+N**) redimensiona el marco de generación al área que cubren todas las capas. Con **Snap to grid** activado, el marco se reduce luego hacia dentro hasta la cuadrícula del modelo, por lo que puede recortar de cada borde de las capas hasta un paso de cuadrícula menos un píxel.
+  * **Fit frame to masks** (**Shift+B**) redimensiona el marco de generación para abarcar las máscaras de inpainting, con un margen igual al **Mask blur** (en la sección **Compositing** del panel Generate) más 8 píxeles, para que el borde difuminado de la máscara quede dentro del marco. Con el difuminado predeterminado de 16, el margen es de 24 píxeles. Con **Snap to grid** activado, el marco crece luego hacia fuera hasta la cuadrícula del modelo, por lo que el margen puede ser más ancho, pero nunca más estrecho.
+  * **Use frame as** toma una instantánea de lo que hay dentro del marco como **New global reference image**, **New regional reference image**, **New control layer** o **New raster layer**, igual que **Create from frame** en el menú contextual. Las ediciones posteriores del lienzo no cambian la instantánea.
+* **Undo** (**Ctrl+Z**) y **Redo** (**Ctrl+Shift+Z** o **Ctrl+Y**). Sus descripciones emergentes nombran el paso que desharían o reharían.
+* **Save to Gallery**: un menú con **Save Frame to Gallery**, que guarda solo lo que hay dentro del marco de generación, y **Save Canvas to Gallery**, que guarda el área que cubren las capas ráster visibles. Cada opción muestra el tamaño que guardaría y el tablero al que va: el tablero al que van los resultados nuevos, indicado en **Saving to** en el encabezado de la galería (consulta [Elegir adónde va el contenido nuevo](/users-guide/gallery/introduction/#choosing-where-new-media-goes)). Un mensaje indica el tablero al que fue la imagen; su botón **Show in Gallery** selecciona la imagen en la galería y mantiene el Canvas en el centro.
+* **Clear canvas** (**Ctrl+Alt+N**, **Cmd+Option+N** en macOS): borra todas las capas y los resultados en preparación y empieza un lienzo nuevo con una máscara de inpainting vacía. La confirmación indica cuántas capas y resultados en preparación se eliminan y, cuando todavía hay generaciones en curso para este lienzo, ofrece detenerlas (si no, sus resultados se descartan al terminar). Los trazos que todavía se están guardando se guardan primero; si no se pueden guardar, no se borra nada. Un punto de restauración en la pestaña [History](/users-guide/canvas/layers-panel/#history) conserva el lienzo borrado, y el aviso que aparece a continuación tiene **Undo** (un lienzo en blanco no conserva punto de restauración). El historial de deshacer del lienzo se borra.
+* **Canvas settings**: consulta [más abajo](#canvas-settings).
+
+## El marco de generación
+
+El marco de generación es el área que se genera. Con la herramienta **Generation frame** seleccionada, arrastra dentro del marco para moverlo y arrastra sus controladores para redimensionarlo. **Shift** mantiene las proporciones, **Ctrl** redimensiona desde el centro y **Alt**, pulsada antes o durante el arrastre, desactiva el ajuste a la cuadrícula del modelo.
+
+<Image src={frameProps} alt="Las opciones de la herramienta Generation frame: Position X e Y, y Size y Aspect del marco con un botón de bloqueo." width={420} />
+
+Las opciones de la herramienta muestran la **Position** y el **Size** del marco, y un selector **Aspect** con las relaciones de aspecto habituales y las que has guardado, con un bloqueo. Elegir una relación conserva el número de píxeles del marco y lo redimensiona alrededor de su centro, igual que al elegirla en el panel Generate; el bloqueo por sí solo conserva el tamaño del marco. Mientras el Canvas sea donde generas, el marco y la sección **Size** del panel Generate tienen un único tamaño: la sección indica *Linked to the canvas frame*, el bloqueo de aspecto es compartido, y un ancho o un alto escrito en cualquiera de los dos sitios redimensiona el marco alrededor de su centro. Un cambio de tamaño del marco hecho desde el panel Generate es un paso del lienzo, así que **Ctrl+Z** en el lienzo restaura el marco y el tamaño a la vez. El tamaño se ajusta a los tamaños que admite el modelo seleccionado.
+
+### Qué ve el modelo
+
+Cuando pulsas **Invoke**, el contenido ráster activado que hay dentro del marco se combina en la imagen de la que parte el modelo. El contenido fuera del marco no se incluye, aunque siga visible en el lienzo. Las capas de control y la guía regional también se leen solo dentro del marco.
+
+Por eso la colocación es importante. Si el modelo necesita continuar una forma, igualar una textura o conservar parte de un sujeto, incluye dentro del marco lo suficiente para darle contexto al modelo. Mover el marco cambia qué parte de la imagen puede usar la siguiente generación.
+
+El marco no es una máscara: todo lo que hay dentro puede cambiar en imagen a imagen. Para regenerar solo parte del área, añade una [máscara de inpainting](/users-guide/canvas/introduction/#inpainting).
+
+### Tamaño del marco y tamaño de procesamiento
+
+El marco es la huella final de la generación en el lienzo. Con **Render at** (en la parte inferior de la sección **Size** del panel Generate; las versiones antiguas lo llamaban *Scale before processing*) en **Optimal for model** o **Custom**, InvokeAI genera a una resolución diferente, como el tamaño óptimo del modelo, y luego redimensiona el resultado para que encaje en el marco. Cuando ambos difieren, el indicador de la sección Size muestra los dos, primero el del marco, y su vista previa delimita el tamaño de renderizado con una línea discontinua. La esquina superior derecha del lienzo también los muestra: **Frame** es el tamaño del marco, y **Render**, que solo se muestra cuando es diferente, es el tamaño al que genera el modelo. Sigue al marco mientras lo arrastras y se oculta cuando el lienzo es demasiado pequeño para mostrarlo. **Optimal for model** solo amplía un marco más pequeño que el tamaño óptimo del modelo; nunca reduce uno más grande. Elige un marco lo bastante grande para incluir el contexto que necesita el modelo, sin salirte de un tamaño que el modelo y la memoria de tu GPU manejen bien.
+
+**Optimal for model** es la opción predeterminada, también para los proyectos antiguos que nunca guardaron una elección. Esos proyectos generaban antes al tamaño del marco. Procesar a una resolución diferente puede cambiar el resultado para la misma semilla, el tiempo de generación y el uso de memoria de la GPU. Para generar exactamente al tamaño del marco, elige **Frame size**; las elecciones guardadas se conservan.
+
+## Transformar capas
+
+Elige **Transform** en el menú de una capa, o pulsa **Shift+T**, para escalar y girar la capa seleccionada. Los controladores aparecen de inmediato, incluso cuando la herramienta Transform ya está activa; si todavía se está guardando un trazo de pincel, la herramienta cambia enseguida y los controladores aparecen cuando el trazo se ha guardado. Transform funciona en cualquier capa activada con contenido, incluidas las máscaras de inpainting y la guía regional. Los píxeles pintados (una capa de pintura, o una capa de control en la que has pintado) se redibujan a su nuevo tamaño; todas las demás capas, incluidas las máscaras de inpainting y la guía regional, conservan sus píxeles y solo cambia su colocación. El patrón de relleno de una máscara transformada y los nuevos trazos de pincel siguen su escala y su rotación, e **Invert mask** en una máscara girada invierte el cuadro delimitador del marco de generación tal como lo ve la máscara; la generación lee la máscara a través de su transformación, así que los resultados no se ven afectados.
+
+* Arrastra un controlador de esquina o de borde para escalar. Mientras el bloqueo de aspecto junto a **Size** está activado (de forma predeterminada), todos los controladores mantienen las proporciones de la capa; **Shift** escala libremente durante ese arrastre, o de forma proporcional mientras el bloqueo está desactivado. **Alt**, pulsada antes o durante el arrastre, escala desde el centro.
+* Arrastra justo fuera de una esquina para girar. **Shift** gira en pasos de 15°.
+* Arrastra dentro para mover.
+
+Pulsa **Enter** o haz clic en **Apply** para terminar, o **Escape** o **Cancel** para deshacer la transformación. Las opciones de la herramienta y la pestaña **Transform** del panel Layers establecen numéricamente la posición, el tamaño y la rotación. **Size** es el ancho y el alto propios de la capa en píxeles del lienzo; con el bloqueo de aspecto activado, cambiar uno cambia el otro en el mismo factor. Además de un número de píxeles, **W** y **H** aceptan un cambio del valor actual: escribe `50%` para la mitad, `*2` para duplicar o `/4` para una cuarta parte (o escribe primero el operador y luego el número), y pulsa **Enter**. **Escape** descarta el cambio. El botón de punto de referencia junto a **Position** elige qué punto de la capa (una esquina, el centro de un borde o el centro, que es el predeterminado) muestran y colocan **X** e **Y**, y qué punto se queda fijo cuando escribes un tamaño o una rotación. Los botones **Flip horizontal** y **Flip vertical** junto a **Rotation** reflejan la capa en su sitio respecto a su centro, sea cual sea el punto de referencia; también están en el menú de la capa, en **Flip**, y en la paleta de comandos, para la capa seleccionada. Mientras mueves píxeles seleccionados, voltear su capa voltea esos píxeles en su lugar, hasta que apliques o canceles el movimiento.
+
+Para recortar una capa al marco de generación, elige **Crop layer to frame** en su menú; una capa que está completamente fuera del marco no se modifica. **Fit to frame** escala una capa para que quepa dentro del marco. Para recortar todas las capas a la vez, usa **Crop all layers to frame** en el [menú del lienzo](#the-canvas-menu).
+
+## Filtros y selección de objetos
+
+**Filter**, en el menú de una capa ráster o en sus Properties, procesa la capa. Una capa de control no tiene Filter: su mapa proviene de la fila **Detection** de sus [Properties](/users-guide/canvas/layers-panel/#control-layer). Al iniciar Filter se abre la pestaña **Properties** del panel Layers, con el encabezado *Operation: Filter*, donde eliges y previsualizas el filtro. Los filtros se agrupan por finalidad:
+
+* **Edge detection**: Canny, HED, Lineart, Lineart Anime, MLSD, PiDiNet y Scribble.
+* **Depth & normal**: Depth Anything y Normal map.
+* **Pose & face**: DW Openpose y Mediapipe Face.
+* **Color & tone**: Color map, Adjust image y Grayscale.
+* **Blur & noise**: Content shuffle, Blur y Noise.
+* **Upscale**: un modelo de escalado.
+
+Elige un filtro y sus ajustes en Properties, haz clic en **Process** (o activa **Auto-update preview**) para previsualizar el resultado y luego aplícalo con **Apply**. Cuando una vista previa falla, **Process** aparece junto con el error incluso con la actualización automática activada, para que puedas volver a ejecutar los mismos ajustes. La flecha junto a Apply ofrece **Apply as** una nueva capa ráster o de control en su lugar. Los filtros de bordes, profundidad y pose producen las imágenes guía que necesitan las capas de control.
+
+**Select object**, en el menú de una capa, encuentra un objeto automáticamente con un modelo de segmentación. Sus ajustes se abren en la pestaña **Properties**, con el encabezado *Operation: Select Object*. En **Select by**, elige **Points & box** y haz clic en el objeto para añadir puntos (Shift-clic marca las áreas que se excluyen) o arrastra un cuadro a su alrededor, o elige **Prompt** y descríbelo con texto; al alternar entre ambos se conserva lo que introdujiste en cada uno. Con **Auto-update preview** activado (lo predeterminado, en **Settings**), la vista previa sigue cada cambio; con él desactivado, haz clic en **Find object**. Cuando una ejecución falla, **Find object** aparece junto con el error en cualquier caso, para que puedas volver a probar los mismos puntos, cuadro o prompt. Pulsar Enter en el prompt encuentra el objeto de inmediato. Después aplica el resultado con **Apply**, o usa la flecha junto a Apply para guardarlo como selección o como capa nueva. **Reset** borra los puntos, el cuadro y el prompt, y devuelve **Invert**, **Model**, **Refine edges** y **Show only the object** a sus valores predeterminados; **Auto-update preview** se queda como lo configuraste.
+
+## Ejecutar un workflow sobre una capa
+
+**Run workflow**, en el menú de una capa ráster o de control, procesa la capa con el workflow activo del proyecto, el que está abierto en el editor de workflows. En el cuadro de diálogo **Run workflow from layer**, elige:
+
+* **Workflow image input**: el campo de imagen del workflow que recibe la capa.
+* **Workflow image output**: el nodo cuya imagen es el resultado.
+* **Destination**: **Canvas staging**, **Replace layer**, **Copy as raster layer** o **Gallery**.
+
+Luego haz clic en **Run**. Si el workflow no tiene una entrada y una salida de imagen que se puedan conectar, el cuadro de diálogo lo indica. La capa debe estar activada, desbloqueada y no vacía.
+
+## El área de preparación
+
+Cuando el Canvas es el destino, los resultados aparecen en el área de preparación (staging) en la parte inferior del lienzo, no directamente sobre él. La barra de preparación te permite:
+
+* Recorrer los resultados con las flechas de la barra, con **Alt+[** y **Alt+]** en el lienzo, o con **←** y **→** en el lienzo o en la barra de preparación (las teclas de flecha se mueven entre las miniaturas y las seleccionan, mientras que <kbd>Tab</kbd> recorre las miniaturas en una sola parada, en la seleccionada; con la herramienta Move o Transform activa, **←** y **→** en el lienzo desplazan ligeramente la capa seleccionada en su lugar), y mostrar u ocultar las miniaturas de los resultados.
+* **Accept to layer**: añade el resultado actual como una nueva capa ráster encima de las capas ráster y cierra el área de preparación.
+  * Una máscara de inpainting, una guía regional o una capa de control seleccionada que todavía puedas editar sigue seleccionada, para que puedas seguir pintándola. Si no, se selecciona la nueva capa.
+  * Los demás resultados en preparación se apartan; el aviso indica cuántos son y su botón **Review the other** los recupera para revisarlos. Deshacer la capa aceptada en el lienzo elimina la capa, pero no devuelve el resultado al área de preparación.
+  * Mientras el resto del lote del resultado todavía está en cola o generándose, aceptar también cancela esas imágenes restantes. El lote aparece entonces como cancelado en la cola, y deshacer la capa aceptada no lo reinicia.
+  * La flecha junto a esta opción ofrece **Keep as hidden layer**, que añade el resultado como capa oculta (excluida de la generación) y mantiene abierta el área de preparación y el lote en ejecución.
+* Guardar el resultado actual con **Save to gallery**, descartarlo con **Discard** (**Delete** mientras la barra de preparación tiene el foco) o usar **Discard all**. Cada descarte tiene **Undo**. **Discard all** también detiene lo que todavía se está generando para este lienzo (Undo recupera los resultados, no la generación detenida) y conserva un punto de restauración en la pestaña History.
+* Ocultar la vista previa del resultado actual para compararlo con el lienzo que hay debajo.
+* **Auto-switch**: muestra cada resultado nuevo a medida que llega (**Newest**), sigue al que está en curso (**In progress**) o se queda en el actual (**Off**). Funciona como el de Preview. **In progress** mantiene seleccionado cada resultado terminado hasta que la siguiente imagen muestra su primera vista previa, para que el lienzo nunca se quede en blanco entre imágenes. Elegir tú mismo un resultado (haciendo clic o clic derecho en su miniatura, o llegando a él con las flechas de la barra o las teclas de flecha) dirige Auto-switch; mover el foco con <kbd>Tab</kbd> no lo hace. Elegir un resultado terminado pone Auto-switch en **Off** hasta que vuelvas a elegir un modo; elegir una imagen que todavía se está generando lo pone en **In progress** y mantiene esa imagen seleccionada mientras se genera, aunque empiece otra junto a ella. Elegir **In progress** en el menú muestra de inmediato una imagen que ya se está generando.
+* **Stop generating**: detiene todas las generaciones que siguen en curso para este lienzo, mientras quede alguna imagen por llegar. Los resultados que ya están en preparación se quedan para revisarlos.
+
+Haz clic derecho en la miniatura de un resultado para recuperar sus ajustes en el panel Generate. La barra también indica cuántos resultados hay pendientes, incluidos los que todavía se están generando.
+
+El lienzo sigue siendo editable mientras hay resultados en preparación o se está ejecutando una generación del lienzo: todas las herramientas, acciones de capa y atajos funcionan como siempre. Cada resultado conserva su lugar. Aparece donde estaba el marco de generación cuando pulsaste **Invoke**, y el lienzo delimita ese lugar con un marco ámbar discontinuo por cada resultado pendiente (más grueso para el seleccionado). Mover o redimensionar el marco de generación después solo afecta al siguiente **Invoke**; los resultados, y la imagen de progreso en directo, se quedan donde estaban. **Accept to layer** añade el resultado encima de todas las capas ráster tal como estén en ese momento, independientemente de lo que hayas pintado, añadido o eliminado mientras tanto, y antes coloca los píxeles que todavía estés moviendo y aplica una transformación que aún no hayas aplicado.
+
+Mientras se muestra una imagen de progreso o un resultado en preparación, solo se dibujan las capas ráster: las capas de control, las máscaras de inpainting, la guía regional y las regiones de regeneración se ocultan de la vista para que no tapen el resultado. Siguen participando en la generación. Permanecen ocultas mientras ocultas la vista previa con el botón del ojo para comparar el resultado con el lienzo que hay debajo, y vuelven a aparecer cuando aceptas o descartas los resultados. Mientras cambias una capa de control (la pintas, la borras, la mueves o la transformas, o mueves una selección de sus píxeles), o pintas, borras, mueves, transformas o arrastras una forma en una máscara de inpainting o una capa de guía regional, las capas ocultas se muestran sobre el resultado, y las regiones de regeneración a su alrededor, para que veas lo que cambias. Se vuelven a ocultar cuando sueltas, o cuando aplicas o cancelas la transformación o los píxeles movidos. Desplazar la vista, hacer zoom, tomar colores y desplazar ligeramente una capa con las teclas de flecha las mantienen ocultas. Lo mismo ocurre con **Fill** y **Erase** de la selección, **Delete** sobre una selección y **Cut** (**Ctrl+X**, **Cmd+X** en macOS): en una capa de control, una máscara de inpainting o una capa de guía regional hacen su cambio fuera de la vista, y lo ves cuando aceptas o descartas los resultados. Mientras un resultado oculta una capa de control, el lienzo no ofrece sus vistas Original, Map y Overlay.
+
+## El menú del lienzo
+
+Haz clic derecho en el lienzo para abrir el menú de la capa seleccionada, el mismo menú que en el panel Layers (consulta la [guía del panel Layers](/users-guide/canvas/layers-panel/#the-layer-menu)), con una sección **Canvas** adicional:
+
+<Image src={contextMenu} alt="El menú contextual del lienzo para una capa ráster, con las acciones de capa seguidas de una sección Canvas con Save to Gallery y Create From Frame." width={420} />
+
+* **Save to Gallery**: **Save Canvas to Gallery** o **Save Frame to Gallery**.
+* **Create from frame**: copia lo que hay dentro del marco de generación en una **New global reference image**, **New regional reference image**, **New control layer** o **New raster layer**.
+* **Crop all layers to frame**: recorta al marco de generación todas las capas ráster, capas de control, máscaras de inpainting y capas de guía regional, incluidas las capas ocultas y desactivadas y las capas dentro de grupos, como un único paso que se puede deshacer. Los grupos, el orden de las capas y la visibilidad no cambian. Una capa que está completamente fuera del marco se vacía en lugar de eliminarse. Las capas bloqueadas, y las capas de un grupo bloqueado, se omiten, al igual que las capas cuya imagen no se pudo leer, por ejemplo porque se eliminó de la galería; las demás capas se recortan igualmente. Si una imagen no se puede obtener por el momento, por ejemplo mientras el servidor se reinicia, no se recorta nada y el aviso te pide que lo intentes de nuevo. Un trazo de pincel que todavía se está guardando se guarda primero. Un aviso indica cuántas capas se recortaron, contando solo las que cambiaron, y cuántas capas bloqueadas se omitieron; nombra una capa que no se pudo leer y cuenta las demás. Cuando todas las capas están bloqueadas, o no hay capas, la opción no está disponible; al resaltarla se muestra por qué.
+
+Sin ninguna capa seleccionada, el menú solo tiene la sección Canvas.
+
+## Ajustes del Canvas
+
+El botón del engranaje del encabezado abre los ajustes del lienzo. Se guardan con el proyecto.
+
+<Image src={canvasSettings} alt="El popover Canvas settings con las opciones Behavior, Display y Grid." width={420} />
+
+* **Behavior**
+  * **Scroll input**: **Auto-detect** (la opción predeterminada) hace zoom con una rueda de ratón, y desplaza la vista y hace zoom al pellizcar con un trackpad. Si tu dispositivo se identifica mal, elígelo: un ratón con desplazamiento suave puede parecer un trackpad una vez que se ha reconocido uno. Con **Mouse wheel**, el desplazamiento hace zoom y **Ctrl**+desplazamiento cambia el tamaño del pincel. Con **Trackpad**, el desplazamiento mueve la vista y **Ctrl**+desplazamiento hace zoom. **[** y **]** cambian el tamaño del pincel en todos los modos.
+  * **Invert scroll for brush size**: invierte el cambio de tamaño del pincel con **Ctrl**+desplazamiento.
+  * **Clip strokes to frame**: mantiene la pintura dentro del marco de generación.
+  * **Output only generated regions**: cuando está activado, un resultado de inpainting u outpainting contiene solo el área regenerada, con el resto transparente; cuando está desactivado, incluye todo el marco.
+* **Display**
+  * **Show progress on canvas**: muestra la imagen mientras se forma durante la generación.
+  * **Dim outside frame**: atenúa todo lo que está fuera del marco de generación.
+  * **Show generation frame**: muestra el contorno discontinuo del marco.
+  * **Checkerboard background**: muestra las áreas transparentes como un tablero de ajedrez.
+* **Grid**
+  * **Show grid**: muestra la cuadrícula de tamaño del modelo.
+  * **Snap to grid**: ajusta a la cuadrícula el marco de generación, los movimientos y las transformaciones. Mantén pulsada **Alt** para anularlo.
+  * **Rule of thirds**: muestra guías de composición dentro del marco.
+
+## Guardar y compartir un lienzo
+
+El lienzo pertenece a su proyecto y se guarda con él automáticamente. Para conservar una imagen terminada, usa **Save Canvas to Gallery** o **Save Frame to Gallery**, o acepta los resultados y guarda capas individuales en un tablero con **Save layer to board**. Para compartir un lienzo completo, con sus capas, máscaras y ajustes, exporta el proyecto como un archivo `.invk`; consulta [Proyectos](/users-guide/projects/introduction/#exporting-and-importing).
+
+## Copiar y pegar
+
+* **Ctrl+C** copia los píxeles seleccionados y **Ctrl+X** los corta: los copia y luego los quita de la capa de pintura, imagen, capa de control o máscara seleccionada. Cuando la capa no puede cederlos (un grupo, una capa de texto o de forma, una capa bloqueada), Cut no copia nada e indica por qué.
+* **Ctrl+V** pega una imagen del portapapeles como nueva capa ráster en el marco de generación.
+* **Ctrl+J** duplica la capa seleccionada, o copia los píxeles seleccionados a una capa nueva.
+
+## Atajos de teclado
+
+Estos atajos funcionan mientras el lienzo tiene el foco; en ese caso, toman la tecla de un atajo del espacio de trabajo que la comparta, como **T** y **G** para los paneles laterales, como indica **Settings → Hotkeys**. En macOS, usa **Cmd** en lugar de **Ctrl**. Las indicaciones de atajos del lienzo muestran los gestos de la herramienta activa.
+
+Las teclas de herramientas, **Shift+T**, **[** y **]**, y **X** y **D** también funcionan después de hacer clic en el panel Layers o en su panel Color, para que puedas elegir una capa o un color y cambiar de herramienta sin volver a hacer clic en el lienzo. **Escape** y mantener pulsada o tocar **C** también funcionan desde el panel Layers, pero **Enter** aplica una transformación, un texto o un filtro solo mientras el lienzo tiene el foco. Ninguna de estas teclas actúa mientras escribes en un campo de texto.
+
+Para crear una capa ráster desde el teclado, asigna un atajo a **New raster layer** en **Settings → Keyboard shortcuts → Canvas**. No tiene asignación predeterminada, para no tocar los atajos reservados por el navegador. Con el lienzo enfocado, añade y selecciona una capa ráster vacía con el mismo comportamiento de inserción y de deshacer que el panel Layers.
+
+| Atajo | Acción |
+|---|---|
+| **H**, **V**, **Shift+T**, **C**, **B**, **E**, **U**, **S**, **G**, **T**, **M**, **L**, **I** | Seleccionar una herramienta (consulta [Herramientas](#tools)) |
+| **Shift+F10** | Abrir el menú del trazado spline activo mientras el lienzo tiene el foco |
+| Mantener pulsada **Space** | Desplazar la vista temporalmente |
+| Mantener pulsada **Alt** | Tomar un color (con herramientas que no usan **Alt** ellas mismas) |
+| Mantener pulsada / tocar **C** | Usar la herramienta del marco de generación hasta soltar / cambiar a ella |
+| **[** / **]** | Pincel o borrador más pequeño / más grande |
+| **X** / **D** | Intercambiar colores / restablecer los colores a blanco y negro |
+| **Ctrl+Z** / **Ctrl+Shift+Z**, **Ctrl+Y** | Deshacer / rehacer |
+| **Ctrl+A** / **Ctrl+D** / **Ctrl+Shift+I** | Seleccionar todo / anular la selección / invertir la selección |
+| **Ctrl+C** / **Ctrl+X** / **Ctrl+V** | Copiar / cortar / pegar |
+| **Delete** | Borrar la selección o eliminar la capa seleccionada |
+| **Shift+C** | Borrar la máscara seleccionada |
+| Teclas de flecha (**Shift**: 10 px) | Desplazar ligeramente la capa seleccionada |
+| **Ctrl+J** / **Ctrl+E** | Duplicar capa / combinar capa hacia abajo |
+| **Ctrl+G** / **Ctrl+Shift+G** | Agrupar / desagrupar capas. Con capas de un grupo seleccionadas, **Ctrl+Shift+G** las saca del grupo |
+| **Ctrl+]** / **Ctrl+[** (añade **Shift** para traer al frente / enviar al fondo) | Mover la capa hacia delante / hacia atrás |
+| **Alt+[** / **Alt+]** | Capa anterior / siguiente (de forma circular, en el orden del panel Layers), o resultado anterior / siguiente mientras haya más de un resultado en preparación o generándose |
+| **Q** | Cambiar a la capa marcada con **Bookmark for quick switch** en su menú, o volver a la capa seleccionada anteriormente |
+| **Shift+H** | Ocultar las capas de control, de guía y de máscara |
+| **Shift+N** / **Shift+B** | Ajustar el marco de generación a las capas / a las máscaras |
+| **Ctrl+1** / **Ctrl+2** / **Ctrl+3** / **Ctrl+4** | Zoom al 100% / 200% / 400% / 800%, cuando el navegador pasa estas teclas a la página |
+| **Enter** / **Escape** | Aplicar / cancelar una transformación, un texto, un filtro o un polígono |
