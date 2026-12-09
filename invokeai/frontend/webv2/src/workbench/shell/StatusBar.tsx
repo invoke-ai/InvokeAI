@@ -438,6 +438,8 @@ const CompactBottomWidget = ({
       px={item.widget.manifest.compactSizing === 'remaining-space' ? '2' : undefined}
       h="full"
       rounded="sm"
+      // A row is a `div` button, so unlike a native one its label would highlight under a drag across the bar.
+      userSelect="none"
       w="auto"
       {...(isRowActive ? COMPACT_ROW_ACTIVE_PROPS : null)}
       _hover={isRowActive ? COMPACT_ROW_ACTIVE_PROPS : COMPACT_ROW_HOVER_PROPS}
