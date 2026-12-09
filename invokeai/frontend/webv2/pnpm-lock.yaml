@@ -40,8 +40,14 @@ importers:
       '@emotion/react':
         specifier: ^11.14.0
         version: 11.14.0(@types/react@19.3.0)(react@19.3.1)
+      '@fontsource-variable/geist-mono':
+        specifier: 5.3.0
+        version: 5.3.0
       '@fontsource/inter':
         specifier: ^5.3.0
+        version: 5.3.0
+      '@fontsource/special-gothic-expanded-one':
+        specifier: 5.3.0
         version: 5.3.0
       '@tanstack/react-query':
         specifier: ^5.104.5
@@ -549,8 +555,14 @@ packages:
   '@floating-ui/utils@0.2.12':
     resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
 
+  '@fontsource-variable/geist-mono@5.3.0':
+    resolution: {integrity: sha512-vBbuwDEo9AkrqADMXOrlAR3DFcJi4/JxeuU43FoiQERnNwsfXNnvxvReZG02cQKmyk4DZkZdBZX3oTDvy2zBAw==}
+
   '@fontsource/inter@5.3.0':
     resolution: {integrity: sha512-RofMylZmjlJEfELXeNHFWBRcSs75rGU/6bV2S2jfnvv/3rPXPGe0LgUJTklcHZ9lM4OZmAVFhcJPnACfb91A3g==}
+
+  '@fontsource/special-gothic-expanded-one@5.3.0':
+    resolution: {integrity: sha512-XtTKD64TNnKn6by20jgpGsdiI/vDHr3t+ius1YcaS/WRxkDJ+boSIn78gE+3vd1k/ED8jz5P/J0MB9OkiopQGw==}
 
   '@internationalized/date@3.12.4':
     resolution: {integrity: sha512-M1dEn4c1U1HsSlaVR8upZtSqvXrTkHDfv18H01uCSJyjVLDxnBR38v/fMxecmlwXKR4i9HeZcmgQAPE6A+aGJQ==}
@@ -2875,7 +2887,11 @@ snapshots:
 
   '@floating-ui/utils@0.2.12': {}
 
+  '@fontsource-variable/geist-mono@5.3.0': {}
+
   '@fontsource/inter@5.3.0': {}
+
+  '@fontsource/special-gothic-expanded-one@5.3.0': {}
 
   '@internationalized/date@3.12.4':
     dependencies:

@@ -180,12 +180,7 @@ export const SeedInput = ({
           }}
         >
           <NumberInput.Control />
-          <NumberInput.Input
-            aria-describedby={describedBy}
-            aria-label={ariaLabel}
-            css={TABULAR_NUMS}
-            onDoubleClick={selectInputText}
-          />
+          <NumberInput.Input aria-describedby={describedBy} aria-label={ariaLabel} onDoubleClick={selectInputText} />
         </NumberInput.Root>
         {/* Keep the button's accessible name independent of the tooltip's open state. */}
         <Tooltip content={t('common.newSeed')}>

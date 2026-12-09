@@ -205,7 +205,6 @@ export const FormNumberField = ({
         <NumberInput.Input
           aria-describedby={operator ? operatorDescriptionId : undefined}
           aria-label={ariaLabel}
-          fontVariantNumeric="tabular-nums"
           textAlign="end"
         />
       </InputGroup>

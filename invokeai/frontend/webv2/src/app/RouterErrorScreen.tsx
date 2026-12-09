@@ -59,7 +59,7 @@ export const RouterErrorScreen = ({ error, onGoHome }: { error: unknown; onGoHom
         <Stack align="center" gap="4">
           <InvokeMark />
           <Stack align="center" gap="1">
-            <Heading as="h1" fontSize="2xl" fontWeight="700">
+            <Heading as="h1" fontFamily="display" fontSize="2xl" fontWeight="700">
               {t('errorScreen.title')}
             </Heading>
             <Text color="fg.muted" fontSize="lg" textAlign="center" textWrap="pretty">

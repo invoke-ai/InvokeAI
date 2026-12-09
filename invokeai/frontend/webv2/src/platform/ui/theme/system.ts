@@ -355,6 +355,15 @@ const config = defineConfig({
         heading: {
           value: "Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif",
         },
+        // Brand moments only; workbench chrome stays in Inter.
+        display: {
+          value:
+            "'Special Gothic Expanded One', Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif",
+        },
+        // Bundled so parameter values and identifiers read the same on every platform.
+        mono: {
+          value: "'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace",
+        },
       },
     },
     semanticTokens: {

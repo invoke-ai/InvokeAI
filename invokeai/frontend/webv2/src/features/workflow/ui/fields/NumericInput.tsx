@@ -154,6 +154,7 @@ export const NumericInput = ({
       id={id ? `${id}-number-input` : undefined}
       max={max !== undefined ? String(max) : undefined}
       min={min !== undefined ? String(min) : undefined}
+      fontFamily="mono"
       fontVariantNumeric="tabular-nums"
       step={
         multipleOf !== undefined ? String(multipleOf) : step !== undefined ? String(step) : isInteger ? '1' : FLOAT_STEP

@@ -451,7 +451,6 @@ const OpacityRow = ({
           <NumberInput.Input
             aria-label={t('widgets.layers.actions.opacity')}
             css={OPACITY_INPUT_PROPS}
-            fontVariantNumeric="tabular-nums"
             onBlur={commitPending}
             onKeyUp={handleInputKeyUp}
           />

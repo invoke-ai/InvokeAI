@@ -21,7 +21,7 @@ export const AuthScreen = ({
       <Stack align="center" gap="4">
         <InvokeMark />
         <Stack align="center" gap="1">
-          <Heading fontSize="2xl" fontWeight="700">
+          <Heading fontFamily="display" fontSize="2xl" fontWeight="700">
             {title}
           </Heading>
           <Text color="fg.muted" fontSize="lg" textAlign="center">

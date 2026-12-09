@@ -103,7 +103,9 @@ export const WhatsNewDialog = ({ onExitComplete }: { onExitComplete?: () => void
               <VStack gap="3">
                 <Image alt="" boxSize="24" draggable={false} src={v7LogoUrl} />
                 <VStack gap="1.5">
-                  <Dialog.Title textStyle="3xl">{t('whatsNew.whatsNewInInvoke')}</Dialog.Title>
+                  <Dialog.Title fontFamily="display" textStyle="3xl">
+                    {t('whatsNew.whatsNewInInvoke')}
+                  </Dialog.Title>
                   {version ? (
                     <Badge fontFamily="mono" size="lg" variant="subtle">
                       v{version}

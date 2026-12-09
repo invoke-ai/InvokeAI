@@ -575,6 +575,8 @@ export const numberInputSlotRecipe = defineSlotRecipe({
     input: {
       ...chakraSlotRecipes.numberInput.base?.input,
       ...formControlInteraction,
+      fontFamily: 'mono',
+      fontVariantNumeric: 'tabular-nums',
     },
   },
 });
@@ -981,6 +983,7 @@ export const colorPickerSlotRecipe = defineSlotRecipe({
     channelInput: {
       ...chakraSlotRecipes.colorPicker.base?.channelInput,
       ...formControlInteraction,
+      fontFamily: 'mono',
       fontVariantNumeric: 'tabular-nums',
       px: '1',
       textAlign: 'center',

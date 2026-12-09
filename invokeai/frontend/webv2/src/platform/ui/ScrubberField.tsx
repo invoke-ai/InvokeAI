@@ -165,6 +165,7 @@ const ROOT_CSS = {
     cursor: 'text',
     flexShrink: 0,
     font: 'inherit',
+    fontFamily: 'mono',
     fontVariantNumeric: 'tabular-nums',
     marginInlineStart: 'auto',
     minW: '0',

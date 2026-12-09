@@ -1,6 +1,6 @@
 import type { FocusEvent, KeyboardEvent, MouseEvent } from 'react';
 
-import { Box, Icon, Kbd, Popover, Portal, ProgressCircle, Spinner, Status } from '@chakra-ui/react';
+import { Box, Icon, Kbd, Popover, Portal, ProgressCircle, Span, Spinner, Status } from '@chakra-ui/react';
 import { getDeterminateProgressFraction } from '@features/queue/contracts';
 import { useModifierHeld } from '@platform/react/useModifierHeld';
 import { useMountEffect } from '@platform/react/useMountEffect';
@@ -439,7 +439,11 @@ export const InvokeButton = ({
               </ProgressCircle.Root>
             )}
           </Box>
-          {showsIssues ? t('topbar.invoke.issueCount', { count: issues.length }) : t('topbar.invoke.invoke')}
+          {showsIssues ? (
+            t('topbar.invoke.issueCount', { count: issues.length })
+          ) : (
+            <Span fontFamily="display">{t('topbar.invoke.invoke')}</Span>
+          )}
           <span hidden id={routeDescriptionId}>
             {routeDescription}
           </span>
