@@ -123,7 +123,7 @@ def _origin(origin_prefix: Optional[str], dialect_name: str) -> _Origin:
     if origin_prefix is None:
         return _Origin(None, {})
     pattern = like_prefix(origin_prefix, dialect_name)
-    return _Origin(pattern.globs, pattern.bind("origin_pattern"))
+    return _Origin(pattern.globs, pattern.bind("origin_pattern", pattern.globs))
 
 
 # The origin is tested on the listing index; only the matching items' rows are read.
@@ -664,7 +664,7 @@ def _scoped_statement(
         scope.batch_ids is not None,
         statuses,
         locked,
-        conn.dialect.name != "sqlite",
+        locked and conn.dialect.name != "sqlite",
         origin.globs,
     )
     return statement, {**scope.parameters(), **origin.parameters}

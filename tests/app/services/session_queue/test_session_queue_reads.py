@@ -14,6 +14,7 @@ from sqlalchemy import insert
 from invokeai.app.invocations.primitives import IntegerInvocation
 from invokeai.app.services.session_queue.session_queue_default import SessionQueue
 from invokeai.app.services.shared.database.database import Database
+from invokeai.app.services.shared.database.queries.session_queue import Scope
 from invokeai.app.services.shared.database.schema.session_queue import session_queue, session_queue_enqueue_receipts
 from invokeai.app.services.shared.database.schema.users import users
 from invokeai.app.services.shared.execution_state_migration import (
@@ -240,6 +241,22 @@ class TestListings:
         assert database.queries.session_queue.item_ids(
             QUEUE, descending=True, owner_id=None, origin_prefix="WORKFLOWS"
         ) == [wanted]
+
+    @pytest.mark.parametrize("prefix", ["workflows:", "ПРОЕКТ-"])
+    def test_the_active_reads_are_limited_to_the_origin_prefix(
+        self, database: Database, service: SessionQueue, prefix: str
+    ) -> None:
+        # A non-ASCII prefix is matched in another form (GLOB classes) than an ASCII one, on SQLite.
+        wanted = prefix.lower() + "1"
+        other = "canvas:1"
+        running = [_item(database, status="in_progress", origin=origin) for origin in (wanted, other)]
+        waiting = [_item(database, status="waiting", origin=origin) for origin in (wanted, other)]
+
+        result = service.get_active_queue_item_ids(QUEUE, origin_prefix=prefix)
+
+        assert result.item_ids == [running[0], waiting[0]]
+        assert result.executing_root_item_ids == [running[0]]
+        assert database.queries.session_queue.in_progress(Scope(queue_id=QUEUE, origin_prefix=prefix)) == [running[0]]
 
     def test_summaries_are_of_the_named_items_of_the_queue(self, database: Database) -> None:
         item_ids = [_item(database, destination=f"d{i}") for i in range(5)]
