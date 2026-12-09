@@ -81,29 +81,36 @@ const light: ThemeColors = {
   control: 'oklch(93.5% 0.005 264)',
 };
 
-const osakaJade: ThemeColors = {
+
+const turksalAi: ThemeColors = {
   neutral: {
-    50: 'oklch(92% 0.028 178)',
-    100: 'oklch(87.5% 0.03 178)',
-    200: 'oklch(79% 0.033 179)',
-    300: 'oklch(70.5% 0.036 180)',
-    400: 'oklch(53% 0.037 181)',
-    500: 'oklch(36.5% 0.038 182)',
-    600: 'oklch(28.5% 0.03 183)',
-    700: 'oklch(25.5% 0.026 183)',
-    800: 'oklch(21% 0.021 184)',
-    900: 'oklch(18.5% 0.017 184)',
-    950: 'oklch(16.5% 0.015 184)',
+    50: 'oklch(95% 0.008 165)',
+    100: 'oklch(88% 0.012 165)',
+    200: 'oklch(78% 0.015 165)',
+    300: 'oklch(65% 0.018 165)',
+    400: 'oklch(48% 0.018 165)',
+    500: 'oklch(32% 0.015 165)',
+    600: 'oklch(23% 0.014 165)',
+    700: 'oklch(17% 0.012 165)',
+    800: 'oklch(12% 0.01 165)',
+    900: 'oklch(8% 0.008 165)',
+    950: 'oklch(5% 0.005 165)',
   },
-  brand: { solid: 'oklch(81% 0.145 165)', contrast: 'oklch(17% 0.028 175)' },
-  accent: { solid: 'oklch(72% 0.105 195)', contrast: 'oklch(16.5% 0.024 195)' },
-  danger: 'oklch(69.5% 0.147 33)',
+  brand: {
+    solid: 'oklch(62% 0.16 160)',
+    contrast: 'oklch(98% 0.005 165)',
+  },
+  accent: {
+    solid: 'oklch(76% 0.13 185)',
+    contrast: 'oklch(8% 0.008 165)',
+  },
+  danger: 'oklch(69% 0.17 25)',
   success: 'oklch(78% 0.15 155)',
-  warning: 'oklch(80% 0.12 78)',
-  inset: 'oklch(16.5% 0.015 184)',
-  fill: 'oklch(28.5% 0.032 182)',
-  grid: 'oklch(34.5% 0.035 182)',
-  control: 'oklch(25.5% 0.026 183)',
+  warning: 'oklch(80% 0.13 80)',
+  inset: 'oklch(5% 0.005 165)',
+  fill: 'oklch(19% 0.018 165)',
+  grid: 'oklch(25% 0.02 165)',
+  control: 'oklch(15% 0.015 165)',
 };
 
 const turksalAi: ThemeColors = {
