@@ -14,7 +14,8 @@ export type CanvasSettingStore =
   | 'bboxOverlay'
   | 'ruleOfThirds'
   | 'snapToGrid'
-  | 'clipToBbox';
+  | 'clipToBbox'
+  | 'neutralSurround';
 
 export type CanvasSettingSection = 'behavior' | 'display' | 'grid';
 
@@ -28,6 +29,7 @@ export const CANVAS_RULE_OF_THIRDS_KEY = 'ruleOfThirds';
 export const CANVAS_SNAP_TO_GRID_KEY = 'snapToGrid';
 export const CANVAS_CLIP_TO_BBOX_KEY = 'clipToBbox';
 export const CANVAS_SHOW_PROGRESS_KEY = 'showProgressOnCanvas';
+export const CANVAS_NEUTRAL_SURROUND_KEY = 'neutralSurround';
 export const CANVAS_OUTPUT_ONLY_MASKED_REGIONS_KEY = CANVAS_COMPOSITING_KEYS.outputOnlyMaskedRegions;
 
 const OUTPUT_ONLY_MASKED_REGIONS_SETTING: CanvasBooleanSetting = {
@@ -96,6 +98,13 @@ export const CANVAS_SETTINGS: readonly CanvasBooleanSetting[] = [
     labelKey: 'widgets.canvas.settings.checkerboard',
     section: 'display',
     store: 'checkerboard',
+  },
+  {
+    defaultValue: false,
+    key: CANVAS_NEUTRAL_SURROUND_KEY,
+    labelKey: 'widgets.canvas.settings.neutralSurround',
+    section: 'display',
+    store: 'neutralSurround',
   },
   {
     defaultValue: false,

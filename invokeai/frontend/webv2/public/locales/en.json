@@ -4728,6 +4728,7 @@
         "invertBrushScroll": "Invert scroll for brush size",
         "label": "Canvas settings",
         "logDebugInfo": "Log debug info",
+        "neutralSurround": "Neutral gray surround",
         "outputOnlyMaskedRegions": "Output only generated regions",
         "ruleOfThirds": "Rule of thirds",
         "scrollInput": "Scroll input",

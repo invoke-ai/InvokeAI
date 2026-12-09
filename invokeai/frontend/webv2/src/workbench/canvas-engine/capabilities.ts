@@ -201,6 +201,8 @@ export interface CanvasInteractionState {
   layerQuickSwitch: LayerQuickSwitchState;
   marqueeOptions: MarqueeToolOptions;
   layerPixelEpoch: number;
+  /** Paints the fixed neutral checker instead of the theme's `checkerColors`. */
+  neutralSurround: boolean;
   /** Advances after the engine reacted to the document change. */
   documentEpoch: number;
   ruleOfThirds: boolean;
@@ -239,6 +241,7 @@ export type CanvasWritableInteractionKey = Extract<
   | 'lassoOptions'
   | 'layerQuickSwitch'
   | 'marqueeOptions'
+  | 'neutralSurround'
   | 'ruleOfThirds'
   | 'scrollInput'
   | 'shapeOptions'
@@ -860,7 +863,7 @@ export { CanvasImageMissingError, type ImageResolver } from './render/rasterizer
 export type { Rect, SelectionOp, ToolId, Vec2 } from './types';
 export { adjustmentsKey, buildCurveLut, isIdentityAdjustments } from './render/adjustments';
 export { isAdjustmentRefusal, type AdjustmentRefusal, type AdjustmentRefusalReason } from './render/exactAdjustments';
-export { DEFAULT_CHECKER_COLORS } from './render/compositor';
+export { DEFAULT_CHECKER_COLORS, NEUTRAL_SURROUND_CHECKER_COLORS } from './render/compositor';
 export {
   getBaseRasterContentBounds,
   getCompositeLayerBounds,

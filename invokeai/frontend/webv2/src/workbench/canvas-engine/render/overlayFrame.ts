@@ -18,6 +18,7 @@ import {
 } from '@workbench/canvas-engine/document-model/documentModel';
 import { getDocumentIndex, type CanvasNodeEntry } from '@workbench/canvas-engine/document/documentIndex';
 import { isGroupNode } from '@workbench/canvas-engine/document/documentTree';
+import { getPaintedCheckerColors } from '@workbench/canvas-engine/engineStores';
 import { applyToPoint, fromTRS } from '@workbench/canvas-engine/math/mat2d';
 import { hittableLayerRect, layerOutlineCorners } from '@workbench/canvas-engine/tools/moveHitTest';
 import { transformOverlayGeometry } from '@workbench/canvas-engine/transform/transformMath';
@@ -191,8 +192,8 @@ export const createOverlayFrame = (deps: CreateOverlayFrameDeps): OverlayFrame =
         bbox: bboxPreview ?? doc.bbox,
         bboxHandles: activeTool === 'bbox',
         bboxOverlay: stores.bboxOverlay.get(),
-        // The checker's darker square is the theme's canvas surround (`bg.inset`).
-        bboxOverlayColor: stores.checkerColors.get().a,
+        // The checker's darker square is the canvas surround.
+        bboxOverlayColor: getPaintedCheckerColors(stores).a,
         colorLoupe: deps.getColorLoupe(doc),
         cursor: deps.getOverlayCursor(),
         gradientPreview: stores.gradientPreview.get(),
