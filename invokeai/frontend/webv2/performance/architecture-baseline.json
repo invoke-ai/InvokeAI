@@ -2,17 +2,17 @@
   "build": {
     "launchpad": {
       "baseline": {
-        "brotliBytes": 830633,
-        "cssRawBytes": 2159,
-        "fontRawBytes": 219480,
-        "gzipBytes": 829454,
+        "brotliBytes": 782786,
+        "cssRawBytes": 3142,
+        "fontRawBytes": 172812,
+        "gzipBytes": 781760,
         "imageRawBytes": 44398,
-        "initialRawBytes": 2151060,
+        "initialRawBytes": 2105035,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 119381,
-        "requestCount": 34,
-        "scriptRequestCount": 18,
+        "ownedRawBytes": 118597,
+        "requestCount": 28,
+        "scriptRequestCount": 15,
         "sourceOwners": [
           "package:@ark-ui/react",
           "package:@chakra-ui/react",
@@ -29,7 +29,6 @@
           "package:@floating-ui/core",
           "package:@floating-ui/dom",
           "package:@floating-ui/utils",
-          "package:@fontsource/inter",
           "package:@internationalized/number",
           "package:@pandacss/is-valid-prop",
           "package:@socket.io/component-emitter",
@@ -129,6 +128,7 @@
           "source:src/app/ThemeController.tsx",
           "source:src/app/accountLifecycle.ts",
           "source:src/app/archiveRecovery.ts",
+          "source:src/app/fonts.css",
           "source:src/app/loggingRuntime.ts",
           "source:src/app/main.tsx",
           "source:src/app/router.tsx",
@@ -367,17 +367,17 @@
     },
     "editor": {
       "baseline": {
-        "brotliBytes": 1311134,
-        "cssRawBytes": 2159,
-        "fontRawBytes": 219480,
-        "gzipBytes": 1303711,
+        "brotliBytes": 1264761,
+        "cssRawBytes": 3142,
+        "fontRawBytes": 172812,
+        "gzipBytes": 1257061,
         "imageRawBytes": 44398,
-        "initialRawBytes": 3635367,
+        "initialRawBytes": 3586251,
         "largestAssetRawBytes": 770754,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 178889,
-        "requestCount": 70,
-        "scriptRequestCount": 54,
+        "ownedRawBytes": 181406,
+        "requestCount": 64,
+        "scriptRequestCount": 51,
         "sourceOwners": [
           "package:@ark-ui/react",
           "package:@chakra-ui/react",
@@ -399,7 +399,6 @@
           "package:@floating-ui/core",
           "package:@floating-ui/dom",
           "package:@floating-ui/utils",
-          "package:@fontsource/inter",
           "package:@internationalized/number",
           "package:@pandacss/is-valid-prop",
           "package:@socket.io/component-emitter",
@@ -514,6 +513,7 @@
           "source:src/app/WorkflowUiAdapter.tsx",
           "source:src/app/accountLifecycle.ts",
           "source:src/app/archiveRecovery.ts",
+          "source:src/app/fonts.css",
           "source:src/app/galleryItemMenu.tsx",
           "source:src/app/loggingRuntime.ts",
           "source:src/app/main.tsx",
@@ -1199,7 +1199,7 @@
       "source": "src/app/WorkbenchApp.tsx"
     }
   },
-  "capturedAt": "2026-11-26",
+  "capturedAt": "2026-12-09",
   "developmentInvalidation": {
     "platformUiBarrel": {
       "specifier": "@platform/ui",
