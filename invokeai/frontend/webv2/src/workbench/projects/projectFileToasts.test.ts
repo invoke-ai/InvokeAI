@@ -1,12 +1,14 @@
 import { toaster } from '@platform/ui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { InvkFormatError } from './invk/format';
+import { ProjectWorkspaceInseparableError } from './projectFileErrors';
 import { startProjectFileReport } from './projectFileToasts';
 
 vi.mock('@platform/ui', async () => {
   const { createToaster } = await import('@chakra-ui/react');
 
-  return { toaster: createToaster({ overlap: true }) };
+  return { toaster: createToaster({}) };
 });
 
 const t = (key: string, options?: Record<string, unknown>): string =>
@@ -232,8 +234,7 @@ describe('startProjectFileReport', () => {
     });
   });
 
-  it('explains why an unreadable project cannot be exported without the workspace', async () => {
-    const { ProjectWorkspaceInseparableError } = await import('./projectFileErrors');
+  it('explains why an unreadable project cannot be exported without the workspace', () => {
     const report = startProjectFileReport(t, 'projects.exporting', 'write');
 
     report.fail('projects.exportFailed', new ProjectWorkspaceInseparableError());
@@ -244,8 +245,7 @@ describe('startProjectFileReport', () => {
     });
   });
 
-  it('translates a format error into its reason rather than its message', async () => {
-    const { InvkFormatError } = await import('./invk/format');
+  it('translates a format error into its reason rather than its message', () => {
     const report = startProjectFileReport(t, 'projects.importing');
 
     report.fail('projects.importFailed', new InvkFormatError('legacy-canvas-project'));
