@@ -87,7 +87,7 @@ export const ControlSurface = ({ children, ...props }: { children: ReactNode } &
     data-control-surface=""
     flex="1"
     minW="0"
-    rounded="control"
+    rounded="sm"
     {...props}
   >
     {children}
@@ -296,7 +296,7 @@ const ActiveStepsField = ({
       pe="3"
       ps={INSIDE_LABEL_INSET}
       role="group"
-      rounded="control"
+      rounded="sm"
     >
       <FeatureHint hint="stepRange">
         <chakra.span flexShrink={0}>

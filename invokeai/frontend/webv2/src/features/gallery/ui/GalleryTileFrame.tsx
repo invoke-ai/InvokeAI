@@ -83,7 +83,7 @@ export const GalleryTileMedia = ({ children, fit, height, isSelected, width }: G
       flexShrink={0}
       overflow="hidden"
       position="relative"
-      rounded="md"
+      rounded="sm"
       style={style}
     >
       {children}
@@ -122,7 +122,7 @@ export const GalleryTileFrame = ({
       justifyContent="center"
       minW="0"
       position="relative"
-      rounded="md"
+      rounded="sm"
       transition="background-color var(--wb-motion-duration-fast) ease"
       // A shift-click beside the image extends the selection; it must not select badge or nearby text.
       userSelect="none"

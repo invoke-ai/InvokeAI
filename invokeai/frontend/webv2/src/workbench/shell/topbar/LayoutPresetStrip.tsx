@@ -546,7 +546,7 @@ const PresetTab = ({
             display="inline-flex"
             me="-1"
             p="0.5"
-            rounded="sm"
+            rounded="xs"
             _hover={MENU_AFFORDANCE_HOVER_PROPS}
           >
             <Icon as={ChevronDownIcon} boxSize="3.5" />

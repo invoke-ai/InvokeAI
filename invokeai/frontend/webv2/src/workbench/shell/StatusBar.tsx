@@ -437,7 +437,7 @@ const CompactBottomWidget = ({
       cursor={isDragging ? 'grabbing' : 'default'}
       px={item.widget.manifest.compactSizing === 'remaining-space' ? '2' : undefined}
       h="full"
-      rounded="control"
+      rounded="sm"
       w="auto"
       {...(isRowActive ? COMPACT_ROW_ACTIVE_PROPS : null)}
       _hover={isRowActive ? COMPACT_ROW_ACTIVE_PROPS : COMPACT_ROW_HOVER_PROPS}

@@ -9,7 +9,7 @@ import { useCallback, useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 const ACTION_ROW_CSS = {
-  '& > *': { position: 'relative', minWidth: 0, fontSize: 'xs' },
+  '& > *': { borderRadius: 'xs', position: 'relative', minWidth: 0, fontSize: 'xs' },
   '& > * + *::before': {
     content: '""',
     position: 'absolute',
@@ -37,7 +37,7 @@ const SplineActionRow = ({
     aria-label={label}
     role="group"
     borderColor="border.subtle"
-    borderRadius="control"
+    borderRadius="sm"
     borderWidth="1px"
     gap="0.5"
     p="0.5"

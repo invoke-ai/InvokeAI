@@ -53,7 +53,7 @@ export const ProjectRow = ({
       h="full"
       position="relative"
       px="2.5"
-      rounded="md"
+      rounded="sm"
       onContextMenu={handleContextMenu}
     >
       {/* A project this build cannot open has no link and no tab stop; its compatibility badge says why. */}

@@ -31,7 +31,7 @@ export const WorkbenchSplashScreen = ({
         bg="bg"
         color="fg"
         borderColor="border.subtle"
-        borderRadius="3xl"
+        borderRadius="lg"
         borderWidth="1px"
         maxW="2xl"
         p="6"
@@ -46,7 +46,7 @@ export const WorkbenchSplashScreen = ({
             flexShrink={0}
             justify="center"
             p={ART_PADDING}
-            rounded="xl"
+            rounded="xs"
             style={splashImageStyle}
           >
             <InvokeMark size={MARK_SIZE} />

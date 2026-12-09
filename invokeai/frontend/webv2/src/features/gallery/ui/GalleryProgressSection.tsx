@@ -277,7 +277,7 @@ const GalleryProgressTile = ({
         flexShrink={0}
         justifyContent="center"
         minW="0"
-        rounded="md"
+        rounded="sm"
         textAlign="start"
         position="relative"
         transition="background-color var(--wb-motion-duration-fast) ease"
@@ -298,7 +298,11 @@ const GalleryProgressTile = ({
             shouldAntialiasLiveImage={antialiasProgressImages}
             w="full"
           >
-            {session.state === 'queued' ? <Box bg="bg.subtle" h="full" w="full" /> : <Skeleton h="full" w="full" />}
+            {session.state === 'queued' ? (
+              <Box bg="bg.subtle" h="full" w="full" />
+            ) : (
+              <Skeleton h="full" rounded="none" w="full" />
+            )}
           </StreamingImageFrame>
         </GalleryTileMedia>
         <ProgressBadge

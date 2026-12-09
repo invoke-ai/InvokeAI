@@ -133,7 +133,7 @@ const FontPreview = ({ font, compact = false }: { font: FontRecord; compact?: bo
   }
 
   return (
-    <Box bg="bg.inset" borderColor="border.subtle" borderWidth="1px" minH="16" p="3" rounded="md">
+    <Box bg="bg.inset" borderColor="border.subtle" borderWidth="1px" minH="16" p="3" rounded="sm">
       <Text
         css={PREVIEW_TEXT_SX}
         fontFamily={family}

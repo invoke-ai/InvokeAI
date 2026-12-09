@@ -1117,7 +1117,7 @@ const MergedPort = ({ side }: { side: 'left' | 'right' }) => (
     data-collapsed-port={side}
     pointerEvents="none"
     position="absolute"
-    rounded="3px"
+    rounded="xs"
     top="50%"
     transform={side === 'left' ? 'translate(-50%, -50%)' : 'translate(50%, -50%)'}
     {...(side === 'left' ? { left: '0' } : { right: '0' })}

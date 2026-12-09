@@ -54,7 +54,7 @@ export const GalleryMediaUsagePanel = ({
       // Room between the ring and the text, given back by the margin so focus moves nothing.
       m="-1.5"
       p="1.5"
-      rounded="l2"
+      rounded="sm"
       srOnly={isAnnouncementOnly}
       // Focusable only by script, as Retry's stand-in: no tab stop of its own.
       tabIndex={-1}

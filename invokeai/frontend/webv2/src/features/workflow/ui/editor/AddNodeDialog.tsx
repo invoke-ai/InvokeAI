@@ -225,7 +225,7 @@ const NodeResultRow = ({
       ps={level === 1 ? '1.5' : '5'}
       pe="1.5"
       py="1.5"
-      rounded="md"
+      rounded="sm"
       textAlign="start"
       w="full"
       onClick={row.onAdd}
@@ -290,7 +290,7 @@ const CategoryHeaderRow = ({
       w="full"
       onClick={toggle}
       onMouseEnter={onActive}
-      rounded="md"
+      rounded="sm"
     >
       <HStack gap="1.5">
         <Icon

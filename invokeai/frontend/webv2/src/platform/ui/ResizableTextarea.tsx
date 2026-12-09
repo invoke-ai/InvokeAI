@@ -48,7 +48,7 @@ const resizeHandleAfter = {
 const resizeHandleFade = {
   maskImage: [
     'linear-gradient(to bottom, black calc(100% - 1rem), transparent calc(100% - 0.25rem), transparent calc(100% - 1px), black calc(100% - 1px))',
-    'linear-gradient(to right, black {radii.control}, transparent {radii.control}, transparent calc(100% - {radii.control}), black calc(100% - {radii.control}))',
+    'linear-gradient(to right, black {radii.sm}, transparent {radii.sm}, transparent calc(100% - {radii.sm}), black calc(100% - {radii.sm}))',
   ].join(', '),
   '[data-control-well] &': { maskImage: 'none' },
 } as const;
@@ -58,7 +58,7 @@ const resizeHandleFade = {
 // states (`formControlInteraction` in the theme recipes), later entries winning as they do there.
 const wellFade = {
   backgroundImage: 'linear-gradient(to bottom, transparent, var(--wb-control-well) calc(100% - 0.25rem))',
-  borderBottomRadius: 'control',
+  borderBottomRadius: 'sm',
   bottom: '0',
   display: 'none',
   h: '1rem',
@@ -187,7 +187,7 @@ export const ResizableTextarea = ({
       <Box position="relative" css={resizeHandleFade}>
         {underlay}
         <ScrollArea.Root
-          borderRadius="control"
+          borderRadius="sm"
           h={`${displayHeightPx}px`}
           variant="hover"
           zIndex={underlay ? 1 : undefined}

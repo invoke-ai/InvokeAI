@@ -256,7 +256,7 @@ const PresetForm = ({
             flexShrink={0}
             justifyContent="center"
             p="1.5"
-            rounded="l2"
+            rounded="sm"
           >
             <AspectRatioPreview boxSize="full" ratio={previewRatio} />
           </Flex>

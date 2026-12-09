@@ -226,7 +226,7 @@ export const WIDGET_ITEM_SX: SystemStyleObject = {
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  rounded: 'md',
+  rounded: 'sm',
   h: 9,
   w: 9,
   color: 'fg.muted',

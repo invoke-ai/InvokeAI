@@ -226,7 +226,7 @@ export const PasteMediaDialog = ({
                       <Box
                         key={preview.url}
                         bg="bg.inset"
-                        borderRadius="control"
+                        borderRadius="sm"
                         borderWidth="1px"
                         boxSize="64px"
                         overflow="hidden"

@@ -312,6 +312,6 @@ export const FieldPlaceholder = ({ label, h }: { label: string; h: string }) => 
     <Text color="fg.muted" fontSize="xs" fontWeight="600" textTransform="uppercase">
       {label}
     </Text>
-    <Box bg="bg.subtle" borderWidth="1px" borderColor="border.subtle" h={h} rounded="md" w="full" />
+    <Box bg="bg.subtle" borderWidth="1px" borderColor="border.subtle" h={h} rounded="sm" w="full" />
   </Stack>
 );

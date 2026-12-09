@@ -63,7 +63,7 @@ const DETAILS_CSS: SystemStyleObject = {
     contain: 'size',
     display: 'none',
     gridArea: '1 / 1',
-    rounded: 'md',
+    rounded: 'sm',
     zIndex: 1,
     '&[data-expanded]': { display: 'flex' },
   },
@@ -82,7 +82,7 @@ const SUMMARY_CSS: SystemStyleObject = {
     p: '2',
     // A flow layout scrolls the column; the summary and its Open stay in view at its foot.
     position: 'sticky',
-    rounded: 'md',
+    rounded: 'sm',
     zIndex: 2,
     // The summary's controls are always in view, so focusing them must not scroll the column.
     '& button': { scrollMarginBottom: '-6rem' },
@@ -102,7 +102,7 @@ export const WorkflowDetailRailPlaceholder = () => (
     css={PLACEHOLDER_CSS}
     flexShrink={0}
     minH="0"
-    rounded="md"
+    rounded="sm"
     w={DETAIL_RAIL_WIDTH}
   />
 );
@@ -141,7 +141,7 @@ export const WorkflowSummaryThumbnail = ({
       bg="bg.muted"
       flexShrink={0}
       overflow="hidden"
-      rounded="sm"
+      rounded="xs"
       w={w}
     >
       {src && src !== failedSrc ? (
@@ -267,7 +267,7 @@ export const WorkflowDetailSheet = ({
       flexShrink={0}
       gap="0"
       minH="0"
-      rounded="md"
+      rounded="sm"
       w={DETAIL_RAIL_WIDTH}
       onKeyDownCapture={handleKeyDown}
       {...railProps}

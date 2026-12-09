@@ -35,7 +35,7 @@ export const ChromeIsland = ({
       minW="0"
       pointerEvents="auto"
       position="relative"
-      rounded="md"
+      rounded="lg"
       shadow="sm"
     >
       {/* Labels truncate down to their own minimum widths first; past those the row overflows and scrolls. */}

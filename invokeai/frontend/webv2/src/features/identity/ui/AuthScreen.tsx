@@ -29,7 +29,7 @@ export const AuthScreen = ({
           </Text>
         </Stack>
       </Stack>
-      <Stack bg="bg.subtle" borderColor="border.subtle" borderWidth="1px" gap="4" p="6" rounded="xl" shadow="lg">
+      <Stack bg="bg.subtle" borderColor="border.subtle" borderWidth="1px" gap="4" p="6" rounded="lg" shadow="lg">
         {children}
       </Stack>
       {footer ? (
@@ -43,7 +43,7 @@ export const AuthScreen = ({
 
 /** Inline alert used for form-level failures on the auth screens. */
 export const AuthFormAlert = ({ message, tone }: { message: string; tone: 'error' | 'warning' }) => (
-  <Alert.Root borderRadius="md" status={tone}>
+  <Alert.Root borderRadius="sm" status={tone}>
     <Alert.Indicator />
     <Alert.Title fontSize="md">{message}</Alert.Title>
   </Alert.Root>

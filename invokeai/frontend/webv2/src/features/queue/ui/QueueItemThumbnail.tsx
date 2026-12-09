@@ -19,7 +19,7 @@ export const QueueItemThumbnail = ({
   imageName,
   liveImage,
   boxSize = '8',
-  rounded = 'md',
+  rounded = 'xs',
 }: {
   imageName: string | null;
   liveImage?: { dataUrl: string; width: number; height: number } | null;

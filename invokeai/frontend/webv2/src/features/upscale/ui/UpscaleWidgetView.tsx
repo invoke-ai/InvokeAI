@@ -277,7 +277,7 @@ const UpscaleOutputPreflight = memo(
     const isLargeOutput = outputMegapixels >= LARGE_OUTPUT_MEGAPIXELS;
 
     return (
-      <Stack bg="bg.muted" gap="2" px="2.5" py="2" rounded="md">
+      <Stack bg="bg.muted" gap="2" px="2.5" py="2" rounded="sm">
         <DataList.Root gap="1.5" orientation="horizontal">
           <DataList.Item>
             <DataList.ItemLabel color="fg.subtle" fontSize="xs">

@@ -7,7 +7,7 @@
     "#architecture/source-analysis": "./src/architecture/tsSourceAnalysis.ts"
   },
   "scripts": {
-    "architecture:check": "vitest run --config vitest.config.mts src/architecture/dependencyPolicy.test.ts src/architecture/workbenchOwnership.test.ts src/architecture/architectureWorkflow.test.ts src/architecture/canvasSeamOwnership.test.ts src/architecture/tsSourceAnalysis.test.ts src/architecture/secureContextApis.test.ts src/architecture/axeAudits.test.ts src/architecture/typographyPolicy.test.ts",
+    "architecture:check": "vitest run --config vitest.config.mts src/architecture/dependencyPolicy.test.ts src/architecture/workbenchOwnership.test.ts src/architecture/architectureWorkflow.test.ts src/architecture/canvasSeamOwnership.test.ts src/architecture/tsSourceAnalysis.test.ts src/architecture/secureContextApis.test.ts src/architecture/axeAudits.test.ts src/architecture/typographyPolicy.test.ts src/architecture/radiusPolicy.test.ts",
     "architecture:inventory": "node --experimental-strip-types scripts/write-workbench-ownership-inventory.mjs && node --experimental-strip-types scripts/write-contract-caller-matrix.mjs && node --experimental-strip-types scripts/write-canvas-import-matrix.mjs",
     "build": "pnpm run lint && vite build",
     "check:release": "pnpm run lint:code && pnpm run check:release:tests",

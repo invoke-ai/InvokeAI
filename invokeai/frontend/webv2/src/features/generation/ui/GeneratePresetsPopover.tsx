@@ -147,7 +147,7 @@ const PresetRow = ({
         justifyContent="start"
         minW="0"
         px="2"
-        rounded="control"
+        rounded="sm"
         _hover={PRESET_ROW_HOVER_PROPS}
       >
         <button type="button" onClick={handleApply}>

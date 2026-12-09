@@ -838,7 +838,7 @@ const ExpandPromptImageOption = ({
         flexShrink="0"
         objectFit="cover"
         opacity={canReadImages && isIncluded ? 1 : 0.5}
-        rounded="md"
+        rounded="sm"
         src={galleryImageUrls.thumbnail(image.image_name)}
       />
       {canReadImages ? (
@@ -978,7 +978,7 @@ const ImageToPromptButton = ({
                           boxSize="10"
                           flexShrink="0"
                           objectFit="cover"
-                          rounded="md"
+                          rounded="sm"
                           src={image.thumbnailUrl || image.imageUrl}
                         />
                         <MiddleTruncate color="fg.subtle" fontSize="md" text={image.imageName} />

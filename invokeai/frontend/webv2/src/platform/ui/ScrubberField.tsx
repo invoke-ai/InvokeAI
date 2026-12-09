@@ -89,7 +89,7 @@ const ROOT_CSS = {
   ...scrubberInteraction,
   alignItems: 'center',
   borderColor: 'border',
-  borderRadius: 'control',
+  borderRadius: 'sm',
   borderWidth: '1px',
   cursor: 'ew-resize',
   display: 'flex',
@@ -105,7 +105,7 @@ const ROOT_CSS = {
   '&[data-dragging]': { borderColor: 'border.emphasized' },
   '& [data-part="fill"]': {
     bg: 'bg.hover',
-    borderRadius: `calc({radii.control} - ${1 + FILL_INSET_PX}px)`,
+    borderRadius: `calc({radii.sm} - ${1 + FILL_INSET_PX}px)`,
     insetBlock: `${FILL_INSET_PX}px`,
     insetInlineStart: `${FILL_INSET_PX}px`,
     pointerEvents: 'none',

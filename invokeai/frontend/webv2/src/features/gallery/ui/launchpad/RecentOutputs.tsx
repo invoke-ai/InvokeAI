@@ -49,7 +49,7 @@ export const RecentOutputs = () => {
       <SimpleGrid columns={GRID_COLUMNS} gap="2">
         {images === null
           ? Array.from({ length: OUTPUT_COUNT }, (_value, index) => (
-              <Skeleton aspectRatio={1} key={index} rounded="md" />
+              <Skeleton aspectRatio={1} key={index} rounded="sm" />
             ))
           : images.map((image) => <RecentOutput image={image} key={image.imageName} />)}
       </SimpleGrid>
@@ -58,7 +58,7 @@ export const RecentOutputs = () => {
 };
 
 const RecentOutput = ({ image }: { image: GalleryImage }) => (
-  <Box aspectRatio={1} bg="bg.muted" overflow="hidden" rounded="md">
+  <Box aspectRatio={1} bg="bg.muted" overflow="hidden" rounded="sm">
     <Image alt="" h="full" objectFit="cover" src={getGalleryImageThumbnailUrl(image.imageName)} w="full" />
   </Box>
 );

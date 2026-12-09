@@ -290,7 +290,7 @@ export const createWorkbenchFocusController = ({
 const FocusRegionContext = createContext<WorkbenchFocusController | null>(null);
 
 const highlightBase = {
-  borderRadius: 'md',
+  borderRadius: 'sm',
   content: '""',
   opacity: 0,
   pointerEvents: 'none',

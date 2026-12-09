@@ -106,7 +106,7 @@ const StaleMediaStub = ({ label, onClear }: { label: string; onClear: () => void
   const { t } = useTranslation();
 
   return (
-    <HStack bg="bg.muted" gap="2" justify="space-between" p="2" rounded="md">
+    <HStack bg="bg.muted" gap="2" justify="space-between" p="2" rounded="sm">
       <Text color="fg.muted" fontSize="xs" textWrap="pretty">
         {label}
       </Text>

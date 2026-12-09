@@ -228,7 +228,7 @@ const CommandPaletteContent = ({
               borderBottomWidth="1px"
               borderColor="border.emphasized"
               // Inside the content's 1px border, so the focus outline follows its rounded top corners.
-              borderTopRadius="calc({radii.l3} - 1px)"
+              borderTopRadius="calc({radii.lg} - 1px)"
               display="flex"
               flexShrink={0}
               gap="2.5"

@@ -131,7 +131,7 @@ export const WhatsNewDialog = ({ onExitComplete }: { onExitComplete?: () => void
                       <Flex
                         align="center"
                         bg="accent.subtle"
-                        borderRadius="md"
+                        borderRadius="xs"
                         boxSize="8"
                         color="accent.fg"
                         flexShrink="0"

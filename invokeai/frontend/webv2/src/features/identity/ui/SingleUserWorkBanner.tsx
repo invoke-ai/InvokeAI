@@ -82,7 +82,7 @@ export const SingleUserWorkBanner = () => {
   return (
     <>
       <Alert.Root
-        borderRadius="md"
+        borderRadius="sm"
         role="region"
         aria-label={t('users.singleUserWork.title')}
         status="info"

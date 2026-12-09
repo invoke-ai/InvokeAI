@@ -588,7 +588,7 @@ const ProjectWorkflowDetailPanel = ({
                 data-thumbnail-kind={showThumbnail ? 'image' : 'silhouette'}
                 overflow="hidden"
                 position="relative"
-                rounded="md"
+                rounded="sm"
                 w="full"
               >
                 {showThumbnail ? (
@@ -646,7 +646,7 @@ const ProjectWorkflowDetailPanel = ({
               gap="1.5"
               minW="0"
               p="2"
-              rounded="md"
+              rounded="sm"
             >
               <HStack gap="1.5" justify="space-between" minW="0">
                 <Text color="fg.muted" fontSize="xs" fontWeight="600">

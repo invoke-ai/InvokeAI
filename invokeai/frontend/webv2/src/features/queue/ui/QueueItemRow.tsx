@@ -115,7 +115,7 @@ export const QueueItemRow = memo(
         data-queue-recall-item={canExpand ? item.id : undefined}
         overflow="hidden"
         role="listitem"
-        rounded="md"
+        rounded="sm"
       >
         <ListItem
           actions={

@@ -341,7 +341,7 @@ const LayerRowComponent = ({
             display="flex"
             flexShrink={0}
             justifyContent="center"
-            rounded="sm"
+            rounded="xs"
           >
             <Icon as={ImageIcon} boxSize="4" />
           </Box>
@@ -469,6 +469,7 @@ const LayerRowComponent = ({
                   // dot comes back on.
                   color={vm.contributionEnabled && !vm.documentHidden ? 'fg.muted' : 'fg.subtle'}
                   disabled={editingLocked || hiddenByAncestor}
+                  rounded="xs"
                   size="sm"
                   tabIndex={-1}
                   variant="ghost"
@@ -497,6 +498,7 @@ const LayerRowComponent = ({
                   aria-pressed={node.isEnabled}
                   color={vm.contributionEnabled ? 'fg.muted' : 'fg.subtle'}
                   disabled={editingLocked}
+                  rounded="xs"
                   size="sm"
                   tabIndex={-1}
                   variant="ghost"
@@ -517,6 +519,7 @@ const LayerRowComponent = ({
               aria-label={t('widgets.layers.actions.toggleLock')}
               color={node.isLocked ? 'fg' : 'fg.muted'}
               disabled={editingLocked || lockedByAncestor}
+              rounded="xs"
               size="sm"
               tabIndex={-1}
               variant="ghost"
@@ -589,7 +592,7 @@ const GroupPreview = ({
         display="flex"
         flexShrink={0}
         justifyContent="center"
-        rounded="sm"
+        rounded="xs"
       >
         <Icon as={expanded ? FolderOpenIcon : FolderIcon} boxSize="4" />
       </Box>
@@ -599,7 +602,7 @@ const GroupPreview = ({
     <Box boxSize={THUMBNAIL_SIZE} flexShrink={0} position="relative">
       {leaves
         .map((leaf, index) => (
-          <Box key={leaf.id} overflow="hidden" position="absolute" rounded="sm" style={cardStyles[index]}>
+          <Box key={leaf.id} overflow="hidden" position="absolute" rounded="xs" style={cardStyles[index]}>
             <LayerThumbnail engine={engine} layer={leaf} />
           </Box>
         ))

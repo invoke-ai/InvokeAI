@@ -44,7 +44,7 @@ export const KeyCardShell = ({
         color="fg.muted"
         flexShrink={0}
         justify="center"
-        rounded="md"
+        rounded="sm"
       >
         <Icon as={icon} boxSize="4" />
       </Flex>

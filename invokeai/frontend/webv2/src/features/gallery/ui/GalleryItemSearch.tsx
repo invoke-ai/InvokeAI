@@ -321,7 +321,7 @@ export const GalleryItemSearch = () => {
       outline={isDropTargetActive ? '2px solid' : undefined}
       outlineColor={isDropTargetActive ? 'accent.solid' : undefined}
       position="relative"
-      rounded="control"
+      rounded="sm"
       w="full"
       onDragLeave={handleNativeDragLeave}
       onDragOver={handleNativeDragOver}

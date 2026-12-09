@@ -153,7 +153,7 @@ const ConceptWeightField = ({
   value,
 }: ConceptWeightFieldProps) => (
   // Backed with the widget's surface so the row's hover tint never washes out the track and fill.
-  <Box bg="var(--wb-field-surface, var(--chakra-colors-bg-subtle))" rounded="control">
+  <Box bg="var(--wb-field-surface, var(--chakra-colors-bg-subtle))" rounded="sm">
     <GenerateFieldContextMenu
       fieldLabel={fieldLabel}
       copyValue={copyValue}
@@ -433,6 +433,7 @@ const ConceptRowContent = ({
               borderWidth="1px"
               color="fg.subtle"
               flexShrink={0}
+              rounded="xs"
               shape="rounded"
               size="xl"
             >

@@ -37,7 +37,7 @@ export const InputShell = ({ children, endElement, ref, startElement, tone, ...b
     alignItems="center"
     bg={tone === 'warning' ? 'bg.warning' : undefined}
     borderColor={tone === 'warning' ? 'fg.warning/60' : 'border'}
-    borderRadius="control"
+    borderRadius="sm"
     borderWidth="1px"
     css={tone === 'warning' ? warningInputShellInteraction : inputShellInteraction}
     cursor="text"

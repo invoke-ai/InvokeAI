@@ -119,7 +119,7 @@ export const RouterErrorScreen = ({ error, onGoHome }: { error: unknown; onGoHom
             maxH="50dvh"
             overflow="auto"
             p="3"
-            rounded="md"
+            rounded="sm"
             whiteSpace="pre-wrap"
             wordBreak="break-word"
           >

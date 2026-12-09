@@ -809,7 +809,7 @@ const ReferenceImageTile = ({
       justifyContent="center"
       overflow="hidden"
       position="relative"
-      rounded="sm"
+      rounded="xs"
     >
       {urls ? (
         <img alt="" draggable={false} src={urls.thumbnailUrl} style={isEnabled ? COVER_IMG_STYLE : OFF_IMG_STYLE} />
@@ -827,7 +827,7 @@ const ReferenceImageTile = ({
           insetInlineEnd="0"
           justifyContent="center"
           position="absolute"
-          roundedTopLeft="sm"
+          roundedTopLeft="xs"
           boxSize="3.5"
         >
           <Icon as={CropIcon} boxSize="2.5" />
@@ -1029,7 +1029,7 @@ const ReferenceModelSelect = ({
           bg="var(--wb-field-surface, var(--chakra-colors-bg-subtle))"
           data-control-surface=""
           flexShrink={0}
-          rounded="control"
+          rounded="sm"
         >
           <ClipVisionSelect
             key={config.model?.key ?? 'no-model'}

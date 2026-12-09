@@ -232,7 +232,7 @@ const ReferenceCard = memo(function ReferenceCard({
 
   return (
     /* Prompt labels disambiguate each card's repeated controls. */
-    <Box aria-label={[...promptLabels, name].join(' ')} borderWidth="1px" p="2" role="group" rounded="md">
+    <Box aria-label={[...promptLabels, name].join(' ')} borderWidth="1px" p="2" role="group" rounded="sm">
       <HStack align="start" gap="2">
         {reference.kind === 'video' ? <PlayClipSpanButton clip={reference.clip} /> : null}
         {reference.kind === 'image' ? (

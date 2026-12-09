@@ -47,7 +47,7 @@ const isModified = (event: KeyboardEvent | MouseEvent) =>
 const stopPropagation = (event: MouseEvent) => event.stopPropagation();
 
 const PREVIEW_IMAGE_STYLE = {
-  borderRadius: '0.375rem',
+  borderRadius: 'var(--chakra-radii-sm)',
   boxShadow: '0 8px 24px rgb(0 0 0 / 45%)',
   filter: 'saturate(0)',
   height: '100%',

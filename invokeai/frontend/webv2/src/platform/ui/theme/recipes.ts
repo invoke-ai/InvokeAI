@@ -36,7 +36,7 @@ const controlSizes = <T>(
  */
 const arrowClearOfCorners = (visibleSize: string) => ({
   '--arrow-visible-size': visibleSize,
-  '--arrow-clearance': 'min(calc({radii.md} + 2px), calc(var(--arrow-visible-size) * 1000))',
+  '--arrow-clearance': 'min(calc({radii.lg} + 2px), calc(var(--arrow-visible-size) * 1000))',
   '--arrow-size': 'calc(var(--arrow-visible-size) + 2 * var(--arrow-clearance))',
   borderColor: 'transparent',
   borderStyle: 'solid',
@@ -248,7 +248,7 @@ export const tabsSlotRecipe = defineSlotRecipe({
         trigger: {
           ...chakraSlotRecipes.tabs.variants?.variant?.subtle?.trigger,
           // Translucent hover stays visible on muted chrome; preserve selected accent fills for navigation.
-          borderRadius: 'control',
+          borderRadius: 'sm',
           _hover: {
             '&:not([data-selected])': { bg: 'gray.hoverTint/10', color: 'fg' },
           },
@@ -301,7 +301,7 @@ export const buttonRecipe = defineRecipe({
   ...chakraRecipes.button,
   base: {
     ...chakraRecipes.button.base,
-    borderRadius: 'control',
+    borderRadius: 'sm',
     // Chakra's `moderate` hover fade reads as lag on a busy workbench.
     transitionDuration: 'faster',
   },
@@ -368,7 +368,7 @@ export const segmentGroupSlotRecipe = defineSlotRecipe({
       '--segment-indicator-shadow': 'none',
       bg: 'transparent',
       borderColor: 'border.subtle',
-      borderRadius: 'control',
+      borderRadius: 'sm',
       borderWidth: '1px',
       boxShadow: 'none',
       gap: 'var(--segment-gap)',
@@ -584,14 +584,14 @@ export const numberInputSlotRecipe = defineSlotRecipe({
 export const dropdownContent = {
   bg: 'bg.muted',
   borderColor: 'border.emphasized',
-  borderRadius: 'md',
+  borderRadius: 'lg',
   borderWidth: '1px',
   boxShadow: 'lg',
   color: 'fg',
 };
 
 export const dropdownItem = {
-  borderRadius: 'l2',
+  borderRadius: 'sm',
   '&[data-danger]': {
     color: 'fg.error',
     _highlighted: { bg: 'bg.error' },
@@ -963,13 +963,13 @@ export const colorPickerSlotRecipe = defineSlotRecipe({
     },
     swatch: {
       ...chakraSlotRecipes.colorPicker.base?.swatch,
-      borderRadius: 'l1',
+      borderRadius: 'xs',
       boxShadow: 'inset 0 0 0 1px {colors.border.image}',
     },
     swatchTrigger: {
       ...chakraSlotRecipes.colorPicker.base?.swatchTrigger,
       borderColor: 'transparent',
-      borderRadius: 'l1',
+      borderRadius: 'xs',
       borderWidth: '1px',
       transitionDuration: 'fast',
       transitionProperty: 'border-color',
@@ -1048,7 +1048,7 @@ export const panelRecipe = defineRecipe({
   base: {
     bg: 'bg.subtle',
     borderColor: 'border.subtle',
-    borderRadius: 'md',
+    borderRadius: 'sm',
     borderWidth: '1px',
     display: 'flex',
     flexDirection: 'column',
@@ -1307,7 +1307,7 @@ export const chipRecipe = defineRecipe({
     // Fill the host row, so a progress hairline keeps to its bottom edge however tall the trimmed label is.
     alignSelf: 'stretch',
     // The status bar's hover and active fill radius, which the progress hairline is clipped to.
-    borderRadius: 'control',
+    borderRadius: 'sm',
     display: 'inline-flex',
     flexShrink: '0',
     fontSize: 'xs',
@@ -1365,7 +1365,7 @@ export const themeCardRecipe = defineSlotRecipe({
     },
     preview: {
       borderColor: 'border.subtle',
-      borderRadius: 'md',
+      borderRadius: 'sm',
       borderWidth: '1px',
       display: 'flex',
       h: '8',

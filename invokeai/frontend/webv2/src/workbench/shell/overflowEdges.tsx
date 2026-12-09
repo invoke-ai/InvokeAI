@@ -207,8 +207,8 @@ export const OverflowCue = ({
     <Flex
       align="center"
       // Inside the border, so the fade rounds with the island's inner corners.
-      borderEndRadius={edge === 'end' ? 'calc({radii.md} - 1px)' : undefined}
-      borderStartRadius={edge === 'start' ? 'calc({radii.md} - 1px)' : undefined}
+      borderEndRadius={edge === 'end' ? 'calc({radii.lg} - 1px)' : undefined}
+      borderStartRadius={edge === 'start' ? 'calc({radii.lg} - 1px)' : undefined}
       css={CUE_CSS[edge]}
       data-overflow-cue={edge}
       insetInlineEnd={edge === 'end' ? '0' : undefined}

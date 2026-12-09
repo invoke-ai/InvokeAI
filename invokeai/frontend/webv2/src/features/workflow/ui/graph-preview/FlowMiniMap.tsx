@@ -25,7 +25,7 @@ export const FlowMiniMap = ({ nodeClassName }: Pick<ComponentProps<typeof MiniMa
     overflow="hidden"
     pannable
     position="bottom-right"
-    rounded="md"
+    rounded="sm"
     shadow="sm"
     zoomable
   />

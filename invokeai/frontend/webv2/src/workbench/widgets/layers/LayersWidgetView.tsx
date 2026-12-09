@@ -160,7 +160,7 @@ export const LayersWidgetView = ({ runtime }: WidgetViewProps) => {
                 minH="8rem"
                 mx="2"
                 px="4"
-                rounded="md"
+                rounded="sm"
                 onContextMenu={handleEmptyAreaContextMenu}
               >
                 <Icon as={LayersIcon} boxSize="6" />

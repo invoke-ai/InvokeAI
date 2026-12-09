@@ -61,7 +61,7 @@ export const AddNodesView = () => {
   return (
     <Scrollable h="full" label={t('nodes.addNodes')} minH="0" p="3">
       <Stack gap="4" maxW="44rem">
-        <Alert.Root borderRadius="md" status="warning" variant="surface">
+        <Alert.Root borderRadius="sm" status="warning" variant="surface">
           <Alert.Indicator />
           <Alert.Title>{t('nodes.trustWarning')}</Alert.Title>
         </Alert.Root>
@@ -89,7 +89,7 @@ export const AddNodesView = () => {
           </HStack>
           <Text color="fg.muted">{t('nodes.scanFolderDescription')}</Text>
           {customNodesPath ? (
-            <Box bg="bg.subtle" borderColor="border.subtle" borderWidth="1px" p="3" rounded="md">
+            <Box bg="bg.subtle" borderColor="border.subtle" borderWidth="1px" p="3" rounded="sm">
               <HStack justify="space-between">
                 <Text color="fg.muted" fontSize="xs" fontWeight="600" textTransform="uppercase">
                   {t('nodes.nodesDirectory')}

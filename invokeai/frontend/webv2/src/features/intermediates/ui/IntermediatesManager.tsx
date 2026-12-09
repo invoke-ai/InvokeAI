@@ -286,7 +286,7 @@ export const IntermediatesManager = ({
           aria-label={t('intermediates.operation.regionLabel')}
           focusVisibleRing="outside"
           role="group"
-          rounded="l2"
+          rounded="sm"
           tabIndex={-1}
         >
           <OperationPanel

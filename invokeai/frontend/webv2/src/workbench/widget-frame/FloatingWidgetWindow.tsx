@@ -686,7 +686,7 @@ export const FloatingWidgetWindow = ({
         isolation="isolate"
         overflow="hidden"
         data-floating-frame=""
-        rounded={isMaximized ? 'none' : 'md'}
+        rounded={isMaximized ? 'none' : 'lg'}
         shadow="xl"
         transition="border-color var(--wb-motion-duration-fast) ease"
       >

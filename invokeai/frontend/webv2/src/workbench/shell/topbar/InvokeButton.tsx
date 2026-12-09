@@ -38,7 +38,7 @@ const loadPopoverBody = (): Promise<InvokePopoverBodyComponent> =>
   ));
 
 /** Invoke overlaps the iterations field's frame; doubled specificity beats the Group's `!important` reset. */
-const INVOKE_BUTTON_CSS = { '&&': { borderRadius: 'control !important' } } as const;
+const INVOKE_BUTTON_CSS = { '&&': { borderRadius: 'sm !important' } } as const;
 /** The hint inherits the button's text color; its frame is that color, faded. */
 const SHORTCUT_BORDER = 'color-mix(in oklab, currentColor 40%, transparent)';
 const POPOVER_POSITIONING = { placement: 'bottom-end', gutter: 6 } as const;

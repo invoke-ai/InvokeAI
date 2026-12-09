@@ -259,7 +259,7 @@ const AppliedTemplate = ({
   const toggleViewMode = useCallback(() => onViewModeChange?.(!isViewMode), [isViewMode, onViewModeChange]);
 
   return (
-    <Stack aria-labelledby={headingId} bg="bg.emphasized" gap="1.5" p="2" role="group" rounded="control">
+    <Stack aria-labelledby={headingId} bg="bg.emphasized" gap="1.5" p="2" role="group" rounded="sm">
       <Text fontSize="md" fontWeight="600" id={headingId} overflowWrap="anywhere">
         {t(`widgets.generate.promptTemplates.${isMissing ? 'appliedMissing' : 'applied'}`, { name })}
       </Text>
@@ -466,7 +466,7 @@ const TemplateRow = ({
         minW="0"
         px="2"
         py="1.5"
-        rounded="control"
+        rounded="sm"
         _hover={TEMPLATE_ROW_HOVER_PROPS}
       >
         <button type="button" onClick={handleApply}>

@@ -340,8 +340,20 @@ const config = defineConfig({
         button: { value: 'default' },
         switch: { value: 'default' },
       },
+      // Three steps: xs (2px) for small marks and image edges, sm (5px) for controls and everything inside a panel,
+      // lg (8px) for surfaces that float or stand alone. Retired names keep resolving for Chakra's own recipes;
+      // `src/architecture/radiusPolicy.ts` keeps them out of ours.
       radii: {
+        '2xs': { value: '0.125rem' },
+        xs: { value: '0.125rem' },
+        sm: { value: '0.3125rem' },
+        md: { value: '0.3125rem' },
         control: { value: '0.3125rem' },
+        lg: { value: '0.5rem' },
+        xl: { value: '0.5rem' },
+        '2xl': { value: '0.5rem' },
+        '3xl': { value: '0.5rem' },
+        '4xl': { value: '0.5rem' },
       },
       sizes: {
         control: Object.fromEntries(
@@ -367,6 +379,11 @@ const config = defineConfig({
       },
     },
     semanticTokens: {
+      radii: {
+        l1: { value: '{radii.xs}' },
+        l2: { value: '{radii.sm}' },
+        l3: { value: '{radii.lg}' },
+      },
       animations: {
         bounce: motionAnimationToken('bounce 1s infinite'),
         ping: motionAnimationToken('ping 1s cubic-bezier(0, 0, 0.2, 1) infinite'),

@@ -184,7 +184,7 @@ const THUMBNAIL_BUTTON_CSS: SystemStyleObject = {
   cursor: 'pointer',
   inset: '0',
   position: 'absolute',
-  rounded: 'md',
+  rounded: 'sm',
   _focusVisible: { outlineColor: 'accent.solid', outlineOffset: '-2px', outlineStyle: 'solid', outlineWidth: '2px' },
   '[data-previewing] &': { display: 'none' },
 };
@@ -216,7 +216,7 @@ export const WorkflowPreviewThumbnailButton = ({ name, onPreview }: { name: stri
         insetEnd="1.5"
         position="absolute"
         px="2"
-        rounded="md"
+        rounded="sm"
       >
         {t('workflowLibrary.preview.action')}
       </HStack>

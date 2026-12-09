@@ -117,7 +117,7 @@ const BuilderDragGhost = ({ element }: { element: WorkflowFormElement }) => {
       opacity={0.85}
       px="1.5"
       py="0.5"
-      rounded="md"
+      rounded="sm"
       shadow="md"
     >
       <Icon as={GripVerticalIcon} boxSize="3" color="fg.subtle" flexShrink={0} />
@@ -194,7 +194,7 @@ const BuilderCardBase = ({
       <Box
         overflow="hidden"
         position="relative"
-        rounded="md"
+        rounded="sm"
         {...getWorkflowNodeChromeProps({ invalid: Boolean(isInvalid), selected: Boolean(isHovered || isSelected) })}
       >
         <HStack

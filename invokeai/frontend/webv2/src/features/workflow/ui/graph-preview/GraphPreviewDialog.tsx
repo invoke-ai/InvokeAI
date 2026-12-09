@@ -363,7 +363,7 @@ export const GraphPreviewDialog = ({
                 minH="0"
                 minW="0"
                 overflow="hidden"
-                rounded="md"
+                rounded="sm"
               >
                 {/* Tabs at the start and More at the end in every view; only find comes and goes between them. */}
                 <WorkflowPreviewBar>

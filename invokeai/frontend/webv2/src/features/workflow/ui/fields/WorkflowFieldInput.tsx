@@ -2113,7 +2113,7 @@ export const WorkflowFieldSnapshot = ({
       <Box
         bg="var(--wb-control-well, transparent)"
         borderColor="border"
-        borderRadius="control"
+        borderRadius="sm"
         borderWidth="1px"
         data-workflow-export-field-value="true"
         fontFamily={template.uiComponent === 'textarea' ? 'mono' : undefined}

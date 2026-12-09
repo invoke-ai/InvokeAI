@@ -34,7 +34,7 @@ const VALUE_CSS: SystemStyleObject = {
   overflowWrap: 'anywhere',
   px: '2.5',
   py: '1.5',
-  rounded: 'md',
+  rounded: 'sm',
   whiteSpace: 'pre-wrap',
 };
 const EMPTY_VALUE_CSS: SystemStyleObject = { ...VALUE_CSS, borderStyle: 'dashed', color: 'fg.muted' };

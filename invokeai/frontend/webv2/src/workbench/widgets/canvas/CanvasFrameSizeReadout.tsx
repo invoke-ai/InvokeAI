@@ -103,7 +103,7 @@ export const CanvasFrameSizeReadout = ({ engine }: { engine: CanvasCoreStoreCapa
         position="absolute"
         right="2"
         role="group"
-        rounded="md"
+        rounded="sm"
         shadow="sm"
         top={READOUT_TOP}
       >

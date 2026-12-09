@@ -595,7 +595,7 @@ const SeedField = ({ onCommit, settings }: RenderFieldsProps) => {
                 borderWidth="1px"
                 boxSize="5"
                 overflow="hidden"
-                rounded="3px"
+                rounded="xs"
                 onClick={() => onCommit({ seed: item.seed, seedMode: 'fixed' })}
               >
                 {item.thumbnailUrl ? (

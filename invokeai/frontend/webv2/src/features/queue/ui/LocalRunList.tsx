@@ -110,7 +110,7 @@ const LocalRunRow = memo(
         borderWidth={1}
         overflow="hidden"
         role="listitem"
-        rounded="md"
+        rounded="sm"
       >
         <ListItem
           actions={
@@ -141,7 +141,7 @@ const LocalRunRow = memo(
               display="flex"
               flexShrink={0}
               justifyContent="center"
-              rounded="md"
+              rounded="xs"
             >
               <Icon as={meta.icon} boxSize="4" />
             </Box>

@@ -151,7 +151,7 @@ const EarlierWorkNotice = ({ descriptionId }: { descriptionId: string }) => {
   const { t } = useTranslation();
 
   return (
-    <Alert.Root borderRadius="md" role="note" status="info" variant="surface">
+    <Alert.Root borderRadius="sm" role="note" status="info" variant="surface">
       <Alert.Indicator />
       <Alert.Content gap="1.5">
         <Alert.Title fontSize="md" fontWeight="600">
