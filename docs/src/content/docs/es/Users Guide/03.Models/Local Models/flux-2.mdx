@@ -1,0 +1,260 @@
+---
+title: FLUX.2
+description: Genera y edita imágenes con FLUX.2 Klein (4B y 9B, destilados y Base) y FLUX.2 [dev], incluida la edición de imágenes con múltiples referencias y el Fun-ControlNet-Union de FLUX.2 [dev].
+lastUpdated: 2026-11-07
+sidebar:
+  order: 5
+---
+
+FLUX.2 es la familia de transformers de rectified flow de segunda generación de Black Forest Labs. Usa un VAE de 32 canales
+y un modelo de lenguaje grande como codificador de texto. InvokeAI admite estas variantes y las detecta al
+instalarlas:
+
+| Variante | Codificador de texto | Notas |
+| --- | --- | --- |
+| **Klein 4B** | Qwen3 4B | Destilado para **4 pasos** |
+| **Klein 9B** | Qwen3 8B | Destilado para **4 pasos** |
+| **Klein 4B Base** / **Klein 9B Base** | Qwen3 4B / Qwen3 8B | Modelos fundacionales sin destilar; **28 pasos** |
+| **FLUX.2 [dev]** | Mistral Small 3.2 | Transformer de 32B con guidance destilada; **28 pasos**; licencia no comercial |
+
+Todas las variantes pueden recibir imágenes de referencia para editar imágenes (consulta [Imágenes de referencia](#reference-images)).
+
+:::note[Klein frente a Klein Base]
+Un modelo Klein y su modelo Base tienen arquitecturas idénticas, así que InvokeAI los distingue por el nombre del archivo o
+del repositorio: un nombre que contiene "base" (y no "distilled") se identifica como Base. Si un modelo se
+identificó mal, cambia su **Variant** en el formulario de edición del modelo en el Model Manager. Es importante:
+los modelos Base necesitan 28 pasos; los destilados, 4.
+:::
+
+## Licencia
+
+| Modelo | Licencia | Uso comercial | Acceso restringido |
+|---|---|---|---|
+| FLUX.2 Klein 4B | Apache 2.0 | Permitido | No |
+| FLUX.2 Klein 9B | FLUX Non-Commercial License | Los pesos no se pueden usar con fines comerciales; las imágenes generadas sí, excepto para entrenar un modelo de la competencia | Sí, en los repositorios de Black Forest Labs |
+| FLUX.2 [dev] | FLUX [dev] Non-Commercial License | Igual que Klein 9B | Sí, en los repositorios de Black Forest Labs |
+
+Los codificadores de texto Qwen3 y Mistral son Apache 2.0. El FLUX.2 [dev] ControlNet Union se publica bajo la FLUX [dev] Non-Commercial License, igual que el propio FLUX.2 [dev]. Algunas copias reempaquetadas muestran una licencia distinta en sus metadatos; la que se aplica es la licencia del modelo original.
+
+Esto es un resumen, no asesoramiento legal. Lee la licencia completa en la página del modelo en HuggingFace antes de usar un modelo con fines comerciales.
+
+## Hardware
+
+Consulta la tabla de [requisitos del sistema](/start-here/system-requirements/):
+
+- **Klein 4B**: 12 GB de VRAM y 16 GB de RAM a 1024×1024; la versión FP8 funciona con 8 GB o más. La versión int8 ocupa
+  unos 4.1 GB en cualquier GPU compatible. La versión GGUF Q4 funciona con 6–8 GB.
+- **Klein 9B**: 12 GB de VRAM y 32 GB de RAM. La versión int8 ocupa 9.5 GB en cualquier GPU compatible. La versión FP8 también se queda
+  en unos 9.5 GB: FP8 Storage se activa al instalarla y mantiene sus pesos en fp8. En una tarjeta RTX
+  serie 40 (o posterior), `fp8_compute` también puede ejecutarlos en los núcleos tensoriales FP8 para ganar velocidad. El codificador Qwen3 8B
+  ocupa unos 15 GB y se transmite por partes en una tarjeta de 12 GB.
+- **FLUX.2 [dev]**: el pipeline Diffusers completo ocupa unos 80 GB. La versión Diffusers NF4 funciona con unos 18 GB
+  de VRAM con descarga a la memoria del sistema, y el transformer GGUF Q3_K_M cabe en unos 12 GB con descarga. El transformer FP8 mixto
+  ocupa unos 35.5 GB una vez cargado, más de lo que cabe en una tarjeta de 24 GB, así que la carga parcial transmite el
+  resto.
+
+Consulta también [FP8 Storage](/configuration/optimization/fp8-storage/) y [Cuantización
+SDNQ](/configuration/optimization/sdnq-quantization/).
+
+## Instalación
+
+El paquete **FLUX.2** del Model Manager es la forma más rápida de empezar. Instala *FLUX.2 Klein 4B (GGUF Q4)*
+junto con el VAE de FLUX.2 y el codificador Qwen3 4B, unos 11 GB en total. Los tres son Apache 2.0 y sin acceso restringido, así que
+el paquete no necesita un token de HuggingFace. Klein 9B y FLUX.2 [dev] (no comerciales, con acceso restringido en los repositorios de Black Forest
+Labs; consulta [Licencia](#license)) y los [decodificadores PiD](#pid-super-resolution-decode)
+(pesos no comerciales / de investigación) son modelos iniciales aparte.
+
+Un modelo FLUX.2 necesita tres componentes:
+
+| Componente | Instalación Diffusers | Instalación de archivo único / GGUF / FP8 / int8 |
+| --- | --- | --- |
+| Transformer | incluido | el propio checkpoint |
+| VAE (FLUX.2) | incluido | se instala por separado |
+| Codificador de texto | incluido | Klein 4B: Qwen3 4B · Klein 9B: Qwen3 8B · [dev]: Mistral |
+
+Los modelos iniciales que no son pipelines Diffusers instalan el VAE y el codificador correspondiente como dependencias.
+Elígelos en la sección **Components**, junto al modelo. InvokeAI también los toma automáticamente de otro pipeline FLUX.2
+instalado, así que no necesitas versiones independientes:
+
+- **Klein** usa un pipeline Diffusers o un pipeline SDNQ autocontenido: cualquiera para el VAE, y uno del mismo tamaño (4B o 9B)
+  para el codificador.
+- **[dev]** usa solo pipelines Diffusers: cualquier pipeline FLUX.2 para el VAE, y uno [dev] para el codificador Mistral. Una
+  instalación SDNQ de [dev] no es un pipeline propio: necesita un VAE y un codificador Mistral independientes, o un pipeline
+  Diffusers como el descrito arriba.
+
+### Modelos iniciales Klein
+
+| Modelo inicial | Formato | Tamaño |
+| --- | --- | --- |
+| FLUX.2 Klein 4B (Diffusers) / 9B (Diffusers) | Pipeline Diffusers | ~16 GB / ~35 GB |
+| FLUX.2 Klein 4B | Archivo único bf16 | ~8 GB |
+| FLUX.2 Klein 4B (FP8) / 9B (FP8) | Archivo único FP8 | ~4 GB / ~9.5 GB |
+| FLUX.2 Klein 4B (int8) | Archivo único int8 (reempaquetado de la comunidad) | ~4.1 GB, el mismo tamaño en memoria en todas las GPU compatibles |
+| FLUX.2 Klein 9B (int8) | Archivo único int8 (reempaquetado de la comunidad) | ~9.5 GB, el mismo tamaño en memoria en todas las GPU compatibles |
+| FLUX.2 Klein 4B (GGUF Q4 / Q8) | GGUF | ~2.6 GB / ~4.3 GB |
+| FLUX.2 Klein 9B (GGUF Q4 / Q8) | GGUF | ~5.8 GB / ~10 GB |
+| FLUX.2 Klein 4B (SDNQ dynamic 4-bit) / 9B (SDNQ dynamic 4-bit + SVD) | Pipeline Diffusers SDNQ | ~5 GB / ~13 GB, autocontenido |
+
+También hay codificadores Qwen3 independientes disponibles como modelos iniciales: *FLUX.2 Klein Qwen3 4B Encoder* (~8 GB) y
+su versión *FP4 mixed* (~3.6 GB de descarga), y *FLUX.2 Klein Qwen3 8B Encoder* (~16 GB) con las versiones *FP4 mixed*
+(~6.3 GB de descarga) e *int8* (~9.4 GB). Un codificador 4B solo funciona con los modelos Klein 4B, y un codificador 8B
+solo con Klein 9B. Un archivo de codificador Qwen3 fp8 escalado se mantiene en fp8 en memoria en una GPU que pueda contenerlo, unos 4.4 GB para
+4B y unos 8.2 GB para 8B, en lugar de ampliarse a bf16 (unos 8.0 GB y 15.1 GB). Una carpeta Qwen3 completa
+del tamaño adecuado instalada como Text LLM (como `Qwen/Qwen3-4B`) también se puede seleccionar como codificador Qwen3;
+los roles se registran al instalar o con Re-identify. Se ofrece cualquier fine-tune de Qwen3 de ese tamaño, y el condicionamiento sigue
+sus pesos ([detalles](/users-guide/models/model-format-support/#text-llms)).
+
+Cuando instalas un checkpoint FP8, FP8 Storage se activa automáticamente para él, lo que conserva los pesos
+fp8 del archivo en lugar de expandirlos.
+
+### Modelos iniciales FLUX.2 [dev]
+
+| Modelo inicial | Formato | Tamaño |
+| --- | --- | --- |
+| FLUX.2 [dev] (Diffusers) | Pipeline Diffusers | ~80 GB |
+| FLUX.2 [dev] (Diffusers, NF4) | Transformer y codificador de texto cuantizados en NF4 | ~18 GB de VRAM con descarga a la memoria del sistema |
+| FLUX.2 [dev] Transformer (GGUF Q3_K_M / Q4_K_M / Q5_K_M / Q6_K / Q8_0) | GGUF | ~15.9 / 20 / 24 / 27.9 / 35.5 GB |
+| FLUX.2 [dev] Transformer (FP8 mixed) | Archivo único fp8 escalado mixto de Comfy-Org | ~35.5 GB, lo mismo una vez cargado con FP8 Storage; en una tarjeta de 24 GB la carga parcial transmite aproximadamente la mitad |
+| FLUX.2 [dev] ControlNet Union | Archivo único bf16; consulta [ControlNet](#controlnet) | ~8.2 GB |
+
+Los transformers GGUF y FP8 mixto necesitan un codificador Mistral aparte. Q3_K_M y Q4_K_M instalan el codificador GGUF Q4;
+las cuantizaciones más grandes y la versión FP8 mixta, el codificador GGUF Q8. Otros codificadores iniciales son las versiones de Comfy-Org
+(*FP8* (~18 GB, la mejor calidad para su tamaño), *BF16* (~35.6 GB) y *FP4 mixed* (~12.3 GB de descarga)) y
+una versión GGUF *IQ4_XS* (~11.1 GB). Las conversiones de llama.cpp de Mistral Small 3.2, como los GGUF de unsloth o de bartowski, son el mismo
+codificador; los GGUF de 3.0 y 3.1 también se cargan, pero son pesos distintos. Estos archivos no llevan el tokenizador Tekken, así que
+su primera carga lo obtiene del repositorio con acceso restringido `black-forest-labs/FLUX.2-dev` (ver abajo). Un GGUF con la
+misma forma que declara RoPE escalado o una temperatura de atención, como Devstral Small 2, es un modelo distinto
+y se instala como desconocido.
+
+:::caution[Licencia y acceso]
+FLUX.2 [dev] se publica bajo una licencia no comercial. Algunos repositorios de Black Forest Labs tienen acceso restringido en
+HuggingFace: si una descarga pide un token de acceso, acepta la licencia en la página del modelo en HuggingFace y
+añade tu token de HuggingFace en **API Keys** en el Model Manager.
+:::
+
+## Ajustes de generación
+
+Al seleccionar un modelo FLUX.2 se aplican estos valores predeterminados:
+
+| Variante | Pasos | Guidance | Scheduler | Tamaño |
+| --- | --- | --- | --- | --- |
+| Klein 4B / 9B | 4 | — | Euler | 1024×1024 |
+| Klein 4B Base / 9B Base | 28 | — | Euler | 1024×1024 |
+| [dev] | 28 | 3.5 | Euler | 1024×1024 |
+
+- **Guidance**: el control deslizante junto a Steps define la guidance destilada de FLUX.2 [dev] (0–20). No tiene efecto en
+  los modelos Klein.
+- **Scheduler**: Euler, Heun (de 2.º orden; mejor calidad con aproximadamente el doble de tiempo por paso) o LCM (para pocos
+  pasos).
+- **Tamaño**: el ancho y el alto deben ser múltiplos de 16.
+- **Prompt negativo**: no está disponible en la pestaña Generate ni en el Canvas.
+
+Texto a imagen, imagen a imagen, inpainting y outpainting funcionan en el Canvas. FLUX.2 [dev] admite un
+[ControlNet](#controlnet); los modelos Klein no admiten ninguno, y FLUX.2 no es compatible con IP-Adapter.
+
+## Imágenes de referencia
+
+Todos los modelos FLUX.2 pueden editar o combinar imágenes a partir de hasta **cinco** imágenes de referencia. Añádelas en la
+pestaña Generate o en el Canvas y describe en el prompt el resultado que quieres. No hace falta ningún modelo adicional.
+
+En el editor de workflows, envuelve cada imagen en un nodo **Kontext Conditioning - FLUX** y conéctalo (o una
+colección de ellos) a la entrada **Reference Images** de **FLUX2 Denoise**.
+
+## ControlNet
+
+El modelo inicial **FLUX.2 [dev] ControlNet Union** es el *Fun-ControlNet-Union* de alibaba-pai para FLUX.2 [dev]
+(~8.2 GB, FLUX [dev] Non-Commercial License). Un solo modelo gestiona todas las condiciones: imágenes de control **Canny**, **HED**, **Depth**,
+**Pose**, **MLSD**, **Scribble** y **Gray**, además de **inpainting**. El modelo inicial instala
+`FLUX.2-dev-Fun-Controlnet-Union-2602.safetensors`, la versión que hay que usar: Scribble y Gray solo existen en ella, y el
+archivo anterior del repositorio perdió la destilación de CFG de FLUX.2 [dev] durante el entrenamiento de control y funciona peor, algo que la
+versión 2602 restaura. Solo funciona con FLUX.2 [dev]:
+los transformers Klein son más estrechos que aquel junto al que se entrenó. Con un modelo Klein seleccionado, los ajustes de una capa de
+control y el botón **Invoke** indican que el ControlNet no es compatible, y no se genera nada hasta que
+se desactive la capa o se cambie el modelo.
+
+En el Canvas, añade una **Control Layer** mientras haya un modelo FLUX.2 [dev] seleccionado. Su tipo de adaptador es **FLUX.2 [dev]
+ControlNet** y sus píxeles son la imagen de control; el **Filter** de la capa convierte una capa ráster en una de las condiciones
+(Canny, HED, Depth Anything, DW Openpose, MLSD, Scribble o Grayscale). El **Weight** de la capa es la escala de control del
+modelo: va de `0` a `2`, empieza en `0.75`, y el rango recomendado es de `0.65` a `0.80`. **Step range**
+limita los pasos a los que se aplica el control. **Solo se puede usar una** capa ControlNet de FLUX.2 [dev] por generación, y
+se puede combinar con imágenes de referencia.
+
+Cuando el Canvas hace inpainting u outpainting con una capa de control presente, el ControlNet también recibe la imagen que se está
+regenerando y la máscara de la región como condición de inpainting. Sin una capa de control, el inpainting y el
+outpainting se guían solo por la máscara de inpainting.
+
+En el editor de workflows, lo mismo se hace con el nodo **FLUX.2 [dev] ControlNet** conectado a la entrada **Control** de
+**FLUX2 Denoise**. Dale una **Image** de control, una **Inpaint Image** junto con su **Inpaint Mask** (el blanco se
+regenera), o ambas. Sus **Control Scale**, **Begin Step Percent** y **End Step Percent** son el peso y el rango de pasos
+de la capa. Las imágenes se redimensionan al tamaño de generación y se codifican con el VAE conectado a **FLUX2
+Denoise**; **Tiled** y **Tile Size** dividen esa codificación en mosaicos, y una codificación sin mosaicos que se queda sin memoria se reintenta
+por mosaicos. **FLUX2 Denoise** se detiene con un mensaje cuando el ControlNet se encuentra con un modelo Klein.
+
+:::note[Memoria]
+Los 8.2 GB de pesos del ControlNet permanecen cargados junto al transformer [dev] durante toda la generación, y sus
+bloques añaden memoria de activaciones que crece con el tamaño de la imagen y el número de imágenes de referencia. En una GPU que
+no puede contenerlo todo, Invoke mantiene parte de los modelos en la RAM del sistema, y cada paso es más lento.
+:::
+
+## Guía regional
+
+Las capas de guía regional con un prompt son compatibles en el Canvas. Las imágenes de referencia regionales no.
+Los prompts regionales **se ignoran cuando hay imágenes de referencia adjuntas**; InvokeAI registra un aviso cuando
+eso ocurre.
+
+## LoRA
+
+Los LoRAs de FLUX.2 están etiquetados con la variante para la que se entrenaron, y la pestaña Generate solo ofrece los LoRAs
+que coinciden con la variante del modelo seleccionado. Los LoRAs modifican el transformer y, cuando incluyen capas del
+codificador de texto, el codificador Qwen3 o Mistral. En los workflows, usa **Apply LoRA - Flux2 Klein** o **Apply LoRA -
+FLUX.2 [dev]** (y sus versiones *Collection*). Los formatos compatibles incluyen LyCORIS, Diffusers/PEFT y
+los archivos PEFT de ComfyUI/OneTrainer cuyos nombres de módulo empiezan por `diffusion_model.`. Los valores `.alpha` por capa de
+estos archivos `diffusion_model.` definen la escala del LoRA.
+Los archivos LyCORIS LoKr y LoHA son compatibles en los formatos de BFL, kohya y los formatos aplanados `lycoris_` de SimpleTuner; cada operando
+de LoKr puede almacenarse completo o como un par factorizado `_a` / `_b`. Los LoRAs de kohya que también entrenan capas fuera de los
+bloques del transformer (`img_in`, `txt_in`, el embebedor de tiempo, el embebedor de guidance de FLUX.2 [dev], la última capa y
+las modulaciones compartidas) son compatibles, siempre que entrenen al menos un bloque.
+
+En los adaptadores DoRA de BFL y kohya, las proyecciones QKV fusionadas de imagen/texto admiten tanto magnitudes en el eje de entrada
+(`dora_scale` con forma `(1, in_features)`, incluidos vectores unidimensionales) como magnitudes en el eje de salida
+(`(out_features, 1)`) con pesos base densos de coma flotante, incluido el almacenamiento FP8 nativo. La normalización en el eje
+de entrada usa todas las filas base de Q, K y V juntas antes de aplicar la intensidad. OneTrainer usa el eje de entrada
+de forma predeterminada; su ajuste **Apply on output axis (DoRA Only)** está desactivado de forma predeterminada. Ambas orientaciones
+conservan su normalización cuando Q, K y V se separan, incluso cuando el peso fusionado es cuadrado.
+
+El DoRA en el eje de salida también funciona en los checkpoints int8 de FLUX.2 compatibles. Para el DoRA en el eje de entrada
+de QKV fusionado, la norma compartida requiere actualmente pesos Q/K/V de coma flotante normales (incluido el almacenamiento
+FP8 nativo). En los módulos empaquetados y las subclases de tensor GGUF o SDNQ, el grupo QKV fusionado se omite con un
+aviso y las demás capas compatibles del adaptador se siguen aplicando. Usa pesos Q/K/V de coma flotante normales
+para aplicar el grupo fusionado en el eje de entrada.
+
+## Decodificación de superresolución PiD
+
+Los latentes de FLUX.2 Klein se pueden decodificar con un decodificador PiD para obtener una imagen con superresolución 4×. Instala *PiD Decoder
+FLUX.2 (2K)*, *PiD Decoder FLUX.2 (2K to 4K)* o el más reciente *PiD 1.5 Decoder FLUX.2 (2K to 4K)* (también como
+versión int8); consulta [Decodificación de superresolución
+PiD](/users-guide/image-generation/advanced-topics/pid-decode/).
+
+## Nodos de workflow
+
+| Nodo | Función |
+| --- | --- |
+| **Main Model - Flux2 Klein** / **Main Model - FLUX.2 [dev]** | Carga el transformer, el codificador y el VAE |
+| **Prompt - Flux2 Klein** / **Prompt - FLUX.2 [dev]** | Codifica el prompt |
+| **FLUX2 Denoise** | Ejecuta la difusión; recibe el VAE, imágenes de referencia opcionales y, para [dev], un ControlNet |
+| **FLUX.2 [dev] ControlNet** | Configura el ControlNet Union: imagen de control y/o imagen de inpainting con máscara, escala, rango de pasos |
+| **Latents to Image - FLUX2** / **Image to Latents - FLUX2** | Decodificación / codificación VAE |
+
+**FLUX2 Denoise** también tiene un **CFG Scale** y una entrada de condicionamiento negativo, que la pestaña Generate deja
+sin usar (CFG 1.0).
+
+:::note[Decodificación VAE por mosaicos]
+**Latents to Image - FLUX2** e **Image to Latents - FLUX2** tienen los campos **Tiled** y **Tile Size**.
+Sin ellos, Invoke sigue dividiendo en mosaicos una decodificación demasiado grande para la GPU (`auto_tiled_decode`) o que se quedó
+sin memoria, y `force_tiled_decode` divide en mosaicos todas las decodificaciones y codificaciones; consulta [Decodificación y codificación VAE
+por mosaicos](/configuration/optimization/low-vram-mode/#tiled-vae-decode-and-encode). Un resultado por mosaicos no es
+idéntico píxel a píxel a uno sin mosaicos: la diferencia es un ruido fino, a nivel de textura, repartido por toda la imagen,
+no costuras, así que la misma semilla no reproduce exactamente una imagen sin mosaicos. En una imagen de FLUX.2 Klein de 1024×1024,
+una decodificación por mosaicos difirió de la que no usa mosaicos en 5.6 de 255 por valor de píxel de media (aproximadamente un 2%), sin
+costuras visibles; a 2048×2048, en 3.3 de 255.
+:::

@@ -126,7 +126,7 @@ describe('ModelSelect loading states', () => {
     expect(purposeOnly).not.toContain('1024 px');
   });
 
-  it('shows the label of a slot whose empty value is meaningful instead of the empty-library message', async () => {
+  it('shows the label of a slot whose empty value is meaningful, and still opens to say why nothing is offered', async () => {
     setModelsSnapshotForTests({ error: null, models: [model], status: 'loaded' });
 
     await act(() => {
@@ -146,9 +146,56 @@ describe('ModelSelect loading states', () => {
     });
 
     const trigger = host.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')!;
-    expect(trigger.disabled).toBe(true);
+    expect(trigger.disabled).toBe(false);
     expect(trigger.textContent).toContain('From Some pipeline');
     expect(trigger.textContent).not.toContain('scopeNoCompatibleInstalled');
+
+    await act(() => trigger.click());
+
+    await expect
+      .poll(() => document.querySelector('[data-scope="popover"][data-part="content"]')?.textContent)
+      .toContain('scopeNoCompatibleInstalled');
+  });
+
+  it('disables a required picker with no compatible model installed', async () => {
+    setModelsSnapshotForTests({ error: null, models: [model], status: 'loaded' });
+
+    await act(() => {
+      root.render(
+        <ChakraProvider value={system}>
+          <ModelsUiProvider adapter={MODELS_UI_ADAPTER}>
+            <ModelSelect modelTypes={CONTROLNET_TYPES} showManagerButton={false} value={null} onChange={vi.fn()} />
+          </ModelsUiProvider>
+        </ChakraProvider>
+      );
+    });
+
+    expect(host.querySelector<HTMLButtonElement>('[aria-haspopup="listbox"]')!.disabled).toBe(true);
+  });
+
+  it('gives the placeholder it truncates as hover text, with compatible models installed', async () => {
+    setModelsSnapshotForTests({ error: null, models: [model], status: 'loaded' });
+
+    await act(() => {
+      root.render(
+        <ChakraProvider value={system}>
+          <ModelsUiProvider adapter={MODELS_UI_ADAPTER}>
+            <ModelSelect
+              modelTypes={MAIN_MODEL_TYPES}
+              placeholder="From Some pipeline"
+              showManagerButton={false}
+              value={null}
+              onChange={vi.fn()}
+            />
+          </ModelsUiProvider>
+        </ChakraProvider>
+      );
+    });
+
+    const shown = [...host.querySelectorAll<HTMLElement>('[aria-haspopup="listbox"] span')].find(
+      (element) => element.textContent === 'From Some pipeline'
+    );
+    expect(shown?.title).toBe('From Some pipeline');
   });
 
   const renderPicker = async (props: Partial<Parameters<typeof ModelSelect>[0]> = {}) => {

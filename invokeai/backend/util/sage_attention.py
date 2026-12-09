@@ -73,7 +73,7 @@ _FIRST_CALL_ROWS = 1024
 _QUANTIZED_BYTES_PER_ELEMENT = 2
 
 # The published page. The old GitHub Pages path under InvokeAI-7 returns 404.
-DOCS_URL = "https://v7.invoke.ai/configuration/optimization/sage-attention/"
+DOCS_URL = "https://invoke.ai/configuration/optimization/sage-attention/"
 
 
 @dataclass
