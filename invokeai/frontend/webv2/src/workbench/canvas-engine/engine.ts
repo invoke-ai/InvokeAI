@@ -32,6 +32,7 @@ import type {
   MergeInpaintMasksResult,
   MergeVisibleResult,
   NewRasterLayerResult,
+  PasteImageResult,
   PsdExportResult,
   RasterizeLayerResult,
   StructuralCommitOptions,
@@ -2527,12 +2528,24 @@ export const createCanvasEngine = (opts: CanvasEngineOptions): CanvasEngineCoreC
     return lifted ? backend.encodeSurface(lifted.pixels.surface) : Promise.resolve(null);
   };
 
-  const pasteImage = (pixels: ImageData, center?: Vec2): NewRasterLayerResult => {
+  const pasteImage = async (pixels: ImageData): Promise<PasteImageResult> => {
     floatingSelection.commit();
-    const doc = mirror.getDocument();
-    const target =
-      center ?? (doc ? { x: doc.bbox.x + doc.bbox.width / 2, y: doc.bbox.y + doc.bbox.height / 2 } : undefined);
-    return layerController.newRasterLayer.pasteImage(pixels, 'Pasted', 'Paste', target);
+    const documentGeneration = rasterController.getDocumentGeneration();
+    const generation = lifecycleGeneration;
+    try {
+      // Held pixels belong to an open edit; paste must not wait for it to end.
+      await persistenceController.flush({ waitForHeldPixels: false });
+    } catch {
+      // Unpersisted paint only narrows the bounds; paste still lands at the best known content origin.
+    }
+    if (
+      disposed ||
+      lifecycleGeneration !== generation ||
+      rasterController.getDocumentGeneration() !== documentGeneration
+    ) {
+      return { status: 'stale' };
+    }
+    return layerController.newRasterLayer.pasteImage(pixels, 'Pasted', 'Paste');
   };
 
   const liftSelectionToLayer = (): NewRasterLayerResult => {

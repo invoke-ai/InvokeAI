@@ -3,10 +3,11 @@ import type { SubsetOf } from '@workbench/canvas-engine/editConcurrency';
 import type { LayerCacheStore } from '@workbench/canvas-engine/render/layerCache';
 import type { RasterBackend, RasterSurface } from '@workbench/canvas-engine/render/raster';
 import type { SelectionState } from '@workbench/canvas-engine/selection/selectionState';
-import type { Rect, Vec2 } from '@workbench/canvas-engine/types';
+import type { Rect } from '@workbench/canvas-engine/types';
 
 import { getDocumentLayer } from '@workbench/canvas-engine/document/documentIndex';
 import { isEmpty, roundOut, transformBounds } from '@workbench/canvas-engine/math/rect';
+import { getBaseRasterContentBounds } from '@workbench/canvas-engine/render/rasterComposite';
 import { liftSelectedPixels } from '@workbench/canvas-engine/selection/floatingSelection';
 import { layerMatrix } from '@workbench/canvas-engine/tools/moveHitTest';
 
@@ -116,14 +117,23 @@ export class NewRasterLayerController {
     return this.insert(documentRect, surface, name, label);
   }
 
-  /** Inserts decoded clipboard pixels as a new layer, centred on `center` when given. */
-  pasteImage(pixels: ImageData, name: string, label: string, center?: Vec2): NewRasterLayerResult {
+  /**
+   * Inserts decoded clipboard pixels as a new layer at the top-left of the visible raster content, where the content
+   * composite export starts, so an exported image edited elsewhere pastes back aligned. Centred on the bbox otherwise.
+   */
+  pasteImage(pixels: ImageData, name: string, label: string): NewRasterLayerResult {
     if (pixels.width <= 0 || pixels.height <= 0) {
       return { status: 'empty' };
     }
-    const origin = center
-      ? { x: Math.round(center.x - pixels.width / 2), y: Math.round(center.y - pixels.height / 2) }
-      : { x: 0, y: 0 };
+    const document = this.deps.ctx.getDocument();
+    if (!document) {
+      return { status: 'missing' };
+    }
+    const { bbox } = document;
+    const origin = getBaseRasterContentBounds(document) ?? {
+      x: Math.round(bbox.x + (bbox.width - pixels.width) / 2),
+      y: Math.round(bbox.y + (bbox.height - pixels.height) / 2),
+    };
     const surface = this.deps.backend.createSurface(pixels.width, pixels.height);
     surface.ctx.setTransform(1, 0, 0, 1, 0, 0);
     surface.ctx.putImageData(pixels, 0, 0);

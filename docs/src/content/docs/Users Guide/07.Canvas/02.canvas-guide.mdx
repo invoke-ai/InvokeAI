@@ -234,7 +234,7 @@ The canvas belongs to its project and is saved with it automatically. To keep a 
 ## Copying and pasting
 
 * **Ctrl+C** copies the selected pixels, and **Ctrl+X** cuts them: it copies them, then removes them from the selected paint layer, image, control layer or mask. When the layer cannot give them up (a group, a text or shape layer, a locked layer), Cut copies nothing and says why.
-* **Ctrl+V** pastes an image from the clipboard as a new raster layer at the generation frame.
+* **Ctrl+V** pastes an image from the clipboard as a new raster layer at the top-left of the area the visible raster layers cover, where **Save Canvas to Gallery** starts, so an image saved that way and edited elsewhere pastes back in line. With no visible raster content, it is centered on the generation frame.
 * **Ctrl+J** duplicates the selected layer, or copies the selected pixels to a new layer.
 
 ## Keyboard shortcuts
