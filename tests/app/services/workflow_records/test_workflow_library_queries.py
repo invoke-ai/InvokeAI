@@ -142,24 +142,28 @@ def test_tags_of_ascii_and_of_other_letters_filter_and_count_together(
     }
 
 
-def test_a_tag_longer_than_a_pattern_may_be_finds_nothing_instead_of_failing(
-    workflow_records: WorkflowRecordsStorage,
+def test_a_tag_whose_pattern_is_too_long_for_sqlite_finds_nothing_there_instead_of_failing(
+    workflow_records: WorkflowRecordsStorage, database: Database
 ) -> None:
     # Tags are not bounded when they are written, so the filter and the counts take any length. SQLite refuses a LIKE or
-    # GLOB pattern of more than 50,000 bytes: a tag of that many bytes can be in no value, and is counted as 0.
+    # GLOB pattern of more than 50,000 bytes, and a pattern is larger than its text: such a tag finds and counts nothing
+    # on SQLite, as the documented limit of SQLite only, where a server finds it. A tag below the limit works everywhere.
     long_ascii = "a" * 1500
-    huge_ascii = "b" * 60_000
-    huge_non_ascii = "å" * 6000  # 6000 classes of 10 bytes or more
+    huge_ascii = "b" * 60_000  # a LIKE pattern of more than 50,000 bytes
+    huge_non_ascii = "å" * 6000  # 12 KB of text, a GLOB pattern of more than 50,000 bytes
     workflow_records.create(_workflow("Long", tags=f"{long_ascii}, short"), user_id=USER)
-    workflow_records.create(_workflow("Plain", tags="short"), user_id=USER)
+    workflow_records.create(_workflow("Huge ASCII", tags=huge_ascii), user_id=USER)
+    workflow_records.create(_workflow("Huge non-ASCII", tags=huge_non_ascii), user_id=USER)
+    on_sqlite = database.dialect_name == "sqlite"
+    huge = {huge_ascii: "Huge ASCII", huge_non_ascii: "Huge non-ASCII"}
+    categories = [WorkflowCategory.User]
 
     assert _names(workflow_records, tags=[long_ascii.upper()]) == ["Long"]
-    assert _names(workflow_records, tags=[huge_ascii]) == []
-    assert _names(workflow_records, tags=[huge_non_ascii, "short"]) == ["Long", "Plain"]
-    assert _names(workflow_records, tags=[huge_non_ascii]) == []
-    assert workflow_records.counts_by_tag(
-        [long_ascii, huge_ascii, huge_non_ascii, "short"], categories=[WorkflowCategory.User]
-    ) == {long_ascii: 1, huge_ascii: 0, huge_non_ascii: 0, "short": 2}
+    for tag, name in huge.items():
+        assert _names(workflow_records, tags=[tag]) == ([] if on_sqlite else [name])
+    assert workflow_records.counts_by_tag([long_ascii, "short"], categories=categories) == {long_ascii: 1, "short": 1}
+    counts = workflow_records.counts_by_tag(list(huge), categories=categories)
+    assert counts == dict.fromkeys(huge, 0 if on_sqlite else 1)
 
 
 def test_search_texts_and_tags_match_wildcard_characters_only_as_themselves(

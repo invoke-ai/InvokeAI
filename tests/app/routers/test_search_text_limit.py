@@ -1,6 +1,6 @@
 """A search text is bounded: SQLite refuses a LIKE/GLOB pattern of more than 50,000 bytes, so an unbounded text of
 letters beyond ASCII would be a 500 instead of a refusal. The limit holds for every route that takes a search text, or a
-prefix of a key or an origin, whatever its method. Tags are not bounded (they are not when written, and the library
+prefix of a key or an origin, of every method (the routes are read from the API's OpenAPI document). Tags are not bounded (they are not when written, and the library
 asks for the counts of all of them in one request); the query layer answers for a tag too long for a pattern."""
 
 from fastapi import status
@@ -17,13 +17,14 @@ PATH_VALUES = {"date": "2026-01-01", "queue_id": "default", "board_id": "none", 
 SEARCH_PARAMETERS = {"search_term", "query", "prefix", "origin_prefix"}
 
 
-def _search_routes(client: TestClient) -> list[tuple[str, str]]:
-    """(path, parameter) of every GET route of the API that takes a text matched in the database."""
+def _search_routes(client: TestClient) -> list[tuple[str, str, str]]:
+    """(method, path, parameter) of every route of the API, of any method, that takes a text matched in the database."""
     routes = []
     for path, operations in client.app.openapi()["paths"].items():  # type: ignore[union-attr]
-        for parameter in operations.get("get", {}).get("parameters", []):
-            if parameter["in"] == "query" and parameter["name"] in SEARCH_PARAMETERS:
-                routes.append((path, parameter["name"]))
+        for method, operation in operations.items():
+            for parameter in operation.get("parameters", []):
+                if parameter["in"] == "query" and parameter["name"] in SEARCH_PARAMETERS:
+                    routes.append((method, path, parameter["name"]))
     return routes
 
 
@@ -35,19 +36,36 @@ def _url(path: str) -> str:
 
 def test_every_route_that_matches_a_search_text_is_covered(client: TestClient) -> None:
     # The list below is read from the API itself, so a new search parameter is tested without being named here.
-    paths = {path for path, _ in _search_routes(client)}
+    routes = {(method, path) for method, path, _ in _search_routes(client)}
 
-    assert {"/api/v1/images/", "/api/v1/gallery/item_names", "/api/v1/workflows/", "/api/v1/videos/"} <= paths
+    assert {
+        ("get", "/api/v1/images/"),
+        ("get", "/api/v1/gallery/item_names"),
+        ("get", "/api/v1/workflows/"),
+        ("get", "/api/v1/videos/"),
+        ("get", "/api/v1/queue/{queue_id}/item_ids"),
+        ("put", "/api/v1/queue/{queue_id}/cancel_all_except_current"),
+        ("put", "/api/v1/queue/{queue_id}/cancel_all"),
+    } <= routes
+
+
+def test_the_tags_of_a_workflow_filter_are_not_bounded(client: TestClient) -> None:
+    paths = client.app.openapi()["paths"]  # type: ignore[union-attr]
+
+    for path in ("/api/v1/workflows/", "/api/v1/workflows/counts_by_tag"):
+        tags = next(parameter for parameter in paths[path]["get"]["parameters"] if parameter["name"] == "tags")
+        assert "maxLength" not in str(tags["schema"])
 
 
 def test_a_search_text_over_the_limit_is_refused(client: TestClient, user1_token: str) -> None:
     headers = {"Authorization": f"Bearer {user1_token}"}
     outcomes = {}
 
-    for path, parameter in _search_routes(client):
-        # A prefix names a key, which holds at most 255 characters.
-        value = TOO_LONG[:256] if parameter == "prefix" else TOO_LONG
-        outcomes[f"{path} {parameter}"] = client.get(_url(path), params={parameter: value}, headers=headers).status_code
+    for method, path, parameter in _search_routes(client):
+        # A prefix names a key or an origin, at most 255 characters.
+        value = "k" * 256 if parameter.endswith("prefix") else TOO_LONG
+        response = client.request(method, _url(path), params={parameter: value}, headers=headers)
+        outcomes[f"{method} {path} {parameter}"] = response.status_code
 
     assert [route for route, code in outcomes.items() if code != status.HTTP_422_UNPROCESSABLE_ENTITY] == []
 

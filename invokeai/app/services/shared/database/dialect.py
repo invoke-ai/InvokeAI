@@ -266,10 +266,12 @@ class LikePattern:
     has a class, there is one pattern per member of it, each starting with the member as a literal (`*å...`, `*Å...`).
     A prefix pattern does not start with `*` and has one.
 
-    SQLite refuses a pattern of more than 50,000 bytes (a text of about 5,000 letters beyond ASCII, or 50,000 of ASCII).
-    A pattern over it is NULL, which matches nothing: no value holds a text that long, so none is missed, and the search
-    answers instead of failing. (The API bounds the search texts it takes, so only a text that is stored, such as a
-    workflow tag, gets here.)
+    SQLite refuses a pattern of more than 50,000 bytes, and a pattern is larger than its text: a LIKE pattern is the
+    text with `%`, `_` and `\\` escaped (2 bytes each), a GLOB letter with other cases a class of 4 to 10 bytes (about
+    12,000 ASCII letters, or 5,000 of the widest, in one text). A pattern over it is NULL, which matches nothing, so
+    the search answers instead of failing; but a text that long finds nothing on SQLite where a server finds it. That
+    is a limit of SQLite only, for texts of thousands of characters. The API bounds the search texts it takes, so only
+    a text that is stored and unbounded, such as a workflow tag, gets here.
 
     On a server, `values` is the one LIKE pattern of the text as given, which the statement lowers itself. A server's
     LOWER() keeps some characters `fold_case` folds (MariaDB keeps `ẞ`) and folds some it keeps (`İ`), so a pattern
@@ -377,8 +379,8 @@ _SQLITE_MAX_PATTERN_BYTES = 50_000
 
 
 def _within_sqlite_limit(value: str) -> Optional[str]:
-    """`value`, or NULL (which matches nothing) when SQLite would refuse it: no value can hold a text that long, so
-    the text finds nothing, as it would on a server, where the text is simply not in any value."""
+    """`value`, or NULL (which matches nothing) when SQLite would refuse it. A text whose pattern is over the limit
+    finds nothing on SQLite, though a value may hold it (the pattern is larger than its text); it replaced an error."""
     too_long = len(value) > _SQLITE_MAX_PATTERN_BYTES or (
         len(value) > _SQLITE_MAX_PATTERN_BYTES // 10 and len(value.encode()) > _SQLITE_MAX_PATTERN_BYTES
     )
