@@ -37,8 +37,16 @@ export const getGalleryTileMediaRatio = (
 const MEDIA_CSS: SystemStyleObject = {
   '&:focus-within': { outline: '2px solid {colors.accent.solid}', outlineOffset: '-2px' },
 };
-/** One band over the border and 1px of the media: a ring drawn inside the border shows a seam at each corner. */
-const SELECTED_MEDIA_CSS: SystemStyleObject = { outline: '3px solid {colors.accent.solid}', outlineOffset: '-3px' };
+/**
+ * One band over the border and 1px of the media: a ring drawn inside the border shows a seam at each corner. An outline
+ * paints beneath positioned children, so those step behind it within the box's own stacking context.
+ */
+const SELECTED_MEDIA_CSS: SystemStyleObject = {
+  '& > *': { zIndex: -1 },
+  isolation: 'isolate',
+  outline: '3px solid {colors.accent.solid}',
+  outlineOffset: '-3px',
+};
 
 export interface GalleryTileMediaProps {
   children?: ReactNode;
