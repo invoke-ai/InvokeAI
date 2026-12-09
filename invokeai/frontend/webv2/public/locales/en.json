@@ -1,11 +1,4 @@
 {
-  "betaNotice": {
-    "body": "This is a beta build of InvokeAI v7. Please be aware that beta software may contain bugs or exhibit unexpected behavior.",
-    "dismiss": "Got it",
-    "reportLink": "file an issue on GitHub",
-    "reportPrefix": "When something breaks or looks wrong, please",
-    "title": "Beta build"
-  },
   "commandPalette": {
     "title": "Command palette",
     "buttonLabel": "Command palette",
@@ -1689,6 +1682,7 @@
     "format": "Format",
     "formatHelp": "Changing the format re-classifies the model; invalid combinations are rejected.",
     "fullRows": "Full rows",
+    "gatedRepoAccessMessage": "Your token can't open this gated repo yet. Request access on the model page and wait for approval. If access was already granted, check that your token may read gated repos.",
     "gatedRepoMessage": "This repo is gated. Add a Hugging Face token to continue.",
     "hash": "Hash",
     "huggingFaceKeyDescription": "For gated repos like FLUX. Stored on the Invoke server and verified with HuggingFace.",
@@ -1801,6 +1795,7 @@
     "noneMatchFilters": "No models match your filters",
     "noneMatchFiltersDescription": "Try clearing the search or filters.",
     "openModel": "Open model",
+    "openRepoPage": "Open repo page",
     "orphanedCleanup": "Orphaned model cleanup",
     "orphanedCleanupFailed": "Orphaned model cleanup failed",
     "orphanedCleanupPartialDescription": "{{deleted}} deleted, {{failed}} failed: {{error}}",
@@ -4946,7 +4941,6 @@
         "textAlignRight": "Align right",
         "textColor": "Text color",
         "textEdit": "Edit text",
-        "textFont": "Font",
         "textFontBuiltinGroup": "Built-in",
         "textFontCustomGroup": "Custom",
         "textFontDefaultPreset": "Default",

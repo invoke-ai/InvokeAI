@@ -9,7 +9,7 @@ on:
       - 'ready_for_review'
       - 'opened'
       - 'synchronize'
-  # main deploys to v7.invoke.ai (invoke-ai/docs-v7); invoke.ai is deployed from the v6-bugfixes branch.
+  # main deploys to invoke.ai (invoke-ai/docs-v7); v6.invoke.ai is deployed from the v6-bugfixes branch.
   workflow_dispatch:
 
 permissions:
@@ -152,7 +152,7 @@ jobs:
           include-hidden-files: true
           retention-days: 1
 
-  # GitHub Pages serves one custom domain per repository, and this repository's is invoke.ai (v6),
+  # GitHub Pages serves one custom domain per repository, and this repository's is v6.invoke.ai (v6),
   # so the v7 site is published to the gh-pages branch of invoke-ai/docs-v7 with a deploy key.
   deploy:
     if: github.ref == 'refs/heads/main'
@@ -162,7 +162,7 @@ jobs:
       contents: read
     environment:
       name: docs-v7
-      url: https://v7.invoke.ai
+      url: https://invoke.ai
     steps:
       - name: download site artifact
         uses: actions/download-artifact@v8
@@ -178,7 +178,7 @@ jobs:
         run: |
           set -euo pipefail
           # The custom domain comes from CNAME; .nojekyll keeps branch-based Pages from dropping _astro/.
-          test "$(cat CNAME)" = "v7.invoke.ai"
+          test "$(cat CNAME)" = "invoke.ai"
           touch .nojekyll
 
           mkdir -p ~/.ssh

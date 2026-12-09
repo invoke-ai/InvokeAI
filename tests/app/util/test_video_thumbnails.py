@@ -398,6 +398,17 @@ class TestStreamedDecoderIsBounded:
         with pytest.raises(ValueError, match="decoder exploded"):
             next(frames)
 
+    def test_worker_receives_the_resolved_ffmpeg_path(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        # The path reaches the child's environment, so imageio there trusts it without launching
+        # `ffmpeg -version` in every fresh worker.
+        monkeypatch.setattr(video_thumbnails, "_worker_ffmpeg_exe", lambda: "/resolved/ffmpeg")
+        script = "import os, json; print(json.dumps({'ffmpeg': os.environ.get('IMAGEIO_FFMPEG_EXE')}))"
+        monkeypatch.setattr(video_thumbnails, "_worker_command", lambda *args: [sys.executable, "-c", script])
+
+        result = video_thumbnails._run_worker(["probe", str(tmp_path / "x.mp4")], timeout=30)
+
+        assert result == {"ffmpeg": "/resolved/ffmpeg"}
+
     def test_worker_stderr_capture_is_bounded(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         target = tmp_path / "noisy.mp4"
         target.write_bytes(b"unused")

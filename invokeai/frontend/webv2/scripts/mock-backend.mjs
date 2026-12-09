@@ -548,13 +548,8 @@ const createState = (profile, clock) => {
     authDirectory: null,
     boardMembers: new Map(),
     boards: new Map(fixture.boards.map((board) => [board.board_id, clone(board)])),
-    // Dismiss the beta notice and What's New notes so journeys start on the requested page.
-    clientState: new Map([
-      [
-        'webv2:workbench-settings',
-        JSON.stringify({ betaNoticeAcknowledged: true, whatsNewSeenVersion: MOCK_APP_VERSION }),
-      ],
-    ]),
+    // Dismiss the What's New notes so journeys start on the requested page.
+    clientState: new Map([['webv2:workbench-settings', JSON.stringify({ whatsNewSeenVersion: MOCK_APP_VERSION })]]),
     externalProviders: createExternalProviderConfigs(fixture.models),
     images: new Map(fixture.images.map((image) => [image.image_name, clone(image)])),
     /** The generation metadata `GET /images/i/{name}/metadata` serves per image name; only `POST /__image-metadata` seeds entries. */
