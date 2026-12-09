@@ -2,34 +2,29 @@ from __future__ import annotations
 
 import io
 import time
+from typing import Literal
 
 import requests
 from PIL import Image
 from PIL.Image import Image as PILImageType
 
 from invokeai.app.services.external_generation.errors import ExternalProviderRequestError
-from invokeai.app.services.external_generation.external_generation_base import ExternalProvider
 from invokeai.app.services.external_generation.external_generation_common import (
     ExternalGeneratedImage,
     ExternalGenerationRequest,
     ExternalGenerationResult,
 )
 from invokeai.app.services.external_generation.image_utils import decode_image_base64, encode_image_base64
+from invokeai.app.services.external_generation.protocols.base import ExternalProtocol, ExternalProtocolProfile
 from invokeai.app.util.ssrf import UnsafeDownloadURLException, build_guarded_session
 
-# Models that support the synchronous multimodal-generation endpoint with messages format
-_SYNC_MODELS = {
-    "qwen-image-2.0-pro",
-    "qwen-image-2.0",
-    "qwen-image-max",
-    "wan2.6-t2i",
-    "qwen-image-edit-max",
-}
 
-# Models that use the async image-generation endpoint with flat prompt format.
-# Currently no shipped starter model uses this path, but it is retained because
-# users may install custom external models via `external://alibabacloud/<model_id>`.
-_ASYNC_MODELS: set[str] = set()
+class DashScopeProfile(ExternalProtocolProfile):
+    """`sync` models use the synchronous multimodal-generation endpoint with the messages format; `async` models use
+    the async image-generation endpoint with a flat prompt and task polling. A model without an endpoint is refused."""
+
+    endpoint: Literal["sync", "async"] | None = None
+
 
 _TASK_POLL_INTERVAL = 5  # seconds
 _TASK_POLL_TIMEOUT = 300  # seconds
@@ -40,20 +35,16 @@ _MAX_RETRIES = 2  # total attempts = 1 + _MAX_RETRIES
 _RETRY_BACKOFF_BASE = 2.0  # seconds
 
 
-class AlibabaCloudProvider(ExternalProvider):
-    provider_id = "alibabacloud"
-
-    def is_configured(self) -> bool:
-        return bool(self._app_config.external_alibabacloud_api_key)
+class DashScopeProtocol(ExternalProtocol):
+    protocol_id = "dashscope"
+    Profile = DashScopeProfile
 
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
-        api_key = self._app_config.external_alibabacloud_api_key
+        api_key = self._api_key()
         if not api_key:
             raise ExternalProviderRequestError("Alibaba Cloud DashScope API key is not configured")
 
-        base_url = (self._app_config.external_alibabacloud_base_url or "https://dashscope-intl.aliyuncs.com").rstrip(
-            "/"
-        )
+        base_url = self._base_url()
         model_id = request.model.provider_model_id
         headers = {
             "Content-Type": "application/json",
@@ -61,12 +52,14 @@ class AlibabaCloudProvider(ExternalProvider):
         }
         size = f"{request.width}*{request.height}"
 
-        if model_id in _SYNC_MODELS:
+        profile = self._profile(request)
+        if profile.endpoint == "sync":
             return self._generate_sync(request, base_url, headers, model_id, size)
-        if model_id in _ASYNC_MODELS:
+        if profile.endpoint == "async":
             return self._generate_async(request, base_url, headers, model_id, size)
         raise ExternalProviderRequestError(
-            f"Unknown DashScope model_id '{model_id}'. Add it to _SYNC_MODELS or _ASYNC_MODELS in alibabacloud.py."
+            f"Unknown DashScope model_id '{model_id}'. The model needs an entry with a protocol_profile (endpoint) "
+            "in the alibabacloud catalog file."
         )
 
     def _generate_sync(

@@ -27,9 +27,9 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalProviderStatus,
 )
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalImageSize
-from invokeai.backend.model_manager.starter_models import STARTER_MODELS
 
 if TYPE_CHECKING:
+    from invokeai.app.services.external_generation.external_catalog import ExternalCatalog
     from invokeai.app.services.model_records import ModelRecordServiceBase
 
 
@@ -39,12 +39,20 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
         providers: dict[str, ExternalProvider],
         logger: Logger,
         record_store: ModelRecordServiceBase | None = None,
+        *,
+        catalog: ExternalCatalog,
     ) -> None:
         self._providers = providers
         self._logger = logger
         self._record_store = record_store
+        self._catalog = catalog
+
+    @property
+    def catalog(self) -> ExternalCatalog:
+        return self._catalog
 
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
+        self._raise_if_locked(request)
         provider = self._providers.get(request.model.provider_id)
         if provider is None:
             raise ExternalProviderNotFoundError(f"No external provider registered for '{request.model.provider_id}'")
@@ -58,6 +66,9 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
         request = self._drop_unsupported_capabilities(request)
 
         self._validate_request(request)
+        catalog_model = self._catalog.get_model(request.model.provider_id, request.model.provider_model_id)
+        if catalog_model is not None and catalog_model.profile is not None:
+            request = dataclasses.replace(request, protocol_profile=catalog_model.profile)
         result = self._generate_with_retry(provider, request)
 
         if resize_to_original_inpaint_size is None:
@@ -167,6 +178,11 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
             return dataclasses.replace(request, **updates)
         return request
 
+    def _raise_if_locked(self, request: ExternalGenerationRequest) -> None:
+        required = self._catalog.locked_version(request.model.provider_id, request.model.provider_model_id)
+        if required is not None:
+            raise ExternalProviderCapabilityError(f"{request.model.name} requires Invoke {required} or newer")
+
     def _refresh_model_capabilities(self, request: ExternalGenerationRequest) -> ExternalGenerationRequest:
         if self._record_store is None:
             return request
@@ -188,7 +204,7 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
         if record.provider_model_id != request.model.provider_model_id:
             return request
 
-        record = _apply_starter_overrides(record)
+        record = self._catalog.apply_to_config(record)
 
         if record == request.model:
             return request
@@ -402,18 +418,3 @@ def _resize_result_images(result: ExternalGenerationResult, width: int, height: 
         provider_metadata=result.provider_metadata,
         content_filters=result.content_filters,
     )
-
-
-def _apply_starter_overrides(model: ExternalApiModelConfig) -> ExternalApiModelConfig:
-    source = model.source or f"external://{model.provider_id}/{model.provider_model_id}"
-    starter_match = next((starter for starter in STARTER_MODELS if starter.source == source), None)
-    if starter_match is None:
-        return model
-    updates: dict[str, object] = {}
-    if starter_match.capabilities is not None:
-        updates["capabilities"] = starter_match.capabilities
-    if starter_match.default_settings is not None:
-        updates["default_settings"] = starter_match.default_settings
-    if not updates:
-        return model
-    return model.model_copy(update=updates)

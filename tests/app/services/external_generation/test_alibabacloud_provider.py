@@ -1,3 +1,4 @@
+import dataclasses
 import http.server
 import io
 import logging
@@ -16,11 +17,12 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalReferenceImage,
 )
 from invokeai.app.services.external_generation.image_utils import encode_image_base64
-from invokeai.app.services.external_generation.providers import alibabacloud as alibabacloud_module
-from invokeai.app.services.external_generation.providers.alibabacloud import AlibabaCloudProvider
+from invokeai.app.services.external_generation.protocols import dashscope as alibabacloud_module
+from invokeai.app.services.external_generation.protocols.dashscope import DashScopeProfile, DashScopeProtocol
 from invokeai.app.util import ssrf
 from invokeai.app.util.ssrf import UnsafeDownloadURLException
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalModelCapabilities
+from tests.fixtures.external_catalog import build_provider, catalog_profile
 
 
 class DummyResponse:
@@ -95,12 +97,15 @@ def _build_request(
         mask_image=None,
         reference_images=reference_images or [],
         metadata=None,
+        protocol_profile=catalog_profile(model.provider_id, model.provider_model_id),
     )
 
 
-def _provider() -> AlibabaCloudProvider:
+def _provider() -> DashScopeProtocol:
     config = InvokeAIAppConfig(external_alibabacloud_api_key="test-key")
-    return AlibabaCloudProvider(config, logging.getLogger("test"))
+    provider = build_provider("alibabacloud", config, logging.getLogger("test"))
+    assert isinstance(provider, DashScopeProtocol)
+    return provider
 
 
 def test_unknown_model_id_raises(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -169,6 +174,34 @@ def test_sync_routes_qwen_edit_max_with_reference_images(monkeypatch: pytest.Mon
     assert payload["parameters"]["seed"] == request.seed
     assert result.provider_request_id == "req-1"
     assert len(result.images) == 1
+
+
+def test_a_model_with_the_async_endpoint_profile_is_submitted_and_polled(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = _provider()
+    request = dataclasses.replace(
+        _build_request(_build_model("custom-async-model")), protocol_profile=DashScopeProfile(endpoint="async")
+    )
+    seen: list[tuple[str, str]] = []
+
+    def fake_post(url: str, headers: dict, json: dict, timeout: int) -> DummyResponse:
+        seen.append(("POST", url))
+        assert headers["X-DashScope-Async"] == "enable"
+        assert json["input"] == {"prompt": request.prompt}
+        return DummyResponse(ok=True, json_data={"request_id": "req-9", "output": {"task_id": "task-1"}})
+
+    def fake_get(url: str, headers: dict, timeout: int) -> DummyResponse:
+        seen.append(("GET", url))
+        results = [{"b64_image": encode_image_base64(_make_image("green"))}]
+        return DummyResponse(ok=True, json_data={"output": {"task_status": "SUCCEEDED", "results": results}})
+
+    monkeypatch.setattr("requests.post", fake_post)
+    monkeypatch.setattr("requests.get", fake_get)
+
+    result = provider.generate(request)
+
+    assert [method for method, _ in seen] == ["POST", "GET"]
+    assert "image-generation/generation" in seen[0][1] and seen[1][1].endswith("/api/v1/tasks/task-1")
+    assert result.provider_request_id == "req-9" and len(result.images) == 1
 
 
 def test_sync_error_response_raises(monkeypatch: pytest.MonkeyPatch) -> None:

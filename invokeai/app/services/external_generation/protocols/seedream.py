@@ -7,14 +7,16 @@ from invokeai.app.services.external_generation.errors import (
     ExternalProviderRateLimitError,
     ExternalProviderRequestError,
 )
-from invokeai.app.services.external_generation.external_generation_base import ExternalProvider
 from invokeai.app.services.external_generation.external_generation_common import (
     ExternalGeneratedImage,
     ExternalGenerationRequest,
     ExternalGenerationResult,
 )
 from invokeai.app.services.external_generation.image_utils import decode_image_base64, encode_image_base64
+from invokeai.app.services.external_generation.protocols.base import ExternalProtocol, ExternalProtocolProfile
 
+# The batch rule for a model whose profile does not say (`batch` unset), which covers installs without a catalog
+# entry; catalog models state `batch` themselves.
 _SEEDREAM_BATCH_PREFIXES = (
     "seedream-5",
     "seedream-4.5",
@@ -30,25 +32,31 @@ _SEEDREAM_BATCH_PREFIXES = (
 _SEEDREAM_BATCH_MAX_TOTAL_IMAGES = 15
 
 
-class SeedreamProvider(ExternalProvider):
-    provider_id = "seedream"
+class SeedreamProfile(ExternalProtocolProfile):
+    """`batch` marks the 4.x/5.x models: sequential image generation, no seed or guidance scale. A model that does
+    not say follows the model-ID prefix rule below."""
 
-    def is_configured(self) -> bool:
-        return bool(self._app_config.external_seedream_api_key)
+    batch: bool | None = None
+
+
+class SeedreamProtocol(ExternalProtocol):
+    protocol_id = "seedream"
+    Profile = SeedreamProfile
 
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
-        api_key = self._app_config.external_seedream_api_key
+        api_key = self._api_key()
         if not api_key:
             raise ExternalProviderRequestError("Seedream API key is not configured")
 
-        base_url = (self._app_config.external_seedream_base_url or "https://ark.ap-southeast.bytepluses.com").rstrip(
-            "/"
-        )
+        base_url = self._base_url()
         endpoint = f"{base_url}/api/v3/images/generations"
         headers = {"Authorization": f"Bearer {api_key}"}
 
         model_id = request.model.provider_model_id
-        is_batch_model = any(model_id.startswith(prefix) for prefix in _SEEDREAM_BATCH_PREFIXES)
+        batch = self._profile(request).batch
+        is_batch_model = (
+            batch if batch is not None else any(model_id.startswith(prefix) for prefix in _SEEDREAM_BATCH_PREFIXES)
+        )
 
         if is_batch_model:
             input_image_count = len(request.reference_images) + (1 if request.init_image is not None else 0)

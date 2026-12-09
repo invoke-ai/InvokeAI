@@ -1,0 +1,797 @@
+{
+  "schema_version": 1,
+  "provider": {
+    "id": "atlascloud",
+    "name": "Atlas Cloud",
+    "protocol": "atlas_predictions",
+    "base_url": "https://api.atlascloud.ai"
+  },
+  "models": [
+    {
+      "provider_model_id": "black-forest-labs/flux-schnell",
+      "name": "Atlas Cloud FLUX.1 Schnell",
+      "description": "FLUX.1 Schnell text-to-image generation through the Atlas Cloud asynchronous media API. Requires a configured Atlas Cloud API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img"
+        ],
+        "supports_negative_prompt": false,
+        "supports_seed": true,
+        "max_images_per_request": 4
+      },
+      "default_settings": {
+        "width": 1024,
+        "height": 1024,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {}
+    },
+    {
+      "provider_model_id": "black-forest-labs/flux-dev",
+      "name": "Atlas Cloud FLUX.1 Dev",
+      "description": "FLUX.1 Dev text-to-image generation through the Atlas Cloud asynchronous media API. Requires a configured Atlas Cloud API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img"
+        ],
+        "supports_negative_prompt": false,
+        "supports_seed": true,
+        "max_images_per_request": 4
+      },
+      "default_settings": {
+        "width": 1024,
+        "height": 1024,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {}
+    },
+    {
+      "provider_model_id": "black-forest-labs/flux-2-pro/text-to-image",
+      "name": "Atlas Cloud FLUX.2 Pro",
+      "description": "FLUX.2 Pro text-to-image generation through the Atlas Cloud asynchronous media API. Requires a configured Atlas Cloud API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img"
+        ],
+        "supports_negative_prompt": false,
+        "supports_seed": true,
+        "max_images_per_request": 1,
+        "max_image_size": {
+          "width": 2048,
+          "height": 2048
+        }
+      },
+      "default_settings": {
+        "width": 1024,
+        "height": 1024,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {
+        "num_images_field": null
+      }
+    },
+    {
+      "provider_model_id": "qwen-image-3.0/text-to-image",
+      "name": "Atlas Cloud Qwen Image 3.0",
+      "description": "Qwen Image 3.0 text-to-image generation through the Atlas Cloud asynchronous media API. Requires a configured Atlas Cloud API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img"
+        ],
+        "supports_negative_prompt": false,
+        "supports_seed": true,
+        "max_images_per_request": 4
+      },
+      "default_settings": {
+        "width": 1024,
+        "height": 1024,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {
+        "num_images_field": "n"
+      }
+    },
+    {
+      "provider_model_id": "z-image/turbo",
+      "name": "Atlas Cloud Z-Image Turbo",
+      "description": "Z-Image Turbo text-to-image generation through the Atlas Cloud asynchronous media API. Requires a configured Atlas Cloud API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img"
+        ],
+        "supports_negative_prompt": false,
+        "supports_seed": true,
+        "max_images_per_request": 1,
+        "max_image_size": {
+          "width": 2048,
+          "height": 2048
+        }
+      },
+      "default_settings": {
+        "width": 1024,
+        "height": 1024,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {
+        "num_images_field": null
+      }
+    },
+    {
+      "provider_model_id": "microsoft/mai-image-2.5/text-to-image",
+      "name": "Atlas Cloud MAI-Image-2.5",
+      "description": "Microsoft MAI-Image-2.5 text-to-image generation through the Atlas Cloud asynchronous media API. Dimensions are mapped to the closest supported aspect ratio, up to about one megapixel. Requires a configured Atlas Cloud API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img"
+        ],
+        "supports_negative_prompt": false,
+        "supports_seed": false,
+        "max_images_per_request": 1,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "5:4",
+          "4:5",
+          "4:3",
+          "3:4",
+          "3:2",
+          "2:3"
+        ],
+        "aspect_ratio_sizes": {
+          "1:1": {
+            "width": 1024,
+            "height": 1024
+          },
+          "5:4": {
+            "width": 1120,
+            "height": 896
+          },
+          "4:5": {
+            "width": 896,
+            "height": 1120
+          },
+          "4:3": {
+            "width": 1152,
+            "height": 864
+          },
+          "3:4": {
+            "width": 864,
+            "height": 1152
+          },
+          "3:2": {
+            "width": 1248,
+            "height": 832
+          },
+          "2:3": {
+            "width": 832,
+            "height": 1248
+          }
+        }
+      },
+      "default_settings": {
+        "width": 1024,
+        "height": 1024,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {
+        "num_images_field": null,
+        "supports_seed": false
+      }
+    },
+    {
+      "provider_model_id": "ideogram/v4/turbo/text-to-image",
+      "name": "Atlas Cloud Ideogram V4 Turbo",
+      "description": "Ideogram V4 Turbo text-to-image generation through the Atlas Cloud asynchronous media API. Dimensions are mapped to the closest supported size preset. Requires a configured Atlas Cloud API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img"
+        ],
+        "supports_negative_prompt": false,
+        "supports_seed": true,
+        "max_images_per_request": 1,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "3:4",
+          "4:3",
+          "9:16",
+          "16:9"
+        ],
+        "aspect_ratio_sizes": {
+          "1:1": {
+            "width": 1024,
+            "height": 1024
+          },
+          "3:4": {
+            "width": 768,
+            "height": 1024
+          },
+          "4:3": {
+            "width": 1024,
+            "height": 768
+          },
+          "9:16": {
+            "width": 576,
+            "height": 1024
+          },
+          "16:9": {
+            "width": 1024,
+            "height": 576
+          }
+        }
+      },
+      "default_settings": {
+        "width": 1024,
+        "height": 1024,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {
+        "size_style": "image_size",
+        "size_presets": [
+          "square_hd",
+          "square",
+          "portrait_3_4",
+          "portrait_9_16",
+          "landscape_4_3",
+          "landscape_16_9"
+        ],
+        "num_images_field": null
+      }
+    },
+    {
+      "provider_model_id": "ideogram/v4/quality/text-to-image",
+      "name": "Atlas Cloud Ideogram V4 Quality",
+      "description": "Ideogram V4 Quality text-to-image generation through the Atlas Cloud asynchronous media API. Dimensions are mapped to the closest supported size preset. Requires a configured Atlas Cloud API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img"
+        ],
+        "supports_negative_prompt": false,
+        "supports_seed": true,
+        "max_images_per_request": 1,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "3:4",
+          "4:3",
+          "9:16",
+          "16:9"
+        ],
+        "aspect_ratio_sizes": {
+          "1:1": {
+            "width": 1024,
+            "height": 1024
+          },
+          "3:4": {
+            "width": 768,
+            "height": 1024
+          },
+          "4:3": {
+            "width": 1024,
+            "height": 768
+          },
+          "9:16": {
+            "width": 576,
+            "height": 1024
+          },
+          "16:9": {
+            "width": 1024,
+            "height": 576
+          }
+        }
+      },
+      "default_settings": {
+        "width": 1024,
+        "height": 1024,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {
+        "size_style": "image_size",
+        "size_presets": [
+          "square_hd",
+          "square",
+          "portrait_3_4",
+          "portrait_9_16",
+          "landscape_4_3",
+          "landscape_16_9"
+        ],
+        "num_images_field": null
+      }
+    },
+    {
+      "provider_model_id": "krea-2-turbo/text-to-image",
+      "name": "Atlas Cloud Krea 2 Turbo",
+      "description": "Krea 2 Turbo text-to-image generation through the Atlas Cloud asynchronous media API. Dimensions are mapped to the closest supported size preset. Requires a configured Atlas Cloud API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img"
+        ],
+        "supports_negative_prompt": false,
+        "supports_seed": true,
+        "max_images_per_request": 4,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "3:4",
+          "4:3",
+          "9:16",
+          "16:9"
+        ],
+        "aspect_ratio_sizes": {
+          "1:1": {
+            "width": 1024,
+            "height": 1024
+          },
+          "3:4": {
+            "width": 768,
+            "height": 1024
+          },
+          "4:3": {
+            "width": 1024,
+            "height": 768
+          },
+          "9:16": {
+            "width": 576,
+            "height": 1024
+          },
+          "16:9": {
+            "width": 1024,
+            "height": 576
+          }
+        }
+      },
+      "default_settings": {
+        "width": 1024,
+        "height": 1024,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {
+        "size_style": "image_size",
+        "size_presets": [
+          "square_hd",
+          "square",
+          "portrait_3_4",
+          "portrait_9_16",
+          "landscape_4_3",
+          "landscape_16_9"
+        ]
+      }
+    },
+    {
+      "provider_model_id": "hidream-o1-1.5/text-to-image",
+      "name": "Atlas Cloud HiDream O1 1.5",
+      "description": "HiDream O1 1.5 text-to-image generation through the Atlas Cloud asynchronous media API. Dimensions are mapped to the closest supported size preset. Requires a configured Atlas Cloud API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img"
+        ],
+        "supports_negative_prompt": false,
+        "supports_seed": false,
+        "max_images_per_request": 1,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "3:4",
+          "4:3",
+          "9:16",
+          "16:9"
+        ],
+        "aspect_ratio_sizes": {
+          "1:1": {
+            "width": 1024,
+            "height": 1024
+          },
+          "3:4": {
+            "width": 768,
+            "height": 1024
+          },
+          "4:3": {
+            "width": 1024,
+            "height": 768
+          },
+          "9:16": {
+            "width": 576,
+            "height": 1024
+          },
+          "16:9": {
+            "width": 1024,
+            "height": 576
+          }
+        }
+      },
+      "default_settings": {
+        "width": 1024,
+        "height": 1024,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {
+        "size_style": "image_size",
+        "size_presets": [
+          "square_hd",
+          "square",
+          "portrait_4_3",
+          "portrait_16_9",
+          "landscape_4_3",
+          "landscape_16_9"
+        ],
+        "num_images_field": null,
+        "supports_seed": false
+      }
+    },
+    {
+      "provider_model_id": "xai/grok-imagine-image-2.0/text-to-image",
+      "name": "Atlas Cloud Grok Imagine Image 2.0",
+      "description": "xAI Grok Imagine Image 2.0 text-to-image generation through the Atlas Cloud asynchronous media API. Dimensions are mapped to the closest supported aspect ratio. Requires a configured Atlas Cloud API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img"
+        ],
+        "supports_negative_prompt": false,
+        "supports_seed": false,
+        "max_images_per_request": 4,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "1:2",
+          "2:1",
+          "2:3",
+          "3:2",
+          "3:4",
+          "4:3",
+          "9:16",
+          "16:9"
+        ],
+        "aspect_ratio_sizes": {
+          "1:1": {
+            "width": 1024,
+            "height": 1024
+          },
+          "1:2": {
+            "width": 512,
+            "height": 1024
+          },
+          "2:1": {
+            "width": 1024,
+            "height": 512
+          },
+          "2:3": {
+            "width": 672,
+            "height": 1008
+          },
+          "3:2": {
+            "width": 1008,
+            "height": 672
+          },
+          "3:4": {
+            "width": 768,
+            "height": 1024
+          },
+          "4:3": {
+            "width": 1024,
+            "height": 768
+          },
+          "9:16": {
+            "width": 576,
+            "height": 1024
+          },
+          "16:9": {
+            "width": 1024,
+            "height": 576
+          }
+        }
+      },
+      "default_settings": {
+        "width": 1024,
+        "height": 1024,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {
+        "size_style": "aspect_ratio",
+        "supports_seed": false
+      }
+    },
+    {
+      "provider_model_id": "google/nano-banana-2/text-to-image",
+      "name": "Atlas Cloud Nano Banana 2",
+      "description": "Google Nano Banana 2 text-to-image generation through the Atlas Cloud asynchronous media API. Supports 1K/2K/4K resolution presets. Requires a configured Atlas Cloud API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img"
+        ],
+        "supports_negative_prompt": false,
+        "supports_seed": true,
+        "max_images_per_request": 1,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "2:3",
+          "3:2",
+          "3:4",
+          "4:3",
+          "4:5",
+          "5:4",
+          "9:16",
+          "16:9"
+        ],
+        "resolution_presets": [
+          {
+            "label": "1:1 (1K) — 1024×1024",
+            "aspect_ratio": "1:1",
+            "image_size": "1K",
+            "width": 1024,
+            "height": 1024
+          },
+          {
+            "label": "2:3 (1K) — 672×1008",
+            "aspect_ratio": "2:3",
+            "image_size": "1K",
+            "width": 672,
+            "height": 1008
+          },
+          {
+            "label": "3:2 (1K) — 1008×672",
+            "aspect_ratio": "3:2",
+            "image_size": "1K",
+            "width": 1008,
+            "height": 672
+          },
+          {
+            "label": "3:4 (1K) — 768×1024",
+            "aspect_ratio": "3:4",
+            "image_size": "1K",
+            "width": 768,
+            "height": 1024
+          },
+          {
+            "label": "4:3 (1K) — 1024×768",
+            "aspect_ratio": "4:3",
+            "image_size": "1K",
+            "width": 1024,
+            "height": 768
+          },
+          {
+            "label": "4:5 (1K) — 768×960",
+            "aspect_ratio": "4:5",
+            "image_size": "1K",
+            "width": 768,
+            "height": 960
+          },
+          {
+            "label": "5:4 (1K) — 960×768",
+            "aspect_ratio": "5:4",
+            "image_size": "1K",
+            "width": 960,
+            "height": 768
+          },
+          {
+            "label": "9:16 (1K) — 576×1024",
+            "aspect_ratio": "9:16",
+            "image_size": "1K",
+            "width": 576,
+            "height": 1024
+          },
+          {
+            "label": "16:9 (1K) — 1024×576",
+            "aspect_ratio": "16:9",
+            "image_size": "1K",
+            "width": 1024,
+            "height": 576
+          },
+          {
+            "label": "1:1 (2K) — 2048×2048",
+            "aspect_ratio": "1:1",
+            "image_size": "2K",
+            "width": 2048,
+            "height": 2048
+          },
+          {
+            "label": "2:3 (2K) — 1344×2016",
+            "aspect_ratio": "2:3",
+            "image_size": "2K",
+            "width": 1344,
+            "height": 2016
+          },
+          {
+            "label": "3:2 (2K) — 2016×1344",
+            "aspect_ratio": "3:2",
+            "image_size": "2K",
+            "width": 2016,
+            "height": 1344
+          },
+          {
+            "label": "3:4 (2K) — 1536×2048",
+            "aspect_ratio": "3:4",
+            "image_size": "2K",
+            "width": 1536,
+            "height": 2048
+          },
+          {
+            "label": "4:3 (2K) — 2048×1536",
+            "aspect_ratio": "4:3",
+            "image_size": "2K",
+            "width": 2048,
+            "height": 1536
+          },
+          {
+            "label": "4:5 (2K) — 1600×2000",
+            "aspect_ratio": "4:5",
+            "image_size": "2K",
+            "width": 1600,
+            "height": 2000
+          },
+          {
+            "label": "5:4 (2K) — 2000×1600",
+            "aspect_ratio": "5:4",
+            "image_size": "2K",
+            "width": 2000,
+            "height": 1600
+          },
+          {
+            "label": "9:16 (2K) — 1152×2048",
+            "aspect_ratio": "9:16",
+            "image_size": "2K",
+            "width": 1152,
+            "height": 2048
+          },
+          {
+            "label": "16:9 (2K) — 2048×1152",
+            "aspect_ratio": "16:9",
+            "image_size": "2K",
+            "width": 2048,
+            "height": 1152
+          },
+          {
+            "label": "1:1 (4K) — 4096×4096",
+            "aspect_ratio": "1:1",
+            "image_size": "4K",
+            "width": 4096,
+            "height": 4096
+          },
+          {
+            "label": "2:3 (4K) — 2720×4080",
+            "aspect_ratio": "2:3",
+            "image_size": "4K",
+            "width": 2720,
+            "height": 4080
+          },
+          {
+            "label": "3:2 (4K) — 4080×2720",
+            "aspect_ratio": "3:2",
+            "image_size": "4K",
+            "width": 4080,
+            "height": 2720
+          },
+          {
+            "label": "3:4 (4K) — 3072×4096",
+            "aspect_ratio": "3:4",
+            "image_size": "4K",
+            "width": 3072,
+            "height": 4096
+          },
+          {
+            "label": "4:3 (4K) — 4096×3072",
+            "aspect_ratio": "4:3",
+            "image_size": "4K",
+            "width": 4096,
+            "height": 3072
+          },
+          {
+            "label": "4:5 (4K) — 3264×4080",
+            "aspect_ratio": "4:5",
+            "image_size": "4K",
+            "width": 3264,
+            "height": 4080
+          },
+          {
+            "label": "5:4 (4K) — 4080×3264",
+            "aspect_ratio": "5:4",
+            "image_size": "4K",
+            "width": 4080,
+            "height": 3264
+          },
+          {
+            "label": "9:16 (4K) — 2304×4096",
+            "aspect_ratio": "9:16",
+            "image_size": "4K",
+            "width": 2304,
+            "height": 4096
+          },
+          {
+            "label": "16:9 (4K) — 4096×2304",
+            "aspect_ratio": "16:9",
+            "image_size": "4K",
+            "width": 4096,
+            "height": 2304
+          }
+        ]
+      },
+      "default_settings": {
+        "width": 1024,
+        "height": 1024,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {
+        "size_style": "aspect_ratio",
+        "num_images_field": null,
+        "resolution_field": "resolution"
+      }
+    }
+  ]
+}

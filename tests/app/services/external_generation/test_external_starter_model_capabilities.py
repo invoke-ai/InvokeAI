@@ -7,7 +7,7 @@ The frontend wires graph edges from model capabilities (e.g. a `negative_prompt`
 import pytest
 
 from invokeai.app.invocations.external_image_generation import BaseExternalImageGenerationInvocation
-from invokeai.backend.model_manager.starter_models import STARTER_MODELS
+from tests.fixtures.external_catalog import CATALOG_STARTERS
 
 
 def _invocations_by_provider() -> dict[str, type[BaseExternalImageGenerationInvocation]]:
@@ -22,7 +22,7 @@ def _invocations_by_provider() -> dict[str, type[BaseExternalImageGenerationInvo
     return found
 
 
-EXTERNAL_STARTERS = [m for m in STARTER_MODELS if m.source.startswith("external://") and m.capabilities is not None]
+EXTERNAL_STARTERS = [m for m in CATALOG_STARTERS if m.source.startswith("external://") and m.capabilities is not None]
 
 
 @pytest.mark.parametrize("starter", EXTERNAL_STARTERS, ids=lambda m: m.source)

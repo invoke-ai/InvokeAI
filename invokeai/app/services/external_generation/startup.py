@@ -1,9 +1,9 @@
 from logging import Logger
 from typing import TYPE_CHECKING
 
+from invokeai.app.services.external_generation.external_catalog import ExternalCatalog
 from invokeai.app.services.model_records.model_records_base import ModelRecordChanges
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig
-from invokeai.backend.model_manager.starter_models import STARTER_MODELS
 from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelType
 
 if TYPE_CHECKING:
@@ -11,11 +11,12 @@ if TYPE_CHECKING:
 
 
 def sync_configured_external_starter_models(
+    catalog: ExternalCatalog,
     configured_provider_ids: set[str],
     model_manager: "ModelManagerServiceBase",
     logger: Logger,
 ) -> list[str]:
-    """Queue missing external starter models for configured providers."""
+    """Queue the catalog's models that are not installed yet, for configured providers."""
 
     if not configured_provider_ids:
         return []
@@ -30,13 +31,10 @@ def sync_configured_external_starter_models(
     }
 
     queued_sources: list[str] = []
-    for starter_model in STARTER_MODELS:
-        if not starter_model.source.startswith("external://"):
+    for model in catalog.models:
+        if model.provider_id not in configured_provider_ids:
             continue
-
-        provider_id = starter_model.source.removeprefix("external://").split("/", 1)[0]
-        if provider_id not in configured_provider_ids:
-            continue
+        starter_model = model.to_starter_model()
 
         if starter_model.source in installed_sources:
             continue

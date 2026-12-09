@@ -12,6 +12,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BACKEND = REPO_ROOT / "invokeai" / "backend"
+EXTERNAL_CATALOG = REPO_ROOT / "invokeai" / "app" / "services" / "external_generation" / "catalog"
 DATA_SUFFIXES = (".json", ".json.gz")
 
 
@@ -42,4 +43,15 @@ def test_every_vendored_backend_data_file_is_package_data() -> None:
     assert vendored, "found no vendored data files -- the scan is broken"
 
     missing = sorted(str(p.relative_to(REPO_ROOT)) for p in vendored if not _is_shipped(p, package_data))
+    assert not missing, "not matched by [tool.setuptools.package-data] in pyproject.toml:\n  " + "\n  ".join(missing)
+
+
+def test_every_external_catalog_file_is_package_data() -> None:
+    """The external model catalog is read from the installed package at startup; a wheel without it has no external
+    models, and nothing but the startup log says so."""
+    catalog_files = list(EXTERNAL_CATALOG.glob("*.json"))
+    assert catalog_files, "found no catalog files -- the scan is broken"
+
+    package_data = _package_data()
+    missing = sorted(str(p.relative_to(REPO_ROOT)) for p in catalog_files if not _is_shipped(p, package_data))
     assert not missing, "not matched by [tool.setuptools.package-data] in pyproject.toml:\n  " + "\n  ".join(missing)

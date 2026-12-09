@@ -33,6 +33,7 @@ from invokeai.app.services.shared.graph import EdgeConnection, Graph, GraphExecu
 from invokeai.app.services.shared.invocation_context import InvocationContextData, build_invocation_context
 from invokeai.app.services.urls.urls_default import LocalUrlService
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalModelCapabilities
+from tests.fixtures.external_catalog import CATALOG
 
 FIXTURE_PATH = (
     Path(__file__).parents[3]
@@ -159,7 +160,7 @@ def test_each_provider_image_reaches_the_canvas_at_bbox_size_with_its_own_metada
     services.names = SimpleNameService()
     services.urls = LocalUrlService()
     provider = _FakeOpenAIProvider(services.configuration, logging.getLogger())
-    services.external_generation = ExternalGenerationService({"openai": provider}, logging.getLogger())
+    services.external_generation = ExternalGenerationService({"openai": provider}, logging.getLogger(), catalog=CATALOG)
     services.image_files.start(mock_invoker)
     services.images.start(mock_invoker)
 

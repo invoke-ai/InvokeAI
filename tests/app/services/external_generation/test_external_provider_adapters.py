@@ -12,9 +12,8 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalReferenceImage,
 )
 from invokeai.app.services.external_generation.image_utils import decode_image_base64, encode_image_base64
-from invokeai.app.services.external_generation.providers.gemini import GeminiProvider
-from invokeai.app.services.external_generation.providers.openai import OpenAIProvider
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalModelCapabilities
+from tests.fixtures.external_catalog import build_provider, catalog_profile
 
 
 class DummyResponse:
@@ -67,13 +66,14 @@ def _build_request(
         mask_image=mask_image,
         reference_images=reference_images or [],
         metadata=None,
+        protocol_profile=catalog_profile(model.provider_id, model.provider_model_id),
     )
 
 
 def test_gemini_generate_success(monkeypatch: pytest.MonkeyPatch) -> None:
     api_key = "gemini-key"
     config = InvokeAIAppConfig(external_gemini_api_key=api_key)
-    provider = GeminiProvider(config, logging.getLogger("test"))
+    provider = build_provider("gemini", config, logging.getLogger("test"))
     model = _build_model("gemini", "gemini-2.5-flash-image")
     init_image = _make_image("blue")
     ref_image = _make_image("red")
@@ -146,7 +146,7 @@ def test_gemini_generate_success(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_gemini_generate_error_response(monkeypatch: pytest.MonkeyPatch) -> None:
     config = InvokeAIAppConfig(external_gemini_api_key="gemini-key")
-    provider = GeminiProvider(config, logging.getLogger("test"))
+    provider = build_provider("gemini", config, logging.getLogger("test"))
     model = _build_model("gemini", "gemini-2.5-flash-image")
     request = _build_request(model)
 
@@ -164,7 +164,7 @@ def test_gemini_generate_uses_base_url(monkeypatch: pytest.MonkeyPatch) -> None:
         external_gemini_api_key="gemini-key",
         external_gemini_base_url="https://proxy.gemini",
     )
-    provider = GeminiProvider(config, logging.getLogger("test"))
+    provider = build_provider("gemini", config, logging.getLogger("test"))
     model = _build_model("gemini", "gemini-2.5-flash-image")
     request = _build_request(model)
     encoded = encode_image_base64(_make_image("green"))
@@ -189,7 +189,7 @@ def test_gemini_generate_keeps_base_url_version(monkeypatch: pytest.MonkeyPatch)
         external_gemini_api_key="gemini-key",
         external_gemini_base_url="https://proxy.gemini/v1",
     )
-    provider = GeminiProvider(config, logging.getLogger("test"))
+    provider = build_provider("gemini", config, logging.getLogger("test"))
     model = _build_model("gemini", "gemini-2.5-flash-image")
     request = _build_request(model)
     encoded = encode_image_base64(_make_image("green"))
@@ -211,7 +211,7 @@ def test_gemini_generate_keeps_base_url_version(monkeypatch: pytest.MonkeyPatch)
 
 def test_gemini_generate_strips_models_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
     config = InvokeAIAppConfig(external_gemini_api_key="gemini-key")
-    provider = GeminiProvider(config, logging.getLogger("test"))
+    provider = build_provider("gemini", config, logging.getLogger("test"))
     model = _build_model("gemini", "models/gemini-2.5-flash-image")
     request = _build_request(model)
     encoded = encode_image_base64(_make_image("green"))
@@ -237,7 +237,7 @@ def test_gemini_generate_strips_models_prefix(monkeypatch: pytest.MonkeyPatch) -
 def test_openai_generate_txt2img_success(monkeypatch: pytest.MonkeyPatch) -> None:
     api_key = "openai-key"
     config = InvokeAIAppConfig(external_openai_api_key=api_key)
-    provider = OpenAIProvider(config, logging.getLogger("test"))
+    provider = build_provider("openai", config, logging.getLogger("test"))
     model = _build_model("openai", "gpt-image-1")
     request = _build_request(model)
     encoded = encode_image_base64(_make_image("purple"))
@@ -272,7 +272,7 @@ def test_openai_generate_uses_base_url(monkeypatch: pytest.MonkeyPatch) -> None:
         external_openai_api_key="openai-key",
         external_openai_base_url="https://proxy.openai/",
     )
-    provider = OpenAIProvider(config, logging.getLogger("test"))
+    provider = build_provider("openai", config, logging.getLogger("test"))
     model = _build_model("openai", "gpt-image-1")
     request = _build_request(model)
     encoded = encode_image_base64(_make_image("purple"))
@@ -289,9 +289,40 @@ def test_openai_generate_uses_base_url(monkeypatch: pytest.MonkeyPatch) -> None:
     assert captured["url"] == "https://proxy.openai/v1/images/generations"
 
 
+@pytest.mark.parametrize(
+    ("model_id", "timeout", "image_format_field"),
+    [
+        ("gpt-image-2", 300, {"output_format": "png"}),
+        ("gpt-image-1", 120, {"output_format": "png"}),
+        ("dall-e-3", 120, {"response_format": "b64_json"}),
+        # A model the catalog does not list is treated as DALL-E.
+        ("some-new-model", 120, {"response_format": "b64_json"}),
+    ],
+)
+def test_openai_api_family_and_timeout_follow_the_model_profile(
+    monkeypatch: pytest.MonkeyPatch, model_id: str, timeout: int, image_format_field: dict[str, str]
+) -> None:
+    provider = build_provider("openai", InvokeAIAppConfig(external_openai_api_key="k"), logging.getLogger("test"))
+    request = _build_request(_build_model("openai", model_id), mode="txt2img")
+    captured: dict[str, object] = {}
+
+    def fake_post(url: str, headers: dict, json: dict, timeout: int) -> DummyResponse:
+        captured.update(json=json, timeout=timeout)
+        return DummyResponse(ok=True, json_data={"data": [{"b64_json": encode_image_base64(_make_image())}]})
+
+    monkeypatch.setattr("requests.post", fake_post)
+
+    provider.generate(request)
+
+    assert captured["timeout"] == timeout
+    payload = captured["json"]
+    assert isinstance(payload, dict)
+    assert {k: v for k, v in payload.items() if k in ("output_format", "response_format")} == image_format_field
+
+
 def test_openai_generate_txt2img_error_response(monkeypatch: pytest.MonkeyPatch) -> None:
     config = InvokeAIAppConfig(external_openai_api_key="openai-key")
-    provider = OpenAIProvider(config, logging.getLogger("test"))
+    provider = build_provider("openai", config, logging.getLogger("test"))
     model = _build_model("openai", "gpt-image-1")
     request = _build_request(model)
 
@@ -306,7 +337,7 @@ def test_openai_generate_txt2img_error_response(monkeypatch: pytest.MonkeyPatch)
 
 def test_openai_generate_inpaint_uses_edit_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
     config = InvokeAIAppConfig(external_openai_api_key="openai-key")
-    provider = OpenAIProvider(config, logging.getLogger("test"))
+    provider = build_provider("openai", config, logging.getLogger("test"))
     model = _build_model("openai", "gpt-image-1")
     request = _build_request(
         model,
@@ -353,7 +384,7 @@ def test_openai_generate_inpaint_uses_edit_endpoint(monkeypatch: pytest.MonkeyPa
 
 def test_openai_generate_txt2img_with_references_uses_edit_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
     config = InvokeAIAppConfig(external_openai_api_key="openai-key")
-    provider = OpenAIProvider(config, logging.getLogger("test"))
+    provider = build_provider("openai", config, logging.getLogger("test"))
     model = _build_model("openai", "gpt-image-1")
     request = _build_request(
         model,
@@ -405,7 +436,7 @@ def test_decode_image_base64_keeps_alpha_and_flattens_opaque_images() -> None:
 
 def test_openai_transparent_background_result_keeps_alpha(monkeypatch: pytest.MonkeyPatch) -> None:
     config = InvokeAIAppConfig(external_openai_api_key="openai-key")
-    provider = OpenAIProvider(config, logging.getLogger("test"))
+    provider = build_provider("openai", config, logging.getLogger("test"))
     request = dataclasses.replace(
         _build_request(_build_model("openai", "gpt-image-1")), provider_options={"background": "transparent"}
     )

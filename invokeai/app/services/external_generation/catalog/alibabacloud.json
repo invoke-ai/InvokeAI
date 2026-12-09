@@ -1,0 +1,303 @@
+{
+  "schema_version": 1,
+  "provider": {
+    "id": "alibabacloud",
+    "name": "Alibaba Cloud",
+    "protocol": "dashscope",
+    "base_url": "https://dashscope-intl.aliyuncs.com"
+  },
+  "models": [
+    {
+      "provider_model_id": "qwen-image-2.0-pro",
+      "name": "Qwen Image 2.0 Pro",
+      "description": "Alibaba Cloud Qwen Image 2.0 Pro model (external API). Best quality text-to-image with excellent bilingual text rendering. Requires a configured Alibaba Cloud DashScope API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img"
+        ],
+        "supports_negative_prompt": false,
+        "supports_seed": true,
+        "max_images_per_request": 4,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "4:3",
+          "3:4",
+          "16:9",
+          "9:16"
+        ],
+        "aspect_ratio_sizes": {
+          "1:1": {
+            "width": 2048,
+            "height": 2048
+          },
+          "4:3": {
+            "width": 2368,
+            "height": 1728
+          },
+          "3:4": {
+            "width": 1728,
+            "height": 2368
+          },
+          "16:9": {
+            "width": 2688,
+            "height": 1536
+          },
+          "9:16": {
+            "width": 1536,
+            "height": 2688
+          }
+        }
+      },
+      "default_settings": {
+        "width": 2048,
+        "height": 2048,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {
+        "endpoint": "sync"
+      }
+    },
+    {
+      "provider_model_id": "qwen-image-2.0",
+      "name": "Qwen Image 2.0",
+      "description": "Alibaba Cloud Qwen Image 2.0 model (external API). Fast text-to-image with good bilingual text rendering. Requires a configured Alibaba Cloud DashScope API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img"
+        ],
+        "supports_negative_prompt": false,
+        "supports_seed": true,
+        "max_images_per_request": 4,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "4:3",
+          "3:4",
+          "16:9",
+          "9:16"
+        ],
+        "aspect_ratio_sizes": {
+          "1:1": {
+            "width": 2048,
+            "height": 2048
+          },
+          "4:3": {
+            "width": 2368,
+            "height": 1728
+          },
+          "3:4": {
+            "width": 1728,
+            "height": 2368
+          },
+          "16:9": {
+            "width": 2688,
+            "height": 1536
+          },
+          "9:16": {
+            "width": 1536,
+            "height": 2688
+          }
+        }
+      },
+      "default_settings": {
+        "width": 2048,
+        "height": 2048,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {
+        "endpoint": "sync"
+      }
+    },
+    {
+      "provider_model_id": "qwen-image-max",
+      "name": "Qwen Image Max",
+      "description": "Alibaba Cloud Qwen Image Max model (external API). High quality text-to-image generation. Requires a configured Alibaba Cloud DashScope API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img"
+        ],
+        "supports_negative_prompt": false,
+        "supports_seed": true,
+        "max_images_per_request": 4,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "4:3",
+          "3:4",
+          "16:9",
+          "9:16"
+        ],
+        "aspect_ratio_sizes": {
+          "1:1": {
+            "width": 1328,
+            "height": 1328
+          },
+          "4:3": {
+            "width": 1472,
+            "height": 1104
+          },
+          "3:4": {
+            "width": 1104,
+            "height": 1472
+          },
+          "16:9": {
+            "width": 1664,
+            "height": 928
+          },
+          "9:16": {
+            "width": 928,
+            "height": 1664
+          }
+        }
+      },
+      "default_settings": {
+        "width": 1328,
+        "height": 1328,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {
+        "endpoint": "sync"
+      }
+    },
+    {
+      "provider_model_id": "wan2.6-t2i",
+      "name": "Wan 2.6 Text-to-Image",
+      "description": "Alibaba Cloud Wan 2.6 text-to-image model (external API). Photorealistic image generation. Requires a configured Alibaba Cloud DashScope API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img"
+        ],
+        "supports_negative_prompt": false,
+        "supports_seed": true,
+        "max_images_per_request": 4,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "4:3",
+          "3:4",
+          "16:9",
+          "9:16"
+        ],
+        "aspect_ratio_sizes": {
+          "1:1": {
+            "width": 1024,
+            "height": 1024
+          },
+          "4:3": {
+            "width": 1440,
+            "height": 1080
+          },
+          "3:4": {
+            "width": 1080,
+            "height": 1440
+          },
+          "16:9": {
+            "width": 1440,
+            "height": 810
+          },
+          "9:16": {
+            "width": 810,
+            "height": 1440
+          }
+        }
+      },
+      "default_settings": {
+        "width": 1024,
+        "height": 1024,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {
+        "endpoint": "sync"
+      }
+    },
+    {
+      "provider_model_id": "qwen-image-edit-max",
+      "name": "Qwen Image Edit Max",
+      "description": "Alibaba Cloud Qwen Image Edit Max model (external API). Image editing with industrial design and geometric reasoning, driven by up to 3 reference images. Requires a configured Alibaba Cloud DashScope API key and may incur provider usage costs.",
+      "capabilities": {
+        "modes": [
+          "txt2img"
+        ],
+        "supports_reference_images": true,
+        "supports_negative_prompt": false,
+        "supports_seed": true,
+        "max_images_per_request": 4,
+        "allowed_aspect_ratios": [
+          "1:1",
+          "4:3",
+          "3:4",
+          "16:9",
+          "9:16"
+        ],
+        "aspect_ratio_sizes": {
+          "1:1": {
+            "width": 2048,
+            "height": 2048
+          },
+          "4:3": {
+            "width": 2368,
+            "height": 1728
+          },
+          "3:4": {
+            "width": 1728,
+            "height": 2368
+          },
+          "16:9": {
+            "width": 2688,
+            "height": 1536
+          },
+          "9:16": {
+            "width": 1536,
+            "height": 2688
+          }
+        },
+        "max_reference_images": 3
+      },
+      "default_settings": {
+        "width": 2048,
+        "height": 2048,
+        "num_images": 1
+      },
+      "panel_schema": {
+        "prompts": [
+          {
+            "name": "reference_images"
+          }
+        ],
+        "image": [
+          {
+            "name": "dimensions"
+          }
+        ]
+      },
+      "protocol_profile": {
+        "endpoint": "sync"
+      }
+    }
+  ]
+}
