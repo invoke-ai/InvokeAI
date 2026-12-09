@@ -107,10 +107,10 @@
         "imageRawBytes": 44398,
         "largestAssetRawBytes": 770754,
         "otherRawBytes": 349108,
-        "requestCount": 85,
-        "scriptRawBytes": 4449995,
-        "scriptRequestCount": 80,
-        "totalRawBytes": 4869324
+        "requestCount": 84,
+        "scriptRawBytes": 4449703,
+        "scriptRequestCount": 79,
+        "totalRawBytes": 4869032
       },
       "routeReadyMedianMs": 468.5,
       "scriptSourceOwnerSet": "editor-minimal-static",
@@ -145,10 +145,10 @@
         "imageRawBytes": 44398,
         "largestAssetRawBytes": 770754,
         "otherRawBytes": 349108,
-        "requestCount": 85,
-        "scriptRawBytes": 4449995,
-        "scriptRequestCount": 80,
-        "totalRawBytes": 4869324
+        "requestCount": 84,
+        "scriptRawBytes": 4449703,
+        "scriptRequestCount": 79,
+        "totalRawBytes": 4869032
       },
       "routeReadyMedianMs": 464.59999999962747,
       "scriptSourceOwnerSet": "editor-minimal-static",
@@ -162,9 +162,9 @@
         "largestAssetRawBytes": 548883,
         "otherRawBytes": 0,
         "requestCount": 7,
-        "scriptRawBytes": 1066899,
+        "scriptRawBytes": 1066866,
         "scriptRequestCount": 7,
-        "totalRawBytes": 1066899
+        "totalRawBytes": 1066866
       },
       "domContentLoadedMedianMs": 133.89999999850988,
       "id": "editor-canvas",
@@ -183,10 +183,10 @@
         "imageRawBytes": 44398,
         "largestAssetRawBytes": 770754,
         "otherRawBytes": 349108,
-        "requestCount": 92,
-        "scriptRawBytes": 5516894,
-        "scriptRequestCount": 87,
-        "totalRawBytes": 5936223
+        "requestCount": 91,
+        "scriptRawBytes": 5516569,
+        "scriptRequestCount": 86,
+        "totalRawBytes": 5935898
       },
       "routeReadyMedianMs": 1293.800000000745,
       "scriptSourceOwnerSet": "editor-canvas-static",
@@ -200,9 +200,9 @@
         "largestAssetRawBytes": 548883,
         "otherRawBytes": 0,
         "requestCount": 7,
-        "scriptRawBytes": 1066899,
+        "scriptRawBytes": 1066866,
         "scriptRequestCount": 7,
-        "totalRawBytes": 1066899
+        "totalRawBytes": 1066866
       },
       "domContentLoadedMedianMs": 133.90000000037253,
       "id": "editor-canvas",
@@ -221,10 +221,10 @@
         "imageRawBytes": 44398,
         "largestAssetRawBytes": 770754,
         "otherRawBytes": 349108,
-        "requestCount": 92,
-        "scriptRawBytes": 5516894,
-        "scriptRequestCount": 87,
-        "totalRawBytes": 5936223
+        "requestCount": 91,
+        "scriptRawBytes": 5516569,
+        "scriptRequestCount": 86,
+        "totalRawBytes": 5935898
       },
       "routeReadyMedianMs": 1294.300000000745,
       "scriptSourceOwnerSet": "editor-canvas-static",
@@ -259,10 +259,10 @@
         "imageRawBytes": 44398,
         "largestAssetRawBytes": 770754,
         "otherRawBytes": 349108,
-        "requestCount": 91,
-        "scriptRawBytes": 4893782,
-        "scriptRequestCount": 85,
-        "totalRawBytes": 5328524
+        "requestCount": 90,
+        "scriptRawBytes": 4893490,
+        "scriptRequestCount": 84,
+        "totalRawBytes": 5328232
       },
       "routeReadyMedianMs": 1276.699999999255,
       "scriptSourceOwnerSet": "editor-workflow-static",
@@ -297,10 +297,10 @@
         "imageRawBytes": 44398,
         "largestAssetRawBytes": 770754,
         "otherRawBytes": 349108,
-        "requestCount": 91,
-        "scriptRawBytes": 4893782,
-        "scriptRequestCount": 85,
-        "totalRawBytes": 5328524
+        "requestCount": 90,
+        "scriptRawBytes": 4893490,
+        "scriptRequestCount": 84,
+        "totalRawBytes": 5328232
       },
       "routeReadyMedianMs": 1363.5999999996275,
       "scriptSourceOwnerSet": "editor-workflow-static",
@@ -335,10 +335,10 @@
         "imageRawBytes": 44398,
         "largestAssetRawBytes": 770754,
         "otherRawBytes": 349108,
-        "requestCount": 85,
-        "scriptRawBytes": 4449995,
-        "scriptRequestCount": 80,
-        "totalRawBytes": 4869324
+        "requestCount": 84,
+        "scriptRawBytes": 4449703,
+        "scriptRequestCount": 79,
+        "totalRawBytes": 4869032
       },
       "routeReadyMedianMs": 1494.300000000745,
       "scriptSourceOwnerSet": "editor-minimal-static",
@@ -373,10 +373,10 @@
         "imageRawBytes": 44398,
         "largestAssetRawBytes": 770754,
         "otherRawBytes": 349108,
-        "requestCount": 85,
-        "scriptRawBytes": 4449995,
-        "scriptRequestCount": 80,
-        "totalRawBytes": 4869324
+        "requestCount": 84,
+        "scriptRawBytes": 4449703,
+        "scriptRequestCount": 79,
+        "totalRawBytes": 4869032
       },
       "routeReadyMedianMs": 1513.5,
       "scriptSourceOwnerSet": "editor-minimal-static",
