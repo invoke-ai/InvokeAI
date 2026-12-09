@@ -905,7 +905,8 @@ describe('WorkflowFieldInput board field', () => {
   const renderBoardField = async (
     boardSharing: boolean | undefined,
     galleryHost: Partial<GalleryUiAdapter> = {},
-    onChange: (value: unknown) => void = vi.fn()
+    onChange: (value: unknown) => void = vi.fn(),
+    template = BOARD_TEMPLATE
   ) => {
     const adapter = { boardSharing, ...galleryHost } as unknown as GalleryUiAdapter;
     await act(() => {
@@ -914,7 +915,7 @@ describe('WorkflowFieldInput board field', () => {
           <ChakraProvider value={system}>
             <QueryClientProvider client={queryClient}>
               <GalleryUiProvider adapter={adapter}>
-                <WorkflowFieldInput template={BOARD_TEMPLATE} value="auto" onChange={onChange} />
+                <WorkflowFieldInput template={template} value="auto" onChange={onChange} />
               </GalleryUiProvider>
             </QueryClientProvider>
           </ChakraProvider>
@@ -934,7 +935,7 @@ describe('WorkflowFieldInput board field', () => {
         .map((element) => element.textContent?.trim())
         .filter(Boolean);
 
-    return { groups: texts('item-group-label'), items: texts('item') };
+    return { groups: texts('item-group-label'), items: texts('item'), selected: texts('value-text') };
   };
 
   beforeEach(() => {
@@ -951,6 +952,15 @@ describe('WorkflowFieldInput board field', () => {
     expect(await renderBoardField(true)).toEqual({
       groups: ['Library', 'Shared with me'],
       items: ['Auto (Uncategorized)', 'Uncategorized', 'mine', 'team'],
+      selected: ['Auto (Uncategorized)'],
+    });
+  });
+
+  it('offers a required board only real boards, and shows Auto as no choice yet', async () => {
+    expect(await renderBoardField(true, {}, vi.fn(), { ...BOARD_TEMPLATE, required: true })).toEqual({
+      groups: ['Library', 'Shared with me'],
+      items: ['mine', 'team'],
+      selected: ['Select…'],
     });
   });
 

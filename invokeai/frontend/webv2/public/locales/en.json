@@ -2209,6 +2209,10 @@
     "executionFailed": "Failed",
     "collapsedConnections_one": "{{count}} connection between collapsed nodes",
     "collapsedConnections_other": "{{count}} connections between collapsed nodes",
+    "fieldIssue": {
+      "outsideFormLimits": "Outside the range or step set in the form.",
+      "savedWorkflowUnavailable": "Saved workflow is unavailable or incompatible."
+    },
     "status": {
       "label": "Status: {{status}}",
       "running": "Running",

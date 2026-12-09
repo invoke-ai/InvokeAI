@@ -563,10 +563,16 @@ const BoardInput = ({ id, invalid, onChange, template, value }: WorkflowFieldInp
         autoBoard
         ? getGalleryBoardLabel(autoBoard, translate)
         : '…';
+  // A required board needs a chosen one: compiled graphs drop Auto and Uncategorized.
+  const isRequired = template.required;
   const options = useMemo<BoardOption[]>(
     () => [
-      { group: FIXED_BOARD_GROUP, label: t('nodes.boardAuto', { board: autoBoardLabel }), value: 'auto' },
-      { group: FIXED_BOARD_GROUP, label: t('widgets.gallery.uncategorized'), value: 'none' },
+      ...(isRequired
+        ? []
+        : [
+            { group: FIXED_BOARD_GROUP, label: t('nodes.boardAuto', { board: autoBoardLabel }), value: 'auto' },
+            { group: FIXED_BOARD_GROUP, label: t('widgets.gallery.uncategorized'), value: 'none' },
+          ]),
       ...groups.flatMap((group) =>
         group.boards.map((board) => ({
           group: host ? group.id : FIXED_BOARD_GROUP,
@@ -575,16 +581,16 @@ const BoardInput = ({ id, invalid, onChange, template, value }: WorkflowFieldInp
         }))
       ),
     ],
-    [autoBoardLabel, groups, host, t, translate]
+    [autoBoardLabel, groups, host, isRequired, t, translate]
   );
   const groupLabels = useMemo(() => new Map(groups.map((group) => [group.id, group.label])), [groups]);
   const renderGroupLabel = useCallback((group: string) => groupLabels.get(group) ?? null, [groupLabels]);
   const collection = useMemo(() => createListCollection({ items: options }), [options]);
   const selected =
-    value === 'auto' || value === 'none'
-      ? value
-      : typeof (value as { board_id?: unknown } | null)?.board_id === 'string'
-        ? (value as { board_id: string }).board_id
+    typeof (value as { board_id?: unknown } | null)?.board_id === 'string'
+      ? (value as { board_id: string }).board_id
+      : value === 'none'
+        ? 'none'
         : 'auto';
   const selectedValue = useMemo(
     () => (options.some((option) => option.value === selected) ? [selected] : []),

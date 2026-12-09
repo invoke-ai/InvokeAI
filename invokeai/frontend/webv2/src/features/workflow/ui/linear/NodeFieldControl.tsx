@@ -4,6 +4,7 @@ import { Alert, Box, Field, HStack, Icon, Input, Stack, Text } from '@chakra-ui/
 import { isInvocationNode, type NodeFieldFormElement, type ProjectGraphState } from '@features/workflow/contracts';
 import { getWorkflowFieldSeedMode, isSeedInputField } from '@features/workflow/graph';
 import { useInvocationTemplatesSelector } from '@features/workflow/react';
+import { getFieldIssueReason } from '@features/workflow/ui/editor/nodeStatusText';
 import { WorkflowFieldInput } from '@features/workflow/ui/fields/WorkflowFieldInput';
 import { useProjectGraphCommands } from '@features/workflow/ui/useProjectGraphCommands';
 import { useWorkflowProjectSelector } from '@features/workflow/ui/WorkflowUiContext';
@@ -74,7 +75,7 @@ export const NodeFieldControl = ({
   const isLocked = fieldState?.isLocked ?? false;
   const label = instance?.label || template?.title || '';
   const description = getEffectiveWorkflowFieldDescription(instance, template);
-  const invalidReason = fieldState?.issue?.reason ?? null;
+  const invalidReason = fieldState?.issue ? getFieldIssueReason(t, fieldState.issue) : null;
   const isInvalid = invalidReason !== null;
   const canReset =
     !!template &&
@@ -111,15 +112,17 @@ export const NodeFieldControl = ({
     (seedMode: SeedMode) => editGraph({ fieldName, nodeId, seedMode, type: 'setFieldSeedMode' }),
     [editGraph, fieldName, nodeId]
   );
-  // Read the narrowed template: authored bounds and step can leave no value to shuffle to.
+  // Read the field's template, narrowed by every card exposing it, so a shuffled value suits them all and every card,
+  // the node row and the seed planner agree on whether it is a seed.
   const effectiveTemplate = fieldState?.template;
+  const isSeed = !!effectiveTemplate && isSeedInputField(effectiveTemplate);
   const showsShuffle =
     element.data.showShuffle &&
     !!effectiveTemplate &&
     !isConnected &&
     !isLocked &&
     isShuffleableField(effectiveTemplate) &&
-    !isSeedInputField(effectiveTemplate);
+    !isSeed;
   const onShuffleClick = useCallback(() => {
     if (effectiveTemplate) {
       editGraph({ fieldName, nodeId, type: 'setFieldValue', value: getRandomWorkflowFieldValue(effectiveTemplate) });
@@ -196,11 +199,11 @@ export const NodeFieldControl = ({
                 invalid={isInvalid}
                 nodeId={nodeId}
                 seedMode={getWorkflowFieldSeedMode(instance)}
-                template={fieldState.template}
+                template={fieldState.formTemplates.get(element.id) ?? fieldState.template}
                 value={fieldState.value}
                 workflowId={projectGraph.id}
                 onChange={onValueChange}
-                onSeedModeChange={onSeedModeChange}
+                onSeedModeChange={isSeed ? onSeedModeChange : undefined}
               />
             </Box>
             {showsShuffle ? (

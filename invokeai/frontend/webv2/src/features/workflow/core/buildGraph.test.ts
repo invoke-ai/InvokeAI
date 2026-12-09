@@ -1,10 +1,12 @@
 import { parseOpenApiToTemplates } from '@features/workflow/data/templates';
 import { describe, expect, it, vi } from 'vitest';
 
+import type * as Connectors from './connectors';
 import type { FieldInputTemplate, InvocationTemplate, InvocationTemplatesSnapshot, ProjectGraphState } from './types';
 
 import { compileProjectGraph, getProjectGraphReadiness, isSeedInputField, planWorkflowSubmission } from './buildGraph';
 import { CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX } from './callSavedWorkflow';
+import { getResolvedWorkflowEdgesIndexed } from './connectors';
 import {
   buildConnectorNode,
   buildInvocationNode,
@@ -13,6 +15,12 @@ import {
   projectGraphReducer,
 } from './document';
 import { formatWorkflowReadinessReason } from './readinessIssues';
+
+vi.mock('./connectors', async (importOriginal) => {
+  const actual = await importOriginal<typeof Connectors>();
+
+  return { ...actual, getResolvedWorkflowEdgesIndexed: vi.fn(actual.getResolvedWorkflowEdgesIndexed) };
+});
 
 const input = (name: string, overrides: Partial<FieldInputTemplate> = {}): FieldInputTemplate => ({
   default: undefined,
@@ -111,7 +119,7 @@ describe('getProjectGraphReadiness', () => {
     expect(readinessInEnglish(empty, loadedSnapshot).reasons[0]).toMatch(/no nodes/);
   });
 
-  it('treats resolved connector output edges as connected required inputs', () => {
+  it('treats resolved connector output edges as connected required inputs, resolving the document once', () => {
     const sourceNode = buildInvocationNode(templates.source, { x: 0, y: 0 });
     const sinkNode = buildInvocationNode(templates.sink, { x: 10, y: 0 });
     const connector = buildConnectorNode({ x: 5, y: 0 });
@@ -142,8 +150,42 @@ describe('getProjectGraphReadiness', () => {
       },
       type: 'addEdge',
     });
+    vi.mocked(getResolvedWorkflowEdgesIndexed).mockClear();
 
     expect(readinessInEnglish(doc, loadedSnapshot)).toEqual({ batch: null, canInvoke: true, reasons: [] });
+    planWorkflowSubmission(doc, templates, { batchCount: 1 });
+    // Readiness, field judgement, loop validation and compilation share the snapshot's one resolution.
+    expect(getResolvedWorkflowEdgesIndexed).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets Invoke run a required board only when the compiled graph supplies one', () => {
+    const boarded = template('boarded', {
+      board: input('board', { required: true, type: { batch: false, cardinality: 'SINGLE', name: 'BoardField' } }),
+    });
+    const node = { ...buildInvocationNode(boarded, { x: 0, y: 0 }), id: 'boarded' };
+    const snapshot: InvocationTemplatesSnapshot = { error: null, status: 'loaded', templates: { boarded } };
+    const runnable = ['none', 'auto-board'].flatMap((autoBoardId) =>
+      [undefined, 'auto', 'none', { board_id: 'chosen' }].flatMap((value) => {
+        const document = projectGraphReducer(
+          { ...createProjectGraph('required-board'), nodes: [node] },
+          { fieldName: 'board', nodeId: node.id, type: 'setFieldValue', value }
+        );
+
+        return getProjectGraphReadiness(document, snapshot).canInvoke
+          ? [
+              {
+                autoBoardId,
+                board: compileProjectGraph(document, { boarded }, { autoBoardId }).backendGraph.nodes[node.id]?.board,
+              },
+            ]
+          : [];
+      })
+    );
+
+    expect(runnable).toEqual([
+      { autoBoardId: 'none', board: { board_id: 'chosen' } },
+      { autoBoardId: 'auto-board', board: { board_id: 'chosen' } },
+    ]);
   });
 
   it('reports missing required inputs and unknown node types', () => {

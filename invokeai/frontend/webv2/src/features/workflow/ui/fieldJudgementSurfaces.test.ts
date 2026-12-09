@@ -8,6 +8,7 @@ import {
   buildInvocationNode,
   createProjectGraph,
   isWorkflowIssueReason,
+  judgeWorkflowFields,
   projectGraphReducer,
   type ProjectGraphAction,
 } from '@features/workflow/utility';
@@ -138,4 +139,44 @@ it('blames the same fields for Invoke readiness, editor rows and builder markers
     new Set(['integer.value', 'denoise_latents.hidiffusion_t1_ratio', 'call_saved_workflow.workflow_id'])
   );
   expect(markerKeys).toEqual(new Set([...exposed].filter((field) => marked.has(field))));
+});
+
+it('gives each card exposing a field its own limits, and blames the field when any card refuses its value', () => {
+  const actions: ProjectGraphAction[] = [
+    { node: { ...buildInvocationNode(templates.integer!, { x: 0, y: 0 }), id: 'integer' }, type: 'addNode' },
+    { fieldName: 'value', nodeId: 'integer', type: 'setFieldValue', value: 8 },
+    { fieldIdentifier: { fieldName: 'value', nodeId: 'integer' }, type: 'exposeField' },
+  ];
+  const exposed = actions.reduce(projectGraphReducer, createProjectGraph('twice'));
+  const first = Object.values(exposed.form.elements).find((element) => element.type === 'node-field')!;
+  // The builder exposes a field once; an imported form can hold a second card for it.
+  const twice: ProjectGraphState = {
+    ...exposed,
+    form: { ...exposed.form, elements: { ...exposed.form.elements, second: { ...first, id: 'second' } } },
+  };
+  const limited = [
+    { elementId: first.id, max: 10 },
+    { elementId: 'second', max: 5 },
+  ].reduce(
+    (document, { elementId, max }) =>
+      projectGraphReducer(document, { elementId, settings: { max }, type: 'setNodeFieldSettings' }),
+    twice
+  );
+  const fieldIn = (document: ProjectGraphState) =>
+    judgeWorkflowFields(document, templates).nodes.get('integer')!.fields.get('value')!;
+  const field = fieldIn(limited);
+
+  expect(field.formTemplates.get(first.id)!.maximum).toBe(10);
+  expect(field.formTemplates.get('second')!.maximum).toBe(5);
+  expect(field.template.maximum).toBe(5);
+  expect(field.issue?.code).toBe('outsideFormLimits');
+  expect(getInvalidNodeFieldElementIds(limited, 'loaded', templates)).toEqual(new Set([first.id, 'second']));
+
+  const loosened = projectGraphReducer(limited, {
+    elementId: 'second',
+    settings: { max: 9 },
+    type: 'setNodeFieldSettings',
+  });
+
+  expect(fieldIn(loosened).issue).toBeNull();
 });

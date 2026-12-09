@@ -83,18 +83,17 @@ export const shouldAddForReturnLoopLinkage = (
   !edges.some((edge) => edge.source === resolvedSourceNode.id && edge.sourceHandle === LOOP_LINKAGE_FIELD);
 
 type LoopNode = { id: string; type: string };
-type LoopEdge = {
+type LoopEdge = Readonly<{
   id: string;
   type: WorkflowEdge['type'];
-  source: { node_id: string; field: string };
-  destination: { node_id: string; field: string };
-};
+  source: Readonly<{ node_id: string; field: string }>;
+  destination: Readonly<{ node_id: string; field: string }>;
+}>;
 
 const getInvocationNodes = (nodes: WorkflowNode[]): LoopNode[] =>
   nodes.filter(isInvocationNode).map((node) => ({ id: node.id, type: node.data.type }));
 
-/** Resolves connectors for loop validation and compilation without mutating the document. */
-export const getCanonicalWorkflowEdges = (document: Pick<ProjectGraphState, 'nodes' | 'edges'>): LoopEdge[] => {
+const resolveCanonicalWorkflowEdges = (document: Pick<ProjectGraphState, 'nodes' | 'edges'>): LoopEdge[] => {
   const index = createWorkflowGraphIndex(document.nodes, document.edges);
   const aliasEdgeIds = new Set<string>();
   const aliasEdges: LoopEdge[] = [];
@@ -144,6 +143,27 @@ export const getCanonicalWorkflowEdges = (document: Pick<ProjectGraphState, 'nod
     })),
     ...aliasEdges,
   ];
+};
+
+const canonicalEdgesCache = new WeakMap<WorkflowEdge[], { canonical: readonly LoopEdge[]; nodes: WorkflowNode[] }>();
+
+/**
+ * Connector-resolved edges between invocation nodes, for readiness, field judgement, loop validation and compilation.
+ * Memoized per document snapshot, so one check resolves its document once; an in-place edit returns stale edges.
+ */
+export const getCanonicalWorkflowEdges = (
+  document: Pick<ProjectGraphState, 'nodes' | 'edges'>
+): readonly LoopEdge[] => {
+  const cached = canonicalEdgesCache.get(document.edges);
+
+  if (cached?.nodes === document.nodes) {
+    return cached.canonical;
+  }
+
+  const canonical = resolveCanonicalWorkflowEdges(document);
+  canonicalEdgesCache.set(document.edges, { canonical, nodes: document.nodes });
+
+  return canonical;
 };
 
 const walk = (startIds: Iterable<string>, adjacency: Map<string, string[]>): Set<string> => {

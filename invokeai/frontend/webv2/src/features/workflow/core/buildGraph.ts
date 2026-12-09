@@ -337,9 +337,10 @@ export const compileProjectGraph = (
     }
 
     seenEdgeKeys.add(key);
+    // Copies: the canonical endpoints are cached with the document and must not leave with the graph.
     backendGraph.edges.push({
-      destination: edge.destination,
-      source: edge.source,
+      destination: { ...edge.destination },
+      source: { ...edge.source },
       type: edge.type,
     });
 

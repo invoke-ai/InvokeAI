@@ -8,7 +8,6 @@ import type {
 
 import { getWorkflowBatchCollectionField } from './batch';
 import { getCallSavedWorkflowGate } from './callSavedWorkflow';
-import { getResolvedWorkflowEdgesIndexed } from './connectors';
 import {
   getWorkflowCollectionInvalidReason,
   getWorkflowFieldIssue,
@@ -17,16 +16,18 @@ import {
   WORKFLOW_FIELD_MISSING_VALUE,
   type WorkflowFieldIssue,
 } from './fields';
+import { getCanonicalWorkflowEdges } from './forLoops';
 import { applyNodeFieldFormSettings, getNodeFieldFormSettings } from './formFieldSettings';
-import { createWorkflowGraphIndex } from './graphIndex';
 import { getNodeInputTemplates } from './inputTemplates';
 import { isInvocationNode } from './types';
 
 export interface WorkflowFieldState {
   /** As the node declares it: a template input or a Call Saved Workflow dynamic one. */
   nodeTemplate: FieldInputTemplate;
-  /** Narrowed by the exposing form element's settings and by node rules; controls, shuffle and seed detection read it. */
+  /** Narrowed by every exposing form element's settings and node rules; node rows, shuffle, seed detection read it. */
   template: FieldInputTemplate;
+  /** Per exposing form element id: narrowed by that element's settings alone and by node rules, for its own control. */
+  formTemplates: ReadonlyMap<string, FieldInputTemplate>;
   isConnected: boolean;
   /** A node rule holds the value (automatic HiDiffusion ratios); the control shows disabled. */
   isLocked: boolean;
@@ -50,30 +51,38 @@ export interface WorkflowNodeFieldStates {
 }
 
 export interface WorkflowFieldJudgement {
-  /** Per target node id, sorted; resolved through connectors, so it needs no templates. */
+  /** Per target invocation node id, sorted; resolved through connectors, so it needs no templates. */
   connectedInputs: ReadonlyMap<string, readonly string[]>;
   /** Invocation nodes whose type has a template. */
   nodes: ReadonlyMap<string, WorkflowNodeFieldStates>;
 }
 
 type JudgedDocument = Pick<ProjectGraphState, 'edges' | 'form' | 'nodes'>;
-type FormSettingsByField = ReadonlyMap<string, Record<string, unknown>>;
+
+interface FormFieldBinding {
+  elementId: string;
+  fieldName: string;
+  settings: Record<string, unknown> | undefined;
+}
 
 const HIDIFFUSION_RATIO_FIELDS = ['hidiffusion_t1_ratio', 'hidiffusion_t2_ratio'] as const;
 /** Invoke has always reported the ratio order on T2. */
 const HIDIFFUSION_RATIO_REPORTED_FIELD = 'hidiffusion_t2_ratio';
 
 const OUTSIDE_FORM_LIMITS: WorkflowFieldIssue = {
+  code: 'outsideFormLimits',
   kind: 'invalidValue',
   reason: 'Outside the range or step set in the form.',
 };
 const SAVED_WORKFLOW_UNAVAILABLE: WorkflowFieldIssue = {
+  code: 'savedWorkflowUnavailable',
   kind: 'invalidValue',
   reason: 'Saved workflow is unavailable or incompatible.',
 };
 
 const EMPTY_NAMES: readonly string[] = [];
-const EMPTY_SETTINGS: FormSettingsByField = new Map();
+const EMPTY_BINDINGS: readonly FormFieldBinding[] = [];
+const EMPTY_FORM_TEMPLATES: ReadonlyMap<string, FieldInputTemplate> = new Map();
 
 const areHiDiffusionRatiosAutomatic = (node: WorkflowInvocationNode): boolean => {
   const auto = node.data.inputs.hidiffusion_auto_ratios?.value;
@@ -122,26 +131,25 @@ const getHiDiffusionRatioTemplate = (
     : { ...template, maximum: Math.min(template.maximum ?? 1, value) };
 };
 
+/** A value the node accepts but any exposing element's limits refuse is outside the form; every card shows it. */
 const getValueIssue = (
   nodeTemplate: FieldInputTemplate,
-  formTemplate: FieldInputTemplate,
+  formLimits: readonly FieldInputTemplate[],
   isConnected: boolean,
   value: unknown
-): WorkflowFieldIssue | null => {
-  const issue = getWorkflowFieldIssue({ isConnected, template: formTemplate, value });
-
-  return issue?.kind === 'invalidValue' &&
-    formTemplate !== nodeTemplate &&
-    getWorkflowFieldIssue({ isConnected, template: nodeTemplate, value }) === null
+): WorkflowFieldIssue | null =>
+  getWorkflowFieldIssue({ isConnected, template: nodeTemplate, value }) ??
+  (formLimits.some(
+    (limits) => limits !== nodeTemplate && getWorkflowFieldIssue({ isConnected, template: limits, value }) !== null
+  )
     ? OUTSIDE_FORM_LIMITS
-    : issue;
-};
+    : null);
 
 const judgeNodeFields = (
   node: WorkflowInvocationNode,
   invocationTemplate: InvocationTemplate,
   connectedNames: readonly string[],
-  formSettings: FormSettingsByField
+  bindings: readonly FormFieldBinding[]
 ): WorkflowNodeFieldStates => {
   const connected = new Set(connectedNames);
   const gate = getCallSavedWorkflowGate(node);
@@ -156,12 +164,28 @@ const judgeNodeFields = (
     const { name } = nodeTemplate;
     const instanceValue = node.data.inputs[name]?.value;
     const isConnected = connected.has(name);
-    const settings = formSettings.get(name);
-    // Validation reads the form's bounds; the companion bound only steers the control, the order rule judges it.
-    const formTemplate = settings
-      ? applyNodeFieldFormSettings(nodeTemplate, getNodeFieldFormSettings(settings, nodeTemplate))
-      : nodeTemplate;
     const isRatio = isHiDiffusion && isHiDiffusionRatioField(name);
+    // Validation reads the form's bounds; the companion bound only steers controls, the order rule judges it.
+    const toControlTemplate = (template: FieldInputTemplate) =>
+      isRatio ? getHiDiffusionRatioTemplate(node, template, connected) : template;
+    const formLimits: FieldInputTemplate[] = [];
+    const formTemplates = new Map<string, FieldInputTemplate>();
+    let template = nodeTemplate;
+
+    for (const binding of bindings) {
+      if (binding.fieldName !== name) {
+        continue;
+      }
+
+      const settings = getNodeFieldFormSettings(binding.settings, nodeTemplate);
+      const limits = applyNodeFieldFormSettings(nodeTemplate, settings);
+
+      formLimits.push(limits);
+      formTemplates.set(binding.elementId, toControlTemplate(limits));
+      // Best effort where imported elements conflict (step 2 then 3, min 20 then max 5): the issue judges each alone.
+      template = applyNodeFieldFormSettings(template, settings);
+    }
+
     let issue: WorkflowFieldIssue | null;
 
     if (gate !== null) {
@@ -178,19 +202,20 @@ const judgeNodeFields = (
       if (!Array.isArray(instanceValue) || instanceValue.length === 0) {
         issue = WORKFLOW_FIELD_MISSING_VALUE;
       } else {
-        const reason = getWorkflowCollectionInvalidReason(formTemplate, instanceValue);
+        const reason = getWorkflowCollectionInvalidReason(nodeTemplate, instanceValue);
         issue = reason === null ? null : { kind: 'invalidValue', reason };
       }
     } else {
-      issue = getValueIssue(nodeTemplate, formTemplate, isConnected, instanceValue);
+      issue = getValueIssue(nodeTemplate, formLimits, isConnected, instanceValue);
     }
 
     fields.set(name, {
+      formTemplates: formTemplates.size === 0 ? EMPTY_FORM_TEMPLATES : formTemplates,
       isConnected,
       isLocked: isRatio && ratiosLocked,
       issue,
       nodeTemplate,
-      template: isRatio ? getHiDiffusionRatioTemplate(node, formTemplate, connected) : formTemplate,
+      template: toControlTemplate(template),
       value: isRatio ? (instanceValue ?? 0) : instanceValue,
     });
 
@@ -211,8 +236,8 @@ const judgeNodeFields = (
 };
 
 interface NodeJudgementEntry {
+  bindings: readonly FormFieldBinding[];
   connectedNames: readonly string[];
-  formSettings: FormSettingsByField;
   invocationTemplate: InvocationTemplate;
   states: WorkflowNodeFieldStates;
 }
@@ -220,8 +245,13 @@ interface NodeJudgementEntry {
 const sameNames = (a: readonly string[], b: readonly string[]): boolean =>
   a === b || (a.length === b.length && a.every((name, index) => name === b[index]));
 
-const sameSettings = (a: FormSettingsByField, b: FormSettingsByField): boolean =>
-  a === b || (a.size === b.size && [...a].every(([name, settings]) => b.get(name) === settings));
+const sameBindings = (a: readonly FormFieldBinding[], b: readonly FormFieldBinding[]): boolean =>
+  a === b ||
+  (a.length === b.length &&
+    a.every(
+      ({ elementId, fieldName, settings }, index) =>
+        elementId === b[index]?.elementId && fieldName === b[index].fieldName && settings === b[index].settings
+    ));
 
 const nodeJudgementCache = new WeakMap<WorkflowInvocationNode, NodeJudgementEntry>();
 const documentJudgementCache = new WeakMap<
@@ -236,15 +266,14 @@ const documentJudgementCache = new WeakMap<
 
 const getConnectedInputs = (document: JudgedDocument): Map<string, string[]> => {
   const byNode = new Map<string, string[]>();
-  const index = createWorkflowGraphIndex(document.nodes, document.edges);
 
-  for (const edge of getResolvedWorkflowEdgesIndexed(document.edges, index)) {
-    const names = byNode.get(edge.target);
+  for (const { destination } of getCanonicalWorkflowEdges(document)) {
+    const names = byNode.get(destination.node_id);
 
     if (!names) {
-      byNode.set(edge.target, [edge.targetHandle]);
-    } else if (!names.includes(edge.targetHandle)) {
-      names.push(edge.targetHandle);
+      byNode.set(destination.node_id, [destination.field]);
+    } else if (!names.includes(destination.field)) {
+      names.push(destination.field);
     }
   }
 
@@ -255,10 +284,8 @@ const getConnectedInputs = (document: JudgedDocument): Map<string, string[]> => 
   return byNode;
 };
 
-/** The first form element exposing a field narrows it; only elements carrying settings matter. */
-const getFormSettingsByNode = (form: JudgedDocument['form']): Map<string, Map<string, Record<string, unknown>>> => {
-  const byNode = new Map<string, Map<string, Record<string, unknown>>>();
-  const seen = new Set<string>();
+const getFormBindingsByNode = (form: JudgedDocument['form']): Map<string, FormFieldBinding[]> => {
+  const byNode = new Map<string, FormFieldBinding[]>();
 
   for (const element of Object.values(form.elements)) {
     if (element.type !== 'node-field') {
@@ -266,23 +293,13 @@ const getFormSettingsByNode = (form: JudgedDocument['form']): Map<string, Map<st
     }
 
     const { fieldName, nodeId } = element.data.fieldIdentifier;
-    const key = `${nodeId}\u0000${fieldName}`;
+    const binding = { elementId: element.id, fieldName, settings: element.data.settings };
+    const bindings = byNode.get(nodeId);
 
-    if (seen.has(key)) {
-      continue;
-    }
-
-    seen.add(key);
-
-    if (element.data.settings) {
-      let fields = byNode.get(nodeId);
-
-      if (!fields) {
-        fields = new Map();
-        byNode.set(nodeId, fields);
-      }
-
-      fields.set(fieldName, element.data.settings);
+    if (bindings) {
+      bindings.push(binding);
+    } else {
+      byNode.set(nodeId, [binding]);
     }
   }
 
@@ -304,7 +321,7 @@ export const judgeWorkflowFields = (
   }
 
   const connectedInputs = getConnectedInputs(document);
-  const formSettingsByNode = getFormSettingsByNode(document.form);
+  const bindingsByNode = getFormBindingsByNode(document.form);
   const nodes = new Map<string, WorkflowNodeFieldStates>();
 
   for (const node of document.nodes) {
@@ -319,21 +336,21 @@ export const judgeWorkflowFields = (
     }
 
     const connectedNames = connectedInputs.get(node.id) ?? EMPTY_NAMES;
-    const formSettings = formSettingsByNode.get(node.id) ?? EMPTY_SETTINGS;
+    const bindings = bindingsByNode.get(node.id) ?? EMPTY_BINDINGS;
     const previous = nodeJudgementCache.get(node);
 
     if (
       previous &&
       previous.invocationTemplate === invocationTemplate &&
       sameNames(previous.connectedNames, connectedNames) &&
-      sameSettings(previous.formSettings, formSettings)
+      sameBindings(previous.bindings, bindings)
     ) {
       nodes.set(node.id, previous.states);
       continue;
     }
 
-    const states = judgeNodeFields(node, invocationTemplate, connectedNames, formSettings);
-    nodeJudgementCache.set(node, { connectedNames, formSettings, invocationTemplate, states });
+    const states = judgeNodeFields(node, invocationTemplate, connectedNames, bindings);
+    nodeJudgementCache.set(node, { bindings, connectedNames, invocationTemplate, states });
     nodes.set(node.id, states);
   }
 

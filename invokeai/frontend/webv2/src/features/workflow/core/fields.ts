@@ -446,7 +446,11 @@ const isEmptyOptionalValue = (value: unknown): boolean => value === undefined ||
 
 export type WorkflowFieldIssueKind = 'invalidValue' | 'missingConnection' | 'missingValue';
 
+/** Reasons the UI translates by code; `reason` stays their English fallback. */
+export type WorkflowFieldIssueCode = 'outsideFormLimits' | 'savedWorkflowUnavailable';
+
 export interface WorkflowFieldIssue {
+  code?: WorkflowFieldIssueCode;
   kind: WorkflowFieldIssueKind;
   reason: string;
 }
@@ -501,6 +505,15 @@ export const getWorkflowFieldIssue = ({
 
   if (template.input === 'connection') {
     return MISSING_CONNECTION;
+  }
+
+  // A compiled graph drops None, and Auto too while the auto-add board is Uncategorized: only a chosen board counts.
+  if (
+    template.type.name === 'BoardField' &&
+    !hasNonEmptyStringProp(value, 'board_id') &&
+    isWorkflowFieldValueValid(template, value)
+  ) {
+    return WORKFLOW_FIELD_MISSING_VALUE;
   }
 
   if (isWorkflowFieldValueValid(template, value)) {

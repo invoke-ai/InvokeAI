@@ -140,7 +140,7 @@ describe('judgeWorkflowFields', () => {
 
     expect(steps.template.maximum).toBe(50);
     expect(steps.nodeTemplate.maximum).toBe(100);
-    expect(steps.issue).toEqual({ kind: 'invalidValue', reason: 'Outside the range or step set in the form.' });
+    expect(steps.issue).toMatchObject({ code: 'outsideFormLimits', kind: 'invalidValue' });
     expect(judge([sink]).nodes.get('sink')!.fields.get('steps')!.issue).toBeNull();
 
     const belowNode = judge(
@@ -243,7 +243,15 @@ describe('judgeWorkflowFields', () => {
   it.each([
     ['', undefined, { kind: 'missingValue', reason: 'Required value.' }],
     ['workflow-1', 'loading', null],
-    ['workflow-1', 'error', { kind: 'invalidValue', reason: 'Saved workflow is unavailable or incompatible.' }],
+    [
+      'workflow-1',
+      'error',
+      {
+        code: 'savedWorkflowUnavailable',
+        kind: 'invalidValue',
+        reason: 'Saved workflow is unavailable or incompatible.',
+      },
+    ],
   ] as const)(
     'gates a Call Saved Workflow node on its selection (%s, %s) before judging its inputs',
     (workflowId, status, workflowIdIssue) => {
