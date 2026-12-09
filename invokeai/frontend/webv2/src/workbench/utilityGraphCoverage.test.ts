@@ -18,7 +18,7 @@ type Operations = Record<string, BackendGraphContract[]>;
 const SAM_MODELS = Object.keys({
   'segment-anything-2-large': true,
   'segment-anything-huge': true,
-} satisfies Record<SamModel, true>) as SamModel[];
+} satisfies Record<Extract<SamModel, string>, true>) as Extract<SamModel, string>[];
 const RESAMPLE_MODES = Object.keys({
   bicubic: true,
   bilinear: true,
