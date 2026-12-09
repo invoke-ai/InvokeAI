@@ -1,3 +1,4 @@
+import re
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -60,3 +61,36 @@ def test_apply_tensor_mask_thresholds_a_float_mask() -> None:
     result = _apply_tensor_mask(image, mask)
 
     assert result[0, :, 3].tolist() == [100, 0, 100]
+
+
+@pytest.mark.parametrize(
+    ["mask_shape", "reported_shape"],
+    [
+        ((1, 4), (1, 4)),  # One row: would broadcast across every row of the image.
+        ((3, 1), (3, 1)),  # One column: would broadcast across every column.
+        ((1, 1, 4), (1, 4)),  # One row with a channel dimension, which is removed first.
+        ((2, 3, 4), (2, 3, 4)),  # Two channels: only a single channel dimension is removed.
+        ((4, 3), (4, 3)),  # Height and width swapped.
+    ],
+)
+def test_apply_tensor_mask_rejects_a_mask_that_does_not_match_the_image(
+    mask_shape: tuple[int, ...], reported_shape: tuple[int, ...]
+) -> None:
+    # A 4-pixel-wide, 3-pixel-tall image.
+    image = Image.new("RGBA", (4, 3), (50, 60, 70, 100))
+    mask = torch.ones(mask_shape, dtype=torch.bool)
+
+    with pytest.raises(ValueError, match=re.escape("Expected a mask with shape (3, 4)")) as exc_info:
+        _apply_tensor_mask(image, mask)
+    assert str(exc_info.value).endswith(f"got {reported_shape}")
+
+
+@pytest.mark.parametrize("mask_shape", [(3, 4), (1, 3, 4)])
+def test_apply_tensor_mask_accepts_a_mask_that_matches_the_image(mask_shape: tuple[int, ...]) -> None:
+    image = Image.new("RGBA", (4, 3), (50, 60, 70, 100))
+    mask = torch.zeros(mask_shape, dtype=torch.bool)
+    mask[..., 0, :] = True
+
+    result = _apply_tensor_mask(image, mask)
+
+    assert result[..., 3].tolist() == [[100] * 4, [0] * 4, [0] * 4]

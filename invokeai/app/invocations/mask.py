@@ -194,19 +194,25 @@ class ApplyMaskTensorToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
         if mask.dim() == 3:
             mask = mask.squeeze(0)
 
+        # The mask must cover the image exactly, or numpy would broadcast it (e.g. a one-row mask across every row).
+        if tuple(mask.shape) != (image.height, image.width):
+            raise ValueError(
+                f"Expected a mask with shape {(image.height, image.width)} (height, width) to match the image, "
+                f"got {tuple(mask.shape)}"
+            )
+
         # Ensure that the mask is binary.
         if mask.dtype != torch.bool:
             mask = mask > 0.5
-        mask_np = (mask.float() * 255).byte().cpu().numpy().astype(np.uint8)
 
         if self.invert:
-            mask_np = 255 - mask_np
+            mask = ~mask
 
-        # Apply the mask to the alpha channel only. The mask is 0 or 255, so the minimum clears the alpha outside the
-        # mask and keeps the original alpha inside it. This preserves the image's transparency, including partially
+        # Apply the mask to the alpha channel only. Multiplying by True keeps the original alpha inside the mask and
+        # multiplying by False clears it outside. This preserves the image's transparency, including partially
         # transparent pixels such as anti-aliased edges, instead of making them opaque.
         masked_image_np = pil_to_np(image)
-        masked_image_np[..., 3] = np.minimum(masked_image_np[..., 3], mask_np)
+        masked_image_np[..., 3] *= mask.cpu().numpy()
 
         masked_image = Image.fromarray(masked_image_np, "RGBA")
         image_dto = context.images.save(image=masked_image)
