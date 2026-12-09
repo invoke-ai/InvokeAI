@@ -1,21 +1,32 @@
 import asyncio
-from collections.abc import Callable
-from typing import Any, Optional, TypeVar
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from typing import Annotated, Any, Literal, Optional, TypeVar
 
 from fastapi import Body, HTTPException, Path, Query
 from fastapi.routing import APIRouter
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from invokeai.app.api.auth_dependencies import AdminUserOrDefault, CurrentUserOrDefault
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.routers.image_move_maintenance import assert_image_move_maintenance_inactive
 from invokeai.app.api.routers.working_memory import coded_conflict
-from invokeai.app.invocations.fields import ImageField, VideoField
 from invokeai.app.services.progress_previews.progress_previews_common import ProgressPreviewDTO
-from invokeai.app.services.session_processor.session_processor_common import SessionProcessorStatus
+from invokeai.app.services.session_processor.session_processor_common import (
+    PauseAfterBatchFinishedError,
+    PauseAfterBatchNotFoundError,
+    SessionProcessorStatus,
+)
+from invokeai.app.services.session_queue.result_refs import ResultRef, media_ref, output_member, single_refs
 from invokeai.app.services.session_queue.session_queue_common import (
     ActiveItemIdsResult,
     Batch,
+    BatchBand,
+    BatchBandResult,
+    BatchItemGroup,
+    BatchItemList,
+    BatchList,
+    BatchSection,
     BatchStatus,
     CancelAllExceptCurrentResult,
     CancelByBatchIDsResult,
@@ -29,16 +40,20 @@ from invokeai.app.services.session_queue.session_queue_common import (
     EnqueueIdempotencyConflictError,
     EnqueueProjectNotFoundError,
     EnqueueReceiptLimitError,
+    InvalidBatchCursorError,
     ItemIdsResult,
     PruneResult,
     QueueItemDeliveryRequest,
     QueueItemDeliveryResult,
+    RetryableStatus,
     RetryItemsResult,
     SessionQueueCountsByDestination,
     SessionQueueItem,
     SessionQueueItemNotFoundError,
     SessionQueueItemSummary,
+    SessionQueueMode,
     SessionQueueStatus,
+    dequeue_mode,
 )
 from invokeai.app.services.shared.graph import Graph, GraphExecutionState
 from invokeai.app.services.shared.pagination import SQLiteDirection
@@ -66,6 +81,8 @@ class SessionQueueAndProcessorStatus(BaseModel):
 
     queue: SessionQueueStatus
     processor: SessionProcessorStatus
+    mode: SessionQueueMode = Field(description="The order the queue dequeues in")
+    multiuser: bool = Field(description="Whether the server serves several accounts")
 
 
 def _image_record_exists(image_name: str) -> bool:
@@ -96,49 +113,25 @@ def strip_missing_image_results(
     if not queue_item.session.results:
         return queue_item
 
-    image_exists = image_exists or _image_record_exists
-    video_exists = video_exists or _video_record_exists
+    exists_by_kind = {"image": image_exists or _image_record_exists, "video": video_exists or _video_record_exists}
     filtered_results = {}
     did_filter = False
-    image_cache: dict[str, bool] = {}
-    video_cache: dict[str, bool] = {}
+    cache: dict[ResultRef, bool] = {}
 
-    def media_field(item: object) -> ImageField | VideoField | None:
-        if isinstance(item, (ImageField, VideoField)):
-            return item
-        if isinstance(item, dict):
-            if isinstance(item.get("image_name"), str):
-                return ImageField.model_validate(item)
-            if isinstance(item.get("video_name"), str):
-                return VideoField.model_validate(item)
-        return None
-
-    def cached_exists(field: ImageField | VideoField) -> bool:
-        if isinstance(field, VideoField):
-            if field.video_name not in video_cache:
-                video_cache[field.video_name] = video_exists(field.video_name)
-            return video_cache[field.video_name]
-        if field.image_name not in image_cache:
-            image_cache[field.image_name] = image_exists(field.image_name)
-        return image_cache[field.image_name]
+    def cached_exists(ref: ResultRef) -> bool:
+        if ref not in cache:
+            cache[ref] = exists_by_kind[ref.kind](ref.name)
+        return cache[ref]
 
     for node_id, output in queue_item.session.results.items():
-        image = output.get("image") if isinstance(output, dict) else getattr(output, "image", None)
-        image_field = media_field(image)
-        if isinstance(image_field, ImageField) and not cached_exists(image_field):
+        if not all(cached_exists(ref) for ref in single_refs(output)):
             did_filter = True
             continue
 
-        video = output.get("video") if isinstance(output, dict) else getattr(output, "video", None)
-        video_field = media_field(video)
-        if isinstance(video_field, VideoField) and not cached_exists(video_field):
-            did_filter = True
-            continue
-
-        collection = output.get("collection") if isinstance(output, dict) else getattr(output, "collection", None)
-        if isinstance(collection, list) and any(media_field(item) is not None for item in collection):
+        collection = output_member(output, "collection")
+        if isinstance(collection, list) and any(media_ref(item) is not None for item in collection):
             filtered_collection = [
-                item for item in collection if (field := media_field(item)) is None or cached_exists(field)
+                item for item in collection if (ref := media_ref(item)) is None or cached_exists(ref)
             ]
             if len(filtered_collection) != len(collection):
                 did_filter = True
@@ -205,6 +198,7 @@ _REDACTIONS: dict[str, Callable[[], Any]] = {
     "error_type": lambda: None,
     "error_message": lambda: None,
     "error_traceback": lambda: None,
+    "result_refs": lambda: None,
     "session": lambda: GraphExecutionState(id="redacted", graph=Graph()),
 }
 
@@ -545,6 +539,35 @@ def pause(
 
 
 @session_queue_router.put(
+    "/{queue_id}/processor/pause_after",
+    operation_id="pause_after",
+    responses={
+        200: {"model": SessionProcessorStatus},
+        404: {"description": "The queue holds no item of the batch"},
+        409: {"description": "The batch has nothing left to run"},
+    },
+)
+def pause_after(
+    current_user: AdminUserOrDefault,
+    queue_id: str = Path(description="The queue id to perform this operation on"),
+    batch_id: Optional[str] = Body(
+        default=None, embed=True, description="The batch to pause after; null clears the marker"
+    ),
+) -> SessionProcessorStatus:
+    """Pauses the processor once the batch has no pending, in-progress or waiting items, or clears that marker. A bulk
+    cancel, clear or delete that leaves the batch nothing pending clears the marker without pausing; canceling a single
+    item does not. Kept in memory: a restart clears it, as it does a pause. Admin only."""
+    try:
+        return ApiDependencies.invoker.services.session_processor.set_pause_after(queue_id, batch_id)
+    except PauseAfterBatchNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except PauseAfterBatchFinishedError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Unexpected error while setting pause after: {e}")
+
+
+@session_queue_router.put(
     "/{queue_id}/cancel_all_except_current",
     operation_id="cancel_all_except_current",
     responses={200: {"model": CancelAllExceptCurrentResult}},
@@ -555,14 +578,18 @@ def cancel_all_except_current(
     origin_prefix: Optional[str] = Query(
         default=None, description="Only cancel queue items whose origin starts with this prefix"
     ),
+    owner: Literal["me", "all"] = Query(
+        default="all", description="The caller's items, or everyone's (an admin's 'all'; a non-admin's are their own)"
+    ),
 ) -> CancelAllExceptCurrentResult:
     """Immediately cancels all queue items except in-processing items. Non-admin users can only cancel their own items."""
     try:
         # Admin users can cancel all items, non-admin users can only cancel their own
-        user_id = None if current_user.is_admin else current_user.user_id
-        return ApiDependencies.invoker.services.session_queue.cancel_all_except_current(
-            queue_id=queue_id, user_id=user_id, origin_prefix=origin_prefix
-        )
+        user_id = None if current_user.is_admin and owner == "all" else current_user.user_id
+        with ApiDependencies.invoker.services.session_processor.bulk_removal(queue_id):
+            return ApiDependencies.invoker.services.session_queue.cancel_all_except_current(
+                queue_id=queue_id, user_id=user_id, origin_prefix=origin_prefix
+            )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Unexpected error while canceling all except current: {e}")
 
@@ -578,14 +605,18 @@ def cancel_all(
     origin_prefix: Optional[str] = Query(
         default=None, description="Only cancel queue items whose origin starts with this prefix"
     ),
+    owner: Literal["me", "all"] = Query(
+        default="all", description="The caller's items, or everyone's (an admin's 'all'; a non-admin's are their own)"
+    ),
 ) -> CancelByQueueIDResult:
     """Immediately cancels all queue items, in-progress items included. Non-admin users can only cancel their own items."""
     try:
         # Admin users can cancel all items, non-admin users can only cancel their own
-        user_id = None if current_user.is_admin else current_user.user_id
-        return ApiDependencies.invoker.services.session_queue.cancel_by_queue_id(
-            queue_id=queue_id, user_id=user_id, origin_prefix=origin_prefix
-        )
+        user_id = None if current_user.is_admin and owner == "all" else current_user.user_id
+        with ApiDependencies.invoker.services.session_processor.bulk_removal(queue_id):
+            return ApiDependencies.invoker.services.session_queue.cancel_by_queue_id(
+                queue_id=queue_id, user_id=user_id, origin_prefix=origin_prefix
+            )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Unexpected error while canceling all: {e}")
 
@@ -603,9 +634,10 @@ def delete_all_except_current(
     try:
         # Admin users can delete all items, non-admin users can only delete their own
         user_id = None if current_user.is_admin else current_user.user_id
-        return ApiDependencies.invoker.services.session_queue.delete_all_except_current(
-            queue_id=queue_id, user_id=user_id
-        )
+        with ApiDependencies.invoker.services.session_processor.bulk_removal(queue_id):
+            return ApiDependencies.invoker.services.session_queue.delete_all_except_current(
+                queue_id=queue_id, user_id=user_id
+            )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Unexpected error while deleting all except current: {e}")
 
@@ -619,14 +651,20 @@ def cancel_by_batch_ids(
     current_user: CurrentUserOrDefault,
     queue_id: str = Path(description="The queue id to perform this operation on"),
     batch_ids: list[str] = Body(description="The list of batch_ids to cancel all queue items for", embed=True),
+    include_in_progress: bool = Body(
+        default=True,
+        description="Whether to cancel the running items too; without, only pending and waiting items are canceled, "
+        "and the workflow-call chains of the running items are left alone",
+    ),
 ) -> CancelByBatchIDsResult:
     """Immediately cancels all queue items from the given batch ids. Non-admin users can only cancel their own items."""
     try:
         # Admin users can cancel all items, non-admin users can only cancel their own
         user_id = None if current_user.is_admin else current_user.user_id
-        return ApiDependencies.invoker.services.session_queue.cancel_by_batch_ids(
-            queue_id=queue_id, batch_ids=batch_ids, user_id=user_id
-        )
+        with ApiDependencies.invoker.services.session_processor.bulk_removal(queue_id):
+            return ApiDependencies.invoker.services.session_queue.cancel_by_batch_ids(
+                queue_id=queue_id, batch_ids=batch_ids, user_id=user_id, include_in_progress=include_in_progress
+            )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Unexpected error while canceling by batch id: {e}")
 
@@ -645,9 +683,10 @@ def cancel_by_destination(
     try:
         # Admin users can cancel all items, non-admin users can only cancel their own
         user_id = None if current_user.is_admin else current_user.user_id
-        return ApiDependencies.invoker.services.session_queue.cancel_by_destination(
-            queue_id=queue_id, destination=destination, user_id=user_id
-        )
+        with ApiDependencies.invoker.services.session_processor.bulk_removal(queue_id):
+            return ApiDependencies.invoker.services.session_queue.cancel_by_destination(
+                queue_id=queue_id, destination=destination, user_id=user_id
+            )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Unexpected error while canceling by destination: {e}")
 
@@ -706,11 +745,21 @@ def retry_items_by_id(
                 # Skip items that don't exist - they will be handled by retry_items_by_id
                 continue
 
-        return ApiDependencies.invoker.services.session_queue.retry_items_by_id(
-            queue_id=queue_id, item_ids=valid_item_ids
-        )
+        with _retry_errors():
+            return ApiDependencies.invoker.services.session_queue.retry_items_by_id(
+                queue_id=queue_id, item_ids=valid_item_ids
+            )
     except HTTPException:
         raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Unexpected error while retrying queue items: {e}")
+
+
+@contextmanager
+def _retry_errors() -> Iterator[None]:
+    """Maps a calibration store's refusal of a retry to its HTTP response."""
+    try:
+        yield
     except (CalibrationAttemptBusyError, CalibrationAttemptInterleavedError) as error:
         raise coded_conflict(error) from error
     except CalibrationStoreError:
@@ -719,8 +768,48 @@ def retry_items_by_id(
             status_code=503,
             detail="The working-memory calibration store cannot be written now, so no item was retried. Try again.",
         )
+
+
+@session_queue_router.put(
+    "/{queue_id}/retry_by_selector",
+    operation_id="retry_by_selector",
+    responses={
+        200: {"model": RetryItemsResult},
+        404: {"description": "No batch of the caller's (or any, for an admin) has the id"},
+        409: {"description": "As for retry_items_by_id"},
+        503: {"description": "As for retry_items_by_id"},
+    },
+)
+def retry_by_selector(
+    current_user: CurrentUserOrDefault,
+    queue_id: str = Path(description="The queue id to perform this operation on"),
+    batch_id: Optional[str] = Body(default=None, description="Only this batch's items (owner or admin)"),
+    origin_prefix: Optional[str] = Body(default=None, description="Only items whose origin starts with this"),
+    statuses: list[RetryableStatus] = Body(default=["failed"], min_length=1, description="The statuses to retry"),
+    except_origin_prefixes: Optional[list[Annotated[str, Field(min_length=1, max_length=128)]]] = Body(
+        default=None, max_length=8, description="Leave out the items whose origin starts with any of these"
+    ),
+) -> RetryItemsResult:
+    """Retries the counted items (root items, and of an item and its retries only the newest) of the statuses, as
+    many as the queue has room for, oldest first. Without `batch_id`, only the caller's own items, admins included."""
+    owner_id = None if batch_id is not None and current_user.is_admin else current_user.user_id
+    try:
+        with _retry_errors():
+            result = ApiDependencies.invoker.services.session_queue.retry_by_selector(
+                queue_id,
+                owner_id=owner_id,
+                batch_id=batch_id,
+                origin_prefix=origin_prefix,
+                statuses=statuses,
+                except_origin_prefixes=except_origin_prefixes or (),
+            )
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Unexpected error while retrying queue items: {e}")
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Batch {batch_id} not found in queue {queue_id}")
+    return result
 
 
 @session_queue_router.put(
@@ -743,7 +832,8 @@ def clear(
         # check both 403'd users whose arbitrary selected row belonged to someone else and
         # let a scoped clear interrupt another user's running generation.
         user_id = None if current_user.is_admin else current_user.user_id
-        return ApiDependencies.invoker.services.session_queue.clear(queue_id, user_id=user_id)
+        with ApiDependencies.invoker.services.session_processor.bulk_removal(queue_id):
+            return ApiDependencies.invoker.services.session_queue.clear(queue_id, user_id=user_id)
     except HTTPException:
         raise
     except Exception as e:
@@ -760,12 +850,18 @@ def clear(
 def prune(
     current_user: CurrentUserOrDefault,
     queue_id: str = Path(description="The queue id to perform this operation on"),
+    origin_prefix: Optional[str] = Query(default=None, description="Only prune items whose origin starts with this"),
+    owner: Literal["me", "all"] = Query(
+        default="all", description="The caller's items, or everyone's (an admin's 'all'; a non-admin's are their own)"
+    ),
 ) -> PruneResult:
     """Prunes all completed or errored queue items. Non-admin users can only prune their own items."""
     try:
         # Admin users can prune all items, non-admin users can only prune their own
-        user_id = None if current_user.is_admin else current_user.user_id
-        return ApiDependencies.invoker.services.session_queue.prune(queue_id, user_id=user_id)
+        user_id = None if current_user.is_admin and owner == "all" else current_user.user_id
+        return ApiDependencies.invoker.services.session_queue.prune(
+            queue_id, user_id=user_id, origin_prefix=origin_prefix
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Unexpected error while pruning queue: {e}")
 
@@ -884,9 +980,133 @@ def get_queue_status(
             owner_id=origin_owner(current_user, origin_prefix),
         )
         processor = ApiDependencies.invoker.services.session_processor.get_status()
-        return SessionQueueAndProcessorStatus(queue=queue, processor=processor)
+        if not current_user.is_admin:
+            processor = processor.model_copy(update={"pause_after_batch_id": None})
+        config = ApiDependencies.invoker.services.configuration
+        return SessionQueueAndProcessorStatus(
+            queue=queue,
+            processor=processor,
+            mode=dequeue_mode(config.multiuser, config.session_queue_mode),
+            multiuser=config.multiuser,
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Unexpected error while getting queue status: {e}")
+
+
+@session_queue_router.get(
+    "/{queue_id}/batches",
+    operation_id="list_queue_batches",
+    responses={200: {"model": BatchList}, 400: {"description": "A cursor this read did not return"}},
+)
+def list_queue_batches(
+    current_user: CurrentUserOrDefault,
+    queue_id: str = Path(description="The queue id to perform this operation on"),
+    section: BatchSection = Query(
+        description="now: batches with an item in progress or waiting; next: batches with pending items and none "
+        "running; history: batches with nothing left to run"
+    ),
+    owner: Literal["me", "all"] = Query(default="me", description="The caller's batches, or everyone's (admins)"),
+    origin_prefix: Optional[str] = Query(default=None, description="Only batches whose origin starts with this"),
+    status: Optional[Literal["failed", "canceled"]] = Query(
+        default=None, description="history only: batches with a counted item in this status"
+    ),
+    cursor: Optional[str] = Query(default=None, description="The next_cursor of the previous page"),
+    limit: int = Query(default=30, ge=1, le=100, description="The most batches to return"),
+) -> BatchList:
+    """A page of a section's batches, in its order, with each batch's counts and results. A batch counts its root
+    items, and of an item and its retries only the newest."""
+    if owner == "all" and not current_user.is_admin:
+        raise HTTPException(status_code=403, detail="Only administrators can list everyone's batches")
+    if status is not None and section != "history":
+        raise HTTPException(status_code=400, detail="The status filter applies to the history section only")
+    try:
+        batches = ApiDependencies.invoker.services.session_queue.list_batches(
+            queue_id,
+            section,
+            caller_id=current_user.user_id,
+            owner_id=current_user.user_id if owner == "me" else None,
+            origin_prefix=origin_prefix,
+            status=status,
+            cursor=cursor,
+            limit=limit,
+        )
+        marked = ApiDependencies.invoker.services.session_processor.get_pause_after()
+    except InvalidBatchCursorError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Unexpected error while listing batches: {e}")
+    for batch in batches.items:
+        batch.pause_after = (queue_id, batch.batch_id) == marked
+    return batches
+
+
+@session_queue_router.put(
+    "/{queue_id}/b/{batch_id}/band",
+    operation_id="set_queue_batch_band",
+    responses={
+        200: {"model": BatchBandResult},
+        404: {"description": "No batch of the caller's (or any, for an admin) has the id"},
+    },
+)
+def set_queue_batch_band(
+    current_user: CurrentUserOrDefault,
+    queue_id: str = Path(description="The queue id to perform this operation on"),
+    batch_id: str = Path(description="The batch to move"),
+    band: BatchBand = Body(embed=True, description="first: above its owner's other pending items; normal; last"),
+) -> BatchBandResult:
+    """Moves the batch's pending items to a band, by their priority. Owner or admin."""
+    try:
+        result = ApiDependencies.invoker.services.session_queue.set_batch_band(
+            queue_id, batch_id, band, owner_id=None if current_user.is_admin else current_user.user_id
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Unexpected error while moving batch: {e}")
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Batch {batch_id} not found in queue {queue_id}")
+    return result
+
+
+@session_queue_router.get(
+    "/{queue_id}/b/{batch_id}/items",
+    operation_id="list_queue_batch_items",
+    responses={
+        200: {"model": BatchItemList},
+        400: {"description": "A cursor this read did not return"},
+        404: {"description": "No batch of the caller's (or any, for an admin) has the id"},
+    },
+)
+def list_queue_batch_items(
+    current_user: CurrentUserOrDefault,
+    queue_id: str = Path(description="The queue id to perform this operation on"),
+    batch_id: str = Path(description="The batch whose items to list"),
+    group: BatchItemGroup = Query(description="open: running, then pending; finished: failed, completed, canceled"),
+    user_id: Optional[str] = Query(
+        default=None,
+        description="Only this account's items (admins): a batch id was unique per account only before batches had "
+        "owners, so two accounts' batches may share one",
+    ),
+    cursor: Optional[str] = Query(default=None, description="The next_cursor of the previous page"),
+    limit: int = Query(default=50, ge=1, le=200, description="The most items to return"),
+) -> BatchItemList:
+    """A page of a batch's counted items of a group, in its order. Owner or admin."""
+    not_found = HTTPException(status_code=404, detail=f"Batch {batch_id} not found in queue {queue_id}")
+    if current_user.is_admin:
+        owner_id = user_id
+    elif user_id is None or user_id == current_user.user_id:
+        owner_id = current_user.user_id
+    else:
+        raise not_found
+    try:
+        items = ApiDependencies.invoker.services.session_queue.list_batch_items(
+            queue_id, batch_id, group, owner_id=owner_id, cursor=cursor, limit=limit
+        )
+    except InvalidBatchCursorError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Unexpected error while listing batch items: {e}")
+    if items is None:
+        raise not_found
+    return items
 
 
 @session_queue_router.get(
@@ -1063,8 +1283,9 @@ def delete_by_destination(
     try:
         # Admin users can delete all items, non-admin users can only delete their own
         user_id = None if current_user.is_admin else current_user.user_id
-        return ApiDependencies.invoker.services.session_queue.delete_by_destination(
-            queue_id=queue_id, destination=destination, user_id=user_id
-        )
+        with ApiDependencies.invoker.services.session_processor.bulk_removal(queue_id):
+            return ApiDependencies.invoker.services.session_queue.delete_by_destination(
+                queue_id=queue_id, destination=destination, user_id=user_id
+            )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Unexpected error while deleting by destination: {e}")

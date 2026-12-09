@@ -1,81 +1,46 @@
 import type { WidgetViewProps } from '@workbench/widgetContracts';
-import type { TFunction } from 'i18next';
 
-import { Stack, Text } from '@chakra-ui/react';
-import { getDeterminateProgressPercent } from '@features/queue/contracts';
-import { useQueueChromeActivity } from '@workbench/queue-integration/useActiveQueueProgress';
+import { chakra } from '@chakra-ui/react';
+import { getDeterminateProgressFraction } from '@features/queue/contracts';
+import {
+  loadQueuePeek,
+  QueuePeekTooltip,
+  useItemProgress,
+  useQueueChromeActivity,
+  useScopedRunningItemId,
+} from '@features/queue/react';
 import { StatusWidgetChip } from '@workbench/widget-frame';
 import { CloudOffIcon, ListOrderedIcon, PauseIcon } from 'lucide-react';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { getQueueStatusChip, getQueueStatusProgress, type QueueStatusChip } from './queueStatusModel';
+/** The tooltip mounts only while shown, so the peek's Now and Next reads wait for a hover. */
+export const QueueStatusWidgetView = ({ presentation }: WidgetViewProps) =>
+  presentation === 'tooltip' ? <QueuePeekTooltip /> : <QueueStatusChip />;
 
-// One literal key per state, visible to search and key scans; a model-less load gets its own string.
-const getChipLabel = (t: TFunction, { count, labelKey }: QueueStatusChip, model: string | undefined): string => {
-  switch (labelKey) {
-    case 'idle':
-      return t('widgets.queueStatus.idle');
-    case 'loadingModel':
-      return model
-        ? t('widgets.queueStatus.loadingModel', { count, model })
-        : t('widgets.queueStatus.loadingModelUnnamed', { count });
-    case 'offline':
-      return t('widgets.queueStatus.offline', { count });
-    case 'paused':
-      return t('widgets.queueStatus.paused', { count });
-    case 'queued':
-      return t('widgets.queueStatus.queued', { count });
-  }
-};
-
-export const QueueStatusWidgetView = ({ presentation }: WidgetViewProps) => {
+const QueueStatusChip = () => {
   const { t } = useTranslation();
-  const { activity, elsewhere, modelLoads, progress, remaining, summary } = useQueueChromeActivity();
-  const chip = getQueueStatusChip({ remaining }, activity);
-  const percent = getDeterminateProgressPercent(progress?.percentage);
-  const label = getChipLabel(t, chip, modelLoads[0]?.label);
-  const showPercent = chip.labelKey === 'queued' && percent !== null;
-  const detail = chip.labelKey === 'queued' ? progress?.message.trim() : undefined;
+  const { activity, label } = useQueueChromeActivity();
+  const isRunning = activity === 'running' || activity === 'loading-model';
+  // The scope's own running item: progress arrives for every item the account may watch.
+  const percentage = useItemProgress(useScopedRunningItemId(isRunning))?.percentage;
+  // Only while running: a paused or offline bar looks stalled.
+  const progress = useMemo(
+    () => (isRunning ? { value: getDeterminateProgressFraction(percentage) } : undefined),
+    [isRunning, percentage]
+  );
 
-  if (presentation === 'tooltip') {
-    return (
-      <Stack gap="2">
-        <Text fontSize="md" fontWeight="700">
-          {t('widgets.labels.queueStatus')}
-        </Text>
-        <Text color="fg.subtle" fontSize="xs">
-          {showPercent ? `${label} · ${percent}%` : label}
-        </Text>
-        {detail ? (
-          <Text color="fg.subtle" fontSize="xs">
-            {detail}
-          </Text>
-        ) : null}
-        {elsewhere > 0 ? (
-          <Text color="fg.subtle" fontSize="xs">
-            {t(summary.total === 0 ? 'topbar.queue.queuedElsewhere' : 'topbar.queue.alsoQueuedElsewhere', {
-              count: elsewhere,
-            })}
-          </Text>
-        ) : null}
-      </Stack>
-    );
-  }
-
+  // The status bar's tooltip shows the peek; pointing at the chip starts loading it.
   return (
-    <StatusWidgetChip
-      hiddenLabel={t('widgets.labels.queueStatus')}
-      icon={chip.tone === 'paused' ? PauseIcon : chip.tone === 'offline' ? CloudOffIcon : ListOrderedIcon}
-      progress={getQueueStatusProgress(chip, progress?.percentage)}
-      tone={chip.tone === 'offline' ? 'warning' : undefined}
-    >
-      {label}
-      {/* Reserved, tabular digits: the chip must not reflow the status bar as the percent goes from 9 to 10 to 100. */}
-      {showPercent ? (
-        <Text as="span" display="inline-block" fontVariantNumeric="tabular-nums" minW="7ch" textAlign="end">
-          {` · ${percent}%`}
-        </Text>
-      ) : null}
-    </StatusWidgetChip>
+    <chakra.span display="contents" onPointerOver={loadQueuePeek}>
+      <StatusWidgetChip
+        hiddenLabel={t('widgets.labels.queueStatus')}
+        icon={activity === 'paused' ? PauseIcon : activity === 'offline' ? CloudOffIcon : ListOrderedIcon}
+        progress={progress}
+        tone={activity === 'offline' ? 'warning' : undefined}
+      >
+        {label}
+      </StatusWidgetChip>
+    </chakra.span>
   );
 };

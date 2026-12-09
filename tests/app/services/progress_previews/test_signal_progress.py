@@ -151,3 +151,37 @@ def test_signal_preview_flushes_a_deferred_empty_cache_even_when_throttled(monke
     util._signal_preview("Denoising", 0.2, _Render())  # throttled
 
     assert len(flushes) == 2
+
+
+def test_denoise_progress_carries_user_steps_from_the_step_callback() -> None:
+    import torch
+    from diffusers import HeunDiscreteScheduler
+
+    from invokeai.app.util.step_callback import diffusion_step_callback
+    from invokeai.backend.model_manager.taxonomy import BaseModelType
+    from invokeai.backend.stable_diffusion.extensions.preview import PipelineIntermediateState
+
+    scheduler = HeunDiscreteScheduler()
+    scheduler.set_timesteps(30)
+    evaluations = len(scheduler.timesteps)
+    util, events, _previews = _util(_Clock())
+
+    # Steps are reported after each evaluation, as the pipeline does: 1 is the first, `evaluations` the last.
+    for step in (1, evaluations):
+        state = PipelineIntermediateState(
+            step=step,
+            order=scheduler.order,
+            total_steps=evaluations,
+            timestep=0,
+            latents=torch.zeros(1, 4, 8, 8),
+        )
+        diffusion_step_callback(
+            signal_preview=util._signal_preview,
+            intermediate_state=state,
+            base_model=BaseModelType.StableDiffusion1,
+            is_canceled=lambda: False,
+            render=lambda base_model, sample: _Render()(),
+        )
+
+    assert [(call["step"], call["total_steps"]) for call in events.emitted] == [(1, 30), (30, 30)]
+    assert events.emitted[-1]["percentage"] == 1.0

@@ -4,7 +4,6 @@ import type * as Http from '@platform/transport/http';
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { queryClient } from '@platform/query/client';
-import { accountLifecycle } from '@platform/state/accountLifecycle';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
 import { act } from 'react';
@@ -12,13 +11,14 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { userEvent } from 'vitest/browser';
 
-import { refreshWatchedModelCacheStats, type ModelCacheStats } from './modelCacheStore';
+import { refreshWatchedModelCacheStats } from './modelCacheStore';
 import { QueueHeaderActions } from './QueueHeaderActions';
 import { createTestQueueUiAdapter } from './queueUiAdapter.testing';
-import { QueueUiProvider } from './QueueUiContext';
+import { QueueUiProvider, type QueueUiAdapter } from './QueueUiContext';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
+    i18n: { language: 'en' },
     t: (key: string, values?: Record<string, unknown>) => (values ? `${key} ${JSON.stringify(values)}` : key),
   }),
 }));
@@ -26,10 +26,11 @@ vi.mock('react-i18next', () => ({
 /** One fake server behind `apiFetchJson`: both caches' reads and commands, by path and method. */
 const server = vi.hoisted(() => ({
   clearInvocations: vi.fn<() => Promise<unknown>>(),
-  clearModels: vi.fn<() => Promise<unknown>>(),
-  invocationStatus: vi.fn<() => Promise<InvocationCacheStatusDTO>>(),
-  modelStats: vi.fn<() => Promise<ModelCacheStats | null>>(),
+  invocationStatus: vi.fn<() => Promise<unknown>>(),
+  modelState: vi.fn<() => Promise<unknown>>(),
+  modelTotals: vi.fn<() => Promise<unknown>>(),
   setInvocationsEnabled: vi.fn<(enabled: boolean) => Promise<unknown>>(),
+  unload: vi.fn<(body: unknown) => Promise<unknown>>(),
 }));
 vi.mock('@platform/transport/http', async (importOriginal) => ({
   ...(await importOriginal<typeof Http>()),
@@ -41,17 +42,17 @@ vi.mock('@platform/transport/http', async (importOriginal) => ({
     if (path === '/api/v1/app/invocation_cache' && method === 'DELETE') {
       return server.clearInvocations();
     }
-    if (path === '/api/v1/app/invocation_cache/enable') {
-      return server.setInvocationsEnabled(true);
+    if (path === '/api/v1/app/invocation_cache/enable' || path === '/api/v1/app/invocation_cache/disable') {
+      return server.setInvocationsEnabled(path.endsWith('enable'));
     }
-    if (path === '/api/v1/app/invocation_cache/disable') {
-      return server.setInvocationsEnabled(false);
+    if (path === '/api/v2/models/model_cache') {
+      return server.modelState();
     }
-    if (path === '/api/v2/models/stats') {
-      return server.modelStats();
+    if (path === '/api/v2/models/model_cache/totals') {
+      return server.modelTotals();
     }
-    if (path === '/api/v2/models/empty_model_cache') {
-      return server.clearModels();
+    if (path === '/api/v2/models/model_cache/unload' && method === 'POST') {
+      return server.unload(JSON.parse(init?.body as string));
     }
     throw new Error(`Unexpected request ${method} ${path}`);
   },
@@ -70,32 +71,74 @@ const invocationStatus = (overrides: Partial<InvocationCacheStatusDTO> = {}): In
   ...overrides,
 });
 
-const modelStats = (overrides: Partial<ModelCacheStats> = {}): ModelCacheStats => ({
-  cache_size: 12 * GIB,
-  cache_used: 6.2 * GIB,
-  cleared: 0,
-  high_watermark: 8 * GIB,
-  hits: 93,
-  in_cache: 3,
-  misses: 7,
+const modelState = (overrides: Record<string, unknown> = {}) => ({
+  devices: [
+    {
+      device: 'cuda:0',
+      held_cache_key: 'flux:transformer',
+      held_name: 'FLUX.1 dev',
+      name: 'NVIDIA GeForce RTX 4090',
+      vram_limit_bytes: 24 * GIB,
+      vram_used_bytes: 10 * GIB,
+    },
+  ],
+  idle_bytes: GIB / 4,
+  idle_count: 1,
+  model_count: 2,
+  models: [
+    {
+      cache_device: 'cuda:0',
+      cache_key: 'flux:transformer',
+      device: 'cuda:0',
+      idle_since: null,
+      model_key: 'flux',
+      name: 'FLUX.1 dev',
+      size_bytes: 10 * GIB,
+      state: 'in_use',
+      submodel: 'transformer',
+      vram_bytes: 10 * GIB,
+    },
+    {
+      cache_device: 'cuda:0',
+      cache_key: 'sdxl:vae',
+      device: null,
+      idle_since: '2026-12-08T17:00:00Z',
+      model_key: 'sdxl',
+      name: 'SDXL',
+      size_bytes: GIB / 4,
+      state: 'idle',
+      submodel: 'vae',
+      vram_bytes: 0,
+    },
+  ],
+  ram_limit_bytes: 32 * GIB,
+  ram_used_bytes: 16 * GIB,
+  stale: false,
   ...overrides,
 });
-
-const notify = { error: vi.fn(), info: vi.fn(), success: vi.fn() };
 
 let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
   queryClient.clear();
-  // Resets the model cache store, which is account-owned.
-  accountLifecycle.invalidate();
   vi.clearAllMocks();
   server.invocationStatus.mockResolvedValue(invocationStatus());
-  server.modelStats.mockResolvedValue(modelStats());
+  server.modelState.mockResolvedValue(modelState());
+  server.modelTotals.mockResolvedValue({
+    model_count: 2,
+    ram_limit_bytes: 32 * GIB,
+    ram_used_bytes: 16 * GIB,
+    stale: false,
+  });
   server.clearInvocations.mockResolvedValue(null);
-  server.clearModels.mockResolvedValue({ bytes_freed: 2 * GIB, models_cleared: 2, vram_release_refused: false });
   server.setInvocationsEnabled.mockResolvedValue(null);
+  server.unload.mockResolvedValue({
+    bytes_freed: GIB / 4,
+    models_unloaded: 1,
+    skipped_in_use: [],
+    vram_release_refused: false,
+  });
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -106,19 +149,15 @@ afterEach(async () => {
   host.remove();
 });
 
-interface Access {
-  canManageInvocationCache?: boolean;
-  canManageModelCache?: boolean;
-}
+const ADMIN: Partial<QueueUiAdapter> = { canManageInvocationCache: true, canManageModelCache: true };
+const MEMBER: Partial<QueueUiAdapter> = { viewer: 'member' };
 
-const render = async ({ canManageInvocationCache = true, canManageModelCache = true }: Access = {}) => {
+const render = async (access: Partial<QueueUiAdapter> = ADMIN) => {
   await act(() =>
     root.render(
       <ChakraProvider value={system}>
         <QueryClientProvider client={queryClient}>
-          <QueueUiProvider
-            adapter={createTestQueueUiAdapter({ canManageInvocationCache, canManageModelCache, notify })}
-          >
+          <QueueUiProvider adapter={createTestQueueUiAdapter(access)}>
             <QueueHeaderActions />
           </QueueUiProvider>
         </QueryClientProvider>
@@ -126,161 +165,109 @@ const render = async ({ canManageInvocationCache = true, canManageModelCache = t
     )
   );
 
-  return host.querySelector<HTMLButtonElement>('button');
+  return host.querySelector<HTMLButtonElement>('button')!;
 };
 
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
 
-const open = async (options?: Access) => {
-  const trigger = (await render(options))!;
+const open = async (access?: Partial<QueueUiAdapter>) => {
+  const trigger = await render(access);
   await act(() => userEvent.click(trigger));
   await vi.waitFor(() => expect(dialog()).not.toBeNull());
-  // The status read retries once before it reports a failure.
-  await vi.waitFor(() => expect(dialog()!.textContent).not.toContain('widgets.queue.cache.loading'), {
-    timeout: 5_000,
-  });
+  await vi.waitFor(() => expect(dialog()!.textContent).not.toContain('widgets.queue.caches.loading'));
 
   return trigger;
 };
 
-const button = (name: string) =>
-  [...dialog()!.querySelectorAll('button')].find(
-    (candidate) => (candidate.getAttribute('aria-label') ?? candidate.textContent) === name
-  )!;
-
-const progressbar = (name: string) =>
-  [...dialog()!.querySelectorAll('[role="progressbar"]')].find((bar) => bar.getAttribute('aria-label') === name);
+const buttonNamed = (prefix: string, includes = '') =>
+  [...dialog()!.querySelectorAll('button')].find((candidate) => {
+    const name = candidate.getAttribute('aria-label') ?? candidate.textContent ?? '';
+    return name.startsWith(prefix) && name.includes(includes);
+  })!;
 
 describe('QueueHeaderActions', () => {
-  it('opens the Cache popover from its header button, moving focus in and back out', async () => {
-    const trigger = (await render())!;
+  it("shows an administrator the server's RAM, each GPU and a busy cache's last reading, moving focus in and out", async () => {
+    server.modelState.mockResolvedValue(modelState({ stale: true }));
+    const trigger = await open();
+    const text = dialog()!.textContent;
 
-    expect(host.querySelectorAll('button')).toHaveLength(1);
-    expect(trigger.textContent).toBe('widgets.queue.cache.title');
-    expect(trigger.getAttribute('aria-haspopup')).toBe('dialog');
-
-    await act(() => userEvent.click(trigger));
+    expect(trigger.getAttribute('aria-label')).toBe('widgets.queue.caches.title');
     await vi.waitFor(() => expect(document.activeElement).toBe(dialog()));
-    const title = document.getElementById(dialog()!.getAttribute('aria-labelledby') ?? '');
-    expect(title?.textContent).toBe('widgets.queue.cache.title');
+    expect(text).toContain('16.0/32.0 GiB');
+    expect(text).toContain('"model":"FLUX.1 dev"');
+    expect(text).toContain('10.0/24.0 GiB');
+    expect(text).toContain('widgets.queue.caches.stale');
+    expect(text).not.toContain('widgets.queue.caches.unavailable');
+    expect(server.modelTotals).not.toHaveBeenCalled();
 
     await act(() => userEvent.keyboard('{Escape}'));
     await vi.waitFor(() => expect(dialog()).toBeNull());
     expect(document.activeElement).toBe(trigger);
   });
 
-  it('shows usage and hit rate per cache, and reads both again each time it opens', async () => {
-    const trigger = await open();
+  it('shows a member read-only totals without reading the admin-only model list', async () => {
+    await open(MEMBER);
     const text = dialog()!.textContent;
 
-    expect(dialog()!.querySelectorAll('[role="progressbar"]')).toHaveLength(2);
-
-    expect(text).toContain('214/512');
-    expect(text).toContain('82%');
-    expect(text).toContain('widgets.queue.cache.hitRate {"percent":82}');
-    expect(text).toContain('6.2/12.0 GiB');
-    expect(text).toContain('93%');
-    expect(
-      progressbar('widgets.queue.cache.invocationUsage {"max":"512","size":"214"}')?.getAttribute('aria-valuenow')
-    ).toBe(String(214 / 512));
-    expect(progressbar('widgets.queue.cache.modelUsage {"total":"12.0 GiB","used":"6.2 GiB"}')).toBeDefined();
-
-    await act(() => userEvent.keyboard('{Escape}'));
-    await vi.waitFor(() => expect(dialog()).toBeNull());
-    await act(() => userEvent.click(trigger));
-
-    await vi.waitFor(() => expect(server.invocationStatus).toHaveBeenCalledTimes(2));
-    await vi.waitFor(() => expect(server.modelStats).toHaveBeenCalledTimes(2));
+    expect(text).toContain('16.0/32.0 GiB');
+    expect(text).toContain('widgets.queue.caches.onReused {"percent":82}');
+    expect(dialog()!.querySelectorAll('button, input')).toHaveLength(0);
+    expect(server.modelTotals).toHaveBeenCalledOnce();
+    expect(server.modelState).not.toHaveBeenCalled();
   });
 
-  it('reads no cache statistics while closed, and follows model loads only while open', async () => {
-    const trigger = (await render())!;
+  it('unloads every idle model or one named idle model, keeps an in-use model, and rereads the cache', async () => {
+    await open();
+
+    await act(() => buttonNamed('widgets.queue.caches.unloadIdleCount').click());
+    await vi.waitFor(() => expect(dialog()!.textContent).toContain('widgets.queue.caches.unloaded'));
+    expect(server.unload).toHaveBeenLastCalledWith({ cache_keys: null });
+    expect(server.modelState).toHaveBeenCalledTimes(2);
+
+    await act(() => buttonNamed('widgets.queue.caches.ram').click());
+    const inUse = buttonNamed('widgets.queue.caches.unloadModel', 'FLUX.1 dev');
+    expect(inUse.getAttribute('aria-disabled')).toBe('true');
+    expect(document.getElementById(inUse.getAttribute('aria-describedby')!)?.textContent).toBe(
+      'widgets.queue.caches.inUseReason'
+    );
+    await act(() => inUse.click());
+    expect(server.unload).toHaveBeenCalledOnce();
+
+    await act(() => buttonNamed('widgets.queue.caches.unloadModel', 'SDXL').click());
+    await vi.waitFor(() => expect(server.unload).toHaveBeenLastCalledWith({ cache_keys: ['sdxl:vae'] }));
+  });
+
+  it('reads no cache while closed, and follows model loads only while open', async () => {
+    const trigger = await render();
     // What the realtime runtime does on a model load or reconnect.
     await refreshWatchedModelCacheStats();
 
-    expect(server.modelStats).not.toHaveBeenCalled();
+    expect(server.modelState).not.toHaveBeenCalled();
     expect(server.invocationStatus).not.toHaveBeenCalled();
 
     await act(() => userEvent.click(trigger));
-    await vi.waitFor(() => expect(server.modelStats).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(server.modelState).toHaveBeenCalledOnce());
     await act(() => refreshWatchedModelCacheStats());
-    expect(server.modelStats).toHaveBeenCalledTimes(2);
+    expect(server.modelState).toHaveBeenCalledTimes(2);
 
     await act(() => userEvent.keyboard('{Escape}'));
     await vi.waitFor(() => expect(dialog()).toBeNull());
     await refreshWatchedModelCacheStats();
-    expect(server.modelStats).toHaveBeenCalledTimes(2);
+    expect(server.modelState).toHaveBeenCalledTimes(2);
   });
 
-  it('clears each cache from its own row and reports the result', async () => {
+  it('clears the invocation cache and switches it off', async () => {
     await open();
 
-    await act(() => button('widgets.queue.cache.clearInvocations').click());
-    await vi.waitFor(() => expect(notify.success).toHaveBeenCalledWith('widgets.queue.invocationCache.clearDone'));
+    await act(() => buttonNamed('widgets.queue.caches.clearInvocations').click());
+    await vi.waitFor(() => expect(dialog()!.textContent).toContain('widgets.queue.caches.invocationCleared'));
     expect(server.clearInvocations).toHaveBeenCalledOnce();
 
-    await act(() => button('widgets.queue.cache.clearModels').click());
-    await vi.waitFor(() =>
-      expect(notify.success).toHaveBeenCalledWith(
-        'widgets.queue.modelCache.cleared',
-        'widgets.queue.modelCache.clearedDescription {"bytes":"2.0 GiB","count":2}'
-      )
-    );
-    expect(server.clearModels).toHaveBeenCalledOnce();
-  });
-
-  it('disables and re-enables the invocation cache from the footer', async () => {
-    await open();
-    expect(dialog()!.textContent).toContain('widgets.queue.cache.invocationsOn');
-
-    server.invocationStatus.mockResolvedValue(invocationStatus({ enabled: false }));
-    await act(() => button('widgets.queue.cache.disable').click());
-
-    await vi.waitFor(() => expect(button('widgets.queue.cache.enable')).toBeDefined());
-    expect(server.setInvocationsEnabled).toHaveBeenCalledWith(false);
-    expect(notify.success).toHaveBeenCalledWith('widgets.queue.invocationCache.disableDone');
-    expect(dialog()!.textContent).toContain('widgets.queue.cache.invocationsOff');
-
-    server.invocationStatus.mockResolvedValue(invocationStatus());
-    await act(() => button('widgets.queue.cache.enable').click());
-
-    await vi.waitFor(() => expect(button('widgets.queue.cache.disable')).toBeDefined());
-    expect(server.setInvocationsEnabled).toHaveBeenLastCalledWith(true);
-  });
-
-  it('offers a non-administrator no Cache button, and reads neither cache', async () => {
-    expect(await render({ canManageInvocationCache: false, canManageModelCache: false })).toBeNull();
-
-    // What the realtime runtime does on a model load: nothing is watching, so the admin-only stats are not read.
-    await refreshWatchedModelCacheStats();
-    expect(server.modelStats).not.toHaveBeenCalled();
-    expect(server.invocationStatus).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    { access: { canManageModelCache: false }, hidden: 'models', shown: 'invocations' },
-    { access: { canManageInvocationCache: false }, hidden: 'invocations', shown: 'models' },
-  ])('shows only the $shown row to a viewer who may manage only that cache', async ({ access, hidden, shown }) => {
-    await open(access);
-
-    expect(dialog()!.textContent).toContain(`widgets.queue.cache.${shown}`);
-    expect(dialog()!.textContent).not.toContain(`widgets.queue.cache.${hidden}`);
-    expect(button('widgets.queue.cache.clearModels') !== undefined).toBe(shown === 'models');
-    expect(button('widgets.queue.cache.disable') !== undefined).toBe(shown === 'invocations');
-    expect(server.modelStats.mock.calls.length > 0).toBe(shown === 'models');
-    expect(server.invocationStatus.mock.calls.length > 0).toBe(shown === 'invocations');
-  });
-
-  it('disables the invocation commands and says why when the server keeps no cache', async () => {
-    server.invocationStatus.mockResolvedValue(invocationStatus({ enabled: false, max_size: 0, size: 0 }));
-
-    await open();
-
-    expect(dialog()!.textContent).toContain('widgets.queue.invocationCache.off');
-    for (const name of ['widgets.queue.cache.clearInvocations', 'widgets.queue.cache.enable']) {
-      expect(button(name).disabled).toBe(true);
-      const description = document.getElementById(button(name).getAttribute('aria-describedby') ?? '');
-      expect(description?.textContent).toBe('widgets.queue.invocationCache.noCapacity');
-    }
+    const toggle = dialog()!.querySelector<HTMLInputElement>(
+      'input[aria-label="widgets.queue.caches.useInvocationCache"]'
+    )!;
+    expect(toggle.checked).toBe(true);
+    await act(() => userEvent.click(toggle.closest('label')!));
+    await vi.waitFor(() => expect(server.setInvocationsEnabled).toHaveBeenCalledWith(false));
   });
 });

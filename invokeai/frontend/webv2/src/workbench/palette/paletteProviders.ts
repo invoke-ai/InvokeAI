@@ -1,6 +1,6 @@
 import type { GenerateModelConfig } from '@features/generation/contracts';
 import type { ModelConfig } from '@features/models';
-import type { QueueReadModel } from '@features/queue/contracts';
+import type { QueueBatchSummary } from '@features/queue/contracts';
 import type { PromptHistoryItem } from '@workbench/projectContracts';
 import type { TFunction } from 'i18next';
 
@@ -10,7 +10,7 @@ import { galleryBoardsOptions, imageIndexAvailabilityOptions } from '@features/g
 import { focusPositivePrompt } from '@features/generation/react';
 import { isGenerateModelSelectable } from '@features/generation/settings';
 import { ensureModelsLoaded, getModelBaseLabel, getModelsSnapshot } from '@features/models';
-import { extractGenerationMeta, getResultImageName } from '@features/queue/contracts';
+import { describeQueueBatch, extractGenerationMeta } from '@features/queue/contracts';
 import { listLibraryWorkflows } from '@features/workflow/paletteSearch';
 import { requestLibraryWorkflowLoad } from '@features/workflow/react';
 import { queryClient } from '@platform/query/client';
@@ -204,57 +204,79 @@ export const createModelsProvider = ({
   },
 });
 
-export const createQueueItemsProvider = ({
+/** The lane section a batch was found in, as a status word. */
+export type QueueBatchSearchSection = 'history' | 'next' | 'now';
+
+const getBatchStatus = (
+  { counts }: QueueBatchSummary,
+  section: QueueBatchSearchSection
+): 'canceled' | 'completed' | 'failed' | 'in_progress' | 'pending' =>
+  section === 'now'
+    ? 'in_progress'
+    : section === 'next'
+      ? 'pending'
+      : counts.failed > 0
+        ? 'failed'
+        : counts.completed === 0 && counts.canceled > 0
+          ? 'canceled'
+          : 'completed';
+
+export const createQueueBatchesProvider = ({
   contextKey,
-  loadQueue,
+  loadBatches,
   openQueueWidget,
-  revealItem,
+  revealBatch,
   t,
 }: {
   contextKey: string;
-  loadQueue: () => Promise<QueueReadModel>;
+  loadBatches: () => Promise<{ batch: QueueBatchSummary; section: QueueBatchSearchSection }[]>;
   openQueueWidget: () => void;
-  revealItem: (itemId: number) => void;
+  revealBatch: (batchId: string) => void;
   t: TFunction;
 }): PaletteSearchProvider => ({
   contextKey,
-  label: t('commandPalette.providers.queueItems'),
+  label: t('commandPalette.providers.queueBatches'),
   providerKey: getPaletteContributionKey('provider', 'queue-items'),
   supportsCreatedAtRange: true,
   search: async (query, { signal }) => {
-    // The queue read model is a recent window with no server-side text search; filter the fetched window client-side.
-    // Items without a timestamp fail closed while a date range is active.
+    // The batches already loaded, or a first page of each section, with no server-side text search: filtered here.
     signal.throwIfAborted();
-    const model = await loadQueue();
+    const batches = await loadBatches();
     const matchesQuery = createTermsMatcher(query.text);
     signal.throwIfAborted();
 
-    return model.items
-      .map((item) => ({ item, meta: extractGenerationMeta(item) }))
+    return batches
+      .map(({ batch, section }) => {
+        const { title } = describeQueueBatch(batch);
+        const meta = extractGenerationMeta({ fieldValues: batch.sampleFieldValues });
+        const status = t(`commandPalette.queueStatuses.${getBatchStatus(batch, section)}`);
+
+        return { batch, meta, status, title: title.kind === 'none' ? null : title.text };
+      })
       .filter(
-        ({ item, meta }) =>
+        ({ batch, meta, status, title }) =>
           matchesQuery(
-            `${meta.positivePrompt ?? ''} ${meta.negativePrompt ?? ''} ${t(`commandPalette.queueStatuses.${item.status}`)} ${item.userDisplayName ?? ''}`
+            `${title ?? ''} ${meta.positivePrompt ?? ''} ${meta.negativePrompt ?? ''} ${status} ${batch.userDisplayName ?? ''}`
           ) &&
-          (query.range === undefined || isTimestampInRange(item.createdAt, query.range))
+          (query.range === undefined || isTimestampInRange(batch.createdAt, query.range))
       )
-      .map<PaletteEntry>(({ item, meta }) => {
-        const resultImageName = getResultImageName(item);
+      .map<PaletteEntry>(({ batch, status, title }) => {
+        const image = batch.resultPreview.refs.find((ref) => ref.kind === 'image');
 
         return {
-          group: 'Queue items',
-          groupLabel: t('commandPalette.groups.queueItems'),
-          id: `queue-item:${item.id}`,
+          group: 'Queue batches',
+          groupLabel: t('commandPalette.groups.queueBatches'),
+          id: `queue-batch:${batch.batchId}`,
           isPersistentRecent: false,
           run: () => {
             openQueueWidget();
-            revealItem(item.id);
+            revealBatch(batch.batchId);
           },
-          subtitle: t(`commandPalette.queueStatuses.${item.status}`),
-          thumbnailUrl: resultImageName
-            ? absolutizeApiUrl(`/api/v1/images/i/${encodeURIComponent(resultImageName)}/thumbnail`)
+          subtitle: status,
+          thumbnailUrl: image
+            ? absolutizeApiUrl(`/api/v1/images/i/${encodeURIComponent(image.name)}/thumbnail`)
             : undefined,
-          title: meta.positivePrompt?.trim() || t('commandPalette.providers.noTitle'),
+          title: title ?? t('commandPalette.providers.noTitle'),
         };
       });
   },

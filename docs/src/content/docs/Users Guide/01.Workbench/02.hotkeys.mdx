@@ -1,7 +1,7 @@
 ---
 title: Keyboard shortcuts
 description: Every default keyboard shortcut in Invoke, where each one works, and how to change, add, disable or reset shortcuts in Settings.
-lastUpdated: 2026-11-14
+lastUpdated: 2026-12-08
 ---
 
 import { Steps } from '@astrojs/starlight/components';
@@ -213,7 +213,13 @@ These work while the Gallery has focus. See [Gallery reference](/users-guide/gal
 
 ## Queue
 
-While a row in the Queue panel has focus, <kbd>A</kbd> runs **Recall All**: it recalls all of that job's settings into the Generate panel, or into the Video panel for a video job. Elsewhere in the Queue the key does nothing. See [Generating and modifying still images](/users-guide/image-generation/introduction/) for what a job can recall.
+These work while the Queue panel has focus. See [Generating and modifying still images](/users-guide/image-generation/introduction/) for how the queue orders and recalls batches.
+
+| Keys | Command | What it does |
+| --- | --- | --- |
+| <kbd>A</kbd> | Recall All | With focus in an open batch, recalls all of its settings, or the picked item's, into the Generate panel, or into the Video panel for a video batch. Elsewhere in the Queue the key does nothing |
+| <kbd>Alt</kbd>+<kbd>↑</kbd> | Run batch sooner | Moves the focused queued batch, or the open one, up a band: from **Last** back to normal, from normal to the front, and within the front to its top. In a prompt field the same keys step through prompt history |
+| <kbd>Alt</kbd>+<kbd>↓</kbd> | Run batch later | Moves the focused queued batch, or the open one, down a band: from the front back to normal, from normal to **Last** |
 
 ## Image Map
 

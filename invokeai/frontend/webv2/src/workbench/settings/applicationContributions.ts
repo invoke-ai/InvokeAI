@@ -136,7 +136,8 @@ export const queueSettings: SettingsContribution = {
       scope: 'preference',
       options: [
         { value: 'active-project', label: text('options.activeProject', 'Active project') },
-        { value: 'all', label: text('options.all', 'All projects') },
+        { value: 'mine', label: text('options.mine', 'All my projects') },
+        { value: 'everyone', label: text('options.everyone', 'Everyone') },
       ],
     },
   ]),

@@ -110,9 +110,12 @@ export interface QueueStatusCountsDTO {
 export interface QueueProcessorStatusDTO {
   is_processing: boolean;
   is_started: boolean;
+  pause_after_batch_id?: string | null;
 }
 
 export interface QueueAndProcessorStatusDTO {
+  mode?: 'FIFO' | 'round_robin';
+  multiuser?: boolean;
   processor: QueueProcessorStatusDTO;
   queue: QueueStatusCountsDTO;
 }
@@ -120,4 +123,84 @@ export interface QueueAndProcessorStatusDTO {
 export interface QueueItemIdsResultDTO {
   item_ids: number[];
   executing_root_item_ids?: number[] | null;
+}
+
+export interface QueueResultRefDTO {
+  kind: 'image' | 'video';
+  name: string;
+}
+
+export interface BatchSummaryDTO {
+  avg_duration_s: number | null;
+  batch_id: string;
+  completed_at: string | null;
+  counts: {
+    canceled: number;
+    completed: number;
+    failed: number;
+    in_progress: number;
+    pending: number;
+    total: number;
+    waiting: number;
+  };
+  created_at: string;
+  destination: string | null;
+  first_error: { error_message: string | null; error_type: string | null; item_id: number } | null;
+  origin: string | null;
+  pause_after: boolean;
+  priority: number;
+  project_id: string | null;
+  queue_id: string;
+  result_preview: { refs: QueueResultRefDTO[]; total: number };
+  running: { device: string | null; item_id: number; started_at: string | null }[];
+  runs: number;
+  sample_field_values: QueueNodeFieldValueDTO[] | null;
+  started_at: string | null;
+  user_display_name: string | null;
+  user_email: string | null;
+  user_id: string;
+  variations: { distinct: number; field_name: string; node_path: string }[] | null;
+  workflow_name: string | null;
+}
+
+export interface BatchListResultDTO {
+  items: BatchSummaryDTO[];
+  next_cursor: string | null;
+  totals: { all: number; canceled: number; failed: number };
+}
+
+export interface BatchItemSummaryDTO {
+  batch_id: string;
+  completed_at: string | null;
+  created_at: string;
+  destination: string | null;
+  device?: string | null;
+  error_message?: string | null;
+  error_type?: string | null;
+  field_values: QueueNodeFieldValueDTO[] | null;
+  item_id: number;
+  origin: string | null;
+  parent_item_id: number | null;
+  priority?: number | null;
+  result_refs?: QueueResultRefDTO[] | null;
+  retried_from_item_id?: number | null;
+  session_id?: string | null;
+  started_at: string | null;
+  status: QueueItemStatus;
+  user_display_name: string | null;
+  user_email: string | null;
+  user_id: string;
+}
+
+export interface BatchItemListResultDTO {
+  items: BatchItemSummaryDTO[];
+  next_cursor: string | null;
+  total: number;
+}
+
+export interface BatchBandResultDTO {
+  band: 'first' | 'normal' | 'last';
+  batch_id: string;
+  priority: number;
+  updated: number;
 }

@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from contextlib import AbstractContextManager
 from threading import Event
 from typing import Optional, Protocol
 
@@ -63,6 +64,26 @@ class SessionProcessorBase(ABC):
     @abstractmethod
     def pause(self) -> SessionProcessorStatus:
         """Pauses the session processor"""
+        pass
+
+    @abstractmethod
+    def set_pause_after(self, queue_id: str, batch_id: Optional[str]) -> SessionProcessorStatus:
+        """Pauses the processor once the batch has no pending, in-progress or waiting rows, or clears the marker for
+        None. Kept in memory, like the pause itself.
+
+        Raises PauseAfterBatchNotFoundError for a batch the queue holds no item of, and PauseAfterBatchFinishedError for
+        one with nothing left to run."""
+        pass
+
+    @abstractmethod
+    def get_pause_after(self) -> Optional[tuple[str, str]]:
+        """The (queue id, batch id) the processor pauses after, if any."""
+        pass
+
+    @abstractmethod
+    def bulk_removal(self, queue_id: str) -> AbstractContextManager[None]:
+        """Wraps a bulk cancel, clear or delete of the queue: when it leaves the marked batch with no pending rows, the
+        marker is cleared without pausing. Never wraps the cancel or delete of a single item."""
         pass
 
     @abstractmethod

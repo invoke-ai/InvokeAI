@@ -18,6 +18,7 @@ from pydantic import (
 from pydantic_core import to_jsonable_python
 
 from invokeai.app.invocations.fields import ImageField, VideoField
+from invokeai.app.services.session_queue.result_refs import ResultRef
 from invokeai.app.services.shared.execution_effects import normalize_persisted_execution_effects
 from invokeai.app.services.shared.execution_state_migration import (
     CURRENT_EXECUTION_STATE_VERSION,
@@ -73,6 +74,10 @@ class SessionQueueItemNotFoundError(ValueError):
 
 class SessionQueueItemChangedError(ValueError):
     """Raise when a guarded queue-item update loses a concurrent state transition."""
+
+
+class InvalidBatchCursorError(ValueError):
+    """Raise when a batch read's cursor is not one that read returned."""
 
 
 # endregion
@@ -467,6 +472,17 @@ class SessionQueueItemSummary(BaseModel):
     # Carried because the list rows decide from it whether to offer a retry: a child item of a
     # workflow call cannot be retried on its own.
     parent_item_id: Optional[int] = Field(description="The ID of the parent queue item, if this is a child item")
+    priority: Optional[int] = Field(default=None, description="The priority of this queue item")
+    session_id: Optional[str] = Field(default=None, description="The ID of the session of this queue item")
+    error_type: Optional[str] = Field(default=None, description="The error type if this queue item errored")
+    error_message: Optional[str] = Field(default=None, description="The error message if this queue item errored")
+    result_refs: Optional[list[ResultRef]] = Field(
+        default=None,
+        description="The images and videos a finished item delivered that still exist, in result order",
+    )
+    retried_from_item_id: Optional[int] = Field(
+        default=None, description="The item_id of the queue item that this item was retried from"
+    )
 
     @classmethod
     def queue_item_summary_from_dict(cls, queue_item_dict: dict) -> "SessionQueueItemSummary":
@@ -480,6 +496,113 @@ class SessionQueueItemSummary(BaseModel):
 
 
 # endregion Queue Items
+
+# region Batches
+
+BatchSection = Literal["now", "next", "history"]
+BatchItemGroup = Literal["open", "finished"]
+SessionQueueMode = Literal["FIFO", "round_robin"]
+BatchBand = Literal["first", "normal", "last"]
+RetryableStatus = Literal["failed", "canceled"]
+
+
+class BatchBandResult(BaseModel):
+    batch_id: str = Field(description="The ID of the batch")
+    band: BatchBand = Field(description="The band the batch's pending items moved to")
+    priority: int = Field(
+        description="The priority the batch's pending items now have; with several owners moved, the largest"
+    )
+    updated: int = Field(description="How many pending items moved")
+
+
+def dequeue_mode(multiuser: bool, session_queue_mode: str) -> SessionQueueMode:
+    """The order the queue dequeues in: round robin only serves several accounts."""
+    return "round_robin" if multiuser and session_queue_mode == "round_robin" else "FIFO"
+
+
+class BatchVariation(BaseModel):
+    node_path: str = Field(description="The node a batch datum substitutes into")
+    field_name: str = Field(description="The field a batch datum substitutes into")
+    distinct: int = Field(description="How many distinct values the datum has")
+
+
+class BatchSummaryCounts(BaseModel):
+    pending: int = Field(description="Counted items pending")
+    in_progress: int = Field(description="Counted items in progress")
+    waiting: int = Field(description="Counted items waiting for their workflow-call children")
+    completed: int = Field(description="Counted items completed")
+    failed: int = Field(description="Counted items failed")
+    canceled: int = Field(description="Counted items canceled")
+    total: int = Field(description="Counted items")
+
+
+class BatchRunningItem(BaseModel):
+    item_id: int = Field(description="The running item")
+    device: Optional[str] = Field(description="The device running it")
+    started_at: Optional[Union[datetime.datetime, str]] = Field(description="When it started")
+
+
+class BatchFirstError(BaseModel):
+    item_id: int = Field(description="The failed counted item with the smallest id")
+    error_type: Optional[str] = Field(description="Its error type")
+    error_message: Optional[str] = Field(description="Its error message")
+
+
+class BatchResultPreview(BaseModel):
+    refs: list[ResultRef] = Field(description="Up to six results that exist, of the newest completed items first")
+    total: int = Field(
+        description="How many results the batch's completed counted items delivered, media deleted since included"
+    )
+
+
+class BatchSummary(BaseModel):
+    """A batch as the queue's views show it. Counts cover root items, and of each retry family its newest member."""
+
+    queue_id: str = Field(description="The ID of the queue")
+    batch_id: str = Field(description="The ID of the batch")
+    user_id: str = Field(description="The ID of the account that owns the batch's items")
+    user_display_name: Optional[str] = Field(description="The display name of that account")
+    user_email: Optional[str] = Field(description="The email of that account")
+    project_id: Optional[str] = Field(description="The project the batch was enqueued for")
+    origin: Optional[str] = Field(description="The origin of the batch")
+    destination: Optional[str] = Field(description="The destination of the batch")
+    created_at: Union[datetime.datetime, str] = Field(description="When the batch was enqueued")
+    workflow_name: Optional[str] = Field(description="The name of the batch's workflow")
+    sample_field_values: Optional[list[NodeFieldValue]] = Field(description="The first item's field values")
+    variations: Optional[list[BatchVariation]] = Field(
+        description="What each batch datum varies; null for batches enqueued before they were recorded"
+    )
+    runs: int = Field(description="How many times the batch runs its data")
+    counts: BatchSummaryCounts = Field(description="The counted items by status")
+    priority: int = Field(description="The highest priority of the batch's pending counted items; 0 without any")
+    running: list[BatchRunningItem] = Field(description="The counted items in progress or waiting")
+    avg_duration_s: Optional[float] = Field(description="The mean run time of the completed counted items")
+    started_at: Optional[Union[datetime.datetime, str]] = Field(description="When its first counted item started")
+    completed_at: Optional[Union[datetime.datetime, str]] = Field(description="When its last counted item finished")
+    first_error: Optional[BatchFirstError] = Field(description="Its first failed counted item")
+    result_preview: BatchResultPreview = Field(description="Its results that exist")
+    pause_after: bool = Field(default=False, description="Whether the processor pauses once this batch is done")
+
+
+class BatchListTotals(BaseModel):
+    all: int = Field(description="Batches in the section")
+    failed: int = Field(description="Batches in the section with a failed counted item")
+    canceled: int = Field(description="Batches in the section with a canceled counted item")
+
+
+class BatchList(BaseModel):
+    items: list[BatchSummary] = Field(description="A page of the section's batches, in its order")
+    next_cursor: Optional[str] = Field(description="The cursor of the next page; null after the last")
+    totals: BatchListTotals = Field(description="The section's batches across pages, whatever the status filter")
+
+
+class BatchItemList(BaseModel):
+    items: list[SessionQueueItemSummary] = Field(description="A page of the group's counted items, in its order")
+    next_cursor: Optional[str] = Field(description="The cursor of the next page; null after the last")
+    total: int = Field(description="The group's counted items across pages")
+
+
+# endregion Batches
 
 # region Query Results
 

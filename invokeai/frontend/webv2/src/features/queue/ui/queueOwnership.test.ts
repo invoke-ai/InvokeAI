@@ -17,13 +17,13 @@ describe('queue item ownership', () => {
     );
   });
 
-  it('blocks foreign users from management and redacted details', () => {
+  it('blocks foreign users from management', () => {
     expect(
       getQueueItemAccess(
         { ...item, userId: 'redacted' },
         { currentUserId: 'viewer', isAdmin: false, multiuserEnabled: true }
       )
-    ).toEqual({ canManage: false, canViewDetails: false });
+    ).toEqual({ canManage: false });
   });
 
   it('preserves single-user behavior', () => {

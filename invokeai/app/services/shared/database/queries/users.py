@@ -32,7 +32,7 @@ from invokeai.app.services.shared.database.schema.fonts import fonts
 from invokeai.app.services.shared.database.schema.images import images
 from invokeai.app.services.shared.database.schema.media_references import media_references
 from invokeai.app.services.shared.database.schema.projects import project_workspaces, projects
-from invokeai.app.services.shared.database.schema.session_queue import session_queue
+from invokeai.app.services.shared.database.schema.session_queue import session_queue, session_queue_batches
 from invokeai.app.services.shared.database.schema.style_presets import style_presets
 from invokeai.app.services.shared.database.schema.system_prompts import system_prompts
 from invokeai.app.services.shared.database.schema.users import users
@@ -220,6 +220,19 @@ _MOVE = {
     "style_presets": _move(style_presets, _MOVABLE_STYLE_PRESET),
     "system_prompts": _move(system_prompts, _MOVABLE_SYSTEM_PROMPT),
 }
+# A batch's record follows its items once none is left with the source; a batch split between two accounts keeps it.
+_MOVE_BATCH_RECORDS = (
+    update(session_queue_batches)
+    .where(
+        session_queue_batches.c.user_id == _FROM,
+        ~exists().where(
+            session_queue.c.batch_id == session_queue_batches.c.batch_id,
+            session_queue.c.queue_id == session_queue_batches.c.queue_id,
+            session_queue.c.user_id == _FROM,
+        ),
+    )
+    .values(user_id=_TO)
+)
 # The owner of a board is never one of its members: a membership the target held on a board it receives is subsumed.
 _DROP_SUBSUMED_MEMBERSHIPS = delete(board_members).where(
     board_members.c.user_id == _TO,
@@ -376,6 +389,7 @@ class UserQueries(QueryModule):
             moved[kind] = 0
             for chunk in itertools.batched(keys, IN_CHUNK):
                 moved[kind] += conn.execute(_MOVE_BY_KEY[kind], {**owners, "keys": list(chunk)}).rowcount
+        conn.execute(_MOVE_BATCH_RECORDS, owners)
         conflicts = conn.execute(_COUNT_CONFLICTS, owners).one()
         return SingleUserWorkTransfer(
             moved=SingleUserWork(**moved),

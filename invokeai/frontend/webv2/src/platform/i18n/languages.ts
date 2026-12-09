@@ -84,6 +84,20 @@ const getNumberFormat = (locale: string | undefined, options: Intl.NumberFormatO
 export const formatCount = (count: number, locale: string | undefined = documentLocale()): string =>
   getNumberFormat(locale, {}).format(count);
 
+/** A duration in its largest whole unit, narrow: "45s", "3m", "2h". */
+export const formatSecondsShort = (seconds: number, locale: string | undefined = documentLocale()): string => {
+  const [unit, size] =
+    seconds >= 3_600
+      ? (['hour', 3_600] as const)
+      : seconds >= 60
+        ? (['minute', 60] as const)
+        : (['second', 1] as const);
+
+  return getNumberFormat(locale, { style: 'unit', unit, unitDisplay: 'narrow' }).format(
+    Math.max(1, Math.round(seconds / size))
+  );
+};
+
 /**
  * A byte size with one decimal from kilobytes up, in the document language by default. Decimal (SI) units are the ones
  * Intl can name; `binary` scales by 1024 and appends IEC labels (KiB, GiB) that Intl lacks. Missing, negative or

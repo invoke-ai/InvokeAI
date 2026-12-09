@@ -1,10 +1,11 @@
 import { registerAccountOwnedResource } from '@platform/state/accountLifecycle';
 import { createExternalStore } from '@platform/state/externalStore';
 
-export interface QueueItemRevealRequest {
-  itemId: number;
-  requestId: number;
-}
+/** An item, or a whole batch (as the palette's batch search finds them). */
+export type QueueItemRevealRequest = { requestId: number } & (
+  | { batchId?: undefined; itemId: number }
+  | { batchId: string; itemId?: undefined }
+);
 
 let nextRevealRequestId = 0;
 const queueRevealStore = createExternalStore<{ pendingReveal: QueueItemRevealRequest | null }>({
@@ -13,6 +14,10 @@ const queueRevealStore = createExternalStore<{ pendingReveal: QueueItemRevealReq
 
 export const requestQueueItemReveal = (itemId: number): void => {
   queueRevealStore.setSnapshot({ pendingReveal: { itemId, requestId: ++nextRevealRequestId } });
+};
+
+export const requestQueueBatchReveal = (batchId: string): void => {
+  queueRevealStore.setSnapshot({ pendingReveal: { batchId, requestId: ++nextRevealRequestId } });
 };
 
 /** Settles the request once: false when it was already settled or replaced. */

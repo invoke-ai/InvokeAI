@@ -1,5 +1,5 @@
 /* eslint-disable react-perf/jsx-no-new-object-as-prop */
-import type { QueueReadModel } from '@features/queue/core/types';
+import type { QueueStatusReadModel } from '@features/queue/core/types';
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -12,7 +12,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@features/queue/publicApi', () => ({
   getQueueItemDetailOptions: (itemId: number) => ({ queryFn: () => null, queryKey: ['queue', 'item-detail', itemId] }),
-  getQueueReadModelOptions: () => ({ queryFn: () => null, queryKey: ['queue'], staleTime: Number.POSITIVE_INFINITY }),
   queueCommands: {},
 }));
 
@@ -30,23 +29,17 @@ await i18n.use(initReactI18next).init({
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // The server holds one queued item and four finished ones; nothing it holds is listed, so only local rows show.
-const serverModel: QueueReadModel = {
-  current: null,
-  items: [],
-  next: null,
-  scope: {},
-  status: {
-    processor: { isProcessing: false, isStarted: true },
-    queue: {
-      canceled: 1,
-      completed: 2,
-      failed: 1,
-      inProgress: 0,
-      pending: 1,
-      queueId: 'default',
-      total: 5,
-      waiting: 0,
-    },
+const serverStatus: QueueStatusReadModel = {
+  processor: { isProcessing: false, isStarted: true },
+  queue: {
+    canceled: 1,
+    completed: 2,
+    failed: 1,
+    inProgress: 0,
+    pending: 1,
+    queueId: 'default',
+    total: 5,
+    waiting: 0,
   },
 };
 
@@ -60,7 +53,9 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   client = new QueryClient();
-  client.setQueryData(['queue'], serverModel);
+  // Under both scopes the tests show: all projects, and project-1's.
+  client.setQueryData(['queue', 'status', 'all'], serverStatus);
+  client.setQueryData(['queue', 'status', 'webv2:p:project-1:q:'], serverStatus);
 });
 
 afterEach(async () => {
@@ -90,8 +85,9 @@ const render = async (overrides: Partial<QueueUiAdapter>, listed?: number) => {
     .poll(() => rows().length)
     .toBe(
       listed ??
-        adapter.localRuns.filter((run) => adapter.queueJobsScope === 'all' || run.projectId === adapter.activeProjectId)
-          .length
+        adapter.localRuns.filter(
+          (run) => adapter.queueJobsScope !== 'active-project' || run.projectId === adapter.activeProjectId
+        ).length
     );
 };
 
@@ -100,8 +96,7 @@ const rows = () => [...(section()?.querySelectorAll<HTMLElement>(':scope > [role
 const rowFor = (title: string) => rows().find((row) => row.textContent?.includes(title))!;
 const cancelFor = (title: string) =>
   rowFor(title).querySelector<HTMLButtonElement>(`button[aria-label="Cancel ${title}"]`)!;
-const tab = (label: string) =>
-  [...host.querySelectorAll<HTMLElement>('[role="tab"]')].find((element) => element.textContent?.startsWith(label))!;
+const upNextHeader = () => host.querySelector<HTMLElement>('[data-lane-section-header="next"]')!;
 
 describe('runs this tab is still submitting', () => {
   it('lists each run with why it still waits and which attempt comes next', async () => {
@@ -173,8 +168,8 @@ describe('runs this tab is still submitting', () => {
     expect(lines()).toEqual(['Broken graph: Server error, retrying']);
     expect(takeChanges()).toBeGreaterThan(0);
 
-    // Switching to a filter that hides the section is no news either, and the region keeps announcing under it.
-    await act(() => tab('Done').click());
+    // Collapsing the section that lists it is no news either, and the region keeps announcing under it.
+    await act(() => upNextHeader().click());
     expect(takeChanges()).toBe(0);
 
     await render({ localRuns: [retrying(4, 'unavailable')] }, 0);
@@ -182,7 +177,7 @@ describe('runs this tab is still submitting', () => {
     expect(lines()).toEqual(['Broken graph: Server busy or unavailable, retrying']);
     expect(takeChanges()).toBeGreaterThan(0);
 
-    await act(() => tab('All').click());
+    await act(() => upNextHeader().click());
     expect(takeChanges()).toBe(0);
     changes.disconnect();
   });
@@ -228,11 +223,9 @@ describe('runs this tab is still submitting', () => {
   it('holds back a run whose first enqueue may still land, and shows it once that outlasts a second', async () => {
     await render({ localRuns: [createTestLocalRun({ label: 'Just queued', submittedAt: Date.now() - 200 })] }, 0);
 
-    expect(host.textContent).not.toContain('Submitting');
-    expect(tab('All').textContent).toBe('All5');
+    expect(section()).toBeNull();
 
     await expect.poll(() => rows().length, { timeout: 3000 }).toBe(1);
-    expect(tab('All').textContent).toBe('All6');
   });
 
   it('cancels the run it belongs to without asking, and hands focus on rather than dropping it', async () => {
@@ -259,7 +252,7 @@ describe('runs this tab is still submitting', () => {
 
     expect(cancelLocalRun).toHaveBeenLastCalledWith('project-2', 'b');
     expect(section()).toBeNull();
-    expect(document.activeElement).toBe(tab('All'));
+    expect(document.activeElement).toBe(upNextHeader());
   });
 
   it('follows the queue scope setting: the active project alone, or every open project', async () => {
@@ -272,10 +265,8 @@ describe('runs this tab is still submitting', () => {
     expect(rows().map((row) => row.querySelector('[data-list-primary]')?.textContent)).toEqual([
       expect.stringContaining('Here'),
     ]);
-    expect(tab('All').textContent).toBe('All6');
 
-    await render({ localRuns, queueJobsScope: 'all' });
+    await render({ localRuns, queueJobsScope: 'mine' });
     expect(rows()).toHaveLength(2);
-    expect(tab('All').textContent).toBe('All7');
   });
 });

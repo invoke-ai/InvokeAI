@@ -631,10 +631,10 @@ const runResponsiveTopbarJourney = async (browser) => {
 
   try {
     await waitForWorkbench(page);
-    // The representative fixture has exactly 167 pending outputs; connection state may change its label.
+    // The representative backend has 2 running and 62 queued items; a lost connection reads as reconnecting.
     await page
       .locator('header')
-      .getByRole('button', { name: /^167 (?:images remaining|items waiting for the connection)\. Open queue$/ })
+      .getByRole('button', { name: /^64 in queue\. (?:2 running|Reconnecting) · 62 queued\. Open queue$/ })
       .waitFor();
 
     for (const width of [1_024, 900]) {

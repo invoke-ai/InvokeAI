@@ -1,11 +1,18 @@
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Coroutine, Optional
+from typing import Any, Coroutine, Literal, Optional
 
 from invokeai.app.services.session_queue.session_queue_common import (
     QUEUE_ITEM_STATUS,
     ActiveItemIdsResult,
     Batch,
+    BatchBand,
+    BatchBandResult,
+    BatchItemGroup,
+    BatchItemList,
+    BatchList,
+    BatchSection,
     BatchStatus,
     CancelAllExceptCurrentResult,
     CancelByBatchIDsResult,
@@ -24,6 +31,7 @@ from invokeai.app.services.session_queue.session_queue_common import (
     QueueItemDeliveryResult,
     QueueItemLineage,
     QueueItemOwner,
+    RetryableStatus,
     RetryItemsResult,
     SessionQueueCountsByDestination,
     SessionQueueItem,
@@ -117,8 +125,9 @@ class SessionQueueBase(ABC):
         pass
 
     @abstractmethod
-    def prune(self, queue_id: str, user_id: Optional[str] = None) -> PruneResult:
-        """Deletes all completed and errored session queue items. If user_id is provided, only prunes items owned by that user."""
+    def prune(self, queue_id: str, user_id: Optional[str] = None, origin_prefix: Optional[str] = None) -> PruneResult:
+        """Deletes all completed and errored session queue items. If user_id is provided, only prunes items owned by that
+        user; if origin_prefix is, only items whose origin starts with it (ignoring case)."""
         pass
 
     @abstractmethod
@@ -225,9 +234,11 @@ class SessionQueueBase(ABC):
 
     @abstractmethod
     def cancel_by_batch_ids(
-        self, queue_id: str, batch_ids: list[str], user_id: Optional[str] = None
+        self, queue_id: str, batch_ids: list[str], user_id: Optional[str] = None, include_in_progress: bool = True
     ) -> CancelByBatchIDsResult:
-        """Cancels all queue items with matching batch IDs. If user_id is provided, only cancels items owned by that user."""
+        """Cancels all queue items with matching batch IDs. If user_id is provided, only cancels items owned by that user.
+        Without include_in_progress, only pending and waiting items are canceled, and the workflow-call chains of the
+        items running are left alone."""
         pass
 
     @abstractmethod
@@ -343,6 +354,63 @@ class SessionQueueBase(ABC):
     @abstractmethod
     def get_queue_item_summaries_by_ids(self, queue_id: str, item_ids: list[int]) -> list[SessionQueueItemSummary]:
         """Gets lightweight queue item summaries in the requested item ID order."""
+        pass
+
+    @abstractmethod
+    def list_batches(
+        self,
+        queue_id: str,
+        section: BatchSection,
+        *,
+        caller_id: str,
+        owner_id: Optional[str],
+        origin_prefix: Optional[str] = None,
+        status: Optional[Literal["failed", "canceled"]] = None,
+        cursor: Optional[str] = None,
+        limit: int = 30,
+    ) -> BatchList:
+        """A page of the section's batches (`owner_id`'s, or everyone's for None), with the section's totals. With
+        everyone's, `caller_id`'s batches come first in `next`. Raises InvalidBatchCursorError for a foreign cursor."""
+        pass
+
+    @abstractmethod
+    def list_batch_items(
+        self,
+        queue_id: str,
+        batch_id: str,
+        group: BatchItemGroup,
+        *,
+        owner_id: Optional[str],
+        cursor: Optional[str] = None,
+        limit: int = 50,
+    ) -> Optional[BatchItemList]:
+        """A page of the batch's counted items of the group; None if the queue holds no item of the batch (none of
+        `owner_id`'s, when given). Raises InvalidBatchCursorError for a foreign cursor."""
+        pass
+
+    @abstractmethod
+    def set_batch_band(
+        self, queue_id: str, batch_id: str, band: BatchBand, *, owner_id: Optional[str]
+    ) -> Optional[BatchBandResult]:
+        """Moves the batch's pending items to a band by their priority: `first` above every other pending item of
+        their owner, `normal` 0, `last` -1. Only `owner_id`'s items when given, else every owner's, each owner's
+        `first` computed apart. None if the queue holds no item of the batch (none of `owner_id`'s, when given)."""
+        pass
+
+    @abstractmethod
+    def retry_by_selector(
+        self,
+        queue_id: str,
+        *,
+        owner_id: Optional[str],
+        batch_id: Optional[str] = None,
+        origin_prefix: Optional[str] = None,
+        statuses: Sequence[RetryableStatus] = ("failed",),
+        except_origin_prefixes: Sequence[str] = (),
+    ) -> Optional[RetryItemsResult]:
+        """Retries the counted items of the statuses (`owner_id`'s, if given), narrowed by batch and origin prefix, as
+        `retry_items_by_id` does and as many as the queue has room for. Items whose origin starts with one of
+        `except_origin_prefixes` are left out, and without `batch_id` calibration items too. None if `batch_id` names no batch of the queue (of `owner_id`'s, when given)."""
         pass
 
     @abstractmethod

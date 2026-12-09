@@ -14,6 +14,7 @@ export type {
   QueueBackendGraph,
   QueueCounts,
   QueueCompiledSubmission,
+  QueueItemDetailReadModel,
   QueueItemIdsReadModel,
   QueueItemProgress,
   QueueItemReadModel,
@@ -21,7 +22,6 @@ export type {
   QueueNodeFieldValue,
   QueueProcessorReadModel,
   QueueQueryScope,
-  QueueReadModel,
   QueueSeedStep,
   QueueSourceId,
   QueueStatusReadModel,
@@ -59,14 +59,11 @@ export {
   shouldSubmitPendingQueueItem,
 } from './core/submissionRules';
 export { isSameSubmissionRetry, restoreSubmissionRetry, withoutSubmissionRetry } from './core/submissionRetry';
-export {
-  extractGenerationMeta,
-  extractNamedGenerationMeta,
-  getResultImageName,
-  type QueueGenerationMeta,
-} from './core/generationMeta';
+export { extractGenerationMeta, extractNamedGenerationMeta, type QueueGenerationMeta } from './core/generationMeta';
 export { getQueueItemSnapshotLabel } from './core/itemLabels';
 export { getQueueActivity, type QueueActivity } from './core/queueActivity';
+export type { QueueBatchPage, QueueBatchSummary } from './core/lane';
+export { describeQueueBatch } from './core/batchLabel';
 export {
   planGenerateSubmissionBatch,
   type GeneratePromptBatchPlan,

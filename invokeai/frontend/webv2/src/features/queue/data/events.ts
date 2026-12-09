@@ -77,6 +77,20 @@ export interface QueueItemsCanceledEvent {
   user_ids: string[];
 }
 
+export interface BatchOrderChangedEvent {
+  batch_id: string;
+  priority: number;
+  queue_id: string;
+  user_id: string;
+}
+
+export interface QueueProcessorStatusChangedEvent {
+  is_processing: boolean;
+  is_started: boolean;
+  pause_after: boolean;
+  queue_id: string;
+}
+
 /** Shared shape of per-invocation lifecycle events (`InvocationEventBase` on the backend). */
 export interface InvocationEventBase extends QueueItemEventBase {
   session_id: string;
@@ -103,6 +117,9 @@ export interface InvocationProgressEvent extends InvocationEventBase {
   revision?: number | null;
   /** Device identifies concurrent accelerator sessions; null denotes CPU/MPS or single-device mode. */
   device?: string | null;
+  /** Null, or absent on older servers, when the operation is not stepped. */
+  step?: number | null;
+  total_steps?: number | null;
 }
 
 export interface InvocationCompleteEvent extends InvocationEventBase {
@@ -121,6 +138,8 @@ export interface BackendSocketEvents {
   queue_cleared: QueueClearedEvent;
   queue_items_retried: QueueItemsRetriedEvent;
   queue_items_canceled: QueueItemsCanceledEvent;
+  batch_order_changed: BatchOrderChangedEvent;
+  queue_processor_status_changed: QueueProcessorStatusChangedEvent;
   invocation_started: InvocationStartedEvent;
   invocation_progress: InvocationProgressEvent;
   invocation_complete: InvocationCompleteEvent;
@@ -136,9 +155,9 @@ const PROJECT_QUEUE_ITEM_ORIGIN_PREFIX = 'webv2:p:';
 
 /**
  * Utility origins isolate one-shot graphs from project adoption and result routing. Parse util before generic webv2
- * origins to prevent accidental local IDs.
+ * origins to prevent accidental local IDs. Utility jobs are never retried.
  */
-const UTILITY_QUEUE_ITEM_ORIGIN_PREFIX = 'webv2:util:';
+export const UTILITY_QUEUE_ITEM_ORIGIN_PREFIX = 'webv2:util:';
 
 export const buildProjectQueueItemOriginPrefix = (projectId: string): string =>
   `${PROJECT_QUEUE_ITEM_ORIGIN_PREFIX}${projectId}:q:`;

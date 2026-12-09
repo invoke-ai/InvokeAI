@@ -1,7 +1,7 @@
 ---
 title: Multi-User Guide
 description: Sign in to a shared InvokeAI server, share boards and workflows, and work alongside other users.
-lastUpdated: 2026-11-20
+lastUpdated: 2026-12-08
 sidebar:
   order: 3
 ---
@@ -34,9 +34,10 @@ Your preferences, such as theme and hotkeys, are saved to your account and follo
 | --- | --- | --- |
 | Create projects, boards and workflows; generate with every installed model | ✓ | ✓ |
 | Open boards that others share with you | ✓ | ✓ |
-| See your own queue items in full and cancel them | ✓ | ✓ |
-| See other users' queue items | Status, GPU and times only | In full |
-| Cancel other users' jobs, pause the queue | — | ✓ |
+| See your own batches in full; cancel, reorder, retry and clear them | ✓ | ✓ |
+| See other users' batches | Only how many items they have queued | In full, with **Everyone** |
+| Cancel or reorder other users' batches, pause the queue | — | ✓ |
+| Unload models and change the invocation cache (**Server caches**) | Totals only | ✓ |
 | Open every user's boards and Library workflows | — | ✓ |
 | Install and edit models and custom nodes (Launchpad **Models** and **Nodes**) | — | ✓ |
 | Manage users and server settings | — | ✓ |
@@ -96,7 +97,9 @@ Library workflows have a visibility:
 
 Everyone's jobs share one queue. By default, users take turns: each user gets one job before anyone gets a second, so a large batch from someone else does not hold yours up. Your administrator can change this; see [The shared queue](/configuration/multi-user-mode/admin-guide/#the-shared-queue).
 
-You see your own jobs in full and can cancel them. Other users' jobs show only their status, GPU and times: no prompts, images, or who queued them.
+The Queue panel shows your own batches in full: you can cancel, reorder and retry them and recall their settings. Other users' work never appears there; **Up next** only counts it, as *+3 from others*, and the top bar and status bar count only your own items. The scope in the panel header offers **This project** and **All my projects**. **Clear history** deletes only your own finished items, and with **This project** only that project's. The **Server caches** button shows how much memory the model cache uses and whether the invocation cache is on; only administrators can unload models or change the invocation cache.
+
+Only administrators can pause the queue. While it is paused, the panel says **Paused by an administrator**, and your queued batches wait until it resumes. See [Generating and modifying still images](/users-guide/image-generation/introduction/#your-first-image) for everything else the Queue panel does.
 
 ### Switching Between Single-User and Multi-User Mode
 
@@ -112,6 +115,6 @@ The first administrator receives the work made in single-user mode; before switc
 | No **Models**, **Nodes** or **Users** in the Launchpad | They are for administrators. You can still generate with every installed model; ask an administrator to install or change one. A link to one of these pages opens **Projects**, with a notice that it needs permission you don't have. While no models are installed, **Home** tells you to ask an administrator, and the **Start something** tiles note that generating needs a model. |
 | A board is missing | Open **Filter & sort boards** in the Gallery and turn on **Archived boards** or **Other projects' boards**. Check that you are signed in to the right account. |
 | A shared board disappeared | Its owner changed its access or deleted it. |
-| Your job waits in the queue | Other users' jobs are running, or an administrator paused the queue. Your turn comes in rotation. |
+| Your job waits in the queue | Other users' jobs are running (**Up next** counts them), or an administrator paused the queue (the Queue panel says **Paused by an administrator**). Your turn comes in rotation. |
 
 To use the API from scripts, see the [Multi-User API Guide](/configuration/multi-user-mode/api-guide/). For other problems, ask your administrator, the [Discord](https://discord.gg/ZmtBAhwWhy) community, or [file an issue](https://github.com/invoke-ai/InvokeAI/issues).

@@ -12,15 +12,15 @@ export interface QueueGenerationMeta {
 }
 
 /** The node ids the generate/video graphs give their prompt and seed nodes. */
-const POSITIVE_PROMPT_NODE_PATH = 'positive_prompt';
-const NEGATIVE_PROMPT_NODE_PATH = 'negative_prompt';
-const SEED_NODE_PATH = 'seed';
+export const POSITIVE_PROMPT_NODE_PATH = 'positive_prompt';
+export const NEGATIVE_PROMPT_NODE_PATH = 'negative_prompt';
+export const SEED_NODE_PATH = 'seed';
 
 /**
  * The prompts and seed by the node ids webv2's compiled Generate, Canvas, Video and Upscale graphs give them, which
  * every one of their submissions writes. A webv2 item without them ran something else, such as a workflow.
  */
-export const extractNamedGenerationMeta = (item: QueueItemReadModel): QueueGenerationMeta => {
+export const extractNamedGenerationMeta = (item: Pick<QueueItemReadModel, 'fieldValues'>): QueueGenerationMeta => {
   const meta: QueueGenerationMeta = {};
 
   for (const { nodePath, value } of item.fieldValues ?? []) {
@@ -37,7 +37,7 @@ export const extractNamedGenerationMeta = (item: QueueItemReadModel): QueueGener
   return meta;
 };
 
-export const extractGenerationMeta = (item: QueueItemReadModel): QueueGenerationMeta => {
+export const extractGenerationMeta = (item: Pick<QueueItemReadModel, 'fieldValues'>): QueueGenerationMeta => {
   const fieldValues = item.fieldValues ?? [];
   const meta = extractNamedGenerationMeta(item);
   const namedPrompt = meta.positivePrompt !== undefined || meta.negativePrompt !== undefined;
@@ -70,9 +70,4 @@ export const extractGenerationMeta = (item: QueueItemReadModel): QueueGeneration
   }
 
   return meta;
-};
-
-/** First result image name from a completed item's session, or null. */
-export const getResultImageName = (item: QueueItemReadModel): string | null => {
-  return item.resultImageNames[0] ?? null;
 };

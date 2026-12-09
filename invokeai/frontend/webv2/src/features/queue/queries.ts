@@ -1,4 +1,5 @@
 /** Expose shell-facing queue queries while keeping widget data hooks private. */
-export { getQueueReadModelOptions } from './publicApi';
-export { getQueueQueryScope, type QueueJobsScope } from './ui/queueScope';
+export { getQueueItemDetailOptions } from './publicApi';
+export { getQueueQueryScope } from './ui/queueScope';
+export { createQueueBatchSearchSource, queueBatchSectionOptions } from './data/batchQueries';
 export { readQueueItemLastSavedOutput } from './data/submissionApi';

@@ -12,7 +12,6 @@ const commands = vi.hoisted(() => ({ cancelScopedItems: vi.fn(() => Promise.reso
 vi.mock('@features/queue/publicApi', () => ({
   createProductionQueueRealtimeRuntime: () => ({ dispose: vi.fn(), start: vi.fn() }),
   getQueueItemDetailOptions: (itemId: number) => ({ queryFn: () => null, queryKey: ['queue', 'item-detail', itemId] }),
-  getQueueReadModelOptions: () => ({ queryFn: () => null, queryKey: ['queue'], staleTime: Number.POSITIVE_INFINITY }),
   queueCommands: commands,
 }));
 vi.mock('./queueDataStore', async (importOriginal) => ({
@@ -94,7 +93,7 @@ const localRuns = (counts: Record<string, number>) =>
   );
 
 describe('a bulk cancel from a shortcut or menu', () => {
-  const notify = { error: vi.fn(), info: vi.fn(), success: vi.fn() };
+  const notify = { error: vi.fn(), info: vi.fn(), success: vi.fn(), undoable: vi.fn() };
   // Menu-only actions have no shortcut request; trigger them through the hook the menus use.
   const MenuActionTrigger = ({ action }: { action: QueueActionId }) => {
     const actions = useQueueActions();
@@ -112,23 +111,17 @@ describe('a bulk cancel from a shortcut or menu', () => {
     pending = 2
   ) => {
     const client = new QueryClient();
-    client.setQueryData(['queue'], {
-      current: null,
-      items: [],
-      next: null,
-      scope: {},
-      status: {
-        processor: { isProcessing: true, isStarted: true },
-        queue: {
-          canceled: 0,
-          completed: 0,
-          failed: 0,
-          inProgress: 1,
-          pending,
-          queueId: 'default',
-          total: pending + 1,
-          waiting: 0,
-        },
+    client.setQueryData(['queue', 'status', 'webv2:p:project-1:q:'], {
+      processor: { isProcessing: true, isStarted: true },
+      queue: {
+        canceled: 0,
+        completed: 0,
+        failed: 0,
+        inProgress: 1,
+        pending,
+        queueId: 'default',
+        total: pending + 1,
+        waiting: 0,
       },
     });
     const adapter = createTestQueueUiAdapter({

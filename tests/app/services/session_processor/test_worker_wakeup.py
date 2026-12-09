@@ -23,6 +23,7 @@ def processor_setup(monkeypatch):
             services=SimpleNamespace(
                 session_queue=queue if queue is not None else SimpleNamespace(dequeue=lambda **_kwargs: None),
                 logger=MagicMock(),
+                events=MagicMock(),
                 image_moves=None,
                 configuration=SimpleNamespace(
                     generation_devices="auto",

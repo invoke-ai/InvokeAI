@@ -12,6 +12,7 @@ from invokeai.app.services.auth.token_service import verify_token
 from invokeai.app.services.config.config_default import get_config
 from invokeai.app.services.events.events_common import (
     BatchEnqueuedEvent,
+    BatchOrderChangedEvent,
     BulkDownloadCompleteEvent,
     BulkDownloadErrorEvent,
     BulkDownloadEventBase,
@@ -55,6 +56,7 @@ from invokeai.app.services.events.events_common import (
     QueueItemsCanceledEvent,
     QueueItemsRetriedEvent,
     QueueItemStatusChangedEvent,
+    QueueProcessorStatusChangedEvent,
     RecallParametersUpdatedEvent,
     UserAccessChangedEvent,
     VideoRecallRequestedEvent,
@@ -123,6 +125,8 @@ QUEUE_EVENTS = {
     QueueClearedEvent,
     RecallParametersUpdatedEvent,
     VideoRecallRequestedEvent,
+    BatchOrderChangedEvent,
+    QueueProcessorStatusChangedEvent,
 }
 
 MODEL_EVENTS = {
@@ -985,8 +989,9 @@ class SocketIO:
            as a sentinel so the frontend handler knows to do tag invalidation only and skip
            per-session side effects.
 
-        InvocationEventBase events stay private (owner + admins only). RecallParametersUpdatedEvent
-        is also private, and VideoRecallRequestedEvent goes to the owner alone. QueueClearedEvent is broadcast to the queue room when unscoped (an admin or
+        InvocationEventBase events stay private (owner + admins only). RecallParametersUpdatedEvent and
+        BatchOrderChangedEvent are also private, and VideoRecallRequestedEvent goes to the owner alone.
+        QueueProcessorStatusChangedEvent carries no identity and goes to the whole queue room. QueueClearedEvent is broadcast to the queue room when unscoped (an admin or
         single-user clear that deleted every user's items); a user-scoped clear goes full to
         owner + admins with a sanitized companion to the rest of the queue room, so other users
         refresh their queue lists without treating the clear as their own.
@@ -1082,7 +1087,7 @@ class SocketIO:
 
                 logger.debug(f"Emitted private queue item event {event_name} to user room {user_room} and admin room")
 
-            # RecallParametersUpdatedEvent is private - only emit to owner + admins.
+            # RecallParametersUpdatedEvent and BatchOrderChangedEvent are private - only emit to owner + admins.
             #
             # Emit to the union of the owner room and the admin room in a SINGLE
             # call. python-socketio deduplicates recipients across a room list,
@@ -1093,12 +1098,18 @@ class SocketIO:
             # them), but the append-mode reference-image recall *pushes* rather
             # than replaces, so a double delivery adds the same reference image
             # twice.
-            elif isinstance(event_data, RecallParametersUpdatedEvent):
+            elif isinstance(event_data, (RecallParametersUpdatedEvent, BatchOrderChangedEvent)):
                 user_room = f"user:{event_data.user_id}"
                 await self._sio.emit(
                     event=event_name, data=event_data.model_dump(mode="json"), room=[user_room, "admin"]
                 )
-                logger.debug(f"Emitted private recall_parameters_updated event to user room {user_room} and admin room")
+                logger.debug(f"Emitted private {event_name} event to user room {user_room} and admin room")
+
+            # The processor's state is the same for everyone and names no account or batch.
+            elif isinstance(event_data, QueueProcessorStatusChangedEvent):
+                await self._sio.emit(
+                    event=event_name, data=event_data.model_dump(mode="json"), room=_queue_room(event_data.queue_id)
+                )
 
             # VideoRecallRequestedEvent goes to the owner only. Unlike image recall no admin UI
             # consumes it, and its payload names the owner's media. One room also means one

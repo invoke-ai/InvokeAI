@@ -1,7 +1,10 @@
 import asyncio
+import base64
+import binascii
 import hashlib
 import json
 import math
+from collections.abc import Iterable, Sequence
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Optional, cast
@@ -9,13 +12,34 @@ from typing import Any, Literal, Optional, cast
 from pydantic_core import to_jsonable_python
 
 from invokeai.app.services.invoker import Invoker
+from invokeai.app.services.session_queue.result_refs import (
+    ResultRef,
+    deliverable_refs,
+    parse_result_refs,
+    produced_refs,
+    result_refs_json,
+    session_state,
+)
 from invokeai.app.services.session_queue.session_queue_base import SessionQueueBase, WorkflowCallChildCompletion
 from invokeai.app.services.session_queue.session_queue_common import (
     DEFAULT_QUEUE_ID,
     QUEUE_ITEM_STATUS,
     ActiveItemIdsResult,
     Batch,
+    BatchBand,
+    BatchBandResult,
+    BatchFirstError,
+    BatchItemGroup,
+    BatchItemList,
+    BatchList,
+    BatchListTotals,
+    BatchResultPreview,
+    BatchRunningItem,
+    BatchSection,
     BatchStatus,
+    BatchSummary,
+    BatchSummaryCounts,
+    BatchVariation,
     CancelAllExceptCurrentResult,
     CancelByBatchIDsResult,
     CancelByDestinationResult,
@@ -28,15 +52,18 @@ from invokeai.app.services.session_queue.session_queue_common import (
     EnqueueIdempotencyConflictError,
     EnqueueProjectNotFoundError,
     EnqueueReceiptLimitError,
+    InvalidBatchCursorError,
     IsEmptyResult,
     IsFullResult,
     ItemIdsResult,
     NodeFieldValue,
+    NodeFieldValueValidator,
     PruneResult,
     QueueItemDeliveryResult,
     QueueItemLineage,
     QueueItemOwner,
     RetriedQueueItem,
+    RetryableStatus,
     RetryItemsResult,
     SessionQueueCountsByDestination,
     SessionQueueItem,
@@ -47,6 +74,7 @@ from invokeai.app.services.session_queue.session_queue_common import (
     TooManySessionsError,
     ValueToInsertTuple,
     calc_session_count,
+    dequeue_mode,
     prepare_values_to_insert,
     uuid_string,
 )
@@ -54,10 +82,12 @@ from invokeai.app.services.shared.database.database import Database
 from invokeai.app.services.shared.database.queries import Queries
 from invokeai.app.services.shared.database.queries.locks import DatabaseLock
 from invokeai.app.services.shared.database.queries.session_queue import ITEM_COLUMNS, Delivery, Scope, SettledReceipt
+from invokeai.app.services.shared.database.queries.session_queue_batches import BatchRow, SectionPage
 from invokeai.app.services.shared.database.types import timestamp_text
 from invokeai.app.services.shared.execution_state_migration import dump_execution_state
 from invokeai.app.services.shared.graph import Graph, GraphExecutionState
 from invokeai.app.services.shared.pagination import CursorPaginatedResults, SQLiteDirection
+from invokeai.app.services.working_memory_calibration.working_memory_calibration_common import CALIBRATION_ORIGIN_PREFIX
 
 MAX_UNACKNOWLEDGED_ENQUEUE_RECEIPTS_PER_OWNER = 10_000
 MAX_UNACKNOWLEDGED_ENQUEUE_RECEIPT_BYTES_PER_OWNER = 64 * 1024 * 1024
@@ -82,12 +112,114 @@ QUEUE_ITEM_DELIVERY_CLAIM_TTL = timedelta(seconds=120)
 # free places nor both write one enqueue receipt, and shares the media protection: the items' sessions make the media
 # they name active, which the intermediates cleanup must not delete between its check and its delete.
 _ADMISSION = (DatabaseLock.SESSION_QUEUE_ADMISSION,)
+_BAND_PRIORITY: dict[str, int] = {"normal": 0, "last": -1}
 _PROTECTING_MEDIA = (DatabaseLock.MEDIA_PROTECTION,)
 
 
 def _session_json(session: GraphExecutionState) -> str:
     # Persisted sessions resume execution across queue boundaries.
     return json.dumps(dump_execution_state(session), default=to_jsonable_python)
+
+
+def _variations_json(batch: Batch) -> str:
+    def distinct(values: list[Any]) -> int:
+        return len({json.dumps(to_jsonable_python(value), sort_keys=True) for value in values})
+
+    return json.dumps(
+        [
+            {"node_path": datum.node_path, "field_name": datum.field_name, "distinct": distinct(datum.items)}
+            for data in batch.data or []
+            for datum in data
+        ],
+        separators=(",", ":"),
+    )
+
+
+# The order keys of each kind of page, which a cursor carries.
+_CURSOR_KEYS: dict[str, tuple[type, ...]] = {
+    "now:me": (str, str),
+    "now:all": (str, str, str),
+    "next:me": (int, int),
+    "next:all": (int, str, int, int),
+    "history:me": (str, str),
+    "history:all": (str, str, str),
+    "open": (int, int, int),
+    "finished": (int, int),
+}
+_SQL_INTEGER = range(-(2**63), 2**63)
+# Above the longest cursor a read returns: three keys of at most 255 characters, JSON-escaped, in base64.
+_CURSOR_MAX_LENGTH = 8192
+
+
+def _encode_cursor(kind: str, keys: Sequence[Any]) -> str:
+    return base64.urlsafe_b64encode(json.dumps([kind, *keys], separators=(",", ":")).encode()).decode()
+
+
+def _decode_cursor(kind: str, cursor: Optional[str]) -> Optional[list[Any]]:
+    if cursor is None:
+        return None
+    if len(cursor) > _CURSOR_MAX_LENGTH:
+        raise InvalidBatchCursorError("The cursor is not one this read returned")
+    try:
+        decoded = json.loads(base64.urlsafe_b64decode(cursor.encode()))
+    except (ValueError, binascii.Error, RecursionError) as error:
+        raise InvalidBatchCursorError("The cursor is not one this read returned") from error
+    types = _CURSOR_KEYS[kind]
+    if (
+        not isinstance(decoded, list)
+        or decoded[:1] != [kind]
+        or len(decoded) != len(types) + 1
+        or not all(type(value) is expected for value, expected in zip(decoded[1:], types, strict=True))
+        or not all(value in _SQL_INTEGER for value in decoded[1:] if type(value) is int)
+    ):
+        raise InvalidBatchCursorError("The cursor is not one this read returned")
+    return decoded[1:]
+
+
+def _refs_of(stored: Optional[str]) -> list[ResultRef]:
+    return parse_result_refs(stored) or []
+
+
+def _batch_summary(queue_id: str, row: BatchRow, page: SectionPage, live: set[ResultRef]) -> BatchSummary:
+    key = (row.user_id, row.batch_id)
+    running = sorted(page.running.get(key, []), key=lambda item: item.item_id)
+    error = page.errors.get(row.first_failed) if row.first_failed is not None else None
+    refs = [ref for stored in page.previews.get(key, []) for ref in _refs_of(stored) if ref in live]
+    try:
+        sample = NodeFieldValueValidator.validate_json(row.sample_field_values) if row.sample_field_values else None
+    except ValueError:
+        sample = None
+    try:
+        variations = [BatchVariation.model_validate(v) for v in json.loads(row.variations)] if row.variations else None
+    except (TypeError, ValueError):
+        variations = None
+    return BatchSummary(
+        queue_id=queue_id,
+        batch_id=row.batch_id,
+        user_id=row.user_id,
+        user_display_name=row.user_display_name,
+        user_email=row.user_email,
+        project_id=row.project_id,
+        origin=row.origin,
+        destination=row.destination,
+        created_at=row.created_at,
+        workflow_name=row.workflow_name,
+        sample_field_values=sample,
+        variations=variations,
+        runs=row.runs if row.runs is not None else 1,
+        counts=BatchSummaryCounts(**row.counts, total=sum(row.counts.values())),
+        priority=row.top_priority or 0,
+        running=[BatchRunningItem(item_id=i.item_id, device=i.device, started_at=i.started_at) for i in running],
+        avg_duration_s=row.avg_duration_s,
+        started_at=row.started_at,
+        completed_at=row.completed_at,
+        first_error=(
+            BatchFirstError(item_id=row.first_failed, error_type=error[0], error_message=error[1])
+            if row.first_failed is not None and error is not None
+            else None
+        ),
+        result_preview=BatchResultPreview(refs=refs[:6], total=row.result_total),
+    )
 
 
 def _held(delivery: Delivery, now: datetime) -> QueueItemDeliveryResult:
@@ -237,6 +369,17 @@ class SessionQueue(SessionQueueBase):
             max_new_queue_items=0 if all_or_none and requested_count > room else room,
             user_id=user_id,
         )
+        batch_record = {
+            "queue_id": queue_id,
+            "user_id": user_id,
+            "project_id": batch.project_id,
+            "origin": batch.origin,
+            "destination": batch.destination,
+            "runs": batch.runs,
+            "workflow_name": batch.workflow.name if batch.workflow is not None else None,
+            "sample_field_values": prepared_values[0][4] if prepared_values else None,
+            "variations": _variations_json(batch),
+        }
 
         def admit(q: Queries) -> SettledReceipt | EnqueueBatchResult:
             q.locks.acquire(*_ADMISSION, also_shared=_PROTECTING_MEDIA)
@@ -258,7 +401,7 @@ class SessionQueue(SessionQueueBase):
             accepted_batch = batch
             if enqueued_count > 0:
                 accepted_batch_id = batch.batch_id
-                while q.session_queue.batch_taken(queue_id, user_id, accepted_batch_id):
+                while q.session_queue.batch_taken(queue_id, accepted_batch_id):
                     accepted_batch_id = uuid_string()
                 if accepted_batch_id != batch.batch_id:
                     accepted_batch = batch.model_copy(update={"batch_id": accepted_batch_id})
@@ -275,6 +418,8 @@ class SessionQueue(SessionQueueBase):
                 if usage.unacknowledged_bytes >= MAX_UNACKNOWLEDGED_ENQUEUE_RECEIPT_BYTES_PER_OWNER:
                     raise EnqueueReceiptLimitError("Unacknowledged enqueue receipts exceed the storage limit")
             q.session_queue.insert_items(values_to_insert)
+            if enqueued_count > 0:
+                q.session_queue_batches.insert({**batch_record, "batch_id": accepted_batch.batch_id})
             item_ids = q.session_queue.batch_item_ids(queue_id, user_id, accepted_batch.batch_id)
             if usage is not None:
                 receipt_byte_size = len(
@@ -329,7 +474,7 @@ class SessionQueue(SessionQueueBase):
 
     def dequeue(self, device: Optional[str] = None) -> Optional[SessionQueueItem]:
         config = self.__invoker.services.configuration
-        use_round_robin = config.multiuser and config.session_queue_mode == "round_robin"
+        use_round_robin = dequeue_mode(config.multiuser, config.session_queue_mode) == "round_robin"
 
         # Snapshot the claiming device's warm models first: the lookup touches the ModelCache lock, which other
         # threads may hold across long operations (VRAM transfers, cache clears). A slightly stale snapshot is fine
@@ -547,6 +692,8 @@ class SessionQueue(SessionQueueBase):
         if changed is None:
             # Already finished: return it unchanged (get_queue_item raises if it was deleted meanwhile).
             return self.get_queue_item(item_id), False
+        if status in _FINISHED:
+            self._record_results(item_id)
 
         if queue_item is None:
             queue_item = self.get_queue_item(item_id)
@@ -557,6 +704,16 @@ class SessionQueue(SessionQueueBase):
                 setattr(queue_item, field_name, value)
         self._emit_status_changed(queue_item)
         return queue_item, True
+
+    def _record_results(self, item_id: int) -> None:
+        """Records the results a finished item delivers, from its session as stored: the processor stores it first.
+        Best effort, so that the status event still goes out; the session is parsed outside any transaction."""
+        try:
+            produced = produced_refs(session_state(self._queries.session_queue.stored_session(item_id)))
+            refs = deliverable_refs(produced, self._queries.session_queue_batches.media_records(set(produced)))
+            self._queries.session_queue.set_results(item_id, result_refs_json(refs), len(refs))
+        except Exception:
+            self.__invoker.services.logger.exception(f"Could not record the results of queue item {item_id}")
 
     def _emit_status_changed(self, queue_item: SessionQueueItem) -> None:
         batch_status = self.get_batch_status(queue_id=queue_item.queue_id, batch_id=queue_item.batch_id)
@@ -641,8 +798,10 @@ class SessionQueue(SessionQueueBase):
     def delete_queue_items_by_id(self, item_ids: list[int]) -> None:
         self._queries.session_queue.delete_items(item_ids)
 
-    def prune(self, queue_id: str, user_id: Optional[str] = None) -> PruneResult:
-        return PruneResult(deleted=self._queries.session_queue.prune(queue_id, user_id=user_id))
+    def prune(self, queue_id: str, user_id: Optional[str] = None, origin_prefix: Optional[str] = None) -> PruneResult:
+        return PruneResult(
+            deleted=self._queries.session_queue.prune(queue_id, user_id=user_id, origin_prefix=origin_prefix)
+        )
 
     def cancel_queue_item(self, item_id: int, queue_item: Optional[SessionQueueItem] = None) -> SessionQueueItem:
         chain_item_ids = self._get_workflow_call_chain_item_ids(item_id)
@@ -691,11 +850,15 @@ class SessionQueue(SessionQueueBase):
         )
 
     def cancel_by_batch_ids(
-        self, queue_id: str, batch_ids: list[str], user_id: Optional[str] = None
+        self, queue_id: str, batch_ids: list[str], user_id: Optional[str] = None, include_in_progress: bool = True
     ) -> CancelByBatchIDsResult:
-        scope = Scope(queue_id, user_id=user_id, batch_ids=batch_ids)
+        # Queued only: a running child's waiting parent and pending siblings belong to the running chain.
+        scope = Scope(queue_id, user_id=user_id, batch_ids=batch_ids, except_current=not include_in_progress)
         canceled_item_ids_by_user = self._queries.session_queue.cancel_waiting_work(scope)
         count = sum(len(item_ids) for item_ids in canceled_item_ids_by_user.values())
+        if not include_in_progress:
+            self._emit_queue_items_canceled(queue_id, canceled_item_ids_by_user)
+            return CancelByBatchIDsResult(canceled=count)
         # Cancel every in-progress item of the same scope (multi-GPU: possibly several at once). Each
         # cancel emits its own per-item queue_item_status_changed, so the bulk event below need not
         # include them.
@@ -1100,6 +1263,139 @@ class SessionQueue(SessionQueueBase):
         }
         return [summaries_by_id[item_id] for item_id in item_ids if item_id in summaries_by_id]
 
+    def list_batches(
+        self,
+        queue_id: str,
+        section: BatchSection,
+        *,
+        caller_id: str,
+        owner_id: Optional[str],
+        origin_prefix: Optional[str] = None,
+        status: Optional[Literal["failed", "canceled"]] = None,
+        cursor: Optional[str] = None,
+        limit: int = 30,
+    ) -> BatchList:
+        kind = f"{section}:{'all' if owner_id is None else 'me'}"
+        page = self._queries.session_queue_batches.section_page(
+            queue_id,
+            section,
+            owner_id=owner_id,
+            caller_id=caller_id,
+            origin_prefix=origin_prefix,
+            status=status,
+            after=_decode_cursor(kind, cursor),
+            limit=limit,
+        )
+        live = self._live_refs(ref for stored in page.previews.values() for s in stored for ref in _refs_of(s))
+        return BatchList(
+            items=[_batch_summary(queue_id, row, page, live) for row in page.batches],
+            next_cursor=_encode_cursor(kind, page.last_keys) if page.more else None,
+            totals=BatchListTotals(all=page.totals[0], failed=page.totals[1], canceled=page.totals[2]),
+        )
+
+    def list_batch_items(
+        self,
+        queue_id: str,
+        batch_id: str,
+        group: BatchItemGroup,
+        *,
+        owner_id: Optional[str],
+        cursor: Optional[str] = None,
+        limit: int = 50,
+    ) -> Optional[BatchItemList]:
+        if not self._queries.session_queue_batches.batch_exists(queue_id, batch_id, owner_id):
+            return None
+        page = self._queries.session_queue_batches.items_page(
+            queue_id, batch_id, group, owner_id=owner_id, after=_decode_cursor(group, cursor), limit=limit
+        )
+        stored = {int(row["item_id"]): parse_result_refs(row["result_refs"]) for row, _ in page.rows}
+        live = self._live_refs(ref for refs in stored.values() for ref in refs or [])
+        items = []
+        for row, _ in page.rows:
+            refs = stored[int(row["item_id"])]
+            row["result_refs"] = [ref for ref in refs if ref in live] if refs is not None else None
+            items.append(SessionQueueItemSummary.queue_item_summary_from_dict(row))
+        return BatchItemList(
+            items=items,
+            next_cursor=_encode_cursor(group, page.rows[-1][1]) if page.more else None,
+            total=page.total,
+        )
+
+    def set_batch_band(
+        self, queue_id: str, batch_id: str, band: BatchBand, *, owner_id: Optional[str]
+    ) -> Optional[BatchBandResult]:
+        def move(q: Queries) -> Optional[list[tuple[str, int, int]]]:
+            # Serialised with each other and with prepending enqueues, which read the top priority the same way.
+            q.locks.acquire(*_ADMISSION)
+            batches = q.session_queue_batches
+            if not batches.batch_exists(queue_id, batch_id, owner_id):
+                return None
+            moves = []
+            for owner in [owner_id] if owner_id is not None else batches.pending_owners(queue_id, batch_id):
+                if band == "first":
+                    priority = max(0, batches.top_pending_priority_of(queue_id, owner, batch_id)) + 1
+                else:
+                    priority = _BAND_PRIORITY[band]
+                moves.append((owner, priority, batches.set_pending_priority(queue_id, batch_id, owner, priority)))
+            return moves
+
+        moves = self._queries.run(move)
+        if moves is None:
+            return None
+        for owner, priority, updated in moves:
+            if updated > 0:
+                self.__invoker.services.events.emit_batch_order_changed(queue_id, batch_id, owner, priority)
+        return BatchBandResult(
+            batch_id=batch_id,
+            band=band,
+            priority=max((priority for _, priority, _ in moves), default=_BAND_PRIORITY.get(band, 1)),
+            updated=sum(updated for _, _, updated in moves),
+        )
+
+    def retry_by_selector(
+        self,
+        queue_id: str,
+        *,
+        owner_id: Optional[str],
+        batch_id: Optional[str] = None,
+        origin_prefix: Optional[str] = None,
+        statuses: Sequence[RetryableStatus] = ("failed",),
+        except_origin_prefixes: Sequence[str] = (),
+    ) -> Optional[RetryItemsResult]:
+        batches = self._queries.session_queue_batches
+        if batch_id is not None and not batches.batch_exists(queue_id, batch_id, owner_id):
+            return None
+        room = self.__invoker.services.configuration.max_queue_size - self._queries.session_queue.pending_count(
+            queue_id
+        )
+        item_ids = (
+            batches.retryable_ids(
+                queue_id,
+                statuses=statuses,
+                owner_id=owner_id,
+                batch_id=batch_id,
+                origin_prefix=origin_prefix,
+                # The processor enqueues calibration runs; only a retry of their own batch may select their items.
+                except_origin_prefixes=[
+                    *except_origin_prefixes,
+                    *([CALIBRATION_ORIGIN_PREFIX] if batch_id is None else []),
+                ],
+                limit=room,
+            )
+            if room > 0
+            else []
+        )
+        return (
+            self.retry_items_by_id(queue_id, item_ids)
+            if item_ids
+            else RetryItemsResult(queue_id=queue_id, retried_item_ids=[])
+        )
+
+    def _live_refs(self, refs: Iterable[ResultRef]) -> set[ResultRef]:
+        """The refs whose image or video still exists."""
+        wanted = set(refs)
+        return set(self._queries.session_queue_batches.media_records(wanted)) if wanted else set()
+
     def get_queue_status(
         self,
         queue_id: str,
@@ -1195,9 +1491,13 @@ class SessionQueue(SessionQueueBase):
         """Retries the given queue items"""
         max_queue_size = self.__invoker.services.configuration.max_queue_size
 
+        # The records of the clones' batches, restored with them should their last item be deleted meanwhile.
+        batch_records: dict[str, dict[str, Any]] = {}
+
         def survey(q: Queries) -> list[tuple[int, str, ValueToInsertTuple]]:
             """The failed or canceled roots to clone, each once, with its owner and the clone's values. Reading and
             validating the graphs is the costly part, done without holding the queue's admission."""
+            batch_records.clear()
             clones: list[tuple[int, str, ValueToInsertTuple]] = []
             seen_root_item_ids: set[int] = set()
             hydrated_queue_items: dict[int, SessionQueueItem] = {}
@@ -1252,6 +1552,10 @@ class SessionQueue(SessionQueueBase):
                     if root_queue_item.retried_from_item_id is not None
                     else root_queue_item.item_id
                 )
+                if root_queue_item.batch_id not in batch_records:
+                    record = q.session_queue_batches.record(queue_id, root_queue_item.batch_id)
+                    if record is not None:
+                        batch_records[root_queue_item.batch_id] = record
                 clones.append(
                     (
                         root_item_id,
@@ -1262,7 +1566,7 @@ class SessionQueue(SessionQueueBase):
                             cloned_session.id,
                             root_queue_item.batch_id,
                             field_values_json,
-                            root_queue_item.priority,
+                            0,
                             workflow_json,
                             root_queue_item.origin,
                             root_queue_item.destination,
@@ -1294,6 +1598,9 @@ class SessionQueue(SessionQueueBase):
                     for root_item_id, user_id, values in clones[:max_new_queue_items]
                 ]
             )
+            for batch_id in {values[3] for _, _, values in clones[: max(max_new_queue_items, 0)]}:
+                if batch_id in batch_records:
+                    q.session_queue_batches.restore(batch_records[batch_id])
             admit_ended = True
             return inserted
 

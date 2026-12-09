@@ -58,6 +58,8 @@ MB = 2**20
 RAM_CACHE_SYSTEM_FRACTION = 0.5
 RAM_CACHE_BASELINE_BYTES = 2 * GB
 MIN_RAM_CACHE_BYTES = 4 * GB
+# A make_room request no cache can satisfy, so it drops every evictable entry.
+EMPTY_CACHE_BYTES = 1000 * GB
 
 _DEFERRED_RECONCILE = object()
 _DEFERRED_STOP = object()
@@ -449,6 +451,8 @@ class CacheEntrySnapshot:
     cache_key: str
     total_bytes: int
     current_vram_bytes: int
+    in_use: bool
+    idle_since: Optional[float]
 
 
 @dataclass(frozen=True)
@@ -456,6 +460,23 @@ class CacheClearResult:
     models_cleared: int
     bytes_freed: int
     vram_release_refused: bool  # the device refused to return its cached blocks after the drop
+
+
+@dataclass(frozen=True)
+class CacheState:
+    """One consistent read of a cache's entries and the RAM figures it budgets against."""
+
+    entries: list[CacheEntrySnapshot]
+    ram_in_use_bytes: int
+    ram_limit_bytes: int
+    ram_budget: Optional[RamBudget]  # shared by every per-device cache when set, so its figures are global
+    stale: bool
+
+
+@dataclass(frozen=True)
+class CacheUnloadResult:
+    cleared: CacheClearResult
+    skipped_in_use: list[str]
 
 
 class CacheMissCallback(Protocol):
@@ -669,6 +690,8 @@ class ModelCache:
         self._deferred_work_queue: queue.SimpleQueue[object] = queue.SimpleQueue()
         self._deferred_work_thread: Optional[threading.Thread] = None
         self._deferred_work_finalizer: Optional[weakref.finalize] = None
+        # What the last `state()` read; answered while the lock is busy.
+        self._last_entries: list[CacheEntrySnapshot] = []
         self._shutdown_deferred_work_queue: queue.SimpleQueue[object] = queue.SimpleQueue()
         self._shutdown_deferred_work_thread: Optional[threading.Thread] = None
         self._shutdown_deferred_work_finalizer: Optional[weakref.finalize] = None
@@ -821,7 +844,7 @@ class ModelCache:
             # Clear the cache by requesting a very large amount of space.
             # This is the same logic used by the "Clear Model Cache" button.
             # Using 1000 GB ensures all unlocked models are removed.
-            self._make_room_internal(1000 * GB)
+            self._make_room_internal(EMPTY_CACHE_BYTES)
         elif len(self._cached_models) > 0:
             # All models are locked, don't log at info level
             self._logger.debug(
@@ -1297,16 +1320,19 @@ class ModelCache:
             base_keys = (key.split(":", 1)[0] for key in self._cached_models)
             return {k for k in base_keys if len(k) >= 16 and "/" not in k and "\\" not in k}
         finally:
-            self._lock.release()
-            # This manual release must honor a pending budget reconcile just like the
-            # synchronized-decorator hook: a peer whose request found the lock held by this
-            # method relies on the release to process the flag (see request_budget_reconcile).
-            # But reconciliation evicts models and runs gc.collect(), which can pause for
-            # seconds - running it inline would break this method's no-stall contract. Hand the
-            # work to the cache's background worker instead: it may wait on the cache lock and do
-            # the slow work; this caller returns immediately.
-            if self._ram_budget is not None and self._budget_reconcile_pending.is_set() and not self._lock._is_owned():
-                self._dispatch_deferred(_DEFERRED_RECONCILE)
+            self._release_without_stalling()
+
+    def _release_without_stalling(self) -> None:
+        """Release `_lock` taken by a non-blocking read, handing a pending budget reconcile to the deferred worker.
+
+        The manual release must honor a pending reconcile just like the synchronized-decorator hook: a peer whose
+        request found the lock held relies on the release to process the flag (see request_budget_reconcile). But
+        reconciliation evicts models and runs gc.collect(), which can pause for seconds - running it inline would
+        stall the non-blocking caller. The background worker may wait on the cache lock and do the slow work.
+        """
+        self._lock.release()
+        if self._ram_budget is not None and self._budget_reconcile_pending.is_set() and not self._lock._is_owned():
+            self._dispatch_deferred(_DEFERRED_RECONCILE)
 
     def release_first_use_grace(
         self, cache_entry: CacheRecord, held_first_use: bool = False, hold_epoch: int = 0
@@ -1782,15 +1808,73 @@ class ModelCache:
     def _get_cache_snapshot(self) -> dict[str, CacheEntrySnapshot]:
         overview: dict[str, CacheEntrySnapshot] = {}
         for cache_key, cache_entry in self._cached_models.items():
-            total_bytes = cache_entry.cached_model.total_bytes()
-            current_vram_bytes = cache_entry.cached_model.cur_vram_bytes()
+            cached_model = cache_entry.cached_model
+            in_use = cache_entry.in_use
             overview[cache_key] = CacheEntrySnapshot(
                 cache_key=cache_key,
-                total_bytes=total_bytes,
-                current_vram_bytes=current_vram_bytes,
+                total_bytes=cached_model.total_bytes(),
+                # A CPU compute device's weights sit in RAM, which cur_vram_bytes() would count as its "VRAM".
+                current_vram_bytes=0 if cached_model.compute_device.type == "cpu" else cached_model.cur_vram_bytes(),
+                in_use=in_use,
+                idle_since=None if in_use else cache_entry.idle_since,
             )
 
         return overview
+
+    def state(self) -> CacheState:
+        """Read the entries without waiting: when another operation holds the cache lock (a VRAM move, a clear),
+        return the entries of the last read, marked stale. Never evicts or reconciles on the calling thread.
+
+        RAM figures come from the shared budget when one is attached (its own locks, always current); otherwise they
+        are the sum of the entries read.
+        """
+        stale = not self._lock.acquire(blocking=False)
+        if not stale:
+            try:
+                self._last_entries = list(self._get_cache_snapshot().values())
+            finally:
+                self._release_without_stalling()
+        entries = self._last_entries
+        budget = self._ram_budget
+        return CacheState(
+            entries=entries,
+            ram_in_use_bytes=budget.total_in_use() if budget is not None else sum(e.total_bytes for e in entries),
+            ram_limit_bytes=budget.max_bytes if budget is not None else self._ram_cache_size_bytes,
+            ram_budget=budget,
+            stale=stale,
+        )
+
+    def vram_limit_bytes(self) -> Optional[int]:
+        """The VRAM the cache may fill on its execution device: `max_vram_cache_size_gb` when set, else the device's
+        total memory. None for a device without dedicated VRAM (CPU, MPS, integrated GPUs)."""
+        if self._max_vram_cache_size_gb is not None:
+            return int(self._max_vram_cache_size_gb * GB)
+        if not device_has_dedicated_vram(self._execution_device):
+            return None
+        try:
+            if self._execution_device.type == "cuda":
+                return int(torch.cuda.get_device_properties(self._execution_device).total_memory)
+            if self._execution_device.type == "xpu":
+                return int(torch.xpu.get_device_properties(self._execution_device).total_memory) or None
+        except Exception:
+            return None
+        return None
+
+    @synchronized
+    def unload_idle(self, cache_keys: Optional[Collection[str]] = None) -> CacheUnloadResult:
+        """Drop idle entries through make_room's eviction, VRAM release included: every one when `cache_keys` is None
+        (exactly what emptying the cache does, peer requests included), else those named. In-use entries
+        (`CacheRecord.in_use`) stay and are reported; unknown keys are ignored. Waits for the cache lock."""
+        if cache_keys is None:
+            cleared = self._make_room_internal(EMPTY_CACHE_BYTES)
+        else:
+            cleared = self._make_room_internal(0, only_keys=set(cache_keys))
+        skipped = [
+            key
+            for key, entry in self._cached_models.items()
+            if (cache_keys is None or key in cache_keys) and entry.in_use
+        ]
+        return CacheUnloadResult(cleared=cleared, skipped_in_use=skipped)
 
     def _sync_current_stats(self) -> None:
         if self.stats:
@@ -1949,6 +2033,7 @@ class ModelCache:
             cache_entry.cached_model.end_streaming_lock()
         if cache_entry.is_locked:
             return
+        cache_entry.idle_since = time.time()
         if isinstance(cache_entry.cached_model, CachedModelWithPartialLoad):
             cache_entry.cached_model.mark_streamed_weights_idle()
         if not cache_entry.is_stale and self._cached_models.get(cache_entry.key) is cache_entry:
@@ -3174,8 +3259,11 @@ class ModelCache:
         """
         return self._make_room_internal(bytes_needed)
 
-    def _make_room_internal(self, bytes_needed: int) -> CacheClearResult:
-        """Internal implementation of make_room(). Assumes the lock is already held."""
+    def _make_room_internal(self, bytes_needed: int, only_keys: Optional[Collection[str]] = None) -> CacheClearResult:
+        """Internal implementation of make_room(). Assumes the lock is already held.
+
+        With `only_keys`, every evictable entry among those keys is dropped whatever room is needed, and no peer cache
+        is asked to evict (see `unload_idle`)."""
         self._logger.debug(f"Making room for {bytes_needed / MB:.2f}MB of RAM.")
         self._log_cache_state(title="Before dropping models:")
 
@@ -3191,11 +3279,12 @@ class ModelCache:
             # hold frees no RAM (its shared weights stay live until the last reference is released),
             # so a fixed "bytes freed" tally would be wrong. Without a budget, the local tally is
             # exact, so the original cheaper check is kept.
-            if self._ram_budget is not None:
-                if bytes_needed <= self._get_ram_available():
+            if only_keys is None:
+                if self._ram_budget is not None:
+                    if bytes_needed <= self._get_ram_available():
+                        break
+                elif ram_bytes_freed >= ram_bytes_to_free:
                     break
-            elif ram_bytes_freed >= ram_bytes_to_free:
-                break
 
             model_key = self._cache_stack[pos]
             cache_entry = self._cached_models[model_key]
@@ -3207,7 +3296,7 @@ class ModelCache:
             # grace deliberately does NOT shield from this path (matching its long-standing
             # semantics): its releaser is the loader's own forward progress, not a finalizer, so
             # an orphaned grace must stay reachable by the synchronous eviction paths.
-            if not cache_entry.is_locked and cache_entry.first_use_holds == 0 and not cache_entry.admission_in_flight:
+            if (only_keys is None or model_key in only_keys) and not cache_entry.in_use:
                 ram_bytes_freed += cache_entry.cached_model.total_bytes()
                 self._logger.debug(
                     f"Dropping {model_key} from RAM cache to free {(cache_entry.cached_model.total_bytes() / MB):.2f}MB."
@@ -3218,7 +3307,7 @@ class ModelCache:
             else:
                 pos += 1
 
-        if self._ram_budget is not None and bytes_needed > self._get_ram_available():
+        if only_keys is None and self._ram_budget is not None and bytes_needed > self._get_ram_available():
             # This cache's own evictable entries are exhausted, but the global budget is still
             # short: the remaining usage is held by other device caches - e.g. a shared model whose
             # weights stay live because another (possibly idle) cache retains them. Without
@@ -3523,7 +3612,7 @@ class ModelCache:
             # hold/claim release - unlock() after use, or the abandonment path - perform the
             # eviction. (An orphaned put()-grace, by contrast, stays evictable here, as it always
             # has been on the synchronous paths.)
-            if entry.is_locked or entry.first_use_holds > 0 or entry.admission_in_flight:
+            if entry.in_use:
                 entry.is_stale = True
                 continue
             bytes_freed += entry.cached_model.total_bytes()

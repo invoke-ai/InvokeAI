@@ -37,9 +37,16 @@ USER_STATUS_SEEK = "idx_session_queue_round_robin_pending (status=? AND user_id=
 ANY_STATUS_SEEK = re.compile(r"SEARCH session_queue USING (?:COVERING )?INDEX \w+ \(status=\?")
 # The primary key, or the unique index on it, which SQLite may pick for a DELETE.
 ID_SEEK = "rowid=?"
+# A delete reads the batches of the rows it deletes by their ids, and then drops the records of emptied batches.
+BATCHES_OF_IDS = "SELECT DISTINCT session_queue.queue_id, session_queue.batch_id FROM"
+EMPTIED_BATCHES = "DELETE FROM session_queue_batches"
 # A user filter SQLite may look up through an index (`+column` keeps one off every index).
 INDEXED_USER_FILTER = re.compile(r"(?<!\+)session_queue\.user_id = \?")
 ORIGIN_PREFIX = "webv2:p:1:q:"
+ROLLUP = "idx_session_queue_batch_rollup"
+# The rollup index read for every root item of the queue, which only `history` may do.
+ROLLUP_BY_ROOT_ONLY = f"{ROLLUP} (parent_item_id=?)"
+RETRIED_FROM_SEEK = "SEARCH later USING INDEX idx_session_queue_retried_from (retried_from_item_id=?)"
 
 
 @dataclass(frozen=True)
@@ -274,9 +281,9 @@ def test_point_reads_do_not_scan_the_queue_through_the_listing_index(
 def test_batch_lookups_stay_on_the_batch_index(session_queue: SessionQueue, database: Database) -> None:
     """A batch is a handful of rows; a user_id index would read the user's whole history."""
     enqueue = _statements(database, lambda: _enqueue(session_queue))
-    # The batch-id uniqueness probe and the readback of the inserted item ids.
+    # The readback of the inserted item ids. (The batch-id uniqueness probe reads the batch records.)
     batch_reads = [statement for statement in enqueue if "batch_id" in statement.sql]
-    assert len(batch_reads) == 2, enqueue
+    assert len(batch_reads) == 1, enqueue
     assert all(BATCH_SEEK in statement.plan for statement in batch_reads), enqueue
 
     owner_status = _statements(database, lambda: session_queue.get_batch_status("default", "batch", user_id="alice"))
@@ -285,9 +292,10 @@ def test_batch_lookups_stay_on_the_batch_index(session_queue: SessionQueue, data
 
 
 def _assert_writes_go_by_id(statements: list[Statement]) -> None:
-    writes = [statement for statement in statements if statement.is_write]
+    writes = [statement for statement in statements if statement.is_write or statement.sql.startswith(BATCHES_OF_IDS)]
     assert writes, statements
-    assert all(ID_SEEK in statement.plan for statement in writes), writes
+    for statement in writes:
+        assert (BATCH_SEEK if statement.sql.startswith(EMPTIED_BATCHES) else ID_SEEK) in statement.plan, statement
 
 
 def test_bulk_cancel_and_clear_find_their_rows_through_the_status_indexes(
@@ -298,7 +306,7 @@ def test_bulk_cancel_and_clear_find_their_rows_through_the_status_indexes(
     def assert_rows_found_by_status(statements: list[Statement]) -> None:
         for statement in statements:
             assert LISTING_INDEX not in statement.plan, statements
-            if statement.is_write:
+            if statement.is_write or statement.sql.startswith(BATCHES_OF_IDS):
                 continue
             assert ANY_STATUS_SEEK.search(statement.plan), statement
             # A user's filter must not move the read onto a user index that reads the user's whole history.
@@ -342,3 +350,44 @@ def test_bulk_cancel_and_clear_find_their_rows_through_the_status_indexes(
     assert all(BATCH_SEEK in statement.plan for statement in live_rows), batch
     assert all(STATUS_SEEK in statement.plan for statement in in_progress), batch
     _assert_writes_go_by_id(batch)
+
+
+@pytest.mark.parametrize("analyzed", [False, True])
+def test_batch_reads_find_their_rows_by_status_batch_or_the_rollup_index(
+    session_queue: SessionQueue, database: Database, analyzed: bool
+) -> None:
+    """`now` and `next` group only the batches with an open item; `history` alone groups the root items, from the
+    rollup index. A retry family's newer members are found by the retried-from index, with statistics or without."""
+    _enqueue(session_queue)
+    finished = Batch(graph=Graph(), batch_id="finished")
+    finished.graph.add_node(PromptTestInvocation(id="prompt", prompt="test"))
+    (done,) = session_queue._enqueue_batch("default", finished, False, "alice").item_ids
+    session_queue.fail_queue_item(done, "Error", "boom", "")
+    session_queue.retry_items_by_id("default", [done])
+    if analyzed:
+        with database.begin(write=True) as conn:
+            conn.exec_driver_sql("ANALYZE")
+
+    def reads(section: str, owner: str | None) -> list[Statement]:
+        return _statements(
+            database, lambda: session_queue.list_batches("default", section, caller_id="alice", owner_id=owner)
+        )
+
+    for owner in ("alice", None):
+        statements = [*reads("now", owner), *reads("next", owner), *reads("history", owner)]
+        assert all(RETRIED_FROM_SEEK in statement.plan for statement in statements if " later" in statement.sql)
+        # With statistics of a few rows SQLite rightly prefers reading them all.
+        if analyzed:
+            continue
+        for section in ("now", "next"):
+            selection, *page = reads(section, owner)
+            assert ANY_STATUS_SEEK.search(selection.plan), selection
+            for statement in (selection, *page):
+                assert "SCAN session_queue" not in statement.plan and ROLLUP_BY_ROOT_ONLY not in statement.plan
+        history = reads("history", owner)
+        assert f"COVERING INDEX {ROLLUP} (parent_item_id=?" in history[0].plan, history
+        assert all(LISTING_INDEX not in statement.plan for statement in statements), statements
+
+    if not analyzed:
+        items = _statements(database, lambda: session_queue.list_batch_items("default", "batch", "open", owner_id=None))
+        assert all(BATCH_SEEK in statement.plan for statement in items), items

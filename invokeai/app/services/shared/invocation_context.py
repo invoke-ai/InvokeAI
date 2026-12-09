@@ -1065,7 +1065,13 @@ class UtilInterface(InvocationContextInterface):
             percentage=percentage,
         )
 
-    def _signal_preview(self, message: str, percentage: float | None, render: PreviewRender) -> None:
+    def _signal_preview(
+        self,
+        message: str,
+        percentage: float | None,
+        render: PreviewRender,
+        steps: tuple[int, int] | None = None,
+    ) -> None:
         """Signal an image-bearing progress frame, rendering the image only if the frame is emitted."""
 
         # Every denoise loop reports here once per step, so this is where a busy worker reaches a
@@ -1097,6 +1103,8 @@ class UtilInterface(InvocationContextInterface):
             percentage=percentage,
             image=progress_image,
             revision=revision,
+            step=steps[0] if steps else None,
+            total_steps=steps[1] if steps else None,
         )
         previews.record(event)
 

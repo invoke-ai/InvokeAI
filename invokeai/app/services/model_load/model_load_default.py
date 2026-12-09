@@ -3,8 +3,9 @@
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Iterable, Iterator, Optional, Type
+from typing import Callable, Collection, Iterable, Iterator, Optional, Type
 
 from picklescan.scanner import scan_file_path
 from safetensors.torch import load_file as safetensors_load_file
@@ -13,9 +14,17 @@ from torch import load as torch_load
 from invokeai.app.services.config import InvokeAIAppConfig
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.model_load.model_load_base import ModelLoadServiceBase
-from invokeai.app.services.model_load.model_load_common import distinct_caches, load_settings_changed
+from invokeai.app.services.model_load.model_load_common import (
+    ModelCacheDevice,
+    ModelCacheEntry,
+    ModelCacheState,
+    ModelCacheTotals,
+    UnloadModelsResult,
+    distinct_caches,
+    load_settings_changed,
+)
 from invokeai.app.services.model_records import UnknownModelException
-from invokeai.backend.model_manager.cache_key import get_model_part_cache_key
+from invokeai.backend.model_manager.cache_key import get_model_part_cache_key, model_key_from_cache_key
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.configs.roles import ModelRoleError, view_as
 from invokeai.backend.model_manager.load import (
@@ -26,11 +35,18 @@ from invokeai.backend.model_manager.load import (
     ModelLoaderRegistryBase,
     StaleModelConfigError,
 )
-from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, ModelCache
+from invokeai.backend.model_manager.load.model_cache.model_cache import (
+    MODEL_LOAD_LOCK,
+    CacheEntrySnapshot,
+    CacheState,
+    ModelCache,
+)
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
 from invokeai.backend.model_manager.taxonomy import AnyModel, SubModelType
 from invokeai.backend.util.devices import TorchDevice
 from invokeai.backend.util.logging import InvokeAILogger
+
+_SUBMODEL_NAMES = frozenset(submodel.value for submodel in SubModelType)
 
 
 @dataclass
@@ -162,6 +178,115 @@ class ModelLoadService(ModelLoadServiceBase):
     def ram_caches(self) -> dict[str, ModelCache]:
         """Return all per-device RAM caches, keyed by normalized device string."""
         return dict(self._ram_caches)
+
+    def _cache_states(self) -> list[tuple[str, ModelCache, CacheState]]:
+        caches = distinct_caches(self._ram_caches.values())
+        return [(str(TorchDevice.normalize(cache.execution_device)), cache, cache.state()) for cache in caches]
+
+    @staticmethod
+    def _totals(states: list[tuple[str, ModelCache, CacheState]]) -> ModelCacheTotals:
+        ram_used = ram_limit = 0
+        budgets: set[int] = set()
+        for _device, _cache, state in states:
+            if state.ram_budget is not None:
+                if id(state.ram_budget) in budgets:
+                    continue
+                budgets.add(id(state.ram_budget))
+            ram_used += state.ram_in_use_bytes
+            ram_limit += state.ram_limit_bytes
+        return ModelCacheTotals(
+            ram_used_bytes=ram_used,
+            ram_limit_bytes=ram_limit,
+            model_count=sum(len(state.entries) for _device, _cache, state in states),
+            stale=any(state.stale for _device, _cache, state in states),
+        )
+
+    def get_cache_totals(self) -> ModelCacheTotals:
+        return self._totals(self._cache_states())
+
+    def get_cache_state(self) -> ModelCacheState:
+        states = self._cache_states()
+        names: dict[str, Optional[str]] = {}
+        models: list[ModelCacheEntry] = []
+        devices: list[ModelCacheDevice] = []
+        for device, cache, state in states:
+            entries = [self._describe_entry(entry, device, names) for entry in state.entries]
+            models.extend(entries)
+            if cache.execution_device.type == "cpu":
+                continue
+            on_device = [entry for entry in entries if entry.vram_bytes > 0]
+            held = max(on_device, key=lambda e: (e.state == "in_use", e.vram_bytes), default=None)
+            devices.append(
+                ModelCacheDevice(
+                    device=device,
+                    name=TorchDevice.get_device_name(cache.execution_device),
+                    vram_used_bytes=sum(entry.vram_bytes for entry in entries),
+                    vram_limit_bytes=cache.vram_limit_bytes(),
+                    held_cache_key=held.cache_key if held else None,
+                    held_name=held.name if held else None,
+                )
+            )
+        idle = [entry for entry in models if entry.state == "idle"]
+        return ModelCacheState(
+            **self._totals(states).model_dump(),
+            devices=devices,
+            models=models,
+            idle_count=len(idle),
+            idle_bytes=sum(entry.size_bytes for entry in idle),
+        )
+
+    def _describe_entry(
+        self, entry: CacheEntrySnapshot, cache_device: str, names: dict[str, Optional[str]]
+    ) -> ModelCacheEntry:
+        cache_key = entry.cache_key
+        owner, is_part, part = cache_key.partition(":part:")
+        if is_part:
+            model_key, submodel = owner, part.split(":", 1)[0]
+        else:
+            model_key = model_key_from_cache_key(cache_key)
+            suffix = cache_key[len(model_key) + 1 :].split(":", 1)[0]
+            submodel = suffix if suffix in _SUBMODEL_NAMES else None
+        if model_key not in names:
+            names[model_key] = self._model_name(model_key)
+        name = names[model_key]
+        return ModelCacheEntry(
+            cache_key=cache_key,
+            model_key=model_key if name is not None else None,
+            # An entry loaded by path alone is keyed by its path.
+            name=name if name is not None else Path(cache_key).name or cache_key,
+            submodel=submodel if name is not None else None,
+            size_bytes=entry.total_bytes,
+            vram_bytes=entry.current_vram_bytes,
+            device=cache_device if entry.current_vram_bytes > 0 else None,
+            cache_device=cache_device,
+            state="in_use" if entry.in_use else "idle",
+            idle_since=None if entry.idle_since is None else datetime.fromtimestamp(entry.idle_since, tz=timezone.utc),
+        )
+
+    def _model_name(self, model_key: str) -> Optional[str]:
+        if not hasattr(self, "_invoker"):
+            return None
+        try:
+            return self._invoker.services.model_manager.store.get_model(model_key).name
+        except UnknownModelException:
+            return None
+
+    def unload_idle_models(self, cache_keys: Optional[Collection[str]] = None) -> UnloadModelsResult:
+        models_unloaded = bytes_freed = 0
+        vram_release_refused = False
+        skipped: dict[str, None] = {}
+        for cache in distinct_caches(self._ram_caches.values()):
+            result = cache.unload_idle(cache_keys)
+            models_unloaded += result.cleared.models_cleared
+            bytes_freed += result.cleared.bytes_freed
+            vram_release_refused = vram_release_refused or result.cleared.vram_release_refused
+            skipped.update(dict.fromkeys(result.skipped_in_use))
+        return UnloadModelsResult(
+            models_unloaded=models_unloaded,
+            bytes_freed=bytes_freed,
+            skipped_in_use=list(skipped),
+            vram_release_refused=vram_release_refused,
+        )
 
     def load_model(
         self,

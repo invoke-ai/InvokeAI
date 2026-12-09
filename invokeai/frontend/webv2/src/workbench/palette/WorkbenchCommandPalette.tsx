@@ -1,4 +1,4 @@
-import { requestQueueItemReveal } from '@features/queue/reveal';
+import { requestQueueBatchReveal } from '@features/queue/reveal';
 import { useExitPresence } from '@platform/react/useExitRetainedValue';
 import { Dialog } from '@platform/ui/Dialog';
 import { firstPartyHotkeyCatalog } from '@workbench/hotkeys/catalog';
@@ -46,7 +46,7 @@ const MountedWorkbenchCommandPalette = ({
         modifierKeyLabel={MOD_KEY_LABEL}
         openWidgetPlacement={openWidgetPlacement}
         preferences={preferences}
-        requestQueueItemReveal={requestQueueItemReveal}
+        requestQueueBatchReveal={requestQueueBatchReveal}
         settingsEntryDeps={SETTINGS_ENTRY_DEPS}
         onClose={closeCommandPalette}
         onExitComplete={onExitComplete}

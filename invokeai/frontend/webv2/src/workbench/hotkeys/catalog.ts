@@ -87,6 +87,9 @@ const PROMPT_ATTENTION_TARGET_SELECTOR = 'textarea[data-prompt-attention-target=
 /** The Queue marks a row this way while it offers recall, so its A key works there as in the Gallery. */
 const QUEUE_RECALL_ITEM_TARGET_SELECTOR = '[data-queue-recall-item], [data-queue-recall-item] *';
 
+/** Inside the Queue lane, Alt+Up/Down reorder batches; in a prompt field they keep stepping prompt history. */
+const QUEUE_LANE_TARGET_SELECTOR = '[data-queue-lane] *';
+
 export type RegionFocusDirection = 'down' | 'left' | 'right' | 'up';
 
 /** Reachable from text fields, so no text field may bind it; macOS reserves most other modified arrows. */
@@ -278,4 +281,12 @@ export const firstPartyHotkeyCatalog: HotkeyDefinition[] = [
   hotkey('gallery', 'exitCompare', ['esc'], { title: 'Cancel or Exit Compare' }),
   hotkey('gallery', 'toggleStarredOnly', []),
   { ...hotkey('queue', 'recallAll', ['a'], { ignoreRepeat: true }), targetSelector: QUEUE_RECALL_ITEM_TARGET_SELECTOR },
+  {
+    ...hotkey('queue', 'promoteBatch', ['alt+arrowup'], { ignoreRepeat: true, title: 'Run batch sooner' }),
+    targetSelector: QUEUE_LANE_TARGET_SELECTOR,
+  },
+  {
+    ...hotkey('queue', 'demoteBatch', ['alt+arrowdown'], { ignoreRepeat: true, title: 'Run batch later' }),
+    targetSelector: QUEUE_LANE_TARGET_SELECTOR,
+  },
 ];

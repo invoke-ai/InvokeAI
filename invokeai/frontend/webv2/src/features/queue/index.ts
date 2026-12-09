@@ -9,7 +9,6 @@ export type {
   QueueNodeFieldValue,
   QueueProcessorReadModel,
   QueueQueryScope,
-  QueueReadModel,
   QueueSourceId,
   QueueStatusReadModel,
   QueueSubmissionPresentation,
@@ -61,12 +60,7 @@ export {
   type InvocationStartedEvent,
   type QueueItemStatusChangedEvent,
 } from './data/events';
-export {
-  createProductionQueueRuntime,
-  createProductionQueueReceiptAcknowledgements,
-  getQueueReadModelOptions,
-  queueCommands,
-} from './publicApi';
+export { createProductionQueueRuntime, createProductionQueueReceiptAcknowledgements, queueCommands } from './publicApi';
 export type { QueueRunLockPort } from './runtime';
 export { describeQueueRetry, type QueueRetryReport } from './core/retryReport';
 export { hasPendingWorkflowQueueItem } from './ui/queueViewModel';

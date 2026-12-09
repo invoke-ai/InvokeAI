@@ -11,8 +11,9 @@ import {
   notifyGenerateModelSwitched,
   requestGenerateModelSwitchConfirmation,
 } from '@features/generation/react';
+import { useCapabilities } from '@features/identity';
 import { getModelsSnapshot } from '@features/models';
-import { getQueueQueryScope, getQueueReadModelOptions } from '@features/queue/queries';
+import { createQueueBatchSearchSource, getQueueQueryScope } from '@features/queue/queries';
 import { queryClient } from '@platform/query/client';
 import { useQuery } from '@tanstack/react-query';
 import { useWorkbenchFocus } from '@workbench/focusRegions';
@@ -54,7 +55,7 @@ import {
   createImagesProvider,
   createModelsProvider,
   createPromptHistoryProvider,
-  createQueueItemsProvider,
+  createQueueBatchesProvider,
   createSemanticImagesProvider,
   createWorkflowsProvider,
 } from './paletteProviders';
@@ -91,7 +92,7 @@ const WorkbenchCommandPaletteDialog = ({
   onExitComplete,
   openWidgetPlacement,
   preferences,
-  requestQueueItemReveal,
+  requestQueueBatchReveal,
   settingsEntryDeps,
 }: {
   catalog: readonly HotkeyDefinition[];
@@ -103,7 +104,7 @@ const WorkbenchCommandPaletteDialog = ({
   onExitComplete: () => void;
   openWidgetPlacement: typeof OpenWidgetPlacement;
   preferences: WorkbenchPreferences;
-  requestQueueItemReveal: (itemId: number) => void;
+  requestQueueBatchReveal: (batchId: string) => void;
   settingsEntryDeps: SettingsEntryDeps;
 }) => {
   const { i18n, t } = useTranslation();
@@ -238,9 +239,15 @@ const WorkbenchCommandPaletteDialog = ({
       projectId: project.id,
     };
   }, [workbenchQueries]);
+  const { canViewEveryonesQueue } = useCapabilities();
   const queueScope = useMemo(
-    () => getQueueQueryScope({ projectId, queueJobsScope: preferences.queueJobsScope }),
-    [preferences.queueJobsScope, projectId]
+    () =>
+      getQueueQueryScope({
+        canViewEveryone: canViewEveryonesQueue,
+        projectId,
+        queueJobsScope: preferences.queueJobsScope,
+      }),
+    [canViewEveryonesQueue, preferences.queueJobsScope, projectId]
   );
   const providers = useMemo<PaletteSearchProvider[]>(() => {
     const { gallery, generation, widgets } = workbenchCommands;
@@ -327,11 +334,11 @@ const WorkbenchCommandPaletteDialog = ({
       createImagesProvider(imageEntryDeps),
       // Offered only on a ready index; otherwise its scope row would lead to an unexplained empty list.
       ...(isImageIndexReady ? [createSemanticImagesProvider(imageEntryDeps)] : []),
-      createQueueItemsProvider({
-        contextKey: queueScope.originPrefix ?? 'all-projects',
-        loadQueue: () => queryClient.fetchQuery(getQueueReadModelOptions(queueScope)),
+      createQueueBatchesProvider({
+        contextKey: `${queueScope.owner}:${queueScope.originPrefix ?? 'all-projects'}`,
+        loadBatches: createQueueBatchSearchSource(queryClient, queueScope),
         openQueueWidget: () => openWidget('queue'),
-        revealItem: requestQueueItemReveal,
+        revealBatch: requestQueueBatchReveal,
         t,
       }),
       createPromptHistoryProvider({
@@ -374,7 +381,7 @@ const WorkbenchCommandPaletteDialog = ({
     promptHistory,
     queueScope,
     readCurrentGenerateContext,
-    requestQueueItemReveal,
+    requestQueueBatchReveal,
     t,
     workbenchCommands,
     workbenchQueries,

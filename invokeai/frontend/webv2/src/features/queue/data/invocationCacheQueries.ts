@@ -10,7 +10,7 @@ import type { InvocationCacheStatusDTO } from './serverTypes';
 import { queueKeys } from './queries';
 import { clearInvocationCache, getInvocationCacheStatus, setInvocationCacheEnabled } from './serverApi';
 
-/** The invocation (node output) cache: hit/miss counts, size and whether it is enabled. Admin-only on the server. */
+/** The invocation (node output) cache: every user may read its status; only administrators may change it. */
 export interface InvocationCacheStatus {
   enabled: boolean;
   hits: number;

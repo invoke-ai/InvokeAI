@@ -199,7 +199,9 @@ const PALETTE_HIDDEN_COMMANDS = new Set([
   'gallery.moveFocusRight',
   'gallery.moveFocusUp',
   'gallery.toggleFocusedInSelection',
-  // Acts on the focused queue row, which the palette has taken focus from.
+  // Act on the focused queue row, which the palette has taken focus from.
+  'queue.demoteBatch',
+  'queue.promoteBatch',
   'queue.recallAll',
   'viewer.nextItem',
   'viewer.previousItem',
@@ -402,7 +404,11 @@ export const buildSettingsEntries = (
 ): PaletteEntry[] => {
   const directPreferenceIds = new Set(preferenceSettingsFields.map(({ field }) => field.id));
   directPreferenceIds.add('themeId');
-  const preferenceEntries = preferenceSettingsFields.map<PaletteEntry>(({ field, sectionId }) => {
+  const availableFields = new Map(
+    sections.flatMap((section) => section.entries.map((entry) => [entry.field.id, entry.field] as const))
+  );
+  const preferenceEntries = preferenceSettingsFields.map<PaletteEntry>(({ field: catalogField, sectionId }) => {
+    const field = availableFields.get(catalogField.id) ?? catalogField;
     const title = resolveSettingsText(field.label, t);
     const section = settingsCatalog.find((candidate) => candidate.id === sectionId);
     const open = () => deps.openSettingsSection({ entryId: field.id, sectionId });

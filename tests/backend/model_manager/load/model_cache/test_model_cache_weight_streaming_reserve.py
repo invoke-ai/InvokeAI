@@ -17,6 +17,7 @@ from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_w
     CachedModelWithPartialLoad,
 )
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
+from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast import weight_streaming
 from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch_module_autocast import (
     apply_custom_layers_to_model,
@@ -76,6 +77,8 @@ def cache():
         execution_device="cpu",
         storage_device="cpu",
         logger=logger,
+        # Own store: in the global one this "m" stays registered until a GC, and later files' "m" adopted it.
+        shared_cpu_weights=SharedCpuWeightsStore(),
     )
     cache._execution_device = torch.device("cuda")  # Policy only: every device touch is replaced below.
     yield cache

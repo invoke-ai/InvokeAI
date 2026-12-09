@@ -50,8 +50,10 @@ export const ApplicationSettingField = (props: SettingFieldProps) => {
 const PreferenceSettingField = ({ field, surface }: SettingFieldProps) => {
   const [accountScope] = useState(captureAccountScope);
   const id = field.id as keyof WorkbenchPreferences;
-  const value = useWorkbenchPreferenceSelector((preferences) => preferences[id]);
+  const stored = useWorkbenchPreferenceSelector((preferences) => preferences[id]);
   const builtIn = DEFAULT_PREFERENCES[id];
+  // A stored choice this account may not make (a member's Everyone queue scope) reads as the default, as the Queue does.
+  const value = field.kind === 'select' && !field.options.some((option) => option.value === stored) ? builtIn : stored;
   const onChange = useCallback(
     (next: boolean | number | string) => {
       if (isAccountScopeCurrent(accountScope)) {

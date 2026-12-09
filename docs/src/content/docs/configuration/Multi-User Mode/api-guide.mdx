@@ -552,6 +552,20 @@ GET /api/v1/queue/{queue_id}/status?origin_prefix=webv2:p:<project_id>:q:
 
 # Administrators see all queue items in full
 GET /api/v1/queue/...  # Full queue data
+
+# Batches: the caller's own; owner=all (everyone's) is admin only, 403 otherwise
+GET /api/v1/queue/{queue_id}/batches?section=now|next|history&owner=me|all
+# A batch's items, and its band (first | normal | last): its owner or an admin, 404 otherwise
+# user_id (admin only) limits the items to one account
+GET /api/v1/queue/{queue_id}/b/{batch_id}/items?group=open|finished&user_id=...
+PUT /api/v1/queue/{queue_id}/b/{batch_id}/band
+# Retry failed or canceled items: of a batch (its owner or an admin), or else the caller's own
+# The body's except_origin_prefixes skips items whose origin starts with any listed prefix
+PUT /api/v1/queue/{queue_id}/retry_by_selector
+# Cancel or delete in bulk: a user's own; an admin's owner=all (the default) reaches everyone's, owner=me their own
+PUT /api/v1/queue/{queue_id}/cancel_all?origin_prefix=...&owner=me|all
+PUT /api/v1/queue/{queue_id}/cancel_all_except_current?origin_prefix=...&owner=me|all
+PUT /api/v1/queue/{queue_id}/prune?origin_prefix=...&owner=me|all
 ```
 
 ### Administrator Endpoints
@@ -582,6 +596,17 @@ PUT    /api/v2/models/convert/{key}    # Convert model (admin only)
 ```python
 GET /api/v2/models/                    # List models (all users)
 GET /api/v2/models/i/{key}             # Get model details (all users)
+GET /api/v2/models/model_cache/totals  # Model cache RAM totals (all users)
+```
+
+**Queue and Model Cache:**
+
+```python
+PUT  /api/v1/queue/{queue_id}/processor/pause        # Pause the queue (admin only)
+PUT  /api/v1/queue/{queue_id}/processor/resume       # Resume the queue (admin only)
+PUT  /api/v1/queue/{queue_id}/processor/pause_after  # Pause once a batch is done (admin only)
+GET  /api/v2/models/model_cache                      # Cached models per device (admin only)
+POST /api/v2/models/model_cache/unload               # Unload idle models (admin only)
 ```
 
 ### Error Responses

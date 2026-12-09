@@ -14,6 +14,7 @@ import {
   getMockBackendFixtureCounts,
   MOCK_BACKEND_FIXED_EPOCH,
   MODEL_SEED_SETS,
+  createModelCacheFixture,
 } from './mock-backend-fixtures.mjs';
 import { fixturePng, mediaDimensions } from './mock-media.mjs';
 import { createWorkingMemoryMock, WORKING_MEMORY_SCENARIOS } from './mock-working-memory.mjs';
@@ -457,10 +458,16 @@ const createState = (profile, clock) => {
     intermediates: fixture.intermediates.map(clone),
     intermediatesOperations: new Map(),
     intermediatesPreviews: new Map(),
+    queueBatches: new Map(fixture.queueBatches.map((batch) => [batch.batch_id, clone(batch)])),
     queueItems: new Map(fixture.queueItems.map((item) => [item.item_id, clone(item)])),
+    queueProcessor: { isStarted: true, pauseAfterBatchId: null },
     deliveryClaims: new Map(),
     runtimeConfig: { generation_devices: 'auto', max_queue_history: null },
-    invocationCache: { enabled: true, hits: 0, max_size: 1000, misses: 0, size: 0 },
+    invocationCache:
+      profile === 'representative'
+        ? { enabled: true, hits: 1204, max_size: 10_000, misses: 388, size: 412 }
+        : { enabled: true, hits: 0, max_size: 1000, misses: 0, size: 0 },
+    modelCache: createModelCacheFixture(profile),
     videos: new Map(fixture.videos.map((video) => [video.video_name, clone(video)])),
     wildcards: createWildcards(profile === 'empty' ? 0 : SEEDED_WILDCARD_NAMES.length),
     workflows: new Map(fixture.workflows.map((workflow) => [workflow.workflow_id, clone(workflow)])),
@@ -611,6 +618,77 @@ const readJsonBody = async (request, fallback = {}) => {
   const body = await readBody(request);
 
   return body ? JSON.parse(body) : fallback;
+};
+
+/** The server's model cache read routes and idle unload; entries without `idleForMs` are in use. */
+const handleModelCache = async (cache, { clock, isAdmin, method, path, request }) => {
+  const ramUsed = cache.models.reduce((sum, model) => sum + model.size_bytes, 0);
+  const totals = {
+    model_count: cache.models.length,
+    ram_limit_bytes: cache.ram_limit_bytes,
+    ram_used_bytes: ramUsed,
+    stale: false,
+  };
+
+  if (method === 'GET' && path === '/api/v2/models/model_cache/totals') {
+    return [200, totals];
+  }
+  if (!isAdmin) {
+    return [403, { detail: 'Admin privileges required' }];
+  }
+  if (method === 'GET' && path === '/api/v2/models/model_cache') {
+    const models = cache.models.map(({ idleForMs, ...model }) => ({
+      ...model,
+      device: model.vram_bytes > 0 ? model.cache_device : null,
+      idle_since: idleForMs === null ? null : new Date(clock() - idleForMs).toISOString(),
+      state: idleForMs === null ? 'in_use' : 'idle',
+    }));
+    const idle = models.filter((model) => model.state === 'idle');
+
+    return [
+      200,
+      {
+        ...totals,
+        devices: cache.devices.map((device) => {
+          const held = models
+            .filter((model) => model.device === device.device)
+            .sort((a, b) => (b.state === 'in_use') - (a.state === 'in_use') || b.vram_bytes - a.vram_bytes)[0];
+
+          return {
+            ...device,
+            held_cache_key: held?.cache_key ?? null,
+            held_name: held?.name ?? null,
+            vram_used_bytes: models
+              .filter((model) => model.cache_device === device.device)
+              .reduce((sum, model) => sum + model.vram_bytes, 0),
+          };
+        }),
+        idle_bytes: idle.reduce((sum, model) => sum + model.size_bytes, 0),
+        idle_count: idle.length,
+        models,
+      },
+    ];
+  }
+  if (method === 'POST' && path === '/api/v2/models/model_cache/unload') {
+    const keys = (await readJsonBody(request)).cache_keys ?? null;
+    const named = (model) => keys === null || keys.includes(model.cache_key);
+    const unloaded = cache.models.filter((model) => named(model) && model.idleForMs !== null);
+
+    cache.models = cache.models.filter((model) => !unloaded.includes(model));
+
+    return [
+      200,
+      {
+        bytes_freed: unloaded.reduce((sum, model) => sum + model.size_bytes, 0),
+        models_unloaded: unloaded.length,
+        skipped_in_use:
+          keys === null ? [] : keys.filter((key) => cache.models.some((model) => model.cache_key === key)),
+        vram_release_refused: false,
+      },
+    ];
+  }
+
+  return null;
 };
 
 const MEDIA_IMAGE_NAME_KEYS = new Set(['imageName', 'image_name']);
@@ -808,6 +886,354 @@ const queueStatus = (items) => {
     total: items.length,
     waiting: count('waiting'),
   };
+};
+
+const TERMINAL_QUEUE_STATUSES = new Set(['completed', 'failed', 'canceled']);
+
+/** Like the backend's batch reads: root items only, and the newest member of each retry family. */
+const countedQueueItems = (items) => {
+  const newest = new Map();
+
+  for (const item of items) {
+    if (item.parent_item_id !== null && item.parent_item_id !== undefined) {
+      continue;
+    }
+    const family = item.retried_from_item_id ?? item.item_id;
+    if ((newest.get(family)?.item_id ?? -1) < item.item_id) {
+      newest.set(family, item);
+    }
+  }
+
+  return [...newest.values()];
+};
+
+const queueItemsByBatch = (state) => {
+  const byBatch = new Map();
+
+  for (const item of state.queueItems.values()) {
+    byBatch.set(item.batch_id, [...(byBatch.get(item.batch_id) ?? []), item]);
+  }
+
+  return byBatch;
+};
+
+const getQueueBatchRecord = (state, batchId, items) => {
+  const recorded = state.queueBatches.get(batchId);
+  if (recorded) {
+    return recorded;
+  }
+  const first = items[0];
+
+  return {
+    batch_id: batchId,
+    created_at: first.created_at,
+    destination: first.destination ?? null,
+    origin: first.origin ?? null,
+    project_id: /^webv2:p:(.+?):q:/.exec(first.origin ?? '')?.[1] ?? null,
+    queue_id: 'default',
+    runs: 1,
+    sample_field_values: first.field_values ?? null,
+    user_id: first.user_id ?? MOCK_USER_ID,
+    variations: null,
+    workflow_name: typeof first.workflow?.name === 'string' ? first.workflow.name : null,
+  };
+};
+
+const isQueueAdminCaller = (faults) => faults.intermediatesCaller !== 'user';
+
+/** Pauses once the marked batch has nothing open, as a worker would before its next dequeue. */
+const settleQueuePauseAfter = (state) => {
+  const batchId = state.queueProcessor.pauseAfterBatchId;
+  const isOpen = [...state.queueItems.values()].some(
+    (item) => item.batch_id === batchId && ACTIVE_QUEUE_STATUSES.has(item.status)
+  );
+
+  if (batchId !== null && !isOpen) {
+    state.queueProcessor = { isStarted: false, pauseAfterBatchId: null };
+  }
+};
+
+const summarizeQueueBatch = (state, record, items) => {
+  const counted = countedQueueItems(items);
+  const count = (status) => counted.filter((item) => item.status === status).length;
+  const pending = counted.filter((item) => item.status === 'pending');
+  const finished = counted.filter((item) => TERMINAL_QUEUE_STATUSES.has(item.status));
+  const durations = counted
+    .filter((item) => item.status === 'completed' && item.started_at && item.completed_at)
+    .map((item) => (Date.parse(item.completed_at) - Date.parse(item.started_at)) / 1_000);
+  const latest = (values) => values.filter(Boolean).sort().at(-1) ?? null;
+  const refs = finished
+    .filter((item) => item.status === 'completed')
+    .sort((left, right) => (right.completed_at ?? '').localeCompare(left.completed_at ?? ''))
+    .flatMap((item) => item.result_refs ?? [])
+    .filter((ref) => (ref.kind === 'video' ? state.videos.has(ref.name) : state.images.has(ref.name)));
+  const failed = counted.filter((item) => item.status === 'failed').sort((left, right) => left.item_id - right.item_id);
+  const owner = items[0];
+
+  return {
+    avg_duration_s: durations.length ? durations.reduce((sum, value) => sum + value, 0) / durations.length : null,
+    batch_id: record.batch_id,
+    completed_at: latest(finished.map((item) => item.completed_at ?? item.updated_at)),
+    counts: {
+      canceled: count('canceled'),
+      completed: count('completed'),
+      failed: count('failed'),
+      in_progress: count('in_progress'),
+      pending: count('pending'),
+      total: counted.length,
+      waiting: count('waiting'),
+    },
+    created_at: record.created_at,
+    destination: record.destination ?? null,
+    first_error: failed[0]
+      ? { error_message: failed[0].error_message, error_type: failed[0].error_type, item_id: failed[0].item_id }
+      : null,
+    origin: record.origin ?? null,
+    pause_after: state.queueProcessor.pauseAfterBatchId === record.batch_id,
+    priority: pending.length ? Math.max(...pending.map((item) => item.priority ?? 0)) : 0,
+    project_id: record.project_id ?? null,
+    queue_id: 'default',
+    result_preview: { refs: refs.slice(0, 6), total: refs.length },
+    running: counted
+      .filter((item) => item.status === 'in_progress')
+      .map((item) => ({ device: item.device ?? null, item_id: item.item_id, started_at: item.started_at ?? null })),
+    runs: record.runs ?? 1,
+    sample_field_values: record.sample_field_values ?? null,
+    started_at:
+      counted
+        .map((item) => item.started_at)
+        .filter(Boolean)
+        .sort()[0] ?? null,
+    user_display_name: owner?.user_display_name ?? null,
+    user_email: owner?.user_email ?? null,
+    user_id: record.user_id,
+    variations: record.variations ?? null,
+    workflow_name: record.workflow_name ?? null,
+  };
+};
+
+const getQueueBatchSection = ({ counts }) =>
+  counts.in_progress + counts.waiting > 0 ? 'now' : counts.pending > 0 ? 'next' : 'history';
+
+const QUEUE_SECTION_ORDER = {
+  history: (left, right) =>
+    (right.completed_at ?? '').localeCompare(left.completed_at ?? '') || left.batch_id.localeCompare(right.batch_id),
+  next: (left, right) =>
+    (left.mine === right.mine ? 0 : left.mine ? -1 : 1) ||
+    left.user_id.localeCompare(right.user_id) ||
+    right.priority - left.priority ||
+    left.firstPendingId - right.firstPendingId,
+  now: (left, right) =>
+    (left.running.map((item) => item.started_at).sort()[0] ?? '').localeCompare(
+      right.running.map((item) => item.started_at).sort()[0] ?? ''
+    ) || left.batch_id.localeCompare(right.batch_id),
+};
+
+const readPageParams = (url, defaultLimit, maxLimit) => {
+  const limitText = url.searchParams.get('limit');
+  const limit = limitText === null ? defaultLimit : Number(limitText);
+  const offset = Number(url.searchParams.get('cursor') ?? 0);
+
+  return Number.isInteger(limit) && limit >= 1 && limit <= maxLimit && Number.isInteger(offset) && offset >= 0
+    ? { limit, offset }
+    : null;
+};
+
+const listQueueBatches = (state, url, faults) => {
+  settleQueuePauseAfter(state);
+  const section = url.searchParams.get('section');
+  const owner = url.searchParams.get('owner') ?? 'me';
+  const originPrefix = url.searchParams.get('origin_prefix');
+  const status = section === 'history' ? url.searchParams.get('status') : null;
+  const page = readPageParams(url, 30, 100);
+
+  if (!['now', 'next', 'history'].includes(section) || !['me', 'all'].includes(owner) || page === null) {
+    return { body: { detail: 'Invalid batch listing parameters' }, status: 422 };
+  }
+  if (owner === 'all' && !isQueueAdminCaller(faults)) {
+    return { body: { detail: 'Only administrators can list every user’s batches' }, status: 403 };
+  }
+
+  const summaries = [...queueItemsByBatch(state)]
+    .map(([batchId, items]) => {
+      const record = getQueueBatchRecord(state, batchId, items);
+      const pendingIds = countedQueueItems(items)
+        .filter((item) => item.status === 'pending')
+        .map((item) => item.item_id);
+
+      return {
+        firstPendingId: pendingIds.length ? Math.min(...pendingIds) : 0,
+        mine: record.user_id === MOCK_USER_ID,
+        ...summarizeQueueBatch(state, record, items),
+      };
+    })
+    .filter((summary) => owner === 'all' || summary.mine)
+    .filter((summary) => !originPrefix || summary.origin?.startsWith(originPrefix))
+    .filter((summary) => getQueueBatchSection(summary) === section);
+  const filtered = status ? summaries.filter((summary) => summary.counts[status] > 0) : summaries;
+  const ordered = filtered.sort(QUEUE_SECTION_ORDER[section]);
+  const items = ordered
+    .slice(page.offset, page.offset + page.limit)
+    .map(({ firstPendingId: _first, mine: _mine, ...summary }) => summary);
+  const nextOffset = page.offset + page.limit;
+
+  return {
+    body: {
+      items,
+      next_cursor: nextOffset < ordered.length ? String(nextOffset) : null,
+      totals: {
+        all: summaries.length,
+        canceled: summaries.filter((summary) => summary.counts.canceled > 0).length,
+        failed: summaries.filter((summary) => summary.counts.failed > 0).length,
+      },
+    },
+    status: 200,
+  };
+};
+
+const OPEN_ITEM_RANK = { in_progress: 0, pending: 1, waiting: 0 };
+const FINISHED_ITEM_RANK = { canceled: 2, completed: 1, failed: 0 };
+
+const listQueueBatchItems = (state, batchId, url, faults) => {
+  const items = queueItemsByBatch(state).get(batchId);
+  const group = url.searchParams.get('group');
+  const page = readPageParams(url, 50, 200);
+
+  if (!items || (getQueueBatchRecord(state, batchId, items).user_id !== MOCK_USER_ID && !isQueueAdminCaller(faults))) {
+    return { body: { detail: 'Batch not found' }, status: 404 };
+  }
+  if (!['open', 'finished'].includes(group) || page === null) {
+    return { body: { detail: 'Invalid batch item parameters' }, status: 422 };
+  }
+
+  const rank = group === 'open' ? OPEN_ITEM_RANK : FINISHED_ITEM_RANK;
+  const grouped = countedQueueItems(items)
+    .filter((item) => item.status in rank)
+    .sort(
+      (left, right) =>
+        rank[left.status] - rank[right.status] ||
+        (group === 'open' ? (right.priority ?? 0) - (left.priority ?? 0) : 0) ||
+        left.item_id - right.item_id
+    );
+  const nextOffset = page.offset + page.limit;
+
+  return {
+    body: {
+      items: grouped
+        .slice(page.offset, nextOffset)
+        .map((item) =>
+          Object.fromEntries(
+            [
+              'batch_id',
+              'completed_at',
+              'created_at',
+              'destination',
+              'device',
+              'error_message',
+              'error_type',
+              'field_values',
+              'item_id',
+              'origin',
+              'parent_item_id',
+              'priority',
+              'result_refs',
+              'retried_from_item_id',
+              'session_id',
+              'started_at',
+              'status',
+              'user_display_name',
+              'user_email',
+              'user_id',
+            ].map((key) => [key, item[key] ?? null])
+          )
+        ),
+      next_cursor: nextOffset < grouped.length ? String(nextOffset) : null,
+      total: grouped.length,
+    },
+    status: 200,
+  };
+};
+
+const setQueueBatchBand = (state, batchId, band) => {
+  const items = queueItemsByBatch(state).get(batchId);
+
+  if (!items) {
+    return { body: { detail: 'Batch not found' }, status: 404 };
+  }
+  if (!['first', 'normal', 'last'].includes(band)) {
+    return { body: { detail: 'band must be first, normal or last' }, status: 422 };
+  }
+
+  const userId = getQueueBatchRecord(state, batchId, items).user_id;
+  const ownerTop = Math.max(
+    0,
+    ...[...state.queueItems.values()]
+      .filter((item) => item.user_id === userId && item.status === 'pending')
+      .map((item) => item.priority ?? 0)
+  );
+  const priority = band === 'first' ? ownerTop + 1 : band === 'normal' ? 0 : -1;
+  const pending = items.filter((item) => item.status === 'pending');
+
+  for (const item of pending) {
+    item.priority = priority;
+  }
+
+  return { body: { band, batch_id: batchId, priority, updated: pending.length }, status: 200 };
+};
+
+/** Each failed or canceled root retries once as a new pending item in Normal, paired with its rerun. */
+const retryQueueRoots = (state, items) => {
+  const retriedItems = [];
+  const seenRoots = new Set();
+  const isRetryable = (item) => ['failed', 'canceled'].includes(item?.status);
+
+  for (const item of items) {
+    const root = state.queueItems.get(item?.root_item_id ?? item?.item_id);
+
+    if (!isRetryable(item) || !isRetryable(root) || seenRoots.has(root.item_id)) {
+      continue;
+    }
+    seenRoots.add(root.item_id);
+
+    const nextId = Math.max(0, ...state.queueItems.keys()) + 1;
+    const now = timestamp(state);
+
+    state.queueItems.set(nextId, {
+      ...clone(root),
+      completed_at: null,
+      created_at: now,
+      device: null,
+      error_message: null,
+      error_traceback: null,
+      error_type: null,
+      item_id: nextId,
+      priority: 0,
+      result_refs: null,
+      retried_from_item_id: root.retried_from_item_id ?? root.item_id,
+      session: { prepared_source_mapping: {}, results: {} },
+      session_id: `${root.session_id}-retry-${nextId}`,
+      started_at: null,
+      status: 'pending',
+      updated_at: now,
+    });
+    retriedItems.push({ item_id: nextId, source_item_id: root.item_id });
+  }
+
+  return {
+    queue_id: 'default',
+    retried_item_ids: retriedItems.map((item) => item.source_item_id),
+    retried_items: retriedItems,
+  };
+};
+
+const dropEmptyQueueBatches = (state) => {
+  const live = new Set([...state.queueItems.values()].map((item) => item.batch_id));
+
+  for (const batchId of state.queueBatches.keys()) {
+    if (!live.has(batchId)) {
+      state.queueBatches.delete(batchId);
+    }
+  }
 };
 
 const getRequestedCategories = (url) => {
@@ -2063,8 +2489,22 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         }
         if (method === 'DELETE') {
           state.queueItems.delete(itemId);
+          dropEmptyQueueBatches(state);
           return json(200, { ok: true });
         }
+      }
+
+      const queueBatchMatch = /^\/api\/v1\/queue\/[^/]+\/b\/([^/]+)\/(items|band)$/.exec(path);
+      if (queueBatchMatch) {
+        const batchId = decodeURIComponent(queueBatchMatch[1]);
+        const answer =
+          queueBatchMatch[2] === 'items' && method === 'GET'
+            ? listQueueBatchItems(state, batchId, url, faults)
+            : queueBatchMatch[2] === 'band' && method === 'PUT'
+              ? setQueueBatchBand(state, batchId, (await readJsonBody(request)).band)
+              : { body: { detail: 'Method not allowed' }, status: 405 };
+
+        return json(answer.status, answer.body);
       }
 
       const queueItemDeliveryMatch = /^\/api\/v1\/queue\/[^/]+\/i\/(\d+)\/delivery$/.exec(path);
@@ -2150,6 +2590,8 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
               field_values: null,
               item_id: itemId,
               origin: batch.origin ?? null,
+              parent_item_id: null,
+              priority: 0,
               retried_from_item_id: null,
               session: { prepared_source_mapping: {}, results: {} },
               session_id: `mock-session-${String(itemId)}`,
@@ -2161,6 +2603,29 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
               user_id: MOCK_USER_ID,
             });
           }
+
+          const data = Array.isArray(batch.data) ? batch.data.flat() : [];
+          state.queueBatches.set(batchId, {
+            batch_id: batchId,
+            created_at: now,
+            destination: batch.destination ?? null,
+            origin: batch.origin ?? null,
+            project_id: /^webv2:p:(.+?):q:/.exec(batch.origin ?? '')?.[1] ?? null,
+            queue_id: 'default',
+            runs,
+            sample_field_values: data.map((datum) => ({
+              field_name: datum.field_name,
+              node_path: datum.node_path,
+              value: datum.items?.[0] ?? null,
+            })),
+            user_id: MOCK_USER_ID,
+            variations: data.map((datum) => ({
+              distinct: new Set((datum.items ?? []).map((value) => JSON.stringify(value))).size,
+              field_name: datum.field_name,
+              node_path: datum.node_path,
+            })),
+            workflow_name: typeof batch.workflow?.name === 'string' ? batch.workflow.name : null,
+          });
 
           return json(201, {
             batch: { ...batch, batch_id: batchId },
@@ -2174,10 +2639,34 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         const scopedItems = queueItemsForScope(state, url);
 
         if (action === 'status') {
+          settleQueuePauseAfter(state);
           return json(200, {
-            processor: { is_processing: scopedItems.some((item) => item.status === 'in_progress'), is_started: true },
+            mode: 'FIFO',
+            multiuser: isMultiuserCaller(faults),
+            processor: {
+              is_processing:
+                state.queueProcessor.isStarted && scopedItems.some((item) => item.status === 'in_progress'),
+              is_started: state.queueProcessor.isStarted,
+              pause_after_batch_id: isQueueAdminCaller(faults) ? state.queueProcessor.pauseAfterBatchId : null,
+            },
             queue: queueStatus(scopedItems),
           });
+        }
+        if (action === 'batches' && method === 'GET') {
+          const answer = listQueueBatches(state, url, faults);
+          return json(answer.status, answer.body);
+        }
+        if (action.startsWith('processor/') && method === 'PUT') {
+          if (!isQueueAdminCaller(faults)) {
+            return json(403, { detail: 'Only administrators can control the processor' });
+          }
+          if (action === 'processor/pause_after') {
+            const { batch_id: batchId = null } = await readJsonBody(request);
+            state.queueProcessor.pauseAfterBatchId = typeof batchId === 'string' ? batchId : null;
+          } else {
+            state.queueProcessor = { isStarted: action === 'processor/resume', pauseAfterBatchId: null };
+          }
+          return json(200, { is_processing: false, is_started: state.queueProcessor.isStarted });
         }
         if (action === 'current') {
           return json(200, scopedItems.find((item) => item.status === 'in_progress') ?? null);
@@ -2297,14 +2786,17 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         }
         if (action === 'clear' && method === 'PUT') {
           state.queueItems.clear();
+          state.queueBatches.clear();
           return json(200, { deleted: true });
         }
         if (action === 'prune' && method === 'PUT') {
           // Like the backend: a finished child stays while its root is still active.
           const isTerminal = (item) => ['completed', 'failed', 'canceled'].includes(item?.status);
+          const originPrefix = url.searchParams.get('origin_prefix');
           const prunable = [...state.queueItems.values()].filter(
             (item) =>
               isTerminal(item) &&
+              (!originPrefix || item.origin?.startsWith(originPrefix)) &&
               (item.root_item_id === null ||
                 item.root_item_id === undefined ||
                 !state.queueItems.has(item.root_item_id) ||
@@ -2314,15 +2806,20 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           for (const item of prunable) {
             state.queueItems.delete(item.item_id);
           }
+          dropEmptyQueueBatches(state);
           return json(200, { deleted: prunable.length });
         }
         if (action === 'cancel_by_batch_ids' && method === 'PUT') {
           const body = await readJsonBody(request);
           const batchIds = new Set(Array.isArray(body.batch_ids) ? body.batch_ids : []);
+          const cancelable = body.include_in_progress === false ? ['pending', 'waiting'] : ACTIVE_QUEUE_STATUSES;
           let canceled = 0;
 
+          if (body.include_in_progress !== false && batchIds.has(state.queueProcessor.pauseAfterBatchId)) {
+            state.queueProcessor.pauseAfterBatchId = null;
+          }
           for (const item of state.queueItems.values()) {
-            if (batchIds.has(item.batch_id) && ['pending', 'waiting', 'in_progress'].includes(item.status)) {
+            if (batchIds.has(item.batch_id) && [...cancelable].includes(item.status)) {
               item.status = 'canceled';
               item.completed_at = timestamp(state);
               item.updated_at = item.completed_at;
@@ -2332,46 +2829,39 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           return json(200, { canceled });
         }
         if (action === 'retry_items_by_id' && method === 'PUT') {
-          // Like the backend: each failed or canceled root retries once as a new pending item paired with its rerun.
           const itemIds = await readJsonBody(request, []);
-          const retriedItems = [];
-          const seenRoots = new Set();
-          const isRetryable = (item) => ['failed', 'canceled'].includes(item?.status);
 
-          for (const itemId of Array.isArray(itemIds) ? itemIds : []) {
-            const item = state.queueItems.get(itemId);
-            const root = state.queueItems.get(item?.root_item_id ?? item?.item_id);
+          return json(
+            200,
+            retryQueueRoots(
+              state,
+              (Array.isArray(itemIds) ? itemIds : []).map((itemId) => state.queueItems.get(itemId))
+            )
+          );
+        }
+        if (action === 'retry_by_selector' && method === 'PUT') {
+          const {
+            batch_id: batchId = null,
+            origin_prefix: originPrefix = null,
+            statuses = ['failed'],
+          } = await readJsonBody(request);
+          const items = batchId === null ? [...state.queueItems.values()] : queueItemsByBatch(state).get(batchId);
 
-            if (!isRetryable(item) || !isRetryable(root) || seenRoots.has(root.item_id)) {
-              continue;
-            }
-            seenRoots.add(root.item_id);
-
-            const nextId = Math.max(0, ...state.queueItems.keys()) + 1;
-            const now = timestamp(state);
-
-            state.queueItems.set(nextId, {
-              ...clone(root),
-              completed_at: null,
-              created_at: now,
-              error_message: null,
-              error_traceback: null,
-              error_type: null,
-              item_id: nextId,
-              retried_from_item_id: root.retried_from_item_id ?? root.item_id,
-              session: { prepared_source_mapping: {}, results: {} },
-              session_id: `${root.session_id}-retry-${nextId}`,
-              started_at: null,
-              status: 'pending',
-              updated_at: now,
-            });
-            retriedItems.push({ item_id: nextId, source_item_id: root.item_id });
+          if (!items) {
+            return json(404, { detail: 'Batch not found' });
           }
-          return json(200, {
-            queue_id: 'default',
-            retried_item_ids: retriedItems.map((item) => item.source_item_id),
-            retried_items: retriedItems,
-          });
+          return json(
+            200,
+            retryQueueRoots(
+              state,
+              countedQueueItems(items).filter(
+                (item) =>
+                  statuses.includes(item.status) &&
+                  (batchId !== null || item.user_id === MOCK_USER_ID) &&
+                  (!originPrefix || item.origin?.startsWith(originPrefix))
+              )
+            )
+          );
         }
 
         return json(200, null);
@@ -2386,8 +2876,18 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         }
       }
 
-      if (method === 'GET' && path === '/api/v2/models/stats') {
-        return json(200, null);
+      if (path.startsWith('/api/v2/models/model_cache')) {
+        const answer = await handleModelCache(state.modelCache, {
+          clock,
+          isAdmin: isAdminCaller(faults),
+          method,
+          path,
+          request,
+        });
+
+        if (answer) {
+          return json(...answer);
+        }
       }
       if (method === 'GET' && path === '/api/v2/models/missing') {
         return json(200, { models: [] });

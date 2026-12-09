@@ -1,4 +1,3 @@
-from math import floor
 from typing import Callable, TypeAlias
 
 import torch
@@ -10,23 +9,21 @@ from invokeai.backend.model_manager.taxonomy import BaseModelType
 from invokeai.backend.stable_diffusion.diffusers_pipeline import PipelineIntermediateState
 
 
+def calc_steps(intermediate_state: PipelineIntermediateState) -> tuple[int, int] | None:
+    """Denoising steps completed and in total, as the user set them; None when there are none."""
+    step, total_steps = intermediate_state.step, intermediate_state.total_steps
+    if intermediate_state.order == 2:
+        # A second-order scheduler runs 2n - 1 model evaluations for n steps.
+        step, total_steps = (step + 1) // 2, (total_steps + 1) // 2
+    if total_steps == 0:
+        return None
+    return step, total_steps
+
+
 def calc_percentage(intermediate_state: PipelineIntermediateState) -> float:
     """Calculate the percentage of completion of denoising."""
-
-    step = intermediate_state.step
-    total_steps = intermediate_state.total_steps
-    order = intermediate_state.order
-
-    if total_steps == 0:
-        return 0.0
-    if order == 2:
-        # Prevent division by zero when total_steps is 1 or 2
-        denominator = floor(total_steps / 2)
-        if denominator == 0:
-            return 0.0
-        return floor(step / 2) / denominator
-    # order == 1
-    return step / total_steps
+    steps = calc_steps(intermediate_state)
+    return 0.0 if steps is None else steps[0] / steps[1]
 
 
 PreviewFrame: TypeAlias = tuple[Image.Image, tuple[int, int] | None]
@@ -38,7 +35,8 @@ PreviewRender: TypeAlias = Callable[[], PreviewFrame]
 PreviewRenderer: TypeAlias = Callable[[BaseModelType, torch.Tensor], PreviewFrame]
 """Renders a preview of a latent sample denoised by `base_model`."""
 
-SignalPreviewFunc: TypeAlias = Callable[[str, float | None, PreviewRender], None]
+SignalPreviewFunc: TypeAlias = Callable[[str, float | None, PreviewRender, tuple[int, int] | None], None]
+"""Signals a preview frame: message, percentage, its render, and (steps completed, total steps) when stepped."""
 
 
 def preview_frame(sample: torch.Tensor) -> torch.Tensor:
@@ -86,4 +84,9 @@ def diffusion_step_callback(
     else:
         sample = intermediate_state.latents
 
-    signal_preview("Denoising", calc_percentage(intermediate_state), lambda: render(base_model, sample))
+    signal_preview(
+        "Denoising",
+        calc_percentage(intermediate_state),
+        lambda: render(base_model, sample),
+        calc_steps(intermediate_state),
+    )

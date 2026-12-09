@@ -74,7 +74,7 @@ export interface WorkbenchPreferences {
   galleryDestinationNoticeShown: boolean;
   /** Auto-switch the Invoke source/destination to match the surface being edited; locks always win. */
   autoSwitchInvocationRoute: boolean;
-  queueJobsScope: 'active-project' | 'all';
+  queueJobsScope: 'active-project' | 'mine' | 'everyone';
   /** What opening the app's bare URL shows; deep links, reloads and later visits to Home are never redirected. */
   startupDestination: StartupDestination;
   language: WorkbenchLanguage;

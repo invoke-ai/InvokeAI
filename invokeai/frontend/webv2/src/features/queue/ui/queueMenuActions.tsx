@@ -1,38 +1,29 @@
+import type { QueueLaneScope } from '@features/queue/core/lane';
 import type { QueueCounts } from '@features/queue/core/types';
 import type { TFunction } from 'i18next';
 
 import { Icon, Menu, Text } from '@chakra-ui/react';
-import { getQueueItemReadModelLabel } from '@features/queue/core/itemLabels';
+import { describeQueueBatch } from '@features/queue/core/batchLabel';
 import { getPersonalQueueActivity } from '@features/queue/core/types';
+import { getActiveProgressItemIds } from '@features/queue/data/itemProgressStore';
 import { queueCommands } from '@features/queue/publicApi';
 import { noteQueueCancelRequested, type QueueCancelRequest } from '@features/queue/runtime/cancelRequests';
 import { getApiErrorMessage } from '@platform/transport/http';
-import { useQueryClient } from '@tanstack/react-query';
-import {
-  BrushCleaningIcon,
-  ListOrderedIcon,
-  PauseIcon,
-  PlayIcon,
-  Trash2Icon,
-  TrashIcon,
-  XIcon,
-  type LucideIcon,
-} from 'lucide-react';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { ListOrderedIcon, PauseIcon, PlayIcon, XIcon, type LucideIcon } from 'lucide-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import type { QueueUiNotificationPort, QueueViewer } from './QueueUiContext';
 
-import { cancelCurrentQueueItem, getCancelCurrentTarget, getInProgressAnywhere } from './cancelCurrent';
-import { requestQueueConfirmation, type QueueConfirmation } from './queueConfirmationStore';
 import {
-  refreshQueue,
-  useIsProcessorPaused,
-  useNowNextItems,
-  useQueueCounts,
-  useQueueReadModelData,
-  useWholeQueueStatus,
-} from './queueDataStore';
+  cancelCurrentQueueItem,
+  getCancelCurrentKind,
+  readRunningItemIds,
+  type CancelCurrentTarget,
+} from './cancelCurrent';
+import { requestQueueConfirmation, type QueueConfirmation } from './queueConfirmationStore';
+import { refreshQueue, useIsProcessorPaused, useQueueStatusData } from './queueDataStore';
 import {
   translateScoped,
   useQueueActionScope,
@@ -47,12 +38,9 @@ export type QueueActionId =
   | 'cancel-all'
   | 'cancel-all-except-current'
   | 'toggle-processor'
-  | 'open-queue'
-  | 'clear-failed'
-  | 'clear-finished'
-  | 'clear-queue';
+  | 'open-queue';
 
-export type QueueActionGroup = 'cancel' | 'processor' | 'clear';
+export type QueueActionGroup = 'cancel' | 'processor';
 
 export interface QueueAction {
   id: QueueActionId;
@@ -73,7 +61,10 @@ interface QueueActionDescriptor extends Omit<QueueAction, 'trigger'> {
   confirmation: QueueActionConfirmationCopy | null;
 }
 
-/** Unfinished work is the viewer's own (everyone's for admins); history is null where the server cannot count it. */
+/**
+ * Unfinished work is the viewer's own, everyone's only in an administrator's Everyone scope; history is null where the
+ * server cannot count it.
+ */
 export interface QueueActionCounts {
   history: { canceled: number; completed: number; failed: number; total: number } | null;
   hasHistory: boolean;
@@ -87,21 +78,20 @@ export const getQueueActionCounts = (
   viewer: QueueViewer
 ): QueueActionCounts => {
   const unfinished =
-    viewer === 'admin' ? { inProgress: counts.inProgress, pending: counts.pending } : getPersonalQueueActivity(counts);
+    viewer === 'member' || scope.kind === 'mine'
+      ? getPersonalQueueActivity(counts)
+      : { inProgress: counts.inProgress, pending: counts.pending };
 
   return {
     ...unfinished,
     hasHistory: counts.total > 0,
-    // Without an origin prefix a member's status counts every user's items, which their clears do not reach.
+    // Without an origin prefix the status counts every user's history, which a clear in the Mine scope does not reach.
     history:
       scope.kind === 'mine'
         ? null
         : { canceled: counts.canceled, completed: counts.completed, failed: counts.failed, total: counts.total },
   };
 };
-
-const getFinishedCount = (history: NonNullable<QueueActionCounts['history']>): number =>
-  history.completed + history.canceled + history.failed;
 
 const withRunningItemKept = (t: TFunction, text: string, keepsRunningItem: boolean): string =>
   keepsRunningItem ? `${text} ${t('widgets.queue.runningItemKeepsGoing')}` : text;
@@ -136,17 +126,9 @@ export const getQueueActionDescriptors = ({
   // Offline, the server's counts are a stale reading and its items out of reach; only local runs can stop.
   const unfinished = (isConnected ? counts.pending + counts.inProgress : 0) + localUnsubmitted;
   const queued = (isConnected ? counts.pending : 0) + localUnsubmitted;
-  const { history } = counts;
-  const finished = history ? getFinishedCount(history) : null;
   const keepRunning = t('widgets.queue.keepRunning');
-  const keepItems = t('widgets.queue.keepItems');
   const cancelAllLabel = t('widgets.queue.cancelAllItems');
   const cancelAllExceptCurrentLabel = t('widgets.queue.cancelAllExceptCurrent');
-  const clearFailedLabel = t('widgets.queue.clearFailedItems');
-  const clearFinishedLabel = t('widgets.queue.clearFinishedItems');
-  const clearQueueLabel = t('widgets.queue.clearAllItems');
-  const clearQueueBody = translateScoped(t, 'widgets.queue.clearQueueConfirmationBody', scope, history?.total ?? null);
-  const serverUnfinished = counts.pending + counts.inProgress;
 
   return [
     {
@@ -218,51 +200,6 @@ export const getQueueActionDescriptors = ({
           },
         ]
       : []),
-    {
-      confirmation: {
-        body: translateScoped(t, 'widgets.queue.clearFailedConfirmationBody', scope, history?.failed ?? null),
-        cancelLabel: keepItems,
-        confirmLabel: clearFailedLabel,
-        title: t('widgets.queue.clearFailedTitle'),
-      },
-      destructive: true,
-      disabled: !isConnected || (history ? history.failed === 0 : !counts.hasHistory),
-      group: 'clear',
-      icon: Trash2Icon,
-      id: 'clear-failed',
-      label: clearFailedLabel,
-    },
-    {
-      confirmation: {
-        body: translateScoped(t, 'widgets.queue.clearFinishedConfirmationBody', scope, finished),
-        cancelLabel: keepItems,
-        confirmLabel: clearFinishedLabel,
-        title: t('widgets.queue.clearFinishedTitle'),
-      },
-      destructive: true,
-      disabled: !isConnected || (finished === null ? !counts.hasHistory : finished === 0),
-      group: 'clear',
-      icon: BrushCleaningIcon,
-      id: 'clear-finished',
-      label: clearFinishedLabel,
-    },
-    {
-      confirmation: {
-        body:
-          serverUnfinished > 0
-            ? `${clearQueueBody} ${t('widgets.queue.clearQueueStopsWork', { count: serverUnfinished })}`
-            : clearQueueBody,
-        cancelLabel: keepItems,
-        confirmLabel: clearQueueLabel,
-        title: t('widgets.queue.clearQueueTitle'),
-      },
-      destructive: true,
-      disabled: !isConnected || (history ? history.total === 0 : !counts.hasHistory),
-      group: 'clear',
-      icon: TrashIcon,
-      id: 'clear-queue',
-      label: clearQueueLabel,
-    },
   ];
 };
 
@@ -270,7 +207,7 @@ const reportFailure = (notify: QueueUiNotificationPort, title: string, fallback:
   notify.error(title, getApiErrorMessage(error, fallback));
 
 /** Dropped when the request fails, so a later cancel by someone else still reports. */
-const withCancelNote = async (request: QueueCancelRequest, send: () => Promise<void>): Promise<void> => {
+export const withCancelNote = async (request: QueueCancelRequest, send: () => Promise<void>): Promise<void> => {
   const drop = noteQueueCancelRequested(request);
 
   try {
@@ -281,36 +218,41 @@ const withCancelNote = async (request: QueueCancelRequest, send: () => Promise<v
   }
 };
 
+/** The running items a cancel-all-but-current keeps: the scope's Now, and any with live progress. */
+export const getKeptRunningItemIds = async (client: QueryClient, scope: QueueLaneScope): Promise<number[]> => [
+  ...new Set([...(await readRunningItemIds(client, scope).catch(() => [])), ...getActiveProgressItemIds()]),
+];
+
+const NO_COUNTS: QueueCounts = {
+  canceled: 0,
+  completed: 0,
+  failed: 0,
+  inProgress: 0,
+  pending: 0,
+  queueId: 'default',
+  total: 0,
+  waiting: 0,
+};
+
+export const useQueueActionCounts = (): QueueActionCounts => {
+  const serverCounts = useQueueStatusData()?.queue ?? NO_COUNTS;
+  const scope = useQueueActionScope();
+  const { viewer } = useQueueUi();
+
+  return useMemo(() => getQueueActionCounts(serverCounts, scope, viewer), [scope, serverCounts, viewer]);
+};
+
 export const useQueueActions = ({ includeOpenQueue = false }: { includeOpenQueue?: boolean } = {}): QueueAction[] => {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const serverCounts = useQueueCounts();
-  const { current } = useNowNextItems();
-  const readModel = useQueueReadModelData();
+  const status = useQueueStatusData();
   const isPaused = useIsProcessorPaused();
   const queryScope = useQueueQueryScope();
   const scope = useQueueActionScope();
-  const {
-    activeProjectId,
-    canManageItem,
-    canManageProcessor,
-    cancelLocalRuns,
-    isConnected,
-    notify,
-    openQueue,
-    viewer,
-  } = useQueueUi();
-  const counts = useMemo(() => getQueueActionCounts(serverCounts, scope, viewer), [scope, serverCounts, viewer]);
-  const hasRunningItem = current?.status === 'in_progress' && canManageItem(current);
-  const wholeQueueStatus = useWholeQueueStatus(queryScope);
-  const cancelCurrentTarget = useMemo(
-    () =>
-      getCancelCurrentTarget(readModel, {
-        canManageItem,
-        inProgressAnywhere: getInProgressAnywhere(queryScope, readModel, wholeQueueStatus),
-      }),
-    [canManageItem, queryScope, readModel, wholeQueueStatus]
-  );
+  const { activeProjectId, canManageProcessor, cancelLocalRuns, isConnected, notify, openQueue } = useQueueUi();
+  const counts = useQueueActionCounts();
+  const hasRunningItem = counts.inProgress > 0;
+  const cancelCurrentTarget = getCancelCurrentKind(status, queryScope.owner);
   const localProjectId = scope.kind === 'project' ? activeProjectId : null;
   const localUnsubmitted = useScopedLocalRuns().length;
 
@@ -345,8 +287,10 @@ export const useQueueActions = ({ includeOpenQueue = false }: { includeOpenQueue
         cancelInBulk(
           isConnected ? counts.pending : 0,
           () =>
-            withCancelNote({ exceptItemId: current?.id, kind: 'scope', originPrefix }, () =>
-              queueCommands.cancelScopedItems(queryScope, { keepCurrent: true })
+            getKeptRunningItemIds(queryClient, queryScope).then((exceptItemIds) =>
+              withCancelNote({ exceptItemIds, kind: 'scope', originPrefix }, () =>
+                queueCommands.cancelScopedItems(queryScope, { keepCurrent: true })
+              )
             ),
           (count) =>
             withRunningItemKept(
@@ -356,20 +300,18 @@ export const useQueueActions = ({ includeOpenQueue = false }: { includeOpenQueue
             )
         ),
       'cancel-current': async () => {
-        const outcome = await cancelCurrentQueueItem({ canManageItem, client: queryClient, scope: queryScope });
+        const outcome = await cancelCurrentQueueItem({ client: queryClient, scope: queryScope });
+        const targetLabel = ({ batch, itemId }: CancelCurrentTarget) => {
+          const { title } = describeQueueBatch(batch);
+          return title.kind === 'none' ? t('widgets.queue.itemTitle', { id: itemId }) : title.text;
+        };
 
         switch (outcome.kind) {
           case 'canceled':
-            notify.success(
-              t('widgets.queue.cancellationRequested'),
-              getQueueItemReadModelLabel(outcome.item) || t('widgets.queue.itemTitle', { id: outcome.item.id })
-            );
+            notify.success(t('widgets.queue.cancellationRequested'), targetLabel(outcome.target));
             return;
           case 'finished':
-            notify.info(
-              t('widgets.queue.itemAlreadyFinished'),
-              getQueueItemReadModelLabel(outcome.item) || t('widgets.queue.itemTitle', { id: outcome.item.id })
-            );
+            notify.info(t('widgets.queue.itemAlreadyFinished'), targetLabel(outcome.target));
             return;
           case 'nothing':
             notify.info(
@@ -389,52 +331,6 @@ export const useQueueActions = ({ includeOpenQueue = false }: { includeOpenQueue
           case 'superseded':
             return;
         }
-      },
-      'clear-failed': async () => {
-        await queueCommands
-          .clearFailedItems(queryScope)
-          .then(() => refreshQueue())
-          .then(() =>
-            notify.success(
-              t('widgets.queue.failedItemsCleared'),
-              translateScoped(t, 'widgets.queue.failedItemsClearedDescription', scope, counts.history?.failed ?? null)
-            )
-          )
-          .catch(
-            reportFailure(notify, t('widgets.queue.failedToClearItems'), t('widgets.queue.couldNotClearFailedItems'))
-          );
-      },
-      'clear-finished': async () => {
-        await queueCommands
-          .clearFinishedItems(queryScope)
-          .then(() =>
-            notify.success(
-              t('widgets.queue.finishedItemsCleared'),
-              translateScoped(
-                t,
-                'widgets.queue.finishedItemsClearedDescription',
-                scope,
-                counts.history ? getFinishedCount(counts.history) : null
-              )
-            )
-          )
-          .catch(
-            reportFailure(notify, t('widgets.queue.failedToClearItems'), t('widgets.queue.couldNotClearFinishedItems'))
-          )
-          // A scoped clear deletes item by item, so a failure part-way has still changed the list.
-          .finally(() => refreshQueue());
-      },
-      'clear-queue': async () => {
-        // Clearing deletes running work without a cancel event; its runs here must not report as failures.
-        await withCancelNote({ kind: 'scope', originPrefix }, () => queueCommands.clearItems(queryScope))
-          .then(() => refreshQueue())
-          .then(() =>
-            notify.success(
-              t('widgets.queue.queueCleared'),
-              translateScoped(t, 'widgets.queue.queueClearedDescription', scope, counts.history?.total ?? null)
-            )
-          )
-          .catch(reportFailure(notify, t('widgets.queue.failedToClearQueue'), t('widgets.queue.couldNotClearQueue')));
       },
       'open-queue': () => {
         openQueue();
@@ -463,10 +359,8 @@ export const useQueueActions = ({ includeOpenQueue = false }: { includeOpenQueue
       },
     };
   }, [
-    canManageItem,
     cancelLocalRuns,
     counts,
-    current,
     hasRunningItem,
     isConnected,
     isPaused,
@@ -485,8 +379,7 @@ export const useQueueActions = ({ includeOpenQueue = false }: { includeOpenQueue
       getQueueActionDescriptors({
         canManageProcessor,
         counts,
-        cancelCurrentTarget:
-          cancelCurrentTarget?.status === 'pending' ? 'pending' : cancelCurrentTarget ? 'in_progress' : null,
+        cancelCurrentTarget,
         hasRunningItem,
         includeOpenQueue,
         isConnected,
@@ -551,16 +444,7 @@ const GroupLabel = ({ children }: { children: string }) => (
   </Menu.ItemGroupLabel>
 );
 
-export const QueueMenuItems = ({
-  actions,
-  includeClear = false,
-  label,
-}: {
-  actions: QueueAction[];
-  includeClear?: boolean;
-  label?: string;
-}) => {
-  const { t } = useTranslation();
+export const QueueMenuItems = ({ actions, label }: { actions: QueueAction[]; label?: string }) => {
   const inGroup = (group: QueueActionGroup) => actions.filter((action) => action.group === group);
 
   return (
@@ -577,17 +461,6 @@ export const QueueMenuItems = ({
           <QueueActionMenuItem key={action.id} action={action} />
         ))}
       </Menu.ItemGroup>
-      {includeClear ? (
-        <>
-          <Menu.Separator />
-          <Menu.ItemGroup>
-            <GroupLabel>{t('common.clear')}</GroupLabel>
-            {inGroup('clear').map((action) => (
-              <QueueActionMenuItem key={action.id} action={action} />
-            ))}
-          </Menu.ItemGroup>
-        </>
-      ) : null}
     </>
   );
 };

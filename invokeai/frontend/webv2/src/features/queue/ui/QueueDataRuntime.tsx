@@ -1,6 +1,6 @@
 import { refreshGenerationDevices } from '@features/queue/data/generationDevicesStore';
 import { itemProgressStore } from '@features/queue/data/itemProgressStore';
-import { applyQueueItemStatusToReadModels, invalidateQueueQueries } from '@features/queue/data/queries';
+import { getQueueRefresher } from '@features/queue/data/queueRefresh';
 import { createProductionQueueRealtimeRuntime } from '@features/queue/publicApi';
 import { queryClient } from '@platform/query/client';
 import { useMountEffect } from '@platform/react/useMountEffect';
@@ -9,17 +9,20 @@ import { useTranslation } from 'react-i18next';
 
 import { refreshWatchedModelCacheStats } from './modelCacheStore';
 import { takeQueueActionRequest, useQueueActionRequest, type QueueActionRequest } from './queueActionRequests';
-import { clearQueueConfirmation, useQueueConfirmation } from './queueConfirmationStore';
-import { useQueueLoadState } from './queueDataStore';
+import {
+  clearQueueConfirmation,
+  getQueueConfirmationReturnFocus,
+  useQueueConfirmation,
+} from './queueConfirmationStore';
+import { useQueueStatus } from './queueDataStore';
 import { getQueueAction, useQueueActions } from './queueMenuActions';
 import { useQueueUi } from './QueueUiContext';
 
 export const attachQueueDataRuntime = (): (() => void) => {
   const runtime = createProductionQueueRealtimeRuntime({
-    applyStatusChange: (change) => applyQueueItemStatusToReadModels(queryClient, change),
-    invalidate: () => invalidateQueueQueries(queryClient),
     progress: itemProgressStore,
     refreshModelCache: refreshWatchedModelCacheStats,
+    refresher: getQueueRefresher(queryClient),
   });
 
   // Read device options once because changes require restart; hide labels for single-accelerator systems.
@@ -33,14 +36,14 @@ export const attachQueueDataRuntime = (): (() => void) => {
 const noop = () => undefined;
 
 /**
- * Runs a requested action once, through the same model and confirmation as its menu item, after the queue's read model
- * has loaded: before that, every count reads zero and the action would look like it had nothing to do.
+ * Runs a requested action once, through the same model and confirmation as its menu item, after the queue's status has
+ * loaded: before that, every count reads zero and the action would look like it had nothing to do.
  */
 const QueueActionRequestConsumer = ({ request }: { request: QueueActionRequest }) => {
   const { isConnected } = useQueueUi();
-  const { loadState } = useQueueLoadState();
+  const { isPending } = useQueueStatus();
 
-  return loadState === 'loading' && isConnected ? null : <RequestedQueueAction request={request} />;
+  return isPending && isConnected ? null : <RequestedQueueAction request={request} />;
 };
 
 const RequestedQueueAction = ({ request }: { request: QueueActionRequest }) => {
@@ -81,6 +84,7 @@ export const QueueDataRuntime = () => {
         body={confirmation?.body}
         cancelLabel={confirmation?.cancelLabel}
         confirmLabel={confirmation?.confirmLabel ?? ''}
+        finalFocusEl={getQueueConfirmationReturnFocus}
         isOpen={confirmation !== null}
         title={confirmation?.title ?? ''}
         onClose={clearQueueConfirmation}

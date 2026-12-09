@@ -432,6 +432,25 @@ describe('real shell recovery hosts', () => {
     expect(host.textContent).toContain('Fixture ready 0');
   });
 
+  it('mounts a tooltip-only status widget’s tooltip view only while the tooltip shows', async () => {
+    mode = 'status';
+    failure = 'body';
+    broken = false;
+    runtime.widgets[0]!.manifest.bottomPanel = 'tooltip';
+    runtime.store = createWorkbenchStore(makeState(mode));
+    await render();
+    const row = host.querySelector<HTMLElement>('[data-status-bar-widget="fixture"] [role="button"]')!;
+    const tooltipView = () => document.body.textContent?.includes('Fixture ready 0');
+    await expect.poll(() => row.textContent).toBe('Fixture ready');
+    expect(tooltipView()).toBe(false);
+
+    await userEvent.hover(row);
+    await expect.poll(tooltipView).toBe(true);
+
+    await userEvent.unhover(row);
+    await expect.poll(tooltipView).toBe(false);
+  });
+
   it('suppresses a healthy preserve-focus guide under an unrelated modal without reopening its popover', async () => {
     mode = 'status';
     failure = 'lazy';

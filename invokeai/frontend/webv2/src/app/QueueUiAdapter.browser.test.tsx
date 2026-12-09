@@ -23,7 +23,6 @@ let store: ReturnType<typeof createWorkbenchStore>;
 vi.mock('@features/queue/publicApi', async (importOriginal) => ({
   ...(await importOriginal<typeof QueuePublicApi>()),
   getQueueItemDetailOptions: (itemId: number) => ({ queryFn: () => null, queryKey: ['queue', 'item-detail', itemId] }),
-  getQueueReadModelOptions: () => ({ queryFn: () => null, queryKey: ['queue'], staleTime: Number.POSITIVE_INFINITY }),
 }));
 vi.mock('@workbench/useNotify', () => ({ useNotify: () => ({ error: vi.fn(), info: vi.fn(), success: vi.fn() }) }));
 vi.mock('@workbench/useOpenWorkbenchWidget', () => ({ useOpenWorkbenchWidget: () => vi.fn() }));
@@ -51,7 +50,10 @@ await i18n.use(initReactI18next).init({
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const RUN_ID = 'local-run';
-const NO_COMMANDS_RUNTIME = { commands: { register: () => () => undefined } };
+const NO_COMMANDS_RUNTIME = {
+  commands: { register: () => () => undefined },
+  state: { getSnapshot: () => ({}), patch: () => undefined },
+};
 let projectId: string;
 let host: HTMLDivElement;
 let root: Root;

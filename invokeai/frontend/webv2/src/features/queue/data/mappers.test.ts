@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { mapQueueItemDetailDTO, mapQueueItemDTO, mapQueueItemIdsDTO, mapQueueStatusDTO } from './mappers';
+import {
+  mapBatchListDTO,
+  mapQueueItemDetailDTO,
+  mapQueueItemDTO,
+  mapQueueItemIdsDTO,
+  mapQueueStatusDTO,
+} from './mappers';
 
 describe('queue transport mappers', () => {
   it('maps a backend queue item into the live read model', () => {
@@ -162,6 +168,7 @@ describe('queue transport mappers', () => {
         error_message: 'boom',
         error_traceback: 'Traceback…',
         error_type: 'RuntimeError',
+        field_values: [{ field_name: 'value', node_path: 'seed', value: 42 }],
         item_id: 7,
         priority: 1,
         session: { graph, results },
@@ -174,6 +181,7 @@ describe('queue transport mappers', () => {
       errorMessage: 'boom',
       errorTraceback: 'Traceback…',
       errorType: 'RuntimeError',
+      fieldValues: [{ fieldName: 'value', nodePath: 'seed', value: 42 }],
       graph,
       id: 7,
       priority: 1,
@@ -198,6 +206,7 @@ describe('queue transport mappers', () => {
       errorMessage: null,
       errorTraceback: null,
       errorType: null,
+      fieldValues: null,
       graph: {},
       id: 8,
       priority: null,
@@ -220,5 +229,69 @@ describe('queue transport mappers', () => {
         updated_at: '2026-07-18T00:00:00Z',
       }).parentItemId
     ).toBe(7);
+  });
+
+  it('maps a batch page with every summary field, including naive server times', () => {
+    expect(
+      mapBatchListDTO({
+        items: [
+          {
+            avg_duration_s: 14.2,
+            batch_id: 'batch-1',
+            completed_at: null,
+            counts: { canceled: 0, completed: 4, failed: 1, in_progress: 1, pending: 14, total: 20, waiting: 0 },
+            created_at: '2026-07-18 00:00:00',
+            destination: 'canvas',
+            first_error: { error_message: 'CUDA out of memory', error_type: 'OutOfMemoryError', item_id: 12 },
+            origin: 'webv2:p:project-1:q:run-1',
+            pause_after: true,
+            priority: 2,
+            project_id: 'project-1',
+            queue_id: 'default',
+            result_preview: { refs: [{ kind: 'video', name: 'clip.mp4' }], total: 5 },
+            running: [{ device: 'cuda:0', item_id: 13, started_at: '2026-07-18 00:01:00' }],
+            runs: 2,
+            sample_field_values: [{ field_name: 'value', node_path: 'input', value: { image_name: 'in.png' } }],
+            started_at: '2026-07-18T00:00:30Z',
+            user_display_name: 'Dana',
+            user_email: 'dana@example.test',
+            user_id: 'user-dana',
+            variations: [{ distinct: 5, field_name: 'value', node_path: 'positive_prompt' }],
+            workflow_name: 'Upscale 4x',
+          },
+        ],
+        next_cursor: 'cursor-2',
+        totals: { all: 31, canceled: 2, failed: 3 },
+      })
+    ).toEqual({
+      items: [
+        {
+          avgDurationSeconds: 14.2,
+          batchId: 'batch-1',
+          completedAt: null,
+          counts: { canceled: 0, completed: 4, failed: 1, inProgress: 1, pending: 14, total: 20, waiting: 0 },
+          createdAt: '2026-07-18T00:00:00.000Z',
+          destination: 'canvas',
+          firstError: { errorMessage: 'CUDA out of memory', errorType: 'OutOfMemoryError', itemId: 12 },
+          origin: 'webv2:p:project-1:q:run-1',
+          pauseAfter: true,
+          priority: 2,
+          projectId: 'project-1',
+          queueId: 'default',
+          resultPreview: { refs: [{ kind: 'video', name: 'clip.mp4' }], total: 5 },
+          running: [{ device: 'cuda:0', itemId: 13, startedAt: '2026-07-18T00:01:00.000Z' }],
+          runs: 2,
+          sampleFieldValues: [{ fieldName: 'value', nodePath: 'input', value: { imageName: 'in.png' } }],
+          startedAt: '2026-07-18T00:00:30Z',
+          userDisplayName: 'Dana',
+          userEmail: 'dana@example.test',
+          userId: 'user-dana',
+          variations: [{ distinct: 5, fieldName: 'value', nodePath: 'positive_prompt' }],
+          workflowName: 'Upscale 4x',
+        },
+      ],
+      nextCursor: 'cursor-2',
+      totals: { all: 31, canceled: 2, failed: 3 },
+    });
   });
 });

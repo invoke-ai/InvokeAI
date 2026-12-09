@@ -488,6 +488,7 @@ def test_every_owner_column_is_moved_or_stays_for_a_reason() -> None:
         *user_queries._MOVE_BY_KEY.values(),
         *user_queries._MOVE_DOCUMENT_REFERENCES,
         *user_queries._MOVE_CLIENT_STATE,
+        user_queries._MOVE_BATCH_RECORDS,
     )
     moved = {
         (statement.table.name, getattr(column, "key", column))

@@ -124,7 +124,23 @@ export const searchSettings = (
 
 export interface SettingsAvailability {
   canManageAppConfig: boolean;
+  canViewEveryonesQueue: boolean;
 }
+
+const withoutEveryoneQueueScope = (section: SettingsSection): SettingsSection =>
+  section.entries.some(({ field }) => field.id === 'queueJobsScope')
+    ? {
+        ...section,
+        entries: section.entries.map((entry) =>
+          entry.field.id === 'queueJobsScope' && entry.field.kind === 'select'
+            ? {
+                ...entry,
+                field: { ...entry.field, options: entry.field.options.filter((option) => option.value !== 'everyone') },
+              }
+            : entry
+        ),
+      }
+    : section;
 
 /**
  * The settings this account can edit. Everything else is editable everywhere: a per-project setting edits the open
@@ -132,8 +148,11 @@ export interface SettingsAvailability {
  */
 export const getAvailableSettings = (
   sections: readonly SettingsSection[],
-  { canManageAppConfig }: SettingsAvailability
-): SettingsSection[] => sections.filter((section) => section.id !== 'server' || canManageAppConfig);
+  { canManageAppConfig, canViewEveryonesQueue }: SettingsAvailability
+): SettingsSection[] =>
+  sections
+    .filter((section) => section.id !== 'server' || canManageAppConfig)
+    .map((section) => (canViewEveryonesQueue ? section : withoutEveryoneQueueScope(section)));
 
 export interface SettingsBrowseState {
   activeId: string;

@@ -74,6 +74,9 @@ const ROUTE_SHARED_MODULES = [
   '/platform/ui/SliderNumberField.tsx',
   '/platform/ui/Tooltip.tsx',
   '/platform/ui/Menu.tsx',
+  // Both routes boot these through the `@platform/ui` barrel; the queue widget's direct import would split them out.
+  '/platform/ui/Group.tsx',
+  '/platform/ui/StatusWidgetChip.tsx',
   '/platform/ui/Popover.tsx',
   '/platform/ui/widgetOverlayRegistry.ts',
   '/platform/ui/widgetOverlays.ts',
@@ -186,6 +189,17 @@ const EDITOR_BOOT_SHARED_MODULES = [
   '/platform/react/useNativeFileDrag.ts',
   '/workbench/widgets/shared/DropZoneLabel.tsx',
   '/workbench/widgets/shared/useDroppedFileUpload.ts',
+  // Canvas staging and the queue's opened batch share the split button.
+  '/platform/ui/SplitButton.tsx',
+  // The topbar's queue peek and the Queue widget share the running item rows.
+  '/features/queue/ui/lane/RunningItemRow.tsx',
+  '/features/queue/ui/lane/batchText.ts',
+  '/features/queue/ui/CancelQueueItemButton.tsx',
+  '/features/queue/ui/QueueItemThumbnail.tsx',
+  // The rows' thumbnail and the boot-time Preview and Gallery widgets share the streaming frame.
+  '/platform/ui/streaming-image/StreamingImageFrame.tsx',
+  '/platform/ui/streaming-image/streamingImageSource.ts',
+  '/platform/ui/streaming-image/useStreamingImageSource.ts',
 ] as const;
 
 // Editor runtime the workbench store reaches; ungrouped, Rolldown splits it by importer set into extra boot requests.
@@ -235,6 +249,7 @@ const WORKBENCH_RUNTIME_SHARED_MODULES = [
   '/features/queue/runtime/deliveryClaims.ts',
   '/features/queue/runtime/receiptAcknowledgements.ts',
   '/features/queue/ui/useDeviceLabel.ts',
+  '/features/queue/ui/QueueUiContext.tsx',
   '/features/upscale/core/settings.ts',
   '/features/upscale/ui/UpscaleUiContext.tsx',
   '/features/video/core/dimensions.ts',
@@ -356,6 +371,7 @@ const GALLERY_STATE_MODULES = [
   '/features/gallery/ui/galleryStateView.ts',
   '/features/queue/contracts.ts',
   '/features/queue/core/itemLabels.ts',
+  '/features/queue/core/batchLabel.ts',
   '/features/queue/core/queueActivity.ts',
   '/features/queue/core/retryReport.ts',
   '/features/queue/ui/queueOwnership.ts',

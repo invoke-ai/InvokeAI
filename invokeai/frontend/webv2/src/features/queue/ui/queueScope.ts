@@ -1,75 +1,38 @@
-import type { QueueItem } from '@features/queue/core/historyTypes';
-import type { QueueItemReadModel, QueueQueryScope, QueueReadModel } from '@features/queue/core/types';
+import type { QueueJobsScope, QueueLaneScope } from '@features/queue/core/lane';
 import type { TFunction } from 'i18next';
 
-import { buildProjectQueueItemOriginPrefix, parseQueueItemOrigin } from '@features/queue/data/events';
+import { buildProjectQueueItemOriginPrefix } from '@features/queue/data/events';
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 
 import { useQueueUi, type QueueLocalRun, type QueueViewer } from './QueueUiContext';
 
-export type QueueJobsScope = 'active-project' | 'all';
+export type { QueueJobsScope };
 
-export const isQueueItemReadModelInProject = (
-  serverItem: QueueItemReadModel,
-  project: { queue: { items: QueueItem[] } }
-): boolean => {
-  const localQueueItemId = parseQueueItemOrigin(serverItem.origin);
-
-  if (localQueueItemId && project.queue.items.some((item) => item.id === localQueueItemId)) {
-    return true;
-  }
-
-  return project.queue.items.some((item) => item.backendItemIds?.includes(serverItem.id) ?? false);
-};
-
-/** Counted from the project's side so a run that just finished here, awaiting refetch, is not work elsewhere. */
-export const getQueueOpenWorkElsewhere = (
-  model: Pick<QueueReadModel, 'current' | 'items' | 'next'>,
-  scopedOpen: number,
-  project: { queue: { items: QueueItem[] } }
-): number => {
-  const seen = new Set<number>();
-  let projectOpen = 0;
-
-  for (const item of [model.current, model.next, ...model.items]) {
-    if (!item || seen.has(item.id)) {
-      continue;
-    }
-
-    seen.add(item.id);
-
-    if ((item.status === 'pending' || item.status === 'in_progress') && isQueueItemReadModelInProject(item, project)) {
-      projectOpen += 1;
-    }
-  }
-
-  // A large run reaches past the newest-items window, so its own record of awaited backend items counts too.
-  const projectOpenLocally = project.queue.items
-    .filter((item) => item.status === 'pending' || item.status === 'running')
-    .reduce((sum, item) => {
-      const done = new Set([...(item.completedBackendItemIds ?? []), ...(item.cancelledBackendItemIds ?? [])]);
-
-      return sum + (item.backendItemIds ?? []).filter((id) => !done.has(id)).length;
-    }, 0);
-
-  return Math.max(0, scopedOpen - Math.max(projectOpen, projectOpenLocally));
-};
-
+/** `everyone` reads as `mine` but for a multi-user administrator: the server serves other users' batches to them alone. */
 export const getQueueQueryScope = ({
+  canViewEveryone,
   projectId,
   queueJobsScope,
 }: {
+  canViewEveryone: boolean;
   projectId: string | null;
   queueJobsScope: QueueJobsScope;
-}): QueueQueryScope =>
-  queueJobsScope === 'active-project' && projectId
-    ? { originPrefix: buildProjectQueueItemOriginPrefix(projectId) }
-    : {};
+}): QueueLaneScope => {
+  const owner = queueJobsScope === 'everyone' && canViewEveryone ? 'all' : 'me';
 
-export const useQueueQueryScope = (): QueueQueryScope => {
-  const { activeProjectId: projectId, queueJobsScope } = useQueueUi();
+  return queueJobsScope === 'active-project' && projectId
+    ? { originPrefix: buildProjectQueueItemOriginPrefix(projectId), owner }
+    : { owner };
+};
 
-  return useMemo(() => getQueueQueryScope({ projectId, queueJobsScope }), [projectId, queueJobsScope]);
+export const useQueueQueryScope = (): QueueLaneScope => {
+  const { activeProjectId: projectId, queueJobsScope, viewer } = useQueueUi();
+  const canViewEveryone = viewer === 'admin';
+
+  return useMemo(
+    () => getQueueQueryScope({ canViewEveryone, projectId, queueJobsScope }),
+    [canViewEveryone, projectId, queueJobsScope]
+  );
 };
 
 /** Same reach as the query scope and bulk actions; cancel-all counts all of them, shown or not. */
@@ -148,7 +111,10 @@ export const useShownLocalRuns = (): readonly QueueLocalRun[] => {
   }, [dueCount, isConnected, revealTimes, runs]);
 };
 
-/** A member's server counts nobody's history but the whole queue's, so their history counts are unknown. */
+/**
+ * `all`: the single user's whole queue; `allUsers`: an administrator's Everyone scope; `mine`: the viewer's own work
+ * across projects, whose history the server cannot count apart from other users'.
+ */
 export type QueueActionScope = { kind: 'all' | 'allUsers' | 'mine' } | { kind: 'project'; project: string };
 
 export const getQueueActionScope = ({
@@ -166,7 +132,11 @@ export const getQueueActionScope = ({
     return { kind: 'project', project: activeProjectName ?? '' };
   }
 
-  return { kind: viewer === 'admin' ? 'allUsers' : viewer === 'member' ? 'mine' : 'all' };
+  if (viewer === 'single') {
+    return { kind: 'all' };
+  }
+
+  return { kind: viewer === 'admin' && queueJobsScope === 'everyone' ? 'allUsers' : 'mine' };
 };
 
 export const useQueueActionScope = (): QueueActionScope => {

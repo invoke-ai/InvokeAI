@@ -69,7 +69,7 @@ export const DEFAULT_PREFERENCES: WorkbenchPreferences = {
   notifyOnEnqueue: true,
   preferNumericAttentionStyle: false,
   promptFontSize: 'default',
-  queueJobsScope: 'all',
+  queueJobsScope: 'mine',
   reduceMotion: false,
   scopedDefaults: {},
   selectObjectAutoUpdate: DEFAULT_SELECT_OBJECT_AUTO_UPDATE,
@@ -469,11 +469,11 @@ export const normalizeWorkbenchPreferences = (preferences?: WorkbenchPreferences
     ? preferences.promptFontSize
     : DEFAULT_PREFERENCES.promptFontSize,
   queueJobsScope:
-    preferences?.queueJobsScope === 'all-projects'
-      ? 'all'
-      : preferences?.queueJobsScope === 'active-project' || preferences?.queueJobsScope === 'all'
-        ? preferences.queueJobsScope
-        : DEFAULT_PREFERENCES.queueJobsScope,
+    preferences?.queueJobsScope === 'active-project' ||
+    preferences?.queueJobsScope === 'mine' ||
+    preferences?.queueJobsScope === 'everyone'
+      ? preferences.queueJobsScope
+      : DEFAULT_PREFERENCES.queueJobsScope,
   highContrast:
     typeof preferences?.highContrast === 'boolean' ? preferences.highContrast : DEFAULT_PREFERENCES.highContrast,
   galleryDestinationNoticeShown: preferences?.galleryDestinationNoticeShown === true,

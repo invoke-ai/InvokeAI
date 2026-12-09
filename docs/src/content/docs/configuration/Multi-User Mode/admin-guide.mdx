@@ -1,7 +1,7 @@
 ---
 title: Multi-User Administrator Guide
 description: Set up the first administrator, manage accounts, and keep a shared InvokeAI server safe.
-lastUpdated: 2026-11-20
+lastUpdated: 2026-12-08
 sidebar:
   order: 4
 ---
@@ -20,7 +20,7 @@ There are two roles. Any number of accounts can be administrators.
 | Open the Launchpad **Models** and **Nodes** pages to install and edit models and custom nodes | Yes | No: these pages are hidden from users |
 | Manage accounts (Launchpad **Users**) | Yes | No |
 | Server settings and maintenance (**Settings → Server**, database and gallery maintenance) | Yes | No |
-| Queue | Sees every item in full, cancels anyone's, pauses and resumes the queue | Sees their own items in full and other users' with details hidden; cancels only their own |
+| Queue | Sees every batch in full, cancels, reorders and retries anyone's, pauses and resumes the queue, manages the server caches | Sees only their own batches and a count of other users' queued items; acts only on their own |
 | Boards | Opens and manages every user's boards | Their own, and boards others share with them |
 | Library workflows | Sees every user's workflows | Their own and public ones |
 
@@ -286,7 +286,7 @@ Every user's jobs go into one queue. With the default `generation_devices: auto`
 
 | Mode | Order |
 | --- | --- |
-| `round_robin` (default) | Users take turns: the next job comes from the user served longest ago. Priority orders each user's own jobs but never jumps another user's turn, so one large batch cannot hold up everyone else. |
+| `round_robin` (default) | Users take turns: the next job comes from the user served longest ago. Priority, which the Queue panel sets when a batch is moved to run first or last, orders each user's own jobs but never jumps another user's turn, so one large batch cannot hold up everyone else. |
 | `FIFO` | Highest priority first, then oldest. A large batch runs to the end before the next user's jobs start. |
 
 ```yaml
@@ -295,7 +295,13 @@ session_queue_mode: FIFO # or round_robin
 
 Turns between users apply only in multi-user mode. In single-user mode jobs run in submission order; on a multi-GPU machine `round_robin` lets a free GPU pick a job whose models it already has loaded, and `FIFO` turns that off.
 
-As an administrator, the queue shows everyone's jobs in full, and each item's details name the user who queued it. You can cancel or clear anyone's jobs and pause or resume the queue. There is no filter by user.
+As an administrator, choose **Everyone** in the Queue panel's scope menu, or under **Show jobs from** in Settings, to see every user's batches in full, with queued batches grouped by the person who queued them. **This project** and **All my projects** show your own batches, with other users' queued items only counted. With **Everyone** you can cancel, reorder and retry anyone's batches. Also:
+
+- **Pause queue for everyone** in the panel header stops new items from starting for every user; running items finish. Users see **Paused by an administrator**.
+- **Pause after this batch**, in a batch's menu, pauses the queue once that batch is done. A restart clears it, as it clears a pause.
+- **Cancel all items** and **Cancel all queued**, with **All my projects** or **Everyone**, reach every user's items; the confirmation says so.
+- **Clear history** deletes every user's finished items only with **Everyone**. With **All my projects** it deletes only yours, and with **This project** only that project's.
+- **Server caches**, in the panel header, lists the models in the model cache and what each GPU holds. **Unload idle** frees every model not in use, and each idle model can be unloaded on its own; this helps when GPU memory is tight or after an out-of-memory error. The invocation cache can be switched off or cleared there too. Users see only the totals.
 
 Under **Settings → Server**, administrators can also choose **Generation devices** and the **Queue history** limit (finished items kept at startup; blank keeps all, `0` keeps none). Both take effect after a restart.
 

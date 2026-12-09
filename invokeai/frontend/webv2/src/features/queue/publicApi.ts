@@ -1,5 +1,6 @@
-import type { QueueFeatureCommands, QueueQueryScope, QueueReadModel } from './core/types';
-import type { QueueItemStatusChange } from './data/queries';
+import type { QueueLaneCommands } from './core/lane';
+import type { QueueFeatureCommands } from './core/types';
+import type { QueueRefresher } from './data/queueRefresh';
 import type { QueueItemProgressPort, QueueRealtimeRuntime } from './data/realtimeRuntime';
 import type {
   QueueHistoryPort,
@@ -10,8 +11,14 @@ import type {
 } from './runtime';
 import type { QueueModelLoadPort, QueueNodeExecutionPort } from './runtime/coordinator';
 
-import { queueBackend } from './data/httpRealtimeQueueBackend';
-import { queueItemDetailOptions, queueReadModelOptions } from './data/queries';
+import {
+  cancelQueueBatchesQueued,
+  pruneQueueHistory,
+  setQueueBatchBand,
+  setQueuePauseAfterBatch,
+} from './data/batchApi';
+import { queueBackend, retryQueueBySelector } from './data/httpRealtimeQueueBackend';
+import { queueItemDetailOptions } from './data/queries';
 import { createQueueRealtimeRuntime } from './data/realtimeRuntime';
 import { createQueueRuntime } from './runtime';
 import { queueCancelRequests } from './runtime/cancelRequests';
@@ -24,48 +31,31 @@ export const createProductionQueueReceiptAcknowledgements = (store: QueueReceipt
     store,
   });
 
-export const queueCommands: QueueFeatureCommands = {
+export const queueCommands: QueueFeatureCommands & QueueLaneCommands = {
   cancelBatch: queueBackend.cancelBatch,
+  cancelBatchQueued: (batchId) => cancelQueueBatchesQueued([batchId]),
   cancelItem: queueBackend.cancelItem,
   cancelScopedItems: queueBackend.cancelScopedItems,
-  clearFailedItems: queueBackend.clearFailedItems,
-  clearFinishedItems: queueBackend.clearFinishedItems,
-  clearItems: queueBackend.clearItems,
+  clearHistory: pruneQueueHistory,
+  pauseAfterBatch: setQueuePauseAfterBatch,
   pauseProcessor: async () => {
     await queueBackend.pauseProcessor();
   },
   resumeProcessor: async () => {
     await queueBackend.resumeProcessor();
   },
+  retryBySelector: retryQueueBySelector,
   retryItems: queueBackend.retryItems,
+  setBatchBand: setQueueBatchBand,
 };
 
 export const getQueueItemDetailOptions = (itemId: number) => queueItemDetailOptions(queueBackend, itemId);
 
-export const getQueueReadModelOptions = (scope: QueueQueryScope, onRead?: (model: QueueReadModel) => void) =>
-  queueReadModelOptions(queueBackend, scope, onRead);
-
-export const createProductionQueueRealtimeRuntime = ({
-  applyStatusChange,
-  coalesceMs,
-  invalidate,
-  progress,
-  refreshModelCache,
-}: {
-  applyStatusChange: (change: QueueItemStatusChange) => void;
-  coalesceMs?: number;
-  invalidate: () => void | Promise<void>;
+export const createProductionQueueRealtimeRuntime = (ports: {
   progress: QueueItemProgressPort;
   refreshModelCache: () => void | Promise<void>;
-}): QueueRealtimeRuntime =>
-  createQueueRealtimeRuntime({
-    applyStatusChange,
-    backend: queueBackend,
-    coalesceMs,
-    invalidate,
-    progress,
-    refreshModelCache,
-  });
+  refresher: Pick<QueueRefresher, 'refresh' | 'refreshAll'>;
+}): QueueRealtimeRuntime => createQueueRealtimeRuntime({ backend: queueBackend, ...ports });
 
 export const createProductionQueueRuntime = ({
   destinations,

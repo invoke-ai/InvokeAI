@@ -1186,6 +1186,67 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/models/model_cache": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get what the model caches hold, per device and per model.
+         * @description RAM totals, one line per generation device with the model it holds, and every cached model with its state.
+         */
+        get: operations["get_model_cache_state"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/models/model_cache/totals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the model caches' RAM totals, without model names.
+         * @description RAM used and limit and the number of cached models. Readable by every user.
+         */
+        get: operations["get_model_cache_totals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/models/model_cache/unload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unload idle models from the model caches.
+         * @description Unload the named idle models, or every idle model when no keys are given. Models in use are never unloaded;
+         *     named ones are reported in `skipped_in_use`.
+         */
+        post: operations["unload_idle_models"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/models/hf_login": {
         parameters: {
             query?: never;
@@ -3309,7 +3370,7 @@ export type paths = {
         };
         /**
          * Get Invocation Cache Status
-         * @description Clears the invocation cache
+         * @description Returns the invocation cache's status. Readable by every user; changing the cache is admin-only.
          */
         get: operations["get_invocation_cache_status"];
         put?: never;
@@ -3535,6 +3596,28 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queue/{queue_id}/processor/pause_after": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Pause After
+         * @description Pauses the processor once the batch has no pending, in-progress or waiting items, or clears that marker. A bulk
+         *     cancel, clear or delete that leaves the batch nothing pending clears the marker without pausing; canceling a single
+         *     item does not. Kept in memory: a restart clears it, as it does a pause. Admin only.
+         */
+        put: operations["pause_after"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queue/{queue_id}/cancel_all_except_current": {
         parameters: {
             query?: never;
@@ -3661,6 +3744,27 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queue/{queue_id}/retry_by_selector": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Retry By Selector
+         * @description Retries the counted items (root items, and of an item and its retries only the newest) of the statuses, as
+         *     many as the queue has room for, oldest first. Without `batch_id`, only the caller's own items, admins included.
+         */
+        put: operations["retry_by_selector"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queue/{queue_id}/clear": {
         parameters: {
             query?: never;
@@ -3780,6 +3884,67 @@ export type paths = {
          *     users cannot see the current item's identifiers unless they own it.
          */
         get: operations["get_queue_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queue/{queue_id}/batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Queue Batches
+         * @description A page of a section's batches, in its order, with each batch's counts and results. A batch counts its root
+         *     items, and of an item and its retries only the newest.
+         */
+        get: operations["list_queue_batches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queue/{queue_id}/b/{batch_id}/band": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Queue Batch Band
+         * @description Moves the batch's pending items to a band, by their priority. Owner or admin.
+         */
+        put: operations["set_queue_batch_band"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queue/{queue_id}/b/{batch_id}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Queue Batch Items
+         * @description A page of a batch's counted items of a group, in its order. Owner or admin.
+         */
+        get: operations["list_queue_batch_items"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6531,6 +6696,30 @@ export type components = {
              */
             runs: number;
         };
+        /** BatchBandResult */
+        BatchBandResult: {
+            /**
+             * Batch Id
+             * @description The ID of the batch
+             */
+            batch_id: string;
+            /**
+             * Band
+             * @description The band the batch's pending items moved to
+             * @enum {string}
+             */
+            band: "first" | "normal" | "last";
+            /**
+             * Priority
+             * @description The priority the batch's pending items now have; with several owners moved, the largest
+             */
+            priority: number;
+            /**
+             * Updated
+             * @description How many pending items moved
+             */
+            updated: number;
+        };
         /** BatchDatum */
         BatchDatum: {
             /**
@@ -6597,6 +6786,137 @@ export type components = {
              */
             user_id: string;
         };
+        /** BatchFirstError */
+        BatchFirstError: {
+            /**
+             * Item Id
+             * @description The failed counted item with the smallest id
+             */
+            item_id: number;
+            /**
+             * Error Type
+             * @description Its error type
+             */
+            error_type: string | null;
+            /**
+             * Error Message
+             * @description Its error message
+             */
+            error_message: string | null;
+        };
+        /** BatchItemList */
+        BatchItemList: {
+            /**
+             * Items
+             * @description A page of the group's counted items, in its order
+             */
+            items: components["schemas"]["SessionQueueItemSummary"][];
+            /**
+             * Next Cursor
+             * @description The cursor of the next page; null after the last
+             */
+            next_cursor: string | null;
+            /**
+             * Total
+             * @description The group's counted items across pages
+             */
+            total: number;
+        };
+        /** BatchList */
+        BatchList: {
+            /**
+             * Items
+             * @description A page of the section's batches, in its order
+             */
+            items: components["schemas"]["BatchSummary"][];
+            /**
+             * Next Cursor
+             * @description The cursor of the next page; null after the last
+             */
+            next_cursor: string | null;
+            /** @description The section's batches across pages, whatever the status filter */
+            totals: components["schemas"]["BatchListTotals"];
+        };
+        /** BatchListTotals */
+        BatchListTotals: {
+            /**
+             * All
+             * @description Batches in the section
+             */
+            all: number;
+            /**
+             * Failed
+             * @description Batches in the section with a failed counted item
+             */
+            failed: number;
+            /**
+             * Canceled
+             * @description Batches in the section with a canceled counted item
+             */
+            canceled: number;
+        };
+        /**
+         * BatchOrderChangedEvent
+         * @description Event model for batch_order_changed: a batch's pending items moved to another band
+         */
+        BatchOrderChangedEvent: {
+            /**
+             * Timestamp
+             * @description The timestamp of the event
+             */
+            timestamp: number;
+            /**
+             * Queue Id
+             * @description The ID of the queue
+             */
+            queue_id: string;
+            /**
+             * Batch Id
+             * @description The ID of the batch
+             */
+            batch_id: string;
+            /**
+             * User Id
+             * @description The ID of the user who owns the batch
+             */
+            user_id: string;
+            /**
+             * Priority
+             * @description The priority the batch's pending items now have
+             */
+            priority: number;
+        };
+        /** BatchResultPreview */
+        BatchResultPreview: {
+            /**
+             * Refs
+             * @description Up to six results that exist, of the newest completed items first
+             */
+            refs: components["schemas"]["ResultRef"][];
+            /**
+             * Total
+             * @description How many results the batch's completed counted items delivered, media deleted since included
+             */
+            total: number;
+        };
+        /** BatchRunningItem */
+        BatchRunningItem: {
+            /**
+             * Item Id
+             * @description The running item
+             */
+            item_id: number;
+            /**
+             * Device
+             * @description The device running it
+             */
+            device: string | null;
+            /**
+             * Started At
+             * @description When it started
+             */
+            started_at: string | null;
+        };
         /** BatchStatus */
         BatchStatus: {
             /**
@@ -6654,6 +6974,170 @@ export type components = {
              * @description Total number of queue items
              */
             total: number;
+        };
+        /**
+         * BatchSummary
+         * @description A batch as the queue's views show it. Counts cover root items, and of each retry family its newest member.
+         */
+        BatchSummary: {
+            /**
+             * Queue Id
+             * @description The ID of the queue
+             */
+            queue_id: string;
+            /**
+             * Batch Id
+             * @description The ID of the batch
+             */
+            batch_id: string;
+            /**
+             * User Id
+             * @description The ID of the account that owns the batch's items
+             */
+            user_id: string;
+            /**
+             * User Display Name
+             * @description The display name of that account
+             */
+            user_display_name: string | null;
+            /**
+             * User Email
+             * @description The email of that account
+             */
+            user_email: string | null;
+            /**
+             * Project Id
+             * @description The project the batch was enqueued for
+             */
+            project_id: string | null;
+            /**
+             * Origin
+             * @description The origin of the batch
+             */
+            origin: string | null;
+            /**
+             * Destination
+             * @description The destination of the batch
+             */
+            destination: string | null;
+            /**
+             * Created At
+             * @description When the batch was enqueued
+             */
+            created_at: string;
+            /**
+             * Workflow Name
+             * @description The name of the batch's workflow
+             */
+            workflow_name: string | null;
+            /**
+             * Sample Field Values
+             * @description The first item's field values
+             */
+            sample_field_values: components["schemas"]["NodeFieldValue"][] | null;
+            /**
+             * Variations
+             * @description What each batch datum varies; null for batches enqueued before they were recorded
+             */
+            variations: components["schemas"]["BatchVariation"][] | null;
+            /**
+             * Runs
+             * @description How many times the batch runs its data
+             */
+            runs: number;
+            /** @description The counted items by status */
+            counts: components["schemas"]["BatchSummaryCounts"];
+            /**
+             * Priority
+             * @description The highest priority of the batch's pending counted items; 0 without any
+             */
+            priority: number;
+            /**
+             * Running
+             * @description The counted items in progress or waiting
+             */
+            running: components["schemas"]["BatchRunningItem"][];
+            /**
+             * Avg Duration S
+             * @description The mean run time of the completed counted items
+             */
+            avg_duration_s: number | null;
+            /**
+             * Started At
+             * @description When its first counted item started
+             */
+            started_at: string | null;
+            /**
+             * Completed At
+             * @description When its last counted item finished
+             */
+            completed_at: string | null;
+            /** @description Its first failed counted item */
+            first_error: components["schemas"]["BatchFirstError"] | null;
+            /** @description Its results that exist */
+            result_preview: components["schemas"]["BatchResultPreview"];
+            /**
+             * Pause After
+             * @description Whether the processor pauses once this batch is done
+             * @default false
+             */
+            pause_after?: boolean;
+        };
+        /** BatchSummaryCounts */
+        BatchSummaryCounts: {
+            /**
+             * Pending
+             * @description Counted items pending
+             */
+            pending: number;
+            /**
+             * In Progress
+             * @description Counted items in progress
+             */
+            in_progress: number;
+            /**
+             * Waiting
+             * @description Counted items waiting for their workflow-call children
+             */
+            waiting: number;
+            /**
+             * Completed
+             * @description Counted items completed
+             */
+            completed: number;
+            /**
+             * Failed
+             * @description Counted items failed
+             */
+            failed: number;
+            /**
+             * Canceled
+             * @description Counted items canceled
+             */
+            canceled: number;
+            /**
+             * Total
+             * @description Counted items
+             */
+            total: number;
+        };
+        /** BatchVariation */
+        BatchVariation: {
+            /**
+             * Node Path
+             * @description The node a batch datum substitutes into
+             */
+            node_path: string;
+            /**
+             * Field Name
+             * @description The field a batch datum substitutes into
+             */
+            field_name: string;
+            /**
+             * Distinct
+             * @description How many distinct values the datum has
+             */
+            distinct: number;
         };
         /**
          * Blank Image
@@ -6993,6 +7477,12 @@ export type components = {
              * @description The list of batch_ids to cancel all queue items for
              */
             batch_ids: string[];
+            /**
+             * Include In Progress
+             * @description Whether to cancel the running items too; without, only pending and waiting items are canceled, and the workflow-call chains of the running items are left alone
+             * @default true
+             */
+            include_in_progress?: boolean;
         };
         /** Body_copy_images_to_board */
         Body_copy_images_to_board: {
@@ -7174,6 +7664,14 @@ export type components = {
              */
             seed?: number | null;
         };
+        /** Body_pause_after */
+        Body_pause_after: {
+            /**
+             * Batch Id
+             * @description The batch to pause after; null clears the marker
+             */
+            batch_id?: string | null;
+        };
         /** Body_remove_image_from_board */
         Body_remove_image_from_board: {
             /**
@@ -7198,6 +7696,32 @@ export type components = {
              */
             video_name: string;
         };
+        /** Body_retry_by_selector */
+        Body_retry_by_selector: {
+            /**
+             * Batch Id
+             * @description Only this batch's items (owner or admin)
+             */
+            batch_id?: string | null;
+            /**
+             * Origin Prefix
+             * @description Only items whose origin starts with this
+             */
+            origin_prefix?: string | null;
+            /**
+             * Statuses
+             * @description The statuses to retry
+             * @default [
+             *       "failed"
+             *     ]
+             */
+            statuses?: ("failed" | "canceled")[];
+            /**
+             * Except Origin Prefixes
+             * @description Leave out the items whose origin starts with any of these
+             */
+            except_origin_prefixes?: string[] | null;
+        };
         /** Body_search_image_map_by_image */
         Body_search_image_map_by_image: {
             /**
@@ -7205,6 +7729,15 @@ export type components = {
              * @description Reference image file
              */
             image?: Blob | null;
+        };
+        /** Body_set_queue_batch_band */
+        Body_set_queue_batch_band: {
+            /**
+             * Band
+             * @description first: above its owner's other pending items; normal; last
+             * @enum {string}
+             */
+            band: "first" | "normal" | "last";
         };
         /** Body_set_workflow_thumbnail */
         Body_set_workflow_thumbnail: {
@@ -25576,6 +26109,18 @@ export type components = {
              * @default null
              */
             revision: number | null;
+            /**
+             * Step
+             * @description Steps completed, for a stepped operation like denoising
+             * @default null
+             */
+            step: number | null;
+            /**
+             * Total Steps
+             * @description Total steps of the stepped operation
+             * @default null
+             */
+            total_steps: number | null;
         };
         /**
          * InvocationStartedEvent
@@ -42821,6 +43366,153 @@ export type components = {
          * @enum {string}
          */
         MistralVariantType: "cow_mistral3_small" | "mistral3_24b" | "ministral3_3b";
+        /** ModelCacheDevice */
+        ModelCacheDevice: {
+            /**
+             * Device
+             * @description Device id, as in generation_devices (e.g. 'cuda:0')
+             */
+            device: string;
+            /**
+             * Name
+             * @description The device's name
+             */
+            name: string;
+            /**
+             * Vram Used Bytes
+             * @description Bytes of cached model weights on the device
+             */
+            vram_used_bytes: number;
+            /**
+             * Vram Limit Bytes
+             * @description max_cache_vram_gb when set, else the device's total memory; null when unknown
+             */
+            vram_limit_bytes: number | null;
+            /**
+             * Held Cache Key
+             * @description The entry the device holds: in use first, then most VRAM
+             */
+            held_cache_key: string | null;
+            /**
+             * Held Name
+             * @description Name of the held entry's model
+             */
+            held_name: string | null;
+        };
+        /** ModelCacheEntry */
+        ModelCacheEntry: {
+            /**
+             * Cache Key
+             * @description Stable id of the entry; pass it to unload
+             */
+            cache_key: string;
+            /**
+             * Model Key
+             * @description Key of the installed model, or null for a file loaded by path
+             */
+            model_key: string | null;
+            /**
+             * Name
+             * @description The model's name, or the file name of one loaded by path
+             */
+            name: string;
+            /**
+             * Submodel
+             * @description The submodel or part of the model this entry holds
+             */
+            submodel: string | null;
+            /** Size Bytes */
+            size_bytes: number;
+            /**
+             * Vram Bytes
+             * @description Bytes of the weights on `device`
+             */
+            vram_bytes: number;
+            /**
+             * Device
+             * @description Generation device holding some of the weights; null when all are in RAM
+             */
+            device: string | null;
+            /**
+             * Cache Device
+             * @description Generation device whose cache holds the entry
+             */
+            cache_device: string;
+            /**
+             * State
+             * @description in_use: locked, or about to be locked; never unloaded
+             * @enum {string}
+             */
+            state: "in_use" | "idle";
+            /**
+             * Idle Since
+             * @description Admission or last release; null while in use
+             */
+            idle_since: string | null;
+        };
+        /** ModelCacheState */
+        ModelCacheState: {
+            /**
+             * Ram Used Bytes
+             * @description RAM the model caches use (shared weights counted once)
+             */
+            ram_used_bytes: number;
+            /**
+             * Ram Limit Bytes
+             * @description RAM the model caches may use
+             */
+            ram_limit_bytes: number;
+            /**
+             * Model Count
+             * @description Cache entries held; a submodel is its own entry, per device
+             */
+            model_count: number;
+            /**
+             * Stale
+             * @description A device cache was busy (e.g. moving a model to VRAM), so its entries are from its last read
+             */
+            stale: boolean;
+            /**
+             * Devices
+             * @description One per generation device with VRAM; none on CPU
+             */
+            devices: components["schemas"]["ModelCacheDevice"][];
+            /** Models */
+            models: components["schemas"]["ModelCacheEntry"][];
+            /** Idle Count */
+            idle_count: number;
+            /**
+             * Idle Bytes
+             * @description Sum of idle entries' sizes; shared weights free RAM only once
+             */
+            idle_bytes: number;
+        };
+        /**
+         * ModelCacheTotals
+         * @description What the model caches hold, without naming any model.
+         */
+        ModelCacheTotals: {
+            /**
+             * Ram Used Bytes
+             * @description RAM the model caches use (shared weights counted once)
+             */
+            ram_used_bytes: number;
+            /**
+             * Ram Limit Bytes
+             * @description RAM the model caches may use
+             */
+            ram_limit_bytes: number;
+            /**
+             * Model Count
+             * @description Cache entries held; a submodel is its own entry, per device
+             */
+            model_count: number;
+            /**
+             * Stale
+             * @description A device cache was busy (e.g. moving a model to VRAM), so its entries are from its last read
+             */
+            stale: boolean;
+        };
         /**
          * ModelFormat
          * @description Storage format of model.
@@ -46359,6 +47051,38 @@ export type components = {
             retried_items: components["schemas"]["RetriedQueueItem"][];
         };
         /**
+         * QueueProcessorStatusChangedEvent
+         * @description Event model for queue_processor_status_changed: the processor paused or resumed, or its pause-after marker
+         *     was set, cleared or fired
+         */
+        QueueProcessorStatusChangedEvent: {
+            /**
+             * Timestamp
+             * @description The timestamp of the event
+             */
+            timestamp: number;
+            /**
+             * Queue Id
+             * @description The ID of the queue
+             */
+            queue_id: string;
+            /**
+             * Is Started
+             * @description Whether the session processor is started
+             */
+            is_started: boolean;
+            /**
+             * Is Processing
+             * @description Whether a session is being processed
+             */
+            is_processing: boolean;
+            /**
+             * Pause After
+             * @description Whether the processor pauses once a marked batch is done
+             */
+            pause_after: boolean;
+        };
+        /**
          * Qwen35EncoderField
          * @description Field for a Qwen3.5 text encoder: the 4B Anima-3.8B's semantic connector reads, or MOSS-Image's 9B.
          */
@@ -49781,6 +50505,23 @@ export type components = {
          * @enum {string}
          */
         ResourceOrigin: "internal" | "external";
+        /**
+         * ResultRef
+         * @description An image or video a queue item's results name.
+         */
+        ResultRef: {
+            /**
+             * Kind
+             * @description Whether the result is an image or a video
+             * @enum {string}
+             */
+            kind: "image" | "video";
+            /**
+             * Name
+             * @description The image_name or video_name of the result
+             */
+            name: string;
+        };
         /** RetriedQueueItem */
         RetriedQueueItem: {
             /**
@@ -51541,6 +52282,11 @@ export type components = {
              * @description Whether a session is being processed
              */
             is_processing: boolean;
+            /**
+             * Pause After Batch Id
+             * @description The batch after which the processor pauses; null without one, and for non-administrators
+             */
+            pause_after_batch_id?: string | null;
         };
         /**
          * SessionQueueAndProcessorStatus
@@ -51549,6 +52295,17 @@ export type components = {
         SessionQueueAndProcessorStatus: {
             queue: components["schemas"]["SessionQueueStatus"];
             processor: components["schemas"]["SessionProcessorStatus"];
+            /**
+             * Mode
+             * @description The order the queue dequeues in
+             * @enum {string}
+             */
+            mode: "FIFO" | "round_robin";
+            /**
+             * Multiuser
+             * @description Whether the server serves several accounts
+             */
+            multiuser: boolean;
         };
         /** SessionQueueCountsByDestination */
         SessionQueueCountsByDestination: {
@@ -51828,6 +52585,36 @@ export type components = {
              * @description The ID of the parent queue item, if this is a child item
              */
             parent_item_id: number | null;
+            /**
+             * Priority
+             * @description The priority of this queue item
+             */
+            priority?: number | null;
+            /**
+             * Session Id
+             * @description The ID of the session of this queue item
+             */
+            session_id?: string | null;
+            /**
+             * Error Type
+             * @description The error type if this queue item errored
+             */
+            error_type?: string | null;
+            /**
+             * Error Message
+             * @description The error message if this queue item errored
+             */
+            error_message?: string | null;
+            /**
+             * Result Refs
+             * @description The images and videos a finished item delivered that still exist, in result order
+             */
+            result_refs?: components["schemas"]["ResultRef"][] | null;
+            /**
+             * Retried From Item Id
+             * @description The item_id of the queue item that this item was retried from
+             */
+            retried_from_item_id?: number | null;
         };
         /** SessionQueueStatus */
         SessionQueueStatus: {
@@ -56372,6 +57159,31 @@ export type components = {
              * @constant
              */
             format: "unknown";
+        };
+        /** UnloadModelsRequest */
+        UnloadModelsRequest: {
+            /**
+             * Cache Keys
+             * @description Cache keys from get_model_cache_state to unload; null unloads every idle model
+             */
+            cache_keys?: string[] | null;
+        };
+        /** UnloadModelsResult */
+        UnloadModelsResult: {
+            /** Models Unloaded */
+            models_unloaded: number;
+            /** Bytes Freed */
+            bytes_freed: number;
+            /**
+             * Skipped In Use
+             * @description Cache keys left loaded because they are in use
+             */
+            skipped_in_use: string[];
+            /**
+             * Vram Release Refused
+             * @description The device kept its cached memory after the models were dropped; the models were still dropped
+             */
+            vram_release_refused: boolean;
         };
         /**
          * Unsharp Mask
@@ -64945,6 +65757,79 @@ export interface operations {
             };
         };
     };
+    get_model_cache_state: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelCacheState"];
+                };
+            };
+        };
+    };
+    get_model_cache_totals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelCacheTotals"];
+                };
+            };
+        };
+    };
+    unload_idle_models: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UnloadModelsRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnloadModelsResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_hf_login_status: {
         parameters: {
             query?: never;
@@ -69688,11 +70573,63 @@ export interface operations {
             };
         };
     };
+    pause_after: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The queue id to perform this operation on */
+                queue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["Body_pause_after"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionProcessorStatus"];
+                };
+            };
+            /** @description The queue holds no item of the batch */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The batch has nothing left to run */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     cancel_all_except_current: {
         parameters: {
             query?: {
                 /** @description Only cancel queue items whose origin starts with this prefix */
                 origin_prefix?: string | null;
+                /** @description The caller's items, or everyone's (an admin's 'all'; a non-admin's are their own) */
+                owner?: "me" | "all";
             };
             header?: never;
             path: {
@@ -69728,6 +70665,8 @@ export interface operations {
             query?: {
                 /** @description Only cancel queue items whose origin starts with this prefix */
                 origin_prefix?: string | null;
+                /** @description The caller's items, or everyone's (an admin's 'all'; a non-admin's are their own) */
+                owner?: "me" | "all";
             };
             header?: never;
             path: {
@@ -69911,6 +70850,63 @@ export interface operations {
             };
         };
     };
+    retry_by_selector: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The queue id to perform this operation on */
+                queue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["Body_retry_by_selector"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetryItemsResult"];
+                };
+            };
+            /** @description No batch of the caller's (or any, for an admin) has the id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description As for retry_items_by_id */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description As for retry_items_by_id */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     clear: {
         parameters: {
             query?: never;
@@ -69945,7 +70941,12 @@ export interface operations {
     };
     prune: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only prune items whose origin starts with this */
+                origin_prefix?: string | null;
+                /** @description The caller's items, or everyone's (an admin's 'all'; a non-admin's are their own) */
+                owner?: "me" | "all";
+            };
             header?: never;
             path: {
                 /** @description The queue id to perform this operation on */
@@ -70100,6 +71101,160 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SessionQueueAndProcessorStatus"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_queue_batches: {
+        parameters: {
+            query: {
+                /** @description now: batches with an item in progress or waiting; next: batches with pending items and none running; history: batches with nothing left to run */
+                section: "now" | "next" | "history";
+                /** @description The caller's batches, or everyone's (admins) */
+                owner?: "me" | "all";
+                /** @description Only batches whose origin starts with this */
+                origin_prefix?: string | null;
+                /** @description history only: batches with a counted item in this status */
+                status?: ("failed" | "canceled") | null;
+                /** @description The next_cursor of the previous page */
+                cursor?: string | null;
+                /** @description The most batches to return */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The queue id to perform this operation on */
+                queue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchList"];
+                };
+            };
+            /** @description A cursor this read did not return */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_queue_batch_band: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The queue id to perform this operation on */
+                queue_id: string;
+                /** @description The batch to move */
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Body_set_queue_batch_band"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchBandResult"];
+                };
+            };
+            /** @description No batch of the caller's (or any, for an admin) has the id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_queue_batch_items: {
+        parameters: {
+            query: {
+                /** @description open: running, then pending; finished: failed, completed, canceled */
+                group: "open" | "finished";
+                /** @description Only this account's items (admins): a batch id was unique per account only before batches had owners, so two accounts' batches may share one */
+                user_id?: string | null;
+                /** @description The next_cursor of the previous page */
+                cursor?: string | null;
+                /** @description The most items to return */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The queue id to perform this operation on */
+                queue_id: string;
+                /** @description The batch whose items to list */
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchItemList"];
+                };
+            };
+            /** @description A cursor this read did not return */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No batch of the caller's (or any, for an admin) has the id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

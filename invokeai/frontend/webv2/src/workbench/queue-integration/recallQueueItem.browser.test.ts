@@ -1,6 +1,5 @@
 import type { GenerateWidgetValues, MainModelConfig } from '@features/generation/contracts';
 import type * as ModelsModule from '@features/models';
-import type { QueueItemReadModel } from '@features/queue/contracts';
 import type { Project } from '@workbench/projectContracts';
 import type { TFunction } from 'i18next';
 
@@ -57,16 +56,7 @@ it.each(['its module loaded', 'it read the catalog'] as const)(
     const store = createWorkbenchStore(state);
     const notify = { info: vi.fn(), success: vi.fn() };
     const openWidget = vi.fn();
-    const item = {
-      batchId: 'batch-1',
-      createdAt: '2026-01-01T00:00:00Z',
-      id: 1,
-      origin: buildQueueItemOrigin('run-1', project.id),
-      resultImageNames: [],
-      sessionId: 'session-1',
-      status: 'completed',
-      updatedAt: '2026-01-01T00:00:00Z',
-    } satisfies QueueItemReadModel;
+    const item = { fieldValues: null, origin: buildQueueItemOrigin('run-1', project.id), workflowName: null };
 
     // Captured at the press, as the queue's adapter does before it loads this module.
     const owner = captureAccountScope();

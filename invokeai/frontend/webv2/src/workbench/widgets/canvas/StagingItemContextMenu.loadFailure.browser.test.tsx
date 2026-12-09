@@ -25,7 +25,10 @@ vi.mock('@platform/ui/Menu', async (importOriginal) => {
   };
 });
 vi.mock('@features/queue/queries', () => ({
-  getQueueReadModelOptions: () => ({ queryFn: () => Promise.resolve({ items: [] }), queryKey: ['queue-read-model'] }),
+  getQueueItemDetailOptions: (itemId: number) => ({
+    queryFn: () => Promise.resolve({ fieldValues: null, id: itemId }),
+    queryKey: ['queue', 'item-detail', itemId],
+  }),
 }));
 vi.mock('@workbench/WorkbenchContext', async (importOriginal) => ({
   ...(await importOriginal<typeof WorkbenchContextModule>()),

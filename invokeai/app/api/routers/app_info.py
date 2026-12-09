@@ -559,6 +559,6 @@ def disable_invocation_cache(current_admin: AdminUserOrDefault) -> None:
     operation_id="get_invocation_cache_status",
     responses={200: {"model": InvocationCacheStatus}},
 )
-def get_invocation_cache_status(current_admin: AdminUserOrDefault) -> InvocationCacheStatus:
-    """Clears the invocation cache"""
+def get_invocation_cache_status(current_user: CurrentUserOrDefault) -> InvocationCacheStatus:
+    """Returns the invocation cache's status. Readable by every user; changing the cache is admin-only."""
     return ApiDependencies.invoker.services.invocation_cache.get_status()

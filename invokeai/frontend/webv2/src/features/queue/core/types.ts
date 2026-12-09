@@ -197,6 +197,7 @@ export interface QueueItemDetailReadModel {
   errorMessage: string | null;
   errorTraceback: string | null;
   errorType: string | null;
+  fieldValues: QueueNodeFieldValue[] | null;
   /** The compiled graph the session executed; empty when the backend redacted another user's item. */
   graph: Record<string, unknown>;
   id: number;
@@ -237,9 +238,15 @@ export const getPersonalQueueActivity = (counts: QueueCounts): PersonalQueueActi
 export interface QueueProcessorReadModel {
   isProcessing: boolean;
   isStarted: boolean;
+  /** Null for members; absent from servers that predate pause-after. */
+  pauseAfterBatchId?: string | null;
 }
 
+export type QueueDequeueMode = 'FIFO' | 'round_robin';
+
 export interface QueueStatusReadModel {
+  mode?: QueueDequeueMode;
+  multiuser?: boolean;
   processor: QueueProcessorReadModel;
   queue: QueueCounts;
 }
@@ -265,14 +272,6 @@ export interface QueueItemProgressTarget {
   itemIndex: number;
 }
 
-export interface QueueReadModel {
-  current: QueueItemReadModel | null;
-  items: QueueItemReadModel[];
-  next: QueueItemReadModel | null;
-  scope: QueueQueryScope;
-  status: QueueStatusReadModel;
-}
-
 export interface QueueResultImageOptions {
   resultNodeIds?: readonly string[];
 }
@@ -291,10 +290,11 @@ export interface QueueFeatureCommands {
   cancelBatch(batchId: string): Promise<number>;
   /** Resolves with the item as the cancel left it: unchanged, so not canceled, when it had already finished. */
   cancelItem(itemId: number): Promise<QueueItemReadModel>;
-  cancelScopedItems(scope?: QueueQueryScope, options?: { keepCurrent?: boolean }): Promise<void>;
-  clearFailedItems(scope?: QueueQueryScope): Promise<void>;
-  clearFinishedItems(scope?: QueueQueryScope): Promise<void>;
-  clearItems(scope?: QueueQueryScope): Promise<void>;
+  /** An administrator reaches other users' items only with `owner: 'all'`. */
+  cancelScopedItems(
+    scope?: QueueQueryScope & { owner?: 'all' | 'me' },
+    options?: { keepCurrent?: boolean }
+  ): Promise<void>;
   pauseProcessor(): Promise<void>;
   resumeProcessor(): Promise<void>;
   /** Re-queues failed or canceled root items from their saved sessions; resolves with the ids actually retried. */
@@ -346,14 +346,6 @@ export interface QueueBackendPort extends QueueFeatureCommands {
   /** Hydrate result videos for display; videos that are gone or unreadable are omitted. */
   getResultVideos(videoNames: string[], sourceQueueItemId: string, queuedAt: string): Promise<QueueResultVideo[]>;
   listItems(): Promise<QueueBackendItem[]>;
-  readCurrent(scope?: QueueQueryScope, signal?: AbortSignal): Promise<QueueItemReadModel | null>;
-  /** With `limit`, the first ids of that order; a server that predates `limit` returns every id. */
-  readItemIds(
-    order: 'asc' | 'desc',
-    scope?: QueueQueryScope,
-    signal?: AbortSignal,
-    limit?: number
-  ): Promise<QueueItemIdsReadModel>;
   /**
    * All executing items and up to 50 waiting parents in scope, independently of recent history.
    * Origin-scoped reads retain all waiting roots of executing children, even beyond 50.
@@ -361,7 +353,6 @@ export interface QueueBackendPort extends QueueFeatureCommands {
    */
   readActiveItemIds(scope?: QueueQueryScope, signal?: AbortSignal): Promise<QueueItemIdsReadModel>;
   readItemsById(itemIds: number[], signal?: AbortSignal): Promise<QueueItemReadModel[]>;
-  readNext(scope?: QueueQueryScope, signal?: AbortSignal): Promise<QueueItemReadModel | null>;
   readStatus(scope?: QueueQueryScope, signal?: AbortSignal): Promise<QueueStatusReadModel>;
   readItemDetail(itemId: number, signal?: AbortSignal): Promise<QueueItemDetailReadModel>;
   retryItems(itemIds: number[]): Promise<number[]>;

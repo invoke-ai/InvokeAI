@@ -329,6 +329,22 @@ describe('Select Object auto-update preference', () => {
   });
 });
 
+describe('normalizeWorkbenchPreferences queue scope', () => {
+  it('reads the stored all-projects values as mine and keeps the three current values', () => {
+    const scope = (queueJobsScope: unknown) => store.normalizeWorkbenchPreferences({ queueJobsScope }).queueJobsScope;
+
+    expect(['all', 'all-projects', 'active-project', 'mine', 'everyone', 'nonsense', undefined].map(scope)).toEqual([
+      'mine',
+      'mine',
+      'active-project',
+      'mine',
+      'everyone',
+      'mine',
+      'mine',
+    ]);
+  });
+});
+
 describe('normalizeWorkbenchPreferences language', () => {
   it('migrates legacy ua preferences to the uk locale file', () => {
     expect(store.normalizeWorkbenchPreferences({ language: 'ua' as never }).language).toBe('uk');

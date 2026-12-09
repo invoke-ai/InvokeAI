@@ -52,20 +52,19 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@features/queue/queries', () => ({
-  getQueueReadModelOptions: (scope: { originPrefix: string }) => ({
+  getQueueItemDetailOptions: (itemId: number) => ({
     queryFn: () =>
       Promise.resolve({
-        items: [
-          {
-            fieldValues: [
-              { nodePath: 'positive_prompt', value: 'a staged cat' },
-              { nodePath: 'seed', value: 4242 },
-            ],
-            id: 77,
-          },
-        ],
+        fieldValues:
+          itemId === 77
+            ? [
+                { nodePath: 'positive_prompt', value: 'a staged cat' },
+                { nodePath: 'seed', value: 4242 },
+              ]
+            : null,
+        id: itemId,
       }),
-    queryKey: ['queue-read-model', scope.originPrefix],
+    queryKey: ['queue', 'item-detail', itemId],
   }),
 }));
 

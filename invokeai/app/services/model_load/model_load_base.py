@@ -2,8 +2,9 @@
 
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Callable, Iterable, Optional
+from typing import Callable, Collection, Iterable, Optional
 
+from invokeai.app.services.model_load.model_load_common import ModelCacheState, ModelCacheTotals, UnloadModelsResult
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
 from invokeai.backend.model_manager.load import LoadedModel, LoadedModelWithoutConfig
 from invokeai.backend.model_manager.load.model_cache.model_cache import ModelCache
@@ -71,6 +72,21 @@ class ModelLoadServiceBase(ABC):
         Use this for maintenance operations that must apply to every device (clear cache, drop a
         model from all devices, shutdown).
         """
+
+    @abstractmethod
+    def get_cache_state(self) -> ModelCacheState:
+        """What every device cache holds: RAM totals, a line per generation device, and each entry with its state.
+        Never waits for a busy cache: its last read is used and the result is marked stale. Model names are read
+        from the store afterwards."""
+
+    @abstractmethod
+    def get_cache_totals(self) -> ModelCacheTotals:
+        """The RAM totals and entry count of `get_cache_state`, without model names."""
+
+    @abstractmethod
+    def unload_idle_models(self, cache_keys: Optional[Collection[str]] = None) -> UnloadModelsResult:
+        """Drop the idle entries among `cache_keys` (all idle entries when None) from every device cache. Entries in
+        use are never dropped; selected ones are reported in `skipped_in_use`."""
 
     @abstractmethod
     def load_model_from_path(
