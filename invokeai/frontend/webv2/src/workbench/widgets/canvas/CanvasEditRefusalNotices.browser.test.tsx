@@ -211,6 +211,9 @@ describe('CanvasEditRefusalNotices', () => {
       title: '“Photo” is locked',
     });
 
+    await userEvent.hover(openToasts()[0]!);
+    await expect.poll(() => openToasts().every((toast) => toast.hasAttribute('data-stack'))).toBe(true);
+
     const photoOffer = openToasts().find((toast) => toast.textContent?.includes('“Photo” is locked'))!;
     await userEvent.click(
       [...photoOffer.querySelectorAll('button')].find((button) => button.textContent === 'Paint on a new layer')!

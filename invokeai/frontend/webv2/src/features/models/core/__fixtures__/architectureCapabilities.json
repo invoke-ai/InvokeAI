@@ -750,6 +750,10 @@
         {
           "base": "qwen-image",
           "latent_channels": null
+        },
+        {
+          "base": "wan",
+          "latent_channels": 16
         }
       ]
     }
@@ -806,6 +810,10 @@
         {
           "base": "qwen-image",
           "latent_channels": null
+        },
+        {
+          "base": "wan",
+          "latent_channels": 16
         }
       ]
     }
@@ -1044,6 +1052,10 @@
         {
           "base": "qwen-image",
           "latent_channels": null
+        },
+        {
+          "base": "wan",
+          "latent_channels": 16
         }
       ]
     }

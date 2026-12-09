@@ -1,7 +1,7 @@
 import { getCollection } from 'astro:content';
 import { defineRouteMiddleware } from '@astrojs/starlight/route-data';
 
-import { CROWDIN_PROJECT_URL, getPathLocale, locales, splitSitePath, translatedLocales } from './config/locales.mjs';
+import { getPathLocale, locales, splitSitePath, translatedLocales } from './config/locales.mjs';
 import { getCurrentTopic, topicLabel } from './config/topics';
 import { localizedHref, withBase } from './lib/base-path';
 import { isLocalizablePage } from './lib/docs-page';
@@ -38,10 +38,6 @@ const getDocsIndex = async () => {
 export const onRequest = defineRouteMiddleware(async (context, next) => {
   const route = context.locals.starlightRoute;
   const docsIndex = await getDocsIndex();
-  // Translations are Crowdin's to change: an edit to a translated file would be overwritten by its next sync. A page
-  // without an edit link (`editUrl: false`) keeps none.
-  if (route.locale && !route.isFallback && route.editUrl) route.editUrl = new URL(CROWDIN_PROJECT_URL);
-
   // Starlight lists every locale's route as a language alternate, but a fallback route is the English page (see the
   // canonical link below). Keep the alternates of the languages the page is translated into, and none without one or
   // on a fallback route, which is not the page search engines index.

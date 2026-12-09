@@ -30,13 +30,14 @@ const galleryApi = vi.hoisted(() => ({
 }));
 
 vi.mock('@features/gallery', () => galleryApi);
-// The transport under the gallery's shared metadata query.
+// The transports under the gallery's shared metadata and workflow queries.
 vi.mock('@features/gallery/data/backend', async (importOriginal) => ({
   ...(await importOriginal<typeof GalleryBackendModule>()),
   getGalleryImageMetadata: galleryApi.galleryImages.metadata,
+  getGalleryImageWorkflow: galleryApi.galleryImages.workflow,
 }));
 
-import { galleryImageMetadataOptions, galleryKeys } from '@features/gallery/queries';
+import { galleryImageMetadataOptions, galleryImageWorkflowOptions, galleryKeys } from '@features/gallery/queries';
 import {
   resetArchitectureCapabilities,
   setArchitectureCapabilities,
@@ -900,6 +901,96 @@ describe('executeImageRecall', () => {
       expect((await recallVae())?.key).toBe(vae.key);
     });
 
+    it('names the picks it cleared, since the panel may show them nowhere', async () => {
+      galleryApi.galleryImages.workflow.mockResolvedValue({ graph: '{}', workflow: null });
+      const { add, commands } = createCommands();
+      const english = await createRecallTranslator('en');
+
+      galleryApi.galleryImages.metadata.mockResolvedValue(record);
+      await executeImageRecall({
+        queryClient,
+        t: english,
+        commands,
+        getGenerateValues: () => ({ modelKey: model.key, vae }),
+        image,
+        kind: 'remix',
+        models: [model, vae],
+        projectId: 'project-1',
+      });
+
+      expect(add).toHaveBeenCalledTimes(1);
+      expect(add).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: 'success',
+          message: expect.stringContaining('Recall cleared picks the image did not use: VAE.'),
+        })
+      );
+    });
+
+    it('reads the workflow Image Details already read, and reads it once per image', async () => {
+      galleryApi.galleryImages.workflow.mockResolvedValue({ graph: '{}', workflow: null });
+      await queryClient.fetchQuery(galleryImageWorkflowOptions(accountLifecycle.capture(), image.imageName));
+
+      await recallVae();
+      await recallVae();
+
+      expect(galleryApi.galleryImages.workflow).toHaveBeenCalledTimes(1);
+    });
+
+    it('reads no workflow while the recorded model is not installed, since nothing could be cleared', async () => {
+      const { commands } = createCommands();
+
+      galleryApi.galleryImages.metadata.mockResolvedValue({
+        ...record,
+        model: { base: 'sdxl', key: 'gone', name: 'Gone', type: 'main' },
+      });
+      await executeImageRecall({
+        queryClient,
+        t,
+        commands,
+        getGenerateValues: () => ({ modelKey: model.key, vae }),
+        image,
+        kind: 'remix',
+        models: [model, vae],
+        projectId: 'project-1',
+      });
+
+      expect(galleryApi.galleryImages.workflow).not.toHaveBeenCalled();
+    });
+
+    describe('the decode settings of a record with no loader selections', () => {
+      // A migrated workflow stamps the first precision option whatever its decode did.
+      const recallPrecision = async (workflow: string | null) => {
+        const { commands, setSettings } = createCommands();
+
+        galleryApi.galleryImages.workflow.mockResolvedValue({ graph: '{}', workflow });
+        const { rand_device: _randDevice, ...unmarked } = record;
+
+        galleryApi.galleryImages.metadata.mockResolvedValue({ ...unmarked, vae_precision: 'fp16' });
+        await executeImageRecall({
+          queryClient,
+          t,
+          commands,
+          getGenerateValues: () => ({ modelKey: model.key }),
+          image,
+          kind: 'remix',
+          models: [model],
+          projectId: 'project-1',
+        });
+
+        return (setSettings.mock.calls[0]![0] as GenerateWidgetValues).vaePrecision;
+      };
+
+      it('restores the VAE precision of an image that embeds no workflow', async () => {
+        await expect(recallPrecision(null)).resolves.toBe('fp16');
+      });
+
+      it('leaves the VAE precision alone for a run of an embedded workflow, whose editor writes defaults', async () => {
+        // SDXL's model default, which the model selection falls back on.
+        await expect(recallPrecision('{"nodes":[]}')).resolves.toBe('fp32');
+      });
+    });
+
     it('reads the embedded workflow once per image, whatever the number of recalls', async () => {
       galleryApi.galleryImages.workflow.mockResolvedValue({ graph: '{}', workflow: null });
 
@@ -932,6 +1023,53 @@ describe('executeImageRecall', () => {
       galleryApi.galleryImages.workflow.mockRejectedValue(new ApiError('Internal Server Error', 500));
 
       expect((await recallVae())?.key).toBe(vae.key);
+    });
+
+    it('says the decode settings were held back when the workflow cannot be read', async () => {
+      galleryApi.galleryImages.workflow.mockRejectedValue(new ApiError('Conflict', 409));
+      const english = await createRecallTranslator('en');
+      const { add, commands, setSettings } = createCommands();
+      const { rand_device: _randDevice, ...unmarked } = record;
+
+      galleryApi.galleryImages.metadata.mockResolvedValue({ ...unmarked, vae_precision: 'fp16' });
+      await executeImageRecall({
+        queryClient,
+        t: english,
+        commands,
+        getGenerateValues: () => ({ modelKey: model.key }),
+        image,
+        kind: 'remix',
+        models: [model],
+        projectId: 'project-1',
+      });
+
+      // SDXL's model default: the recorded precision was not applied.
+      expect((setSettings.mock.calls[0]![0] as GenerateWidgetValues).vaePrecision).toBe('fp32');
+      expect(add).toHaveBeenCalledWith({
+        kind: 'info',
+        message:
+          "The image's VAE precision or color compensation was not restored because its workflow could not be read.",
+        title: 'Some image data was not recalled',
+      });
+    });
+
+    it('adds no notice when the workflow read fails for a record without decode settings', async () => {
+      galleryApi.galleryImages.workflow.mockRejectedValue(new ApiError('Conflict', 409));
+      const { add, commands } = createCommands();
+
+      galleryApi.galleryImages.metadata.mockResolvedValue(record);
+      await executeImageRecall({
+        queryClient,
+        t: await createRecallTranslator('en'),
+        commands,
+        getGenerateValues: () => ({ modelKey: model.key, vae }),
+        image,
+        kind: 'remix',
+        models: [model, vae],
+        projectId: 'project-1',
+      });
+
+      expect(add).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -980,6 +1118,17 @@ describe('executeImageRecall', () => {
     };
     const recallInto = async (kind: 'prompts' | 'remix', metadata: Record<string, unknown>) =>
       (await recallValues(kind, metadata)).qwen3VLEncoderModel;
+
+    it('fills the default VAE of the fallback model beside decode settings, which are no VAE pick', async () => {
+      const vae = { base: 'sdxl', format: 'checkpoint', key: 'sdxl-vae', name: 'SDXL VAE', type: 'vae' } as ModelConfig;
+      const withDefaultVae = { ...model, default_settings: { vae: vae.key } } as ModelConfig;
+
+      galleryApi.galleryImages.workflow.mockResolvedValue({ graph: '{}', workflow: null });
+      const values = await recallValues('remix', { vae_precision: 'fp16' }, withDefaultVae, [withDefaultVae, vae]);
+
+      expect(values.vaePrecision).toBe('fp16');
+      expect(values.vae?.key).toBe(vae.key);
+    });
 
     it('lets a remix of an image made with the bundled encoder keep the bundled one', async () => {
       await expect(

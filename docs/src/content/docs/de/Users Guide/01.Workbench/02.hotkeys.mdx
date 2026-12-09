@@ -1,0 +1,220 @@
+---
+title: Tastenkürzel
+description: Alle Standard-Tastenkürzel in Invoke, wo jedes davon funktioniert und wie Sie Tastenkürzel in den Settings ändern, hinzufügen, deaktivieren oder zurücksetzen.
+lastUpdated: 2026-11-14
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+Die meisten Befehle in Invoke haben ein Tastenkürzel, und Sie können jedes davon ändern. Diese Seite erklärt, wo Tastenkürzel funktionieren und wie Sie sie ändern, und listet alle Standardbelegungen auf.
+
+In den Tabellen steht <kbd>Mod</kbd> für <kbd>Ctrl</kbd> unter Windows und Linux und für <kbd>Cmd</kbd> unter macOS. Unter macOS ist <kbd>Alt</kbd> die <kbd>Option</kbd>-Taste. Invoke zeigt jedes Tastenkürzel mit den Tastennamen Ihrer Plattform an.
+
+## Wo Tastenkürzel funktionieren
+
+- **App**-Tastenkürzel funktionieren überall in der Workbench.
+- **Panel**-Tastenkürzel (Canvas, Workflows, Viewer, Gallery, Queue) funktionieren nur, während dieses Panel den Tastaturfokus hat. Klicken Sie in ein Panel oder verschieben Sie den Fokus dorthin, damit seine Tasten Vorrang haben. Das mittlere Panel hat den Fokus, wenn ein Projekt geöffnet wird, und erhält ihn zurück, wenn ein fokussiertes Fenster angedockt oder geschlossen wird. Die Viewer-Tastenkürzel gehören zum **Preview**-Panel.
+- Wenn ein Panel-Tastenkürzel dieselbe Taste wie ein App-Tastenkürzel verwendet, hat das Panel-Tastenkürzel Vorrang, solange dieses Panel den Fokus hat, und das App-Tastenkürzel funktioniert überall sonst. Zum Beispiel wählt <kbd>T</kbd> auf dem Canvas das Textwerkzeug aus und klappt anderswo das linke Panel ein.
+- Während Sie in ein Textfeld tippen, bewirken Einzeltasten-Kürzel nichts, damit Ihre Eingabe nie unterbrochen wird. Tastenkürzel, die beim Schreiben eines Prompts sinnvoll sind, funktionieren dort trotzdem: Invoke, Invoke Front, Invoke To Other Destination, Focus Prompt, die Tasten für den Prompt-Verlauf und die Prompt-Gewichtung, Open Project Switcher, Open Settings, die Befehlspalette sowie die Tasten zum Fokussieren von Bereichen und Widgets.
+- Während ein Dialog geöffnet ist, funktioniert nur das Tastenkürzel der Befehlspalette.
+- Ein geöffnetes Menü oder eine geöffnete Liste behält ihre eigenen Pfeiltasten, <kbd>Enter</kbd>, <kbd>Esc</kbd>, <kbd>Space</kbd> und Buchstabentasten.
+- Ein einfaches <kbd>Space</kbd> oder <kbd>Enter</kbd> auf einer fokussierten Schaltfläche oder Kachel betätigt diese immer, unabhängig vom Tastenkürzel. Ebenso behält ein fokussierter Schieberegler oder eine fokussierte Optionsgruppe ihre Pfeiltasten, <kbd>Home</kbd> und <kbd>End</kbd>.
+- Einige Tastenkürzel, etwa der Zoom mit <kbd>Mod</kbd>+<kbd>1</kbd> auf dem Canvas, sind auch Browser-Tastenkürzel. Sie funktionieren nur, wenn der Browser die Tasten an die Seite weitergibt.
+
+Der Chip **Shortcuts** in der Statusleiste listet die Tasten für das auf, was gerade den Fokus hat, einschließlich der Zeigergesten auf dem Canvas und der Haltetasten, die nicht anpassbar sind, etwa das Halten von <kbd>C</kbd> für das Rahmenwerkzeug.
+
+## Tastenkürzel ändern
+
+Öffnen Sie **Settings** (<kbd>Mod</kbd>+<kbd>,</kbd> oder über das App-Menü) und wählen Sie **Keyboard shortcuts**. Sie können auch **Keyboard Shortcuts** in der [Befehlspalette](#app) oder **Keyboard shortcut settings** im Chip **Shortcuts** der Statusleiste wählen.
+
+Die Liste **Hotkeys** gruppiert alle Tastenkürzel unter App, Canvas, Workflows, Viewer, Gallery und Queue, unabhängig davon, ob das jeweilige Panel in Ihrem Layout vorhanden ist. **Search hotkeys** filtert die Liste nach Befehlsname oder Standardtaste. Ihre Tastenkürzel werden mit Ihrem Konto gespeichert und gelten in jedem Projekt.
+
+<Steps>
+1. Klicken Sie auf den Tasten-Chip einer Zeile, um ihn zu ändern. Der Chip zeigt **Press keys** an: Drücken Sie die neue Kombination. Drücken Sie <kbd>Esc</kbd>, um die Aufnahme zu beenden, ohne den Chip zu ändern, oder klicken Sie auf die Papierkorb-Schaltfläche, um diese Taste zu entfernen.
+2. Klicken Sie auf **+** (**Add hotkey**), um dem Befehl eine weitere Taste zuzuweisen. Ein Befehl kann mehrere haben.
+3. Klicken Sie auf das Häkchen (**Save hotkey edit**), um die Änderung zu übernehmen, oder auf **×** (**Cancel hotkey edit**), um sie zu verwerfen.
+</Steps>
+
+- **Disable** entfernt alle Tasten von einem Befehl. Die Zeile zeigt dann **Disabled** an.
+- Ein Punkt neben dem Namen eines Befehls markiert ein Tastenkürzel, das von seiner Standardbelegung abweicht. Die Schaltfläche **Reset hotkey** in der Zeile setzt es auf die Standardbelegung zurück; **Reset all** oben in der Liste setzt alle Tastenkürzel zurück.
+
+Invoke prüft jede Änderung, bevor Sie sie speichern:
+
+- **Conflicts with …** (in Rot) bedeutet, dass ein anderer Befehl diese Taste dort bereits verwendet, wo dieser Befehl funktioniert, sodass die Taste zwei Dinge gleichzeitig tun würde. Das Häkchen bleibt deaktiviert, bis Sie eine andere Taste wählen oder zuerst den anderen Befehl ändern.
+- **Duplicate binding in this hotkey** bedeutet, dass dieselbe Taste in einer Zeile zweimal aufgeführt ist.
+- **Takes this key from … while … has focus** und **… takes this key while … has focus** (in Gelb) bedeuten, dass sich ein Panel-Tastenkürzel und ein App-Tastenkürzel die Taste teilen. Das ist erlaubt: Jedes funktioniert weiterhin an seiner eigenen Stelle, wie unter [Wo Tastenkürzel funktionieren](#where-shortcuts-work) beschrieben.
+
+## App
+
+Diese funktionieren überall in der Workbench.
+
+| Tasten | Befehl | Funktion |
+| --- | --- | --- |
+| <kbd>Mod</kbd>+<kbd>K</kbd> | Open Command Palette | Öffnet oder schließt die Befehlspalette, auch während Sie tippen oder ein Dialog geöffnet ist |
+| <kbd>Mod</kbd>+<kbd>Enter</kbd> | Invoke | Stellt die aktive Route in die Warteschlange |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> | Invoke Front | Stellt sie vor Ihre ausstehenden Einträge in die Warteschlange |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Enter</kbd> | Invoke To Other Destination | Stellt einmalig in die Warteschlange, wobei die Ergebnisse an das andere Ziel gesendet werden (Gallery statt Canvas oder Canvas statt Gallery). Die gespeicherte Route ändert sich nicht. |
+| <kbd>Shift</kbd>+<kbd>X</kbd> | Cancel current or next queue item | Bricht den laufenden Eintrag ab oder, zwischen zwei Einträgen, den nächsten wartenden. Das Halten der Taste bricht einen Eintrag ab |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> | Cancel all queue items | Bricht nach Ihrer Bestätigung alle nicht abgeschlossenen Einträge ab |
+| <kbd>Alt</kbd>+<kbd>A</kbd> | Focus Prompt | Öffnet Generate und setzt den Cursor in den Prompt |
+| <kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>Alt</kbd>+<kbd>↓</kbd> | Prompt History Prev / Prompt History Next | Blättert durch Ihren Prompt-Verlauf |
+| <kbd>Ctrl</kbd>+<kbd>↑</kbd> / <kbd>Ctrl</kbd>+<kbd>↓</kbd> | Prompt Weight Up / Prompt Weight Down | Erhöht oder verringert die Attention-Gewichtung an der Cursorposition in einem Prompt-Feld. Funktioniert nur, wenn das ausgewählte Modell Attention-Syntax liest; <kbd>Ctrl</kbd> ist auch unter macOS die Control-Taste. |
+| <kbd>Mod</kbd>+<kbd>P</kbd> | Open Project Switcher | Öffnet den Projektwechsler |
+| <kbd>Mod</kbd>+<kbd>,</kbd> | Open Settings | Öffnet die Settings |
+| <kbd>1</kbd> | Open Generate | Zeigt das Panel Generate an |
+| <kbd>2</kbd> | Open Canvas | Zeigt den Canvas in der Mitte an |
+| <kbd>3</kbd> | Open Upscale | Zeigt das Panel Upscale an |
+| <kbd>4</kbd> | Open Workflow editor | Zeigt den Workflow-Editor in der Mitte an |
+| <kbd>5</kbd> | Open Model Manager | Öffnet den Model Manager |
+| <kbd>6</kbd> | Open Queue | Zeigt das Panel Queue an |
+
+### Layout und Fokus
+
+| Tasten | Befehl | Funktion |
+| --- | --- | --- |
+| <kbd>T</kbd> oder <kbd>O</kbd> | Toggle Left Panel | Klappt das linke Panel ein oder aus |
+| <kbd>G</kbd> | Toggle Right Panel | Klappt das rechte Panel ein oder aus |
+| <kbd>F</kbd> | Toggle Panels | Klappt alle seitlichen und unteren Panels auf einmal ein oder aus |
+| <kbd>Z</kbd> | Toggle Preview | Holt die Preview in die Mitte oder nimmt sie dort heraus |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Z</kbd> | Undo layout change | Macht die letzte Änderung am Layout rückgängig |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Redo layout change | Stellt die rückgängig gemachte Layout-Änderung wieder her |
+| <kbd>Alt</kbd>+<kbd>1</kbd> bis <kbd>Alt</kbd>+<kbd>4</kbd> | Select Compose Preset, Select Edit Preset, Select Video Preset, Select Workflow Preset | Wechselt zu diesem integrierten Layout-Preset |
+| <kbd>Alt</kbd>+<kbd>Shift</kbd>+Pfeiltasten (<kbd>Ctrl</kbd>+<kbd>Cmd</kbd>+Pfeiltasten unter macOS) | Focus Region Left, Right, Up, Down | Verschiebt den Tastaturfokus in den benachbarten Bereich der Workbench |
+| <kbd>Alt</kbd>+<kbd>Page Up</kbd> / <kbd>Alt</kbd>+<kbd>Page Down</kbd> | Select Previous Widget / Select Next Widget | Zeigt das vorherige oder nächste Panel im fokussierten Bereich an |
+
+**Revert layout to saved preset**, **Save Layout Preset** und **Show widgets** haben keine Standardtasten; weisen Sie ihnen in den Settings Tasten zu, wenn Sie sie häufig verwenden. Siehe [Rundgang](/users-guide/workbench/introduction/) zu Layouts und Presets.
+
+## Canvas
+
+Diese funktionieren, während der Canvas den Fokus hat. Die Tasten für Werkzeuge, Pinselgröße, Farbe und Rückgängig funktionieren auch, während das Panel **Layers** den Fokus hat.
+
+### Werkzeuge und Farben
+
+| Tasten | Befehl | Funktion |
+| --- | --- | --- |
+| <kbd>H</kbd> | Select pan tool | Verschiebe-Werkzeug für die Ansicht (Pan) |
+| <kbd>V</kbd> | Select move tool | Bewegen-Werkzeug |
+| <kbd>Shift</kbd>+<kbd>T</kbd> | Transform selected layer | Beginnt mit dem Transformieren des ausgewählten Layers oder wählt das Transformieren-Werkzeug aus, wenn kein Layer ausgewählt ist |
+| <kbd>B</kbd> | Select brush tool | Pinselwerkzeug |
+| <kbd>E</kbd> | Select eraser tool | Radierer |
+| <kbd>L</kbd> | Select lasso tool | Lasso-Werkzeug; erneut drücken, um zwischen Freihand und Polygon zu wechseln |
+| <kbd>M</kbd> | Select marquee tool | Auswahlrechteck-Werkzeug; erneut drücken, um zwischen Rechteck und Ellipse zu wechseln |
+| <kbd>U</kbd> | Select shape tool | Formwerkzeug; erneut drücken, um durch Rechteck, Ellipse, Dreieck, Stern, Polygon und Freihand zu wechseln |
+| <kbd>T</kbd> | Select text tool | Textwerkzeug |
+| <kbd>G</kbd> | Select gradient tool | Verlaufswerkzeug |
+| <kbd>I</kbd> | Select color picker | Pipette |
+| <kbd>[</kbd> / <kbd>]</kbd> | Decrease brush/eraser size / Increase brush/eraser size | Ändert die Größe von Pinsel oder Radierer |
+| <kbd>X</kbd> | Swap foreground and background colors | Vertauscht das Farbpaar |
+| <kbd>D</kbd> | Reset colors to black and white | Setzt das Farbpaar zurück |
+| <kbd>Mod</kbd>+<kbd>Z</kbd> | Undo canvas edit | Macht die letzte Bearbeitung auf dem Canvas rückgängig |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> oder <kbd>Mod</kbd>+<kbd>Y</kbd> | Redo canvas edit | Stellt die rückgängig gemachte Canvas-Bearbeitung wieder her |
+
+**Select generation frame tool** hat keine Standardtaste, weil <kbd>C</kbd> das Rahmenwerkzeug bereits auswählt, solange Sie die Taste gedrückt halten.
+
+### Layer und Auswahl
+
+| Tasten | Befehl | Funktion |
+| --- | --- | --- |
+| <kbd>Alt</kbd>+<kbd>[</kbd> / <kbd>Alt</kbd>+<kbd>]</kbd> | Previous canvas entity / Next canvas entity | Bei mehr als einem bereitgestellten oder gerade generierten Ergebnis blättert es durch die Ergebnisse. Andernfalls wählt es den vorherigen oder nächsten Layer aus. |
+| <kbd>Q</kbd> | Quick switch to bookmarked or previous layer | Wählt den mit Lesezeichen versehenen Layer oder den zuvor ausgewählten Layer aus |
+| Pfeiltasten | Nudge layer left, right, up, down | Verschiebt den ausgewählten Layer um 1 px. Bei mehr als einem bereitgestellten oder gerade generierten Ergebnis blättern <kbd>←</kbd> und <kbd>→</kbd> stattdessen durch die Ergebnisse, es sei denn, das Bewegen- oder Transformieren-Werkzeug ist aktiv. |
+| <kbd>Shift</kbd>+Pfeiltasten | Nudge layer left, right, up, down 10px | Verschiebt den ausgewählten Layer um 10 px |
+| <kbd>Delete</kbd> oder <kbd>Backspace</kbd> | Delete selected canvas item | Löscht die ausgewählten Pixel, wenn eine Auswahl besteht; andernfalls löscht es die ausgewählten Layer |
+| <kbd>Shift</kbd>+<kbd>C</kbd> | Clear selected mask | Leert den ausgewählten Masken-Layer |
+| <kbd>Shift</kbd>+<kbd>H</kbd> | Hide control, guidance and mask layers | Blendet die Control-, Guidance- und Masken-Layer aus oder ein |
+| <kbd>Mod</kbd>+<kbd>C</kbd> / <kbd>Mod</kbd>+<kbd>X</kbd> | Copy selection / Cut selection | Kopiert die Auswahl oder schneidet sie aus |
+| <kbd>Mod</kbd>+<kbd>V</kbd> | Paste image | Fügt ein Bild aus der Zwischenablage ein |
+| <kbd>Mod</kbd>+<kbd>A</kbd> | Select all | Wählt den gesamten Canvas-Inhalt aus |
+| <kbd>Mod</kbd>+<kbd>D</kbd> | Deselect | Hebt die Auswahl auf |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> | Invert selection | Kehrt die Auswahl um |
+| <kbd>Mod</kbd>+<kbd>J</kbd> | Duplicate layer | Dupliziert die ausgewählten Layer oder kopiert die ausgewählten Pixel in einen neuen Layer, wenn eine Auswahl besteht |
+| <kbd>Mod</kbd>+<kbd>G</kbd> | Group selected layers | Gruppiert die ausgewählten Layer |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd> | Ungroup selected layers | Löst eine ausgewählte Gruppe auf oder verschiebt ausgewählte Layer aus ihrer Gruppe heraus |
+| <kbd>Mod</kbd>+<kbd>E</kbd> | Merge layer down | Führt den ausgewählten Layer mit dem darunterliegenden zusammen |
+| <kbd>Mod</kbd>+<kbd>]</kbd> / <kbd>Mod</kbd>+<kbd>[</kbd> | Bring layer forward / Send layer backward | Verschiebt die ausgewählten Layer eine Stufe nach oben oder unten |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>]</kbd> / <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>[</kbd> | Bring layer to front / Send layer to back | Verschiebt die ausgewählten Layer ganz nach oben oder ganz nach unten |
+
+### Rahmen und Ansicht
+
+| Tasten | Befehl | Funktion |
+| --- | --- | --- |
+| <kbd>Shift</kbd>+<kbd>N</kbd> | Fit frame to layers | Passt den Generierungsrahmen an die Layer an und passt dann die Ansicht an |
+| <kbd>Shift</kbd>+<kbd>B</kbd> | Fit frame to masks | Passt den Generierungsrahmen an die Masken an |
+| <kbd>Mod</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd> | Clear canvas | Fragt nach, ob der Canvas geleert werden soll |
+| <kbd>Mod</kbd>+<kbd>1</kbd> bis <kbd>Mod</kbd>+<kbd>4</kbd> | Zoom to 100%, 200%, 400%, 800% | Zoomt um die Mitte der Ansicht |
+
+**Crop all layers to frame**, **Flip horizontal**, **Flip vertical**, **Save Canvas to Gallery** und **Save Frame to Gallery** haben keine Standardtasten.
+
+### Staging-Leiste
+
+Wenn die Staging-Leiste unter dem Canvas den Fokus hat, gelten ihre eigenen Tasten statt derer des Canvas, und diese lassen sich nicht ändern:
+
+| Tasten | Funktion |
+| --- | --- |
+| <kbd>←</kbd> / <kbd>→</kbd> | Wechselt bei mehr als einem Ergebnis zum vorherigen oder nächsten Ergebnis |
+| <kbd>Delete</kbd> oder <kbd>Backspace</kbd> | Verwirft das ausgewählte Ergebnis |
+
+Pfeiltasten verschieben nie einen Layer, während der Fokus in der Staging-Leiste liegt.
+
+## Workflows
+
+Diese funktionieren, während der Workflow-Editor den Fokus hat.
+
+| Tasten | Befehl | Funktion |
+| --- | --- | --- |
+| <kbd>Shift</kbd>+<kbd>A</kbd> oder <kbd>Space</kbd> | Add workflow node | Öffnet die Node-Auswahl |
+| <kbd>Mod</kbd>+<kbd>C</kbd> | Copy workflow selection | Kopiert die aktuelle Auswahl |
+| <kbd>Mod</kbd>+<kbd>V</kbd> | Paste workflow selection | Fügt die kopierten Nodes mit ihren internen Verbindungen ein |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> | Paste workflow selection with connections | Stellt auch eingehende Verbindungen von Nodes außerhalb der Auswahl wieder her, die noch im Workflow vorhanden sind |
+| <kbd>Mod</kbd>+<kbd>D</kbd> | Duplicate workflow selection | Dupliziert die Auswahl |
+| <kbd>Mod</kbd>+<kbd>A</kbd> | Select all workflow nodes | Wählt alle Nodes aus |
+| <kbd>Delete</kbd> oder <kbd>Backspace</kbd> | Delete workflow selection | Löscht die Auswahl |
+| <kbd>Mod</kbd>+<kbd>Z</kbd> | Undo workflow edit | Macht die letzte Workflow-Änderung rückgängig |
+| <kbd>Mod</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> oder <kbd>Mod</kbd>+<kbd>Y</kbd> | Redo workflow edit | Wiederholt die zuletzt rückgängig gemachte Änderung |
+
+## Viewer
+
+Diese funktionieren, während die Preview den Fokus hat. Die Recall-Tasten und **Load Workflow** funktionieren auch in der Galerie; dort wirken sie auf das ausgewählte Bild.
+
+| Tasten | Befehl | Funktion |
+| --- | --- | --- |
+| <kbd>←</kbd> / <kbd>→</kbd> | Show previous item / Show next item | Blättert durch die Einträge der Galerie, außer beim Vergleichen |
+| <kbd>Delete</kbd> oder <kbd>Backspace</kbd> | Delete preview image | Löscht den angezeigten Eintrag |
+| <kbd>T</kbd> | Toggle filmstrip | Blendet den Filmstreifen ein oder aus |
+| <kbd>I</kbd> | Toggle details | Blendet die Details ein oder aus |
+| <kbd>1</kbd> | Zoom preview to 100% | Zeigt ein Bild in Originalgröße an |
+| <kbd>F</kbd> | Zoom preview to fit | Passt ein Bild in die Preview ein |
+| <kbd>C</kbd> | Swap comparison images | Vertauscht die beiden verglichenen Bilder |
+| <kbd>M</kbd> | Next comparison mode | Wechselt beim Vergleichen zum nächsten Vergleichsmodus |
+| <kbd>Esc</kbd> | Cancel or exit compare | Bricht **Select for compare** ab, solange es auf ein zweites Bild wartet, oder schließt den Vergleich |
+| <kbd>R</kbd> | Remix | Übernimmt die Einstellungen des Bildes, außer dem Seed |
+| <kbd>A</kbd> | Recall All | Übernimmt alle Einstellungen des Bildes |
+| <kbd>S</kbd> | Recall Seed | Übernimmt den Seed |
+| <kbd>P</kbd> | Recall Prompts | Übernimmt die Prompts |
+| <kbd>D</kbd> | Use Size | Übernimmt die Bildgröße |
+| <kbd>W</kbd> | Load Workflow | Öffnet den im Bild oder Video gespeicherten Workflow im Workflow-Editor |
+
+## Gallery
+
+Diese funktionieren, während die Galerie den Fokus hat. Unter [Galerie-Referenz](/users-guide/gallery/gallery-reference/) erfahren Sie, wie die Auswahl funktioniert.
+
+| Tasten | Befehl | Funktion |
+| --- | --- | --- |
+| Pfeiltasten oder <kbd>Alt</kbd>+Pfeiltasten | Gallery navigation up, right, down, left | Wechselt zum nächsten Eintrag und wählt ihn aus |
+| <kbd>Shift</kbd>+Pfeiltasten | Extend gallery selection up, right, down, left | Erweitert die Auswahl |
+| <kbd>Mod</kbd>+Pfeiltasten | Move gallery focus up, right, down, left without selecting | Verschiebt den Fokus, ohne die Auswahl zu ändern |
+| <kbd>Mod</kbd>+<kbd>A</kbd> | Select all gallery images on page | Wählt alle Einträge auf der Seite aus |
+| <kbd>Delete</kbd> oder <kbd>Backspace</kbd> | Delete gallery selection | Löscht die ausgewählten Einträge |
+| <kbd>R</kbd> | Remix | Übernimmt die Einstellungen des ausgewählten Bildes, außer dem Seed |
+| <kbd>.</kbd> | Toggle gallery image star | Markiert die ausgewählten Einträge mit einem Stern oder entfernt den Stern |
+| <kbd>Esc</kbd> | Cancel or exit compare | Bricht **Select for compare** ab, solange es auf ein zweites Bild wartet, oder schließt den Vergleich |
+
+**Clear gallery selection**, **Add or remove the focused gallery item from the selection** und **Toggle gallery starred-only filter** haben keine Standardtasten.
+
+## Queue
+
+Während eine Zeile im Panel Queue den Fokus hat, führt <kbd>A</kbd> **Recall All** aus: Es übernimmt alle Einstellungen dieses Jobs in das Panel Generate oder, bei einem Video-Job, in das Panel Video. An anderen Stellen der Warteschlange bewirkt die Taste nichts. Unter [Standbilder generieren und bearbeiten](/users-guide/image-generation/introduction/) erfahren Sie, was ein Job übernehmen kann.
+
+## Image Map
+
+Während die Image Map den Fokus hat, führt <kbd>Esc</kbd> **Clear cluster selection** aus. Es wird in den Settings unter App aufgeführt, während eine Image Map geöffnet ist.

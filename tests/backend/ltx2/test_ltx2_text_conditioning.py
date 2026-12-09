@@ -13,7 +13,7 @@ from invokeai.backend.model_manager.load.model_cache.torch_module_autocast.torch
 
 
 def _tiny_connectors() -> torch.nn.Module:
-    from diffusers.pipelines.ltx2.connectors import LTX2TextConnectors
+    from diffusers import LTX2TextConnectors
 
     torch.manual_seed(0)
     return LTX2TextConnectors(

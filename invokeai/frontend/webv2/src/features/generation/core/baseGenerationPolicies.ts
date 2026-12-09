@@ -22,6 +22,7 @@ import { SEED_MAX } from '@platform/core/seed';
 import type {
   ExpandPromptSuggestion,
   ComponentModelConfig,
+  ComponentSlotSettings,
   ExternalGenerationMode,
   GenerateLora,
   GenerateModelConfig,
@@ -68,7 +69,14 @@ import {
   servesAsType,
   type GenerateComponentFilter,
 } from './componentCompatibility';
-import { DEFAULT_COMPONENT_SLOTS, type DefaultComponentSlot, getDefaultComponentSlot } from './componentDefaults';
+import {
+  DEFAULT_COMPONENT_SLOTS,
+  type DefaultComponentSlot,
+  GENERATE_COMPONENT_VALUE_KEYS,
+  type GenerateComponentValueKey,
+  getComponentSlot,
+  getDefaultComponentSlot,
+} from './componentSlots';
 import { MAX_DIMENSION, MIN_DIMENSION } from './dimensionLimits';
 import { DEFAULT_DYNAMIC_PROMPTS_SETTINGS } from './dynamicPrompts';
 import {
@@ -566,6 +574,10 @@ export const EXTERNAL_PROVIDER_NODE_TYPES: Record<string, string> = {
 export const getExternalProviderNodeType = (providerId: unknown): string | null =>
   typeof providerId === 'string' ? (EXTERNAL_PROVIDER_NODE_TYPES[providerId] ?? null) : null;
 
+const EMPTY_COMPONENT_SLOTS = Object.fromEntries(
+  GENERATE_COMPONENT_VALUE_KEYS.map((setting) => [setting, null])
+) as ComponentSlotSettings;
+
 export const getDefaultGenerateSettings = (model?: GenerateModelConfig): GenerateSettings => {
   const defaults = getGenerationDefaults(model);
   const dimensions = getGenerationDimensions(model);
@@ -588,13 +600,9 @@ export const getDefaultGenerateSettings = (model?: GenerateModelConfig): Generat
     hiDiffusionT1Ratio: DEFAULT_HIDIFFUSION_T1_RATIO,
     hiDiffusionT2Ratio: DEFAULT_HIDIFFUSION_T2_RATIO,
     ...DEFAULT_DYNAMIC_PROMPTS_SETTINGS,
-    clipEmbedModel: null,
-    clipGEmbedModel: null,
-    clipLEmbedModel: null,
-    componentSourceModel: null,
+    ...EMPTY_COMPONENT_SLOTS,
     height,
     loras: [],
-    mistralEncoderModel: null,
     modelKey: model?.key ?? '',
     negativePromptEnabled: true,
     negativePrompt: '',
@@ -605,19 +613,9 @@ export const getDefaultGenerateSettings = (model?: GenerateModelConfig): Generat
     imageToPromptModelKey: null,
     promptTemplate: null,
     promptTemplateViewMode: false,
-    qwen3EncoderModel: null,
-    qwenVLEncoderModel: null,
-    qwen3VLEncoderModel: null,
-    qwen3VLVisionTowerModel: null,
-    qwen35EncoderModel: null,
-    animaInpaintAdapterModel: null,
     animaInpaintAdapterEnabled: true,
     animaInpaintAdapterWeight: DEFAULT_ANIMA_INPAINT_ADAPTER_WEIGHT,
     flux3PromptUpsamplerEnabled: false,
-    flux3PromptUpsamplerModel: null,
-    wanT5EncoderModel: null,
-    ideogram4UnconditionalModel: null,
-    wanLowNoiseModel: null,
     wanGuidanceScaleLowNoise: null,
     ideogram4SamplerPreset: DEFAULT_IDEOGRAM4_SAMPLER_PRESET,
     ideogram4Steps: null,
@@ -642,8 +640,6 @@ export const getDefaultGenerateSettings = (model?: GenerateModelConfig): Generat
     qwenImageEncoderQuantization: 'none',
     mossImageUncondSkipLayers: [...DEFAULT_MOSS_IMAGE_UNCOND_SKIP_LAYERS],
     pidMode: 'off',
-    pidDecoderModel: null,
-    gemma2EncoderModel: null,
     pidSteps: DEFAULT_PID_STEPS,
     externalImageSize: null,
     openaiQuality: 'auto',
@@ -667,8 +663,6 @@ export const getDefaultGenerateSettings = (model?: GenerateModelConfig): Generat
     seed: Math.floor(Math.random() * SEED_MAX),
     seedMode: 'random',
     steps: defaults.steps,
-    t5EncoderModel: null,
-    vae: null,
     vaePrecision: defaults.vaePrecision,
     width,
   };
@@ -752,27 +746,6 @@ export const getRecallDefaultVae = (defaultVae: ModelDefaultVae): VaeModelConfig
       ? null
       : undefined;
 
-export type GenerateComponentValueKey =
-  | 't5EncoderModel'
-  | 'clipEmbedModel'
-  | 'clipLEmbedModel'
-  | 'clipGEmbedModel'
-  | 'mistralEncoderModel'
-  | 'qwen3EncoderModel'
-  | 'qwenVLEncoderModel'
-  | 'qwen3VLEncoderModel'
-  | 'qwen3VLVisionTowerModel'
-  | 'qwen35EncoderModel'
-  | 'animaInpaintAdapterModel'
-  | 'flux3PromptUpsamplerModel'
-  | 'wanT5EncoderModel'
-  | 'wanLowNoiseModel'
-  | 'ideogram4UnconditionalModel'
-  | 'componentSourceModel'
-  | 'pidDecoderModel'
-  | 'gemma2EncoderModel'
-  | 'vae';
-
 export type ComponentPolicySettings = Pick<
   GenerateSettings,
   | 'animaInpaintAdapterEnabled'
@@ -785,7 +758,7 @@ export type ComponentPolicySettings = Pick<
 export interface ComponentPolicyContext {
   model: GenerateModelConfig;
   settings: ComponentPolicySettings;
-  selectedComponents: Pick<GenerateSettings, GenerateComponentValueKey>;
+  selectedComponents: ComponentSlotSettings;
 }
 
 export interface ComponentSlotPolicy {
@@ -880,6 +853,7 @@ const componentSourceSlot = (
     modelTypes: TYPE_MAIN,
     valueKind: 'main',
     helpText,
+    placeholder: 'None',
     filter,
   });
 
@@ -1029,6 +1003,7 @@ const wanLowNoiseSlot = (helpText: string): ComponentSlotPolicy =>
     modelTypes: TYPE_MAIN,
     valueKind: 'main',
     helpText,
+    placeholder: 'None',
     // The loader pairs a single-file A14B model with a different single-file expert of its variant.
     filter: (candidate, ctx) =>
       ctx.model.type !== 'external_image_generator' && isWanLowNoiseExpertFor(ctx.model)(candidate),
@@ -1121,6 +1096,17 @@ const hasFlux2EncoderSource = (ctx: ComponentPolicyContext): boolean =>
       ctx.settings.componentSourceModel && isFlux2EncoderSourceForModel(ctx.model)(ctx.settings.componentSourceModel)
     ));
 
+/** The standalone encoder the FLUX.2 builder sends: a pick its loader would reject (a wrong-size Qwen3) counts as none. */
+export const getFlux2StandaloneEncoder = (
+  model: MainModelConfig,
+  settings: Pick<GenerateSettings, 'mistralEncoderModel' | 'qwen3EncoderModel'>
+): NonNullable<GenerateSettings['mistralEncoderModel' | 'qwen3EncoderModel']> | null => {
+  const encoder = model.variant === 'dev' ? settings.mistralEncoderModel : settings.qwen3EncoderModel;
+  const accepts = model.variant === 'dev' ? isFlux2MistralEncoder : isFlux2Qwen3EncoderForModel(model);
+
+  return encoder && accepts(encoder) ? encoder : null;
+};
+
 /** The saved component source the FLUX.2 loader can use: its VAE always, its encoder unless a standalone one is set. */
 export const getFlux2ComponentSource = (
   model: MainModelConfig,
@@ -1132,9 +1118,7 @@ export const getFlux2ComponentSource = (
     return undefined;
   }
 
-  const hasStandaloneEncoder = model.variant === 'dev' ? settings.mistralEncoderModel : settings.qwen3EncoderModel;
-
-  if (hasStandaloneEncoder) {
+  if (getFlux2StandaloneEncoder(model, settings)) {
     return source;
   }
 
@@ -1279,7 +1263,7 @@ export const getAutoFlux2ComponentSourceModel = (
     return undefined;
   }
 
-  const encoderModel = model.variant === 'dev' ? settings.mistralEncoderModel : settings.qwen3EncoderModel;
+  const encoderModel = getFlux2StandaloneEncoder(model, settings);
 
   if (isBundledFlux2Main(model) || (encoderModel && settings.vae)) {
     return null;
@@ -1610,6 +1594,7 @@ const getBaseComponentSectionPolicy = (
             'ERNIE-Image conditions on Ministral 3B, a different architecture from the Mistral Small 3 encoder FLUX.2 uses. Required for non-Diffusers ERNIE-Image models.',
             isErnieImageMistralEncoder
           ),
+          neverLoaded: isDiffusersPipeline,
           required: (ctx) => ctx.model.format !== 'diffusers',
           missingMessage: 'Generate needs a Ministral 3B encoder for non-Diffusers ERNIE-Image models.',
         },
@@ -1618,6 +1603,7 @@ const getBaseComponentSectionPolicy = (
             'ERNIE-Image decodes with the FLUX.2 32-channel VAE, which is the base it installs under. Required for non-Diffusers ERNIE-Image models.',
             isAcceptedVae
           ),
+          neverLoaded: isDiffusersPipeline,
           required: (ctx) => ctx.model.format !== 'diffusers',
           missingMessage: 'Generate needs a VAE for non-Diffusers ERNIE-Image models.',
         },
@@ -1751,57 +1737,16 @@ export const getComponentSectionPolicy = (
 
 export const getComponentPolicyContext = (
   model: GenerateModelConfig,
-  settings: GenerateSettings
-): ComponentPolicyContext => ({
-  model,
-  settings,
-  selectedComponents: {
-    clipEmbedModel: settings.clipEmbedModel,
-    clipGEmbedModel: settings.clipGEmbedModel,
-    clipLEmbedModel: settings.clipLEmbedModel,
-    componentSourceModel: settings.componentSourceModel,
-    mistralEncoderModel: settings.mistralEncoderModel,
-    qwen3EncoderModel: settings.qwen3EncoderModel,
-    qwenVLEncoderModel: settings.qwenVLEncoderModel,
-    qwen3VLEncoderModel: settings.qwen3VLEncoderModel,
-    qwen3VLVisionTowerModel: settings.qwen3VLVisionTowerModel,
-    qwen35EncoderModel: settings.qwen35EncoderModel,
-    animaInpaintAdapterModel: settings.animaInpaintAdapterModel,
-    flux3PromptUpsamplerModel: settings.flux3PromptUpsamplerModel,
-    wanT5EncoderModel: settings.wanT5EncoderModel,
-    wanLowNoiseModel: settings.wanLowNoiseModel,
-    ideogram4UnconditionalModel: settings.ideogram4UnconditionalModel,
-    t5EncoderModel: settings.t5EncoderModel,
-    pidDecoderModel: settings.pidDecoderModel,
-    gemma2EncoderModel: settings.gemma2EncoderModel,
-    vae: settings.vae,
-  },
-});
+  settings: ComponentPolicySettings & ComponentSlotSettings
+): ComponentPolicyContext => {
+  const selectedComponents: Record<string, unknown> = {};
 
-/** English names, as `widgets.generate.switchSubjects` words them, for the issue text the locale nests them into. */
-const COMPONENT_SETTING_LABELS: Record<GenerateComponentValueKey, string> = {
-  clipEmbedModel: 'CLIP Embed',
-  clipGEmbedModel: 'CLIP G',
-  clipLEmbedModel: 'CLIP L',
-  mistralEncoderModel: 'Mistral encoder',
-  qwen3EncoderModel: 'Qwen3 encoder',
-  qwenVLEncoderModel: 'Qwen VL encoder',
-  qwen3VLEncoderModel: 'Qwen3-VL encoder',
-  qwen3VLVisionTowerModel: 'Qwen3-VL vision tower',
-  qwen35EncoderModel: 'Qwen3.5 encoder',
-  animaInpaintAdapterModel: 'Inpaint adapter',
-  flux3PromptUpsamplerModel: 'Prompt upsampler',
-  wanT5EncoderModel: 'Wan T5 encoder',
-  wanLowNoiseModel: 'Low-noise expert',
-  ideogram4UnconditionalModel: 'Unconditional transformer',
-  t5EncoderModel: 'T5 encoder',
-  pidDecoderModel: 'PiD decoder',
-  gemma2EncoderModel: 'Gemma-2 encoder',
-  vae: 'VAE',
-  componentSourceModel: 'Component source',
+  for (const setting of GENERATE_COMPONENT_VALUE_KEYS) {
+    selectedComponents[setting] = settings[setting];
+  }
+
+  return { model, selectedComponents: selectedComponents as ComponentSlotSettings, settings };
 };
-
-export const GENERATE_COMPONENT_VALUE_KEYS = Object.keys(COMPONENT_SETTING_LABELS) as GenerateComponentValueKey[];
 
 const isSelectedComponentCompatible = (
   slotPolicy: ComponentSlotPolicy | undefined,
@@ -1945,7 +1890,9 @@ export const getModelDefaultComponents = (
     const slot = getDefaultComponentSlot(persistenceKey);
     const candidate = models.find((installed) => installed.key === modelKey && !installed.is_missing);
 
-    return slot && candidate && (slot.isMainModel ? isMainModelConfig(candidate) : isModelIdentifierConfig(candidate))
+    return slot &&
+      candidate &&
+      (slot.holds === 'main' ? isMainModelConfig(candidate) : isModelIdentifierConfig(candidate))
       ? [{ candidate, setting: slot.setting }]
       : [];
   });
@@ -2033,7 +1980,7 @@ export const getDefaultComponentSlotPolicies = (
       return [];
     }
 
-    const persistenceKey = DEFAULT_COMPONENT_SLOTS.find(({ setting }) => setting === slot.key)?.persistenceKey;
+    const { persistenceKey } = getComponentSlot(slot.key);
 
     return persistenceKey
       ? [
@@ -2068,7 +2015,8 @@ export const pruneClosedDefaultComponents = (
 
   for (const key of Object.keys(components)) {
     const parent = getDefaultComponentSlot(key)?.dependsOn;
-    const parentKey = parent === undefined ? undefined : components[parent];
+    const parentPersistenceKey = parent === undefined ? undefined : getComponentSlot(parent).persistenceKey;
+    const parentKey = parentPersistenceKey === undefined ? undefined : components[parentPersistenceKey];
 
     if (
       parent !== undefined &&
@@ -3061,7 +3009,7 @@ export const getGenerationModelAvailabilityIssues = (
         issue(
           `components:notInstalled:${key}`,
           'componentNotInstalled',
-          `${COMPONENT_SETTING_LABELS[key]} "${value.name}" is not installed. Choose another, or clear it.`,
+          `${getComponentSlot(key).label} "${value.name}" is not installed. Choose another, or clear it.`,
           { section: 'components' },
           { component: key, name: value.name },
           { key, kind: 'clearModel' }

@@ -1,0 +1,234 @@
+---
+title: Upscaling
+description: Upscale पैनल या gallery के इमेज मेनू से, upscaler model के साथ इमेज को बड़ा करें, और वैकल्पिक रूप से main model के साथ नया detail जोड़ें।
+lastUpdated: 2026-10-26
+sidebar:
+  order: 8
+---
+
+import { Card, CardGrid, Steps, TabItem, Tabs } from '@astrojs/starlight/components';
+import Callout from '@components/annotated/Callout.astro';
+import UpscalePanelSketch from '@components/annotated/UpscalePanelSketch.astro';
+import CompareImage from '@components/compare/CompareImage.astro';
+import ImageCompare from '@components/compare/ImageCompare.astro';
+import Pipeline from '@components/pipeline/Pipeline.astro';
+import PipelineBranch from '@components/pipeline/PipelineBranch.astro';
+import PipelineLane from '@components/pipeline/PipelineLane.astro';
+import PipelineStep from '@components/pipeline/PipelineStep.astro';
+import modelOnly from '../assets/upscale-model-only.webp';
+import refine from '../assets/upscale-refine.webp';
+
+**Upscale** पैनल एक इमेज को बड़ा करता है। पहले एक upscaler model, जो Spandrel के माध्यम से चलता है (जैसे कोई Real-ESRGAN variant), उसे बड़ा करता है। **Refine** mode में इसके बाद एक main model परिणाम पर एक छोटा image-to-image pass चलाता है ताकि आपके prompt के अनुरूप detail जोड़ा जा सके।
+
+पैनल को बाएँ region से खोलें, जहाँ यह Compose और Edit layouts में Generate के पीछे और Video layout में Video के पीछे रहता है। Gallery की किसी इमेज को खोले बिना upscale करने के लिए, इमेज मेनू का उपयोग करें ([Upscaling from the image menu](#upscaling-from-the-image-menu) देखें)।
+
+<Pipeline label="Upscale कैसे चलता है">
+  <PipelineStep title="Source image" />
+  <PipelineStep title="Upscaler model" description="Spandrel के माध्यम से चलता है" />
+  <PipelineBranch>
+    <PipelineLane label="Model only" />
+    <PipelineLane label="Refine">
+      <PipelineStep title="Sharpen करना" />
+      <PipelineStep title="Detail pass" description="Main model और prompt" />
+    </PipelineLane>
+  </PipelineBranch>
+  <PipelineStep title="परिणाम" />
+</Pipeline>
+
+जब पैनल को ज़रूरी किसी प्रकार का कोई model इंस्टॉल न हो (Spandrel upscaler, supported main model, या किसी model को ज़रूरी Tile या Union ControlNet), तो उसका picker यह बताता है और **Install a model** का विकल्प देता है, जो Model Manager में उस प्रकार के लिए filter किया गया Add Models खोलता है। जो users models का प्रबंधन नहीं कर सकते, उनसे इसके बजाय administrator से संपर्क करने को कहा जाता है।
+
+## Refine या Model only
+
+पैनल के ऊपर **Mode** switch चुनता है कि इमेज कैसे upscale होगी।
+
+<CardGrid>
+  <Card title="Refine" icon="star">
+    Upscaler, फिर main model और आपके prompt के साथ एक detail pass। नया detail जोड़ता है; इसके लिए supported परिवार का main model चाहिए। यह default है, उन projects के लिए भी जो switch के आने से पहले सेव किए गए थे।
+  </Card>
+  <Card title="Model only" icon="rocket">
+    केवल upscaler: कोई main model, prompt या detail pass नहीं। तेज़ और source के प्रति वफ़ादार। **Iterations** चाहे जो कहे, हमेशा एक बार queue होता है, क्योंकि upscaler हर बार वही इमेज देता है।
+  </Card>
+</CardGrid>
+
+Modes बदलने पर आपकी Refine सेटिंग्स बनी रहती हैं, इसलिए वापस स्विच करने पर वे लौट आती हैं। Model only को वह model capability list नहीं चाहिए जो Refine लोड करता है, इसलिए यह तब भी काम करता है जब वह list लोड हो रही हो या लोड न हो सकी हो।
+
+<ImageCompare label="Model only और Refine परिणामों की तुलना">
+  <CompareImage slot="before" src={modelOnly} alt="Model only: शाम के समय बर्फ़ से ढके गाँव में लाल scarf पहनी एक illustrated लड़की, केवल upscaler द्वारा बड़ी की गई। उसकी आँखें और उसके बगल की lantern धुंधली और फैली हुई हैं।" label="Model only" />
+  <CompareImage slot="after" src={refine} alt="Refine: detail pass के बाद वही crop। उसकी आँखों, बालों और scarf में तीखी line work है, और lantern तथा लकड़ी की बनावट में साफ़ नया detail दिखता है।" label="Refine" />
+  RealESRGAN x4plus upscaler के साथ 1024 × 1024 SDXL illustration के उसी 2× upscale का एक crop। Refine पैनल के defaults के साथ चला: **Balanced** preset, 30 steps, CFG 2 और एक SDXL Tile ControlNet।
+</ImageCompare>
+
+## Upscale पैनल
+
+<UpscalePanelSketch label="Preview के बगल में Refine mode में Upscale पैनल का sketch: Mode switch, source इमेज के साथ Source and treatment सेक्शन, size preview, Spandrel model, Scale, treatment presets, Creativity और Structure, और collapsed Detail guidance, Generation और Advanced सेक्शन। क्रमांकित callouts नीचे बताए गए controls को चिह्नित करते हैं।">
+  <Callout x={46.72} y={11.76} labelSide="right" label="Mode">**Refine** या **Model only**। Model only, **Scale** के नीचे सब कुछ छिपा देता है।</Callout>
+  <Callout x={46.72} y={29.23} labelSide="right" label="Source image">Gallery से इमेज चुनें, उसे drag करके लाएँ, या अपलोड करें।</Callout>
+  <Callout x={46.72} y={40.07} labelSide="right" label="Size preview">Input size, **Scale**, output size और output area। Model only, upscaler का **Native scale** भी जोड़ता है। 50 megapixels से output को **Large output** के रूप में चिह्नित किया जाता है: इसमें काफ़ी अधिक समय लगता है और अधिक VRAM चाहिए।</Callout>
+  <Callout x={46.72} y={49.82} labelSide="right" label="Spandrel model">Upscaler। अपनी इमेज के अनुकूल एक चुनें: photography, illustration या linework।</Callout>
+  <Callout x={46.72} y={59.38} labelSide="right" label="Scale">Output size, source size गुणा यह value है, 0.5 के steps में 1× से 16× तक। Default 4×।</Callout>
+  <Callout x={46.72} y={71.88} labelSide="right" label="Treatment">
+    केवल Refine।
+
+    - **Treatment preset** Creativity और Structure को एक साथ सेट करता है: **Conservative** (−5, 5), **Balanced** (0, 0), **Creative** (5, −2) या **Artistic** (8, −5)।
+    - **Creativity**, −10 से 10: ऊँची values अधिक detail गढ़ती हैं और prompt को अधिक प्रभाव देती हैं।
+    - **Structure**, −10 से 10: ऊँची values source composition को अधिक सख्ती से बनाए रखती हैं। केवल तब दिखता है जब Tile ControlNet उपयोग में हो।
+  </Callout>
+  <Callout x={46.72} y={90.26} labelSide="right" label="अधिक सेटिंग्स">
+    केवल Refine, जब तक आप इन्हें नहीं खोलते तब तक collapsed।
+
+    - **Detail guidance**: prompt, जिसे **Shared** के रूप में चिह्नित किया गया है क्योंकि Generate उसी project prompt का उपयोग करता है, साथ में उसका [prompt template](/users-guide/image-generation/prompting-guide/#prompt-templates) और [dynamic prompts](/users-guide/image-generation/prompting-guide/#dynamic-prompts) सेटिंग्स। नए content के बजाय medium, texture और style का वर्णन करें। हर फैलाया गया prompt अपना upscale queue करता है।
+    - **Generation**: detail pass के लिए **Main model**, **Steps**, **CFG scale**, **Scheduler**, **Seed**, और main model से मेल खाने वाले concepts (LoRAs)।
+    - **Advanced**: main model को ज़रूरी Tile ControlNet और encoders, **Tile size**, **Tile overlap**, **VAE**, **VAE precision**, और SD1.5 के लिए **CLIP skip**।
+  </Callout>
+</UpscalePanelSketch>
+
+Queue करने से पहले पैनल बताता है कि क्या missing है, उदाहरण के लिए "Select a compatible Tile or Union ControlNet." या "This model needs a T5 encoder selected." **Iterations** top bar में Invoke बटन के साथ रहता है।
+
+## हर model परिवार को क्या चाहिए
+
+Refine **SD1.5**, **SDXL**, **FLUX.1**, **FLUX.2**, **Z-Image**, **Anima**, **Krea-2**, **Qwen Image** और **MOSS-Image** main models के साथ काम करता है।
+
+| परिवार | Tile ControlNet | Negative prompt | Detail pass |
+| --- | --- | --- | --- |
+| SD1.5, SDXL | ज़रूरी | हाँ | Tile दर tile |
+| FLUX.1, FLUX.2 | – | – | पूरी इमेज |
+| Z-Image | वैकल्पिक | जब CFG > 1 | पूरी इमेज |
+| Anima, Krea-2, Qwen Image, MOSS-Image | – | जब CFG > 1 | पूरी इमेज |
+
+जहाँ किसी परिवार के पास Tile ControlNet नहीं है, वहाँ **Structure** छिपा रहता है। जहाँ वह negative prompt को अनदेखा करता है, वहाँ prompt छिपा रहता है और दर्ज नहीं होता।
+
+<Tabs>
+  <TabItem label="SD1.5 / SDXL">
+    - **Tile ControlNet**: ज़रूरी, उसी परिवार का Tile या Union ControlNet, **Advanced** के अंतर्गत। इंस्टॉल होने पर आपके लिए एक चुन लिया जाता है।
+    - **CFG scale**: जैसा आप सेट करते हैं वैसा रहता है। जब आप ऐसे परिवार से स्विच करते हैं जो अपना सेट करता है, तो यह वापस 2 पर चला जाता है।
+    - **Components**: main model से लिए जाते हैं। एक **VAE** bundled VAE की जगह ले सकता है।
+    - **Scheduler**: परिवार का कोई भी।
+  </TabItem>
+  <TabItem label="FLUX.1">
+    - **Tile ControlNet**: कोई नहीं।
+    - **CFG scale**: guidance के रूप में उपयोग होता है, जैसा आप सेट करते हैं वैसा रहता है। जब आप ऐसे परिवार से स्विच करते हैं जो अपना सेट करता है, तो यह वापस 2 पर चला जाता है।
+    - **Components**: **Advanced** के अंतर्गत एक **T5 Encoder**, एक **CLIP Embed** (CLIP-L) और एक **VAE**। SDNQ pipelines अपने साथ लाती हैं।
+    - **Supported नहीं**: FLUX Fill models।
+  </TabItem>
+  <TabItem label="FLUX.2">
+    - **Tile ControlNet**: कोई नहीं।
+    - **CFG scale**: guidance के रूप में उपयोग होता है, और model चुनने पर सेट होता है: FLUX.2 [dev] के लिए 3.5, Klein के लिए 1, जो इसे अनदेखा करता है। अधिकतम 20।
+    - **Steps**: model चुनने पर सेट होते हैं: Klein 4B और 9B के लिए 4, Klein Base और [dev] के लिए 28। FLUX.2 detail pass में सारे **Steps** चलाता है, इसलिए पैनल के सामान्य 30 वास्तव में 30 बार चलेंगे, जो Klein के distill किए गए steps के सात गुना से भी अधिक है।
+    - **Components**: Klein को अपने size का **Qwen3 Encoder** चाहिए (Klein 4B के लिए 4B, Klein 9B के लिए 8B), [dev] को **Mistral Encoder**, और दोनों को एक FLUX.2 **VAE**। Diffusers इंस्टॉल अपने साथ लाता है; Klein के लिए, पूरा SDNQ इंस्टॉल भी लाता है।
+  </TabItem>
+  <TabItem label="Z-Image">
+    - **Tile ControlNet**: वैकल्पिक, **Advanced** के अंतर्गत एक **Z-Image ControlNet Tile**। Union ControlNet में कोई tile mode नहीं है और यह विकल्प के रूप में नहीं दिखाया जाता। इसे जोड़ने से **Structure** परिणाम को बड़ी की गई इमेज की ओर वापस खींच सकता है, दूसरे network की memory और समय की कीमत पर; pass में कोई tile seams नहीं हैं जिन्हें इसे जोड़कर रखना हो।
+    - **CFG scale**: model चुनने पर सेट होता है: Z-Image Turbo के लिए 1, Z-Image Base के लिए 4।
+    - **Components**: एक **Qwen3 Encoder** (4B) और एक FLUX **VAE**। Diffusers या पूरा SDNQ इंस्टॉल अपने साथ लाता है।
+  </TabItem>
+  <TabItem label="Anima">
+    - **Tile ControlNet**: कोई नहीं।
+    - **CFG scale**: model चुनने पर सेट होता है: 4.5, या Anima-3.8B के लिए 6।
+    - **Components**: एक **Qwen3 Encoder** (0.6B) और एक **VAE** (Wan 2.1 VAE, Anima, Qwen Image या Wan VAE के रूप में इंस्टॉल किया गया)। Anima-3.8B को एक **Qwen3.5 Encoder** भी चाहिए।
+  </TabItem>
+  <TabItem label="Krea-2">
+    - **Tile ControlNet**: कोई नहीं।
+    - **CFG scale**: model चुनने पर सेट होता है: Turbo के लिए 1, Raw के लिए 5.5।
+    - **Components**: एक **Qwen3-VL Encoder** (4B) और एक **VAE** (Wan 2.1 VAE, Qwen Image या Anima VAE के रूप में इंस्टॉल किया गया)। Diffusers इंस्टॉल अपने साथ लाता है।
+  </TabItem>
+  <TabItem label="Qwen Image">
+    - **Tile ControlNet**: कोई नहीं।
+    - **CFG scale**: model चुनने पर सेट होता है: 4।
+    - **Components**: एक **Qwen VL Encoder** और एक **VAE** (Wan 2.1 VAE, Qwen Image या Anima VAE के रूप में इंस्टॉल किया गया)। Diffusers इंस्टॉल अपने साथ लाता है।
+    - **Supported नहीं**: Qwen Image Edit models। Reference इमेज के बिना ये हर step में output के size की एक खाली इमेज साथ लेकर चलते, लगभग 2.5 से 3 गुना समय में और बिना किसी लाभ के।
+  </TabItem>
+  <TabItem label="MOSS-Image">
+    - **Tile ControlNet**: कोई नहीं।
+    - **CFG scale**: model चुनने पर सेट होता है: 3।
+    - **Steps**: जैसा आप सेट करते हैं वैसा रहता है, default रूप से 30, न कि 50 जो model पूरी इमेज के लिए उपयोग करता है। MOSS-Image detail pass में सारे **Steps** चलाता है, इसलिए 30 steps वास्तव में 30 बार चलते हैं, हर एक बड़े किए गए size पर और, CFG 1 से ऊपर, दो network passes के रूप में। अगर pass धीमा हो तो इसे कम करें।
+    - **Components**: एक **Qwen3.5 Encoder** (9B, न कि Anima-3.8B द्वारा उपयोग किया जाने वाला 4B) और एक FLUX.2 **VAE**। Diffusers इंस्टॉल अपने साथ लाता है।
+    - **LoRAs**: MOSS-Image LoRAs detail pass पर, केवल transformer पर, लागू होते हैं।
+  </TabItem>
+</Tabs>
+
+"Model चुनने पर सेट होने" वाली value model की default सेटिंग है, जिसे आप Model Manager में बदल सकते हैं। FLUX.2 से किसी दूसरे परिवार पर स्विच करने पर **Steps** वापस 30 पर सेट हो जाते हैं।
+
+:::note[Output size]
+FLUX.1, FLUX.2, Z-Image, Krea-2, Qwen Image और MOSS-Image को ऐसे sizes चाहिए जो 16 के गुणज हों। जब बड़ी की गई इमेज ऐसी न हो, तो पैनल detail pass से पहले उसे थोड़ा छोटा करके निकटतम फ़िट होने वाले size पर लाता है: 2040 px, 2032 px बन जाता है। अन्य परिवार, और Model only, 8 के गुणज तक नीचे round करते हैं।
+:::
+
+## हर परिवार के लिए Creativity
+
+**Creativity** तय करती है कि detail pass noise schedule में कितना नीचे से शुरू होता है: जितनी ऊँची, शुरुआत उतनी noisy और main model उतना अधिक फिर से बनाता है। पैनल केवल वे schedulers देता है जो वहाँ से शुरू होते हैं जहाँ Creativity pass को रखती है, और जहाँ केवल एक बचता है वहाँ field छिपा देता है।
+
+<details>
+<summary>हर परिवार के लिए schedulers और steps</summary>
+
+| परिवार | Schedulers | Pass कितने steps चलाता है |
+| --- | --- | --- |
+| SD1.5, SDXL | परिवार के सभी | शुरुआत के बाद **Steps** का हिस्सा: **Balanced** पर लगभग आधा |
+| FLUX.1 | Euler, Heun, LCM | शुरुआत के बाद **Steps** का हिस्सा: 30 steps पर **Balanced**, 1024 px और उससे ऊपर लगभग अंतिम 8 चलाता है |
+| FLUX.2 | केवल Euler | वहीं से शुरू होता है जहाँ FLUX.1, फिर सारे **Steps** को pass के बाकी हिस्से पर फैलाता है, इसलिए 30 steps वास्तव में 30 बार चलते हैं |
+| Z-Image | Euler, Heun; LCM केवल Z-Image Turbo पर | FLUX.1 के noise level पर शुरू होता है; 2048 px परिणाम पर 30 steps पर **Balanced** अंतिम 7 चलाता है |
+| Anima | Euler, Heun, DPM++ 2M, DPM++ 2M SDE, ER-SDE, LCM | Z-Image की तरह; अंतिम 8 |
+| Krea-2 | केवल Euler | Z-Image की तरह; अंतिम 7। Turbo और Raw दोनों आपके **Steps** रखते हैं: 8 steps के लिए distill किया गया Turbo, 30-step schedule का अंतिम हिस्सा चलाता है |
+| Qwen Image | केवल Euler | Z-Image की तरह; अंतिम 9 |
+| MOSS-Image | केवल Euler | वहीं से शुरू होता है जहाँ FLUX.1, फिर सारे **Steps** को pass के बाकी हिस्से पर फैलाता है, जैसे FLUX.2 करता है |
+
+Z-Image, Anima, Krea-2 और Qwen Image शुरुआत को noise level के बजाय steps में गिनते हैं, इसलिए पैनल उनके लिए Creativity का अनुवाद करता है: यह उस step पर शुरू होता है जिसका noise level उसके सबसे करीब हो जहाँ FLUX.1 शुरू होता। इसलिए एक preset का हर परिवार पर एक ही अर्थ है। इन परिवारों को कम से कम 2 steps चाहिए।
+
+</details>
+
+## मेमोरी
+
+| | SD1.5, SDXL | अन्य परिवार |
+| --- | --- | --- |
+| Detail pass | Tiles में, इसलिए output उससे कहीं बड़ा हो सकता है जितना model एक बार में जनरेट करता है | पूरी इमेज पर एक साथ: memory output size के साथ बढ़ती है |
+| **Tile size** | Detail pass के tiles: बड़े tiles निरंतरता सुधार सकते हैं लेकिन अधिक VRAM चाहिए | केवल VAE encode और decode tiles (Anima का decode अपना चुनता है) |
+| **Tile overlap** | अधिक overlap seams कम करता है लेकिन समय और memory लेता है | कोई प्रभाव नहीं |
+
+बड़ी की गई इमेज को VAE से encode और decode करना हर परिवार के लिए tiles में चलता है। अगर फिर भी memory खत्म हो जाए, तो [Low-VRAM mode](/configuration/optimization/low-vram-mode/) देखें।
+
+## Native scale
+
+हर upscaler का एक native scale होता है, जैसे 4x-UltraSharp के लिए 4×। Model only mode में upscaler तब तक चलता है जब तक इमेज कम से कम आपके माँगे गए **Scale** की न हो जाए, फिर उसे उस size पर छोटा करता है। Size preview **Native scale** और वहाँ तक पहुँचने का तरीका बताने वाला एक note दिखाता है:
+
+| Scale | 2× upscaler | 4× upscaler |
+| --- | --- | --- |
+| 1.5× | 2× एक बार चलाता है, फिर 1.5× पर resize करता है | 4× एक बार चलाता है, फिर 1.5× पर resize करता है |
+| 2× | 2× एक बार चलाता है | 4× एक बार चलाता है, फिर 2× पर resize करता है |
+| 4× | 2× दो बार चलाता है | 4× एक बार चलाता है |
+| 8× | 2× तीन बार चलाता है | 4× दो बार चलाता है, फिर 8× पर resize करता है |
+
+जब **Scale** native scale के बराबर हो, तो note नहीं दिखाया जाता। Model only mode में 1× model (restoration model) input size बनाए रखता है, इसलिए **Scale** का कोई प्रभाव नहीं होता। Refine mode में पैनल कोई native scale नहीं दिखाता: हर main model (SD1.5, SDXL, FLUX.1, FLUX.2, Z-Image, Anima, Krea-2, Qwen Image और MOSS-Image) detail pass से पहले upscaler के परिणाम को **Scale** पर resize करता है, इसलिए 1× model का परिणाम भी **Scale** पर ही निकलता है।
+
+Model only परिणाम का metadata, source इमेज का metadata और साथ में upscaler तथा **Scale** है, इसलिए उस पर **Recall** यह वापस लाता है कि source कैसे बनाया गया था।
+
+### अज्ञात native scale वाले upscalers
+
+Upscalers इंस्टॉल होने पर अपना native scale दर्ज करते हैं। पुराने version के साथ इंस्टॉल किए गए upscaler में यह तब तक नहीं होता जब तक उसे फिर से identify न किया जाए: तब Model only कोई **Native scale** row नहीं दिखाता, और Spandrel model के नीचे एक note बताता है कि native scale अज्ञात है। इसे दर्ज करने के लिए:
+
+<Steps>
+
+1. Spandrel model के नीचे, **Open in Model Manager** दबाएँ, या वहाँ upscaler का पेज खुद खोलें।
+
+2. **Re-identify model** दबाएँ और पुष्टि करें। Invoke फ़ाइल को फिर से probe करता है, और तब पेज native scale दिखाता है। Re-identify करने से model का custom variant और default सेटिंग्स भी रीसेट हो जाती हैं।
+
+</Steps>
+
+केवल वही users re-identify कर सकते हैं जो models का प्रबंधन करते हैं; दूसरों से administrator से संपर्क करने को कहा जाता है।
+
+## इमेज मेनू से upscale करना
+
+Gallery में किसी इमेज पर राइट-क्लिक करें, या Preview के header में **Edit** खोलें, और **Upscale** खोलें:
+
+- **Send to Upscale** इमेज को source के रूप में लेकर Upscale पैनल खोलता है।
+- **Upscale now, model only** हर इंस्टॉल किए गए upscaler को नाम से सूचीबद्ध करता है, ज्ञात होने पर उसके native scale के साथ। इसके किसी factor को चुनने पर Upscale पैनल या मौजूदा Invoke सेटिंग्स बदले बिना तुरंत एक Model only upscale queue हो जाता है।
+
+| Upscaler का native scale | दिए जाने वाले factors |
+| --- | --- |
+| 1× (restoration) | 1× |
+| 2× | 1.5×, 2× (native) |
+| 3× | 1.5×, 2×, 3× (native) |
+| 4× | 1.5×, 2×, 4× (native) |
+| 8× | 1.5×, 2×, 8× (native) |
+| अज्ञात | **Native scale**, जो इसे एक बार उस size पर चलाता है जो यह बनाता है; **Other factors** एक note के साथ disabled है कि इसे re-identify करें |
+
+हर factor वैसे ही चलता है जैसे Model only उसे उस **Scale** पर चलाता है ([Native scale](#native-scale) देखें), इसलिए परिणाम का size पैनल से मिलने वाले परिणाम जैसा ही होता है। अन्य factors, या 2.5× जैसे fractional Scale के लिए, **Send to Upscale** का उपयोग करें। जब कोई upscaler इंस्टॉल न हो, तो यह entry disabled रहती है।
+
+परिणाम उस board में जाते हैं जिसका नाम Gallery **Saving to** के अंतर्गत दिखाती है, जहाँ नए परिणाम जाते हैं। उनका metadata source इमेज का metadata और साथ में upscaler तथा उसका scale है। अगर source इमेज का metadata पढ़ा नहीं जा सकता, तो कुछ भी queue नहीं होता और एक notification यह बताता है।

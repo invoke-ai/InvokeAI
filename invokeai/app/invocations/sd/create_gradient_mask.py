@@ -172,7 +172,7 @@ class CreateGradientMaskInvocation(BaseInvocation):
             resample=Image.Resampling.NEAREST,
         )
 
-        # stack the mask as a tensor, repeating 4 times on dimmension 1
+        # stack the mask as a tensor, repeating 4 times on dimension 1
         dilated_mask_tensor = image_resized_to_grid_as_tensor(dilated_mask, normalize=False)
         mask_name = context.tensors.save(tensor=dilated_mask_tensor.unsqueeze(0))
 

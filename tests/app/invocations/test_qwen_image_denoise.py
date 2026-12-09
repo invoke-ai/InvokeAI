@@ -278,6 +278,7 @@ class _TinyQwenImageTransformer:
     """Stands in for `QwenImageTransformer2DModel`: the config the node reads before it sets the schedule."""
 
     config = SimpleNamespace(patch_size=2, out_channels=16)
+    transformer_blocks = torch.nn.ModuleList()
 
 
 def _run_to_scheduler(monkeypatch, model_path: Path, width: int, height: int, shift: float | None = None) -> float:
@@ -424,17 +425,16 @@ def _run_edit_denoise(
 ):
     """Run the node end to end on CPU against a recording stub; return (output, transformer, wm bytes)."""
     transformer = _EditTransformer(zero_cond_t)
-    working_memory: list[int] = []
+    reserved: list[int] = []
     monkeypatch.setattr(qwen_image_denoise, "QwenImageTransformer2DModel", _EditTransformer)
     monkeypatch.setattr(qwen_image_denoise.TorchDevice, "choose_torch_device", lambda: torch.device("cpu"))
     monkeypatch.setattr(qwen_image_denoise, "requires_sidecar_patching", lambda *_a: False)
-    monkeypatch.setattr(qwen_image_denoise, "peak_dequant_transient_bytes", lambda *_a: 0)
     monkeypatch.setattr(qwen_image_denoise, "sage_attention_scope", lambda: nullcontext())
     monkeypatch.setattr(qwen_image_denoise.LayerPatcher, "apply_smart_model_patches", lambda **_kwargs: nullcontext())
 
     @contextmanager
-    def lock(*, working_mem_bytes):
-        working_memory.append(working_mem_bytes)
+    def lock(*, working_memory):
+        reserved.append(working_memory.reservation_bytes)
         yield ({}, transformer)
 
     conditioning = ConditioningFieldData(conditionings=[QwenImageConditioningInfo(prompt_embeds=torch.zeros(1, 4, 8))])
@@ -465,7 +465,7 @@ def _run_edit_denoise(
         seed=0,
         shift=None,
     )
-    return node._run_diffusion(context), transformer, working_memory
+    return node._run_diffusion(context), transformer, reserved
 
 
 def _pack(latents: torch.Tensor) -> torch.Tensor:
@@ -571,3 +571,23 @@ class TestMultipleReferenceLatents:
     def test_empty_list_on_an_edit_transformer_raises(self, monkeypatch, tmp_path):
         with pytest.raises(ValueError, match="empty"):
             _run_edit_denoise(monkeypatch, tmp_path, [], {})
+
+
+def test_a_shift_of_zero_sets_the_same_mu_as_no_shift(monkeypatch, tmp_path) -> None:
+    # The workflow editor sends 0 for an optional float field left alone; log(0) would crash the run.
+    model_path = tmp_path / "qwen-image.gguf"
+    auto = _run_to_scheduler(monkeypatch, model_path, 1024, 1024, shift=None)
+    zero = _run_to_scheduler(monkeypatch, model_path, 1024, 1024, shift=0.0)
+
+    assert zero == pytest.approx(0.5 + 0.4 * 3840 / 7936, abs=1e-12)  # the stock fit at 4096 tokens
+    assert zero == auto
+
+
+def test_a_negative_shift_sets_the_same_mu_as_no_shift(monkeypatch, tmp_path) -> None:
+    # The field has no lower bound; log() of a negative shift would crash the run.
+    model_path = tmp_path / "qwen-image.gguf"
+    auto = _run_to_scheduler(monkeypatch, model_path, 1024, 1024, shift=None)
+    negative = _run_to_scheduler(monkeypatch, model_path, 1024, 1024, shift=-1.0)
+
+    assert negative == pytest.approx(0.5 + 0.4 * 3840 / 7936, abs=1e-12)
+    assert negative == auto

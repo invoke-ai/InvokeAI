@@ -1,0 +1,81 @@
+---
+title: Nodos de la comunidad
+description: Paquetes de nodos escritos por la comunidad de InvokeAI, y cómo instalarlos con el gestor de nodos o con Git.
+lastUpdated: 2026-10-26
+---
+
+import { Steps, TabItem, Tabs } from '@astrojs/starlight/components';
+import CommunityNodes from '@components/CommunityNodes.astro';
+
+Los paquetes de nodos añaden nodos nuevos al [editor de workflows](/users-guide/workflows/introduction/). Los paquetes de abajo los escriben
+y mantienen miembros de la comunidad.
+
+:::caution[Instala solo paquetes de confianza]
+Un paquete de nodos ejecuta código Python en tu equipo con los permisos de InvokeAI. Invoke no revisa ni garantiza los paquetes
+de la comunidad. Informa de los problemas de un paquete a su autor, en su repositorio.
+:::
+
+## Instalar un paquete de nodos
+
+<Tabs syncKey="node-install">
+<TabItem label="Gestor de nodos">
+
+<Steps>
+
+1. Abre **Nodes** en el Launchpad, o **Manage › Nodes** en el menú de la aplicación. Cuando el modo multiusuario está activado, solo
+   los administradores lo ven.
+
+2. Haz clic en **Add Nodes**.
+
+3. Pega la URL de Git del paquete, que **Copy Git URL** en una de las tarjetas de abajo copia al portapapeles, y haz clic en **Install**.
+
+   InvokeAI clona el repositorio en tu directorio de nodos y carga sus nodos sin reiniciar. Los workflows que incluye
+   el paquete se añaden a tu biblioteca de workflows.
+
+4. Si aparece un aviso **Dependencies required**, instala en el entorno de InvokeAI los paquetes de Python que indica el README del paquete
+   y luego reinicia InvokeAI.
+
+</Steps>
+
+</TabItem>
+<TabItem label="Git">
+
+<Steps>
+
+1. Abre una terminal en la carpeta `nodes` de tu directorio raíz de InvokeAI. La vista **Add Nodes** del gestor de nodos
+   muestra su ruta en **Nodes Directory**; el ajuste `custom_nodes_dir` la cambia.
+
+2. Clona el paquete:
+
+   ```sh
+   git clone https://github.com/JPPhoto/cinematic-effects-pack.git
+   ```
+
+   Para actualizarlo, ejecuta `git pull` en la carpeta del paquete y reinicia InvokeAI.
+
+3. Haz clic en **Reload** en el gestor de nodos, o reinicia InvokeAI.
+
+</Steps>
+
+También puedes descargar el código fuente de un paquete como ZIP y extraerlo en su propia carpeta dentro de `nodes`. InvokeAI solo carga una carpeta
+cuando tiene un `__init__.py` en su nivel superior.
+
+</TabItem>
+</Tabs>
+
+La página [Gestor de nodos personalizados](/users-guide/workflows/custom-node-manager/) explica cómo explorar, recargar y desinstalar
+paquetes. Un workflow que usa nodos de la comunidad se carga como cualquier otro: importa su archivo `.json` en la biblioteca de workflows.
+
+## Explorar paquetes de nodos
+
+<CommunityNodes />
+
+## Añadir tu paquete de nodos
+
+Cada paquete de esta página es un archivo YAML en
+[`docs/src/content/community-nodes/`](https://github.com/invoke-ai/InvokeAI/tree/main/docs/src/content/community-nodes).
+Para que aparezca el tuyo, añade allí un archivo en una pull request; el
+[README de esa carpeta](https://github.com/invoke-ai/InvokeAI/blob/main/docs/src/content/community-nodes/README.md)
+enumera los campos. [Crear nodos](/development/guides/creating-nodes/) explica cómo crear un paquete.
+
+Para obtener ayuda con un paquete, pregunta en el [Discord de InvokeAI](https://discord.gg/ZmtBAhwWhy).

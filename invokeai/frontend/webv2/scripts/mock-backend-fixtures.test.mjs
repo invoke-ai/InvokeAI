@@ -479,6 +479,20 @@ test('video DTO, Details, poster, full media, HEAD, and Range routes use the che
   });
 });
 
+test('an upload that states a creation time is stored and returned under it', async () => {
+  await withRepresentativeBackend(async (backend) => {
+    const form = new FormData();
+    form.append('file', new Blob(['fixture upload'], { type: 'image/webp' }), 'dated.webp');
+    const response = await fetch(
+      `${backend.origin}/api/v1/images/upload?image_category=general&is_intermediate=false&created_at=2020-05-06T08:00:00.123Z`,
+      { body: form, method: 'POST' }
+    );
+
+    assert.equal(response.status, 201);
+    assert.equal((await response.json()).created_at, '2020-05-06T08:00:00.123Z');
+  });
+});
+
 test('image upload preserves restore metadata and is retrievable through every image route', async () => {
   await withRepresentativeBackend(async (backend) => {
     const form = new FormData();
@@ -1083,4 +1097,62 @@ test('image PATCH adopts an intermediate as hidden durable Canvas pixels on ever
     });
     assert.equal(missing.status, 404);
   });
+});
+
+test('active IDs retain required waiting roots only for origin-scoped reads', async () => {
+  const backend = await startMockBackend(0, { profile: 'empty' });
+  try {
+    const readJson = async (path, init) => {
+      const response = await fetch(`${backend.origin}${path}`, init);
+      assert.equal(response.ok, true, `${path} returned ${response.status}`);
+      return response.json();
+    };
+    const originPrefix = 'webv2:p:project-a:q:';
+    const route = '/api/v1/queue/default/active_ids';
+    const scopedRoute = `${route}?origin_prefix=${encodeURIComponent(originPrefix)}`;
+    assert.deepEqual(await readJson(route), { executing_root_item_ids: null, item_ids: [], total_count: 0 });
+    assert.deepEqual(await readJson(scopedRoute), { executing_root_item_ids: [], item_ids: [], total_count: 0 });
+
+    for (const requiredCount of [1, 55]) {
+      await readJson('/__reset', { method: 'POST' });
+      const parents = Array.from({ length: 60 }, (_, index) => index + 1);
+      const roots = parents.slice(0, requiredCount);
+      const children = roots.map((id) => id + 60);
+      await readJson('/__queue_items', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          items: [
+            ...parents.map((id) => ({ item_id: id, origin: `${originPrefix}run`, status: 'waiting' })),
+            ...roots.map((id) => ({
+              item_id: id + 60,
+              origin: `${originPrefix}run`,
+              parent_item_id: id,
+              root_item_id: id,
+              status: 'in_progress',
+            })),
+            { item_id: 200, origin: `${originPrefix}run`, status: 'pending' },
+          ],
+        }),
+      });
+      const ordinary = parents
+        .slice(requiredCount)
+        .reverse()
+        .slice(0, Math.max(0, 50 - requiredCount));
+      const scopedIds = [...[...children].reverse(), ...[...roots, ...ordinary].sort((a, b) => b - a)];
+      const unscopedIds = [...[...children].reverse(), ...parents.slice(-50).reverse()];
+      assert.deepEqual(await readJson(scopedRoute), {
+        executing_root_item_ids: roots,
+        item_ids: scopedIds,
+        total_count: scopedIds.length,
+      });
+      assert.deepEqual(await readJson(route), {
+        executing_root_item_ids: null,
+        item_ids: unscopedIds,
+        total_count: unscopedIds.length,
+      });
+    }
+  } finally {
+    await backend.close();
+  }
 });

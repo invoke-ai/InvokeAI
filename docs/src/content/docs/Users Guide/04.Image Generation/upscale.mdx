@@ -197,7 +197,7 @@ Each upscaler has a native scale, such as 4× for 4x-UltraSharp. In Model only m
 
 When **Scale** equals the native scale the note is left out. In Model only mode a 1× model (a restoration model) keeps the input size, so **Scale** has no effect. In Refine mode the panel shows no native scale: every main model (SD1.5, SDXL, FLUX.1, FLUX.2, Z-Image, Anima, Krea-2, Qwen Image and MOSS-Image) resizes the upscaler's result to **Scale** before the detail pass, so a 1× model's result still comes out at **Scale**.
 
-A Model only result's metadata is the source image's metadata plus the upscaler and the **Scale**, so **Recall** on it restores how the source was made.
+A Model only result's metadata is the source image's metadata plus the upscaler and the **Scale**, minus the noise device. **Recall All** from it therefore restores the source's settings but keeps the panel's picks for components the record does not name.
 
 ### Upscalers with an unknown native scale
 
@@ -231,4 +231,4 @@ Right-click an image in the gallery, or open **Continue** in the Preview's heade
 
 Each factor runs as Model only runs it at that **Scale** (see [Native scale](#native-scale)), so the result has the same size as one from the panel. For other factors, or a fractional Scale such as 2.5×, use **Send to Upscale**. When no upscaler is installed, the entry is disabled.
 
-Results go to the board the Gallery names under **Saving to**, where new results go. Their metadata is the source image's metadata plus the upscaler and its scale. If the source image's metadata cannot be read, nothing is queued and a notification says so.
+Results go to the board the Gallery names under **Saving to**, where new results go. Their metadata is the source image's metadata plus the upscaler and its scale, minus the noise device. If the source image's metadata cannot be read, nothing is queued and a notification says so.

@@ -872,9 +872,6 @@
         "ideogram4_guidance_scale": [
           null
         ],
-        "ideogram4_mu": [
-          null
-        ],
         "ideogram4_sampler_preset": [
           "V4_QUALITY_48"
         ],

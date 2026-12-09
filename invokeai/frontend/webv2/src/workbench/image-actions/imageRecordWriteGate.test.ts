@@ -18,12 +18,9 @@ import type {
   MainModelConfig,
   VaeModelConfig,
 } from '@features/generation/contracts';
-import type {
-  ComponentSlotPolicy,
-  GenerateComponentValueKey,
-  SupportedGenerateBase,
-} from '@features/generation/core/baseGenerationPolicies';
+import type { ComponentSlotPolicy, SupportedGenerateBase } from '@features/generation/core/baseGenerationPolicies';
 import type { CompileCanvasGraphInput } from '@features/generation/core/canvas/types';
+import type { GenerateComponentValueKey } from '@features/generation/core/componentSlots';
 
 import {
   getComponentPolicyContext,
@@ -35,7 +32,6 @@ import { resolveCanvasProcessingSize } from '@features/generation/core/canvas/ca
 import { getCanvasValidationReasons } from '@features/generation/core/canvas/compileCanvasGraph';
 import { canvasModesFor } from '@features/generation/core/canvas/compileCanvasGraph.testing';
 import {
-  buildContext,
   candidatesForSlot,
   generateGraphCases,
   satisfiedSettingsFor,
@@ -104,22 +100,7 @@ interface NormalizedGraph {
   edges: Json[];
 }
 
-/**
- * Settings the record may leave out although they change the graph. Each entry names what the run does not need
- * recalled and why; one that suppresses nothing in its base's test fails as stale.
- */
-interface Exception {
-  /** The base whose test applies the entry and reports it stale. */
-  base: GateBase;
-  setting: Setting;
-  /** Matches case labels; every case when absent. */
-  cases?: RegExp;
-  reason: string;
-}
-
 type GateBase = SupportedGenerateBase | 'external';
-
-const EXCEPTIONS: readonly Exception[] = [];
 
 /**
  * Settings the record holds only where the graph reads them. The VAE precision reaches the graph through an encode or
@@ -374,7 +355,7 @@ const acceptedCandidates = (
       .sort((left, right) => Number(right.variant === model.variant) - Number(left.variant === model.variant));
   }
 
-  const context = buildContext(model, settings, slots);
+  const context = getComponentPolicyContext(model, settings);
 
   return all.filter((candidate) => !slot.filter || slot.filter(candidate, context));
 };
@@ -699,7 +680,7 @@ const supplierCases = (failures: string[], gateBase: GateBase): Array<{ own: Gat
       for (const source of acceptedCandidates(model, own, 'componentSourceModel').slice(0, 12)) {
         let sourced: GenerateSettings = { ...own, componentSourceModel: source as MainModelConfig };
         const { slots } = getComponentSectionPolicy(model, sourced);
-        const context = buildContext(model, sourced, slots);
+        const context = getComponentPolicyContext(model, sourced);
 
         // What the source supplies is optional now: clear the slots no longer required.
         for (const slot of slots) {
@@ -770,7 +751,6 @@ const GATE_BASES: GateBase[] = [...new Set(generateGraphCases.map(({ base }) => 
 describe('image record write gate', () => {
   it.each(GATE_BASES)('records every setting of %s that changes the compiled graph', (gateBase) => {
     const failures: string[] = [];
-    const used = new Map<Exception, number>();
     const settingsKeys = Object.keys(VARIATIONS) as Setting[];
     const pairs = supplierCases(failures, gateBase);
     const cases = [
@@ -779,21 +759,6 @@ describe('image record write gate', () => {
       ...editCases(gateBase),
       ...pairs.flatMap(({ own, sourced }) => [own, sourced]),
     ];
-
-    const excepted = (setting: Setting, label: string): boolean => {
-      const entry = EXCEPTIONS.find(
-        (candidate) =>
-          candidate.base === gateBase &&
-          candidate.setting === setting &&
-          (!candidate.cases || candidate.cases.test(label))
-      );
-
-      if (entry) {
-        used.set(entry, (used.get(entry) ?? 0) + 1);
-      }
-
-      return entry !== undefined;
-    };
 
     const check = (
       label: string,
@@ -823,11 +788,9 @@ describe('image record write gate', () => {
         return true;
       }
 
-      if (!excepted(setting, label)) {
-        failures.push(
-          `\`${label}\`: ${setting} ${show(before)} -> ${show(after)} changes the graph (${graphHint(base.graph, varied.graph)}) but not the record`
-        );
-      }
+      failures.push(
+        `\`${label}\`: ${setting} ${show(before)} -> ${show(after)} changes the graph (${graphHint(base.graph, varied.graph)}) but not the record`
+      );
 
       return false;
     };
@@ -880,12 +843,6 @@ describe('image record write gate', () => {
         before,
         after
       );
-    }
-
-    for (const entry of EXCEPTIONS.filter((candidate) => candidate.base === gateBase)) {
-      if (!used.has(entry)) {
-        failures.push(`stale exception for ${entry.setting} (${entry.reason}) suppresses nothing`);
-      }
     }
 
     expect(failures).toEqual([]);

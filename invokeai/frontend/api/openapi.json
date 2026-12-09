@@ -190,7 +190,7 @@
       "post": {
         "tags": ["authentication"],
         "summary": "Setup Admin",
-        "description": "Set up initial administrator account.\n\nThis endpoint can only be called once, when no admin user exists. It creates\nthe first admin user for the system.\n\nArgs:\n    request: Admin account details (email, display_name, password)\n\nReturns:\n    SetupResponse containing the created admin user\n\nRaises:\n    HTTPException: 400 if admin already exists or password is weak\n    HTTPException: 403 if multiuser mode is disabled",
+        "description": "Set up initial administrator account.\n\nThis endpoint can only be called once, when no admin user exists. It creates\nthe first admin user for the system, who receives the work made in single-user mode.\n\nArgs:\n    request: Admin account details (email, display_name, password)\n\nReturns:\n    SetupResponse containing the created admin user\n\nRaises:\n    HTTPException: 400 if admin already exists or password is weak\n    HTTPException: 403 if multiuser mode is disabled",
         "operationId": "setup_admin_api_v1_auth_setup_post",
         "requestBody": {
           "content": {
@@ -225,6 +225,56 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/auth/single-user-work": {
+      "get": {
+        "tags": ["authentication"],
+        "summary": "Get Single User Work",
+        "description": "What a transfer would move to the calling administrator from the internal `system` account, by kind. Requires\nadmin privileges.",
+        "operationId": "get_single_user_work_api_v1_auth_single_user_work_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SingleUserWork"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/auth/single-user-work/transfer": {
+      "post": {
+        "tags": ["authentication"],
+        "summary": "Transfer Single User Work",
+        "description": "Move the work of single-user mode from the internal `system` account to the calling administrator; what moved,\nand what stayed with `system` because the administrator already uses its key (a wildcard name, say).\n\nNothing moves while a job of `system`'s is running (409): it reads and saves as its owner. Saved interface state\nstays with `system`. Before switching back to single-user mode, `invoke-usermod --email <email>\n--return-to-single-user` returns an account's work to `system`. Repeating it moves only what `system` received\nsince. Requires admin privileges.",
+        "operationId": "transfer_single_user_work_api_v1_auth_single_user_work_transfer_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SingleUserWorkTransfer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/auth/generate-password": {
@@ -7114,6 +7164,25 @@
               "title": "Crop Visible"
             },
             "description": "Whether to crop the image"
+          },
+          {
+            "name": "created_at",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself above newer media. Times before 1970 are refused, and so is a time on an intermediate upload.",
+              "title": "Created At"
+            },
+            "description": "When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself above newer media. Times before 1970 are refused, and so is a time on an intermediate upload."
           }
         ],
         "requestBody": {
@@ -8075,7 +8144,7 @@
       "post": {
         "tags": ["images"],
         "summary": "Copy Images To Board",
-        "description": "Copies images, optionally onto a board, and returns the new names.\n\nEach copy is a genuinely new image with its own name, because `board_images` keys on\n`image_name` \u2014 one image can sit on exactly one board, so sharing a name between two boards is\nnot representable. Duplicating a project needs that: its copy must own its media outright.\n\nThe pixels never leave the server, and never leave the disk either: `images.copy` clones the\nrecord and copies the file byte for byte, so the embedded metadata, workflow and graph travel\nwithout being parsed and rewritten. Category and origin travel; the originating session and\nnode do not. Starring is not copied \u2014 callers that want it use `POST /images/star`, the same\npath an import uses.\n\nPer-image failures are reported rather than raised, so one unreadable source cannot cost the\ncaller the whole batch.\n\nA sync `def`, so FastAPI runs the batch on its threadpool: file copies are blocking, and a\nboard's worth of them on the event loop would stall every other request for the duration.\n\nRead access is enough to copy, which means an image on a board shared with you can be copied\ninto something you own, and the copy outlives the share. That is deliberate \u2014 it is what makes\na shared board usable as a source \u2014 but it is a real widening of what \"read-only\" means, so it\nis stated rather than left to be discovered.",
+        "description": "Copies images, optionally onto a board, and returns the new names.\n\nEach copy is a genuinely new image with its own name, because `board_images` keys on\n`image_name` \u2014 one image can sit on exactly one board, so sharing a name between two boards is\nnot representable. Duplicating a project needs that: its copy must own its media outright.\n\nThe pixels never leave the server, and never leave the disk either: `images.copy` clones the\nrecord and copies the file byte for byte, so the embedded metadata, workflow and graph travel\nwithout being parsed and rewritten. Category, origin and creation time travel; the originating session and\nnode do not. Starring is not copied \u2014 callers that want it use `POST /images/star`, the same\npath an import uses.\n\nPer-image failures are reported rather than raised, so one unreadable source cannot cost the\ncaller the whole batch.\n\nA sync `def`, so FastAPI runs the batch on its threadpool: file copies are blocking, and a\nboard's worth of them on the event loop would stall every other request for the duration.\n\nRead access is enough to copy, which means an image on a board shared with you can be copied\ninto something you own, and the copy outlives the share. That is deliberate \u2014 it is what makes\na shared board usable as a source \u2014 but it is a real widening of what \"read-only\" means, so it\nis stated rather than left to be discovered.",
         "operationId": "copy_images_to_board",
         "requestBody": {
           "content": {
@@ -8247,6 +8316,31 @@
         ]
       }
     },
+    "/api/v1/images/download/claim": {
+      "post": {
+        "tags": ["images"],
+        "summary": "Claim Orphaned Bulk Downloads",
+        "description": "Claims the caller's own bulk downloads whose polling client went away, such as ones prepared across a sign-in.\n\nEach claimed item must be fetched soon; a second call returns it again only after its lease lapses.",
+        "operationId": "claim_orphaned_bulk_downloads",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrphanedBulkDownloads"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/images/download/{bulk_download_item_name}": {
       "get": {
         "tags": ["images"],
@@ -8279,7 +8373,10 @@
             }
           },
           "404": {
-            "description": "Image not found"
+            "description": "The bulk download item is not ready yet"
+          },
+          "410": {
+            "description": "The bulk download item does not exist, failed, or was already fetched"
           },
           "422": {
             "description": "Validation Error",
@@ -9790,6 +9887,25 @@
               "title": "Project Id"
             },
             "description": "The caller's project this upload originates in, if any; recorded for intermediates cleanup"
+          },
+          {
+            "name": "created_at",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself above newer media. Times before 1970 are refused, and so is a time on an intermediate upload.",
+              "title": "Created At"
+            },
+            "description": "When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself above newer media. Times before 1970 are refused, and so is a time on an intermediate upload."
           }
         ],
         "responses": {
@@ -14203,6 +14319,72 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ItemIdsResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/queue/{queue_id}/active_ids": {
+      "get": {
+        "tags": ["queue"],
+        "summary": "Get Active Queue Item Ids",
+        "description": "Read all executing ids followed by up to 50 waiting parent ids, independently of recent history.\n\nOrigin-scoped reads retain all waiting roots of executing children, even if this exceeds 50.\nExecuting root ids are returned only for origin-scoped reads; otherwise they are null.",
+        "operationId": "get_active_queue_item_ids",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "queue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The queue id to perform the operation on",
+              "title": "Queue Id"
+            },
+            "description": "The queue id to perform the operation on"
+          },
+          {
+            "name": "origin_prefix",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only include active items whose origin starts with this prefix; non-admins see only their own",
+              "title": "Origin Prefix"
+            },
+            "description": "Only include active items whose origin starts with this prefix; non-admins see only their own"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActiveItemIdsResult"
                 }
               }
             }
@@ -19119,6 +19301,42 @@
   },
   "components": {
     "schemas": {
+      "ActiveItemIdsResult": {
+        "properties": {
+          "item_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Item Ids",
+            "description": "Ordered list of item ids"
+          },
+          "total_count": {
+            "type": "integer",
+            "title": "Total Count",
+            "description": "Number of ids in item_ids. Equals the number of matching items only when no limit is given; use the queue status for totals"
+          },
+          "executing_root_item_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Executing Root Item Ids",
+            "description": "Distinct root iteration ids of in-progress items in an origin-scoped read; null for unscoped lists"
+          }
+        },
+        "type": "object",
+        "required": ["item_ids", "total_count", "executing_root_item_ids"],
+        "title": "ActiveItemIdsResult",
+        "description": "Active hydration ids and the distinct roots actually executing in the same read."
+      },
       "AddImagesToBoardResult": {
         "properties": {
           "affected_boards": {
@@ -52845,7 +53063,7 @@
               }
             ],
             "default": null,
-            "description": "Override the logit-normal schedule mean (resolution-adjusted internally). Empty = use the preset.",
+            "description": "Override the logit-normal schedule mean (resolution-adjusted internally). Empty or 0 = use the preset (0 cannot be set as an override).",
             "field_kind": "input",
             "input": "any",
             "orig_default": null,
@@ -52864,7 +53082,7 @@
         "tags": ["image", "ideogram4"],
         "title": "Denoise - Ideogram 4",
         "type": "object",
-        "version": "1.3.0",
+        "version": "1.3.1",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -53954,7 +54172,7 @@
         "category": "image",
         "class": "invocation",
         "classification": "stable",
-        "description": "Scale a specific color channel of an image.",
+        "description": "Scale a specific color channel of an image.\n\nLAB channels are computed from sRGB in floating point with a D50 white point. A/B are signed (0 is neutral), so\nscaling moves colors toward or away from neutral. Inverting maps L* to 100 - L* and a*/b* to -1 - value. LAB\nresults can differ slightly from versions before 1.2.4, which rounded LAB values to 8 bits before converting back.",
         "node_pack": "invokeai",
         "properties": {
           "board": {
@@ -54113,7 +54331,7 @@
         ],
         "title": "Multiply Image Channel",
         "type": "object",
-        "version": "1.2.3",
+        "version": "1.2.4",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
@@ -54122,7 +54340,7 @@
         "category": "image",
         "class": "invocation",
         "classification": "stable",
-        "description": "Add or subtract a value from a specific color channel of an image.",
+        "description": "Add or subtract a value from a specific color channel of an image.\n\nLAB channels are computed from sRGB in floating point with a D50 white point. The Luminosity offset is in 0..255\nunits across the full L* range, and A/B offsets are in signed a*/b* units (0 is neutral). LAB results can differ\nslightly from versions before 1.2.4, which rounded LAB values to 8 bits before converting back.",
         "node_pack": "invokeai",
         "properties": {
           "board": {
@@ -54270,7 +54488,7 @@
         ],
         "title": "Offset Image Channel",
         "type": "object",
-        "version": "1.2.3",
+        "version": "1.2.4",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
@@ -55011,7 +55229,7 @@
         "tags": ["image", "hue"],
         "title": "Adjust Image Hue",
         "type": "object",
-        "version": "1.2.2",
+        "version": "1.2.3",
         "output": {
           "$ref": "#/components/schemas/ImageOutput"
         }
@@ -69688,7 +69906,7 @@
             "orig_default": null,
             "orig_required": false,
             "title": "VAE",
-            "ui_model_base": ["anima", "qwen-image"],
+            "ui_model_base": ["anima", "qwen-image", "wan"],
             "ui_model_type": ["vae"]
           },
           "qwen3_vl_encoder_model": {
@@ -104505,6 +104723,21 @@
           "$ref": "#/components/schemas/ImageCollectionOutput"
         }
       },
+      "OrphanedBulkDownloads": {
+        "properties": {
+          "bulk_download_item_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Bulk Download Item Names",
+            "description": "The caller's bulk download items now claimed for fetching"
+          }
+        },
+        "type": "object",
+        "required": ["bulk_download_item_names"],
+        "title": "OrphanedBulkDownloads"
+      },
       "OrphanedModelInfo": {
         "properties": {
           "path": {
@@ -106382,6 +106615,19 @@
             "type": "boolean",
             "title": "Starred",
             "description": "Whether the item is starred"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At",
+            "description": "When the item was created, in UTC; it orders the gallery. Absent when the stored time is unreadable"
           }
         },
         "type": "object",
@@ -106871,7 +107117,7 @@
         "category": "prompt",
         "class": "invocation",
         "classification": "stable",
-        "description": "Applies a Style Preset template to positive and negative prompts.\n\nSelect a Style Preset and provide positive/negative prompts. The node replaces\n{prompt} placeholders in the template with your input prompts.",
+        "description": "Applies a Style Preset template to positive and negative prompts.\n\nSelect a Style Preset and provide positive/negative prompts. As in Generate, the first\n{prompt} placeholder in the template is replaced with your input prompt, and a template\nwithout one is added after your prompt.",
         "node_pack": "invokeai",
         "properties": {
           "id": {
@@ -106915,7 +107161,7 @@
           },
           "positive_prompt": {
             "default": "",
-            "description": "The positive prompt to insert into the template's {prompt} placeholder",
+            "description": "The positive prompt to insert at the template's {prompt} placeholder, or before a template without one",
             "field_kind": "input",
             "input": "any",
             "orig_default": "",
@@ -106926,7 +107172,7 @@
           },
           "negative_prompt": {
             "default": "",
-            "description": "The negative prompt to insert into the template's {prompt} placeholder",
+            "description": "The negative prompt to insert at the template's {prompt} placeholder, or before a template without one",
             "field_kind": "input",
             "input": "any",
             "orig_default": "",
@@ -106947,7 +107193,7 @@
         "tags": ["prompt", "template", "style", "preset"],
         "title": "Prompt Template",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.0.1",
         "output": {
           "$ref": "#/components/schemas/PromptTemplateOutput"
         }
@@ -111034,7 +111280,7 @@
               }
             ],
             "default": null,
-            "description": "Override the sigma schedule shift. When set, uses a fixed shift (e.g. 3.0 for Lightning LoRAs) instead of the default dynamic shifting. Leave unset for the base model's default schedule, which is resolution-dependent up to the area of the scheduler fit's end (about 1448x1448, 2.1 megapixels, for the stock config) and held above it.",
+            "description": "Override the sigma schedule shift. A positive value uses that fixed shift (e.g. 3.0 for Lightning LoRAs) instead of the default dynamic shifting. Empty, 0 or a negative value uses the base model's default schedule, which is resolution-dependent up to the area of the scheduler fit's end (about 1448x1448, 2.1 megapixels, for the stock config) and held above it.",
             "field_kind": "input",
             "input": "any",
             "orig_default": null,
@@ -111716,7 +111962,7 @@
             "orig_default": null,
             "orig_required": false,
             "title": "VAE",
-            "ui_model_base": ["anima", "qwen-image"],
+            "ui_model_base": ["anima", "qwen-image", "wan"],
             "ui_model_type": ["vae"]
           },
           "qwen_vl_encoder_model": {
@@ -114185,7 +114431,7 @@
         "tags": ["image", "sd3"],
         "title": "Denoise - SD3",
         "type": "object",
-        "version": "1.4.0",
+        "version": "1.4.1",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -118141,7 +118387,7 @@
           "has_single_user_work": {
             "type": "boolean",
             "title": "Has Single User Work",
-            "description": "Whether work made in single-user mode exists that new accounts will not see; only during setup",
+            "description": "Whether work made in single-user mode exists, which the administrator created at setup receives; only during setup",
             "default": false
           }
         },
@@ -118372,6 +118618,114 @@
         ],
         "title": "SigLIP_Diffusers_Config",
         "description": "Model config for SigLIP."
+      },
+      "SingleUserWork": {
+        "properties": {
+          "projects": {
+            "type": "integer",
+            "title": "Projects",
+            "description": "Projects",
+            "default": 0
+          },
+          "project_workspaces": {
+            "type": "integer",
+            "title": "Project Workspaces",
+            "description": "Workspaces in projects",
+            "default": 0
+          },
+          "boards": {
+            "type": "integer",
+            "title": "Boards",
+            "description": "Boards",
+            "default": 0
+          },
+          "images": {
+            "type": "integer",
+            "title": "Images",
+            "description": "Images",
+            "default": 0
+          },
+          "videos": {
+            "type": "integer",
+            "title": "Videos",
+            "description": "Videos",
+            "default": 0
+          },
+          "workflows": {
+            "type": "integer",
+            "title": "Workflows",
+            "description": "Library workflows (not the bundled ones)",
+            "default": 0
+          },
+          "style_presets": {
+            "type": "integer",
+            "title": "Style Presets",
+            "description": "Prompt templates (not the bundled ones)",
+            "default": 0
+          },
+          "system_prompts": {
+            "type": "integer",
+            "title": "System Prompts",
+            "description": "System prompts (not the bundled ones)",
+            "default": 0
+          },
+          "wildcards": {
+            "type": "integer",
+            "title": "Wildcards",
+            "description": "Wildcards",
+            "default": 0
+          },
+          "fonts": {
+            "type": "integer",
+            "title": "Fonts",
+            "description": "Private uploaded fonts",
+            "default": 0
+          },
+          "queue_items": {
+            "type": "integer",
+            "title": "Queue Items",
+            "description": "Queue items that are not running",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "SingleUserWork",
+        "description": "Work the internal `system` account owns from single-user mode, by kind: what a transfer to an administrator\nwould move, or moved."
+      },
+      "SingleUserWorkConflicts": {
+        "properties": {
+          "wildcards": {
+            "type": "integer",
+            "title": "Wildcards",
+            "description": "Wildcards whose name the administrator already uses",
+            "default": 0
+          },
+          "fonts": {
+            "type": "integer",
+            "title": "Fonts",
+            "description": "Private fonts the administrator already has, by content",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "SingleUserWorkConflicts",
+        "description": "Rows a transfer left with the `system` account because the administrator already uses their key."
+      },
+      "SingleUserWorkTransfer": {
+        "properties": {
+          "moved": {
+            "$ref": "#/components/schemas/SingleUserWork",
+            "description": "What moved to the administrator"
+          },
+          "skipped": {
+            "$ref": "#/components/schemas/SingleUserWorkConflicts",
+            "description": "What stayed with `system` because of a conflict"
+          }
+        },
+        "type": "object",
+        "required": ["moved", "skipped"],
+        "title": "SingleUserWorkTransfer",
+        "description": "What a transfer of single-user work moved, and what it left with `system` because of a conflict."
       },
       "SpandrelImageToImageAutoscaleInvocation": {
         "category": "upscale",
@@ -120197,7 +120551,7 @@
         "category": "strings",
         "class": "invocation",
         "classification": "stable",
-        "description": "Splits string into two strings, based on the first occurance of the delimiter. The delimiter will be removed from the string",
+        "description": "Splits string into two strings, based on the first occurrence of the delimiter. The delimiter will be removed from the string",
         "node_pack": "invokeai",
         "properties": {
           "id": {
@@ -120237,7 +120591,7 @@
           },
           "delimiter": {
             "default": "",
-            "description": "Delimiter to spilt with. blank will split on the first whitespace",
+            "description": "Delimiter to split with. blank will split on the first whitespace",
             "field_kind": "input",
             "input": "any",
             "orig_default": "",
@@ -120266,7 +120620,7 @@
         "category": "strings",
         "class": "invocation",
         "classification": "stable",
-        "description": "Splits string into two strings, inside [] goes into negative string everthing else goes into positive string. Each [ and ] character is replaced with a space",
+        "description": "Splits string into two strings, inside [] goes into negative string everything else goes into positive string. Each [ and ] character is replaced with a space",
         "node_pack": "invokeai",
         "properties": {
           "id": {
@@ -128236,7 +128590,7 @@
           "latent_channels"
         ],
         "title": "VAE_Checkpoint_Wan_Config",
-        "description": "Model config for Wan 2.2 VAE checkpoint models (AutoencoderKLWan).\n\nDistinguishes A14B (z_dim=16, standard Wan VAE) from TI2V-5B (z_dim=48,\nWan2.2-VAE) via the input channel count of ``decoder.conv_in.weight``."
+        "description": "Model config for Wan 2.2 VAE checkpoint models (AutoencoderKLWan).\n\nDistinguishes A14B (z_dim=16, standard Wan VAE) from TI2V-5B (z_dim=48,\nWan2.2-VAE) via the input channel count of the first decoder convolution, in\neither the diffusers or the original (ComfyUI) layout."
       },
       "VAE_Diffusers_FLUX_Config": {
         "properties": {
@@ -136375,7 +136729,7 @@
               }
             ],
             "default": null,
-            "description": "Override the timestep shift for the sigma schedule. Leave blank to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.",
+            "description": "Override the timestep shift for the sigma schedule. Leave blank or set 0 to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.",
             "field_kind": "input",
             "input": "any",
             "orig_default": null,
@@ -136410,7 +136764,7 @@
         "tags": ["image", "z-image"],
         "title": "Denoise - Z-Image",
         "type": "object",
-        "version": "1.7.0",
+        "version": "1.7.1",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }
@@ -136702,7 +137056,7 @@
               }
             ],
             "default": null,
-            "description": "Override the timestep shift for the sigma schedule. Leave blank to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.",
+            "description": "Override the timestep shift for the sigma schedule. Leave blank or set 0 to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.",
             "field_kind": "input",
             "input": "any",
             "orig_default": null,
@@ -136737,7 +137091,7 @@
         "tags": ["z-image", "latents", "denoise", "txt2img", "t2i", "t2l", "img2img", "i2i", "l2l"],
         "title": "Denoise - Z-Image + Metadata",
         "type": "object",
-        "version": "1.2.0",
+        "version": "1.2.1",
         "output": {
           "$ref": "#/components/schemas/LatentsMetaOutput"
         }

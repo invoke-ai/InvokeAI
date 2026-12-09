@@ -8,6 +8,7 @@ while the order of the tile rows rests on the formula test. The ModelOpt re-layo
 layer encoded both ways by index formulas of their own.
 """
 
+import dataclasses
 from pathlib import Path
 
 import pytest
@@ -28,10 +29,10 @@ from invokeai.backend.quantization.nvfp4 import (
     NVFP4Payload,
     dequantize_nvfp4_weight,
     find_nvfp4_layers,
+    in_comfyui_layout,
     install_nvfp4_layers,
     pop_nvfp4_layers,
     predict_nvfp4_install_size,
-    relayout_modelopt_nvfp4_payloads,
     split_nvfp4_rows,
 )
 from tests.fixtures.quantized_payloads import (
@@ -129,15 +130,13 @@ def test_a_modelopt_layer_is_re_laid_out_into_the_bytes_comfyui_stores() -> None
         modelopt["layer.weight_scale"].view(torch.uint8), comfy["layer.weight_scale"].view(torch.uint8)
     )
 
-    payloads = {
-        "layer": NVFP4Payload(
-            modelopt["layer.weight"], modelopt["layer.weight_scale"], modelopt["layer.weight_scale_2"]
-        )
-    }
+    stored = NVFP4Payload(
+        modelopt["layer.weight"], modelopt["layer.weight_scale"], modelopt["layer.weight_scale_2"], modelopt_layout=True
+    )
 
-    relayout_modelopt_nvfp4_payloads(payloads)
+    relaid = in_comfyui_layout(stored)
 
-    relaid = payloads["layer"]
+    assert not relaid.modelopt_layout
     assert torch.equal(relaid.weight, comfy["layer.weight"])
     assert relaid.weight_scale.dtype is torch.float8_e4m3fn
     # As bytes: `torch.equal` is not implemented for float8 on the CPU.
@@ -150,6 +149,9 @@ def test_a_modelopt_layer_is_re_laid_out_into_the_bytes_comfyui_stores() -> None
         (comfy["layer.weight"], comfy["layer.weight_scale"], comfy["layer.weight_scale_2"]),
     ):
         assert torch.equal(dequantize_nvfp4_weight(weight, scale, scale_2, torch.float32), expected)
+    # Already ComfyUI's: handed back as is, not copied.
+    comfy_payload = NVFP4Payload(comfy["layer.weight"], comfy["layer.weight_scale"], comfy["layer.weight_scale_2"])
+    assert in_comfyui_layout(comfy_payload) is comfy_payload
 
 
 @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16, torch.float32])
@@ -352,6 +354,9 @@ def test_a_fused_layer_splits_on_whole_tile_rows_and_each_part_keeps_its_own_sca
         assert torch.equal(decoded, torch.full((128, 64), value))
     with pytest.raises(ValueError, match="whole 128-row scale tiles"):
         split_nvfp4_rows("fused", payload, 4)
+    # A part of a ModelOpt layer is still ModelOpt's, to be re-laid out at install.
+    modelopt = dataclasses.replace(payload, modelopt_layout=True)
+    assert all(part.modelopt_layout for part in split_nvfp4_rows("fused", modelopt, 2))
 
 
 def test_a_lora_rides_as_a_sidecar_over_the_packed_weight() -> None:

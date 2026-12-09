@@ -10,11 +10,10 @@ from invokeai.backend.model_manager.configs.lora import (
     LoRA_LyCORIS_Flux2_Config,
     LoRA_LyCORIS_FLUX_Config,
     LoRA_LyCORIS_SDXL_Config,
-    _lokr_in_dim,
-    _lokr_out_dim,
 )
 from invokeai.backend.model_manager.taxonomy import BaseModelType, Flux2VariantType
 from invokeai.backend.model_manager.util.model_util import lora_token_vector_length
+from invokeai.backend.patches.lora_conversions.flux2_lora_constants import _lokr_in_dim, _lokr_out_dim
 
 _REQUIRED_FIELDS = {
     "hash": "blake3:fakehash",
