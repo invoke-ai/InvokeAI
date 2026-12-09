@@ -97,6 +97,8 @@ export interface OverlayState {
   bboxOverlay?: boolean;
   /** The theme's canvas surround, resolved by the widget. */
   bboxOverlayColor?: string;
+  /** Grid and rule-of-thirds lines, when the surround would hide the default mid-gray. */
+  gridColor?: string;
   ruleOfThirds?: boolean;
   showGrid?: boolean;
   gridSize?: number;
@@ -174,7 +176,7 @@ const drawGrid = (ctx: Ctx, state: OverlayState): void => {
   const bottom = Math.ceil(Math.max(...ys) / gridSize) * gridSize;
 
   ctx.save();
-  ctx.strokeStyle = GRID_COLOR;
+  ctx.strokeStyle = state.gridColor ?? GRID_COLOR;
   ctx.lineWidth = 1;
   ctx.setLineDash([]);
   ctx.beginPath();
@@ -539,7 +541,7 @@ const drawRuleOfThirds = (ctx: Ctx, state: OverlayState): void => {
   const r = transformBounds(state.view, state.bbox);
   ctx.save();
   ctx.setLineDash([]);
-  ctx.strokeStyle = GRID_COLOR;
+  ctx.strokeStyle = state.gridColor ?? GRID_COLOR;
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let i = 1; i <= 2; i++) {

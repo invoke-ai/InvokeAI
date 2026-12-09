@@ -689,7 +689,14 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
         onKeyDown={handleSurfaceMenuKeyDown}
       >
         {!engine ? (
-          <Box role="status" position="absolute" inset="0" display="grid" placeItems="center" color="fg.muted">
+          <Box
+            role="status"
+            position="absolute"
+            inset="0"
+            display="grid"
+            placeItems="center"
+            color={settings[CANVAS_NEUTRAL_SURROUND_KEY] ? 'white' : 'fg.muted'}
+          >
             {t('common.loading')}
           </Box>
         ) : null}

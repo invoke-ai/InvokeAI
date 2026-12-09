@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { OverlayState } from './overlayRenderer';
 import type { RasterCallLogEntry } from './raster.testStub';
 
+import { NEUTRAL_SURROUND_GRID_COLOR } from './compositor';
 import { MIN_GRID_SPACING_PX, renderOverlay } from './overlayRenderer';
 import { createTestStubRasterBackend } from './raster.testStub';
 
@@ -51,6 +52,15 @@ describe('renderOverlay', () => {
     expect(target.callLog.some((e) => e.op === 'moveTo')).toBe(true);
     expect(target.callLog.some((e) => e.op === 'lineTo')).toBe(true);
     expect(target.callLog.some((e) => e.op === 'stroke')).toBe(true);
+  });
+
+  it.each([
+    ['grid', { gridSize: 20, showGrid: true }],
+    ['rule of thirds', { ruleOfThirds: true }],
+  ])('strokes the %s in the color the surround asks for', (_name, guides) => {
+    const target = createTestStubRasterBackend().createSurface(200, 200);
+    renderOverlay(target, baseState({ ...guides, gridColor: NEUTRAL_SURROUND_GRID_COLOR, showBbox: false }));
+    expect(findSet(target.callLog, 'strokeStyle')).toContain(NEUTRAL_SURROUND_GRID_COLOR);
   });
 
   it('skips the grid when zoomed out below the density threshold', () => {

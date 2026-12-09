@@ -46,6 +46,9 @@ export const DEFAULT_CHECKER_COLORS: CheckerColors = { a: '#2a2a2a', b: '#363636
 /** The neutral surround: the pair averages 18% gray, the color-grading reference, so the theme cannot skew color. */
 export const NEUTRAL_SURROUND_CHECKER_COLORS: CheckerColors = { a: '#717171', b: '#7d7d7d' };
 
+/** Grid lines on the neutral surround, where the overlay's own mid-gray would vanish. */
+export const NEUTRAL_SURROUND_GRID_COLOR = 'rgba(255, 255, 255, 0.25)';
+
 export const REGION_OVERLAY_ALPHA = 0.5;
 
 /** Relative to the layer's opacity. */

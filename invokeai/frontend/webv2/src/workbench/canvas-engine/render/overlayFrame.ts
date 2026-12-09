@@ -27,6 +27,8 @@ import type { FloatingSelectionFrame } from './floatingSelectionFrame';
 import type { VectorEditOverlay } from './vectorEditOverlay';
 import type { VectorGuideLayer } from './vectorGuides';
 
+import { NEUTRAL_SURROUND_GRID_COLOR } from './compositor';
+
 /** The SAM preview's resting overlay opacity — it sits over the layer it describes. */
 const SAM_PREVIEW_OPACITY = 0.45;
 /** Pulse amplitude and full-cycle period, matching legacy's 1s yoyo tween. */
@@ -197,6 +199,7 @@ export const createOverlayFrame = (deps: CreateOverlayFrameDeps): OverlayFrame =
         colorLoupe: deps.getColorLoupe(doc),
         cursor: deps.getOverlayCursor(),
         gradientPreview: stores.gradientPreview.get(),
+        gridColor: stores.neutralSurround.get() ? NEUTRAL_SURROUND_GRID_COLOR : undefined,
         // Grid spans the viewport at bbox snap size, independent of document bounds.
         gridSize: stores.bboxGrid.get(),
         lassoPreview: stores.lassoPreview.get(),
