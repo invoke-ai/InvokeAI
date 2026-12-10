@@ -22,7 +22,7 @@ const makeThemes = () => {
   return {
     THEMES: [
       { id: 'light', colors: { ...colors, accent: { solid: 'oklch(50% 0.2 260)', contrast: '#fff' } } },
-      { id: 'classic', colors },
+      { id: 'studio', colors },
     ],
   };
 };
@@ -34,7 +34,7 @@ describe('extractThemeTokens', () => {
     assert.equal(Object.keys(extractThemeTokens(themes)).length, steps.length + 4 + 7);
   });
 
-  it('reads every Classic color, whatever its position in the theme list', () => {
+  it('reads every Studio color, whatever its position in the theme list', () => {
     const tokens = extractThemeTokens(makeThemes());
     assert.equal(Object.keys(tokens).length, steps.length + 4 + 7);
     assert.equal(tokens['neutral-950'], 'oklch(95% 0 0)');
@@ -44,11 +44,11 @@ describe('extractThemeTokens', () => {
     assert.equal(tokens.control, 'oklch(6% 0 0)');
   });
 
-  it('fails when the Classic theme is gone', () => {
+  it('fails when the Studio theme is gone', () => {
     const themes = makeThemes();
-    themes.THEMES = themes.THEMES.filter((theme) => theme.id !== 'classic');
-    assert.throws(() => extractThemeTokens(themes), /id "classic"/);
-    assert.throws(() => extractThemeTokens({}), /id "classic"/);
+    themes.THEMES = themes.THEMES.filter((theme) => theme.id !== 'studio');
+    assert.throws(() => extractThemeTokens(themes), /id "studio"/);
+    assert.throws(() => extractThemeTokens({}), /id "studio"/);
   });
 
   it('names every missing or malformed color', () => {
@@ -80,6 +80,6 @@ describe('themeTokensVitePlugin', () => {
   });
 
   it('fails as soon as it is created from a broken theme', () => {
-    assert.throws(() => themeTokensVitePlugin({ THEMES: [] }), /id "classic"/);
+    assert.throws(() => themeTokensVitePlugin({ THEMES: [] }), /id "studio"/);
   });
 });

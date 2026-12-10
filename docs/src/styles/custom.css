@@ -1,5 +1,5 @@
 /*
- * Colors come from the app's Classic theme as `--invoke-*` tokens (`plugins/theme-tokens.mjs`). Style with the
+ * Colors come from the app's Studio theme as `--invoke-*` tokens (`plugins/theme-tokens.mjs`). Style with the
  * semantic `--docs-*` tokens below, or with Starlight's `--sl-color-*` variables, which map onto them.
  */
 :root,
@@ -28,22 +28,27 @@
   --docs-text-muted: var(--invoke-neutral-200);
   --docs-text-subtle: var(--invoke-neutral-300);
 
-  /* Blue is the interaction color: links, focus, selection, primary actions. Lime and yellow are for logos and the home hero glow only. */
+  /*
+   * Interaction is neutral: focus, checked chips and chart bars are a bright grey, links are strong text with an
+   * underline. Lime means Invoke: the mark, the home hero glow and primary buttons, as on the app's Invoke button.
+   */
   --docs-accent: var(--invoke-accent);
   --docs-accent-contrast: var(--invoke-accent-contrast);
   --docs-accent-tint: color-mix(in oklab, var(--invoke-accent) 14%, transparent);
-  /* Text on the tint, and link hover: lighter and less saturated than the accent. */
-  --docs-accent-text: oklch(from var(--invoke-accent) 86% 0.08 h);
+  --docs-link: var(--docs-text-strong);
+  --docs-link-underline: color-mix(in oklab, var(--docs-link) 45%, transparent);
   --docs-brand: var(--invoke-brand);
+  --docs-brand-contrast: var(--invoke-brand-contrast);
 
+  /* The app's three radii: small marks, controls, and surfaces that stand alone. */
+  --docs-radius-xs: 2px;
   --docs-radius: 5px;
   --docs-radius-lg: 8px;
   /*
    * Every bordered content container (code blocks, asides, cards, tables, prev/next links, the setup picker) shares
-   * one radius, so nested containers match. It is the code frame's outer radius: the file-name chip's 5px corners
-   * plus its 6px inset and the frame's 1px border.
+   * one radius, so nested containers match.
    */
-  --docs-radius-container: 12px;
+  --docs-radius-container: var(--docs-radius-lg);
   /* How far a container nested in another sits inside its border (see "Nesting" below). */
   --docs-nest-inset: 4px;
 
@@ -71,15 +76,16 @@
 
   /* Starlight */
   --sl-font: 'Inter Variable';
-  --sl-font-mono: 'Roboto Mono Variable';
+  --sl-font-mono: 'Geist Mono Variable';
+  /* Wordmark and page titles only; section headings stay in Inter. */
+  --docs-font-display: 'Special Gothic Expanded One', var(--__sl-font);
   --sl-content-width: 52rem;
   --sl-nav-height: 3.25rem;
   /*
    * Every control in the header (search, site links, language and version menus, social links, download, the menu
-   * button) has one height, 32px on narrow screens and 36px wider, and one 7px radius. Icon-only controls are square.
+   * button) has one height, 32px on narrow screens and 36px wider, and the control radius. Icon-only controls are square.
    */
   --docs-header-control-height: 2rem;
-  --docs-header-control-radius: 7px;
   --sl-menu-button-size: var(--docs-header-control-height);
   --sl-sidebar-width: 19rem;
   /* The right rail: narrower until the viewport leaves the content column its full width beside both sidebars. */
@@ -87,7 +93,7 @@
   /* Added to the sidebar's scrollbar gutter, which is reserved on both edges (see `.sidebar-pane`). */
   --sl-sidebar-pad-x: 0.5rem;
   --sl-line-height: 1.7;
-  --sl-text-h1: clamp(2rem, 1.5rem + 2vw, 2.5rem);
+  --sl-text-h1: clamp(1.625rem, 1.35rem + 1.2vw, 2rem);
   --sl-text-h2: 1.5rem;
   --sl-text-h3: 1.25rem;
   --sl-text-h4: 1.0625rem;
@@ -104,9 +110,9 @@
 
   --sl-color-accent-low: color-mix(in oklab, var(--invoke-accent) 18%, var(--docs-bg));
   --sl-color-accent: var(--docs-accent);
-  --sl-color-accent-high: var(--docs-accent-text);
+  --sl-color-accent-high: var(--docs-text-strong);
   --sl-color-text: var(--docs-text);
-  --sl-color-text-accent: var(--docs-accent);
+  --sl-color-text-accent: var(--docs-link);
   --sl-color-text-invert: var(--docs-accent-contrast);
   --sl-color-bg: var(--docs-bg);
   --sl-color-bg-nav: var(--docs-surface);
@@ -118,10 +124,10 @@
   --sl-color-hairline-shade: var(--docs-border);
   --sl-color-backdrop-overlay: color-mix(in oklab, var(--docs-bg) 70%, transparent);
 
-  /* Starlight's aside, badge and card hues: notes are blue, tips and success green, cautions amber, dangers red. */
+  /* Starlight's aside, badge and card hues: notes are neutral, tips and success green, cautions amber, dangers red. */
   --sl-color-blue-low: color-mix(in oklab, var(--invoke-accent) 12%, var(--docs-bg));
   --sl-color-blue: var(--invoke-accent);
-  --sl-color-blue-high: var(--docs-accent-text);
+  --sl-color-blue-high: var(--docs-text-strong);
   --sl-color-purple-low: color-mix(in oklab, var(--invoke-success) 12%, var(--docs-bg));
   --sl-color-purple: var(--invoke-success);
   --sl-color-purple-high: color-mix(in oklab, var(--invoke-success) 70%, var(--docs-text-strong));
@@ -290,6 +296,11 @@ body {
     flex: 1 0 auto;
     flex-direction: column;
   }
+
+  /* Centred by auto margins, the column would otherwise take its content's width: a long code line pushes it wider. */
+  .main-pane > main > .content-panel:last-child > .sl-container {
+    width: 100%;
+  }
 }
 
 /* The rail sits beside the content from the `lg` breakpoint, as Starlight lays it out. */
@@ -339,6 +350,11 @@ body {
   border-top: 0;
 }
 
+/* A list written with blank lines puts each name in a paragraph, which would drop it below its icon. */
+starlight-file-tree .tree-entry p {
+  display: inline;
+}
+
 /* Navigation sidebar */
 
 /*
@@ -385,7 +401,7 @@ body {
   }
 
   a[aria-current='true'] {
-    color: var(--docs-accent);
+    color: var(--docs-text-strong);
     font-weight: 500;
   }
 }
@@ -408,17 +424,16 @@ mobile-starlight-toc nav {
    * Prose links only: a link button carries `not-content` itself, and a link card's title link is styled by the card.
    */
   a:not(.not-content, .docs-button, :where(.not-content *, .sl-link-card *)) {
-    text-decoration-color: color-mix(in oklab, var(--docs-accent) 40%, transparent);
+    text-decoration-color: var(--docs-link-underline);
     text-underline-offset: 0.2em;
 
     &:hover {
-      color: var(--docs-accent-text);
       text-decoration-color: currentColor;
     }
   }
 
   code:not(:where(.not-content *)) {
-    border-radius: 4px;
+    border-radius: var(--docs-radius-xs);
   }
 
   /*
@@ -485,13 +500,11 @@ mobile-starlight-toc nav {
 }
 
 /*
- * Asides are accented with their type's color: notes take the accent, tips success, cautions warning and dangers the
- * danger color. The Classic theme's warning and danger are muted (chroma 0.06 and 0.08), so mixed into the bluish
- * surface they read as grey. Keep each color's lightness and hue but give it a chroma floor, and tint the background
- * in the type's hue at a fixed lightness and chroma, so every type is recognizable at a glance. No inset bar.
+ * Asides are accented with their type's color: tips success, cautions warning and dangers the danger color; notes stay
+ * neutral (see below). Each color keeps its lightness and hue but gets a chroma floor, and the background is tinted in
+ * the type's hue at a fixed lightness and chroma, so every type is recognizable at a glance. No inset bar.
  */
 .starlight-aside {
-  --docs-aside-seed: var(--invoke-accent);
   --docs-aside-color: oklch(from var(--docs-aside-seed) l max(c, 0.12) h);
   --docs-aside-bg: oklch(from var(--docs-aside-seed) 0.31 0.035 h);
   /* Text sits 17px inside the outer edge on every side (16px padding plus the border); less when nested. */
@@ -528,10 +541,7 @@ mobile-starlight-toc nav {
     --sl-content-gap-y: 0.75rem;
 
     a:not(.not-content, .docs-button, :where(.not-content *, .sl-link-card *)) {
-      color: var(--docs-accent);
-    }
-    a:not(.not-content, .docs-button, :where(.not-content *, .sl-link-card *)):hover {
-      color: var(--docs-accent-text);
+      color: var(--docs-link);
     }
     code:not(:where(.not-content *)) {
       background-color: var(--docs-control);
@@ -556,6 +566,12 @@ mobile-starlight-toc nav {
   }
 }
 
+/* The chroma floor above would give a grey seed a hue, so notes set their colors outright. */
+.starlight-aside--note {
+  --docs-aside-color: var(--docs-text-strong);
+  --docs-aside-bg: var(--docs-control);
+  border-color: var(--docs-border-strong);
+}
 .starlight-aside--tip {
   --docs-aside-seed: var(--invoke-success);
   --docs-aside-color: oklch(from var(--docs-aside-seed) 0.82 max(c, 0.13) 158);
@@ -766,7 +782,7 @@ article.card {
 
 /*
  * Buttons, after the app's button recipe. Contract: `.docs-button` with a variant and, optionally, a size:
- * - variants: `--primary` (solid accent, dark text, brightening on hover), `--secondary` (the app's outline button:
+ * - variants: `--primary` (solid lime, dark text, brightening on hover), `--secondary` (the app's outline button:
  *   no fill, the strong border, a hover fill and an unchanged border) and `--ghost` (no border, a hover fill);
  * - sizes: `--md` (the default, 28px, the app's `control.md`), `--lg` (the header controls' height and radius, 36px or
  *   32px on narrow screens) and `--xl` (44px, the app's `control.3xl`, for calls to action);
@@ -825,7 +841,7 @@ article.card {
   --docs-button-pad-x: 0.75rem;
   --docs-button-gap: 0.375rem;
   --docs-button-text: var(--sl-text-xs);
-  --docs-button-radius: var(--docs-header-control-radius);
+  --docs-button-radius: var(--docs-radius);
 }
 
 :where(.docs-button--xl) {
@@ -843,12 +859,12 @@ article.card {
 }
 
 :where(.docs-button--primary, .sl-link-button.primary) {
-  background-color: var(--docs-accent);
-  color: var(--docs-accent-contrast);
+  background-color: var(--docs-brand);
+  color: var(--docs-brand-contrast);
 
   &:is(:hover, :active, [aria-expanded='true']) {
-    background-color: oklch(from var(--docs-accent) calc(l + 0.05) c h);
-    color: var(--docs-accent-contrast);
+    background-color: oklch(from var(--docs-brand) calc(l + 0.04) c h);
+    color: var(--docs-brand-contrast);
   }
 }
 
@@ -1030,7 +1046,7 @@ article.card {
     gap: 0.5rem;
     height: var(--docs-header-control-height);
     padding-inline: 0.75rem;
-    border-radius: var(--docs-header-control-radius);
+    border-radius: var(--docs-radius);
     font-size: var(--sl-text-xs);
 
     svg {
@@ -1230,6 +1246,19 @@ starlight-tabs {
   }
 }
 
+/* A page's notice, such as the link to the v6 docs: a quiet strip under the header rather than a bar of accent. */
+.sl-banner {
+  border-bottom: 1px solid var(--docs-border);
+  background-color: var(--docs-surface);
+  box-shadow: none;
+  color: var(--docs-text-muted);
+  font-size: var(--sl-text-sm);
+
+  a {
+    color: var(--docs-link);
+  }
+}
+
 /* Splash pages */
 
 .hero {
@@ -1248,10 +1277,11 @@ starlight-tabs {
 
   h1 {
     color: var(--docs-text-strong);
-    font-size: clamp(2.5rem, 6vw, 4.5rem);
+    font-family: var(--docs-font-display);
+    font-size: clamp(2rem, 4.8vw, 3.75rem);
     font-weight: 700;
-    letter-spacing: -0.035em;
-    line-height: 1.05;
+    line-height: 1.08;
+    text-wrap: balance;
   }
 
   .tagline {

@@ -549,9 +549,9 @@ const installLinks: Record<string, string> = {
     gap: 0.25rem 0.5rem;
     padding: 0.25rem 0.75rem;
     border: 1px solid color-mix(in oklab, var(--docs-accent) 35%, transparent);
-    border-radius: 1rem;
+    border-radius: var(--docs-radius);
     background-color: var(--docs-accent-tint);
-    color: var(--docs-accent-text);
+    color: var(--docs-text-strong);
     font-size: 0.8125rem;
     font-weight: 500;
     line-height: 1.5;
@@ -591,7 +591,7 @@ const installLinks: Record<string, string> = {
     width: 0.5rem;
     height: 0.5rem;
     border-radius: 50%;
-    background-color: var(--docs-accent);
+    background-color: var(--docs-brand);
   }
 
   .home {
@@ -629,7 +629,7 @@ const installLinks: Record<string, string> = {
   }
 
   .eyebrow {
-    color: var(--docs-accent);
+    color: var(--docs-text-subtle);
     font-size: 0.8125rem;
     font-weight: 600;
   }
@@ -651,17 +651,17 @@ const installLinks: Record<string, string> = {
 
   /* Buttons take their colors from the shared button styles in `custom.css`. */
   a:not(.docs-button) {
-    color: var(--docs-accent);
+    color: var(--docs-link);
     text-decoration: none;
 
     &:hover {
-      color: var(--docs-accent-text);
+      color: var(--docs-text-strong);
     }
   }
 
-  p a {
+  p a:not(.docs-button) {
     text-decoration: underline;
-    text-decoration-color: color-mix(in oklab, var(--docs-accent) 40%, transparent);
+    text-decoration-color: var(--docs-link-underline);
     text-underline-offset: 0.2em;
   }
 
@@ -1032,11 +1032,11 @@ const installLinks: Record<string, string> = {
       color: var(--docs-text-strong);
 
       &:hover {
-        color: var(--docs-accent-text);
+        color: var(--docs-text-strong);
 
         .path__icon,
         .path__arrow {
-          color: var(--docs-accent);
+          color: var(--docs-link);
         }
       }
     }
@@ -1126,7 +1126,7 @@ const installLinks: Record<string, string> = {
       font-weight: 500;
 
       &:hover {
-        color: var(--docs-accent-text);
+        color: var(--docs-text-strong);
       }
     }
 

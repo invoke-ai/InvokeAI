@@ -116,7 +116,8 @@ export default defineConfig({
       customCss: [
         THEME_TOKENS_MODULE_ID,
         '@fontsource-variable/inter',
-        '@fontsource-variable/roboto-mono',
+        '@fontsource-variable/geist-mono',
+        './src/styles/fonts.css',
         './src/styles/custom.css',
       ],
       expressiveCode: {

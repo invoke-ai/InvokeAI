@@ -638,7 +638,7 @@ const ids = {
 
 <style is:global>
   .gallery-demo {
-    /* The app's semantic colors (`platform/ui/theme/system.ts`) on the docs' copies of its Classic theme. */
+    /* The app's semantic colors (`platform/ui/theme/system.ts`) on the docs' copies of its Studio theme. */
     --gd-bg: var(--invoke-neutral-950);
     --gd-panel: var(--invoke-neutral-900);
     --gd-fg: var(--invoke-neutral-50);
@@ -654,9 +654,6 @@ const ids = {
     /* Chakra's `yellow.solid` and `yellow.contrast`, the starred button's fill; the theme has no yellow of its own. */
     --gd-star: #fde047;
     --gd-star-contrast: #000;
-    --gd-radius-control: 5px;
-    --gd-radius-sm: 4px;
-    --gd-radius-md: 6px;
     --gd-motion-fast: 0s;
     --gd-motion-medium: 0s;
 
@@ -730,7 +727,7 @@ const ids = {
       justify-content: center;
       width: 1.75rem;
       height: 1.75rem;
-      border-radius: var(--gd-radius-control);
+      border-radius: var(--docs-radius);
       color: var(--gd-fg-muted);
       transition: background-color var(--gd-motion-fast), color var(--gd-motion-fast);
     }
@@ -752,7 +749,7 @@ const ids = {
       align-items: center;
       min-height: 1rem;
       padding: 0 0.25rem;
-      border-radius: var(--gd-radius-sm);
+      border-radius: var(--docs-radius-xs);
       background: var(--gd-fill);
       color: var(--gd-fg);
       font-size: 0.6875rem;
@@ -775,7 +772,7 @@ const ids = {
       height: 1.25rem;
       overflow: hidden;
       border: 1px solid var(--gd-border);
-      border-radius: var(--gd-radius-sm);
+      border-radius: var(--docs-radius-xs);
       background: var(--gd-control);
       color: var(--gd-fg-subtle);
 
@@ -818,7 +815,7 @@ const ids = {
       max-width: 14rem;
       height: 1.5rem;
       padding: 0 0.5rem 0 0.125rem;
-      border-radius: var(--gd-radius-control);
+      border-radius: var(--docs-radius);
       transition: background-color var(--gd-motion-fast);
 
       &:hover {
@@ -883,7 +880,7 @@ const ids = {
       margin: 0;
       padding: 0 1.75rem 0 1.75rem;
       border: 1px solid var(--gd-border);
-      border-radius: var(--gd-radius-control);
+      border-radius: var(--docs-radius);
       outline: none;
       background: transparent;
       color: var(--gd-fg);
@@ -942,7 +939,7 @@ const ids = {
       gap: 0.25rem;
       min-width: 0;
       align-self: stretch;
-      border-radius: var(--gd-radius-sm);
+      border-radius: var(--docs-radius);
       color: var(--gd-fg-muted);
       transition: color var(--gd-motion-fast);
 
@@ -992,7 +989,7 @@ const ids = {
       display: flex;
       align-items: center;
       padding-inline-end: 0.25rem;
-      border-radius: var(--gd-radius-sm);
+      border-radius: var(--docs-radius);
       transition: background-color var(--gd-motion-fast);
 
       &:hover {
@@ -1014,7 +1011,7 @@ const ids = {
       min-width: 0;
       min-height: 1.75rem;
       padding: 0.25rem;
-      border-radius: var(--gd-radius-sm);
+      border-radius: var(--docs-radius);
       text-align: start;
     }
     /* The accent ring would vanish on the selected row's accent fill. */
@@ -1104,7 +1101,7 @@ const ids = {
       gap: 0.25rem;
       height: 1.75rem;
       padding: 0 0.625rem;
-      border-radius: var(--gd-radius-control);
+      border-radius: var(--docs-radius);
       color: var(--gd-fg-muted);
       font-weight: 500;
       transition: background-color var(--gd-motion-fast), color var(--gd-motion-fast);
@@ -1154,24 +1151,21 @@ const ids = {
       min-width: 0;
       overflow: hidden;
       border: 2px solid var(--gd-border);
-      border-radius: var(--gd-radius-md);
+      border-radius: var(--docs-radius);
       background: var(--gd-bg);
 
       &:focus-within {
         outline: 2px solid var(--gd-accent);
         outline-offset: -2px;
       }
+      /* One band over the border and 1px of the image, above the image, which is positioned. */
       &[data-selected] {
-        border-color: var(--gd-accent);
+        isolation: isolate;
+        outline: 3px solid var(--gd-accent);
+        outline-offset: -3px;
 
-        &::after {
-          content: '';
-          position: absolute;
-          inset: 0;
-          z-index: 1;
-          border-radius: var(--gd-radius-sm);
-          box-shadow: inset 0 0 0 2px var(--gd-accent);
-          pointer-events: none;
+        .gd-tile-select {
+          z-index: -1;
         }
       }
       &:is(:hover, :focus-within) .gd-overlay {
@@ -1215,7 +1209,7 @@ const ids = {
       justify-content: center;
       width: 1.5rem;
       height: 1.5rem;
-      border-radius: var(--gd-radius-control);
+      border-radius: var(--docs-radius);
       background: var(--gd-fg);
       color: var(--gd-bg);
 
@@ -1249,7 +1243,7 @@ const ids = {
       flex-direction: column;
       gap: 0.25rem;
       border: 1px dashed var(--gd-border-emphasized);
-      border-radius: var(--gd-radius-md);
+      border-radius: var(--docs-radius);
 
       svg {
         color: var(--gd-fg-subtle);

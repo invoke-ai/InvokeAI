@@ -288,7 +288,7 @@ const boardOptions = ['Auto', 'None (Uncategorized)', 'Landscapes', 'Concept Art
 
 <style>
   .wf {
-    /* The app's dark workbench tokens (`platform/ui/theme/system.ts`), mapped onto the docs' Classic theme colors. */
+    /* The app's dark workbench tokens (`platform/ui/theme/system.ts`), mapped onto the docs' Studio theme colors. */
     --wf-node-bg: var(--invoke-neutral-950);
     --wf-node-subtle: var(--invoke-neutral-900);
     --wf-node-surface: var(--invoke-neutral-800);
@@ -408,7 +408,7 @@ const boardOptions = ['Auto', 'None (Uncategorized)', 'Landscapes', 'Concept Art
     z-index: 1;
     box-sizing: border-box;
     border: 1px solid var(--wf-node-border);
-    border-radius: 8px;
+    border-radius: var(--docs-radius-lg);
     background-color: var(--wf-node-bg);
     box-shadow: 0 1px 3px oklch(0 0 0 / 0.35);
     transition:
@@ -465,7 +465,7 @@ const boardOptions = ['Auto', 'None (Uncategorized)', 'Landscapes', 'Concept Art
     height: 24px;
     padding: 0;
     border: 0;
-    border-radius: 5px;
+    border-radius: var(--docs-radius);
     background: none;
     color: var(--wf-fg);
     cursor: pointer;
@@ -614,7 +614,7 @@ const boardOptions = ['Auto', 'None (Uncategorized)', 'Landscapes', 'Concept Art
     margin: 0;
     padding: 0 10px;
     border: 1px solid var(--wf-control-border);
-    border-radius: 5px;
+    border-radius: var(--docs-radius);
     background-color: transparent;
     color: var(--wf-fg);
     font: inherit;
@@ -716,7 +716,7 @@ const boardOptions = ['Auto', 'None (Uncategorized)', 'Landscapes', 'Concept Art
     height: 90px;
     overflow: hidden;
     border: 1px solid var(--wf-control-border);
-    border-radius: 4px;
+    border-radius: var(--docs-radius);
 
     img {
       display: block;
@@ -733,7 +733,7 @@ const boardOptions = ['Auto', 'None (Uncategorized)', 'Landscapes', 'Concept Art
     right: 4px;
     bottom: 4px;
     padding: 1px 4px;
-    border-radius: 4px;
+    border-radius: var(--docs-radius-xs);
     background-color: var(--wf-fg);
     color: var(--wf-node-bg);
     font-size: 10px;
@@ -753,7 +753,7 @@ const boardOptions = ['Auto', 'None (Uncategorized)', 'Landscapes', 'Concept Art
     box-sizing: border-box;
     height: 24px;
     padding: 0 8px;
-    border-radius: 5px;
+    border-radius: var(--docs-radius);
     font-size: 11px;
     font-weight: 500;
   }
@@ -776,7 +776,7 @@ const boardOptions = ['Auto', 'None (Uncategorized)', 'Landscapes', 'Concept Art
       height: 14px;
       margin: 0;
       border: 1px solid var(--wf-node-border);
-      border-radius: 3px;
+      border-radius: var(--docs-radius-xs);
       appearance: none;
       cursor: pointer;
       transition:
@@ -852,7 +852,7 @@ const boardOptions = ['Auto', 'None (Uncategorized)', 'Landscapes', 'Concept Art
       position: absolute;
       bottom: calc(100% + 6px);
       padding: 3px 7px;
-      border-radius: 4px;
+      border-radius: var(--docs-radius);
       background-color: var(--invoke-neutral-700);
       box-shadow: var(--docs-shadow-popup);
       color: var(--wf-fg);

@@ -552,6 +552,11 @@ const cloudProviders = [
     list-style: none;
   }
 
+  /* A chip inside its item would otherwise sit on that line's baseline, lower than an item that is a chip. */
+  .chips > li:not(.chip) {
+    display: flex;
+  }
+
   .chip {
     display: inline-flex;
     align-items: center;
@@ -559,7 +564,7 @@ const cloudProviders = [
     height: 1.5rem;
     padding: 0 0.625rem;
     border: 1px solid var(--docs-border);
-    border-radius: 999px;
+    border-radius: var(--docs-radius);
     background-color: var(--docs-surface);
     color: var(--docs-text-muted);
     font-size: var(--sl-text-xs);
@@ -639,14 +644,21 @@ const cloudProviders = [
   }
 
   a:not(.docs-button, .chip, .docs-link-card) {
-    color: var(--docs-accent);
+    color: var(--docs-link);
     text-decoration: none;
 
     &:hover {
-      color: var(--docs-accent-text);
+      color: var(--docs-text-strong);
       text-decoration: underline;
       text-underline-offset: 0.2em;
     }
+  }
+
+  /* Inside a sentence the underline, not a color, is what marks a link. */
+  :is(.req__list, .dl-primary__also) a:not(.docs-button, .chip, .docs-link-card) {
+    text-decoration: underline;
+    text-decoration-color: var(--docs-link-underline);
+    text-underline-offset: 0.2em;
   }
 
   /* Phones: say Invoke is for desktops, and offer to copy the link, before the downloads. */

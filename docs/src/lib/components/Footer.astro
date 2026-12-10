@@ -85,8 +85,14 @@ const showPageTools = entry.data.template !== 'splash';
     text-decoration: none;
 
     &:hover {
-      color: var(--docs-accent-text);
+      color: var(--docs-text-strong);
     }
+  }
+
+  .bottom > p a {
+    text-decoration: underline;
+    text-decoration-color: var(--docs-link-underline);
+    text-underline-offset: 0.2em;
   }
 
   .social {
