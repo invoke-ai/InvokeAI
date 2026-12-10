@@ -29,7 +29,7 @@ from invokeai.backend.model_manager.configs.text_llm import (
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_util import (
-    GEMMA_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+    GEMMA4_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
     QWEN35_TOKENIZER_RUNTIME_OVERHEAD_BYTES,
     calc_tokenizer_size_by_fs,
 )
@@ -79,8 +79,8 @@ class _TextLLMLoader(ModelLoader):
     ) -> int | None:
         if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
             # The generic config has no tokenizer family; use the largest measured local-family allowance
-            # (Gemma-3 at 307 MiB and UMT5 through TextLLM at 299 MiB).
-            return calc_tokenizer_size_by_fs(model_path, runtime_overhead_bytes=GEMMA_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
+            # (Gemma4 at 436.79 MiB through the generic TextLLM parser).
+            return calc_tokenizer_size_by_fs(model_path, runtime_overhead_bytes=GEMMA4_TOKENIZER_RUNTIME_OVERHEAD_BYTES)
         return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     def _without_mtp_head(self, names: dict[str, str], what: str) -> dict[str, str]:

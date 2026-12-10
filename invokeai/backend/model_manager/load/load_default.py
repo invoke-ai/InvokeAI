@@ -565,18 +565,12 @@ class ModelLoader(ModelLoaderBase):
                 log_mem = self._app_config.log_memory_usage
                 ram_before = MemorySnapshot.capture().process_ram if log_mem else 0
                 model_path = Path(config.path)
-                size_fs = self.get_size_fs(config, model_path, submodel_type)
-                # Only integrated CUDA needs this estimate. Mistral and FLUX loaders may read checkpoint headers.
-                host_bytes_needed = (
-                    self._get_host_bytes_needed(config, model_path, submodel_type)
-                    if self._ram_cache.host_admission_applies()
-                    else None
-                )
-                # make_room() sizes host admission by the model itself when the loader-specific peak
-                # is unknown; pass the effective figure so the refusal message reports the same size.
-                host_need = size_fs if host_bytes_needed is None else host_bytes_needed
                 load_name = f"{config.name} ({submodel_type.value})" if submodel_type is not None else config.name
                 try:
+                    size_fs, host_bytes_needed = self._get_load_size_estimates(config, model_path, submodel_type)
+                    # make_room() sizes host admission by the model itself when the loader-specific peak
+                    # is unknown; pass the effective figure so the refusal message reports the same size.
+                    host_need = size_fs if host_bytes_needed is None else host_bytes_needed
                     require_ram_headroom(
                         self._ram_cache.make_room(size_fs, host_bytes_needed=host_need),
                         host_need,
@@ -628,6 +622,19 @@ class ModelLoader(ModelLoaderBase):
                 shared_store.set_shell(cache_key, shell_to_register)
 
             return cache_record, first_use_claim
+
+    def _get_load_size_estimates(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> tuple[int, int | None]:
+        """Return cache and host estimates together so loaders can share metadata reads."""
+        size_fs = self.get_size_fs(config, model_path, submodel_type)
+        # Only integrated CUDA needs this estimate. Mistral and FLUX loaders may read checkpoint headers.
+        host_bytes_needed = (
+            self._get_host_bytes_needed(config, model_path, submodel_type)
+            if self._ram_cache.host_admission_applies()
+            else None
+        )
+        return size_fs, host_bytes_needed
 
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None

@@ -1,0 +1,50 @@
+import errno
+from pathlib import Path
+
+import pytest
+
+from invokeai.backend.model_manager.load.model_util import calc_tokenizer_size_by_fs
+
+
+def test_tokenizer_size_counts_known_files_only(tmp_path: Path) -> None:
+    files = {
+        "vocab.txt": 1,
+        "spiece.model": 2,
+        "tokenizer.json": 4,
+        "tokenizer.json.gz": 8,
+        "preprocessor_config.json": 16,
+        "additional_chat_templates/x.jinja": 32,
+        "tokenizer.1.json": 64,
+        "model.safetensors": 128,
+    }
+    for name, size in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"\0" * size)
+
+    assert calc_tokenizer_size_by_fs(tmp_path) == 127
+
+
+@pytest.mark.parametrize("operation", ["iterdir", "stat"])
+@pytest.mark.parametrize("code", [errno.ENOMEM, errno.ENOENT], ids=["enomem", "missing"])
+def test_tokenizer_sizing_distinguishes_allocation_failure_from_missing_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str, code: int
+) -> None:
+    vocab = tmp_path / "tokenizer.json"
+    vocab.write_text("{}", encoding="utf-8")
+    error = OSError(code, "file probe failed")
+    real_operation = getattr(Path, operation)
+    target = tmp_path if operation == "iterdir" else vocab
+
+    def probe(path, *args, **kwargs):
+        if path == target:
+            raise error
+        return real_operation(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, operation, probe)
+    if code == errno.ENOMEM:
+        with pytest.raises(MemoryError, match="file probe failed") as caught:
+            calc_tokenizer_size_by_fs(tmp_path)
+        assert caught.value.__cause__ is error
+    else:
+        assert calc_tokenizer_size_by_fs(tmp_path) == 0

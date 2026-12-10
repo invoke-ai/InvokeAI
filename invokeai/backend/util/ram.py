@@ -1,5 +1,6 @@
 """Small shared contracts for host-RAM admission."""
 
+import errno
 from collections.abc import Collection, Iterable, Mapping
 from typing import Any, Protocol
 
@@ -8,6 +9,14 @@ import torch
 
 class HostMemoryReserver(Protocol):
     def __call__(self, cache_bytes: int, *, host_bytes_needed: int) -> Any: ...
+
+
+def reraise_allocation_failure(error: Exception) -> None:
+    """An allocation failure is not a recoverable probe miss."""
+    if isinstance(error, (MemoryError, torch.OutOfMemoryError)):
+        raise error
+    if isinstance(error, OSError) and error.errno == errno.ENOMEM:
+        raise MemoryError(str(error)) from error
 
 
 def require_ram_headroom(reservation_result: Any, bytes_needed: int, *, name: str | None = None) -> None:

@@ -2,10 +2,9 @@
 
 import json
 import shutil
-from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import gguf
 import pytest
 import torch
 from transformers import GemmaTokenizer
@@ -14,10 +13,16 @@ from invokeai.backend.model_manager.configs.gemma2_encoder import (
     Gemma2Encoder_Gemma2Encoder_Config,
     Gemma2Encoder_GGUF_Config,
 )
+from invokeai.backend.model_manager.configs.gemma4_encoder import (
+    Gemma4Encoder_Gemma4Encoder_LTX2_Config,
+    Gemma4Encoder_GGUF_LTX2_Config,
+)
 from invokeai.backend.model_manager.configs.main import (
     Main_Diffusers_Flux3_Config,
+    Main_Diffusers_Ideogram4_Config,
     Main_Diffusers_Krea2_Config,
     Main_Diffusers_MiniMaxH3_Config,
+    Main_Diffusers_MossImage_Config,
     Main_Diffusers_QwenImage21_Config,
     Main_Diffusers_Wan_Config,
 )
@@ -34,7 +39,7 @@ from invokeai.backend.model_manager.configs.t5_encoder import (
     T5Encoder_GGUF_Config,
     T5Encoder_T5Encoder_Config,
 )
-from invokeai.backend.model_manager.configs.text_llm import TextLLM_Diffusers_Config
+from invokeai.backend.model_manager.configs.text_llm import TextLLM_Checkpoint_Config, TextLLM_Diffusers_Config
 from invokeai.backend.model_manager.configs.wan_t5_encoder import WanT5Encoder_WanT5Encoder_Config
 from invokeai.backend.model_manager.load.model_loaders.flux import (
     T5EncoderCheckpointModel,
@@ -46,89 +51,94 @@ from invokeai.backend.model_manager.load.model_loaders.gemma2_encoder import (
     Gemma2EncoderGGUFLoader,
     Gemma2EncoderLoader,
 )
+from invokeai.backend.model_manager.load.model_loaders.ideogram4 import Ideogram4DiffusersModel
 from invokeai.backend.model_manager.load.model_loaders.krea2 import Krea2DiffusersModel, Qwen3VLEncoderCheckpointLoader
+from invokeai.backend.model_manager.load.model_loaders.ltx2 import LTX2Gemma4EncoderGGUFModel, LTX2Gemma4EncoderModel
 from invokeai.backend.model_manager.load.model_loaders.minimax_h3 import MiniMaxH3DiffusersModel
 from invokeai.backend.model_manager.load.model_loaders.mistral_encoder import (
     MistralEncoderCheckpointLoader,
     MistralEncoderDiffusersLoader,
     MistralEncoderGGUFLoader,
 )
+from invokeai.backend.model_manager.load.model_loaders.moss_image import MossImageDiffusersModel
 from invokeai.backend.model_manager.load.model_loaders.qwen3_5_encoder import Qwen35EncoderCheckpointLoader
 from invokeai.backend.model_manager.load.model_loaders.qwen_image_2_1 import QwenImage21DiffusersModel
-from invokeai.backend.model_manager.load.model_loaders.text_llm import TextLLMModelLoader
+from invokeai.backend.model_manager.load.model_loaders.text_llm import TextLLMCheckpointLoader, TextLLMModelLoader
 from invokeai.backend.model_manager.load.model_loaders.wan import WanDiffusersModel, WanT5EncoderLoader
 from invokeai.backend.model_manager.load.model_loaders.z_image import Qwen3EncoderCheckpointLoader
 from invokeai.backend.model_manager.taxonomy import MistralVariantType, SubModelType
+from invokeai.backend.quantization.gguf import loaders as gguf_loaders
 from invokeai.backend.qwen3.qwen3_tokenizer import load_bundled_qwen3_tokenizer
 from invokeai.backend.qwen3_5.qwen3_5_encoder import load_bundled_qwen3_5_tokenizer
 from invokeai.backend.qwen3_vl.qwen3_vl_assets import load_bundled_qwen3_vl_tokenizer
 from invokeai.backend.t5.t5_tokenizer import _TOKENIZER_DIR as T5_TOKENIZER_DIR
 from invokeai.backend.t5.t5_tokenizer import load_bundled_t5_tokenizer
+from tests.backend.model_manager.load.gemma4_gguf_fixture import tokenizer_files, write_gemma4_gguf
+from tests.fixtures.tokenizer_admission import AdmissionCache, make_loader
 
 MIB = 2**20
 
 
-class AdmissionCache:
-    """Exercise the loader's cold miss, admission, insertion, and subsequent cache hit."""
+def admit_local_tokenizer(config, loader_cls, submodel, admission, *, disk_bytes, measured_mib):
+    cache = AdmissionCache(integrated=admission != "dedicated", headroom=(64 if admission == "short" else 1024) * MIB)
+    loader = make_loader(loader_cls, cache)
+    parser = MagicMock(wraps=loader._load_model)
+    loader._load_model = parser
 
-    def __init__(self, *, integrated: bool, headroom: int):
-        self.execution_device = torch.device("cuda")
-        self.shared_cpu_weights = None
-        self.integrated = integrated
-        self.headroom = headroom
-        self.requests = []
-        self.model = None
+    loaded = None
+    if admission == "short":
+        with pytest.raises(torch.OutOfMemoryError, match="host memory"):
+            loader._load_and_cache(config, submodel)
+        parser.assert_not_called()
+        assert cache.model is None
+    else:
+        loaded, _ = loader._load_and_cache(config, submodel)
+        assert loaded is cache.model
+        cache.headroom = 0
+        assert loader._load_and_cache(config, submodel)[0] is loaded
+        parser.assert_called_once()
 
-    def host_admission_applies(self):
-        return self.integrated
-
-    def get_with_first_use_claim(self, **_):
-        if self.model is None:
-            raise IndexError
-        return self.model, None
-
-    def make_room(self, size, *, host_bytes_needed):
-        self.requests.append((size, host_bytes_needed))
-        return SimpleNamespace(ram_headroom_satisfied=not self.integrated or host_bytes_needed <= self.headroom)
-
-    def put(self, _key, *, model, **_):
-        self.model = model
-
-
-def make_loader(cls, cache):
-    loader = object.__new__(cls)
-    loader._app_config = SimpleNamespace(log_memory_usage=False)
-    loader._logger = MagicMock()
-    loader._ram_cache = cache
-    loader._torch_dtype = torch.float32
-    loader._torch_device = torch.device("cpu")
-    loader._get_model_path = lambda config: Path(config.path)
-    loader.config_check = None
-    return loader
+    [(size, host)] = cache.requests
+    assert size == disk_bytes
+    assert host == size if admission == "dedicated" else host >= disk_bytes + measured_mib * MIB
+    if loaded is not None:
+        # No process-wide reuse for local vocabularies: a different cache owns a fresh parser.
+        warm_cache = AdmissionCache(integrated=cache.integrated, headroom=64 * MIB)
+        warm_loader = make_loader(loader_cls, warm_cache)
+        if cache.integrated:
+            with pytest.raises(torch.OutOfMemoryError, match="host memory"):
+                warm_loader._load_and_cache(config, submodel)
+            assert warm_cache.model is None
+        else:
+            warm, _ = warm_loader._load_and_cache(config, submodel)
+            assert warm is not loaded
+        assert warm_cache.requests == [(size, host)]
+    return loaded
 
 
 @pytest.mark.parametrize(
-    "loader_cls, config_cls, submodel, measured_mib",
+    "loader_cls, config_cls, submodel, model_type, measured_mib",
     [
-        (TextLLMModelLoader, TextLLM_Diffusers_Config, SubModelType.Tokenizer, 307),
-        (Gemma2EncoderLoader, Gemma2Encoder_Gemma2Encoder_Config, SubModelType.Tokenizer, 256),
-        (T5EncoderCheckpointModel, T5Encoder_T5Encoder_Config, SubModelType.Tokenizer2, 38),
+        (TextLLMModelLoader, TextLLM_Diffusers_Config, SubModelType.Tokenizer, "gemma3", 307),
+        # The same LTX-2 Gemma4 assets also parse through generic TextLLM: peak 436.79 MiB
+        # minus 30.70 MiB tokenizer files, rounded up to 407 MiB.
+        (TextLLMModelLoader, TextLLM_Diffusers_Config, SubModelType.Tokenizer, "gemma4_unified_text", 407),
+        (Gemma2EncoderLoader, Gemma2Encoder_Gemma2Encoder_Config, SubModelType.Tokenizer, "gemma2", 256),
+        (T5EncoderCheckpointModel, T5Encoder_T5Encoder_Config, SubModelType.Tokenizer2, None, 38),
     ],
-    ids=["gemma3-text-llm", "gemma2", "t5"],
+    ids=["gemma3-text-llm", "gemma4-text-llm", "gemma2", "t5"],
 )
 @pytest.mark.parametrize("layout", ["oversized", "stale-override", "stale-vocab"])
 @pytest.mark.parametrize("admission", ["integrated", "dedicated", "short"])
 def test_valid_local_tokenizers_keep_native_loading(
-    tmp_path, monkeypatch, loader_cls, config_cls, submodel, measured_mib, layout, admission
+    tmp_path, monkeypatch, loader_cls, config_cls, submodel, model_type, measured_mib, layout, admission
 ):
     folder = tmp_path / submodel.value if submodel is SubModelType.Tokenizer2 else tmp_path
     if submodel is SubModelType.Tokenizer2:
         shutil.copytree(T5_TOKENIZER_DIR, folder)
     else:
         GemmaTokenizer(vocab={"<pad>": 0, "<eos>": 1, "<bos>": 2, "<unk>": 3, "music": 4}).save_pretrained(folder)
-        (folder / "config.json").write_text(
-            json.dumps({"model_type": "gemma3" if loader_cls is TextLLMModelLoader else "gemma2"})
-        )
+        (folder / "config.json").write_text(json.dumps({"model_type": model_type}))
     metadata = folder / "tokenizer_config.json"
     config_data = json.loads(metadata.read_text())
     if layout == "oversized":
@@ -163,7 +173,7 @@ def test_valid_local_tokenizers_keep_native_loading(
     if admission == "dedicated":
         assert host == size
     else:
-        assert host >= measured_mib * MIB
+        assert host >= disk_bytes + measured_mib * MIB
 
 
 @pytest.mark.parametrize(
@@ -179,6 +189,9 @@ def test_valid_local_tokenizers_keep_native_loading(
         (MistralEncoderDiffusersLoader, MistralEncoder_Diffusers_Config, "tokenizer", SubModelType.Tokenizer, 104),
         (WanT5EncoderLoader, WanT5Encoder_WanT5Encoder_Config, "text_encoder", SubModelType.Tokenizer, 479),
         (WanDiffusersModel, Main_Diffusers_Wan_Config, "tokenizer", SubModelType.Tokenizer, 479),
+        (Ideogram4DiffusersModel, Main_Diffusers_Ideogram4_Config, "tokenizer", SubModelType.Tokenizer, 110),
+        # Publisher revision 85975793: 316.77 MiB parser peak minus 19.07 MiB tokenizer files.
+        (MossImageDiffusersModel, Main_Diffusers_MossImage_Config, "tokenizer", SubModelType.Tokenizer, 298),
     ],
     ids=[
         "text-processor",
@@ -191,6 +204,8 @@ def test_valid_local_tokenizers_keep_native_loading(
         "mistral",
         "wan-encoder",
         "wan-pipeline",
+        "ideogram4",
+        "moss-image",
     ],
 )
 @pytest.mark.parametrize("admission", ["integrated", "dedicated", "short"])
@@ -231,24 +246,83 @@ def test_family_admission_uses_tokenizer_and_processor_files(
     config = config_cls.model_construct(
         path=str(tmp_path), name="family", key="family", variant=MistralVariantType.Mistral24B
     )
-    cache = AdmissionCache(integrated=admission != "dedicated", headroom=0 if admission == "short" else 1024 * MIB)
-    loader = make_loader(loader_cls, cache)
-    parser = MagicMock(wraps=loader._load_model)
-    monkeypatch.setattr(loader, "_load_model", parser)
-    if admission == "short":
-        with pytest.raises(torch.OutOfMemoryError, match="host memory"):
-            loader._load_and_cache(config, submodel)
-        parser.assert_not_called()
-    else:
-        loaded, _ = loader._load_and_cache(config, submodel)
+    loaded = admit_local_tokenizer(
+        config, loader_cls, submodel, admission, disk_bytes=disk_bytes, measured_mib=measured_mib
+    )
+    if admission != "short":
         tokenizer = loaded.tokenizer if submodel is SubModelType.Processor else loaded
         assert tokenizer.encode("a", add_special_tokens=False)
-        cache.headroom = 0  # a cache hit has no new parsing/admission demand
-        assert loader._load_and_cache(config, submodel)[0] is loaded
-        parser.assert_called_once()
-    [(size, host)] = cache.requests
-    assert size == disk_bytes
-    assert host == size if admission == "dedicated" else host >= max(size, measured_mib * MIB)
+
+
+@pytest.mark.parametrize(
+    "asset_type",
+    [None, gguf.GGMLQuantizationType.I8, gguf.GGMLQuantizationType.I16],
+    ids=["folder", "gguf-i8", "gguf-i16"],
+)
+@pytest.mark.parametrize("admission", ["integrated", "dedicated", "short"])
+def test_ltx2_gemma4_tokenizer_admission(tmp_path, monkeypatch, asset_type, admission):
+    files = tokenizer_files()
+    disk_bytes = sum(len(content) for content in files.values())
+    if asset_type is not None:
+        if asset_type is gguf.GGMLQuantizationType.I16:
+            disk_bytes *= 2
+        path = tmp_path / "encoder.gguf"
+        write_gemma4_gguf(path, asset_type=asset_type)
+        loader_cls = LTX2Gemma4EncoderGGUFModel
+        config = Gemma4Encoder_GGUF_LTX2_Config.model_construct(path=str(path), name="packed", key="packed")
+        reader = MagicMock(wraps=gguf_loaders._open_gguf_reader)
+        monkeypatch.setattr(gguf_loaders, "_open_gguf_reader", reader)
+    else:
+        folder = tmp_path / "gemma4"
+        folder.mkdir()
+        for name, content in files.items():
+            (folder / name).write_bytes(content)
+        (folder / "encoder.safetensors").write_bytes(b"weights")
+        loader_cls = LTX2Gemma4EncoderModel
+        config = Gemma4Encoder_Gemma4Encoder_LTX2_Config.model_construct(
+            path=str(tmp_path), subfolder="gemma4", weight_file="encoder.safetensors", name="folder", key="folder"
+        )
+    # DeepBeepMeep/LTX-2 1798f80b: 437.62 MiB parser peak minus 30.70 MiB tokenizer files.
+    tokenizer = admit_local_tokenizer(
+        config, loader_cls, SubModelType.Tokenizer, admission, disk_bytes=disk_bytes, measured_mib=407
+    )
+    if admission != "short":
+        assert tokenizer.encode("w1 w2") == [7, 8]
+
+    if asset_type is not None:
+        # One header read per new cache admission, plus one payload read for a successful load;
+        # same-cache hits do not read. The fresh cache is short on integrated, but loads on dedicated.
+        assert reader.call_count == {"integrated": 3, "dedicated": 4, "short": 1}[admission]
+
+
+@pytest.mark.parametrize(
+    "asset_type, packed_multiplier", [(gguf.GGMLQuantizationType.I8, 1), (gguf.GGMLQuantizationType.I16, 2)]
+)
+def test_ltx2_packed_tokenizer_accounts_for_retained_assets(tmp_path, asset_type, packed_multiplier):
+    files = tokenizer_files()
+    folder = tmp_path / "gemma4"
+    folder.mkdir()
+    for name, content in files.items():
+        (folder / name).write_bytes(content)
+    path = tmp_path / "encoder.gguf"
+    write_gemma4_gguf(path, asset_type=asset_type)
+    folder_config = Gemma4Encoder_Gemma4Encoder_LTX2_Config.model_construct(
+        path=str(folder), subfolder="", weight_file="encoder.safetensors", name="folder", key="folder"
+    )
+    packed_config = Gemma4Encoder_GGUF_LTX2_Config.model_construct(path=str(path), name="packed", key="packed")
+    requests = []
+    for cls, config in ((LTX2Gemma4EncoderModel, folder_config), (LTX2Gemma4EncoderGGUFModel, packed_config)):
+        cache = AdmissionCache(integrated=True, headroom=64 * MIB)
+        with pytest.raises(torch.OutOfMemoryError, match="host memory"):
+            make_loader(cls, cache)._load_and_cache(config, SubModelType.Tokenizer)
+        requests.append(cache.requests[0])
+    (folder_disk, folder_host), (packed_disk, packed_host) = requests
+    tokenizer_bytes = sum(len(content) for content in files.values())
+    assert folder_disk == tokenizer_bytes
+    assert packed_disk == packed_multiplier * tokenizer_bytes
+    # On these small fixtures parsing dominates extraction. Both parse identical files, but the packed
+    # loader still owns the copied tensors while parsing (including the full I16 storage).
+    assert packed_host == folder_host + packed_disk
 
 
 @pytest.mark.parametrize(
@@ -283,16 +357,32 @@ def test_family_admission_uses_tokenizer_and_processor_files(
             load_bundled_qwen3_vl_tokenizer,
             119,
         ),
+        (
+            TextLLMCheckpointLoader,
+            TextLLM_Checkpoint_Config,
+            SubModelType.Tokenizer,
+            load_bundled_qwen3_5_tokenizer,
+            213,
+        ),
+        (
+            TextLLMCheckpointLoader,
+            TextLLM_Checkpoint_Config,
+            SubModelType.Processor,
+            load_bundled_qwen3_5_tokenizer,
+            213,
+        ),
     ],
-    ids=["t5-gguf", "t5-single", "qwen3", "qwen3.5", "qwen3-vl"],
+    ids=["t5-gguf", "t5-single", "qwen3", "qwen3.5", "qwen3-vl", "text-llm-tokenizer", "text-llm-processor"],
 )
 def test_bundled_tokenizer_cold_and_process_warm(tmp_path, loader_cls, config_cls, submodel, bundled, measured_mib):
     checkpoint = tmp_path / "encoder.safetensors"
     checkpoint.write_bytes(b"no tokenizer payload")
     config = config_cls.model_construct(path=str(checkpoint), name="bundled", key="bundled")
+    # TextLLM deliberately owns a separate tokenizer to avoid concurrent truncating encodes.
+    private = loader_cls is TextLLMCheckpointLoader
     bundled.cache_clear()
     try:
-        cache = AdmissionCache(integrated=True, headroom=0)
+        cache = AdmissionCache(integrated=True, headroom=64 * MIB if private else 0)
         loader = make_loader(loader_cls, cache)
         with pytest.raises(torch.OutOfMemoryError, match="host memory"):
             loader._load_and_cache(config, submodel)
@@ -304,11 +394,27 @@ def test_bundled_tokenizer_cold_and_process_warm(tmp_path, loader_cls, config_cl
         loaded, _ = loader._load_and_cache(config, submodel)
         tokenizer = loaded.tokenizer if submodel is SubModelType.Processor else loaded
         assert tokenizer.encode("a cat")
-        # A different loader/cache reuses the already memoized tokenizer with no cold charge.
+        cache.headroom = 0
+        assert loader._load_and_cache(config, submodel)[0] is loaded
         warm_cache = AdmissionCache(integrated=True, headroom=0)
-        warm, _ = make_loader(loader_cls, warm_cache)._load_and_cache(config, submodel)
-        assert (warm.tokenizer if submodel is SubModelType.Processor else warm) is tokenizer
-        assert warm_cache.requests == [(0, 0)]
+        warm_loader = make_loader(loader_cls, warm_cache)
+        if private:
+            process_tokenizer = bundled()
+            assert tokenizer is not process_tokenizer
+            # Even with the process cache warm, a private instance must budget a new parse.
+            with pytest.raises(torch.OutOfMemoryError, match="host memory"):
+                warm_loader._load_and_cache(config, submodel)
+            assert warm_cache.requests == [(cold_disk, cold_host)]
+            warm_cache.headroom = 512 * MIB
+            warm, _ = warm_loader._load_and_cache(config, submodel)
+            warm_tokenizer = warm.tokenizer if submodel is SubModelType.Processor else warm
+            assert warm_tokenizer is not tokenizer and warm_tokenizer is not process_tokenizer
+            assert warm_tokenizer.encode("a cat") == tokenizer.encode("a cat")
+        else:
+            # A different loader/cache reuses the already memoized tokenizer with no cold charge.
+            warm, _ = warm_loader._load_and_cache(config, submodel)
+            assert (warm.tokenizer if submodel is SubModelType.Processor else warm) is tokenizer
+            assert warm_cache.requests == [(0, 0)]
     finally:
         bundled.cache_clear()
 
