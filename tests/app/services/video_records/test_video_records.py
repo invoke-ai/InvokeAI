@@ -9,6 +9,7 @@ and /v1/videos/names, a non-admin caller saw every user's videos.
 
 import json
 from collections.abc import Sequence
+from datetime import datetime, timezone
 from typing import Any
 
 import pytest
@@ -34,6 +35,17 @@ from tests.fixtures.races import while_in_flight
 @pytest.fixture
 def store(database: Database) -> VideoRecordStorage:
     return VideoRecordStorage(database)
+
+
+_SAVE_ARGS: dict[str, Any] = {
+    "video_origin": ResourceOrigin.EXTERNAL,
+    "video_category": ImageCategory.USER,
+    "width": 8,
+    "height": 8,
+    "duration": 1.0,
+    "fps": 8.0,
+    "has_workflow": False,
+}
 
 
 def _drop_the_videos_table(database: Database) -> None:
@@ -106,6 +118,16 @@ class TestGetVideoNamesOmittedBoardIdMultiuser:
         # regression there too.
         result = seeded_store.get_video_names(board_id="none", user_id="alice", is_admin=False)
         assert set(result.video_names) == {"alice_1.mp4", "alice_2.mp4"}
+
+
+class TestCreatedAt:
+    def test_a_stated_moment_is_stored_as_given_and_returned(self, store: VideoRecordStorage) -> None:
+        saved = store.save(
+            **_SAVE_ARGS, video_name="stated.mp4", created_at=datetime(2020, 5, 6, 8, 0, 0, 123456, tzinfo=timezone.utc)
+        )
+
+        assert saved.isoformat(sep=" ", timespec="milliseconds") == "2020-05-06 08:00:00.123"
+        assert store.get("stated.mp4").created_at == "2020-05-06 08:00:00.123"
 
 
 class TestDeterministicOrdering:

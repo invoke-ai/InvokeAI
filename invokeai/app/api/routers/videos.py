@@ -4,6 +4,7 @@ import re
 import tempfile
 import traceback
 from collections.abc import Iterator
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, BinaryIO, Optional
 
@@ -44,6 +45,7 @@ from invokeai.app.api.routers.images import WorkflowAndGraphResponse
 from invokeai.app.invocations.fields import MetadataField, MetadataFieldValidator
 from invokeai.app.services.board_access.board_access_common import ItemAction
 from invokeai.app.services.image_records.image_records_common import ImageCategory, ResourceOrigin, is_gallery_category
+from invokeai.app.services.shared.created_at import InvalidCreatedAtError
 from invokeai.app.services.shared.pagination import MAX_PAGE_SIZE, OffsetPaginatedResults, SQLiteDirection
 from invokeai.app.services.video_files.video_files_common import VideoFileNotFoundException
 from invokeai.app.services.video_records.video_records_common import (
@@ -437,6 +439,7 @@ async def ingest_uploaded_video(
     board_id: Optional[str],
     session_id: Optional[str] = None,
     project_id: Optional[str] = None,
+    created_at: Optional[datetime] = None,
 ) -> VideoDTO:
     """Stream a multipart video upload from `request` into the gallery and announce it.
 
@@ -547,8 +550,11 @@ async def ingest_uploaded_video(
                     is_intermediate=is_intermediate,
                     user_id=current_user.user_id,
                     project_id=project_id,
+                    created_at=created_at,
                 )
             )
+        except InvalidCreatedAtError as error:
+            raise HTTPException(status_code=422, detail=str(error))
         except Exception:
             ApiDependencies.invoker.services.logger.error(traceback.format_exc())
             raise HTTPException(status_code=500, detail="Failed to create video")
@@ -594,6 +600,14 @@ async def upload_video(
         max_length=255,
         description="The caller's project this upload originates in, if any; recorded for intermediates cleanup",
     ),
+    created_at: Optional[datetime] = Query(
+        default=None,
+        description=(
+            "When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the"
+            " gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself"
+            " above newer media. Times before 1970 are refused, and so is a time on an intermediate upload."
+        ),
+    ),
 ) -> VideoDTO:
     """Uploads a video for the current user."""
     video_dto = await ingest_uploaded_video(
@@ -604,6 +618,7 @@ async def upload_video(
         board_id=board_id,
         session_id=session_id,
         project_id=project_id,
+        created_at=created_at,
     )
     response.status_code = 201
     response.headers["Location"] = video_dto.video_url

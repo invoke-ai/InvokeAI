@@ -1,0 +1,273 @@
+---
+title: Schleifen-Nodes
+description: Workflow-Schritte für eine Collection wiederholen und optional Werte von einer Iteration zur nächsten weitergeben.
+sidebar:
+  order: 4
+lastUpdated: 2026-11-07
+---
+
+Mit Schleifen-Nodes kann ein Workflow dieselbe Gruppe von Schritten für jedes Element einer Collection wiederholen. Ein Workflow kann zum Beispiel
+jedes von einem Detektor gefundene Bild verarbeiten, mehrere Seeds ausprobieren oder eine Collection von Ergebnissen Element für Element aufbauen.
+
+Die Hauptschleife verwendet zwei Nodes:
+
+- **For** startet die Schleife und liefert jeweils ein Element der Collection.
+- **ForReturn** markiert das Ende des Schleifenkörpers und sendet das Ergebnis an die Schleife zurück.
+
+## Das Grundmuster
+
+Verbinden Sie die Nodes in dieser Reihenfolge:
+
+```text
+Collection producer -> For.collection
+For.loop_linkage - - - - - - - - - - - - - - - - - > ForReturn.loop_linkage
+For.item -> Verarbeitungs-Nodes -> ForReturn.output
+For.output_collection -> nodes after the loop
+```
+
+Der Node `For` hat eine Iteration für jedes Element in seiner `collection`. Während einer Iteration enthalten seine Ausgänge `item`, `index`, `total`
+und `state` die Werte für diese Iteration. Die Arbeits-Nodes laufen, dann schließt `ForReturn` diese Iteration ab.
+
+Der Node `For` sendet seinen elementweisen Ausgang `item` nicht direkt an Nodes nach der Schleife. Um einen Node einmal auszuführen, nachdem alle
+Iterationen beendet sind, verbinden Sie ihn mit `For.output_collection` oder `For.final_state`.
+
+Sie können `For.output_collection` direkt mit einem Branch-Eingang eines `If` verbinden. Wird dieser Branch ausgewählt, läuft sein Verbraucher
+nach Ende der Schleife im übergeordneten Frame; Sie brauchen keine Kante `For.final_state`, nur damit er läuft.
+
+Der Editor zeichnet eine gestrichelte grüne Begrenzung um den Schleifenkörper. Sie ist eine visuelle Hilfe, die zeigt, welche Nodes wiederholt werden; die
+Begrenzung transportiert keine Daten. Die gestrichelte grüne Linie zwischen `For.loop_linkage` und `ForReturn.loop_linkage` ist eine
+erforderliche Zuordnung, kein Datenwert. Die übrigen Werte fließen über die Ports und Kanten, die Sie verbinden.
+
+Die Schleife ist erst ausführbar, wenn ihre beiden Begrenzungs-Nodes gepaart sind. Verbinden Sie `For.loop_linkage` direkt mit dem passenden
+`ForReturn.loop_linkage`. Wenn Sie `ForReturn` über eine Verbindung von einem Iterationsausgang in der Node-Auswahl hinzufügen, kann der Editor
+diese Zuordnung für Sie erstellen. Ersetzen Sie einen der beiden Begrenzungs-Nodes, muss der Ersatz erneut gepaart werden.
+
+Das Löschen eines Connectors erhält seine Durchverbindungen, indem die vorgelagerte Quelle mit den verbleibenden nachgelagerten
+Zielen neu verbunden wird. Das Löschen eines vollständigen Loop-Linkage-Alias reduziert ihn auf eine direkte Kante `loop_linkage`; gewöhnliche Connector-Pfade
+bleiben gewöhnliche Datenkanten.
+
+### Ein einfaches Beispiel
+
+So verarbeiten Sie jedes Bild in einer Collection:
+
+```text
+Bild-Collection -> For.collection
+For.item -> Image Processor.image
+Image Processor.image -> ForReturn.output
+For.output_collection -> Node zum Speichern oder Anzeigen
+```
+
+Der Prozessor läuft einmal pro Bild. Die endgültige `output_collection` enthält die verarbeiteten Bilder in derselben Reihenfolge wie die
+Eingabe-Collection.
+
+`ForReturn.output` darf unverbunden bleiben, wenn das Ergebnis stattdessen über den Schleifenzustand weitergegeben wird. Ein Körper braucht trotzdem eine
+Abhängigkeit in `ForReturn` hinein, etwa eine Zustandsaktualisierung oder eine skalare `continue_condition`; für Körper, die nur Nebeneffekte haben, gibt es keinen separaten
+Abschluss-Port.
+
+## Was die Ausgänge von For bedeuten
+
+| Ausgang             | Bedeutung                                         | Verwendung                                  |
+| ------------------- | ------------------------------------------------- | ------------------------------------------- |
+| `loop_linkage`      | Der Zuordnungs-Port für das passende `ForReturn`  | Paaren der Schleifengrenzen; keine Daten    |
+| `item`              | Das aktuelle Element der Collection               | Die Arbeit in dieser Iteration              |
+| `index`             | Die nullbasierte Position des aktuellen Elements  | Beschriftungen, Zähler oder positionsabhängige Logik |
+| `total`             | Die Länge der Collection                          | Fortschritt oder positionsabhängige Logik   |
+| `state`             | Der aktuelle Schleifenzustand                     | Aus früheren Iterationen übernommene Werte  |
+| `output_collection` | Alle über `ForReturn.output` zurückgegebenen Werte | Arbeit, die nach der Schleife erfolgen soll |
+| `final_state`       | Der Zustand aus der letzten abgeschlossenen Iteration | Akkumulierte Werte nach der Schleife lesen |
+
+Die Ausgänge `item`, `index`, `total` und `state` gehören in den Schleifenkörper. Die Ausgänge `output_collection` und
+`final_state` stehen zur Verfügung, sobald die Schleife beendet ist. `loop_linkage` dient nur dem Paaren der beiden Begrenzungs-Nodes.
+
+Kartesische Produkte von Collections sind auf 100.000 Elementpaare begrenzt. Ein Produkt mit mehr als 100.000 Paaren schlägt mit einem
+Fehler fehl, statt unbegrenzt zu wachsen.
+
+## Ergebnisse zurückgeben
+
+`ForReturn` schließt den Schleifenkörper ab. Es hat vier nützliche Eingänge:
+
+- **Output** fügt `For.output_collection` für die aktuelle Iteration einen Wert hinzu. Null-Werte (`None`) bleiben erhalten, sodass
+  die Positionen in der Collection weiterhin der Reihenfolge der Iterationen entsprechen.
+- **State** liefert den Zustand für die nächste Iteration.
+- **Continue Condition** steuert, ob ein weiteres Element verarbeitet werden soll. Standardmäßig wird fortgefahren; wird `False` angeschlossen,
+  endet die Schleife nach der aktuellen Iteration.
+- **Loop Linkage** paart diesen Node mit seinem zugehörigen `For`. Es muss direkt mit `For.loop_linkage` verbunden sein; es
+  liefert dem Schleifenkörper keinen Wert.
+
+Die Verbindung `Loop Linkage` ist von den Datenverbindungen des Körpers getrennt. Sie teilt der Engine mit, welches `ForReturn` welches
+`For` abschließt, was bei verschachtelten Schleifen oder mehreren Schleifengrenzen in einem Workflow wichtig ist.
+
+## Werte über den Zustand weitergeben
+
+Der Zustand ist eine optionale Menge benannter Werte, die von einer Iteration zur nächsten weitergegeben wird. Er eignet sich für eine laufende Summe, einen
+sich ändernden Parameter oder mehrere Werte, die gemeinsam aktualisiert werden müssen.
+
+Die Hilfs-Nodes für den Zustand machen das einfacher:
+
+- **Empty Loop State** erstellt einen leeren Zustand.
+- **Get Loop State Value** liest einen Wert anhand seines Namens. Sein Eingang `default` wird verwendet, wenn dieser Name noch nicht gesetzt ist.
+- **Set Loop State Value** gibt eine Kopie des Zustands zurück, in der ein benannter Wert geändert ist.
+- **Merge Loop State Values** gibt eine Kopie zurück, in der mehrere benannte Werte geändert sind.
+
+Ein laufender Wert sieht meist so aus:
+
+```text
+For.state -> Get Loop State Value.state
+For.item -> Add or other calculation
+Get.value + For.item -> calculation
+calculation -> Set Loop State Value.value
+Set Loop State Value.state -> ForReturn.state
+For.final_state -> Get Loop State Value.state (after the loop)
+```
+
+Setzen Sie `default` an `Get Loop State Value`, wenn der Wert in der ersten Iteration noch nicht existiert. Verwenden Sie zum Beispiel
+`0` als Anfangswert einer laufenden Summe.
+
+Der Zustand ist von `output_collection` getrennt:
+
+- Verwenden Sie `output`, wenn jede Iteration ein Ergebnis erzeugt, das automatisch gesammelt werden soll.
+- Verwenden Sie den Zustand, wenn sich die Schleife während des Laufs einen Wert merken oder ihn aktualisieren muss.
+- Verwenden Sie beides, wenn die Schleife Ergebnisse pro Element und einen Akkumulator benötigt.
+
+## Collections für eine Schleife erzeugen
+
+`For` akzeptiert einen Collection-Eingang. Verwenden Sie davor Collection-erzeugende Nodes, wenn die Werte berechnet werden müssen.
+
+### Range-Nodes
+
+- **Integer Range** erzeugt Werte von `start` bis ausschließlich `stop`.
+- **Integer Range of Size** erzeugt eine gewünschte Anzahl von Werten.
+- **Random Range** erzeugt anhand seines Seeds und seiner Grenzen eine Collection zufälliger Ganzzahlen.
+
+Zum Beispiel:
+
+```text
+Integer Range of Size -> For.collection
+For.item -> Verarbeitungs-Nodes
+```
+
+Das ist nützlich, wenn die Schleife eine bekannte Anzahl von Malen laufen soll. Die Ganzzahl selbst kann als Seed, Index oder
+gewöhnliche numerische Eingabe verwendet werden.
+
+### Collections kombinieren
+
+Diese Nodes legen die Beziehung der Collections vor der Schleife explizit fest:
+
+- **Concatenate Collections** stellt jedes Element der ersten Collection vor jedes Element der zweiten. Die beiden
+  Collections dürfen unterschiedlich lang sein.
+- **Zip Collections** paart Elemente nach Position. Beide Collections müssen gleich lang sein; eine Abweichung ist ein Fehler.
+- **Cartesian Product of Collections** erzeugt jedes mögliche Paar mit je einem Element aus jeder Collection. Die Collections dürfen
+  unterschiedlich lang sein. Produkte mit mehr als 100.000 Paaren schlagen mit einem Fehler fehl.
+
+Wählen Sie anhand der Beziehung zwischen den Elementen:
+
+```text
+Concatenate: first phase, then second phase
+Zip:         first[0] with second[0], first[1] with second[1], ...
+Cartesian:   every item in first with every item in second
+```
+
+Eine leere Eingabe für `Concatenate` ist unproblematisch. Eine leere Eingabe für `Zip` ist gültig, wenn beide Eingaben leer sind. Eine leere
+Eingabe für `Cartesian Product` erzeugt keine Paare.
+
+## For und Iterate
+
+Sowohl `For` als auch `Iterate` wiederholen Arbeit über eine Collection, dienen aber unterschiedlichen Zwecken:
+
+- Verwenden Sie **Iterate**, wenn ein normaler Workflow eine Collection in separate Ausführungen aufteilen soll, und **Collect**, wenn
+  diese Ausführungen wieder zusammengeführt werden sollen.
+- Verwenden Sie **For**, wenn die wiederholte Arbeit einen klaren Anfang und ein klares Ende hat, einen Schleifenzustand braucht, vorzeitig enden kann oder
+  eine endgültige Collection und einen endgültigen Zustand bereitstellen soll.
+
+Ein `Iterate` kann auch innerhalb eines `For` für einen begrenzten inneren Durchgang verwendet werden. Die inneren Werte müssen von einem
+`Collect` vor dem äußeren `ForReturn` gesammelt werden:
+
+```text
+For.item -> preparation -> Iterate.collection
+Iterate.item -> inner work -> Collect.item
+Collect.collection -> ForReturn.output
+```
+
+Die äußere Schleife wartet, bis das innere `Iterate` und `Collect` fertig sind, und gibt dann eine Collection für dieses äußere Element zurück.
+Genau ein serieller Körper mit zwei `Iterate` wird ebenfalls unterstützt: `For.item` speist einen Vorbereitungs-Node und das erste `Iterate`; dessen
+Element speist einen zweiten Vorbereitungs-Node und ein `Iterate`, gefolgt von einem Arbeits-Node, einem `Collect` und `ForReturn`. Verwenden Sie für dieses
+begrenzte Muster eine nicht leere literale äußere Collection und einen Verbraucher von `For.output_collection`. Andere
+Anordnungen, etwa nebeneinanderliegende interne `Iterate`-Nodes oder ein unabhängiges externes `Iterate`, das einen `For`-Körper speist, werden
+nicht unterstützt.
+
+## Verschachtelte For-Schleifen
+
+Ein `For` kann ein weiteres `For` enthalten. Die innere Schleife muss beendet sein, bevor die äußere Schleife ihr aktuelles Element zurückgibt:
+
+```text
+OuterFor.item -> InnerFor.collection
+InnerFor.item -> inner work -> InnerForReturn.output
+InnerFor.output_collection -> OuterForReturn.output
+```
+
+Jedes `For` muss ein eigenes passendes `ForReturn` haben. Der Editor und der gespeicherte Workflow halten diese Paarungen getrennt, sodass der Zustand
+einer inneren Schleife nicht automatisch zum Zustand der äußeren Schleife wird. Verbinden Sie Werte explizit, wenn sie eine
+Schleifengrenze überschreiten müssen.
+
+Mehrere innere Schleifen können nebeneinander verwendet werden, wenn ihre endgültigen Collections in einen gewöhnlichen Node zum Kombinieren von Collections münden.
+Dieser Node legt fest, ob die Collections verkettet, gezippt oder als kartesisches Produkt kombiniert werden. Der Workflow
+wählt keine dieser Bedeutungen automatisch.
+
+## Leere Collections und vorzeitiger Abbruch
+
+Eine leere Collection ist eine erfolgreiche Schleife ohne Iterationen des Körpers:
+
+- `output_collection` ist leer.
+- `final_state` ist der übergebene Anfangszustand oder ein leerer Zustand.
+- Kein Node des Körpers läuft.
+
+Setzen Sie `ForReturn.continue_condition` auf `False`, wenn die Schleife nach dem aktuellen Element enden soll. Die Ergebnisse und der Zustand
+abgeschlossener Iterationen bleiben über die normalen endgültigen Ausgänge verfügbar.
+
+## Ausführung von If-Branches
+
+Ein `If` gibt den Wert seines ausgewählten Branches zurück. In den meisten Workflows lässt die Ausführungs-Engine, nachdem die Bedingung aufgelöst ist,
+beide Branch-Pfade zu, hängt aber nur den Wert des ausgewählten Branches an das `If`. Die Arbeit des anderen Pfads wird dann
+womöglich nicht genutzt, seine Nodes können aber trotzdem laufen.
+
+Das hat einige Folgen:
+
+- Ein Fehler in einem nicht ausgewählten Branch kann den Workflow fehlschlagen lassen.
+- In verschachtelten `If`-Graphen kann eine Eingabe aus einem nicht ausgewählten vorgelagerten Pfad `None` sein; ein nachgelagerter Node kann fehlschlagen, wenn er
+  diesen Wert verwendet.
+- Ein `Collect` auf einem Branch pro Element kann Werte von Elementen enthalten, bei denen dieser Branch nicht ausgewählt wurde; es
+  filtert die Elemente nicht nach der Bedingung des `If`.
+- Das Hinzufügen von nicht zusammenhängendem Kontrollfluss kann ändern, ob ein `If` einer der unten beschriebenen engen Lazy-Formen entspricht.
+- Nicht ausgewählte Pfade können Arbeit oder Nebeneffekte ausführen, etwa eine Datei speichern oder einen Anbieter aufrufen, bevor die Ausführung
+  endet.
+
+Zwei enge Formen bleiben lazy: ein Wurzel-`If` mit privaten Branch-Pfaden und ohne weiteren Kontrollfluss oder Iterator-Achsen; und ein
+Graph `Iterate -> If -> Collect` mit genau sechs Nodes, sieben Kanten und einer einzigen Achse. Im gemischten Graphen speist eine eingangslose Collection-Quelle ein `Iterate`; dessen `item` speist direkt `If.condition` und je einen Producer für jeden Branch; jeder Producer
+verarbeitet dasselbe Element und speist nur seinen entsprechenden Branch-Eingang; und `If.value` ist der einzige Eingang eines abschließenden
+`Collect.item`. Zusätzliche Nodes oder Kanten machen das `If` eager. Fehler oder ein Abbruch können einen Workflow ebenfalls vorzeitig beenden, daher
+garantiert eine eager Ausführung nicht, dass jeder Node abgeschlossen wird.
+
+## Typprüfungen für Collections
+
+Bevor ein Workflow läuft, prüft InvokeAI die Elementtypen, die durch `Collect`, `Iterate` und verbundene `If`-Nodes fließen.
+Ein gemeinsam gesammeltes `int` und `float` haben den gemeinsamen Elementtyp `float`, daher muss ein Iterator-Verbraucher ein
+Float akzeptieren. Speisen beide aufgelösten Branches eines `If` ein `Collect.collection`, müssen ihre möglichen Elementtypen eine
+kompatible gemeinsame Wurzel haben. Zum Beispiel wird `If(Collect[int], StringCollection) -> Collect.collection` abgelehnt, obwohl nur
+der Wert des ausgewählten Branches zurückgegeben wird; die resultierende Collection kann keinen einzigen statisch bekannten Elementtyp haben. Vervollständigen Sie
+beide Branches des `If`, bevor Sie sich auf die strikte Typvalidierung verlassen oder den Workflow in die Warteschlange stellen.
+
+Ein Workflow, der vor den strengeren Collection-Prüfungen gespeichert wurde, kann jetzt beim Einreihen in die Warteschlange die Validierung nicht bestehen. Folgen Sie dem Validierungsfehler zur
+Collector- oder Iterator-Verbindung und passen Sie den Workflow dann so an, dass die Elementtypen seiner Collections und deren Verbraucher übereinstimmen.
+
+## Häufige Verdrahtungsfehler
+
+- Verbinden Sie die Collection mit `For.collection`, nicht mit `For.item`.
+- Verbinden Sie `For.loop_linkage` direkt mit dem passenden `ForReturn.loop_linkage`.
+- Verbinden Sie die Arbeit im Körper mit `ForReturn.output`, wenn ihre Ergebnisse gesammelt werden sollen.
+- Verbinden Sie Arbeit nach der Schleife mit `For.output_collection` oder `For.final_state`, nicht mit `For.item` oder `For.state`.
+- Geben Sie jedem verschachtelten `For` ein eigenes `ForReturn`.
+- Verwenden Sie `Zip Collections` nur, wenn die Eingabelängen übereinstimmen müssen.
+- Verwenden Sie `Cartesian Product of Collections` mit Bedacht: Große Eingaben können sehr viele Paare erzeugen.
+
+Die Ausführungs- und Validierungsregeln hinter diesen Verbindungen beschreibt die Referenz für Mitwirkende:
+[`Loop Nodes Architecture`](/contributing/loop-nodes/).

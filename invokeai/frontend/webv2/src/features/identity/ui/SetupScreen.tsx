@@ -1,11 +1,16 @@
 import { Alert, chakra, Icon, Input, Link, Stack } from '@chakra-ui/react';
 import { createSetupSchema, PASSWORD_RULES_HINT, type SetupFormValues } from '@features/identity/core/schemas';
-import { completeAdminSetup, isLoginAttemptSupersededError, useAuthSession } from '@features/identity/session';
+import {
+  completeAdminSetup,
+  getAuthSession,
+  isLoginAttemptSupersededError,
+  useAuthSession,
+} from '@features/identity/session';
 import { useZodForm } from '@platform/react/useZodForm';
 import { DOCS_URL } from '@platform/runtime/appMetadata';
 import { getApiErrorMessage } from '@platform/transport/http';
 import { Button, Field } from '@platform/ui';
-import { Navigate } from '@tanstack/react-router';
+import { Navigate, useNavigate } from '@tanstack/react-router';
 import { ExternalLinkIcon } from 'lucide-react';
 import { useCallback, useId, useMemo, type ChangeEvent, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -14,7 +19,7 @@ import { AuthFormAlert, AuthScreen } from './AuthScreen';
 import { PasswordInput, PasswordStrengthMeter } from './PasswordInput';
 
 const INITIAL_VALUES: SetupFormValues = { confirmPassword: '', displayName: '', email: '', password: '' };
-const EARLIER_WORK_GUIDE_URL = `${DOCS_URL}configuration/multi-user-mode/admin-guide/#if-you-have-already-upgraded`;
+const EARLIER_WORK_GUIDE_URL = `${DOCS_URL}configuration/multi-user-mode/admin-guide/#earlier-work-from-single-user-mode`;
 
 export const SetupScreen = () => {
   const { t } = useTranslation();
@@ -22,6 +27,7 @@ export const SetupScreen = () => {
   const schema = useMemo(() => createSetupSchema(session.strictPasswordChecking), [session.strictPasswordChecking]);
   const form = useZodForm(schema, INITIAL_VALUES);
   const earlierWorkDescriptionId = useId();
+  const navigate = useNavigate();
 
   const submit = useCallback(
     () =>
@@ -35,8 +41,17 @@ export const SetupScreen = () => {
 
           throw new Error(getApiErrorMessage(error, t('auth.couldNotCreateAdmin')));
         }
+        const { user } = getAuthSession();
+        if (user !== null) {
+          // Setup leaves the work with `system` while one of its jobs runs: the notice points to the Users page.
+          void import('./singleUserWorkNotice')
+            .then(({ announceSingleUserWork }) =>
+              announceSingleUserWork(t, user.user_id, () => void navigate({ to: '/users' }))
+            )
+            .catch(() => undefined);
+        }
       }),
-    [form, t]
+    [form, navigate, t]
   );
   const handleSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {

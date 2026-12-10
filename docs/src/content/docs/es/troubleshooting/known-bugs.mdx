@@ -1,0 +1,30 @@
+---
+title: Errores conocidos
+description: Casos en los que la versión actual todavía no se comporta como describe la documentación, con soluciones alternativas.
+lastUpdated: 2026-10-26
+---
+
+Esta página enumera los casos conocidos en los que InvokeAI todavía no se comporta como describe esta documentación, o ya no se comporta como lo hacía la v6. Cada entrada explica qué ocurre en su lugar y cómo solucionarlo. Las entradas se eliminan cuando se publica la corrección.
+
+## v7.0.0-alpha
+
+### Acceso por HTTP simple: otra pestaña puede quedarse con los cambios sin guardar de una pestaña aún abierta
+
+**Comportamiento documentado:** Si un cambio todavía no se puede guardar, tu navegador lo conserva y la pestaña que lo hizo sigue reintentando hasta que se guarda. Consulta [Guardado y sincronización](/users-guide/projects/introduction/#saving-and-syncing).
+
+**Comportamiento actual:** Cuando Invoke se abre por HTTP simple desde una dirección de red (por ejemplo `http://192.168.1.20:9090`, desde otro equipo o desde el que ejecuta Invoke), el navegador desactiva una función que Invoke usa para distinguir las pestañas abiertas (Web Locks), así que Invoke no puede saber si otra pestaña sigue abierta. Abrir Invoke en otra pestaña, o recargar otra pestaña, toma entonces los cambios sin guardar que conserva una pestaña aún abierta: una edición cuyo guardado no había terminado cuando se ocultó la pestaña, o una que se conservó mientras no se podía acceder al servidor. La segunda pestaña los guarda, y deshacer la edición en la primera pestaña ya no la elimina.
+
+**Solución alternativa:** Abre Invoke por HTTPS, o en `localhost` en el equipo que lo ejecuta, donde los navegadores ofrecen Web Locks.
+
+### Acceso por HTTP simple: copiar está desactivado y algunas acciones de proyecto solo funcionan en una pestaña
+
+**Comportamiento documentado:** Los botones de copiar ponen texto e imágenes en tu portapapeles. Eliminar un proyecto, resolver un conflicto de guardado y descartar los datos de recuperación de la cola esperan a que ninguna otra pestaña abierta siga ejecutando la cola de ese proyecto.
+
+**Comportamiento actual:** Por HTTP simple desde una dirección de red, el navegador desactiva el acceso al portapapeles además de Web Locks. El Launchpad muestra un aviso que lo indica, y puedes descartarlo para esa dirección. Entonces:
+
+- Los botones y elementos de menú de copiar siguen visibles pero desactivados, e indican que copiar requiere HTTPS o localhost.
+- En el lienzo, los atajos de copiar, cortar y pegar muestran un mensaje que indica que requieren HTTPS o localhost.
+- Eliminar un proyecto, y **Discard** o **Save as new** en un conflicto de guardado, solo funcionan en la pestaña actual. Invoke sigue negándose mientras sepa de ejecuciones en cola del proyecto, pero no puede ver las ejecuciones de otra pestaña abierta que todavía no ha registrado. Mantén Invoke abierto en una sola pestaña mientras haces esto.
+- Se rechaza descartar los datos de recuperación de la cola, porque Invoke no puede confirmar que ninguna otra pestaña siga ejecutando esas ejecuciones. Aun así, puedes exportarlos.
+
+**Solución alternativa:** Abre Invoke por HTTPS, o en `localhost` en el equipo que lo ejecuta, donde los navegadores ofrecen ambas cosas.

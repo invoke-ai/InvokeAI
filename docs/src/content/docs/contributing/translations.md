@@ -2,16 +2,16 @@
 title: Translations
 ---
 
-Invoke has two translation projects: the documentation is translated on [Crowdin](https://crowdin.com/project/invoke), and the app on [Weblate](https://hosted.weblate.org/engage/invokeai/). Both are free to join, and your work reaches the project through automated pull requests, so you don't need to touch the repository.
+The documentation is translated in the repository, with pull requests like any other change. The app is translated on [Weblate](https://hosted.weblate.org/engage/invokeai/), which is free to join and sends your work to the project in automated pull requests, so you don't need to touch the repository.
 
 ## Documentation
 
-The docs are translated into German, Spanish and Hindi in our [Crowdin project](https://crowdin.com/project/invoke). Sign in to Crowdin, join the project, pick a language and translate pages and interface strings there.
+The docs are translated into German, Spanish and Hindi. The guides and reference pages are translated; the developer and contributor docs stay in English.
 
-- Pages that aren't translated yet show the English page with a notice, so every language has the full docs from the start.
-- Every translated page has a **Translate this page** link with the page tools (in the right-hand column on wide screens, at the end of the page on small ones) that opens the Crowdin project.
-- The guides and reference pages are translated. The developer and contributor docs stay in English.
-- Translations come back as a pull request from Crowdin, which maintainers review before they go live. Please don't edit the `de`, `es` or `hi` directories in the repository by hand: Crowdin overwrites them on its next sync.
+- Translated pages live in `docs/src/content/docs/de/`, `es/` and `hi/`, at the English page's path, and the interface strings in `docs/src/content/i18n/de.json`, `es.json` and `hi.json`.
+- To fix or improve a translation, open a pull request that edits those files directly. Every translated page has an **Edit page** link with the page tools (in the right-hand column on wide screens, at the end of the page on small ones) that opens its file on GitHub.
+- Keep the page's structure: change the words, not the components, links or code, and keep the English page's headings: the same number, at the same levels, in the same order. `pnpm test` in `docs/` checks this.
+- When an English page changes, its translations are updated in the same pull request, or reported as out of date until someone updates them. Updating an out-of-date translation is a welcome contribution: the [docs README](https://github.com/invoke-ai/InvokeAI/blob/main/docs/README.md#translations) explains how to find them and mark them current.
 
 To suggest a new language, ask on [Discord](https://discord.gg/ZmtBAhwWhy).
 
@@ -25,7 +25,7 @@ Your changes are attributed to you in the automated pull request; you don't need
 
 ## Help & Questions
 
-See the [Crowdin](https://support.crowdin.com/for-translators/) or [Weblate](https://docs.weblate.org/en/latest/index.html) documentation, or ask in the [translation channel on Discord](https://discord.com/channels/1020123559063990373/1049495067846524939). For the app's translations, you can also ping @Harvestor there.
+See the [Weblate documentation](https://docs.weblate.org/en/latest/index.html), or ask in the [translation channel on Discord](https://discord.com/channels/1020123559063990373/1049495067846524939). For the app's translations, you can also ping @Harvestor there.
 
 ## Thanks
 

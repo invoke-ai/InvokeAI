@@ -8,6 +8,7 @@ import { BrushCleaningIcon, PencilIcon, Trash2Icon, UserPlusIcon } from 'lucide-
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { SingleUserWorkBanner } from './SingleUserWorkBanner';
 import { UserFormDialog, type UserFormTarget } from './UserFormDialog';
 
 const ROW_HOVER_STYLES = { bg: 'bg.muted' };
@@ -105,6 +106,7 @@ const UsersDirectory = ({
   return (
     <>
       <Stack gap="3" w="full">
+        <SingleUserWorkBanner />
         <HStack justify="space-between">
           <Text color="fg.muted" fontSize="md">
             {users ? t('users.accountCount', { count: users.length }) : null}

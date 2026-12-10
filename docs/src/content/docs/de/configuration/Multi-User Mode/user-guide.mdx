@@ -1,0 +1,117 @@
+---
+title: Leitfaden für den Mehrbenutzermodus
+description: Melden Sie sich bei einem gemeinsam genutzten InvokeAI-Server an, teilen Sie Boards und Workflows und arbeiten Sie neben anderen Benutzern.
+lastUpdated: 2026-11-20
+sidebar:
+  order: 3
+---
+
+import { LinkCard, Badge } from '@astrojs/starlight/components';
+
+Im Mehrbenutzermodus teilen sich mehrere Personen einen InvokeAI-Server. Jeder meldet sich mit einem eigenen Konto an und hat eigene Projekte, Boards, Workflows und Einstellungen. Dieser Leitfaden richtet sich an alle, die einen solchen Server verwenden.
+
+<LinkCard title="Richten Sie einen Server ein?" href="/configuration/multi-user-mode/admin-guide/" description="Der Administratorleitfaden behandelt das Erstellen des ersten Administrators sowie das Hinzufügen, Bearbeiten und Entfernen von Benutzern." />
+
+## Anmelden
+
+Ihr Administrator gibt Ihnen eine E-Mail-Adresse und ein Passwort. Öffnen Sie die Adresse des Servers in Ihrem Browser und geben Sie beides auf **Welcome to Invoke** ein. Wählen Sie **Keep me signed in for a week** auf einem Computer, den nur Sie verwenden.
+
+Sie bleiben 24 Stunden nach Ihrer letzten Änderung angemeldet, mit **Keep me signed in for a week** eine Woche. Jede Änderung, die Sie vornehmen, verlängert die Sitzung, und fünf Minuten bevor eine inaktive Sitzung endet, zeigt Invoke **Your session ends soon** mit der Uhrzeit an. Wenn Sie sich mit demselben Konto wieder anmelden, kehren Sie zu der Seite zurück, auf der Sie waren, mit Ihren geöffneten Projekten; wenn Sie sich als jemand anderes anmelden, beginnen Sie bei Home. Sie können sich in mehreren Browsern und auf mehreren Geräten gleichzeitig anmelden.
+
+### Ihr Konto
+
+Öffnen Sie das Kontomenü: Ihr Name unten in der Seitenleiste des Launchpads (nur Ihre Initialen, wenn die Seitenleiste schmal ist). Gehen Sie aus einem Projekt heraus zuerst zum Launchpad: Öffnen Sie das App-Menü (das Invoke-Logo oben links) und wählen Sie **Launchpad**. Das Menü enthält:
+
+- **Account settings**: Ändern Sie Ihren Anzeigenamen, den andere Benutzer anstelle Ihrer E-Mail-Adresse sehen, und Ihr Passwort. Für die Änderung des Passworts benötigen Sie Ihr aktuelles Passwort, und Ihre anderen Browser und Geräte werden dabei abgemeldet. Ihre E-Mail-Adresse kann nicht geändert werden.
+- **Manage users**: Wird nur Administratoren angezeigt, die außerdem ein Badge **Admin** unter ihrem Namen sehen.
+- **Sign out**.
+
+Ihre Präferenzen, etwa Theme und Tastenkürzel, werden in Ihrem Konto gespeichert und begleiten Sie in andere Browser.
+
+## Was Sie tun können
+
+| | Benutzer | Administrator |
+| --- | --- | --- |
+| Projekte, Boards und Workflows erstellen; mit jedem installierten Modell generieren | ✓ | ✓ |
+| Boards öffnen, die andere mit Ihnen teilen | ✓ | ✓ |
+| Eigene Warteschlangeneinträge vollständig sehen und abbrechen | ✓ | ✓ |
+| Warteschlangeneinträge anderer Benutzer sehen | Nur Status, GPU und Zeiten | Vollständig |
+| Jobs anderer Benutzer abbrechen, die Warteschlange pausieren | — | ✓ |
+| Boards und Library-Workflows aller Benutzer öffnen | — | ✓ |
+| Modelle und Custom Nodes installieren und bearbeiten (Launchpad **Models** und **Nodes**) | — | ✓ |
+| Benutzer und Servereinstellungen verwalten | — | ✓ |
+
+Um Administrator zu werden, bitten Sie einen Administrator, Ihnen die Rolle zu geben.
+
+## Mit Ihren Inhalten im Mehrbenutzermodus arbeiten
+
+### Bild-Boards
+
+Ihre Boards gehören Ihnen, ob in der Library oder in einem Projekt. Andere Benutzer können eines nur öffnen, wenn Sie ihnen Zugriff geben, und was sie tun können, hängt von ihrer Rolle ab:
+
+| Rolle | Angezeigt als | Darf |
+| --- | --- | --- |
+| **Viewer** | Can view | Das Board durchsuchen, seine Bilder und Videos öffnen und herunterladen, sie in eigene Boards kopieren und in eigenen Generierungen verwenden. |
+| **Contributor** | Can add | Alles, was ein Viewer darf, und eigene Bilder und Videos hinzufügen. Entfernen, mit Stern markieren oder löschen dürfen sie nur, was sie selbst hinzugefügt haben. |
+| **Editor** | Can edit | Alles, was ein Contributor darf, und die Einträge aller entfernen oder mit Stern markieren, das Board umbenennen, sein Titelbild festlegen und es archivieren. Bisher vergibt nichts in der Oberfläche diese Rolle. |
+| **Owner** | | Alles, einschließlich der Änderung, wer Zugriff hat, des Verschiebens des Boards zwischen der Library und einem Projekt und des Löschens. |
+
+Der **allgemeine Zugriff** eines Boards legt die Rolle fest, die jeder andere Benutzer erhält. Ändern Sie ihn über das Menü des Boards (**⋮** auf dem Board oder per Rechtsklick): **Access**, dann eine der folgenden Optionen:
+
+- <Badge text="Restricted" variant="note" /> Der Standard. Nur Sie und Administratoren können das Board öffnen.
+- <Badge text="Everyone can view" variant="tip" /> Jeder angemeldete Benutzer ist ein Viewer.
+- <Badge text="Everyone can contribute" variant="caution" /> Jeder angemeldete Benutzer ist ein Contributor.
+
+Die Änderung gilt sofort. Sie können noch keine Rolle an einzelne Personen vergeben. Wenn eine von v6 aktualisierte Datenbank Board-Freigaben für einzelne Personen enthielt, wurde jede dieser Personen zum Viewer und sieht das Board unter **Shared with me**, auch wenn sein allgemeiner Zugriff **Restricted** ist. Diese personenbezogenen Rollen lassen sich in der Oberfläche noch nicht auflisten oder entfernen.
+
+Boards, die andere für Sie öffnen, erscheinen in der Galerie unter **Shared with me**, mit ihrem Owner und Ihrer Rolle, zum Beispiel **Ana · Can view**. Die Suche in der Board-Liste findet sie auch über den Namen des Owners.
+
+<details>
+<summary>Sonderfälle</summary>
+
+- **Boards nur zum Ansehen.** Sie können einem Board, das Sie nur ansehen dürfen, keine Medien hinzufügen: Es wird beim Verschieben von Medien nicht angeboten, Medien darauf abzulegen bewirkt nichts, und Uploads dorthin werden abgelehnt. Sein Menü sagt, wen Sie um Zugriff bitten können. Wenn neue Ergebnisse dorthin gehen würden (es ist das unter **Saving to** genannte Board oder das ausgewählte Board, solange **Follow the selected board** eingeschaltet ist), gehen sie stattdessen in die **Inbox** Ihres Projekts, markiert mit **Auto**.
+- **Zugriffsänderungen während der Arbeit.** Die Board-Liste zieht bei ihrer nächsten Aktualisierung nach: Ein Board, das Sie nicht mehr öffnen können, verschwindet daraus, und neue Ergebnisse gehen nicht mehr dorthin. Bis dahin werden Änderungen, die Sie über sein Menü vornehmen, Verschiebungen und Uploads mit einem Hinweis abgelehnt. Ein Board, auf das Sie den Zugriff verlieren und später wieder erhalten, kehrt im vorherigen Zustand zurück.
+- **Löschen.** Nur die Person, die ein Bild oder Video hinzugefügt hat, oder ein Administrator kann es endgültig löschen. Wenn ein Owner oder Editor den Eintrag einer anderen Person von einem Board entfernt, kehrt er in das Board **Uncategorized** dieser Person zurück. Das Löschen eines Boards mit seinen Medien löscht nur Ihre eigenen Medien, auch bei einem Administrator; die Einträge anderer Personen kehren in deren Uncategorized-Boards zurück. Nur wenn ein Administrator das Board eines anderen Benutzers löscht, wird alles darauf gelöscht.
+- **Projekte.** Die **Inbox** eines Projekts bleibt eingeschränkt, und ihr Zugriff richtet sich nach dem Projekt. Andere Boards in einem Projekt können jeden allgemeinen Zugriff haben und behalten ihn, wenn sie zwischen der Library und einem Projekt verschoben werden.
+- **Administratoren** können die Boards aller Benutzer öffnen und verwalten und den allgemeinen Zugriff jedes Boards ändern. Boards, die nicht mit ihnen geteilt sind, finden sie unter **Other users' boards**, nach **Shared with me**.
+
+</details>
+
+### Workflows
+
+Library-Workflows haben eine Sichtbarkeit:
+
+| Sichtbarkeit | Wer ihn sehen kann | Wer ihn ändern kann |
+| --- | --- | --- |
+| **Private** (Standard für neue Workflows) | Sie und Administratoren | Sie |
+| **Public** | Jeder angemeldete Benutzer dieses Servers, unter **Shared with me**. Er wird nicht im Internet veröffentlicht | Sie; andere können ihn öffnen, duplizieren oder herunterladen |
+| Im Einzelbenutzermodus gespeichert oder bevor Workflows Owner hatten | Jeder angemeldete Benutzer, unter **Shared with me** | Niemandem werden Bedienelemente zum Umbenennen, Löschen oder für die Sichtbarkeit angeboten; jeder kann ihn öffnen, duplizieren oder herunterladen |
+
+- Um die Sichtbarkeit zu ändern, wählen Sie den Workflow unter **My library** aus und verwenden Sie **Visibility** in seinem Detail-Panel.
+- **Save to library…** hat eine Option **Public workflow** für die neue Library-Kopie. Sie macht den projekteigenen Workflow nicht öffentlich.
+- Das Ändern der Sichtbarkeit veröffentlicht keine ungespeicherten Projektänderungen. **Update library template** schreibt sie in die Library-Kopie und behält deren Sichtbarkeit bei. Nur der Owner der Vorlage oder ein Administrator kann sie aktualisieren; alle anderen können mit **Save as new** eine eigene erstellen.
+- Öffentliche Workflows, die aus anderen Workflows aufgerufen werden können, erscheinen auch in der Auswahl des Nodes **Call Saved Workflow**.
+
+### Die Generierungswarteschlange
+
+Die Jobs aller Benutzer teilen sich eine Warteschlange. Standardmäßig sind die Benutzer abwechselnd an der Reihe: Jeder Benutzer erhält einen Job, bevor jemand einen zweiten erhält, sodass ein großer Batch einer anderen Person Ihre Jobs nicht aufhält. Ihr Administrator kann das ändern; siehe [Die gemeinsame Warteschlange](/configuration/multi-user-mode/admin-guide/#the-shared-queue).
+
+Ihre eigenen Jobs sehen Sie vollständig und können sie abbrechen. Die Jobs anderer Benutzer zeigen nur ihren Status, die GPU und die Zeiten: keine Prompts, keine Bilder und nicht, wer sie in die Warteschlange gestellt hat.
+
+### Zwischen Einzelbenutzer- und Mehrbenutzermodus wechseln
+
+Der erste Administrator erhält die im Einzelbenutzermodus erstellte Arbeit; vor dem Zurückwechseln gibt ein Administrator sie mit `invoke-usermod --email <their email> --return-to-single-user` zurück. Abgesehen davon ändert ein Moduswechsel nicht, wem was gehört, aber er ändert, wer es sehen kann. Der Administratorleitfaden listet auf, [was mit vorhandenen Daten geschieht](/configuration/multi-user-mode/admin-guide/#what-happens-to-existing-data).
+
+## Fehlerbehebung
+
+| Symptom | Lösung |
+| --- | --- |
+| „Incorrect email or password“ | Prüfen Sie die E-Mail-Adresse und die Feststelltaste. Wenn Sie Ihr Passwort vergessen haben, bitten Sie einen Administrator, es zurückzusetzen; der Anmeldebildschirm weist unter dem Formular darauf hin. |
+| „User account is disabled“ | Ein Administrator hat Ihr Konto deaktiviert. Bitten Sie einen Administrator, es wieder zu aktivieren. |
+| „Your session expired. Sign in again to pick up where you left off.“ | Sie waren 24 Stunden inaktiv (eine Woche mit **Keep me signed in for a week**), Ihr Passwort wurde geändert, oder Ihr Konto wurde deaktiviert oder gelöscht. Melden Sie sich erneut an; ein deaktiviertes Konto zeigt „User account is disabled“. |
+| Keine **Models**, **Nodes** oder **Users** im Launchpad | Diese sind für Administratoren. Sie können trotzdem mit jedem installierten Modell generieren; bitten Sie einen Administrator, ein Modell zu installieren oder zu ändern. Ein Link zu einer dieser Seiten öffnet **Projects** mit dem Hinweis, dass dafür eine Berechtigung nötig ist, die Sie nicht haben. Solange keine Modelle installiert sind, fordert **Home** Sie auf, einen Administrator zu fragen, und die Kacheln unter **Start something** weisen darauf hin, dass zum Generieren ein Modell nötig ist. |
+| Ein Board fehlt | Öffnen Sie **Filter & sort boards** in der Galerie und schalten Sie **Archived boards** oder **Other projects' boards** ein. Prüfen Sie, ob Sie mit dem richtigen Konto angemeldet sind. |
+| Ein geteiltes Board ist verschwunden | Sein Owner hat den Zugriff geändert oder es gelöscht. |
+| Ihr Job wartet in der Warteschlange | Jobs anderer Benutzer laufen, oder ein Administrator hat die Warteschlange pausiert. Sie kommen im Wechsel an die Reihe. |
+
+Wie Sie die API aus Skripten verwenden, erfahren Sie im [API-Leitfaden für den Mehrbenutzermodus](/configuration/multi-user-mode/api-guide/). Bei anderen Problemen wenden Sie sich an Ihren Administrator, an die Community auf [Discord](https://discord.gg/ZmtBAhwWhy) oder [melden Sie ein Issue](https://github.com/invoke-ai/InvokeAI/issues).

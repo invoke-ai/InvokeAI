@@ -479,6 +479,20 @@ test('video DTO, Details, poster, full media, HEAD, and Range routes use the che
   });
 });
 
+test('an upload that states a creation time is stored and returned under it', async () => {
+  await withRepresentativeBackend(async (backend) => {
+    const form = new FormData();
+    form.append('file', new Blob(['fixture upload'], { type: 'image/webp' }), 'dated.webp');
+    const response = await fetch(
+      `${backend.origin}/api/v1/images/upload?image_category=general&is_intermediate=false&created_at=2020-05-06T08:00:00.123Z`,
+      { body: form, method: 'POST' }
+    );
+
+    assert.equal(response.status, 201);
+    assert.equal((await response.json()).created_at, '2020-05-06T08:00:00.123Z');
+  });
+});
+
 test('image upload preserves restore metadata and is retrievable through every image route', async () => {
   await withRepresentativeBackend(async (backend) => {
     const form = new FormData();

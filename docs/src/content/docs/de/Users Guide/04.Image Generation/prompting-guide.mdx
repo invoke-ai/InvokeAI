@@ -1,0 +1,335 @@
+---
+title: Prompting-Leitfaden
+description: Prompts schreiben, die funktionieren, und dann mit Prompt-Vorlagen, dynamischen Prompts und Wildcards weitergehen.
+lastUpdated: 2026-10-28
+sidebar:
+  order: 2
+---
+import { Image } from 'astro:assets';
+import templatesPopover from '../assets/prompt-templates-popover.webp';
+import templateMerged from '../assets/prompt-template-merged.webp';
+
+import { Card, CardGrid, Steps } from '@astrojs/starlight/components';
+
+Der Prompt ist Ihr wichtigstes Mittel, einem Modell zu sagen, was es erstellen soll. Dieser Leitfaden beginnt mit dem Schreiben guter Prompts, was für die meisten Bilder genügt. Danach behandelt er die Werkzeuge, die Tipparbeit sparen und für Abwechslung sorgen: Prompt-Vorlagen, dynamische Prompts und Wildcards. [Erweiterte Prompt-Syntax](/users-guide/image-generation/advanced-prompt-syntax/) behandelt die Syntax für die Feinsteuerung.
+
+Zu den Werkzeugen, die einen Prompt für Sie schreiben oder umschreiben, **Expand prompt** und **Image to prompt**, sowie zum Einfügen von Trigger-Phrasen siehe [Prompt-Werkzeuge](/users-guide/image-generation/prompt-tools/).
+
+## Einen Prompt schreiben
+
+Prompting funktioniert am besten, wenn Sie das Bild klar beschreiben und dann nur die Teile verfeinern, auf die es ankommt. Die meisten guten Prompts decken einige dieser Punkte ab:
+
+<CardGrid>
+  <Card title="Motiv" icon="seti:image">
+    Beginnen Sie mit dem Wichtigsten, das Sie sehen möchten: einer Figur, einem Objekt, einer Szene oder einer Handlung.
+  </Card>
+  <Card title="Stil oder Medium" icon="pencil">
+    Ergänzen Sie die Bildsprache: Fotografie, Aquarell, Ölgemälde, 3D-Rendering, Anime-Illustration und so weiter.
+  </Card>
+  <Card title="Licht und Komposition" icon="setting">
+    Beschreiben Sie Kamerawinkel, Bildausschnitt, Beleuchtung, Umgebung, Farbpalette oder Stimmung, die das Bild prägen sollen.
+  </Card>
+  <Card title="Details und Feinschliff" icon="star">
+    Fügen Sie einige wirkungsvolle Details hinzu, etwa Stofftextur, geringe Schärfentiefe, natürliche Hauttextur oder malerische Pinselführung.
+  </Card>
+</CardGrid>
+
+Ein einfaches Muster, das gut funktioniert:
+
+`subject, style or medium, lighting or composition, a few important details`
+
+Also: Motiv, Stil oder Medium, Licht oder Bildaufbau und einige wichtige Details.
+
+Nicht jeder Prompt braucht jede Kategorie. Beginnen Sie einfach und fügen Sie nur dann Details hinzu, wenn das Modell mehr Anleitung braucht.
+
+### Positive und negative Prompts
+
+Der **positive Prompt** beschreibt, was das Modell erstellen soll. Setzen Sie die wichtigste Idee an den Anfang und formulieren Sie konkret.
+
+Der **Negative Prompt** listet auf, was Sie nicht möchten. Verwenden Sie ihn, um wiederkehrende Probleme oder unerwünschte Merkmale zu entfernen, und halten Sie ihn kurz und gezielt, statt eine riesige Liste in jede Generierung einzufügen. Gute Negative Prompts benennen konkrete Fehlerbilder: `blurry`, `distorted hands`, `low detail`, `extra limbs`.
+
+Nicht jedes Modell verwendet einen Negative Prompt. Welche Modelle das tun, lesen Sie unter [Negative Prompt](/users-guide/image-generation/generate-panel/#negative-prompt) in der Anleitung zum Generate-Panel.
+
+:::tip[Negative Prompts wirken stark]
+  Ein negativer Begriff kann auch verwandte Konzepte unterdrücken. Wenn Sie etwas Breites wie `green` oder `moss` negieren, schwächen Sie womöglich auch Gras, Laub oder andere verwandte Ideen ab.
+:::
+
+### Ein praktischer Ablauf
+
+<Steps>
+  1. **Mit dem Kernbild beginnen.** Schreiben Sie die klarste Version des gewünschten Bildes, bevor Sie stilistische Extras hinzufügen.
+
+  2. **Stil und Komposition ergänzen.** Sobald das Motiv stimmt, fügen Sie Medium, Objektiv, Beleuchtung, Stimmung, Hintergrund oder Details zum Bildausschnitt hinzu.
+
+  3. **Mit festem Seed testen.** Wenn Sie herausfinden möchten, was eine Änderung am Prompt bewirkt, stellen Sie den Seed-Modus auf **Fixed**, damit Sie die Ergebnisse direkt vergleichen können.
+
+  4. **Immer nur eine Sache ändern.** Wenn Sie fünf neue Begriffe auf einmal hinzufügen, wissen Sie nicht, welcher geholfen hat.
+
+  5. **Erweiterte Techniken nur bei Bedarf einsetzen.** Ist das Ergebnis nah dran, aber ein Element zu schwach oder zu stark, verwenden Sie [Attention-Gewichtung](/users-guide/image-generation/advanced-prompt-syntax/#attention-weighting). Möchten Sie viele Variationen, verwenden Sie [dynamische Prompts](#dynamic-prompts).
+</Steps>
+
+Hier dieselbe Idee, schrittweise verfeinert:
+
+```text
+portrait of a woman
+
+portrait of a woman, studio photograph, soft key light
+
+portrait of a woman, studio photograph, soft key light, 85mm lens, shallow depth of field, natural skin texture
+```
+
+### Für das verwendete Modell schreiben
+
+Derselbe Prompt kann sich je nach Modell sehr unterschiedlich verhalten.
+
+- Neuere Modelle mit großen Sprachmodellen als Text-Encoder, etwa FLUX, Qwen Image, Z-Image und Krea-2, verstehen ganze Sätze und lange, detaillierte Beschreibungen. Beschreiben Sie die Szene so, wie Sie sie einem Menschen beschreiben würden, einschließlich der Beziehungen der Dinge zueinander und jeglichen Texts, der im Bild erscheinen soll.
+- Ältere Modelle wie SD 1.5 und SDXL verwenden CLIP-Text-Encoder, die auf kurzen Bildunterschriften trainiert wurden, und reagieren am besten auf kurze, durch Kommas getrennte Phrasen.
+- Fotoorientierte Modelle reagieren gut auf Begriffe zu Kamera, Objektiv, Beleuchtung und Textur. Illustrationsmodelle reagieren oft besser auf Begriffe zu Medium, Art Direction und Formensprache.
+- Spezialisierte Modelle und Concepts erwarten möglicherweise bestimmte [Trigger-Phrasen](/users-guide/image-generation/prompt-tools/#prompt-triggers) aus ihrer Model Card.
+- Wenn ein Prompt bei einem Modell hervorragend und bei einem anderen schlecht funktioniert, heißt das nicht immer, dass der Prompt schlecht ist. Das Modell spricht vielleicht einfach eine andere visuelle Sprache.
+
+### Häufige Fehler
+
+- Zu viele zusammenhanglose Ideen in einen Prompt packen.
+- Lange, allgemeine Listen von Qualitätswörtern verwenden, bevor Sie wissen, dass der Grund-Prompt funktioniert.
+- Den Negative Prompt als Mülleimer für jedes schlechte Ergebnis behandeln.
+- Identisches Verhalten über Modelle, Scheduler und Workflows hinweg erwarten.
+- Bei der Fehlersuche Prompt, Modell, Seed und Einstellungen gleichzeitig ändern.
+
+### Beispiel-Prompts
+
+**Fotografisches Porträt**
+
+```text
+editorial portrait of a woman in a charcoal coat, studio photograph, soft key light, subtle rim light, 85mm lens, shallow depth of field, natural skin texture
+```
+
+Negativ: `blurry, low detail, waxy skin, extra fingers`
+
+**Concept Art einer Umgebung**
+
+```text
+ancient stone temple built into a cliffside, fantasy concept art, misty sunrise, towering scale, moss-covered stairs, cinematic atmosphere
+```
+
+Negativ: `flat lighting, low contrast, muddy details`
+
+**Rendering im Produktstil**
+
+```text
+sleek ceramic teapot on a matte stone surface, product photography, clean studio lighting, soft shadow, high detail, minimal background
+```
+
+Negativ: `cluttered background, distortion, duplicate objects`
+
+**Stilisierte Illustration**
+
+```text
+fox courier crossing a rainy city street, storybook illustration, bold shapes, glowing shop signs, reflective pavement, warm and cool color contrast
+```
+
+Negativ: `photorealistic, dull colors, low detail`
+
+## Prompt-Vorlagen
+
+Eine Prompt-Vorlage ist ein wiederverwendbarer Prompt-Text, etwa ein fotografischer oder künstlerischer Stil, der alles umschließt, was Sie eingeben. Wenden Sie **Photography (General)** einmal an, und jeder Prompt, den Sie schreiben, wird als Fotografie gesendet, ohne dass Sie die Stilwörter erneut eingeben. Vorlagen stehen im Panel **Generate** und unter **Detail guidance** im Panel [**Upscale**](/users-guide/image-generation/upscale/) zur Verfügung, die sich den Prompt des Projekts und dessen Vorlage teilen: Eine in einem Panel angewendete Vorlage gilt auch im anderen.
+
+### Eine Vorlage anwenden
+
+Klicken Sie in der Werkzeugleiste des positiven Prompts auf **Templates**. Das Popover listet die für Sie verfügbaren Vorlagen in drei Gruppen auf:
+
+* **Your templates** — Vorlagen, die Sie erstellt haben. Nur diese können bearbeitet oder gelöscht werden.
+* **Shared templates** — Vorlagen, die andere Benutzer geteilt haben (nur bei Mehrbenutzerinstallationen).
+* **Built-in templates** — die Vorlagen, die mit InvokeAI ausgeliefert werden.
+
+<Image src={templatesPopover} alt="Das Popover Prompt templates mit den integrierten Photography-Vorlagen, jeweils mit Vorschaubild und Prompt-Text." width={420} />
+
+Jede Zeile zeigt das Vorschaubild der Vorlage, ihren Namen und ihren Prompt-Text. Geben Sie etwas in **Search templates** ein, um nach Name oder Prompt-Text zu filtern, und klicken Sie auf eine Vorlage, um sie anzuwenden.
+
+Solange eine Vorlage angewendet ist, zeigt die Schaltfläche **Templates** ihren Namen; fahren Sie mit der Maus darüber, um den vollständigen Namen zu sehen. Oben im Popover stehen dann der Name der angewendeten Vorlage und ihre Aktionen: **Preview**, **Merge into prompt** und **Stop using**.
+
+Das Anwenden einer Vorlage ändert nie den Text in Ihrem Prompt-Feld. Die Vorlage wird erst beim Drücken von **Invoke** mit Ihrem Prompt kombiniert, sodass Sie Vorlagen wechseln oder entfernen können, ohne Ihren Text zu verlieren.
+
+### Wie Vorlage und Prompt kombiniert werden
+
+Der Text einer Vorlage enthält meist den Platzhalter `{prompt}`, der markiert, wo Ihr eigener Prompt eingesetzt wird. Mit der Vorlage
+
+```text
+{prompt}. photography. f/2.8 macro photo, bokeh, photorealism
+```
+
+wird der Prompt `a red fox in the snow` gesendet als
+
+```text
+a red fox in the snow. photography. f/2.8 macro photo, bokeh, photorealism
+```
+
+* Nur das erste `{prompt}` wird ersetzt. Weitere Vorkommen bleiben unverändert im Text.
+* Eine Vorlage ohne `{prompt}` wird nach einem Leerzeichen an das Ende Ihres Prompts angehängt.
+* Vorlagen können auch negativen Text enthalten. Er wird nach denselben Regeln mit Ihrem Negative Prompt kombiniert, bei Modellen, die einen Negative Prompt verwenden.
+* Ein positiver Prompt, der JSON ist, etwa ein [MOSS-Image-Layout](/users-guide/models/local-models/moss-image/#json-layouts), wird unverändert gesendet: Der positive Text der Vorlage wird nicht darum herum ergänzt. Ihr negativer Text wird trotzdem mit Ihrem Negative Prompt kombiniert.
+
+Solange eine Vorlage angewendet ist, zeigt **Preview** im Popover **Templates** den Prompt genau so, wie er gesendet wird, wobei die Wörter der Vorlage von Ihren unterschieden werden. Die Prompt-Felder sind in dieser Ansicht schreibgeschützt, und die Schaltfläche **Templates** zeigt ein Auge. Ziehen Sie über den Text, um ihn auszuwählen und zu kopieren. Klicken Sie auf den Text oder im Popover auf **Back to editing**, um wieder zu bearbeiten.
+
+<Image src={templateMerged} alt="Die Ansicht des zusammengeführten Prompts: der Prompt „a red fox in the snow“, gefolgt von den Wörtern der Vorlage Photography (General), darunter der Negative Prompt der Vorlage." width={480} />
+
+### Eine Vorlage in Ihren Prompt übernehmen
+
+Um die Wörter einer Vorlage für einen einzelnen Prompt zu ändern oder mehrere Vorlagen gleichzeitig zu verwenden, öffnen Sie **Templates** und klicken Sie auf **Merge into prompt**. Dadurch wird der zusammengeführte Text in Ihren Prompt geschrieben, und in Ihren Negative Prompt, falls die Vorlage negativen Text hat; danach wird die Vorlage nicht mehr verwendet. Die Wörter gehören nun Ihnen und lassen sich bearbeiten, und Sie können eine weitere Vorlage darauf anwenden. **Undo** in der Benachrichtigung stellt Ihren Prompt und die Vorlage wieder her.
+
+### Integrierte Vorlagen
+
+InvokeAI wird mit 18 Vorlagen für gängige Stile ausgeliefert:
+
+* **Photography** — General, Studio Lighting, Landscape, Portrait und Black and White
+* **Concept Art** — Fantasy, Sci-Fi, Character und Painterly
+* **Architectural Visualization**, **Environment Art**, **Interior Design (Visualization)**, **Product Rendering** und **Vehicles**
+* **Sketch**, **Line Art**, **Anime** und **Illustration**
+
+Integrierte Vorlagen können angewendet, aber nicht bearbeitet werden. Um eine anzupassen, erstellen Sie aus ihrem Text eine eigene Vorlage.
+
+### Vorlagen erstellen und bearbeiten
+
+Klicken Sie oben im Popover auf **New template**. Der Editor hat vier Felder:
+
+* **Name** — bis zu 128 Zeichen. Vorlagen, die Sie erstellen, werden in Ihrem Konto gespeichert.
+* **Prompt** — der positive Text der Vorlage. Die Schaltfläche **`{prompt}`** neben dem Feld fügt den Platzhalter ein.
+* **Negative** — optionaler negativer Text, der ebenfalls `{prompt}` enthalten darf.
+* **Preview image** — eine optionale Miniatur für die Liste. Wählen Sie ein Bild aus der Galerie, laden Sie eine Datei hoch oder ziehen Sie eine hinein.
+
+Klicken Sie auf **Save**, um die Vorlage zu speichern. Um eine Ihrer Vorlagen später zu ändern oder zu entfernen, verwenden Sie die Stift- und Papierkorb-Schaltflächen in ihrer Zeile. Das Löschen einer Vorlage lässt sich nicht rückgängig machen. Wenn Sie oder jemand anderes eine Vorlage löschen, die Sie gerade verwenden, prägt sie Ihren Prompt weiter, bis Sie sie nicht mehr verwenden. Die Schaltfläche **Templates** zeigt ihren Namen abgeblendet, und das Popover weist darauf hin, dass sie gelöscht wurde.
+
+Um den Prompt eines Bildes wiederzuverwenden, das Ihnen gefällt, klicken Sie es in der Galerie oder in Preview mit der rechten Maustaste an und wählen Sie **Use as Prompt Template**. Der Editor für eine neue Vorlage öffnet sich mit dem positiven und negativen Prompt des Bildes. Ersetzen Sie den Teil, der das Motiv beschreibt, durch `{prompt}`, benennen Sie die Vorlage und speichern Sie sie.
+
+### Vorlagen importieren und exportieren
+
+Die Schaltflächen **Import** und **Export** im Popover übertragen Vorlagen als Dateien. In einer Mehrbenutzerinstallation stehen sie nur Administratoren zur Verfügung.
+
+* **Import** liest eine `.csv`- oder `.json`-Datei. Eine CSV-Datei benötigt die Spalten `name`, `prompt` und `negative_prompt`; eine JSON-Datei ist eine Liste von Objekten mit denselben Schlüsseln. Jede Vorlage braucht einen Namen. Importierte Vorlagen werden zu Ihren eigenen Vorlagen.
+* **Export** lädt alle von Benutzern erstellten Vorlagen als `prompt_templates.csv` mit denselben drei Spalten herunter. Integrierte Vorlagen sind nicht enthalten.
+
+Vorschaubilder sind in keiner der beiden Dateien enthalten.
+
+In einer Mehrbenutzerinstallation sind Vorlagen, die Sie erstellen, privat für Ihr Konto. Vorlagen, die andere Benutzer geteilt haben, erscheinen unter **Shared templates**, wo Sie sie anwenden, aber nicht ändern können.
+
+### Vorlagen und Bildmetadaten
+
+Die Metadaten eines Bildes enthalten den tatsächlich verwendeten Prompt, in den die Vorlage bereits eingearbeitet ist. Welche Vorlage angewendet wurde, wird nicht gespeichert. Wenn Sie die Prompts eines Bildes abrufen, erhalten Sie diesen kombinierten Text, und eine aktuell angewendete Vorlage wird entfernt, damit der Stil nicht doppelt angewendet wird.
+
+## Dynamische Prompts
+
+Dynamische Prompts erweitern einen einzelnen Prompt zu vielen Variationen. Schreiben Sie die Teile, die variieren sollen, als Liste von Alternativen, und ein einziger Klick auf **Invoke** generiert für jede Variation ein Bild. Sie eignen sich zum Brainstorming, zum Erkunden von Stilen und Motiven und zum Testen eines Modells, ohne denselben Prompt von Hand umzuschreiben.
+
+Dynamische Prompts funktionieren im Panel **Generate**, auf dem Canvas, im Refine-Modus des Panels [**Upscale**](/users-guide/image-generation/upscale/), das den Prompt und die Einstellungen für dynamische Prompts mit Generate teilt, und im [Panel **Video**](/users-guide/video-generation/introduction/#prompt). Nur der positive Prompt wird erweitert; der Negative Prompt wird für jede Variation unverändert verwendet.
+
+Im Panel **Video** reiht jede Variation ein vollständiges Video in die Warteschlange ein, daher beginnt **Max prompts** dort bei 10 statt bei 100. Projekte, die gespeichert wurden, bevor Video dynamische Prompts unterstützte, öffnen sich mit ausgeschalteten dynamischen Prompts, sodass ihre Prompts weiterhin wie eingegeben laufen; schalten Sie **Use dynamic prompts** ein, um sie zu erweitern.
+
+### Grundlegende Syntax
+
+Setzen Sie Alternativen in geschweifte Klammern und trennen Sie sie mit `|`:
+
+```text
+a {red|green|blue} balloon
+```
+
+Das wird zu drei Prompts erweitert: `a red balloon`, `a green balloon` und `a blue balloon`. Mehrere Gruppen in einem Prompt multiplizieren sich:
+
+```text
+a {red|green} {balloon|kite}
+```
+
+ergibt `a red balloon`, `a red kite`, `a green balloon` und `a green kite`. Gruppen lassen sich auch verschachteln: `a {cat|{small|large} dog}` ergibt `a cat`, `a small dog` und `a large dog`. Weitere Syntax ist unter [Erweiterte Syntax für dynamische Prompts](/users-guide/image-generation/advanced-prompt-syntax/#advanced-dynamic-prompt-syntax) beschrieben.
+
+### Vorschau und Generierung
+
+Klicken Sie in der Prompt-Werkzeugleiste auf **Dynamic**, um das Popover Dynamic prompts zu öffnen. Enthält der Prompt dynamische Syntax, zeigt die Schaltfläche, zu wie vielen Prompts er erweitert wird. **Use dynamic prompts** oben im Popover schaltet die Erweiterung für das Projekt aus, sodass der Prompt genau wie eingegeben verwendet wird; **Dynamic** zeigt dann **Off**.
+
+Der Tab **Preview** listet die erweiterten Prompts nummeriert und hervorgehoben auf und zeigt die Gesamtzahl als *Prompts × Iterationen → Generierungen*. Der Tooltip der Schaltfläche Invoke zeigt dieselbe Anzahl. Nur die ersten 200 Prompts werden aufgelistet; der Rest wird als *and N more* zusammengefasst.
+
+Klicken Sie auf einen Prompt in der Liste, um Ihren Prompt durch genau diese Variation zu ersetzen, etwa um sie gezielt zu verfeinern. Ist eine Vorlage angewendet, wird sie in den gewählten Prompt eingearbeitet und die Vorlage selbst entfernt, da ihre Wörter nun Teil Ihres Prompts sind.
+
+Lässt sich der Prompt nicht erweitern, etwa weil eine Klammer nicht geschlossen ist oder eine Wildcard keine Werte hat, zeigen der Tab Preview und ein Hinweis unter dem Prompt den Fehler an, und Invoke ist blockiert, bis Sie ihn beheben oder dynamische Prompts ausschalten. Wenn der Server nicht erreichbar war, bietet der Hinweis **Retry** an.
+
+<Steps>
+
+1. **Schreiben Sie den Prompt** mit den zu variierenden Teilen in geschweiften Klammern.
+
+2. **Öffnen Sie Dynamic** und prüfen Sie die Preview-Liste. Vergewissern Sie sich, dass die Kombinationen sinnvoll sind, bevor Sie einen großen Batch generieren.
+
+3. **Legen Sie Modus und Anzahl der Prompts fest** (siehe unten).
+
+4. **Drücken Sie Invoke.** Jeder erweiterte Prompt wird pro Iteration einmal generiert, sodass 6 Prompts mit **Iterations** auf 2 insgesamt 12 Bilder ergeben.
+
+</Steps>
+
+### Alle Kombinationen oder eine Zufallsstichprobe
+
+Das Menü **Mode** im Tab Preview legt fest, wie Prompts ausgewählt werden:
+
+<CardGrid>
+  <Card title="All combinations" icon="list-format">
+    Listet jede Kombination der Reihe nach auf, bis zu **Max prompts**. Das ist die Standardeinstellung und die beste Wahl, wenn Sie jede Option vergleichen möchten.
+  </Card>
+  <Card title="Random sample" icon="random">
+    Zieht **Number of prompts** Variationen zufällig unter Berücksichtigung etwaiger Gewichtungen. Derselbe Prompt kann mehrmals gezogen werden. Klicken Sie auf **Shuffle the sample**, um eine neue Stichprobe zu ziehen.
+  </Card>
+</CardGrid>
+
+Die Anzahl der Prompts lässt sich von 1 bis 10.000 einstellen und beträgt standardmäßig 100. Kombinationen wachsen schnell, daher verhindert diese Grenze, dass ein harmlos aussehender Prompt Tausende von Bildern in die Warteschlange stellt: `a {red|green|blue} balloon in {morning mist|golden hour|rain}` hat bereits neun Kombinationen.
+
+:::tip[Klein anfangen]
+  Sehen Sie sich zuerst eine Handvoll Variationen in der Vorschau an. Wenn sie brauchbar aussehen, erhöhen Sie die Grenze oder die Anzahl der Iterationen für einen größeren Batch.
+:::
+
+### Seeds
+
+Standardmäßig teilen sich alle Variationen innerhalb einer Iteration denselben Seed. Da sich zwischen den Bildern nur der Prompt ändert, lässt sich so leicht erkennen, was jede Option bewirkt.
+
+Schalten Sie **New seed for every generation** ein, um stattdessen jedem Bild einen eigenen Seed zu geben und so die größte Vielfalt zu erhalten. Steht **Seed mode** im Panel auf **Fixed**, verwendet jedes Bild denselben Seed, und dieser Schalter ist nicht verfügbar.
+
+### Dynamische Prompts und andere Funktionen
+
+* **Prompt-Vorlagen.** Die Erweiterung läuft auf Ihrem Prompt, nachdem die [Vorlage](#prompt-templates) angewendet wurde, daher kann auch eine Vorlage dynamische Syntax enthalten.
+* **JSON-Prompts.** Ein Prompt, der ein JSON-Objekt oder -Array ist, auch innerhalb eines Markdown-Codeblocks wie ```` ```json ````, wird für jedes Modell unverändert gesendet. Dynamische Syntax und [Wildcards](#wildcards) darin werden nicht erweitert, und die Kennzeichnung **Dynamic** bleibt aus.
+* **Bildmetadaten.** Jedes Bild speichert den erweiterten Prompt, der es erzeugt hat, und seinen eigenen Seed. Der ursprüngliche dynamische Prompt und die Einstellungen für dynamische Prompts werden nicht gespeichert.
+* **Workflows.** Der Workflow-Editor hat einen Node **Dynamic Prompt** sowie Batch-Generatoren für zufällige und kombinatorische Erweiterung.
+
+## Wildcards
+
+Eine Wildcard ist eine benannte Liste von Werten, die Sie in jedem Prompt verwenden können. Schreiben Sie den Namen zwischen doppelte Unterstriche, und sie verhält sich wie eine Gruppe eines [dynamischen Prompts](#dynamic-prompts) mit all ihren Werten:
+
+```text
+a __colors__ balloon
+```
+
+Mit einer Wildcard `colors`, die `red`, `green` und `blue` enthält, entspricht das `a {red|green|blue} balloon`. Wildcards ersparen das erneute Eintippen langer Listen und halten sie zwischen Prompts einheitlich.
+
+Werte können dynamische Syntax enthalten, einschließlich anderer Wildcards. Namen lassen sich mit `/` verschachteln, etwa `animals/dogs`, und `__animals/*__` kombiniert alle Wildcards unter `animals`.
+
+### Wildcards verwalten
+
+Wildcards werden im Tab **Wildcards** des Popovers **Dynamic** verwaltet.
+
+* **New wildcard** öffnet den Editor. Geben Sie der Wildcard einen **Name** (Buchstaben, Ziffern, Unterstriche und Bindestriche, bis zu 128 Zeichen) und ihre **Values**, einen pro Zeile. Leerzeilen werden ignoriert, und `#` leitet einen Kommentar ein.
+* Klicken Sie auf eine Wildcard, um sie an der Cursorposition einzufügen (**Insert into the prompt**). Sie können auch `__` in den Prompt eingeben oder das Menü **+** für [Prompt-Trigger](/users-guide/image-generation/prompt-tools/#prompt-triggers) verwenden.
+* Verwenden Sie die Stift- und Papierkorb-Schaltflächen an einer Wildcard, um sie zu bearbeiten oder zu löschen.
+* **Search wildcards** findet Wildcards nach Name oder Wert.
+* Um mehrere Wildcards auf einmal zu löschen, setzen Sie das Häkchen neben jeder davon oder verwenden Sie **Select all** über der Liste, um alle von der Suche angezeigten Wildcards auszuwählen (Auswahlen aus früheren Suchen bleiben erhalten). Wählen Sie dann **Delete** und bestätigen Sie einmal. Die Schaltfläche **×** hebt die Auswahl auf.
+
+Wildcards gehören zu Ihrem Konto. In einer Mehrbenutzerinstallation hat jeder Benutzer seine eigenen.
+
+### Wildcards importieren und exportieren
+
+**Import** liest Wildcards aus Dateien, die Sie bereits haben, etwa Sammlungen, die Sie für andere Werkzeuge heruntergeladen haben:
+
+* **From files…** importiert eine oder mehrere Dateien. Eine `.txt`-Datei (oder eine Datei ohne Endung) wird zu einer Wildcard, die nach der Datei benannt ist, mit einem Wert pro Zeile.
+* **From a folder…** importiert alle Wildcard-Dateien in einem Ordner. Unterordner werden Teil des Namens, sodass `animals/dogs.txt` zu `animals/dogs` wird.
+* Eine `.yaml`-, `.yml`- oder `.json`-Datei kann viele Wildcards enthalten. Verschachtelte Schlüssel werden, mit `/` verbunden, zum Namen, und jede Liste wird zu den Werten einer Wildcard.
+
+Wenn einige Wildcards bereits in Ihrer Bibliothek existieren oder nicht importiert werden können, listet der Dialog **Import wildcards** sie auf. Für jeden vorhandenen Namen können Sie **Skip** (überspringen), **Replace** (ersetzen) oder **Keep both** (beide behalten) wählen; Letzteres importiert die neue Wildcard unter einem nummerierten Namen.
+
+**Export** lädt alle Ihre Wildcards als `wildcards.yaml` (**As YAML**) oder `wildcards.json` (**As JSON**) im selben verschachtelten Format herunter.
+
+## Erweiterte Syntax
+
+Für eine feinere Steuerung behandelt [Erweiterte Prompt-Syntax](/users-guide/image-generation/advanced-prompt-syntax/) die [Attention-Gewichtung](/users-guide/image-generation/advanced-prompt-syntax/#attention-weighting) — Teile eines Prompts stärker oder schwächer gewichten und Prompts mischen, bei SD 1.5, SD 2.x und SDXL — sowie die [erweiterte Syntax für dynamische Prompts](/users-guide/image-generation/advanced-prompt-syntax/#advanced-dynamic-prompt-syntax) zum Auswählen mehrerer Optionen, Gewichten von Optionen, Variablen und Kommentaren.

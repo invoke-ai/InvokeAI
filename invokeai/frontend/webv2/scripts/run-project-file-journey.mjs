@@ -144,6 +144,15 @@ const waitForProjectCover = async (projectId, restoredImageNames) => {
 /** Compare membership attributes, excluding names because board media receives new identities on import. */
 const boardShape = (items) => items.map((item) => `${item.kind}:${item.category}:${String(item.starred)}`).sort();
 
+/** One board as the gallery lists it: in the server's order, each item by what survives an import (not its name). */
+const galleryOrder = async (boardId) =>
+  (
+    await fetchJson(
+      `/api/v1/gallery/items/?board_id=${encodeURIComponent(boardId)}&is_intermediate=false` +
+        '&categories=general,control,mask,user&limit=100&offset=0'
+    )
+  ).items.map((item) => `${item.kind}:${item.category}:${String(item.starred)}:${item.created_at}`);
+
 const EXPECTED_BOARD_SHAPE = [
   'image:general:false',
   'image:general:false',
@@ -288,6 +297,12 @@ const runRoundTrip = async ({ backend, browser, contexts, errors, tempDirectory 
   assert.deepEqual(boardShape(sourceBoard.boards[0].items), EXPECTED_BOARD_SHAPE);
   assert.deepEqual(boardShape(sourceBoard.boards[1].items), EXPECTED_MEMBER_BOARD_SHAPE);
 
+  // Read before the backend is reset for the import, which does not keep the source boards.
+  const sourceGalleryOrders = [
+    await galleryOrder(sourceBoard.boards[0].board_id),
+    await galleryOrder(sourceBoard.boards[1].board_id),
+  ];
+
   const exportContext = await browser.newContext({ acceptDownloads: true });
 
   contexts.add(exportContext);
@@ -347,7 +362,14 @@ const runRoundTrip = async ({ backend, browser, contexts, errors, tempDirectory 
       (entry) => entry.document.id === archivedWorkspace.workflows.activeWorkflowId
     )
   );
+  // Item objects ignore unknown fields, so the time rides in the same version older readers know.
   assert.equal(archivedBoard.version, 2);
+  assert.deepEqual(
+    archivedBoard.boards.flatMap((board) => board.items.map((item) => item.createdAt)).sort(),
+    snapshotItems(sourceBoard)
+      .map((item) => item.created_at)
+      .sort()
+  );
   assert.deepEqual(
     archivedBoard.boards.map((board) => [board.name, board.isInbox, board.archived]),
     [
@@ -418,6 +440,11 @@ const runRoundTrip = async ({ backend, browser, contexts, errors, tempDirectory 
   assert.notEqual(importedBoard.boards[1].board_id, PROJECT_FILE_MEMBER_BOARD.id);
   assert.deepEqual(boardShape(importedBoard.boards[0].items), EXPECTED_BOARD_SHAPE);
   assert.deepEqual(boardShape(importedBoard.boards[1].items), EXPECTED_MEMBER_BOARD_SHAPE);
+  // The import sorts as the source did, board by board: the gallery lists the same items in the same order, and every
+  // item carries the time it had. (The two same-shaped general images are told apart by their times.)
+  for (const index of [0, 1]) {
+    assert.deepEqual(await galleryOrder(importedBoard.boards[index].board_id), sourceGalleryOrders[index]);
+  }
 
   for (const name of importedBoardNames) {
     assert.equal(ARCHIVED_BOARD_NAMES.includes(name), false, `${name} was adopted from the archive instead of copied.`);
@@ -535,6 +562,15 @@ const runDuplication = async ({ browser, contexts, errors, imported, importedBoa
   );
   assert.deepEqual(boardShape(copiedBoard.boards[0].items), EXPECTED_BOARD_SHAPE);
   assert.deepEqual(boardShape(copiedBoard.boards[1].items), EXPECTED_MEMBER_BOARD_SHAPE);
+  // A copy keeps the creation time of its source, so each board lists in the order the imported one does.
+  const importedBoardNow = await getBoardSnapshot(imported.project_id);
+
+  for (const index of [0, 1]) {
+    assert.deepEqual(
+      await galleryOrder(copiedBoard.boards[index].board_id),
+      await galleryOrder(importedBoardNow.boards[index].board_id)
+    );
+  }
 
   for (const name of copiedBoardNames) {
     assert.equal(importedBoardNames.includes(name), false, `${name} is shared with the project it was copied from.`);

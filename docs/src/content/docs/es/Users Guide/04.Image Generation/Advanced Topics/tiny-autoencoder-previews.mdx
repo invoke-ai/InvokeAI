@@ -1,0 +1,132 @@
+---
+title: Vistas previas con Tiny AutoEncoder
+lastUpdated: 2026-11-10
+sidebar:
+  order: 13
+---
+
+import { Steps, Aside } from '@astrojs/starlight/components'
+
+Mientras un modelo elimina el ruido, InvokeAI muestra una vista previa de la imagen después de cada paso. De forma predeterminada, la vista previa es una proyección
+lineal de los latentes: un píxel por latente, escalado, por lo que se ve borrosa y sus colores son aproximados. Un
+**Tiny AutoEncoder** (TAE) es un pequeño decodificador de [madebyollin](https://github.com/madebyollin/taesd) (licencia MIT)
+que convierte esos mismos latentes en una vista previa cercana a la imagen final, en unas pocas decenas de milisegundos en una RTX 4090. Está pensado para
+una GPU; decodificar en la CPU es posible, pero más lento (consulta [Ejecutar el decodificador en la CPU](#running-the-decoder-on-the-cpu)).
+
+Las vistas previas con TAE solo cambian lo que ves mientras se ejecuta una generación. La imagen terminada la decodifica el VAE del modelo como
+siempre y es idéntica con el ajuste activado o desactivado.
+
+## Activar las vistas previas con TAE
+
+<Steps>
+1. Configura la opción en `invokeai.yaml` y luego reinicia InvokeAI:
+
+   ```yaml
+   tiny_autoencoder_previews: true
+   ```
+
+   Es un ajuste del servidor y está desactivado de forma predeterminada. Consulta [Todos los ajustes](/configuration/invokeai-yaml/#all-settings).
+
+2. En **Model Manager → Starter Models**, instala el Tiny AutoEncoder de las familias con las que generas
+   (busca *preview decoder*). Cada uno ocupa de 5 a 31 MB. Al filtrar por la familia de tu modelo también se muestra su
+   decodificador, aunque esté clasificado en otra familia, y un paquete seleccionado indica el decodificador que le falta
+   en su línea de resumen.
+</Steps>
+
+| Modelo inicial | Vistas previas para |
+|---|---|
+| TAESD (SD 1.x/2.x preview decoder) | SD 1.x, SD 2.x |
+| TAESDXL (SDXL preview decoder) | SDXL, SDXL Refiner |
+| TAESD3 (SD3 preview decoder) | SD 3 |
+| TAEF1 (FLUX.1 preview decoder) | FLUX.1, Z-Image |
+| TAEF2 (FLUX.2 preview decoder) | FLUX.2, FLUX.3, ERNIE-Image, Ideogram 4, MOSS-Image |
+| TAEQI2.1 (Qwen-Image-2.1 preview decoder) | Qwen-Image-2.1 |
+| TAEW2.1 (Wan 2.1 VAE preview decoder) | Wan 2.2 T2V e I2V A14B, Qwen-Image, Qwen-Image Edit, Krea-2, Anima |
+| TAEW2.2 (Wan 2.2 TI2V-5B preview decoder) | Wan 2.2 TI2V-5B |
+| TAELTX2.3 (LTX-2.5 preview decoder) | LTX-2.5 |
+
+Un TAE sirve para todas las familias que eliminan el ruido en su espacio latente, así que solo necesitas uno por fila. Para instalar un archivo TAE
+que ya tienes, consulta [Decodificadores de vista previa](/users-guide/models/model-format-support/#preview-decoders-tiny-autoencoders)
+para ver los archivos que acepta InvokeAI.
+
+FLUX.1, FLUX.2, FLUX.3, ERNIE-Image, MOSS-Image, Anima y LTX-2.5 muestran como vista previa la imagen que predice el modelo, por lo que la
+vista previa es limpia desde el primer paso. Z-Image, SD 3, Qwen-Image-2.1, Qwen-Image, Krea-2, Wan 2.2 e Ideogram 4
+muestran el latente actual con ruido: las primeras vistas previas muestran ruido nítido, que desaparece a medida que avanza la eliminación de ruido. SD 1.x/2.x y
+SDXL dependen del scheduler: DDIM, DDPM, Euler, Euler a, Heun, LMS, KDPM2, KDPM2 a y DPM++ SDE informan de su
+predicción y muestran una vista previa limpia; DPM++ 2M, 2M SDE, 3M y 2S, UniPC, DEIS, PNDM, LCM, TCD y ER-SDE muestran el latente
+con ruido.
+
+La vista previa de un video muestra el fotograma central del clip. Para Wan 2.2, el TAE lo decodifica junto con el fotograma anterior,
+que necesita como contexto para obtener un resultado nítido; LTX-2.5 decodifica solo el fotograma central.
+
+CogView4 mantiene la vista previa lineal. MiniMax H3 siempre muestra la vista previa con su propio decodificador integrado, diga lo que diga
+este ajuste.
+
+## Coste y alternativa
+
+Solo se decodifican los fotogramas de vista previa que realmente se envían a la interfaz, entre dos pasos de eliminación de ruido. Las vistas previas tienen
+un límite en su lado largo: 512 píxeles para TAEW2.1, cuya decodificación necesitaría unos 2 GB de VRAM a 1024×1024, y
+1024 píxeles para todos los demás TAE. Las generaciones más grandes se previsualizan a resolución reducida y se muestran a tamaño completo.
+
+Medido en una RTX 4090 en fp16, decodificando un latente en el límite:
+
+| TAE | Límite | Tiempo por vista previa | VRAM durante la decodificación |
+|---|---|---|---|
+| TAESD, TAESDXL, TAESD3, TAEF1, TAEF2 | 1024 píxeles | unos 25 ms | unos 0.65 GB |
+| TAEQI2.1 | 1024 píxeles | unos 25 ms | unos 0.16 GB |
+| TAEW2.1 | 512 píxeles | unos 10–20 ms | unos 0.54 GB |
+| TAEW2.2 | 1024 píxeles | unos 24 ms | unos 0.54 GB |
+| TAELTX2.3 | 1024 píxeles | unos 29 ms | unos 0.27 GB |
+
+Una vista previa de video de Wan 2.2, que decodifica dos fotogramas latentes, tarda menos de unos 32 ms. InvokeAI reserva para ella hasta 617 MiB
+de VRAM de 832×480 a 1280×720 y 1093 MiB a 1024×1024; en una RTX 4090 usó hasta 599 y 1064 MiB. En una CPU, una vista previa tarda
+de unos 0.3 a 1.1 segundos por fotograma (consulta [Ejecutar el decodificador en la CPU](#running-the-decoder-on-the-cpu)).
+
+InvokeAI espacia los fotogramas de vista previa con TAE para que las vistas previas cuesten como máximo una décima parte del tiempo de eliminación de ruido. Por eso, en los modelos rápidos,
+la vista previa se actualiza unas pocas veces por segundo en lugar de después de cada paso. En la práctica el coste es menor: en
+una RTX 4090, eliminar el ruido de una imagen SDXL de 1024×1024 en 30 pasos tardó unos 4.44 s con vistas previas TAE frente a 4.18 s
+sin ellas, aproximadamente un 6% más.
+
+InvokeAI recurre por sí solo a la vista previa lineal, y la generación siempre continúa:
+
+- **No hay ningún TAE compatible instalado:** vistas previas lineales. El log del servidor indica una vez qué modelo inicial instalar y
+  en qué familia lo muestra la lista de modelos iniciales.
+- **El TAE no cabe en la VRAM** junto al modelo en ejecución: vistas previas lineales para esa generación, indicado una vez en
+  el log del servidor (`Tiny AutoEncoder '...' does not fit in VRAM next to the running model`). Esto ocurre siempre
+  que el modelo principal solo está cargado parcialmente en la VRAM, como en tarjetas con poca VRAM. Para tener vistas previas TAE de todos modos, ejecuta el
+  decodificador en la CPU.
+- **Falla la carga o la decodificación del TAE:** una advertencia con el error en el log del servidor, una vez por tipo de fallo,
+  y después vistas previas lineales durante el resto de esa generación.
+
+## Ejecutar el decodificador en la CPU
+
+Este interruptor solo importa mientras `tiny_autoencoder_previews` está activado. Si aparece la línea de log anterior, o tu GPU está tan ocupada
+que prefieres reservar su memoria para el modelo, abre el TAE en **Model Manager** y activa
+**Decode previews on CPU**. El ajuste se guarda de inmediato. El decodificador pasa entonces a la RAM del sistema, nunca necesita VRAM y
+decodifica en float32 en la CPU, por lo que también funciona mientras el modelo de generación ocupa la GPU. El cambio se aplica a partir de la
+siguiente generación.
+
+Decodificar en una CPU lleva más tiempo, así que InvokeAI limita el trabajo:
+
+- La vista previa se decodifica con un máximo de 512 píxeles en su lado largo, sea cual sea el límite habitual del TAE, y se muestra a tamaño
+  completo.
+- Medido en un Ryzen 9 7900 (8 hilos, float32): TAESDXL y TAEF2 tardan unos 0.3 a 0.4 s por fotograma a 512 píxeles
+  (1.7 s a 1024 píxeles, por eso existe el límite). TAEW2.1 tarda unos 0.8 a 1.1 s por fotograma individual (Anima,
+  Qwen-Image, Krea-2); una ventana de dos fotogramas de Wan tarda unos 1.9 s a 1024×1024 y unos 1.0 s a 832×480. TAEW2.2 y
+  TAELTX2.3 no se han medido en una CPU. Las CPU más lentas tardan más.
+- Los fotogramas se siguen espaciando según su coste medido, así que con un decodificador en la CPU las vistas previas se actualizan con menos frecuencia: tras un fotograma que cuesta
+  0.4 s pasan unos 8 s sin uno nuevo. El último fotograma (100%) siempre se decodifica, sea cual sea el espaciado.
+  Cada fotograma se decodifica entre dos pasos de eliminación de ruido, así que la GPU lo espera: en una RTX 4090 con el modelo solo en parte
+  en la VRAM (1024×1024, 30 pasos), un decodificador en la CPU añadió alrededor de un 7% (SDXL, un fotograma cada 5 s) y un 9% (Anima, un fotograma cada
+  12 s) a la eliminación de ruido en comparación con las vistas previas lineales.
+- Con varias GPU, una decodificación en la CPU compite con el trabajo de CPU de los otros hilos de generación.
+- Una decodificación en la CPU necesita RAM temporal que la caché de modelos no contabiliza: unos 0.3 GB para TAESDXL a 512 píxeles y
+  unos 1.2 GB para una ventana de dos fotogramas de TAEW2.1. Si PyTorch informa de que la asignación falló, las vistas previas vuelven a ser
+  lineales durante el resto de esa generación; en un host Linux que sobrecompromete la memoria, el out-of-memory killer del sistema
+  puede terminar el proceso en su lugar.
+
+Las instalaciones solo con CPU decodifican en la CPU en cualquier caso y están sujetas al mismo límite de 512 píxeles.
+
+<Aside type="note">
+Si más de un TAE instalado sirve para una familia, InvokeAI usa el primero por orden alfabético de nombre.
+</Aside>

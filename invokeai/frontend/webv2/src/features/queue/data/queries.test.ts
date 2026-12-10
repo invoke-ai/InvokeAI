@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queueBackend } from './httpRealtimeQueueBackend';
 import {
   applyQueueItemStatusChange,
+  applyQueueItemStatusToReadModels,
   invalidateQueueQueries,
   QUEUE_RECENT_WINDOW,
   queueKeys,
@@ -457,6 +458,170 @@ describe('applyQueueItemStatusChange', () => {
         queueCounts: null,
       })
     ).toBe(before);
+  });
+
+  it.each([
+    { viewer: 'viewer', owner: 'viewer', pending: 5 },
+    { viewer: 'viewer', owner: 'viewer', pending: 0 },
+    { viewer: 'single-user', owner: 'system', pending: 5 },
+    { viewer: 'single-user', owner: 'system', pending: 0 },
+  ])('updates personal counts for $viewer with $pending pending on completion', ({ viewer, owner, pending }) => {
+    accountLifecycle.activate(viewer);
+
+    try {
+      const client = new QueryClient();
+      const scope = {};
+      const running = item(1, 'in_progress', { userId: owner });
+      const before = model(
+        { current: running, items: [running], scope },
+        {
+          inProgress: 1,
+          pending,
+          total: pending + 1,
+          userInProgress: 1,
+          userPending: pending,
+        }
+      );
+
+      client.setQueryData(queueKeys.readModel(scope), before);
+      client.setQueryData(queueKeys.status(scope), before.status);
+
+      applyQueueItemStatusToReadModels(client, {
+        item: { ...running, status: 'completed', statusSequence: 2 },
+        queueCounts: counts({
+          completed: 1,
+          inProgress: 0,
+          pending,
+          total: pending + 1,
+          userInProgress: 0,
+          userPending: pending,
+        }),
+      });
+
+      expect(client.getQueryData<QueueReadModel>(queueKeys.readModel(scope))?.status.queue).toMatchObject({
+        inProgress: 0,
+        pending,
+        userInProgress: 0,
+        userPending: pending,
+      });
+
+      expect(client.getQueryData(queueKeys.status(scope))).toMatchObject({
+        queue: {
+          inProgress: 0,
+          pending,
+          userInProgress: 0,
+          userPending: pending,
+        },
+      });
+    } finally {
+      accountLifecycle.invalidate();
+    }
+  });
+
+  it.each([
+    {
+      reason: 'another user',
+      viewer: 'viewer',
+      owner: 'someone-else',
+      sequence: 3,
+      personal: { userInProgress: 0, userPending: 2 },
+    },
+    {
+      reason: 'non-system owner in single-user mode',
+      viewer: 'single-user',
+      owner: 'someone-else',
+      sequence: 3,
+      personal: { userInProgress: 0, userPending: 2 },
+    },
+    {
+      reason: 'system owner in multi-user mode',
+      viewer: 'viewer',
+      owner: 'system',
+      sequence: 3,
+      personal: { userInProgress: 0, userPending: 2 },
+    },
+    {
+      reason: 'unknown viewer',
+      viewer: null,
+      owner: 'viewer',
+      sequence: 3,
+      personal: { userInProgress: 0, userPending: 2 },
+    },
+    {
+      reason: 'missing personal counts',
+      viewer: 'viewer',
+      owner: 'viewer',
+      sequence: 3,
+      personal: {},
+    },
+    {
+      reason: 'incomplete personal counts',
+      viewer: 'viewer',
+      owner: 'viewer',
+      sequence: 3,
+      personal: { userInProgress: 0 },
+    },
+    {
+      reason: 'older event',
+      viewer: 'viewer',
+      owner: 'viewer',
+      sequence: 1,
+      personal: { userInProgress: 0, userPending: 2 },
+    },
+    {
+      reason: 'duplicate event',
+      viewer: 'viewer',
+      owner: 'viewer',
+      sequence: 2,
+      personal: { userInProgress: 0, userPending: 2 },
+    },
+  ])('preserves personal counts for $reason', ({ viewer, owner, sequence, personal }) => {
+    accountLifecycle.invalidate();
+
+    if (viewer !== null) {
+      accountLifecycle.activate(viewer);
+    }
+
+    try {
+      const client = new QueryClient();
+      const scope = {};
+      const running = item(1, 'in_progress', { userId: owner, statusSequence: 2 });
+      const before = model(
+        { current: running, items: [running], scope },
+        {
+          inProgress: 2,
+          pending: 4,
+          total: 6,
+          userInProgress: 1,
+          userPending: 3,
+        }
+      );
+
+      client.setQueryData(queueKeys.readModel(scope), before);
+      client.setQueryData(queueKeys.status(scope), before.status);
+
+      applyQueueItemStatusToReadModels(client, {
+        item: {
+          ...running,
+          status: sequence > 2 ? 'completed' : running.status,
+          statusSequence: sequence,
+        },
+        queueCounts: counts({
+          inProgress: 1,
+          pending: 4,
+          completed: 1,
+          total: 6,
+          ...personal,
+        }),
+      });
+
+      const expected = { userInProgress: 1, userPending: 3 };
+
+      expect(client.getQueryData<QueueReadModel>(queueKeys.readModel(scope))?.status.queue).toMatchObject(expected);
+      expect(client.getQueryData(queueKeys.status(scope))).toMatchObject({ queue: expected });
+    } finally {
+      accountLifecycle.invalidate();
+    }
   });
 
   describe('the window standing in for the next item', () => {

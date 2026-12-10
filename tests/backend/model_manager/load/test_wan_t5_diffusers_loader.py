@@ -110,7 +110,8 @@ def test_cpu_load_widens_stored_weights_and_encodes(tmp_path: Path, nested: bool
     with loader.load_model(config, ENCODER) as model:
         assert {p.dtype for p in model.parameters()} == {torch.float32}
         assert model.encoder.embed_tokens.weight is model.shared.weight
-        make_room.assert_called_once_with(_retained_bytes(model))
+        retained = _retained_bytes(model)
+        make_room.assert_called_once_with(retained, host_bytes_needed=retained)
         expected = UMT5EncoderModel(stored.config).eval()
         expected.load_state_dict({key: value.float() for key, value in stored.state_dict().items()})
         with torch.no_grad():
@@ -203,7 +204,8 @@ def test_admission_sizes_transformers_selected_weights(tmp_path: Path, selection
     with loader.load_model(_config(Path(".")), ENCODER) as model:
         for key, tensor in stored.state_dict().items():
             torch.testing.assert_close(model.state_dict()[key], tensor.float(), rtol=0, atol=0)
-        make_room.assert_called_once_with(_retained_bytes(model))
+        retained = _retained_bytes(model)
+        make_room.assert_called_once_with(retained, host_bytes_needed=retained)
 
 
 @pytest.mark.parametrize("missing", ["config.json", "model.safetensors.index.json"])
@@ -262,7 +264,8 @@ def test_binary_estimate_uses_file_size_and_device_dtype(
         expected_dtype = torch.float32 if device == "cpu" else torch.bfloat16
         assert {p.dtype for p in model.parameters()} == {expected_dtype}
         torch.testing.assert_close(model.shared.weight, stored.shared.weight.to(expected_dtype), rtol=0, atol=0)
-        reserve.assert_called_once_with(weights.stat().st_size * (2 if device == "cpu" else 1))
+        expected_size = weights.stat().st_size * (2 if device == "cpu" else 1)
+        reserve.assert_called_once_with(expected_size, host_bytes_needed=expected_size)
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda:0"])
@@ -279,7 +282,8 @@ def test_safetensors_estimate_uses_target_dtype_not_storage_dtype(
     with loader.load_model(_config(Path(".")), ENCODER).model_in_ram() as model:
         dtype = torch.float32 if device == "cpu" else torch.bfloat16
         assert {p.dtype for p in model.parameters()} == {dtype}
-        reserve.assert_called_once_with(sum(t.numel() for t in state.values()) * dtype.itemsize)
+        expected_size = sum(t.numel() for t in state.values()) * dtype.itemsize
+        reserve.assert_called_once_with(expected_size, host_bytes_needed=expected_size)
 
 
 def test_accelerator_without_bfloat16_uses_float32(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -442,7 +446,8 @@ def test_binary_accelerator_float32_fallback_reserves_for_widened_weights(
     reserve = loader.ram_cache.make_room = MagicMock(wraps=loader.ram_cache.make_room)
     with loader.load_model(_config(Path(".")), ENCODER).model_in_ram() as model:
         assert {p.dtype for p in model.parameters()} == {torch.float32}
-        reserve.assert_called_once_with(weights.stat().st_size * 2)
+        expected_size = weights.stat().st_size * 2
+        reserve.assert_called_once_with(expected_size, host_bytes_needed=expected_size)
         assert reserve.call_args.args[0] >= _retained_bytes(model)
 
 
@@ -466,7 +471,7 @@ def test_embedded_adapter_routes_by_peft_availability(
         expected_dtype = torch.float32
     with loader.load_model(config, ENCODER) as model:
         assert model is stored
-        reserve.assert_called_once_with(expected_size)
+        reserve.assert_called_once_with(expected_size, host_bytes_needed=expected_size)
         from_pretrained.assert_called_once_with(str(tmp_path), dtype=expected_dtype, local_files_only=True)
 
 
@@ -491,26 +496,43 @@ def test_real_8bit_cpu_folder_keeps_main_loading_and_sizing(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize(
-    "kind", ["safe-index-binary", "binary-index-safe", "binary-first-mixed", "safe-first-uppercase"]
+    "kind",
+    [
+        "safe-index-zip",
+        "binary-index-safe",
+        "legacy-binary-first-mixed",
+        "safe-first-uppercase",
+        "legacy-binary-sharded",
+        "legacy-and-zip-sharded",
+    ],
 )
-def test_transformers_shard_dispatch_and_estimate(tmp_path: Path, kind: str) -> None:
+def test_transformers_shard_dispatch_and_estimate(tmp_path: Path, kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
     stored = _write_encoder(tmp_path)
     (tmp_path / "model.safetensors").unlink()
     state = {k: v.contiguous().clone() for k, v in stored.state_dict().items()}
     keys = list(state)
-    if kind == "safe-index-binary":
+    if kind == "safe-index-zip":
         index = "model.safetensors.index.json"
         shards = [("a.bin", keys)]
     elif kind == "binary-index-safe":
         index = "pytorch_model.bin.index.json"
         shards = [("a.safetensors", keys)]
-    elif kind == "binary-first-mixed":
+    elif kind == "legacy-binary-first-mixed":
         index = "model.safetensors.index.json"
         shards = [("a.bin", keys[::2]), ("b.safetensors", keys[1::2])]
-    else:
+    elif kind == "safe-first-uppercase":
         index = "pytorch_model.bin.index.json"
         shards = [("a.safetensors", keys[::2]), ("b.SAFETENSORS", keys[1::2])]
+    else:
+        index = "pytorch_model.bin.index.json"
+        shards = [("a.bin", keys[::2]), ("b.bin", keys[1::2])]
+    legacy_files = {
+        "legacy-binary-first-mixed": {"a.bin"},
+        "legacy-binary-sharded": {"a.bin", "b.bin"},
+        "legacy-and-zip-sharded": {"a.bin"},
+    }.get(kind, set())
     expected = 0
+    binary_staging = 0
     weight_map = {}
     for name, group in shards:
         path = tmp_path / name
@@ -519,16 +541,24 @@ def test_transformers_shard_dispatch_and_estimate(tmp_path: Path, kind: str) -> 
             save_file(values, path, metadata={"format": "pt"})
             expected += sum(t.numel() for t in values.values()) * torch.float32.itemsize
         else:
-            torch.save(values, path)
-            expected += path.stat().st_size * 2
+            legacy = name in legacy_files
+            torch.save(values, path, _use_new_zipfile_serialization=not legacy)
+            file_size = path.stat().st_size
+            expected += file_size * 2
+            if legacy:
+                binary_staging += file_size
         weight_map.update(dict.fromkeys(group, name))
     (tmp_path / index).write_text(json.dumps({"metadata": {}, "weight_map": weight_map}), encoding="utf-8")
     reference = UMT5EncoderModel.from_pretrained(str(tmp_path), dtype=torch.float32, local_files_only=True)
     loader = _loader(tmp_path)
     reserve = loader.ram_cache.make_room = MagicMock(wraps=loader.ram_cache.make_room)
+    monkeypatch.setattr(loader.ram_cache, "host_admission_applies", lambda: True)
+    monkeypatch.setattr(
+        "invokeai.backend.model_manager.load.model_cache.model_cache._host_memory_available", lambda: 2**30
+    )
     with loader.load_model(_config(tmp_path), ENCODER) as actual:
         torch.testing.assert_close(actual.shared.weight, reference.shared.weight)
-        reserve.assert_called_once_with(expected)
+        reserve.assert_called_once_with(expected, host_bytes_needed=expected + binary_staging)
 
 
 @pytest.mark.parametrize("embedded", [False, True], ids=["redirect", "embedded"])
@@ -556,4 +586,4 @@ def test_peft_folder_keeps_transformers_main_path(tmp_path: Path, embedded: bool
     with loader.load_model(config, ENCODER) as actual:
         assert any("lora_" in name for name, _ in actual.named_parameters())
         torch.testing.assert_close(actual.state_dict(), reference.state_dict(), rtol=0, atol=0)
-        reserve.assert_called_once_with(estimate)
+        reserve.assert_called_once_with(estimate, host_bytes_needed=estimate)

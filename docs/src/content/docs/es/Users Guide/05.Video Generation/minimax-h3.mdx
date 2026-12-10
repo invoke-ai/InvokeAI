@@ -1,0 +1,111 @@
+---
+title: MiniMax H3
+lastUpdated: 2026-09-29
+alsoListedIn:
+  - users-guide/models/local-models
+sidebar:
+   order: 2
+---
+
+MiniMax H3 crea videos de alta calidad con sonido a una velocidad fija
+de 24 fps y una duración de hasta ~15s. La variante FL2VA admite prompts
+solo de texto, así como prompts de texto más conditioning con una
+imagen de primer fotograma y/o de último fotograma. La variante Ref2VA admite
+prompts solo de texto, así como hasta 9 imágenes de referencia y 3 videos
+de referencia. Los videos de referencia se pueden usar para guiar el video,
+el audio, o tanto el video como el audio del contenido generado.
+
+### Los modelos H3
+
+MiniMax H3 se distribuye como dos transformers de tarea que comparten todos los demás componentes. **FL2VA** (*first/last-frame to video with audio*, de primer/último fotograma a video con audio) cubre texto a video, primer fotograma, último fotograma, ambos y extensión. **Ref2VA** (*reference to video with audio*, de referencia a video con audio) condiciona un nuevo clip con **contenido de referencia**: hasta 3 videos y 9 imágenes, en el orden que elijas (el orden cambia el resultado). Toda generación de cualquiera de los dos incluye una **banda sonora estéreo generada conjuntamente**, multiplexada en el MP4 como AAC.
+
+El panel usa de forma predeterminada la tarea detectada del transformer: selecciona un transformer Ref2VA de archivo único para obtener la lista ordenada **References**, o un transformer FL2VA para los modos de fotograma/extensión. Algunos checkpoints de la comunidad combinan ambas tareas en un solo archivo. Para ellos, abre el selector **Model**, selecciona **Ref2VA** o **FL2VA** en **Load H3 checkpoint as** y luego elige el checkpoint. **Detected** sigue la clasificación actual del catálogo, incluidas las reidentificaciones o ediciones de variante posteriores. Solo una elección explícita de **FL2VA** o **Ref2VA** se guarda como anulación de tarea; **Reset all to model defaults** la borra. Estas opciones del selector solo aparecen cuando hay instalado un checkpoint H3 seleccionable. Seleccionar una tarea limita las opciones de H3 a checkpoints; elige **Detected** para seleccionar un modelo principal H3 de Diffusers. La tarea elegida se aplica a la generación sin cambiar el registro guardado del modelo. También puedes usar **Switch mode** bajo el modelo seleccionado; antes, quita el contenido incompatible y la base de calidad híbrida opcional. El interruptor Turbo usa un adaptador específico de cada tarea, así que vuelve a elegir el Turbo adecuado después de cambiar de tarea. Una anulación cambia la ruta de conditioning; no puede hacer que un checkpoint admita una tarea para la que no se diseñó.
+
+Una referencia de video puede aportar su pista de imagen, su banda sonora o ambas; las referencias solo de banda sonora se pueden usar por sí solas. Las nuevas referencias de imagen usan "Match generation size", que es varias veces más rápido que la codificación de alto detalle a 2048 px ("Max detail") a costa de algo de fidelidad; cambia una referencia a "Max detail" cuando su detalle fino importe.
+
+Qué lo diferencia de Wan en la práctica:
+
+* **Destilado en guidance**: no hay CFG ni prompt
+    negativo. La adherencia al prompt está integrada; el panel oculta ambos
+    controles.
+
+* **24 fps fijos** y una cuadrícula de fotogramas fija: de 90 a 345 fotogramas
+    en pasos de 17 (de unos 3.8 a 14.4 segundos), 124 de forma predeterminada.
+
+* **Presets de resolución**: "768 highres" fija el lado corto en 768
+  (calidad nativa); "768 lowres" fija el lado *largo* en 768 para vistas previas
+  rápidas. **480p** y **544p** apuntan a un lado corto menor para borradores; en 16:9
+  producen 864×480 y 960×544. Todos los presets mantienen la cuadrícula de 32 píxeles y
+  el límite de área nativo, así que las relaciones de aspecto extremas pueden reducir el lado corto objetivo.
+  Los borradores se ejecutan por debajo de la resolución de entrenamiento y pueden perder detalle; la velocidad y
+  el uso de memoria dependen del modelo, el hardware y el conditioning.
+
+* **Relaciones de aspecto** de 1:4 a 4:1 compatibles, más amplias que la
+ lista de presets.
+
+* **Ruta rápida Turbo**: los LoRAs de destilación de pasos renderizan en ~6–8 pasos en lugar de ~50. El interruptor Turbo del panel
+ está **activado** de forma predeterminada cuando hay uno instalado (8 pasos).
+
+* **El codificador de texto de conditioning** es un modelo de visión y lenguaje **Qwen3-VL-32B**
+  truncado, por eso H3 sigue bien las descripciones detalladas de escenas.
+
+#### El híbrido: calidad de FL2VA con conditioning de Ref2VA
+
+Los dos transformers no son iguales. FL2VA produce un resultado más limpio; Ref2VA es el único que acepta referencias, pero un defecto de entrenamiento conocido empeora lo que genera: artefactos de video y audio que FL2VA no muestra. Una comparación tensor a tensor de los dos checkpoints muestra que solo se diferencian, casi exclusivamente, en sus **proyecciones de modulación AdaLN** por bloque: las pequeñas capas de conditioning temporal que indican a cada bloque en qué punto de la eliminación de ruido se encuentra. La atención, los MLP y las cabezas de salida son casi idénticos.
+
+El **híbrido** aprovecha eso: ejecuta el transformer FL2VA con las proyecciones AdaLN de Ref2VA sustituidas en la parte superior de la red. Las referencias se siguen encaminando (la tarea la deciden esas proyecciones), mientras que todo lo demás conserva la calidad de FL2VA.
+
+Para usarlo:
+
+1. Selecciona el transformer **Ref2VA** como **Model**, como para cualquier generación con referencias.
+2. En **Model Components**, elige el transformer FL2VA en **Hybrid quality base (FL2VA)**. La ranura solo muestra archivos del mismo tipo que el modelo (podados con podados, completos con completos), porque de lo contrario las proyecciones tienen formas distintas.
+3. Para empezar, deja **Ref2VA AdaLN from block** en su valor predeterminado de **25**. H3 tiene 50 bloques (0–49); los bloques desde el elegido hasta el 49 conservan las proyecciones de Ref2VA, y los anteriores usan las de FL2VA. Los valores más bajos siguen más de cerca las referencias a costa de una mayor pérdida de calidad propia de Ref2VA; los valores más altos son más limpios, pero se ciñen menos a las referencias.
+
+No se fusiona ni se escribe nada en disco: en el momento de la generación, el cargador carga la base FL2VA y los tensores AdaLN seleccionados se leen del archivo Ref2VA y se sustituyen mientras dura la ejecución. En los reempaquetados podados iniciales, eso cuesta unos 40 MB de RAM; los pares de tamaño completo cuestan mucho más (unos 520 MB por bloque seleccionado). El interruptor **Turbo** depende del modelo, así que elige el LoRA Turbo de Ref2VA (8 pasos con la versión LightX2V); el Turbo de FL2VA se puede añadir a mano en **Concepts** como experimento, ya que ninguna de las dos destilaciones vio la ruta mixta del híbrido. Tus propios LoRAs se aplican sobre el híbrido como de costumbre.
+
+El híbrido es un experimento adoptado de la comunidad (consulta los agradecimientos más abajo). Los primeros renders con los valores predeterminados no presentaban los artefactos que producía Ref2VA por sí solo, pero juzga a partir de tus propios resultados en lugar de considerarlo una mejora garantizada.
+
+#### Mejora de prompts para Ref2VA
+
+A diferencia de FL2VA, Ref2VA se entrenó con un [formato de prompt
+estructurado específico](https://app.artificialstudio.ai/articles/prompts-for-minimax-h3-examples-tutorial). Es
+especialmente importante seguir este formato cuando tienes varias
+imágenes y videos de referencia de personajes y quieres asignar referencias
+concretas a distintos personajes de tu video.
+
+Para ayudarte con esto, InvokeAI ofrece un mejorador de prompts
+opcional. Para usarlo, tendrás que instalar uno de los LLM de texto
+opcionales, como "Qwen2.5-1.5B-instruct." Después de instalar el modelo,
+escribe tu prompt sin mejorar y haz clic en el icono del "lápiz con
+destellos". Selecciona el LLM que instalaste y luego selecciona "MiniMax H3 Ref2VA
+Structured Prompt" en el menú System prompt. Esto rellenará una
+plantilla de prompt estructurado que luego podrás ajustar.
+
+Cuando uses imágenes y videos de referencia en una generación Ref2VA,
+puedes referirte a ellos en el prompt como &lt;Picture 1&gt;, &lt;Video
+1&gt;, etc. Estas etiquetas aparecen junto a la imagen o el video
+de referencia.
+
+#### Licencia
+
+MiniMax H3 se publica bajo la **MiniMax H3 Community License**. Se permite el uso comercial, con condiciones: los productos que ingresen más de 20 millones de dólares al año necesitan autorización por escrito de MiniMax, los productos comerciales deben mostrar "MiniMax H3" en su interfaz, el uso está restringido en algunos territorios (consulta la nota en [Instalar MiniMax H3](#installing-minimax-h3)) y los resultados no se pueden usar para mejorar otros modelos de IA. Las descargas no tienen acceso restringido.
+
+Esto es un resumen, no asesoramiento legal. Lee la licencia completa en la página de HuggingFace del modelo antes de usarlo con fines comerciales.
+
+#### Instalar MiniMax H3
+
+El paquete inicial **MiniMax H3** (~85 GB) instala el conjunto de trabajo:
+
+* **MiniMax H3 FL2VA Transformer (int8, pruned)** y **MiniMax H3 Ref2VA Transformer (int8, pruned)** (~21 GB cada uno): versiones de transformer de archivo único. **Uno de ellos es el modelo que seleccionas en el panel Video**, y el que elijas decide la tarea: FL2VA para los modos de fotograma/extensión, Ref2VA para el conditioning con referencias (con FL2VA, opcionalmente, en la ranura de base híbrida).
+* **MiniMax H3 Components** (~11 GB): la instalación en formato Diffusers del tokenizador, el procesador y los VAE de video y audio, que va en la ranura **Model components** del panel, más **MiniMax H3 Text Encoder (int8)** (~27 GB), la versión de archivo único para su ranura **Text encoder** (la instalación de Components no incluye pesos del codificador de texto). Las plantillas incluidas los conectan de la misma manera.
+* **MiniMax H3 Turbo LoRA**, **MiniMax H3 LightX2V Turbo LoRA** y **MiniMax H3 LightX2V Ref2V Turbo LoRA**: LoRAs de destilación de pasos independientes; el interruptor Turbo elige el que corresponde a la tarea seleccionada (la versión Ref2V se entrenó solo con el transformer Ref2VA). El anterior *MiniMax H3 Ref2V Turbo LoRA* de 4 pasos (v0.1) ya no es un modelo inicial: desplaza la cámara hacia la derecha siempre que se usa una referencia de video. Si todavía lo tienes instalado, el interruptor da preferencia a la versión LightX2V en cuanto esta también está instalada.
+
+El conditioning con referencias añade filas a cada paso de eliminación de ruido de forma aproximadamente lineal: unas pocas referencias suelen costar ~1–2 GiB de memoria de activaciones adicional, pero una sola referencia de imagen de 2048×2048 con detalle completo añade ~4096 filas (alrededor de 1 GiB), y tres referencias de video de duración completa pueden triplicar la secuencia empaquetada. En tarjetas más pequeñas, mantén las referencias de imagen en "Match generation size" y recorta las referencias de video.
+
+H3 es la opción de video local más pesada: con 16 GB de VRAM, `enable_partial_loading` activado y 32 GB de RAM del sistema, puede crear un video completo de 345 fotogramas (unos 14s) a una resolución de 768x768, pero para videos más grandes o más largos se recomienda encarecidamente una GPU con mucha VRAM (24 GB o más).
+
+:::caution[Restricciones de la licencia]
+MiniMax H3 se distribuye bajo la **MiniMax H3 Community License**, que restringe el uso por territorio (actualmente excluye EE. UU., la UE, el Reino Unido y Corea del Sur), y la restricción **se extiende a los resultados del modelo**. Revisa las condiciones en [huggingface.co/MiniMaxAI/MiniMax-H3](https://huggingface.co/MiniMaxAI/MiniMax-H3) antes de instalarlo. Los propios LoRAs Turbo tienen licencia Apache 2.0.
+:::
+
+---

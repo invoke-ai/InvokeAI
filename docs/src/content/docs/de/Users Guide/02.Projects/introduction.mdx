@@ -1,0 +1,177 @@
+---
+title: Mit Projekten arbeiten
+description: Bewahren Sie jede Arbeit in einem eigenen Projekt auf, mit Canvas, Workflows, Layout und Boards, und wechseln Sie zwischen Projekten, ohne den Faden zu verlieren.
+lastUpdated: 2026-11-20
+sidebar:
+  order: 0
+---
+import { Image } from 'astro:assets';
+import projectSwitcher from '../assets/project-switcher.webp';
+
+Ein **Projekt** ist ein in sich geschlossener Arbeitsbereich. Alles, was Sie bei der Arbeit an einer Idee einrichten, bleibt darin beisammen: der Canvas und seine Layer, die geöffneten Workflows, das Panel-Layout, Ihr Prompt-Verlauf und die Galerie-Boards, die die Bilder und Videos des Projekts sammeln. Öffnen Sie das Projekt später erneut, auf demselben oder einem anderen Computer, und es ist genau so, wie Sie es verlassen haben.
+
+Invoke speichert Projekte automatisch auf dem Server, Sie müssen also an keine Speichern-Schaltfläche denken. Sie können mehrere Projekte gleichzeitig geöffnet haben und mit einem Tastendruck zwischen ihnen wechseln.
+
+## Warum Projekte verwenden
+
+- **Dort weitermachen, wo Sie aufgehört haben.** Wenn Sie den Browser schließen, die Seite neu laden oder an einen anderen Computer wechseln, geht Ihre Anordnung nicht verloren. Die Startseite bietet Ihr zuletzt bearbeitetes Projekt mit einer einzigen Schaltfläche **Resume** an.
+- **Unabhängige Arbeiten getrennt halten.** Eine Charakterstudie, ein Produktshooting und ein Videoexperiment können jeweils ein eigenes Canvas, eigene Workflows, ein eigenes Layout und eigene Boards haben, statt um einen einzigen Arbeitsbereich zu konkurrieren.
+- **Ohne Wartezeit wechseln.** Generierungen laufen weiter, wenn Sie zu einem anderen Projekt wechseln. Ihre Ergebnisse landen trotzdem in dem Projekt, das sie gestartet hat.
+- **Ergebnisse leicht finden.** Die Bilder und Videos jedes Projekts sammeln sich in dessen eigenen Boards – einer **Inbox** für neue Ergebnisse sowie allen Boards, die Sie darin anlegen –, statt sich in einer langen Galerie anzuhäufen.
+- **Arbeit sichern und weitergeben.** Ein Projekt lässt sich als einzelne `.invk`-Datei exportieren, die seine Bilder und Videos enthält, und in jede Invoke-Installation importieren.
+
+## Was ein Projekt speichert
+
+| Wird mit jedem Projekt gespeichert | Wird von allen Ihren Projekten geteilt |
+| --- | --- |
+| Canvas-Layer und -Einstellungen | Installierte Modelle |
+| Geöffnete Workflows und welcher davon aktiv ist | Ihre Workflow-Bibliothek |
+| Panel-Layout und schwebende Widgets | Gespeicherte Layout-Vorlagen |
+| Prompt-Verlauf und das Invoke-Routing (Quelle und Ziel) | Einstellungen, Theme und Tastenkürzel |
+| Widget-Einstellungen, die Sie innerhalb des Projekts ändern, etwa Galerie-Filter oder der **NSFW checker** | Ihre Standardwerte für diese Einstellungen |
+| Der **Auto-switch**-Modus der Vorschau | Boards in der Library |
+| Die Boards des Projekts und die Bilder und Videos darauf | Generate-Rezepte |
+
+Widget-Einstellungen, darunter **Use CPU noise**, **NSFW checker** und **Invisible watermark** des Generate-Widgets (sie gelten für jede Generierung im Projekt, auch auf dem Canvas), verwenden den Wert des Projekts, wenn Sie ihn innerhalb des Projekts geändert haben, andernfalls Ihren Standardwert, andernfalls den von Invoke. Legen Sie Ihre Standardwerte im Launchpad unter **Preferences** fest. Eine Änderung in einem geöffneten Projekt gilt nur für dieses Projekt und kennzeichnet die Einstellung mit einem Punkt; klicken Sie auf den Punkt, um den Wert zu Ihrem Standard zu machen (**Use as my default**) oder ihn zu verwerfen und wieder Ihrem Standard zu folgen (**Follow my default**). Einstellungen, die für den gesamten Server gelten, sind in **Settings** als solche gekennzeichnet.
+
+Der Rückgängig-Verlauf wird nicht gespeichert. Er besteht nur, solange das Projekt in Ihrem Browser geöffnet ist; wenn Sie die Seite neu laden oder das Projekt schließen, beginnt ein neuer Verlauf.
+
+## Ein Projekt beginnen
+
+Die Seite **Home** ist das Erste, was Sie sehen, wenn Invoke nach der Anmeldung öffnet. Sie zeigt das zuletzt bearbeitete Projekt unter **Pick up where you left off**, eine Reihe **Recent projects** mit Ihren angehefteten Projekten zuerst sowie Kacheln, um etwas Neues zu beginnen. Wenn Ihre Projekte nicht geladen werden können, weisen Home und **Projects** mit einer Schaltfläche **Retry** darauf hin, statt eine leere Bibliothek anzuzeigen.
+
+Um Home zu überspringen, setzen Sie in Settings (**Behavior**) **On startup, open** auf **Most recent project**. Invoke öffnet dann die Projekte erneut, die Sie geöffnet hatten, oder das zuletzt bearbeitete Projekt, falls keines geöffnet war. Ein Link auf eine bestimmte Seite öffnet weiterhin diese Seite. Während Invoke sie öffnet, bietet der Ladebildschirm **Stay on the Launchpad** an. Wenn diese Arbeit beim letzten Start von Invoke nicht fertig geöffnet wurde, öffnet Invoke einmalig stattdessen das Launchpad und nennt den Grund, sodass ein Projekt, das sich nicht öffnen lässt, nie jeden Start blockiert.
+
+Um ein Projekt anzulegen, klicken Sie auf **New project**. Der Pfeil daneben (**Choose how to start**) bietet Ausgangspunkte, die das Projekt mit einem für die Aufgabe passenden Layout öffnen:
+
+| Start | Öffnet mit |
+| --- | --- |
+| **Generate from text** | Dem Compose-Layout, bereit zum Generieren |
+| **Edit on canvas** | Dem Edit-Layout, mit dem Canvas im Vordergrund |
+| **Upscale an image** | Dem Compose-Layout, eingerichtet für Upscaling |
+| **Generate a video** | Dem Video-Layout |
+| **Build a workflow** | Dem Workflow-Layout, für den Workflow-Editor |
+
+Der Ausgangspunkt bestimmt nur das anfängliche Layout. Alle Werkzeuge bleiben verfügbar, und Sie können [den Arbeitsbereich](/users-guide/workbench/introduction/) jederzeit neu anordnen.
+
+Neue Projekte heißen **Project Name #1**, **Project Name #2** und so weiter. Geben Sie Ihrem Projekt früh einen aussagekräftigen Namen (siehe [Umbenennen](#renaming-duplicating-and-deleting)), denn der Name steht auch über den Boards des Projekts in der Galerie.
+
+## Zwischen Projekten wechseln
+
+Der Name des aktiven Projekts erscheint in der oberen Leiste. Klicken Sie darauf oder drücken Sie <kbd>Ctrl</kbd>+<kbd>P</kbd> (<kbd>⌘</kbd>+<kbd>P</kbd> unter macOS), um den Projektwechsler zu öffnen. Er listet auf:
+
+- **Open projects**: jedes in dieser Sitzung geöffnete Projekt, mit einem Fortschrittsring bei jedem, das gerade generiert. Wählen Sie eines aus, um dorthin zu wechseln.
+- **Recent**: bis zu fünf weitere Projekte, die Sie kürzlich bearbeitet haben.
+- **New project** und **Open project**, das jedes gespeicherte Projekt auflistet, das noch nicht geöffnet ist.
+
+<Image src={projectSwitcher} alt="Der über die obere Leiste geöffnete Projektwechsler mit den Befehlen des aktiven Projekts, dem geöffneten Projekt, den letzten Projekten, New project und Open project." width={420} />
+
+Der Wechsler enthält außerdem Befehle für das aktive Projekt: **Rename…**, **Copy project ID**, **Export**, **Close** und **Delete project…**. **Copy project ID** kopiert die ID des Projekts in die Zwischenablage.
+
+Das Tastenkürzel funktioniert auch, während Sie in ein Prompt-Feld tippen. Sie können es in den Tastenkürzel-Einstellungen neu belegen, wo es **Open project switcher** heißt.
+
+### Ein Projekt schließen
+
+**Close** entfernt ein Projekt aus der Liste der geöffneten Projekte, ohne etwas zu löschen. Es bleibt in Ihrer Bibliothek und kann über die Projects-Seite oder den Wechsler wieder geöffnet werden. Wenn Sie das letzte geöffnete Projekt schließen, kehren Sie zu Home zurück. Ein Projekt, das noch generiert, kann erst geschlossen werden, wenn seine Läufe in der Warteschlange abgeschlossen sind.
+
+## Wo Ihre Bilder landen
+
+Boards gehören zu Projekten. Jedes Projekt hat eine **Inbox**, die mit ihm angelegt wird und in der neue Ergebnisse landen; Sie können einem Projekt weitere Boards hinzufügen, um seine Arbeit zu sortieren, und diese gehören allein zu diesem Projekt. Boards, die in jedem Projekt verfügbar sein sollen – Referenzfotos, Steuerbilder, Stiltests –, befinden sich in der **Library**, die die Galerie unterhalb der Boards des geöffneten Projekts anzeigt.
+
+Die Board-Liste der Galerie ist entsprechend gruppiert: zuerst die Boards des geöffneten Projekts unter dem Namen des Projekts, mit **Inbox** oben angeheftet; dann **Library**, mit **Uncategorized** oben angeheftet für Medien, die auf keinem Board liegen. Jede Gruppe hat ihre eigene Schaltfläche **+**, sodass sich der Ort eines neuen Boards danach richtet, welche Sie drücken.
+
+Neue Ergebnisse landen in der Inbox des Projekts, bis Sie im Galerie-Header unter **Saving to** ein anderes Board wählen; das Durchsehen anderer Boards verschiebt sie also nie. Aktivieren Sie dort **Follow the selected board**, um sie an das jeweils angezeigte Board zu senden. Siehe [Festlegen, wohin neue Medien gehen](/users-guide/gallery/introduction/#choosing-where-new-media-goes). Wenn ein Projekt erstmals angelegt, importiert oder dupliziert wird, ist seine Inbox ausgewählt. Das Projekt merkt sich Ihre Wahl des Ziels.
+
+Das Ziel steht fest, sobald Sie auf **Invoke** drücken. Wenn Sie während eines laufenden Jobs zu einem anderen Projekt oder Board wechseln, werden seine Ergebnisse nicht umgeleitet.
+
+Boards Ihrer anderen Projekte sind in der Galerie ausgeblendet, damit sie übersichtlich bleibt. Um sie anzuzeigen, aktivieren Sie **Other projects' boards** in den Board-Filtern der Galerie: Sie erscheinen dann unter **Other projects**, nach Projekt gruppiert. Die Einstellung wird für jedes Projekt separat gespeichert.
+
+Die Inbox eines Projekts wird über ihr Projekt verwaltet: Wenn Sie das Projekt umbenennen, wird sie mit umbenannt, und sie kann nicht eigenständig umbenannt, verschoben, archiviert oder gelöscht werden. Ihr Menü bietet stattdessen **Export project (.invk)** an. Die anderen Boards des Projekts sind gewöhnliche Boards: Benennen Sie sie um, archivieren oder löschen Sie sie, oder wählen Sie **Move to…** in ihrem Menü, um sie in die Library oder in ein anderes Projekt zu verschieben.
+
+Mehr zu Boards finden Sie unter [die Galerie](/users-guide/gallery/introduction/).
+
+## Speichern und Synchronisieren
+
+Änderungen werden automatisch auf dem Server gespeichert, etwa eine halbe Sekunde, nachdem Sie aufhören, Änderungen vorzunehmen. Wenn die Verbindung abbricht, behält Ihr Browser die ungespeicherten Änderungen, und Invoke versucht es erneut, bis das Speichern gelingt. Der Status **Autosave** in der Statusleiste zeigt den aktuellen Zustand an, zum Beispiel **Saved** oder **Saving…**; fahren Sie mit der Maus darüber, um zu sehen, wann das Projekt zuletzt gespeichert wurde und welche geöffneten Projekte Aufmerksamkeit benötigen. Auch die Workflow-Werkzeugleiste zeigt ihn an, zum Beispiel **Project saved to the server** oder **Saving project…**.
+
+Da Projekte auf dem Server liegen, kann dasselbe Projekt in zwei Browser-Tabs oder auf zwei Computern geöffnet sein. Wenn beide es ändern, bevor eines davon gespeichert hat, zeigt Invoke ein Banner **Project changed elsewhere** an und lässt Sie entscheiden:
+
+- **Save as new project** behält Ihre Version als separate Kopie, sodass nichts verloren geht.
+- **Use server version** verwirft die Bearbeitungen dieses Tabs zugunsten der gespeicherten Version.
+- **Export local draft** lädt Ihre Version als Datei herunter, bevor Sie sich entscheiden.
+
+Ein ähnliches Banner erscheint, wenn ein Projekt, das Sie geöffnet haben, in einem anderen Tab oder auf einem anderen Computer gelöscht wird. Ihre Arbeit bleibt verfügbar, bis Sie entscheiden, was damit geschehen soll.
+
+Das Banner erscheint über dem Projekt, das es betrifft. Solange ein geöffnetes Projekt auf Ihre Entscheidung wartet, zeigt die Statusleiste **Autosave: Needs attention** an: Fahren Sie mit der Maus darüber, um zu sehen, welche Projekte betroffen sind und warum. Der Projektwechsler kennzeichnet diese Projekte mit **Needs attention**; wechseln Sie zu jedem davon, um sein Banner zu sehen. Ihre anderen Projekte werden in der Zwischenzeit weiter gespeichert.
+
+:::tip
+Um Konflikte zu vermeiden, bearbeiten Sie ein Projekt immer nur in einem Tab. Verwenden Sie den Wechsler, um innerhalb dieses Tabs zwischen Projekten zu wechseln.
+:::
+
+## Ihre Projekte verwalten
+
+Die Seite **Projects** listet alles auf, was Sie gespeichert haben. Sie erreichen sie über die Startseite (**View all projects**), über den Bereich **Projects** neben **Home** oder über den Eintrag **Projects** im App-Menü oben links.
+
+- **Search projects…** filtert nach Namen.
+- **Sort by** sortiert die Liste nach **Last edited** (Standard), **Date created** oder **Name**.
+- **Grid view** und **List view** wechseln zwischen Titelkarten und einer kompakten Liste.
+- Projekte sind unter **Pinned**, **Open now**, **Today**, **Earlier this week**, **Earlier this month** und **Older** gruppiert. Beim Suchen oder Sortieren nach Namen wird stattdessen eine einzige Liste angezeigt.
+
+Das Titelbild jedes Projekts wird automatisch aus seinem neuesten Ergebnis gewählt oder aus seinem obersten Canvas-Layer, wenn es noch keine Ergebnisse hat.
+
+Klicken Sie mit der rechten Maustaste auf ein Projekt oder verwenden Sie seine Schaltfläche **Actions**, um **Open**, **Pin**, **Rename…**, **Duplicate**, **Export**, **Delete intermediates…** und **Delete…** aufzurufen. Angeheftete Projekte bleiben oben in der Liste. Ihre Sortierung, Ansicht und angehefteten Projekte werden gespeichert.
+
+### Umbenennen, Duplizieren und Löschen
+
+**Rename…** ändert den Projektnamen; die Inbox und die Überschrift seiner Boards in der Galerie ändern sich mit.
+
+**Duplicate** erstellt eine vollständige Kopie namens „*name* copy“, einschließlich Kopien aller Bilder und Videos auf jedem Board des Projekts. Verwenden Sie sie, um eine andere Richtung auszuprobieren, ohne das Original zu verändern.
+
+**Delete…** entfernt das Projekt dauerhaft. Es gibt keinen Papierkorb, aus dem Sie es wiederherstellen könnten.
+
+- Canvas, Workflows, Layout und Einstellungen des Projekts werden gelöscht.
+- Seine Inbox wird ebenfalls gelöscht, aber **die Bilder und Videos darauf bleiben erhalten**: Sie werden in der Galerie nach **Uncategorized** verschoben.
+- Wenn das Projekt weitere Boards hat, fragt der Dialog, was mit ihnen geschehen soll: **keep them in the Library**, mit allem, was darauf liegt, oder **also delete them**, wodurch nur die Board-Ordner entfernt werden: Ihre Bilder und Videos werden nach Uncategorized verschoben. Das Löschen eines Projekts löscht nie ein Bild.
+- Ein Projekt, das noch generiert, kann erst gelöscht werden, wenn seine Läufe abgeschlossen sind. Der entsprechende Hinweis bietet die Warteschlange (oder im Launchpad das Projekt) an, damit Sie auf die Läufe warten oder sie abbrechen können.
+
+Wenn Sie nur den Wechsler aufräumen möchten, verwenden Sie für das Projekt **Close**, statt es zu löschen.
+
+Die Generierung hinterlässt außerdem temporäre Dateien in jedem Projekt. **Delete intermediates…** gibt diesen Speicherplatz sicher frei; siehe [Intermediates](/users-guide/image-generation/intermediates/).
+
+## Exportieren und Importieren
+
+**Export** verpackt ein Projekt in eine einzelne `.invk`-Datei, die nach ihm benannt ist. Die Datei enthält das Projekt selbst, alle Bilder und Videos auf jedem seiner Boards sowie alle weiteren Medien, die das Projekt verwendet, etwa Referenzbilder, sodass es sich auf einer anderen Installation vollständig öffnet, samt Boards. Temporäre Intermediates werden ausgelassen. Wenn ein Board nicht in das importierte Projekt übernommen werden kann, weist Invoke darauf hin und belässt dieses Board mit allem, was darauf liegt, in der Library, von wo Sie es über sein Menü hineinverschieben können.
+
+Vor dem Export fragt Invoke, ob Schriftartdateien, die von Textebenen verwendet werden, einbezogen werden sollen (**Include font files**). Standardmäßig ist dies deaktiviert. Lassen Sie es deaktiviert, sofern Sie nicht berechtigt sind, die Schriftarten weiterzugeben; Empfänger können fehlende Schriftarten selbst installieren oder ersetzen.
+
+Wenn einige Medien nicht mehr verfügbar sind, wird der Export trotzdem abgeschlossen und meldet, wie viele Elemente nicht aufgenommen werden konnten. Ein Projekt mit Änderungen, die den Server noch nicht erreicht haben, kann erst exportiert werden, wenn die Verbindung wiederhergestellt ist.
+
+Um ein Projekt hereinzuholen, klicken Sie auf der Home- oder Projects-Seite auf **Import…** oder verwenden Sie **Open project** im Wechsler, und wählen Sie eine `.invk`-Datei. Ein Import erstellt immer ein neues Projekt; wenn Sie dieselbe Datei zweimal importieren, erhalten Sie zwei unabhängige Kopien, und ein bestehendes Projekt wird nie überschrieben. Das importierte Projekt öffnet sich sofort. Dateien aus älteren Invoke-Versionen, die Canvas-Projekte anders gespeichert haben, können nicht importiert werden.
+
+Der Export ist auch der einfachste Weg, ein Projekt, das Ihnen wichtig ist, zu sichern oder an jemand anderen weiterzugeben. Eine andere Möglichkeit, ein Projekt zu teilen, gibt es nicht, da Projekte zu einem einzelnen Konto gehören.
+
+## Workflows in einem Projekt
+
+Ein Projekt kann mehrere Workflows enthalten. Jeder wird als Teil des Projekts gespeichert und ändert sich automatisch mit ihm; Ihre [Workflow-Bibliothek](/users-guide/workflows/editor-reference/#your-workflows) ändert sich nur, wenn Sie bewusst einen Workflow darin speichern.
+
+Im Dialog Workflow Library listet **In this project** die eigenen Workflows des Projekts auf, während **Templates** und **My library** die mitgelieferten Vorlagen und Ihre gespeicherte Bibliothek auflisten. Wenn Sie einen Workflow aus der Bibliothek öffnen, wird dem aktuellen Projekt eine Kopie hinzugefügt. **Fork into new project** kopiert einen Workflow in ein ganz neues, eigenes Projekt.
+
+## Projekte optimal nutzen
+
+- **Ein Projekt pro Arbeit.** Legen Sie für jeden Kundenauftrag, jede Serie oder jedes Experiment ein Projekt an, statt alles in einem zu erledigen. Jedes behält sein eigenes Layout und seine eigenen Boards, sodass ein Aufgabenwechsel einen Projektwechsel bedeutet.
+- **Benennen Sie Projekte beim Anlegen.** Namen machen die Projects-Seite durchsuchbar und stehen über den Boards in Ihrer Galerie.
+- **Heften Sie an, woran Sie aktiv arbeiten.** Angeheftete Projekte bleiben oben auf der Projects-Seite, egal wie viele andere Sie anlegen.
+- **Duplizieren Sie vor einer großen Änderung.** Ein Duplikat ist eine günstige Absicherung, wenn Sie eine andere Richtung erkunden möchten.
+- **Arbeit in die Warteschlange stellen, dann wechseln.** Starten Sie ein langes Rendering oder einen Batch, wechseln Sie mit <kbd>Ctrl</kbd>+<kbd>P</kbd> zu einem anderen Projekt und arbeiten Sie weiter. Der Fortschrittsring im Wechsler zeigt an, wann es fertig ist, und die Ergebnisse warten in der Inbox des ursprünglichen Projekts. Um im Queue-Widget nur die Jobs des aktiven Projekts zu sehen, setzen Sie in Settings **Show jobs from** auf **Active project**.
+- **Schließen Sie Projekte, die Sie nicht verwenden.** Das hält den Wechsler kurz und kostet nichts: Das Projekt bleibt in Ihrer Bibliothek.
+- **Exportieren Sie Meilensteine.** Der Export einer `.invk`-Datei liefert Ihnen einen in sich geschlossenen Schnappschuss zum Archivieren oder Teilen.
+- **Räumen Sie gelegentlich auf.** Lang laufende Projekte sammeln temporäre Dateien an; führen Sie **Delete intermediates…** über das Menü des Projekts aus, um Speicherplatz freizugeben.
+
+## Wissenswertes
+
+- **Projekte gehören zu einem Konto.** Wenn [mehrere Benutzer](/configuration/multi-user-mode/user-guide/) aktiviert sind, sieht jede Person nur ihre eigenen Projekte, und es gibt kein Teilen von Projekten. Exportieren und importieren Sie eine `.invk`-Datei, um ein Projekt an jemand anderen weiterzugeben.
+- **Der Rückgängig-Verlauf wird nicht gespeichert**, auch nicht mit dem Projekt; er wird gelöscht, wenn Sie neu laden oder das Projekt schließen.
+- **Invoke benötigt den Server, um Projekte zu öffnen.** Wenn der Server nicht erreichbar ist, bietet ein Bildschirm **Projects are temporarily unavailable** an, es erneut zu versuchen und alle ungespeicherten Arbeiten zu exportieren, die Ihr Browser noch vorhält.
+- **Neuere Projekte benötigen ein neueres Invoke.** Ein Projekt, das von einer neueren Invoke-Version gespeichert wurde, zeigt **Requires a newer Invoke** an und kann erst nach einem Upgrade geöffnet werden. Manche Funktionen heben diese Anforderung dauerhaft an: Sobald ein Projekt eine Noise-, Texture-, Clarity- oder Dehaze-Anpassung auf dem Canvas hatte, verweigern Invoke-Versionen ohne diese Anpassungen das Öffnen, selbst nachdem Sie die Anpassung entfernt haben.
+- **Größenbeschränkungen.** Eine Projektdatei kann bis zu 2 GB groß sein und bis zu 20.000 Dateien enthalten. Der Export meldet ein Projekt, das zu groß zum Verpacken ist.
+- **Clear saved data…**, in einem eigenen Warnbereich unter **Data & workspace** in Settings, löscht *alle* Ihre Projekte und Einstellungen auf einmal und kann nicht rückgängig gemacht werden. Die Bestätigung nennt die Anzahl der betroffenen Projekte, verlinkt auf **Projects**, damit Sie die gewünschten zuerst exportieren können, und fordert Sie auf, **DELETE** einzugeben. Bilder und Videos bleiben erhalten: Projekt-Boards werden in die Library verschoben und Inbox-Elemente nach Uncategorized.
