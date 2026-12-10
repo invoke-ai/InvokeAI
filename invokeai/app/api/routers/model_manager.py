@@ -196,32 +196,11 @@ def add_cover_image_to_model_config(config: AnyModelConfig, dependencies: Type[A
     return config.model_copy(update={"cover_image": cover_image})
 
 
-def apply_external_starter_model_overrides(config: AnyModelConfig) -> AnyModelConfig:
-    """Overlay starter-model metadata onto installed external model configs."""
-    if not isinstance(config, ExternalApiModelConfig):
-        return config
-
-    starter_match = next((starter for starter in STARTER_MODELS if starter.source == config.source), None)
-    if starter_match is None:
-        return config
-
-    model_updates: dict[str, object] = {}
-    if starter_match.capabilities is not None:
-        model_updates["capabilities"] = starter_match.capabilities
-    if starter_match.default_settings is not None:
-        model_updates["default_settings"] = starter_match.default_settings
-    if starter_match.panel_schema is not None:
-        model_updates["panel_schema"] = starter_match.panel_schema
-
-    if not model_updates:
-        return config
-
-    return config.model_copy(update=model_updates)
-
-
 def prepare_model_config_for_response(config: AnyModelConfig, dependencies: Type[ApiDependencies]) -> AnyModelConfig:
     """Apply API-only model config overlays before returning a response."""
-    config = apply_external_starter_model_overrides(config)
+    if isinstance(config, ExternalApiModelConfig):
+        # Installed external models follow the catalog, so a record stored by an older Invoke gets current data.
+        config = dependencies.invoker.services.external_generation.catalog.apply_to_config(config)
     return add_cover_image_to_model_config(config, dependencies)
 
 
@@ -1535,7 +1514,8 @@ def get_is_installed(
 @model_manager_router.get("/starter_models", operation_id="get_starter_models", response_model=StarterModelResponse)
 def get_starter_models(current_admin: AdminUserOrDefault) -> StarterModelResponse:
     installed_models = ApiDependencies.invoker.services.model_manager.store.search_by_attr()
-    starter_models = deepcopy(STARTER_MODELS)
+    catalog = ApiDependencies.invoker.services.external_generation.catalog
+    starter_models = deepcopy([*STARTER_MODELS, *catalog.starter_models()])
     starter_bundles = deepcopy(STARTER_BUNDLES)
     for model in starter_models:
         model.is_installed = get_is_installed(model, installed_models)

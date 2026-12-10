@@ -8,6 +8,7 @@ import type {
   MainModelConfig,
   VaeModelConfig,
 } from '@features/generation/contracts';
+import type { ExternalModelOptionValue } from '@features/models';
 import type { TFunction } from 'i18next';
 
 import {
@@ -25,7 +26,9 @@ import {
   getSourceSuppliableSlots,
   getDimensionGrid,
   getEffectivePrompts,
-  getExternalProviderOptionKeys,
+  getExternalModelOptions,
+  isValidExternalOptionValue,
+  LEGACY_METADATA_OPTION_KEYS,
   getExternalResolutionPresets,
   getGenerateModelSelectionResult,
   getGenerationUiPolicy,
@@ -38,13 +41,7 @@ import {
   isMainModelConfig,
   isModelIdentifierConfig,
   isVaeCompatibleWithGenerateModel,
-  isGeminiThinkingLevel,
-  isOpenAIImageBackground,
-  isOpenAIImageQuality,
-  isOpenAIInputFidelity,
   isPidMode,
-  GEMINI_TEMPERATURE_MAX,
-  GEMINI_TEMPERATURE_MIN,
   isRefinerModel,
   isFluxDypePreset,
   isQwenImageEncoderQuantization,
@@ -854,74 +851,30 @@ const getMetadataExternalProvider = (
 
   // Provider outputs omit fields left at default; the provider stamp separates those from unrelated metadata.
   const usesProviderDefaults = getString(metadata, 'external_provider') === model?.provider_id;
-  const isDefault = (key: string): boolean =>
-    isRecord(metadata) && (metadata[key] === null || (usesProviderDefaults && !(key in metadata)));
+  const recorded = isRecord(metadata) && isRecord(metadata.external_options) ? metadata.external_options : {};
+  const legacyKeys = Object.entries(LEGACY_METADATA_OPTION_KEYS);
+  const externalOptions: Record<string, ExternalModelOptionValue | null> = {};
 
-  for (const key of getExternalProviderOptionKeys(model)) {
-    switch (key) {
-      case 'openaiQuality': {
-        const value = getString(metadata, 'openai_quality');
+  for (const option of getExternalModelOptions(model)) {
+    // Images from the provider nodes record their options under legacy keys, which only that provider's models take.
+    const legacyKey = legacyKeys.find(
+      ([key, optionKey]) => optionKey === option.key && key.split('_')[0] === model?.provider_id
+    )?.[0];
+    const value = Object.hasOwn(recorded, option.key)
+      ? recorded[option.key]
+      : legacyKey !== undefined && isRecord(metadata)
+        ? metadata[legacyKey]
+        : undefined;
 
-        if (isOpenAIImageQuality(value)) {
-          patch.openaiQuality = value;
-        }
-        break;
-      }
-      case 'openaiBackground': {
-        const value = getString(metadata, 'openai_background');
-
-        if (isOpenAIImageBackground(value)) {
-          patch.openaiBackground = value;
-        }
-        break;
-      }
-      case 'openaiInputFidelity': {
-        const value = getString(metadata, 'openai_input_fidelity');
-
-        if (isOpenAIInputFidelity(value)) {
-          patch.openaiInputFidelity = value;
-        } else if (isDefault('openai_input_fidelity')) {
-          patch.openaiInputFidelity = null;
-        }
-        break;
-      }
-      case 'geminiTemperature': {
-        const value = getNumber(metadata, 'gemini_temperature');
-
-        if (value !== null && value >= GEMINI_TEMPERATURE_MIN && value <= GEMINI_TEMPERATURE_MAX) {
-          patch.geminiTemperature = value;
-        } else if (isDefault('gemini_temperature')) {
-          patch.geminiTemperature = null;
-        }
-        break;
-      }
-      case 'geminiThinkingLevel': {
-        const value = getString(metadata, 'gemini_thinking_level');
-
-        if (isGeminiThinkingLevel(value)) {
-          patch.geminiThinkingLevel = value;
-        } else if (isDefault('gemini_thinking_level')) {
-          patch.geminiThinkingLevel = null;
-        }
-        break;
-      }
-      case 'seedreamWatermark': {
-        const value = getBoolean(metadata, 'seedream_watermark');
-
-        if (value !== null) {
-          patch.seedreamWatermark = value;
-        }
-        break;
-      }
-      case 'seedreamOptimizePrompt': {
-        const value = getBoolean(metadata, 'seedream_optimize_prompt');
-
-        if (value !== null) {
-          patch.seedreamOptimizePrompt = value;
-        }
-        break;
-      }
+    if (value !== undefined && value !== null && isValidExternalOptionValue(option, value)) {
+      externalOptions[option.key] = value as ExternalModelOptionValue;
+    } else if (option.nullable === true && (value === null || (value === undefined && usesProviderDefaults))) {
+      externalOptions[option.key] = null;
     }
+  }
+
+  if (Object.keys(externalOptions).length > 0) {
+    patch.externalOptions = externalOptions;
   }
 
   return patch;

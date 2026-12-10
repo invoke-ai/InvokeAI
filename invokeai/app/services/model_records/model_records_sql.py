@@ -50,6 +50,7 @@ from invokeai.app.services.shared.database.queries.models import MAX_KEY_LENGTH,
 from invokeai.app.services.shared.pagination import SQLiteDirection
 from invokeai.backend.model_manager.configs.base import Checkpoint_Config_Base, Config_Base
 from invokeai.backend.model_manager.configs.default_settings import MainModelDefaultSettings
+from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig
 from invokeai.backend.model_manager.configs.factory import (
     SINGLE_FILE_MODEL_SUFFIXES,
     AnyModelConfig,
@@ -123,8 +124,13 @@ def _changed_value(changes: ModelRecordChanges, field_name: str, record: AnyMode
 
 def _stored_json(config: AnyModelConfig) -> str:
     """The JSON a record is stored as. Empty roles are left out: a config with `extra="forbid"` would make an older
-    build, which has no `roles` field, drop the record."""
-    return config.model_dump_json(exclude=None if config.roles else {"roles"})
+    build, which has no `roles` field, drop the record. An external model's `options` are an API overlay from the
+    catalog and are never stored, nor is `capabilities.max_total_images`: both come from the catalog at runtime."""
+    exclude: dict[str, object] = {} if config.roles else {"roles": True}
+    if isinstance(config, ExternalApiModelConfig):
+        exclude["options"] = True
+        exclude["capabilities"] = {"max_total_images": True}
+    return config.model_dump_json(exclude=exclude or None)
 
 
 def _parse(config: str) -> AnyModelConfig:

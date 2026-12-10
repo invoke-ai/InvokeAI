@@ -2,7 +2,7 @@ import type { ComponentSlotDefinition } from '@features/generation/core/componen
 import type { BackendGraphContract, GraphContract } from '@features/generation/core/contracts';
 import type { DynamicPromptsSeedBehaviour } from '@features/generation/core/dynamicPrompts';
 import type { PromptTemplateSnapshot } from '@features/generation/core/promptTemplates';
-import type { ModelRole } from '@features/models';
+import type { ExternalModelOption, ModelRole } from '@features/models';
 import type { SeedMode } from '@platform/core/seed';
 
 export type ModelIdentifierConfig = {
@@ -59,6 +59,8 @@ export interface ExternalModelCapabilities {
   supports_negative_prompt?: boolean;
   supports_reference_images?: boolean;
   max_reference_images?: number | null;
+  /** Init, reference and output images of one request together. */
+  max_total_images?: number | null;
   max_images_per_request?: number | null;
   max_image_size?: ExternalImageSize | null;
   allowed_aspect_ratios?: string[] | null;
@@ -73,6 +75,8 @@ export type ExternalImageGeneratorModelConfig = ModelIdentifierConfig & {
   format: 'external_api';
   provider_id?: string;
   capabilities?: ExternalModelCapabilities | null;
+  /** Catalog-declared request options; null or absent when the model declares none. */
+  options?: ExternalModelOption[] | null;
   default_settings?: {
     width?: number | null;
     height?: number | null;
@@ -313,15 +317,8 @@ export interface GenerateSettings extends ComponentSlotSettings {
   pidSteps: number;
   /** A provider's named size (e.g. `1K`); sent only when the selected model lists it in a resolution preset. */
   externalImageSize: string | null;
-  openaiQuality: OpenAIImageQuality;
-  openaiBackground: OpenAIImageBackground;
-  /** Null lets OpenAI pick; only meaningful with image inputs. */
-  openaiInputFidelity: OpenAIInputFidelity | null;
-  /** Null uses the provider default. */
-  geminiTemperature: number | null;
-  geminiThinkingLevel: GeminiThinkingLevel | null;
-  seedreamWatermark: boolean;
-  seedreamOptimizePrompt: boolean;
+  /** Values of the selected external model's catalog options by key; a missing key means the declared default. */
+  externalOptions: ExternalOptionValues;
   /** SDXL only: a refiner-family main model that finishes the schedule from `refinerStart`; null runs none. */
   refinerModel: MainModelConfig | null;
   refinerSteps: number;
@@ -344,10 +341,8 @@ export type DynamicPromptsSettings = Pick<
   | 'dynamicPromptsSeedBehaviour'
 >;
 
-export type OpenAIImageQuality = 'auto' | 'high' | 'medium' | 'low';
-export type OpenAIImageBackground = 'auto' | 'transparent' | 'opaque';
-export type OpenAIInputFidelity = 'low' | 'high';
-export type GeminiThinkingLevel = 'minimal' | 'high';
+/** Null selects the provider's own default for a nullable option. */
+export type ExternalOptionValues = Record<string, string | number | boolean | null>;
 
 /**
  * - `off`: ordinary VAE decode.

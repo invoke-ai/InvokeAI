@@ -7,10 +7,11 @@ import type {
   WorkflowInvocationNode,
 } from './types';
 
-import { getResolvedWorkflowEdges } from './connectors';
+import { EXTERNAL_IMAGE_GENERATION_NODE_TYPE } from './externalImageOptions';
 import { getEffectiveWorkflowFieldDescription, isDirectInputField, isWorkflowFieldValueValid } from './fields';
+import { removeFormElement } from './formElements';
 import { isInvocationNode } from './types';
-import { validateConnectionTypes } from './validation';
+import { getDynamicInputEdgeIdsToRemove } from './validation';
 
 /** Prefix used by the backend to distinguish child-workflow inputs from node inputs. */
 export const CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX = 'saved_workflow_input::';
@@ -97,6 +98,11 @@ export const getSavedWorkflowDynamicFields = (
     const field = node.data.inputs[fieldName];
     const fieldTemplate = templates[node.data.type]?.inputs[fieldName];
 
+    // The child's folded options belong to its own model; a parent's model would meet options it does not declare.
+    if (node.data.type === EXTERNAL_IMAGE_GENERATION_NODE_TYPE && fieldName === 'model') {
+      continue;
+    }
+
     if (!field || !fieldTemplate || !isDirectInputField(fieldTemplate)) {
       continue;
     }
@@ -146,66 +152,19 @@ export const getSavedWorkflowDynamicEdgeIdsToRemove = (
   nodeId: string,
   fields: SavedWorkflowDynamicField[],
   templates: InvocationTemplates
-): string[] => {
-  const nextFieldTemplates = new Map(fields.map((field) => [field.fieldName, field.fieldTemplate]));
-  const resolvedEdges = new Map(
-    getResolvedWorkflowEdges(document.nodes, document.edges, templates).map((edge) => [edge.id, edge])
+): string[] =>
+  getDynamicInputEdgeIdsToRemove(
+    document,
+    nodeId,
+    (handle) => handle.startsWith(CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX),
+    new Map(fields.map((field) => [field.fieldName, field.fieldTemplate])),
+    templates
   );
-
-  return document.edges.flatMap((edge) => {
-    if (
-      edge.type !== 'default' ||
-      edge.target !== nodeId ||
-      !edge.targetHandle.startsWith(CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX)
-    ) {
-      return [];
-    }
-
-    const targetTemplate = nextFieldTemplates.get(edge.targetHandle);
-
-    if (!targetTemplate || targetTemplate.input === 'direct') {
-      return [edge.id];
-    }
-
-    const resolved = resolvedEdges.get(edge.id);
-
-    if (!resolved) {
-      return [];
-    }
-
-    const sourceNode = document.nodes.find((node) => node.id === resolved.source);
-    const sourceTemplate = sourceNode && isInvocationNode(sourceNode) ? templates[sourceNode.data.type] : undefined;
-    const sourceField = sourceTemplate?.outputs[resolved.sourceHandle];
-
-    return sourceField && validateConnectionTypes(sourceField.type, targetTemplate.type) ? [] : [edge.id];
-  });
-};
 
 const sameFieldType = (left: FieldInputTemplate, right: FieldInputTemplate): boolean =>
   left.type.name === right.type.name &&
   left.type.cardinality === right.type.cardinality &&
   left.type.batch === right.type.batch;
-
-const removeFormElement = (form: WorkflowForm, elementId: string): WorkflowForm => {
-  const removed = form.elements[elementId];
-
-  if (!removed || elementId === form.rootElementId) {
-    return form;
-  }
-
-  const elements = Object.fromEntries(Object.entries(form.elements).filter(([id]) => id !== elementId));
-
-  for (const [id, element] of Object.entries(elements)) {
-    if (element.type === 'container') {
-      elements[id] = {
-        ...element,
-        data: { ...element.data, children: element.data.children.filter((childId) => childId !== elementId) },
-      };
-    }
-  }
-
-  return { ...form, elements };
-};
 
 /**
  * A refresh of the same workflow keeps compatible values and label/description overrides. After a switch every field

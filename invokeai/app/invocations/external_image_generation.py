@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
-from invokeai.app.invocations.baseinvocation import BaseInvocation, BaseInvocationOutput, invocation
+from invokeai.app.invocations.baseinvocation import BaseInvocation, BaseInvocationOutput, Classification, invocation
 from invokeai.app.invocations.fields import (
     FieldDescriptions,
     ImageField,
@@ -24,10 +24,16 @@ if TYPE_CHECKING:
     from invokeai.app.services.invocation_services import InvocationServices
 
 
+EXTERNAL_OPTION_FIELD_PREFIX = "external_option::"
+
+
 class BaseExternalImageGenerationInvocation(BaseInvocation, WithMetadata, WithBoard):
     """Generate images using an external provider."""
 
     provider_id: ClassVar[str | None] = None
+    # The provider-specific nodes send options a model may not declare (they predate declared options); the service
+    # ignores those instead of rejecting the request.
+    ignore_unknown_options: ClassVar[bool] = False
 
     model: ModelIdentifierField = InputField(
         description=FieldDescriptions.main_model,
@@ -50,7 +56,7 @@ class BaseExternalImageGenerationInvocation(BaseInvocation, WithMetadata, WithBo
     reference_images: list[ImageField] = InputField(default=[], description="Reference images")
 
     def _build_provider_options(self) -> dict[str, Any] | None:
-        """Override in provider-specific subclasses to pass extra options."""
+        """The model options of the request; provider-specific subclasses build them from their typed fields."""
         return None
 
     def invoke(self, context: InvocationContext) -> ImageCollectionOutput:
@@ -90,9 +96,16 @@ class BaseExternalImageGenerationInvocation(BaseInvocation, WithMetadata, WithBo
             reference_images=reference_images,
             metadata=self._build_request_metadata(),
             provider_options=self._build_provider_options(),
+            ignore_unknown_options=self.ignore_unknown_options,
         )
 
         result = context._services.external_generation.generate(request)
+
+        if result.ignored_options:
+            context.logger.warning(
+                f"{self.get_type()}: ignoring options that {model_config.name} does not declare: "
+                f"{', '.join(result.ignored_options)}"
+            )
 
         outputs: list[ImageField] = []
         for generated in result.images:
@@ -170,15 +183,51 @@ class BaseExternalImageGenerationInvocation(BaseInvocation, WithMetadata, WithBo
         if image_seed is not None:
             metadata["external_seed"] = image_seed
 
-        metadata.update(self._build_output_provider_metadata())
+        metadata.update(self._build_output_provider_metadata(result.effective_options))
 
         if not metadata:
             return None
         return MetadataField(root=metadata)
 
-    def _build_output_provider_metadata(self) -> dict[str, Any]:
-        """Override in provider-specific subclasses to add recall-relevant fields to the image metadata."""
+    def _build_output_provider_metadata(self, effective_options: dict[str, Any] | None) -> dict[str, Any]:
+        """Recall-relevant fields for the image metadata; `effective_options` are the option values the request used."""
         return {}
+
+
+@invocation(
+    "external_image_generation",
+    title="External Image Generation",
+    tags=["external", "generation"],
+    category="image",
+    version="1.0.0",
+)
+class ExternalImageGenerationInvocation(BaseExternalImageGenerationInvocation):
+    """Generate images using any external model. The model's catalog entry declares which options it takes."""
+
+    provider_options: dict[str, Any] = InputField(
+        default={},
+        description="Values of the model's declared options, keyed by option key; managed by the editor UI.",
+        ui_hidden=True,
+    )
+
+    applies_dynamic_inputs = True
+
+    @classmethod
+    def accepts_dynamic_input(cls, field_name: str) -> bool:
+        return field_name.startswith(EXTERNAL_OPTION_FIELD_PREFIX) and len(field_name) > len(
+            EXTERNAL_OPTION_FIELD_PREFIX
+        )
+
+    def set_dynamic_input(self, field_name: str, value: Any) -> None:
+        # Replace the dict rather than mutating it: the default `{}` and direct values may be shared with the graph.
+        self.provider_options = {**self.provider_options, field_name.removeprefix(EXTERNAL_OPTION_FIELD_PREFIX): value}
+
+    def _build_provider_options(self) -> dict[str, Any]:
+        return dict(self.provider_options)
+
+    def _build_output_provider_metadata(self, effective_options: dict[str, Any] | None) -> dict[str, Any]:
+        options = {key: value for key, value in (effective_options or {}).items() if value is not None}
+        return {"external_options": options} if options else {}
 
 
 @invocation(
@@ -187,11 +236,13 @@ class BaseExternalImageGenerationInvocation(BaseInvocation, WithMetadata, WithBo
     tags=["external", "generation", "openai"],
     category="image",
     version="1.0.0",
+    classification=Classification.Deprecated,
 )
 class OpenAIImageGenerationInvocation(BaseExternalImageGenerationInvocation):
     """Generate images using an OpenAI-hosted external model."""
 
     provider_id = "openai"
+    ignore_unknown_options = True
 
     model: ModelIdentifierField = InputField(
         description=FieldDescriptions.main_model,
@@ -228,7 +279,7 @@ class OpenAIImageGenerationInvocation(BaseExternalImageGenerationInvocation):
             options["input_fidelity"] = self.input_fidelity
         return options
 
-    def _build_output_provider_metadata(self) -> dict[str, Any]:
+    def _build_output_provider_metadata(self, effective_options: dict[str, Any] | None) -> dict[str, Any]:
         metadata: dict[str, Any] = {
             "openai_quality": self.quality,
             "openai_background": self.background,
@@ -244,11 +295,13 @@ class OpenAIImageGenerationInvocation(BaseExternalImageGenerationInvocation):
     tags=["external", "generation", "gemini"],
     category="image",
     version="1.0.0",
+    classification=Classification.Deprecated,
 )
 class GeminiImageGenerationInvocation(BaseExternalImageGenerationInvocation):
     """Generate images using a Gemini-hosted external model."""
 
     provider_id = "gemini"
+    ignore_unknown_options = True
 
     model: ModelIdentifierField = InputField(
         description=FieldDescriptions.main_model,
@@ -279,7 +332,7 @@ class GeminiImageGenerationInvocation(BaseExternalImageGenerationInvocation):
             options["thinking_level"] = self.thinking_level
         return options or None
 
-    def _build_output_provider_metadata(self) -> dict[str, Any]:
+    def _build_output_provider_metadata(self, effective_options: dict[str, Any] | None) -> dict[str, Any]:
         metadata: dict[str, Any] = {}
         if self.temperature is not None:
             metadata["gemini_temperature"] = self.temperature
@@ -294,11 +347,13 @@ class GeminiImageGenerationInvocation(BaseExternalImageGenerationInvocation):
     tags=["external", "generation", "seedream"],
     category="image",
     version="1.1.0",
+    classification=Classification.Deprecated,
 )
 class SeedreamImageGenerationInvocation(BaseExternalImageGenerationInvocation):
     """Generate images using a BytePlus Seedream model."""
 
     provider_id = "seedream"
+    ignore_unknown_options = True
 
     model: ModelIdentifierField = InputField(
         description=FieldDescriptions.main_model,
@@ -323,7 +378,7 @@ class SeedreamImageGenerationInvocation(BaseExternalImageGenerationInvocation):
             "optimize_prompt": self.optimize_prompt,
         }
 
-    def _build_output_provider_metadata(self) -> dict[str, Any]:
+    def _build_output_provider_metadata(self, effective_options: dict[str, Any] | None) -> dict[str, Any]:
         return {
             "seedream_watermark": self.watermark,
             "seedream_optimize_prompt": self.optimize_prompt,
@@ -336,11 +391,13 @@ class SeedreamImageGenerationInvocation(BaseExternalImageGenerationInvocation):
     tags=["external", "generation", "alibabacloud", "dashscope"],
     category="image",
     version="1.0.0",
+    classification=Classification.Deprecated,
 )
 class AlibabaCloudImageGenerationInvocation(BaseExternalImageGenerationInvocation):
     """Generate images using an Alibaba Cloud DashScope external model."""
 
     provider_id = "alibabacloud"
+    ignore_unknown_options = True
 
     model: ModelIdentifierField = InputField(
         description=FieldDescriptions.main_model,
@@ -357,11 +414,13 @@ class AlibabaCloudImageGenerationInvocation(BaseExternalImageGenerationInvocatio
     tags=["external", "generation", "atlascloud"],
     category="image",
     version="1.0.0",
+    classification=Classification.Deprecated,
 )
 class AtlasCloudImageGenerationInvocation(BaseExternalImageGenerationInvocation):
     """Generate images through the Atlas Cloud asynchronous media API."""
 
     provider_id = "atlascloud"
+    ignore_unknown_options = True
 
     model: ModelIdentifierField = InputField(
         description=FieldDescriptions.main_model,

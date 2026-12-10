@@ -12,6 +12,7 @@ import type {
 import {
   CONNECTOR_INPUT_HANDLE,
   CONNECTOR_OUTPUT_HANDLE,
+  getResolvedWorkflowEdges,
   resolveConnectorSourceIndexed,
   resolveConnectorTargetsIndexed,
   resolveLoopLinkagePath,
@@ -80,6 +81,53 @@ export const validateConnectionTypes = (sourceType: FieldType, targetType: Field
     isTargetAnyType ||
     isSourceAnyType
   );
+};
+
+/**
+ * Edges into the node's dynamic inputs (handles `isDynamicHandle` accepts) that the next templates cannot take: into
+ * an input they lack or that is direct-only, or from a source type they refuse. An edge from a connector with nothing
+ * upstream has no type, so it stays while its input does.
+ */
+export const getDynamicInputEdgeIdsToRemove = (
+  document: Pick<ProjectGraphState, 'edges' | 'nodes'>,
+  nodeId: string,
+  isDynamicHandle: (handle: string) => boolean,
+  nextTemplates: ReadonlyMap<string, FieldInputTemplate>,
+  templates: InvocationTemplates
+): string[] => {
+  const candidates = document.edges.filter(
+    (edge) => edge.type === 'default' && edge.target === nodeId && isDynamicHandle(edge.targetHandle)
+  );
+
+  // The sync runs on every document change; resolving all edges only pays when a dynamic input is connected.
+  if (candidates.length === 0) {
+    return [];
+  }
+
+  const resolvedEdges = new Map(
+    getResolvedWorkflowEdges(document.nodes, document.edges, templates).map((edge) => [edge.id, edge])
+  );
+
+  return candidates.flatMap((edge) => {
+    const targetTemplate = nextTemplates.get(edge.targetHandle);
+
+    if (!targetTemplate || targetTemplate.input === 'direct') {
+      return [edge.id];
+    }
+
+    const resolved = resolvedEdges.get(edge.id);
+
+    if (!resolved) {
+      return [];
+    }
+
+    const sourceNode = document.nodes.find((node) => node.id === resolved.source);
+    const sourceTemplate = sourceNode && isInvocationNode(sourceNode) ? templates[sourceNode.data.type] : undefined;
+    const sourceField = sourceTemplate?.outputs[resolved.sourceHandle];
+
+    // A source whose type is unknown (a missing node pack, a renamed output) is not judged.
+    return !sourceField || validateConnectionTypes(sourceField.type, targetTemplate.type) ? [] : [edge.id];
+  });
 };
 
 /** True if adding source→target would close a cycle: target must not already reach source. */

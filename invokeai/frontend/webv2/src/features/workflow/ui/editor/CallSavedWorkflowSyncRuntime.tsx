@@ -26,6 +26,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { createDeferredReconciler } from './deferredReconciler';
+
 export const createSavedWorkflowDocumentParser = (
   parse: (workflow: Record<string, unknown>) => ParsedWorkflow = parseWorkflowJson
 ): ((workflow: unknown) => ProjectGraphState | undefined) => {
@@ -48,29 +50,6 @@ export const createSavedWorkflowDocumentParser = (
       cache.set(workflow, null);
       return undefined;
     }
-  };
-};
-
-export const createDeferredCallSavedWorkflowReconciler = (reconcile: () => void) => {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-
-  return {
-    dispose: () => {
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-    },
-    schedule: () => {
-      if (timer !== null) {
-        return;
-      }
-
-      timer = setTimeout(() => {
-        timer = null;
-        reconcile();
-      }, 0);
-    },
   };
 };
 
@@ -392,7 +371,7 @@ export const CallSavedWorkflowSyncRuntime = () => {
 
   /* eslint-disable react-hooks/rules-of-hooks -- useMountEffect is the repository's explicit useEffect wrapper */
   useMountEffect(() => {
-    const reconciler = createDeferredCallSavedWorkflowReconciler(reconcile);
+    const reconciler = createDeferredReconciler(reconcile);
     reconciler.schedule();
 
     const unsubscribeProject = projectPort.subscribe(reconciler.schedule);

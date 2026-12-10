@@ -35,7 +35,6 @@ from invokeai.app.invocations.baseinvocation import (
 )
 from invokeai.app.invocations.call_saved_workflow import (
     CallSavedWorkflowInvocation,
-    is_call_saved_workflow_dynamic_input,
 )
 from invokeai.app.invocations.fields import Input, InputField, OutputField, OutputScope, UIType
 from invokeai.app.invocations.logic import IfInvocation
@@ -168,8 +167,11 @@ def get_input_field_type(node: BaseInvocation, field: str) -> Any:
     # TODO(psyche): This is awkward - if field_info is None, it means the field is not defined in the output, which
     # really should raise. The consumers of this utility expect it to never raise, and return None instead. Fixing this
     # would require some fairly significant changes and I don't want risk breaking anything.
+    invocation_class = type(node)
+    if node.applies_dynamic_inputs and field not in invocation_class.model_fields and node.accepts_dynamic_input(field):
+        # Dynamic inputs are untyped for inference (iterator/collector checks); the node validates the value itself.
+        return Any
     try:
-        invocation_class = type(node)
         field_info = invocation_class.model_fields.get(field)
         assert field_info is not None, f"Input field '{field}' not found in {invocation_class.get_type()}"
         input_field_type = field_info.annotation
@@ -945,9 +947,7 @@ class Graph(BaseModel):
                 )
 
             if edge.destination.field not in type(destination_node).model_fields:
-                if isinstance(destination_node, CallSavedWorkflowInvocation) and is_call_saved_workflow_dynamic_input(
-                    edge.destination.field
-                ):
+                if destination_node.accepts_dynamic_input(edge.destination.field):
                     continue
                 raise NodeFieldNotFoundError(
                     f"Edge destination field {edge.destination.field} does not exist in node {edge.destination.node_id}"
@@ -961,9 +961,7 @@ class Graph(BaseModel):
     def _validate_edge_type_compatibility(self, collector_input_types_cache: _CollectorInputTypesCache) -> None:
         for edge in self.edges:
             destination_node = self.get_node(edge.destination.node_id)
-            if isinstance(destination_node, CallSavedWorkflowInvocation) and is_call_saved_workflow_dynamic_input(
-                edge.destination.field
-            ):
+            if destination_node.accepts_dynamic_input(edge.destination.field):
                 continue
             self._validate_edge_not_to_direct_input(edge, destination_node)
             source_node = self.get_node(edge.source.node_id)
@@ -1112,9 +1110,7 @@ class Graph(BaseModel):
         destination_node: BaseInvocation,
         collector_input_types_cache: _CollectorInputTypesCache | None = None,
     ) -> None:
-        if isinstance(destination_node, CallSavedWorkflowInvocation) and is_call_saved_workflow_dynamic_input(
-            edge.destination.field
-        ):
+        if destination_node.accepts_dynamic_input(edge.destination.field):
             return
         self._validate_edge_not_to_direct_input(edge, destination_node)
         if not self._are_effective_connections_compatible(
@@ -1305,7 +1301,10 @@ class Graph(BaseModel):
                 ancestor = self.nodes[edge.source.node_id]
                 if (
                     isinstance(ancestor, boundaries)
-                    or isinstance(getattr(nodes[node_id], edge.destination.field), list)
+                    or (
+                        not nodes[node_id].accepts_dynamic_input(edge.destination.field)
+                        and isinstance(getattr(nodes[node_id], edge.destination.field), list)
+                    )
                     or is_list_or_contains_list(get_output_field_type(ancestor, edge.source.field))
                 ):
                     continue

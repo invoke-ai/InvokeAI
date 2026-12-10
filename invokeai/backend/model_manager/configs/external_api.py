@@ -1,6 +1,9 @@
+import math
+import re
+import sys
 from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, model_validator
 
 from invokeai.backend.model_manager.configs.base import Config_Base
 from invokeai.backend.model_manager.configs.identification_utils import NotAMatchError
@@ -44,6 +47,9 @@ class ExternalModelCapabilities(BaseModel):
     max_reference_images: int | None = Field(default=None, gt=0)
     mask_format: ExternalMaskFormat = Field(default="none")
     input_image_required_for: list[ExternalGenerationMode] | None = Field(default=None)
+    max_total_images: int | None = Field(
+        default=None, gt=0, description="Most images a request may carry, counting inputs and outputs together"
+    )
 
     model_config = ConfigDict(extra="forbid")
 
@@ -77,6 +83,134 @@ class ExternalModelPanelSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+ExternalOptionType = Literal["enum", "boolean", "integer", "number", "string"]
+ExternalOptionValue = StrictBool | StrictInt | StrictFloat | StrictStr
+
+_OPTION_KEY = re.compile(r"^[a-z][a-z0-9_]*$")
+_REQUEST_FIELD_SEGMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _not_finite(value: object) -> bool:
+    """A float that is NaN or infinite, or an int too large for a float (`math.isfinite` raises on those)."""
+    if isinstance(value, float):
+        return not math.isfinite(value)
+    return isinstance(value, int) and abs(value) > sys.float_info.max
+
+
+def external_option_value_error(option: "ExternalModelOption", value: object) -> str | None:
+    """Why `value` is not a valid value of the option, or None when it is (null is checked by the caller)."""
+    if option.type == "boolean":
+        return None if isinstance(value, bool) else "expected a boolean"
+    if option.type == "string":
+        return None if isinstance(value, str) else "expected a string"
+    if option.type == "enum":
+        return None if isinstance(value, str) and value in (option.values or []) else f"expected one of {option.values}"
+    is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    if not is_number or (option.type == "integer" and isinstance(value, float)):
+        return f"expected {'an integer' if option.type == 'integer' else 'a number'}"
+    if _not_finite(value):
+        return "must be finite"
+    if option.min is not None and value < option.min:  # type: ignore[operator]
+        return f"must be at least {option.min}"
+    if option.max is not None and value > option.max:  # type: ignore[operator]
+        return f"must be at most {option.max}"
+    return None
+
+
+class ExternalModelOptionTranslation(BaseModel):
+    label: str | None = None
+    description: str | None = None
+    value_labels: dict[str, str] | None = None
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class ExternalModelOption(BaseModel):
+    """A model-specific request option, declared in the external catalog. The server validates and defaults the
+    values a request carries and writes them into the provider request at `request_field`."""
+
+    key: str = Field(description="Identifier of the option; the key in a request's `provider_options`")
+    type: ExternalOptionType
+    values: list[str] | None = Field(default=None, description="Allowed values of an enum option")
+    min: float | None = Field(
+        default=None, allow_inf_nan=False, description="Lowest value of an integer or number option"
+    )
+    max: float | None = Field(
+        default=None, allow_inf_nan=False, description="Highest value of an integer or number option"
+    )
+    step: float | None = Field(
+        default=None, gt=0, allow_inf_nan=False, description="Suggested step of an integer or number option"
+    )
+    default: ExternalOptionValue | None = Field(default=None, description="Value used when a request has none")
+    nullable: bool = Field(default=False, description="Null means the provider decides: nothing is sent")
+    request_field: str = Field(description="Dotted path in the provider request body that receives the value")
+    omit_values: list[ExternalOptionValue] | None = Field(
+        default=None, description="Values that are not sent, e.g. ['auto']"
+    )
+    request_values: dict[str, ExternalOptionValue] | None = Field(
+        default=None, description="Wire value to send for an enum value, where it differs from the value itself"
+    )
+    requires_image_inputs: bool = Field(
+        default=False, description="Only used when the request has an init or reference image"
+    )
+    label: str = Field(min_length=1, description="Display label (English)")
+    description: str | None = Field(default=None, description="Help text (English)")
+    value_labels: dict[str, str] | None = Field(default=None, description="Display labels of enum values (English)")
+    translations: dict[str, ExternalModelOptionTranslation] | None = Field(
+        default=None, description="Label, description and value labels per language code"
+    )
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _check_declaration(self) -> "ExternalModelOption":
+        if not _OPTION_KEY.fullmatch(self.key):
+            raise ValueError(f"key '{self.key}' must match {_OPTION_KEY.pattern}")
+        if not all(_REQUEST_FIELD_SEGMENT.fullmatch(part) for part in self.request_field.split(".")):
+            raise ValueError(f"request_field '{self.request_field}' must be a dotted path of identifiers")
+        if self.type == "enum":
+            if not self.values:
+                raise ValueError("an enum option needs a non-empty 'values' list")
+            if len(set(self.values)) != len(self.values):
+                raise ValueError("'values' must not repeat a value")
+        elif self.values is not None:
+            raise ValueError("'values' is only allowed on an enum option")
+        if self.type in ("integer", "number"):
+            if self.min is not None and self.max is not None and self.min > self.max:
+                raise ValueError("'min' must not exceed 'max'")
+        elif self.min is not None or self.max is not None or self.step is not None:
+            raise ValueError("'min', 'max' and 'step' are only allowed on an integer or number option")
+        if self.type != "enum" and (self.value_labels is not None or self.request_values is not None):
+            raise ValueError("'value_labels' and 'request_values' are only allowed on an enum option")
+        if self.nullable and self.type not in ("enum", "integer", "number"):
+            raise ValueError("'nullable' is only allowed on an enum, integer or number option")
+        if self.default is None:
+            if not self.nullable:
+                raise ValueError("a non-nullable option needs a 'default'")
+        else:
+            error = external_option_value_error(self, self.default)
+            if error is not None:
+                raise ValueError(f"default {self.default!r}: {error}")
+        for value in self.omit_values or []:
+            error = external_option_value_error(self, value)
+            if error is not None:
+                raise ValueError(f"omit_values {value!r}: {error}")
+        for wire in (self.request_values or {}).values():
+            if _not_finite(wire):
+                raise ValueError(f"request_values {wire!r}: must be finite")
+        for name, mapping in (("value_labels", self.value_labels), ("request_values", self.request_values)):
+            unknown = sorted(set(mapping or {}) - set(self.values or []))
+            if unknown:
+                raise ValueError(f"'{name}' names values that are not in 'values': {', '.join(unknown)}")
+        for language, translation in (self.translations or {}).items():
+            unknown = sorted(set(translation.value_labels or {}) - set(self.values or []))
+            if unknown:
+                raise ValueError(
+                    f"translations.{language}.value_labels names values that are not in 'values': {', '.join(unknown)}"
+                )
+        return self
+
+
 class ExternalApiModelConfig(Config_Base):
     base: Literal[BaseModelType.External] = Field(default=BaseModelType.External)
     type: Literal[ModelType.ExternalImageGenerator] = Field(default=ModelType.ExternalImageGenerator)
@@ -87,6 +221,10 @@ class ExternalApiModelConfig(Config_Base):
     capabilities: ExternalModelCapabilities = Field(description="Provider capability matrix")
     default_settings: ExternalApiModelDefaultSettings | None = Field(default=None)
     panel_schema: ExternalModelPanelSchema | None = Field(default=None)
+    options: list[ExternalModelOption] | None = Field(
+        default=None,
+        description="Request options of the model. Filled from the catalog in API responses; never stored.",
+    )
     tags: list[str] | None = Field(default=None)
     is_default: bool = Field(default=False)
 
