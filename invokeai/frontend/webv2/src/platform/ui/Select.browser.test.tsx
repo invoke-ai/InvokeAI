@@ -246,7 +246,8 @@ describe('Select under an inside Field label', () => {
     });
 
     const label = trigger().querySelector<HTMLElement>('span[id]')!;
-    expect(label.scrollWidth).toBeGreaterThan(label.clientWidth);
+    const text = label.firstElementChild!;
+    expect(text.scrollWidth).toBeGreaterThan(text.clientWidth);
     expect(label.getBoundingClientRect().width).toBeLessThanOrEqual(trigger().getBoundingClientRect().width / 2);
     expect(valueText().scrollWidth).toBeLessThanOrEqual(valueText().clientWidth);
   });

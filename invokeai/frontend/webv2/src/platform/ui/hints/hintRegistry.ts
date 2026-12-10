@@ -1,16 +1,7 @@
-import type { HoverCard } from '@chakra-ui/react';
-
-type HintPlacement = NonNullable<NonNullable<HoverCard.RootProps['positioning']>['placement']>;
-
 interface HintDefinition {
   /** Support article opened by the card's "Learn more" link. */
   href?: string;
-  /** Override DEFAULT_HINT_PLACEMENT when the card would cover its own control. */
-  placement?: HintPlacement;
 }
-
-/** Cards sit beside the panel (see `FeatureHint`'s anchor) rather than over the control they explain. */
-export const DEFAULT_HINT_PLACEMENT: HintPlacement = 'right';
 
 const SUPPORT_ADVANCED_SETTINGS = 'https://support.invoke.ai/support/solutions/articles/151000178161-advanced-settings';
 const SUPPORT_CONCEPTS = 'https://support.invoke.ai/support/solutions/articles/151000159072';

@@ -32,16 +32,6 @@ export const useFieldLabelId = (): string | null => {
   return field && field.ids.label === labelId ? labelId : null;
 };
 
-/** Wraps label text only: the hint trigger overwrites its child's ID and would break aria-labelledby on the label. */
-const renderLabelText = (label: string, hint: FeatureHintId | undefined): ReactNode =>
-  hint ? (
-    <FeatureHint hint={hint}>
-      <chakra.span>{label}</chakra.span>
-    </FeatureHint>
-  ) : (
-    label
-  );
-
 export interface InsideFieldLabel {
   id: string;
   text: string;
@@ -78,9 +68,17 @@ export const INSIDE_LABEL_INSET = '3';
 
 const INSIDE_LABEL_CSS = {
   ...fieldLabelRecipe.base,
+  alignItems: 'center',
+  display: 'flex',
   flexShrink: 0,
   // The value gives way first; only a label longer than half the box truncates.
   maxW: '50%',
+  minW: '0',
+} as const;
+
+// The text truncates inside the label, so a hint after it stays at the visible end and unclipped.
+const INSIDE_LABEL_TEXT_CSS = {
+  minW: '0',
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',
@@ -88,7 +86,8 @@ const INSIDE_LABEL_CSS = {
 
 /** A span in a trigger button (a `<label>` may not sit in a button); beside an input, a native label via `htmlFor`. */
 export const FieldInsideLabel = ({ htmlFor, label }: { htmlFor?: string; label: InsideFieldLabel }) => {
-  const text = renderLabelText(label.text, label.hint);
+  const truncated = <chakra.span css={INSIDE_LABEL_TEXT_CSS}>{label.text}</chakra.span>;
+  const text = label.hint ? <FeatureHint hint={label.hint}>{truncated}</FeatureHint> : truncated;
 
   return htmlFor ? (
     <chakra.label css={INSIDE_LABEL_CSS} htmlFor={htmlFor} id={label.id}>
@@ -202,7 +201,11 @@ export const Field = ({
     );
   }
 
-  const labelContent = <ChakraField.Label css={recipe()}>{renderLabelText(label, hint)}</ChakraField.Label>;
+  const labelContent = (
+    <ChakraField.Label css={recipe()}>
+      {hint ? <FeatureHint hint={hint}>{label}</FeatureHint> : label}
+    </ChakraField.Label>
+  );
 
   if (!isHorizontal) {
     return (

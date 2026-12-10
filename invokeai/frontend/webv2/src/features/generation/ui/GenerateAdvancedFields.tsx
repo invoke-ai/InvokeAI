@@ -553,11 +553,8 @@ export const GenerateAdvancedFields = ({
       {policy.seamlessVisible ? (
         // A heading over its rows: more room below it than between the rows, so it does not read as a third row.
         <Stack aria-labelledby={seamlessLabelId} gap="3" role="group" {...FEATURE_HINT_FIELD_PROPS}>
-          {/* The hint trigger takes over its child's id, so it wraps the text inside the named heading. */}
           <chakra.span css={fieldLabel()} id={seamlessLabelId}>
-            <FeatureHint hint="seamlessTiling">
-              <chakra.span>{t('widgets.generate.seamlessTiling')}</chakra.span>
-            </FeatureHint>
+            <FeatureHint hint="seamlessTiling">{t('widgets.generate.seamlessTiling')}</FeatureHint>
           </chakra.span>
           <Stack gap="2.5">
             {defaultedSwitch({ key: 'seamlessXAxis', label: t('widgets.generate.xAxis') })}

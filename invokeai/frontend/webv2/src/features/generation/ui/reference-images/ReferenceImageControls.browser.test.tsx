@@ -1,7 +1,6 @@
 import type { GenerateReferenceImageConfig } from '@features/generation/core/types';
 
 import { ChakraProvider } from '@chakra-ui/react';
-import { FeatureHintsProvider } from '@platform/ui/hints';
 import { system } from '@theme/system';
 import i18next from 'i18next';
 import { act, useCallback, useState } from 'react';
@@ -10,7 +9,7 @@ import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CLIP_VISION_MODELS } from './referenceImageConfig';
-import { FluxReduxControls, IPAdapterWeightField } from './ReferenceImageControls';
+import { IPAdapterWeightField } from './ReferenceImageControls';
 
 const i18n = i18next.createInstance();
 await i18n.use(initReactI18next).init({
@@ -20,7 +19,7 @@ await i18n.use(initReactI18next).init({
     en: {
       translation: {
         widgets: {
-          generate: { activeSteps: 'Active steps', imageInfluence: 'Image influence', mode: 'Mode', weight: 'Weight' },
+          generate: { activeSteps: 'Active steps', mode: 'Mode', weight: 'Weight' },
         },
       },
     },
@@ -29,7 +28,6 @@ await i18n.use(initReactI18next).init({
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type IPAdapterConfig = Extract<GenerateReferenceImageConfig, { type: 'ip_adapter' }>;
-type FluxReduxConfig = Extract<GenerateReferenceImageConfig, { type: 'flux_redux' }>;
 
 const CONFIG: IPAdapterConfig = {
   beginEndStepPct: [0, 1],
@@ -40,9 +38,6 @@ const CONFIG: IPAdapterConfig = {
   type: 'ip_adapter',
   weight: 1,
 };
-
-const FLUX_REDUX_CONFIG: FluxReduxConfig = { image: null, imageInfluence: 'highest', model: null, type: 'flux_redux' };
-const HINTS_ON = { enabled: true, onDisable: null };
 
 /** Track inset the scrubber keeps from its frame edge (see ScrubberField). */
 const TRACK_INSET_PX = 6;
@@ -105,26 +100,5 @@ describe('IPAdapterWeightField', () => {
 
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ weight: 1 }));
     expect(host.querySelector('[role="slider"]')?.getAttribute('aria-valuenow')).toBe('1');
-  });
-});
-
-describe('FluxReduxControls', () => {
-  it('hints the Image influence label, where the dropdown below cannot hold the card open', async () => {
-    await act(() =>
-      root.render(
-        <I18nextProvider i18n={i18n}>
-          <ChakraProvider value={system}>
-            <FeatureHintsProvider adapter={HINTS_ON}>
-              <FluxReduxControls config={FLUX_REDUX_CONFIG} disabled={false} onChange={onChange} />
-            </FeatureHintsProvider>
-          </ChakraProvider>
-        </I18nextProvider>
-      )
-    );
-
-    const trigger = host.querySelector('[data-scope="hover-card"][data-part="trigger"]');
-
-    expect(trigger?.textContent).toBe('Image influence');
-    expect(trigger?.closest('label')).not.toBeNull();
   });
 });

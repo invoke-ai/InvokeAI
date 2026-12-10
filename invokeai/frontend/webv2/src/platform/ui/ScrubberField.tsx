@@ -8,10 +8,10 @@ import type {
   MouseEvent as ReactMouseEvent,
 } from 'react';
 
-import { Box, chakra, Stack, Text } from '@chakra-ui/react';
+import { Box, Stack, Text } from '@chakra-ui/react';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { INSIDE_LABEL_INSET } from '@platform/ui/Field';
-import { FEATURE_HINT_FIELD_PROPS, FeatureHint } from '@platform/ui/hints';
+import { FEATURE_HINT_ANCHOR_SELECTOR, FEATURE_HINT_FIELD_PROPS, FeatureHint } from '@platform/ui/hints';
 import { fieldLabelRecipe, scrubberInteraction } from '@theme/recipes';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -145,6 +145,8 @@ const ROOT_CSS = {
   },
   '&[data-dragging] [data-part="fill"], &[data-dragging] [data-part="thumb"]': { transitionProperty: 'none' },
   '& [data-part="slider"]': { inset: 0, outline: 'none', position: 'absolute' },
+  // The hint follows the label as its own flex item and takes the label's font to line up with it.
+  [`& ${FEATURE_HINT_ANCHOR_SELECTOR}`]: { fontSize: fieldLabelRecipe.base?.fontSize },
   '& [data-part="label"]': {
     ...fieldLabelRecipe.base,
     flexShrink: 1,
@@ -644,12 +646,10 @@ export const ScrubberField = ({
   );
 
   const message = error ?? helpText;
-  const labelContent = hint ? (
-    <FeatureHint hint={hint}>
-      <chakra.span>{label}</chakra.span>
-    </FeatureHint>
-  ) : (
-    label
+  const labelElement = (
+    <span ref={observeText} data-part="label" id={labelId}>
+      {label}
+    </span>
   );
 
   return (
@@ -694,9 +694,8 @@ export const ScrubberField = ({
           onKeyDown={handleSliderKeyDown}
           onKeyUp={handleSliderKeyUp}
         />
-        <span ref={observeText} data-part="label" id={labelId}>
-          {labelContent}
-        </span>
+        {/* The hint follows the label, which clips its own content. */}
+        {hint ? <FeatureHint hint={hint}>{labelElement}</FeatureHint> : labelElement}
         {edit ? (
           <input
             ref={attachEditor}
