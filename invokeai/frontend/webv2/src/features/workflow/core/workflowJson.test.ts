@@ -344,6 +344,148 @@ describe('parseWorkflowJson tolerance', () => {
     });
   });
 
+  it('round-trips collapsible container elements with nested containers and drops fields for missing nodes', () => {
+    const { document, warnings } = parseWorkflowJson({
+      edges: [],
+      form: {
+        elements: {
+          c1: {
+            data: { children: ['r1', 'missing_field'], content: 'Section 1' },
+            id: 'c1',
+            parentId: 'root',
+            type: 'collapsible',
+          },
+          r1: {
+            data: { children: [], layout: 'row' },
+            id: 'r1',
+            parentId: 'c1',
+            type: 'container',
+          },
+          missing_field: {
+            data: { fieldIdentifier: { fieldName: 'steps', nodeId: 'missing' } },
+            id: 'missing_field',
+            parentId: 'c1',
+            type: 'node-field',
+          },
+          h1: { data: { content: 'Static' }, id: 'h1', parentId: 'root', type: 'heading' },
+          root: { data: { children: ['c1', 'h1'], layout: 'column' }, id: 'root', type: 'container' },
+        },
+        rootElementId: 'root',
+      },
+      name: 'Collapsible Form',
+      nodes: [],
+      version: '1.0.0',
+    });
+
+    expect(warnings).toEqual(['Removed a form field that referenced a missing node.']);
+    expect(document.form.elements.c1).toEqual({
+      data: { children: ['r1'], content: 'Section 1' },
+      id: 'c1',
+      parentId: 'root',
+      type: 'collapsible',
+    });
+    expect(document.form.elements.h1).toEqual({
+      data: { content: 'Static' },
+      id: 'h1',
+      parentId: 'root',
+      type: 'heading',
+    });
+    const reimported = parseWorkflowJson(serializeWorkflowJson(document));
+    expect(reimported.warnings).toEqual([]);
+    expect(reimported.document.form).toEqual(document.form);
+  });
+
+  it('breaks cyclic container and collapsible references, repairs parentIds, and drops duplicate child links on import', () => {
+    const { document, warnings } = parseWorkflowJson({
+      edges: [],
+      form: {
+        elements: {
+          c1: { data: { children: ['r1'], content: 'Section 1' }, id: 'c1', parentId: 'r1', type: 'collapsible' },
+          r1: { data: { children: ['c1', 'h1'], layout: 'column' }, id: 'r1', parentId: 'c1', type: 'container' },
+          h1: { data: { content: 'Still visible' }, id: 'h1', type: 'heading' },
+          root: { data: { children: ['c1', 'h1'], layout: 'column' }, id: 'root', type: 'container' },
+        },
+        rootElementId: 'root',
+      },
+      name: 'Cyclic Form',
+      nodes: [],
+      version: '1.0.0',
+    });
+
+    expect(warnings).toEqual([
+      'Removed a cyclic reference in the workflow form.',
+      'Removed a duplicate reference in the workflow form.',
+    ]);
+    expect(document.form.elements.root).toEqual({
+      data: { children: ['c1'], layout: 'column' },
+      id: 'root',
+      type: 'container',
+    });
+    expect(document.form.elements.c1).toEqual({
+      data: { children: ['r1'], content: 'Section 1' },
+      id: 'c1',
+      parentId: 'root',
+      type: 'collapsible',
+    });
+    expect(document.form.elements.r1).toEqual({
+      data: { children: ['h1'], layout: 'column' },
+      id: 'r1',
+      parentId: 'c1',
+      type: 'container',
+    });
+    expect(document.form.elements.h1).toEqual({
+      data: { content: 'Still visible' },
+      id: 'h1',
+      parentId: 'r1',
+      type: 'heading',
+    });
+  });
+
+  it('keeps unreachable subtrees intact regardless of element key order without reporting a repair', () => {
+    const { document, warnings } = parseWorkflowJson({
+      edges: [],
+      form: {
+        elements: {
+          root: { data: { children: [], layout: 'column' }, id: 'root', type: 'container' },
+          orphanChild: { data: { content: 'Orphan' }, id: 'orphanChild', parentId: 'orphanParent', type: 'heading' },
+          orphanParent: {
+            data: { children: ['orphanChild'], content: 'Detached' },
+            id: 'orphanParent',
+            type: 'collapsible',
+          },
+        },
+        rootElementId: 'root',
+      },
+      name: 'Orphan Form',
+      nodes: [],
+      version: '1.0.0',
+    });
+
+    expect(warnings).toEqual([]);
+    expect(document.form.elements.orphanParent).toMatchObject({ data: { children: ['orphanChild'] } });
+    expect(document.form.elements.orphanChild?.parentId).toBe('orphanParent');
+  });
+
+  it.each(['toString', 'constructor'])('preserves imported collapsible element with prototype-named id %s', (id) => {
+    const { document, warnings } = parseWorkflowJson({
+      edges: [],
+      form: {
+        elements: {
+          [id]: { data: { children: [], content: 'Section' }, id, parentId: 'root', type: 'collapsible' },
+          root: { data: { children: [id], layout: 'column' }, id: 'root', type: 'container' },
+        },
+        rootElementId: 'root',
+      },
+      name: 'Prototype ID Form',
+      nodes: [],
+      version: '1.0.0',
+    });
+
+    expect(warnings).toEqual([]);
+    expect(Object.hasOwn(document.form.elements, id)).toBe(true);
+    expect(document.form.elements[id]).toMatchObject({ id, parentId: 'root', type: 'collapsible' });
+  });
+
   it('migrates pre-form exposedFields into form elements', () => {
     const { document, warnings } = parseWorkflowJson({
       edges: [],
