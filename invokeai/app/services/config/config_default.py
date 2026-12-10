@@ -13,6 +13,7 @@ import shutil
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, Optional, Union
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
@@ -175,6 +176,8 @@ class InvokeAIAppConfig(BaseSettings):
         external_seedream_api_key: API key for Seedream image generation.
         external_seedream_base_url: Base URL override for Seedream image generation.
         external_providers: Credentials of external image providers by provider ID: `api_key` and an optional `base_url` override. Written to `api_keys.yaml` when an admin sets a key in the app; the `external_<provider>_api_key` and `external_<provider>_base_url` settings above are still read.
+        external_models_catalog_url: Base URL of the online catalog of external models (an `index.json` and a `providers/` folder). `https://`, or `http://` for localhost.
+        external_models_check_on_startup: Check the online catalog for updates in the background when Invoke starts. Updates are only applied when an administrator asks for them.
         base_url: Public base path when running behind a reverse proxy under a sub-path, e.g. `/invoke`. Set only when the proxy PRESERVES the sub-path (the backend receives `/invoke/api/...`). Leave unset when the proxy strips the sub-path or when serving at the domain root.
         forwarded_allow_ips: Comma-separated list of IPs (or `*`) allowed to set X-Forwarded-* headers. Set to the reverse proxy's IP. Only used when `base_url` is set.
         http_compression_level: Compression level for gzipped HTTP API responses. 0 disables response compression entirely, 1 is fastest, 9 (the default) is smallest. Compression runs on the event loop and blocks the whole server while it works, and level 9 costs about 5.5x the time of level 1 for 0.4 percentage points of extra compression, so lowering this makes the app noticeably more responsive on large libraries. Set to 0 when a reverse proxy already compresses responses.
@@ -344,10 +347,34 @@ class InvokeAIAppConfig(BaseSettings):
         default={},
         description="Credentials of external image providers by provider ID: `api_key` and an optional `base_url` override. Written to `api_keys.yaml` when an admin sets a key in the app; the `external_<provider>_api_key` and `external_<provider>_base_url` settings above are still read.",
     )
+    external_models_catalog_url: str = Field(
+        default="https://raw.githubusercontent.com/invoke-ai/external-models/main/",
+        description="Base URL of the online catalog of external models (an `index.json` and a `providers/` folder). `https://`, or `http://` for localhost.",
+    )
+    external_models_check_on_startup: bool = Field(
+        default=False,
+        description="Check the online catalog for updates in the background when Invoke starts. Updates are only applied when an administrator asks for them.",
+    )
 
     # fmt: on
 
     model_config = SettingsConfigDict(env_prefix="INVOKEAI_", env_ignore_empty=True)
+
+    @field_validator("external_models_catalog_url")
+    @classmethod
+    def validate_external_models_catalog_url(cls, v: str) -> str:
+        # A public catalog: no private-host exception, only the loopback hosts that tests and development use.
+        parts = urlsplit(v.strip())
+        try:
+            parts.port  # noqa: B018 - raises ValueError on a malformed port
+        except ValueError as exc:
+            raise ValueError("not a valid URL") from exc
+        loopback = parts.hostname in ("localhost", "127.0.0.1", "::1")
+        if parts.scheme != "https" and not (parts.scheme == "http" and loopback):
+            raise ValueError("must be an https:// URL (http:// only for localhost)")
+        if not parts.hostname or "@" in parts.netloc or parts.query or parts.fragment:
+            raise ValueError("must not contain credentials, a query or a fragment")
+        return v.strip().rstrip("/") + "/"
 
     @field_validator("generation_devices")
     @classmethod

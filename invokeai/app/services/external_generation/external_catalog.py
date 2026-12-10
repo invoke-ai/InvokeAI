@@ -47,7 +47,7 @@ from invokeai.version import __version__
 
 BUNDLED_CATALOG_DIR = Path(__file__).parent / "catalog"
 
-_TOP_LEVEL_KEYS = {"schema_version", "$schema", "provider", "provider_id", "models"}
+_TOP_LEVEL_KEYS = {"schema_version", "revision", "$schema", "provider", "provider_id", "models"}
 _OPTION_LIST = TypeAdapter(list[ExternalModelOption])
 
 
@@ -126,6 +126,14 @@ def _location(loc: tuple[int | str, ...], prefix: str) -> str:
 def _release(version: Version) -> tuple[int, ...]:
     """major.minor.patch of a version, so pre-release, dev and post builds count as their release."""
     return (*version.release, 0, 0, 0)[: max(3, len(version.release))]
+
+
+def needs_newer_invoke(required: str, invoke_version: str) -> bool:
+    """Whether a `min_invoke_version` is above the running Invoke (compared as releases, as the loader does)."""
+    try:
+        return _release(Version(required)) > _release(Version(invoke_version))
+    except InvalidVersion:
+        return False
 
 
 @dataclass(frozen=True)
@@ -220,6 +228,10 @@ class ExternalCatalog:
                 locked.required_version,
             )
         return catalog
+
+    def provider_file(self, provider_id: str) -> str | None:
+        """The file that defines a provider; IDs are compared the way credentials are (see the module docstring)."""
+        return self._provider_files.get(normalize_provider_id(provider_id))
 
     def get_model(self, provider_id: str, provider_model_id: str) -> ExternalCatalogModel | None:
         return self._models_by_id.get((provider_id, provider_model_id))
@@ -382,6 +394,11 @@ class ExternalCatalog:
                 f"{SUPPORTED_SCHEMA_VERSION})",
                 None,
             )
+            return None
+
+        revision = raw.get("revision")
+        if revision is not None and (not isinstance(revision, int) or isinstance(revision, bool) or revision < 1):
+            self._fail_provider(path, "revision", "not a positive integer", None)
             return None
 
         provider_raw = raw.get("provider")

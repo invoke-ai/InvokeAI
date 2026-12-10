@@ -121,6 +121,8 @@
     "external_openai_base_url": "Abweichende Basis-URL für die Bildgenerierung mit OpenAI.",
     "external_seedream_api_key": "API-Schlüssel für die Bildgenerierung mit Seedream.",
     "external_seedream_base_url": "Abweichende Basis-URL für die Bildgenerierung mit Seedream.",
-    "external_providers": "Zugangsdaten externer Bildanbieter nach Anbieter-ID: `api_key` und optional eine abweichende `base_url`. Wird nach `api_keys.yaml` geschrieben, wenn ein Admin in der App einen Schlüssel setzt; die oben genannten Einstellungen `external_<anbieter>_api_key` und `external_<anbieter>_base_url` werden weiterhin gelesen."
+    "external_providers": "Zugangsdaten externer Bildanbieter nach Anbieter-ID: `api_key` und optional eine abweichende `base_url`. Wird nach `api_keys.yaml` geschrieben, wenn ein Admin in der App einen Schlüssel setzt; die oben genannten Einstellungen `external_<anbieter>_api_key` und `external_<anbieter>_base_url` werden weiterhin gelesen.",
+    "external_models_catalog_url": "Basis-URL des Online-Katalogs für externe Modelle (eine `index.json` und ein Ordner `providers/`). `https://`, oder `http://` für localhost.",
+    "external_models_check_on_startup": "Prüft beim Start von Invoke im Hintergrund, ob der Online-Katalog Aktualisierungen hat. Aktualisierungen werden nur angewendet, wenn ein Administrator es verlangt."
   }
 }

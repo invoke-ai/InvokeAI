@@ -135,8 +135,12 @@ batch models declare 15.
 
 ### File format
 
-Every catalog file is `{"schema_version": 1, "provider": {...}, "models": [...]}`:
+Every catalog file is `{"schema_version": 1, "revision": 1, "provider": {...}, "models": [...]}`:
 
+- `revision`: an integer of at least 1, raised by one with every change to the file. Official files (the ones in
+  `catalog/` and in the online catalog) must carry it; an admin's own files may omit it. It decides whether a file is
+  newer: see "The online catalog" below. A `revision` that is not a positive integer is an error of the file.
+- `$schema` (optional) names the JSON Schema of the file for editors; the loader ignores it.
 - `provider`: `id`, `name`, `protocol`, `base_url`, and optionally `description`, `auth`, `extra_headers`,
   `extra_query`, `path_prefix`, `option_sets` and `min_invoke_version`. A base URL the admin configured overrides
   `base_url`. See "Authentication and base URLs" below.
@@ -187,8 +191,84 @@ Rules for the files in the folder:
   the shipped provider would be sent to whatever base URL such a file names.
 - A model for a provider no file defines fails; the rest of its file loads.
 
-A package change to a shipped file therefore reaches users who never edited it, and only them. To see what an admin
-changed, compare the folder file with the shipped one.
+A package change to a shipped file therefore reaches users who never edited it, and only them, and only when it raises
+the file's `revision`: the manifest stores the revision of the official file Invoke last wrote, and the startup sync
+replaces an untouched file only with a higher one. The same bytes at the same revision, or a lower bundled revision after
+the file was updated online, change nothing (a bundled file that differs at the same revision is logged at debug). To see
+what an admin changed, compare the folder file with the shipped one. **When you change a shipped file, raise its
+`revision` by one**; without it, nobody receives the change.
+
+### The online catalog
+
+The repository `invoke-ai/external-models` publishes the provider files between releases. Its layout is
+`providers/<name>.json` (the files, with `revision`), `index.json`, `schemas/<invoke-version>.json`, and the CI that
+checks them. `index.json` lists every file:
+
+```json
+{
+  "index_version": 1,
+  "files": [
+    {
+      "name": "gemini.json",
+      "revision": 3,
+      "schema_version": 1,
+      "sha256": "<SHA-256 of the file's bytes, lower case hex>",
+      "min_invoke_version": "7.1.0"
+    }
+  ]
+}
+```
+
+`name` is a plain file name (`^[a-z0-9][a-z0-9_-]*\.json$`, and not a Windows device name such as `nul`, `con` or
+`com1`). `min_invoke_version` is optional; set it on any file that an Invoke older than that release cannot read, which
+includes every file with a `schema_version` newer than the one the older release supports. Invoke ignores keys it does
+not know and refuses an index with a newer `index_version`. One entry that is not valid (for example a
+`min_invoke_version` that is not a version) does not spoil the others: that file shows as broken, with the reason.
+
+An admin's check (`POST /api/v1/app/external_models/catalog/check`, or `external_models_check_on_startup`) fetches
+`<external_models_catalog_url>index.json` (1 MiB at most, 256 files at most, 30 s at most, no credentials, no redirect to
+another origin) and stores it in `.invoke-online-index.json` beside the manifest, with the catalog URL, the time of the
+last success (`checked_at`) and of the last attempt (`attempted_at`), and the last error. A cache of another URL or of
+an unknown format counts as no check. A check never fails the request and takes no lock while it fetches.
+`GET /api/v1/app/external_models/catalog` then reports per file `status`, `update_source`, `local_revision`,
+`online_revision` and `required_version`, and for the catalog `online_checked_at`, `online_attempted_at` and
+`online_error`.
+
+`POST /api/v1/app/external_models/catalog/update` with `{"files": [...] | null, "overwrite_modified": [...]}` takes
+each requested file from the newest source: the file a newer Invoke ships when its revision is the higher or equal (no
+check needed), else the online file from the stored index. An online file is downloaded from `<url>providers/<name>`,
+verified against its `sha256`, checked against the index (`schema_version`, `revision`), loaded once on its own with
+the folder's loader, and only then written atomically and recorded in the manifest. A file keeps the provider ID its
+name had. A new file cannot take a reserved ID, an ID that any file of the folder states (even a broken one), an ID
+another file of the same batch took, or an ID that has a stored key or base URL, because that key would go to the new
+file's base URL. `files: null` applies the untouched official files with an update; adding a new file or restoring a
+removed one needs its name. An edited file needs its name in `overwrite_modified`, and a name there is re-applied even
+at the revision it already has (restore: the shipped file when its revision is not lower than the online one, else the
+online one). One failing file is reported in `results` and does not stop the rest. The catalog then reloads in place,
+whatever happened, and the starter models of configured providers are queued, minus the dismissed ones. A file the
+update wrote but could not record in the manifest is reported as updated, and the next sync records it when the stored
+index lists its bytes. `POST .../catalog/files/{name}/remove` deletes a file the online catalog added and no longer lists
+(an edited one stays as the admin's own file, and its provider ID is released). Restore, update and remove share one
+lock (`CATALOG_OPERATION_LOCK`); a second request while one runs gets 409. The update holds the lock while it fetches,
+which the 30 s limit per file bounds.
+
+An official file added from the online catalog is recorded in the manifest with `online: true` and its provider ID, so
+the startup sync does not delete it as a file Invoke no longer ships, and its provider ID is reserved like a shipped one.
+A shipped file that a later Invoke stops shipping is kept the same way while the stored index still lists it.
+
+Tooling for the repository and for releases:
+
+- `uv run python scripts/export_external_catalog_schema.py --output <path>` writes the JSON Schema of a provider file,
+  built from `CatalogFile` in `external_catalog_schema.py`. The repository keeps one per Invoke version in
+  `schemas/<invoke-version>.json` and validates every provider file against each of them; a file that fails a schema must
+  have a `min_invoke_version` above that Invoke version. Per-protocol `protocol_profile` stays an open object.
+- `uv run python scripts/sync_external_catalog.py [--url URL] [--dry-run]` pulls the online catalog into
+  `invokeai/app/services/external_generation/catalog/` (hash-verified and validated like an update). It refuses a file
+  whose revision is not above the repository's, and prints what was added, updated, left
+  unchanged or kept. **Run it before each Invoke release** (it is a step of General Prep in the release process),
+  review `git diff`, and commit the result, so the release ships the catalog as it is then. It writes nothing if any
+  file is refused, and skips (without failing) files whose `min_invoke_version` or `schema_version` is newer than this
+  Invoke.
 
 ### Authentication and base URLs
 

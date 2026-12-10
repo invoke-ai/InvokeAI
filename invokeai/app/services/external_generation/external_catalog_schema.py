@@ -1,10 +1,10 @@
 """The file format of a bundled external provider catalog (`catalog/<provider_id>.json`).
 
 One file describes one provider instance and the models it offers: `{"schema_version", "provider", "models"}`, plus an
-optional `"$schema"`. A file may instead carry only `models` for a provider that another file defines; it then names
-the provider in a file-level `provider_id`, or per model. The provider names a wire-format protocol; the per-model
-protocol quirks live in `protocol_profile`, which that protocol validates. The loader validates the provider and every
-model on its own, so one bad model never takes the others down.
+optional `"$schema"` and a `"revision"`. A file may instead carry only `models` for a provider that another file
+defines; it then names the provider in a file-level `provider_id`, or per model. The provider names a wire-format
+protocol; the per-model protocol quirks live in `protocol_profile`, which that protocol validates. The loader validates
+the provider and every model on its own, so one bad model never takes the others down.
 """
 
 import ipaddress
@@ -176,3 +176,35 @@ class CatalogModel(BaseModel):
     min_invoke_version: str | None = Field(default=None, description="Oldest Invoke that can use this model")
 
     model_config = ConfigDict(extra="forbid")
+
+
+class CatalogFile(BaseModel):
+    """A whole provider file, as the JSON Schema for editors and the catalog repository's checks describe it.
+
+    The loader reads files by hand so that one bad model never takes the others down; this model is the strict form of
+    the same format. `protocol_profile` stays an open object here: each protocol validates its own.
+    """
+
+    json_schema: str | None = Field(
+        default=None, alias="$schema", description="The URL of this schema; editors use it for completion"
+    )
+    schema_version: int = Field(
+        ge=1, description="Version of the file format. A file with a version newer than Invoke reads is not loaded."
+    )
+    revision: int | None = Field(
+        default=None,
+        ge=1,
+        description="Version of this file's content, raised by one with every change. Official files carry it: an "
+        "update replaces an installed official file only when its revision is higher. Own files may omit it.",
+    )
+    provider: CatalogProvider | None = Field(
+        default=None, description="The provider this file defines. Omit it in a file that only adds models."
+    )
+    provider_id: str | None = Field(
+        default=None,
+        description="The provider the models of a file without a `provider` block belong to, unless a model names "
+        "another",
+    )
+    models: list[CatalogModel]
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)

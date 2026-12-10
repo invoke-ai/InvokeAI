@@ -71,14 +71,47 @@ Una clave guardada para un proveedor cuyo archivo ya no existe (borrado o defect
 
 Los proveedores y sus modelos se describen en archivos JSON de la carpeta `external_models` del directorio raíz de Invoke. Invoke incluye un archivo por proveedor y los mantiene al día:
 
-- Un archivo que nunca ha tocado se actualiza cuando un Invoke más reciente incluye una versión más nueva.
-- Un archivo que ha editado se deja como está. El Gestor de modelos lo muestra, con la opción **Sobrescribir con la actualización**, cuando hay una actualización disponible; **Sobrescribir con la actualización** lo sustituye por el archivo incluido. Un archivo editado sin actualización no aparece en la lista. Conserva su rango oficial: sus propios archivos pueden seguir sobrescribiendo sus modelos.
+- Un archivo que nunca ha tocado se actualiza cuando un Invoke más reciente incluye una versión más nueva, o cuando aplica una actualización del [catálogo en línea](#updates-from-the-online-catalog). Cada archivo oficial lleva una `revision`, y solo una revisión superior lo sustituye, así que un archivo actualizado en línea nunca es revertido por uno incluido más antiguo.
+- Un archivo que ha editado se deja como está. El Gestor de modelos lo muestra, con la opción **Sobrescribir con la actualización**, cuando hay una actualización disponible; **Sobrescribir con la actualización** lo sustituye por el archivo más nuevo. Un archivo editado aparece como **Modificado**, y **Restaurar** recupera la versión más reciente. Conserva su rango oficial: sus propios archivos pueden seguir sobrescribiendo sus modelos.
 - Un archivo que ha borrado sigue borrado. El Gestor de modelos lo muestra como eliminado, y **Restaurar** lo recupera.
 - Un archivo que un Invoke más reciente ya no incluye se elimina si nunca lo tocó. Si lo editó, se conserva como uno de sus archivos propios.
 
-Invoke anota qué archivos ha escrito en `.invoke-manifest.json`, en la misma carpeta. No toque ese archivo. Si se pierde, los archivos que coinciden con los incluidos cuentan como sin cambios y cualquier otro cuenta como modificado, de modo que no se sobrescribe nada de lo que editó. Los archivos oficiales que había borrado vuelven, porque sin el manifiesto Invoke no puede distinguir un borrado de un archivo que nunca se copió.
+Invoke anota qué archivos ha escrito, con sus revisiones, en `.invoke-manifest.json`, en la misma carpeta, y el último resultado de una comprobación en línea en `.invoke-online-index.json`. No toque ninguno de los dos. Si se pierde el manifiesto, los archivos que coinciden con los incluidos cuentan como sin cambios y cualquier otro cuenta como modificado, de modo que no se sobrescribe nada de lo que editó. Los archivos oficiales que había borrado vuelven, porque sin el manifiesto Invoke no puede distinguir un borrado de un archivo que nunca se copió.
 
-El Gestor de modelos muestra un aviso con los archivos que tienen problemas (el archivo, el lugar en el JSON y el motivo), los archivos oficiales editados con una actualización disponible y los archivos oficiales borrados. Los archivos sin problemas no se listan. Un archivo o un modelo defectuoso nunca impide que se carguen los demás. Los cambios que haga a mano en la carpeta surten efecto en el siguiente inicio de Invoke; **Restaurar** y **Sobrescribir con la actualización** surten efecto de inmediato. Si Invoke no puede escribir en la carpeta, los archivos oficiales que faltan en ella se cargan de la copia incluida, en solo lectura, y el Gestor de modelos lo indica.
+La sección **Catálogo de modelos externos** de **Claves de API** lista cada archivo con su estado y, si tiene problemas, el lugar en el JSON y el motivo. Un archivo o un modelo defectuoso nunca impide que se carguen los demás. Los cambios que haga a mano en la carpeta surten efecto en el siguiente inicio de Invoke; **Restaurar** y **Sobrescribir con la actualización** surten efecto de inmediato. Si Invoke no puede escribir en la carpeta, los archivos oficiales que faltan en ella se cargan de la copia incluida, en solo lectura, y el Gestor de modelos lo indica.
+
+### Actualizaciones del catálogo en línea
+
+Entre versiones de Invoke, los modelos nuevos y las correcciones le llegan a través del catálogo en línea, un repositorio público con los mismos archivos de proveedor (`invoke-ai/external-models`). Invoke nunca lo contacta por su cuenta, solo cuando usted lo pide: en el Gestor de modelos, abra **Claves de API** y pulse **Buscar actualizaciones** en la sección **Catálogo de modelos externos**. La comprobación solo lee el índice del catálogo y no cambia nada. Su resultado se conserva, de modo que la lista sigue mostrando las actualizaciones disponibles tras reiniciar. Para comprobarlo en segundo plano cada vez que Invoke arranca, establezca `external_models_check_on_startup: true` en `invokeai.yaml`; eso también solo comprueba.
+
+Cada archivo de la lista tiene un estado:
+
+| Estado | Significado | Acciones |
+| --- | --- | --- |
+| Actual | No hay nada más nuevo. | ninguna |
+| Actualización disponible | Un archivo oficial sin cambios tiene una revisión más nueva. | **Actualizar** |
+| Modificado | Ha editado un archivo oficial; no hay nada más nuevo. | **Restaurar** para volver a la versión oficial más reciente, de esta versión de Invoke o del catálogo en línea |
+| Modificado, actualización disponible | Lo ha editado y existe una revisión más nueva. | **Sobrescribir con la actualización** sustituye sus cambios |
+| Requiere un Invoke más reciente | El archivo en línea usa un formato o funciones de un Invoke más reciente; la lista indica la versión. | ninguna; actualice Invoke |
+| Nuevo | El catálogo tiene un archivo que usted no tiene, por ejemplo un proveedor nuevo. | **Añadir** |
+| Eliminado | Ha borrado un archivo oficial. | **Restaurar** |
+| Ya no está en línea | Un archivo que vino del catálogo y que este ya no lista. | **Quitar** |
+| Defectuoso | El archivo tiene errores de carga. | **Sobrescribir con la actualización** o **Restaurar**; ambas lo sustituyen por la versión incluida o en línea más reciente, incluso con la misma revisión |
+| Archivo propio | Uno de sus propios archivos. | ninguna; Invoke nunca lo cambia |
+
+Una actualización puede venir con un Invoke más reciente, que incluye una versión más nueva del archivo (no necesita comprobación en línea), o del catálogo en línea; la insignia de la lista indica de dónde. Si ambos tienen una, gana la revisión más alta, y el archivo incluido si son iguales.
+
+**Actualizar todo** aplica cada archivo oficial sin cambios que tenga una actualización. No añade archivos nuevos ni toca los que ha editado; añada y sobrescriba esos archivos uno a uno. Antes de escribir un archivo, Invoke lo descarga, lo comprueba con el SHA-256 del índice y lo carga una vez por separado con las mismas reglas que la carpeta, de modo que un archivo que no valida nunca llega a la carpeta. Un archivo no válido se notifica y los demás se aplican igualmente. Cada archivo se escribe entero o no se escribe. Tras una actualización el catálogo se recarga de inmediato y los modelos de los proveedores con clave se instalan como al arrancar, salvo los que borró a propósito.
+
+**Quitar** borra el archivo y deja lo demás: los modelos que instaló de ese proveedor siguen en la biblioteca y muestran **Definición ausente**, y una clave guardada para él sigue en `api_keys.yaml`. Un archivo editado se conserva como uno de sus archivos propios.
+
+Reglas que el catálogo en línea no puede cambiar:
+
+- Un archivo conserva el proveedor que define. Un archivo llamado `gemini.json` que de pronto define otro proveedor se rechaza.
+- Un archivo nuevo no puede usar el ID de un proveedor que Invoke incluye, uno añadido antes o uno que defina un archivo propio suyo.
+- Un archivo cuya revisión no es superior a la suya solo se aplica si usted lo restaura o lo sobrescribe.
+
+Invoke lee el catálogo de `external_models_catalog_url` (por defecto `https://raw.githubusercontent.com/invoke-ai/external-models/main/`). Debe ser una URL `https://`, o `http://` para `localhost`. Las solicitudes no llevan claves ni credenciales, y se rechaza una redirección a otro host.
 
 ### Añadir sus propios modelos y proveedores
 

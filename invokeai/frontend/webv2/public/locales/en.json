@@ -1769,17 +1769,66 @@
     "providerModelId": "Provider Model ID",
     "providerModelIdHelp": "The model name the provider expects in requests.",
     "externalCatalog": {
-      "title": "External models folder",
+      "title": "External models catalog",
+      "checkedAt": "Last checked {{time}}",
+      "neverChecked": "Not checked online yet",
+      "check": "Check for updates",
+      "updateAll": "Update all",
+      "onlineError": "The online catalog could not be checked.",
       "folderUnusable": "The external models folder cannot be used. Invoke runs the shipped catalog read-only.",
       "errorsIntro": "These files could not be loaded completely. The rest of the folder still works.",
-      "restore": "Restore",
-      "overwrite": "Overwrite with update",
-      "removedHint": "Deleted from the folder. Restore brings back the version shipped with Invoke.",
-      "updateHint": "Edited, and Invoke ships a newer version. Overwriting discards your edits.",
+      "requiresVersion": "Requires Invoke {{version}} or newer",
       "actionFor": "{{action}} {{file}}",
-      "overwriteQuestion": "Overwrite {{file}}?",
-      "overwriteBody": "{{file}} is replaced with the version shipped with Invoke. Your edits to this file are lost.",
-      "restoreFailed": "Could not update {{file}}"
+      "updateDone_one": "Updated {{count}} file",
+      "updateDone_other": "Updated {{count}} files",
+      "status": {
+        "current": "Up to date",
+        "update_available": "Update available",
+        "modified": "Modified",
+        "modified_update_available": "Modified, update available",
+        "needs_newer_invoke": "Needs a newer Invoke",
+        "new": "New",
+        "removed": "Removed",
+        "removed_online": "No longer online",
+        "broken": "Broken",
+        "own": "Own file"
+      },
+      "actions": {
+        "update": "Update",
+        "add": "Add",
+        "overwrite": "Overwrite with update",
+        "restore": "Restore",
+        "remove": "Remove"
+      },
+      "confirm": {
+        "overwriteTitle": "Overwrite {{file}}?",
+        "restoreTitle": "Restore {{file}}?",
+        "restoreBody": "{{file}} is replaced with its official version, from Invoke or the online catalog. Your edits to this file are lost.",
+        "removeTitle": "Remove {{file}}?",
+        "removeBody": "{{file}} is deleted from the external models folder. The online catalog no longer lists it, and its models stop working.",
+        "overwriteBodyBundled": "{{file}} is replaced with the version from this Invoke release. Your edits to this file are lost.",
+        "overwriteBodyOnline": "{{file}} is replaced with the version from the online catalog. Your edits to this file are lost.",
+        "removeBodyEdited": "{{file}} is no longer in the online catalog. Remove keeps it as your own file: it stays in the external models folder and is never updated again."
+      },
+      "checkFailed": "Could not check for updates",
+      "updateAllFailed": "Could not update the files",
+      "fileActionFailed": {
+        "update": "Could not update {{file}}",
+        "add": "Could not add {{file}}",
+        "overwrite": "Could not overwrite {{file}}",
+        "restore": "Could not restore {{file}}",
+        "remove": "Could not remove {{file}}"
+      },
+      "revision": "rev {{local}}",
+      "revisionChange": "rev {{local}} → {{online}}",
+      "checkFailedAt": "Last check failed {{time}}",
+      "skipped": "{{file}} was not changed",
+      "updateFailed": "Could not update {{file}}",
+      "source": {
+        "bundled": "from this Invoke release",
+        "online": "from the online catalog"
+      },
+      "onlineNote": "The check succeeded, with a note."
     },
     "externalLock": {
       "definitionMissing": "Definition missing",

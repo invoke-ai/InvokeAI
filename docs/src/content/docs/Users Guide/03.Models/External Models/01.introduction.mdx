@@ -71,14 +71,47 @@ A key stored for a provider whose file is gone (deleted or broken) has no key ca
 
 The providers and their models are described by JSON files in the `external_models` folder of your Invoke root directory. Invoke ships one file per provider and keeps them current:
 
-- A file you never touched is updated when a newer Invoke ships a newer version of it.
-- A file you edited is left alone. The Model Manager shows it, with the option **Overwrite with update**, when an update is available; **Overwrite with update** replaces it with the shipped file. An edited file with no update is not listed. It keeps its official rank: your own files can still override its models.
+- A file you never touched is updated when a newer Invoke ships a newer version of it, or when you apply an update from the [online catalog](#updates-from-the-online-catalog). Every official file carries a `revision`, and only a higher revision replaces it, so a file updated online is never taken back by an older shipped one.
+- A file you edited is left alone. The Model Manager shows it, with the option **Overwrite with update**, when an update is available; **Overwrite with update** replaces it with the newer file. An edited file is listed as **Modified**, and **Restore** brings back the newest version. It keeps its official rank: your own files can still override its models.
 - A file you deleted stays deleted. The Model Manager lists it as removed, and **Restore** brings it back.
 - A file that a newer Invoke no longer ships is removed if you never touched it. If you edited it, it stays as one of your own files.
 
-Invoke records which files it wrote in `.invoke-manifest.json` in the same folder. Leave that file alone. If it is lost, files that match the shipped ones count as unchanged and any other file counts as modified, so nothing you edited is overwritten. Official files you had deleted come back, because without the manifest Invoke cannot tell a deletion from a file that was never copied.
+Invoke records which files it wrote, with their revisions, in `.invoke-manifest.json` in the same folder, and the last result of an online check in `.invoke-online-index.json`. Leave both alone. If the manifest is lost, files that match the shipped ones count as unchanged and any other file counts as modified, so nothing you edited is overwritten. Official files you had deleted come back, because without the manifest Invoke cannot tell a deletion from a file that was never copied.
 
-The Model Manager shows a notice with the files that have problems (the file, the place in the JSON and the reason), the edited official files with an update available, and the deleted official files. Files without a problem are not listed. A broken file or model never stops the others from loading. Changes you make in the folder by hand take effect the next time Invoke starts; **Restore** and **Overwrite with update** take effect at once. If Invoke cannot write to the folder, the official files that are missing from it load from the shipped copy, read-only, and the Model Manager says so.
+The **External models catalog** section of **API Keys** lists every file with its status and, for a file with problems, the place in the JSON and the reason. A broken file or model never stops the others from loading. Changes you make in the folder by hand take effect the next time Invoke starts; **Restore** and **Overwrite with update** take effect at once. If Invoke cannot write to the folder, the official files that are missing from it load from the shipped copy, read-only, and the Model Manager says so.
+
+### Updates from the online catalog
+
+Between Invoke releases, new models and fixes reach you through the online catalog, a public repository of the same provider files (`invoke-ai/external-models`). Invoke never contacts it on its own unless you ask: in the Model Manager, open **API Keys** and press **Check for updates** in the **External models catalog** section. The check reads the catalog's index only and changes nothing. Its result is kept, so the list still shows the available updates after a restart. To check in the background each time Invoke starts, set `external_models_check_on_startup: true` in `invokeai.yaml`; that also only checks.
+
+Each file in the list has a status:
+
+| Status | Meaning | Actions |
+| --- | --- | --- |
+| Current | Nothing newer exists. | none |
+| Update available | An untouched official file has a newer revision. | **Update** |
+| Modified | You edited an official file; nothing newer exists. | **Restore** to go back to the newest official version, from this Invoke release or the online catalog |
+| Modified, update available | You edited it, and a newer revision exists. | **Overwrite with update** replaces your edits |
+| Needs a newer Invoke | The online file uses a format or features of a newer Invoke, and the list shows the version. | none; update Invoke |
+| New | The catalog has a file you do not have, for example a new provider. | **Add** |
+| Removed | You deleted an official file. | **Restore** |
+| No longer online | A file that came from the catalog, which the catalog no longer lists. | **Remove** |
+| Broken | The file has load errors. | **Overwrite with update** or **Restore**; either replaces it with the newest shipped or online version, even at the same revision |
+| Own file | One of your own files. | none; Invoke never changes it |
+
+An update can come with a newer Invoke, which ships a newer version of the file (it needs no online check), or from the online catalog; the badge in the list shows which. When both have one, the higher revision wins, and the shipped file when they are equal.
+
+**Update all** applies every untouched official file that has an update. It does not add new files and does not touch files you edited; add and overwrite files one by one. Before a file is written, Invoke downloads it, checks it against the SHA-256 in the index, and loads it once on its own with the same rules as the folder, so a file that does not validate never reaches the folder. An invalid file is reported and the others are still applied. Each file is written whole or not at all. After an update the catalog reloads at once, and models of providers that have a key are installed as at startup, except the ones you deleted on purpose.
+
+**Remove** deletes the file but leaves the rest alone: models you installed from that provider stay in the library and show **Definition missing**, and a key stored for it stays in `api_keys.yaml`. An edited file stays as one of your own files.
+
+Rules the online catalog cannot change:
+
+- A file keeps the provider it defines. A file named `gemini.json` that suddenly defines another provider is refused.
+- A new file cannot take the ID of a provider Invoke ships, one added earlier, or one of your own files defines.
+- A file whose revision is not higher than yours is only applied when you restore it or overwrite it yourself.
+
+Invoke reads the catalog from `external_models_catalog_url` (default `https://raw.githubusercontent.com/invoke-ai/external-models/main/`). It must be an `https://` URL, or `http://` for `localhost`. The requests carry no keys or credentials, and a redirect to another host is refused.
 
 ### Adding your own models and providers
 

@@ -3260,6 +3260,72 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/app/external_models/catalog/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check External Models Catalog
+         * @description Read the online catalog's index and compare it with the files in the folder. Nothing in the folder is changed.
+         *     A catalog that cannot be reached or read is not an HTTP error: the status carries `online_error` and keeps the last
+         *     index. A check does not wait for, or block, an update.
+         */
+        post: operations["check_external_models_catalog"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/app/external_models/catalog/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Update External Models Catalog
+         * @description Apply updates to the folder and reload the catalog at once. Each file comes from the newest source: the file a
+         *     newer Invoke ships (no online check needed), or the online catalog's (downloaded, verified and validated first).
+         *     Files are applied one by one: an invalid one is reported and does not stop the others. A file named in
+         *     `overwrite_modified` is re-applied even at the revision it already has.
+         */
+        post: operations["update_external_models_catalog"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/app/external_models/catalog/files/{file_name}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove External Models Catalog File
+         * @description Delete an official file that the online catalog added and has since dropped. An untouched file is deleted; an
+         *     edited one stays as the admin's own file. Files Invoke ships are never removed here.
+         */
+        post: operations["remove_external_models_catalog_file"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/app/logging": {
         parameters: {
             query?: never;
@@ -14322,20 +14388,45 @@ export type components = {
         ExternalCatalogFileModel: {
             /**
              * Name
-             * @description File name inside the external models folder
+             * @description File name inside the external models folder, or in the online catalog
              */
             name: string;
             /**
              * Kind
-             * @description `official`: shipped with Invoke and unchanged. `official_modified`: shipped, but the admin edited it, so it is not updated. `official_removed`: shipped, but the admin deleted it. `user`: the admin's own file.
+             * @description `official`: shipped with Invoke (or added from the online catalog) and unchanged. `official_modified`: official, but the admin edited it. `official_removed`: official, but the admin deleted it. `user`: the admin's own file. `online`: a file of the online catalog that is not in the folder.
+             */
+            kind: ("official" | "official_modified" | "official_removed" | "user") | "online";
+            /**
+             * Status
+             * @description Where the file stands against the shipped files and the last online check. `current`: nothing newer. `update_available`: an untouched official file with a newer revision. `modified`: edited, nothing newer. `modified_update_available`: edited, a newer revision exists; applying it needs an explicit overwrite. `needs_newer_invoke`: the online file needs a newer Invoke (see `required_version`). `new`: an online file that is not in the folder; it can be added. `removed`: an official file the admin deleted; it can be restored. `removed_online`: an official file the online catalog no longer lists; it can be removed. `broken`: the file has load errors (see `errors`). `own`: the admin's own file, never updated.
              * @enum {string}
              */
-            kind: "official" | "official_modified" | "official_removed" | "user";
+            status: "current" | "update_available" | "modified" | "modified_update_available" | "needs_newer_invoke" | "new" | "removed" | "removed_online" | "broken" | "own";
             /**
              * Update Available
-             * @description An `official_modified` file whose shipped version differs from the one the admin started from
+             * @description A newer revision exists, bundled or online, that this Invoke can apply
              */
             update_available: boolean;
+            /**
+             * Update Source
+             * @description Where the available update comes from, when `update_available`: `bundled` is the file a newer Invoke ships (applying it needs no online check), `online` is the online catalog. When both have a newer revision, the higher one; the shipped file when they are equal. `online` also marks a `new` file. None otherwise.
+             */
+            update_source?: ("bundled" | "online") | null;
+            /**
+             * Local Revision
+             * @description The `revision` of the file in the folder, if it has one
+             */
+            local_revision?: number | null;
+            /**
+             * Online Revision
+             * @description The `revision` the last online check found; None when it found none or never ran
+             */
+            online_revision?: number | null;
+            /**
+             * Required Version
+             * @description With `needs_newer_invoke`: the Invoke version the online file asks for, if known
+             */
+            required_version?: string | null;
             /**
              * Errors
              * @description Problems found when loading the file
@@ -14381,6 +14472,64 @@ export type components = {
              * @description Set when the external models folder cannot be used or updated: it cannot be created, is not a folder, or the official files could not be written to it. Shipped files missing from the folder are then loaded from the shipped copy, read-only, and Restore may fail.
              */
             folder_error?: string | null;
+            /**
+             * Online Checked At
+             * @description When the online catalog was last read successfully; None if it never was
+             */
+            online_checked_at?: string | null;
+            /**
+             * Online Error
+             * @description Why the latest online check failed; None when it succeeded or none ran
+             */
+            online_error?: string | null;
+            /**
+             * Online Attempted At
+             * @description When the latest online check ran, successful or not. After a failed check it is later than `online_checked_at`.
+             */
+            online_attempted_at?: string | null;
+        };
+        /** ExternalCatalogUpdateModel */
+        ExternalCatalogUpdateModel: {
+            /**
+             * Results
+             * @description One entry per file the request applied
+             */
+            results: components["schemas"]["ExternalCatalogUpdateResultModel"][];
+            /** @description The catalog status after the update */
+            status: components["schemas"]["ExternalCatalogStatusModel"];
+        };
+        /** ExternalCatalogUpdateRequest */
+        ExternalCatalogUpdateRequest: {
+            /**
+             * Files
+             * @description The files to apply from the last online check. None applies every untouched official file that has an update. Naming a file also adds a new one and restores a removed one.
+             */
+            files?: string[] | null;
+            /**
+             * Overwrite Modified
+             * @description Edited official files the admin agrees to overwrite with the update. An edited file that is not named here is skipped.
+             * @default []
+             */
+            overwrite_modified?: string[];
+        };
+        /** ExternalCatalogUpdateResultModel */
+        ExternalCatalogUpdateResultModel: {
+            /**
+             * Name
+             * @description The file
+             */
+            name: string;
+            /**
+             * Outcome
+             * @description `updated`: replaced by a newer revision. `added`: written as a new or restored file. `skipped`: left alone (see `message`). `failed`: downloading, verifying, validating or writing failed; the folder is unchanged for this file.
+             * @enum {string}
+             */
+            outcome: "updated" | "added" | "skipped" | "failed";
+            /**
+             * Message
+             * @description What happened, or why not
+             */
+            message: string;
         };
         /**
          * External Image Generation
@@ -26169,6 +26318,8 @@ export type components = {
          *         external_seedream_api_key: API key for Seedream image generation.
          *         external_seedream_base_url: Base URL override for Seedream image generation.
          *         external_providers: Credentials of external image providers by provider ID: `api_key` and an optional `base_url` override. Written to `api_keys.yaml` when an admin sets a key in the app; the `external_<provider>_api_key` and `external_<provider>_base_url` settings above are still read.
+         *         external_models_catalog_url: Base URL of the online catalog of external models (an `index.json` and a `providers/` folder). `https://`, or `http://` for localhost.
+         *         external_models_check_on_startup: Check the online catalog for updates in the background when Invoke starts. Updates are only applied when an administrator asks for them.
          *         base_url: Public base path when running behind a reverse proxy under a sub-path, e.g. `/invoke`. Set only when the proxy PRESERVES the sub-path (the backend receives `/invoke/api/...`). Leave unset when the proxy strips the sub-path or when serving at the domain root.
          *         forwarded_allow_ips: Comma-separated list of IPs (or `*`) allowed to set X-Forwarded-* headers. Set to the reverse proxy's IP. Only used when `base_url` is set.
          *         http_compression_level: Compression level for gzipped HTTP API responses. 0 disables response compression entirely, 1 is fastest, 9 (the default) is smallest. Compression runs on the event loop and blocks the whole server while it works, and level 9 costs about 5.5x the time of level 1 for 0.4 percentage points of extra compression, so lowering this makes the app noticeably more responsive on large libraries. Set to 0 when a reverse proxy already compresses responses.
@@ -26841,6 +26992,18 @@ export type components = {
             external_providers?: {
                 [key: string]: components["schemas"]["ExternalProviderCredentials"];
             };
+            /**
+             * External Models Catalog Url
+             * @description Base URL of the online catalog of external models (an `index.json` and a `providers/` folder). `https://`, or `http://` for localhost.
+             * @default https://raw.githubusercontent.com/invoke-ai/external-models/main/
+             */
+            external_models_catalog_url?: string;
+            /**
+             * External Models Check On Startup
+             * @description Check the online catalog for updates in the background when Invoke starts. Updates are only applied when an administrator asks for them.
+             * @default false
+             */
+            external_models_check_on_startup?: boolean;
         };
         /**
          * InvokeAIAppConfigWithSetFields
@@ -69678,7 +69841,113 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The file could not be written (it may be open in another program) */
+            /** @description The file could not be written (it may be open in another program), the folder is unusable, or another catalog operation is running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_external_models_catalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalCatalogStatusModel"];
+                };
+            };
+        };
+    };
+    update_external_models_catalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExternalCatalogUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalCatalogUpdateModel"];
+                };
+            };
+            /** @description A requested file needs the online index and no check has found one yet, the folder is unusable, or another catalog operation is running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_external_models_catalog_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name of a file the online catalog added and no longer lists */
+                file_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalCatalogStatusModel"];
+                };
+            };
+            /** @description The file is not an official file that came from the online catalog */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The online catalog still lists the file or was never checked, the file could not be deleted, or another catalog operation is running */
             409: {
                 headers: {
                     [name: string]: unknown;

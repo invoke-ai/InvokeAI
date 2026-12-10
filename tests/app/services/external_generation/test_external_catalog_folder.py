@@ -9,6 +9,7 @@ from invokeai.app.services.external_generation.external_catalog_folder import (
     MANIFEST_NAME,
     CatalogFileState,
     catalog_file_states,
+    install_official_file,
     load_external_catalog,
     restore_official_file,
     sync_official_catalog_files,
@@ -17,10 +18,13 @@ from invokeai.app.services.external_generation.external_catalog_folder import (
 LOGGER = logging.getLogger("test")
 
 
-def _provider_file(provider_id: str, model_ids: tuple[str, ...] = ("m1",), description: str = "d") -> str:
+def _provider_file(
+    provider_id: str, model_ids: tuple[str, ...] = ("m1",), description: str = "d", revision: int = 1
+) -> str:
     return json.dumps(
         {
             "schema_version": 1,
+            "revision": revision,
             "provider": {
                 "id": provider_id,
                 "name": provider_id.title(),
@@ -74,7 +78,7 @@ def test_the_first_sync_copies_every_official_file_and_records_it(bundled: Path,
 
 def test_an_untouched_official_file_follows_a_newer_bundled_file(bundled: Path, folder: Path) -> None:
     sync_official_catalog_files(bundled, folder, LOGGER)
-    (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m2")), encoding="utf-8")
+    (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m2"), revision=2), encoding="utf-8")
 
     sync_official_catalog_files(bundled, folder, LOGGER)
 
@@ -85,13 +89,18 @@ def test_an_untouched_official_file_follows_a_newer_bundled_file(bundled: Path, 
 def test_an_edited_official_file_is_kept_and_reports_the_update(bundled: Path, folder: Path) -> None:
     sync_official_catalog_files(bundled, folder, LOGGER)
     (folder / "alpha.json").write_text(_provider_file("alpha", description="mine"), encoding="utf-8")
-    (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m2")), encoding="utf-8")
+    (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m2"), revision=2), encoding="utf-8")
 
     sync_official_catalog_files(bundled, folder, LOGGER)
 
     assert "mine" in (folder / "alpha.json").read_text(encoding="utf-8")
     assert catalog_file_states(bundled, folder, LOGGER)[0] == CatalogFileState(
-        "alpha.json", "official_modified", update_available=True
+        "alpha.json",
+        "official_modified",
+        update_available=True,
+        local_revision=1,
+        recorded_revision=1,
+        bundled_revision=2,
     )
 
 
@@ -101,7 +110,9 @@ def test_an_edited_official_file_without_a_newer_bundled_file_has_no_update(bund
 
     sync_official_catalog_files(bundled, folder, LOGGER)
 
-    assert catalog_file_states(bundled, folder, LOGGER)[0] == CatalogFileState("alpha.json", "official_modified")
+    assert catalog_file_states(bundled, folder, LOGGER)[0] == CatalogFileState(
+        "alpha.json", "official_modified", local_revision=1, recorded_revision=1, bundled_revision=1
+    )
 
 
 def test_an_official_file_the_admin_deleted_stays_deleted(bundled: Path, folder: Path) -> None:
@@ -288,13 +299,13 @@ def test_an_edited_official_file_keeps_its_rank_so_the_admins_file_overrides_it_
 def test_a_file_equal_to_the_shipped_one_is_official_whatever_the_manifest_says(bundled: Path, folder: Path) -> None:
     """An interrupted sync wrote the new file but not the manifest; an edit can also equal the new version."""
     sync_official_catalog_files(bundled, folder, LOGGER)
-    (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m2")), encoding="utf-8")
+    (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m2"), revision=2), encoding="utf-8")
     (folder / "alpha.json").write_bytes((bundled / "alpha.json").read_bytes())
     # The manifest still holds the hash of the old version.
     assert _kinds(bundled, folder)["alpha.json"] == "official"
 
     sync_official_catalog_files(bundled, folder, LOGGER)
-    (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m2", "m3")), encoding="utf-8")
+    (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m2", "m3"), revision=3), encoding="utf-8")
     sync_official_catalog_files(bundled, folder, LOGGER)
 
     assert "m3" in (folder / "alpha.json").read_text(encoding="utf-8")
@@ -447,7 +458,7 @@ def test_a_folder_that_cannot_be_written_loads_the_shipped_files_read_only_and_s
     config = InvokeAIAppConfig()
     config._root = tmp_path / "root"
     config.external_models_path.mkdir(parents=True)
-    monkeypatch.setattr(module, "_write_atomically", lambda *_: (_ for _ in ()).throw(PermissionError(13, "read-only")))
+    monkeypatch.setattr(module, "write_atomically", lambda *_: (_ for _ in ()).throw(PermissionError(13, "read-only")))
 
     catalog = load_external_catalog(config, LOGGER, bundled)
 
@@ -478,11 +489,105 @@ def test_a_file_that_cannot_be_updated_is_reported_but_the_folder_copy_stays(
     config = InvokeAIAppConfig()
     config._root = tmp_path / "root"
     load_external_catalog(config, LOGGER, bundled)
-    (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m2")), encoding="utf-8")
-    monkeypatch.setattr(module, "_write_atomically", lambda *_: (_ for _ in ()).throw(PermissionError(13, "locked")))
+    (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m2"), revision=2), encoding="utf-8")
+    monkeypatch.setattr(module, "write_atomically", lambda *_: (_ for _ in ()).throw(PermissionError(13, "locked")))
 
     catalog = load_external_catalog(config, LOGGER, bundled)
 
     assert set(catalog.providers) == {"alpha", "beta"}
     assert catalog.folder_error is not None and "alpha.json: locked" in catalog.folder_error
     assert "loaded from the shipped copy" not in catalog.folder_error
+
+
+# --- revisions -----------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("bundled_revision", "replaced"), [(2, True), (1, False), (0, False)])
+def test_an_untouched_file_is_replaced_only_by_a_higher_bundled_revision(
+    bundled: Path, folder: Path, bundled_revision: int, replaced: bool
+) -> None:
+    sync_official_catalog_files(bundled, folder, LOGGER)
+    # Starts from revision 1; a lower one is what an older Invoke ships after the file was updated online.
+    (bundled / "alpha.json").write_text(
+        _provider_file("alpha", ("m1", "m2"), revision=bundled_revision), encoding="utf-8"
+    )
+
+    sync_official_catalog_files(bundled, folder, LOGGER)
+
+    assert ("m2" in (folder / "alpha.json").read_text(encoding="utf-8")) is replaced
+    assert _manifest(folder)["files"]["alpha.json"]["revision"] == (bundled_revision if replaced else 1)
+
+
+def test_a_file_updated_online_is_not_downgraded_by_an_older_bundled_file(bundled: Path, folder: Path) -> None:
+    sync_official_catalog_files(bundled, folder, LOGGER)
+    update = _provider_file("alpha", ("m1", "m2"), revision=3).encode("utf-8")
+    install_official_file(folder, "alpha.json", update, revision=3, online_provider=None, logger=LOGGER)
+    (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m3"), revision=2), encoding="utf-8")
+
+    sync_official_catalog_files(bundled, folder, LOGGER)
+
+    assert (folder / "alpha.json").read_bytes() == update
+    assert _kinds(bundled, folder)["alpha.json"] == "official"
+
+
+def test_a_bundled_file_of_the_same_revision_but_other_content_does_not_replace_the_file(
+    bundled: Path, folder: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    sync_official_catalog_files(bundled, folder, LOGGER)
+    original = (folder / "alpha.json").read_bytes()
+    (bundled / "alpha.json").write_text(_provider_file("alpha", ("m1", "m2")), encoding="utf-8")
+
+    with caplog.at_level(logging.DEBUG, logger="test"):
+        sync_official_catalog_files(bundled, folder, LOGGER)
+
+    assert (folder / "alpha.json").read_bytes() == original
+    assert [r.levelno for r in caplog.records if "same revision" in r.getMessage()] == [logging.DEBUG]
+
+
+def test_a_manifest_from_before_revisions_takes_the_revision_of_an_untouched_file_and_zero_for_an_edited_one(
+    bundled: Path, folder: Path
+) -> None:
+    sync_official_catalog_files(bundled, folder, LOGGER)
+    (folder / "beta.json").write_text(_provider_file("beta", description="mine", revision=5), encoding="utf-8")
+    manifest = _manifest(folder)
+    for entry in manifest["files"].values():
+        del entry["revision"]
+    (folder / MANIFEST_NAME).write_text(json.dumps(manifest), encoding="utf-8")
+
+    states = {s.name: s for s in catalog_file_states(bundled, folder, LOGGER)}
+
+    assert (states["alpha.json"].kind, states["alpha.json"].recorded_revision) == ("official", 1)
+    assert (states["beta.json"].kind, states["beta.json"].recorded_revision) == ("official_modified", 0)
+
+
+@pytest.mark.parametrize("revision", [0, -1, "2", 1.5, True, None])
+def test_a_file_with_an_invalid_revision_is_an_error_of_that_file(
+    bundled: Path, tmp_path: Path, revision: object
+) -> None:
+    config = InvokeAIAppConfig()
+    config._root = tmp_path / "root"
+    load_external_catalog(config, LOGGER, bundled)
+    document = json.loads((config.external_models_path / "alpha.json").read_text(encoding="utf-8"))
+    document["revision"] = revision
+    (config.external_models_path / "alpha.json").write_text(json.dumps(document), encoding="utf-8")
+
+    catalog = load_external_catalog(config, LOGGER, bundled)
+
+    if revision is None:  # an own file or an older official one may omit it
+        assert catalog.errors == [] and "alpha" in catalog.providers
+    else:
+        assert [(e.file, e.location) for e in catalog.errors] == [("alpha.json", "revision")]
+        assert "alpha" not in catalog.providers
+
+
+def test_an_own_file_does_not_need_a_revision(bundled: Path, tmp_path: Path) -> None:
+    config = InvokeAIAppConfig()
+    config._root = tmp_path / "root"
+    load_external_catalog(config, LOGGER, bundled)
+    document = json.loads(_provider_file("mine"))
+    del document["revision"]
+    (config.external_models_path / "mine.json").write_text(json.dumps(document), encoding="utf-8")
+
+    catalog = load_external_catalog(config, LOGGER, bundled)
+
+    assert catalog.errors == [] and "mine" in catalog.providers

@@ -18,6 +18,7 @@ from invokeai.app.services.download.download_default import DownloadQueueService
 from invokeai.app.services.events.events_fastapievents import FastAPIEventService
 from invokeai.app.services.external_generation.credentials import base_url_problem
 from invokeai.app.services.external_generation.external_catalog_folder import load_external_catalog
+from invokeai.app.services.external_generation.external_catalog_online import check_online_catalog_in_background
 from invokeai.app.services.external_generation.external_dismissals import ExternalModelDismissals
 from invokeai.app.services.external_generation.external_generation_default import ExternalGenerationService
 from invokeai.app.services.external_generation.startup import sync_configured_external_starter_models
@@ -319,6 +320,8 @@ class ApiDependencies:
             logger=logger,
             dismissed=external_generation.dismissals.sources(),
         )
+        if configuration.external_models_check_on_startup:
+            check_online_catalog_in_background(configuration, logger)
         ApiDependencies.database = database
 
     @staticmethod

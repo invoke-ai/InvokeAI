@@ -1,5 +1,6 @@
 {
   "schema_version": 1,
+  "revision": 1,
   "provider": {
     "id": "gemini",
     "name": "Google Gemini",

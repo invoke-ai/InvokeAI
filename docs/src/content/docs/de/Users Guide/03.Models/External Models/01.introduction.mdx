@@ -71,14 +71,47 @@ Ein Schlüssel für einen Anbieter, dessen Datei fehlt (gelöscht oder fehlerhaf
 
 Die Anbieter und ihre Modelle werden durch JSON-Dateien im Ordner `external_models` Ihres Invoke-Stammverzeichnisses beschrieben. Invoke liefert eine Datei pro Anbieter mit und hält sie aktuell:
 
-- Eine Datei, die Sie nie angefasst haben, wird aktualisiert, wenn ein neueres Invoke eine neuere Fassung mitliefert.
-- Eine Datei, die Sie bearbeitet haben, bleibt unangetastet. Der Modell-Manager zeigt sie mit der Option **Mit Update überschreiben**, wenn ein Update verfügbar ist; **Mit Update überschreiben** ersetzt sie durch die mitgelieferte Datei. Eine bearbeitete Datei ohne Update wird nicht aufgelistet. Sie behält ihren offiziellen Rang: Ihre eigenen Dateien können ihre Modelle weiterhin überschreiben.
+- Eine Datei, die Sie nie angefasst haben, wird aktualisiert, wenn ein neueres Invoke eine neuere Fassung mitliefert oder wenn Sie ein Update aus dem [Online-Katalog](#updates-from-the-online-catalog) anwenden. Jede offizielle Datei trägt eine `revision`, und nur eine höhere Revision ersetzt sie; eine online aktualisierte Datei wird also nie von einer älteren mitgelieferten zurückgesetzt.
+- Eine Datei, die Sie bearbeitet haben, bleibt unangetastet. Der Modell-Manager zeigt sie mit der Option **Mit Update überschreiben**, wenn ein Update verfügbar ist; **Mit Update überschreiben** ersetzt sie durch die neuere Datei. Eine bearbeitete Datei wird als **Geändert** aufgelistet, und **Wiederherstellen** bringt die neueste Fassung zurück. Sie behält ihren offiziellen Rang: Ihre eigenen Dateien können ihre Modelle weiterhin überschreiben.
 - Eine Datei, die Sie gelöscht haben, bleibt gelöscht. Der Modell-Manager führt sie als entfernt, und **Wiederherstellen** bringt sie zurück.
 - Eine Datei, die ein neueres Invoke nicht mehr mitliefert, wird entfernt, wenn Sie sie nie angefasst haben. Haben Sie sie bearbeitet, bleibt sie als eine Ihrer eigenen Dateien erhalten.
 
-Welche Dateien Invoke geschrieben hat, vermerkt es in `.invoke-manifest.json` im selben Ordner. Lassen Sie diese Datei in Ruhe. Geht sie verloren, gelten Dateien, die den mitgelieferten entsprechen, als unverändert und jede andere Datei als geändert, sodass nichts von Ihren Änderungen überschrieben wird. Offizielle Dateien, die Sie gelöscht hatten, kommen zurück, denn ohne das Manifest kann Invoke eine Löschung nicht von einer nie kopierten Datei unterscheiden.
+Welche Dateien Invoke geschrieben hat, vermerkt es mit ihren Revisionen in `.invoke-manifest.json` im selben Ordner, und das letzte Ergebnis einer Online-Prüfung in `.invoke-online-index.json`. Lassen Sie beide Dateien in Ruhe. Geht das Manifest verloren, gelten Dateien, die den mitgelieferten entsprechen, als unverändert und jede andere Datei als geändert, sodass nichts von Ihren Änderungen überschrieben wird. Offizielle Dateien, die Sie gelöscht hatten, kommen zurück, denn ohne das Manifest kann Invoke eine Löschung nicht von einer nie kopierten Datei unterscheiden.
 
-Der Modell-Manager zeigt einen Hinweis mit den Dateien, die Probleme haben (Datei, Stelle im JSON und Grund), den bearbeiteten offiziellen Dateien, für die ein Update verfügbar ist, und den gelöschten offiziellen Dateien. Dateien ohne Problem werden nicht aufgelistet. Eine fehlerhafte Datei oder ein fehlerhaftes Modell hindert die anderen nie am Laden. Änderungen, die Sie von Hand im Ordner vornehmen, gelten ab dem nächsten Start von Invoke; **Wiederherstellen** und **Mit Update überschreiben** gelten sofort. Kann Invoke nicht in den Ordner schreiben, werden die dort fehlenden offiziellen Dateien aus der mitgelieferten Kopie schreibgeschützt geladen, und der Modell-Manager weist darauf hin.
+Der Bereich **Katalog externer Modelle** unter **API-Schlüssel** listet jede Datei mit ihrem Status und, bei einer Datei mit Problemen, der Stelle im JSON und dem Grund. Eine fehlerhafte Datei oder ein fehlerhaftes Modell hindert die anderen nie am Laden. Änderungen, die Sie von Hand im Ordner vornehmen, gelten ab dem nächsten Start von Invoke; **Wiederherstellen** und **Mit Update überschreiben** gelten sofort. Kann Invoke nicht in den Ordner schreiben, werden die dort fehlenden offiziellen Dateien aus der mitgelieferten Kopie schreibgeschützt geladen, und der Modell-Manager weist darauf hin.
+
+### Updates aus dem Online-Katalog
+
+Zwischen zwei Invoke-Versionen erreichen neue Modelle und Korrekturen Sie über den Online-Katalog, ein öffentliches Repository mit denselben Anbieter-Dateien (`invoke-ai/external-models`). Invoke kontaktiert ihn nie von selbst, sondern nur auf Ihren Wunsch: Öffnen Sie im Modell-Manager **API-Schlüssel** und klicken Sie im Bereich **Katalog externer Modelle** auf **Auf Updates prüfen**. Die Prüfung liest nur den Index des Katalogs und ändert nichts. Ihr Ergebnis bleibt erhalten, sodass die Liste die verfügbaren Updates auch nach einem Neustart zeigt. Um bei jedem Start von Invoke im Hintergrund zu prüfen, setzen Sie `external_models_check_on_startup: true` in `invokeai.yaml`; auch das prüft nur.
+
+Jede Datei in der Liste hat einen Status:
+
+| Status | Bedeutung | Aktionen |
+| --- | --- | --- |
+| Aktuell | Es gibt nichts Neueres. | keine |
+| Update verfügbar | Eine unveränderte offizielle Datei hat eine neuere Revision. | **Aktualisieren** |
+| Geändert | Sie haben eine offizielle Datei bearbeitet; es gibt nichts Neueres. | **Wiederherstellen**, um zur neuesten offiziellen Fassung zurückzukehren, aus diesem Invoke-Release oder dem Online-Katalog |
+| Geändert, Update verfügbar | Sie haben sie bearbeitet, und es gibt eine neuere Revision. | **Mit Update überschreiben** ersetzt Ihre Änderungen |
+| Benötigt neueres Invoke | Die Online-Datei nutzt ein Format oder Funktionen eines neueren Invoke; die Liste nennt die Version. | keine; Invoke aktualisieren |
+| Neu | Der Katalog hat eine Datei, die Sie nicht haben, zum Beispiel einen neuen Anbieter. | **Hinzufügen** |
+| Entfernt | Sie haben eine offizielle Datei gelöscht. | **Wiederherstellen** |
+| Nicht mehr online | Eine Datei aus dem Katalog, die der Katalog nicht mehr führt. | **Entfernen** |
+| Fehlerhaft | Die Datei hat Ladefehler. | **Mit Update überschreiben** oder **Wiederherstellen**; beides ersetzt sie durch die neueste mitgelieferte oder Online-Fassung, auch bei gleicher Revision |
+| Eigene Datei | Eine Ihrer eigenen Dateien. | keine; Invoke ändert sie nie |
+
+Ein Update kann mit einem neueren Invoke kommen, das eine neuere Fassung der Datei mitliefert (dafür ist keine Online-Prüfung nötig), oder aus dem Online-Katalog; das Kennzeichen in der Liste zeigt, woher. Haben beide eines, gilt die höhere Revision, bei Gleichstand die mitgelieferte Datei.
+
+**Alle aktualisieren** wendet jede unveränderte offizielle Datei mit einem Update an. Es fügt keine neuen Dateien hinzu und fasst bearbeitete Dateien nicht an; neue und bearbeitete Dateien wenden Sie einzeln an. Bevor eine Datei geschrieben wird, lädt Invoke sie herunter, prüft sie gegen den SHA-256 im Index und lädt sie einmal für sich mit denselben Regeln wie der Ordner, sodass eine Datei, die nicht gültig ist, nie in den Ordner gelangt. Eine ungültige Datei wird gemeldet, die übrigen werden trotzdem angewendet. Jede Datei wird ganz oder gar nicht geschrieben. Nach einem Update wird der Katalog sofort neu geladen, und Modelle von Anbietern mit Schlüssel werden wie beim Start installiert, ausgenommen die, die Sie absichtlich gelöscht haben.
+
+**Entfernen** löscht die Datei und lässt sonst alles stehen: Modelle, die Sie von diesem Anbieter installiert haben, bleiben in der Bibliothek und zeigen **Definition fehlt**, und ein dafür gespeicherter Schlüssel bleibt in `api_keys.yaml`. Eine bearbeitete Datei bleibt als eine Ihrer eigenen Dateien erhalten.
+
+Regeln, die der Online-Katalog nicht ändern kann:
+
+- Eine Datei behält den Anbieter, den sie definiert. Eine Datei namens `gemini.json`, die plötzlich einen anderen Anbieter definiert, wird abgelehnt.
+- Eine neue Datei darf nicht die ID eines Anbieters verwenden, den Invoke mitliefert, der früher hinzugefügt wurde oder den eine Ihrer eigenen Dateien definiert.
+- Eine Datei, deren Revision nicht höher ist als Ihre, wird nur angewendet, wenn Sie sie wiederherstellen oder selbst überschreiben.
+
+Invoke liest den Katalog von `external_models_catalog_url` (Standard `https://raw.githubusercontent.com/invoke-ai/external-models/main/`). Das muss eine `https://`-URL sein, oder `http://` für `localhost`. Die Anfragen enthalten keine Schlüssel oder Zugangsdaten, und eine Weiterleitung auf einen anderen Host wird abgelehnt.
 
 ### Eigene Modelle und Anbieter hinzufügen
 
