@@ -578,7 +578,7 @@ def test_openai_input_fidelity_is_sent_in_the_edits_form_only(monkeypatch: pytes
     assert result.effective_options == {"quality": "auto", "background": "transparent", "input_fidelity": "low"}
 
 
-def test_gemini_options_go_into_the_generation_config_and_the_thinking_config(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_gemini_options_go_into_the_generation_config(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _post(monkeypatch, {"candidates": [{"content": {"parts": [{"inlineData": {"data": _png()}}]}}]})
 
     _service("gemini").generate(
@@ -587,7 +587,9 @@ def test_gemini_options_go_into_the_generation_config_and_the_thinking_config(mo
 
     body = calls[0]["json"]
     assert body["generationConfig"]["temperature"] == 0.3
-    assert body["thinkingConfig"] == {"thinkingLevel": "HIGH"}
+    # A top-level `thinkingConfig` is rejected by the API with 400 "Unknown name".
+    assert "thinkingConfig" not in body
+    assert body["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "HIGH"}
 
 
 def test_gemini_without_values_sends_neither_option(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -596,7 +598,7 @@ def test_gemini_without_values_sends_neither_option(monkeypatch: pytest.MonkeyPa
     _service("gemini").generate(_request("gemini", "gemini-2.5-flash-image", {}))
 
     assert "temperature" not in calls[0]["json"]["generationConfig"]
-    assert "thinkingConfig" not in calls[0]["json"]
+    assert "thinkingConfig" not in calls[0]["json"]["generationConfig"]
 
 
 def test_seedream_sends_the_watermark_and_nests_the_prompt_optimizer(monkeypatch: pytest.MonkeyPatch) -> None:
