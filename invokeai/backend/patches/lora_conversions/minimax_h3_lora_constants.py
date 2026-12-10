@@ -28,7 +28,8 @@
 # the conversion code, so the two agree on what counts as an H3 LoRA.
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from typing import Any, Literal, Protocol
 
 from invokeai.backend.patches.lora_conversions.kohya_key_utils import (
     INDEX_PLACEHOLDER,
@@ -233,4 +234,56 @@ def find_minimax_h3_lora_defect(str_keys: Iterable[str]) -> str | None:
         group_minimax_h3_lora_keys(str_keys)
     except ValueError as e:
         return str(e)
+    return None
+
+
+class _LoRAProbeLike(Protocol):
+    """What ``minimax_h3_lora_target`` reads of ``lora_families.LoRAProbe`` (which imports this module)."""
+
+    state_dict: Mapping[Any, Any]
+    metadata: Mapping[str, Any]
+
+    @property
+    def keys(self) -> list[str]: ...
+
+
+# H3 and H3-Image LoRAs share every module name; the image transformer differs by its output heads. In the native
+# layout the heads are one fused ``final_layer.video_out`` Linear: ``MINIMAX_H3_IMAGE_PDD_HEADS`` x 96 output rows
+# for H3-Image, 96 for video. Trainers also stamp the base into the header (``ss_base_model_version``).
+MINIMAX_H3_IMAGE_PDD_HEADS = 6
+MINIMAX_H3_PATCH_DIM = 96
+_H3_IMAGE_HEADER_RE = re.compile(r"h3[-_]image(?![a-z0-9])", re.IGNORECASE)
+_H3_VIDEO_HEADER_RE = re.compile(r"minimax[-_]?h3(?![-_]?image)", re.IGNORECASE)
+_H3_VIDEO_OUT_UP_RE = re.compile(r"^final_layer\.video_out\.(?:lora_B|lora_up)\.weight$")
+_H3_AUDIO_KEY_RE = re.compile(_PEFT_PREFIX_RE + r"(?:audio_patch_proj|final_layer\.audio_out)\.")
+
+
+def has_minimax_h3_audio_keys(str_keys: Iterable[str]) -> bool:
+    """True if a LoRA touches the video transformer's audio projections, which H3-Image does not have."""
+    return any(_H3_AUDIO_KEY_RE.search(normalize_minimax_h3_lora_key(k)) for k in str_keys)
+
+
+def minimax_h3_lora_target(probe: _LoRAProbeLike) -> Literal["video", "image"] | None:
+    """Which MiniMax H3 transformer a native-layout LoRA targets, or None when the file cannot say.
+
+    "image": the header names H3-Image (``ss_base_model_version`` / ``modelspec.architecture``), or the fused output
+    head has the 6 x 96 rows of H3-Image's per-step heads. "video": the header names MiniMax H3 without "image", the
+    file touches audio modules, or its output head has the 96 rows of the video transformer's single ``proj_out``.
+    """
+    headers = [str(probe.metadata.get(field) or "") for field in ("ss_base_model_version", "modelspec.architecture")]
+    if any(_H3_IMAGE_HEADER_RE.search(header) for header in headers):
+        return "image"
+    if any(_H3_VIDEO_HEADER_RE.search(header) for header in headers):
+        return "video"
+    head_rows: set[int] = set()
+    for key in probe.keys:
+        layer = _PEFT_PREFIX_STRIP_RE.sub("", normalize_minimax_h3_lora_key(key), count=1)
+        if _H3_VIDEO_OUT_UP_RE.match(layer):
+            head_rows.add(int(probe.state_dict[key].shape[0]))
+    if MINIMAX_H3_PATCH_DIM * MINIMAX_H3_IMAGE_PDD_HEADS in head_rows:
+        return "image"
+    if has_minimax_h3_audio_keys(probe.keys):
+        return "video"
+    if MINIMAX_H3_PATCH_DIM in head_rows:
+        return "video"
     return None

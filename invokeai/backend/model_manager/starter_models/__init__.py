@@ -250,6 +250,11 @@ from invokeai.backend.model_manager.starter_models.minimax_h3 import (
     minimax_h3_ref2va_int8_transformer,
     minimax_h3_turbo_lora,
 )
+from invokeai.backend.model_manager.starter_models.minimax_h3_image import (
+    minimax_h3_image_components,
+    minimax_h3_image_diffusers,
+    minimax_h3_image_int8_transformer,
+)
 from invokeai.backend.model_manager.starter_models.moss_image import (
     moss_image_base,
     moss_image_base_gguf_q4_k_m,
@@ -670,6 +675,9 @@ STARTER_MODELS: list[StarterModel] = [
     minimax_h3_turbo_lora,
     minimax_h3_lightx2v_turbo_lora,
     minimax_h3_lightx2v_ref2v_turbo_lora,
+    minimax_h3_image_int8_transformer,
+    minimax_h3_image_components,
+    minimax_h3_image_diffusers,
     ltx2_5_dev_transformer_int8,
     ltx2_5_distilled_transformer_int8,
     ltx2_5_distilled_transformer_nvfp4,
@@ -903,6 +911,15 @@ minimax_h3_bundle: list[StarterModel] = [
     minimax_h3_lightx2v_ref2v_turbo_lora,
 ]
 
+# The int8 working set for MiniMax-H3-Image (~50 GB): shared components from the official repo, Comfy-Org's
+# pruned int8 transformer and the MiniMax H3 text encoder it shares with the video model. Each description carries
+# the license note.
+minimax_h3_image_bundle: list[StarterModel] = [
+    minimax_h3_image_components,
+    minimax_h3_int8_text_encoder,
+    minimax_h3_image_int8_transformer,
+]
+
 # Base only: each pipeline bundles its own copy of the ~17GB encoder, so the bundle does not download it twice.
 moss_image_bundle: list[StarterModel] = [
     moss_image_base,
@@ -928,6 +945,7 @@ STARTER_BUNDLES: dict[str, StarterModelBundle] = {
     BaseModelType.Flux3: StarterModelBundle(name="FLUX.3", models=flux3_bundle),
     BaseModelType.Wan: StarterModelBundle(name="Wan 2.2", models=wan_bundle),
     BaseModelType.MiniMaxH3: StarterModelBundle(name="MiniMax H3", models=minimax_h3_bundle),
+    BaseModelType.MiniMaxH3Image: StarterModelBundle(name="MiniMax-H3-Image", models=minimax_h3_image_bundle),
     BaseModelType.LTX2: StarterModelBundle(name="LTX 2.5", models=ltx2_bundle),
     BaseModelType.Ideogram4: StarterModelBundle(name="Ideogram 4", models=ideogram_bundle),
     BaseModelType.MossImage: StarterModelBundle(name="MOSS-Image", models=moss_image_bundle),

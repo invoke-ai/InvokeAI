@@ -82,6 +82,7 @@ from invokeai.backend.model_manager.configs.lora import (
     LoRA_LyCORIS_Krea2_Config,
     LoRA_LyCORIS_LTX2_Config,
     LoRA_LyCORIS_MiniMaxH3_Config,
+    LoRA_LyCORIS_MiniMaxH3Image_Config,
     LoRA_LyCORIS_MossImage_Config,
     LoRA_LyCORIS_QwenImage21_Config,
     LoRA_LyCORIS_QwenImage_Config,
@@ -107,6 +108,7 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Checkpoint_Krea2_Config,
     Main_Checkpoint_LTX2_Config,
     Main_Checkpoint_MiniMaxH3_Config,
+    Main_Checkpoint_MiniMaxH3Image_Config,
     Main_Checkpoint_MossImage_Config,
     Main_Checkpoint_QwenImage21_Config,
     Main_Checkpoint_QwenImage_Config,
@@ -125,6 +127,7 @@ from invokeai.backend.model_manager.configs.main import (
     Main_Diffusers_Krea2_Config,
     Main_Diffusers_LTX2_Config,
     Main_Diffusers_MiniMaxH3_Config,
+    Main_Diffusers_MiniMaxH3Image_Config,
     Main_Diffusers_MossImage_Config,
     Main_Diffusers_QwenImage21_Config,
     Main_Diffusers_QwenImage_Config,
@@ -405,12 +408,15 @@ _MAX_SEARCH_DEPTH = 2
 # classes are resolved from the installed Diffusers/Transformers exports below.
 _PINNED_MODEL_CLASS_MARKERS = {
     "Krea2Pipeline",
-    # MiniMax H3 classes exist only in an unreleased diffusers branch (vendored under
-    # invokeai/backend/minimax_h3); the installed diffusers cannot resolve them.
+    # MiniMax H3 classes ship from diffusers 0.43 on (the video ones are also vendored under
+    # invokeai/backend/minimax_h3); pinned so an interpreter with an older diffusers still recognizes the folders.
     "MiniMaxH3ModularPipeline",
     "MiniMaxH3Transformer3DModel",
     "AutoencoderKLMiniMaxH3",
     "AutoencoderKLMiniMaxH3Audio",
+    "MiniMaxH3ImageModularPipeline",
+    "MiniMaxH3ImageTransformer2DModel",
+    "AutoencoderKLMiniMaxH3Image",
     # MOSS-Image's pipeline is remote code upstream; its classes are vendored under invokeai/backend/moss_image.
     "MOSSImagePipeline",
 }
@@ -486,6 +492,7 @@ AnyModelConfig = Annotated[
         Annotated[Main_Diffusers_Krea2_Config, Main_Diffusers_Krea2_Config.get_tag()],
         Annotated[Main_Diffusers_Flux3_Config, Main_Diffusers_Flux3_Config.get_tag()],
         Annotated[Main_Diffusers_MiniMaxH3_Config, Main_Diffusers_MiniMaxH3_Config.get_tag()],
+        Annotated[Main_Diffusers_MiniMaxH3Image_Config, Main_Diffusers_MiniMaxH3Image_Config.get_tag()],
         Annotated[Main_Diffusers_LTX2_Config, Main_Diffusers_LTX2_Config.get_tag()],
         Annotated[Main_Diffusers_MossImage_Config, Main_Diffusers_MossImage_Config.get_tag()],
         # Main (Pipeline) - checkpoint format
@@ -507,6 +514,7 @@ AnyModelConfig = Annotated[
         Annotated[Main_Checkpoint_Flux3_Config, Main_Checkpoint_Flux3_Config.get_tag()],
         Annotated[Main_Checkpoint_Anima_Config, Main_Checkpoint_Anima_Config.get_tag()],
         Annotated[Main_Checkpoint_MiniMaxH3_Config, Main_Checkpoint_MiniMaxH3_Config.get_tag()],
+        Annotated[Main_Checkpoint_MiniMaxH3Image_Config, Main_Checkpoint_MiniMaxH3Image_Config.get_tag()],
         Annotated[Main_Checkpoint_LTX2_Config, Main_Checkpoint_LTX2_Config.get_tag()],
         Annotated[Main_Checkpoint_MossImage_Config, Main_Checkpoint_MossImage_Config.get_tag()],
         # Main (Pipeline) - quantized formats
@@ -605,6 +613,7 @@ AnyModelConfig = Annotated[
         Annotated[LoRA_LyCORIS_Flux3_Config, LoRA_LyCORIS_Flux3_Config.get_tag()],
         Annotated[LoRA_LyCORIS_LTX2_Config, LoRA_LyCORIS_LTX2_Config.get_tag()],
         Annotated[LoRA_LyCORIS_MiniMaxH3_Config, LoRA_LyCORIS_MiniMaxH3_Config.get_tag()],
+        Annotated[LoRA_LyCORIS_MiniMaxH3Image_Config, LoRA_LyCORIS_MiniMaxH3Image_Config.get_tag()],
         Annotated[LoRA_LyCORIS_MossImage_Config, LoRA_LyCORIS_MossImage_Config.get_tag()],
         Annotated[LoRA_LyCORIS_ErnieImage_Config, LoRA_LyCORIS_ErnieImage_Config.get_tag()],
         Annotated[LoRA_LyCORIS_Ideogram4_Config, LoRA_LyCORIS_Ideogram4_Config.get_tag()],

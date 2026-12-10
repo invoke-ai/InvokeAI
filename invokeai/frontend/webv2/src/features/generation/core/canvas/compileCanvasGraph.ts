@@ -1139,7 +1139,7 @@ export const compileCanvasGraph = (input: CompileCanvasGraphInput): CompiledCanv
     throw new Error(`Canvas generation is not supported for ${model.name}.`);
   }
 
-  const family = builder(settings, model, outputIsIntermediate, runtimeProjectSettings);
+  const family = builder(settings, model, outputIsIntermediate, runtimeProjectSettings, { sizeIsFinal: true });
   const backendGraph = family.graph;
   const { compositing } = input;
 

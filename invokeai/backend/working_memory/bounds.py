@@ -191,6 +191,8 @@ UPPER_BOUND_EXCEPTIONS: Final[Mapping[str, float]] = MappingProxyType(
         "vae.qwen_image_2_1-miopen,native,windows-decode-bf16-2048x2048-tile512-AMDRadeonRX9060XT-reserved_peak": 1.55,
         "vae.qwen_image_2_1-miopen,native,windows-decode-bf16-4096x4096-tile512-AMDRadeonRX9060XT-reserved_peak": 1.40,
         "vae.qwen_image_2_1-miopen,native,windows-decode-bf16-512x1536-tile1024-AMDRadeonRX9060XT-reserved_peak": 1.50,
+        # MiniMax-H3-Image's float32 encode, whose cuDNN workspace steps up between 5120 and 6272 px.
+        "vae.minimax_h3_image-cudnn,native-encode-fp32-5120x5120-NVIDIAGeForceRTX4090-reserved_peak": 1.36,
     }
 )
 """In-fit points, by `point_id`, whose envelope sits more than 1.3x above them, with the ratio they are held to: their
@@ -283,7 +285,10 @@ own, rounded up to two decimals, so a refit that moves one shows in the data tes
   allocator has not yet jumped: held at 1.55x and 1.40x, the untiled line's 1.24x headroom at 512 px on top; and a
   512x1536 frame in 1024 px tiles, 5.91 GiB, at 1.50x, whose 512x1024 tiles nobody measured untiled. With expandable
   segments the fp32 512 px tile grows with the frame, from 4.46 GiB at 2048 px to 5.33 GiB at 6144 px, which sets the
-  flat line: the 2048 px frame is held at 1.34x."""
+  flat line: the 2048 px frame is held at 1.34x.
+- MiniMax-H3-Image's encode is float32 whatever the VAE loads in, and with cuDNN's native allocator on the RTX 4090 it
+  does not grow evenly: 0.748 GiB at 4096 px, 0.717 at 5120 px, 1.076 at 6272 px. The line that covers the largest
+  encode holds the 5120 px one at 1.36x."""
 
 
 def point_id(point: MeasuredPoint, spec: "EstimatorSpec") -> str:

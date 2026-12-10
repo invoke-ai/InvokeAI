@@ -7,7 +7,12 @@ import type { AspectRatioId, CanvasScaleMethod, GenerateModelConfig, PidMode } f
 import type { CanvasDocumentContractV3 } from '@workbench/canvas-engine/api';
 import type { WorkbenchState } from '@workbench/projectContracts';
 
-import { clampDimension, deriveAspectRatioId, getGenerationDimensions } from '@features/generation/settings';
+import {
+  clampDimension,
+  deriveAspectRatioId,
+  getDimensionMax,
+  getGenerationDimensions,
+} from '@features/generation/settings';
 import { subscribeArchitectureCapabilities } from '@features/models/architecturesStore';
 
 import type { WorkbenchCommands } from './workbenchStore';
@@ -48,6 +53,8 @@ export interface CanvasDimsReconcileInput {
   dims: { width: number; height: number };
   aspect?: CanvasDimsAspect;
   grid: number;
+  /** The architecture's largest side. */
+  max: number;
   prev: CanvasDimsSnapshot | null;
 }
 
@@ -91,6 +98,7 @@ export const reconcileCanvasDims = ({
   bbox,
   dims,
   grid,
+  max,
   prev,
 }: CanvasDimsReconcileInput): CanvasDimsReconcileResult => {
   if (!bbox) {
@@ -107,8 +115,8 @@ export const reconcileCanvasDims = ({
   const bboxChanged = !prev || gridChanged || prev.bboxWidth !== bbox.width || prev.bboxHeight !== bbox.height;
 
   if (bboxChanged) {
-    const width = clampDimension(bbox.width, grid);
-    const height = clampDimension(bbox.height, grid);
+    const width = clampDimension(bbox.width, grid, max);
+    const height = clampDimension(bbox.height, grid, max);
 
     return { ...aspectForFrame(aspect, bbox.width, bbox.height), height, kind: 'patch-dims', width };
   }
@@ -116,8 +124,8 @@ export const reconcileCanvasDims = ({
   const dimsChanged = prev!.dimsWidth !== dims.width || prev!.dimsHeight !== dims.height;
 
   if (dimsChanged) {
-    const width = clampDimension(dims.width, grid);
-    const height = clampDimension(dims.height, grid);
+    const width = clampDimension(dims.width, grid, max);
+    const height = clampDimension(dims.height, grid, max);
 
     if (width === bbox.width && height === bbox.height) {
       return { kind: 'none' };
@@ -234,7 +242,14 @@ export const createCanvasDimsSync = (
           ? generateValues.aspectRatioValue
           : 1,
     };
-    const result = reconcileCanvasDims({ aspect, bbox, dims: { height, width }, grid, prev });
+    const result = reconcileCanvasDims({
+      aspect,
+      bbox,
+      dims: { height, width },
+      grid,
+      max: getDimensionMax(readModelBase(generateValues) ?? '', readModelVariant(generateValues)),
+      prev,
+    });
     const projectId = project.id;
 
     switch (result.kind) {
@@ -309,11 +324,12 @@ export const createCanvasDimsSync = (
 
     const { bbox } = project.canvas.document;
     const model = base ? { base, type: readModelType(generateValues), variant } : undefined;
-    const { grid } = getGenerationDimensions(model, (generateValues.pidMode as PidMode | undefined) ?? 'off');
+    const { grid, max } = getGenerationDimensions(model, (generateValues.pidMode as PidMode | undefined) ?? 'off');
     const fitted = fitCanvasScalingToRatio(
       { height: scaling.height ?? bbox.height, width: scaling.width ?? bbox.width },
       ratio,
-      grid
+      grid,
+      max
     );
 
     if (fitted) {

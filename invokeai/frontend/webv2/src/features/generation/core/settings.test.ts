@@ -7,6 +7,7 @@ import type { GenerateWidgetValues, LoraModelConfig, MainModelConfig } from './t
 import { COMPONENT_SLOTS } from './componentSlots';
 import {
   calculateNewSize,
+  clampDimension,
   cloneGenerateWidgetValues,
   isLoraCompatibleWithModel,
   isGenerateSettings,
@@ -454,29 +455,39 @@ describe('LoRA settings helpers', () => {
 
 describe('dimension helpers', () => {
   it('fits a ratio into a pixel area on the dimension grid', () => {
-    const { height, width } = calculateNewSize(1, 1024 * 1024);
+    const { height, width } = calculateNewSize(1, 1024 * 1024, 8, 4096);
 
     expect(width).toBe(1024);
     expect(height).toBe(1024);
 
-    const wide = calculateNewSize(16 / 9, 1024 * 1024);
+    const wide = calculateNewSize(16 / 9, 1024 * 1024, 8, 4096);
 
     expect(wide.width % 8).toBe(0);
     expect(wide.height % 8).toBe(0);
     expect(wide.width / wide.height).toBeCloseTo(16 / 9, 1);
   });
 
+  it('fits and clamps against the architecture maximum it is given', () => {
+    // 6272 is the largest side MiniMax H3 Image renders.
+    expect(clampDimension(5472, 32, 6272)).toBe(5472);
+    expect(clampDimension(6304, 32, 6272)).toBe(6272);
+    expect(clampDimension(6304, 32, 4096)).toBe(4096);
+    // 16:9 at 6144 wide x 3456 high is within 6272, so it is not scaled down.
+    expect(calculateNewSize(16 / 9, 6144 * 3456, 32, 6272)).toEqual({ height: 3456, width: 6144 });
+    expect(calculateNewSize(16 / 9, 8000 * 8000, 32, 6272).width).toBe(6272);
+  });
+
   it('keeps the ratio at the size limits, scaling both sides instead of clamping one', () => {
     // 6144² at 16:9 is 8192×4608; halved to fit 4096.
-    expect(calculateNewSize(16 / 9, 6144 * 6144)).toEqual({ height: 2304, width: 4096 });
+    expect(calculateNewSize(16 / 9, 6144 * 6144, 8, 4096)).toEqual({ height: 2304, width: 4096 });
     // 2048² at 8:1 is 5792.6×724.1; scaled to fit 4096 wide, the height is exactly 512.
-    expect(calculateNewSize(8, 2048 * 2048)).toEqual({ height: 512, width: 4096 });
+    expect(calculateNewSize(8, 2048 * 2048, 8, 4096)).toEqual({ height: 512, width: 4096 });
     // 32² is below the 64px minimum on both sides.
-    expect(calculateNewSize(1, 32 * 32)).toEqual({ height: 64, width: 64 });
+    expect(calculateNewSize(1, 32 * 32, 8, 4096)).toEqual({ height: 64, width: 64 });
     // 48² at 4:1 is 96×24; scaled so the short side is 64, then 256×64.
-    expect(calculateNewSize(4, 48 * 48)).toEqual({ height: 64, width: 256 });
+    expect(calculateNewSize(4, 48 * 48, 8, 4096)).toEqual({ height: 64, width: 256 });
     // 64:1 is the widest ratio both limits allow: 4096×64 exactly.
-    expect(calculateNewSize(64, 1024 * 1024)).toEqual({ height: 64, width: 4096 });
+    expect(calculateNewSize(64, 1024 * 1024, 8, 4096)).toEqual({ height: 64, width: 4096 });
   });
 
   it('keeps a reference name through normalizing, trimmed and capped, and drops one that is empty or not text', () => {

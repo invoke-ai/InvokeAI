@@ -4194,6 +4194,7 @@
         "qwen3_5_encoder": "Qwen3 5 encoder",
         "mistral_encoder": "Mistral encoder",
         "qwen_image_component_source": "Qwen image component source",
+        "minimax_h3_image_component_source": "MiniMax-H3-Image component source",
         "qwen_image_vae": "Qwen image vae",
         "qwen_image_qwen_vl_encoder": "Qwen image qwen vl encoder",
         "wan_component_source": "Wan component source",

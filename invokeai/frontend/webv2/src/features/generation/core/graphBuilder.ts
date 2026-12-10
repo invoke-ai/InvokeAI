@@ -241,6 +241,10 @@ export const RECORDED_COMPONENT_FIELDS: Readonly<Record<string, Readonly<Record<
     qwen3_vl_vision_tower_model: ['qwen3_vl_vision_tower'],
     vae_model: ['vae'],
   },
+  minimax_h3_image_model_loader: {
+    component_source: ['minimax_h3_image_component_source'],
+    qwen3_vl_encoder_model: ['qwen3_vl_encoder'],
+  },
   moss_image_model_loader: { qwen3_5_encoder_model: ['qwen3_5_encoder'], vae_model: ['vae'] },
   pid_decoder_loader: { pid_decoder_model: ['pid_decoder'] },
   qwen_image_2_1_model_loader: {

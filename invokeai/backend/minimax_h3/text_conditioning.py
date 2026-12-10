@@ -46,6 +46,77 @@ def validate_text_encoder_depth(text_encoder) -> None:
         )
 
 
+class _ConditioningLayerReached(Exception):
+    """Raised by the capture hook to stop the forward once the conditioning layer has run."""
+
+
+# Device memory one conditioner forward needs above the encoder's weights, per presentation token and per vision patch
+# (the vision tower's rows before the 2x2 merge). Measured on an RTX 4090, Windows, torch 2.13.0+cu130,
+# transformers 5.10.4, bf16, the server's SDPA order (FLASH > CUDNN > EFFICIENT > MATH; the GQA causal call is served
+# by cuDNN on this build), native allocator, as torch.cuda.max_memory_reserved above the weights. The encoder was cut
+# to 4 decoder layers: per-layer activations are the same in every layer and none are retained, because the forward
+# stops at the conditioning layer. Images were 1024x1024 (1024 tokens / 4096 patches each). Peak reserved MiB, text
+# only: 4000 tokens 1066; with references, (tokens, patches) -> MiB: (1051, 4096) 346, (2082, 8192) 754,
+# (4144, 16384) 1562, (8268, 32768) 3110, (12395, 49152) 4444, (16523, 65536) 5922. The coefficients cover every
+# point and over-reserve none by more than 1.2x. On ROCm the math fallback is chunked by the SDPA guard; on Linux CUDA
+# flash serves the call, so these numbers are the conservative case.
+def estimate_conditioner_working_memory(num_tokens: int, num_vision_patches: int) -> int:
+    """Bytes of device memory one :func:`run_text_conditioner` forward needs above the encoder's weights."""
+    return int(0.30 * 1024**2 * num_tokens + 0.025 * 1024**2 * num_vision_patches)
+
+
+def run_text_conditioner(
+    text_encoder,
+    processor,
+    token_ids: list[int],
+    vision_inputs: dict[str, torch.Tensor] | None = None,
+    device: torch.device | None = None,
+) -> torch.Tensor:
+    """Encode one tokenized presentation and return the unnormalized ``hidden_states[50]``.
+
+    ``vision_inputs`` holds the vision tensors by the conditioner's own parameter names
+    (``pixel_values`` / ``image_grid_thw``, ``pixel_values_videos`` / ``video_grid_thw``).
+    The language-model submodule is called directly: MiniMax H3 never uses the LM head, whose
+    vocabulary-wide projection is all the top-level forward would add. (InvokeAI's model cache
+    places the whole module before this is called, so upstream's accelerate-hook workaround is
+    not needed here.) The caller validates the encoder depth with :func:`validate_text_encoder_depth`.
+
+    ``output_hidden_states=True`` would keep every layer's activations (~0.5 MiB per token, gigabytes with several
+    references) to use one. ``hidden_states[50]`` is the output of decoder layer 50 (``layers[49]``): transformers
+    records one entry per decoder layer's output (before the DeepStack add, which only touches the first layers),
+    and replaces the last entry by the post-norm output, which for the 50-layer single-file encoder is the same
+    tensor because its final norm is an Identity. So a hook on that layer captures it and stops the forward, which
+    also skips the remaining layers.
+    """
+    input_ids = torch.tensor([token_ids], dtype=torch.long, device=device)
+    mm_token_type_ids = torch.tensor(processor.create_mm_token_type_ids([token_ids]), dtype=torch.long, device=device)
+    vision_kwargs = {
+        name: value.to(device, text_encoder.dtype) if name.startswith("pixel_") else value.to(device)
+        for name, value in (vision_inputs or {}).items()
+    }
+    captured: list[torch.Tensor] = []
+
+    def capture(_module, _args, output) -> None:
+        captured.append(output[0] if isinstance(output, tuple) else output)
+        raise _ConditioningLayerReached
+
+    layer = text_encoder.model.language_model.layers[MINIMAX_H3_TEXT_ENCODER_LAYER - 1]
+    handle = layer.register_forward_hook(capture)
+    try:
+        text_encoder.model(
+            input_ids=input_ids,
+            attention_mask=torch.ones_like(input_ids),
+            mm_token_type_ids=mm_token_type_ids,
+            use_cache=False,
+            **vision_kwargs,
+        )
+    except _ConditioningLayerReached:
+        pass
+    finally:
+        handle.remove()
+    return captured[0]
+
+
 def encode_prompt(
     text_encoder,
     tokenizer,
@@ -93,22 +164,8 @@ def encode_prompt(
     token_ids += prompt_ids
     token_tags += [MINIMAX_H3_TEXT_TAG] * len(prompt_ids)
 
-    input_ids = torch.tensor([token_ids], dtype=torch.long, device=device)
-    mm_token_type_ids = torch.tensor(processor.create_mm_token_type_ids([token_ids]), dtype=torch.long, device=device)
-    # Call the language-model submodule directly: MiniMax H3 reads hidden_states[50] and never
-    # uses the LM head, whose vocabulary-wide projection is all the top-level forward would add.
-    # (InvokeAI's model cache places the whole module before this is called, so upstream's
-    # accelerate-hook workaround is not needed here.)
-    outputs = text_encoder.model(
-        input_ids=input_ids,
-        attention_mask=torch.ones_like(input_ids),
-        mm_token_type_ids=mm_token_type_ids,
-        pixel_values=None if pixel_values is None else pixel_values.to(device, text_encoder.dtype),
-        image_grid_thw=None if image_grid_thw is None else image_grid_thw.to(device),
-        use_cache=False,
-        output_hidden_states=True,
-    )
-    prompt_embeds = outputs.hidden_states[MINIMAX_H3_TEXT_ENCODER_LAYER]
+    vision_inputs = None if pixel_values is None else {"pixel_values": pixel_values, "image_grid_thw": image_grid_thw}
+    prompt_embeds = run_text_conditioner(text_encoder, processor, token_ids, vision_inputs, device)
     return prompt_embeds, torch.tensor(token_tags, dtype=torch.long)
 
 
@@ -259,23 +316,5 @@ def encode_prompt_ref2va(
         tokenizer, prompt, references, image_token_counts, video_block_token_counts, video_block_timestamps
     )
 
-    input_ids = torch.tensor([token_ids], dtype=torch.long, device=device)
-    mm_token_type_ids = torch.tensor(processor.create_mm_token_type_ids([token_ids]), dtype=torch.long, device=device)
-    vision_kwargs = {
-        name: value.to(device, text_encoder.dtype) if name.startswith("pixel_") else value.to(device)
-        for name, value in vision_inputs.items()
-    }
-    # Call the language-model submodule directly: MiniMax H3 reads hidden_states[50] and never
-    # uses the LM head, whose vocabulary-wide projection is all the top-level forward would add.
-    # (InvokeAI's model cache places the whole module before this is called, so upstream's
-    # accelerate-hook workaround is not needed here.)
-    outputs = text_encoder.model(
-        input_ids=input_ids,
-        attention_mask=torch.ones_like(input_ids),
-        mm_token_type_ids=mm_token_type_ids,
-        use_cache=False,
-        output_hidden_states=True,
-        **vision_kwargs,
-    )
-    prompt_embeds = outputs.hidden_states[MINIMAX_H3_TEXT_ENCODER_LAYER]
+    prompt_embeds = run_text_conditioner(text_encoder, processor, token_ids, vision_inputs, device)
     return prompt_embeds, torch.tensor(token_tags, dtype=torch.long)

@@ -229,6 +229,7 @@
   "modelFamilies.qwen-image.tagline": "Edita con imágenes de referencia",
   "modelFamilies.krea-2.tagline": "Texto a imagen con referencia de estilo",
   "modelFamilies.ideogram4.tagline": "Prompts estructurados con regiones colocadas",
+  "modelFamilies.minimax-h3-image.tagline": "Edición en seis pasos con hasta 16 referencias",
   "modelFamilies.ernie-image.tagline": "Texto a imagen con un mejorador de prompts",
   "modelFamilies.cogview4.tagline": "Texto a imagen sencillo de THUDM",
   "modelFamilies.anima.tagline": "Anime, con prompts regionales",

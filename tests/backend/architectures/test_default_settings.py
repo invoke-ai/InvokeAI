@@ -286,6 +286,13 @@ DEFAULT_SETTINGS_MATRIX: list[tuple[str, BaseModelType, AnyVariant | None, str |
         {"scheduler": "euler", "steps": 40, "cfg_scale": 4.0, **_SQUARE_1024},
     ),
     ("minimax-h3", BaseModelType.MiniMaxH3, None, None, {"steps": 50, "cfg_scale": 1.0, "width": 1344, "height": 768}),
+    (
+        "minimax-h3-image",
+        BaseModelType.MiniMaxH3Image,
+        None,
+        None,
+        {"steps": 6, "cfg_scale": 1.0, "width": 2048, "height": 2048},
+    ),
     ("ltx-2", BaseModelType.LTX2, None, None, {"steps": 30, "cfg_scale": 3.0, "width": 1248, "height": 704}),
     (
         "ltx-2-distilled",

@@ -25,15 +25,26 @@ module renames it to the vendored diffusers-style
 - ``<layer>.comfy_quant``            -> removed from the state dict; returned as a
   parsed marker dict keyed by the CONVERTED module name (a fused qkv marker fans
   out to all three of ``to_q``/``to_k``/``to_v``).
+- ``attn.comfy_attention.config``    -> dropped (image files; a byte blob without a module)
+
+MiniMax-H3-Image files (``convert_minimax_h3_image_checkpoint``) additionally stack their six PDD output heads in
+``final_layer.video_out`` as one bank (a full head plus offsets); it becomes ``pdd_proj_out.{0..5}``.
 """
 
+from collections.abc import Mapping
 from typing import Any
 
 import torch
 
-from invokeai.backend.quantization.int8_convrot import parse_comfy_quant_marker
+from invokeai.backend.quantization.int8_convrot import (
+    dequantize_convrot_weight,
+    marker_layout,
+    parse_comfy_quant_marker,
+)
+from invokeai.backend.quantization.single_file_checkpoint import KeyConversion
 
-_QKV_SUFFIXES = (".weight", ".weight_scale")
+_COMFY_QUANT_SUFFIX = ".comfy_quant"
+_QKV_SUFFIXES = (".weight", ".weight_scale", _COMFY_QUANT_SUFFIX)
 
 # Applied after the block-prefix renames; needles include the surrounding dots so they can
 # only match whole path segments.
@@ -73,44 +84,51 @@ def _rename_key(key: str) -> str:
     return key
 
 
-def convert_minimax_h3_checkpoint_to_diffusers(
-    state_dict: dict[str, torch.Tensor],
+def _split_quant_markers(
+    layout: dict[str, torch.Tensor],
 ) -> tuple[dict[str, torch.Tensor], dict[str, dict[str, Any]]]:
-    """Convert a remote-code-layout H3 state dict to the vendored diffusers layout.
-
-    Returns ``(converted_state_dict, quant_markers)`` where ``quant_markers`` maps each
-    converted quantized MODULE name (e.g. ``transformer_blocks.0.attn.to_q``) to its parsed
-    ``comfy_quant`` JSON dict. Non-quantized checkpoints return an empty marker dict.
-    """
+    """Move the ``.comfy_quant`` blobs out of a converted layout, parsed, keyed by module name."""
     converted: dict[str, torch.Tensor] = {}
     markers: dict[str, dict[str, Any]] = {}
+    for key, tensor in layout.items():
+        if key.endswith(_COMFY_QUANT_SUFFIX):
+            markers[key[: -len(_COMFY_QUANT_SUFFIX)]] = parse_comfy_quant_marker(tensor)
+        else:
+            converted[key] = tensor
+    return converted, markers
+
+
+def _convert_layout(state_dict: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """The layout pass shared by the video and image transformers: renames, fused-qkv split, SwiGLU half swap.
+
+    Quantization side channels travel with their weight: ``weight_scale`` rows split and swap with it, and a fused
+    qkv's ``comfy_quant`` blob is copied to ``to_q``/``to_k``/``to_v``. Every ``comfy_quant`` stays in the result
+    under its converted module path; the caller parses it out or leaves it for ``SingleFileCheckpoint``.
+    ``rope.inv_freq`` (a computed buffer) and ``attn.comfy_attention.config`` (a byte blob without a module) are
+    dropped.
+    """
+    converted: dict[str, torch.Tensor] = {}
 
     for key, tensor in state_dict.items():
-        if key == "rope.inv_freq":
-            continue
-
-        if key.endswith(".comfy_quant"):
-            module_name = _rename_key(key[: -len(".comfy_quant")] + ".weight")[: -len(".weight")]
-            marker = parse_comfy_quant_marker(tensor)
-            if module_name.endswith(".attn.qkv_proj"):
-                stem = module_name[: -len("qkv_proj")]
-                for proj in ("to_q", "to_k", "to_v"):
-                    markers[stem + proj] = marker
-            else:
-                markers[module_name] = marker
+        if key == "rope.inv_freq" or key.endswith(".attn.comfy_attention.config"):
             continue
 
         new_key = _rename_key(key)
+        is_marker = new_key.endswith(_COMFY_QUANT_SUFFIX)
 
         qkv_at = new_key.find(".attn.qkv_proj")
         if qkv_at != -1:
             suffix = new_key[qkv_at + len(".attn.qkv_proj") :]
             if suffix not in _QKV_SUFFIXES:
                 raise ValueError(f"Unexpected fused-qkv key {key!r} (suffix {suffix!r})")
+            stem = new_key[: qkv_at + len(".attn.")]
+            if is_marker:
+                for proj in ("to_q", "to_k", "to_v"):
+                    converted[stem + proj + suffix] = tensor
+                continue
             if tensor.shape[0] % 3 != 0:
                 raise ValueError(f"Fused qkv tensor {key!r} has {tensor.shape[0]} rows, not divisible by 3")
             rows = tensor.shape[0] // 3
-            stem = new_key[: qkv_at + len(".attn.")]
             for i, proj in enumerate(("to_q", "to_k", "to_v")):
                 converted[stem + proj + suffix] = tensor[i * rows : (i + 1) * rows]
             continue
@@ -121,7 +139,7 @@ def convert_minimax_h3_checkpoint_to_diffusers(
         # folder: file[:H] == folder[H:] and file[H:] == folder[:H]. Swap the halves,
         # including the per-output-row scales of quantized fc1 layers. Without this swap
         # every block's MLP computes silu(value)*gate and the model emits garbage.
-        if ".ff.net.0.proj." in new_key:
+        if ".ff.net.0.proj." in new_key and not is_marker:
             if tensor.shape[0] % 2 != 0:
                 raise ValueError(f"Fused SwiGLU tensor {key!r} has odd row count {tensor.shape[0]}")
             half = tensor.shape[0] // 2
@@ -130,7 +148,139 @@ def convert_minimax_h3_checkpoint_to_diffusers(
 
         converted[new_key] = tensor
 
-    return converted, markers
+    return converted
+
+
+def convert_minimax_h3_checkpoint_to_diffusers(
+    state_dict: dict[str, torch.Tensor],
+) -> tuple[dict[str, torch.Tensor], dict[str, dict[str, Any]]]:
+    """Convert a remote-code-layout H3 state dict to the vendored diffusers layout.
+
+    Returns ``(converted_state_dict, quant_markers)`` where ``quant_markers`` maps each
+    converted quantized MODULE name (e.g. ``transformer_blocks.0.attn.to_q``) to its parsed
+    ``comfy_quant`` JSON dict. Non-quantized checkpoints return an empty marker dict.
+    """
+    return _split_quant_markers(_convert_layout(state_dict))
+
+
+# --- MiniMax-H3-Image single files (Comfy-Org minimax_h3_image_*) ---------------------------------
+
+_IMAGE_PDD_HEADS = 6
+_IMAGE_HEAD_BANK = "final_layer.video_out."
+
+
+def split_pdd_head_offsets(stacked: torch.Tensor, *, num_heads: int = _IMAGE_PDD_HEADS) -> list[torch.Tensor]:
+    """Split a ``[num_heads * rows, ...]`` bank whose block 0 is a full head and whose later blocks are OFFSETS from it
+    into the per-head tensors: head ``k`` is ``R0 + Rk`` (``k >= 1``), head 0 is ``R0``. Computed in float32.
+
+    The rule is linear, so it applies alike to head weights, biases and LoRA ``lora_up`` matrices.
+    """
+    if stacked.dim() == 0 or stacked.shape[0] % num_heads != 0:
+        raise ValueError(
+            f"A bank of {num_heads} PDD heads needs a row count divisible by {num_heads}, got {tuple(stacked.shape)}."
+        )
+    blocks = stacked.to(torch.float32).reshape(num_heads, stacked.shape[0] // num_heads, *stacked.shape[1:])
+    return [blocks[0].clone() if k == 0 else blocks[0] + blocks[k] for k in range(num_heads)]
+
+
+def decode_pdd_head_bank(
+    weight: torch.Tensor, bias: torch.Tensor, *, patch_dim: int, num_heads: int = _IMAGE_PDD_HEADS
+) -> dict[str, torch.Tensor]:
+    """Split the single-file PDD output-head bank into diffusers' per-step ``pdd_proj_out.{k}`` heads.
+
+    The file stores the ``num_heads`` heads as ``[num_heads * patch_dim, hidden]`` rows (see
+    ``split_pdd_head_offsets`` for the offset rule), for the bias alike. The heads are a float32 island.
+    """
+    rows = patch_dim * num_heads
+    if weight.dim() != 2 or weight.shape[0] != rows or bias.shape != (rows,):
+        raise ValueError(
+            f"The PDD head bank must have {num_heads} heads of {patch_dim} rows ({rows} in all), got weight "
+            f"{tuple(weight.shape)} and bias {tuple(bias.shape)}."
+        )
+    out: dict[str, torch.Tensor] = {}
+    for k, (w, b) in enumerate(
+        zip(
+            split_pdd_head_offsets(weight, num_heads=num_heads),
+            split_pdd_head_offsets(bias, num_heads=num_heads),
+            strict=True,
+        )
+    ):
+        out[f"pdd_proj_out.{k}.weight"] = w
+        out[f"pdd_proj_out.{k}.bias"] = b
+    return out
+
+
+def _dequantized_head_bank(state_dict: Mapping[str, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
+    """The head bank's weight and bias; an int8 weight is decoded with its scale (and un-rotated) first."""
+    weight = state_dict[_IMAGE_HEAD_BANK + "weight"]
+    if weight.dtype == torch.int8:
+        scale = state_dict.get(_IMAGE_HEAD_BANK + "weight_scale")
+        marker_blob = state_dict.get(_IMAGE_HEAD_BANK + "comfy_quant")
+        if scale is None or marker_blob is None:
+            raise ValueError("The int8 PDD head bank has no weight_scale / comfy_quant marker beside it.")
+        marker = parse_comfy_quant_marker(marker_blob)
+        layout = marker_layout(marker)
+        weight = dequantize_convrot_weight(
+            weight, scale, layout.convrot, torch.float32, layout.group_size, packed_int4=layout.packed_int4
+        )
+    return weight, state_dict[_IMAGE_HEAD_BANK + "bias"]
+
+
+def _convert_image_layout(state_dict: Mapping[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    """The shared layout pass for an image checkpoint, with the head bank decoded; markers stay as blobs."""
+    audio = [key for key in state_dict if "audio" in key]
+    if audio:
+        raise ValueError(
+            f"A MiniMax-H3-Image checkpoint has no audio stream, but this file has {audio[0]!r} "
+            "(and may be a video checkpoint)."
+        )
+    if _IMAGE_HEAD_BANK + "weight" not in state_dict or "video_patch_proj.weight" not in state_dict:
+        raise ValueError("Not a MiniMax-H3-Image checkpoint: no final_layer.video_out head bank or video_patch_proj.")
+    patch_dim = state_dict["video_patch_proj.weight"].shape[1]
+    weight, bias = _dequantized_head_bank(state_dict)
+    layout = _convert_layout({k: v for k, v in state_dict.items() if not k.startswith(_IMAGE_HEAD_BANK)})
+    layout.update(decode_pdd_head_bank(weight, bias, patch_dim=patch_dim))
+    return layout
+
+
+def convert_minimax_h3_image_checkpoint(
+    state_dict: Mapping[str, torch.Tensor],
+) -> tuple[dict[str, torch.Tensor], dict[str, dict[str, Any]]]:
+    """Convert a Comfy-layout MiniMax-H3-Image state dict (bf16 or int8-convrot, AdaLN-pruned) to the keys of
+    ``MiniMaxH3ImagePrunedTransformer2DModel``.
+
+    Same renames, fused-qkv split and SwiGLU swap as the video converter, plus the PDD head bank decoded into
+    ``pdd_proj_out.{0..5}`` (see :func:`decode_pdd_head_bank`). Refuses a file with audio tensors or a head bank
+    that is not six heads of ``patch_dim`` rows. Returns ``(converted, quant_markers)`` like the video converter.
+    """
+    return _split_quant_markers(_convert_image_layout(state_dict))
+
+
+def _image_layer_targets(path: str) -> list[str]:
+    """The converted module paths a checkpoint layer path ends up as (none when it is dropped or decoded away)."""
+    if path.startswith(_IMAGE_HEAD_BANK[:-1]) or path == "rope" or path.endswith(".attn.comfy_attention"):
+        return []
+    renamed = _rename_key(path + ".weight")[: -len(".weight")]
+    if renamed.endswith(".attn.qkv_proj"):
+        stem = renamed[: -len("qkv_proj")]
+        return [stem + proj for proj in ("to_q", "to_k", "to_v")]
+    return [renamed]
+
+
+def minimax_h3_image_key_conversion() -> KeyConversion:
+    """The image checkpoint's conversion for ``SingleFileCheckpoint.recover(..., convert=...)``.
+
+    ``state_dict`` is the layout pass with the head bank decoded and every ``comfy_quant`` / ``weight_scale`` left
+    beside its (split) weight, so ``recover`` reads the int8 markers from the converted dict. ``layers`` re-keys
+    header entries the same way. The family does not decode nvfp4, so ``payloads`` is None.
+    """
+    return KeyConversion(
+        state_dict=_convert_image_layout,
+        layers=lambda entries: {
+            target: entry for path, entry in entries.items() for target in _image_layer_targets(path)
+        },
+        payloads=None,
+    )
 
 
 # --- Quantized Qwen3-VL text encoder single files (Comfy-Org qwen3vl_32b_minimax_h3_*) ---------

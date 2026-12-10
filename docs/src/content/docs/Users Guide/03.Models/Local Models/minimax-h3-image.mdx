@@ -1,0 +1,100 @@
+---
+title: MiniMax-H3-Image
+description: Generate and edit images with MiniMax-H3-Image, a 33B image model distilled to 6 steps, from an int8 single-file transformer or the Diffusers folder, with up to 16 reference images.
+lastUpdated: 2026-12-10
+sidebar:
+  order: 8
+---
+
+MiniMax-H3-Image is a 33B image diffusion transformer from MiniMax's H3 family (`MiniMaxAI/MiniMax-H3-Image`).
+It is distilled to a **fixed 6 steps** with guidance baked in: there is no CFG and no negative prompt, so
+the **Steps** and **Guidance** controls are hidden for it. It generates images from text and edits images with up
+to **16 reference images**.
+
+It works in the Generate tab (text-to-image and editing) and on the Canvas (image-to-image, inpainting and
+outpainting). It reads prompts with the same 32B Qwen3-VL text encoder as the [MiniMax H3](/users-guide/video-generation/minimax-h3/) video model.
+
+## License
+
+MiniMax-H3-Image is released under the **MiniMax-H3-Image Community License**, which is not a free license:
+
+- It is **not licensed for use in the EU, the UK, the Republic of Korea and the USA**.
+- Above USD 1M annualized revenue, or for hosted services, you need written authorization from MiniMax.
+- A commercial product must display "MiniMax-H3-Image".
+
+This is a summary, not legal advice. Read the [full license](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE) before using the model.
+
+## Installing
+
+The easiest path is the **MiniMax-H3-Image** bundle in the Model Manager. It installs three starter models, about **50 GB** in total:
+
+| Starter | Size | Notes |
+| ------- | ---- | ----- |
+| MiniMax-H3-Image Transformer (int8, pruned) | ~21 GB | Single file from `Comfy-Org/MiniMax-H3-Image`. The recommended build for 24 GB cards. |
+| MiniMax-H3-Image Components | ~2.4 GB | The VAE, tokenizer and processor, from `MiniMaxAI/MiniMax-H3-Image`. |
+| MiniMax H3 Text Encoder (int8) | ~27 GB | The 32B Qwen3-VL encoder, shared with MiniMax H3 video. It is filed under the MiniMax H3 base and also offered for MiniMax-H3-Image. |
+
+For systems with plenty of memory, **MiniMax-H3-Image (Diffusers, bf16)** is the full-precision model: about 69 GB without the text
+encoder and about 96 GB with the int8 encoder.
+
+Installing the whole Hugging Face repository by its ID downloads only the folders the repository's modular index
+names (`transformer_diffusers`, `vae_diffusers`, `text_encoder`, `tokenizer`, `processor` and `scheduler`), not the
+legacy `transformer/` and `vae/` copies.
+
+## Model loader
+
+Pick the **main model**: the single-file transformer or a Diffusers install. A single-file transformer also needs:
+
+- a **component source**: an installed MiniMax-H3-Image Diffusers folder, such as the Components starter, which supplies the VAE, tokenizer and processor;
+- the **Qwen3-VL text encoder**, unless the main model or the component source bundles one.
+
+A Components-only install holds no transformer and cannot be selected as the main model.
+
+## Generation
+
+- **Steps and guidance**: fixed at 6 steps without CFG. There is no negative prompt and no scheduler to choose.
+- **Resolution**: the model works best around **16 MP** and natively handles **4 to 20 MP**. The default is 2048×2048. Sizes snap to
+  multiples of 32, and the longest side can be up to **6272 px**, higher than the 4096 px limit of most other models.
+- **Small sizes cost as much as about 4 MP**: a request below 2048×2048 is rendered on a larger canvas with the same aspect ratio and resized back to the
+  size you asked for, as the official pipeline does.
+
+### Reference images
+
+Add up to 16 reference images in the Generate tab to edit or combine images. In the prompt, refer to them as
+**Picture 1**, **Picture 2** and so on, in the order they are listed: the text encoder prefixes each image with
+"Picture N: ".
+
+## Canvas
+
+Image-to-image, inpainting and outpainting all work. The 6 steps are fixed, so the Canvas **Strength** maps onto
+them: the denoising starts at step `round((1 − strength) × 6)`, so it runs the last `round(strength × 6)` steps, and strength changes the result in coarse steps. Every
+entry point produced clean images in testing. Low strengths are light retouches.
+
+## LoRAs
+
+MiniMax-H3-Image LoRAs use the native (ComfyUI) H3 layout. H3-Image and H3 video LoRAs share one layout, so InvokeAI tells
+them apart:
+
+1. by the file's metadata (`ss_base_model_version`, or the output layer's shape), or
+2. by the file's or folder's name, when it contains "h3 image", "h3-image" or "h3_image".
+
+A LoRA that says nothing is assumed to be for MiniMax H3 video. If InvokeAI picked the wrong base, change it in the Model Manager.
+
+LoRAs that train the AdaLN modulation layers cannot be used with the pruned int8 transformer and fail with a clear error. They work with the
+Diffusers transformer.
+
+Some community LoRAs for this model:
+
+- [Outpaint LoRA](https://huggingface.co/ausboss/MiniMax-H3-Image-Outpaint-LoRA) extends a picture on any side. Its page says to pad the image with flat gray `#808080`, give it as Picture 1 and start the prompt with `Outpaint <Picture 1>`.
+- [Character Swap LoRA](https://huggingface.co/akatz-ai/MiniMax-H3-Image-Character-Swap-LoRA) swaps a person in an image for a character from a reference sheet, with the two images as Picture 1 and Picture 2.
+- [Undistill LoRA](https://huggingface.co/circlestone-labs/MiniMax-H3-Image-Undistill-Lora) makes the model behave more like a base model, mainly as a starting point for training. InvokeAI always samples with the model's fixed 6 steps and no CFG, so it is not meant for generating here.
+
+Follow each LoRA's page for its recommended strength and prompt.
+
+## Hardware
+
+See the [System Requirements](/start-here/system-requirements/) table. Measured on an RTX 4090 (24 GB) with the int8 transformer:
+
+- A 2048×2048 text-to-image generation takes about 4 s per step once the models are loaded, about 25 s for the 6 steps. The transformer runs partially offloaded, with about 75% resident in VRAM.
+- Editing with two reference images takes about 8 s per step.
+- The transformer (~21 GB) and the text encoder (~27 GB) are both large in RAM. With a RAM cache smaller than about 48 GB, InvokeAI reloads one of them for each generation. That is slower, not an error.

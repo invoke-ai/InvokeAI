@@ -137,6 +137,14 @@ const ideogram4Model: MainModelConfig = {
   type: 'main',
 };
 
+const miniMaxH3ImageModel: MainModelConfig = {
+  base: 'minimax-h3-image',
+  format: 'diffusers',
+  key: 'minimax-h3-image',
+  name: 'MiniMax-H3-Image',
+  type: 'main',
+};
+
 const sd1Model: MainModelConfig = { base: 'sd-1', key: 'sd1', name: 'SD 1.5', type: 'main' };
 const mossImageModel: MainModelConfig = {
   base: 'moss-image',
@@ -315,6 +323,14 @@ describe('GenerateRenderSection guidance field', () => {
     await openAndBlurEditor();
 
     expect(onCommit).toHaveBeenCalledWith({ cfgScale: 20 });
+  });
+
+  it('offers no steps or guidance for the fixed six-step schedule of MiniMax-H3-Image', async () => {
+    await render(miniMaxH3ImageModel, { cfgScale: 1, steps: 6 });
+
+    expect(slidersNamed('Steps')).toEqual([]);
+    expect(slidersNamed('CFG')).toEqual([]);
+    expect(summaryText()).not.toContain('CFG');
   });
 
   it('summarizes Ideogram 4 sampling and offers only the preset overrides', async () => {

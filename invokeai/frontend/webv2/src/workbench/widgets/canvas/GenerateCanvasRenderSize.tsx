@@ -126,7 +126,10 @@ export const GenerateCanvasRenderSize = ({ children, frame }: CanvasRenderSizePr
     },
     [patch, processingSize, scaling.height, scaling.width]
   );
-  const snap = useCallback((value: number) => clampDimension(value, dimensions.grid), [dimensions.grid]);
+  const snap = useCallback(
+    (value: number) => clampDimension(value, dimensions.grid, dimensions.max),
+    [dimensions.grid, dimensions.max]
+  );
   const { lockedRatio } = context;
   // Typing needs the raw digits to land; the size snaps to the grid on commit (Enter / blur), and the compiler clamps
   // whatever is persisted meanwhile. A locked ratio derives the other side as the frame's own width and height do:

@@ -330,7 +330,7 @@
       "type": "invocation",
       "data": {
         "id": "9e2b5033-4c5d-4e7f-a081-9c0d1e2f3a04",
-        "version": "2.11.0",
+        "version": "2.12.0",
         "nodePack": "invokeai",
         "label": "Core Metadata",
         "notes": "Everything except the generation mode arrives over an edge from the node that used the value, so the record cannot go stale.",
@@ -536,6 +536,12 @@
           },
           "minimax_h3_component_source": {
             "name": "minimax_h3_component_source",
+            "label": "",
+            "description": "",
+            "value": null
+          },
+          "minimax_h3_image_component_source": {
+            "name": "minimax_h3_image_component_source",
             "label": "",
             "description": "",
             "value": null

@@ -51,6 +51,7 @@ class ArchitectureFeatures(BaseModel):
     dimension_grid: int = Field(
         description="Width and height must be a multiple of this. A variant row may carry its own."
     )
+    max_dimension: int = Field(description="Largest width or height in pixels the denoise node accepts.")
     guidance_label: str = Field(description="What to call the guidance slider: 'CFG' or 'Guidance'.")
     guidance_min: float = Field(
         description=(
@@ -134,6 +135,7 @@ def _features_of(facet: FeaturesFacet, variant: AnyVariant | None = None) -> Arc
             usage=facet.negative_prompt.usage,
         ),
         dimension_grid=facet.resolve_dimension_grid(variant),
+        max_dimension=facet.max_dimension,
         guidance_label=facet.guidance_label,
         guidance_min=facet.guidance_min,
         guidance_max=facet.guidance_max,

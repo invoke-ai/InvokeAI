@@ -8,8 +8,8 @@
 import type { GenerateModelConfig, PidMode } from '@features/generation/core/types';
 
 import { getGenerationDimensions } from '@features/generation/core/baseGenerationPolicies';
-import { MAX_DIMENSION } from '@features/generation/core/dimensionLimits';
 import { resolveExternalCanvasRequestSize } from '@features/generation/core/externalProvider';
+import { getMiniMaxH3ImageCanvasSize } from '@features/generation/core/minimaxH3ImageCanvas';
 import { clampDimension } from '@features/generation/core/settings';
 
 import type { CanvasScalingSettings } from './types';
@@ -51,7 +51,7 @@ const isSdxlTrainingSize = (base: string, { height, width }: CanvasSize): boolea
   SDXL_TRAINING_DIMENSIONS.some(([a, b]) => (a === width && b === height) || (a === height && b === width));
 
 /** Auto grows only below optimal area, preserving aspect ratio on the model grid. */
-const growToOptimalArea = (size: CanvasSize, optimal: number, grid: number): CanvasSize => {
+const growToOptimalArea = (size: CanvasSize, optimal: number, grid: number, max: number): CanvasSize => {
   const width = snap(size.width, grid);
   const height = snap(size.height, grid);
   const targetArea = optimal * optimal;
@@ -64,7 +64,7 @@ const growToOptimalArea = (size: CanvasSize, optimal: number, grid: number): Can
   const ratio = width / height;
   const scaled = { height, width };
   let longest = optimal - grid;
-  while (scaled.width * scaled.height < targetArea && longest < MAX_DIMENSION) {
+  while (scaled.width * scaled.height < targetArea && longest < max) {
     longest += grid;
     if (ratio > 1) {
       scaled.width = longest;
@@ -87,18 +87,23 @@ export const resolveCanvasProcessingSize = (
   if (model.type === 'external_image_generator') {
     return resolveExternalCanvasRequestSize(model, bbox);
   }
-  const { grid, optimal } = getGenerationDimensions(model, pidMode);
-  switch (scaling?.method) {
-    case 'auto': {
-      const grown = isSdxlTrainingSize(model.base, bbox) ? bbox : growToOptimalArea(bbox, optimal, grid);
-      return { height: clampDimension(grown.height, grid), width: clampDimension(grown.width, grid) };
+  const { grid, max, optimal } = getGenerationDimensions(model, pidMode);
+  const size = ((): CanvasSize => {
+    switch (scaling?.method) {
+      case 'auto': {
+        const grown = isSdxlTrainingSize(model.base, bbox) ? bbox : growToOptimalArea(bbox, optimal, grid, max);
+        return { height: clampDimension(grown.height, grid, max), width: clampDimension(grown.width, grid, max) };
+      }
+      case 'manual':
+        return {
+          height: clampDimension(scaling.height ?? bbox.height, grid, max),
+          width: clampDimension(scaling.width ?? bbox.width, grid, max),
+        };
+      default:
+        return { height: clampDimension(bbox.height, grid, max), width: clampDimension(bbox.width, grid, max) };
     }
-    case 'manual':
-      return {
-        height: clampDimension(scaling.height ?? bbox.height, grid),
-        width: clampDimension(scaling.width ?? bbox.width, grid),
-      };
-    default:
-      return { height: clampDimension(bbox.height, grid), width: clampDimension(bbox.width, grid) };
-  }
+  })();
+
+  // MiniMax-H3-Image renders below its minimum area on a larger canvas; the compiler resizes the result to the bbox.
+  return model.base === 'minimax-h3-image' ? getMiniMaxH3ImageCanvasSize(size, grid, max) : size;
 };

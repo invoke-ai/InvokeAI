@@ -57,7 +57,7 @@ def test_one_family_decides_a_lora(case: Case, tmp_path: Path) -> None:
         path.mkdir()
         (path / "pytorch_lora_weights.safetensors").touch()
     else:
-        path = tmp_path / "lora.safetensors"
+        path = tmp_path / case.file_name
         path.touch()
     mod = _HeaderOnDisk(path, case.keys, case.metadata)
 

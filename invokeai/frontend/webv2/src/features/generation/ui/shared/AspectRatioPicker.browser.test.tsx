@@ -76,7 +76,7 @@ const Harness = ({
   return (
     <AspectRatioPicker
       currentSize={currentSize}
-      getSizeForRatio={(ratio) => calculateNewSize(ratio, currentSize.width * currentSize.height, 8)}
+      getSizeForRatio={(ratio) => calculateNewSize(ratio, currentSize.width * currentSize.height, 8, 4096)}
       lockedRatio={lockedRatio}
       presets={port}
       onChange={onChange}

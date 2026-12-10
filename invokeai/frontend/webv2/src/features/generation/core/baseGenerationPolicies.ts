@@ -57,6 +57,9 @@ import {
   isQwen3Vl8bEncoder,
   isQwen3Vl8bVisionTower,
   isIdeogram4UnconditionalBranch,
+  bundlesMiniMaxH3ImageEncoder,
+  isComponentsOnlyMain,
+  isMiniMaxH3ImageEncoder,
   isMossImageQwen35Encoder,
   isQwen3Vl4bEncoder,
   doesWanSourceSupplyVae,
@@ -77,7 +80,7 @@ import {
   getComponentSlot,
   getDefaultComponentSlot,
 } from './componentSlots';
-import { MAX_DIMENSION, MIN_DIMENSION } from './dimensionLimits';
+import { DEFAULT_MAX_DIMENSION, MIN_DIMENSION } from './dimensionLimits';
 import { DEFAULT_DYNAMIC_PROMPTS_SETTINGS } from './dynamicPrompts';
 import {
   getExternalAspectRatioSizes,
@@ -232,7 +235,7 @@ export const isKnownScheduler = (value: string): boolean => KNOWN_SCHEDULERS.has
 export { isSupportedGenerateBase, SUPPORTED_GENERATE_BASES, type SupportedGenerateBase };
 
 const FALLBACK_GENERATION_CONFIG: BaseGenerationConfig = {
-  dimensions: { grid: 8, optimalSide: 1024 },
+  dimensions: { grid: 8, max: DEFAULT_MAX_DIMENSION, optimalSide: 1024 },
   defaults: { steps: 30, cfgScale: 7, scheduler: 'euler_a' },
   schedulerSet: 'standard',
   schedulerAppliesToGraph: false,
@@ -261,6 +264,12 @@ const EXTERNAL_DIMENSION_GRID = 1;
 export const getDimensionGrid = (base: string, variant?: unknown): number | null =>
   base === 'external' ? EXTERNAL_DIMENSION_GRID : (getArchitectureFeatures(base, variant)?.dimension_grid ?? null);
 
+/** Variant-aware largest side the architecture's denoise node accepts; the default cap where none is served. */
+export const getDimensionMax = (base: string, variant?: unknown): number =>
+  base === 'external'
+    ? DEFAULT_MAX_DIMENSION
+    : (getArchitectureFeatures(base, variant)?.max_dimension ?? DEFAULT_MAX_DIMENSION);
+
 /** A served architecture row does not imply frontend graph support. */
 export const isArchitectureDescribed = (model: Pick<GenerateModelConfig, 'base' | 'type'>): boolean =>
   model.type === 'external_image_generator' || getArchitectureFeatures(model.base) !== undefined;
@@ -287,7 +296,7 @@ export const getGenerationDimensions = (
   return {
     grid,
     min: MIN_DIMENSION,
-    max: MAX_DIMENSION,
+    max: config.dimensions.max,
     optimal: optimalSide,
   };
 };
@@ -516,9 +525,14 @@ export const isSupportedGenerateModel = <T extends { base: string; type: string 
 /** Wan I2V-A14B denoises only from a reference frame, which Generate has no input for. */
 const needsReferenceFrame = (model: ModelConfig): boolean => model.base === 'wan' && model.variant === 'i2v_a14b';
 
-/** Unconditional Ideogram branches stay resolvable but unselectable; Wan's other expert can span the schedule. */
+/**
+ * Unconditional Ideogram branches stay resolvable but unselectable; Wan's other expert can span the schedule. A
+ * components-only MiniMax-H3-Image folder has no transformer, so it serves as a component source alone.
+ */
 export const isGenerateModelSelectable = <T extends ModelConfig>(model: T): model is T & GenerateModelConfig =>
-  isSupportedGenerateModel(model) && !isIdeogram4UnconditionalBranch(model);
+  isSupportedGenerateModel(model) &&
+  !isIdeogram4UnconditionalBranch(model) &&
+  !(model.base === 'minimax-h3-image' && isComponentsOnlyMain(model));
 
 /**
  * The model a fresh project starts on, or the Generate form falls back to when none is chosen: the first one Generate
@@ -582,8 +596,12 @@ export const getDefaultGenerateSettings = (model?: GenerateModelConfig): Generat
   const defaults = getGenerationDefaults(model);
   const dimensions = getGenerationDimensions(model);
   const defaultSettings = model?.default_settings as GenerateDefaultSettings;
-  const width = clampDimension(getNumber(defaultSettings?.width, dimensions.optimal), dimensions.grid);
-  const height = clampDimension(getNumber(defaultSettings?.height, dimensions.optimal), dimensions.grid);
+  const width = clampDimension(getNumber(defaultSettings?.width, dimensions.optimal), dimensions.grid, dimensions.max);
+  const height = clampDimension(
+    getNumber(defaultSettings?.height, dimensions.optimal),
+    dimensions.grid,
+    dimensions.max
+  );
 
   return {
     aspectRatioId: deriveAspectRatioId(width, height),
@@ -1164,6 +1182,20 @@ const SD3_MAIN_SLOTS: readonly GenerateComponentValueKey[] = [
   'vae',
 ];
 
+/** The loader's order for the encoder: the main's own, then the component source's. */
+const getMiniMaxH3ImageEncoderSupplier = (
+  model: MainModelConfig,
+  source: MainModelConfig | null | undefined
+): MainModelConfig | null => {
+  if (bundlesMiniMaxH3ImageEncoder(model)) {
+    return model;
+  }
+
+  const compatibleSource = getCompatibleDiffusersComponentSource(model, source);
+
+  return compatibleSource && bundlesMiniMaxH3ImageEncoder(compatibleSource) ? compatibleSource : null;
+};
+
 /**
  * The model the loader takes component `key` from while its slot is empty, or null where that is not one model for
  * certain (a slot that means "none", a PiD component, a component the family cannot do without). It repeats no
@@ -1203,6 +1235,12 @@ export const getEmptyComponentSupplier = (
         ...(key === 'vae' ? {} : { [key]: null }),
       }) ?? null
     );
+  }
+
+  if (model.base === 'minimax-h3-image') {
+    return key === 'qwen3VLEncoderModel'
+      ? getMiniMaxH3ImageEncoderSupplier(model, components.componentSourceModel)
+      : null;
   }
 
   if (model.base === 'sd-3') {
@@ -1629,6 +1667,34 @@ const getBaseComponentSectionPolicy = (
           missingMessage: 'Generate needs a VAE for non-Diffusers MOSS-Image models.',
         },
       ]);
+    case 'minimax-h3-image': {
+      const isDiffusers = model.format === 'diffusers';
+
+      return createPolicy(!isDiffusers || !bundlesMiniMaxH3ImageEncoder(model), [
+        {
+          ...componentSourceSlot(
+            (candidate) => isDiffusersMainForBase('minimax-h3-image')(candidate),
+            'A Diffusers MiniMax-H3-Image install (the Components starter is enough) that supplies the VAE, tokenizer ' +
+              'and processor of a single-file model, and the encoder when the model and the Qwen3-VL Encoder below ' +
+              'provide none. Required for single-file MiniMax-H3-Image models.'
+          ),
+          required: (ctx) => ctx.model.format !== 'diffusers',
+          missingMessage: 'Generate needs a component source for single-file MiniMax-H3-Image models.',
+        },
+        {
+          ...qwen3VlEncoderSlot(
+            'The 32B Qwen3-VL encoder, installed with the MiniMax H3 base ("MiniMax H3 Text Encoder" starter). ' +
+              'Optional when the model or the component source bundles one.',
+            isMiniMaxH3ImageEncoder
+          ),
+          required: (ctx) =>
+            ctx.model.type !== 'external_image_generator' &&
+            getMiniMaxH3ImageEncoderSupplier(ctx.model as MainModelConfig, ctx.settings.componentSourceModel) === null,
+          missingMessage:
+            'Generate needs a Qwen3-VL Encoder for this MiniMax-H3-Image model: install the MiniMax H3 text encoder, or select a component source that bundles one.',
+        },
+      ]);
+    }
     case 'ideogram-4':
       return createPolicy(model.format !== 'diffusers', [
         {
@@ -2130,6 +2196,7 @@ const LORA_SUPPORTED_BASES: ReadonlySet<string> = new Set<SupportedGenerateBase>
   'flux3',
   'ideogram-4',
   'krea-2',
+  'minimax-h3-image',
   'moss-image',
   'qwen-image',
   'qwen-image-2-1',
@@ -2319,6 +2386,10 @@ const getFamilyDefaultReferenceImageConfig = (
     return { image, type: 'qwen_image_2_1_reference_image' };
   }
 
+  if (modelBase === 'minimax-h3-image') {
+    return { image, type: 'minimax_h3_image_reference_image' };
+  }
+
   const adapterModel = findDefaultIpAdapter(models, modelBase);
 
   return {
@@ -2349,6 +2420,8 @@ const getReferenceImageConfigSupported = (
     case 'qwen_image_2_1_reference_image':
       // The encoder decides whether they run (see `isReferenceImageSupported`); the type fits the base alone.
       return model.type !== 'external_image_generator' && model.base === 'qwen-image-2-1';
+    case 'minimax_h3_image_reference_image':
+      return model.type !== 'external_image_generator' && model.base === 'minimax-h3-image';
     case 'flux_kontext_reference_image':
       return (
         isFluxMainModel(model) &&
@@ -2674,8 +2747,8 @@ const getSettingsWithCompatibleModelSelections = (
   const change = (subject: GenerateModelSwitchSubject, kind: GenerateModelSwitchChangeKind, count?: number) =>
     changes.push(count === undefined ? { kind, subject } : { count, kind, subject });
   const dimensions = getGenerationDimensions(model);
-  const width = clampDimension(nextSettings.width, dimensions.grid);
-  const height = clampDimension(nextSettings.height, dimensions.grid);
+  const width = clampDimension(nextSettings.width, dimensions.grid, dimensions.max);
+  const height = clampDimension(nextSettings.height, dimensions.grid, dimensions.max);
 
   if (width !== nextSettings.width || height !== nextSettings.height) {
     nextSettings.width = width;
@@ -3802,6 +3875,11 @@ const qwenImageSigmas = (size: { width: number; height: number }, steps: number)
   return shifted.map((sigma) => 1 - (1 - sigma) / scale);
 };
 
+/** Noisiest first, without the final 0. */
+const MINIMAX_H3_IMAGE_SIGMAS = [
+  1, 0.9675236940383911, 0.8875485062599182, 0.75, 0.5327739119529724, 0.23200887441635132,
+];
+
 const SIGMA_CLIPPING: SigmaClipping = { kind: 'sigma' };
 
 // The step schedules assume the node's default shift. Upscale sends no shift; Canvas can, so it reads only `kind`.
@@ -3822,6 +3900,12 @@ const DENOISING_START_CLIPPING: Partial<Record<string, DenoisingStartClipping>> 
         Math.exp(model.variant === 'krea2_base' ? tokenFitMu(size, KREA2_SHIFT_FIT) : KREA2_DISTILLED_MU),
         steps
       ),
+  },
+  'minimax-h3-image': {
+    kind: 'step',
+    rounding: 'round',
+    // The node's fixed six-step schedule (`minimax_h3_image/constants.py`), whatever the size or step count.
+    sigmas: () => MINIMAX_H3_IMAGE_SIGMAS,
   },
   'moss-image': SIGMA_CLIPPING,
   'qwen-image': { kind: 'step', rounding: 'round', sigmas: (_model, size, steps) => qwenImageSigmas(size, steps) },

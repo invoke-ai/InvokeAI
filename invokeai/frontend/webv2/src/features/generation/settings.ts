@@ -68,6 +68,7 @@ export {
   getModelDefaultFills,
   isComponentCompatibleWithModel,
   getDimensionGrid,
+  getDimensionMax,
   getGenerationDimensions,
   getGenerateInvocationIssues,
   getGenerationModelAvailabilityReasons,

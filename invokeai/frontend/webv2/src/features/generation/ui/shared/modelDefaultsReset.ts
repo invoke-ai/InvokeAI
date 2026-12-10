@@ -97,11 +97,14 @@ const getOwnSizePatch = (
 
   const isLocked = isAspectRatioLocked(settings);
   const ratio = getActiveAspectRatio(settings);
-  const { grid } = getGenerationDimensions(model);
+  const { grid, max } = getGenerationDimensions(model);
 
   return hasWidth
-    ? { height: isLocked ? clampDimension(defaults.width / ratio, grid) : settings.height, width: defaults.width }
-    : { height: defaults.height, width: isLocked ? clampDimension(defaults.height * ratio, grid) : settings.width };
+    ? { height: isLocked ? clampDimension(defaults.width / ratio, grid, max) : settings.height, width: defaults.width }
+    : {
+        height: defaults.height,
+        width: isLocked ? clampDimension(defaults.height * ratio, grid, max) : settings.width,
+      };
 };
 
 /** The ratio a lock holds, by built-in id or value; one value for every unlocked state, whose stored ratio is unused. */

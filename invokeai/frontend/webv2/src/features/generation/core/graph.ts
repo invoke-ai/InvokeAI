@@ -41,6 +41,7 @@ import {
   isQwen3Vl4bVisionTower,
   isQwen3Vl8bEncoder,
   isQwen3Vl8bVisionTower,
+  isMiniMaxH3ImageEncoder,
   isMossImageQwen35Encoder,
   isQwen3Vl4bEncoder,
   isVisionTextLlm,
@@ -68,6 +69,7 @@ import {
   toGraphContract,
 } from './graphBuilder';
 import { addKrea2ConditioningEnhancers } from './krea2Conditioning';
+import { getMiniMaxH3ImageCanvasSize } from './minimaxH3ImageCanvas';
 import { addPidDecode, getPidDenoiseSize, getPidMetadata, shouldUsePidDecode } from './pidGraph';
 import { getCompelPromptNodeType } from './prompt/compel';
 import { getEffectiveReferenceImage, getEnabledReferenceImages } from './referenceImage';
@@ -95,6 +97,9 @@ const FLUX2_ENCODE_TYPE = 'flux2_vae_encode';
 /** Qwen-Image's VAE encode; Krea-2 shares the Qwen-Image VAE. Canvas and reference-image encodes use it alike. */
 const QWEN_IMAGE_ENCODE_TYPE = 'qwen_image_i2l';
 const QWEN_IMAGE_2_1_ENCODE_TYPE = 'qwen_image_2_1_i2l';
+const MINIMAX_H3_IMAGE_ENCODE_TYPE = 'minimax_h3_image_i2l';
+/** The denoise's fixed schedule; the metadata records it where other families record their steps. */
+const MINIMAX_H3_IMAGE_STEPS = 6;
 
 const toImageField = (image: GenerateReferenceImageAsset) => ({
   image_name: getEffectiveReferenceImage(image).image_name,
@@ -386,7 +391,9 @@ type GenerateGraphBuilder = (
   settings: GenerateSettings,
   model: MainModelConfig,
   outputIsIntermediate: boolean,
-  projectSettings: GenerationProjectSettings
+  projectSettings: GenerationProjectSettings,
+  /** Canvas sizes the frame itself and resizes the result to the bbox, so the builder must not grow it again. */
+  options?: { sizeIsFinal?: boolean }
 ) => FamilyGraph;
 
 /** What a decode hook is handed: the latents to decode, the VAE and what PiD conditions its decode on. */
@@ -1976,6 +1983,102 @@ const addQwenImage21ReferenceImages = (
   addEdge(graph, latentsCollect, 'collection', nodes.denoise, 'reference_latents');
 };
 
+const buildMiniMaxH3ImageGraph: GenerateGraphBuilder = (
+  settings,
+  model,
+  outputIsIntermediate,
+  projectSettings,
+  options
+) => {
+  const { grid, max } = getGenerationDimensions(model);
+  const requested = { height: settings.height, width: settings.width };
+  // A request below the model's minimum area is denoised on a larger canvas and resized back after the decode.
+  const canvas = options?.sizeIsFinal ? requested : getMiniMaxH3ImageCanvasSize(requested, grid, max);
+  const needsResize = canvas.width !== requested.width || canvas.height !== requested.height;
+  const componentSource = getCompatibleComponentSource(settings, model);
+  const encoderModel = getCompatibleComponent(settings.qwen3VLEncoderModel, isMiniMaxH3ImageEncoder);
+  const referenceImages = getEnabledReferenceImages(settings.referenceImages, 'minimax_h3_image_reference_image');
+
+  const graph: BackendGraphContract = { edges: [], id: createId('minimax_h3_image_graph'), nodes: {} };
+  // Positive-only: the model is distilled to one pass, so there is no negative prompt and no guidance.
+  const { positivePrompt, seed } = addPromptAndSeedNodes(graph);
+  const modelLoader = addNode(graph, {
+    // A Diffusers main supplies itself; naming it again would only record it twice.
+    component_source: componentSource && componentSource.key !== model.key ? componentSource : undefined,
+    id: 'model_loader',
+    model,
+    qwen3_vl_encoder_model: encoderModel ?? undefined,
+    type: 'minimax_h3_image_model_loader',
+  });
+  const activeLoras = getActiveCompatibleLoras(settings, model);
+  const loraSource = activeLoras.length
+    ? addTransformerLoraCollectionLoader(graph, activeLoras, 'minimax_h3_image_lora_collection_loader', modelLoader, [
+        'transformer',
+      ])
+    : modelLoader;
+  const posCond = addNode(graph, {
+    id: 'pos_cond',
+    // The encoder reads the references through its vision tower; the denoise encodes them with the VAE itself.
+    ...(referenceImages.length > 0
+      ? { reference_images: referenceImages.map(({ config }) => toImageField(config.image!)) }
+      : {}),
+    type: 'minimax_h3_image_text_encoder',
+  });
+  const denoise = addNode(graph, {
+    height: canvas.height,
+    id: 'denoise_latents',
+    type: 'minimax_h3_image_denoise',
+    width: canvas.width,
+  });
+  const decode = addNode(graph, {
+    id: needsResize ? 'minimax_h3_image_l2i' : 'canvas_output',
+    is_intermediate: needsResize || outputIsIntermediate,
+    type: 'minimax_h3_image_l2i',
+    use_cache: false,
+  });
+  const output = needsResize
+    ? addNode(graph, {
+        height: requested.height,
+        id: 'canvas_output',
+        is_intermediate: outputIsIntermediate,
+        resample_mode: 'lanczos',
+        type: 'img_resize',
+        use_cache: false,
+        width: requested.width,
+      })
+    : decode;
+
+  addEdge(graph, loraSource, 'transformer', denoise, 'transformer');
+  addEdge(graph, modelLoader, 'text_encoder', posCond, 'text_encoder');
+  addEdge(graph, modelLoader, 'vae', decode, 'vae');
+  if (referenceImages.length > 0) {
+    addEdge(graph, modelLoader, 'vae', denoise, 'vae');
+  }
+  addEdge(graph, positivePrompt, 'value', posCond, 'prompt');
+  addEdge(graph, posCond, 'conditioning', denoise, 'positive_conditioning');
+  addEdge(graph, seed, 'value', denoise, 'seed');
+  addEdge(graph, denoise, 'latents', decode, 'latents');
+  if (needsResize) {
+    addEdge(graph, decode, 'image', output, 'image');
+  }
+  // The denoise records its own mode, steps and LoRAs on top of this record, so the metadata passes through it.
+  addMetadata(graph, denoise, settings, model, 'minimax_h3_image_txt2img', projectSettings, {
+    scheduler: undefined,
+    steps: MINIMAX_H3_IMAGE_STEPS,
+  });
+  addEdge(graph, denoise, 'metadata', output, 'metadata');
+  addReferenceImageMetadata(graph, settings);
+
+  return {
+    conditioning: null,
+    denoise,
+    denoiseSize: canvas,
+    graph,
+    latents: { encodeType: MINIMAX_H3_IMAGE_ENCODE_TYPE, vae: { field: 'vae', node: modelLoader } },
+    layoutPrompt: null,
+  };
+};
+
 interface MossImagePipelineExtras extends PipelineExtras {
   /** The node whose text the positive encoder reads instead of the prompt: Generate's layout prompt. */
   positivePromptSource?: (
@@ -2464,6 +2567,7 @@ export const GRAPH_BUILDERS = {
   flux3: buildFlux3Graph,
   anima: buildAnimaGraph,
   'moss-image': buildMossImageGraph,
+  'minimax-h3-image': buildMiniMaxH3ImageGraph,
   wan: buildWanGraph,
 } satisfies Record<SupportedGenerateBase, GenerateGraphBuilder>;
 

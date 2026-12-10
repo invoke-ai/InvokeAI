@@ -53,6 +53,8 @@ class Case:
     expected: Claimed | Refused | None
     metadata: dict[str, str] = field(default_factory=dict)
     folder: bool = False
+    # What the file is called where it is installed from; a few families read the name where the weights are silent.
+    file_name: str = "lora.safetensors"
 
 
 def lora(base: BaseModelType, **fields: Any) -> Claimed:
@@ -84,6 +86,7 @@ _FIXTURE_FAMILIES = {
     "ideogram4_": lora(B.Ideogram4),
     "krea2_": lora(B.Krea2),
     "krea2_control_": Claimed({"type": ModelType.ControlLoRa, "format": ModelFormat.LyCORIS, "base": B.Krea2}),
+    "minimax_h3_image_lora_": lora(B.MiniMaxH3Image),
     "moss_image_": lora(B.MossImage),
     "qwen_image_": lora(B.QwenImage),
     "qwen_image_2_1_": lora(B.QwenImage21),
@@ -130,7 +133,13 @@ def _fixture_outcome(name: str) -> Claimed | Refused | None:
 def _fixture_cases() -> list[Case]:
     modules = {i.name: _fixture(i.name) for i in pkgutil.iter_modules(fixtures.__path__)}
     return [
-        Case(name, module.state_dict_keys, _fixture_outcome(name), getattr(module, "metadata", {}))
+        Case(
+            name,
+            module.state_dict_keys,
+            _fixture_outcome(name),
+            getattr(module, "metadata", {}),
+            file_name=getattr(module, "file_name", "lora.safetensors"),
+        )
         for name, module in sorted((n.removesuffix("_format"), m) for n, m in modules.items())
         if hasattr(module, "state_dict_keys")
     ]
@@ -510,6 +519,7 @@ _ERNIE_KOHYA_PAIR = {f"{_ERNIE_Q}.lora_down.weight": [4, 4096], f"{_ERNIE_Q}.lor
 
 def _built_cases() -> list[Case]:
     wan, anima, h3, ltx2 = lora(B.Wan), lora(B.Anima), lora(B.MiniMaxH3), lora(B.LTX2)
+    h3_image = lora(B.MiniMaxH3Image)
     ideogram4, ernie, z_image, qwen = lora(B.Ideogram4), lora(B.ErnieImage), lora(B.ZImage), lora(B.QwenImage)
     flux, flux2, sd3 = lora(B.Flux), lora(B.Flux2), lora(B.StableDiffusion3)
     return [
@@ -562,6 +572,31 @@ def _built_cases() -> list[Case]:
             for prefix in ("", "diffusion_model.")
             for alpha in (False, True)
         ),
+        # H3-Image LoRAs share H3's layout; the header, the output head's shape or the name tell them apart.
+        Case("h3-image-header", _h3_turbo(), h3_image, {"ss_base_model_version": "minimax_h3_image"}),
+        Case("h3-image-architecture-header", _h3_turbo(), h3_image, {"modelspec.architecture": "MiniMax-H3_Image"}),
+        # "image" at the start of a longer word is not the image model.
+        Case("h3-imagery-header", _h3_turbo(), h3, {"ss_base_model_version": "minimax_h3_imagery"}),
+        Case("h3-image-six-heads", _h3_turbo() | _pair("final_layer.video_out", 6 * 96, 5376, rank=16), h3_image),
+        Case("h3-video-single-head", _h3_turbo() | _pair("final_layer.video_out", 96, 5376, rank=16), h3),
+        # The audio modules exist only in the video transformer, whatever the file is called.
+        Case(
+            "h3-audio-keys-beat-the-name",
+            _h3_turbo() | _pair("audio_patch_proj", 5376, 64, rank=16),
+            h3,
+            file_name="h3_image_lora.safetensors",
+        ),
+        Case("h3-image-name-only", _h3_turbo(), h3_image, file_name="my_H3-Image_style.safetensors"),
+        Case(
+            "h3-video-header-beats-the-name",
+            _h3_turbo(),
+            h3,
+            {"ss_base_model_version": "minimax_h3"},
+            file_name="h3_image_lora.safetensors",
+        ),
+        Case("h3-image-name-with-separator-variants", _h3_turbo(), h3_image, file_name="h3.image.v2.safetensors"),
+        Case("h3-name-inside-a-longer-word", _h3_turbo(), h3, file_name="h3imagery.safetensors"),
+        Case("h3-name-without-image", _h3_turbo(), h3, file_name="minimax_h3_turbo.safetensors"),
         Case("h3-kohya", _h3_kohya(), h3),
         Case("h3-kohya-alpha-on-some-layers", _without(_h3_kohya(), "lora_unet_blocks_0_attn_qkv_proj.alpha"), h3),
         Case(
