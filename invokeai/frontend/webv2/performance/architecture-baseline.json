@@ -2,15 +2,15 @@
   "build": {
     "launchpad": {
       "baseline": {
-        "brotliBytes": 783991,
+        "brotliBytes": 782120,
         "cssRawBytes": 3142,
         "fontRawBytes": 172812,
-        "gzipBytes": 783244,
+        "gzipBytes": 781474,
         "imageRawBytes": 44398,
-        "initialRawBytes": 2111839,
-        "largestAssetRawBytes": 770754,
+        "initialRawBytes": 2102257,
+        "largestAssetRawBytes": 762103,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 118623,
+        "ownedRawBytes": 118613,
         "requestCount": 28,
         "scriptRequestCount": 15,
         "sourceOwners": [
@@ -263,7 +263,6 @@
           "source:src/platform/ui/colorPickerStore.ts",
           "source:src/platform/ui/colorPickerSync.ts",
           "source:src/platform/ui/hints/FeatureHint.tsx",
-          "source:src/platform/ui/hints/hintGeometry.ts",
           "source:src/platform/ui/hints/hintRegistry.ts",
           "source:src/platform/ui/hints/hintsContext.tsx",
           "source:src/platform/ui/hints/index.ts",
@@ -367,15 +366,15 @@
     },
     "editor": {
       "baseline": {
-        "brotliBytes": 1266151,
+        "brotliBytes": 1264233,
         "cssRawBytes": 3142,
         "fontRawBytes": 172812,
-        "gzipBytes": 1258702,
+        "gzipBytes": 1257011,
         "imageRawBytes": 44398,
-        "initialRawBytes": 3593266,
-        "largestAssetRawBytes": 770754,
+        "initialRawBytes": 3583759,
+        "largestAssetRawBytes": 762103,
         "otherAssetRawBytes": 0,
-        "ownedRawBytes": 181424,
+        "ownedRawBytes": 181403,
         "requestCount": 64,
         "scriptRequestCount": 51,
         "sourceOwners": [
@@ -857,7 +856,6 @@
           "source:src/platform/ui/colorPickerStore.ts",
           "source:src/platform/ui/colorPickerSync.ts",
           "source:src/platform/ui/hints/FeatureHint.tsx",
-          "source:src/platform/ui/hints/hintGeometry.ts",
           "source:src/platform/ui/hints/hintRegistry.ts",
           "source:src/platform/ui/hints/hintsContext.tsx",
           "source:src/platform/ui/hints/index.ts",
@@ -1199,7 +1197,7 @@
       "source": "src/app/WorkbenchApp.tsx"
     }
   },
-  "capturedAt": "2026-12-09",
+  "capturedAt": "2026-12-10",
   "developmentInvalidation": {
     "platformUiBarrel": {
       "specifier": "@platform/ui",
