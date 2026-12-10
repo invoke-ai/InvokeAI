@@ -82,6 +82,15 @@ def test_model_manager_external_config_round_trip(
     model_payload = get_response.json()
     assert model_payload["provider_model_id"] == "gpt-image-1"
     assert model_payload["cover_image"] == "https://example.com/models/external_test.png"
+    # The catalog's option declarations ride on the response; the stored record has none.
+    assert [(option["key"], option["type"], option["request_field"]) for option in model_payload["options"]] == [
+        ("quality", "enum", "quality"),
+        ("background", "enum", "background"),
+        ("input_fidelity", "enum", "input_fidelity"),
+    ]
+    assert model_payload["options"][0]["values"] == ["auto", "high", "medium", "low"]
+    assert payload["models"][0]["options"] == model_payload["options"]
+    assert mm2_model_manager.store.get_model("external_test").options is None
 
 
 def test_model_manager_external_config_preserves_custom_panel_schema(
@@ -1799,3 +1808,37 @@ def test_the_orphan_routes_scan_with_the_model_records(
     assert deleted.status_code == 200, deleted.text
     assert deleted.json() == {"deleted": ["unregistered"], "errors": {}}
     assert (models_path / "registered").exists() and not (models_path / "unregistered").exists()
+
+
+def test_overlaid_external_fields_are_never_written_to_the_record_store(mm2_model_manager: Any) -> None:
+    from invokeai.app.services.model_records import ModelRecordChanges
+    from invokeai.app.services.model_records.model_records_sql import _stored_json
+
+    overlaid = CATALOG.apply_to_config(
+        ExternalApiModelConfig(
+            key="external_overlaid",
+            name="Overlaid",
+            provider_id="seedream",
+            provider_model_id="seedream-5-0-260128",
+            capabilities=ExternalModelCapabilities(modes=["txt2img"]),
+        )
+    )
+    assert overlaid.options and overlaid.capabilities.max_total_images == 15
+
+    mm2_model_manager.store.add_model(overlaid)
+    stored = mm2_model_manager.store.get_model("external_overlaid")
+    assert isinstance(stored, ExternalApiModelConfig)
+    assert stored.options is None
+
+    mm2_model_manager.store.update_model("external_overlaid", ModelRecordChanges(name="Renamed"))
+    updated = mm2_model_manager.store.get_model("external_overlaid")
+    assert isinstance(updated, ExternalApiModelConfig)
+    assert updated.options is None
+    assert updated.name == "Renamed"
+
+    # An older Invoke rejects unknown keys in a stored record, so neither the overlay nor an unset limit is written.
+    document = json.loads(_stored_json(overlaid))
+    assert "options" not in document
+    assert "max_total_images" not in document["capabilities"]
+    assert stored.capabilities.max_total_images is None
+    assert updated.capabilities.max_total_images is None

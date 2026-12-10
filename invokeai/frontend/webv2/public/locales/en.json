@@ -2222,6 +2222,7 @@
     },
     "classificationDescriptions": {
       "beta": "This node is in beta. Until it is stable, app updates may change it in breaking ways.",
+      "deprecated": "This node is deprecated and kept so saved workflows still run. It is hidden from the node picker; use its replacement in new workflows.",
       "internal": "This node is used internally by Invoke. App updates may change it in breaking ways or remove it.",
       "prototype": "This node is a prototype. App updates may change it in breaking ways or remove it.",
       "special": "This node gets special handling in the app. For example, batch nodes queue several graphs from one workflow."
@@ -3702,40 +3703,7 @@
       "providerSizeCustom": "Custom",
       "providerOptions": {
         "title": "Provider options",
-        "providerDefault": "Provider default",
-        "openaiQuality": "Quality",
-        "openaiQualityHelp": "Higher quality costs more and takes longer.",
-        "openaiQualityOptions": {
-          "auto": "Auto",
-          "high": "High",
-          "medium": "Medium",
-          "low": "Low"
-        },
-        "openaiBackground": "Background",
-        "openaiBackgroundHelp": "Transparent keeps an alpha channel in the PNG output.",
-        "openaiBackgroundOptions": {
-          "auto": "Auto",
-          "transparent": "Transparent",
-          "opaque": "Opaque"
-        },
-        "openaiInputFidelity": "Input fidelity",
-        "openaiInputFidelityHelp": "How closely edits and reference images are preserved.",
-        "openaiInputFidelityOptions": {
-          "low": "Low",
-          "high": "High"
-        },
-        "geminiTemperature": "Temperature",
-        "geminiTemperatureHelp": "Sampling temperature from 0 to 2; the provider default is 1.",
-        "geminiThinkingLevel": "Thinking level",
-        "geminiThinkingLevelHelp": "How much the model reasons about the prompt before rendering.",
-        "geminiThinkingLevelOptions": {
-          "minimal": "Minimal",
-          "high": "High"
-        },
-        "seedreamWatermark": "Watermark",
-        "seedreamWatermarkHelp": "Adds the provider's small watermark to the output.",
-        "seedreamOptimizePrompt": "Optimize prompt",
-        "seedreamOptimizePromptHelp": "Lets the provider rewrite the prompt before generating. Turn off to keep the exact wording."
+        "providerDefault": "Provider default"
       },
       "refiner": "Refiner",
       "refinerModel": "Refiner model",

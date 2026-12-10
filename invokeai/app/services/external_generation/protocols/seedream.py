@@ -3,7 +3,6 @@ from __future__ import annotations
 import requests
 
 from invokeai.app.services.external_generation.errors import (
-    ExternalProviderCapabilityError,
     ExternalProviderRateLimitError,
     ExternalProviderRequestError,
 )
@@ -12,6 +11,7 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationRequest,
     ExternalGenerationResult,
 )
+from invokeai.app.services.external_generation.external_options import write_request_options
 from invokeai.app.services.external_generation.image_utils import decode_image_base64, encode_image_base64
 from invokeai.app.services.external_generation.protocols.base import ExternalProtocol, ExternalProtocolProfile
 
@@ -25,11 +25,6 @@ _SEEDREAM_BATCH_PREFIXES = (
     "seedream-4-0",
     "seedream-5-0",
 )
-
-# Seedream batch endpoint accepts up to 15 total images counting both inputs (reference + init)
-# and outputs combined. Hitting this only after the API call wastes a request and produces a
-# confusing 400, so we enforce it locally for batch-capable models.
-_SEEDREAM_BATCH_MAX_TOTAL_IMAGES = 15
 
 
 class SeedreamProfile(ExternalProtocolProfile):
@@ -58,33 +53,16 @@ class SeedreamProtocol(ExternalProtocol):
             batch if batch is not None else any(model_id.startswith(prefix) for prefix in _SEEDREAM_BATCH_PREFIXES)
         )
 
-        if is_batch_model:
-            input_image_count = len(request.reference_images) + (1 if request.init_image is not None else 0)
-            total_images = input_image_count + request.num_images
-            if total_images > _SEEDREAM_BATCH_MAX_TOTAL_IMAGES:
-                raise ExternalProviderCapabilityError(
-                    f"{request.model.name} supports at most {_SEEDREAM_BATCH_MAX_TOTAL_IMAGES} images total "
-                    f"(reference + init + output), got {total_images}"
-                )
-
-        opts = request.provider_options or {}
-
         payload: dict[str, object] = {
             "model": model_id,
             "prompt": request.prompt,
             "size": f"{request.width}x{request.height}",
             "response_format": "b64_json",
-            "watermark": opts.get("watermark", False),
         }
 
-        if opts.get("optimize_prompt"):
-            payload["optimize_prompt_options"] = {"optimize_prompt": True}
-
-        # Seed and guidance_scale are only supported on 3.0 models
+        # Seed is only supported on 3.0 models
         if not is_batch_model and request.seed is not None and request.seed >= 0:
             payload["seed"] = request.seed
-        if not is_batch_model and opts.get("guidance_scale") is not None:
-            payload["guidance_scale"] = opts["guidance_scale"]
 
         # Batch generation for 4.x/5.x models
         if is_batch_model:
@@ -103,6 +81,10 @@ class SeedreamProtocol(ExternalProtocol):
 
         if images_b64:
             payload["image"] = images_b64 if len(images_b64) > 1 else images_b64[0]
+
+        write_request_options(payload, request.declared_options, request.provider_options)
+        # The API watermarks by default; a model's own `watermark` option, when declared, has set it above.
+        payload.setdefault("watermark", False)
 
         response = requests.post(endpoint, headers=headers, json=payload, timeout=120)
 

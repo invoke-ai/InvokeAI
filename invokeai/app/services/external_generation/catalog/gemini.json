@@ -4,7 +4,44 @@
     "id": "gemini",
     "name": "Google Gemini",
     "protocol": "gemini_generate_content",
-    "base_url": "https://generativelanguage.googleapis.com"
+    "base_url": "https://generativelanguage.googleapis.com",
+    "option_sets": {
+      "gemini_image": [
+        {
+          "key": "temperature",
+          "type": "number",
+          "min": 0,
+          "max": 2,
+          "step": 0.05,
+          "nullable": true,
+          "default": null,
+          "request_field": "generationConfig.temperature",
+          "label": "Temperature",
+          "description": "Sampling temperature from 0 to 2; the provider default is 1."
+        },
+        {
+          "key": "thinking_level",
+          "type": "enum",
+          "values": [
+            "minimal",
+            "high"
+          ],
+          "nullable": true,
+          "default": null,
+          "request_field": "thinkingConfig.thinkingLevel",
+          "request_values": {
+            "minimal": "MINIMAL",
+            "high": "HIGH"
+          },
+          "label": "Thinking level",
+          "description": "How much the model reasons about the prompt before rendering.",
+          "value_labels": {
+            "minimal": "Minimal",
+            "high": "High"
+          }
+        }
+      ]
+    }
   },
   "models": [
     {
@@ -90,7 +127,8 @@
             "name": "dimensions"
           }
         ]
-      }
+      },
+      "options": "gemini_image"
     },
     {
       "provider_model_id": "gemini-3-pro-image-preview",
@@ -438,7 +476,8 @@
             "name": "dimensions"
           }
         ]
-      }
+      },
+      "options": "gemini_image"
     },
     {
       "provider_model_id": "gemini-3.1-flash-image-preview",
@@ -884,7 +923,8 @@
             "name": "dimensions"
           }
         ]
-      }
+      },
+      "options": "gemini_image"
     }
   ]
 }

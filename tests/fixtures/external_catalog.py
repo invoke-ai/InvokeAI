@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.external_generation.external_catalog import ExternalCatalog
 from invokeai.app.services.external_generation.protocols import ExternalProtocol
+from invokeai.backend.model_manager.configs.external_api import ExternalModelOption
 from invokeai.backend.model_manager.starter_models import StarterModel
 
 CATALOG = ExternalCatalog.load_bundled(logging.getLogger("test"))
@@ -24,6 +25,12 @@ def catalog_profile(provider_id: str, provider_model_id: str) -> BaseModel | Non
     """The protocol profile the service attaches to a request for this model."""
     entry = CATALOG.get_model(provider_id, provider_model_id)
     return entry.profile if entry is not None else None
+
+
+def catalog_options(provider_id: str, provider_model_id: str) -> tuple[ExternalModelOption, ...]:
+    """The options the service attaches to a request for this model."""
+    entry = CATALOG.get_model(provider_id, provider_model_id)
+    return entry.options if entry is not None else ()
 
 
 def catalog_starter(source: str) -> StarterModel:

@@ -11,6 +11,7 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationRequest,
     ExternalGenerationResult,
 )
+from invokeai.app.services.external_generation.external_options import write_request_options
 from invokeai.app.services.external_generation.image_utils import decode_image_base64, encode_image_base64
 from invokeai.app.services.external_generation.protocols.base import ExternalProtocol
 
@@ -58,14 +59,10 @@ class GeminiGenerateContentProtocol(ExternalProtocol):
                 }
             )
 
-        opts = request.provider_options or {}
-
         generation_config: dict[str, object] = {
             "candidateCount": request.num_images,
             "responseModalities": ["IMAGE"],
         }
-        if "temperature" in opts:
-            generation_config["temperature"] = opts["temperature"]
         aspect_ratio = _select_aspect_ratio(
             request.width,
             request.height,
@@ -95,8 +92,7 @@ class GeminiGenerateContentProtocol(ExternalProtocol):
             "contents": [{"role": "user", "parts": request_parts}],
             "generationConfig": generation_config,
         }
-        if "thinking_level" in opts:
-            payload["thinkingConfig"] = {"thinkingLevel": opts["thinking_level"].upper()}
+        write_request_options(payload, request.declared_options, request.provider_options)
 
         response = requests.post(
             endpoint,

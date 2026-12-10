@@ -15,13 +15,13 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationRequest,
     ExternalGenerationResult,
 )
+from invokeai.app.services.external_generation.external_options import write_request_options
 from invokeai.app.services.external_generation.image_utils import decode_image_base64
 from invokeai.app.services.external_generation.protocols.base import ExternalProtocol, ExternalProtocolProfile
 
 
 class OpenAIImagesProfile(ExternalProtocolProfile):
-    """`gpt_image` models take `output_format` and the quality/background/input-fidelity options; `dall_e` models
-    take `response_format`. A model without a profile is treated as `dall_e`."""
+    """`gpt_image` models take `output_format`; `dall_e` models take `response_format`. A model without a profile is treated as `dall_e`."""
 
     api_family: Literal["gpt_image", "dall_e"] = "dall_e"
     timeout_seconds: int = 120
@@ -46,8 +46,6 @@ class OpenAIImagesProtocol(ExternalProtocol):
 
         use_edits_endpoint = request.mode != "txt2img" or bool(request.reference_images)
 
-        opts = request.provider_options or {}
-
         if not use_edits_endpoint:
             payload: dict[str, object] = {
                 "model": model_id,
@@ -60,11 +58,7 @@ class OpenAIImagesProtocol(ExternalProtocol):
                 payload["output_format"] = "png"
             else:
                 payload["response_format"] = "b64_json"
-            if is_gpt_image:
-                if opts.get("quality") and opts["quality"] != "auto":
-                    payload["quality"] = opts["quality"]
-                if opts.get("background") and opts["background"] != "auto":
-                    payload["background"] = opts["background"]
+            write_request_options(payload, request.declared_options, request.provider_options)
             response = requests.post(
                 f"{base_url}/v1/images/generations",
                 headers=headers,
@@ -105,13 +99,7 @@ class OpenAIImagesProtocol(ExternalProtocol):
                 data["output_format"] = "png"
             else:
                 data["response_format"] = "b64_json"
-            if is_gpt_image:
-                if opts.get("quality") and opts["quality"] != "auto":
-                    data["quality"] = opts["quality"]
-                if opts.get("background") and opts["background"] != "auto":
-                    data["background"] = opts["background"]
-                if opts.get("input_fidelity"):
-                    data["input_fidelity"] = opts["input_fidelity"]
+            write_request_options(data, request.declared_options, request.provider_options, form=True)
             response = requests.post(
                 f"{base_url}/v1/images/edits",
                 headers=headers,

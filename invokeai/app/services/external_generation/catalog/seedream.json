@@ -4,7 +4,30 @@
     "id": "seedream",
     "name": "BytePlus Seedream",
     "protocol": "seedream",
-    "base_url": "https://ark.ap-southeast.bytepluses.com"
+    "base_url": "https://ark.ap-southeast.bytepluses.com",
+    "option_sets": {
+      "seedream_image": [
+        {
+          "key": "watermark",
+          "type": "boolean",
+          "default": false,
+          "request_field": "watermark",
+          "label": "Watermark",
+          "description": "Adds the provider's small watermark to the output."
+        },
+        {
+          "key": "optimize_prompt",
+          "type": "boolean",
+          "default": false,
+          "request_field": "optimize_prompt_options.optimize_prompt",
+          "omit_values": [
+            false
+          ],
+          "label": "Optimize prompt",
+          "description": "Lets the provider rewrite the prompt before generating. Turn off to keep the exact wording."
+        }
+      ]
+    }
   },
   "models": [
     {
@@ -63,7 +86,8 @@
             "height": 1344
           }
         },
-        "max_reference_images": 14
+        "max_reference_images": 14,
+        "max_total_images": 15
       },
       "default_settings": {
         "width": 2048,
@@ -82,6 +106,7 @@
           }
         ]
       },
+      "options": "seedream_image",
       "protocol_profile": {
         "batch": true
       }
@@ -142,7 +167,8 @@
             "height": 1344
           }
         },
-        "max_reference_images": 14
+        "max_reference_images": 14,
+        "max_total_images": 15
       },
       "default_settings": {
         "width": 2048,
@@ -161,6 +187,7 @@
           }
         ]
       },
+      "options": "seedream_image",
       "protocol_profile": {
         "batch": true
       }
@@ -221,7 +248,8 @@
             "height": 1344
           }
         },
-        "max_reference_images": 14
+        "max_reference_images": 14,
+        "max_total_images": 15
       },
       "default_settings": {
         "width": 2048,
@@ -240,6 +268,7 @@
           }
         ]
       },
+      "options": "seedream_image",
       "protocol_profile": {
         "batch": true
       }
@@ -300,7 +329,8 @@
             "height": 1344
           }
         },
-        "max_reference_images": 14
+        "max_reference_images": 14,
+        "max_total_images": 15
       },
       "default_settings": {
         "width": 2048,
@@ -319,6 +349,7 @@
           }
         ]
       },
+      "options": "seedream_image",
       "protocol_profile": {
         "batch": true
       }

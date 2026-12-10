@@ -5,7 +5,7 @@ title: External Provider Integration
 This guide covers:
 
 1. Adding a new **external model** (most common; existing provider).
-2. Adding a brand-new **external provider** (catalog file, config, invocation node and UI wiring).
+2. Adding a brand-new **external provider** (catalog file, config and UI wiring).
 
 ## How external models are defined
 
@@ -54,18 +54,92 @@ dialog shows.
 | `seedream` | `batch` | batch follows the model-ID prefix rule in `protocols/seedream.py` |
 | `gemini_generate_content` | none | none |
 
-Two models also need an entry in the web UI, which does not read the catalog: an OpenAI `gpt_image` model must be listed
-in `OPENAI_GPT_IMAGE_MODEL_IDS` and a Seedream `batch` model must match `SEEDREAM_BATCH_MODEL_PREFIXES`, both in
-`invokeai/frontend/webv2/src/features/generation/core/externalProvider.ts`.
+The web UI reads everything else from the model's catalog data. It needs no entry for a new model.
+
+### Model options
+
+Settings that only some models have (image quality, a thinking level, a watermark) are declared per model in the
+catalog, under `options`. The web UI renders them, the server validates them, and the protocol writes them into the
+provider request. Nothing about an option is written in code, and every model runs through the one
+`external_image_generation` node.
+
+`options` is either an inline list or the name of a list in the provider block's `option_sets`, which models of one
+provider share:
+
+```json
+"provider": {
+  "id": "openai",
+  "option_sets": {
+    "gpt_image": [
+      {
+        "key": "quality",
+        "type": "enum",
+        "values": ["auto", "high", "medium", "low"],
+        "default": "auto",
+        "request_field": "quality",
+        "omit_values": ["auto"],
+        "label": "Quality",
+        "description": "Higher quality costs more and takes longer.",
+        "value_labels": { "auto": "Auto", "high": "High", "medium": "Medium", "low": "Low" }
+      }
+    ]
+  }
+},
+"models": [{ "provider_model_id": "gpt-image-1", "options": "gpt_image" }]
+```
+
+Each option has:
+
+| Field | Meaning |
+| --- | --- |
+| `key` | Identifier (`a-z`, digits, `_`; starts with a letter), unique within the model. It is the key in a request's `provider_options`. |
+| `type` | `enum`, `boolean`, `integer`, `number` or `string`. |
+| `values` | The allowed values of an `enum`; not allowed on other types. |
+| `min`, `max`, `step` | Range and suggested step of an `integer` or `number`. |
+| `default` | Used when a request has no value. Required unless the option is `nullable`. |
+| `nullable` | A null value means the provider decides: nothing is sent. The default is then usually `null`. Only an `enum`, `integer` or `number` can be nullable. |
+| `request_field` | Dotted path in the request body that receives the value, e.g. `generationConfig.temperature`. |
+| `omit_values` | Values that are not sent, e.g. `["auto"]` or `[false]`. |
+| `request_values` | For an `enum`, the value to send where it differs from the value itself, e.g. `{"high": "HIGH"}`. |
+| `requires_image_inputs` | The option is only used when the request has an init or reference image. The server drops it from every request without one; the Generate panel also hides it until an image input exists. |
+| `label`, `description`, `value_labels` | English texts for the UI. |
+| `translations` | Optional `{"<language>": {"label", "description", "value_labels"}}`; the UI falls back to the English texts. |
+
+A nullable number option is shown as a toggle; switching it on starts at the midpoint of `min` and `max`, snapped to
+`step`. That toggle and the hiding of `requires_image_inputs` options are Generate-panel behavior; the workflow editor
+shows every option of the selected model and does not use `step`. `step` is a suggestion everywhere, never a validity rule: the server accepts any value inside `min` and `max`. A parent workflow cannot override the model of a called child's `external_image_generation` node, since the child's options depend on it.
+
+A request's values are checked before the provider is called. An unknown key, a value of the wrong type, outside the
+enum or the range (or a number that is not finite), or a null on a non-nullable option fails the request with an error naming the option and the model.
+Missing options take their default. A model without declared options takes none.
+
+JSON bodies get nested objects for a dotted `request_field`. The multipart form of OpenAI's edits endpoint is flat: the
+path becomes the field name `a[b]`, and booleans are sent as `true` or `false`.
+
+A protocol writes the options after its own fields, and an option never replaces a value the protocol set or passes
+through one: such a request fails with an error naming the option and its field. Do not name a field the protocol
+always sets (`prompt`, `size`, ...), and give no two options of a model the same `request_field`. A `number` option is
+always sent as a float, an `integer` as an integer. `omit_values` compare numbers by value (`0` equals `0.0`); a boolean
+only equals a boolean.
+
+A load-time error in an option (a bad key, a duplicate key, a default outside the values or range, `min` above `max`,
+`values` on a non-enum option, a nullable boolean or string, a non-finite number, translated value labels for a value
+that does not exist, two options sharing a `request_field` or one inside the other (`a` and `a.b`), an unknown set name) skips only the models that use it.
+
+### Image limit
+
+`capabilities.max_total_images` caps the images of one request, counting the init image, the reference images and the
+requested outputs together. The server refuses a request over the cap, and the UI limits references to it. Seedream's
+batch models declare 15.
 
 ### File format
 
 Every catalog file is `{"schema_version": 1, "provider": {...}, "models": [...]}`:
 
-- `provider`: `id`, `name`, `protocol`, `base_url` and an optional `min_invoke_version`. A base URL set in the app
+- `provider`: `id`, `name`, `protocol`, `base_url`, and optionally `option_sets` and `min_invoke_version`. A base URL set in the app
   config (`external_<provider_id>_base_url`) overrides `base_url`.
 - `models[]`: `provider_model_id`, `name`, `description`, `capabilities`, and optionally `default_settings`,
-  `panel_schema`, `protocol_profile` and `min_invoke_version`.
+  `panel_schema`, `options`, `protocol_profile` and `min_invoke_version`.
 - A `min_invoke_version` makes the provider or model usable only on that Invoke release or newer. A model that needs a newer Invoke is not
   installed, and generating with it fails with the version it needs. Locked models are written to the log, not
   listed in the UI. Only the major.minor.patch of the running version counts, so pre-release, dev and post builds count
@@ -100,7 +174,7 @@ These flags directly control UI visibility and request payload fields:
 
 An installed model is tied to the catalog in two ways. Keep both stable:
 
-- The capabilities, default settings and panel schema overlay is matched by the record's `source`, parsed as
+- The capabilities, default settings, panel schema and options overlay is matched by the record's `source`, parsed as
   `external://<provider_id>/<provider_model_id>` (derived from the IDs when the source is empty). A record whose source
   names no catalog model keeps its own data.
 - The protocol profile is matched by the record's `provider_id` and `provider_model_id`, whatever its source says.
@@ -144,12 +218,12 @@ A provider needs all of the following, even when an existing protocol speaks its
 4. A protocol, only if no existing one speaks the wire format: subclass `ExternalProtocol` in
    `invokeai/app/services/external_generation/protocols/`, set `protocol_id`, a `Profile` for the per-model settings
    and `generate()`, and register it in `PROTOCOLS` (`protocols/__init__.py`).
-5. An invocation node for the provider in `invokeai/app/invocations/external_image_generation.py`.
-6. The web UI: the provider's node type in the map in
-   `invokeai/frontend/webv2/src/features/generation/core/baseGenerationPolicies.ts`, and its key card in
+5. The web UI: the provider's key card in
    `invokeai/frontend/webv2/src/features/models/ui/credentials/ExternalProviderKeyCards.tsx`.
-7. Regenerated API types, since the provider list and invocation schema are part of the generated API contract
+6. Regenerated API types, since the provider list is part of the generated API contract
    (see `invokeai/frontend/api/AGENTS.md`).
+
+No invocation node is needed: every external model runs through `external_image_generation`.
 
 ## 4) Optional Manual Installation
 

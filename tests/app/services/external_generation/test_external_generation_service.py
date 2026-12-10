@@ -30,7 +30,7 @@ from invokeai.backend.model_manager.configs.external_api import (
     ExternalImageSize,
     ExternalModelCapabilities,
 )
-from tests.fixtures.external_catalog import CATALOG, CATALOG_STARTERS, catalog_profile, catalog_starter
+from tests.fixtures.external_catalog import CATALOG, CATALOG_STARTERS, catalog_options, catalog_profile, catalog_starter
 
 
 class DummyProvider(ExternalProvider):
@@ -223,6 +223,20 @@ def test_generate_validates_allowed_aspect_ratios_with_bucket_sizes() -> None:
     assert provider.last_request.height == 768
 
 
+GPT_IMAGE_DEFAULTS = {"quality": "auto", "background": "auto"}
+
+
+def _as_sent(request: ExternalGenerationRequest) -> ExternalGenerationRequest:
+    """A gpt-image-1 request as the service hands it to the provider: with the catalog's profile and options, and the
+    options that need an image input left out when there is none."""
+    return dataclasses.replace(
+        request,
+        protocol_profile=catalog_profile("openai", "gpt-image-1"),
+        declared_options=catalog_options("openai", "gpt-image-1"),
+        provider_options=GPT_IMAGE_DEFAULTS,
+    )
+
+
 def test_generate_happy_path() -> None:
     model = _build_model(ExternalModelCapabilities(modes=["txt2img"], supports_seed=True))
     request = _build_request(model=model, seed=42)
@@ -232,10 +246,8 @@ def test_generate_happy_path() -> None:
 
     response = service.generate(request)
 
-    assert response is result
-    assert provider.last_request == dataclasses.replace(
-        request, protocol_profile=catalog_profile("openai", "gpt-image-1")
-    )
+    assert response == dataclasses.replace(result, effective_options=GPT_IMAGE_DEFAULTS)
+    assert provider.last_request == _as_sent(request)
 
 
 def test_generate_resizes_inpaint_result_to_original_init_size() -> None:
@@ -361,9 +373,7 @@ def test_generate_matches_declared_ratio_not_in_lowest_terms() -> None:
 
     service.generate(request)
 
-    assert provider.last_request == dataclasses.replace(
-        request, protocol_profile=catalog_profile("openai", "gpt-image-1")
-    )
+    assert provider.last_request == _as_sent(request)
 
 
 def test_generate_snapped_size_stays_within_max_image_size() -> None:

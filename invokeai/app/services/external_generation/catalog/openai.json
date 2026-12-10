@@ -4,7 +4,73 @@
     "id": "openai",
     "name": "OpenAI",
     "protocol": "openai_images",
-    "base_url": "https://api.openai.com"
+    "base_url": "https://api.openai.com",
+    "option_sets": {
+      "gpt_image": [
+        {
+          "key": "quality",
+          "type": "enum",
+          "values": [
+            "auto",
+            "high",
+            "medium",
+            "low"
+          ],
+          "default": "auto",
+          "request_field": "quality",
+          "omit_values": [
+            "auto"
+          ],
+          "label": "Quality",
+          "description": "Higher quality costs more and takes longer.",
+          "value_labels": {
+            "auto": "Auto",
+            "high": "High",
+            "medium": "Medium",
+            "low": "Low"
+          }
+        },
+        {
+          "key": "background",
+          "type": "enum",
+          "values": [
+            "auto",
+            "transparent",
+            "opaque"
+          ],
+          "default": "auto",
+          "request_field": "background",
+          "omit_values": [
+            "auto"
+          ],
+          "label": "Background",
+          "description": "Transparent keeps an alpha channel in the PNG output.",
+          "value_labels": {
+            "auto": "Auto",
+            "transparent": "Transparent",
+            "opaque": "Opaque"
+          }
+        },
+        {
+          "key": "input_fidelity",
+          "type": "enum",
+          "values": [
+            "low",
+            "high"
+          ],
+          "nullable": true,
+          "default": null,
+          "request_field": "input_fidelity",
+          "requires_image_inputs": true,
+          "label": "Input fidelity",
+          "description": "How closely edits and reference images are preserved.",
+          "value_labels": {
+            "low": "Low",
+            "high": "High"
+          }
+        }
+      ]
+    }
   },
   "models": [
     {
@@ -56,6 +122,7 @@
           }
         ]
       },
+      "options": "gpt_image",
       "protocol_profile": {
         "api_family": "gpt_image",
         "timeout_seconds": 300
@@ -110,6 +177,7 @@
           }
         ]
       },
+      "options": "gpt_image",
       "protocol_profile": {
         "api_family": "gpt_image",
         "timeout_seconds": 120
@@ -164,6 +232,7 @@
           }
         ]
       },
+      "options": "gpt_image",
       "protocol_profile": {
         "api_family": "gpt_image",
         "timeout_seconds": 120
@@ -218,6 +287,7 @@
           }
         ]
       },
+      "options": "gpt_image",
       "protocol_profile": {
         "api_family": "gpt_image",
         "timeout_seconds": 120

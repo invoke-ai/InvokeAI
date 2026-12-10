@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from packaging.version import InvalidVersion, Version
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from invokeai.app.services.config import InvokeAIAppConfig
 from invokeai.app.services.external_generation.external_catalog_schema import (
@@ -29,6 +29,7 @@ from invokeai.backend.model_manager.configs.external_api import (
     ExternalApiModelConfig,
     ExternalApiModelDefaultSettings,
     ExternalModelCapabilities,
+    ExternalModelOption,
     ExternalModelPanelSchema,
 )
 from invokeai.backend.model_manager.starter_models import StarterModel
@@ -38,6 +39,7 @@ from invokeai.version import __version__
 BUNDLED_CATALOG_DIR = Path(__file__).parent / "catalog"
 
 _TOP_LEVEL_KEYS = {"schema_version", "$schema", "provider", "models"}
+_OPTION_LIST = TypeAdapter(list[ExternalModelOption])
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,7 @@ class ExternalCatalogModel:
     default_settings: ExternalApiModelDefaultSettings | None
     panel_schema: ExternalModelPanelSchema | None
     profile: BaseModel | None
+    options: tuple[ExternalModelOption, ...] = ()
 
     @property
     def source(self) -> str:
@@ -162,15 +165,16 @@ class ExternalCatalog:
         return [model.to_starter_model() for model in self.models]
 
     def apply_to_config(self, config: ExternalApiModelConfig) -> ExternalApiModelConfig:
-        """Overlay the catalog's capabilities, default settings and panel schema onto an installed model, so a
-        record stored by an older Invoke follows the catalog. The record is matched by its `source`
+        """Overlay the catalog's capabilities, default settings, panel schema and options onto an installed model, so
+        a record stored by an older Invoke follows the catalog. The options are for API responses only: stored
+        records never carry them. The record is matched by its `source`
         (`external://<provider>/<model>`, derived from its IDs when empty); a source that names no catalog model, or
         none at all, keeps the record's own data."""
         ids = _parse_source(config.source or f"external://{config.provider_id}/{config.provider_model_id}")
         entry = self.get_model(*ids) if ids is not None else None
         if entry is None:
             return config
-        updates: dict[str, object] = {"capabilities": entry.capabilities}
+        updates: dict[str, object] = {"capabilities": entry.capabilities, "options": list(entry.options)}
         if entry.default_settings is not None:
             updates["default_settings"] = entry.default_settings
         if entry.panel_schema is not None:
@@ -310,6 +314,43 @@ class ExternalCatalog:
             return
         self.locked.append(LockedCatalogModel(provider_id, model_id, required))
 
+    def _resolve_options(
+        self, path: Path, location: str, provider: CatalogProvider, declared: str | list[Any] | None
+    ) -> tuple[ExternalModelOption, ...] | None:
+        """The options of a model: its inline list, or the provider option set it names. None (recorded as an
+        error) when the set is unknown or invalid, or when two options share a key."""
+        if declared is None:
+            return ()
+        if isinstance(declared, str):
+            sets = provider.option_sets or {}
+            if declared not in sets:
+                self._fail(path, location, f"unknown option set '{declared}'")
+                return None
+            raw, source = sets[declared], f"provider.option_sets.{declared}"
+        else:
+            raw, source = declared, location
+        try:
+            options = _OPTION_LIST.validate_python(raw)
+        except ValidationError as exc:
+            self._fail_validation(path, exc, source)
+            return None
+        keys = [option.key for option in options]
+        duplicates = sorted({key for key in keys if keys.count(key) > 1})
+        if duplicates:
+            self._fail(path, location, f"duplicate option key '{duplicates[0]}'")
+            return None
+        fields = [option.request_field for option in options]
+        shared = sorted({field for field in fields if fields.count(field) > 1})
+        if shared:
+            self._fail(path, location, f"two options write the request field '{shared[0]}'")
+            return None
+        for field in fields:
+            nested = next((other for other in fields if other.startswith(field + ".")), None)
+            if nested is not None:
+                self._fail(path, location, f"request field '{nested}' lies inside the request field '{field}'")
+                return None
+        return tuple(options)
+
     def _load_model(
         self,
         path: Path,
@@ -341,6 +382,9 @@ class ExternalCatalog:
             except ValidationError as exc:
                 self._fail_validation(path, exc, f"{prefix}.protocol_profile")
                 return
+        options = self._resolve_options(path, f"{prefix}.options", provider, model.options)
+        if options is None:
+            return
         key = (provider.id, model.provider_model_id)
         if self._is_listed(*key):
             self._fail(path, f"{prefix}.provider_model_id", f"duplicate model id '{model.provider_model_id}'")
@@ -355,6 +399,7 @@ class ExternalCatalog:
             default_settings=model.default_settings,
             panel_schema=model.panel_schema,
             profile=profile,
+            options=options,
         )
         self._models_by_id[key] = entry
         self.models.append(entry)

@@ -19553,7 +19553,7 @@
       "AlibabaCloudImageGenerationInvocation": {
         "category": "image",
         "class": "invocation",
-        "classification": "stable",
+        "classification": "deprecated",
         "description": "Generate images using an Alibaba Cloud DashScope external model.",
         "node_pack": "invokeai",
         "properties": {
@@ -22783,7 +22783,7 @@
       "AtlasCloudImageGenerationInvocation": {
         "category": "image",
         "class": "invocation",
-        "classification": "stable",
+        "classification": "deprecated",
         "description": "Generate images through the Atlas Cloud asynchronous media API.",
         "node_pack": "invokeai",
         "properties": {
@@ -37841,6 +37841,21 @@
               }
             ]
           },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ExternalModelOption"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options",
+            "description": "Request options of the model. Filled from the catalog in API responses; never stored."
+          },
           "tags": {
             "anyOf": [
               {
@@ -37885,6 +37900,7 @@
           "capabilities",
           "default_settings",
           "panel_schema",
+          "options",
           "tags",
           "is_default"
         ],
@@ -37932,6 +37948,255 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ExternalApiModelDefaultSettings"
+      },
+      "ExternalImageGenerationInvocation": {
+        "category": "image",
+        "class": "invocation",
+        "classification": "stable",
+        "description": "Generate images using any external model. The model's catalog entry declares which options it takes.",
+        "node_pack": "invokeai",
+        "properties": {
+          "board": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BoardField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The board to save the image to",
+            "field_kind": "internal",
+            "input": "direct",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetadataField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional metadata to be saved with the image",
+            "field_kind": "internal",
+            "input": "connection",
+            "orig_required": false,
+            "ui_hidden": false
+          },
+          "id": {
+            "description": "The id of this instance of an invocation. Must be unique among all instances of invocations.",
+            "field_kind": "node_attribute",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_intermediate": {
+            "default": false,
+            "description": "Whether or not this is an intermediate invocation.",
+            "field_kind": "node_attribute",
+            "input": "direct",
+            "orig_required": true,
+            "title": "Is Intermediate",
+            "type": "boolean",
+            "ui_hidden": false,
+            "ui_type": "IsIntermediate"
+          },
+          "use_cache": {
+            "default": true,
+            "description": "Whether or not to use the cache",
+            "field_kind": "node_attribute",
+            "title": "Use Cache",
+            "type": "boolean"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelIdentifierField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Main model (UNet, VAE, CLIP) to load",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true,
+            "ui_model_base": ["external"],
+            "ui_model_format": ["external_api"],
+            "ui_model_type": ["external_image_generator"]
+          },
+          "mode": {
+            "default": "txt2img",
+            "description": "Generation mode. Not all modes are supported by every model; unsupported modes raise at runtime.",
+            "enum": ["txt2img", "img2img", "inpaint"],
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": "txt2img",
+            "orig_required": false,
+            "title": "Mode",
+            "type": "string"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Prompt",
+            "field_kind": "input",
+            "input": "any",
+            "orig_required": true,
+            "title": "Prompt"
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Seed for random number generation",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Seed"
+          },
+          "num_images": {
+            "default": 1,
+            "description": "Number of images to generate",
+            "exclusiveMinimum": 0,
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": 1,
+            "orig_required": false,
+            "title": "Num Images",
+            "type": "integer"
+          },
+          "width": {
+            "default": 1024,
+            "description": "Width of output (px)",
+            "exclusiveMinimum": 0,
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": 1024,
+            "orig_required": false,
+            "title": "Width",
+            "type": "integer"
+          },
+          "height": {
+            "default": 1024,
+            "description": "Height of output (px)",
+            "exclusiveMinimum": 0,
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": 1024,
+            "orig_required": false,
+            "title": "Height",
+            "type": "integer"
+          },
+          "image_size": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Image size preset (e.g. 1K, 2K, 4K)",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Image Size"
+          },
+          "init_image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Init image for img2img/inpaint",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false
+          },
+          "mask_image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageField"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Mask image for inpaint",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false
+          },
+          "reference_images": {
+            "default": [],
+            "description": "Reference images",
+            "field_kind": "input",
+            "input": "any",
+            "items": {
+              "$ref": "#/components/schemas/ImageField"
+            },
+            "orig_default": [],
+            "orig_required": false,
+            "title": "Reference Images",
+            "type": "array"
+          },
+          "provider_options": {
+            "additionalProperties": true,
+            "default": {},
+            "description": "Values of the model's declared options, keyed by option key; managed by the editor UI.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": {},
+            "orig_required": false,
+            "title": "Provider Options",
+            "type": "object",
+            "ui_hidden": true
+          },
+          "type": {
+            "const": "external_image_generation",
+            "default": "external_image_generation",
+            "field_kind": "node_attribute",
+            "title": "type",
+            "type": "string"
+          }
+        },
+        "required": ["type", "id"],
+        "tags": ["external", "generation"],
+        "title": "External Image Generation",
+        "type": "object",
+        "version": "1.0.0",
+        "output": {
+          "$ref": "#/components/schemas/ImageCollectionOutput"
+        }
       },
       "ExternalImageSize": {
         "properties": {
@@ -38082,11 +38347,280 @@
               }
             ],
             "title": "Input Image Required For"
+          },
+          "max_total_images": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Total Images",
+            "description": "Most images a request may carry, counting inputs and outputs together"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "title": "ExternalModelCapabilities"
+      },
+      "ExternalModelOption": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "Identifier of the option; the key in a request's `provider_options`"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["enum", "boolean", "integer", "number", "string"],
+            "title": "Type"
+          },
+          "values": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Values",
+            "description": "Allowed values of an enum option"
+          },
+          "min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min",
+            "description": "Lowest value of an integer or number option"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max",
+            "description": "Highest value of an integer or number option"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step",
+            "description": "Suggested step of an integer or number option"
+          },
+          "default": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default",
+            "description": "Value used when a request has none"
+          },
+          "nullable": {
+            "type": "boolean",
+            "title": "Nullable",
+            "description": "Null means the provider decides: nothing is sent",
+            "default": false
+          },
+          "request_field": {
+            "type": "string",
+            "title": "Request Field",
+            "description": "Dotted path in the provider request body that receives the value"
+          },
+          "omit_values": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Omit Values",
+            "description": "Values that are not sent, e.g. ['auto']"
+          },
+          "request_values": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Values",
+            "description": "Wire value to send for an enum value, where it differs from the value itself"
+          },
+          "requires_image_inputs": {
+            "type": "boolean",
+            "title": "Requires Image Inputs",
+            "description": "Only used when the request has an init or reference image",
+            "default": false
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Label",
+            "description": "Display label (English)"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description",
+            "description": "Help text (English)"
+          },
+          "value_labels": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Labels",
+            "description": "Display labels of enum values (English)"
+          },
+          "translations": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/ExternalModelOptionTranslation"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Translations",
+            "description": "Label, description and value labels per language code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": ["key", "type", "request_field", "label"],
+        "title": "ExternalModelOption",
+        "description": "A model-specific request option, declared in the external catalog. The server validates and defaults the\nvalues a request carries and writes them into the provider request at `request_field`."
+      },
+      "ExternalModelOptionTranslation": {
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "value_labels": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value Labels"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ExternalModelOptionTranslation"
       },
       "ExternalModelPanelControl": {
         "properties": {
@@ -47523,7 +48057,7 @@
       "GeminiImageGenerationInvocation": {
         "category": "image",
         "class": "invocation",
-        "classification": "stable",
+        "classification": "deprecated",
         "description": "Generate images using a Gemini-hosted external model.",
         "node_pack": "invokeai",
         "properties": {
@@ -48950,6 +49484,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/ExpandMaskWithFadeInvocation"
+                },
+                {
+                  "$ref": "#/components/schemas/ExternalImageGenerationInvocation"
                 },
                 {
                   "$ref": "#/components/schemas/ExtractVideoRangeInvocation"
@@ -59911,6 +60448,9 @@
                 "$ref": "#/components/schemas/ExpandMaskWithFadeInvocation"
               },
               {
+                "$ref": "#/components/schemas/ExternalImageGenerationInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/ExtractVideoRangeInvocation"
               },
               {
@@ -61664,6 +62204,9 @@
                 "$ref": "#/components/schemas/ExpandMaskWithFadeInvocation"
               },
               {
+                "$ref": "#/components/schemas/ExternalImageGenerationInvocation"
+              },
+              {
                 "$ref": "#/components/schemas/ExtractVideoRangeInvocation"
               },
               {
@@ -62881,6 +63424,9 @@
           "expand_mask_with_fade": {
             "$ref": "#/components/schemas/ImageOutput"
           },
+          "external_image_generation": {
+            "$ref": "#/components/schemas/ImageCollectionOutput"
+          },
           "extract_video_range": {
             "$ref": "#/components/schemas/ExtractVideoRangeOutput"
           },
@@ -63881,6 +64427,7 @@
           "ernie_image_vae_decode",
           "esrgan",
           "expand_mask_with_fade",
+          "external_image_generation",
           "extract_video_range",
           "face_identifier",
           "face_mask_detection",
@@ -64476,6 +65023,9 @@
               },
               {
                 "$ref": "#/components/schemas/ExpandMaskWithFadeInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/ExternalImageGenerationInvocation"
               },
               {
                 "$ref": "#/components/schemas/ExtractVideoRangeInvocation"
@@ -65808,6 +66358,9 @@
               },
               {
                 "$ref": "#/components/schemas/ExpandMaskWithFadeInvocation"
+              },
+              {
+                "$ref": "#/components/schemas/ExternalImageGenerationInvocation"
               },
               {
                 "$ref": "#/components/schemas/ExtractVideoRangeInvocation"
@@ -104405,7 +104958,7 @@
       "OpenAIImageGenerationInvocation": {
         "category": "image",
         "class": "invocation",
-        "classification": "stable",
+        "classification": "deprecated",
         "description": "Generate images using an OpenAI-hosted external model.",
         "node_pack": "invokeai",
         "properties": {
@@ -117119,7 +117672,7 @@
       "SeedreamImageGenerationInvocation": {
         "category": "image",
         "class": "invocation",
-        "classification": "stable",
+        "classification": "deprecated",
         "description": "Generate images using a BytePlus Seedream model.",
         "node_pack": "invokeai",
         "properties": {

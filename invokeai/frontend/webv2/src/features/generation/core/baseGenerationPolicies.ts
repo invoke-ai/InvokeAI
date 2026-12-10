@@ -79,14 +79,14 @@ import {
 } from './componentSlots';
 import { MAX_DIMENSION, MIN_DIMENSION } from './dimensionLimits';
 import { DEFAULT_DYNAMIC_PROMPTS_SETTINGS } from './dynamicPrompts';
+import { reconcileExternalOptions } from './externalOptions';
 import {
   getExternalAspectRatioSizes,
   getExternalReferenceImages,
   getExternalResolutionPresets,
-  isSeedreamBatchModel,
+  getExternalMaxTotalImages,
   resolveExternalCanvasRequestSize,
   resolveExternalImageSize,
-  SEEDREAM_BATCH_MAX_TOTAL_IMAGES,
 } from './externalProvider';
 import { createUntranslatedGenerationIssue, type GenerationIssue, type GenerationIssueFix } from './generationIssues';
 import {
@@ -563,17 +563,6 @@ export const getPromptHistoryRecallPatch = ({
   return patch;
 };
 
-export const EXTERNAL_PROVIDER_NODE_TYPES: Record<string, string> = {
-  alibabacloud: 'alibabacloud_image_generation',
-  atlascloud: 'atlascloud_image_generation',
-  gemini: 'gemini_image_generation',
-  openai: 'openai_image_generation',
-  seedream: 'seedream_image_generation',
-};
-
-export const getExternalProviderNodeType = (providerId: unknown): string | null =>
-  typeof providerId === 'string' ? (EXTERNAL_PROVIDER_NODE_TYPES[providerId] ?? null) : null;
-
 const EMPTY_COMPONENT_SLOTS = Object.fromEntries(
   GENERATE_COMPONENT_VALUE_KEYS.map((setting) => [setting, null])
 ) as ComponentSlotSettings;
@@ -642,13 +631,7 @@ export const getDefaultGenerateSettings = (model?: GenerateModelConfig): Generat
     pidMode: 'off',
     pidSteps: DEFAULT_PID_STEPS,
     externalImageSize: null,
-    openaiQuality: 'auto',
-    openaiBackground: 'auto',
-    openaiInputFidelity: null,
-    geminiTemperature: null,
-    geminiThinkingLevel: null,
-    seedreamWatermark: false,
-    seedreamOptimizePrompt: false,
+    externalOptions: {},
     referenceImages: [],
     refinerModel: null,
     refinerSteps: DEFAULT_REFINER_STEPS,
@@ -2716,6 +2699,10 @@ const getSettingsWithCompatibleModelSelections = (
     }
 
     nextSettings.externalImageSize = resolveExternalImageSize(nextSettings, model);
+
+    if (model.type === 'external_image_generator') {
+      nextSettings.externalOptions = reconcileExternalOptions(model, settings.externalOptions);
+    }
   }
 
   // Concepts stay listed; only the ones that ran before and stop now are reported.
@@ -3637,23 +3624,16 @@ export const getGenerationValidationIssues = (
       issues.push(createUntranslatedGenerationIssue(modeReason, MODEL_TARGET));
     }
 
-    if (!getExternalProviderNodeType(model.provider_id)) {
-      issues.push(
-        createUntranslatedGenerationIssue(
-          `No invocation node registered for external provider '${model.provider_id ?? ''}'.`,
-          MODEL_TARGET
-        )
-      );
-    }
-
     // Every request emits one output, and the Canvas edit modes add the composite as one init image.
-    if (isSeedreamBatchModel(model)) {
+    const maxTotalImages = getExternalMaxTotalImages(model);
+
+    if (maxTotalImages !== null) {
       const totalImages = getExternalReferenceImages(settings, model).length + (providerMode === 'txt2img' ? 0 : 1) + 1;
 
-      if (totalImages > SEEDREAM_BATCH_MAX_TOTAL_IMAGES) {
+      if (totalImages > maxTotalImages) {
         issues.push(
           createUntranslatedGenerationIssue(
-            `${model.name} supports at most ${SEEDREAM_BATCH_MAX_TOTAL_IMAGES} images total (reference + init + output), got ${totalImages}.`,
+            `${model.name} supports at most ${maxTotalImages} images total (reference + init + output), got ${totalImages}.`,
             REFERENCE_IMAGES_TARGET
           )
         );
@@ -3701,17 +3681,19 @@ export const needsEmptyCanvasFrameForReferenceBudget = (
   model: GenerateModelConfig | undefined,
   settings: Pick<GenerateSettings, 'referenceImages'>
 ): boolean => {
+  const maxTotalImages = getExternalMaxTotalImages(model);
+
   if (
     !model ||
     model.type !== 'external_image_generator' ||
-    !isSeedreamBatchModel(model) ||
+    maxTotalImages === null ||
     !model.capabilities?.modes?.includes('txt2img') ||
     !model.capabilities.modes.includes('img2img')
   ) {
     return false;
   }
 
-  return getExternalReferenceImages(settings, model).length + 1 === SEEDREAM_BATCH_MAX_TOTAL_IMAGES;
+  return getExternalReferenceImages(settings, model).length + 1 === maxTotalImages;
 };
 
 /** Shared by the Invoke route and the Generate form. Omit `models` while the catalog is unread. */

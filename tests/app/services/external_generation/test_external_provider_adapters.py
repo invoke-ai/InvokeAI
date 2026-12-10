@@ -13,7 +13,7 @@ from invokeai.app.services.external_generation.external_generation_common import
 )
 from invokeai.app.services.external_generation.image_utils import decode_image_base64, encode_image_base64
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalModelCapabilities
-from tests.fixtures.external_catalog import build_provider, catalog_profile
+from tests.fixtures.external_catalog import build_provider, catalog_options, catalog_profile
 
 
 class DummyResponse:
@@ -67,6 +67,7 @@ def _build_request(
         reference_images=reference_images or [],
         metadata=None,
         protocol_profile=catalog_profile(model.provider_id, model.provider_model_id),
+        declared_options=catalog_options(model.provider_id, model.provider_model_id),
     )
 
 

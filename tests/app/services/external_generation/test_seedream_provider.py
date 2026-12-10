@@ -12,9 +12,10 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationRequest,
     ExternalReferenceImage,
 )
+from invokeai.app.services.external_generation.external_generation_default import ExternalGenerationService
 from invokeai.app.services.external_generation.image_utils import encode_image_base64
 from invokeai.backend.model_manager.configs.external_api import ExternalApiModelConfig, ExternalModelCapabilities
-from tests.fixtures.external_catalog import build_provider, catalog_profile
+from tests.fixtures.external_catalog import CATALOG, build_provider, catalog_options, catalog_profile, catalog_starter
 
 
 class DummyResponse:
@@ -71,6 +72,7 @@ def _build_request(
         metadata=None,
         provider_options=provider_options,
         protocol_profile=catalog_profile(model.provider_id, model.provider_model_id),
+        declared_options=catalog_options(model.provider_id, model.provider_model_id),
     )
 
 
@@ -125,11 +127,11 @@ def test_seedream_txt2img_success(monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.images[0].seed == 123
 
 
-def test_seedream_3_0_t2i_sends_seed_and_guidance(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_seedream_3_0_t2i_sends_seed_but_no_batch_fields(monkeypatch: pytest.MonkeyPatch) -> None:
     config = InvokeAIAppConfig(external_seedream_api_key="seedream-key")
     provider = build_provider("seedream", config, logging.getLogger("test"))
     model = _build_model("seedream-3-0-t2i-250415", modes=["txt2img"])
-    request = _build_request(model, seed=42, provider_options={"guidance_scale": 2.5})
+    request = _build_request(model, seed=42)
     encoded = encode_image_base64(_make_image("green"))
     captured: dict[str, object] = {}
 
@@ -144,7 +146,7 @@ def test_seedream_3_0_t2i_sends_seed_and_guidance(monkeypatch: pytest.MonkeyPatc
     json_payload = captured["json"]
     assert isinstance(json_payload, dict)
     assert json_payload["seed"] == 42
-    assert json_payload["guidance_scale"] == 2.5
+    assert "guidance_scale" not in json_payload
     # 3.0 models should not have sequential_image_generation
     assert "sequential_image_generation" not in json_payload
 
@@ -213,7 +215,7 @@ def test_seedream_single_image_not_array(monkeypatch: pytest.MonkeyPatch) -> Non
     provider = build_provider("seedream", config, logging.getLogger("test"))
     model = _build_model("seedream-3-0-t2i-250415", modes=["txt2img"])
     init_image = _make_image("blue")
-    request = _build_request(model, mode="txt2img", init_image=init_image, provider_options={"guidance_scale": 5.5})
+    request = _build_request(model, mode="txt2img", init_image=init_image)
     encoded = encode_image_base64(_make_image("green"))
     captured: dict[str, object] = {}
 
@@ -333,10 +335,22 @@ def test_seedream_batch_all_items_failed_raises(monkeypatch: pytest.MonkeyPatch)
         provider.generate(request)
 
 
-def test_seedream_rejects_combined_reference_and_output_count(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_seedream_rejects_combined_reference_and_output_count_before_calling_the_api(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     config = InvokeAIAppConfig(external_seedream_api_key="seedream-key")
-    provider = build_provider("seedream", config, logging.getLogger("test"))
-    model = _build_model("seedream-4-5-251128")
+    logger = logging.getLogger("test")
+    service = ExternalGenerationService(
+        {"seedream": build_provider("seedream", config, logger)}, logger, catalog=CATALOG
+    )
+    starter = catalog_starter("external://seedream/seedream-4-5-251128")
+    model = ExternalApiModelConfig(
+        key="seedream_test",
+        name="Seedream 4.5",
+        provider_id="seedream",
+        provider_model_id="seedream-4-5-251128",
+        capabilities=starter.capabilities,
+    )
     references = [ExternalReferenceImage(image=_make_image("red")) for _ in range(14)]
     request = _build_request(model, num_images=15, reference_images=references)
 
@@ -349,7 +363,7 @@ def test_seedream_rejects_combined_reference_and_output_count(monkeypatch: pytes
 
     monkeypatch.setattr("requests.post", fake_post)
 
-    with pytest.raises(ExternalProviderCapabilityError, match="15 images total"):
-        provider.generate(request)
+    with pytest.raises(ExternalProviderCapabilityError, match="supports at most 15 images total .* got 29"):
+        service.generate(request)
 
     assert posted is False
