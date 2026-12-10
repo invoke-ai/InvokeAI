@@ -40,6 +40,7 @@ import { useTranslation } from 'react-i18next';
 
 import { COLOR_LABEL_ITEMS } from './colorLabels';
 import {
+  addAdjustment,
   deleteLayers,
   duplicateLayers,
   groupLayers,
@@ -50,7 +51,6 @@ import {
   useLayerCommandDeps,
 } from './layerCommands';
 import { ADJUSTMENT_ADD_ITEMS, adjustmentAddActionId, enabledToggleLabel } from './layerContextActions';
-import { createAdjustmentEntry } from './layerOps';
 
 const SUBMENU_POSITIONING = { placement: 'right-start' } as const;
 
@@ -183,19 +183,8 @@ export const LayerGroupContextMenu = ({
   const adjustable = stack === 'raster';
 
   const handleAddAdjustment = useCallback(
-    (type: CanvasAdjustmentEntry['type']) => () => {
-      const entry = createAdjustmentEntry(type);
-      const before = group.adjustments ?? [];
-      commitPrepared(t('widgets.layers.menu.addAdjustment'), (model) =>
-        model.prepare({
-          before: { adjustments: [...before], layerType: 'group' },
-          config: { adjustments: [...before, entry], layerType: 'group' },
-          id: group.id,
-          type: 'patch-config',
-        })
-      );
-    },
-    [commitPrepared, group.adjustments, group.id, t]
+    (type: CanvasAdjustmentEntry['type']) => () => addAdjustment(commitPrepared, t, group.id, type),
+    [commitPrepared, group.id, t]
   );
 
   const handleSetColorLabel = useCallback(

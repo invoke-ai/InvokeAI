@@ -86,9 +86,11 @@ import type { LayerMenuDialogKind, LayerMenuDialogState } from './layerMenuState
 
 import { clearLayerChildSelection } from './layerChildSelection';
 import {
+  addAdjustment,
   deleteLayers,
   duplicateLayers,
   groupLayers,
+  setLayersLocked,
   ungroupLayers,
   useLayerCommandAvailability,
   useLayerCommandDeps,
@@ -128,7 +130,6 @@ import {
   copyRasterToRegionalGuidance,
   copyRegionalGuidanceToInpaintMask,
   createLayerId,
-  createAdjustmentEntry,
   createRegionalReferenceImage,
   fitLayerTransformToBbox,
   getControlTransparencyEffectPatch,
@@ -537,11 +538,7 @@ const LayerMenu = ({
     const targets = actionTargets({ layer, selectedIds });
     if (targets.length > 1) {
       const index = getDocumentIndex(document);
-      const isLocked = !targets.every((id) => index.byId.get(id)?.node.isLocked ?? false);
-      commitPrepared(
-        t(isLocked ? 'widgets.layers.actions.lockSelected' : 'widgets.layers.actions.unlockSelected'),
-        (model) => model.prepare({ type: 'set-locked', updates: targets.map((id) => ({ id, isLocked })) })
-      );
+      setLayersLocked(commitPrepared, t, targets, !targets.every((id) => index.byId.get(id)?.node.isLocked ?? false));
       return;
     }
     patchBase(t('widgets.layers.actions.toggleLock'), { isLocked: !layer.isLocked });
@@ -879,21 +876,9 @@ const LayerMenu = ({
 
   const handleAddAdjustment = useCallback(
     (type: CanvasAdjustmentEntry['type']) => {
-      if (layer.type !== 'raster') {
-        return;
-      }
-      const entry = createAdjustmentEntry(type);
-      const before = layer.adjustments ?? [];
-      commitPrepared(t('widgets.layers.menu.addAdjustment'), (model) =>
-        model.prepare({
-          before: { adjustments: [...before], layerType: 'raster' },
-          config: { adjustments: [...before, entry], layerType: 'raster' },
-          id: layer.id,
-          type: 'patch-config',
-        })
-      );
+      addAdjustment(commitPrepared, t, layer.id, type);
     },
-    [commitPrepared, layer, t]
+    [commitPrepared, layer.id, t]
   );
 
   const handleAddReferenceImage = useCallback(() => {
