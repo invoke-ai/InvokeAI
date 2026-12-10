@@ -4,6 +4,7 @@ import torch
 from diffusers.image_processor import VaeImageProcessor
 from diffusers.models.autoencoders.autoencoder_kl import AutoencoderKL
 from diffusers.models.autoencoders.autoencoder_tiny import AutoencoderTiny
+from PIL import Image
 
 from invokeai.app.invocations.baseinvocation import BaseInvocation, invocation
 from invokeai.app.invocations.fields import (
@@ -17,14 +18,12 @@ from invokeai.app.invocations.fields import (
 from invokeai.app.invocations.model import VAEField
 from invokeai.app.invocations.primitives import ImageOutput
 from invokeai.app.services.shared.invocation_context import InvocationContext
+from invokeai.backend.model_manager.load.load_base import LoadedModel
 from invokeai.backend.stable_diffusion.extensions.seamless import SeamlessExt
 from invokeai.backend.stable_diffusion.vae_tiling import patch_vae_tiling_params
 from invokeai.backend.util.devices import TorchDevice
-from invokeai.backend.util.vae_working_memory import (
-    SD_VAE_TILE_OVERLAP_FACTOR,
-    estimate_vae_working_memory_sd15_sdxl,
-    sd_vae_run_dtype,
-)
+from invokeai.backend.util.sd_vae_precision import raise_on_float16_overflow, run_with_float16_fallback
+from invokeai.backend.util.vae_working_memory import SD_VAE_TILE_OVERLAP_FACTOR, estimate_vae_working_memory_sd15_sdxl
 
 
 @invocation(
@@ -61,12 +60,45 @@ class LatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
 
         vae_info = context.models.load(self.vae.vae)
         assert isinstance(vae_info.model, (AutoencoderKL, AutoencoderTiny))
+        # Latents that are not finite already (a NaN from the denoise) give a black image in any dtype: they say nothing
+        # about the VAE, which must neither be rerun nor remembered as overflowing in float16.
+        latents_finite = bool(torch.isfinite(latents).all())
+        if not latents_finite:
+            context.logger.warning(
+                "The latents given to the VAE are not finite (NaN or inf), so the image will be black. The denoise "
+                "that made them produced them; the VAE is not at fault."
+            )
+        # A VAE that overflows in fp16 is rerun whole, estimate and window included, in the fallback dtype
+        # (`sd_vae_precision`): the estimate prices the dtype the rerun casts to, which may need more than fp16 did.
+        image = run_with_float16_fallback(
+            vae_info,
+            "decode",
+            self.fp32,
+            lambda run_dtype: self._decode(context, latents, vae_info, run_dtype, use_tiling, latents_finite),
+        )
+
+        image_dto = context.images.save(image=image)
+
+        return ImageOutput.build(image_dto)
+
+    def _decode(
+        self,
+        context: InvocationContext,
+        latents: torch.Tensor,
+        vae_info: LoadedModel,
+        run_dtype: torch.dtype,
+        use_tiling: bool,
+        latents_finite: bool,
+    ) -> Image.Image:
+        """One decode of the latents in `run_dtype`. Raises `Float16Overflow` when an fp16 decode of finite latents is
+        not finite."""
+        assert isinstance(vae_info.model, (AutoencoderKL, AutoencoderTiny))
         estimated_working_memory = estimate_vae_working_memory_sd15_sdxl(
             operation="decode",
             image_tensor=latents,
             vae=vae_info.model,
             tile_size=self.tile_size if use_tiling else None,
-            fp32=self.fp32,
+            run_dtype=run_dtype,
             device=vae_info.compute_device,
         )
         with (
@@ -80,10 +112,9 @@ class LatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
             # wrongly place the latents (and thus the whole decode) on the CPU (see #9373).
             device = vae_info.compute_device
             latents = latents.to(device)
-            # fp32 when asked, and on the CPU (e.g. when the VAE is configured cpu_only): fp16 conv does run on CPU with
-            # the pinned torch, but it's much slower than fp32 there, and SD/SDXL VAE has known fp16 overflow issues
-            # that produce black images — fp32 avoids both. fp16 otherwise. The estimate above priced the same rule.
-            run_dtype = sd_vae_run_dtype("decode", self.fp32, device)
+            # `run_dtype` is fp32 when asked, and on the CPU (e.g. when the VAE is configured cpu_only): fp16 conv does
+            # run on CPU with the pinned torch, but it's much slower than fp32 there. Otherwise the server's half
+            # precision, fp16 or bf16, and bf16 for a VAE known to overflow in fp16. The estimate above priced it.
             vae.to(dtype=run_dtype)
             latents = latents.to(dtype=run_dtype)
 
@@ -107,6 +138,8 @@ class LatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
                 # copied from diffusers pipeline
                 latents = latents / vae.config.scaling_factor
                 image = vae.decode(latents, return_dict=False)[0]
+                if latents_finite:
+                    raise_on_float16_overflow(image, run_dtype)
                 image = (image / 2 + 0.5).clamp(0, 1)  # denormalize
                 # we always cast to float32 as this does not cause significant overhead and is compatible with bfloat16
                 np_image = image.cpu().permute(0, 2, 3, 1).float().numpy()
@@ -114,7 +147,4 @@ class LatentsToImageInvocation(BaseInvocation, WithMetadata, WithBoard):
                 image = VaeImageProcessor.numpy_to_pil(np_image)[0]
 
         TorchDevice.empty_cache()
-
-        image_dto = context.images.save(image=image)
-
-        return ImageOutput.build(image_dto)
+        return image

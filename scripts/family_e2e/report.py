@@ -53,9 +53,11 @@ from scripts.family_e2e.residency import resident, weightless
 REPORT_FILE = "report.html"
 SUMMARY_FILE = "summary.md"
 DIFF_DIR = "diff"
-# invokeai.yaml settings that change speed, memory peaks or (sage, int8_compute) the image itself; SageAttention is
-# attention_backend=sage, rocm_aotriton_experimental picks the attention kernels on AMD GPUs, and int8_compute runs
-# int8 checkpoints on int8 matmul kernels.
+# invokeai.yaml settings that change speed, memory peaks or (sage, int8_compute, fp16_accumulation,
+# sd_vae_half_precision) the image itself; SageAttention is attention_backend=sage, rocm_aotriton_experimental picks the
+# attention kernels on AMD GPUs, int8_compute runs int8 checkpoints on int8 matmul kernels, fp16_accumulation
+# accumulates the SD1.5/SDXL UNet's float16 matmuls in float16, and sd_vae_half_precision picks the dtype of the
+# SD1.5/SDXL VAE nodes.
 RUNTIME_CONFIG_KEYS = (
     "pytorch_cuda_alloc_conf",
     "enable_partial_loading",
@@ -65,6 +67,8 @@ RUNTIME_CONFIG_KEYS = (
     "attention_backend",
     "rocm_aotriton_experimental",
     "int8_compute",
+    "fp16_accumulation",
+    "sd_vae_half_precision",
 )
 
 # CHANGED: a case expected to change differs from its reference. BASELINE: its reference comes from this run, so

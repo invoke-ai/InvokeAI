@@ -17,6 +17,22 @@ def _shares_storage(tensor: torch.Tensor, other: torch.Tensor) -> bool:
     return tensor.untyped_storage() is other.untyped_storage()
 
 
+def cast_back_to_counted_dtype(
+    tensor: torch.Tensor, counted_dtype: torch.dtype, ram_copy: torch.Tensor | None
+) -> torch.Tensor:
+    """`tensor`, an off-CPU weight a holder cast away from its `counted_dtype`, back in `counted_dtype`.
+
+    Casting back restores the weight only when the holder's cast was a widening: fp32 holds every fp16 and bf16 value.
+    A holder that cast to a narrower or different dtype (fp16 to bf16, fp32 to fp16) left rounded weights, and casting
+    those back would keep the rounding until the model is next offloaded, so a later run of the model would depend on
+    which dtype ran before it. Such a weight is restored from its RAM copy, which holds the counted values, moved to the
+    weight's device. A model without a RAM copy (`cpu_state_dict` None) has nothing to restore from and gets the cast.
+    """
+    if ram_copy is not None and tensor.dtype != torch.float32:
+        return ram_copy.to(device=tensor.device, dtype=counted_dtype)
+    return tensor.to(dtype=counted_dtype)
+
+
 @torch.no_grad()
 def return_to_counted_dtypes(
     model: torch.nn.Module,
@@ -61,7 +77,9 @@ def return_to_counted_dtypes(
                     if tensor.device.type == "cpu" and cpu_state_dict is not None:
                         new = cpu_state_dict[key]
                     elif tensor.dtype != counted_dtype:
-                        new = tensor.to(dtype=counted_dtype)
+                        new = cast_back_to_counted_dtype(
+                            tensor, counted_dtype, cpu_state_dict[key] if cpu_state_dict else None
+                        )
                     elif group is not None:
                         new = tensor.detach()
                     else:

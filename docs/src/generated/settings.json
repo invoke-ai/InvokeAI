@@ -885,6 +885,31 @@
     {
       "category": "GENERATION",
       "default": false,
+      "description": "Run the matrix multiplications of the SD1.5, SDXL and SDXL refiner UNet with float16 accumulation instead of float32 accumulation (PyTorch's `allow_fp16_accumulation`). Measured on an RTX 4090 with SDXL, a denoising step is 1.15-1.2x faster. Only models that run in float16 on NVIDIA GPUs are affected (SD1.5 and SDXL do on most GPUs); it is not applied to bf16 models, SD2, AMD (ROCm; measured no effect on an RX 9060 XT), CPU or Apple Silicon. Images at the same seed keep their composition but differ in fine detail, somewhat more than when only the attention kernel changes (23-41 dB against 27-46 dB PSNR). PyTorch's flag is process-wide, so other work in this process while an SD1.5/SDXL denoise runs (another session, a prompt-expansion model) also accumulates in float16 for that time.",
+      "env_var": "INVOKEAI_FP16_ACCUMULATION",
+      "literal_values": [],
+      "name": "fp16_accumulation",
+      "required": false,
+      "type": "<class 'bool'>",
+      "validation": {}
+    },
+    {
+      "category": "GENERATION",
+      "default": "float16",
+      "description": "The half-precision dtype in which the SD1.5/SDXL VAE nodes (Latents to Image, Image to Latents, Create Denoise Mask, Create Gradient Mask) run when they do not run in float32. The Invoke interface runs them in float32 unless VAE Precision is set to FP16, so the setting and the fallback act there once it is, and in workflows or API calls with fp32 off; under `bfloat16` that FP16 (and the metadata's vae_precision fp16) means bfloat16. `float16` is the more precise of the two, but some VAEs overflow in it, which produces black images. `bfloat16` has float32's range, so that overflow does not happen, and is slightly less precise (49-55 dB PSNR against float32 for SDXL VAE decodes; a whole 1440p two-pass workflow matched the float32 image at 31 dB). Its working memory equals float16's on NVIDIA; on AMD (MIOpen) shipped measurements show up to about 3x for decodes on Windows, about 1.5x for encodes, and about the same on Linux. Runs as float32 on the CPU and on a device without bfloat16 hardware (NVIDIA GPUs before Ampere (RTX 30 series, A100)). With either value, a VAE that overflows in float16 on finite latents is rerun once in bfloat16 (float32 on the CPU and without bfloat16) and remembered until InvokeAI restarts, so later runs skip the failed attempt.",
+      "env_var": "INVOKEAI_SD_VAE_HALF_PRECISION",
+      "literal_values": [
+        "float16",
+        "bfloat16"
+      ],
+      "name": "sd_vae_half_precision",
+      "required": false,
+      "type": "typing.Literal['float16', 'bfloat16']",
+      "validation": {}
+    },
+    {
+      "category": "GENERATION",
+      "default": false,
       "description": "Whether to enable tiled VAE decode (reduces memory consumption with some performance penalty). A tiled decode is not pixel-identical to a single-pass one: a VAE decoder normalises and attends over the whole image, so the difference is spread across it rather than confined to the tile seams. Also tiles the encode. Read by the SD1.5/SDXL, FLUX.1, FLUX.2, Z-Image, Qwen-Image and Qwen-Image-2.1 VAE nodes, the Anima encode, the Z-Image control encode and the Krea-2 style reference; other model families ignore it.",
       "env_var": "INVOKEAI_FORCE_TILED_DECODE",
       "literal_values": [],

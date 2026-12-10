@@ -67,6 +67,9 @@ class VaeDtypes:
     (`TorchDevice.dtype_avoiding_float16`). A configured fp32 stays fp32."""
     z_image_pipeline: str
     """The VAE of a Z-Image Diffusers or SDNQ pipeline: `TorchDevice.choose_bfloat16_safe_dtype`."""
+    sd_half: str = "fp16"
+    """The half precision the SD1/SDXL VAE nodes run in when not asked for fp32: the server's `sd_vae_half_precision`
+    (`sd_vae_precision.sd_vae_run_dtype`). The node's "fp16" case runs in it, so the plan names and sizes it so."""
 
 
 FLUX_PIPELINE_VAE_DTYPE: Final = "bf16"
@@ -414,7 +417,12 @@ def decode_dtypes(model: ModelConfig, precision: str, vae: VaeDtypes, models: Se
     or a pipeline's own (`vae_source`)."""
     lines = DECODE_LINES[model.base]
     if lines.dtypes:
-        return lines.dtypes
+        # Without bf16 the half precision is fp32 too: one case, not two with one id.
+        return tuple(
+            dict.fromkeys(
+                vae.sd_half if lines.precision_setting and dtype == "fp16" else dtype for dtype in lines.dtypes
+            )
+        )
     if model.base == BaseModelType.StableDiffusion3:
         return (sd3_dtype(precision),)
     source = vae_source(model, models)
@@ -790,7 +798,7 @@ def build_plan(
                     seed=CASE_SEED,
                     positive_prompt=CASE_PROMPT,
                     negative_prompt="",
-                    settings={"vaePrecision": dtype} if lines.precision_setting else {},
+                    settings={"vaePrecision": "fp32" if dtype == "fp32" else "fp16"} if lines.precision_setting else {},
                     estimator=lines.estimator,
                     line=f"decode_{dtype}",
                 )
