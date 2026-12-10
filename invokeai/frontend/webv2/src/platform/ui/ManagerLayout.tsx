@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './Button';
 import { MenuActionItem } from './Menu';
 import { isModalPresent } from './modalPresence';
+import { HORIZONTAL_SCROLL_STRIP_CSS, markHiddenEdges } from './scrollStripEdges';
 import { Tooltip, useTooltipTriggerIds } from './Tooltip';
 
 /** List/detail shell for the Launchpad managers: side by side when both panes fit, else one pane with Back. */
@@ -509,14 +510,22 @@ export const ManagerColumn = ({
   </Flex>
 );
 
-/** The tabs never wrap a label: the item tab shrinks (it carries a MiddleTruncate), the rest keep their width. */
+/** The tabs never wrap a label: on narrow screens the tab strip scrolls horizontally with edge fades. */
 const DETAIL_HEADER_CSS: SystemStyleObject = {
-  '& [role="tablist"]': { flexWrap: 'nowrap', minW: '0' },
+  '& [role="tablist"]': { flexWrap: 'nowrap', minW: 'max-content' },
   '& [role="tab"]': { flexShrink: 0, whiteSpace: 'nowrap' },
-  '& [role="tab"][data-manager-item-tab]': { flexShrink: 1, minW: '0' },
+  '& [role="tab"][data-manager-item-tab]': { flexShrink: 1, minW: '5rem' },
 };
 
-/** Mark the item tab `data-manager-item-tab` so it is the one that shrinks. */
+const DETAIL_HEADER_SCROLL_CSS: SystemStyleObject = {
+  ...HORIZONTAL_SCROLL_STRIP_CSS,
+  alignItems: 'flex-end',
+  display: 'flex',
+  flex: 1,
+  minW: '0',
+};
+
+/** Mark the item tab `data-manager-item-tab` so it truncates gracefully while staying readable on narrow screens. */
 export const ManagerDetailHeader = ({ children }: { children: ReactNode }) => {
   const back = useContext(ManagerBackContext);
 
@@ -547,7 +556,9 @@ export const ManagerDetailHeader = ({ children }: { children: ReactNode }) => {
           </IconButton>
         </Tooltip>
       ) : null}
-      {children}
+      <Box css={DETAIL_HEADER_SCROLL_CSS} ref={markHiddenEdges}>
+        {children}
+      </Box>
     </Flex>
   );
 };

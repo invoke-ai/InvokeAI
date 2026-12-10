@@ -40,6 +40,16 @@ export const SCROLL_EDGE_FADE_CSS = {
   '&[data-hidden-start][data-hidden-end]': fadeCss(true, true),
 } as const;
 
+/** Reusable sideways scroll strip styling (no visible scrollbar, edge fade, horizontal touch pan). */
+export const HORIZONTAL_SCROLL_STRIP_CSS = {
+  ...HIDDEN_SCROLLBAR_CSS,
+  ...SCROLL_EDGE_FADE_CSS,
+  overflowX: 'auto',
+  overflowY: 'hidden',
+  overscrollBehaviorX: 'contain',
+  touchAction: 'pan-x',
+} as const;
+
 /**
  * Ref callback marking the ends of a sideways scroller that hide content as `data-hidden-start`/`data-hidden-end`.
  * Re-measured on scroll and whenever the scroller or one of its items resizes: an item can grow without resizing the

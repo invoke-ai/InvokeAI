@@ -41,6 +41,7 @@ from invokeai.app.services.model_install.model_install_common import (
 )
 from invokeai.app.services.model_load.model_load_common import distinct_caches
 from invokeai.app.services.model_records import (
+    DuplicateModelException,
     InvalidModelException,
     ModelRecordChanges,
     ModelRecordOrderBy,
@@ -1067,7 +1068,7 @@ def install_model(
     except InvalidModelException as e:
         logger.error(str(e))
         raise HTTPException(status_code=415)
-    except ValueError as e:
+    except (DuplicateModelException, ValueError) as e:
         logger.error(str(e))
         raise HTTPException(status_code=409, detail=str(e))
     return result

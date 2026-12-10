@@ -1135,8 +1135,37 @@ class ModelInstallService(ModelInstallServiceBase):
             source_obj.access_token = access_token
         return self.import_model(source_obj, config)
 
+    def _model_exists_on_disk(self, model: AnyModelConfig) -> bool:
+        path_str = getattr(model, "path", None)
+        if not isinstance(path_str, str) or not path_str:
+            return False
+        path = Path(path_str)
+        if not path.is_absolute():
+            path = self.app_config.models_path / path
+        return path.exists()
+
+    def _find_existing_model_by_source(self, source: ModelSource) -> Optional[AnyModelConfig]:
+        if not isinstance(source, (HFModelSource, URLModelSource)):
+            return None
+        source_str = str(source)
+        for model in self.record_store.all_models():
+            if getattr(model, "source", None) == source_str and self._model_exists_on_disk(model):
+                return model
+        return None
+
+    def _find_existing_model_by_hash(self, model_hash: Optional[str]) -> Optional[AnyModelConfig]:
+        if not model_hash:
+            return None
+        for model in self.record_store.search_by_hash(model_hash):
+            if self._model_exists_on_disk(model):
+                return model
+        return None
+
     def import_model(self, source: ModelSource, config: Optional[ModelRecordChanges] = None) -> ModelInstallJob:  # noqa D102
         self._wait_for_restore_complete()
+
+        if existing := self._find_existing_model_by_source(source):
+            raise DuplicateModelException(f"Model '{existing.name}' from source '{source}' is already installed.")
 
         source_key = str(source)
         with self._install_condition:
@@ -1837,6 +1866,10 @@ class ModelInstallService(ModelInstallServiceBase):
         else:
             try:
                 info = self._probe(Path(job.local_path), job.config_in)  # type: ignore
+                if existing := self._find_existing_model_by_hash(getattr(info, "hash", None)):
+                    raise DuplicateModelException(
+                        f"Model '{existing.name}' with identical hash ({info.hash}) is already installed."
+                    )
                 key = self._install_path_with_info(
                     Path(job.local_path),
                     job.config_in,
@@ -2040,6 +2073,12 @@ class ModelInstallService(ModelInstallServiceBase):
         config = config or ModelRecordChanges()
 
         info = info or self._probe(model_path, config)
+
+        if existing := self._find_existing_model_by_hash(getattr(info, "hash", None)):
+            if existing.key != info.key:
+                raise DuplicateModelException(
+                    f"Model '{existing.name}' with identical hash ({info.hash}) is already installed."
+                )
 
         # Apply LoRA metadata if applicable
         model_images_path = self.app_config.models_path / "model_images"
