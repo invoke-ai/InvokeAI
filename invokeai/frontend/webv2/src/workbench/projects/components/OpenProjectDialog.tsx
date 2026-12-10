@@ -228,7 +228,7 @@ export const OpenProjectDialog = ({ isOpen, onClose }: { isOpen: boolean; onClos
                 <FileUpIcon />
                 {t('projects.importWithEllipsis')}
               </Button>
-              <Button variant="ghost" onClick={onClose}>
+              <Button variant="outline" onClick={onClose}>
                 {t('common.cancel')}
               </Button>
             </Dialog.Footer>

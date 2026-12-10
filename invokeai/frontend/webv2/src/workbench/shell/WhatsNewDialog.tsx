@@ -114,7 +114,7 @@ export const WhatsNewDialog = ({ onExitComplete }: { onExitComplete?: () => void
                 </VStack>
               </VStack>
             </Dialog.Header>
-            <Dialog.Body px="6">
+            <Dialog.Body>
               <Stack gap="5">
                 <Grid gap="2" templateColumns="repeat(auto-fit, minmax(15rem, 1fr))">
                   {highlights.map(({ descriptionKey, icon: HighlightIcon, titleKey }) => (
@@ -165,7 +165,7 @@ export const WhatsNewDialog = ({ onExitComplete }: { onExitComplete?: () => void
                 ) : null}
               </Stack>
             </Dialog.Body>
-            <Dialog.Footer borderColor="border.subtle" borderTopWidth="1px" px="6" py="3">
+            <Dialog.Footer>
               <Button asChild variant="outline">
                 <Link href={DOCS_URL} rel="noreferrer" target="_blank">
                   <BookOpenIcon aria-hidden />

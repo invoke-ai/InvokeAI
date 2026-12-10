@@ -1,5 +1,6 @@
 /* oxlint-disable react-perf/jsx-no-jsx-as-prop -- ListItem slots take JSX; the React Compiler memoizes them. */
 import type { LayoutPreset } from '@workbench/layoutContracts';
+import type { CSSProperties } from 'react';
 
 import { Box, Icon, Portal } from '@chakra-ui/react';
 import { Button, CloseButton, IconButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
@@ -15,6 +16,9 @@ import { useTranslation } from 'react-i18next';
 
 import { resolveLayoutPresetIcon } from './layoutPresetIcons';
 import { closeLayoutPresetManager, openLayoutPresetDelete, openLayoutPresetEdit } from './layoutPresetManagerStore';
+
+/** The rows reach 12px into the dialog's padding; their hairlines stay on its column. */
+const PRESET_LIST_STYLE = { '--list-divider-inset': '0.75rem' } as CSSProperties;
 
 /** The account-wide layout preset editor, rendered lazily from the top bar. */
 export const LayoutPresetManagerDialogBody = ({
@@ -62,12 +66,13 @@ export const LayoutPresetManagerDialogBody = ({
               </Dialog.CloseTrigger>
             </Dialog.Header>
             <Dialog.Body>
-              {/* Row surfaces bleed into the dialog padding so their content lines up with the header. */}
+              {/* The handles and row buttons center under the close button, as far in on either side. */}
               <SortableListStack
                 dividers
                 items={presetIds}
                 label={t('topbar.presets.list')}
-                mx="-2"
+                mx="-3"
+                style={PRESET_LIST_STYLE}
                 onReorder={layout.reorderPresets}
               >
                 {presets.map((preset) => (
@@ -80,7 +85,7 @@ export const LayoutPresetManagerDialogBody = ({
               </SortableListStack>
             </Dialog.Body>
             <Dialog.Footer>
-              <Button variant="ghost" onClick={closeLayoutPresetManager}>
+              <Button variant="outline" onClick={closeLayoutPresetManager}>
                 {t('common.done')}
               </Button>
             </Dialog.Footer>

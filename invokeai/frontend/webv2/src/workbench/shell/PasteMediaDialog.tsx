@@ -310,7 +310,7 @@ export const PasteMediaDialog = ({
                 </Stack>
               </Dialog.Body>
               <Dialog.Footer>
-                <Button color="fg" size="lg" variant="ghost" onClick={close}>
+                <Button variant="outline" onClick={close}>
                   {t('common.cancel')}
                 </Button>
               </Dialog.Footer>

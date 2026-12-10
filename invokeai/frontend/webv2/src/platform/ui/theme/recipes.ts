@@ -792,8 +792,8 @@ export const dialogSlotRecipe = defineSlotRecipe({
       ...chakraSlotRecipes.dialog.base?.footer,
       gap: '2',
       px: '4',
-      pt: '1',
-      pb: '3',
+      pt: '0',
+      pb: '4',
     },
     title: {
       ...chakraSlotRecipes.dialog.base?.title,

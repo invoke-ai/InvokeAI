@@ -343,13 +343,13 @@ export const GraphPreviewDialog = ({
         <Dialog.Backdrop />
         <Dialog.Positioner>
           <Dialog.Content {...WORKFLOW_PREVIEW_DIALOG_SIZE}>
-            <Dialog.Header alignItems="flex-start" flexDirection="row" gap="3" justifyContent="space-between">
+            <Dialog.Header pe="12">
               <Stack gap="0.5" minW="0">
                 <Dialog.Title truncate>{title}</Dialog.Title>
                 {subtitle ? <Dialog.Description>{subtitle}</Dialog.Description> : null}
               </Stack>
               <Dialog.CloseTrigger asChild>
-                <CloseButton insetEnd="auto" position="static" top="auto" />
+                <CloseButton />
               </Dialog.CloseTrigger>
             </Dialog.Header>
             <Dialog.Body css={BODY_CSS}>
@@ -427,7 +427,7 @@ export const GraphPreviewDialog = ({
               ) : null}
             </Dialog.Body>
             {invoke ? (
-              <Dialog.Footer alignItems="center" data-graph-preview-footer="" gap="3" justifyContent="space-between">
+              <Dialog.Footer data-graph-preview-footer="" gap="3" justifyContent="space-between">
                 <ReadinessLine isReady={invoke.isReady} />
                 <HStack flexShrink={0} gap="2">
                   {canEditAsWorkflow ? (

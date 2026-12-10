@@ -45,7 +45,7 @@ const DIRECTION = { base: 'column', sm: 'row' } as const;
 const SIDEBAR_WIDTH = { base: 'full', sm: '44', md: '56' };
 const SIDEBAR_RIGHT_BORDER = { base: '0', sm: '1px' };
 const SIDEBAR_BOTTOM_BORDER = { base: '1px', sm: '0' };
-const SEARCH_PADDING = { base: '12', sm: '3' };
+const SEARCH_PADDING = { base: '12', sm: '2' };
 const MOBILE_DISPLAY = { base: 'block', sm: 'none' };
 const DESKTOP_DISPLAY = { base: 'none', sm: 'block' };
 const rememberScroll = (event: UIEvent<HTMLDivElement>) => {
@@ -120,10 +120,10 @@ const SettingsDialog = () => {
         borderColor="border.subtle"
         minH="0"
       >
-        <Box p="3" pe={SEARCH_PADDING}>
+        <Box p="2" pe={SEARCH_PADDING}>
           <SettingsSearchField size="lg" value={state.query} onChange={setSettingsQuery} />
         </Box>
-        <Box display={MOBILE_DISPLAY} px="3" pb="3">
+        <Box display={MOBILE_DISPLAY} px="2" pb="2">
           <NativeSelect.Root size="xl">
             <NativeSelect.Field
               aria-label={t('settingsDialog.section')}
@@ -140,7 +140,7 @@ const SettingsDialog = () => {
             <NativeSelect.Indicator />
           </NativeSelect.Root>
         </Box>
-        <Scrollable as="nav" aria-label={t('settings.title')} display={DESKTOP_DISPLAY} flex="1" minH="0" px="2" pb="3">
+        <Scrollable as="nav" aria-label={t('settings.title')} display={DESKTOP_DISPLAY} flex="1" minH="0" px="2" pb="2">
           {searching ? (
             <Button
               w="full"
