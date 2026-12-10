@@ -251,6 +251,7 @@ export const StatusBar = ({ dropState }: { dropState: WidgetRegionDropState }) =
               key={item.id}
               item={item}
               isActive={item.isExpandable && item.id === bottomRegion.activeInstanceId && !bottomRegion.isCollapsed}
+              isMenuOpen={instanceMenuTarget?.item.id === item.id}
               onContextMenu={openInstanceMenu}
               onSelect={handleSelect}
             />
@@ -276,6 +277,7 @@ export const StatusBar = ({ dropState }: { dropState: WidgetRegionDropState }) =
               key={item.id}
               item={item}
               isActive={item.isExpandable && item.id === bottomRegion.activeInstanceId && !bottomRegion.isCollapsed}
+              isMenuOpen={instanceMenuTarget?.item.id === item.id}
               onContextMenu={openInstanceMenu}
               onSelect={handleSelect}
             />
@@ -295,11 +297,13 @@ export const StatusBar = ({ dropState }: { dropState: WidgetRegionDropState }) =
 
 const CompactBottomWidget = ({
   isActive,
+  isMenuOpen,
   item,
   onContextMenu,
   onSelect,
 }: {
   isActive: boolean;
+  isMenuOpen: boolean;
   item: BottomWidgetItem;
   onContextMenu: (item: BottomWidgetItem, event: MouseEvent) => void;
   onSelect: (widgetId: WidgetInstanceId) => void;
@@ -433,8 +437,9 @@ const CompactBottomWidget = ({
     <Row
       {...rowDragHandleProps}
       aria-pressed={item.isPopover || recovery.error ? undefined : isRowActive}
-      color={isRowActive ? undefined : 'fg.muted'}
+      color={isRowActive || isMenuOpen ? undefined : 'fg.muted'}
       cursor={isDragging ? 'grabbing' : 'default'}
+      data-menu-open={isMenuOpen || undefined}
       px={item.widget.manifest.compactSizing === 'remaining-space' ? '2' : undefined}
       h="full"
       rounded="sm"

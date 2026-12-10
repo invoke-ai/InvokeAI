@@ -382,6 +382,22 @@ describe('GalleryBoardsPanel', () => {
     });
   });
 
+  it('marks the board whose menu is open, and its menu button, until the menu closes', async () => {
+    await renderPanel();
+    const expanded = () =>
+      [...document.querySelectorAll('.board-row-actions[aria-expanded="true"]')].map(
+        (button) => button.closest('[data-board-row]')?.getAttribute('data-board-row') ?? null
+      );
+    const menuButton = document.querySelector<HTMLElement>('[data-board-row="mine-member"] .board-row-actions')!;
+
+    act(() => menuButton.click());
+    await vi.waitFor(() => expect(expanded()).toEqual(['mine-member']));
+    expect(menuButton.closest('[data-menu-open]')).not.toBeNull();
+
+    await act(() => userEvent.keyboard('{Escape}'));
+    await vi.waitFor(() => expect(expanded()).toEqual([]));
+  });
+
   describe('focus after a board moves', () => {
     it('follows a board archived from its menu into the Archived group', async () => {
       await renderPanel(galleryWithFacadesIn('p1'));

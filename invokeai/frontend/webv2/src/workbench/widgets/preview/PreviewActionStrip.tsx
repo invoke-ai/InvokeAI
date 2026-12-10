@@ -40,6 +40,7 @@ export const PreviewActionStrip = ({
   actions,
   density,
   getRegion,
+  isMenuOpen = false,
   isVideoFrameCopyAvailable = false,
   item,
   onCancelCompare,
@@ -50,6 +51,8 @@ export const PreviewActionStrip = ({
   density: PreviewDensity;
   /** Preview's focusable region, which takes focus from the ⋮ when a later render removes it. */
   getRegion?: () => HTMLElement | null;
+  /** The menu the ⋮ opened is showing, which keeps the button marked as its origin. */
+  isMenuOpen?: boolean;
   isVideoFrameCopyAvailable?: boolean;
   item: GalleryItem;
   /** Set only while Select for compare waits for a second image, which shows it pressed; switches it off. */
@@ -101,6 +104,8 @@ export const PreviewActionStrip = ({
   const menuButton = onOpenMenu ? (
     <StripIconButton
       ref={menuButtonRef}
+      aria-expanded={isMenuOpen}
+      aria-haspopup="menu"
       icon={EllipsisVerticalIcon}
       label={t('widgets.preview.imageActions')}
       onClick={openMenu}
@@ -294,13 +299,15 @@ const UseMenuItems = ({ actions, image }: { actions: ImageActions; image: Galler
 };
 
 const StripIconButton = ({
+  'aria-expanded': ariaExpanded,
+  'aria-haspopup': ariaHasPopup,
   disabled,
   icon,
   label,
   ref,
   unavailableReason,
   onClick,
-}: {
+}: Pick<ComponentProps<'button'>, 'aria-expanded' | 'aria-haspopup'> & {
   disabled?: boolean;
   icon: LucideIcon;
   label: string;
@@ -310,6 +317,8 @@ const StripIconButton = ({
 }) => (
   <IconButton
     ref={ref}
+    aria-expanded={ariaExpanded}
+    aria-haspopup={ariaHasPopup}
     aria-label={label}
     color="fg.muted"
     disabled={disabled}

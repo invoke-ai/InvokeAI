@@ -52,6 +52,8 @@ export interface PreviewHeaderContext {
   copyCurrentVideoFrame: (() => void) | null;
   /** Preview's focusable region, where a header control removed while it holds focus hands it on. */
   getRegion: (() => HTMLElement | null) | null;
+  /** The header's ⋮ raised the menu that is open; a right-click on the media does not count. */
+  isItemMenuOpen: boolean;
   isVideoFrameCopyAvailable: boolean;
   itemName: string | null;
   /** Opens the shared menu at viewport coordinates; `housekeeping` omits Edit and Use items. */
@@ -68,6 +70,7 @@ const emptyContext: PreviewHeaderContext = {
   cancelCompare: null,
   copyCurrentVideoFrame: null,
   getRegion: null,
+  isItemMenuOpen: false,
   isVideoFrameCopyAvailable: false,
   itemName: null,
   openItemMenu: null,

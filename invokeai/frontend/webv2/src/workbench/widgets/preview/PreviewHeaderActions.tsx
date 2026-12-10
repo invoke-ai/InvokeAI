@@ -28,6 +28,7 @@ export const PreviewHeaderActions = (_props: WidgetViewProps) => {
     cancelCompare,
     copyCurrentVideoFrame,
     getRegion,
+    isItemMenuOpen,
     isVideoFrameCopyAvailable,
     openItemMenu,
     position,
@@ -67,6 +68,7 @@ export const PreviewHeaderActions = (_props: WidgetViewProps) => {
             // The strip has a band of its own below compact; until the view measures, it is compact.
             density={density ?? 'compact'}
             getRegion={getRegion ?? undefined}
+            isMenuOpen={isItemMenuOpen}
             isVideoFrameCopyAvailable={isVideoFrameCopyAvailable}
             item={actionItem}
             onCancelCompare={cancelCompare ?? undefined}

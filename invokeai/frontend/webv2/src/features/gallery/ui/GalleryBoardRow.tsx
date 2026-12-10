@@ -188,6 +188,8 @@ export const GalleryBoardRow = ({
       onOpenMenu ? (
         <Tooltip content={t('widgets.gallery.boardActionsForBoard', { name: spokenLabel })}>
           <IconButton
+            aria-expanded={isMenuOpen === true}
+            aria-haspopup="menu"
             aria-label={t('widgets.gallery.boardActionsForBoard', { name: spokenLabel })}
             className="board-row-actions"
             css={isSelected ? SELECTED_ACTIONS_CSS : INSET_BUTTON_PROPS.css}
@@ -264,6 +266,7 @@ export const GalleryBoardRow = ({
         cover={cover}
         dragListeners={pointerDragListeners}
         isDropTarget={canDropItems}
+        isMenuOpen={isMenuOpen}
         isSelected={isSelected}
         label={boardLabel}
         subtitle={subtitle}
