@@ -445,6 +445,14 @@ class ExternalCatalog:
                 path, exc, "provider", (named or self._provider_of_file.get(path.name), None), provider_level=True
             )
             return None
+        if provider.base_url is None and version < 2:
+            self._fail_provider(
+                path,
+                "provider.base_url",
+                "a provider without a default base URL needs schema_version 2",
+                provider.id,
+            )
+            return None
         protocol = PROTOCOLS.get(provider.protocol)
         if protocol is None:
             self._fail_provider(path, "provider.protocol", f"unknown protocol '{provider.protocol}'", provider.id)

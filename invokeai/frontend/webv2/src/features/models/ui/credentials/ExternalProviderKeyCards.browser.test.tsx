@@ -30,6 +30,7 @@ const config = (providerId: string, overrides: Record<string, unknown> = {}) => 
   api_key_configured: false,
   base_url: null,
   base_url_error: null,
+  requires_base_url: false,
   default_base_url: `https://${providerId}.example`,
   description: `About ${providerId}`,
   name: `Name of ${providerId}`,
@@ -109,5 +110,38 @@ describe('ExternalProviderKeyCards', () => {
 
     expect(host.querySelector('input[aria-label^="models.baseUrlFor"]')).toBeNull();
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('base_url must be https');
+  });
+
+  it('asks for the base URL of a provider without a default and clears the state once one is saved', async () => {
+    api.setExternalProviderConfig.mockResolvedValue(
+      config('azure', {
+        api_key_configured: true,
+        base_url: 'https://res.services.example',
+        default_base_url: null,
+        requires_base_url: true,
+      })
+    );
+    await render([config('azure', { default_base_url: null, requires_base_url: true })]);
+
+    const input = host.querySelector<HTMLInputElement>('input[aria-label^="models.baseUrlFor"]')!;
+    expect(input.placeholder).toBe('models.baseUrlRequired');
+    expect(host.querySelector('[role="switch"], input[type="checkbox"]')).toBeNull();
+    expect(host.textContent).toContain('models.keyStatus.baseUrlMissing');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+
+    await act(() => {
+      setter.call(input, 'https://res.services.example');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(() => {
+      host.querySelector<HTMLButtonElement>('button:not([disabled])')!.click();
+    });
+
+    await vi.waitFor(() => expect(host.textContent).not.toContain('models.keyStatus.baseUrlMissing'));
+    expect(api.setExternalProviderConfig).toHaveBeenCalledWith(
+      'azure',
+      { base_url: 'https://res.services.example' },
+      expect.anything()
+    );
   });
 });

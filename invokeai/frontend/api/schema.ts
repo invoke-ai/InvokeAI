@@ -14940,9 +14940,14 @@ export type components = {
             base_url_error?: string | null;
             /**
              * Default Base Url
-             * @description The base URL used when there is no override
+             * @description The base URL used when there is no override; null for a provider without a shared endpoint
              */
-            default_base_url: string;
+            default_base_url: string | null;
+            /**
+             * Requires Base Url
+             * @description Whether the admin must set a base URL: the provider has no default, so it is not usable until one is set
+             */
+            requires_base_url: boolean;
         };
         /** ExternalProviderConfigUpdate */
         ExternalProviderConfigUpdate: {

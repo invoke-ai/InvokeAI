@@ -143,7 +143,11 @@ Every catalog file is `{"schema_version": 2, "revision": 1, "provider": {...}, "
 - `$schema` (optional) names the JSON Schema of the file for editors; the loader ignores it.
 - `provider`: `id`, `name`, `protocol`, `base_url`, and optionally `description`, `auth`, `extra_headers`,
   `extra_query`, `path_prefix`, `option_sets` and `min_invoke_version`. A base URL the admin configured overrides
-  `base_url`. See "Authentication and base URLs" below.
+  `base_url`. Omit `base_url` for a provider that has no shared endpoint (one URL per customer, such as
+  `https://<resource>.services.ai.azure.com`): the admin must then set the base URL on the provider's key card, and
+  the provider counts as not configured until they do. Such a file needs `schema_version` 2; in a version 1 file the
+  missing `base_url` is an error of the file, so an Invoke that reads only version 1 refuses it. See "Authentication
+  and base URLs" below.
 - A file with no `provider` block carries only `models`, for a provider that another file defines. It names the
   provider once in a file-level `provider_id`, or in a `provider_id` on each model. A model of a file that has a
   `provider` block belongs to that provider.
@@ -302,6 +306,10 @@ Public hosts need `https`. The admin's override is validated by the settings rou
 because it can also come from the environment or a file. A stored override that breaks the rule is logged at startup,
 returned as `base_url_error` on `GET /external_providers/config` (the reason never repeats the URL), and refused in
 generation.
+
+A provider without a default `base_url` is not configured, whatever its `auth`, until the admin has set one:
+`GET /external_providers/config` returns `default_base_url: null` and `requires_base_url: true` for it, its status
+message says the base URL is not set, and a request without one fails with a message that points at the key card.
 
 Error messages from a provider (response bodies included) are scrubbed of the key for you: `ExternalProtocol` wraps
 every `generate()` of its subclasses. A key whose provider file is gone has no key card; it can only be cleared in

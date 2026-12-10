@@ -427,6 +427,8 @@ const EXTERNAL_PROVIDERS = [
     'http://localhost:8080',
     false,
   ],
+  // A provider with no shared endpoint: the admin sets its base URL.
+  ['customendpoint', 'Custom endpoint', 'A provider whose base URL each admin sets (own file).', null],
 ];
 
 /** The backend's base URL rule: https, or http for loopback hosts; no query, fragment or credentials. */
@@ -462,6 +464,7 @@ const createExternalProviderConfigs = (models) => {
         base_url_error:
           providerId === 'seedream' ? 'base_url must be https:// (http:// only for localhost and private hosts)' : null,
         default_base_url: defaultBaseUrl,
+        requires_base_url: defaultBaseUrl === null,
         description,
         name,
         provider_id: providerId,

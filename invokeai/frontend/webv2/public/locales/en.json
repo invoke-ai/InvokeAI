@@ -1478,6 +1478,7 @@
     "base": "Base",
     "baseArchitecture": "Base Architecture",
     "baseUrlFor": "{{title}} base URL",
+    "baseUrlRequired": "Base URL of your endpoint (required)",
     "bulkDeleteBody_one": "Delete {{count}} selected model? Database records are removed, and files inside the Invoke models directory are deleted.",
     "bulkDeleteBody_other": "Delete {{count}} selected models? Database records are removed, and files inside the Invoke models directory are deleted.",
     "bulkDeleteConfirm_one": "Delete {{count}} Model",
@@ -1659,6 +1660,7 @@
     "invalidPathFormat": "Must be an absolute path.",
     "invalidTriggerPhrase": "Invalid trigger phrase.",
     "keyStatus": {
+      "baseUrlMissing": "Base URL not set",
       "configured": "Configured",
       "invalid": "Invalid",
       "notNeeded": "No key needed",

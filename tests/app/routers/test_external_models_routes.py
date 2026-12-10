@@ -4,6 +4,7 @@ import json
 import logging
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, Mock
 
@@ -118,6 +119,7 @@ def test_the_key_cards_are_the_providers_of_the_catalog(client: TestClient, invo
             "base_url": None,
             "base_url_error": None,
             "default_base_url": "https://api.example.test",
+            "requires_base_url": False,
         },
         {
             "provider_id": "local",
@@ -128,8 +130,36 @@ def test_the_key_cards_are_the_providers_of_the_catalog(client: TestClient, invo
             "base_url": None,
             "base_url_error": None,
             "default_base_url": "https://api.example.test",
+            "requires_base_url": False,
         },
     ]
+
+
+@pytest.fixture
+def per_customer_provider(bundled: Path) -> None:
+    data = json.loads(_provider_file("tenant", ("t1",)))
+    data["schema_version"] = 2
+    del data["provider"]["base_url"]
+    (bundled / "tenant.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_a_provider_without_a_default_base_url_asks_the_admin_for_one(
+    client: TestClient, per_customer_provider: None, invoker: Invoker, config: InvokeAIAppConfig
+) -> None:
+    def tenant() -> dict[str, Any]:
+        payload = client.get("/api/v1/app/external_providers/config").json()
+        return next(item for item in payload if item["provider_id"] == "tenant")
+
+    assert tenant()["default_base_url"] is None
+    assert tenant()["requires_base_url"] is True
+
+    response = client.post(
+        "/api/v1/app/external_providers/config/tenant", json={"base_url": "https://res.services.example"}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["base_url"] == "https://res.services.example"
+    assert response.json()["requires_base_url"] is True
 
 
 def test_a_key_can_be_set_for_any_provider_of_the_catalog_and_queues_its_models(
@@ -180,9 +210,29 @@ def test_a_provider_that_needs_no_key_takes_no_key_but_a_base_url(
 
 
 def test_resetting_a_provider_that_needs_no_key_keeps_its_models(client: TestClient, invoker: Invoker) -> None:
+    invoker.services.model_manager.store.search_by_attr.return_value = [SimpleNamespace(provider_id="local", key="l")]
+
     assert client.delete("/api/v1/app/external_providers/config/local").status_code == 200
 
-    invoker.services.model_manager.store.search_by_attr.assert_not_called()
+    invoker.services.model_manager.install.delete.assert_not_called()
+
+
+def test_the_models_of_a_provider_without_a_default_follow_its_base_url(
+    client: TestClient, per_customer_provider: None, invoker: Invoker
+) -> None:
+    url = "/api/v1/app/external_providers/config/tenant"
+    invoker.services.model_manager.store.search_by_attr.return_value = [SimpleNamespace(provider_id="tenant", key="t")]
+
+    assert client.post(url, json={"api_key": "k"}).status_code == 200
+    assert _queued(invoker) == []
+    invoker.services.model_manager.install.delete.reset_mock()
+
+    assert client.post(url, json={"base_url": "https://res.services.example"}).status_code == 200
+    assert _queued(invoker) == ["external://tenant/t1"]
+    invoker.services.model_manager.install.delete.assert_not_called()
+
+    assert client.post(url, json={"base_url": ""}).status_code == 200
+    invoker.services.model_manager.install.delete.assert_called_once_with("t")
 
 
 @pytest.mark.parametrize(

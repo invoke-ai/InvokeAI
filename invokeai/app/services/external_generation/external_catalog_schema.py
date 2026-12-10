@@ -86,9 +86,12 @@ class CatalogProvider(BaseModel):
     name: str = Field(min_length=1)
     description: str | None = Field(default=None, description="One line about the provider, shown beside its API key")
     protocol: str = Field(min_length=1, description="ID of the protocol class that speaks to this provider")
-    base_url: str = Field(
+    base_url: str | None = Field(
+        default=None,
         min_length=1,
-        description="Default API base URL; a configured base URL overrides it. An absolute `https://` URL without "
+        description="Default API base URL; a configured base URL overrides it. Omit it for a provider that has no "
+        "shared endpoint (one URL per customer): the admin must then set the base URL, and the file needs "
+        "`schema_version` 2, so that an Invoke that reads only version 1 refuses it. An absolute `https://` URL without "
         "query, fragment or credentials (`http://` only for hosts on this machine or a private network: localhost, "
         "loopback, private and link-local addresses, names without a dot, and names ending in `.lan`, `.local`, "
         "`.internal` or `.home.arpa`).",
@@ -125,8 +128,8 @@ class CatalogProvider(BaseModel):
 
     @field_validator("base_url")
     @classmethod
-    def _check_base_url(cls, value: str) -> str:
-        return validate_base_url(value)
+    def _check_base_url(cls, value: str | None) -> str | None:
+        return None if value is None else validate_base_url(value)
 
     @field_validator("auth")
     @classmethod

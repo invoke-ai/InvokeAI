@@ -17,7 +17,10 @@ from invokeai.app.services.external_generation.errors import (
 )
 from invokeai.app.services.external_generation.external_catalog_schema import CatalogProvider
 from invokeai.app.services.external_generation.external_generation_base import ExternalProvider
-from invokeai.app.services.external_generation.external_generation_common import ExternalGenerationRequest
+from invokeai.app.services.external_generation.external_generation_common import (
+    ExternalGenerationRequest,
+    ExternalProviderStatus,
+)
 from invokeai.app.util.ssrf import build_guarded_session
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
@@ -125,6 +128,10 @@ class ExternalProtocol(ExternalProvider):
         validated here too: it can come from an environment variable or a file, not only from the settings route."""
         configured = get_credentials(self._app_config, self.provider_id).base_url
         if not configured:
+            if self._provider.base_url is None:
+                raise ExternalProviderRequestError(
+                    f"Provider '{self.provider_id}' needs a base URL: set it on its API key card"
+                )
             return self._provider.base_url.rstrip("/")
         problem = base_url_problem(self._app_config, self.provider_id)
         if problem is not None:
@@ -137,10 +144,23 @@ class ExternalProtocol(ExternalProvider):
         """Where the provider's endpoints start: the effective base URL, then the provider's `path_prefix`."""
         return f"{self._effective_base_url()}{self._provider.path_prefix or ''}"
 
+    def _base_url_missing(self) -> bool:
+        """Whether the provider has no default base URL and the admin has not set one."""
+        return self._provider.base_url is None and not get_credentials(self._app_config, self.provider_id).base_url
+
     def is_configured(self) -> bool:
-        return self._auth == "none" or bool(self._api_key())
+        return not self._base_url_missing() and (self._auth == "none" or bool(self._api_key()))
+
+    def get_status(self) -> ExternalProviderStatus:
+        if self._base_url_missing():
+            return ExternalProviderStatus(
+                provider_id=self.provider_id, configured=False, message="The base URL is not set"
+            )
+        return super().get_status()
 
     def _ensure_configured(self, label: str) -> None:
+        if self._base_url_missing():
+            raise ExternalProviderRequestError(f"{label} needs a base URL: set it on its API key card")
         if not self.is_configured():
             raise ExternalProviderRequestError(f"{label} API key is not configured")
 

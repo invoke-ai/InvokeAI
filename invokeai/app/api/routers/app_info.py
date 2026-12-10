@@ -175,7 +175,13 @@ class ExternalProviderConfigModel(BaseModel):
         "value from an earlier release, the environment or a hand-edited file). Requests to the provider are refused "
         "while it is set. The reason never repeats the URL.",
     )
-    default_base_url: str = Field(description="The base URL used when there is no override")
+    default_base_url: str | None = Field(
+        description="The base URL used when there is no override; null for a provider without a shared endpoint"
+    )
+    requires_base_url: bool = Field(
+        description="Whether the admin must set a base URL: the provider has no default, so it is not usable until "
+        "one is set"
+    )
 
 
 class ExternalCatalogErrorModel(BaseModel):
@@ -522,12 +528,7 @@ def set_external_provider_config(
 
     config = get_config()
     save_credentials(config, provider_id, api_key=api_key, base_url=base_url)
-    if api_key is None:
-        _remove_external_models_for_provider(provider_id)
-    elif api_key is not UNCHANGED:
-        # Configuring a key should make the provider's models usable without a
-        # restart; queue its external starter models the same way startup does.
-        _sync_external_starter_models_for_provider(provider_id)
+    _follow_provider_configuration(provider_id)
     return _build_external_provider_config(provider, config, catalog)
 
 
@@ -545,8 +546,7 @@ def reset_external_provider_config(
     catalog, provider = _get_catalog_provider(provider_id)
     config = get_config()
     save_credentials(config, provider_id, api_key=None, base_url=None)
-    if catalog.requires_api_key(provider_id):
-        _remove_external_models_for_provider(provider_id)
+    _follow_provider_configuration(provider_id)
     return _build_external_provider_config(provider, config, catalog)
 
 
@@ -772,6 +772,7 @@ def _build_external_provider_config(
         base_url=credentials.base_url,
         base_url_error=base_url_problem(config, provider.id),
         default_base_url=provider.base_url,
+        requires_base_url=provider.base_url is None,
     )
 
 
@@ -844,6 +845,17 @@ def _build_external_catalog_status() -> ExternalCatalogStatusModel:
         online_error=cache.error if cache else None,
         online_attempted_at=cache.attempted_at if cache else None,
     )
+
+
+def _follow_provider_configuration(provider_id: str) -> None:
+    """After a key or base URL change, make the installed models match the provider's state without a restart: a
+    configured provider gets its starter models queued as at startup, an unconfigured one loses its models. Either
+    the key or the base URL can be what is missing."""
+    status = ApiDependencies.invoker.services.external_generation.get_provider_statuses().get(provider_id)
+    if status is not None and status.configured:
+        _sync_external_starter_models_for_provider(provider_id)
+    else:
+        _remove_external_models_for_provider(provider_id)
 
 
 def _sync_external_starter_models_for_provider(provider_id: str) -> None:

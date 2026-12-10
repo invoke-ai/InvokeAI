@@ -84,9 +84,9 @@ def _post_url(provider: Any, monkeypatch: pytest.MonkeyPatch) -> str:
         reference_images=[],
         metadata=None,
     )
-    with pytest.raises(ExternalProviderRequestError):
+    with pytest.raises(ExternalProviderRequestError) as error:
         provider.generate(request)
-    return posted[0]
+    return posted[0] if posted else str(error.value)
 
 
 def test_providers_use_the_catalog_base_url_unless_the_app_config_overrides_it(
@@ -601,6 +601,78 @@ def test_a_provider_base_url_that_is_not_allowed_is_an_error(tmp_path: Path, bas
 
     assert catalog.providers == {}
     assert [e.location for e in catalog.errors] == ["provider.base_url"]
+
+
+def _without_base_url(provider_id: str = "atlascloud", **provider: Any) -> dict[str, Any]:
+    return {k: v for k, v in {**_provider(provider_id), **provider}.items() if k != "base_url"}
+
+
+def test_a_provider_without_a_base_url_loads_from_a_schema_2_file(tmp_path: Path) -> None:
+    _write(tmp_path, schema_version=2, provider=_without_base_url())
+
+    catalog = _load(tmp_path)
+
+    assert catalog.errors == []
+    assert catalog.providers["atlascloud"].base_url is None
+
+
+def test_a_provider_without_a_base_url_is_refused_in_a_schema_1_file(tmp_path: Path) -> None:
+    _write(tmp_path, schema_version=1, provider=_without_base_url())
+
+    catalog = _load(tmp_path)
+
+    assert catalog.providers == {}
+    assert [(e.file, e.location) for e in catalog.errors] == [("atlascloud.json", "provider.base_url")]
+
+
+def test_a_schema_2_file_still_refuses_an_invalid_base_url(tmp_path: Path) -> None:
+    _write(tmp_path, schema_version=2, provider={**_provider("atlascloud"), "base_url": "http://api.example.test"})
+
+    catalog = _load(tmp_path)
+
+    assert catalog.providers == {}
+    assert [e.location for e in catalog.errors] == ["provider.base_url"]
+
+
+@pytest.mark.parametrize("auth", ["none", "bearer"])
+def test_a_provider_without_a_default_needs_a_configured_base_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, auth: str
+) -> None:
+    _write(
+        tmp_path,
+        "openai",
+        schema_version=2,
+        provider=_without_base_url("openai", protocol="openai_images", auth=auth),
+    )
+    catalog = _load(tmp_path)
+    key = {"external_openai_api_key": "key"}
+
+    missing = catalog.build_providers(InvokeAIAppConfig(**key), LOGGER)["openai"]
+    set_up = catalog.build_providers(
+        InvokeAIAppConfig(**key, external_openai_base_url="https://res.example.test/"), LOGGER
+    )["openai"]
+
+    assert not missing.is_configured()
+    assert missing.get_status().message == "The base URL is not set"
+    assert "needs a base URL" in _post_url(missing, monkeypatch)
+    assert set_up.is_configured()
+    assert _post_url(set_up, monkeypatch) == "https://res.example.test/v1/images/generations"
+
+
+def test_the_key_of_a_provider_without_a_default_goes_only_to_the_configured_origin(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "openai",
+        schema_version=2,
+        provider={**_without_base_url("openai", protocol="openai_images"), "path_prefix": "/openai"},
+    )
+    provider = _load(tmp_path).build_providers(
+        InvokeAIAppConfig(external_openai_api_key="key", external_openai_base_url="https://res.example.test"), LOGGER
+    )["openai"]
+
+    assert provider._base_url() == "https://res.example.test/openai"
+    assert provider._auth_for("https://res.example.test/openai/x")["headers"] == {"Authorization": "Bearer key"}
+    assert provider._auth_for("https://other.example.test/x") == {}
 
 
 @pytest.mark.parametrize("auth", ["bearer", "none", "header:X-Api-Key", "query:key"])

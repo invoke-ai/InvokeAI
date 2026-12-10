@@ -238,7 +238,10 @@ export interface ExternalProviderConfig {
   api_key_configured: boolean;
   /** The admin's override; null when the provider's own URL is used. */
   base_url: string | null;
-  default_base_url: string;
+  /** Null for a provider without a shared endpoint; see `requires_base_url`. */
+  default_base_url: string | null;
+  /** True when the provider has no default URL: the admin must set one before it can be used. */
+  requires_base_url: boolean;
   /** Why the stored override is not used (it breaks the base-URL rule); null when it is fine or unset. */
   base_url_error: string | null;
 }

@@ -136,7 +136,7 @@ const ExternalProviderKeyCard = ({
   );
   const [apiKeyDraft, setApiKeyDraft] = useState('');
   const [baseUrlDraft, setBaseUrlDraft] = useState(config.base_url ?? '');
-  const [overrideBaseUrl, setOverrideBaseUrl] = useState(config.base_url !== null);
+  const [overrideBaseUrl, setOverrideBaseUrl] = useState(config.requires_base_url || config.base_url !== null);
   const { isBusy, run } = useScopedAction();
 
   const hasApiKeyDraft = apiKeyDraft.trim().length > 0;
@@ -161,7 +161,7 @@ const ExternalProviderKeyCard = ({
         assertAccountScopeCurrent(owner);
         setApiKeyDraft('');
         setBaseUrlDraft(nextConfig.base_url ?? '');
-        setOverrideBaseUrl(nextConfig.base_url !== null);
+        setOverrideBaseUrl(nextConfig.requires_base_url || nextConfig.base_url !== null);
         onSuccess?.(nextConfig, owner);
       },
       (_message, error) => {
@@ -211,11 +211,14 @@ const ExternalProviderKeyCard = ({
   };
 
   const canClear = (config.requires_api_key && config.api_key_configured) || config.base_url !== null;
-  const status = !config.requires_api_key
-    ? { label: t('models.keyStatus.notNeeded'), palette: 'green' }
-    : config.api_key_configured
-      ? { label: t('models.keyStatus.configured'), palette: 'green' }
-      : { label: t('models.keyStatus.unknown'), palette: 'gray' };
+  const baseUrlMissing = config.requires_base_url && config.base_url === null;
+  const status = baseUrlMissing
+    ? { label: t('models.keyStatus.baseUrlMissing'), palette: 'orange' }
+    : !config.requires_api_key
+      ? { label: t('models.keyStatus.notNeeded'), palette: 'green' }
+      : config.api_key_configured
+        ? { label: t('models.keyStatus.configured'), palette: 'green' }
+        : { label: t('models.keyStatus.unknown'), palette: 'gray' };
 
   return (
     <KeyCardShell
@@ -245,35 +248,37 @@ const ExternalProviderKeyCard = ({
             />
           </HStack>
         ) : null}
-        <Switch.Root
-          checked={overrideBaseUrl}
-          disabled={isBusy}
-          onCheckedChange={(event) => {
-            const checked = event.checked === true;
+        {config.requires_base_url ? null : (
+          <Switch.Root
+            checked={overrideBaseUrl}
+            disabled={isBusy}
+            onCheckedChange={(event) => {
+              const checked = event.checked === true;
 
-            setOverrideBaseUrl(checked);
-            setBaseUrlError(null);
+              setOverrideBaseUrl(checked);
+              setBaseUrlError(null);
 
-            if (!checked) {
-              setBaseUrlDraft('');
-            }
-          }}
-        >
-          <Switch.HiddenInput />
-          <Switch.Control _checked={{ bg: 'accent.solid' }}>
-            <Switch.Thumb />
-          </Switch.Control>
-          <Switch.Label color="fg.muted" fontSize="xs">
-            {t('models.overrideBaseUrl')}
-          </Switch.Label>
-        </Switch.Root>
+              if (!checked) {
+                setBaseUrlDraft('');
+              }
+            }}
+          >
+            <Switch.HiddenInput />
+            <Switch.Control _checked={{ bg: 'accent.solid' }}>
+              <Switch.Thumb />
+            </Switch.Control>
+            <Switch.Label color="fg.muted" fontSize="xs">
+              {t('models.overrideBaseUrl')}
+            </Switch.Label>
+          </Switch.Root>
+        )}
         {overrideBaseUrl ? (
           <Input
             aria-describedby={shownBaseUrlError ? baseUrlErrorId : undefined}
             aria-label={t('models.baseUrlFor', { title })}
             disabled={isBusy}
             aria-invalid={shownBaseUrlError !== null}
-            placeholder={config.default_base_url}
+            placeholder={config.default_base_url ?? t('models.baseUrlRequired')}
             value={baseUrlDraft}
             onChange={(event) => {
               setBaseUrlDraft(event.currentTarget.value);

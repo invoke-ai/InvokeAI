@@ -39542,13 +39542,32 @@
             "description": "Why the stored base URL override cannot be used, when it breaks the base-URL rule (for example a value from an earlier release, the environment or a hand-edited file). Requests to the provider are refused while it is set. The reason never repeats the URL."
           },
           "default_base_url": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Default Base Url",
-            "description": "The base URL used when there is no override"
+            "description": "The base URL used when there is no override; null for a provider without a shared endpoint"
+          },
+          "requires_base_url": {
+            "type": "boolean",
+            "title": "Requires Base Url",
+            "description": "Whether the admin must set a base URL: the provider has no default, so it is not usable until one is set"
           }
         },
         "type": "object",
-        "required": ["provider_id", "name", "requires_api_key", "api_key_configured", "default_base_url"],
+        "required": [
+          "provider_id",
+          "name",
+          "requires_api_key",
+          "api_key_configured",
+          "default_base_url",
+          "requires_base_url"
+        ],
         "title": "ExternalProviderConfigModel"
       },
       "ExternalProviderConfigUpdate": {
