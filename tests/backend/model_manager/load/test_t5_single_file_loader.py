@@ -261,7 +261,7 @@ def test_an_int8_file_is_refused_before_room_is_reserved(
     loader._ram_cache.make_room.assert_not_called()
 
 
-def test_the_tokenizer_is_the_bundled_one_and_reserves_nothing(
+def test_the_tokenizer_is_the_bundled_one_and_sizes_its_assets(
     loader: T5EncoderSingleFileLoader, tmp_path: Path
 ) -> None:
     from invokeai.backend.t5.t5_tokenizer import load_bundled_t5_tokenizer
