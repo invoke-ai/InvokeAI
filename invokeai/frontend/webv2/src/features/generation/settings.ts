@@ -51,6 +51,7 @@ export {
   syncGenerateWidgetValuesWithModels,
 } from './core/settings';
 export {
+  EXTERNAL_PROVIDER_NODE_TYPES,
   coerceSchedulerForGraph,
   createReferenceImageId,
   getCompatibleReferenceImages,

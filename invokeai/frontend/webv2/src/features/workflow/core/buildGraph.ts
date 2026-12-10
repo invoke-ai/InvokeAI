@@ -44,9 +44,16 @@ import { hasAnyCycle } from './validation';
 export const isExecutableInvocationType = (type: string): boolean =>
   !isWorkflowBatchNodeType(type) && !isWorkflowGeneratorNodeType(type);
 
-const getExecutableNodes = (document: ProjectGraphState): WorkflowInvocationNode[] =>
+/** The backend graph includes executable invocations registered in the current template catalog. */
+export const getExecutableNodes = (
+  document: ProjectGraphState,
+  templates?: InvocationTemplates
+): WorkflowInvocationNode[] =>
   document.nodes.filter(
-    (node): node is WorkflowInvocationNode => isInvocationNode(node) && isExecutableInvocationType(node.data.type)
+    (node): node is WorkflowInvocationNode =>
+      isInvocationNode(node) &&
+      isExecutableInvocationType(node.data.type) &&
+      (!templates || templates[node.data.type] !== undefined)
   );
 
 const isMissingValue = (value: unknown): boolean => value === undefined || value === null;
@@ -324,7 +331,7 @@ export const compileProjectGraph = (
     throw new ForLoopGraphValidationError(forLoopError);
   }
 
-  const executableNodes = getExecutableNodes(document).filter((node) => templates[node.data.type] !== undefined);
+  const executableNodes = getExecutableNodes(document, templates);
   const executableNodeIds = new Set(executableNodes.map((node) => node.id));
   const backendGraph: WorkflowBackendGraph = { edges: [], id: createWorkflowId('workflow-graph'), nodes: {} };
   const resolvedEdges = getCanonicalWorkflowEdges(document);

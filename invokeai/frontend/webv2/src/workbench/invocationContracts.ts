@@ -70,6 +70,12 @@ export type InvocationValidationReason =
   | GenerationValidationReason
   | RouteValidationReason;
 
+export interface WorkflowExternalServices {
+  /** Backend template titles describe each built-in provider invocation independently of user labels and model names. */
+  providers: { title: string; executions: number | null }[];
+  includesSavedWorkflows: boolean;
+}
+
 export interface ResolvedInvocationRoute extends InvocationRoute {
   mode: InvocationMode;
   sourceValid: boolean;
@@ -80,6 +86,7 @@ export interface ResolvedInvocationRoute extends InvocationRoute {
   validationReasons: InvocationValidationReason[];
   /** Present when the workflow has batch nodes; size is null until an async generator resolves on invoke. */
   workflowBatch?: { size: number | null };
+  externalServices?: WorkflowExternalServices;
 }
 
 export interface InvocationControllerState extends InvocationRoute {

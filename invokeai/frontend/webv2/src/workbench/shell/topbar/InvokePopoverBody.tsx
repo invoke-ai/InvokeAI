@@ -82,6 +82,39 @@ export const InvokePopoverBody = ({
         {summary}
       </Text>
       <Separator borderColor="border.subtle" />
+      {state.externalServices ? (
+        <Stack gap="1">
+          <Text fontSize="sm" fontWeight="700">
+            {t('topbar.invoke.externalServices.title')}
+          </Text>
+          {state.externalServices.providers.map(({ executions, title }) => (
+            <HStack key={title} align="baseline" justify="space-between">
+              <Text fontSize="sm">{title}</Text>
+              {executions !== null ? (
+                <Text color="fg.muted" fontSize="xs">
+                  {t('topbar.invoke.externalServices.executions', { count: executions })}
+                </Text>
+              ) : null}
+            </HStack>
+          ))}
+          {state.externalServices.providers.some(({ executions }) => executions === null) ? (
+            <Text color="fg.muted" fontSize="xs">
+              {t('topbar.invoke.externalServices.countsUnknown')}
+            </Text>
+          ) : null}
+          {state.externalServices.providers.length > 0 ? (
+            <Text color="fg.muted" fontSize="xs">
+              {t('topbar.invoke.externalServices.billing')}
+            </Text>
+          ) : null}
+          {state.externalServices.includesSavedWorkflows ? (
+            <Text color="fg.muted" fontSize="xs">
+              {t('topbar.invoke.externalServices.nested')}
+            </Text>
+          ) : null}
+          <Separator borderColor="border.subtle" />
+        </Stack>
+      ) : null}
       {isPreparing ? (
         <Text color="fg.muted" fontSize="sm">
           {t('topbar.invoke.preparing')}

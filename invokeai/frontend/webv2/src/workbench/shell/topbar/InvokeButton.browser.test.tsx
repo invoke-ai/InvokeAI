@@ -248,6 +248,29 @@ describe('InvokeButton front of queue', () => {
   });
 });
 
+describe('external workflow preview', () => {
+  it('shows the provider before queueing and keeps direct Invoke available', async () => {
+    const invoke = vi.fn(() => Promise.resolve());
+    const { button } = await renderInvokeButton({
+      invocation: { ...invocation, sourceId: 'workflow' },
+      invoke,
+      externalServices: {
+        includesSavedWorkflows: false,
+        providers: [{ title: 'OpenAI Image Generation', executions: 2 }],
+      },
+    });
+    expect(button.textContent).toContain('topbar.invoke.externalServices.badge');
+    await act(() => button.focus());
+    await act(() => userEvent.keyboard('{ArrowDown}'));
+    await expect.element(page.getByText('OpenAI Image Generation')).toBeVisible();
+    await expect.element(page.getByText('topbar.invoke.externalServices.executions(2)')).toBeVisible();
+    expect(invoke).not.toHaveBeenCalled();
+    await act(() => userEvent.keyboard('{Escape}'));
+    await act(() => userEvent.click(button));
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('InvokeButton issues', () => {
   it('counts the issues in place of the shortcut and steps back from the primary color', async () => {
     harness.bindings = { 'app.invoke': { aria: 'Control+Enter', display: 'Ctrl+Enter', parts: ['ctrl', 'enter'] } };

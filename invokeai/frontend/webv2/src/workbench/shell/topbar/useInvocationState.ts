@@ -1,6 +1,11 @@
 import type { DynamicPromptsExpansion } from '@features/generation/react';
 import type { GraphWidgetSource } from '@workbench/graphWidgets';
-import type { InvocationRoute, InvocationSourceId, ResultDestination } from '@workbench/invocationContracts';
+import type {
+  InvocationRoute,
+  InvocationSourceId,
+  ResultDestination,
+  WorkflowExternalServices,
+} from '@workbench/invocationContracts';
 import type { WidgetTypeId } from '@workbench/widgetContracts';
 
 import { useDynamicPrompts } from '@features/generation/react';
@@ -117,6 +122,7 @@ export interface InvocationState {
   invocation: InvocationRoute;
   /** Sessions one workflow run produces through batch nodes; absent without batch nodes, null while unresolved. */
   workflowBatchSize?: number | null;
+  externalServices?: WorkflowExternalServices;
   isPreparing: boolean;
   isValid: boolean;
   sources: GraphWidgetSource[];
@@ -265,6 +271,7 @@ export const useInvocationState = ({ sourceId }: { sourceId?: InvocationSourceId
     sourceValues,
     sources: graphWidgetSources,
     visibleTypeIds,
+    externalServices: resolvedRoute.externalServices,
     ...(resolvedRoute.workflowBatch ? { workflowBatchSize: resolvedRoute.workflowBatch.size } : {}),
   };
 };

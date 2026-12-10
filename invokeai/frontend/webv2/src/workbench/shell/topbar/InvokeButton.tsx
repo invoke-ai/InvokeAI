@@ -440,6 +440,15 @@ export const InvokeButton = ({
             )}
           </Box>
           {showsIssues ? t('topbar.invoke.issueCount', { count: issues.length }) : t('topbar.invoke.invoke')}
+          {state.externalServices ? (
+            <span>
+              {t(
+                state.externalServices.providers.length
+                  ? 'topbar.invoke.externalServices.badge'
+                  : 'topbar.invoke.externalServices.nestedBadge'
+              )}
+            </span>
+          ) : null}
           <span hidden id={routeDescriptionId}>
             {routeDescription}
           </span>
