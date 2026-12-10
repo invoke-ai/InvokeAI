@@ -1,6 +1,6 @@
 """Accounts, and the session and invitation tables of an earlier design that nothing uses."""
 
-from sqlalchemy import Boolean, Column, ForeignKey, Index
+from sqlalchemy import Boolean, Column, ForeignKey, Index, UniqueConstraint
 
 from invokeai.app.services.shared.database.schema.metadata import (
     USER_ID_LENGTH,
@@ -30,6 +30,22 @@ users = table(
 Index("idx_users_email", users.c.email).ddl_if(dialect="sqlite")
 Index("idx_users_is_active", users.c.is_active)
 Index("idx_users_is_admin", users.c.is_admin)
+
+# Who an account is at an external sign-in provider: the trusted proxy's user id, or an OIDC issuer and its `sub`.
+user_identities = table(
+    "user_identities",
+    Column("identity_id", Key(USER_ID_LENGTH), primary_key=True),
+    Column("user_id", Key(USER_ID_LENGTH), ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False),
+    Column("provider", Key(), nullable=False),
+    Column("subject", Key(), nullable=False),
+    # What the provider reported at the last sign-in; informational.
+    Column("email", LongText()),
+    inserted_at(),
+    Column("last_login_at", Timestamp()),
+    UniqueConstraint("provider", "subject"),
+)
+
+Index("idx_user_identities_user_id", user_identities.c.user_id)
 
 user_sessions = table(
     "user_sessions",

@@ -1,6 +1,13 @@
 import type { components } from '@api/schema';
 
-import { apiFetch, apiFetchJson, REFRESHED_TOKEN_HEADER } from '@platform/transport/http';
+import {
+  apiFetch,
+  apiFetchJson,
+  apiFetchRaw,
+  assertOk,
+  buildApiUrl,
+  REFRESHED_TOKEN_HEADER,
+} from '@platform/transport/http';
 
 /** Keep auth transport DTO field names unchanged; session state and components own reshaping. */
 
@@ -15,6 +22,16 @@ export interface UserDTO {
   created_at: string;
   updated_at: string;
   last_login_at: string | null;
+  /** False for an account created by external sign-in, which has no password to change or type. */
+  has_password: boolean;
+}
+
+/** The proxy identity a first administrator would be linked to; only present while setup is required. */
+export interface SetupIdentity {
+  by_email: boolean;
+  display_name: string | null;
+  email: string | null;
+  subject: string;
 }
 
 export interface AuthStatus {
@@ -23,6 +40,9 @@ export interface AuthStatus {
   strict_password_checking: boolean;
   admin_email: string | null;
   has_single_user_work: boolean;
+  proxy_auth_enabled: boolean;
+  proxy_logout_url: string | null;
+  setup_identity: SetupIdentity | null;
 }
 
 export interface LoginRequest {
@@ -52,12 +72,15 @@ export interface ProfileUpdateRequest {
 export interface UserCreateRequest {
   email: string;
   display_name: string | null;
-  password: string;
+  /** Optional only while external sign-in is configured; the backend answers 400 to a missing password otherwise. */
+  password?: string;
   is_admin: boolean;
 }
 
 export interface UserUpdateRequest {
   display_name?: string;
+  /** Ends the account's sessions; an administrator changing their own gets a replacement token. */
+  email?: string;
   password?: string;
   is_admin?: boolean;
   is_active?: boolean;
@@ -65,8 +88,54 @@ export interface UserUpdateRequest {
 
 export const getAuthStatus = (): Promise<AuthStatus> => apiFetchJson<AuthStatus>(`${AUTH_BASE}/status`);
 
+const PROXY_PROBE_TIMEOUT_MS = 5000;
+
+/**
+ * True when the authenticating proxy answers the API with a redirect to its login page. A browser follows that
+ * redirect across origins and reports only "Failed to fetch", so the probe stops at the redirect. It bypasses the
+ * authenticated transport so a failing probe cannot report another network failure. Any other outcome, including a
+ * server that is down, is not a login redirect.
+ */
+export const probeProxyLoginRedirect = async (): Promise<boolean> => {
+  try {
+    const response = await fetch(buildApiUrl(`${AUTH_BASE}/status`), {
+      cache: 'no-store',
+      credentials: 'same-origin',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(PROXY_PROBE_TIMEOUT_MS),
+    });
+
+    return response.type === 'opaqueredirect';
+  } catch {
+    return false;
+  }
+};
+
 export const login = (request: LoginRequest, signal?: AbortSignal): Promise<LoginResult> =>
   apiFetchJson<LoginResult>(`${AUTH_BASE}/login`, { body: JSON.stringify(request), method: 'POST', signal });
+
+/**
+ * Exchanges the identity a trusted proxy puts on the request for a session. Goes through `apiFetchRaw`, which never
+ * reports a 401, so a refused exchange cannot be mistaken for the rejection of the credential the tab holds.
+ */
+export const exchangeExternalSession = async (signal?: AbortSignal): Promise<LoginResult> => {
+  const response = await assertOk(
+    await apiFetchRaw(`${AUTH_BASE}/external/session`, {
+      body: '{}',
+      headers: { 'Content-Type': 'application/json' },
+      method: 'POST',
+      signal,
+    })
+  );
+
+  return (await response.json()) as LoginResult;
+};
+
+export const linkExternalIdentity = (
+  request: { email: string; password: string },
+  signal?: AbortSignal
+): Promise<LoginResult> =>
+  apiFetchJson<LoginResult>(`${AUTH_BASE}/external/link`, { body: JSON.stringify(request), method: 'POST', signal });
 
 export const logout = (): Promise<{ success: boolean }> =>
   apiFetchJson<{ success: boolean }>(`${AUTH_BASE}/logout`, { method: 'POST' });
@@ -120,6 +189,28 @@ export const updateUser = (
 
 export const deleteUser = async (userId: string): Promise<void> => {
   await apiFetch(`${AUTH_BASE}/users/${encodeURIComponent(userId)}`, { method: 'DELETE' });
+};
+
+/** A sign-in at an external provider linked to an account. Administrators link and unlink; people only read. */
+export type UserIdentityDTO = components['schemas']['UserIdentityDTO'];
+
+export const listOwnIdentities = (signal?: AbortSignal): Promise<UserIdentityDTO[]> =>
+  apiFetchJson<UserIdentityDTO[]>(`${AUTH_BASE}/me/identities`, { signal });
+
+export const listUserIdentities = (userId: string, signal?: AbortSignal): Promise<UserIdentityDTO[]> =>
+  apiFetchJson<UserIdentityDTO[]>(`${AUTH_BASE}/users/${encodeURIComponent(userId)}/identities`, { signal });
+
+export const linkUserIdentity = (userId: string, subject: string): Promise<UserIdentityDTO> =>
+  apiFetchJson<UserIdentityDTO>(`${AUTH_BASE}/users/${encodeURIComponent(userId)}/identities`, {
+    body: JSON.stringify({ subject }),
+    method: 'POST',
+  });
+
+/** Ends the account's sessions. */
+export const unlinkUserIdentity = async (userId: string, identityId: string): Promise<void> => {
+  await apiFetch(`${AUTH_BASE}/users/${encodeURIComponent(userId)}/identities/${encodeURIComponent(identityId)}`, {
+    method: 'DELETE',
+  });
 };
 
 export const generatePassword = async (): Promise<string> => {

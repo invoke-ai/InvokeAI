@@ -1,7 +1,7 @@
 ---
 title: Multi-User Guide
 description: Sign in to a shared InvokeAI server, share boards and workflows, and work alongside other users.
-lastUpdated: 2026-11-20
+lastUpdated: 2026-12-05
 sidebar:
   order: 3
 ---
@@ -16,13 +16,27 @@ In multi-user mode, several people share one InvokeAI server. Everyone signs in 
 
 Your administrator gives you an email address and a password. Open the server's address in your browser and enter them on **Welcome to Invoke**. Select **Keep me signed in for a week** on a computer only you use.
 
-You stay signed in for 24 hours after your last change, or a week with **Keep me signed in for a week**. Each change you make renews it, and five minutes before an idle session would end, Invoke shows **Your session ends soon** with the time. Signing back in with the same account returns you to the page you were on, with your open projects; signing in as someone else starts at Home. You can sign in from several browsers and devices at once.
+You stay signed in for 24 hours after your last change, or a week with **Keep me signed in for a week**. Each change you make renews it, and five minutes before an idle session would end, Invoke shows **Your session ends soon** with the time. When your server signs you in through a login of your organization, that warning never appears: the session is renewed through that login. Signing back in with the same account returns you to the page you were on, with your open projects; signing in as someone else starts at Home. You can sign in from several browsers and devices at once.
+
+### Signing in through your organization's login
+
+Some servers sign you in through an existing login, such as your company or home single sign-on page. Then there is no InvokeAI sign-in form: open the server's address, sign in at the login page that appears, and InvokeAI opens signed in. You have an InvokeAI account without a password of your own unless an administrator gave you one.
+
+If InvokeAI cannot match you to an account, it says why on the sign-in screen and shows who the login reported you to be:
+
+- **No account yet, or the login did not report an email.** Ask an administrator to create or link your account.
+- **You already have an InvokeAI account.** Enter that account's email and password once to link your login to it. From then on the login signs you in. If the account has no password, ask an administrator to link it for you.
+- **Your account is disabled.** Ask an administrator to reactivate it.
+
+**Sign out** ends your InvokeAI session and, when your administrator set one up, takes you to the login's sign-out page. Otherwise it leaves you signed out of InvokeAI only, in every tab, until you select **Continue with single sign-on** on the sign-in screen. If the login reports a different person than the one signed in, for example after someone else signs in on the same computer, InvokeAI switches to that person's account.
+
+Your administrator can read more in [External sign-in](/configuration/multi-user-mode/admin-guide/#external-sign-in).
 
 ### Your account
 
 Open the account menu: your name at the bottom of the Launchpad's sidebar (only your initials when the sidebar is narrow). From inside a project, go to the Launchpad first: open the app menu (the Invoke logo at the top left) and choose **Launchpad**. The menu has:
 
-- **Account settings**: change your display name, which other users see instead of your email, and your password. Changing the password needs your current one, and signs out your other browsers and devices. Your email cannot be changed.
+- **Account settings**: change your display name, which other users see instead of your email, and your password. Changing the password needs your current one, and signs out your other browsers and devices. Only an administrator can change your email.
 - **Manage users**: shown only to administrators, who also see an **Admin** badge under their name.
 - **Sign out**.
 

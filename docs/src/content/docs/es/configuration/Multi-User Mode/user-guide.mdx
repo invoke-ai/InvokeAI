@@ -1,7 +1,7 @@
 ---
 title: Guía multiusuario
 description: Inicia sesión en un servidor InvokeAI compartido, comparte tableros y workflows y trabaja junto a otros usuarios.
-lastUpdated: 2026-11-20
+lastUpdated: 2026-12-05
 sidebar:
   order: 3
 ---
@@ -16,13 +16,27 @@ En el modo multiusuario, varias personas comparten un mismo servidor InvokeAI. C
 
 Tu administrador te da una dirección de correo electrónico y una contraseña. Abre la dirección del servidor en tu navegador e introdúcelas en **Welcome to Invoke**. Selecciona **Keep me signed in for a week** en un equipo que solo uses tú.
 
-Tu sesión permanece iniciada durante 24 horas después de tu último cambio, o una semana con **Keep me signed in for a week**. Cada cambio que haces la renueva, y cinco minutos antes de que termine una sesión inactiva, Invoke muestra **Your session ends soon** con la hora. Volver a iniciar sesión con la misma cuenta te devuelve a la página en la que estabas, con tus proyectos abiertos; iniciar sesión como otra persona empieza en Home. Puedes iniciar sesión desde varios navegadores y dispositivos a la vez.
+Tu sesión permanece iniciada durante 24 horas después de tu último cambio, o una semana con **Keep me signed in for a week**. Cada cambio que haces la renueva, y cinco minutos antes de que termine una sesión inactiva, Invoke muestra **Your session ends soon** con la hora. Cuando tu servidor inicia tu sesión a través de un login de tu organización, esa advertencia nunca aparece: la sesión se renueva a través de ese login. Volver a iniciar sesión con la misma cuenta te devuelve a la página en la que estabas, con tus proyectos abiertos; iniciar sesión como otra persona empieza en Home. Puedes iniciar sesión desde varios navegadores y dispositivos a la vez.
+
+### Iniciar sesión a través del login de tu organización
+
+Algunos servidores inician tu sesión a través de un login ya existente, como la página de inicio de sesión único de tu empresa o de tu casa. Entonces no hay formulario de inicio de sesión de InvokeAI: abre la dirección del servidor, inicia sesión en la página de login que aparece y InvokeAI se abre con la sesión iniciada. Tienes una cuenta de InvokeAI sin contraseña propia, a menos que un administrador te haya dado una.
+
+Si InvokeAI no puede asociarte a una cuenta, te dice el motivo en la pantalla de inicio de sesión y muestra quién informó el login que eres:
+
+- **Aún no hay cuenta, o el login no informó de un correo electrónico.** Pide a un administrador que cree o vincule tu cuenta.
+- **Ya tienes una cuenta de InvokeAI.** Introduce una vez el correo y la contraseña de esa cuenta para vincularle tu login. A partir de entonces, el login inicia tu sesión. Si la cuenta no tiene contraseña, pide a un administrador que la vincule por ti.
+- **Tu cuenta está desactivada.** Pide a un administrador que la reactive.
+
+**Sign out** cierra tu sesión de InvokeAI y, cuando tu administrador lo ha configurado, te lleva a la página de cierre de sesión del login. Si no, te deja sin sesión solo en InvokeAI, en todas las pestañas, hasta que selecciones **Continue with single sign-on** en la pantalla de inicio de sesión. Si el login informa de una persona distinta de la que tiene la sesión iniciada, por ejemplo cuando otra persona inicia sesión en el mismo equipo, InvokeAI cambia a la cuenta de esa persona.
+
+Tu administrador puede leer más en [Inicio de sesión externo](/configuration/multi-user-mode/admin-guide/#external-sign-in).
 
 ### Tu cuenta
 
 Abre el menú de la cuenta: tu nombre en la parte inferior de la barra lateral del Launchpad (solo tus iniciales cuando la barra lateral es estrecha). Desde dentro de un proyecto, ve primero al Launchpad: abre el menú de la aplicación (el logotipo de Invoke arriba a la izquierda) y elige **Launchpad**. El menú tiene:
 
-- **Account settings**: cambia tu nombre visible, que otros usuarios ven en lugar de tu correo electrónico, y tu contraseña. Cambiar la contraseña requiere la actual y cierra la sesión en tus otros navegadores y dispositivos. Tu correo electrónico no se puede cambiar.
+- **Account settings**: cambia tu nombre visible, que otros usuarios ven en lugar de tu correo electrónico, y tu contraseña. Cambiar la contraseña requiere la actual y cierra la sesión en tus otros navegadores y dispositivos. Solo un administrador puede cambiar tu correo electrónico.
 - **Manage users**: solo se muestra a los administradores, que también ven una insignia **Admin** bajo su nombre.
 - **Sign out**.
 

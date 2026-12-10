@@ -10,3 +10,38 @@ export interface UnauthorizedSessionState {
  */
 export const shouldExpireUnauthorizedSession = (session: UnauthorizedSessionState): boolean =>
   session.phase !== 'ready' || (session.multiuserEnabled && session.user !== null);
+
+/** A token the exchange minted moments ago and the backend already rejects would only loop. */
+const REEXCHANGE_MINT_GRACE_MS = 60_000;
+
+export interface ReExchangeInput {
+  credentialToken: string | null;
+  /** The credential an exchange was already tried for. */
+  lastExchanged: string | null;
+  lastMint: { readonly at: number; readonly token: string } | null;
+  now: number;
+  /** A password change is rotating the credential: its outcome decides this 401. */
+  pendingRotation: boolean;
+  session: UnauthorizedSessionState & { proxyAuthEnabled: boolean };
+}
+
+/**
+ * Whether a 401 for the held credential first tries one exchange of the proxy's identity: once per credential, never for
+ * a token the exchange minted moments ago, and never while a rotation is deciding the credential's fate.
+ */
+export const shouldReExchange = ({
+  credentialToken,
+  lastExchanged,
+  lastMint,
+  now,
+  pendingRotation,
+  session,
+}: ReExchangeInput): boolean =>
+  session.proxyAuthEnabled &&
+  session.phase === 'ready' &&
+  session.multiuserEnabled &&
+  session.user !== null &&
+  credentialToken !== null &&
+  credentialToken !== lastExchanged &&
+  !(lastMint?.token === credentialToken && now - lastMint.at < REEXCHANGE_MINT_GRACE_MS) &&
+  !pendingRotation;

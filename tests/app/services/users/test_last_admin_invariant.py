@@ -119,7 +119,7 @@ def test_password_change_for_the_last_admin_is_allowed(users: UserService) -> No
 
     users.update(admin, UserUpdateRequest(password="An0ther!Password"), strict_password_checking=False)
 
-    assert users.authenticate("admin@test.com", "An0ther!Password") is not None
+    assert users.verify_credentials("admin@test.com", "An0ther!Password") is not None
 
 
 def test_demoting_one_of_two_admins_is_allowed(users: UserService) -> None:
@@ -409,7 +409,7 @@ def test_the_system_user_cannot_be_given_a_password(users: UserService) -> None:
     with pytest.raises(SystemUserProtectedError):
         users.update(SYSTEM_USER_ID, UserUpdateRequest(password=PASSWORD), strict_password_checking=False)
 
-    assert users.authenticate("system@system.invokeai", PASSWORD) is None
+    assert users.verify_credentials("system@system.invokeai", PASSWORD) is None
 
 
 def test_the_system_user_cannot_be_deleted_or_deactivated(users: UserService) -> None:
@@ -450,14 +450,14 @@ def test_a_system_row_carrying_a_password_still_cannot_log_in(database: Database
             .values(password_hash=hash_password(PASSWORD))
         )
 
-    assert users.authenticate("system@system.invokeai", PASSWORD) is None
+    assert users.verify_credentials("system@system.invokeai", PASSWORD) is None
 
 
 def test_refusing_the_system_account_does_not_block_other_logins(users: UserService) -> None:
     """The refusal is keyed on the user id, not on anything a real account shares."""
     _make(users, "real@test.com", is_admin=False)
 
-    assert users.authenticate("real@test.com", PASSWORD) is not None
+    assert users.verify_credentials("real@test.com", PASSWORD) is not None
 
 
 def test_the_system_error_is_a_value_error(users: UserService) -> None:

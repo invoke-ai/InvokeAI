@@ -6,7 +6,8 @@
     <meta name="theme-color" content="#16181d" />
     <title>Invoke Workbench</title>
     <link rel="icon" href="./invoke-icon.svg" type="image/svg+xml" />
-    <link rel="manifest" href="./manifest.webmanifest" />
+    <!-- Browsers fetch the manifest without cookies unless told otherwise; an authentication proxy in front must see its session cookie on this request too. -->
+    <link rel="manifest" href="./manifest.webmanifest" crossorigin="use-credentials" />
     <script>
       // Apply account-independent appearance hints before paint; use the legacy snapshot only as fallback.
       (function () {
