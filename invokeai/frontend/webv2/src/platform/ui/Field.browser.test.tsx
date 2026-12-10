@@ -1,4 +1,4 @@
-import { ChakraProvider, createListCollection, Input } from '@chakra-ui/react';
+import { ChakraProvider, Checkbox, createListCollection, Input } from '@chakra-ui/react';
 import { system } from '@theme/system';
 import { createInstance } from 'i18next';
 import { act } from 'react';
@@ -37,6 +37,12 @@ const DISMISSABLE_HINTS = { enabled: true, onDisable: vi.fn() };
 const STEP_COLLECTION = createListCollection({ items: [{ label: '30', value: '30' }] });
 const STEP_VALUE = ['30'];
 const SCHEDULER_OPTIONS = [{ label: 'Euler', value: 'euler' }];
+const LABEL_END_CHECKBOX = (
+  <Checkbox.Root defaultChecked>
+    <Checkbox.HiddenInput />
+    <Checkbox.Label>Include frame</Checkbox.Label>
+  </Checkbox.Root>
+);
 const noop = () => undefined;
 const LabelIdProbe = () => <output>{useFieldLabelId() ?? 'none'}</output>;
 
@@ -88,6 +94,31 @@ describe('Field with a hint', () => {
     expect(hinted.querySelector('label')?.id).toBe('steps-field-label');
     expect(getHintButton(hinted)?.closest('label')).not.toBeNull();
     await expect.element(page.getByRole('textbox', { exact: true, name: 'Steps' })).toBeInTheDocument();
+  });
+});
+
+describe('Field with a control beside its label', () => {
+  it('keeps the label and the ids of the two controls apart', async () => {
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(() => {
+      root?.render(
+        <ChakraProvider value={system}>
+          <Field label="Prompt" labelEnd={LABEL_END_CHECKBOX}>
+            <Input />
+          </Field>
+        </ChakraProvider>
+      );
+    });
+
+    const prompt = page.getByRole('textbox', { exact: true, name: 'Prompt' });
+    const checkbox = page.getByRole('checkbox', { exact: true, name: 'Include frame' });
+    await expect.element(checkbox).toBeChecked();
+    expect(prompt.element().id).not.toBe(checkbox.element().id);
+    expect(prompt.element().hasAttribute('checked')).toBe(false);
+    await userEvent.click(page.getByText('Prompt'));
+    expect(document.activeElement).toBe(prompt.element());
   });
 });
 

@@ -207,6 +207,9 @@ export const Field = ({
     </ChakraField.Label>
   );
 
+  // Controls beside the label, even in a popover, would take the field's control id and find its control as their own.
+  const labelEndContent = labelEnd ? <ChakraField.Item value="label-end">{labelEnd}</ChakraField.Item> : null;
+
   if (!isHorizontal) {
     return (
       <ChakraField.Root
@@ -222,7 +225,7 @@ export const Field = ({
         <Stack flex="1" gap="1.5" minW="0" {...hintFieldProps} {...rest}>
           <HStack align="center" justify="space-between" minW="0">
             {labelContent}
-            {labelEnd}
+            {labelEndContent}
           </HStack>
           <RenderedLabelIdProvider>{children}</RenderedLabelIdProvider>
           {message}
@@ -245,7 +248,7 @@ export const Field = ({
       <Stack align="flex-start" direction="row" flex="1" gap="1.5" minW="0" {...hintFieldProps} {...rest}>
         <HStack align="center" flexShrink="0" justify="space-between" minH="8" minW="0">
           {labelContent}
-          {labelEnd}
+          {labelEndContent}
         </HStack>
         <Stack flex="1" gap="1.5" minW="0" w="full">
           <RenderedLabelIdProvider>{children}</RenderedLabelIdProvider>
