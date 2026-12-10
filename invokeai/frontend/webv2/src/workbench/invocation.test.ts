@@ -300,7 +300,12 @@ describe('resolveInvocationRoute — canvas source', () => {
       ...unknownExternalModel,
       provider_id: 'seedream',
       provider_model_id: 'seedream-4-5-251128',
-      capabilities: { modes: ['txt2img', 'img2img'], supports_reference_images: true, max_reference_images: 14 },
+      capabilities: {
+        modes: ['txt2img', 'img2img'],
+        supports_reference_images: true,
+        max_reference_images: 14,
+        max_total_images: 15,
+      },
     };
     const generateValues = createGenerateValues(model, {
       referenceImages: Array.from({ length: 14 }, (_, i) => ({

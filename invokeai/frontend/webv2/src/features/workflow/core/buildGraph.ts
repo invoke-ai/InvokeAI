@@ -23,6 +23,11 @@ import {
 import { CALL_SAVED_WORKFLOW_DYNAMIC_FIELD_PREFIX } from './callSavedWorkflow';
 import { createWorkflowId, nodeAcceptsExtraInputs } from './document';
 import {
+  EXTERNAL_IMAGE_GENERATION_NODE_TYPE,
+  EXTERNAL_OPTION_FIELD_PREFIX,
+  getWorkflowNodeProviderOptions,
+} from './externalImageOptions';
+import {
   getHiDiffusionRatioOrderIssue,
   getWorkflowFieldInvalidReason,
   isDirectInputField,
@@ -341,6 +346,14 @@ export const compileProjectGraph = (
     const workflowInputs: Record<string, unknown> = {};
 
     for (const instance of Object.values(node.data.inputs)) {
+      // Folded into `provider_options` below.
+      if (
+        node.data.type === EXTERNAL_IMAGE_GENERATION_NODE_TYPE &&
+        instance.name.startsWith(EXTERNAL_OPTION_FIELD_PREFIX)
+      ) {
+        continue;
+      }
+
       const dynamicInputs = node.data.dynamicInputTemplates;
       const inputTemplate =
         dynamicInputs && Object.hasOwn(dynamicInputs, instance.name)
@@ -387,6 +400,10 @@ export const compileProjectGraph = (
 
     if (node.data.type === 'call_saved_workflow') {
       graphNode.workflow_inputs = workflowInputs;
+    }
+
+    if (node.data.type === EXTERNAL_IMAGE_GENERATION_NODE_TYPE) {
+      graphNode.provider_options = getWorkflowNodeProviderOptions(node, document.edges);
     }
 
     backendGraph.nodes[node.id] = graphNode as WorkflowBackendGraph['nodes'][string];

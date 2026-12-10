@@ -8,6 +8,7 @@ import type {
   MainModelConfig,
   VaeModelConfig,
 } from '@features/generation/contracts';
+import type { ExternalModelOption } from '@features/models';
 
 import {
   getAutoFlux2ComponentSourceModel,
@@ -15,6 +16,11 @@ import {
   getComponentSectionPolicy,
 } from '@features/generation/core/baseGenerationPolicies';
 import { isVaeCompatibleWithGenerateModel } from '@features/generation/core/componentCompatibility';
+import {
+  GEMINI_IMAGE_OPTIONS,
+  GPT_IMAGE_OPTIONS,
+  SEEDREAM_OPTIONS,
+} from '@features/generation/core/externalOptions.testing';
 import {
   candidatesForSlot,
   flux2DevSourceRecallCase,
@@ -154,13 +160,7 @@ const createValues = (overrides: Partial<GenerateWidgetValues> = {}): GenerateWi
   ideogram4Mu: null,
   ideogram4ColorPalette: [],
   externalImageSize: null,
-  openaiQuality: 'auto',
-  openaiBackground: 'auto',
-  openaiInputFidelity: null,
-  geminiTemperature: null,
-  geminiThinkingLevel: null,
-  seedreamWatermark: false,
-  seedreamOptimizePrompt: false,
+  externalOptions: {},
   krea2RebalanceEnabled: false,
   krea2RebalanceMultiplier: 4,
   krea2RebalanceWeights: '1.0,1.0,1.0,1.0,1.0,1.0,1.0,2.5,5.0,1.1,4.0,1.0',
@@ -890,80 +890,89 @@ describe('image recall', () => {
   });
 
   describe('external provider options', () => {
-    const openaiModel = {
-      base: 'external',
-      capabilities: { modes: ['txt2img', 'img2img'], supports_reference_images: true },
-      format: 'external_api',
-      key: 'gpt-image',
-      name: 'GPT Image',
-      provider_id: 'openai',
-      provider_model_id: 'gpt-image-1',
-      type: 'external_image_generator',
-    } as GenerateWidgetValues['model'];
-    // What the provider nodes record (`_build_output_provider_metadata`) plus the named size the base node records.
-    const providerMetadata = {
-      gemini_temperature: 0.4,
-      gemini_thinking_level: 'high',
-      image_size: '2K',
-      openai_background: 'transparent',
-      openai_input_fidelity: 'high',
-      openai_quality: 'low',
-      seedream_optimize_prompt: true,
-      seedream_watermark: true,
-    };
-    const recall = (model: GenerateWidgetValues['model'], metadata: Record<string, unknown>, kind: 'all' | 'remix') =>
+    const external = (
+      providerId: string,
+      options: ExternalModelOption[],
+      capabilities: Record<string, unknown> = { modes: ['txt2img', 'img2img'], supports_reference_images: true }
+    ) =>
+      ({
+        base: 'external',
+        capabilities,
+        format: 'external_api',
+        key: `${providerId}-model`,
+        name: providerId,
+        options,
+        provider_id: providerId,
+        provider_model_id: `${providerId}-model`,
+        type: 'external_image_generator',
+      }) as GenerateWidgetValues['model'];
+    const openaiModel = external('openai', GPT_IMAGE_OPTIONS);
+    const geminiModel = external('gemini', GEMINI_IMAGE_OPTIONS, { modes: ['txt2img'] });
+    const recall = (
+      model: GenerateWidgetValues['model'],
+      metadata: Record<string, unknown>,
+      currentValues: GenerateWidgetValues = createValues()
+    ) =>
       buildImageRecallSettings({
         mayBeWorkflowRun: false,
-        currentValues: createValues(),
+        currentValues,
         image,
-        kind,
+        kind: 'all',
         metadata: { ...metadata, model: { key: model.key } },
         models: [],
         supportedModels: [model],
         vaeModels: [],
       });
 
-    it('restores only the options the recalled OpenAI model accepts', () => {
-      const result = recall(openaiModel, providerMetadata, 'all');
-
-      expect(result?.values).toMatchObject({
-        openaiBackground: 'transparent',
-        openaiInputFidelity: 'high',
-        openaiQuality: 'low',
+    it('restores the recorded external_options for the declared keys only', () => {
+      const result = recall(openaiModel, {
+        external_options: { background: 'transparent', input_fidelity: 'high', quality: 'low', stale: 1 },
+        image_size: '2K',
       });
-      // Another provider's keys and a named size the model does not list stay at the current values.
-      expect(result?.values).toMatchObject({
-        externalImageSize: null,
-        geminiTemperature: null,
-        geminiThinkingLevel: null,
-        seedreamOptimizePrompt: false,
-        seedreamWatermark: false,
+
+      expect(result?.values.externalOptions).toEqual({
+        background: 'transparent',
+        input_fidelity: 'high',
+        quality: 'low',
       });
       expect(result?.fields).toContain('externalProvider');
     });
 
-    it('skips provider metadata when the image was made with a local model', () => {
-      const result = buildImageRecallSettings({
-        mayBeWorkflowRun: false,
-        currentValues: createValues(),
-        image,
-        kind: 'all',
-        metadata: { ...providerMetadata, model: { key: sdxlModel.key } },
-        models: [],
-        supportedModels: [sdxlModel],
-        vaeModels: [],
-      });
+    it('reads the flat keys the provider nodes recorded on older images', () => {
+      expect(
+        recall(openaiModel, { openai_background: 'opaque', openai_input_fidelity: 'high', openai_quality: 'low' })
+          ?.values.externalOptions
+      ).toEqual({ background: 'opaque', input_fidelity: 'high', quality: 'low' });
+      expect(
+        recall(geminiModel, { gemini_temperature: 0.4, gemini_thinking_level: 'high' })?.values.externalOptions
+      ).toEqual({ temperature: 0.4, thinking_level: 'high' });
+    });
 
-      expect(result?.values).toMatchObject({
-        externalImageSize: null,
-        geminiTemperature: null,
-        geminiThinkingLevel: null,
-        openaiBackground: 'auto',
-        openaiInputFidelity: null,
-        openaiQuality: 'auto',
-        seedreamOptimizePrompt: false,
-        seedreamWatermark: false,
-      });
+    it('recalls a legacy flat key only onto a model of the provider that recorded it', () => {
+      const otherProvider = external('gemini', GPT_IMAGE_OPTIONS);
+
+      const mismatched = recall(otherProvider, { openai_quality: 'low' });
+
+      expect(mismatched).not.toBeNull();
+      expect(mismatched?.values.externalOptions).toEqual({});
+      expect(recall(openaiModel, { openai_quality: 'low' })?.values.externalOptions).toEqual({ quality: 'low' });
+    });
+
+    it('resets a nullable option the provider left at its default, and drops out-of-range values', () => {
+      const current = createValues({ externalOptions: { temperature: 0.4, thinking_level: 'high' } });
+      const result = recall(
+        geminiModel,
+        { external_options: { temperature: 9 }, external_provider: 'gemini' },
+        current
+      );
+
+      expect(result?.values.externalOptions).toEqual({ thinking_level: null });
+    });
+
+    it('skips provider metadata when the image was made with a local model', () => {
+      const result = recall(sdxlModel, { external_options: { quality: 'low' }, openai_quality: 'low' });
+
+      expect(result?.values.externalOptions).toEqual({});
       expect(result?.fields).not.toContain('externalProvider');
     });
   });
@@ -1105,6 +1114,7 @@ describe('recall offered for a single recallable delta', () => {
     format: 'external_api',
     key: 'seedream',
     name: 'Seedream',
+    options: SEEDREAM_OPTIONS,
     provider_id: 'seedream',
     provider_model_id: 'gpt-image-1',
     type: 'external_image_generator',
@@ -1149,7 +1159,7 @@ describe('recall offered for a single recallable delta', () => {
     {
       current: { model: seedreamModel, modelKey: seedreamModel.key },
       label: 'a provider option',
-      metadata: { seedream_watermark: true },
+      metadata: { external_options: { watermark: true } },
       models: [],
       offered: true,
     },

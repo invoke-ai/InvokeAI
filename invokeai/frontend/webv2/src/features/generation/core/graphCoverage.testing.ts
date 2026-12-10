@@ -29,6 +29,7 @@ import {
 } from './baseGenerationPolicies';
 import { isVaeCompatibleWithGenerateModel } from './componentCompatibility';
 import { GENERATE_COMPONENT_VALUE_KEYS } from './componentSlots';
+import { GEMINI_IMAGE_OPTIONS, GPT_IMAGE_OPTIONS, SEEDREAM_OPTIONS } from './externalOptions.testing';
 import { getIsPidSupportedBase } from './pid';
 import { clampDimension, deriveAspectRatioId } from './settings';
 
@@ -588,15 +589,14 @@ export const externalRecallCases = () => [
       format: 'external_api',
       key: 'openai-gpt-image-1',
       name: 'GPT Image 1',
+      options: GPT_IMAGE_OPTIONS,
       provider_id: 'openai',
       provider_model_id: 'gpt-image-1',
       type: 'external_image_generator',
     },
     { height: 1536, width: 1152 },
     {
-      openaiBackground: 'transparent',
-      openaiInputFidelity: 'high',
-      openaiQuality: 'high',
+      externalOptions: { background: 'transparent', input_fidelity: 'high', quality: 'high' },
       referenceImages: [
         {
           config: { image: RECALL_REFERENCE_IMAGE, type: 'external_reference_image' },
@@ -619,12 +619,13 @@ export const externalRecallCases = () => [
       format: 'external_api',
       key: 'gemini-image',
       name: 'Gemini Image',
+      options: GEMINI_IMAGE_OPTIONS,
       provider_id: 'gemini',
       provider_model_id: 'gemini-3-pro-image-preview',
       type: 'external_image_generator',
     },
     { height: 1152, width: 2048 },
-    { externalImageSize: '2K', geminiTemperature: 0.7, geminiThinkingLevel: 'high' }
+    { externalImageSize: '2K', externalOptions: { temperature: 0.7, thinking_level: 'high' } }
   ),
   externalRecallCase(
     {
@@ -633,11 +634,12 @@ export const externalRecallCases = () => [
       format: 'external_api',
       key: 'seedream-4-5',
       name: 'Seedream 4.5',
+      options: SEEDREAM_OPTIONS,
       provider_id: 'seedream',
       provider_model_id: 'seedream-4-5-251128',
       type: 'external_image_generator',
     },
     { height: 1536, width: 2048 },
-    { seedreamOptimizePrompt: true, seedreamWatermark: true }
+    { externalOptions: { optimize_prompt: true, watermark: true } }
   ),
 ];
