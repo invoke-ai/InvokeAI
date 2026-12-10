@@ -2,8 +2,8 @@ import type { FieldInputTemplate } from './types';
 
 import {
   admitsWorkflowFieldStepValue,
-  finiteNumberOrNull,
   getWorkflowFieldNumericBounds,
+  getWorkflowFieldStep,
   getWorkflowFieldStepIndexBounds,
   isWorkflowFieldStepMultiple,
   toWorkflowFieldStepMultiple,
@@ -274,8 +274,7 @@ const FLOAT_SLIDER_STEP = 0.01;
  * stepping by 8 within 1…100 offers 8…96.
  */
 export const getNodeFieldSliderRange = (template: FieldInputTemplate): NodeFieldSliderRange | null => {
-  const multipleOf = finiteNumberOrNull(template.multipleOf);
-  const step = multipleOf !== null && multipleOf > 0 ? multipleOf : template.type.name === 'IntegerField' ? 1 : null;
+  const step = getWorkflowFieldStep(template);
 
   if (step !== null) {
     const { first, last } = getWorkflowFieldStepIndexBounds(template, step);

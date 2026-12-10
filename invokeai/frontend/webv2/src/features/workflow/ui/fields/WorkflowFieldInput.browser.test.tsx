@@ -1537,6 +1537,22 @@ describe('WorkflowFieldInput text and number entry', () => {
       expect(input.value).toBe('0.75');
       expect(isInvalid(input)).toBe(false);
     });
+
+    it('steps with the arrow keys only onto admitted multiples, stopping short of excluded ends', async () => {
+      const { input, onCommit } = await renderStateful(
+        fullTemplate('FloatField', { exclusiveMaximum: 12, exclusiveMinimum: 5, minimum: 0, multipleOf: 2 }),
+        6
+      );
+
+      await keys('{ArrowUp}');
+      expect(onCommit).toHaveBeenLastCalledWith(8);
+      expect(isInvalid(input)).toBe(false);
+      await keys('{ArrowUp}{ArrowUp}{ArrowUp}');
+      expect(input.value).toBe('10');
+      await keys('{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}');
+      expect(input.value).toBe('6');
+      expect(isInvalid(input)).toBe(false);
+    });
   });
 });
 
