@@ -3,12 +3,11 @@ import type { PromptTemplateRecord } from '@features/generation/data/promptTempl
 import type { PromptTemplateCatalog } from '@features/generation/ui/usePromptTemplates';
 import type { ChangeEvent } from 'react';
 
-import { Box, HStack, Icon, Input, Separator, Stack, Text } from '@chakra-ui/react';
+import { Box, HStack, Icon, Input, Stack, Text } from '@chakra-ui/react';
 import { searchCatalog } from '@features/generation/core/catalogSearch';
 import { PROMPT_TEMPLATE_PLACEHOLDER } from '@features/generation/core/promptTemplates';
 import { toPromptTemplateSnapshot } from '@features/generation/data/promptTemplates';
 import { useGenerationUi } from '@features/generation/ui/GenerationUiContext';
-import { PANEL_HEADER_CONTROL_HEIGHT, PromptPanelHeader } from '@features/generation/ui/promptFields/PromptPanelHeader';
 import { PromptTemplateImage } from '@features/generation/ui/promptFields/PromptTemplateImage';
 import { downloadBlob } from '@platform/browser/downloadBlob';
 import {
@@ -17,9 +16,10 @@ import {
   isAccountScopeCurrent,
 } from '@platform/state/accountLifecycle';
 import { getApiErrorMessage } from '@platform/transport/http';
-import { Button, IconButton } from '@platform/ui/Button';
+import { Button, IconButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
 import { LoadError } from '@platform/ui/LoadError';
+import { PopoverListFooter, PopoverListHeader, PopoverListSearch, PopoverListTitle } from '@platform/ui/Popover';
 import { Row } from '@platform/ui/Row';
 import { Scrollable } from '@platform/ui/Scrollable';
 import { Tooltip } from '@platform/ui/Tooltip';
@@ -39,6 +39,7 @@ import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 const THUMBNAIL_SIZE = '7';
+const LIST_CONTENT_PROPS = { p: '1' } as const;
 // Use a distinct hover fill on bg.muted surfaces.
 const TEMPLATE_ROW_HOVER_PROPS = { bg: 'bg.hover' };
 const TEMPLATE_THUMBNAIL_FALLBACK = (
@@ -138,45 +139,47 @@ export const PromptTemplatesPanel = ({
   }, [activeTemplate, catalog, notifications, onDetach, pendingDelete, t]);
 
   return (
-    <Stack gap="2">
-      <PromptPanelHeader label={t('widgets.generate.promptTemplates.title')}>
-        <Button h={PANEL_HEADER_CONTROL_HEIGHT} size="sm" variant="ghost" onClick={onCreate}>
-          <PlusIcon />
-          {t('widgets.generate.promptTemplates.newTemplate')}
-        </Button>
-      </PromptPanelHeader>
+    <Stack gap="0">
+      <PopoverListHeader>
+        <PopoverListTitle label={t('widgets.generate.promptTemplates.title')}>
+          <Button size="sm" variant="ghost" onClick={onCreate}>
+            <PlusIcon />
+            {t('widgets.generate.promptTemplates.newTemplate')}
+          </Button>
+        </PopoverListTitle>
+        <PopoverListSearch>
+          {activeTemplate ? (
+            <AppliedTemplate
+              isMissing={isActiveTemplateMissing}
+              isViewMode={isViewMode}
+              name={activeTemplate.name}
+              onClear={clearActiveTemplate}
+              onMerge={onMerge}
+              onViewModeChange={onViewModeChange}
+            />
+          ) : null}
 
-      {activeTemplate ? (
-        <AppliedTemplate
-          isMissing={isActiveTemplateMissing}
-          isViewMode={isViewMode}
-          name={activeTemplate.name}
-          onClear={clearActiveTemplate}
-          onMerge={onMerge}
-          onViewModeChange={onViewModeChange}
-        />
-      ) : null}
+          <Input
+            aria-label={t('widgets.generate.promptTemplates.search')}
+            placeholder={t('widgets.generate.promptTemplates.search')}
+            value={searchTerm}
+            onChange={handleSearchChange}
+          />
 
-      <Input
-        aria-label={t('widgets.generate.promptTemplates.search')}
-        placeholder={t('widgets.generate.promptTemplates.search')}
-        value={searchTerm}
-        onChange={handleSearchChange}
-      />
-      <Separator />
+          {/* A failed refresh keeps the templates read before; only a failure with nothing to show fills the list. */}
+          {catalog.isError && catalog.templates.length > 0 ? (
+            <LoadError
+              detail={catalog.errorDetail}
+              isRetrying={catalog.isRetrying}
+              layout="inline"
+              message={t('widgets.generate.promptTemplates.couldNotRefresh')}
+              onRetry={catalog.retry}
+            />
+          ) : null}
+        </PopoverListSearch>
+      </PopoverListHeader>
 
-      {/* A failed refresh keeps the templates read before; only a failure with nothing to show fills the list. */}
-      {catalog.isError && catalog.templates.length > 0 ? (
-        <LoadError
-          detail={catalog.errorDetail}
-          isRetrying={catalog.isRetrying}
-          layout="inline"
-          message={t('widgets.generate.promptTemplates.couldNotRefresh')}
-          onRetry={catalog.retry}
-        />
-      ) : null}
-
-      <Scrollable h="16rem" label={t('widgets.generate.promptTemplates.title')}>
+      <Scrollable contentProps={LIST_CONTENT_PROPS} h="16rem" label={t('widgets.generate.promptTemplates.title')}>
         {catalog.isLoading ? (
           <PanelMessage>{t('widgets.generate.promptTemplates.loading')}</PanelMessage>
         ) : catalog.isError && catalog.templates.length === 0 ? (
@@ -220,10 +223,9 @@ export const PromptTemplatesPanel = ({
       </Scrollable>
 
       {canManagePromptTemplates ? (
-        <>
-          <Separator />
+        <PopoverListFooter>
           <PromptTemplateTransferActions catalog={catalog} />
-        </>
+        </PopoverListFooter>
       ) : null}
 
       <ConfirmDialog
@@ -259,7 +261,7 @@ const AppliedTemplate = ({
   const toggleViewMode = useCallback(() => onViewModeChange?.(!isViewMode), [isViewMode, onViewModeChange]);
 
   return (
-    <Stack aria-labelledby={headingId} bg="bg.emphasized" gap="1.5" p="2" role="group" rounded="sm">
+    <Stack aria-labelledby={headingId} bg="bg.emphasized" gap="1.5" p="3" role="group" rounded="sm">
       <Text fontSize="md" fontWeight="600" id={headingId} overflowWrap="anywhere">
         {t(`widgets.generate.promptTemplates.${isMissing ? 'appliedMissing' : 'applied'}`, { name })}
       </Text>
@@ -366,7 +368,7 @@ const PromptTemplateTransferActions = ({ catalog }: { catalog: PromptTemplateCat
   );
 
   return (
-    <HStack gap="0.5">
+    <>
       <Tooltip content={t('widgets.generate.promptTemplates.importHelp')}>
         <Button disabled={isBusy} size="sm" variant="ghost" onClick={pickFile}>
           <UploadIcon />
@@ -386,7 +388,7 @@ const PromptTemplateTransferActions = ({ catalog }: { catalog: PromptTemplateCat
         type="file"
         onChange={handleFileChange}
       />
-    </HStack>
+    </>
   );
 };
 
@@ -456,7 +458,7 @@ const TemplateRow = ({
   const summary = template.positivePrompt || PROMPT_TEMPLATE_PLACEHOLDER;
 
   return (
-    <HStack align="center" gap="1" pr="1">
+    <HStack align="center" gap="0.5">
       <Row
         aria-current={isActive || undefined}
         asChild
@@ -486,8 +488,8 @@ const TemplateRow = ({
       {onEdit ? (
         <Tooltip content={t('common.edit')}>
           <IconButton
+            {...INSET_BUTTON_PROPS}
             aria-label={`${t('common.edit')}: ${template.name}`}
-            size="sm"
             variant="ghost"
             onClick={handleEdit}
           >
@@ -498,9 +500,9 @@ const TemplateRow = ({
       {onDelete ? (
         <Tooltip content={t('common.delete')}>
           <IconButton
+            {...INSET_BUTTON_PROPS}
             aria-label={`${t('common.delete')}: ${template.name}`}
             colorPalette="red"
-            size="sm"
             variant="ghost"
             onClick={handleDelete}
           >

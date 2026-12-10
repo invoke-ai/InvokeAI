@@ -43,14 +43,7 @@ export const NotificationsWidgetView = ({ presentation, region }: WidgetViewProp
   if (region === 'popover') {
     return (
       <Box display="flex" flex="1" flexDirection="column" minH="0">
-        <HStack
-          borderBottomWidth="1px"
-          borderColor="border.subtle"
-          flexShrink={0}
-          justify="space-between"
-          pe="2.5"
-          ps="1.5"
-        >
+        <HStack borderBottomWidth="1px" borderColor="border.subtle" flexShrink={0} justify="space-between" px="1.5">
           <ListSectionHeader count={totalCount} label={t('widgets.labels.notifications')} placement="bar" />
           <NotificationsHeaderActions />
         </HStack>

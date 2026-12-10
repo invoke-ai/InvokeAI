@@ -151,10 +151,9 @@ export const NotificationsList = () => {
       focusVisibleRing="inside"
       gridTemplateRows="minmax(0, 1fr)"
       minH="0"
-      // The List leaves its 2px row gap under the last row too, so 4px here makes the bottom match the other sides.
-      pb="1"
-      pt="1.5"
-      px="1.5"
+      // The List leaves its 2px row gap under the last row too, so 2px here makes the bottom match the other sides.
+      pb="0.5"
+      pt="1"
       // Holds focus for the moment between dismissing the last notice and the empty state appearing.
       tabIndex={-1}
     >
@@ -174,8 +173,7 @@ export const NotificationsList = () => {
           />
         }
         estimatedRowHeight={ESTIMATED_ROW_HEIGHT_PX}
-        // The panel pads the rows; the header above lines up with them.
-        inset="none"
+        inset="popover"
         label={t('widgets.labels.notifications')}
         renderItem={renderItem}
         rowHeight="measured"

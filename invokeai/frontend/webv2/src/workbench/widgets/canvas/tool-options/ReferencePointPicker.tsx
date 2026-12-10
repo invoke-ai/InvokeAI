@@ -134,7 +134,7 @@ export const ReferencePointPicker = ({
       </Tooltip>
       <Portal>
         <Popover.Positioner>
-          <PopoverContent p="1.5" w="auto">
+          <PopoverContent p="1" w="auto">
             <Grid
               aria-label={t('widgets.transform.referencePoint')}
               gap="0.5"

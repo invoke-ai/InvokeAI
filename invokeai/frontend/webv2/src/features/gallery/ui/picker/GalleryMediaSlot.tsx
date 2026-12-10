@@ -414,7 +414,7 @@ export const GalleryMediaSlot = ({
         {isInDragScope ? <GalleryDragEndMonitor onDragEnd={handleDragEnd} /> : null}
       </Box>
       {!isTile && (uploadAction || removeAction) ? (
-        <HStack justify="end">
+        <HStack justify="end" me="-2.5">
           {uploadAction}
           {removeAction}
         </HStack>

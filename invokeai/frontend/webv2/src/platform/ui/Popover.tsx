@@ -1,6 +1,6 @@
-import type { ComponentProps } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
-import { Popover, usePopoverContext } from '@chakra-ui/react';
+import { HStack, Popover, Stack, Text, usePopoverContext } from '@chakra-ui/react';
 
 import { useRegisterWidgetOverlay } from './widgetOverlays';
 
@@ -30,3 +30,39 @@ export const PopoverContent = ({ children, showArrow = true, ...props }: Popover
     </Popover.Content>
   );
 };
+
+const LAST_IN_HEADER = { pb: '1' } as const;
+
+/**
+ * The fixed top of a list popover, in a `Popover.Body` with `p="0"`: a `PopoverListTitle`, a `PopoverListSearch` or
+ * both, over a divider that reaches both edges. Rows scroll below it in a container with `p="1"`.
+ */
+export const PopoverListHeader = ({ children }: { children: ReactNode }) => (
+  <Stack borderBottomWidth="1px" borderColor="border.subtle" flexShrink={0} gap="0">
+    {children}
+  </Stack>
+);
+
+/** Its children are `size="sm"` ghost buttons: 4px from the edge, their text sits as far in as the label's 12px. */
+export const PopoverListTitle = ({ children, label }: { children?: ReactNode; label: string }) => (
+  <HStack justify="space-between" minH="7" pe="1" ps="3" pt="1" _last={LAST_IN_HEADER}>
+    <Text color="fg.subtle" fontSize="xs" fontWeight="700" textTransform="uppercase">
+      {label}
+    </Text>
+    {children}
+  </HStack>
+);
+
+/** The search field and any notice about the list, 8px from the edges. */
+export const PopoverListSearch = ({ children }: { children: ReactNode }) => (
+  <Stack gap="2" p="2">
+    {children}
+  </Stack>
+);
+
+/** The fixed bottom of a list popover, for `size="sm"` ghost buttons. */
+export const PopoverListFooter = ({ children }: { children: ReactNode }) => (
+  <HStack borderColor="border.subtle" borderTopWidth="1px" flexShrink={0} gap="0.5" p="1">
+    {children}
+  </HStack>
+);

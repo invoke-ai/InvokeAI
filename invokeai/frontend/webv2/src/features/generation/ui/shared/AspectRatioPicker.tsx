@@ -172,7 +172,7 @@ const PresetForm = ({
   onCancel,
   onSubmit,
 }: {
-  /** Last in the popover, whose own padding is then the only space below the buttons. */
+  /** Last in the popover, whose own padding then adds to the space below the buttons. */
   endsPopover?: boolean;
   getSizeForRatio: (ratio: number) => Size;
   registerFocusTarget: DeferredFocus['registerTarget'];
@@ -246,7 +246,7 @@ const PresetForm = ({
   };
 
   return (
-    <Stack asChild gap="2" pb={endsPopover ? '0' : '1'} pt="1">
+    <Stack asChild gap="2" pb={endsPopover ? '1' : '2'} pt="1" px="1">
       <form aria-label={title} noValidate onSubmit={handleSubmit}>
         {/* Fixed-size preview and an always-filled hint line, so errors never move the layout. */}
         <HStack alignItems="flex-start" gap="2">
@@ -360,7 +360,7 @@ const PresetRow = ({
 
   return (
     <HStack css={PRESET_ROW_CSS} gap="0.5">
-      <Row active={isCurrent ? 'emphasized' : 'none'} asChild flex="1" gap="1.5" minH="10" minW="0" px="1.5" py="1">
+      <Row active={isCurrent ? 'emphasized' : 'none'} asChild flex="1" gap="1.5" minH="10" minW="0" px="2" py="1">
         <button
           ref={registerFocusTarget}
           data-focus-key={`choose:${preset.id}`}
@@ -415,7 +415,7 @@ const PresetRow = ({
 };
 
 const GroupLabel = ({ children, id }: { children: ReactNode; id: string }) => (
-  <Text css={dropdownGroupLabel} id={id} px="1">
+  <Text css={dropdownGroupLabel} id={id} px="2">
     {children}
   </Text>
 );
@@ -663,8 +663,8 @@ export const AspectRatioPicker = (props: AspectRatioPickerProps) => {
             showArrow={false}
             w="21.5rem"
           >
-            <Popover.Body p="1.5">
-              <Stack gap="1.5">
+            <Popover.Body p="1">
+              <Stack gap="1">
                 <GroupLabel id={builtInsId}>{t('widgets.generate.aspectRatioBuiltIns')}</GroupLabel>
                 <Grid
                   aria-labelledby={builtInsId}
@@ -708,10 +708,10 @@ export const AspectRatioPicker = (props: AspectRatioPickerProps) => {
                 </Grid>
                 {full ? (
                   <>
-                    <Separator borderColor="border.subtle" />
+                    <Separator borderColor="border.subtle" mx="-1" />
                     <GroupLabel id={savedId}>{t('widgets.generate.aspectRatioYourRatios')}</GroupLabel>
                     {full.presets.presets.length === 0 && form?.mode !== 'add' ? (
-                      <Text color="fg.subtle" fontSize="sm" px="1">
+                      <Text color="fg.subtle" fontSize="sm" pb="1" px="2">
                         {t('widgets.generate.aspectRatioYourRatiosEmpty')}
                       </Text>
                     ) : full.presets.presets.length > 0 ? (
@@ -742,7 +742,7 @@ export const AspectRatioPicker = (props: AspectRatioPickerProps) => {
                     {form?.mode === 'add' ? (
                       formFor(form, full.getSizeForRatio)
                     ) : full.presets.isFull ? (
-                      <Text color="fg.subtle" fontSize="sm" px="1">
+                      <Text color="fg.subtle" fontSize="sm" pb="1" px="2">
                         {t('widgets.generate.aspectRatioListFull', { count: MAX_ASPECT_RATIO_PRESETS })}
                       </Text>
                     ) : (
@@ -750,7 +750,7 @@ export const AspectRatioPicker = (props: AspectRatioPickerProps) => {
                         ref={registerTarget}
                         data-focus-key="add"
                         justifyContent="start"
-                        px="1.5"
+                        px="2"
                         variant="ghost"
                         onClick={() => openForm({ mode: 'add' })}
                       >

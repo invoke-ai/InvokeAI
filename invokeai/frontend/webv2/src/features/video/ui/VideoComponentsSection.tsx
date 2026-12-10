@@ -169,7 +169,7 @@ const WanExpertWiringNotice = memo(function WanExpertWiringNotice({
   });
 
   return (
-    <HStack bg="bg.muted" borderColor="fg.warning" borderWidth="1px" gap="2" p="2" rounded="sm">
+    <HStack bg="bg.muted" borderColor="fg.warning" borderWidth="1px" gap="2" p="3" rounded="sm">
       <Text color="fg.warning" flex="1" fontSize="xs" textWrap="pretty">
         {message}
       </Text>

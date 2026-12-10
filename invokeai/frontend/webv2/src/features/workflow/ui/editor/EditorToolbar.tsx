@@ -180,7 +180,7 @@ export const EditorToolbar = ({
           <Portal>
             <Popover.Positioner>
               <PopoverContent w="12rem">
-                <Popover.Body p="3">
+                <Popover.Body>
                   <Stack gap="1.5">
                     <Text color="fg.muted" fontSize="xs" fontWeight="600">
                       {t('widgets.workflow.toolbar.nodeOpacityValue', { value: opacityValue[0] })}

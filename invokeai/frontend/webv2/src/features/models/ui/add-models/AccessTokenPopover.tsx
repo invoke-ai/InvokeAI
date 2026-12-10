@@ -31,7 +31,7 @@ export const AccessTokenPopover = ({
       <Portal>
         <Popover.Positioner>
           <PopoverContent w="20rem">
-            <Popover.Body p="2.5">
+            <Popover.Body>
               <Stack gap="2">
                 <Text color="fg.subtle" fontSize="xs" fontWeight="700" textTransform="uppercase">
                   {t('models.accessToken')}
@@ -46,7 +46,7 @@ export const AccessTokenPopover = ({
                 <Text color="fg.subtle" fontSize="xs">
                   {t('models.accessTokenHelp')}
                 </Text>
-                <Button alignSelf="start" size="sm" variant="ghost" onClick={onManageKeys}>
+                <Button alignSelf="start" ms="-2" size="sm" variant="ghost" onClick={onManageKeys}>
                   {t('models.manageApiKeys')}
                   <Icon as={ArrowRightIcon} boxSize="3" />
                 </Button>

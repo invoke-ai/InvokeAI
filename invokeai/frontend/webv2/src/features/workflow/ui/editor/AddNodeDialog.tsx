@@ -222,8 +222,8 @@ const NodeResultRow = ({
       role="treeitem"
       tabIndex={-1}
       _hover={ROW_HOVER_PROPS}
-      ps={level === 1 ? '1.5' : '5'}
-      pe="1.5"
+      ps={level === 1 ? '2' : '6.5'}
+      pe="2"
       py="1.5"
       rounded="sm"
       textAlign="start"
@@ -283,8 +283,7 @@ const CategoryHeaderRow = ({
       role="treeitem"
       tabIndex={-1}
       _hover={ROW_HOVER_PROPS}
-      ps="1"
-      pe="2"
+      px="2"
       py="1"
       textAlign="start"
       w="full"
@@ -722,7 +721,7 @@ const AddNodeDialogContent = ({
 
   if (status === 'error' || isRetrying) {
     statusMessage = (
-      <Stack alignItems="start" aria-busy={isRetrying || undefined} gap="2" px="1" py="4" role="alert">
+      <Stack alignItems="start" aria-busy={isRetrying || undefined} gap="2" px="2" py="4" role="alert">
         <Text color="fg.error" fontSize="md">
           {t('widgets.workflow.addNodeDialog.loadFailed')}
         </Text>
@@ -747,13 +746,13 @@ const AddNodeDialogContent = ({
     );
   } else if (status !== 'loaded') {
     statusMessage = (
-      <Text color="fg.subtle" fontSize="md" px="1" py="4">
+      <Text color="fg.subtle" fontSize="md" px="2" py="4">
         {t('widgets.workflow.addNodeDialog.loading')}
       </Text>
     );
   } else if (totalCount === 0) {
     statusMessage = (
-      <Text color="fg.subtle" fontSize="md" px="1" py="4" textAlign="center">
+      <Text color="fg.subtle" fontSize="md" px="2" py="4" textAlign="center">
         {!connectionFilter
           ? t('widgets.workflow.addNodeDialog.noMatches')
           : connectionTypeLabel === null
@@ -785,9 +784,9 @@ const AddNodeDialogContent = ({
       <Dialog.Backdrop />
       <Dialog.Positioner>
         <Dialog.Content h="min(512px, calc(100dvh - 4rem))">
-          <Dialog.Body display="flex" minH="0" p="3">
-            <Stack gap="2" flex="1" minH="0">
-              <HStack gap="2" flexShrink={0}>
+          <Dialog.Body display="flex" minH="0" p="0">
+            <Stack gap="0" flex="1" minH="0">
+              <HStack borderBottomWidth="1px" borderColor="border.subtle" flexShrink={0} gap="2" p="2">
                 <Input
                   ref={searchRef}
                   autoFocus
@@ -836,7 +835,7 @@ const AddNodeDialogContent = ({
               </HStack>
               <ScrollArea.Root flex="1" minH="0" variant="hover" w="full">
                 <ScrollArea.Viewport ref={setScrollElement} h="full" w="full">
-                  <ScrollArea.Content w="full">
+                  <ScrollArea.Content p="1" w="full">
                     {statusMessage}
                     <Box
                       id={RESULT_LIST_ID}

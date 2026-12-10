@@ -154,6 +154,8 @@ export const popoverSlotRecipe = defineSlotRecipe({
       ...arrowTipOutsideContent,
     },
   },
+  // The 12px body gap for bare text and forms; list popovers drop it and use the parts in `Popover.tsx`.
+  defaultVariants: { size: 'xs' },
 });
 
 const NEUTRAL_TOAST = { bg: 'bg.panel', color: 'fg' } as const;

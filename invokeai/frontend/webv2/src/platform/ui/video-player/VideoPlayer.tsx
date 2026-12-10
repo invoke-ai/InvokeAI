@@ -632,7 +632,7 @@ const VolumeControls = ({
           <Portal disabled={!portalled}>
             <Popover.Positioner>
               <PopoverContent {...VOLUME_POPUP_PROPS} aria-label={t('common.videoPlayer.volume')} w="auto">
-                <Popover.Body p="1.5">
+                <Popover.Body p="1" pe="2">
                   <HStack gap="1.5">
                     <Tooltip content={muteContent} placement="top" portalled={portalled}>
                       <IconButton

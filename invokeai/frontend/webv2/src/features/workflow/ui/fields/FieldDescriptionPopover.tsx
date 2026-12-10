@@ -58,7 +58,7 @@ export const FieldDescriptionPopover = ({
       <Portal>
         <Popover.Positioner>
           <PopoverContent w="18rem">
-            <Popover.Body p="2">
+            <Popover.Body>
               <Stack gap="1">
                 <Text color="fg.subtle" fontSize="xs" lineHeight={1.3}>
                   {t('nodes.fieldDescriptionHint')}

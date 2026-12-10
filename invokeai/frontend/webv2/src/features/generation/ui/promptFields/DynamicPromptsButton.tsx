@@ -2,7 +2,7 @@ import type { DynamicPromptsFieldConfig } from '@features/generation/ui/promptFi
 import type { PromptEditor } from '@features/generation/ui/promptFields/promptEditor';
 import type { DynamicPromptsExpansion } from '@features/generation/ui/useDynamicPrompts';
 
-import { Popover, Portal, Stack, Text } from '@chakra-ui/react';
+import { Box, Popover, Portal, Stack, Text } from '@chakra-ui/react';
 import { DynamicPromptsPanel } from '@features/generation/ui/promptFields/DynamicPromptsPanel';
 import { useFocusAfterPromptWrite } from '@features/generation/ui/promptFields/promptEditor';
 import { useWildcards } from '@features/generation/ui/useWildcards';
@@ -134,19 +134,20 @@ export const DynamicPromptsButton = ({
         <Popover.Positioner>
           <PopoverContent w="26rem">
             {/* The tab strip adds 2px above its tabs. */}
-            <Popover.Body pb="2.5" pt="2" px="2.5">
-              <Stack gap="1.5">
-                <SegmentTabs
-                  activeId={tab}
-                  ariaLabel={t('widgets.generate.dynamicPrompts.title')}
-                  idBase={tabsIdBase}
-                  isCompact
-                  tabs={tabItems}
-                  onSelect={handleTabChange}
-                />
-                <Stack
+            <Popover.Body p="0">
+              <Stack gap="0">
+                <Box pb="1" pt="1.5" px="2">
+                  <SegmentTabs
+                    activeId={tab}
+                    ariaLabel={t('widgets.generate.dynamicPrompts.title')}
+                    idBase={tabsIdBase}
+                    isCompact
+                    tabs={tabItems}
+                    onSelect={handleTabChange}
+                  />
+                </Box>
+                <Box
                   aria-labelledby={segmentTabsTabId(tabsIdBase, tab)}
-                  gap="2.5"
                   id={segmentTabsPanelId(tabsIdBase)}
                   role="tabpanel"
                 >
@@ -167,7 +168,7 @@ export const DynamicPromptsButton = ({
                       />
                     </Suspense>
                   )}
-                </Stack>
+                </Box>
               </Stack>
             </Popover.Body>
           </PopoverContent>

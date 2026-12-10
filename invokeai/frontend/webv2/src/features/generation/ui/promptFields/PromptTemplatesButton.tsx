@@ -190,7 +190,7 @@ export const PromptTemplatesButton = ({
       <Portal>
         <Popover.Positioner>
           <PopoverContent w="26rem">
-            <Popover.Body p="2.5">
+            <Popover.Body p={editorTarget ? '3' : '0'}>
               {editorTarget ? (
                 <PromptTemplateEditor
                   // Remount on handover target changes because editor drafts seed only on mount.

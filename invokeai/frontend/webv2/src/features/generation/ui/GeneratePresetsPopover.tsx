@@ -9,7 +9,18 @@ import {
 import { GENERATE_TOOL_MODEL_PICK_KEYS, normalizeGenerateSettings } from '@features/generation/core/settings';
 import { resolveGenerateWidgetValues } from '@features/generation/settings';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
-import { Button, IconButton, PopoverContent, RenameDialog, Row, Scrollable, Tooltip } from '@platform/ui';
+import {
+  Button,
+  IconButton,
+  PopoverContent,
+  PopoverListHeader,
+  PopoverListSearch,
+  PopoverListTitle,
+  RenameDialog,
+  Row,
+  Scrollable,
+  Tooltip,
+} from '@platform/ui';
 import { BookmarkIcon, CheckIcon, PencilIcon, PlusIcon, SaveIcon, SearchIcon, Trash2Icon } from 'lucide-react';
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -21,12 +32,12 @@ import { getGenerateFormCommitPatch } from './generateFormViewModel';
 import { offerGenerateUndo } from './generateUndo';
 import { useGenerateValues, useGenerationUi } from './GenerationUiContext';
 import { describeModelSwitchChanges } from './modelSelectionNotice';
-import { PANEL_HEADER_CONTROL_HEIGHT, PromptPanelHeader } from './promptFields/PromptPanelHeader';
 
 const POPOVER_POSITIONING = { placement: 'bottom-end' } as const;
 const SEARCH_START_ELEMENT = <Icon as={SearchIcon} boxSize="3" color="fg.subtle" />;
 // The rows sit on the popover's `bg.muted` surface; hover one surface step up.
 const PRESET_ROW_HOVER_PROPS = { bg: 'bg.hover' };
+const LIST_CONTENT_PROPS = { p: '1' } as const;
 const PRESET_ROW_SEPARATOR = <Separator borderColor="border.subtle" />;
 /** Below this many presets, a search box is more furniture than help. */
 const SEARCH_VISIBLE_MIN_PRESETS = 6;
@@ -440,15 +451,14 @@ export const GeneratePresetsPopover = () => {
         <Portal>
           <Popover.Positioner>
             <PopoverContent ref={contentRef} w="22rem">
-              <Popover.Body p="2.5">
-                <Stack gap="2">
-                  <PromptPanelHeader label={presetsLabel}>
+              <Popover.Body p="0">
+                <PopoverListHeader>
+                  <PopoverListTitle label={presetsLabel}>
                     <HStack gap="0.5">
                       <Tooltip content={updateLabel}>
                         <IconButton
                           aria-label={updateLabel}
                           disabled={!canUpdate}
-                          h={PANEL_HEADER_CONTROL_HEIGHT}
                           size="sm"
                           variant="ghost"
                           onClick={updateLoadedPreset}
@@ -456,53 +466,49 @@ export const GeneratePresetsPopover = () => {
                           <SaveIcon />
                         </IconButton>
                       </Tooltip>
-                      <Button
-                        disabled={!canSave}
-                        h={PANEL_HEADER_CONTROL_HEIGHT}
-                        size="sm"
-                        variant="ghost"
-                        onClick={openSaveDialog}
-                      >
+                      <Button disabled={!canSave} size="sm" variant="ghost" onClick={openSaveDialog}>
                         <PlusIcon />
                         {t('widgets.generate.savePresetTitle')}
                       </Button>
                     </HStack>
-                  </PromptPanelHeader>
+                  </PopoverListTitle>
                   {presets.length >= SEARCH_VISIBLE_MIN_PRESETS ? (
-                    <InputGroup startElement={SEARCH_START_ELEMENT}>
-                      <Input
-                        aria-label={t('widgets.generate.searchPresets')}
-                        placeholder={t('widgets.generate.searchPresets')}
-                        value={searchTerm}
-                        onChange={handleSearchChange}
-                      />
-                    </InputGroup>
+                    <PopoverListSearch>
+                      <InputGroup startElement={SEARCH_START_ELEMENT}>
+                        <Input
+                          aria-label={t('widgets.generate.searchPresets')}
+                          placeholder={t('widgets.generate.searchPresets')}
+                          value={searchTerm}
+                          onChange={handleSearchChange}
+                        />
+                      </InputGroup>
+                    </PopoverListSearch>
                   ) : null}
-                  {presets.length === 0 ? (
-                    <Text color="fg.subtle" fontSize="md">
-                      {t('widgets.generate.presetsEmpty')}
-                    </Text>
-                  ) : filteredPresets.length === 0 ? (
-                    <Text color="fg.subtle" fontSize="md">
-                      {t('widgets.generate.presetsNoMatches')}
-                    </Text>
-                  ) : (
-                    <Scrollable maxH="16rem">
-                      <Stack gap="0.5" separator={PRESET_ROW_SEPARATOR}>
-                        {filteredPresets.map((preset) => (
-                          <PresetRow
-                            key={preset.id}
-                            isActive={preset.id === activePreset?.id}
-                            preset={preset}
-                            onApply={applyPreset}
-                            onDelete={deletePreset}
-                            onRename={openRenameDialog}
-                          />
-                        ))}
-                      </Stack>
-                    </Scrollable>
-                  )}
-                </Stack>
+                </PopoverListHeader>
+                {presets.length === 0 ? (
+                  <Text color="fg.subtle" fontSize="md" p="3">
+                    {t('widgets.generate.presetsEmpty')}
+                  </Text>
+                ) : filteredPresets.length === 0 ? (
+                  <Text color="fg.subtle" fontSize="md" p="3">
+                    {t('widgets.generate.presetsNoMatches')}
+                  </Text>
+                ) : (
+                  <Scrollable contentProps={LIST_CONTENT_PROPS} maxH="16rem">
+                    <Stack gap="0.5" separator={PRESET_ROW_SEPARATOR}>
+                      {filteredPresets.map((preset) => (
+                        <PresetRow
+                          key={preset.id}
+                          isActive={preset.id === activePreset?.id}
+                          preset={preset}
+                          onApply={applyPreset}
+                          onDelete={deletePreset}
+                          onRename={openRenameDialog}
+                        />
+                      ))}
+                    </Stack>
+                  </Scrollable>
+                )}
               </Popover.Body>
             </PopoverContent>
           </Popover.Positioner>
