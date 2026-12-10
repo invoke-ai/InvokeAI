@@ -213,6 +213,27 @@ describe('status bar context menus', () => {
     await expect.element(popup).toBeVisible();
   });
 
+  it("marks a chip while its menu is open and keeps the chip's own tip off its popover", async () => {
+    const chip = page.getByText('Fixture chip');
+    const marked = () => host.querySelectorAll('[data-status-bar-widget="fixture"] [data-menu-open]').length;
+
+    await userEvent.click(chip, { button: 'right' });
+    await expect.poll(marked).toBe(1);
+    await userEvent.keyboard('{Escape}');
+    await expect.poll(marked).toBe(0);
+
+    await userEvent.click(chip);
+    const popup = page.getByRole('dialog');
+    await userEvent.hover(popup.getByText('Fixture body'));
+    await userEvent.hover(chip);
+    // Open, yet out of sight: a missing tip reads as undefined.
+    await expect
+      .poll(() =>
+        document.querySelector('[role="tooltip"][data-state="open"]')?.checkVisibility({ visibilityProperty: true })
+      )
+      .toBe(false);
+  });
+
   it("opens the widgets menu for a right-click on the bar's own surface", async () => {
     const bar = host.querySelector<HTMLElement>('footer')!;
     const bounds = bar.getBoundingClientRect();
