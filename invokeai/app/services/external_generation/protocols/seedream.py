@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import requests
-
 from invokeai.app.services.external_generation.errors import (
     ExternalProviderRateLimitError,
     ExternalProviderRequestError,
@@ -39,13 +37,10 @@ class SeedreamProtocol(ExternalProtocol):
     Profile = SeedreamProfile
 
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
-        api_key = self._api_key()
-        if not api_key:
-            raise ExternalProviderRequestError("Seedream API key is not configured")
+        self._ensure_configured("Seedream")
 
         base_url = self._base_url()
         endpoint = f"{base_url}/api/v3/images/generations"
-        headers = {"Authorization": f"Bearer {api_key}"}
 
         model_id = request.model.provider_model_id
         batch = self._profile(request).batch
@@ -86,7 +81,7 @@ class SeedreamProtocol(ExternalProtocol):
         # The API watermarks by default; a model's own `watermark` option, when declared, has set it above.
         payload.setdefault("watermark", False)
 
-        response = requests.post(endpoint, headers=headers, json=payload, timeout=120)
+        response = self._post(endpoint, json=payload, timeout=120)
 
         if not response.ok:
             if response.status_code == 429:
@@ -142,7 +137,7 @@ class SeedreamProtocol(ExternalProtocol):
                 "Seedream returned %d image(s) with %d partial failure(s): %s",
                 len(generated_images),
                 len(item_errors),
-                item_errors,
+                self._scrub(item_errors),
             )
 
         return ExternalGenerationResult(

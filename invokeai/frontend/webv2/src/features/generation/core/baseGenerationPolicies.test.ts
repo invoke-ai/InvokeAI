@@ -1,3 +1,5 @@
+import type { ModelConfig } from '@features/models';
+
 import {
   resetArchitectureCapabilities,
   setArchitectureCapabilities,
@@ -292,6 +294,28 @@ describe('architecture policy, read from the backend capability table', () => {
       // All unusable by file: the first selectable one, not the branch.
       expect(pickFallbackGenerateModel([unconditional, gone])).toBe(gone);
       expect(pickFallbackGenerateModel([unconditional])).toBeUndefined();
+    });
+
+    it('never selects or falls back to a hosted model that is locked', () => {
+      const hosted = (key: string, overrides: Record<string, unknown> = {}) =>
+        ({
+          base: 'external',
+          capabilities: { modes: ['txt2img'] },
+          format: 'external_api',
+          key,
+          name: key,
+          provider_id: 'gemini',
+          provider_model_id: key,
+          type: 'external_image_generator',
+          ...overrides,
+        }) as unknown as ModelConfig;
+      const open = hosted('open');
+
+      expect(isGenerateModelSelectable(open)).toBe(true);
+      expect(isGenerateModelSelectable(hosted('gone', { definition_missing: true }))).toBe(false);
+      expect(isGenerateModelSelectable(hosted('new', { locked_version: '9.0.0' }))).toBe(false);
+      expect(pickFallbackGenerateModel([hosted('gone', { definition_missing: true }), open])).toBe(open);
+      expect(pickFallbackGenerateModel([hosted('gone', { definition_missing: true })])).toBeUndefined();
     });
 
     it('starts a fresh project on a model that runs without a reference frame when one is present', () => {

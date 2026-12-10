@@ -728,6 +728,26 @@ async def update_model_image(
     return
 
 
+def _delete_model_record(key: str) -> None:
+    """Delete a model. An external model's sources are remembered, so auto-install does not bring it back."""
+    services = ApiDependencies.invoker.services
+    model = services.model_manager.store.get_model(key)
+    if not isinstance(model, ExternalApiModelConfig):
+        services.model_manager.install.delete(key)
+        return
+    # Remembered first: if that fails nothing is deleted, and if the delete fails the entry is taken back, so a model
+    # is never deleted without being remembered.
+    sources = {f"external://{model.provider_id}/{model.provider_model_id}", model.source}
+    dismissals = services.external_generation.dismissals
+    before = dismissals.sources()
+    dismissals.add(sources)
+    try:
+        services.model_manager.install.delete(key)
+    except BaseException:
+        dismissals.remove(sources - before)
+        raise
+
+
 @model_manager_router.delete(
     "/i/{key}",
     operation_id="delete_model",
@@ -752,8 +772,7 @@ def delete_model(
 
     with _claim_model_key(key):
         try:
-            installer = ApiDependencies.invoker.services.model_manager.install
-            installer.delete(key)
+            _delete_model_record(key)
             logger.info(f"Deleted model: {key}")
             return Response(status_code=204)
         except UnknownModelException as e:
@@ -807,7 +826,6 @@ def bulk_delete_models(
     Returns a list of successfully deleted keys and failed deletions with error messages.
     """
     logger = ApiDependencies.invoker.services.logger
-    installer = ApiDependencies.invoker.services.model_manager.install
 
     deleted = []
     failed = []
@@ -817,7 +835,7 @@ def bulk_delete_models(
             # Per key, so one model busy elsewhere is reported as a failure for that key rather
             # than aborting the whole request or racing the operation that holds it.
             with _claim_model_key(key):
-                installer.delete(key)
+                _delete_model_record(key)
             deleted.append(key)
             logger.info(f"Deleted model: {key}")
         except HTTPException as e:
@@ -980,6 +998,9 @@ def install_model(
             access_token=source_access_token or access_token,
             inplace=bool(inplace),
         )
+        # Installing an external model on purpose takes it off the list of models deleted on purpose.
+        if source.strip('"').startswith("external://"):
+            ApiDependencies.invoker.services.external_generation.dismissals.remove({source.strip('"')})
         logger.info(f"Started installation of {source}")
     except UnknownModelException as e:
         logger.error(str(e))
@@ -1469,6 +1490,16 @@ def get_is_installed(
         # Check if source matches exactly
         if model.source == starter_model.source or model.source in starter_model.previous_sources:
             return True
+        # An external model is the catalog entry with its provider and model IDs, whatever its source says
+        if (
+            isinstance(model, ExternalApiModelConfig)
+            and starter_model.source == f"external://{model.provider_id}/{model.provider_model_id}"
+        ):
+            return True
+        # An external starter is installed by its source or IDs only: a name says nothing about which provider's
+        # model it is, and a name match would hide the starter that restores a deleted model.
+        if starter_model.base == BaseModelType.External:
+            continue
         # Check if name (or previous names), base and type match
         if (
             (model.name == starter_model.name or model.name in starter_model.previous_names)

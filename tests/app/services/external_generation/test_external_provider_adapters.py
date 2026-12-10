@@ -1,6 +1,7 @@
 import dataclasses
 import io
 import logging
+from typing import Any
 
 import pytest
 from PIL import Image
@@ -86,9 +87,9 @@ def test_gemini_generate_success(monkeypatch: pytest.MonkeyPatch) -> None:
     encoded = encode_image_base64(_make_image("green"))
     captured: dict[str, object] = {}
 
-    def fake_post(url: str, params: dict, json: dict, timeout: int) -> DummyResponse:
+    def fake_post(url: str, headers: dict, json: dict, timeout: int, **_: Any) -> DummyResponse:
         captured["url"] = url
-        captured["params"] = params
+        captured["headers"] = headers
         captured["json"] = json
         captured["timeout"] = timeout
         return DummyResponse(
@@ -108,7 +109,7 @@ def test_gemini_generate_success(monkeypatch: pytest.MonkeyPatch) -> None:
         captured["url"]
         == "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent"
     )
-    assert captured["params"] == {"key": api_key}
+    assert captured["headers"] == {"x-goog-api-key": api_key}
     payload = captured["json"]
     assert isinstance(payload, dict)
     system_instruction = payload.get("systemInstruction")
@@ -151,7 +152,7 @@ def test_gemini_generate_error_response(monkeypatch: pytest.MonkeyPatch) -> None
     model = _build_model("gemini", "gemini-2.5-flash-image")
     request = _build_request(model)
 
-    def fake_post(url: str, params: dict, json: dict, timeout: int) -> DummyResponse:
+    def fake_post(url: str, headers: dict, json: dict, timeout: int, **_: Any) -> DummyResponse:
         return DummyResponse(ok=False, status_code=400, text="bad request")
 
     monkeypatch.setattr("requests.post", fake_post)
@@ -169,7 +170,7 @@ def test_gemini_generate_sends_the_thinking_level_inside_the_generation_config(m
     encoded = encode_image_base64(_make_image("green"))
     captured: dict[str, dict] = {}
 
-    def fake_post(url: str, params: dict, json: dict, timeout: int) -> DummyResponse:
+    def fake_post(url: str, headers: dict, json: dict, timeout: int, **_: Any) -> DummyResponse:
         captured["json"] = json
         return DummyResponse(
             ok=True, json_data={"candidates": [{"content": {"parts": [{"inlineData": {"data": encoded}}]}}]}
@@ -194,7 +195,7 @@ def test_gemini_generate_uses_base_url(monkeypatch: pytest.MonkeyPatch) -> None:
     encoded = encode_image_base64(_make_image("green"))
     captured: dict[str, object] = {}
 
-    def fake_post(url: str, params: dict, json: dict, timeout: int) -> DummyResponse:
+    def fake_post(url: str, headers: dict, json: dict, timeout: int, **_: Any) -> DummyResponse:
         captured["url"] = url
         return DummyResponse(
             ok=True,
@@ -219,7 +220,7 @@ def test_gemini_generate_keeps_base_url_version(monkeypatch: pytest.MonkeyPatch)
     encoded = encode_image_base64(_make_image("green"))
     captured: dict[str, object] = {}
 
-    def fake_post(url: str, params: dict, json: dict, timeout: int) -> DummyResponse:
+    def fake_post(url: str, headers: dict, json: dict, timeout: int, **_: Any) -> DummyResponse:
         captured["url"] = url
         return DummyResponse(
             ok=True,
@@ -241,7 +242,7 @@ def test_gemini_generate_strips_models_prefix(monkeypatch: pytest.MonkeyPatch) -
     encoded = encode_image_base64(_make_image("green"))
     captured: dict[str, object] = {}
 
-    def fake_post(url: str, params: dict, json: dict, timeout: int) -> DummyResponse:
+    def fake_post(url: str, headers: dict, json: dict, timeout: int, **_: Any) -> DummyResponse:
         captured["url"] = url
         return DummyResponse(
             ok=True,
@@ -267,7 +268,7 @@ def test_openai_generate_txt2img_success(monkeypatch: pytest.MonkeyPatch) -> Non
     encoded = encode_image_base64(_make_image("purple"))
     captured: dict[str, object] = {}
 
-    def fake_post(url: str, headers: dict, json: dict, timeout: int) -> DummyResponse:
+    def fake_post(url: str, headers: dict, json: dict, timeout: int, **_: Any) -> DummyResponse:
         captured["url"] = url
         captured["headers"] = headers
         captured["json"] = json
@@ -302,7 +303,7 @@ def test_openai_generate_uses_base_url(monkeypatch: pytest.MonkeyPatch) -> None:
     encoded = encode_image_base64(_make_image("purple"))
     captured: dict[str, object] = {}
 
-    def fake_post(url: str, headers: dict, json: dict, timeout: int) -> DummyResponse:
+    def fake_post(url: str, headers: dict, json: dict, timeout: int, **_: Any) -> DummyResponse:
         captured["url"] = url
         return DummyResponse(ok=True, json_data={"data": [{"b64_json": encoded}]})
 
@@ -330,7 +331,7 @@ def test_openai_api_family_and_timeout_follow_the_model_profile(
     request = _build_request(_build_model("openai", model_id), mode="txt2img")
     captured: dict[str, object] = {}
 
-    def fake_post(url: str, headers: dict, json: dict, timeout: int) -> DummyResponse:
+    def fake_post(url: str, headers: dict, json: dict, timeout: int, **_: Any) -> DummyResponse:
         captured.update(json=json, timeout=timeout)
         return DummyResponse(ok=True, json_data={"data": [{"b64_json": encode_image_base64(_make_image())}]})
 
@@ -350,7 +351,7 @@ def test_openai_generate_txt2img_error_response(monkeypatch: pytest.MonkeyPatch)
     model = _build_model("openai", "gpt-image-1")
     request = _build_request(model)
 
-    def fake_post(url: str, headers: dict, json: dict, timeout: int) -> DummyResponse:
+    def fake_post(url: str, headers: dict, json: dict, timeout: int, **_: Any) -> DummyResponse:
         return DummyResponse(ok=False, status_code=500, text="server error")
 
     monkeypatch.setattr("requests.post", fake_post)
@@ -467,7 +468,7 @@ def test_openai_transparent_background_result_keeps_alpha(monkeypatch: pytest.Mo
     encoded = encode_image_base64(Image.new("RGBA", (32, 32), (0, 0, 0, 0)))
     captured: dict[str, object] = {}
 
-    def fake_post(url: str, headers: dict, json: dict, timeout: int) -> DummyResponse:
+    def fake_post(url: str, headers: dict, json: dict, timeout: int, **_: Any) -> DummyResponse:
         captured["json"] = json
         return DummyResponse(ok=True, json_data={"data": [{"b64_json": encoded}]})
 

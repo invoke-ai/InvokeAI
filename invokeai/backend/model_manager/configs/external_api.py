@@ -225,6 +225,26 @@ class ExternalApiModelConfig(Config_Base):
         default=None,
         description="Request options of the model. Filled from the catalog in API responses; never stored.",
     )
+    definition_missing: bool = Field(
+        default=False,
+        description="No catalog entry defines this model (its file is gone or failed to load). The model is locked: "
+        "it cannot generate. Filled from the catalog in API responses; never stored.",
+    )
+    definition_error: str | None = Field(
+        default=None,
+        description="Why the catalog entry of a model with a missing definition failed to load, when it did. "
+        "Filled from the catalog in API responses; never stored.",
+    )
+    overridden_by: str | None = Field(
+        default=None,
+        description="The catalog file whose definition of this model replaces the official one. "
+        "Filled from the catalog in API responses; never stored.",
+    )
+    locked_version: str | None = Field(
+        default=None,
+        description="The Invoke version this model's catalog entry needs, when this Invoke is older: the model "
+        "cannot generate. Filled from the catalog in API responses; never stored.",
+    )
     tags: list[str] | None = Field(default=None)
     is_default: bool = Field(default=False)
 

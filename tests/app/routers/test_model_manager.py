@@ -12,6 +12,7 @@ from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api_app import app
 from invokeai.app.services.external_generation.external_catalog import ExternalCatalog
 from invokeai.app.services.external_generation.external_generation_default import ExternalGenerationService
+from invokeai.app.services.model_install.model_install_common import ExternalModelSource, ModelInstallJob
 from invokeai.backend.model_manager.configs.external_api import (
     ExternalApiModelConfig,
     ExternalModelCapabilities,
@@ -1842,3 +1843,190 @@ def test_overlaid_external_fields_are_never_written_to_the_record_store(mm2_mode
     assert "max_total_images" not in document["capabilities"]
     assert stored.capabilities.max_total_images is None
     assert updated.capabilities.max_total_images is None
+
+
+def _external_services(mm2_model_manager: Any, mm2_app_config: Any) -> Any:
+    services = type("Services", (), {})()
+    services.model_manager = mm2_model_manager
+    services.model_images = DummyModelImages()
+    services.configuration = mm2_app_config
+    services.logger = logging.getLogger("test")
+    services.external_generation = ExternalGenerationService({}, logging.getLogger("test"), catalog=CATALOG)
+    return services
+
+
+def _patch_invoker(monkeypatch: Any, services: Any) -> None:
+    invoker = DummyInvoker(services)
+    monkeypatch.setattr("invokeai.app.api.routers.model_manager.ApiDependencies", MockApiDependencies(invoker))
+    monkeypatch.setattr("invokeai.app.api.auth_dependencies.ApiDependencies", MockApiDependencies(invoker))
+
+
+def _installed_external(key: str, provider_id: str, model_id: str, source: str = "") -> ExternalApiModelConfig:
+    return ExternalApiModelConfig(
+        key=key,
+        name=key,
+        provider_id=provider_id,
+        provider_model_id=model_id,
+        source=source,
+        capabilities=ExternalModelCapabilities(modes=["txt2img"]),
+    )
+
+
+def test_deleting_an_external_model_remembers_its_source(
+    monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any
+) -> None:
+    mm2_model_manager.store.add_model(_installed_external("ext_a", "openai", "gpt-image-1"))
+    services = _external_services(mm2_model_manager, mm2_app_config)
+    _patch_invoker(monkeypatch, services)
+
+    response = client.delete("/api/v2/models/i/ext_a")
+
+    assert response.status_code == 204
+    assert services.external_generation.dismissals.sources() == {"external://openai/gpt-image-1"}
+
+
+def test_deleting_an_external_model_with_another_source_remembers_both(
+    monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any
+) -> None:
+    mm2_model_manager.store.add_model(
+        _installed_external("ext_b", "openai", "gpt-image-1", source="external://openai/my-alias")
+    )
+    services = _external_services(mm2_model_manager, mm2_app_config)
+    _patch_invoker(monkeypatch, services)
+
+    response = client.post("/api/v2/models/i/bulk_delete", json={"keys": ["ext_b"]})
+
+    assert response.json() == {"deleted": ["ext_b"], "failed": []}
+    assert services.external_generation.dismissals.sources() == {
+        "external://openai/gpt-image-1",
+        "external://openai/my-alias",
+    }
+
+
+def test_deleting_another_kind_of_model_remembers_nothing(
+    monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any
+) -> None:
+    mm2_model_manager.store.add_model(
+        TI_File_SD1_Config(
+            key="ti_a",
+            path="ti.safetensors",
+            name="ti",
+            hash="abc",
+            file_size=1,
+            source="ti.safetensors",
+            source_type=ModelSourceType.Path,
+        )
+    )
+    services = _external_services(mm2_model_manager, mm2_app_config)
+    _patch_invoker(monkeypatch, services)
+
+    assert client.delete("/api/v2/models/i/ti_a").status_code == 204
+    assert services.external_generation.dismissals.sources() == frozenset()
+
+
+def test_installing_an_external_model_takes_it_off_the_deleted_list(
+    monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any
+) -> None:
+    services = _external_services(mm2_model_manager, mm2_app_config)
+    services.external_generation.dismissals.add({"external://openai/gpt-image-1", "external://openai/gpt-image-2"})
+    queued: list[str] = []
+
+    def heuristic_import(source: str, **_: Any) -> ModelInstallJob:
+        queued.append(source)
+        return ModelInstallJob(
+            id=1,
+            source=ExternalModelSource(provider_id="openai", provider_model_id="gpt-image-1"),
+            local_path=Path("."),
+        )
+
+    monkeypatch.setattr(mm2_model_manager.install, "heuristic_import", heuristic_import)
+    _patch_invoker(monkeypatch, services)
+
+    client.post("/api/v2/models/install", params={"source": "external://openai/gpt-image-1"}, json={})
+
+    assert queued == ["external://openai/gpt-image-1"]
+    assert services.external_generation.dismissals.sources() == {"external://openai/gpt-image-2"}
+
+
+def test_an_installed_external_model_counts_as_the_starter_with_its_ids_whatever_its_source(
+    monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any
+) -> None:
+    mm2_model_manager.store.add_model(
+        _installed_external("ext_c", "openai", "gpt-image-2", source="external://openai/my-alias")
+    )
+    services = _external_services(mm2_model_manager, mm2_app_config)
+    _patch_invoker(monkeypatch, services)
+
+    starters = client.get("/api/v2/models/starter_models").json()["starter_models"]
+
+    installed = {m["source"]: m["is_installed"] for m in starters if m["source"].startswith("external://openai/")}
+    assert installed["external://openai/gpt-image-2"] is True
+    assert installed["external://openai/gpt-image-1"] is False
+
+
+def test_an_installed_external_model_whose_definition_is_gone_is_returned_marked_and_locked(
+    monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any
+) -> None:
+    mm2_model_manager.store.add_model(_installed_external("ext_d", "openai", "retired-model"))
+    mm2_model_manager.store.add_model(_installed_external("ext_e", "openai", "gpt-image-1"))
+    _patch_invoker(monkeypatch, _external_services(mm2_model_manager, mm2_app_config))
+
+    gone = client.get("/api/v2/models/i/ext_d").json()
+    present = client.get("/api/v2/models/i/ext_e").json()
+
+    assert (gone["definition_missing"], gone["definition_error"]) == (True, None)
+    assert (present["definition_missing"], present["overridden_by"], present["locked_version"]) == (False, None, None)
+
+
+def test_the_status_of_a_definition_is_never_stored(mm2_model_manager: Any) -> None:
+    record = _installed_external("ext_f", "openai", "retired-model").model_copy(
+        update={"definition_missing": True, "definition_error": "x", "overridden_by": "y", "locked_version": "9.0.0"}
+    )
+    mm2_model_manager.store.add_model(record)
+
+    stored = mm2_model_manager.store.get_model("ext_f")
+
+    assert isinstance(stored, ExternalApiModelConfig)
+    assert (stored.definition_missing, stored.definition_error, stored.overridden_by, stored.locked_version) == (
+        False,
+        None,
+        None,
+        None,
+    )
+
+
+def test_a_failed_delete_does_not_leave_the_model_remembered_as_deleted(
+    monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any
+) -> None:
+    mm2_model_manager.store.add_model(_installed_external("ext_g", "openai", "gpt-image-1"))
+    services = _external_services(mm2_model_manager, mm2_app_config)
+    services.external_generation.dismissals.add({"external://openai/other"})
+    seen_during_delete: list[frozenset[str]] = []
+
+    def failing_delete(key: str) -> None:
+        seen_during_delete.append(services.external_generation.dismissals.sources())
+        raise OSError("disk gone")
+
+    monkeypatch.setattr(mm2_model_manager.install, "delete", failing_delete)
+    _patch_invoker(monkeypatch, services)
+
+    response = client.post("/api/v2/models/i/bulk_delete", json={"keys": ["ext_g"]})
+
+    assert response.json()["failed"][0]["key"] == "ext_g"
+    # The dismissal was recorded before the delete, and taken back when it failed; older entries stay.
+    assert seen_during_delete == [frozenset({"external://openai/other", "external://openai/gpt-image-1"})]
+    assert services.external_generation.dismissals.sources() == {"external://openai/other"}
+
+
+def test_an_external_starter_is_never_installed_by_its_name(
+    monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any
+) -> None:
+    other = _installed_external("ext_h", "gemini-vertex", "nano-banana")
+    other = other.model_copy(update={"name": "GPT Image 1"})
+    mm2_model_manager.store.add_model(other)
+    _patch_invoker(monkeypatch, _external_services(mm2_model_manager, mm2_app_config))
+
+    starters = client.get("/api/v2/models/starter_models").json()["starter_models"]
+
+    installed = {m["source"]: m["is_installed"] for m in starters if m["source"].startswith("external://openai/")}
+    assert installed["external://openai/gpt-image-1"] is False

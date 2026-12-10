@@ -3,7 +3,6 @@ from __future__ import annotations
 import io
 from typing import Literal
 
-import requests
 from PIL.Image import Image as PILImageType
 
 from invokeai.app.services.external_generation.errors import (
@@ -32,9 +31,7 @@ class OpenAIImagesProtocol(ExternalProtocol):
     Profile = OpenAIImagesProfile
 
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
-        api_key = self._api_key()
-        if not api_key:
-            raise ExternalProviderRequestError("OpenAI API key is not configured")
+        self._ensure_configured("OpenAI")
 
         profile = self._profile(request)
         model_id = request.model.provider_model_id
@@ -42,7 +39,6 @@ class OpenAIImagesProtocol(ExternalProtocol):
         timeout = profile.timeout_seconds
         size = f"{request.width}x{request.height}"
         base_url = self._base_url()
-        headers = {"Authorization": f"Bearer {api_key}"}
 
         use_edits_endpoint = request.mode != "txt2img" or bool(request.reference_images)
 
@@ -59,12 +55,8 @@ class OpenAIImagesProtocol(ExternalProtocol):
             else:
                 payload["response_format"] = "b64_json"
             write_request_options(payload, request.declared_options, request.provider_options)
-            response = requests.post(
-                f"{base_url}/v1/images/generations",
-                headers=headers,
-                json=payload,
-                timeout=timeout,
-            )
+            url = f"{base_url}/v1/images/generations"
+            response = self._post(url, json=payload, timeout=timeout)
         else:
             images: list[PILImageType] = []
             if request.init_image is not None:
@@ -100,13 +92,8 @@ class OpenAIImagesProtocol(ExternalProtocol):
             else:
                 data["response_format"] = "b64_json"
             write_request_options(data, request.declared_options, request.provider_options, form=True)
-            response = requests.post(
-                f"{base_url}/v1/images/edits",
-                headers=headers,
-                data=data,
-                files=files,
-                timeout=timeout,
-            )
+            url = f"{base_url}/v1/images/edits"
+            response = self._post(url, data=data, files=files, timeout=timeout)
 
         if not response.ok:
             if response.status_code == 429:

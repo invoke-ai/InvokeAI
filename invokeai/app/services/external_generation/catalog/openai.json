@@ -3,8 +3,10 @@
   "provider": {
     "id": "openai",
     "name": "OpenAI",
+    "description": "Image generation with OpenAI GPT Image.",
     "protocol": "openai_images",
     "base_url": "https://api.openai.com",
+    "auth": "bearer",
     "option_sets": {
       "gpt_image": [
         {

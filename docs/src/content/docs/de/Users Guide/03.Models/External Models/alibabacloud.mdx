@@ -16,20 +16,21 @@ Invoke unterstützt den Bildgenerierungsdienst **DashScope** von Alibaba Cloud u
 
 ## Konfiguration
 
-Fügen Sie Ihren Schlüssel zur Datei `api_keys.yaml` in Ihrem Invoke-Stammverzeichnis hinzu:
+Tragen Sie Ihren Schlüssel im Modell-Manager unter **API-Schlüssel** ein oder fügen Sie ihn in `api_keys.yaml` in Ihrem Invoke-Stammverzeichnis hinzu:
 
 ```yaml
-external_alibabacloud_api_key: "your-dashscope-api-key"
-
-# Optional — default is the international endpoint. Use the China endpoint if your account lives there:
-#   https://dashscope.aliyuncs.com
-external_alibabacloud_base_url: "https://dashscope-intl.aliyuncs.com"
+external_providers:
+  alibabacloud:
+    api_key: "your-dashscope-api-key"
+    # Optional — default is the international endpoint. Use the China endpoint if your account lives there:
+    #   https://dashscope.aliyuncs.com
+    base_url: "https://dashscope-intl.aliyuncs.com"
 ```
 
-Starten Sie Invoke neu, damit die Änderung wirksam wird.
+Starten Sie Invoke nach dem Bearbeiten der Datei von Hand neu. [Externe Modelle verwenden](/users-guide/models/external-models/introduction/) behandelt Umgebungsvariablen und die Reihenfolge, in der Einstellungen gelten.
 
 :::note[Internationale und chinesische Endpunkte]
-DashScope hat getrennte Bereitstellungen für international (`dashscope-intl.aliyuncs.com`) und China (`dashscope.aliyuncs.com`). Ihr API-Schlüssel funktioniert nur auf der Bereitstellung, für die er ausgestellt wurde. Wenn Sie Authentifizierungsfehler erhalten, prüfen Sie, ob `external_alibabacloud_base_url` dazu passt.
+DashScope hat getrennte Bereitstellungen für international (`dashscope-intl.aliyuncs.com`) und China (`dashscope.aliyuncs.com`). Ihr API-Schlüssel funktioniert nur auf der Bereitstellung, für die er ausgestellt wurde. Wenn Sie Authentifizierungsfehler erhalten, prüfen Sie, ob `base_url` dazu passt.
 :::
 
 ## Verfügbare Modelle

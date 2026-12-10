@@ -5,28 +5,46 @@ import { externalModelSchema } from './schemas';
 
 export type ExternalModelSettingsModel = Pick<
   ModelConfig,
-  'capabilities' | 'default_settings' | 'key' | 'name' | 'provider_id' | 'provider_model_id' | 'source' | 'type'
+  | 'capabilities'
+  | 'default_settings'
+  | 'definition_error'
+  | 'definition_missing'
+  | 'key'
+  | 'locked_version'
+  | 'name'
+  | 'overridden_by'
+  | 'provider_id'
+  | 'provider_model_id'
+  | 'source'
+  | 'type'
 >;
 
 export const supportsExternalModelSettings = (model: Pick<ModelConfig, 'type'>): boolean =>
   model.type === 'external_image_generator';
 
 /**
- * Whether the starter catalog manages the record's capabilities and defaults: the backend overlays the catalog's values
- * on every response for a record whose source names a starter, so editing them would not persist. Records without a
- * source are matched by the source an external install would record.
+ * Whether the starter catalog manages the record's capabilities and defaults: the backend overlays the catalog entry
+ * with the record's provider and model IDs on every response, whatever the record's `source`, so editing them would
+ * not persist.
  */
 export const isStarterManagedExternalModel = (
-  model: Pick<ExternalModelSettingsModel, 'provider_id' | 'provider_model_id'> & { source?: string | null },
+  model: Pick<ExternalModelSettingsModel, 'provider_id' | 'provider_model_id'>,
   starters: readonly Pick<StarterModel, 'source'>[]
 ): boolean => {
-  const source =
-    typeof model.source === 'string' && model.source !== ''
-      ? model.source
-      : `external://${model.provider_id ?? ''}/${model.provider_model_id ?? ''}`;
+  const source = `external://${model.provider_id ?? ''}/${model.provider_model_id ?? ''}`;
 
   return starters.some((starter) => starter.source === source);
 };
+
+/** Providers whose models can be used: a key is set, or the provider needs none. */
+export const getConfiguredExternalProviderIds = (
+  configs: readonly { api_key_configured: boolean; provider_id: string; requires_api_key: boolean }[] | null
+): ReadonlySet<string> =>
+  new Set(
+    (configs ?? [])
+      .filter((config) => config.api_key_configured || !config.requires_api_key)
+      .map((config) => config.provider_id)
+  );
 
 const toOptionalInteger = (value: number | null | undefined): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;

@@ -33,6 +33,7 @@ def test_sync_configured_external_starter_models_queues_missing_models_for_confi
         configured_provider_ids={"gemini", "openai"},
         model_manager=model_manager,
         logger=logger,
+        dismissed=set(),
     )
 
     assert "external://openai/gpt-image-1" not in queued_sources
@@ -56,6 +57,7 @@ def test_sync_configured_external_starter_models_skips_when_no_provider_is_confi
         configured_provider_ids=set(),
         model_manager=model_manager,
         logger=logger,
+        dismissed=set(),
     )
 
     assert queued_sources == []
@@ -87,6 +89,42 @@ def test_sync_queues_the_usable_models_of_the_catalog_it_is_given(tmp_path: Path
         configured_provider_ids={"openai", "gemini"},
         model_manager=model_manager,
         logger=MagicMock(),
+        dismissed=set(),
     )
 
     assert queued_sources == ["external://openai/usable"]
+
+
+def test_sync_skips_models_the_admin_deleted_on_purpose() -> None:
+    model_manager = MagicMock()
+    model_manager.store.search_by_attr.return_value = []
+
+    queued_sources = sync_configured_external_starter_models(
+        catalog=CATALOG,
+        configured_provider_ids={"gemini"},
+        model_manager=model_manager,
+        logger=MagicMock(),
+        dismissed={"external://gemini/gemini-2.5-flash-image"},
+    )
+
+    assert "external://gemini/gemini-2.5-flash-image" not in queued_sources
+    assert "external://gemini/gemini-3-pro-image-preview" in queued_sources
+
+
+def test_sync_treats_a_record_with_the_same_ids_as_installed_whatever_its_source() -> None:
+    aliased = _build_installed_model("external://openai/my-alias").model_copy(
+        update={"provider_id": "openai", "provider_model_id": "gpt-image-1"}
+    )
+    model_manager = MagicMock()
+    model_manager.store.search_by_attr.return_value = [aliased]
+
+    queued_sources = sync_configured_external_starter_models(
+        catalog=CATALOG,
+        configured_provider_ids={"openai"},
+        model_manager=model_manager,
+        logger=MagicMock(),
+        dismissed=set(),
+    )
+
+    assert "external://openai/gpt-image-1" not in queued_sources
+    assert "external://openai/gpt-image-2" in queued_sources

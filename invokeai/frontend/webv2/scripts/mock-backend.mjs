@@ -381,8 +381,60 @@ const getStarterModelsResponse = (state) => {
   };
 };
 
-/** The backend's `EXTERNAL_PROVIDER_FIELDS`, in its order: the config route lists each, configured or not. */
-const EXTERNAL_PROVIDER_IDS = ['alibabacloud', 'atlascloud', 'gemini', 'openai', 'seedream'];
+/** The catalog's providers, in its order: the config route lists each, configured or not. */
+const EXTERNAL_PROVIDERS = [
+  [
+    'alibabacloud',
+    'Alibaba Cloud',
+    'Image generation with Alibaba Cloud Model Studio (Qwen Image, Wan).',
+    'https://dashscope-intl.aliyuncs.com',
+  ],
+  [
+    'atlascloud',
+    'Atlas Cloud',
+    'Image generation with the many image models Atlas Cloud hosts.',
+    'https://api.atlascloud.ai',
+  ],
+  [
+    'gemini',
+    'Google Gemini',
+    'Image generation with Google Gemini (Nano Banana).',
+    'https://generativelanguage.googleapis.com',
+  ],
+  ['openai', 'OpenAI', 'Image generation with OpenAI GPT Image.', 'https://api.openai.com'],
+  [
+    'seedream',
+    'BytePlus Seedream',
+    'Image generation with ByteDance Seedream on BytePlus.',
+    'https://ark.ap-southeast.bytepluses.com',
+  ],
+  // An admin's own file: a local server that takes no key.
+  [
+    'localserver',
+    'Local server',
+    'An OpenAI-compatible server on this machine (own file).',
+    'http://localhost:8080',
+    false,
+  ],
+];
+
+/** The backend's base URL rule: https, or http for loopback hosts; no query, fragment or credentials. */
+const externalBaseUrlProblem = (value) => {
+  try {
+    const url = new URL(value);
+    const isLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLoopback)) {
+      return 'base_url must be an https:// URL (http:// only for localhost)';
+    }
+    if (url.search || url.hash || url.username || url.password) {
+      return 'base_url must not carry a query, fragment or credentials';
+    }
+    return null;
+  } catch {
+    return 'base_url must be an absolute URL';
+  }
+};
 
 /** The backend removes a provider's records with its key, so providers the hosted records route to have one. */
 const createExternalProviderConfigs = (models) => {
@@ -391,12 +443,42 @@ const createExternalProviderConfigs = (models) => {
   );
 
   return new Map(
-    EXTERNAL_PROVIDER_IDS.map((providerId) => [
+    EXTERNAL_PROVIDERS.map(([providerId, name, description, defaultBaseUrl, requiresApiKey = true]) => [
       providerId,
-      { api_key_configured: routed.has(providerId), base_url: null, provider_id: providerId },
+      {
+        api_key_configured: requiresApiKey && routed.has(providerId),
+        base_url: providerId === 'seedream' ? 'http://api.example.com' : null,
+        base_url_error:
+          providerId === 'seedream' ? 'base_url must be https:// (http:// only for localhost and private hosts)' : null,
+        default_base_url: defaultBaseUrl,
+        description,
+        name,
+        provider_id: providerId,
+        requires_api_key: requiresApiKey,
+      },
     ])
   );
 };
+
+const EXTERNAL_FOLDER_ERROR = 'Cannot write to the external models folder: permission denied';
+
+/** Files of the external models folder: one with a load error, an edited official one with an update, a deleted one. */
+const createExternalCatalogFiles = () => [
+  { errors: [], kind: 'official', name: 'openai.json', update_available: false },
+  {
+    errors: [],
+    kind: 'official_modified',
+    name: 'gemini.json',
+    update_available: true,
+  },
+  { errors: [], kind: 'official_removed', name: 'atlascloud.json', update_available: false },
+  {
+    errors: [{ location: 'models[0].options', message: "'values' must not be empty" }],
+    kind: 'user',
+    name: 'my-models.json',
+    update_available: false,
+  },
+];
 
 const removeExternalModelsForProvider = (state, providerId) => {
   for (const [key, model] of state.models) {
@@ -438,6 +520,7 @@ const createState = (profile, clock) => {
     boards: new Map(fixture.boards.map((board) => [board.board_id, clone(board)])),
     // Dismiss the What's New notes so journeys start on the requested page.
     clientState: new Map([['webv2:workbench-settings', JSON.stringify({ whatsNewSeenVersion: MOCK_APP_VERSION })]]),
+    externalCatalogFiles: createExternalCatalogFiles(),
     externalProviders: createExternalProviderConfigs(fixture.models),
     images: new Map(fixture.images.map((image) => [image.image_name, clone(image)])),
     /** The generation metadata `GET /images/i/{name}/metadata` serves per image name; only `POST /__image-metadata` seeds entries. */
@@ -1704,7 +1787,7 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
           return json(404, { detail: `Unknown external provider '${providerId}'` });
         }
         if (method === 'DELETE') {
-          Object.assign(config, { api_key_configured: false, base_url: null });
+          Object.assign(config, { api_key_configured: false, base_url: null, base_url_error: null });
           removeExternalModelsForProvider(state, providerId);
           return json(200, clone(config));
         }
@@ -1716,8 +1799,16 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         if (apiKey === null && baseUrl === null) {
           return json(400, { detail: 'No external provider config fields provided' });
         }
+        if (apiKey !== null && !config.requires_api_key) {
+          return json(400, { detail: `Provider '${providerId}' needs no API key` });
+        }
+        const baseUrlProblem = baseUrl ? externalBaseUrlProblem(baseUrl) : null;
+        if (baseUrlProblem) {
+          return json(400, { detail: baseUrlProblem });
+        }
         if (baseUrl !== null) {
           config.base_url = baseUrl || null;
+          config.base_url_error = null;
         }
         if (apiKey !== null) {
           config.api_key_configured = apiKey !== '';
@@ -1727,6 +1818,24 @@ export const startMockBackend = async (port, { clock = Date.now, profile = 'empt
         }
 
         return json(200, clone(config));
+      }
+
+      if (method === 'GET' && path === '/api/v1/app/external_models/catalog') {
+        return json(200, { files: clone(state.externalCatalogFiles), folder_error: EXTERNAL_FOLDER_ERROR, models: [] });
+      }
+
+      const externalCatalogRestoreMatch = /^\/api\/v1\/app\/external_models\/catalog\/files\/([^/]+)\/restore$/.exec(
+        path
+      );
+      if (method === 'POST' && externalCatalogRestoreMatch) {
+        const fileName = decodeURIComponent(externalCatalogRestoreMatch[1]);
+        const file = state.externalCatalogFiles.find((candidate) => candidate.name === fileName);
+
+        if (!file || file.kind === 'user') {
+          return json(404, { detail: `Invoke ships no external models file '${fileName}'` });
+        }
+        Object.assign(file, { kind: 'official', update_available: false });
+        return json(200, { files: clone(state.externalCatalogFiles), folder_error: EXTERNAL_FOLDER_ERROR, models: [] });
       }
 
       if (path === '/api/v1/projects/' || path === '/api/v1/projects') {

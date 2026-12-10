@@ -40,16 +40,11 @@ class DashScopeProtocol(ExternalProtocol):
     Profile = DashScopeProfile
 
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
-        api_key = self._api_key()
-        if not api_key:
-            raise ExternalProviderRequestError("Alibaba Cloud DashScope API key is not configured")
+        self._ensure_configured("Alibaba Cloud DashScope")
 
         base_url = self._base_url()
         model_id = request.model.provider_model_id
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key}",
-        }
+        headers = {"Content-Type": "application/json"}
         size = f"{request.width}*{request.height}"
 
         profile = self._profile(request)
@@ -159,12 +154,11 @@ class DashScopeProtocol(ExternalProtocol):
         if not task_id:
             raise ExternalProviderRequestError(f"DashScope async response missing task_id: {data}")
 
-        return self._poll_task(base_url, headers, task_id, request, request_id)
+        return self._poll_task(base_url, task_id, request, request_id)
 
     def _poll_task(
         self,
         base_url: str,
-        headers: dict[str, str],
         task_id: str,
         request: ExternalGenerationRequest,
         request_id: str | None,
@@ -172,7 +166,6 @@ class DashScopeProtocol(ExternalProtocol):
         """Poll an async task until completion."""
         task_url = f"{base_url}/api/v1/tasks/{task_id}"
         start_time = time.monotonic()
-        poll_headers = {"Authorization": headers["Authorization"]}
         first_poll = True
 
         while True:
@@ -180,7 +173,7 @@ class DashScopeProtocol(ExternalProtocol):
             if elapsed > _TASK_POLL_TIMEOUT:
                 raise ExternalProviderRequestError(f"DashScope task {task_id} timed out after {_TASK_POLL_TIMEOUT}s")
 
-            response = self._get_with_retry(task_url, headers=poll_headers, timeout=30, label="DashScope task poll")
+            response = self._get_with_retry(task_url, headers={}, timeout=30, label="DashScope task poll")
             if not response.ok:
                 raise ExternalProviderRequestError(
                     f"DashScope task poll failed with status {response.status_code}: {response.text}"
@@ -285,7 +278,7 @@ class DashScopeProtocol(ExternalProtocol):
         """Download an image from a URL and return it as a PIL Image, with a size cap."""
         try:
             with build_guarded_session() as session:
-                response = session.get(url, timeout=_DOWNLOAD_TIMEOUT, stream=True)
+                response = session.get(url, timeout=_DOWNLOAD_TIMEOUT, stream=True, **self._auth_for(url))
 
                 with response:
                     if not response.ok:
@@ -316,7 +309,7 @@ class DashScopeProtocol(ExternalProtocol):
         except UnsafeDownloadURLException as exc:
             raise ExternalProviderRequestError("DashScope returned an unsafe image URL") from exc
         except requests.RequestException as exc:
-            raise ExternalProviderRequestError(f"Failed to download image from DashScope: {exc}") from exc
+            raise ExternalProviderRequestError(f"Failed to download image from DashScope: {self._scrub(exc)}") from None
 
         return Image.open(io.BytesIO(bytes(buffer))).convert("RGB")
 
@@ -361,25 +354,26 @@ class DashScopeProtocol(ExternalProtocol):
         for attempt in range(_MAX_RETRIES + 1):
             try:
                 if method == "POST":
-                    response = requests.post(url, headers=headers, json=json, timeout=timeout)
+                    response = requests.post(url, json=json, timeout=timeout, **self._auth_for(url, headers))
                 else:
-                    response = requests.get(url, headers=headers, timeout=timeout)
+                    response = requests.get(url, timeout=timeout, **self._auth_for(url, headers))
             except requests.RequestException as exc:
                 last_exc = exc
                 if attempt >= _MAX_RETRIES:
-                    raise ExternalProviderRequestError(f"{label} network error: {exc}") from exc
+                    raise ExternalProviderRequestError(f"{label} network error: {self._scrub(exc)}") from None
                 delay = _RETRY_BACKOFF_BASE * (2**attempt)
                 self._logger.warning(
                     "%s network error on attempt %d/%d: %s — retrying in %.1fs",
                     label,
                     attempt + 1,
                     _MAX_RETRIES + 1,
-                    exc,
+                    self._scrub(exc),
                     delay,
                 )
                 time.sleep(delay)
                 continue
 
+            self._refuse_redirect(response)
             if response.status_code in _RETRY_STATUS_CODES and attempt < _MAX_RETRIES:
                 delay = self._retry_delay(response, attempt)
                 self._logger.warning(
@@ -397,7 +391,7 @@ class DashScopeProtocol(ExternalProtocol):
 
         # Unreachable: the loop either returns a response or raises.
         assert last_exc is not None
-        raise ExternalProviderRequestError(f"{label} failed after retries: {last_exc}") from last_exc
+        raise ExternalProviderRequestError(f"{label} failed after retries: {self._scrub(last_exc)}") from None
 
     @staticmethod
     def _retry_delay(response: requests.Response, attempt: int) -> float:

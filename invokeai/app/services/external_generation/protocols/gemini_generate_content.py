@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import requests
-
 from invokeai.app.services.external_generation.errors import (
     ExternalProviderRateLimitError,
     ExternalProviderRequestError,
@@ -18,6 +16,7 @@ from invokeai.app.services.external_generation.protocols.base import ExternalPro
 
 class GeminiGenerateContentProtocol(ExternalProtocol):
     protocol_id = "gemini_generate_content"
+    default_auth = "header:x-goog-api-key"
     _SYSTEM_INSTRUCTION = (
         "You are an image generation model. Always respond with an image based on the user's prompt. "
         "Do not return text-only responses. If the user input is not an edit instruction, "
@@ -25,9 +24,7 @@ class GeminiGenerateContentProtocol(ExternalProtocol):
     )
 
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
-        api_key = self._api_key()
-        if not api_key:
-            raise ExternalProviderRequestError("Gemini API key is not configured")
+        self._ensure_configured("Gemini")
 
         base_url = self._base_url()
         if not base_url.endswith("/v1") and not base_url.endswith("/v1beta"):
@@ -94,12 +91,7 @@ class GeminiGenerateContentProtocol(ExternalProtocol):
         }
         write_request_options(payload, request.declared_options, request.provider_options)
 
-        response = requests.post(
-            endpoint,
-            params={"key": api_key},
-            json=payload,
-            timeout=120,
-        )
+        response = self._post(endpoint, json=payload, timeout=120)
 
         if not response.ok:
             if response.status_code == 429:
@@ -150,7 +142,7 @@ class GeminiGenerateContentProtocol(ExternalProtocol):
                     text_parts.append(text)
 
         if not images:
-            self._logger.error("Gemini response contained no images: %s", data)
+            self._logger.error("Gemini response contained no images: %s", self._scrub(data))
             detail = ""
             if finish_messages:
                 combined = " ".join(message.strip() for message in finish_messages if message.strip())

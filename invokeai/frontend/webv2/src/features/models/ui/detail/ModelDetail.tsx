@@ -169,8 +169,12 @@ const selectExternalModel = (snapshot: ModelsSnapshot, modelKey: string): Extern
     ? {
         capabilities: model.capabilities,
         default_settings: model.default_settings,
+        definition_error: model.definition_error,
+        definition_missing: model.definition_missing,
         key: model.key,
+        locked_version: model.locked_version,
         name: model.name,
+        overridden_by: model.overridden_by,
         provider_id: model.provider_id,
         provider_model_id: model.provider_model_id,
         source: model.source,

@@ -1661,6 +1661,7 @@
     "keyStatus": {
       "configured": "Configured",
       "invalid": "Invalid",
+      "notNeeded": "No key needed",
       "saved": "Saved",
       "unknown": "Not set",
       "valid": "Valid"
@@ -1767,6 +1768,27 @@
     "providerIdHelp": "Every registered provider, configured or not, plus this record's saved provider. Configure the provider's API key before generating.",
     "providerModelId": "Provider Model ID",
     "providerModelIdHelp": "The model name the provider expects in requests.",
+    "externalCatalog": {
+      "title": "External models folder",
+      "folderUnusable": "The external models folder cannot be used. Invoke runs the shipped catalog read-only.",
+      "errorsIntro": "These files could not be loaded completely. The rest of the folder still works.",
+      "restore": "Restore",
+      "overwrite": "Overwrite with update",
+      "removedHint": "Deleted from the folder. Restore brings back the version shipped with Invoke.",
+      "updateHint": "Edited, and Invoke ships a newer version. Overwriting discards your edits.",
+      "actionFor": "{{action}} {{file}}",
+      "overwriteQuestion": "Overwrite {{file}}?",
+      "overwriteBody": "{{file}} is replaced with the version shipped with Invoke. Your edits to this file are lost.",
+      "restoreFailed": "Could not update {{file}}"
+    },
+    "externalLock": {
+      "definitionMissing": "Definition missing",
+      "definitionMissingDetail": "Definition missing: no loaded catalog file defines this model, so it cannot generate. Check the external models folder for errors.",
+      "definitionMissingWithError": "Definition missing: the file that defines this model failed to load. {{error}}",
+      "overriddenBy": "Overridden by {{file}}",
+      "requiresVersion": "Needs Invoke {{version}}",
+      "requiresVersionDetail": "Requires Invoke {{version}} or newer. It cannot generate until you update."
+    },
     "externalProvider": "External Provider",
     "externalProviderHelp": "Where requests for this model go, what the provider accepts, and the size and count it is asked for by default.",
     "saveExternalSettings": "Save Provider Settings",

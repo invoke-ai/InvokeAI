@@ -1,3 +1,4 @@
+from collections.abc import Set
 from logging import Logger
 from typing import TYPE_CHECKING
 
@@ -15,20 +16,27 @@ def sync_configured_external_starter_models(
     configured_provider_ids: set[str],
     model_manager: "ModelManagerServiceBase",
     logger: Logger,
+    dismissed: Set[str],
 ) -> list[str]:
-    """Queue the catalog's models that are not installed yet, for configured providers."""
+    """Queue the catalog's models that are not installed yet, for configured providers.
+
+    A model counts as installed when a record has its provider and model IDs, or its source: the same entry by either
+    reading. Sources in `dismissed` are models the admin deleted on purpose; they are not queued again.
+    """
 
     if not configured_provider_ids:
         return []
 
-    installed_sources = {
-        model.source
+    installed = [
+        model
         for model in model_manager.store.search_by_attr(
             base_model=BaseModelType.External,
             model_type=ModelType.ExternalImageGenerator,
         )
-        if isinstance(model, ExternalApiModelConfig) and model.source
-    }
+        if isinstance(model, ExternalApiModelConfig)
+    ]
+    installed_sources = {model.source for model in installed if model.source}
+    installed_ids = {(model.provider_id, model.provider_model_id) for model in installed}
 
     queued_sources: list[str] = []
     for model in catalog.models:
@@ -36,7 +44,9 @@ def sync_configured_external_starter_models(
             continue
         starter_model = model.to_starter_model()
 
-        if starter_model.source in installed_sources:
+        if starter_model.source in installed_sources or (model.provider_id, model.provider_model_id) in installed_ids:
+            continue
+        if starter_model.source in dismissed:
             continue
 
         model_manager.install.heuristic_import(

@@ -9,6 +9,7 @@ from PIL import Image
 
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
 from invokeai.app.services.external_generation.errors import (
+    ExternalModelDefinitionMissingError,
     ExternalProviderCapabilityError,
     ExternalProviderNotConfiguredError,
     ExternalProviderNotFoundError,
@@ -23,14 +24,19 @@ from invokeai.app.services.external_generation.external_generation_common import
 )
 from invokeai.app.services.external_generation.external_generation_default import ExternalGenerationService
 from invokeai.app.services.external_generation.protocols.openai_images import OpenAIImagesProfile
-from invokeai.app.services.model_records.model_records_sql import ModelRecordServiceSQL
-from invokeai.app.services.shared.database.database import Database
 from invokeai.backend.model_manager.configs.external_api import (
     ExternalApiModelConfig,
     ExternalImageSize,
     ExternalModelCapabilities,
 )
-from tests.fixtures.external_catalog import CATALOG, CATALOG_STARTERS, catalog_options, catalog_profile, catalog_starter
+from tests.fixtures.external_catalog import (
+    CATALOG,
+    CATALOG_STARTERS,
+    catalog_for,
+    catalog_options,
+    catalog_profile,
+    catalog_starter,
+)
 
 
 class DummyProvider(ExternalProvider):
@@ -115,7 +121,7 @@ def test_generate_validates_mode_support() -> None:
     model = _build_model(ExternalModelCapabilities(modes=["txt2img"]))
     request = _build_request(model=model, mode="img2img", init_image=_make_image())
     provider = DummyProvider("openai", configured=True, result=ExternalGenerationResult(images=[]))
-    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=CATALOG)
+    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=catalog_for(model))
 
     with pytest.raises(ExternalProviderCapabilityError, match="Mode 'img2img'"):
         service.generate(request)
@@ -125,7 +131,7 @@ def test_generate_requires_init_image_for_img2img() -> None:
     model = _build_model(ExternalModelCapabilities(modes=["img2img"]))
     request = _build_request(model=model, mode="img2img")
     provider = DummyProvider("openai", configured=True, result=ExternalGenerationResult(images=[]))
-    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=CATALOG)
+    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=catalog_for(model))
 
     with pytest.raises(ExternalProviderCapabilityError, match="requires an init image"):
         service.generate(request)
@@ -135,7 +141,7 @@ def test_generate_requires_mask_for_inpaint() -> None:
     model = _build_model(ExternalModelCapabilities(modes=["inpaint"]))
     request = _build_request(model=model, mode="inpaint", init_image=_make_image())
     provider = DummyProvider("openai", configured=True, result=ExternalGenerationResult(images=[]))
-    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=CATALOG)
+    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=catalog_for(model))
 
     with pytest.raises(ExternalProviderCapabilityError, match="requires a mask"):
         service.generate(request)
@@ -148,7 +154,7 @@ def test_generate_validates_reference_images() -> None:
         reference_images=[ExternalReferenceImage(image=_make_image())],
     )
     provider = DummyProvider("openai", configured=True, result=ExternalGenerationResult(images=[]))
-    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=CATALOG)
+    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=catalog_for(model))
 
     with pytest.raises(ExternalProviderCapabilityError, match="Reference images"):
         service.generate(request)
@@ -172,7 +178,7 @@ def test_generate_validates_limits() -> None:
         ],
     )
     provider = DummyProvider("openai", configured=True, result=ExternalGenerationResult(images=[]))
-    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=CATALOG)
+    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=catalog_for(model))
 
     with pytest.raises(ExternalProviderCapabilityError, match="supports at most"):
         service.generate(request)
@@ -191,7 +197,7 @@ def test_generate_validates_allowed_aspect_ratios() -> None:
     )
     request = _build_request(model=model)
     provider = DummyProvider("openai", configured=True, result=ExternalGenerationResult(images=[]))
-    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=CATALOG)
+    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=catalog_for(model))
 
     response = service.generate(request)
     assert response.images == []
@@ -213,7 +219,7 @@ def test_generate_validates_allowed_aspect_ratios_with_bucket_sizes() -> None:
     )
     request = _build_request(model=model, width=160, height=90)
     provider = DummyProvider("openai", configured=True, result=ExternalGenerationResult(images=[]))
-    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=CATALOG)
+    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=catalog_for(model))
 
     response = service.generate(request)
 
@@ -231,6 +237,7 @@ def _as_sent(request: ExternalGenerationRequest) -> ExternalGenerationRequest:
     options that need an image input left out when there is none."""
     return dataclasses.replace(
         request,
+        model=request.model.model_copy(update={"options": list(catalog_options("openai", "gpt-image-1"))}),
         protocol_profile=catalog_profile("openai", "gpt-image-1"),
         declared_options=catalog_options("openai", "gpt-image-1"),
         provider_options=GPT_IMAGE_DEFAULTS,
@@ -242,7 +249,7 @@ def test_generate_happy_path() -> None:
     request = _build_request(model=model, seed=42)
     result = ExternalGenerationResult(images=[ExternalGeneratedImage(image=_make_image(), seed=42)])
     provider = DummyProvider("openai", configured=True, result=result)
-    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=CATALOG)
+    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=catalog_for(model))
 
     response = service.generate(request)
 
@@ -263,7 +270,7 @@ def test_generate_resizes_inpaint_result_to_original_init_size() -> None:
     generated_large = Image.new("RGB", (128, 128), color="black")
     result = ExternalGenerationResult(images=[ExternalGeneratedImage(image=generated_large, seed=1)])
     provider = DummyProvider("openai", configured=True, result=result)
-    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=CATALOG)
+    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=catalog_for(model))
 
     response = service.generate(request)
 
@@ -278,7 +285,7 @@ def test_generate_snaps_unlisted_ratio_when_model_has_no_bucket_sizes() -> None:
     model = _build_model(ExternalModelCapabilities(modes=["txt2img"], allowed_aspect_ratios=["1:1", "16:9"]))
     request = _build_request(model=model, width=1368, height=768)
     provider = DummyProvider("openai", configured=True, result=ExternalGenerationResult(images=[]))
-    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=CATALOG)
+    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=catalog_for(model))
 
     service.generate(request)
 
@@ -344,7 +351,7 @@ def test_generate_matches_declared_ratio_not_in_lowest_terms() -> None:
     model = _build_model(ExternalModelCapabilities(modes=["txt2img"], allowed_aspect_ratios=["1:1", "21:9"]))
     request = _build_request(model=model, width=2100, height=900)
     provider = DummyProvider("openai", configured=True, result=ExternalGenerationResult(images=[]))
-    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=CATALOG)
+    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=catalog_for(model))
 
     service.generate(request)
 
@@ -361,7 +368,7 @@ def test_generate_snapped_size_stays_within_max_image_size() -> None:
     )
     request = _build_request(model=model, width=4096, height=2400)
     provider = DummyProvider("openai", configured=True, result=ExternalGenerationResult(images=[]))
-    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=CATALOG)
+    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=catalog_for(model))
 
     service.generate(request)
 
@@ -439,7 +446,7 @@ def test_generate_custom_ratio_declarations_keep_previous_sizes(
         )
     )
     provider = DummyProvider("openai", configured=True, result=ExternalGenerationResult(images=[]))
-    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=CATALOG)
+    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=catalog_for(model))
 
     service.generate(_build_request(model=model, width=width, height=height))
 
@@ -460,19 +467,39 @@ def test_the_catalog_profile_of_a_model_reaches_its_provider() -> None:
     assert provider.last_request.protocol_profile == catalog_profile("openai", "gpt-image-2")
 
 
-def test_a_model_without_a_catalog_entry_reaches_its_provider_without_a_profile() -> None:
+def test_a_model_without_a_catalog_entry_is_locked_and_never_reaches_its_provider() -> None:
     model = _build_model(ExternalModelCapabilities(modes=["txt2img"]))
     model = model.model_copy(update={"provider_model_id": "some-new-model"})
     provider = DummyProvider("openai", configured=True, result=ExternalGenerationResult(images=[]))
     service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=CATALOG)
 
-    service.generate(_build_request(model=model))
+    with pytest.raises(ExternalModelDefinitionMissingError, match="no definition in the external model catalog"):
+        service.generate(_build_request(model=model))
 
-    assert provider.last_request is not None
-    assert provider.last_request.protocol_profile is None
+    assert provider.last_request is None
 
 
-def test_catalog_capabilities_win_over_a_stale_stored_record(mock_sqlite_database: Database) -> None:
+def test_a_model_whose_catalog_entry_failed_to_load_names_the_error(tmp_path: Path) -> None:
+    (tmp_path / "openai.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "provider": {"id": "openai", "name": "OpenAI", "protocol": "openai_images", "base_url": "https://x"},
+                "models": [{"provider_model_id": "gpt-image-1", "name": "Broken", "capabilities": {}}],
+            }
+        )
+    )
+    catalog = ExternalCatalog.load(tmp_path, logging.getLogger("test"), "7.1.0")
+    provider = DummyProvider("openai", configured=True, result=ExternalGenerationResult(images=[]))
+    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=catalog)
+
+    with pytest.raises(ExternalModelDefinitionMissingError, match=r"openai\.json: models\[0\]\.description"):
+        service.generate(_build_request(model=_build_model(ExternalModelCapabilities(modes=["txt2img"]))))
+
+    assert provider.last_request is None
+
+
+def test_catalog_capabilities_win_over_a_stale_stored_record() -> None:
     """A record stored by an older Invoke allows one image; the catalog says 15, and the catalog decides."""
     stale = ExternalApiModelConfig(
         key="seedream_stale",
@@ -481,12 +508,8 @@ def test_catalog_capabilities_win_over_a_stale_stored_record(mock_sqlite_databas
         provider_model_id="seedream-5-0-260128",
         capabilities=ExternalModelCapabilities(modes=["txt2img"], max_images_per_request=1),
     )
-    store = ModelRecordServiceSQL(mock_sqlite_database, logging.getLogger("test"))
-    store.add_model(stale)
     provider = DummyProvider("seedream", configured=True, result=ExternalGenerationResult(images=[]))
-    service = ExternalGenerationService(
-        {"seedream": provider}, logging.getLogger("test"), record_store=store, catalog=CATALOG
-    )
+    service = ExternalGenerationService({"seedream": provider}, logging.getLogger("test"), catalog=CATALOG)
 
     service.generate(_build_request(model=stale, num_images=2))
 
@@ -494,6 +517,21 @@ def test_catalog_capabilities_win_over_a_stale_stored_record(mock_sqlite_databas
     shipped = catalog_starter("external://seedream/seedream-5-0-260128")
     assert provider.last_request.model.capabilities == shipped.capabilities
     assert provider.last_request.model.capabilities.max_images_per_request == 15
+
+
+def test_a_reloaded_catalog_replaces_providers_and_definitions_together() -> None:
+    model = _build_model(ExternalModelCapabilities(modes=["txt2img"]))
+    old = DummyProvider("openai", configured=True, result=ExternalGenerationResult(images=[]))
+    new = DummyProvider("openai", configured=True, result=ExternalGenerationResult(images=[]))
+    service = ExternalGenerationService({"openai": old}, logging.getLogger("test"), catalog=CATALOG)
+
+    replacement = catalog_for(model.model_copy(update={"provider_model_id": "gpt-image-1"}))
+    service.reload(replacement, {"openai": new})
+    service.generate(_build_request(model=model))
+
+    assert service.catalog is replacement
+    assert old.last_request is None
+    assert new.last_request is not None
 
 
 def test_a_model_that_needs_a_newer_invoke_fails_with_the_version_it_needs(tmp_path: Path) -> None:
@@ -519,10 +557,8 @@ def test_a_model_that_needs_a_newer_invoke_fails_with_the_version_it_needs(tmp_p
     assert provider.last_request is None
 
 
-def test_a_record_whose_source_names_no_catalog_model_keeps_its_own_capabilities_but_gets_its_profile(
-    mock_sqlite_database: Database,
-) -> None:
-    """The overlay follows the record's source, the protocol profile follows its provider model ID."""
+def test_a_record_is_matched_to_its_catalog_entry_by_ids_not_by_source() -> None:
+    """The record's source says only how it was installed; its provider and model IDs pick the definition."""
     own = ExternalModelCapabilities(modes=["txt2img"], max_images_per_request=1, supports_seed=True)
     aliased = ExternalApiModelConfig(
         key="openai_alias",
@@ -532,17 +568,13 @@ def test_a_record_whose_source_names_no_catalog_model_keeps_its_own_capabilities
         source="external://openai/my-alias",
         capabilities=own,
     )
-    store = ModelRecordServiceSQL(mock_sqlite_database, logging.getLogger("test"))
-    store.add_model(aliased)
     provider = DummyProvider("openai", configured=True, result=ExternalGenerationResult(images=[]))
-    service = ExternalGenerationService(
-        {"openai": provider}, logging.getLogger("test"), record_store=store, catalog=CATALOG
-    )
+    service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=CATALOG)
 
     service.generate(_build_request(model=aliased))
 
     assert provider.last_request is not None
-    assert provider.last_request.model.capabilities == own
+    assert provider.last_request.model.capabilities == catalog_starter("external://openai/gpt-image-2").capabilities
     assert provider.last_request.protocol_profile == catalog_profile("openai", "gpt-image-2")
 
 

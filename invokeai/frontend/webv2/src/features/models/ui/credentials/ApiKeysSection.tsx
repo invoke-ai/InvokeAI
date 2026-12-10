@@ -5,6 +5,7 @@ import type { ElementType } from 'react';
 import { Grid, HStack, Input, Stack, Text } from '@chakra-ui/react';
 import { getHFTokenStatus, resetHFToken, setHFToken } from '@features/models/data/api';
 import { clearCivitaiApiKey, getCivitaiApiKey, setCivitaiApiKey } from '@features/models/data/apiKeys';
+import { ExternalCatalogNotice } from '@features/models/ui/credentials/ExternalCatalogNotice';
 import { ExternalProviderKeyCards } from '@features/models/ui/credentials/ExternalProviderKeyCards';
 import { KeyCardShell, type KeyStatusBadge } from '@features/models/ui/credentials/KeyCardShell';
 import { useNotify } from '@features/models/ui/useModelsNotify';
@@ -36,6 +37,7 @@ export const ApiKeysSection = () => {
       <Text color="fg.subtle" fontSize="xs">
         {t('models.apiKeysDescription')}
       </Text>
+      <ExternalCatalogNotice />
       <Grid gap="2.5" templateColumns="repeat(auto-fill, minmax(19rem, 1fr))">
         <HuggingFaceKeyCard onError={notify.error} />
         <CivitaiKeyCard onError={(message) => notify.error(t('models.civitaiKey'), message)} />

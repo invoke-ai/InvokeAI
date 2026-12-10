@@ -26,8 +26,6 @@ from invokeai.app.services.external_generation.external_options import (
     write_request_options,
 )
 from invokeai.app.services.external_generation.image_utils import encode_image_base64
-from invokeai.app.services.model_records.model_records_sql import ModelRecordServiceSQL
-from invokeai.app.services.shared.database.database import Database
 from invokeai.backend.model_manager.configs.external_api import (
     ExternalApiModelConfig,
     ExternalModelCapabilities,
@@ -668,7 +666,7 @@ def test_max_total_images_counts_inputs_and_outputs_for_any_protocol(tmp_path: P
 
 
 def test_a_stored_record_without_options_still_gets_the_catalog_options_and_the_total_limit_and_keeps_the_flags(
-    mock_sqlite_database: Database, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A record stored by an older Invoke has neither `options` nor `max_total_images`, so the service replaces it
     with the catalog overlay; the request's other fields (here `ignore_unknown_options`) must survive that."""
@@ -679,12 +677,10 @@ def test_a_stored_record_without_options_still_gets_the_catalog_options_and_the_
         provider_model_id="seedream-5-0-260128",
         capabilities=ExternalModelCapabilities(modes=["txt2img", "img2img"], max_images_per_request=15),
     )
-    store = ModelRecordServiceSQL(mock_sqlite_database, LOGGER)
-    store.add_model(stored)
     calls = _post(monkeypatch, {"data": [{"b64_json": _png()}]})
     config = InvokeAIAppConfig(external_seedream_api_key="key")
     service = ExternalGenerationService(
-        {"seedream": build_provider("seedream", config, LOGGER)}, LOGGER, record_store=store, catalog=CATALOG
+        {"seedream": build_provider("seedream", config, LOGGER)}, LOGGER, catalog=CATALOG
     )
     request = _request(
         "seedream",

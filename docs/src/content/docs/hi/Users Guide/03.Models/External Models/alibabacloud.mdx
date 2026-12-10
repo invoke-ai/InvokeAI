@@ -16,20 +16,21 @@ Invoke, Alibaba Cloud की **DashScope** इमेज जनरेशन स�
 
 ## कॉन्फ़िगरेशन
 
-अपनी key को अपनी Invoke root डायरेक्टरी में `api_keys.yaml` में जोड़ें:
+अपनी कुंजी मॉडल मैनेजर में **API कुंजियाँ** के अंतर्गत दर्ज करें, या उसे अपनी Invoke रूट डायरेक्टरी की `api_keys.yaml` में जोड़ें:
 
 ```yaml
-external_alibabacloud_api_key: "your-dashscope-api-key"
-
-# Optional — default is the international endpoint. Use the China endpoint if your account lives there:
-#   https://dashscope.aliyuncs.com
-external_alibabacloud_base_url: "https://dashscope-intl.aliyuncs.com"
+external_providers:
+  alibabacloud:
+    api_key: "your-dashscope-api-key"
+    # Optional — default is the international endpoint. Use the China endpoint if your account lives there:
+    #   https://dashscope.aliyuncs.com
+    base_url: "https://dashscope-intl.aliyuncs.com"
 ```
 
-बदलाव लागू करने के लिए Invoke को रीस्टार्ट करें।
+फ़ाइल को हाथ से संपादित करने के बाद Invoke को रीस्टार्ट करें। [बाहरी मॉडल का उपयोग](/users-guide/models/external-models/introduction/) में एनवायरनमेंट वेरिएबल और सेटिंग्स लागू होने का क्रम बताया गया है।
 
 :::note[अंतरराष्ट्रीय बनाम चीन endpoints]
-DashScope के अंतरराष्ट्रीय (`dashscope-intl.aliyuncs.com`) और चीन (`dashscope.aliyuncs.com`) deployments अलग-अलग हैं। आपकी API key केवल उसी deployment पर काम करती है जिस पर वह जारी की गई थी — अगर आपको authentication errors मिलती हैं, तो जाँचें कि `external_alibabacloud_base_url` मेल खाता है।
+DashScope के अंतरराष्ट्रीय (`dashscope-intl.aliyuncs.com`) और चीन (`dashscope.aliyuncs.com`) deployments अलग-अलग हैं। आपकी API key केवल उसी deployment पर काम करती है जिस पर वह जारी की गई थी — अगर आपको authentication errors मिलती हैं, तो जाँचें कि `base_url` मेल खाता है।
 :::
 
 ## उपलब्ध models

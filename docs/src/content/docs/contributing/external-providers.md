@@ -5,7 +5,7 @@ title: External Provider Integration
 This guide covers:
 
 1. Adding a new **external model** (most common; existing provider).
-2. Adding a brand-new **external provider** (catalog file, config and UI wiring).
+2. Adding a brand-new **external provider** (a provider file, and a protocol only if none speaks its wire format).
 
 ## How external models are defined
 
@@ -14,9 +14,10 @@ External generation splits into two parts:
 - **Protocols** (code) speak one wire format each: `invokeai/app/services/external_generation/protocols/`
   (`openai_images`, `gemini_generate_content`, `atlas_predictions`, `dashscope`, `seedream`). A protocol builds the
   request, polls, downloads and maps errors. It declares a `Profile`, the per-model settings it understands.
-- **Catalog files** (data) describe provider instances and their models, one file per provider:
-  `invokeai/app/services/external_generation/catalog/<provider_id>.json`. They ship in the wheel and are read once at
-  startup.
+- **Catalog files** (data) describe provider instances and their models, one file per provider. The official files
+  live in `invokeai/app/services/external_generation/catalog/<provider_id>.json` and ship in the wheel. At startup
+  Invoke copies them into `<INVOKEAI_ROOT>/external_models/` (see "The external models folder" below) and reads the
+  catalog from that folder, which can hold the admin's own files too.
 
 A model for an existing provider needs a catalog entry, as long as the provider's protocol already speaks the model's
 wire format.
@@ -136,8 +137,12 @@ batch models declare 15.
 
 Every catalog file is `{"schema_version": 1, "provider": {...}, "models": [...]}`:
 
-- `provider`: `id`, `name`, `protocol`, `base_url`, and optionally `option_sets` and `min_invoke_version`. A base URL set in the app
-  config (`external_<provider_id>_base_url`) overrides `base_url`.
+- `provider`: `id`, `name`, `protocol`, `base_url`, and optionally `description`, `auth`, `extra_headers`,
+  `extra_query`, `path_prefix`, `option_sets` and `min_invoke_version`. A base URL the admin configured overrides
+  `base_url`. See "Authentication and base URLs" below.
+- A file with no `provider` block carries only `models`, for a provider that another file defines. It names the
+  provider once in a file-level `provider_id`, or in a `provider_id` on each model. A model of a file that has a
+  `provider` block belongs to that provider.
 - `models[]`: `provider_model_id`, `name`, `description`, `capabilities`, and optionally `default_settings`,
   `panel_schema`, `options`, `protocol_profile` and `min_invoke_version`.
 - A `min_invoke_version` makes the provider or model usable only on that Invoke release or newer. A model that needs a newer Invoke is not
@@ -147,9 +152,81 @@ Every catalog file is `{"schema_version": 1, "provider": {...}, "models": [...]}
 - A file with a `schema_version` newer than this Invoke reads is skipped as a whole.
 
 Loading never stops startup. A file, provider or model that does not validate is skipped and logged with the file name
-and the JSON location, and the other models stay usable. A duplicate provider `id` or `provider_model_id` is such an
-error, and so are an unknown `protocol` and a provider `id` without the config fields `external_<id>_api_key` and
-`external_<id>_base_url`.
+and the JSON location, and the other models stay usable. The admin sees the same errors in the Model Manager. A provider
+`id` is lower case letters and digits, separated by single `-` or `_`, so it can be part of an environment variable name.
+An unknown `protocol` is an error, too.
+
+### The external models folder
+
+The catalog is read from `<INVOKEAI_ROOT>/external_models/`, never from the wheel directly. At startup Invoke syncs the
+official files into it. `.invoke-manifest.json` records the SHA-256 of each official file as Invoke last wrote it, and
+that tells an untouched file from one the admin edited or deleted: untouched files follow the shipped version, edited
+files stay and report an available update, deleted files stay deleted until the admin restores them, and files Invoke no
+longer ships are removed when untouched and kept as the admin's own when edited. The admin restores or overwrites an
+official file through `POST /api/v1/app/external_models/catalog/files/{name}/restore`; the catalog and its providers
+reload in place at once. `GET /api/v1/app/external_models/catalog` lists every file with its kind, whether an update is
+available and its load errors, and every model with the file that defines it (`overridden_by` on a replaced official
+definition, `required_version` on a model that needs a newer Invoke). `folder_error` is set when the folder cannot be
+used; the shipped catalog is then loaded read-only. Hand edits in the folder take effect at the next start; restore and
+overwrite reload at once. A file that cannot be read is a load error of that file, never an exception, and a file whose
+bytes equal the shipped one is the official, unchanged file whatever the manifest says (this heals an interrupted sync).
+A lost manifest brings back official files the admin had deleted.
+
+Rules for the files in the folder:
+
+- Official files, edited or not, load first. Every other file is the admin's own, loaded after them; that includes an
+  edited file a newer Invoke no longer ships. Dotfiles are ignored.
+- A model of an admin file with the same `(provider_id, provider_model_id)` as an official model replaces it; the model
+  shows as overridden by that file. Two admin files defining the same model make it an error for both, and the
+  official definition stays (nothing is overridden). Two files defining the same provider: the first loaded keeps it
+  (official files, then by file name), and the other fails with an error naming both files. Provider IDs are compared
+  the way credentials are, case-folded with `-` and `_` alike, because one key serves them: `my-llm` and `my_llm` are
+  one provider.
+- The IDs of the providers Invoke ships are reserved for the official files, whatever state those files are in
+  (deleted, broken or edited). A file of the admin's that defines one fails with an error. Otherwise a key stored for
+  the shipped provider would be sent to whatever base URL such a file names.
+- A model for a provider no file defines fails; the rest of its file loads.
+
+A package change to a shipped file therefore reaches users who never edited it, and only them. To see what an admin
+changed, compare the folder file with the shipped one.
+
+### Authentication and base URLs
+
+How a provider's API key is sent is part of its file:
+
+| `auth` | The key is sent as |
+| --- | --- |
+| `bearer` | `Authorization: Bearer <key>` |
+| `header:<Name>` | the header `<Name>` |
+| `query:<Name>` | the query parameter `<Name>` |
+| `none` | not at all: the provider needs no key and counts as configured |
+
+Without `auth`, the protocol's default applies (`ExternalProtocol.default_auth`: `bearer`, and
+`header:x-goog-api-key` for `gemini_generate_content`). The official files state it explicitly anyway.
+`extra_headers` and `extra_query` are fixed values sent with every request (never a secret), and `path_prefix` is joined
+after the base URL before every endpoint (`/v1`, `/openai`).
+
+**The key goes only to the base URL's origin.** `ExternalProtocol._auth_for(url)` is the one place that adds the key,
+the fixed headers and the fixed query: only when the scheme, host and port of `url` equal those of the effective base
+URL (the admin's override, or the file's `base_url`). Every protocol request goes through it, and so do polls and
+downloads. A result or poll URL on another host, such as an absolute URL in a provider's response, is fetched without
+the key (`_get` sends it through the guarded session that refuses private addresses). A new protocol must build every
+request to the provider with `_auth_for`, `_post` or `_get`, never by hand with `Authorization`. A transport error can carry
+the URL, and so the key of a `query:` provider: put exception text into a message through `_scrub`.
+
+A `base_url` (the file's or the admin's) is an absolute `https://` URL without query, fragment or credentials. `http://`
+is accepted for hosts on the machine or a private network, for local OpenAI-compatible servers: loopback
+(`localhost`, `127.0.0.0/8`, `::1`), private ranges (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), link-local
+(`169.254/16`, `fe80::/10`), names without a dot, and names ending in `.lan`, `.local`, `.internal` or `.home.arpa`.
+Public hosts need `https`. The admin's override is validated by the settings route and again when a request is built,
+because it can also come from the environment or a file. A stored override that breaks the rule is logged at startup,
+returned as `base_url_error` on `GET /external_providers/config` (the reason never repeats the URL), and refused in
+generation.
+
+Error messages from a provider (response bodies included) are scrubbed of the key for you: `ExternalProtocol` wraps
+every `generate()` of its subclasses. A key whose provider file is gone has no key card; it can only be cleared in
+`api_keys.yaml`. Keys saved by this version are written in the new format only, so a downgrade to 7.0 needs them
+entered again.
 
 ### Required description text
 
@@ -172,16 +249,16 @@ These flags directly control UI visibility and request payload fields:
 
 ### Source string stability
 
-An installed model is tied to the catalog in two ways. Keep both stable:
+An installed model is matched to its catalog entry by the record's `provider_id` and `provider_model_id`, everywhere:
+the capabilities, default settings, panel schema and options overlay, the protocol profile, generation, and the check
+that a starter model is installed. The record's `source` (`external://<provider_id>/<provider_model_id>`) only marks how
+it was installed; auto-install also skips a catalog model whose source or IDs an installed record has.
 
-- The capabilities, default settings, panel schema and options overlay is matched by the record's `source`, parsed as
-  `external://<provider_id>/<provider_model_id>` (derived from the IDs when the source is empty). A record whose source
-  names no catalog model keeps its own data.
-- The protocol profile is matched by the record's `provider_id` and `provider_model_id`, whatever its source says.
-
-Starter-model installation detection and the model manager's External Provider section use the source as well: a
-record whose `source` matches a catalog model is catalog-managed there and shows its routing, capabilities and
-defaults read-only, because a changed route would keep the matched entry's capabilities.
+A record without an entry has no definition. The API returns it with `definition_missing: true` (and `definition_error`
+when its entry failed to load), the web UI locks it and does not offer it in the model picker, and generation refuses it
+before any provider call. Its stored capabilities are never a fallback. A record whose entry needs a newer Invoke carries
+`locked_version` instead. A record whose definition comes from an admin file that replaced an official one carries
+`overridden_by`. None of these four fields is stored.
 
 The catalog loader rejects a duplicate `provider_model_id` within a provider.
 
@@ -189,41 +266,45 @@ The catalog loader rejects a duplicate `provider_model_id` within a provider.
 
 - Catalog models are listed as starter models and managed in **External Providers** setup (not the regular Starter Models tab).
 - Canvas compiles `txt2img` and `img2img` for external models; `inpaint` is refused on Canvas because its keep-mask does not match any provider's edit-mask contract (the workflow editor nodes still accept `mask_image`). For a model with `resolution_presets`, `aspect_ratio_sizes` or `allowed_aspect_ratios`, the Canvas requests one of the model's own sizes (the closest aspect ratio, then the smallest size covering the bounding box). `_bucket_request` passes a fixed size or an exact multiple of an allowed ratio through unchanged; a resolution preset whose rounded size is off its exact ratio may be nudged by a pixel, which is harmless because the provider sizes its output from the ratio and the preset's name. A `txt2img` result is scaled to cover the bounding box and center-cropped; an `img2img` init image is resized to the request size and the result resized back. Keep these capabilities accurate: the crop is planned from them.
-- Catalog models auto-install when a provider is configured.
-- Removing a provider API key removes installed external models for that provider.
+- Catalog models auto-install when a provider is configured (a provider with `auth: none` always is), except models the
+  admin deleted: deleting an external model remembers its source (`external_models.dismissed` in the app settings)
+  and auto-install skips it. Installing the model again through `POST /api/v2/models/install` takes it off that list.
+- Removing a provider API key removes installed external models for that provider. This is not remembered as a
+  deletion, so the models return when the key is set again.
 
 ## 2) Credentials and Config
 
-External provider API keys are stored separately from `invokeai.yaml`:
+External provider keys are stored separately from `invokeai.yaml`, in `<INVOKEAI_ROOT>/api_keys.yaml`:
 
-- default file: `~/invokeai/api_keys.yaml`
-- resolved path: `<INVOKEAI_ROOT>/api_keys.yaml`
+```yaml
+external_providers:
+  gemini: { api_key: "...", base_url: null }
+```
 
-Non-secret provider settings (for example base URL overrides) stay in `invokeai.yaml`.
+The earlier top-level fields `external_<id>_api_key` and `external_<id>_base_url` (of `api_keys.yaml` and of
+`invokeai.yaml`) are still read, and environment variables work as `INVOKEAI_EXTERNAL_PROVIDERS__<ID>__API_KEY` and
+`__BASE_URL` (the ID in any case; `-` and `_` count the same). Precedence, highest first: that environment pattern, the
+earlier `INVOKEAI_EXTERNAL_<ID>_API_KEY`, `api_keys.yaml` new format, `api_keys.yaml` earlier fields, `invokeai.yaml`.
+The first save from the app rewrites the whole file in the new format and moves the earlier fields into it.
 
-Environment variables are still supported, e.g.:
-
-- `INVOKEAI_EXTERNAL_GEMINI_API_KEY`
-- `INVOKEAI_EXTERNAL_OPENAI_API_KEY`
+`invokeai/app/services/external_generation/credentials.py` owns resolving (`get_credentials`) and writing
+(`save_credentials`); protocols, routes and startup ask it by provider ID. The routes accept any provider ID of the
+catalog and return 404 for others. A provider needs no config field and no list entry in code.
 
 ## 3) Add a New Provider (Only If Needed)
 
-A provider needs all of the following, even when an existing protocol speaks its wire format:
+A new provider is a provider file in the external models folder; for an official provider, a catalog file in
+`invokeai/app/services/external_generation/catalog/<provider>.json` with the `provider` block (`id`, `name`,
+`description`, `protocol`, the default `base_url`, and `auth`) and the models. Providers appear in the install dialog and
+as key cards: official files first, then the admin's own, each by file name.
 
-1. Config fields in `invokeai/app/services/config/config_default.py`: `external_<provider>_api_key` and
-   `external_<provider>_base_url` (the loader skips a provider without them).
-2. The provider's entry in `EXTERNAL_PROVIDER_FIELDS` in `invokeai/app/api/routers/app_info.py`.
-3. A catalog file `invokeai/app/services/external_generation/catalog/<provider>.json` with the `provider` block (its
-   `protocol` and default `base_url`) and the models. Providers appear in the install dialog in file-name order.
-4. A protocol, only if no existing one speaks the wire format: subclass `ExternalProtocol` in
-   `invokeai/app/services/external_generation/protocols/`, set `protocol_id`, a `Profile` for the per-model settings
-   and `generate()`, and register it in `PROTOCOLS` (`protocols/__init__.py`).
-5. The web UI: the provider's key card in
-   `invokeai/frontend/webv2/src/features/models/ui/credentials/ExternalProviderKeyCards.tsx`.
-6. Regenerated API types, since the provider list is part of the generated API contract
-   (see `invokeai/frontend/api/AGENTS.md`).
+A protocol is needed only if no existing one speaks the wire format: subclass `ExternalProtocol` in
+`invokeai/app/services/external_generation/protocols/`, set `protocol_id` (and `default_auth` if it is not `bearer`), a
+`Profile` for the per-model settings and `generate()`, and register it in `PROTOCOLS` (`protocols/__init__.py`). Build
+every request with `_auth_for`, `_post` or `_get`, and check `_ensure_configured` first.
 
-No invocation node is needed: every external model runs through `external_image_generation`.
+The web UI builds its key cards from the catalog; a provider ID with no icon of its own gets a generic one. No
+invocation node is needed: every external model runs through `external_image_generation`.
 
 ## 4) Optional Manual Installation
 

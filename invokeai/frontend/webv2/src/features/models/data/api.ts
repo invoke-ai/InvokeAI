@@ -230,8 +230,17 @@ const EXTERNAL_PROVIDERS_BASE = '/api/v1/app/external_providers';
 
 export interface ExternalProviderConfig {
   provider_id: string;
+  name: string;
+  /** Null when a provider file gives none. */
+  description: string | null;
+  /** False for a provider that authenticates with nothing (a local server): the card has no key field. */
+  requires_api_key: boolean;
   api_key_configured: boolean;
+  /** The admin's override; null when the provider's own URL is used. */
   base_url: string | null;
+  default_base_url: string;
+  /** Why the stored override is not used (it breaks the base-URL rule); null when it is fine or unset. */
+  base_url_error: string | null;
 }
 
 export const getExternalProviderConfigs = (signal?: AbortSignal): Promise<ExternalProviderConfig[]> =>
@@ -254,5 +263,35 @@ export const resetExternalProviderConfig = (
 ): Promise<ExternalProviderConfig> =>
   requestJson<ExternalProviderConfig>(`${EXTERNAL_PROVIDERS_BASE}/config/${encodeURIComponent(providerId)}`, {
     method: 'DELETE',
+    signal,
+  });
+
+/** The external models folder: its files, and the models they define. */
+
+export type ExternalCatalogFileKind = 'official' | 'official_modified' | 'official_removed' | 'user';
+
+export interface ExternalCatalogFile {
+  name: string;
+  kind: ExternalCatalogFileKind;
+  /** An `official_modified` file whose shipped version has changed since the admin started from it. */
+  update_available: boolean;
+  errors: { location: string; message: string }[];
+}
+
+export interface ExternalCatalogStatus {
+  /** Why the folder is unusable (the shipped catalog runs read-only instead); null when it works. */
+  folder_error: string | null;
+  files: ExternalCatalogFile[];
+}
+
+const EXTERNAL_CATALOG_BASE = '/api/v1/app/external_models/catalog';
+
+export const getExternalCatalogStatus = (signal?: AbortSignal): Promise<ExternalCatalogStatus> =>
+  requestJson<ExternalCatalogStatus>(EXTERNAL_CATALOG_BASE, { signal });
+
+/** Writes the shipped version of an official file over the folder's copy; the backend reloads the catalog. */
+export const restoreExternalCatalogFile = (fileName: string, signal?: AbortSignal): Promise<ExternalCatalogStatus> =>
+  requestJson<ExternalCatalogStatus>(`${EXTERNAL_CATALOG_BASE}/files/${encodeURIComponent(fileName)}/restore`, {
+    method: 'POST',
     signal,
   });

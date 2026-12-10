@@ -10,6 +10,10 @@ class ExternalProviderNotConfiguredError(ExternalGenerationError):
     """Raised when a provider is missing required credentials."""
 
 
+class ExternalModelDefinitionMissingError(ExternalGenerationError):
+    """Raised when no catalog entry defines a model, so there is nothing to build a request from."""
+
+
 class ExternalProviderCapabilityError(ExternalGenerationError):
     """Raised when a request is not supported by provider capabilities."""
 

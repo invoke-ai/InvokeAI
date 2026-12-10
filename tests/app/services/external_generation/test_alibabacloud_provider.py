@@ -511,6 +511,7 @@ def test_poll_task_first_call_no_initial_sleep(monkeypatch: pytest.MonkeyPatch) 
         sleeps.append(seconds)
 
     def fake_get(url: str, headers: dict, timeout: int) -> DummyResponse:
+        assert headers == {"Authorization": "Bearer test-key"}
         return DummyResponse(
             ok=True,
             json_data={
@@ -529,8 +530,7 @@ def test_poll_task_first_call_no_initial_sleep(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr("time.sleep", fake_sleep)
 
     result = provider._poll_task(
-        base_url="https://dashscope.invalid",
-        headers={"Authorization": "Bearer test", "Content-Type": "application/json"},
+        base_url="https://dashscope-intl.aliyuncs.com",
         task_id="task-xyz",
         request=request,
         request_id="rid",

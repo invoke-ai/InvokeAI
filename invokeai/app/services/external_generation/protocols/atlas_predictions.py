@@ -67,22 +67,20 @@ class AtlasPredictionsProtocol(ExternalProtocol):
     Profile = AtlasPredictionsProfile
 
     def generate(self, request: ExternalGenerationRequest) -> ExternalGenerationResult:
-        api_key = self._api_key()
-        if not api_key:
-            raise ExternalProviderRequestError("Atlas Cloud API key is not configured")
+        self._ensure_configured("Atlas Cloud")
 
         base_url = self._base_url()
-        headers = {
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        }
+        headers = {"Content-Type": "application/json"}
         payload = self._build_payload(request)
 
         submit_url = f"{base_url}/api/v1/model/generateImage"
         try:
-            response = requests.post(submit_url, headers=headers, json=payload, timeout=_REQUEST_TIMEOUT)
+            response = requests.post(
+                submit_url, json=payload, timeout=_REQUEST_TIMEOUT, **self._auth_for(submit_url, headers)
+            )
         except requests.RequestException as exc:
-            raise ExternalProviderRequestError(f"Atlas Cloud image submission failed: {exc}") from exc
+            raise ExternalProviderRequestError(f"Atlas Cloud image submission failed: {self._scrub(exc)}") from None
+        self._refuse_redirect(response)
 
         self._raise_for_error(response, "image submission")
         prediction = self._response_data(response, "image submission")
@@ -160,9 +158,13 @@ class AtlasPredictionsProtocol(ExternalProtocol):
                 )
 
             try:
-                response = requests.get(poll_url, headers=headers, timeout=_REQUEST_TIMEOUT)
+                response = self._get(poll_url, headers=headers, timeout=_REQUEST_TIMEOUT)
+            except UnsafeDownloadURLException as exc:
+                raise ExternalProviderRequestError("Atlas Cloud returned an unsafe prediction URL") from exc
             except requests.RequestException as exc:
-                raise ExternalProviderRequestError(f"Atlas Cloud prediction polling failed: {exc}") from exc
+                raise ExternalProviderRequestError(
+                    f"Atlas Cloud prediction polling failed: {self._scrub(exc)}"
+                ) from None
 
             self._raise_for_error(response, "prediction polling")
             prediction = self._response_data(response, "prediction polling")
@@ -225,7 +227,7 @@ class AtlasPredictionsProtocol(ExternalProtocol):
     def _download_image(self, url: str) -> PILImageType:
         try:
             with build_guarded_session() as session:
-                response = session.get(url, timeout=_DOWNLOAD_TIMEOUT, stream=True)
+                response = session.get(url, timeout=_DOWNLOAD_TIMEOUT, stream=True, **self._auth_for(url))
 
                 with response:
                     if not response.ok:
@@ -255,7 +257,9 @@ class AtlasPredictionsProtocol(ExternalProtocol):
         except UnsafeDownloadURLException as exc:
             raise ExternalProviderRequestError("Atlas Cloud returned an unsafe image URL") from exc
         except requests.RequestException as exc:
-            raise ExternalProviderRequestError(f"Failed to download image from Atlas Cloud: {exc}") from exc
+            raise ExternalProviderRequestError(
+                f"Failed to download image from Atlas Cloud: {self._scrub(exc)}"
+            ) from None
 
         try:
             return Image.open(io.BytesIO(bytes(buffer))).convert("RGB")

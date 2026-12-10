@@ -3,8 +3,10 @@
   "provider": {
     "id": "alibabacloud",
     "name": "Alibaba Cloud",
+    "description": "Image generation with Alibaba Cloud Model Studio (Qwen Image, Wan).",
     "protocol": "dashscope",
-    "base_url": "https://dashscope-intl.aliyuncs.com"
+    "base_url": "https://dashscope-intl.aliyuncs.com",
+    "auth": "bearer"
   },
   "models": [
     {

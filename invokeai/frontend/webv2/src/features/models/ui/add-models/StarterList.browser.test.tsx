@@ -99,4 +99,40 @@ describe('starter row source context menus', () => {
     expect(document.querySelector('[role="menuitem"][data-value="install"]')).toBeNull();
     expect(host.querySelector('[data-list-row]')?.hasAttribute('data-menu-open')).toBe(false);
   });
+
+  it('offers a deleted starter of a configured provider for install instead of Configure', async () => {
+    const onInstall = vi.fn();
+    const model: StarterModel = {
+      base: 'external',
+      description: 'Hosted',
+      is_installed: false,
+      name: 'Hosted',
+      source: 'external://localserver/model',
+      type: 'external_image_generator',
+    };
+    await act(() =>
+      root.render(
+        <ChakraProvider value={system}>
+          <StarterList
+            configuredExternalProviders={new Set(['localserver'])}
+            isInstallable
+            loadError={null}
+            models={[model]}
+            onConfigureExternalProvider={noop}
+            onInstall={onInstall}
+            pendingSources={new Set()}
+            response={{ starter_bundles: {}, starter_models: [model] }}
+            selectedBundleSources={undefined}
+            status="loaded"
+          />
+        </ChakraProvider>
+      )
+    );
+
+    expect(host.textContent).not.toContain('common.configure');
+    await userEvent.click(
+      [...host.querySelectorAll('button')].find((button) => button.textContent === 'models.install')!
+    );
+    expect(onInstall).toHaveBeenCalledWith(model);
+  });
 });

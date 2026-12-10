@@ -130,14 +130,25 @@ export const StarterList = ({
               actions={
                 <>
                   <StarterSourceLinks name={model.name} urls={model.source_urls} />
-                  {configuredExternalProviders.has(externalProviderId) ? (
+                  {!configuredExternalProviders.has(externalProviderId) ? (
+                    <Button size="sm" variant="outline" onClick={() => onConfigureExternalProvider(externalProviderId)}>
+                      <Icon as={KeyRoundIcon} boxSize="3" />
+                      {t('common.configure')}
+                    </Button>
+                  ) : model.is_installed ? (
                     <Badge colorPalette="green" fontSize="xs" size="lg" variant="surface">
                       {t('models.installed')}
                     </Badge>
                   ) : (
-                    <Button size="sm" variant="outline" onClick={() => onConfigureExternalProvider(externalProviderId)}>
-                      <Icon as={KeyRoundIcon} boxSize="3" />
-                      {t('common.configure')}
+                    // A configured provider's models install themselves, so a row still open was deleted on
+                    // purpose (or is queued): installing it again is the way back.
+                    <Button
+                      loading={pendingSources.has(model.source)}
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onInstall(model)}
+                    >
+                      {t('models.install')}
                     </Button>
                   )}
                 </>

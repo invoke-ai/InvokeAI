@@ -1,14 +1,19 @@
 """The file format of a bundled external provider catalog (`catalog/<provider_id>.json`).
 
 One file describes one provider instance and the models it offers: `{"schema_version", "provider", "models"}`, plus an
-optional `"$schema"`. The provider names a wire-format protocol; the per-model protocol quirks live in
-`protocol_profile`, which that protocol validates. The loader validates the provider and every model on its own, so
-one bad model never takes the others down.
+optional `"$schema"`. A file may instead carry only `models` for a provider that another file defines; it then names
+the provider in a file-level `provider_id`, or per model. The provider names a wire-format protocol; the per-model
+protocol quirks live in `protocol_profile`, which that protocol validates. The loader validates the provider and every
+model on its own, so one bad model never takes the others down.
 """
 
+import ipaddress
+import re
+import socket
 from typing import Any
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from invokeai.backend.model_manager.configs.external_api import (
     ExternalApiModelDefaultSettings,
@@ -18,12 +23,90 @@ from invokeai.backend.model_manager.configs.external_api import (
 
 SUPPORTED_SCHEMA_VERSION = 1
 
+# `http` is for servers on the admin's own machine or network, such as a local OpenAI-compatible server.
+_LOCAL_SUFFIXES = (".lan", ".local", ".internal", ".home.arpa")
+_PROVIDER_ID = re.compile(r"^[a-z0-9]+(?:[_-][a-z0-9]+)*$")
+_HEADER_NAME = r"[A-Za-z0-9!#$%&'*+.^_`|~-]+"
+_AUTH = re.compile(rf"^(?:bearer|none|header:{_HEADER_NAME}|query:[A-Za-z0-9._~-]+)$")
+_PATH_PREFIX = re.compile(r"^/[A-Za-z0-9._~/-]*$")
+
+
+def _is_private_host(host: str) -> bool:
+    """Whether a host is on the machine or a private network: loopback, private and link-local addresses, a name
+    without a dot, or a name ending in `.lan`, `.local`, `.internal` or `.home.arpa`."""
+    name = host.lower().rstrip(".")
+    try:
+        address = ipaddress.ip_address(name)
+    except ValueError:
+        address = None
+    if address is None and re.fullmatch(r"[0-9a-fx.]+", name):
+        # `2130706433`, `0x7f000001` and `127.1` are numeric spellings of an IPv4 address, which a resolver accepts
+        try:
+            address = ipaddress.IPv4Address(socket.inet_aton(name))
+        except OSError:
+            address = None
+    if address is None:
+        return name == "localhost" or "." not in name or name.endswith(_LOCAL_SUFFIXES)
+    return address.is_loopback or address.is_private or address.is_link_local
+
+
+def validate_base_url(value: str) -> str:
+    """The URL of an API base, or `ValueError` saying what is wrong with it.
+
+    It must be absolute and `https`. `http` is allowed for hosts on the machine or a private network: `localhost`,
+    loopback, private and link-local addresses, names without a dot, and names ending in `.lan`, `.local`,
+    `.internal` or `.home.arpa`. A query, a fragment or credentials in the URL are refused: the provider's key is
+    sent separately, and only to this origin.
+    """
+    url = value.strip()
+    try:
+        parts = urlsplit(url)
+        parts.port  # noqa: B018 - raises ValueError on a malformed port
+    except ValueError as exc:
+        raise ValueError("the base URL is not a valid URL") from exc
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("the base URL must be an absolute https:// URL")
+    if "@" in parts.netloc:
+        raise ValueError("the base URL must not contain a user name or password")
+    if "?" in url or "#" in url:
+        raise ValueError("the base URL must not contain a query or fragment")
+    if parts.scheme == "http" and not _is_private_host(parts.hostname):
+        raise ValueError(
+            "http:// is only allowed for hosts on this machine or a private network (localhost, private addresses, "
+            "names without a dot, .lan, .local, .internal, .home.arpa); use https://"
+        )
+    return url
+
 
 class CatalogProvider(BaseModel):
-    id: str = Field(min_length=1, description="Provider ID, as in `external://<id>/<model id>`")
+    id: str = Field(
+        min_length=1,
+        description="Provider ID, as in `external://<id>/<model id>`: lower case letters and digits, separated by `-` or `_`",
+    )
     name: str = Field(min_length=1)
+    description: str | None = Field(default=None, description="One line about the provider, shown beside its API key")
     protocol: str = Field(min_length=1, description="ID of the protocol class that speaks to this provider")
-    base_url: str = Field(min_length=1, description="Default API base URL; a configured base URL overrides it")
+    base_url: str = Field(
+        min_length=1,
+        description="Default API base URL; a configured base URL overrides it. An absolute `https://` URL without "
+        "query, fragment or credentials (`http://` only for hosts on this machine or a private network: localhost, "
+        "loopback, private and link-local addresses, names without a dot, and names ending in `.lan`, `.local`, "
+        "`.internal` or `.home.arpa`).",
+    )
+    auth: str | None = Field(
+        default=None,
+        description="How the API key is sent: `bearer` (Authorization header), `header:<Name>`, `query:<Name>` or "
+        "`none` (no key needed). Omitted: the protocol's default. The key goes only to the base URL's origin.",
+    )
+    extra_headers: dict[str, str] | None = Field(
+        default=None, description="Fixed headers sent with every request to the base URL's origin. Never a secret."
+    )
+    extra_query: dict[str, str] | None = Field(
+        default=None, description="Fixed query parameters of every request to the base URL's origin. Never a secret."
+    )
+    path_prefix: str | None = Field(
+        default=None, description="Path joined after the base URL before every endpoint, e.g. `/v1`"
+    )
     min_invoke_version: str | None = Field(default=None, description="Oldest Invoke that can use this provider")
     option_sets: dict[str, list[Any]] | None = Field(
         default=None,
@@ -33,8 +116,49 @@ class CatalogProvider(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    @field_validator("id")
+    @classmethod
+    def _check_id(cls, value: str) -> str:
+        if not _PROVIDER_ID.fullmatch(value):
+            raise ValueError("must be lower case letters and digits, separated by single '-' or '_'")
+        return value
+
+    @field_validator("base_url")
+    @classmethod
+    def _check_base_url(cls, value: str) -> str:
+        return validate_base_url(value)
+
+    @field_validator("auth")
+    @classmethod
+    def _check_auth(cls, value: str | None) -> str | None:
+        if value is not None and not _AUTH.fullmatch(value):
+            raise ValueError("must be 'bearer', 'none', 'header:<Name>' or 'query:<Name>'")
+        return value
+
+    @field_validator("extra_headers")
+    @classmethod
+    def _check_extra_headers(cls, value: dict[str, str] | None) -> dict[str, str] | None:
+        for name in value or {}:
+            if not re.fullmatch(_HEADER_NAME, name):
+                raise ValueError(f"'{name}' is not a valid header name")
+        return value
+
+    @field_validator("path_prefix")
+    @classmethod
+    def _check_path_prefix(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not _PATH_PREFIX.fullmatch(value):
+            raise ValueError("must start with '/' and contain only path characters")
+        return value.rstrip("/") or None
+
 
 class CatalogModel(BaseModel):
+    provider_id: str | None = Field(
+        default=None,
+        description="The provider of this model, in a file that has no `provider` block of its own and no file-level "
+        "`provider_id`",
+    )
     provider_model_id: str = Field(min_length=1)
     name: str = Field(min_length=1)
     description: str

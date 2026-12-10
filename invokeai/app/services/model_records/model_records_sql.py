@@ -124,11 +124,15 @@ def _changed_value(changes: ModelRecordChanges, field_name: str, record: AnyMode
 
 def _stored_json(config: AnyModelConfig) -> str:
     """The JSON a record is stored as. Empty roles are left out: a config with `extra="forbid"` would make an older
-    build, which has no `roles` field, drop the record. An external model's `options` are an API overlay from the
-    catalog and are never stored, nor is `capabilities.max_total_images`: both come from the catalog at runtime."""
+    build, which has no `roles` field, drop the record. An external model's `options` and its definition status
+    (`definition_missing`, `definition_error`, `overridden_by`, `locked_version`) are an API overlay from the catalog
+    and are never stored, nor is `capabilities.max_total_images`: they come from the catalog at runtime."""
     exclude: dict[str, object] = {} if config.roles else {"roles": True}
     if isinstance(config, ExternalApiModelConfig):
         exclude["options"] = True
+        exclude.update(
+            dict.fromkeys(("definition_missing", "definition_error", "overridden_by", "locked_version"), True)
+        )
         exclude["capabilities"] = {"max_total_images": True}
     return config.model_dump_json(exclude=exclude or None)
 

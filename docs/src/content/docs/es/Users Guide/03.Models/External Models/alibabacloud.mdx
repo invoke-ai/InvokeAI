@@ -16,20 +16,21 @@ Invoke es compatible con el servicio de generación de imágenes **DashScope** d
 
 ## Configuración
 
-Añade tu clave a `api_keys.yaml` en el directorio raíz de Invoke:
+Introduzca su clave en **Claves de API** del Gestor de modelos, o añádala a `api_keys.yaml` en el directorio raíz de Invoke:
 
 ```yaml
-external_alibabacloud_api_key: "your-dashscope-api-key"
-
-# Optional — default is the international endpoint. Use the China endpoint if your account lives there:
-#   https://dashscope.aliyuncs.com
-external_alibabacloud_base_url: "https://dashscope-intl.aliyuncs.com"
+external_providers:
+  alibabacloud:
+    api_key: "your-dashscope-api-key"
+    # Optional — default is the international endpoint. Use the China endpoint if your account lives there:
+    #   https://dashscope.aliyuncs.com
+    base_url: "https://dashscope-intl.aliyuncs.com"
 ```
 
-Reinicia Invoke para que el cambio surta efecto.
+Reinicie Invoke después de editar el archivo a mano. [Usar modelos externos](/users-guide/models/external-models/introduction/) trata las variables de entorno y el orden en que se aplican los ajustes.
 
 :::note[Endpoints internacional y de China]
-DashScope tiene despliegues separados internacional (`dashscope-intl.aliyuncs.com`) y de China (`dashscope.aliyuncs.com`). Tu clave de API solo funciona en el despliegue en el que se emitió: si recibes errores de autenticación, comprueba que `external_alibabacloud_base_url` coincida.
+DashScope tiene despliegues separados internacional (`dashscope-intl.aliyuncs.com`) y de China (`dashscope.aliyuncs.com`). Tu clave de API solo funciona en el despliegue en el que se emitió: si recibes errores de autenticación, comprueba que `base_url` coincida.
 :::
 
 ## Modelos disponibles

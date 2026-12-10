@@ -3,8 +3,10 @@
   "provider": {
     "id": "atlascloud",
     "name": "Atlas Cloud",
+    "description": "Image generation with the many image models Atlas Cloud hosts.",
     "protocol": "atlas_predictions",
-    "base_url": "https://api.atlascloud.ai"
+    "base_url": "https://api.atlascloud.ai",
+    "auth": "bearer"
   },
   "models": [
     {

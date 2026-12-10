@@ -3188,7 +3188,10 @@ export type paths = {
             path?: never;
             cookie?: never;
         };
-        /** Get External Provider Configs */
+        /**
+         * Get External Provider Configs
+         * @description One entry for every provider the external model catalog defines.
+         */
         get: operations["get_external_provider_configs"];
         put?: never;
         post?: never;
@@ -3211,6 +3214,47 @@ export type paths = {
         post: operations["set_external_provider_config"];
         /** Reset External Provider Config */
         delete: operations["reset_external_provider_config"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/app/external_models/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get External Models Catalog Status
+         * @description The files of the external models folder with the problems found in them, and the models they define.
+         */
+        get: operations["get_external_models_catalog_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/app/external_models/catalog/files/{file_name}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore External Models Catalog File
+         * @description Write the shipped version of an official file into the folder: brings back one the admin deleted, and
+         *     overwrites one the admin edited. The catalog and its providers are reloaded at once.
+         */
+        post: operations["restore_external_models_catalog_file"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -14223,6 +14267,27 @@ export type components = {
              * @description Request options of the model. Filled from the catalog in API responses; never stored.
              */
             options: components["schemas"]["ExternalModelOption"][] | null;
+            /**
+             * Definition Missing
+             * @description No catalog entry defines this model (its file is gone or failed to load). The model is locked: it cannot generate. Filled from the catalog in API responses; never stored.
+             * @default false
+             */
+            definition_missing: boolean;
+            /**
+             * Definition Error
+             * @description Why the catalog entry of a model with a missing definition failed to load, when it did. Filled from the catalog in API responses; never stored.
+             */
+            definition_error: string | null;
+            /**
+             * Overridden By
+             * @description The catalog file whose definition of this model replaces the official one. Filled from the catalog in API responses; never stored.
+             */
+            overridden_by: string | null;
+            /**
+             * Locked Version
+             * @description The Invoke version this model's catalog entry needs, when this Invoke is older: the model cannot generate. Filled from the catalog in API responses; never stored.
+             */
+            locked_version: string | null;
             /** Tags */
             tags: string[] | null;
             /**
@@ -14239,6 +14304,83 @@ export type components = {
             height?: number | null;
             /** Num Images */
             num_images?: number | null;
+        };
+        /** ExternalCatalogErrorModel */
+        ExternalCatalogErrorModel: {
+            /**
+             * Location
+             * @description Where in the file the problem is, as a JSON path such as `models[2].options`
+             */
+            location: string;
+            /**
+             * Message
+             * @description What is wrong
+             */
+            message: string;
+        };
+        /** ExternalCatalogFileModel */
+        ExternalCatalogFileModel: {
+            /**
+             * Name
+             * @description File name inside the external models folder
+             */
+            name: string;
+            /**
+             * Kind
+             * @description `official`: shipped with Invoke and unchanged. `official_modified`: shipped, but the admin edited it, so it is not updated. `official_removed`: shipped, but the admin deleted it. `user`: the admin's own file.
+             * @enum {string}
+             */
+            kind: "official" | "official_modified" | "official_removed" | "user";
+            /**
+             * Update Available
+             * @description An `official_modified` file whose shipped version differs from the one the admin started from
+             */
+            update_available: boolean;
+            /**
+             * Errors
+             * @description Problems found when loading the file
+             */
+            errors: components["schemas"]["ExternalCatalogErrorModel"][];
+        };
+        /** ExternalCatalogModelEntryModel */
+        ExternalCatalogModelEntryModel: {
+            /** Provider Id */
+            provider_id: string;
+            /** Provider Model Id */
+            provider_model_id: string;
+            /**
+             * File
+             * @description The file that holds this definition
+             */
+            file: string;
+            /**
+             * Overridden By
+             * @description Set on an official definition that a model of this file replaced
+             */
+            overridden_by?: string | null;
+            /**
+             * Required Version
+             * @description The Invoke version this model's entry needs when this Invoke is older: the model is locked
+             */
+            required_version?: string | null;
+        };
+        /** ExternalCatalogStatusModel */
+        ExternalCatalogStatusModel: {
+            /**
+             * Files
+             * @description Every file of the external models folder
+             */
+            files: components["schemas"]["ExternalCatalogFileModel"][];
+            /**
+             * Models
+             * @description Every model the files define
+             */
+            models: components["schemas"]["ExternalCatalogModelEntryModel"][];
+            /**
+             * Folder Error
+             * @description Set when the external models folder cannot be used or updated: it cannot be created, is not a folder, or the official files could not be written to it. Shipped files missing from the folder are then loaded from the shipped copy, read-only, and Restore may fail.
+             */
+            folder_error?: string | null;
         };
         /**
          * External Image Generation
@@ -14574,6 +14716,21 @@ export type components = {
              */
             provider_id: string;
             /**
+             * Name
+             * @description Display name of the provider, from its catalog file
+             */
+            name: string;
+            /**
+             * Description
+             * @description One line about the provider, from its catalog file
+             */
+            description?: string | null;
+            /**
+             * Requires Api Key
+             * @description Whether the provider needs an API key. A provider that needs none counts as configured.
+             */
+            requires_api_key: boolean;
+            /**
              * Api Key Configured
              * @description Whether an API key is configured
              */
@@ -14583,17 +14740,43 @@ export type components = {
              * @description Optional base URL override
              */
             base_url?: string | null;
+            /**
+             * Base Url Error
+             * @description Why the stored base URL override cannot be used, when it breaks the base-URL rule (for example a value from an earlier release, the environment or a hand-edited file). Requests to the provider are refused while it is set. The reason never repeats the URL.
+             */
+            base_url_error?: string | null;
+            /**
+             * Default Base Url
+             * @description The base URL used when there is no override
+             */
+            default_base_url: string;
         };
         /** ExternalProviderConfigUpdate */
         ExternalProviderConfigUpdate: {
             /**
              * Api Key
-             * @description API key for the external provider
+             * @description API key for the external provider; an empty string removes it
              */
             api_key?: string | null;
             /**
              * Base Url
-             * @description Optional base URL override for the provider
+             * @description Base URL override for the provider; an empty string removes it. An absolute https:// URL without query, fragment or credentials (http:// only for hosts on this machine or a private network: localhost, loopback, private and link-local addresses, names without a dot, and names ending in .lan, .local, .internal or .home.arpa).
+             */
+            base_url?: string | null;
+        };
+        /**
+         * ExternalProviderCredentials
+         * @description What an admin configured for one provider.
+         */
+        ExternalProviderCredentials: {
+            /**
+             * Api Key
+             * @description API key of the provider
+             */
+            api_key?: string | null;
+            /**
+             * Base Url
+             * @description Base URL that replaces the provider's default
              */
             base_url?: string | null;
         };
@@ -25985,6 +26168,7 @@ export type components = {
          *         external_openai_base_url: Base URL override for OpenAI image generation.
          *         external_seedream_api_key: API key for Seedream image generation.
          *         external_seedream_base_url: Base URL override for Seedream image generation.
+         *         external_providers: Credentials of external image providers by provider ID: `api_key` and an optional `base_url` override. Written to `api_keys.yaml` when an admin sets a key in the app; the `external_<provider>_api_key` and `external_<provider>_base_url` settings above are still read.
          *         base_url: Public base path when running behind a reverse proxy under a sub-path, e.g. `/invoke`. Set only when the proxy PRESERVES the sub-path (the backend receives `/invoke/api/...`). Leave unset when the proxy strips the sub-path or when serving at the domain root.
          *         forwarded_allow_ips: Comma-separated list of IPs (or `*`) allowed to set X-Forwarded-* headers. Set to the reverse proxy's IP. Only used when `base_url` is set.
          *         http_compression_level: Compression level for gzipped HTTP API responses. 0 disables response compression entirely, 1 is fastest, 9 (the default) is smallest. Compression runs on the event loop and blocks the whole server while it works, and level 9 costs about 5.5x the time of level 1 for 0.4 percentage points of extra compression, so lowering this makes the app noticeably more responsive on large libraries. Set to 0 when a reverse proxy already compresses responses.
@@ -26649,6 +26833,14 @@ export type components = {
              * @description Base URL override for Seedream image generation.
              */
             external_seedream_base_url?: string | null;
+            /**
+             * External Providers
+             * @description Credentials of external image providers by provider ID: `api_key` and an optional `base_url` override. Written to `api_keys.yaml` when an admin sets a key in the app; the `external_<provider>_api_key` and `external_<provider>_base_url` settings above are still read.
+             * @default {}
+             */
+            external_providers?: {
+                [key: string]: components["schemas"]["ExternalProviderCredentials"];
+            };
         };
         /**
          * InvokeAIAppConfigWithSetFields
@@ -69374,6 +69566,20 @@ export interface operations {
                     "application/json": components["schemas"]["ExternalProviderConfigModel"];
                 };
             };
+            /** @description Nothing to set, a key for a provider that needs none, or a base URL that is not allowed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No provider with this ID in the external model catalog */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -69405,6 +69611,79 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ExternalProviderConfigModel"];
                 };
+            };
+            /** @description No provider with this ID in the external model catalog */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_external_models_catalog_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalCatalogStatusModel"];
+                };
+            };
+        };
+    };
+    restore_external_models_catalog_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name of an official file, e.g. `gemini.json` */
+                file_name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalCatalogStatusModel"];
+                };
+            };
+            /** @description Invoke ships no external models file with this name */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The file could not be written (it may be open in another program) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

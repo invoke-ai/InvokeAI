@@ -3,8 +3,10 @@
   "provider": {
     "id": "gemini",
     "name": "Google Gemini",
+    "description": "Image generation with Google Gemini (Nano Banana).",
     "protocol": "gemini_generate_content",
     "base_url": "https://generativelanguage.googleapis.com",
+    "auth": "header:x-goog-api-key",
     "option_sets": {
       "gemini_image": [
         {
