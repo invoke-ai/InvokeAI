@@ -28,7 +28,7 @@
           ],
           "nullable": true,
           "default": null,
-          "request_field": "thinkingConfig.thinkingLevel",
+          "request_field": "generationConfig.thinkingConfig.thinkingLevel",
           "request_values": {
             "minimal": "MINIMAL",
             "high": "HIGH"
