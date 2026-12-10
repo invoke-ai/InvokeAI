@@ -2,12 +2,14 @@
 import type * as GalleryModule from '@features/gallery';
 import type { GalleryBoard } from '@features/gallery';
 import type { CanvasNodeContract } from '@workbench/canvas-engine/api';
+import type * as CanvasOperationsModule from '@workbench/canvas-operations/api';
 import type { Project } from '@workbench/projectContracts';
 import type * as WorkbenchContextModule from '@workbench/WorkbenchContext';
 
 import { ChakraProvider } from '@chakra-ui/react';
 import { getGallerySettings } from '@features/gallery/contracts';
 import { galleryBoardsOptions, getGalleryListingBoardsQuery } from '@features/gallery/queries';
+import { createProjectGraph } from '@features/workflow/utility';
 import { closingFrames, recordDialogExit } from '@platform/ui/dialogExit.testing';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
@@ -29,6 +31,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
 import type { LayerRowCommands } from './layerRowCommands';
+import type * as RunLayerWorkflowModule from './runLayerWorkflow';
 import type * as RunLayerWorkflowDialogModule from './RunLayerWorkflowDialog';
 
 import { projectLayerChildRows } from './layerChildRows';
@@ -39,6 +42,8 @@ const PROJECT_ID = 'surface-project';
 const mocks = vi.hoisted(() => ({
   commands: { notifications: { add: vi.fn() }, widgets: { open: () => undefined } },
   layerMenuRender: vi.fn(),
+  removedWorkflow: '',
+  runLayer: vi.fn<typeof RunLayerWorkflowModule.runLayerWorkflow>(),
   project: null as unknown as Project,
   upload: vi.fn(() => Promise.resolve()),
 }));
@@ -59,20 +64,56 @@ vi.mock('@workbench/WorkbenchContext', async (importOriginal) => ({
     ),
   useOptionalWorkbenchCommands: () => mocks.commands,
   useWorkbenchCommands: () => mocks.commands,
+  useWorkbenchQueries: () => ({ getProject: () => mocks.project }),
+}));
+vi.mock('@workbench/canvas-operations/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof CanvasOperationsModule>()),
+  getCanvasOperations: () => ({}),
+}));
+vi.mock('./runLayerWorkflow', async (importOriginal) => ({
+  ...(await importOriginal<typeof RunLayerWorkflowModule>()),
+  runLayerWorkflow: mocks.runLayer,
 }));
 vi.mock('./RunLayerWorkflowDialog', async (importOriginal) => {
-  const availability = {
-    canRunWorkflow: true,
-    document: { id: 'workflow-1' },
+  const document = createProjectGraph('draft', 'Draft');
+  const active = {
+    canRunWorkflow: false,
+    document,
     getRunnableInputs: () => [],
-    hasWorkflowBindings: true,
+    hasWorkflowBindings: false,
     outputs: [],
+  };
+  const binding = (name: string) => ({ fieldName: name, label: name, nodeId: 'processor' });
+  const choices = [
+    active,
+    {
+      canRunWorkflow: true,
+      document: { ...document, id: 'retouch', name: 'Retouch' },
+      getRunnableInputs: () => [binding('Portrait')],
+      hasWorkflowBindings: true,
+      outputs: [binding('Result')],
+    },
+    {
+      canRunWorkflow: true,
+      document: { ...document, id: 'composite', name: 'Composite' },
+      getRunnableInputs: () => [binding('Foreground'), binding('Background')],
+      hasWorkflowBindings: true,
+      outputs: [binding('Preview'), binding('Final')],
+    },
+  ];
+  const catalog = {
+    active,
+    canRunWorkflow: true,
+    get choices() {
+      return mocks.removedWorkflow ? choices.filter((item) => item.document.id !== mocks.removedWorkflow) : choices;
+    },
+    hasWorkflowBindings: true,
   };
   return {
     ...(await importOriginal<typeof RunLayerWorkflowDialogModule>()),
     useLayerWorkflowAvailability: () => {
       mocks.layerMenuRender();
-      return availability;
+      return catalog;
     },
   };
 });
@@ -136,6 +177,7 @@ let queryClient = new QueryClient();
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 beforeEach(async () => {
+  mocks.removedWorkflow = '';
   quickSwitch.bookmarkedLayerId = null;
   quickSwitch.previousLayerId = 'child';
   const initial = { ...createInitialWorkbenchState().projects[0]!, id: PROJECT_ID };
@@ -190,6 +232,69 @@ it.each([
     await expect.poll(() => document.querySelector('[role="dialog"]')).toBeNull();
   }
 );
+
+it('opens on the active draft and only runs another workflow once its bindings are resolved', async () => {
+  mocks.runLayer.mockImplementation(
+    ({ signal }) =>
+      new Promise((resolve) => {
+        signal?.addEventListener('abort', () => resolve({ status: 'aborted' }), { once: true });
+      })
+  );
+  await act(() => openSurface({ anchor, id: 'layer', kind: 'menu' }));
+  await act(() => page.getByRole('menuitem', { name: 'Run workflow', exact: true }).click());
+  const dialog = page.getByRole('dialog', { name: 'Run workflow from layer' });
+  const workflow = dialog.getByRole('combobox', { name: 'Project workflow' });
+  const run = dialog.getByRole('button', { name: 'Run', exact: true });
+  await expect.element(workflow).toHaveTextContent('Draft');
+  await expect.element(run).toBeDisabled();
+  const choose = async (label: string, option: string) => {
+    await act(() => dialog.getByRole('combobox', { name: label }).click());
+    await act(() => page.getByRole('option', { name: option, exact: true }).click());
+  };
+
+  await choose('Project workflow', 'Retouch');
+  await expect.element(dialog.getByText('Portrait', { exact: true })).toBeVisible();
+  await expect.element(dialog.getByText('Result', { exact: true })).toBeVisible();
+  await expect.element(run).toBeEnabled();
+
+  await choose('Project workflow', 'Composite');
+  await expect.element(run).toBeDisabled();
+  await choose('Workflow image output', 'Final');
+  await expect.element(run).toBeDisabled();
+  await choose('Workflow image input', 'Background');
+  await act(() => run.click());
+
+  expect(mocks.runLayer).toHaveBeenCalledWith(
+    expect.objectContaining({
+      document: expect.objectContaining({ id: 'composite' }),
+      input: expect.objectContaining({ fieldName: 'Background' }),
+      output: expect.objectContaining({ fieldName: 'Final' }),
+      projectId: PROJECT_ID,
+    })
+  );
+  const pending = mocks.runLayer.mock.lastCall![0].signal!;
+  await expect.element(dialog.getByRole('status')).toHaveTextContent('Running workflow…');
+  expect(pending.aborted).toBe(false);
+  await act(() => userEvent.keyboard('{Escape}'));
+  expect(pending.aborted).toBe(true);
+});
+
+it('requires another explicit choice if the selected workflow disappears before replacing a layer', async () => {
+  await act(() => openSurface({ anchor, id: 'layer', kind: 'menu' }));
+  await act(() => page.getByRole('menuitem', { name: 'Run workflow', exact: true }).click());
+  const dialog = page.getByRole('dialog', { name: 'Run workflow from layer' });
+  const workflow = dialog.getByRole('combobox', { name: 'Project workflow' });
+  await act(() => workflow.click());
+  await act(() => page.getByRole('option', { name: 'Retouch' }).click());
+  await act(() => dialog.getByRole('combobox', { name: 'Destination' }).click());
+  mocks.removedWorkflow = 'retouch';
+  await act(() => page.getByRole('option', { name: 'Replace layer' }).click());
+  await expect.element(workflow).toHaveTextContent('Choose a workflow');
+  await expect
+    .element(dialog.getByRole('alert'))
+    .toHaveTextContent('The selected workflow was removed. Choose a project workflow to continue.');
+  await expect.element(dialog.getByRole('button', { name: 'Run', exact: true })).toBeDisabled();
+});
 
 // A closed menu stays in the DOM until its own exit animation ends.
 const openMenu = () => document.querySelector('[role="menu"][data-state="open"]');

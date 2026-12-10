@@ -67,20 +67,23 @@ const toBinding = (node: WorkflowInvocationNode, fieldName: string, fieldLabel: 
 const isSameBinding = (left: WorkflowImageBinding, right: WorkflowImageBinding): boolean =>
   left.nodeId === right.nodeId && left.fieldName === right.fieldName;
 
-/** Chooses the first output that can actually run, rather than assuming the first output is runnable. */
 export const getDefaultLayerWorkflowSelection = (
   outputs: readonly WorkflowImageBinding[],
   getRunnableInputs: GetRunnableLayerWorkflowInputs
 ): LayerWorkflowSelection => {
+  const empty: LayerWorkflowSelection = { destination: 'gallery', input: null, output: null };
+  let selection = empty;
   for (const output of outputs) {
-    const input = getRunnableInputs(output)[0];
-
-    if (input) {
-      return { destination: 'gallery', input, output };
+    const inputs = getRunnableInputs(output);
+    if (inputs.length === 0) {
+      continue;
     }
+    if (selection.output) {
+      return empty;
+    }
+    selection = { destination: 'gallery', input: inputs.length === 1 ? inputs[0]! : null, output };
   }
-
-  return { destination: 'gallery', input: null, output: null };
+  return selection;
 };
 
 /** Reconciles a changed output while preserving a still-runnable input by field identity. */
@@ -96,7 +99,7 @@ export const reconcileLayerWorkflowSelection = (
 
   return {
     destination: current.destination,
-    input: preservedInput ?? runnableInputs[0] ?? null,
+    input: preservedInput ?? (runnableInputs.length === 1 ? runnableInputs[0]! : null),
     output,
   };
 };

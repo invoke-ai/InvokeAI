@@ -165,13 +165,13 @@ Choose a filter and its settings in Properties, click **Process** (or turn on **
 
 ## Running a workflow on a layer
 
-**Run workflow**, in a raster or control layer's menu, processes the layer with the project's active workflow, the one open in the workflow editor. In the **Run workflow from layer** dialog, choose:
+**Run workflow**, in a raster or control layer's menu, processes the layer with a workflow from the current project. In **Run workflow from layer**, the **Project workflow** field starts with the workflow open in the editor. You can choose another project workflow here and keep the editor on your current one.
 
-* **Workflow image input** — the workflow's image field that receives the layer.
+* **Workflow image input** — the workflow's image field that receives the layer for this run.
 * **Workflow image output** — the node whose image is the result.
 * **Destination** — **Canvas staging**, **Replace layer**, **Copy as raster layer**, or **Gallery**.
 
-Then click **Run**. If the workflow has no image input and output it can connect, the dialog says so. The layer must be enabled, unlocked and not empty.
+A single compatible input or output is filled in automatically. When there are several, choose the output you want and an input that can feed it. Then click **Run**. If the selected workflow has no compatible bindings, choose another workflow. The layer must be enabled, unlocked and not empty.
 
 ## The staging area
 

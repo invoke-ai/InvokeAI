@@ -42,6 +42,7 @@ vi.mock('@workbench/WorkbenchContext', async (importOriginal) => ({
   useActiveProjectSelector: (selector: (project: Project) => unknown) => selector(activeProject()),
   useOptionalWorkbenchCommands: () => harness.store!.commands,
   useWorkbenchCommands: () => harness.store!.commands,
+  useWorkbenchQueries: () => harness.store!.queries,
 }));
 
 import { getLayerChildSelection, selectLayerChild } from './layerChildSelection';

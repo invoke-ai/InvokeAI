@@ -46,6 +46,7 @@ export type RunLayerWorkflowResult =
         | 'over-budget'
         | 'locked'
         | 'stale'
+        | 'workflow-changed'
         | 'busy';
     }
   | { status: 'failed'; message: string; stage: LayerWorkflowFailureStage }
@@ -54,6 +55,8 @@ export type RunLayerWorkflowResult =
 export interface RunLayerWorkflowDeps {
   /** Plans this run's seeds from the project graph; see `reserveLayerWorkflowSeeds`. */
   reserveSeeds(): WorkflowSeedPlan;
+  getWorkflowDocument(): ProjectGraphState | undefined;
+  getTemplatesSnapshot(): InvocationTemplatesSnapshot;
   /** Moves the stepping fields the plan named; dispatched before anything asynchronous starts. */
   advanceSeeds(advances: readonly WorkflowSeedFieldAdvance[]): void;
   exportLayer(layerId: string): Promise<ExportBakedLayerBlobResult>;
@@ -141,6 +144,9 @@ export const runLayerWorkflow = async (options: RunLayerWorkflowOptions): Promis
     }
 
     failureStage = 'graph';
+    if (deps.getWorkflowDocument() !== options.document || deps.getTemplatesSnapshot() !== options.templatesSnapshot) {
+      return { status: 'workflow-changed' };
+    }
     const seedPlan = deps.reserveSeeds();
 
     if (seedPlan.seedAdvances.length > 0) {
