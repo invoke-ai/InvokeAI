@@ -38,6 +38,12 @@ const toastNamed = (title: string): HTMLElement | null =>
     (toast) => toast.querySelector('[data-part="title"]')?.textContent === title
   ) ?? null;
 
+/** A toast slides in from past the edge: a pointer put on it earlier is left outside once it settles. */
+const settled = async (toast: HTMLElement) => {
+  await expect.poll(() => toast.hasAttribute('data-mounted')).toBe(true);
+  await Promise.all(toast.getAnimations().map((animation) => animation.finished));
+};
+
 const isGone = (title: string) => toastNamed(title)?.getAttribute('data-state') !== 'open';
 
 afterEach(async () => {
@@ -98,6 +104,7 @@ describe('AppToaster', () => {
 
     const front = toastNamed(titles[4]!)!;
 
+    await settled(front);
     await act(() => userEvent.hover(front));
     await expect.poll(visibleTitles, { timeout: 3000 }).toEqual(titles);
 
@@ -120,6 +127,7 @@ describe('AppToaster', () => {
     expect(document.activeElement).toBe(close);
 
     const newest = toastNamed(titles[3]!)!;
+    await settled(newest);
     await act(() => userEvent.hover(newest));
     await act(() => userEvent.unhover(newest));
 
@@ -167,6 +175,7 @@ describe('AppToaster', () => {
     expect(getComputedStyle(back).overflowY).toBe('hidden');
     expect([...back.children].every((child) => getComputedStyle(child).opacity === '0')).toBe(true);
 
+    await settled(front);
     await act(() => userEvent.hover(front));
 
     await expect.poll(() => back.hasAttribute('data-stack')).toBe(true);
@@ -304,7 +313,7 @@ describe('AppToaster', () => {
     await act(() => {
       toaster.create({ duration: Number.POSITIVE_INFINITY, title: 'Saved', type: 'success' });
     });
-    await expect.poll(() => toastNamed('Saved')?.hasAttribute('data-mounted')).toBe(true);
+    await settled(toastNamed('Saved')!);
     const close = toastNamed('Saved')!.querySelector<HTMLButtonElement>('[data-part="close-trigger"]')!;
 
     await act(() => userEvent.hover(close));
