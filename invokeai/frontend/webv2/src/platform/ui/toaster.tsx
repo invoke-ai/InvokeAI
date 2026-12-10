@@ -15,11 +15,12 @@ import {
   createToaster,
 } from '@chakra-ui/react';
 import { createItemId } from '@platform/browser/randomUuid';
-import { useCallback } from 'react';
+import { type MouseEventHandler, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
 const store = createToaster({
   offsets: { bottom: '1rem', left: '1rem', right: '1rem', top: '1rem' },
+  overlap: true,
   placement: 'bottom-end',
   pauseOnPageIdle: true,
 });
@@ -72,16 +73,19 @@ const create = (options: ChakraToastOptions): string => {
   return options.id ?? createItemId('toast');
 };
 
-const update = (id: string, options: ChakraToastOptions): string => {
-  if (!isMutedConfirmation(options.type)) {
-    return store.update(id, options);
+/** Changes a toast only while it is still up. It cannot set `type`, which would turn a toast into an ungated confirmation. */
+type ToastUpdater = () => Omit<ChakraToastOptions, 'type'> & { type?: never };
+
+const update = (id: string, change: ChakraToastOptions | ToastUpdater): string => {
+  if (typeof change === 'function' || !isMutedConfirmation(change.type)) {
+    return store.update(id, change);
   }
   // A loading toast that settles as a muted confirmation just closes.
   store.dismiss(id);
   return id;
 };
 
-/** Chakra's toaster with confirmations gated; the shorthands and function updates that would skip the gate are left out. */
+/** Chakra's toaster with confirmations gated; the shorthands that would skip the gate are left out. */
 export const toaster: Omit<typeof store, 'create' | 'promise' | 'success' | 'update'> & {
   create: typeof create;
   update: typeof update;
@@ -178,6 +182,15 @@ const ToastActionButton = ({
   );
 };
 
+// Zag collapses on mouse leave even while focus remains in the region.
+const keepFocusedToastsExpanded: MouseEventHandler<HTMLDivElement> = ({ currentTarget }) => {
+  queueMicrotask(() => {
+    if (currentTarget.isConnected && currentTarget.contains(currentTarget.ownerDocument.activeElement)) {
+      toaster.expand();
+    }
+  });
+};
+
 export const AppToaster = () => {
   // Mounted beside the router at the app root, outside any Suspense boundary: loading a catalog must not suspend it.
   const { t } = useTranslation(undefined, { useSuspense: false });
@@ -185,7 +198,7 @@ export const AppToaster = () => {
 
   return (
     <Portal>
-      <ChakraToaster toaster={store}>
+      <ChakraToaster toaster={store} onMouseLeave={keepFocusedToastsExpanded}>
         {(toast) => {
           const actions = getToastActions(toast.meta);
 
