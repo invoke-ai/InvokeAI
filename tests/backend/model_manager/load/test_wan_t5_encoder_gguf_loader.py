@@ -31,6 +31,8 @@ from tests.backend.model_manager.load.umt5_gguf_fixture import (
     write_tiny_umt5_gguf,
 )
 
+WAN_T5_GGUF_TOKENIZER_HOST_BYTES = 1536 * 1024**2
+
 
 def _loader(ram_cache=None) -> WanT5EncoderGGUFLoader:
     loader = object.__new__(WanT5EncoderGGUFLoader)
@@ -113,9 +115,12 @@ def test_cpu_execution_uses_float32_and_matches_the_dense_fixture(
         torch.testing.assert_close(actual, expected, rtol=1e-2, atol=1e-2)
 
 
-def test_cache_keeps_encoder_dtypes_separate_and_reuses_the_tokenizer(written, make_loader, bfloat16_host) -> None:
+def test_cache_keeps_encoder_dtypes_separate_and_reuses_the_tokenizer(
+    written, make_loader, bfloat16_host, monkeypatch
+) -> None:
     path, _ = written
     loader = make_loader("cuda:0")
+    monkeypatch.setattr(loader.ram_cache, "host_admission_applies", lambda: False)
     accelerated = _config(path)
     cpu = _config(path, cpu_only=True)
 
@@ -274,14 +279,32 @@ def test_a_gguf_without_tokenizer_fields_fails_naming_the_field(tmp_path, make_l
         make_loader("cpu").load_model(_config(path), SubModelType.Tokenizer)
 
 
-def test_tokenizer_makes_no_ram_reservation(written, make_loader, bfloat16_host, monkeypatch) -> None:
-    """The cache makes room for this size before a load; the tokenizer reads only the header, and
-    sizing it by the file would evict gigabytes to load a few megabytes."""
+def test_tokenizer_reserves_no_device_bytes(written, make_loader, bfloat16_host, monkeypatch) -> None:
+    """Tokenizer host headroom is platform-specific; it never needs device allocation bytes."""
     path, _ = written
     loader = make_loader("cuda:0")
     reserve = Mock(wraps=loader.ram_cache.make_room)
+    monkeypatch.setattr(loader.ram_cache, "host_admission_applies", lambda: False)
     monkeypatch.setattr(loader.ram_cache, "make_room", reserve)
 
     with loader.load_model(_config(path), SubModelType.Tokenizer).model_in_ram() as tokenizer:
         assert tokenizer("a").input_ids == [PIECE_IDS["▁a"], EOS_ID]
-    reserve.assert_called_once_with(0)
+    reserve.assert_called_once_with(0, host_bytes_needed=0)
+
+
+def test_gguf_tokenizer_host_peak_is_reserved_before_construction(written, make_loader, monkeypatch) -> None:
+    path, _ = written
+    loader = make_loader("cuda:0")
+    required_host_bytes = WAN_T5_GGUF_TOKENIZER_HOST_BYTES
+    refusal = Mock(ram_headroom_satisfied=False)
+    reserve = Mock(return_value=refusal)
+    monkeypatch.setattr(loader.ram_cache, "host_admission_applies", lambda: True)
+    monkeypatch.setattr(loader.ram_cache, "make_room", reserve)
+    construct = Mock(side_effect=AssertionError("tokenizer construction must wait for host admission"))
+    monkeypatch.setattr(loader, "_load_model", construct)
+
+    with pytest.raises(torch.OutOfMemoryError, match="tokenizer.*Insufficient host memory"):
+        loader.load_model(_config(path), SubModelType.Tokenizer)
+
+    reserve.assert_called_once_with(0, host_bytes_needed=required_host_bytes)
+    construct.assert_not_called()

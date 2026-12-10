@@ -9,6 +9,7 @@ import torch
 from accelerate import init_empty_weights
 
 from invokeai.backend.model_manager.load.model_cache.model_cache import MODEL_LOAD_LOCK, ModelCache
+from invokeai.backend.util import devices as devices_module
 from invokeai.backend.util.devices import TorchDevice
 
 WAIT_TIMEOUT = 20
@@ -48,6 +49,8 @@ def offload_race(monkeypatch):
             cached = cache._cached_models["old:encoder"].cached_model
             cached.full_load_to_vram()  # CPU copies, but the real wrapper records residency and retains its RAM copy.
             patch.setattr(cache, "_execution_device", torch.device("cuda:0"))
+            # The simulated CUDA allocator has dedicated VRAM, regardless of the host's actual GPU.
+            patch.setattr(devices_module, "device_is_integrated", lambda _device: False)
             ready, proceed, attempted, registered = (threading.Event() for _ in range(4))
             errors, results, constructed = [], [], []
             deadline = monotonic() + WAIT_TIMEOUT
