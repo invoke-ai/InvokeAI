@@ -162,8 +162,8 @@ export const PromptTemplatesButton = ({
             aria-label={t('widgets.generate.promptTemplates.title')}
             // The name gives way before the row's other actions; the button's own minimum keeps the icon.
             flexShrink={activeTemplate ? 1 : undefined}
-            // Quiet states only: dimmed while nothing is applied. No accent, no motion.
-            opacity={activeTemplate ? undefined : 0.5}
+            // Quiet states only: a step back while nothing is applied. No accent, no motion.
+            color={activeTemplate ? undefined : 'fg.subtle'}
             px="1"
             size="sm"
             variant="ghost"

@@ -3,7 +3,10 @@ export type WorkbenchThemeId = 'studio' | 'classic' | 'light' | 'osakaJade' | 'm
 /** Keep the ramp absolute: 50 lightest, 950 darkest, matching Chakra gray. */
 export type NeutralStep = 50 | 100 | 200 | 300 | 400 | 500 | 600 | 700 | 800 | 900 | 950;
 
-/** Inset, fill, grid and control stay explicit because their elevation order varies by theme. */
+/**
+ * Inset, fill, grid and control stay explicit because their elevation order varies by theme. Dark themes use step 400
+ * only for `fg.subtle`: keep it at 4.5:1 or better on step 800, the panel surface.
+ */
 export interface ThemeColors {
   neutral: Record<NeutralStep, string>;
   /** Invoke identity (lime). Two seeds; the palette's other steps derive in `system.ts`. */
@@ -36,7 +39,7 @@ const studio: ThemeColors = {
     100: 'oklch(91.5% 0 0)',
     200: 'oklch(82.5% 0 0)',
     300: 'oklch(73.5% 0 0)',
-    400: 'oklch(57.5% 0 0)',
+    400: 'oklch(64% 0 0)',
     500: 'oklch(42% 0 0)',
     600: 'oklch(36.5% 0 0)',
     700: 'oklch(31.5% 0 0)',
@@ -62,7 +65,7 @@ const classic: ThemeColors = {
     100: 'oklch(91.5% 0.005 264)',
     200: 'oklch(82.5% 0.008 264)',
     300: 'oklch(73.5% 0.011 264)',
-    400: 'oklch(57.5% 0.015 264)',
+    400: 'oklch(64% 0.015 264)',
     500: 'oklch(42% 0.014 264)',
     600: 'oklch(36.5% 0.013 264)',
     700: 'oklch(31.5% 0.012 264)',
@@ -114,7 +117,7 @@ const osakaJade: ThemeColors = {
     100: 'oklch(87.5% 0.03 178)',
     200: 'oklch(79% 0.033 179)',
     300: 'oklch(70.5% 0.036 180)',
-    400: 'oklch(53% 0.037 181)',
+    400: 'oklch(60.5% 0.037 181)',
     500: 'oklch(36.5% 0.038 182)',
     600: 'oklch(28.5% 0.03 183)',
     700: 'oklch(25.5% 0.026 183)',
@@ -139,7 +142,7 @@ const mono: ThemeColors = {
     100: 'oklch(88.789% 0 0)',
     200: 'oklch(80.168% 0 0)',
     300: 'oklch(71.547% 0 0)',
-    400: 'oklch(53.824% 0 0)',
+    400: 'oklch(61% 0 0)',
     500: 'oklch(34.846% 0 0)',
     600: 'oklch(28.908% 0 0)',
     700: 'oklch(27.274% 0 0)',
@@ -164,7 +167,7 @@ const ultradark: ThemeColors = {
     100: 'oklch(84.5% 0.008 250)',
     200: 'oklch(75.5% 0.007 250)',
     300: 'oklch(66.5% 0.007 250)',
-    400: 'oklch(47% 0.006 250)',
+    400: 'oklch(58% 0.006 250)',
     500: 'oklch(27% 0.005 250)',
     600: 'oklch(21% 0.004 250)',
     700: 'oklch(19% 0.004 250)',

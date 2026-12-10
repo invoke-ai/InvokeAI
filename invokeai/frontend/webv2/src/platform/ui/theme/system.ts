@@ -154,7 +154,7 @@ const semanticColors = {
 
   fg: stepRef(50, 950),
   'fg.muted': contrastStepRef(300, 700, 200, 800),
-  'fg.subtle': contrastStepRef(400, 500, 300, 700),
+  'fg.subtle': contrastStepRef(400, 600, 300, 700),
   'fg.grid': colorToken((theme) => theme.colors.grid),
   'fg.error': colorToken(danger),
   'fg.success': colorToken(success),
