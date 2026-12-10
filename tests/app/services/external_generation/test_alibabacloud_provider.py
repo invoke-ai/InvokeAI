@@ -121,11 +121,11 @@ def test_unknown_model_id_raises(monkeypatch: pytest.MonkeyPatch) -> None:
         provider.generate(request)
 
 
-def test_sync_routes_qwen_edit_max_with_reference_images(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_sync_sends_reference_images_before_the_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
     provider = _provider()
     ref = _make_image("red")
     request = _build_request(
-        _build_model("qwen-image-edit-max"),
+        _build_model("qwen-image-2.0"),
         reference_images=[ExternalReferenceImage(image=ref)],
     )
     captured: dict[str, Any] = {}
@@ -170,7 +170,7 @@ def test_sync_routes_qwen_edit_max_with_reference_images(monkeypatch: pytest.Mon
     assert content[0]["image"].endswith(encode_image_base64(ref))
     assert content[1] == {"text": request.prompt}
     assert len(content) == 2
-    assert payload["model"] == "qwen-image-edit-max"
+    assert payload["model"] == "qwen-image-2.0"
     assert payload["parameters"]["seed"] == request.seed
     assert result.provider_request_id == "req-1"
     assert len(result.images) == 1
