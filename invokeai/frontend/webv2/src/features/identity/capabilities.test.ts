@@ -14,6 +14,15 @@ const session = (overrides: Partial<AuthSession>): AuthSession => ({
   setupRequired: false,
   strictPasswordChecking: false,
   switchingAccount: false,
+  externalRefusal: null,
+  externalSignInPaused: false,
+  signingOut: false,
+  proxyAuthEnabled: false,
+  proxyLogoutUrl: null,
+  oidc: null,
+  postSignInPath: null,
+  proxySignInRequired: false,
+  setupIdentity: null,
   user: null,
   ...overrides,
 });
@@ -54,6 +63,7 @@ describe('Identity route capabilities', () => {
       email: 'user@example.com',
       is_active: true,
       last_login_at: null,
+      has_password: true,
       updated_at: '',
       user_id: 'user',
     };

@@ -32,6 +32,7 @@ from invokeai.app.api.routers import (
     boards,
     client_state,
     custom_nodes,
+    external_auth,
     files,
     fonts,
     gallery,
@@ -42,6 +43,7 @@ from invokeai.app.api.routers import (
     intermediates,
     model_manager,
     model_relationships,
+    oidc_auth,
     projects,
     recall_parameters,
     session_queue,
@@ -175,7 +177,14 @@ class SlidingWindowTokenMiddleware(BaseHTTPMiddleware):
         if (
             response.status_code < 400
             and request.method in ("POST", "PUT", "PATCH", "DELETE")
-            and route_path not in ("/api/v1/auth/login", "/api/v1/auth/logout", "/api/v1/auth/media-cookie")
+            and route_path
+            not in (
+                "/api/v1/auth/login",
+                "/api/v1/auth/logout",
+                "/api/v1/auth/media-cookie",
+                "/api/v1/auth/external/session",
+                "/api/v1/auth/external/link",
+            )
         ):
             auth_header = request.headers.get("authorization", "")
             if auth_header.startswith("Bearer "):
@@ -209,8 +218,11 @@ class SlidingWindowTokenMiddleware(BaseHTTPMiddleware):
                         # (e.g. generation-result writes) can't stall every concurrent
                         # request from inside this per-mutation middleware.
                         from invokeai.app.api.auth_dependencies import resolve_authorized_user
+                        from invokeai.app.api.proxy_identity import proxy_identity_of
 
-                        user = await run_in_threadpool(resolve_authorized_user, token_data)
+                        user = await run_in_threadpool(
+                            resolve_authorized_user, token_data, proxy_identity=proxy_identity_of(request.scope)
+                        )
                         if user is None:
                             return response
                         # Mint the replacement from the *database* record, not the old
@@ -383,8 +395,9 @@ def _identify_video_upload_user(scope: Scope) -> tuple[bool, str | None]:
     if token_data is None:
         return False, None
     from invokeai.app.api.auth_dependencies import resolve_authorized_user
+    from invokeai.app.api.proxy_identity import proxy_identity_of
 
-    if resolve_authorized_user(token_data) is None:
+    if resolve_authorized_user(token_data, proxy_identity=proxy_identity_of(scope)) is None:
         return False, None
     return True, token_data.user_id
 
@@ -805,6 +818,8 @@ configure_gzip(app, app_config.http_compression_level)
 # Include all routers
 # Authentication router should be first so it's registered before protected routes
 app.include_router(auth.auth_router, prefix="/api")
+app.include_router(external_auth.external_auth_router, prefix="/api")
+app.include_router(oidc_auth.oidc_auth_router, prefix="/api")
 app.include_router(utilities.utilities_router, prefix="/api")
 app.include_router(fonts.fonts_router, prefix="/api")
 app.include_router(model_manager.model_manager_router, prefix="/api")

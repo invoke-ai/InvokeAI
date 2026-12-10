@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
     import torch
 
+    from invokeai.app.services.auth.oidc import OidcService
     from invokeai.app.services.board_image_records.board_image_records_base import BoardImageRecordStorageBase
     from invokeai.app.services.board_images.board_images_base import BoardImagesServiceABC
     from invokeai.app.services.board_records.board_records_base import BoardRecordStorageBase
@@ -124,6 +125,7 @@ class InvocationServices:
         gallery_maintenance: "GalleryMaintenanceService | None" = None,
         working_memory_calibration: "WorkingMemoryCalibrationServiceBase | None" = None,
         board_access: "BoardAccessService | None" = None,
+        oidc: "OidcService | None" = None,
     ):
         self.board_images = board_images
         self.board_image_records = board_image_records
@@ -166,6 +168,7 @@ class InvocationServices:
         self.client_state_persistence = client_state_persistence
         self.project_records = project_records
         self.users = users
+        self.oidc = oidc
         self.files = files
         self.videos = videos
         self.video_files = video_files

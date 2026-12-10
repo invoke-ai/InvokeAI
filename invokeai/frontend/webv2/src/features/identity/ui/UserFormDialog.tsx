@@ -3,6 +3,7 @@ import { createUserFormSchema, PASSWORD_RULES_HINT, type UserFormValues } from '
 import { createUser, generatePassword, type UserDTO, type UserUpdateRequest } from '@features/identity/data/api';
 import { updateManagedUser, useAuthSession } from '@features/identity/session';
 import { AuthFormAlert } from '@features/identity/ui/AuthScreen';
+import { ManagedSignIns } from '@features/identity/ui/LinkedSignIns';
 import { PasswordInput, PasswordStrengthMeter } from '@features/identity/ui/PasswordInput';
 import { useIdentityNotify } from '@features/identity/ui/useIdentityNotify';
 import { useZodForm } from '@platform/react/useZodForm';
@@ -89,15 +90,19 @@ const UserForm = ({
   const isCreate = target.mode === 'create';
   const editedUser = target.mode === 'edit' ? target.user : null;
   const isSelf = editedUser !== null && editedUser.user_id === session.user?.user_id;
+  const externalSignInEnabled = session.proxyAuthEnabled || session.oidc !== null;
+  // Only the proxy can sign in an account without a password: an OIDC identity is linked with the account's password,
+  // and administrators cannot type one in.
+  const passwordOptional = session.proxyAuthEnabled;
 
   const schema = useMemo(
-    () => createUserFormSchema(session.strictPasswordChecking, isCreate),
-    [isCreate, session.strictPasswordChecking]
+    () => createUserFormSchema(session.strictPasswordChecking, isCreate, passwordOptional),
+    [passwordOptional, isCreate, session.strictPasswordChecking]
   );
   const initialValues: UserFormValues = useMemo(
     () => ({
       displayName: editedUser?.display_name ?? '',
-      email: '',
+      email: editedUser?.email ?? '',
       isAdmin: editedUser?.is_admin ?? false,
       password: '',
     }),
@@ -127,7 +132,7 @@ const UserForm = ({
               display_name: values.displayName.trim() || null,
               email: values.email,
               is_admin: values.isAdmin,
-              password: values.password,
+              password: values.password === '' ? undefined : values.password,
             });
           } else if (editedUser) {
             const changes: UserUpdateRequest = {};
@@ -135,6 +140,12 @@ const UserForm = ({
 
             if (displayName !== (editedUser.display_name ?? '')) {
               changes.display_name = displayName;
+            }
+
+            const email = values.email.trim();
+
+            if (email !== editedUser.email) {
+              changes.email = email;
             }
 
             if (values.password !== '') {
@@ -187,18 +198,20 @@ const UserForm = ({
       <Dialog.Body>
         <Stack gap="4">
           {form.formError ? <AuthFormAlert message={form.formError} tone="error" /> : null}
-          {isCreate ? (
-            <Field error={form.errors.email} label={t('users.email')}>
-              <Input
-                aria-invalid={form.errors.email ? true : undefined}
-                autoComplete="off"
-                autoFocus
-                placeholder="user@example.com"
-                value={form.values.email}
-                onChange={handleEmailChange}
-              />
-            </Field>
-          ) : null}
+          <Field
+            error={form.errors.email}
+            helpText={isCreate ? undefined : t('users.emailChangeHelp')}
+            label={t('users.email')}
+          >
+            <Input
+              aria-invalid={form.errors.email ? true : undefined}
+              autoComplete="off"
+              autoFocus={isCreate}
+              placeholder="user@example.com"
+              value={form.values.email}
+              onChange={handleEmailChange}
+            />
+          </Field>
           <Field helpText={t('users.displayNameHelp')} label={t('users.displayName')}>
             <Input autoComplete="off" value={form.values.displayName} onChange={handleDisplayNameChange} />
           </Field>
@@ -206,10 +219,14 @@ const UserForm = ({
             error={form.errors.password}
             helpText={
               isCreate
-                ? session.strictPasswordChecking
-                  ? PASSWORD_RULES_HINT
-                  : undefined
-                : t('users.leaveBlankPassword')
+                ? passwordOptional
+                  ? t('users.passwordOptionalHelp')
+                  : session.strictPasswordChecking
+                    ? PASSWORD_RULES_HINT
+                    : undefined
+                : editedUser?.has_password === false
+                  ? t('users.leaveBlankNoPassword')
+                  : t('users.leaveBlankPassword')
             }
             label={isCreate ? t('users.password') : t('users.newPassword')}
           >
@@ -252,6 +269,13 @@ const UserForm = ({
               <Switch.Thumb />
             </Switch.Control>
           </Switch.Root>
+          {editedUser ? (
+            <ManagedSignIns
+              externalSignInEnabled={externalSignInEnabled}
+              proxyAuthEnabled={session.proxyAuthEnabled}
+              userId={editedUser.user_id}
+            />
+          ) : null}
         </Stack>
       </Dialog.Body>
       <Dialog.Footer>

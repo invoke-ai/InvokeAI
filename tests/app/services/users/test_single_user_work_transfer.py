@@ -468,6 +468,7 @@ _STAYS_WITH_SYSTEM = {
     ("board_members", "granted_by"): "who granted a membership, a record of the past",
     ("user_invitations", "invited_by"): "who invited an account, a record of the past",
     ("user_sessions", "user_id"): "sign-in sessions; `system` never signs in",
+    ("user_identities", "user_id"): "who an account is at a sign-in provider; `system` is never linked",
     ("intermediates_browser_holds", "user_id"): "a short lease an open browser holds",
     ("image_projections", "user_id"): "a cache, rebuilt per account",
     ("session_queue_enqueue_receipts", "user_id"): "a receipt that makes one enqueue request idempotent",

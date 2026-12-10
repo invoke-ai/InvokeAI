@@ -3,7 +3,7 @@
 import secrets
 import string
 from datetime import timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Path, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials
@@ -17,6 +17,16 @@ from invokeai.app.api.auth_dependencies import (
     security,
 )
 from invokeai.app.api.dependencies import ApiDependencies
+from invokeai.app.api.proxy_identity import (
+    ProxyIdentity,
+    external_identity_of,
+    is_proxy_auth_enabled,
+    proxy_identity_names_account,
+    proxy_identity_names_user,
+    proxy_identity_of,
+)
+from invokeai.app.api.routers.oidc_auth import clear_ticket_cookie
+from invokeai.app.services.auth.oidc import is_oidc_enabled
 from invokeai.app.services.auth.token_service import (
     TokenData,
     create_access_token,
@@ -24,13 +34,19 @@ from invokeai.app.services.auth.token_service import (
 )
 from invokeai.app.services.users.users_common import (
     LAST_ADMIN_DETAIL,
+    PROXY_PROVIDER,
     SYSTEM_USER_ID,
     SYSTEM_USER_PROTECTED_DETAIL,
+    IdentityAlreadyLinkedError,
+    IdentityNotFoundError,
     SingleUserWork,
     SingleUserWorkTransfer,
     UserCreateRequest,
     UserDTO,
+    UserIdentityDTO,
+    UserNotFoundError,
     UserUpdateRequest,
+    emails_equal_ignoring_ascii_case,
     validate_email_with_special_domains,
 )
 
@@ -39,6 +55,59 @@ auth_router = APIRouter(prefix="/v1/auth", tags=["authentication"])
 # Token expiration constants (in days)
 TOKEN_EXPIRATION_NORMAL = 1  # 1 day for normal login
 TOKEN_EXPIRATION_REMEMBER_ME = 7  # 7 days for "remember me" login
+
+
+class IdentityMismatchDetail(BaseModel):
+    """A machine-readable refusal; `code` is what clients branch on."""
+
+    code: Literal["identity_mismatch"] = Field(description="Machine-readable reason")
+    message: str = Field(description="English sentence for logs and API users")
+
+
+class IdentityMismatchResponse(BaseModel):
+    """403 body when the proxy's identity names another account than the credentials do."""
+
+    detail: IdentityMismatchDetail
+
+
+class IdentityMismatch(HTTPException):
+    """403 `identity_mismatch`: the proxy names a different account than the sign-in is for."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "identity_mismatch",
+                "message": "The sign-in proxy names a different account than these credentials.",
+            },
+        )
+
+
+def check_identity_binding(request: Request, user_id: str | None, email: str) -> None:
+    """Refuse a sign-in as the account `user_id` with `email` (`user_id` None: one about to be created) while the
+    trusted proxy says the request is somebody else's."""
+    identity = proxy_identity_of(request.scope)
+    if identity is not None and not proxy_identity_names_account(
+        identity, user_id=user_id, email=email, users=ApiDependencies.invoker.services.users
+    ):
+        raise IdentityMismatch()
+
+
+def mint_session(request: Request, response: Response, user: UserDTO, *, remember_me: bool) -> "LoginResponse":
+    """Start a session for `user`: the access token (in the body) and the media cookie."""
+    expires_delta = timedelta(days=TOKEN_EXPIRATION_REMEMBER_ME if remember_me else TOKEN_EXPIRATION_NORMAL)
+    token = create_access_token(
+        TokenData(
+            user_id=user.user_id,
+            email=user.email,
+            is_admin=user.is_admin,
+            remember_me=remember_me,
+            token_epoch=user.token_epoch,
+        ),
+        expires_delta,
+    )
+    _set_media_cookie(request, response, token, int(expires_delta.total_seconds()))
+    return LoginResponse(token=token, user=user, expires_in=int(expires_delta.total_seconds()))
 
 
 def _issue_replacement_token(http_request: Request, response: Response, user: UserDTO, remember_me: bool) -> None:
@@ -149,6 +218,15 @@ def _set_media_cookie(request: Request, response: Response, token: str, max_age_
     )
 
 
+class SetupIdentity(BaseModel):
+    """Who the sign-in proxy says is setting the instance up; prefills the setup form."""
+
+    subject: str = Field(description="The proxy's id for the person, or their email in email mode")
+    email: str | None = Field(default=None, description="The person's email, when the proxy sent a valid one")
+    display_name: str | None = Field(default=None, description="The person's display name")
+    by_email: bool = Field(description="Whether the email is the account key, so the administrator must use it")
+
+
 class SetupStatusResponse(BaseModel):
     """Response for setup status check."""
 
@@ -160,16 +238,32 @@ class SetupStatusResponse(BaseModel):
         default=False,
         description="Whether work made in single-user mode exists, which the administrator created at setup receives; only during setup",
     )
+    proxy_auth_enabled: bool = Field(default=False, description="Whether people sign in through a trusted auth proxy")
+    proxy_logout_url: str | None = Field(
+        default=None, description="Where to send people on sign-out when a sign-in proxy is used"
+    )
+    oidc_enabled: bool = Field(default=False, description="Whether people can sign in with an OpenID Connect provider")
+    oidc_display_name: str | None = Field(
+        default=None, description="Name of the OpenID Connect provider for the sign-in button"
+    )
+    setup_identity: SetupIdentity | None = Field(
+        default=None, description="The proxy's identity of the request; only during setup"
+    )
 
 
 @auth_router.get("/status", response_model=SetupStatusResponse)
-def get_setup_status() -> SetupStatusResponse:
+def get_setup_status(request: Request) -> SetupStatusResponse:
     """Check if initial administrator setup is required.
 
     Returns:
         SetupStatusResponse indicating whether setup is needed and multiuser mode status
     """
     config = ApiDependencies.invoker.services.configuration
+
+    proxy_enabled = is_proxy_auth_enabled(config)
+    proxy_logout_url = config.proxy_auth_logout_url if proxy_enabled else None
+    oidc_enabled = is_oidc_enabled(config)
+    oidc_display_name = config.oidc_display_name if oidc_enabled else None
 
     # If multiuser is disabled, setup is never required
     if not config.multiuser:
@@ -195,10 +289,27 @@ def get_setup_status() -> SetupStatusResponse:
         strict_password_checking=config.strict_password_checking,
         admin_email=admin_email,
         has_single_user_work=has_single_user_work,
+        proxy_auth_enabled=proxy_enabled,
+        proxy_logout_url=proxy_logout_url,
+        oidc_enabled=oidc_enabled,
+        oidc_display_name=oidc_display_name,
+        setup_identity=_setup_identity(proxy_identity_of(request.scope)) if setup_required else None,
     )
 
 
-@auth_router.post("/login", response_model=LoginResponse)
+def _setup_identity(identity: ProxyIdentity | None) -> SetupIdentity | None:
+    if identity is None:
+        return None
+    external = external_identity_of(identity)
+    return SetupIdentity(
+        subject=external.subject,
+        email=external.email,
+        display_name=external.display_name,
+        by_email=external.by_email,
+    )
+
+
+@auth_router.post("/login", response_model=LoginResponse, responses={403: {"model": IdentityMismatchResponse}})
 def login(
     login_request: Annotated[LoginRequest, Body(description="Login credentials")],
     request: Request,
@@ -226,7 +337,9 @@ def login(
         )
 
     user_service = ApiDependencies.invoker.services.users
-    user = user_service.authenticate(login_request.email, login_request.password)
+    # Credentials first, so a caller without them learns nothing from the binding's answer; only a sign-in that
+    # passes both is recorded.
+    user = user_service.verify_credentials(login_request.email, login_request.password)
 
     if user is None:
         raise HTTPException(
@@ -238,25 +351,10 @@ def login(
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User account is disabled")
 
-    # Create token with appropriate expiration
-    expires_delta = timedelta(
-        days=TOKEN_EXPIRATION_REMEMBER_ME if login_request.remember_me else TOKEN_EXPIRATION_NORMAL
-    )
-    token_data = TokenData(
-        user_id=user.user_id,
-        email=user.email,
-        is_admin=user.is_admin,
-        remember_me=login_request.remember_me,
-        token_epoch=user.token_epoch,
-    )
-    token = create_access_token(token_data, expires_delta)
-    _set_media_cookie(request, response, token, int(expires_delta.total_seconds()))
-
-    return LoginResponse(
-        token=token,
-        user=user,
-        expires_in=int(expires_delta.total_seconds()),
-    )
+    check_identity_binding(request, user.user_id, user.email)
+    user = user_service.record_login(user.user_id)
+    clear_ticket_cookie(config, response)
+    return mint_session(request, response, user, remember_me=login_request.remember_me)
 
 
 @auth_router.post("/logout", response_model=LogoutResponse)
@@ -283,6 +381,7 @@ def logout(
     # TODO: Implement token invalidation when server-side session management is added
     # For now, this is a no-op since we use stateless JWT tokens
     response.delete_cookie(MEDIA_TOKEN_COOKIE, path=_media_cookie_path(request))
+    clear_ticket_cookie(ApiDependencies.invoker.services.configuration, response)
     return LogoutResponse(success=True)
 
 
@@ -357,9 +456,10 @@ def get_current_user_info(
     return user
 
 
-@auth_router.post("/setup", response_model=SetupResponse)
+@auth_router.post("/setup", response_model=SetupResponse, responses={403: {"model": IdentityMismatchResponse}})
 def setup_admin(
     request: Annotated[SetupRequest, Body(description="Admin account details")],
+    http_request: Request,
 ) -> SetupResponse:
     """Set up initial administrator account.
 
@@ -394,6 +494,18 @@ def setup_admin(
             detail="Administrator account already configured",
         )
 
+    # Behind a sign-in proxy the administrator is the person it names: in email mode that is the account's email, in
+    # ID mode the new account is linked to the proxy's id.
+    link = None
+    identity = proxy_identity_of(http_request.scope)
+    if identity is not None:
+        external = external_identity_of(identity)
+        if external.by_email:
+            if external.email is None or not emails_equal_ignoring_ascii_case(external.email, request.email):
+                raise IdentityMismatch()
+        else:
+            link = external
+
     # Create admin user - this will validate password strength
     try:
         user_data = UserCreateRequest(
@@ -402,7 +514,7 @@ def setup_admin(
             password=request.password,
             is_admin=True,
         )
-        user = user_service.create_admin(user_data, strict_password_checking=config.strict_password_checking)
+        user = user_service.create_admin(user_data, strict_password_checking=config.strict_password_checking, link=link)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
 
@@ -456,7 +568,9 @@ class AdminUserCreateRequest(BaseModel):
 
     email: str = Field(description="User email address")
     display_name: str | None = Field(default=None, description="Display name")
-    password: str = Field(description="User password")
+    password: str | None = Field(
+        default=None, description="User password; may be omitted only while sign-in through a proxy is enabled"
+    )
     is_admin: bool = Field(default=False, description="Whether user should have admin privileges")
 
     @field_validator("email")
@@ -469,10 +583,23 @@ class AdminUserCreateRequest(BaseModel):
 class AdminUserUpdateRequest(BaseModel):
     """Request body for admin to update any user."""
 
+    email: str | None = Field(default=None, description="New email address; ends the account's sessions")
     display_name: str | None = Field(default=None, description="Display name")
     password: str | None = Field(default=None, description="New password")
     is_admin: bool | None = Field(default=None, description="Whether user should have admin privileges")
     is_active: bool | None = Field(default=None, description="Whether user account should be active")
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, v: str | None) -> str | None:
+        """Validate email address, allowing special-use domains."""
+        return validate_email_with_special_domains(v) if v is not None else None
+
+
+class LinkProxyIdentityRequest(BaseModel):
+    """Request body for an administrator to link a sign-in proxy's id to an account."""
+
+    subject: str = Field(description="The id the proxy sends for the person")
 
 
 class UserProfileUpdateRequest(BaseModel):
@@ -549,6 +676,11 @@ def create_user(
     """
     user_service = ApiDependencies.invoker.services.users
     config = ApiDependencies.invoker.services.configuration
+    if request.password is None and not is_proxy_auth_enabled(config):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A password is required unless sign-in through a proxy is configured",
+        )
     try:
         user_data = UserCreateRequest(
             email=request.email,
@@ -625,7 +757,10 @@ def update_user(
     # password is refused for a different reason — see `_assert_system_user_protected`,
     # which is the backstop this friendly message fronts.
     if user_id == SYSTEM_USER_ID and (
-        request.is_active is False or request.is_admin is True or request.password is not None
+        request.is_active is False
+        or request.is_admin is True
+        or request.password is not None
+        or request.email is not None
     ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -648,8 +783,27 @@ def update_user(
             detail=LAST_ADMIN_DETAIL,
         )
 
+    # Changing one's own email while the proxy names the account by the old one would end the session in the
+    # account's loss: the next sign-in finds no account for the proxy's email and creates a new, non-admin one.
+    caller_identity = proxy_identity_of(http_request.scope)
+    if (
+        request.email is not None
+        and user_id == current_user.user_id
+        and caller_identity is not None
+        and request.email != before.email
+        and not proxy_identity_names_user(
+            caller_identity, before.model_copy(update={"email": request.email}), user_service
+        )
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Single sign-on identifies you by this email, so changing it here would lock you out of this "
+            "account. Change it with invoke-usermod --new-email together with the address at your identity provider.",
+        )
+
     try:
         changes = UserUpdateRequest(
+            email=request.email,
             display_name=request.display_name,
             password=request.password,
             is_admin=request.is_admin,
@@ -676,13 +830,17 @@ def update_user(
             token_epoch=updated.token_epoch,
         )
 
-    # An admin resetting their *own* password would otherwise lock themselves out: the
+    # An admin resetting their *own* password or email would otherwise lock themselves out: the
     # epoch bump kills the token that authenticated this request, and the sliding-window
     # middleware correctly refuses to refresh a revoked one. Mirror what /auth/me does.
     # An admin who deactivated themselves in the same request gets nothing: the token
     # would be rejected on its next use anyway, and setting the media cookie for an
     # account this request just disabled advertises a session that does not exist.
-    if request.password is not None and updated.user_id == current_user.user_id and updated.is_active:
+    if (
+        (request.password is not None or request.email is not None)
+        and updated.user_id == current_user.user_id
+        and updated.is_active
+    ):
         _issue_replacement_token(http_request, response, updated, current_user.remember_me)
 
     return updated
@@ -760,6 +918,93 @@ def delete_user(
             )
 
 
+@auth_router.get("/me/identities", response_model=list[UserIdentityDTO])
+def list_own_identities(current_user: CurrentUser) -> list[UserIdentityDTO]:
+    """The caller's identities at external sign-in providers. Read-only: an administrator links and unlinks them."""
+    return ApiDependencies.invoker.services.users.list_identities(current_user.user_id)
+
+
+def _require_user(user_id: str) -> UserDTO:
+    user = ApiDependencies.invoker.services.users.get(user_id)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return user
+
+
+@auth_router.get("/users/{user_id}/identities", response_model=list[UserIdentityDTO])
+def list_user_identities(
+    user_id: Annotated[str, Path(description="User ID")],
+    current_user: AdminUser,
+) -> list[UserIdentityDTO]:
+    """The user's identities at external sign-in providers. Requires admin privileges."""
+    _require_user(user_id)
+    return ApiDependencies.invoker.services.users.list_identities(user_id)
+
+
+@auth_router.post("/users/{user_id}/identities", response_model=UserIdentityDTO, status_code=status.HTTP_201_CREATED)
+def link_user_proxy_identity(
+    user_id: Annotated[str, Path(description="User ID")],
+    request: Annotated[LinkProxyIdentityRequest, Body(description="The proxy id to link")],
+    current_user: AdminUser,
+) -> UserIdentityDTO:
+    """Link a sign-in proxy's id to the user, so that person signs in to this account. Requires admin privileges.
+
+    Raises:
+        HTTPException: 400 for the protected system account or an empty id
+        HTTPException: 404 if the user is not found
+        HTTPException: 409 if the id is already linked to an account
+    """
+    user_service = ApiDependencies.invoker.services.users
+    try:
+        return user_service.link_identity(user_id, PROXY_PROVIDER, request.subject.strip())
+    except UserNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found") from e
+    except IdentityAlreadyLinkedError as e:
+        owner = user_service.get(e.owner_id) if e.owner_id else None
+        detail = f"This ID is already linked to {owner.email}" if owner is not None else str(e)
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail) from e
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+
+
+@auth_router.delete("/users/{user_id}/identities/{identity_id}", status_code=status.HTTP_204_NO_CONTENT)
+def unlink_user_identity(
+    user_id: Annotated[str, Path(description="User ID")],
+    identity_id: Annotated[str, Path(description="Identity ID")],
+    current_user: AdminUser,
+    http_request: Request,
+) -> None:
+    """Unlink an identity from the user. This ends the user's sessions. Requires admin privileges.
+
+    Raises:
+        HTTPException: 404 if the user has no such identity
+        HTTPException: 409 if it is the identity this very request signs in with
+    """
+    user_service = ApiDependencies.invoker.services.users
+    # Unlinking the identity one is signed in with would strand the caller: the proxy then names nobody.
+    caller_identity = proxy_identity_of(http_request.scope)
+    if caller_identity is not None and not caller_identity.by_email and user_id == current_user.user_id:
+        own = next((i for i in user_service.list_identities(user_id) if i.identity_id == identity_id), None)
+        if own is not None and own.provider == PROXY_PROVIDER and own.subject == caller_identity.subject:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="You are signed in with this identity. Another administrator, or "
+                "invoke-usermod --unlink-identity, can remove it.",
+            )
+    try:
+        user_service.unlink_identity(user_id, identity_id)
+    except IdentityNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
+    updated = user_service.get(user_id)
+    if updated is not None:
+        ApiDependencies.invoker.services.events.emit_user_access_changed(
+            user_id=updated.user_id,
+            is_admin=updated.is_admin,
+            is_active=updated.is_active,
+            token_epoch=updated.token_epoch,
+        )
+
+
 @auth_router.patch("/me", response_model=UserDTO)
 def update_current_user(
     request: Annotated[UserProfileUpdateRequest, Body(description="Profile fields to update")],
@@ -795,6 +1040,12 @@ def update_current_user(
 
     # Verify current password when attempting a password change
     if request.new_password is not None:
+        own = user_service.get(current_user.user_id)
+        if own is not None and not own.has_password:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="This account has no password; ask an administrator to set one",
+            )
         if not request.current_password:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -806,7 +1057,7 @@ def update_current_user(
         if user is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
-        authenticated = user_service.authenticate(user.email, request.current_password)
+        authenticated = user_service.verify_credentials(user.email, request.current_password)
         if authenticated is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

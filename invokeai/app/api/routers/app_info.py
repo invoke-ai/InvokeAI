@@ -219,7 +219,7 @@ def _redact_config_secrets(config: InvokeAIAppConfig) -> InvokeAIAppConfig:
     configured.
 
     NOTE: coverage is by convention, not automatic. Only `*_api_key` fields listed in
-    EXTERNAL_PROVIDER_CONFIG_FIELDS plus `remote_api_tokens` and credentials embedded in
+    EXTERNAL_PROVIDER_CONFIG_FIELDS plus `oidc_client_secret`, `remote_api_tokens` and credentials embedded in
     `download_proxy` are masked. If you add a credential to InvokeAIAppConfig under any other
     name, you must extend this function or it will be served verbatim.
     """
@@ -230,6 +230,9 @@ def _redact_config_secrets(config: InvokeAIAppConfig) -> InvokeAIAppConfig:
             continue
         if getattr(config, field_name, None):
             updates[field_name] = REDACTED_SECRET
+
+    if config.oidc_client_secret:
+        updates["oidc_client_secret"] = REDACTED_SECRET
 
     if config.remote_api_tokens:
         updates["remote_api_tokens"] = [

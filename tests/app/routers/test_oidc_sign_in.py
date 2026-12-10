@@ -1,0 +1,812 @@
+"""Sign-in with OpenID Connect end to end: the real app and routes against an in-process provider."""
+
+import base64
+import hashlib
+import logging
+import os
+import threading
+import time
+from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from fastapi.testclient import TestClient
+
+from invokeai.app.api.dependencies import ApiDependencies
+from invokeai.app.api.proxy_identity import ProxyIdentityMiddleware
+from invokeai.app.api_app import app
+from invokeai.app.services.auth import token_service
+from invokeai.app.services.auth.oidc import OidcService
+from invokeai.app.services.auth.token_service import TokenData, create_access_token, set_jwt_secret, verify_token
+from invokeai.app.services.invoker import Invoker
+from invokeai.app.services.users.users_common import PROXY_PROVIDER, ExternalIdentity, UserCreateRequest
+from tests.fixtures.fake_oidc_provider import ISSUER, FakeOidcProvider
+
+BASE = "https://invoke.example"
+REDIRECT = f"{BASE}/api/v1/auth/oidc/callback"
+# With an https redirect URL (see `Env.configure`) the cookies are host-locked.
+OIDC_FLOW_COOKIE = "__Host-invokeai_oidc_flow"
+OIDC_TICKET_COOKIE = "__Host-invokeai_oidc_ticket"
+
+
+class _Deps(ApiDependencies):
+    invoker: Invoker
+
+    def __init__(self, invoker: Invoker) -> None:
+        self.invoker = invoker
+
+
+@pytest.fixture(autouse=True, scope="module")
+def jwt_secret() -> None:
+    set_jwt_secret("test-secret-key-for-unit-tests-only-do-not-use-in-production")
+
+
+@pytest.fixture(autouse=True, scope="module")
+def root(invokeai_root_dir: Path) -> None:
+    os.environ["INVOKEAI_ROOT"] = invokeai_root_dir.as_posix()
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class Env:
+    def __init__(self, invoker: Invoker, idp: FakeOidcProvider, clock: Clock) -> None:
+        self.invoker = invoker
+        self.idp = idp
+        self.clock = clock
+        self.config = invoker.services.configuration
+        self.users = invoker.services.users
+        self.client = TestClient(app, base_url=BASE)
+
+    def configure(
+        self, *, auto_create: bool = False, base_url: str | None = None, name: str | None = "Authelia"
+    ) -> None:
+        c = self.config
+        c.multiuser = True
+        c.base_url = base_url
+        c.oidc_issuer = ISSUER
+        c.oidc_client_id = "invokeai"
+        c.oidc_client_secret = "s3cret"
+        c.oidc_redirect_url = f"{BASE}{base_url or ''}/api/v1/auth/oidc/callback"
+        c.oidc_display_name = name
+        c.oidc_auto_create = auto_create
+        service = OidcService(c, session=self.idp.session(), monotonic=self.clock)
+        self.invoker.services.oidc = service
+
+    def proxied(self, *, by_email: bool = False) -> TestClient:
+        """A client whose requests reach the app through a trusted proxy; the identity is in `x-auth-user` (or, by
+        email, in `x-auth-email`)."""
+        c = self.config
+        if by_email:
+            c.proxy_auth_email_header = "x-auth-email"
+        else:
+            c.proxy_auth_user_header = "x-auth-user"
+        c.proxy_auth_trusted_networks = ["127.0.0.1"]
+        middleware = ProxyIdentityMiddleware(
+            app,
+            user_header=None if by_email else "x-auth-user",
+            email_header="x-auth-email" if by_email else None,
+            name_header=None,
+            trusted_networks=["127.0.0.1"],
+        )
+        return TestClient(middleware, client=("127.0.0.1", 50000), base_url=BASE)
+
+    def account(self, email: str, password: str | None = "UserPass123", admin: bool = False) -> Any:
+        return self.users.create(UserCreateRequest(email=email, password=password, is_admin=admin))
+
+    def start(self, client: TestClient | None = None) -> Any:
+        return (client or self.client).get("/api/v1/auth/oidc/start", follow_redirects=False)
+
+    def sign_in(self, client: TestClient | None = None, **claims: Any) -> Any:
+        """Start, let the provider answer with an ID token carrying `claims`, and return the callback's response."""
+        client = client or self.client
+        query = authorization_query(self.start(client))
+        self.idp.respond_with(self.idp.id_token(query["nonce"], **claims))
+        return client.get(
+            "/api/v1/auth/oidc/callback", params={"code": "code-1", "state": query["state"]}, follow_redirects=False
+        )
+
+
+@pytest.fixture
+def idp() -> FakeOidcProvider:
+    return FakeOidcProvider()
+
+
+@pytest.fixture
+def env(monkeypatch: pytest.MonkeyPatch, mock_invoker: Invoker, idp: FakeOidcProvider) -> Env:
+    deps = _Deps(mock_invoker)
+    for target in (
+        "invokeai.app.api.routers.auth",
+        "invokeai.app.api.routers.external_auth",
+        "invokeai.app.api.routers.oidc_auth",
+        "invokeai.app.api.auth_dependencies",
+        "invokeai.app.api_app",
+        "invokeai.app.api.routers.app_info",
+    ):
+        monkeypatch.setattr(f"{target}.ApiDependencies", deps)
+    mock_invoker.services.events.emit_user_access_changed = MagicMock()
+    environment = Env(mock_invoker, idp, Clock())
+    environment.configure()
+    yield environment
+    if mock_invoker.services.oidc is not None:
+        mock_invoker.services.oidc.stop()
+    mock_invoker.services.oidc = None
+
+
+def authorization_query(response: Any) -> dict[str, str]:
+    assert response.status_code == 302, response.text
+    return {name: values[0] for name, values in parse_qs(urlsplit(response.headers["location"]).query).items()}
+
+
+def cookie_lines(response: Any, name: str) -> list[str]:
+    return [line for line in response.headers.get_list("set-cookie") if line.startswith(f"{name}=")]
+
+
+def cookie_attributes(line: str) -> dict[str, str | bool]:
+    parts = [p.strip() for p in line.split(";")]
+    return {
+        **{p.split("=", 1)[0].lower(): p.split("=", 1)[1] for p in parts[1:] if "=" in p},
+        **{p.lower(): True for p in parts[1:] if "=" not in p},
+    }
+
+
+def cookie_value(line: str) -> str:
+    return line.split(";", 1)[0].split("=", 1)[1]
+
+
+def login_error(response: Any) -> str:
+    assert response.status_code == 302
+    assert response.headers["cache-control"] == "no-store"
+    location = response.headers["location"]
+    assert location.startswith(f"{BASE}/#/login?oidc_error="), location
+    return location.split("oidc_error=", 1)[1]
+
+
+def exchange(client: TestClient, source: str = "oidc", **kwargs: Any) -> Any:
+    return client.post("/api/v1/auth/external/session", json={"source": source}, **kwargs)
+
+
+def refusal(response: Any) -> dict[str, Any]:
+    assert response.status_code == 403, response.text
+    return response.json()["detail"]
+
+
+# --- the redirect to the provider ---------------------------------------------------------------------------------
+
+
+def test_start_redirects_to_the_provider_with_pkce(env: Env) -> None:
+    response = env.start()
+    query = authorization_query(response)
+    location = urlsplit(response.headers["location"])
+
+    assert f"{location.scheme}://{location.netloc}{location.path}" == f"{ISSUER}/authorize"
+    assert response.headers["cache-control"] == "no-store"
+    assert query["response_type"] == "code"
+    assert query["client_id"] == "invokeai"
+    assert query["redirect_uri"] == REDIRECT
+    assert query["code_challenge_method"] == "S256"
+
+    flow = token_service.verify_oidc_flow_token(cookie_value(cookie_lines(response, OIDC_FLOW_COOKIE)[0]))
+    assert flow is not None
+    assert (flow.state, flow.nonce) == (query["state"], query["nonce"])
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(flow.code_verifier.encode()).digest()).rstrip(b"=")
+    assert query["code_challenge"] == challenge.decode()
+
+
+def test_start_sets_a_scoped_flow_cookie(env: Env) -> None:
+    attributes = cookie_attributes(cookie_lines(env.start(), OIDC_FLOW_COOKIE)[0])
+    assert attributes["path"] == "/"
+    assert "domain" not in attributes
+    assert attributes["max-age"] == "600"
+    assert attributes["samesite"].lower() == "lax"
+    assert attributes["httponly"] is True
+    assert attributes["secure"] is True
+
+
+def test_cookies_of_a_plain_loopback_http_redirect_url_have_plain_names_and_scoped_paths(env: Env) -> None:
+    env.config.base_url = "/invoke"
+    env.config.oidc_redirect_url = "http://localhost:9090/invoke/api/v1/auth/oidc/callback"
+    client = TestClient(app, base_url="http://localhost:9090")
+    start = env.start(client)
+    assert cookie_lines(start, OIDC_FLOW_COOKIE) == []
+    attributes = cookie_attributes(cookie_lines(start, "invokeai_oidc_flow")[0])
+    assert "secure" not in attributes
+    assert attributes["path"] == "/invoke/api/v1/auth/oidc"
+
+    query = authorization_query(start)
+    env.idp.respond_with(env.idp.id_token(query["nonce"]))
+    flow = cookie_value(cookie_lines(start, "invokeai_oidc_flow")[0])
+    response = client.get(
+        "/api/v1/auth/oidc/callback",
+        params={"code": "c", "state": query["state"]},
+        headers={"cookie": f"invokeai_oidc_flow={flow}"},
+        follow_redirects=False,
+    )
+    ticket = cookie_attributes(cookie_lines(response, "invokeai_oidc_ticket")[0])
+    assert "secure" not in ticket
+    assert ticket["path"] == "/invoke/api/v1/auth/external"
+    assert {cookie_attributes(line)["path"] for line in cookie_lines(response, "invokeai_oidc_flow")} == {
+        "/invoke/api/v1/auth/oidc"
+    }
+
+
+def test_start_accepts_no_return_target(env: Env) -> None:
+    response = env.client.get(
+        "/api/v1/auth/oidc/start", params={"return_to": "https://evil.example"}, follow_redirects=False
+    )
+    assert response.headers["location"].startswith(f"{ISSUER}/authorize?")
+    assert "evil" not in response.headers["location"]
+
+
+def test_start_without_discovery_returns_to_the_login_page(env: Env, idp: FakeOidcProvider) -> None:
+    idp.discovery_status = 503
+    response = env.start()
+    assert login_error(response) == "unavailable"
+    assert not any(cookie_attributes(line).get("max-age") != "0" for line in cookie_lines(response, OIDC_FLOW_COOKIE))
+
+
+# --- the callback -------------------------------------------------------------------------------------------------
+
+
+def test_callback_success_leaves_a_ticket_and_returns_to_the_login_page(env: Env) -> None:
+    response = env.sign_in()
+
+    assert response.status_code == 302
+    assert response.headers["location"] == f"{BASE}/#/login?oidc=complete"
+    assert response.headers["cache-control"] == "no-store"
+    ticket = cookie_lines(response, OIDC_TICKET_COOKIE)
+    assert len(ticket) == 1
+    attributes = cookie_attributes(ticket[0])
+    assert attributes["path"] == "/"
+    assert "domain" not in attributes
+    assert attributes["max-age"] == "300"
+    assert attributes["samesite"].lower() == "lax"
+    assert attributes["httponly"] is True
+    assert attributes["secure"] is True
+    assert len(cookie_value(ticket[0])) >= 43
+    flow = cookie_lines(response, OIDC_FLOW_COOKIE)
+    assert [cookie_attributes(line)["max-age"] for line in flow] == ["0"]
+    assert env.idp.last("/token").form["code"] == "code-1"
+
+
+def test_wrong_state_is_refused(env: Env) -> None:
+    query = authorization_query(env.start())
+    env.idp.respond_with(env.idp.id_token(query["nonce"]))
+    response = env.client.get(
+        "/api/v1/auth/oidc/callback", params={"code": "c", "state": "forged"}, follow_redirects=False
+    )
+    assert login_error(response) == "state_mismatch"
+    assert env.idp.count("/token") == 0
+    assert cookie_lines(response, OIDC_FLOW_COOKIE) == []  # not this sign-in's answer: the one in progress stays
+    assert cookie_lines(response, OIDC_TICKET_COOKIE) == []
+
+
+def test_a_stray_link_does_not_end_the_sign_in_in_progress(env: Env) -> None:
+    query = authorization_query(env.start())
+    stray = env.client.get("/api/v1/auth/oidc/callback", params={"state": "x"}, follow_redirects=False)
+    assert login_error(stray) == "state_mismatch"
+    assert cookie_lines(stray, OIDC_FLOW_COOKIE) == []
+
+    env.idp.respond_with(env.idp.id_token(query["nonce"]))
+    response = env.client.get(
+        "/api/v1/auth/oidc/callback", params={"code": "c", "state": query["state"]}, follow_redirects=False
+    )
+    assert response.headers["location"].endswith("#/login?oidc=complete")
+
+
+def test_missing_state_is_refused(env: Env) -> None:
+    env.start()
+    response = env.client.get("/api/v1/auth/oidc/callback", params={"code": "c"}, follow_redirects=False)
+    assert login_error(response) == "state_mismatch"
+
+
+def test_callback_without_a_flow_cookie_is_expired(env: Env) -> None:
+    response = TestClient(app, base_url=BASE).get(
+        "/api/v1/auth/oidc/callback", params={"code": "c", "state": "s"}, follow_redirects=False
+    )
+    assert login_error(response) == "expired"
+    assert env.idp.count("/token") == 0
+
+
+def test_an_expired_flow_cookie_is_expired(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import timedelta
+
+    monkeypatch.setattr(token_service, "OIDC_FLOW_LIFETIME", timedelta(seconds=-5))
+    query = authorization_query(env.start())
+    response = env.client.get(
+        "/api/v1/auth/oidc/callback", params={"code": "c", "state": query["state"]}, follow_redirects=False
+    )
+    assert login_error(response) == "expired"
+
+
+def test_provider_error_is_denied(env: Env) -> None:
+    query = authorization_query(env.start())
+    response = env.client.get(
+        "/api/v1/auth/oidc/callback",
+        params={"error": "access_denied", "state": query["state"]},
+        follow_redirects=False,
+    )
+    assert login_error(response) == "denied"
+    assert env.idp.count("/token") == 0
+
+
+@pytest.mark.parametrize("params", [{"error": "access_denied"}, {"error": "access_denied", "state": "forged"}])
+def test_an_error_parameter_without_the_right_state_is_not_the_providers_answer(env: Env, params: dict) -> None:
+    authorization_query(env.start())
+    response = env.client.get("/api/v1/auth/oidc/callback", params=params, follow_redirects=False)
+    assert login_error(response) == "state_mismatch"
+
+
+def test_the_providers_error_is_logged_without_line_breaks(env: Env, caplog: pytest.LogCaptureFixture) -> None:
+    query = authorization_query(env.start())
+    with caplog.at_level(logging.INFO):
+        env.client.get(
+            "/api/v1/auth/oidc/callback",
+            params={"error": "x'\r\n[ERROR] forged line\x1b[31m", "state": query["state"]},
+            follow_redirects=False,
+        )
+    logged = [r.getMessage() for r in caplog.records if "forged line" in r.getMessage()]
+    assert len(logged) == 1
+    assert not any(c in logged[0] for c in "\r\n\x1b")
+
+
+def test_failed_token_exchange(env: Env) -> None:
+    query = authorization_query(env.start())
+    env.idp.token_status, env.idp.token_body = 400, {"error": "invalid_grant"}
+    response = env.client.get(
+        "/api/v1/auth/oidc/callback", params={"code": "c", "state": query["state"]}, follow_redirects=False
+    )
+    assert login_error(response) == "token_exchange_failed"
+    assert cookie_lines(response, OIDC_TICKET_COOKIE) == []
+
+
+def test_invalid_id_token(env: Env) -> None:
+    response = env.sign_in(nonce="not-the-nonce")
+    assert login_error(response) == "invalid_id_token"
+    assert cookie_lines(response, OIDC_TICKET_COOKIE) == []
+
+
+def test_the_flow_cookie_is_single_purpose(env: Env) -> None:
+    """The callback does not accept an access token as its flow cookie, and an access token's holder gains nothing."""
+    access = create_access_token(TokenData(user_id="u", email="a@example.com", is_admin=True))
+    response = TestClient(app, base_url=BASE).get(
+        "/api/v1/auth/oidc/callback",
+        params={"code": "c", "state": "s"},
+        headers={"cookie": f"{OIDC_FLOW_COOKIE}={access}"},
+        follow_redirects=False,
+    )
+    assert login_error(response) == "expired"
+
+
+def test_the_flow_cookie_is_not_an_access_token(env: Env) -> None:
+    flow = cookie_value(cookie_lines(env.start(), OIDC_FLOW_COOKIE)[0])
+    assert verify_token(flow) is None
+    env.account("admin@example.com", admin=True)
+    assert env.client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {flow}"}).status_code == 401
+
+
+def test_base_url_moves_the_redirect_target_but_not_the_host_locked_cookies(env: Env) -> None:
+    env.configure(base_url="/invoke")
+    start = env.start()
+    assert cookie_attributes(cookie_lines(start, OIDC_FLOW_COOKIE)[0])["path"] == "/"
+
+    query = authorization_query(start)
+    env.idp.respond_with(env.idp.id_token(query["nonce"]))
+    response = env.client.get(
+        "/api/v1/auth/oidc/callback", params={"code": "c", "state": query["state"]}, follow_redirects=False
+    )
+    assert response.headers["location"] == f"{BASE}/invoke/#/login?oidc=complete"
+    assert cookie_attributes(cookie_lines(response, OIDC_TICKET_COOKIE)[0])["path"] == "/"
+
+
+def test_routes_are_404_when_oidc_is_off(env: Env) -> None:
+    env.invoker.services.oidc = None
+    assert env.client.get("/api/v1/auth/oidc/start", follow_redirects=False).status_code == 404
+    assert env.client.get("/api/v1/auth/oidc/callback", follow_redirects=False).status_code == 404
+
+
+# --- the session exchange -----------------------------------------------------------------------------------------
+
+
+def test_linking_keeps_the_ticket_until_it_succeeds(env: Env) -> None:
+    env.account("admin@example.com", admin=True)
+    alice = env.account("alice@example.com")
+    env.sign_in(sub="alice-sub", email="alice@example.com")
+
+    detail = refusal(exchange(env.client))
+    assert detail["code"] == "not_linked"
+    assert detail["can_link"] is True
+    assert detail["identity"]["provider"] == ISSUER
+    assert detail["identity"]["subject"] == "alice-sub"
+
+    wrong = env.client.post(
+        "/api/v1/auth/external/link",
+        json={"source": "oidc", "email": "alice@example.com", "password": "Wrong1234"},
+    )
+    assert wrong.status_code == 401
+    assert wrong.json()["detail"]["code"] == "invalid_credentials"
+    assert refusal(exchange(env.client))["code"] == "not_linked"  # the ticket survived both refusals
+
+    ticket = env.client.cookies.get(OIDC_TICKET_COOKIE, path="/")
+    linked = env.client.post(
+        "/api/v1/auth/external/link",
+        json={"source": "oidc", "email": "alice@example.com", "password": "UserPass123"},
+    )
+    assert linked.status_code == 200, linked.text
+    assert linked.json()["user"]["user_id"] == alice.user_id
+    assert verify_token(linked.json()["token"]) is not None
+    assert [cookie_attributes(line)["max-age"] for line in cookie_lines(linked, OIDC_TICKET_COOKIE)] == ["0"]
+
+    # The ticket is used up, also for a client that still holds the cookie.
+    stale = exchange(TestClient(app, base_url=BASE), headers={"cookie": f"{OIDC_TICKET_COOKIE}={ticket}"})
+    assert (stale.status_code, stale.json()["detail"]["code"]) == (401, "no_identity")
+
+    # The identity is linked now: the next sign-in goes straight through.
+    env.sign_in(sub="alice-sub", email="alice@example.com")
+    again = exchange(env.client)
+    assert again.status_code == 200
+    assert again.json()["user"]["user_id"] == alice.user_id
+
+
+def test_session_exchange_without_a_ticket_or_proxy_is_no_identity(env: Env) -> None:
+    env.account("admin@example.com", admin=True)
+    response = exchange(env.client)
+    assert (response.status_code, response.json()["detail"]["code"]) == (401, "no_identity")
+    assert "provider" in response.json()["detail"]["message"]
+
+
+def test_setup_is_required_before_oidc_sign_in(env: Env) -> None:
+    env.sign_in()
+    response = exchange(env.client)
+    assert (response.status_code, response.json()["detail"]["code"]) == (409, "setup_required")
+
+    env.account("admin@example.com", admin=True)  # the ticket was not used up by the refusal
+    assert refusal(exchange(env.client))["code"] == "not_linked"
+
+
+def test_an_expired_ticket_is_no_identity(env: Env) -> None:
+    env.account("admin@example.com", admin=True)
+    env.sign_in()
+    env.clock.now += 301
+    response = exchange(env.client)
+    assert (response.status_code, response.json()["detail"]["code"]) == (401, "no_identity")
+
+
+def test_auto_create_makes_a_passwordless_non_admin_account(env: Env) -> None:
+    env.configure(auto_create=True)
+    env.account("admin@example.com", admin=True)
+    env.sign_in(sub="new-sub", email="New@Example.com", name="Newcomer")
+
+    response = exchange(env.client)
+    assert response.status_code == 200, response.text
+    user = response.json()["user"]
+    assert (user["email"], user["display_name"], user["is_admin"]) == ("New@example.com", "Newcomer", False)
+    assert env.users.get_by_email("New@example.com") is not None
+    assert env.users.verify_credentials("New@example.com", "") is None
+
+    env.sign_in(sub="new-sub", email="New@Example.com")
+    assert exchange(env.client).json()["user"]["user_id"] == user["user_id"]
+
+
+def test_auto_create_needs_a_verified_email(env: Env) -> None:
+    env.configure(auto_create=True)
+    env.account("admin@example.com", admin=True)
+    env.sign_in(sub="new-sub", email="new@example.com", email_verified=False)
+
+    assert refusal(exchange(env.client))["code"] == "email_unverified"
+    assert env.users.get_by_email("new@example.com") is None
+    assert refusal(exchange(env.client))["code"] == "email_unverified"  # still held
+
+
+def test_without_auto_create_no_account_is_made(env: Env) -> None:
+    env.account("admin@example.com", admin=True)
+    env.sign_in(sub="new-sub", email="new@example.com")
+
+    assert refusal(exchange(env.client))["code"] == "not_linked"
+    assert env.users.get_by_email("new@example.com") is None
+
+
+def test_an_oidc_ticket_signs_in_only_as_the_account_the_proxy_names(env: Env) -> None:
+    """With both configured, the proxy's identity of the request still has to name the account being signed in."""
+    client = env.proxied()
+    env.account("admin@example.com", admin=True)
+    alice = env.account("alice@example.com")
+    for provider, subject in ((ISSUER, "alice-sub"), (PROXY_PROVIDER, "alice-proxy")):
+        env.users.link_external(
+            ExternalIdentity(provider=provider, subject=subject), "alice@example.com", "UserPass123"
+        )
+
+    env.sign_in(client, sub="alice-sub")
+    mismatch = exchange(client, headers={"x-auth-user": "somebody-else"})
+    assert (mismatch.status_code, mismatch.json()["detail"]["code"]) == (403, "identity_mismatch")
+
+    env.sign_in(client, sub="alice-sub")
+    match = exchange(client, headers={"x-auth-user": "alice-proxy"})
+    assert match.status_code == 200, match.text
+    assert match.json()["user"]["user_id"] == alice.user_id
+
+
+def link_proxy_identity(env: Env, email: str, subject: str) -> None:
+    env.users.link_external(ExternalIdentity(provider=PROXY_PROVIDER, subject=subject), email, "UserPass123")
+
+
+# --- the identity source ------------------------------------------------------------------------------------------
+
+
+def test_a_ticket_left_in_the_browser_is_not_the_proxys_identity(env: Env) -> None:
+    """A shared browser: Mallory's sign-in was refused and left its ticket. Bob's proxy exchange and link must use
+    Bob's identity, never hers."""
+    client = env.proxied()
+    env.account("admin@example.com", admin=True)
+    bob = env.account("bob@example.com")
+    link_proxy_identity(env, "bob@example.com", "bob-proxy")
+    env.sign_in(client, sub="mallory-sub", email="mallory@example.com")
+    assert refusal(exchange(client))["code"] == "not_linked"  # her attempt, and the ticket stays
+
+    exchanged = exchange(client, "proxy", headers={"x-auth-user": "bob-proxy"})
+    assert exchanged.status_code == 200, exchanged.text
+    assert exchanged.json()["user"]["user_id"] == bob.user_id
+
+    linked = client.post(
+        "/api/v1/auth/external/link",
+        json={"source": "proxy", "email": "bob@example.com", "password": "UserPass123"},
+        headers={"x-auth-user": "bob-proxy"},
+    )
+    assert linked.status_code == 200, linked.text
+    assert env.users.identity_owner(ISSUER, "mallory-sub") is None
+    assert [i.provider for i in env.users.list_identities(bob.user_id)] == [PROXY_PROVIDER]
+
+
+def test_the_default_source_is_the_proxy(env: Env) -> None:
+    client = env.proxied()
+    env.account("admin@example.com", admin=True)
+    bob = env.account("bob@example.com")
+    link_proxy_identity(env, "bob@example.com", "bob-proxy")
+    env.sign_in(client, sub="mallory-sub", email="mallory@example.com")
+
+    response = client.post("/api/v1/auth/external/session", json={}, headers={"x-auth-user": "bob-proxy"})
+    assert response.status_code == 200, response.text
+    assert response.json()["user"]["user_id"] == bob.user_id
+
+
+def test_the_oidc_source_never_falls_back_to_the_proxy(env: Env) -> None:
+    client = env.proxied()
+    env.account("admin@example.com", admin=True)
+    env.account("bob@example.com")
+    link_proxy_identity(env, "bob@example.com", "bob-proxy")
+
+    for response in (
+        exchange(client, "oidc", headers={"x-auth-user": "bob-proxy"}),
+        client.post(
+            "/api/v1/auth/external/link",
+            json={"source": "oidc", "email": "bob@example.com", "password": "UserPass123"},
+            headers={"x-auth-user": "bob-proxy"},
+        ),
+    ):
+        assert (response.status_code, response.json()["detail"]["code"]) == (401, "no_identity")
+
+
+def test_a_proxy_exchange_leaves_the_ticket_alone(env: Env) -> None:
+    client = env.proxied()
+    env.account("admin@example.com", admin=True)
+    env.account("bob@example.com")
+    link_proxy_identity(env, "bob@example.com", "bob-proxy")
+    env.sign_in(client, sub="mallory-sub", email="mallory@example.com")
+
+    proxied = exchange(client, "proxy", headers={"x-auth-user": "bob-proxy"})
+    assert proxied.status_code == 200
+    assert cookie_lines(proxied, OIDC_TICKET_COOKIE) == []
+    assert refusal(exchange(client))["code"] == "not_linked"  # still there for the OIDC source
+
+
+def test_an_unknown_source_is_rejected(env: Env) -> None:
+    assert env.client.post("/api/v1/auth/external/session", json={"source": "other"}).status_code == 422
+
+
+def test_password_login_and_logout_clear_the_ticket_cookie(env: Env) -> None:
+    env.account("admin@example.com", admin=True)
+    env.sign_in(sub="x-sub")
+
+    login = env.client.post("/api/v1/auth/login", json={"email": "admin@example.com", "password": "UserPass123"})
+    assert login.status_code == 200
+    assert [cookie_attributes(line)["max-age"] for line in cookie_lines(login, OIDC_TICKET_COOKIE)] == ["0"]
+    assert cookie_attributes(cookie_lines(login, OIDC_TICKET_COOKIE)[0])["path"] == "/"
+
+    logout = env.client.post("/api/v1/auth/logout", headers={"Authorization": f"Bearer {login.json()['token']}"})
+    assert logout.status_code == 200
+    assert [cookie_attributes(line)["max-age"] for line in cookie_lines(logout, OIDC_TICKET_COOKIE)] == ["0"]
+
+
+def test_login_does_not_touch_the_ticket_cookie_without_oidc(env: Env) -> None:
+    env.invoker.services.oidc = None
+    env.config.oidc_issuer = None
+    env.config.oidc_redirect_url = None
+    env.account("admin@example.com", admin=True)
+    login = env.client.post("/api/v1/auth/login", json={"email": "admin@example.com", "password": "UserPass123"})
+    assert login.status_code == 200
+    assert not any("oidc" in line for line in login.headers.get_list("set-cookie"))
+
+
+# --- no writes before the binding is checked ----------------------------------------------------------------------
+
+
+def test_a_refused_link_writes_nothing(env: Env) -> None:
+    """The proxy names Bob, the credentials are Alice's: 403, and the identity is not linked nor a login recorded."""
+    client = env.proxied()
+    env.account("admin@example.com", admin=True)
+    alice = env.account("alice@example.com")
+    env.account("bob@example.com")
+    link_proxy_identity(env, "bob@example.com", "bob-proxy")
+    logged_in_before = env.users.get(alice.user_id).last_login_at
+    env.sign_in(client, sub="oidc-x", email="x@example.com")
+
+    response = client.post(
+        "/api/v1/auth/external/link",
+        json={"source": "oidc", "email": "alice@example.com", "password": "UserPass123"},
+        headers={"x-auth-user": "bob-proxy"},
+    )
+    assert (response.status_code, response.json()["detail"]["code"]) == (403, "identity_mismatch")
+    assert env.users.identity_owner(ISSUER, "oidc-x") is None
+    assert env.users.get(alice.user_id).last_login_at == logged_in_before
+
+
+def test_a_refused_sign_in_with_auto_create_makes_no_account(env: Env) -> None:
+    env.configure(auto_create=True)
+    client = env.proxied()
+    env.account("admin@example.com", admin=True)
+    env.account("bob@example.com")
+    link_proxy_identity(env, "bob@example.com", "bob-proxy")
+    env.sign_in(client, sub="new-sub", email="new@example.com")
+
+    response = exchange(client, headers={"x-auth-user": "bob-proxy"})
+    assert (response.status_code, response.json()["detail"]["code"]) == (403, "identity_mismatch")
+    assert env.users.get_by_email("new@example.com") is None
+    assert env.users.identity_owner(ISSUER, "new-sub") is None
+
+
+def test_a_refused_sign_in_to_a_linked_account_records_no_login(env: Env) -> None:
+    client = env.proxied()
+    env.account("admin@example.com", admin=True)
+    alice = env.account("alice@example.com")
+    env.users.link_external(ExternalIdentity(provider=ISSUER, subject="alice-sub"), "alice@example.com", "UserPass123")
+    logged_in_before = env.users.get(alice.user_id).last_login_at
+    env.sign_in(client, sub="alice-sub")
+
+    response = exchange(client, headers={"x-auth-user": "somebody-else"})
+    assert (response.status_code, response.json()["detail"]["code"]) == (403, "identity_mismatch")
+    assert env.users.get(alice.user_id).last_login_at == logged_in_before
+
+
+def test_auto_create_under_a_proxy_named_by_email_needs_the_same_email(env: Env) -> None:
+    env.configure(auto_create=True)
+    client = env.proxied(by_email=True)
+    env.account("admin@example.com", admin=True)
+
+    env.sign_in(client, sub="new-sub", email="new@example.com")
+    mismatch = exchange(client, headers={"x-auth-email": "somebody@example.com"})
+    assert (mismatch.status_code, mismatch.json()["detail"]["code"]) == (403, "identity_mismatch")
+    assert env.users.get_by_email("new@example.com") is None
+
+    env.sign_in(client, sub="new-sub", email="new@example.com")
+    match = exchange(client, headers={"x-auth-email": "New@Example.com"})
+    assert match.status_code == 200, match.text
+    assert match.json()["user"]["email"] == "new@example.com"
+
+
+def test_a_ticket_refused_for_a_mismatch_is_dropped(env: Env) -> None:
+    client = env.proxied()
+    env.account("admin@example.com", admin=True)
+    env.account("alice@example.com")
+    env.users.link_external(ExternalIdentity(provider=ISSUER, subject="alice-sub"), "alice@example.com", "UserPass123")
+    env.sign_in(client, sub="alice-sub")
+    assert exchange(client, headers={"x-auth-user": "somebody-else"}).status_code == 403
+
+    again = exchange(client, headers={"x-auth-user": "somebody-else"})
+    assert (again.status_code, again.json()["detail"]["code"]) == (401, "no_identity")
+
+
+# --- one ticket, one session --------------------------------------------------------------------------------------
+
+
+def test_concurrent_exchanges_of_one_ticket_mint_one_session(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    env.account("admin@example.com", admin=True)
+    alice = env.account("alice@example.com")
+    env.users.link_external(ExternalIdentity(provider=ISSUER, subject="alice-sub"), "alice@example.com", "UserPass123")
+    env.sign_in(sub="alice-sub")
+    ticket = env.client.cookies.get(OIDC_TICKET_COOKIE, path="/")
+
+    original = env.users.sign_in_external
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        time.sleep(0.3)  # long enough for the other request to arrive while this one holds the ticket
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(env.users, "sign_in_external", slow)
+    results: list[Any] = []
+
+    def go() -> None:
+        results.append(exchange(TestClient(app, base_url=BASE), headers={"cookie": f"{OIDC_TICKET_COOKIE}={ticket}"}))
+
+    threads = [threading.Thread(target=go) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert sorted(r.status_code for r in results) == [200, 401]
+    winner = next(r for r in results if r.status_code == 200)
+    assert winner.json()["user"]["user_id"] == alice.user_id
+
+
+def test_a_ticket_survives_a_failure_that_is_not_the_persons(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    env.account("admin@example.com", admin=True)
+    env.sign_in(sub="x-sub")
+    original = env.users.sign_in_external
+    calls: list[int] = []
+
+    def flaky(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("database is locked")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(env.users, "sign_in_external", flaky)
+    with pytest.raises(RuntimeError):
+        exchange(env.client)
+    assert refusal(exchange(env.client))["code"] == "not_linked"
+
+
+def test_a_ticket_survives_a_failing_session_start(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    env.account("admin@example.com", admin=True)
+    env.account("alice@example.com")
+    env.users.link_external(ExternalIdentity(provider=ISSUER, subject="alice-sub"), "alice@example.com", "UserPass123")
+    env.sign_in(sub="alice-sub")
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("signing failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("invokeai.app.api.routers.external_auth.mint_session", broken)
+        with pytest.raises(RuntimeError):
+            exchange(env.client)
+    assert exchange(env.client).status_code == 200
+
+
+# --- /auth/status and user creation ---------------------------------------------------------------------------------
+
+
+def test_status_announces_oidc_without_configuration_details(env: Env) -> None:
+    body = env.client.get("/api/v1/auth/status").json()
+    assert body["oidc_enabled"] is True
+    assert body["oidc_display_name"] == "Authelia"
+    serialized = str(body)
+    for private in (ISSUER, "invokeai", "s3cret", REDIRECT):
+        assert private not in serialized
+
+
+def test_status_without_oidc(env: Env) -> None:
+    env.config.oidc_issuer = None
+    env.config.oidc_display_name = "Authelia"
+    body = env.client.get("/api/v1/auth/status").json()
+    assert body["oidc_enabled"] is False
+    assert body["oidc_display_name"] is None
+
+
+def test_oidc_alone_still_requires_a_password_for_new_accounts(env: Env) -> None:
+    # An OIDC identity is linked with the account's password and cannot be typed in by an administrator, so an
+    # account created without one could never sign in.
+    env.account("admin@example.com", admin=True)
+    token = env.client.post(
+        "/api/v1/auth/login", json={"email": "admin@example.com", "password": "UserPass123"}
+    ).json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    refused = env.client.post("/api/v1/auth/users", json={"email": "p@example.com"}, headers=headers)
+    assert refused.status_code == 400

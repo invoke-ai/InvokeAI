@@ -253,9 +253,10 @@ def test_authenticate_valid_credentials(user_service: UserService):
     )
 
     user_service.create(user_data)
-    authenticated_user = user_service.authenticate("test@example.com", "TestPassword123")
+    verified = user_service.verify_credentials("test@example.com", "TestPassword123")
+    assert verified is not None
+    authenticated_user = user_service.record_login(verified.user_id)
 
-    assert authenticated_user is not None
     assert authenticated_user.email == "test@example.com"
     assert authenticated_user.last_login_at is not None
 
@@ -264,9 +265,10 @@ def test_a_login_is_recorded_on_that_account_only(user_service: UserService):
     user_service.create(UserCreateRequest(email="first@example.com", password="TestPassword123"))
     second = user_service.create(UserCreateRequest(email="second@example.com", password="TestPassword123"))
 
-    logged_in = user_service.authenticate("first@example.com", "TestPassword123")
+    verified = user_service.verify_credentials("first@example.com", "TestPassword123")
+    assert verified is not None
+    logged_in = user_service.record_login(verified.user_id)
 
-    assert logged_in is not None
     first = user_service.get(logged_in.user_id)
     assert first is not None and first.last_login_at == logged_in.last_login_at
     unchanged = user_service.get(second.user_id)
@@ -282,14 +284,14 @@ def test_authenticate_invalid_password(user_service: UserService):
     )
 
     user_service.create(user_data)
-    authenticated_user = user_service.authenticate("test@example.com", "WrongPassword")
+    authenticated_user = user_service.verify_credentials("test@example.com", "WrongPassword")
 
     assert authenticated_user is None
 
 
 def test_authenticate_nonexistent_user(user_service: UserService):
     """Test authenticating nonexistent user."""
-    authenticated_user = user_service.authenticate("nonexistent@example.com", "TestPassword123")
+    authenticated_user = user_service.verify_credentials("nonexistent@example.com", "TestPassword123")
     assert authenticated_user is None
 
 

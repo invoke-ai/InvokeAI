@@ -98,11 +98,25 @@ describe('user form schema', () => {
     ).toBe(true);
   });
 
-  it('allows an empty password when editing', () => {
+  it('allows an empty password when editing, and still requires the email', () => {
     const schema = createUserFormSchema(true, false);
 
-    expect(schema.safeParse({ displayName: 'New Name', email: '', isAdmin: false, password: '' }).success).toBe(true);
-    expect(schema.safeParse({ displayName: '', email: '', isAdmin: false, password: 'weak' }).success).toBe(false);
+    expect(schema.safeParse({ displayName: 'New Name', email: 'a@b.com', isAdmin: false, password: '' }).success).toBe(
+      true
+    );
+    expect(schema.safeParse({ displayName: '', email: 'a@b.com', isAdmin: false, password: 'weak' }).success).toBe(
+      false
+    );
+    expect(schema.safeParse({ displayName: '', email: '', isAdmin: false, password: '' }).success).toBe(false);
+  });
+
+  it('allows creating an account without a password when external sign-in can stand in', () => {
+    const schema = createUserFormSchema(true, true, true);
+
+    expect(schema.safeParse({ displayName: '', email: 'a@b.com', isAdmin: false, password: '' }).success).toBe(true);
+    expect(schema.safeParse({ displayName: '', email: 'a@b.com', isAdmin: false, password: 'weak' }).success).toBe(
+      false
+    );
   });
 });
 

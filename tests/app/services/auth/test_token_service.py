@@ -3,9 +3,19 @@
 import time
 from datetime import timedelta
 
+import jwt
 import pytest
 
-from invokeai.app.services.auth.token_service import TokenData, create_access_token, set_jwt_secret, verify_token
+from invokeai.app.services.auth.token_service import (
+    OidcFlowData,
+    TokenData,
+    create_access_token,
+    create_oidc_flow_token,
+    get_jwt_secret,
+    set_jwt_secret,
+    verify_oidc_flow_token,
+    verify_token,
+)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -380,3 +390,28 @@ class TestTokenAlgorithmHandling:
         token = jwt.encode(self._ADMIN_CLAIMS, get_jwt_secret(), algorithm="HS512")
 
         assert verify_token(token) is None
+
+
+class TestOidcFlowToken:
+    FLOW = OidcFlowData(state="s", nonce="n", code_verifier="v")
+
+    def test_round_trip(self) -> None:
+        assert verify_oidc_flow_token(create_oidc_flow_token(self.FLOW)) == self.FLOW
+
+    def test_access_token_is_not_a_flow_token_and_the_reverse(self) -> None:
+        access = create_access_token(TokenData(user_id="u", email="a@example.com", is_admin=True))
+        assert verify_oidc_flow_token(access) is None
+        assert verify_token(create_oidc_flow_token(self.FLOW)) is None
+
+    def test_flow_token_signed_with_the_jwt_secret_itself_is_refused(self) -> None:
+        claims = {"state": "s", "nonce": "n", "code_verifier": "v", "aud": "invokeai:oidc-flow", "exp": 4102444800}
+        assert verify_oidc_flow_token(jwt.encode(claims, get_jwt_secret(), algorithm="HS256")) is None
+
+    def test_flow_token_does_not_survive_a_new_secret(self) -> None:
+        flow = create_oidc_flow_token(self.FLOW)
+        original = get_jwt_secret()
+        set_jwt_secret("another-secret-of-sufficient-length-for-hs256")
+        try:
+            assert verify_oidc_flow_token(flow) is None
+        finally:
+            set_jwt_secret(original)

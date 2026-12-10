@@ -38,6 +38,15 @@ const sessionStore = createExternalStore<AuthSession>({
   setupRequired: true,
   strictPasswordChecking: false,
   switchingAccount: false,
+  externalRefusal: null,
+  externalSignInPaused: false,
+  signingOut: false,
+  proxyAuthEnabled: false,
+  proxyLogoutUrl: null,
+  oidc: null,
+  postSignInPath: null,
+  proxySignInRequired: false,
+  setupIdentity: null,
   user: null,
 });
 
@@ -73,6 +82,7 @@ beforeEach(async () => {
         is_active: true,
         is_admin: true,
         last_login_at: null,
+        has_password: true,
         updated_at: '2026-01-01T00:00:00Z',
         user_id: 'admin',
       },
@@ -83,6 +93,10 @@ beforeEach(async () => {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
+  await mount();
+});
+
+const mount = async () => {
   const rootRoute = createRootRoute({ component: Outlet });
   router = createRouter({
     history: createMemoryHistory({ initialEntries: ['/setup'] }),
@@ -103,13 +117,21 @@ beforeEach(async () => {
     );
     await router.load();
   });
-});
+};
+
+/** The form takes its initial values from the identity the screen opens with. */
+const remountWithIdentity = async (setupIdentity: NonNullable<AuthSession['setupIdentity']>) => {
+  await act(() => root.unmount());
+  sessionStore.patchSnapshot({ setupIdentity });
+  root = createRoot(host);
+  await mount();
+};
 
 afterEach(async () => {
   toaster.remove();
   await act(() => root.unmount());
   host.remove();
-  sessionStore.patchSnapshot({ hasSingleUserWork: false, setupRequired: true, user: null });
+  sessionStore.patchSnapshot({ hasSingleUserWork: false, setupIdentity: null, setupRequired: true, user: null });
 });
 
 const createAdmin = async () => {
@@ -156,5 +178,27 @@ describe('setup screen', () => {
     await page.getByRole('button', { name: i18n.t('users.singleUserWork.openUsers') }).click();
 
     await expect.poll(() => router.state.location.pathname).toBe('/users');
+  });
+
+  it('locks the email to the proxy identity when it names accounts by email, and explains the password', async () => {
+    await remountWithIdentity({
+      by_email: true,
+      display_name: 'Alice',
+      email: 'alice@example.com',
+      subject: 'alice@example.com',
+    });
+
+    const email = page.getByRole('textbox', { name: i18n.t('users.email') });
+    await expect.element(email).toHaveValue('alice@example.com');
+    await expect.element(email).toBeDisabled();
+    await expect.element(page.getByText(i18n.t('auth.external.setupByEmail'))).toBeVisible();
+  });
+
+  it('prefills but leaves the email editable when the proxy identity is an ID', async () => {
+    await remountWithIdentity({ by_email: false, display_name: null, email: 'alice@example.com', subject: 'alice' });
+
+    await expect.element(page.getByRole('textbox', { name: i18n.t('users.email') })).toHaveValue('alice@example.com');
+    await expect.element(page.getByRole('textbox', { name: i18n.t('users.email') })).not.toBeDisabled();
+    await expect.element(page.getByText(i18n.t('auth.external.setupLinked', { identity: 'alice' }))).toBeVisible();
   });
 });

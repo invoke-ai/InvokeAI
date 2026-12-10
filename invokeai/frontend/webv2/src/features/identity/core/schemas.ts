@@ -51,6 +51,9 @@ export const loginSchema = z.object({
 
 export type LoginFormValues = z.infer<typeof loginSchema>;
 
+/** Linking an external sign-in asks for an account's credentials; "keep me signed in" does not apply. */
+export const linkSchema = loginSchema.omit({ rememberMe: true });
+
 export const createSetupSchema = (strict: boolean) =>
   z
     .object({
@@ -85,13 +88,17 @@ export const createProfileSchema = (strict: boolean) =>
 
 export type ProfileFormValues = z.infer<ReturnType<typeof createProfileSchema>>;
 
-/** Creation requires email/password; editing ignores email and treats an empty password as unchanged. */
-export const createUserFormSchema = (strict: boolean, requireCredentials: boolean) =>
+/**
+ * Creation requires a password unless external sign-in can stand in for it (`passwordOptional`); editing treats an empty
+ * password as unchanged. The email is required in both: an edit may change it.
+ */
+export const createUserFormSchema = (strict: boolean, requireCredentials: boolean, passwordOptional = false) =>
   z.object({
     displayName: z.string(),
-    email: requireCredentials ? emailSchema : z.string(),
+    email: emailSchema,
     isAdmin: z.boolean(),
-    password: requireCredentials ? createPasswordSchema(strict) : createOptionalPasswordSchema(strict),
+    password:
+      requireCredentials && !passwordOptional ? createPasswordSchema(strict) : createOptionalPasswordSchema(strict),
   });
 
 export type UserFormValues = z.infer<ReturnType<typeof createUserFormSchema>>;
