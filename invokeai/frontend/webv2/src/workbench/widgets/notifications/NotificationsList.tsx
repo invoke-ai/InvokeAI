@@ -7,7 +7,7 @@ import type { WorkbenchNotification } from '@workbench/projectContracts';
 import { Badge, Box, chakra, Icon, Menu, Portal, VisuallyHidden } from '@chakra-ui/react';
 import { queueCommands } from '@features/queue';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
-import { IconButton } from '@platform/ui/Button';
+import { IconButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { EmptyState } from '@platform/ui/EmptyState';
 import { List } from '@platform/ui/list/List';
 import { ListItem } from '@platform/ui/list/ListItem';
@@ -345,11 +345,10 @@ const NotificationRow = memo(
             // Level with the title rather than centred on a message that wraps over several lines.
             <Box alignSelf="flex-start" display="flex" pt="1">
               <IconButton
+                {...INSET_BUTTON_PROPS}
                 aria-label={t('common.dismissNotification')}
                 color="fg.muted"
                 data-notification-dismiss={notification.id}
-                rounded="xs"
-                size="sm"
                 tooltip={t('common.dismissNotification')}
                 variant="ghost"
                 onClick={dismiss}

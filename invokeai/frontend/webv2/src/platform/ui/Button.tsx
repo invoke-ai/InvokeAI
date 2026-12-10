@@ -83,15 +83,19 @@ export const useUnavailableControl = (reason: string | undefined, describedBy: s
   };
 };
 
+/** The 4px corner of a button too small for the control radius: soft enough to match it, yet inside a 5px parent. */
+export const SMALL_BUTTON_RADIUS = 'calc({radii.sm} - 1px)';
+
 /**
- * A button inside a 28px field or row. Its fill stops 2px short of its 24px target: filled to the edge it would leave a
- * sliver against the field's border or the row's edge, too thin to read as even around the corner.
+ * Every ghost icon button inside a field or a row, so neighbours match and none reshapes itself for the corner beside it.
+ * The fill stops 2px short of its 24px target, which keeps it clear of the edge. The border takes its width off the
+ * radius, so the extra 2px leaves the fill with SMALL_BUTTON_RADIUS.
  */
 export const INSET_BUTTON_PROPS = {
   css: {
     backgroundClip: 'padding-box',
     borderColor: 'transparent',
-    borderRadius: 'calc({radii.xs} + 2px)',
+    borderRadius: 'calc({radii.sm} + 1px)',
     borderWidth: '2px',
   },
   size: 'sm',

@@ -29,7 +29,7 @@ import { ModelSelect } from '@features/models/ui/components';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { isAccountScopeCurrent, captureAccountScope } from '@platform/state/accountLifecycle';
 import { getApiErrorMessage } from '@platform/transport/http';
-import { IconButton, FieldLabel, Tooltip } from '@platform/ui';
+import { IconButton, INSET_BUTTON_PROPS, FieldLabel, Tooltip } from '@platform/ui';
 import { ListItem } from '@platform/ui/list/ListItem';
 import { ListStack } from '@platform/ui/list/ListStack';
 import { LinkOffIcon } from 'lucide-react';
@@ -195,9 +195,9 @@ const RelatedModelsForModel = ({ model, onError }: RelatedModelsSectionProps) =>
               actions={
                 <Tooltip content={t('models.unlink')}>
                   <IconButton
+                    {...INSET_BUTTON_PROPS}
                     aria-label={t('models.unlinkNamed', { name: relatedModel?.name ?? key })}
                     disabled={isMutating}
-                    size="sm"
                     variant="ghost"
                     onClick={() => {
                       void handleRemove(key);

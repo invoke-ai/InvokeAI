@@ -2,7 +2,7 @@ import type { ProjectSummary } from '@workbench/projects/library';
 import type { MouseEvent } from 'react';
 
 import { Box, Flex, Icon, Text } from '@chakra-ui/react';
-import { IconButton } from '@platform/ui/Button';
+import { IconButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import { Row } from '@platform/ui/Row';
 import { Tooltip } from '@platform/ui/Tooltip';
@@ -81,11 +81,11 @@ export const ProjectRow = ({
       <Flex flexShrink={0} gap="0.5" pointerEvents="auto" zIndex="1">
         <Tooltip content={pinLabel}>
           <IconButton
+            {...INSET_BUTTON_PROPS}
             aria-label={pinLabel}
             aria-pressed={isPinned}
             color={isPinned ? 'fg' : 'fg.muted'}
             opacity={isPinned ? 1 : 0}
-            size="sm"
             variant="ghost"
             _focusVisible={REVEAL_ON_HOVER}
             _groupHover={REVEAL_ON_HOVER}
@@ -95,11 +95,11 @@ export const ProjectRow = ({
           </IconButton>
         </Tooltip>
         <IconButton
+          {...INSET_BUTTON_PROPS}
           aria-expanded={menuTrigger.isExpanded}
           aria-haspopup="menu"
           aria-label={t('common.actions')}
           color="fg.muted"
-          size="sm"
           variant="ghost"
           onClick={menuTrigger.onClick}
           onPointerDown={menuTrigger.onPointerDown}

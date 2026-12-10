@@ -2,7 +2,7 @@ import type { CSSProperties, FocusEvent, KeyboardEvent, MouseEvent } from 'react
 
 import { Box, HStack, Icon, Input, Text } from '@chakra-ui/react';
 import { useDraggable, useDroppable } from '@dnd-kit/core';
-import { IconButton } from '@platform/ui/Button';
+import { IconButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { isOverlayStack } from '@workbench/canvas-engine/api';
 import {
@@ -321,11 +321,11 @@ const LayerChildRowComponent = ({
             }
           >
             <IconButton
+              {...INSET_BUTTON_PROPS}
               aria-label={t('widgets.layers.modifiers.toggleActive')}
               aria-pressed={child.isEnabled}
               color={muted ? 'fg.subtle' : 'fg.muted'}
               disabled={editingLocked}
-              size="sm"
               tabIndex={-1}
               variant="ghost"
               onClick={handleToggle}

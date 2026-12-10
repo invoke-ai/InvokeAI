@@ -359,8 +359,8 @@ export const segmentGroupSlotRecipe = defineSlotRecipe({
     ...chakraSlotRecipes.segmentGroup.base,
     root: {
       ...chakraSlotRecipes.segmentGroup.base?.root,
-      // Concentric with the root: the 5px control radius less the 1px border and 2px inset.
-      '--segment-radius': 'radii.xs',
+      // The small button radius: softer than the 2px that would be exactly concentric, which reads as square.
+      '--segment-radius': 'calc({radii.sm} - 1px)',
       '--segment-inset': 'spacing.0.5',
       '--segment-gap': 'spacing.0.5',
       '--segment-indicator-shadow': 'none',

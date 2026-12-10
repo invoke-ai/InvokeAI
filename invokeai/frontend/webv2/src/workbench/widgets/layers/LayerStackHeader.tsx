@@ -3,7 +3,7 @@ import type { CanvasDocumentContractV3, LayerStackKind } from '@workbench/canvas
 import type { KeyboardEvent, MouseEvent } from 'react';
 
 import { Box, Flex, HStack, Icon, Text, VisuallyHidden } from '@chakra-ui/react';
-import { IconButton, Tooltip } from '@platform/ui';
+import { INSET_BUTTON_PROPS, IconButton, Tooltip } from '@platform/ui';
 import { FEATURE_HINT_FIELD_PROPS, FeatureHint } from '@platform/ui/hints/FeatureHint';
 import { rowFocusRing } from '@theme/recipes';
 import { ChevronDownIcon } from 'lucide-react';
@@ -118,9 +118,9 @@ const LayerStackHeaderComponent = ({
       {pinned ? null : <VisuallyHidden id={descriptionId}>{t(`hints.${hintId}.paragraphs.0`)}</VisuallyHidden>}
       <HStack gap="1" h="full" pe={LAYER_PANEL_END_INSET} ps="0">
         <IconButton
+          {...INSET_BUTTON_PROPS}
           aria-label={t(collapsed ? 'widgets.layers.groupActions.expand' : 'widgets.layers.groupActions.collapse')}
           color="fg.muted"
-          size="sm"
           tabIndex={-1}
           variant="ghost"
           onClick={handleToggle}
@@ -161,10 +161,10 @@ const LayerStackHeaderComponent = ({
           {actions.map((action) => (
             <Tooltip key={action.id} content={action.label}>
               <IconButton
+                {...INSET_BUTTON_PROPS}
                 aria-label={action.label}
                 color="fg.muted"
                 disabled={action.disabled}
-                size="sm"
                 tabIndex={-1}
                 variant="ghost"
                 onClick={action.run}

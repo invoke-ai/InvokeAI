@@ -27,7 +27,7 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useExitPresence } from '@platform/react/useExitRetainedValue';
-import { IconButton } from '@platform/ui/Button';
+import { IconButton, SMALL_BUTTON_RADIUS } from '@platform/ui/Button';
 import { MenuContent, MenuHeadingGroup } from '@platform/ui/Menu';
 import { HIDDEN_SCROLLBAR_CSS } from '@platform/ui/scrollStripEdges';
 import { Tabs } from '@platform/ui/Tabs';
@@ -546,7 +546,7 @@ const PresetTab = ({
             display="inline-flex"
             me="-1"
             p="0.5"
-            rounded="xs"
+            rounded={SMALL_BUTTON_RADIUS}
             _hover={MENU_AFFORDANCE_HOVER_PROPS}
           >
             <Icon as={ChevronDownIcon} boxSize="3.5" />

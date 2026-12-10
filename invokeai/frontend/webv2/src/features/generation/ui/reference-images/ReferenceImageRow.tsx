@@ -37,7 +37,7 @@ import { canCopyText, copyText } from '@platform/browser/clipboard';
 import { isImeComposing } from '@platform/browser/imeComposition';
 import { useExitPresence, useExitRetainedValue } from '@platform/react/useExitRetainedValue';
 import { useMountEffect } from '@platform/react/useMountEffect';
-import { Button, IconButton } from '@platform/ui/Button';
+import { Button, IconButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { Field } from '@platform/ui/Field';
 import { type ListContextMenuAnchor, ListItem } from '@platform/ui/list/ListItem';
 import { MenuActionItem, MenuContent, useContextMenu } from '@platform/ui/Menu';
@@ -534,10 +534,10 @@ const ReferenceImageRowBase = ({
   const imageActions = image ? (
     <HStack gap="0.5">
       <IconButton
+        {...INSET_BUTTON_PROPS}
         aria-label={t('widgets.generate.cropReferenceImageNamed', { name })}
         color="fg.muted"
         disabled={!isEnabled}
-        size="sm"
         tooltip={t('common.crop')}
         variant="ghost"
         onClick={openCrop}
@@ -545,17 +545,23 @@ const ReferenceImageRowBase = ({
         <CropIcon />
       </IconButton>
       <IconButton
+        {...INSET_BUTTON_PROPS}
         aria-label={t('widgets.generate.useSizeOfReferenceImage', { name })}
         color="fg.muted"
         disabled={!isEnabled || !selectedModel}
-        size="sm"
         tooltip={t('widgets.generate.useSize')}
         variant="ghost"
         onClick={useSize}
       >
         <RulerIcon />
       </IconButton>
-      <FindInGalleryButton color="fg.muted" name={originalImageName} variant="ghost" onFind={findInGallery} />
+      <FindInGalleryButton
+        {...INSET_BUTTON_PROPS}
+        color="fg.muted"
+        name={originalImageName}
+        variant="ghost"
+        onFind={findInGallery}
+      />
     </HStack>
   ) : null;
 
@@ -571,11 +577,11 @@ const ReferenceImageRowBase = ({
           <ControlSurface>{rowControl}</ControlSurface>
         )}
         <IconButton
+          {...INSET_BUTTON_PROPS}
           aria-controls={settingsId}
           aria-expanded={showSettings}
           aria-label={t('widgets.generate.referenceImageSettings', { name })}
           color="fg.muted"
-          size="sm"
           tooltip={t('widgets.generate.referenceImageSettings', { name })}
           variant="ghost"
           onClick={toggleSettings}
@@ -629,11 +635,11 @@ const ReferenceImageRowBase = ({
                 onCheckedChange={setEnabled}
               />
               <IconButton
+                {...INSET_BUTTON_PROPS}
                 aria-expanded={menu.anchor !== null}
                 aria-haspopup="menu"
                 aria-label={t('widgets.generate.referenceImageMoreActions', { name })}
                 color="fg.muted"
-                size="sm"
                 tooltip={t('widgets.generate.referenceImageMoreActions', { name })}
                 variant="ghost"
                 onClick={openMenuFrom}

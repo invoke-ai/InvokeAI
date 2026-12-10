@@ -31,7 +31,7 @@ import {
   isAccountScopeCurrent,
 } from '@platform/state/accountLifecycle';
 import { ApiError } from '@platform/transport/http';
-import { Button, IconButton } from '@platform/ui/Button';
+import { Button, IconButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { DropTargetOverlay } from '@platform/ui/DropTargetOverlay';
 import { DropZone } from '@platform/ui/DropZone';
 import { Field } from '@platform/ui/Field';
@@ -323,29 +323,29 @@ const ReferenceCard = memo(function ReferenceCard({
         </Stack>
         <Stack gap="0">
           <IconButton
+            {...INSET_BUTTON_PROPS}
             ref={moveUpRef}
             aria-label={t('widgets.video.moveReferenceUp')}
             disabled={disabled || !canMoveUp}
-            size="sm"
             variant="ghost"
             onClick={handleMoveUp}
           >
             <ArrowUpIcon size={12} />
           </IconButton>
           <IconButton
+            {...INSET_BUTTON_PROPS}
             ref={moveDownRef}
             aria-label={t('widgets.video.moveReferenceDown')}
             disabled={disabled || !canMoveDown}
-            size="sm"
             variant="ghost"
             onClick={handleMoveDown}
           >
             <ArrowDownIcon size={12} />
           </IconButton>
           <IconButton
+            {...INSET_BUTTON_PROPS}
             aria-label={t('widgets.video.removeReference')}
             disabled={disabled}
-            size="sm"
             variant="ghost"
             onClick={handleRemove}
           >

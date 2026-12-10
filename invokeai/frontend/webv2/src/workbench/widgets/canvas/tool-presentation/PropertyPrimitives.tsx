@@ -1,6 +1,7 @@
 import type { ElementType, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 
 import { Badge, chakra, Flex, Grid, Icon, Stack, Switch, Text } from '@chakra-ui/react';
+import { SMALL_BUTTON_RADIUS } from '@platform/ui/Button';
 import { SegmentedControl } from '@platform/ui/SegmentedControl';
 import { Tooltip } from '@platform/ui/Tooltip';
 import { ChevronDownIcon } from 'lucide-react';
@@ -120,7 +121,7 @@ export const PropertyGroup = ({
           color="fg.muted"
           display="flex"
           gap="1"
-          rounded="xs"
+          rounded={SMALL_BUTTON_RADIUS}
           type="button"
           w="fit-content"
           _hover={GROUP_HEADER_HOVER}

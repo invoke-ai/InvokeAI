@@ -2,7 +2,7 @@
 import type { LayoutPreset } from '@workbench/layoutContracts';
 
 import { Box, Icon, Portal } from '@chakra-ui/react';
-import { Button, CloseButton, IconButton } from '@platform/ui/Button';
+import { Button, CloseButton, IconButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { Dialog } from '@platform/ui/Dialog';
 import { SortableListItem, SortableListStack } from '@platform/ui/list/SortableListStack';
 import { Tooltip } from '@platform/ui/Tooltip';
@@ -103,8 +103,8 @@ const PresetRow = ({ isOverridden, preset }: { isOverridden: boolean; preset: La
       actions={
         <>
           <IconButton
+            {...INSET_BUTTON_PROPS}
             aria-label={t('topbar.presets.editNamed', { name: preset.label })}
-            size="sm"
             tooltip={t('topbar.presets.edit')}
             variant="ghost"
             onClick={edit}
@@ -114,8 +114,8 @@ const PresetRow = ({ isOverridden, preset }: { isOverridden: boolean; preset: La
           {isOverridden ? (
             <Tooltip content={t('topbar.presets.restore')} showArrow>
               <IconButton
+                {...INSET_BUTTON_PROPS}
                 aria-label={t('topbar.presets.restoreNamed', { name: preset.label })}
-                size="sm"
                 variant="ghost"
                 onClick={restoreDefault}
               >
@@ -125,9 +125,9 @@ const PresetRow = ({ isOverridden, preset }: { isOverridden: boolean; preset: La
           ) : null}
           {preset.isBuiltIn ? null : (
             <IconButton
+              {...INSET_BUTTON_PROPS}
               aria-label={t('topbar.presets.deleteNamed', { name: preset.label })}
               color="fg.error"
-              size="sm"
               tooltip={t('topbar.presets.delete')}
               variant="ghost"
               onClick={deletePreset}

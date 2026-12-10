@@ -12,7 +12,7 @@ import {
 import { useDebouncedDraftValue } from '@features/generation/ui/useDebouncedDraftValue';
 import { useRegisterDraftFlusher } from '@platform/react/draftRegistry';
 import { useExitRetainedValue } from '@platform/react/useExitRetainedValue';
-import { IconButton } from '@platform/ui/Button';
+import { IconButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { ListItem } from '@platform/ui/list/ListItem';
 import { ListStack } from '@platform/ui/list/ListStack';
 import { MenuActionItem, MenuContent, useContextMenu } from '@platform/ui/Menu';
@@ -343,9 +343,9 @@ const ConceptRowContent = ({
               />
               <Tooltip content={t('widgets.generate.removeConcept')}>
                 <IconButton
+                  {...INSET_BUTTON_PROPS}
                   aria-label={t('widgets.generate.removeConceptNamed', { name })}
                   color="fg.muted"
-                  size="sm"
                   variant="ghost"
                   onClick={handleRemoveClick}
                 >

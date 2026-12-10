@@ -2,7 +2,7 @@
 import type { MouseEvent as ReactMouseEvent } from 'react';
 
 import { Box, Icon, Text } from '@chakra-ui/react';
-import { IconButton } from '@platform/ui/Button';
+import { IconButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { ListItem } from '@platform/ui/list/ListItem';
 import { ListStack } from '@platform/ui/list/ListStack';
 import { Scrollable } from '@platform/ui/Scrollable';
@@ -115,10 +115,10 @@ const LocalRunRow = memo(
         <ListItem
           actions={
             <IconButton
+              {...INSET_BUTTON_PROPS}
               aria-label={cancelLabel}
               color="fg.muted"
               data-local-run-cancel=""
-              size="sm"
               tooltip={cancelLabel}
               variant="ghost"
               onClick={cancel}

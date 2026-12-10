@@ -3,7 +3,7 @@ import type { CSSProperties, FocusEvent, KeyboardEvent, MouseEvent } from 'react
 
 import { Badge, Box, chakra, HStack, Icon, Input, Text } from '@chakra-ui/react';
 import { useDraggable, useDroppable } from '@dnd-kit/core';
-import { IconButton, Tooltip } from '@platform/ui';
+import { INSET_BUTTON_PROPS, IconButton, Tooltip, SMALL_BUTTON_RADIUS } from '@platform/ui';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import { isGroupNode, isNodeHidden, isOverlayStack } from '@workbench/canvas-engine/api';
 import { ChevronRightIcon, EyeIcon, EyeOffIcon, FolderIcon, FolderOpenIcon, ImageIcon, LockIcon } from 'lucide-react';
@@ -371,7 +371,7 @@ const LayerRowComponent = ({
               display="flex"
               h="3"
               justifyContent="center"
-              rounded="xs"
+              rounded={SMALL_BUTTON_RADIUS}
               tabIndex={-1}
               type="button"
               w="4"
@@ -453,14 +453,13 @@ const LayerRowComponent = ({
                 }
               >
                 <IconButton
+                  {...INSET_BUTTON_PROPS}
                   aria-label={t('widgets.layers.actions.showOnCanvas')}
                   aria-pressed={!vm.documentHidden}
                   // Out of generation the layer is not drawn either; the eye keeps its own state, dimmed, for when the
                   // dot comes back on.
                   color={vm.contributionEnabled && !vm.documentHidden ? 'fg.muted' : 'fg.subtle'}
                   disabled={editingLocked || hiddenByAncestor}
-                  rounded="xs"
-                  size="sm"
                   tabIndex={-1}
                   variant="ghost"
                   onClick={handleToggleHidden}
@@ -484,12 +483,11 @@ const LayerRowComponent = ({
                 }
               >
                 <IconButton
+                  {...INSET_BUTTON_PROPS}
                   aria-label={t('widgets.layers.actions.toggleActive')}
                   aria-pressed={node.isEnabled}
                   color={vm.contributionEnabled ? 'fg.muted' : 'fg.subtle'}
                   disabled={editingLocked}
-                  rounded="xs"
-                  size="sm"
                   tabIndex={-1}
                   variant="ghost"
                   onClick={handleToggleVisible}
@@ -507,11 +505,10 @@ const LayerRowComponent = ({
               }
             >
               <IconButton
+                {...INSET_BUTTON_PROPS}
                 aria-label={t('widgets.layers.actions.toggleLock')}
                 color={node.isLocked ? 'fg' : 'fg.muted'}
                 disabled={editingLocked || lockedByAncestor}
-                rounded="xs"
-                size="sm"
                 tabIndex={-1}
                 variant="ghost"
                 onClick={handleToggleLock}

@@ -1,7 +1,7 @@
 import type { ToolFormProps } from '@workbench/widgets/canvas/tool-presentation/toolFormContracts';
 
 import { Box, Grid, Stack, Text } from '@chakra-ui/react';
-import { Button } from '@platform/ui/Button';
+import { Button, SMALL_BUTTON_RADIUS } from '@platform/ui/Button';
 import { SegmentedControl } from '@platform/ui/SegmentedControl';
 import { useVectorEditSession } from '@workbench/widgets/canvas/engineStoreHooks';
 import { PropertyControlRow } from '@workbench/widgets/canvas/tool-presentation/PropertyPrimitives';
@@ -9,7 +9,7 @@ import { useCallback, useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 const ACTION_ROW_CSS = {
-  '& > *': { borderRadius: 'xs', position: 'relative', minWidth: 0, fontSize: 'xs' },
+  '& > *': { borderRadius: SMALL_BUTTON_RADIUS, position: 'relative', minWidth: 0, fontSize: 'xs' },
   '& > * + *::before': {
     content: '""',
     position: 'absolute',

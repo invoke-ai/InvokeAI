@@ -34,8 +34,9 @@ import { getBoardCounts } from './galleryStateView';
  */
 const SELECTED_ACTIONS_CSS: SystemStyleObject = {
   ...INSET_BUTTON_PROPS.css,
-  _expanded: { bg: 'accent.contrast/15' },
-  _hover: { bg: 'accent.contrast/15' },
+  // `bgColor`: the `bg` shorthand would reset the inset fill's clip.
+  _expanded: { bgColor: 'accent.contrast/15' },
+  _hover: { bgColor: 'accent.contrast/15' },
   color: 'inherit',
   focusRingColor: 'accent.contrast',
 };

@@ -24,6 +24,7 @@ export const collectRoundedBoxes = () => {
     ].map((value) => Number.parseFloat(value) || 0);
   const hasBackground = (style) =>
     style.backgroundImage !== 'none' || !/^(?:transparent|rgba\(0, 0, 0, 0\))$/u.test(style.backgroundColor);
+  const hasClearBorder = (style) => /^(?:transparent|rgba\(0, 0, 0, 0\))$/u.test(style.borderTopColor);
   const isFilled = (element, style) => element.matches('img, video, canvas') || hasBackground(style);
   const isPainted = (style) =>
     hasBackground(style) || Number.parseFloat(style.borderTopWidth) > 0 || style.boxShadow !== 'none';
@@ -36,6 +37,9 @@ export const collectRoundedBoxes = () => {
 
     return `${element.tagName.toLowerCase()}${attributes.join('')}${text ? ` "${text}"` : ''}`;
   };
+  // A fill clipped inside its own transparent border shows the border's inner curve, not the element's.
+  const isInsetFill = (style) =>
+    hasClearBorder(style) && style.backgroundClip === 'padding-box' && Number.parseFloat(style.borderTopWidth) > 0;
   // Rects are in screen pixels but computed lengths are not, so a zoomed surface (the workflow editor) rescales them.
   // The outer box is its padding edge: a child flush inside a border shares the border's inner curve.
   const boxOf = (element, style, { insideBorder = false } = {}) => {
@@ -48,14 +52,19 @@ export const collectRoundedBoxes = () => {
         )
       : [0, 0, 0, 0];
 
+    // Per corner, how far the border moves the padding edge's curve in from the outer radius.
+    const borders = [Math.max(top, left), Math.max(top, right), Math.max(bottom, right), Math.max(bottom, left)];
+
     return {
-      // Per corner, how far the border moves the padding edge's curve in from the outer radius.
-      borders: [Math.max(top, left), Math.max(top, right), Math.max(bottom, right), Math.max(bottom, left)],
+      // An inset fill's radii are already the inner curve.
+      borders: isInsetFill(style) ? [0, 0, 0, 0] : borders,
       bottom: rect.bottom - bottom,
       isFilled: isFilled(element, style),
       label: describe(element),
       left: rect.left + left,
-      radii: radiiOf(style).map((radius) => radius * scale),
+      radii: radiiOf(style).map((radius, corner) =>
+        isInsetFill(style) ? Math.max(0, radius * scale - borders[corner]) : radius * scale
+      ),
       right: rect.right - right,
       top: rect.top + top,
     };
@@ -81,7 +90,10 @@ export const collectRoundedBoxes = () => {
       const ancestorStyle = getComputedStyle(ancestor);
 
       if (isPainted(ancestorStyle)) {
-        pairs.push({ inner: boxOf(element, style), outer: boxOf(ancestor, ancestorStyle, { insideBorder: true }) });
+        pairs.push({
+          inner: boxOf(element, style, { insideBorder: isInsetFill(style) }),
+          outer: boxOf(ancestor, ancestorStyle, { insideBorder: true }),
+        });
         break;
       }
     }
