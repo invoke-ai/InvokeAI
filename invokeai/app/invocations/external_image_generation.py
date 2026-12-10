@@ -24,6 +24,9 @@ if TYPE_CHECKING:
     from invokeai.app.services.invocation_services import InvocationServices
 
 
+EXTERNAL_OPTION_FIELD_PREFIX = "external_option::"
+
+
 class BaseExternalImageGenerationInvocation(BaseInvocation, WithMetadata, WithBoard):
     """Generate images using an external provider."""
 
@@ -206,6 +209,18 @@ class ExternalImageGenerationInvocation(BaseExternalImageGenerationInvocation):
         description="Values of the model's declared options, keyed by option key; managed by the editor UI.",
         ui_hidden=True,
     )
+
+    applies_dynamic_inputs = True
+
+    @classmethod
+    def accepts_dynamic_input(cls, field_name: str) -> bool:
+        return field_name.startswith(EXTERNAL_OPTION_FIELD_PREFIX) and len(field_name) > len(
+            EXTERNAL_OPTION_FIELD_PREFIX
+        )
+
+    def set_dynamic_input(self, field_name: str, value: Any) -> None:
+        # Replace the dict rather than mutating it: the default `{}` and direct values may be shared with the graph.
+        self.provider_options = {**self.provider_options, field_name.removeprefix(EXTERNAL_OPTION_FIELD_PREFIX): value}
 
     def _build_provider_options(self) -> dict[str, Any]:
         return dict(self.provider_options)

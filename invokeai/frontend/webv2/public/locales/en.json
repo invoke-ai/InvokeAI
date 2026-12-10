@@ -2164,6 +2164,8 @@
     "savedWorkflowUpdating": "Updating saved workflows…",
     "savedWorkflowDroppedEdges_one": "Removed {{count}} connection the selected workflow doesn't accept.",
     "savedWorkflowDroppedEdges_other": "Removed {{count}} connections the selected workflow doesn't accept.",
+    "externalOptionDroppedEdges_one": "Removed {{count}} connection the selected model doesn't accept.",
+    "externalOptionDroppedEdges_other": "Removed {{count}} connections the selected model doesn't accept.",
     "noMatchingWorkflows": "No matching saved workflows",
     "iterationOutputs": "Iteration outputs",
     "finalOutputs": "Final outputs",

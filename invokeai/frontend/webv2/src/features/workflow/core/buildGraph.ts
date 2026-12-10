@@ -442,6 +442,17 @@ export const compileProjectGraph = (
         if (workflowInputs && typeof workflowInputs === 'object') {
           delete (workflowInputs as Record<string, unknown>)[edge.destination.field];
         }
+      } else if (
+        targetNode.type === EXTERNAL_IMAGE_GENERATION_NODE_TYPE &&
+        edge.destination.field.startsWith(EXTERNAL_OPTION_FIELD_PREFIX)
+      ) {
+        const providerOptions = targetNode.provider_options;
+
+        if (providerOptions && typeof providerOptions === 'object') {
+          delete (providerOptions as Record<string, unknown>)[
+            edge.destination.field.slice(EXTERNAL_OPTION_FIELD_PREFIX.length)
+          ];
+        }
       } else {
         delete targetNode[edge.destination.field];
       }

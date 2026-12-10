@@ -315,7 +315,7 @@ def test_options_that_need_an_image_are_dropped_without_one_and_kept_with_one() 
         ({"strength": 1.5}, "must be at most 1"),
         ({"strength": "high"}, "a number"),
         ({"fast": 1}, "a boolean"),
-        ({"tag": 3}, "a string"),
+        ({"tag": ["x"]}, "a string"),
         ({"fidelity": "yes"}, "a boolean"),
     ],
 )
@@ -338,6 +338,17 @@ def test_number_options_are_sent_as_floats_and_integer_options_stay_integers() -
     assert resolved["strength"] == 1.0
     assert isinstance(resolved["strength"], float)
     assert isinstance(resolved["steps"], int)
+
+
+@pytest.mark.parametrize(("value", "expected"), [(7, "7"), (0.5, "0.5"), (10**400, str(10**400))])
+def test_string_options_take_numbers_as_their_text(value: float, expected: str) -> None:
+    assert _resolve({"tag": value})["tag"] == expected
+
+
+@pytest.mark.parametrize("value", [True, float("nan"), float("inf")])
+def test_string_options_still_reject_booleans_and_non_finite_numbers(value: Any) -> None:
+    with pytest.raises(ExternalProviderCapabilityError, match="expected a string"):
+        _resolve({"tag": value})
 
 
 def test_unknown_keys_can_be_ignored_for_legacy_callers() -> None:

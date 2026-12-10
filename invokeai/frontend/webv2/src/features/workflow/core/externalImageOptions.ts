@@ -1,10 +1,17 @@
 import type { ExternalModelOption } from '@features/models';
 
-import type { FieldInputTemplate, ProjectGraphState, WorkflowEdge, WorkflowInvocationNode } from './types';
+import type {
+  FieldInputTemplate,
+  InvocationTemplates,
+  ProjectGraphState,
+  WorkflowEdge,
+  WorkflowInvocationNode,
+} from './types';
 
 import { isWorkflowFieldValueValid } from './fields';
 import { removeFormElement } from './formElements';
 import { isInvocationNode } from './types';
+import { getDynamicInputEdgeIdsToRemove } from './validation';
 
 export const EXTERNAL_IMAGE_GENERATION_NODE_TYPE = 'external_image_generation';
 
@@ -33,7 +40,7 @@ const baseTemplate = (
   exclusiveMaximum: null,
   exclusiveMinimum: null,
   fieldKind: 'input',
-  input: 'direct',
+  input: 'any',
   maximum: null,
   minimum: null,
   multipleOf: null,
@@ -59,7 +66,7 @@ export interface ExternalOptionFieldTexts {
 }
 
 /**
- * One direct input per declared option. A nullable option starts unset (the provider decides); a nullable enum offers
+ * One input per declared option, set directly or connected. A nullable option starts unset (the provider decides); a nullable enum offers
  * that as an explicit choice so it can be returned to. The caller resolves the texts: importing Generation's settings
  * here would pull them into the workflow boot graph.
  */
@@ -89,7 +96,13 @@ export const getExternalOptionFields = (
             ...template,
             default: initialValue,
             options: choices,
-            type: { batch: false, cardinality: 'SINGLE', name: 'EnumField' },
+            // A String also connects: the server checks the value against the declared choices.
+            type: {
+              batch: false,
+              cardinality: 'SINGLE',
+              name: 'EnumField',
+              originalType: { batch: false, cardinality: 'SINGLE', name: 'StringField' },
+            },
             uiChoiceLabels: {
               ...Object.fromEntries(values.map((value) => [value, texts.valueLabel(value)])),
               ...(option.nullable === true ? { [EXTERNAL_OPTION_PROVIDER_DEFAULT]: providerDefaultLabel } : {}),
@@ -213,15 +226,34 @@ const getSeededValue = (
 };
 
 /**
+ * Edges into the node's option handles that `fields` cannot take: an option the model no longer declares (all of them
+ * when the model arrives over an edge, as `fields` is then empty) or a source whose type no longer fits.
+ */
+export const getExternalOptionEdgeIdsToRemove = (
+  document: Pick<ProjectGraphState, 'edges' | 'nodes'>,
+  nodeId: string,
+  fields: readonly ExternalOptionField[],
+  templates: InvocationTemplates
+): string[] =>
+  getDynamicInputEdgeIdsToRemove(
+    document,
+    nodeId,
+    (handle) => handle.startsWith(EXTERNAL_OPTION_FIELD_PREFIX),
+    new Map(fields.map((field) => [field.fieldName, field.fieldTemplate])),
+    templates
+  );
+
+/**
  * Replaces the node's option inputs with `fields`. A value stays when it is still valid for the new declaration and a
  * label or description the user wrote stays. A missing input starts from the node's `provider_options` when that holds
  * a valid value for it; an existing input that became invalid starts from the declaration. Options the model no longer
- * declares leave the node and the form.
+ * declares leave the node and the form, with the edges in `edgeIdsToRemove`.
  */
 export const syncExternalOptionFields = (
   document: ProjectGraphState,
   nodeId: string,
-  fields: ExternalOptionField[]
+  fields: ExternalOptionField[],
+  edgeIdsToRemove: readonly string[] = []
 ): ProjectGraphState => {
   const node = document.nodes.find((candidate) => candidate.id === nodeId);
 
@@ -273,6 +305,10 @@ export const syncExternalOptionFields = (
 
   return {
     ...document,
+    edges:
+      edgeIdsToRemove.length === 0
+        ? document.edges
+        : document.edges.filter((edge) => !edgeIdsToRemove.includes(edge.id)),
     form,
     nodes: document.nodes.map((candidate) => (candidate.id === nodeId ? nextNode : candidate)),
   };
@@ -280,9 +316,11 @@ export const syncExternalOptionFields = (
 
 /**
  * The node's `provider_options`: each option under its catalog key. A nullable option left unset or on the provider
- * default sends null, as Generate does, so the server does not fill in the catalog default. Options of a model that
- * arrives over an edge are unknown, so none are sent. A node not yet synced to its model (a recalled graph or a
- * freshly loaded document) has no option inputs: it keeps the options it already carries.
+ * default sends null, as Generate does, so the server does not fill in the catalog default. A connected option keeps its
+ * direct value here: the edge overrides it on the server, and a connection that carries nothing (a connector with no
+ * source) leaves the direct value in force. Options of a model that arrives over an edge are unknown, so none are sent.
+ * A node not yet synced to its model (a recalled graph or a freshly loaded document) has no option inputs: it keeps the
+ * options it already carries, as a copy, since graph build removes connected keys from the result.
  */
 export const getWorkflowNodeProviderOptions = (
   node: WorkflowInvocationNode,
@@ -295,7 +333,7 @@ export const getWorkflowNodeProviderOptions = (
   if (node.data.dynamicInputTemplates === undefined) {
     const carried = node.data.inputs[PROVIDER_OPTIONS_INPUT]?.value;
 
-    return isRecord(carried) ? carried : {};
+    return isRecord(carried) ? { ...carried } : {};
   }
 
   return Object.fromEntries(

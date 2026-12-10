@@ -10,12 +10,14 @@ from invokeai.app.api.extract_metadata import extract_metadata_from_image
 from invokeai.app.invocations.baseinvocation import BaseInvocation
 from invokeai.app.invocations.call_saved_workflow import CallSavedWorkflowInvocation
 from invokeai.app.invocations.collections import CollectionConcatInvocation
+from invokeai.app.invocations.external_image_generation import ExternalImageGenerationInvocation
 from invokeai.app.invocations.fields import LatentsField
 from invokeai.app.invocations.image import BlankImageInvocation
 from invokeai.app.invocations.logic import IfInvocation
 from invokeai.app.invocations.loops import ForInvocation, ForReturnInvocation
 from invokeai.app.invocations.math import AddInvocation, RandomIntInvocation
 from invokeai.app.invocations.noise import NoiseInvocation, NoiseOutput
+from invokeai.app.invocations.primitives import FloatInvocation, StringInvocation
 from invokeai.app.services.board_access.board_access_common import (
     BoardAccessDeniedError,
     BoardAction,
@@ -673,3 +675,51 @@ def test_image_save_graph_nested_iterate_keeps_one_resolved_record_per_image(tmp
         assert measurement["total_bytes"] == (
             measurement["images"] * measurement["source_bytes"] + measurement["total_resolved_bytes"]
         )
+
+
+@pytest.mark.parametrize(
+    ("source", "option", "value"),
+    [
+        (StringInvocation(id="source", value="high"), "quality", "high"),
+        (FloatInvocation(id="source", value=0.5), "temperature", 0.5),
+    ],
+)
+def test_image_save_records_inputs_for_a_connected_external_option(
+    source: BaseInvocation, option: str, value: object
+) -> None:
+    graph = Graph()
+    graph.add_node(source)
+    graph.add_node(ExternalImageGenerationInvocation(id="generate", prompt="p"))
+    graph.add_edge(
+        Edge(
+            source=EdgeConnection(node_id="source", field="value"),
+            destination=EdgeConnection(node_id="generate", field=f"external_option::{option}"),
+        )
+    )
+    session = GraphExecutionState(graph=graph)
+    source_node = session.next()
+    assert source_node is not None
+    session.complete(source_node.id, source_node.invoke(MagicMock()))
+    generate_node = session.next()
+    assert isinstance(generate_node, ExternalImageGenerationInvocation)
+    assert generate_node.provider_options == {option: value}
+
+    services = MagicMock()
+    services.configuration.multiuser = False
+    data = MagicMock()
+    data.queue_item.user_id = "queue-user"
+    data.queue_item.workflow = None
+    data.queue_item.root_item_id = None
+    data.queue_item._workflow_json_loaded = False
+    data.queue_item._workflow_json_snapshot = None
+    data.queue_item.session = session
+    data.queue_item.session_id = "session"
+    data.queue_item.project_id = "project-1"
+    data.invocation = generate_node
+
+    ImagesInterface(services, data, MagicMock()).save(MagicMock())
+
+    saved_graph = Graph.model_validate_json(services.images.create.call_args.kwargs["resolved_inputs"])
+    saved_node = saved_graph.nodes[generate_node.id]
+    assert isinstance(saved_node, ExternalImageGenerationInvocation)
+    assert saved_node.provider_options == {option: value}

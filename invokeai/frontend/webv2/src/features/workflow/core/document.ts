@@ -661,7 +661,7 @@ export type ProjectGraphAction =
       edgeIdsToRemove: string[];
       status?: 'loading' | 'ready' | 'error';
     }
-  | { type: 'syncExternalOptionFields'; nodeId: string; fields: ExternalOptionField[] }
+  | { type: 'syncExternalOptionFields'; nodeId: string; fields: ExternalOptionField[]; edgeIdsToRemove: string[] }
   | { type: 'setCallSavedWorkflowStatus'; nodeId: string; status: 'loading' | 'ready' | 'error' }
   | { type: 'retryCallSavedWorkflow'; nodeId: string }
   | { type: 'setFieldLabel'; nodeId: string; fieldName: string; label: string }
@@ -1051,7 +1051,7 @@ const applyProjectGraphAction = (document: ProjectGraphState, action: ProjectGra
       return syncCallSavedWorkflowFields(document, action.nodeId, action.fields, action.edgeIdsToRemove, action.status);
     }
     case 'syncExternalOptionFields': {
-      return syncExternalOptionFields(document, action.nodeId, action.fields);
+      return syncExternalOptionFields(document, action.nodeId, action.fields, action.edgeIdsToRemove);
     }
     case 'setCallSavedWorkflowStatus': {
       return setCallSavedWorkflowStatus(document, action.nodeId, action.status);

@@ -3,9 +3,11 @@ import type { WorkflowInvocationNode } from '@features/workflow/core/types';
 
 import { getExternalOptionTexts } from '@features/generation/settings';
 import { getModelsSnapshot, subscribeModels } from '@features/models';
+import { getInvocationTemplatesSnapshot, subscribeInvocationTemplates } from '@features/workflow/data/templates';
 import { useWorkflowUi } from '@features/workflow/ui/WorkflowUiContext';
 import {
   EXTERNAL_IMAGE_GENERATION_NODE_TYPE,
+  getExternalOptionEdgeIdsToRemove,
   getExternalOptionFields,
   isExternalOptionNodeCurrent,
 } from '@features/workflow/utility';
@@ -28,12 +30,20 @@ const getSelectedModelKey = (node: WorkflowInvocationNode): string | null => {
  * Texts are written in the UI language of that moment; a language change alone never rewrites a document.
  */
 export const ExternalOptionSyncRuntime = () => {
-  const { i18n } = useTranslation();
-  const { commands, project: projectPort } = useWorkflowUi();
+  const { i18n, t } = useTranslation();
+  const { commands, notifications: notify, project: projectPort } = useWorkflowUi();
 
   const reconcile = () => {
     const models = getModelsSnapshot();
-    const { edges, nodes } = projectPort.getSnapshot().projectGraph;
+    const templatesSnapshot = getInvocationTemplatesSnapshot();
+
+    // Whether an edge's source still fits an option is judged on the templates.
+    if (templatesSnapshot.status !== 'loaded') {
+      return;
+    }
+
+    const document = projectPort.getSnapshot().projectGraph;
+    const { edges, nodes } = document;
 
     for (const node of nodes) {
       if (node.type !== 'invocation' || node.data.type !== EXTERNAL_IMAGE_GENERATION_NODE_TYPE) {
@@ -56,8 +66,15 @@ export const ExternalOptionSyncRuntime = () => {
         providerDefaultLabel: i18n.t('widgets.generate.providerOptions.providerDefault'),
       });
 
-      if (!isExternalOptionNodeCurrent(node, fields)) {
-        commands.editGraph({ fields, nodeId: node.id, type: 'syncExternalOptionFields' });
+      const edgeIdsToRemove = getExternalOptionEdgeIdsToRemove(document, node.id, fields, templatesSnapshot.templates);
+
+      if (!isExternalOptionNodeCurrent(node, fields) || edgeIdsToRemove.length > 0) {
+        commands.editGraph({ edgeIdsToRemove, fields, nodeId: node.id, type: 'syncExternalOptionFields' });
+
+        // Connections the sync had to drop are named rather than lost silently.
+        if (edgeIdsToRemove.length > 0) {
+          notify.info(t('nodes.externalOptionDroppedEdges', { count: edgeIdsToRemove.length }));
+        }
       }
     }
   };
@@ -70,11 +87,13 @@ export const ExternalOptionSyncRuntime = () => {
 
     const unsubscribeProject = projectPort.subscribe(reconciler.schedule);
     const unsubscribeModels = subscribeModels(reconciler.schedule);
+    const unsubscribeTemplates = subscribeInvocationTemplates(reconciler.schedule);
 
     return () => {
       reconciler.dispose();
       unsubscribeProject();
       unsubscribeModels();
+      unsubscribeTemplates();
     };
   });
   /* eslint-enable react-hooks/rules-of-hooks */

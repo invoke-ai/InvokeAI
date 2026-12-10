@@ -52,6 +52,10 @@ class CallSavedWorkflowInvocation(BaseInvocation):
         ui_hidden=True,
     )
 
+    @classmethod
+    def accepts_dynamic_input(cls, field_name: str) -> bool:
+        return is_call_saved_workflow_dynamic_input(field_name)
+
     def validate_selected_workflow(self, context: InvocationContext):
         if not self.workflow_id:
             raise ValueError("A saved workflow must be selected before executing call_saved_workflow.")

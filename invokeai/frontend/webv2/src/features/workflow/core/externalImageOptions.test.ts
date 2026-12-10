@@ -6,17 +6,21 @@ import { describe, expect, it } from 'vitest';
 import type { FieldInputTemplate, InvocationTemplates, WorkflowInvocationNode } from './types';
 
 import { compileProjectGraph } from './buildGraph';
-import { buildInvocationNode, createProjectGraph, projectGraphReducer } from './document';
+import { CONNECTOR_OUTPUT_HANDLE } from './connectorHandles';
+import { buildConnectorNode, buildInvocationNode, createProjectGraph, projectGraphReducer } from './document';
 import {
   EXTERNAL_IMAGE_GENERATION_NODE_TYPE,
   EXTERNAL_OPTION_PROVIDER_DEFAULT,
+  getExternalOptionEdgeIdsToRemove,
   getExternalOptionFields,
   getWorkflowNodeProviderOptions,
   isExternalOptionNodeCurrent,
+  foldExternalProviderOptions,
   isExternalOptionTemplateCurrent,
   syncExternalOptionFields,
 } from './externalImageOptions';
 import { storedGraphToDocument } from './graphToDocument';
+import { validateConnection } from './validation';
 import { parseWorkflowJson, serializeWorkflowJson } from './workflowJson';
 
 const field = (name: string, typeName: string, overrides: Partial<FieldInputTemplate> = {}): FieldInputTemplate => ({
@@ -44,6 +48,28 @@ const field = (name: string, typeName: string, overrides: Partial<FieldInputTemp
   ...overrides,
 });
 
+const primitive = (type: string, typeName: string): InvocationTemplates[string] => ({
+  category: 'primitives',
+  classification: 'stable',
+  description: '',
+  inputs: { value: field('value', typeName) },
+  nodePack: 'invokeai',
+  outputType: `${type}_output`,
+  outputs: {
+    value: {
+      description: '',
+      name: 'value',
+      title: 'Value',
+      type: { batch: false, cardinality: 'SINGLE', name: typeName },
+    },
+  },
+  tags: [],
+  title: type,
+  type,
+  useCache: true,
+  version: '1.0.0',
+});
+
 const templates: InvocationTemplates = {
   [EXTERNAL_IMAGE_GENERATION_NODE_TYPE]: {
     category: 'image',
@@ -59,6 +85,9 @@ const templates: InvocationTemplates = {
     useCache: false,
     version: '1.0.0',
   },
+  float: primitive('float', 'FloatField'),
+  image: primitive('image', 'ImageField'),
+  string: primitive('string', 'StringField'),
 };
 
 const QUALITY: ExternalModelOption = {
@@ -108,7 +137,7 @@ describe('external image generation option inputs', () => {
   it('derives one direct input per declared option, a nullable enum offering the provider default', () => {
     const [quality, fidelity, temperature] = getExternalOptionFields([QUALITY, FIDELITY, TEMPERATURE], LABELS);
 
-    expect(quality?.fieldTemplate).toMatchObject({ input: 'direct', options: ['auto', 'high'], required: true });
+    expect(quality?.fieldTemplate).toMatchObject({ input: 'any', options: ['auto', 'high'], required: true });
     expect(quality?.initialValue).toBe('auto');
     expect(fidelity?.fieldTemplate.options).toEqual([EXTERNAL_OPTION_PROVIDER_DEFAULT, 'low', 'high']);
     expect(fidelity?.initialValue).toBe(EXTERNAL_OPTION_PROVIDER_DEFAULT);
@@ -324,5 +353,172 @@ describe('external image generation option inputs', () => {
 
     expect(isExternalOptionNodeCurrent(nodeOf(synced), [])).toBe(true);
     expect(compileProjectGraph(synced, templates).backendGraph.nodes['external-1']?.provider_options).toEqual({});
+  });
+
+  describe('connected options', () => {
+    const addSource = (document: ReturnType<typeof createProjectGraph>, sourceType: string) => {
+      const source = buildInvocationNode(templates[sourceType]!, { x: 0, y: 0 });
+      source.id = `${sourceType}-1`;
+
+      return { ...document, nodes: [...document.nodes, source] };
+    };
+    const edgeTo = (sourceId: string, handle: string, sourceHandle = 'value') => ({
+      id: `edge-${sourceId}-${handle}`,
+      source: sourceId,
+      sourceHandle,
+      target: 'external-1',
+      targetHandle: handle,
+      type: 'default' as const,
+    });
+    const connectTo = (document: ReturnType<typeof createProjectGraph>, sourceType: string, handle: string) => ({
+      ...addSource(document, sourceType),
+      edges: [...document.edges, edgeTo(`${sourceType}-1`, handle)],
+    });
+
+    it('offers the option inputs for connections and rejects a source whose type does not fit', () => {
+      const document = addSource(addSource(addSource(withNode([QUALITY, TEMPERATURE]), 'float'), 'string'), 'image');
+      const check = (sourceNodeId: string, targetHandle: string) =>
+        validateConnection(
+          { sourceHandle: 'value', sourceNodeId, targetHandle, targetNodeId: 'external-1' },
+          document,
+          templates
+        );
+
+      expect(check('float-1', 'external_option::temperature')).toBeNull();
+      expect(check('string-1', 'external_option::temperature')).toMatch(/cannot connect/);
+      // The server checks an enum value against its choices, so a String may drive it.
+      expect(check('string-1', 'external_option::quality')).toBeNull();
+      expect(check('image-1', 'external_option::quality')).toMatch(/cannot connect/);
+    });
+
+    it('sends a connected option as an edge and leaves it out of provider_options, a stale direct value included', () => {
+      let document = withNode([QUALITY, TEMPERATURE]);
+      document = projectGraphReducer(document, {
+        fieldName: 'external_option::temperature',
+        nodeId: 'external-1',
+        type: 'setFieldValue',
+        value: 0.4,
+      });
+      document = connectTo(document, 'float', 'external_option::temperature');
+
+      const compiled = compileProjectGraph(document, templates).backendGraph;
+
+      expect(compiled.nodes['external-1']?.provider_options).toEqual({ quality: 'auto' });
+      expect(compiled.edges).toContainEqual({
+        destination: { field: 'external_option::temperature', node_id: 'external-1' },
+        source: { field: 'value', node_id: 'float-1' },
+        type: 'default',
+      });
+
+      const folded = foldExternalProviderOptions(document);
+
+      // The save keeps the direct value; the edge overrides it at run time.
+      expect(nodeOf(folded).data.inputs.provider_options?.value).toEqual({ quality: 'auto', temperature: 0.4 });
+      expect(folded.edges).toEqual(document.edges);
+    });
+
+    it('keeps the direct value when a connector with nothing upstream is wired into an option', () => {
+      let document = withNode([QUALITY, TEMPERATURE]);
+      document = projectGraphReducer(document, {
+        fieldName: 'external_option::temperature',
+        nodeId: 'external-1',
+        type: 'setFieldValue',
+        value: 0.4,
+      });
+      const connector = buildConnectorNode({ x: 0, y: 0 });
+      document = {
+        ...document,
+        edges: [edgeTo(connector.id, 'external_option::temperature', CONNECTOR_OUTPUT_HANDLE)],
+        nodes: [...document.nodes, connector],
+      };
+
+      const compiled = compileProjectGraph(document, templates).backendGraph;
+
+      expect(compiled.edges).toEqual([]);
+      expect(compiled.nodes['external-1']?.provider_options).toEqual({ quality: 'auto', temperature: 0.4 });
+    });
+
+    it('leaves the carried options of a node not yet synced untouched when a connected key is compiled out', () => {
+      const node = buildInvocationNode(templates[EXTERNAL_IMAGE_GENERATION_NODE_TYPE]!, { x: 0, y: 0 });
+      node.id = 'external-1';
+      node.data.inputs.model = { label: '', name: 'model', value: { key: 'unknown-model' } };
+      node.data.inputs.provider_options = {
+        label: '',
+        name: 'provider_options',
+        value: { quality: 'high', temperature: 0.4 },
+      };
+      const document = connectTo(
+        { ...createProjectGraph('wf'), nodes: [node] },
+        'float',
+        'external_option::temperature'
+      );
+
+      const compiled = compileProjectGraph(document, templates).backendGraph;
+
+      expect(compiled.nodes['external-1']?.provider_options).toEqual({ quality: 'high' });
+      expect(nodeOf(document).data.inputs.provider_options?.value).toEqual({ quality: 'high', temperature: 0.4 });
+    });
+
+    it('keeps edges from a source of unknown type and edges kept as stored when a graph opens without a workflow', () => {
+      const document = connectTo(withNode([QUALITY]), 'float', 'external_option::quality');
+      const fields = getExternalOptionFields([QUALITY], LABELS);
+      const withoutPack = { ...templates };
+      delete withoutPack.float;
+
+      expect(getExternalOptionEdgeIdsToRemove(document, 'external-1', fields, withoutPack)).toEqual([]);
+
+      const { document: opened } = storedGraphToDocument(
+        {
+          edges: [
+            {
+              destination: { field: 'external_option::temperature', node_id: 'external-1' },
+              source: { field: 'value', node_id: 'float-1' },
+            },
+            {
+              destination: { field: 'nonsense', node_id: 'external-1' },
+              source: { field: 'value', node_id: 'float-1' },
+            },
+          ],
+          nodes: {
+            'external-1': { id: 'external-1', model: { key: 'm1' }, type: EXTERNAL_IMAGE_GENERATION_NODE_TYPE },
+            'float-1': { id: 'float-1', type: 'float', value: 1 },
+          },
+        },
+        templates
+      );
+
+      expect(opened.edges.map((edge) => edge.targetHandle)).toEqual(['external_option::temperature']);
+    });
+
+    it('removes edges into options the new model does not declare or whose source type no longer fits', () => {
+      let document = withNode([QUALITY, TEMPERATURE]);
+      document = connectTo(document, 'float', 'external_option::temperature');
+      document = connectTo(document, 'image', 'external_option::quality');
+      const narrowed = getExternalOptionFields([TEMPERATURE], LABELS);
+      const retyped = getExternalOptionFields([{ ...TEMPERATURE, type: 'boolean' }], LABELS);
+
+      expect(
+        getExternalOptionEdgeIdsToRemove(
+          document,
+          'external-1',
+          getExternalOptionFields([QUALITY, TEMPERATURE], LABELS),
+          templates
+        )
+      ).toEqual(['edge-image-1-external_option::quality']);
+      expect(getExternalOptionEdgeIdsToRemove(document, 'external-1', narrowed, templates)).toEqual([
+        'edge-image-1-external_option::quality',
+      ]);
+      expect(getExternalOptionEdgeIdsToRemove(document, 'external-1', retyped, templates)).toEqual([
+        'edge-float-1-external_option::temperature',
+        'edge-image-1-external_option::quality',
+      ]);
+      expect(getExternalOptionEdgeIdsToRemove(document, 'external-1', [], templates)).toHaveLength(2);
+
+      const synced = syncExternalOptionFields(document, 'external-1', narrowed, [
+        'edge-image-1-external_option::quality',
+      ]);
+
+      expect(synced.edges.map((edge) => edge.id)).toEqual(['edge-float-1-external_option::temperature']);
+    });
   });
 });
