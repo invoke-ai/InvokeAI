@@ -58,8 +58,15 @@ lo sortea:
   o navegadores, también pueden expulsar la memoria de Invoke: ciérralos. Si sigue ocurriendo, reduce el tamaño de la imagen, configura
   `max_cache_vram_gb` más bajo o `device_working_mem_gb` más alto, y reinicia Invoke para que la memoria vuelva a la VRAM.
 </SetupVariant>
-<SetupVariant gpu="intel arm64">
+<SetupVariant gpu="intel">
 No hay nada que cambiar para esta GPU: los [ajustes](#settings) de abajo se aplican tal cual.
+</SetupVariant>
+<SetupVariant os="windows" gpu="arm64">
+**RTX Spark (N1X): deja CUDA - Sysmem Fallback Policy en el valor predeterminado del controlador.**
+
+RTX Spark usa memoria LPDDR unificada. Su memoria GPU compartida es local a la GPU, a diferencia de la memoria del sistema conectada por PCIe en las GPU NVIDIA discretas. Las asignaciones compartidas pueden seguir siendo más lentas por el menor tamaño de página y la contención. NVIDIA gestiona automáticamente la ubicación de las asignaciones.
+
+La recomendación para GPU discretas de desactivar el fallback no se ha validado en RTX Spark. Deja el ajuste sin cambios. Consulta la [guía de memoria unificada de RTX Spark](https://docs.nvidia.com/rtx-spark/rtx-spark-porting-guide/latest/uma/umacuda.html) de NVIDIA.
 </SetupVariant>
 <SetupVariant os="linux" gpu="nvidia amd">
 No hay nada que cambiar para esta GPU: los [ajustes](#settings) de abajo se aplican tal cual.
