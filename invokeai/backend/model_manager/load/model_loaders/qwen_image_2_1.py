@@ -19,12 +19,17 @@ from invokeai.backend.model_manager.configs.main import (
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
+from invokeai.backend.model_manager.load.model_util import (
+    TOKENIZER_RUNTIME_OVERHEAD_BYTES,
+    calc_tokenizer_size_by_fs,
+)
 from invokeai.backend.model_manager.taxonomy import AnyModel, BaseModelType, ModelFormat, ModelType, SubModelType
 from invokeai.backend.model_manager.util.qwen3_vl import drop_qwen3vl_visual_tower
 from invokeai.backend.quantization.fp8_scaled import (
     load_safetensors_checkpoint,
     parse_quantization_metadata,
     read_safetensors_metadata,
+    safetensors_backend,
     strip_layer_path_prefix,
     translate_torchao_fp8_layers,
 )
@@ -74,6 +79,8 @@ class QwenImage21DiffusersModel(GenericDiffusersLoader):
     def get_size_fs(
         self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
     ) -> int:
+        if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
+            return calc_tokenizer_size_by_fs(model_path, SubModelType.Processor.value)
         if submodel_type is SubModelType.VisionEncoder:
             # A few hundred tensors of the encoder's folder, not the folder: reserving its ~17 GB for the tower
             # would evict models for nothing. Sized at the dtype they load in, whatever the file stores.
@@ -83,6 +90,15 @@ class QwenImage21DiffusersModel(GenericDiffusersLoader):
                 for _shard, _key, shape in _vision_tower_tensors(model_path / SubModelType.TextEncoder.value)
             )
         return super().get_size_fs(config, model_path, submodel_type)
+
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if submodel_type in (SubModelType.Tokenizer, SubModelType.Processor):
+            return calc_tokenizer_size_by_fs(
+                model_path, SubModelType.Processor.value, runtime_overhead_bytes=TOKENIZER_RUNTIME_OVERHEAD_BYTES
+            )
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
 
     def _load_model(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> AnyModel:
         if isinstance(config, Checkpoint_Config_Base):
@@ -115,18 +131,9 @@ class QwenImage21DiffusersModel(GenericDiffusersLoader):
         else:
             load_class = self.get_hf_load_class(model_path, submodel_type)
 
-        try:
-            result: AnyModel = load_class.from_pretrained(
-                model_path / submodel_type.value, torch_dtype=dtype, variant=variant, local_files_only=True
-            )
-        except OSError as e:
-            if variant and "no file named" in str(e):
-                # The user's repo-variant preference may have changed since install.
-                result = load_class.from_pretrained(
-                    model_path / submodel_type.value, torch_dtype=dtype, local_files_only=True
-                )
-            else:
-                raise
+        result = self._load_pretrained_variant(
+            load_class, model_path / submodel_type.value, variant, torch_dtype=dtype, local_files_only=True
+        )
 
         if submodel_type is SubModelType.TextEncoder:
             # Text prompts never reach the vision tower; edits load it as `VisionEncoder` and attach it while they
@@ -212,7 +219,8 @@ class QwenImage21CheckpointModel(ModelLoader):
             raise ValueError(f"Only the transformer is in a single file. Received: {submodel_type}")
 
         model_path = Path(config.path)
-        _keep, model_dtype = self._storage_format(config, SubModelType.Transformer)
+        model_dtype = self._storage_format(config, SubModelType.Transformer)[1]
+        source_tensors_mapped = safetensors_backend(model_path) == "mmap"
 
         sd = load_safetensors_checkpoint(model_path)
         sd = CheckpointPrefix.detect(sd).strip(sd)
@@ -229,6 +237,7 @@ class QwenImage21CheckpointModel(ModelLoader):
         # The fused `img_mlp.gate_up` is split with its sidecars, so every quantized layer names a diffusers Linear.
         checkpoint = SingleFileCheckpoint.recover(
             sd,
+            reserve=self._ram_cache.make_room,
             what="Qwen-Image-2.1",
             header_layers=header_layers,
             int8_in_header=False,
@@ -251,6 +260,7 @@ class QwenImage21CheckpointModel(ModelLoader):
         installed = checkpoint.install(
             model,
             model_dtype,
+            source_tensors_mapped=source_tensors_mapped,
             keep_fp8=keep_fp8,
             reserve=self._ram_cache.make_room,
             load=load,
