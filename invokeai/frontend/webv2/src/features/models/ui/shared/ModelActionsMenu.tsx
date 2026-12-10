@@ -8,7 +8,7 @@ import { canRedownloadModel } from '@features/models/core/taxonomy';
 import { useModelActions } from '@features/models/ui/detail/useModelActions';
 import { ConfirmDialog } from '@platform/ui/ConfirmDialog';
 import { HuggingFaceIcon } from '@platform/ui/VendoredIcon';
-import { DownloadIcon, RefreshCcwIcon, Trash2Icon } from 'lucide-react';
+import { DownloadIcon, ImageDownIcon, RefreshCcwIcon, Trash2Icon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 /**
@@ -28,6 +28,7 @@ export type PendingModelAction = {
 
 export const ModelActionMenuItems = ({
   extraItems,
+  isMissing = false,
   model,
   onBusyChange,
   onRequestConfirm,
@@ -36,6 +37,8 @@ export const ModelActionMenuItems = ({
 }: {
   /** Rendered between the standard items and the delete item. */
   extraItems?: ReactNode;
+  /** When the file is missing on disk and has a remote source, offer re-download instead of re-identify. */
+  isMissing?: boolean;
   model: ModelActionsModel;
   /** Reports the in-menu reidentify running, for a trigger spinner. */
   onBusyChange?: (isBusy: boolean) => void;
@@ -46,7 +49,9 @@ export const ModelActionMenuItems = ({
   showRedownloadItem?: boolean;
 }) => {
   const { t } = useTranslation();
-  const { reidentify } = useModelActions();
+  const { fetchPreviewImage, reidentify } = useModelActions();
+  const canRedownload = canRedownloadModel(model);
+  const replaceReidentifyWithRedownload = isMissing && canRedownload;
 
   const handleReidentify = async () => {
     onBusyChange?.(true);
@@ -58,16 +63,41 @@ export const ModelActionMenuItems = ({
     }
   };
 
+  const handleFetchPreviewImage = async () => {
+    onBusyChange?.(true);
+
+    try {
+      await fetchPreviewImage(model);
+    } finally {
+      onBusyChange?.(false);
+    }
+  };
+
   return (
     <>
-      <Menu.Item value="reidentify" onClick={() => void handleReidentify()}>
-        <Icon as={RefreshCcwIcon} boxSize="3.5" />
-        <Menu.ItemText fontSize="md">{t('models.reidentify')}</Menu.ItemText>
-      </Menu.Item>
-      {showRedownloadItem && canRedownloadModel(model) ? (
+      {replaceReidentifyWithRedownload ? (
         <Menu.Item value="redownload" onClick={() => onRequestConfirm({ kind: 'redownload', model })}>
           <Icon as={DownloadIcon} boxSize="3.5" />
           <Menu.ItemText fontSize="md">{t('models.redownload')}</Menu.ItemText>
+        </Menu.Item>
+      ) : (
+        <>
+          <Menu.Item value="reidentify" onClick={() => void handleReidentify()}>
+            <Icon as={RefreshCcwIcon} boxSize="3.5" />
+            <Menu.ItemText fontSize="md">{t('models.reidentify')}</Menu.ItemText>
+          </Menu.Item>
+          {showRedownloadItem && canRedownload ? (
+            <Menu.Item value="redownload" onClick={() => onRequestConfirm({ kind: 'redownload', model })}>
+              <Icon as={DownloadIcon} boxSize="3.5" />
+              <Menu.ItemText fontSize="md">{t('models.redownload')}</Menu.ItemText>
+            </Menu.Item>
+          ) : null}
+        </>
+      )}
+      {model.format !== 'external_api' ? (
+        <Menu.Item value="fetch-preview" onClick={() => void handleFetchPreviewImage()}>
+          <Icon as={ImageDownIcon} boxSize="3.5" />
+          <Menu.ItemText fontSize="md">{t('models.fetchPreviewImage')}</Menu.ItemText>
         </Menu.Item>
       ) : null}
       {showConvertItem && isConvertibleToDiffusers(model) ? (

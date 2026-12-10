@@ -9,11 +9,14 @@ const MANIFEST = self.__SW_MANIFEST__;
 const SHELL_CACHE = `invokeai-shell-${MANIFEST.version}`;
 const ASSET_CACHE = 'invokeai-assets';
 const RUNTIME_CACHE = 'invokeai-runtime';
+const MEDIA_CACHE = 'invokeai-media';
+const MEDIA_CACHE_LIMIT = 400;
 
 const INDEX_URL = new URL('index.html', self.registration.scope).href;
 const ASSETS_PREFIX = new URL('assets/', self.registration.scope).href;
 const LOCALES_PREFIX = new URL('locales/', self.registration.scope).href;
 const ASSET_URLS = new Set(MANIFEST.assets.map((fileName) => new URL(fileName, self.registration.scope).href));
+const CACHEABLE_MEDIA_PATH = /^\/api\/v1\/(?:images\/i\/[^/]+\/(?:full|thumbnail)|videos\/i\/[^/]+\/thumbnail)$/;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.add(new Request(INDEX_URL, { cache: 'no-cache' }))));
@@ -109,6 +112,32 @@ const respondVersionedLocale = async (request) => {
   return response;
 };
 
+const respondCachedMedia = async (request) => {
+  const cache = await caches.open(MEDIA_CACHE);
+  const cached = await cache.match(request);
+
+  if (cached) {
+    return cached;
+  }
+
+  const response = await fetch(request);
+  const cacheControl = (response.headers.get('Cache-Control') || '').toLowerCase();
+
+  if (response.status === 200 && !cacheControl.includes('no-store')) {
+    const copy = response.clone();
+
+    void cache.put(request, copy).then(async () => {
+      const keys = await cache.keys();
+
+      if (keys.length > MEDIA_CACHE_LIMIT) {
+        await Promise.all(keys.slice(0, keys.length - MEDIA_CACHE_LIMIT).map((key) => cache.delete(key)));
+      }
+    });
+  }
+
+  return response;
+};
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
 
@@ -130,5 +159,10 @@ self.addEventListener('fetch', (event) => {
   // none can be pinned in the cache.
   if (request.url.startsWith(LOCALES_PREFIX) && new URL(request.url).searchParams.has('v')) {
     event.respondWith(respondVersionedLocale(request));
+    return;
+  }
+
+  if (!request.headers.has('Range') && CACHEABLE_MEDIA_PATH.test(new URL(request.url).pathname)) {
+    event.respondWith(respondCachedMedia(request));
   }
 });

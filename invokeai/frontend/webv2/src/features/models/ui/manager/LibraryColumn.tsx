@@ -1,7 +1,10 @@
 /* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-array-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import { Icon } from '@chakra-ui/react';
 import { collectBases, collectTypes, filterModels } from '@features/models/core/library';
-import { bulkDeleteModels, bulkReidentifyModels } from '@features/models/data/api';
+import { canRedownloadModel } from '@features/models/core/taxonomy';
+import { bulkDeleteModels, bulkReidentifyModels, deleteModel, installModel } from '@features/models/data/api';
+import { getAccessTokenForSource } from '@features/models/data/apiKeys';
+import { addInstallJob } from '@features/models/data/installsStore';
 import {
   ensureDateAddedOrderLoaded,
   refreshModels,
@@ -9,10 +12,12 @@ import {
   useModelsSelector,
 } from '@features/models/data/modelsStore';
 import { refreshStartersIfLoaded } from '@features/models/data/startersStore';
+import { buildRedownloadConfig } from '@features/models/ui/detail/useModelActions';
 import { MaintenanceMenu } from '@features/models/ui/library/MaintenanceMenu';
 import { ModelFilterBar } from '@features/models/ui/library/ModelFilterBar';
 import { ModelLibraryList } from '@features/models/ui/library/ModelLibraryList';
 import {
+  openInstallQueue,
   openModelDetail,
   pruneModelsUiKeys,
   toggleModelSelection,
@@ -26,10 +31,11 @@ import {
   captureAccountScope,
   isAccountScopeCurrent,
 } from '@platform/state/accountLifecycle';
+import { getApiErrorMessage } from '@platform/transport/http';
 import { Button, IconButton, ConfirmDialog } from '@platform/ui';
 import { ListSelectionBar } from '@platform/ui/list/ListSelectionBar';
 import { ManagerColumn, type ManagerAddAction } from '@platform/ui/ManagerLayout';
-import { RefreshCcwIcon, Trash2Icon, XIcon } from 'lucide-react';
+import { DownloadIcon, RefreshCcwIcon, Trash2Icon, XIcon } from 'lucide-react';
 import { useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -63,6 +69,16 @@ export const LibraryColumn = ({ addAction }: { addAction: ManagerAddAction }) =>
   const availableBases = useMemo(() => collectBases(models), [models]);
   const hasSelection = selectedKeys.size > 0;
   const canSelectAll = models.length > 0;
+  const selectedModels = useMemo(
+    () => (hasSelection ? models.filter((model) => selectedKeys.has(model.key)) : []),
+    [hasSelection, models, selectedKeys]
+  );
+  const missingRedownloadableModels = useMemo(
+    () => selectedModels.filter((model) => missingModelKeys.has(model.key) && canRedownloadModel(model)),
+    [missingModelKeys, selectedModels]
+  );
+  const allSelectedAreMissingRedownloadable =
+    selectedModels.length > 0 && missingRedownloadableModels.length === selectedModels.length;
   const deferredFilters = useDeferredValue(filters);
   // Match Select all to the list's deferred filters. Avoid filtering on every keystroke when nothing is selected;
   // compute on click instead.
@@ -132,34 +148,112 @@ export const LibraryColumn = ({ addAction }: { addAction: ManagerAddAction }) =>
 
   const handleBulkReidentify = async () => {
     const keys = [...selectedKeys];
+    const redownloadTargets = missingRedownloadableModels;
+    const redownloadKeySet = new Set(redownloadTargets.map((model) => model.key));
+    const reidentifyKeys = keys.filter((key) => !redownloadKeySet.has(key));
 
     await runReidentify(
       async (owner) => {
-        const result = await bulkReidentifyModels(keys, owner.signal);
+        const failedKeys = new Set<string>();
 
-        assertAccountScopeCurrent(owner);
-        // The endpoint returns keys only; the refreshed library carries the re-detected configs.
-        await refreshModels(owner);
-        assertAccountScopeCurrent(owner);
-        updateModelsUi({ selectedKeys: new Set(result.failed.map((failure) => failure.key)) });
+        if (reidentifyKeys.length > 0) {
+          const result = await bulkReidentifyModels(reidentifyKeys, owner.signal);
 
-        if (result.failed.length > 0) {
-          notify.error(
-            t('models.someCouldNotBeReidentified'),
-            t('models.bulkReidentifyPartialDescription', {
-              error: result.failed[0]?.error ?? '',
-              failed: result.failed.length,
-              succeeded: result.succeeded.length,
-            })
-          );
-        } else {
-          notify.success(
-            t('models.reidentified'),
-            t('models.reidentifiedDescription', { count: result.succeeded.length })
-          );
+          assertAccountScopeCurrent(owner);
+          // The endpoint returns keys only; the refreshed library carries the re-detected configs.
+          await refreshModels(owner);
+          assertAccountScopeCurrent(owner);
+
+          for (const failure of result.failed) {
+            failedKeys.add(failure.key);
+          }
+
+          if (result.failed.length > 0) {
+            notify.error(
+              t('models.someCouldNotBeReidentified'),
+              t('models.bulkReidentifyPartialDescription', {
+                error: result.failed[0]?.error ?? '',
+                failed: result.failed.length,
+                succeeded: result.succeeded.length,
+              })
+            );
+          } else {
+            notify.success(
+              t('models.reidentified'),
+              t('models.reidentifiedDescription', { count: result.succeeded.length })
+            );
+          }
         }
+
+        if (redownloadTargets.length > 0) {
+          let queuedCount = 0;
+          let firstError = '';
+          let failedRedownloadCount = 0;
+
+          for (const model of redownloadTargets) {
+            assertAccountScopeCurrent(owner);
+            const source = model.source.trim();
+
+            try {
+              await deleteModel(model.key, owner.signal);
+              assertAccountScopeCurrent(owner);
+              removeModelsFromStore([model.key]);
+              pruneModelsUiKeys([model.key]);
+
+              const job = await installModel(
+                {
+                  accessToken: getAccessTokenForSource(source),
+                  config: buildRedownloadConfig(model),
+                  source,
+                },
+                owner.signal
+              );
+
+              assertAccountScopeCurrent(owner);
+              addInstallJob(job);
+              queuedCount += 1;
+            } catch (error) {
+              if (!isAccountScopeCurrent(owner)) {
+                return;
+              }
+
+              failedKeys.add(model.key);
+              failedRedownloadCount += 1;
+              if (!firstError) {
+                firstError = getApiErrorMessage(error, t('common.unknownError'));
+              }
+            }
+          }
+
+          if (queuedCount > 0) {
+            refreshStartersIfLoaded();
+            openInstallQueue();
+          }
+
+          if (failedRedownloadCount > 0) {
+            notify.error(
+              t('models.redownloadFailed'),
+              t('models.bulkRedownloadPartialDescription', {
+                error: firstError,
+                failed: failedRedownloadCount,
+                queued: queuedCount,
+              })
+            );
+          } else if (queuedCount > 0) {
+            notify.success(
+              t('models.redownloadQueued'),
+              t('models.bulkRedownloadQueuedDescription', { count: queuedCount })
+            );
+          }
+        }
+
+        updateModelsUi({ selectedKeys: failedKeys });
       },
-      (message) => notify.error(t('models.bulkReidentifyFailed'), message)
+      (message) =>
+        notify.error(
+          allSelectedAreMissingRedownloadable ? t('models.redownloadFailed') : t('models.bulkReidentifyFailed'),
+          message
+        )
     );
   };
 
@@ -200,8 +294,8 @@ export const LibraryColumn = ({ addAction }: { addAction: ManagerAddAction }) =>
         {hasSelection ? (
           <>
             <Button size="sm" variant="ghost" onClick={() => setIsBulkReidentifyOpen(true)}>
-              <Icon as={RefreshCcwIcon} boxSize="3" />
-              {t('models.reidentifySelected')}
+              <Icon as={allSelectedAreMissingRedownloadable ? DownloadIcon : RefreshCcwIcon} boxSize="3" />
+              {allSelectedAreMissingRedownloadable ? t('models.redownload') : t('models.reidentifySelected')}
             </Button>
             <Button colorPalette="red" size="sm" variant="ghost" onClick={() => setIsBulkDeleteOpen(true)}>
               <Icon as={Trash2Icon} boxSize="3" />
@@ -237,11 +331,24 @@ export const LibraryColumn = ({ addAction }: { addAction: ManagerAddAction }) =>
         onConfirm={handleBulkDelete}
       />
       <ConfirmDialog
-        body={t('models.bulkReidentifyBody', { count: selectedKeys.size })}
-        confirmLabel={t('models.bulkReidentifyConfirm', { count: selectedKeys.size })}
+        body={
+          allSelectedAreMissingRedownloadable
+            ? t('models.bulkRedownloadBody', { count: missingRedownloadableModels.length })
+            : missingRedownloadableModels.length > 0
+              ? t('models.bulkReidentifyWithRedownloadBody', {
+                  count: selectedKeys.size - missingRedownloadableModels.length,
+                  missingCount: missingRedownloadableModels.length,
+                })
+              : t('models.bulkReidentifyBody', { count: selectedKeys.size })
+        }
+        confirmLabel={
+          allSelectedAreMissingRedownloadable
+            ? t('models.bulkRedownloadConfirm', { count: missingRedownloadableModels.length })
+            : t('models.bulkReidentifyConfirm', { count: selectedKeys.size })
+        }
         isDestructive={false}
         isOpen={isBulkReidentifyOpen}
-        title={t('models.bulkReidentifyTitle')}
+        title={allSelectedAreMissingRedownloadable ? t('models.bulkRedownloadTitle') : t('models.bulkReidentifyTitle')}
         onClose={() => setIsBulkReidentifyOpen(false)}
         onConfirm={handleBulkReidentify}
       />

@@ -1,14 +1,15 @@
 /* eslint-disable react-perf/jsx-no-jsx-as-prop, react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop */
 import { Icon, Menu, Portal } from '@chakra-ui/react';
-import { emptyModelCache } from '@features/models/data/api';
-import { getModelsSnapshot, refreshModels } from '@features/models/data/modelsStore';
+import { emptyModelCache, fetchModelImage } from '@features/models/data/api';
+import { getAccessTokenForSource } from '@features/models/data/apiKeys';
+import { getModelsSnapshot, markCoverImageChanged, refreshModels } from '@features/models/data/modelsStore';
 import { OrphanedModelsDialog } from '@features/models/ui/library/OrphanedModelsDialog';
 import { useNotify } from '@features/models/ui/useModelsNotify';
 import { useExitPresence } from '@platform/react/useExitRetainedValue';
 import { useScopedAction } from '@platform/react/useScopedAction';
-import { assertAccountScopeCurrent } from '@platform/state/accountLifecycle';
+import { assertAccountScopeCurrent, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { ConfirmDialog, IconButton, MenuContent } from '@platform/ui';
-import { BrushCleaningIcon, FolderSearchIcon, MoreHorizontalIcon, RefreshCcwIcon } from 'lucide-react';
+import { BrushCleaningIcon, FolderSearchIcon, ImageDownIcon, MoreHorizontalIcon, RefreshCcwIcon } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -21,6 +22,46 @@ export const MaintenanceMenu = () => {
   // Separate instances: run ignores re-entry, and a slow cache emptying must not swallow a refresh (or vice versa).
   const { run: runEmptyCache } = useScopedAction();
   const { run: runRefresh } = useScopedAction();
+  const { run: runFetchMissingPreviews } = useScopedAction();
+
+  const handleFetchMissingPreviews = () =>
+    runFetchMissingPreviews(
+      async (owner) => {
+        const targets = getModelsSnapshot().models.filter(
+          (model) => !model.cover_image && model.format !== 'external_api'
+        );
+
+        if (targets.length === 0) {
+          notify.info(t('models.noMissingPreviewImages'));
+          return;
+        }
+
+        let fetched = 0;
+        let missed = 0;
+
+        for (const model of targets) {
+          assertAccountScopeCurrent(owner);
+          try {
+            const tokenSource = model.source_url || model.source;
+            await fetchModelImage(model.key, getAccessTokenForSource(tokenSource), owner.signal);
+            assertAccountScopeCurrent(owner);
+            markCoverImageChanged(model.key, true);
+            fetched += 1;
+          } catch {
+            if (!isAccountScopeCurrent(owner)) {
+              return;
+            }
+            missed += 1;
+          }
+        }
+
+        notify.success(
+          t('models.bulkPreviewImagesFetched'),
+          t('models.bulkPreviewImagesFetchedDescription', { fetched, missed })
+        );
+      },
+      (message) => notify.error(t('models.fetchPreviewImageFailed'), message)
+    );
 
   const handleEmptyCache = () =>
     runEmptyCache(
@@ -69,6 +110,10 @@ export const MaintenanceMenu = () => {
               <Menu.Item value="refresh" onClick={() => void handleRefresh()}>
                 <Icon as={RefreshCcwIcon} boxSize="3.5" />
                 <Menu.ItemText>{t('models.refreshList')}</Menu.ItemText>
+              </Menu.Item>
+              <Menu.Item value="fetch-missing-previews" onClick={() => void handleFetchMissingPreviews()}>
+                <Icon as={ImageDownIcon} boxSize="3.5" />
+                <Menu.ItemText>{t('models.fetchMissingPreviewImages')}</Menu.ItemText>
               </Menu.Item>
               <Menu.Item value="sync" onClick={() => setIsSyncDialogOpen(true)}>
                 <Icon as={FolderSearchIcon} boxSize="3.5" />

@@ -29,6 +29,7 @@ export const ModelRowContextMenu = ({
   // Kept through the exit animation; keyed by model so another row's menu still opens at its own anchor.
   const { release, value: shown } = useExitRetainedValue(target);
   const model = useModelsSelector((snapshot) => (shown ? (snapshot.modelsByKey.get(shown.modelKey) ?? null) : null));
+  const isMissing = useModelsSelector((snapshot) => (shown ? snapshot.missingModelKeys.has(shown.modelKey) : false));
 
   return (
     <>
@@ -53,6 +54,7 @@ export const ModelRowContextMenu = ({
             {model ? (
               <MenuContent minW="13rem">
                 <ModelActionMenuItems
+                  isMissing={isMissing}
                   model={model}
                   showConvertItem
                   showRedownloadItem

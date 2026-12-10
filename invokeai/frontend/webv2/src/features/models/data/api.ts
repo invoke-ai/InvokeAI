@@ -113,6 +113,29 @@ export const deleteModelImage = async (key: string, signal?: AbortSignal): Promi
   await request(`${MODELS_BASE}/i/${encodeURIComponent(key)}/image`, { method: 'DELETE', signal });
 };
 
+export interface FetchModelImageResponse {
+  cover_image: string | null;
+  source_url: string;
+}
+
+export const fetchModelImage = (
+  key: string,
+  accessToken?: string,
+  signal?: AbortSignal
+): Promise<FetchModelImageResponse> => {
+  const headers: HeadersInit = {};
+
+  if (accessToken) {
+    headers['X-Model-Source-Access-Token'] = accessToken;
+  }
+
+  return requestJson<FetchModelImageResponse>(`${MODELS_BASE}/i/${encodeURIComponent(key)}/fetch_image`, {
+    headers,
+    method: 'POST',
+    signal,
+  });
+};
+
 export interface InstallModelRequest {
   source: string;
   inplace?: boolean;

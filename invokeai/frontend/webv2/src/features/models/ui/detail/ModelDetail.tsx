@@ -341,6 +341,7 @@ const ModelIdentitySection = memo(function ModelIdentitySection({
         </Stack>
         <ModelDetailActions
           isEditing={isEditing}
+          isMissing={isMissing}
           model={model}
           onRequestConfirm={onRequestConfirm}
           onToggleEditing={() =>
@@ -372,11 +373,13 @@ const ModelIdentitySection = memo(function ModelIdentitySection({
 
 const ModelDetailActions = ({
   isEditing,
+  isMissing,
   model,
   onRequestConfirm,
   onToggleEditing,
 }: {
   isEditing: boolean;
+  isMissing: boolean;
   model: ModelIdentityModel;
   onRequestConfirm: RequestModelActionConfirm;
   onToggleEditing: () => void;
@@ -388,7 +391,10 @@ const ModelDetailActions = ({
   return (
     <HStack flexShrink={0} gap="1" justify="flex-end" ms="auto" wrap="wrap">
       {canManageModels && canRedownloadModel(model) ? (
-        <Button variant="outline" onClick={() => onRequestConfirm({ kind: 'redownload', model })}>
+        <Button
+          variant={isMissing ? 'solid' : 'outline'}
+          onClick={() => onRequestConfirm({ kind: 'redownload', model })}
+        >
           <Icon as={DownloadIcon} boxSize="3" />
           {t('models.redownload')}
         </Button>
@@ -419,6 +425,7 @@ const ModelDetailActions = ({
             <MenuContent minW="12rem">
               <ModelActionMenuItems
                 extraItems={<ModelSettingsMenuItems modelKey={model.key} />}
+                isMissing={isMissing}
                 model={model}
                 onBusyChange={setIsActionBusy}
                 onRequestConfirm={onRequestConfirm}

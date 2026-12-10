@@ -29,6 +29,10 @@ from invokeai.app.services.model_images.model_images_common import (
     ModelImageFileDeleteException,
     ModelImageFileNotFoundException,
 )
+from invokeai.app.services.model_images.preview_fetch import (
+    PreviewImageNotFoundError,
+    fetch_model_preview_image,
+)
 from invokeai.app.services.model_install.model_install_common import (
     InstallCancellationConflictError,
     InstallDownloadConflictError,
@@ -747,6 +751,61 @@ async def update_model_image(
             logger.error(str(e))
             raise HTTPException(status_code=409, detail=str(e))
     return
+
+
+class FetchModelImageResponse(BaseModel):
+    cover_image: Optional[str] = Field(description="Saved cover image URL for the model")
+    source_url: str = Field(description="Remote URL from which the preview image was fetched")
+
+
+@model_manager_router.post(
+    "/i/{key}/fetch_image",
+    operation_id="fetch_model_image",
+    responses={
+        200: {"description": "Preview image fetched and saved successfully"},
+        404: {"description": "The model or a remote preview image could not be found"},
+        409: {"description": "Another operation on this model is already in progress"},
+    },
+    status_code=200,
+    response_model=FetchModelImageResponse,
+)
+async def fetch_model_image(
+    key: Annotated[str, Path(description="Unique key of model")],
+    current_admin: AdminUserOrDefault,
+    source_access_token: Optional[str] = Header(
+        alias="X-Model-Source-Access-Token",
+        description="Optional access token for protected remote sources (e.g. Civitai)",
+        default=None,
+    ),
+) -> FetchModelImageResponse:
+    """Fetch a model's preview image from Civitai or Hugging Face and save it as the model cover image."""
+    logger = ApiDependencies.invoker.services.logger
+    model_images = ApiDependencies.invoker.services.model_images
+
+    with _claim_model_key(key):
+        try:
+            config = ApiDependencies.invoker.services.model_manager.store.get_model(key)
+        except UnknownModelException as e:
+            raise HTTPException(status_code=404, detail=str(e))
+
+        try:
+            model_images.get_path(key)
+        except ModelImageFileNotFoundException as e:
+            raise HTTPException(status_code=404, detail=str(e))
+
+        try:
+            pil_image, preview_url = await asyncio.to_thread(fetch_model_preview_image, config, source_access_token)
+        except PreviewImageNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+
+        try:
+            await asyncio.to_thread(model_images.save, pil_image, key)
+            logger.info(f"Fetched preview image for model {key} from {preview_url}")
+        except ValueError as e:
+            logger.error(str(e))
+            raise HTTPException(status_code=409, detail=str(e))
+
+    return FetchModelImageResponse(cover_image=model_images.get_url(key), source_url=preview_url)
 
 
 @model_manager_router.delete(

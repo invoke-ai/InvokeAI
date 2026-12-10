@@ -151,7 +151,7 @@ class VideoNamesBatch(BaseModel):
 def _get_video_cache_control() -> str:
     if ApiDependencies.invoker.services.configuration.multiuser:
         return "private, no-store"
-    return f"max-age={VIDEO_MAX_AGE}"
+    return f"public, max-age={VIDEO_MAX_AGE}, immutable"
 
 
 def _assert_video_direct_owner(video_name: str, current_user: CurrentUserOrDefault) -> None:

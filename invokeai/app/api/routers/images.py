@@ -72,7 +72,7 @@ ImageName = Annotated[str, StringConstraints(max_length=255)]
 def _get_image_cache_control() -> str:
     if ApiDependencies.invoker.services.configuration.multiuser:
         return "private, no-store"
-    return f"max-age={IMAGE_MAX_AGE}"
+    return f"public, max-age={IMAGE_MAX_AGE}, immutable"
 
 
 class ResizeToDimensions(BaseModel):
