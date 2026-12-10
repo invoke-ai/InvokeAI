@@ -635,3 +635,59 @@ def test_an_init_image_is_dropped_with_its_strength_when_the_model_has_no_img2im
 @pytest.mark.parametrize(("seed", "sent"), [(2**31 - 1, 2**31 - 1), (2**32 - 1, 2**31 - 1), (-1, -1), (0, 0)])
 def test_only_seeds_above_int32_are_reduced(seed: int, sent: int) -> None:
     assert _Capture("alibabacloud").run(_request("alibabacloud", "qwen-image-2.0", seed=seed)).seed == sent
+
+
+# ---- rate limit errors keep the provider's reason ----
+
+
+class _TooMany(_Response):
+    ok = False
+    status_code = 429
+
+    def __init__(self, payload: dict[str, Any], text: str = "") -> None:
+        super().__init__(payload)
+        self.text = text or str(payload)
+        self.headers = {"Retry-After": "7"}
+
+
+_RATE_LIMITED = [
+    ("seedream", "seedream-5-0-260128", {"error": {"code": "SetLimitExceeded", "message": "model paused: KEY"}}),
+    ("openai", "gpt-image-2", {"error": {"message": "model paused: KEY", "type": "x"}}),
+    ("gemini", "gemini-2.5-flash-image", {"error": {"code": 429, "message": "model paused: KEY"}}),
+    ("atlascloud", "black-forest-labs/flux-dev", {"code": 429, "message": "model paused: KEY"}),
+    ("alibabacloud", "qwen-image-2.0", {"code": "Throttling", "message": "model paused: KEY"}),
+]
+
+
+@pytest.mark.parametrize(("provider_id", "model_id", "body"), _RATE_LIMITED)
+def test_a_429_shows_the_providers_reason_with_the_key_scrubbed(
+    monkeypatch: pytest.MonkeyPatch, provider_id: str, model_id: str, body: dict[str, Any]
+) -> None:
+    from invokeai.app.services.external_generation.errors import ExternalProviderRateLimitError
+
+    monkeypatch.setattr("requests.post", lambda url, **kwargs: _TooMany(body))
+    monkeypatch.setattr("time.sleep", lambda _seconds: None)
+    provider = build_provider(provider_id, InvokeAIAppConfig(**{f"external_{provider_id}_api_key": "KEY"}), LOGGER)
+    entry = CATALOG.get_model(provider_id, model_id)
+    assert entry is not None
+    request = dataclasses.replace(_request(provider_id, model_id), protocol_profile=entry.profile)
+
+    with pytest.raises(ExternalProviderRateLimitError) as caught:
+        provider.generate(request)
+
+    assert caught.value.retry_after == 7
+    assert "model paused: ***" in str(caught.value)
+    assert "KEY" not in str(caught.value).replace("***", "")
+
+
+def test_a_429_without_a_json_message_shows_a_bounded_slice_of_the_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    from invokeai.app.services.external_generation.errors import ExternalProviderRateLimitError
+
+    monkeypatch.setattr("requests.post", lambda url, **kwargs: _TooMany({}, text="x" * 2000))
+    provider = build_provider("seedream", InvokeAIAppConfig(external_seedream_api_key="KEY"), LOGGER)
+
+    with pytest.raises(ExternalProviderRateLimitError) as caught:
+        provider.generate(_request("seedream", "seedream-5-0-260128"))
+
+    assert str(caught.value).endswith("x" * 500)
+    assert "x" * 501 not in str(caught.value)

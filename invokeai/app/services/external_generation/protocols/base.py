@@ -11,13 +11,54 @@ from pydantic import BaseModel, ConfigDict
 
 from invokeai.app.services.config import InvokeAIAppConfig
 from invokeai.app.services.external_generation.credentials import base_url_problem, get_credentials
-from invokeai.app.services.external_generation.errors import ExternalProviderRequestError
+from invokeai.app.services.external_generation.errors import (
+    ExternalProviderRateLimitError,
+    ExternalProviderRequestError,
+)
 from invokeai.app.services.external_generation.external_catalog_schema import CatalogProvider
 from invokeai.app.services.external_generation.external_generation_base import ExternalProvider
 from invokeai.app.services.external_generation.external_generation_common import ExternalGenerationRequest
 from invokeai.app.util.ssrf import build_guarded_session
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+_RATE_LIMIT_DETAIL_CHARS = 500
+
+
+def _provider_message(response: requests.Response) -> str:
+    """What the provider said about an error: the `message` of its JSON error object (`error.message`, `message`, or
+    `msg`, as each provider spells it), else the start of the body text."""
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if isinstance(body, dict):
+        error = body.get("error")
+        for holder in (error, body):
+            if isinstance(holder, dict):
+                for key in ("message", "msg"):
+                    if isinstance(holder.get(key), str) and holder[key].strip():
+                        return holder[key].strip()[:_RATE_LIMIT_DETAIL_CHARS]
+        if isinstance(error, str) and error.strip():
+            return error.strip()[:_RATE_LIMIT_DETAIL_CHARS]
+    return (response.text or "").strip()[:_RATE_LIMIT_DETAIL_CHARS]
+
+
+def rate_limit_error(label: str, response: requests.Response) -> ExternalProviderRateLimitError:
+    """The error for an HTTP 429: the provider's own reason (a paused model or a spent quota is not a wait-and-retry
+    case) and its `Retry-After`. The protocol's `generate` wrapper scrubs the API key from the message."""
+    header = response.headers.get("Retry-After") or response.headers.get("retry-after")
+    try:
+        retry_after = float(header) if header else None
+    except ValueError:
+        retry_after = None
+    message = f"{label} rate limit exceeded."
+    message += f" Retry after {retry_after:.0f}s." if retry_after else " Please try again later."
+    detail = _provider_message(response)
+    if detail:
+        message += f" Provider message: {detail}"
+    return ExternalProviderRateLimitError(message, retry_after=retry_after)
 
 
 class ExternalProtocolProfile(BaseModel):

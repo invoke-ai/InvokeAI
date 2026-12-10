@@ -11,7 +11,10 @@ import requests
 from PIL import Image
 
 from invokeai.app.services.config.config_default import InvokeAIAppConfig
-from invokeai.app.services.external_generation.errors import ExternalProviderRequestError
+from invokeai.app.services.external_generation.errors import (
+    ExternalProviderRateLimitError,
+    ExternalProviderRequestError,
+)
 from invokeai.app.services.external_generation.external_generation_common import (
     ExternalGenerationRequest,
     ExternalReferenceImage,
@@ -217,35 +220,48 @@ def test_sync_error_response_raises(monkeypatch: pytest.MonkeyPatch) -> None:
         provider.generate(request)
 
 
-def test_sync_retries_on_429_and_succeeds(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_429_is_raised_at_once_for_the_service_to_retry(monkeypatch: pytest.MonkeyPatch) -> None:
     provider = _provider()
     request = _build_request(_build_model("qwen-image-2.0-pro"))
-    image_bytes = _png_bytes(_make_image("yellow"))
-    image_url = "https://example.invalid/r.png"
-
     calls = {"n": 0}
 
     def fake_post(url: str, headers: dict, json: dict, timeout: int) -> DummyResponse:
         calls["n"] += 1
-        if calls["n"] == 1:
-            return DummyResponse(ok=False, status_code=429, text="rate limited", headers={"Retry-After": "0"})
-        return DummyResponse(
-            ok=True,
-            json_data={
-                "request_id": "req-2",
-                "output": {"choices": [{"message": {"content": [{"image": image_url}]}}]},
-            },
-        )
-
-    def fake_get(_session: Any, url: str, timeout: int, stream: bool = False) -> DummyResponse:
-        return DummyResponse(ok=True, content=image_bytes, headers={"Content-Length": str(len(image_bytes))})
+        return DummyResponse(ok=False, status_code=429, text="rate limited", headers={"Retry-After": "0"})
 
     monkeypatch.setattr("requests.post", fake_post)
-    monkeypatch.setattr("requests.Session.get", fake_get)
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+
+    with pytest.raises(ExternalProviderRateLimitError, match="DashScope rate limit exceeded"):
+        provider.generate(request)
+    assert calls["n"] == 1
+
+
+def test_a_rate_limited_task_poll_is_retried_without_a_second_submit(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = _provider()
+    request = dataclasses.replace(
+        _build_request(_build_model("custom-async-model")), protocol_profile=DashScopeProfile(endpoint="async")
+    )
+    seen: list[str] = []
+
+    def fake_post(url: str, headers: dict, json: dict, timeout: int) -> DummyResponse:
+        seen.append("POST")
+        return DummyResponse(ok=True, json_data={"request_id": "req-9", "output": {"task_id": "task-1"}})
+
+    def fake_get(url: str, headers: dict, timeout: int) -> DummyResponse:
+        seen.append("GET")
+        if seen.count("GET") == 1:
+            return DummyResponse(ok=False, status_code=429, text="rate limited", headers={"Retry-After": "0"})
+        results = [{"b64_image": encode_image_base64(_make_image("green"))}]
+        return DummyResponse(ok=True, json_data={"output": {"task_status": "SUCCEEDED", "results": results}})
+
+    monkeypatch.setattr("requests.post", fake_post)
+    monkeypatch.setattr("requests.get", fake_get)
     monkeypatch.setattr("time.sleep", lambda _s: None)
 
     result = provider.generate(request)
-    assert calls["n"] == 2
+
+    assert seen == ["POST", "GET", "GET"]
     assert len(result.images) == 1
 
 

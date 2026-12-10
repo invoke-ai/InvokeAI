@@ -15,7 +15,11 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationResult,
 )
 from invokeai.app.services.external_generation.image_utils import decode_image_base64, encode_image_base64
-from invokeai.app.services.external_generation.protocols.base import ExternalProtocol, ExternalProtocolProfile
+from invokeai.app.services.external_generation.protocols.base import (
+    ExternalProtocol,
+    ExternalProtocolProfile,
+    rate_limit_error,
+)
 from invokeai.app.util.ssrf import UnsafeDownloadURLException, build_guarded_session
 
 
@@ -386,7 +390,12 @@ class DashScopeProtocol(ExternalProtocol):
                 continue
 
             self._refuse_redirect(response)
-            if response.status_code in _RETRY_STATUS_CODES and attempt < _MAX_RETRIES:
+            # A rate-limited submit is raised at once for the generation service to retry; a rate-limited task
+            # poll is retried here, since a service retry would submit (and bill) a second task.
+            retryable = response.status_code in _RETRY_STATUS_CODES and not (
+                method == "POST" and response.status_code == 429
+            )
+            if retryable and attempt < _MAX_RETRIES:
                 delay = self._retry_delay(response, attempt)
                 self._logger.warning(
                     "%s got status %d on attempt %d/%d — retrying in %.1fs",
@@ -399,6 +408,8 @@ class DashScopeProtocol(ExternalProtocol):
                 time.sleep(delay)
                 continue
 
+            if response.status_code == 429:
+                raise rate_limit_error("DashScope", response)
             return response
 
         # Unreachable: the loop either returns a response or raises.

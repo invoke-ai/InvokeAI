@@ -11,7 +11,6 @@ from PIL import Image
 from PIL.Image import Image as PILImageType
 
 from invokeai.app.services.external_generation.errors import (
-    ExternalProviderRateLimitError,
     ExternalProviderRequestError,
 )
 from invokeai.app.services.external_generation.external_generation_common import (
@@ -20,7 +19,11 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationResult,
 )
 from invokeai.app.services.external_generation.image_utils import encode_image_base64
-from invokeai.app.services.external_generation.protocols.base import ExternalProtocol, ExternalProtocolProfile
+from invokeai.app.services.external_generation.protocols.base import (
+    ExternalProtocol,
+    ExternalProtocolProfile,
+    rate_limit_error,
+)
 from invokeai.app.util.ssrf import UnsafeDownloadURLException, build_guarded_session
 
 _REQUEST_TIMEOUT = 30
@@ -273,11 +276,7 @@ class AtlasPredictionsProtocol(ExternalProtocol):
         if response.ok:
             return
         if response.status_code == 429:
-            retry_after = _parse_retry_after(response.headers.get("Retry-After"))
-            raise ExternalProviderRateLimitError(
-                f"Atlas Cloud rate limit exceeded during {operation}",
-                retry_after=retry_after,
-            )
+            raise rate_limit_error(f"Atlas Cloud ({operation})", response)
         raise ExternalProviderRequestError(
             f"Atlas Cloud {operation} failed with status {response.status_code}: {response.text}"
         )
@@ -323,15 +322,6 @@ class AtlasPredictionsProtocol(ExternalProtocol):
             return Image.open(io.BytesIO(bytes(buffer))).convert("RGB")
         except Exception as exc:
             raise ExternalProviderRequestError("Atlas Cloud output was not a valid image") from exc
-
-
-def _parse_retry_after(value: str | None) -> float | None:
-    if not value:
-        return None
-    try:
-        return float(value)
-    except ValueError:
-        return None
 
 
 def _resolution_for_dimensions(width: int, height: int) -> str:

@@ -6,7 +6,6 @@ from typing import Literal
 from PIL.Image import Image as PILImageType
 
 from invokeai.app.services.external_generation.errors import (
-    ExternalProviderRateLimitError,
     ExternalProviderRequestError,
 )
 from invokeai.app.services.external_generation.external_generation_common import (
@@ -16,7 +15,11 @@ from invokeai.app.services.external_generation.external_generation_common import
 )
 from invokeai.app.services.external_generation.external_options import write_request_options
 from invokeai.app.services.external_generation.image_utils import decode_image_base64
-from invokeai.app.services.external_generation.protocols.base import ExternalProtocol, ExternalProtocolProfile
+from invokeai.app.services.external_generation.protocols.base import (
+    ExternalProtocol,
+    ExternalProtocolProfile,
+    rate_limit_error,
+)
 
 
 class OpenAIImagesProfile(ExternalProtocolProfile):
@@ -97,11 +100,7 @@ class OpenAIImagesProtocol(ExternalProtocol):
 
         if not response.ok:
             if response.status_code == 429:
-                retry_after = _parse_retry_after(response.headers.get("retry-after"))
-                raise ExternalProviderRateLimitError(
-                    f"OpenAI rate limit exceeded. {f'Retry after {retry_after:.0f}s.' if retry_after else 'Please try again later.'}",
-                    retry_after=retry_after,
-                )
+                raise rate_limit_error("OpenAI", response)
             raise ExternalProviderRequestError(
                 f"OpenAI request failed with status {response.status_code}: {response.text}"
             )
@@ -130,12 +129,3 @@ class OpenAIImagesProtocol(ExternalProtocol):
             provider_request_id=response.headers.get("x-request-id"),
             provider_metadata={"model": model_id},
         )
-
-
-def _parse_retry_after(value: str | None) -> float | None:
-    if not value:
-        return None
-    try:
-        return float(value)
-    except ValueError:
-        return None

@@ -3,7 +3,6 @@ from __future__ import annotations
 from PIL.Image import Image as PILImageType
 
 from invokeai.app.services.external_generation.errors import (
-    ExternalProviderRateLimitError,
     ExternalProviderRequestError,
 )
 from invokeai.app.services.external_generation.external_generation_common import (
@@ -13,7 +12,7 @@ from invokeai.app.services.external_generation.external_generation_common import
 )
 from invokeai.app.services.external_generation.external_options import write_request_options
 from invokeai.app.services.external_generation.image_utils import decode_image_base64, encode_image_base64
-from invokeai.app.services.external_generation.protocols.base import ExternalProtocol
+from invokeai.app.services.external_generation.protocols.base import ExternalProtocol, rate_limit_error
 
 
 def _image_part(image: PILImageType, reference_type: str | None = None) -> dict[str, object]:
@@ -96,11 +95,7 @@ class GeminiGenerateContentProtocol(ExternalProtocol):
 
         if not response.ok:
             if response.status_code == 429:
-                retry_after = _parse_retry_after(response.headers.get("retry-after"))
-                raise ExternalProviderRateLimitError(
-                    f"Gemini rate limit exceeded. {f'Retry after {retry_after:.0f}s.' if retry_after else 'Please try again later.'}",
-                    retry_after=retry_after,
-                )
+                raise rate_limit_error("Gemini", response)
             raise ExternalProviderRequestError(
                 f"Gemini request failed with status {response.status_code} for model '{model_id}': {response.text}"
             )
@@ -215,15 +210,6 @@ def _parse_ratio(value: str) -> float | None:
     if denominator == 0:
         return None
     return numerator / denominator
-
-
-def _parse_retry_after(value: str | None) -> float | None:
-    if not value:
-        return None
-    try:
-        return float(value)
-    except ValueError:
-        return None
 
 
 def _gcd(a: int, b: int) -> int:

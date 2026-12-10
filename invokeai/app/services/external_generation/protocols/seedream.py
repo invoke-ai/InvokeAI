@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from invokeai.app.services.external_generation.errors import (
-    ExternalProviderRateLimitError,
     ExternalProviderRequestError,
 )
 from invokeai.app.services.external_generation.external_generation_common import (
@@ -11,7 +10,11 @@ from invokeai.app.services.external_generation.external_generation_common import
 )
 from invokeai.app.services.external_generation.external_options import write_request_options
 from invokeai.app.services.external_generation.image_utils import decode_image_base64, encode_image_base64
-from invokeai.app.services.external_generation.protocols.base import ExternalProtocol, ExternalProtocolProfile
+from invokeai.app.services.external_generation.protocols.base import (
+    ExternalProtocol,
+    ExternalProtocolProfile,
+    rate_limit_error,
+)
 
 # The batch rule for a model whose profile does not say (`batch` unset), which covers installs without a catalog
 # entry; catalog models state `batch` themselves.
@@ -88,11 +91,7 @@ class SeedreamProtocol(ExternalProtocol):
 
         if not response.ok:
             if response.status_code == 429:
-                retry_after = _parse_retry_after(response.headers.get("retry-after"))
-                raise ExternalProviderRateLimitError(
-                    f"Seedream rate limit exceeded. {f'Retry after {retry_after:.0f}s.' if retry_after else 'Please try again later.'}",
-                    retry_after=retry_after,
-                )
+                raise rate_limit_error("Seedream", response)
             raise ExternalProviderRequestError(
                 f"Seedream request failed with status {response.status_code}: {response.text}"
             )
@@ -148,12 +147,3 @@ class SeedreamProtocol(ExternalProtocol):
             seed_used=request.seed,
             provider_metadata=provider_metadata,
         )
-
-
-def _parse_retry_after(value: str | None) -> float | None:
-    if not value:
-        return None
-    try:
-        return float(value)
-    except ValueError:
-        return None
