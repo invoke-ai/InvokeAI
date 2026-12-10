@@ -145,7 +145,7 @@ export const ModelActionConfirmDialog = ({
   finalFocusEl?: () => HTMLElement | null;
   onClose: () => void;
   /** Called only when the delete completed in the current account scope. */
-  onDeleted?: () => void;
+  onDeleted?: (deletedKey: string) => void;
   pending: PendingModelAction;
 }) => {
   const { t } = useTranslation();
@@ -171,9 +171,13 @@ export const ModelActionConfirmDialog = ({
         }
 
         if (pending.kind === 'redownload') {
-          if (await redownload(pending.model)) {
-            onDeleted?.();
-          }
+          const target = pending.model;
+
+          void redownload(target).then((ok) => {
+            if (ok) {
+              onDeleted?.(target.key);
+            }
+          });
           return;
         }
 
@@ -183,7 +187,7 @@ export const ModelActionConfirmDialog = ({
         }
 
         if (await remove(pending.model)) {
-          onDeleted?.();
+          onDeleted?.(pending.model.key);
         }
       }}
     />

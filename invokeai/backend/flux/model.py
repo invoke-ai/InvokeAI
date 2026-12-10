@@ -20,6 +20,7 @@ from invokeai.backend.flux.modules.layers import (
     SingleStreamBlock,
     timestep_embedding,
 )
+from invokeai.backend.util.first_block_cache import get_active_first_block_cache
 
 
 @dataclass
@@ -122,6 +123,74 @@ class Flux(nn.Module):
         # Validate double_block_residuals shape.
         if controlnet_double_block_residuals is not None:
             assert len(controlnet_double_block_residuals) == len(self.double_blocks)
+
+        fbcache = get_active_first_block_cache()
+        if (
+            fbcache is not None
+            and len(self.double_blocks) > 0
+            and controlnet_double_block_residuals is None
+            and controlnet_single_block_residuals is None
+            and not ip_adapter_extensions
+        ):
+            img_before_first = img
+            first_block = self.double_blocks[0]
+            assert isinstance(first_block, DoubleStreamBlock)
+            img, txt = CustomDoubleStreamBlockProcessor.custom_double_block_forward(
+                timestep_index=timestep_index,
+                total_num_timesteps=total_num_timesteps,
+                block_index=0,
+                block=first_block,
+                img=img,
+                txt=txt,
+                vec=vec,
+                pe=pe,
+                ip_adapter_extensions=ip_adapter_extensions,
+                regional_prompting_extension=regional_prompting_extension,
+            )
+            first_block_residual = img - img_before_first
+            cached_residual = fbcache.can_use_cache(timestep_index, total_num_timesteps, first_block_residual)
+            if cached_residual is not None:
+                img = img + cached_residual
+                img = self.final_layer(img, vec)  # (N, T, patch_size ** 2 * out_channels)
+                return img
+
+            img_after_first = img
+            for block_index in range(1, len(self.double_blocks)):
+                block = self.double_blocks[block_index]
+                assert isinstance(block, DoubleStreamBlock)
+                img, txt = CustomDoubleStreamBlockProcessor.custom_double_block_forward(
+                    timestep_index=timestep_index,
+                    total_num_timesteps=total_num_timesteps,
+                    block_index=block_index,
+                    block=block,
+                    img=img,
+                    txt=txt,
+                    vec=vec,
+                    pe=pe,
+                    ip_adapter_extensions=ip_adapter_extensions,
+                    regional_prompting_extension=regional_prompting_extension,
+                )
+
+            img = torch.cat((txt, img), 1)
+
+            for block_index, block in enumerate(self.single_blocks):
+                assert isinstance(block, SingleStreamBlock)
+                img = CustomSingleStreamBlockProcessor.custom_single_block_forward(
+                    timestep_index=timestep_index,
+                    total_num_timesteps=total_num_timesteps,
+                    block_index=block_index,
+                    block=block,
+                    img=img,
+                    vec=vec,
+                    pe=pe,
+                    regional_prompting_extension=regional_prompting_extension,
+                )
+
+            img = img[:, txt.shape[1] :, ...]
+            fbcache.update(first_block_residual, img - img_after_first, step_index=timestep_index)
+            img = self.final_layer(img, vec)  # (N, T, patch_size ** 2 * out_channels)
+            return img
+
         for block_index, block in enumerate(self.double_blocks):
             assert isinstance(block, DoubleStreamBlock)
             img, txt = CustomDoubleStreamBlockProcessor.custom_double_block_forward(

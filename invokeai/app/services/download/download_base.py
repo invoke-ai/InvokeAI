@@ -209,6 +209,17 @@ class DownloadJob(DownloadJobBase):
         description="True if the download restarted from the beginning instead of resuming: its partial file was missing, or could not be checked against the server's current file (no recorded validator, or the server had refused to resume it) and was discarded",
     )
 
+    _computed_hash: Optional[str] = PrivateAttr(default=None)
+
+    @property
+    def computed_hash(self) -> Optional[str]:
+        """BLAKE3 hash computed while streaming a fresh download, if available."""
+        return self._computed_hash
+
+    @computed_hash.setter
+    def computed_hash(self, value: Optional[str]) -> None:
+        self._computed_hash = value
+
     @property
     def resume_validator(self) -> Optional[str]:
         """The If-Range value a resumed request sends: the ETag, else the Last-Modified date, of the revision the

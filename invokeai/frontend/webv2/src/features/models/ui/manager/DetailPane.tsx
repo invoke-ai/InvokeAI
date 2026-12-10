@@ -7,7 +7,7 @@ import { ModelDetail } from '@features/models/ui/detail/ModelDetail';
 import { ModelActionConfirmDialog, type PendingModelAction } from '@features/models/ui/shared/ModelActionsMenu';
 import {
   openModelManagerTab,
-  updateModelsUi,
+  pruneModelsUiKeys,
   useModelsUiSelector,
   type ModelManagerTab,
 } from '@features/models/ui/uiStore';
@@ -80,7 +80,7 @@ const DetailTab = ({ modelKey }: { modelKey: string | null }) => {
   const { t } = useTranslation();
   // Owned above the keyed detail: a delete unmounts it while this dialog is still animating out.
   const [pendingAction, setPendingAction] = useState<PendingModelAction>(null);
-  const handleDeleted = useCallback(() => updateModelsUi({ activeModelKey: null }), []);
+  const handleDeleted = useCallback((deletedKey: string) => pruneModelsUiKeys([deletedKey]), []);
   const detailRef = useRef<HTMLDivElement | null>(null);
   const confirmOpenerRef = useRef<{ element: HTMLElement | null; kind: NonNullable<PendingModelAction>['kind'] }>({
     element: null,

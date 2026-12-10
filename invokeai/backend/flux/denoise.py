@@ -21,6 +21,7 @@ from invokeai.backend.flux.schedulers import (
 from invokeai.backend.rectified_flow.rectified_flow_inpaint_extension import RectifiedFlowInpaintExtension
 from invokeai.backend.stable_diffusion.diffusers_pipeline import PipelineIntermediateState
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.first_block_cache import first_block_cache_branch
 
 
 def denoise(
@@ -146,21 +147,22 @@ def denoise(
                 img_input = torch.cat((img_input, img_cond_seq), dim=1)
                 img_input_ids = torch.cat((img_input_ids, img_cond_seq_ids), dim=1)
 
-            pred = model(
-                img=img_input,
-                img_ids=img_input_ids,
-                txt=pos_regional_prompting_extension.regional_text_conditioning.t5_embeddings,
-                txt_ids=pos_regional_prompting_extension.regional_text_conditioning.t5_txt_ids,
-                y=pos_regional_prompting_extension.regional_text_conditioning.clip_embeddings,
-                timesteps=t_vec,
-                guidance=guidance_vec,
-                timestep_index=user_step,
-                total_num_timesteps=total_steps,
-                controlnet_double_block_residuals=merged_controlnet_residuals.double_block_residuals,
-                controlnet_single_block_residuals=merged_controlnet_residuals.single_block_residuals,
-                ip_adapter_extensions=pos_ip_adapter_extensions,
-                regional_prompting_extension=pos_regional_prompting_extension,
-            )
+            with first_block_cache_branch("pos" if in_first_order else "pos_heun2"):
+                pred = model(
+                    img=img_input,
+                    img_ids=img_input_ids,
+                    txt=pos_regional_prompting_extension.regional_text_conditioning.t5_embeddings,
+                    txt_ids=pos_regional_prompting_extension.regional_text_conditioning.t5_txt_ids,
+                    y=pos_regional_prompting_extension.regional_text_conditioning.clip_embeddings,
+                    timesteps=t_vec,
+                    guidance=guidance_vec,
+                    timestep_index=user_step,
+                    total_num_timesteps=total_steps,
+                    controlnet_double_block_residuals=merged_controlnet_residuals.double_block_residuals,
+                    controlnet_single_block_residuals=merged_controlnet_residuals.single_block_residuals,
+                    ip_adapter_extensions=pos_ip_adapter_extensions,
+                    regional_prompting_extension=pos_regional_prompting_extension,
+                )
 
             if img_cond_seq is not None:
                 pred = pred[:, :original_seq_len]
@@ -184,21 +186,22 @@ def denoise(
                     neg_img_input = torch.cat((neg_img_input, img_cond_seq), dim=1)
                     neg_img_input_ids = torch.cat((neg_img_input_ids, img_cond_seq_ids), dim=1)
 
-                neg_pred = model(
-                    img=neg_img_input,
-                    img_ids=neg_img_input_ids,
-                    txt=neg_regional_prompting_extension.regional_text_conditioning.t5_embeddings,
-                    txt_ids=neg_regional_prompting_extension.regional_text_conditioning.t5_txt_ids,
-                    y=neg_regional_prompting_extension.regional_text_conditioning.clip_embeddings,
-                    timesteps=t_vec,
-                    guidance=guidance_vec,
-                    timestep_index=user_step,
-                    total_num_timesteps=total_steps,
-                    controlnet_double_block_residuals=None,
-                    controlnet_single_block_residuals=None,
-                    ip_adapter_extensions=neg_ip_adapter_extensions,
-                    regional_prompting_extension=neg_regional_prompting_extension,
-                )
+                with first_block_cache_branch("neg" if in_first_order else "neg_heun2"):
+                    neg_pred = model(
+                        img=neg_img_input,
+                        img_ids=neg_img_input_ids,
+                        txt=neg_regional_prompting_extension.regional_text_conditioning.t5_embeddings,
+                        txt_ids=neg_regional_prompting_extension.regional_text_conditioning.t5_txt_ids,
+                        y=neg_regional_prompting_extension.regional_text_conditioning.clip_embeddings,
+                        timesteps=t_vec,
+                        guidance=guidance_vec,
+                        timestep_index=user_step,
+                        total_num_timesteps=total_steps,
+                        controlnet_double_block_residuals=None,
+                        controlnet_single_block_residuals=None,
+                        ip_adapter_extensions=neg_ip_adapter_extensions,
+                        regional_prompting_extension=neg_regional_prompting_extension,
+                    )
 
                 if img_cond_seq is not None:
                     neg_pred = neg_pred[:, :original_seq_len]

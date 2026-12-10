@@ -2,7 +2,7 @@
 import { Icon } from '@chakra-ui/react';
 import { collectBases, collectTypes, filterModels } from '@features/models/core/library';
 import { canRedownloadModel } from '@features/models/core/taxonomy';
-import { bulkDeleteModels, bulkReidentifyModels, deleteModel, installModel } from '@features/models/data/api';
+import { bulkDeleteModels, bulkReidentifyModels, installModel } from '@features/models/data/api';
 import { getAccessTokenForSource } from '@features/models/data/apiKeys';
 import { addInstallJob } from '@features/models/data/installsStore';
 import {
@@ -12,7 +12,7 @@ import {
   useModelsSelector,
 } from '@features/models/data/modelsStore';
 import { refreshStartersIfLoaded } from '@features/models/data/startersStore';
-import { buildRedownloadConfig } from '@features/models/ui/detail/useModelActions';
+import { buildRedownloadConfig, getInFlightRedownloads } from '@features/models/ui/detail/useModelActions';
 import { MaintenanceMenu } from '@features/models/ui/library/MaintenanceMenu';
 import { ModelFilterBar } from '@features/models/ui/library/ModelFilterBar';
 import { ModelLibraryList } from '@features/models/ui/library/ModelLibraryList';
@@ -25,7 +25,7 @@ import {
   useModelsUiSelector,
 } from '@features/models/ui/uiStore';
 import { useNotify } from '@features/models/ui/useModelsNotify';
-import { useScopedAction } from '@platform/react/useScopedAction';
+import { getErrorMessage, useScopedAction } from '@platform/react/useScopedAction';
 import {
   assertAccountScopeCurrent,
   captureAccountScope,
@@ -40,6 +40,26 @@ import { useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 const EMPTY_KEYS: string[] = [];
+const BULK_REDOWNLOAD_CONCURRENCY = 4;
+
+const runWithConcurrency = async <T,>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<void>
+): Promise<void> => {
+  let nextIndex = 0;
+  const workerCount = Math.min(limit, items.length);
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const currentIndex = nextIndex;
+        nextIndex += 1;
+        await worker(items[currentIndex]!);
+      }
+    })
+  );
+};
 
 /** The persistent master list: header, search/filter bar, and bulk actions. */
 export const LibraryColumn = ({ addAction }: { addAction: ManagerAddAction }) => {
@@ -146,17 +166,16 @@ export const LibraryColumn = ({ addAction }: { addAction: ManagerAddAction }) =>
     );
   };
 
-  const handleBulkReidentify = async () => {
+  const handleBulkReidentify = () => {
     const keys = [...selectedKeys];
     const redownloadTargets = missingRedownloadableModels;
     const redownloadKeySet = new Set(redownloadTargets.map((model) => model.key));
     const reidentifyKeys = keys.filter((key) => !redownloadKeySet.has(key));
+    const isRedownloadOnly = allSelectedAreMissingRedownloadable;
 
-    await runReidentify(
-      async (owner) => {
-        const failedKeys = new Set<string>();
-
-        if (reidentifyKeys.length > 0) {
+    if (redownloadTargets.length === 0) {
+      return runReidentify(
+        async (owner) => {
           const result = await bulkReidentifyModels(reidentifyKeys, owner.signal);
 
           assertAccountScopeCurrent(owner);
@@ -164,9 +183,50 @@ export const LibraryColumn = ({ addAction }: { addAction: ManagerAddAction }) =>
           await refreshModels(owner);
           assertAccountScopeCurrent(owner);
 
-          for (const failure of result.failed) {
-            failedKeys.add(failure.key);
+          const failedKeys = new Set(result.failed.map((failure) => failure.key));
+
+          if (result.failed.length > 0) {
+            notify.error(
+              t('models.someCouldNotBeReidentified'),
+              t('models.bulkReidentifyPartialDescription', {
+                error: result.failed[0]?.error ?? '',
+                failed: result.failed.length,
+                succeeded: result.succeeded.length,
+              })
+            );
+          } else {
+            notify.success(
+              t('models.reidentified'),
+              t('models.reidentifiedDescription', { count: result.succeeded.length })
+            );
           }
+
+          updateModelsUi({ selectedKeys: failedKeys });
+        },
+        (message) => notify.error(t('models.bulkReidentifyFailed'), message)
+      ).then(() => undefined);
+    }
+
+    const owner = captureAccountScope();
+    const inFlight = getInFlightRedownloads(owner);
+    const targetsToRedownload = redownloadTargets.filter((model) => !inFlight.has(model.key));
+
+    for (const model of targetsToRedownload) {
+      inFlight.add(model.key);
+    }
+
+    // Clear submitted selection up front so background work never clobbers models the user selects afterward.
+    updateModelsUi({ selectedKeys: new Set() });
+
+    void (async () => {
+      try {
+        if (reidentifyKeys.length > 0) {
+          const result = await bulkReidentifyModels(reidentifyKeys, owner.signal);
+
+          assertAccountScopeCurrent(owner);
+          // The endpoint returns keys only; the refreshed library carries the re-detected configs.
+          await refreshModels(owner);
+          assertAccountScopeCurrent(owner);
 
           if (result.failed.length > 0) {
             notify.error(
@@ -185,21 +245,42 @@ export const LibraryColumn = ({ addAction }: { addAction: ManagerAddAction }) =>
           }
         }
 
-        if (redownloadTargets.length > 0) {
+        if (targetsToRedownload.length > 0) {
+          assertAccountScopeCurrent(owner);
+          const deleteResult = await bulkDeleteModels(
+            targetsToRedownload.map((model) => model.key),
+            owner.signal
+          );
+
+          assertAccountScopeCurrent(owner);
+          if (deleteResult.deleted.length > 0) {
+            removeModelsFromStore(deleteResult.deleted);
+            pruneModelsUiKeys(deleteResult.deleted);
+            refreshStartersIfLoaded();
+          }
+
           let queuedCount = 0;
           let firstError = '';
           let failedRedownloadCount = 0;
 
-          for (const model of redownloadTargets) {
-            assertAccountScopeCurrent(owner);
+          for (const failure of deleteResult.failed) {
+            failedRedownloadCount += 1;
+            if (!firstError) {
+              firstError = failure.error || t('common.unknownError');
+            }
+          }
+
+          const deletedKeySet = new Set(deleteResult.deleted);
+          const modelsToInstall = targetsToRedownload.filter((model) => deletedKeySet.has(model.key));
+
+          await runWithConcurrency(modelsToInstall, BULK_REDOWNLOAD_CONCURRENCY, async (model) => {
+            if (!isAccountScopeCurrent(owner)) {
+              return;
+            }
+
             const source = model.source.trim();
 
             try {
-              await deleteModel(model.key, owner.signal);
-              assertAccountScopeCurrent(owner);
-              removeModelsFromStore([model.key]);
-              pruneModelsUiKeys([model.key]);
-
               const job = await installModel(
                 {
                   accessToken: getAccessTokenForSource(source),
@@ -209,7 +290,10 @@ export const LibraryColumn = ({ addAction }: { addAction: ManagerAddAction }) =>
                 owner.signal
               );
 
-              assertAccountScopeCurrent(owner);
+              if (!isAccountScopeCurrent(owner)) {
+                return;
+              }
+
               addInstallJob(job);
               queuedCount += 1;
             } catch (error) {
@@ -217,16 +301,16 @@ export const LibraryColumn = ({ addAction }: { addAction: ManagerAddAction }) =>
                 return;
               }
 
-              failedKeys.add(model.key);
               failedRedownloadCount += 1;
               if (!firstError) {
                 firstError = getApiErrorMessage(error, t('common.unknownError'));
               }
             }
-          }
+          });
+
+          assertAccountScopeCurrent(owner);
 
           if (queuedCount > 0) {
-            refreshStartersIfLoaded();
             openInstallQueue();
           }
 
@@ -246,15 +330,19 @@ export const LibraryColumn = ({ addAction }: { addAction: ManagerAddAction }) =>
             );
           }
         }
-
-        updateModelsUi({ selectedKeys: failedKeys });
-      },
-      (message) =>
-        notify.error(
-          allSelectedAreMissingRedownloadable ? t('models.redownloadFailed') : t('models.bulkReidentifyFailed'),
-          message
-        )
-    );
+      } catch (error) {
+        if (isAccountScopeCurrent(owner)) {
+          notify.error(
+            isRedownloadOnly ? t('models.redownloadFailed') : t('models.bulkReidentifyFailed'),
+            getErrorMessage(error)
+          );
+        }
+      } finally {
+        for (const model of targetsToRedownload) {
+          inFlight.delete(model.key);
+        }
+      }
+    })();
   };
 
   return (

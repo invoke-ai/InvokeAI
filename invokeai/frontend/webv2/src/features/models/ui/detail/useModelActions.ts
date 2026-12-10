@@ -13,10 +13,28 @@ import { markCoverImageChanged, removeModelsFromStore, replaceModelInStore } fro
 import { refreshStartersIfLoaded } from '@features/models/data/startersStore';
 import { openInstallQueue, pruneModelsUiKeys } from '@features/models/ui/uiStore';
 import { useNotify } from '@features/models/ui/useModelsNotify';
-import { useScopedAction } from '@platform/react/useScopedAction';
-import { assertAccountScopeCurrent } from '@platform/state/accountLifecycle';
+import { getErrorMessage, useScopedAction } from '@platform/react/useScopedAction';
+import {
+  type AccountScope,
+  assertAccountScopeCurrent,
+  captureAccountScope,
+  isAccountScopeCurrent,
+} from '@platform/state/accountLifecycle';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
+
+const inFlightRedownloadsByScope = new WeakMap<AccountScope, Set<string>>();
+
+export const getInFlightRedownloads = (owner: AccountScope): Set<string> => {
+  let keys = inFlightRedownloadsByScope.get(owner);
+
+  if (!keys) {
+    keys = new Set<string>();
+    inFlightRedownloadsByScope.set(owner, keys);
+  }
+
+  return keys;
+};
 
 /** Share lifecycle actions and notifications across surfaces; callers own confirmation UI. */
 type ModelActionTarget = Pick<ModelConfig, 'key' | 'name'>;
@@ -48,7 +66,6 @@ export const useModelActions = () => {
   const { run: runRemove } = useScopedAction();
   const { run: runConvert } = useScopedAction();
   const { run: runReidentify } = useScopedAction();
-  const { run: runRedownload } = useScopedAction();
   const { run: runFetchPreviewImage } = useScopedAction();
 
   const remove = useCallback(
@@ -101,36 +118,53 @@ export const useModelActions = () => {
   );
 
   const redownload = useCallback(
-    (model: RedownloadModelTarget) =>
-      runRedownload(
-        async (owner) => {
-          const source = model.source.trim();
-          const config = buildRedownloadConfig(model);
+    async (model: RedownloadModelTarget): Promise<boolean> => {
+      const owner = captureAccountScope();
+      const inFlight = getInFlightRedownloads(owner);
 
-          await deleteModel(model.key, owner.signal);
+      if (inFlight.has(model.key)) {
+        return false;
+      }
 
-          assertAccountScopeCurrent(owner);
-          removeModelsFromStore([model.key]);
-          pruneModelsUiKeys([model.key]);
-          refreshStartersIfLoaded();
+      inFlight.add(model.key);
 
-          const job = await installModel(
-            {
-              accessToken: getAccessTokenForSource(source),
-              config,
-              source,
-            },
-            owner.signal
-          );
+      try {
+        const source = model.source.trim();
+        const config = buildRedownloadConfig(model);
 
-          assertAccountScopeCurrent(owner);
-          addInstallJob(job);
-          openInstallQueue();
-          notify.success(t('models.redownloadQueued'), model.name);
-        },
-        (message) => notify.error(t('models.redownloadFailed'), message)
-      ),
-    [notify, runRedownload, t]
+        await deleteModel(model.key, owner.signal);
+
+        assertAccountScopeCurrent(owner);
+        removeModelsFromStore([model.key]);
+        pruneModelsUiKeys([model.key]);
+        refreshStartersIfLoaded();
+
+        const job = await installModel(
+          {
+            accessToken: getAccessTokenForSource(source),
+            config,
+            source,
+          },
+          owner.signal
+        );
+
+        assertAccountScopeCurrent(owner);
+        addInstallJob(job);
+        openInstallQueue();
+        notify.success(t('models.redownloadQueued'), model.name);
+
+        return isAccountScopeCurrent(owner);
+      } catch (error) {
+        if (isAccountScopeCurrent(owner)) {
+          notify.error(t('models.redownloadFailed'), getErrorMessage(error));
+        }
+
+        return false;
+      } finally {
+        inFlight.delete(model.key);
+      }
+    },
+    [notify, t]
   );
 
   const fetchPreviewImage = useCallback(

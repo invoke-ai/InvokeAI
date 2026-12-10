@@ -167,6 +167,12 @@ def run_app() -> None:
     # The runtime's second part: the monkeypatches, once the invocations are imported.
     apply_monkeypatches(app_config.attention_backend)
 
+    # Probe GPU capabilities and apply safe runtime optimizations in a background daemon thread so server startup
+    # is never blocked.
+    from invokeai.backend.util.gpu_autotune import start_gpu_autotune_background
+
+    start_gpu_autotune_background(app_config, logger)
+
     # Miscellaneous startup tasks.
     register_mime_types()
     check_cudnn(logger)

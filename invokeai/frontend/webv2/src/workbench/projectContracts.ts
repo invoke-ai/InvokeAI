@@ -134,7 +134,6 @@ export interface PromptHistoryItem {
 export type LayoutUndoNotice =
   | { kind: 'revert'; presetId: LayoutPresetId }
   | { kind: 'discardCopy'; presetId: LayoutPresetId }
-  | { kind: 'switchPreset'; presetId: LayoutPresetId }
   | { kind: 'removeWidget'; instanceId: WidgetInstanceId };
 
 export interface UndoRedoEntry {

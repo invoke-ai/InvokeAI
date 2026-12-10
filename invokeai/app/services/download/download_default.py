@@ -5,6 +5,7 @@ import re
 import threading
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from queue import Empty, PriorityQueue
 from shutil import disk_usage
@@ -12,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Literal, NoReturn, Optional, 
 from urllib.parse import urljoin, urlparse
 
 import requests
+from blake3 import blake3
 from pydantic.networks import AnyHttpUrl
 from requests import HTTPError
 from tqdm import tqdm
@@ -45,7 +47,13 @@ if TYPE_CHECKING:
     from invokeai.app.services.events.events_base import EventServiceBase
 
 # Maximum number of bytes to download during each call to requests.iter_content()
-DOWNLOAD_CHUNK_SIZE = 100000
+DOWNLOAD_CHUNK_SIZE = 1024 * 1024
+
+# Minimum file size (bytes) to use parallel HTTP Range multipart downloading on a fresh download.
+MULTIPART_MIN_BYTES = 32 * 1024 * 1024
+
+# Number of concurrent HTTP Range connections for multipart downloads.
+MULTIPART_CONNECTIONS = 4
 
 # (connect, read) seconds for download GETs. The read timeout bounds each socket read, not the whole transfer, so a
 # server that stalls mid-body fails the job instead of holding the worker (and its cancel check) forever.
@@ -603,16 +611,73 @@ class DownloadQueueService(DownloadQueueServiceBase):
         report_delta = job.total_bytes / 100  # report every 1% change
         last_report_bytes = 0
 
-        # DOWNLOAD LOOP
-        with open(partial_path, open_mode) as file:
-            for data in resp.iter_content(chunk_size=DOWNLOAD_CHUNK_SIZE):
-                if job.cancelled:
-                    raise DownloadJobCancelledException("Job was cancelled at caller's request")
+        use_multipart = (
+            resume_from == 0
+            and resp.status_code == 200
+            and job.total_bytes >= MULTIPART_MIN_BYTES
+            and job.total_bytes > 0
+            and MULTIPART_CONNECTIONS > 1
+            and self._supports_byte_ranges(resp)
+        )
+        if use_multipart:
+            self._close_response(resp)
+            if job.cancelled:
+                raise DownloadJobCancelledException("Job was cancelled at caller's request")
+            if self._download_multipart(job, url, partial_path, report_delta):
+                self._logger.debug(f"{job.source}: saved to {job.download_path} (bytes={job.bytes})")
+                partial_path.rename(job.download_path)
+                return
+            # Server advertised Accept-Ranges: bytes but did not honor Range; fall back to single-stream.
+            self._logger.debug(f"{job.source}: multipart Range not honored by server, falling back to single-stream")
+            self._validate_url(url)
+            resp = self._requests.get(
+                str(url),
+                headers=header,
+                stream=True,
+                timeout=DOWNLOAD_TIMEOUT,
+                hooks={"response": self._reject_unsafe_redirect},
+                proxies=self._request_proxies,
+            )
+            if not resp.ok or resp.status_code != 200:
+                self._raise_http_error(resp, url)
+            job.final_url = str(resp.url) if resp.url else job.final_url
+            job.content_type = resp.headers.get("Content-Type")
+            job.etag = resp.headers.get("ETag")
+            job.last_modified = resp.headers.get("Last-Modified")
+            previous_total_bytes = job.total_bytes
+            fallback_content_length = int(resp.headers.get("content-length", 0))
+            job.total_bytes = fallback_content_length
+            job.expected_total_bytes = fallback_content_length
+            report_delta = job.total_bytes / 100
+            if fallback_content_length > previous_total_bytes:
+                free_space = disk_usage(job.download_path.parent).free
+                if free_space < fallback_content_length:
+                    self._close_response(resp)
+                    raise RuntimeError(
+                        f"Free disk space {free_space / GB:.2f} GB is not enough for download of "
+                        f"{fallback_content_length / GB:.2f} GB."
+                    )
 
-                job.bytes += file.write(data)
-                if (job.bytes - last_report_bytes >= report_delta) or (job.bytes >= job.total_bytes):
-                    last_report_bytes = job.bytes
-                    self._signal_job_progress(job)
+        hasher = blake3() if resume_from == 0 else None
+
+        # DOWNLOAD LOOP
+        try:
+            with open(partial_path, open_mode) as file:
+                for data in resp.iter_content(chunk_size=DOWNLOAD_CHUNK_SIZE):
+                    if job.cancelled:
+                        raise DownloadJobCancelledException("Job was cancelled at caller's request")
+
+                    if not data:
+                        continue
+                    written = file.write(data)
+                    if hasher is not None:
+                        hasher.update(data)
+                    job.bytes += written
+                    if (job.bytes - last_report_bytes >= report_delta) or (job.bytes >= job.total_bytes):
+                        last_report_bytes = job.bytes
+                        self._signal_job_progress(job)
+        finally:
+            self._close_response(resp)
 
         if job.total_bytes > 0 and job.bytes < job.total_bytes:
             job.resume_required = True
@@ -620,9 +685,182 @@ class DownloadQueueService(DownloadQueueServiceBase):
             job.pause()
             raise DownloadJobCancelledException("Download interrupted. Resume required.")
 
+        if hasher is not None:
+            job.computed_hash = f"blake3:{hasher.hexdigest()}"
+
         # if we get here we are done and can rename the file to the original dest
         self._logger.debug(f"{job.source}: saved to {job.download_path} (bytes={job.bytes})")
         partial_path.rename(job.download_path)
+
+    @staticmethod
+    def _close_response(resp: requests.Response) -> None:
+        if resp.raw is not None:
+            resp.close()
+
+    @staticmethod
+    def _supports_byte_ranges(resp: requests.Response) -> bool:
+        accept_ranges = resp.headers.get("Accept-Ranges", "")
+        if not any(token.strip().lower() == "bytes" for token in accept_ranges.split(",")):
+            return False
+        content_encoding = resp.headers.get("Content-Encoding", "identity").strip().lower()
+        return content_encoding in ("", "identity")
+
+    def _download_multipart(self, job: DownloadJob, url: str, partial_path: Path, report_delta: float) -> bool:
+        """Download a fresh file in parallel HTTP Range chunks.
+
+        Returns True on success, or False if the server did not honor Range (returned HTTP 200) so the caller
+        should fall back to a single-stream download.
+        """
+        num_parts = min(MULTIPART_CONNECTIONS, job.total_bytes)
+        part_size = job.total_bytes // num_parts
+        ranges: list[tuple[int, int]] = []
+        for i in range(num_parts):
+            start = i * part_size
+            end = (job.total_bytes - 1) if i == num_parts - 1 else (start + part_size - 1)
+            ranges.append((start, end))
+
+        try:
+            with open(partial_path, "wb") as f:
+                f.truncate(job.total_bytes)
+        except OSError:
+            partial_path.unlink(missing_ok=True)
+            raise
+
+        abort_event = threading.Event()
+        fallback_needed = threading.Event()
+        progress_lock = threading.Lock()
+        signal_lock = threading.Lock()
+        last_report_bytes = 0
+        last_emitted_bytes = 0
+
+        def _fetch_range(start: int, end: int) -> None:
+            nonlocal last_report_bytes, last_emitted_bytes
+            try:
+                if abort_event.is_set() or job.cancelled:
+                    if job.cancelled:
+                        abort_event.set()
+                        raise DownloadJobCancelledException("Job was cancelled at caller's request")
+                    return
+
+                expected_len = end - start + 1
+                req_headers: Dict[str, str] = {"Range": f"bytes={start}-{end}"}
+                if job.access_token:
+                    req_headers["Authorization"] = f"Bearer {job.access_token}"
+                if validator := job.resume_validator:
+                    req_headers["If-Range"] = validator
+
+                self._validate_url(url)
+                range_resp = self._requests.get(
+                    str(url),
+                    headers=req_headers,
+                    stream=True,
+                    timeout=DOWNLOAD_TIMEOUT,
+                    hooks={"response": self._reject_unsafe_redirect},
+                    proxies=self._request_proxies,
+                )
+                try:
+                    if abort_event.is_set() or job.cancelled:
+                        if job.cancelled:
+                            abort_event.set()
+                            raise DownloadJobCancelledException("Job was cancelled at caller's request")
+                        return
+                    if range_resp.status_code == 200:
+                        fallback_needed.set()
+                        abort_event.set()
+                        return
+                    if range_resp.status_code != 206:
+                        abort_event.set()
+                        self._raise_http_error(range_resp, url)
+
+                    content_range = range_resp.headers.get("Content-Range", "").strip()
+                    expected_range_match = re.fullmatch(
+                        r"bytes\s+(\d+)-(\d+)/(\d+)", content_range, flags=re.IGNORECASE
+                    )
+                    if (
+                        expected_range_match is None
+                        or int(expected_range_match.group(1)) != start
+                        or int(expected_range_match.group(2)) != end
+                        or int(expected_range_match.group(3)) != job.total_bytes
+                    ):
+                        raise RuntimeError(
+                            f"Unexpected Content-Range header {content_range!r} "
+                            f"(expected 'bytes {start}-{end}/{job.total_bytes}')"
+                        )
+
+                    written = 0
+                    with open(partial_path, "r+b") as file:
+                        file.seek(start)
+                        for data in range_resp.iter_content(chunk_size=DOWNLOAD_CHUNK_SIZE):
+                            if abort_event.is_set() or job.cancelled:
+                                abort_event.set()
+                                if job.cancelled:
+                                    raise DownloadJobCancelledException("Job was cancelled at caller's request")
+                                return
+                            if not data:
+                                continue
+                            if written + len(data) > expected_len:
+                                raise RuntimeError(
+                                    f"Range response exceeded expected length ({written + len(data)} > {expected_len})"
+                                )
+                            n = file.write(data)
+                            written += n
+                            should_signal = False
+                            with progress_lock:
+                                job.bytes += n
+                                if (job.bytes - last_report_bytes >= report_delta) or (job.bytes >= job.total_bytes):
+                                    last_report_bytes = job.bytes
+                                    should_signal = True
+                            if should_signal:
+                                with signal_lock:
+                                    current_bytes = job.bytes
+                                    if current_bytes > last_emitted_bytes:
+                                        last_emitted_bytes = current_bytes
+                                        self._signal_job_progress(job)
+
+                    if abort_event.is_set() or job.cancelled:
+                        if job.cancelled:
+                            abort_event.set()
+                            raise DownloadJobCancelledException("Job was cancelled at caller's request")
+                        return
+                    if written != expected_len:
+                        raise RuntimeError(f"Range response truncated ({written} != {expected_len})")
+                finally:
+                    self._close_response(range_resp)
+            except BaseException:
+                abort_event.set()
+                raise
+
+        first_error: Optional[Exception] = None
+        with ThreadPoolExecutor(max_workers=num_parts) as executor:
+            futures = [executor.submit(_fetch_range, start, end) for start, end in ranges]
+            for future in as_completed(futures):
+                try:
+                    future.result()
+                except DownloadJobCancelledException:
+                    abort_event.set()
+                except Exception as excp:
+                    abort_event.set()
+                    if first_error is None:
+                        first_error = excp
+
+        if job.cancelled:
+            # A pre-allocated multipart partial file has non-contiguous holes and cannot be resumed linearly.
+            partial_path.unlink(missing_ok=True)
+            job.bytes = 0
+            raise DownloadJobCancelledException("Job was cancelled at caller's request")
+        if fallback_needed.is_set():
+            partial_path.unlink(missing_ok=True)
+            job.bytes = 0
+            return False
+        if first_error is not None:
+            partial_path.unlink(missing_ok=True)
+            job.bytes = 0
+            raise first_error
+        if job.bytes != job.total_bytes:
+            partial_path.unlink(missing_ok=True)
+            job.bytes = 0
+            raise RuntimeError(f"Multipart download size mismatch ({job.bytes} != {job.total_bytes})")
+        return True
 
     @staticmethod
     def _refuse_resume(job: DownloadJob) -> NoReturn:

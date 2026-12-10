@@ -16,6 +16,7 @@ from shutil import copy2, copytree, move, rmtree
 from tempfile import mkdtemp
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, NamedTuple, Optional, Tuple, Type, Union
 from urllib.parse import urljoin, urlparse
+from uuid import uuid4
 
 import requests
 import torch
@@ -162,6 +163,9 @@ _INSTALL_QUEUE_POLL_SECONDS = 1.0
 # How long wait_for_job() sleeps between status checks when no job-state signal wakes it first.
 _JOB_WAIT_POLL_SECONDS = 5.0
 
+# Dedicated directory under models_path where deleted models are atomically moved before background removal.
+TRASH_DIR_NAME = ".trash"
+
 # First wait before retrying a move that hit a locked file; each further retry doubles it.
 _MOVE_RETRY_DELAY_SECONDS = 0.5
 
@@ -282,6 +286,10 @@ class ModelInstallService(ModelInstallServiceBase):
         self._running = False
         self._session = session
         self._install_thread: Optional[threading.Thread] = None
+        self._trash_lock = threading.Lock()
+        self._trash_queue: Queue[Optional[Path]] = Queue()
+        self._trash_thread: Optional[threading.Thread] = None
+        self._trash_running = False
         self._next_job_id = 0
         self._ledger = InstallStagingLedger(app_config.models_path, self._logger)
 
@@ -746,6 +754,8 @@ class ModelInstallService(ModelInstallServiceBase):
             try:
                 self._ledger.sweep_stale_claims()
                 self._start_installer_thread()
+                self._start_trash_thread()
+                self._sweep_trash_dir()
                 self._ledger.remove_dangling_staging(
                     (self._app_config.models_path / model.path).resolve()
                     for model in self.record_store.all_models()
@@ -792,6 +802,7 @@ class ModelInstallService(ModelInstallServiceBase):
                     self._remote_download_condition.wait_for(lambda: not self._remote_download_operations)
                 self._clear_pending_jobs()
             finally:
+                self._stop_trash_thread()
                 with self._lock:
                     # Download cancellation is asynchronous. Keep these job references until their
                     # callbacks have stopped touching staging paths and release their active claims.
@@ -1550,16 +1561,64 @@ class ModelInstallService(ModelInstallServiceBase):
             # Else we only unregister it, leaving the file in place
             self.unregister(key)
 
+    @property
+    def _trash_dir(self) -> Path:
+        return self.app_config.models_path / TRASH_DIR_NAME
+
+    def _move_to_trash(self, model_path: Path) -> Optional[Path]:
+        trash_dir = self._trash_dir
+        trash_target = trash_dir / f"{uuid4().hex}_{model_path.name}"
+        try:
+            trash_dir.mkdir(parents=True, exist_ok=True)
+            model_path.rename(trash_target)
+        except OSError as e:
+            self._logger.debug(f"Falling back to synchronous delete for {model_path}: {e}")
+            return None
+        return trash_target
+
+    def _enqueue_trash(self, target: Path) -> bool:
+        with self._trash_lock:
+            if not self._trash_running:
+                return False
+            self._trash_queue.put(target)
+            return True
+
+    def _delete_trash_entry(self, target: Path) -> None:
+        try:
+            if target.is_symlink() or target.is_file():
+                target.unlink(missing_ok=True)
+            elif target.is_dir():
+                rmtree(target, ignore_errors=False)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            self._logger.warning(f"Failed to delete trashed model path {target}: {e}")
+
+    def _sweep_trash_dir(self) -> None:
+        trash_dir = self._trash_dir
+        if not trash_dir.is_dir():
+            return
+        try:
+            entries = list(trash_dir.iterdir())
+        except OSError as e:
+            self._logger.warning(f"Failed to scan trash directory {trash_dir}: {e}")
+            return
+        for entry in entries:
+            self._enqueue_trash(entry)
+
     def unconditionally_delete(self, key: str) -> None:  # noqa D102
         model = self.record_store.get_model(key)
         model_path = self.app_config.models_path / model.path
+        trash_target: Optional[Path] = None
         # Models are stored in a directory named by their key. To delete the model on disk, we delete the entire
         # directory. However, the path we store in the model record may be either a file within the key directory,
         # or the directory itself. So we have to handle both cases.
-        if model_path.is_file() or model_path.is_symlink():
+        if model_path.is_symlink() or model_path.is_file():
             # Delete the individual model file, not the entire parent directory.
             # Other unrelated files may exist in the same directory.
-            model_path.unlink()
+            trash_target = self._move_to_trash(model_path)
+            if trash_target is None:
+                model_path.unlink()
             # Clean up the parent directory only if it is now empty
             if model_path.parent != self.app_config.models_path and not any(model_path.parent.iterdir()):
                 model_path.parent.rmdir()
@@ -1567,8 +1626,12 @@ class ModelInstallService(ModelInstallServiceBase):
             # Sanity check - folder models should be in their own directory under the models dir. The path should
             # not be the Invoke models dir itself!
             assert model_path != self.app_config.models_path
-            rmtree(model_path)
+            trash_target = self._move_to_trash(model_path)
+            if trash_target is None:
+                rmtree(model_path)
         self.unregister(key)
+        if trash_target is not None and not self._enqueue_trash(trash_target):
+            self._delete_trash_entry(trash_target)
 
     @classmethod
     def _download_cache_path(cls, source: Union[str, AnyHttpUrl], app_config: InvokeAIAppConfig) -> Path:
@@ -1742,6 +1805,39 @@ class ModelInstallService(ModelInstallServiceBase):
         self._install_thread.start()
         self._running = True
 
+    def _start_trash_thread(self) -> None:
+        with self._trash_lock:
+            if self._trash_running:
+                return
+            trash_queue: Queue[Optional[Path]] = Queue()
+            self._trash_queue = trash_queue
+            self._trash_running = True
+            self._trash_thread = threading.Thread(
+                target=self._trash_worker,
+                args=(trash_queue,),
+                name="ModelInstallTrashWorker",
+                daemon=True,
+            )
+            self._trash_thread.start()
+
+    def _stop_trash_thread(self) -> None:
+        with self._trash_lock:
+            if not self._trash_running:
+                return
+            self._trash_running = False
+            self._trash_queue.put(None)
+            trash_thread = self._trash_thread
+            self._trash_thread = None
+        if trash_thread is not None and trash_thread is not threading.current_thread():
+            trash_thread.join()
+
+    def _trash_worker(self, trash_queue: Queue[Optional[Path]]) -> None:
+        while True:
+            target = trash_queue.get()
+            if target is None:
+                return
+            self._delete_trash_entry(target)
+
     def _install_next_item(self) -> None:
         self._logger.debug(f"Installer thread {threading.get_ident()} starting")
         while True:
@@ -1865,7 +1961,11 @@ class ModelInstallService(ModelInstallServiceBase):
             key = self._register(job.local_path, job.config_in)
         else:
             try:
-                info = self._probe(Path(job.local_path), job.config_in)  # type: ignore
+                info = self._probe(
+                    Path(job.local_path),
+                    job.config_in,
+                    precomputed_hash=self._precomputed_download_hash(job),
+                )  # type: ignore
                 if existing := self._find_existing_model_by_hash(getattr(info, "hash", None)):
                     raise DuplicateModelException(
                         f"Model '{existing.name}' with identical hash ({info.hash}) is already installed."
@@ -2010,6 +2110,7 @@ class ModelInstallService(ModelInstallServiceBase):
                 self.app_config.models_path / "core",
                 self.app_config.convert_cache_dir,
                 self.app_config.download_cache_dir,
+                self._trash_dir.resolve(),
             ]:
                 if resolved_path.is_relative_to(special_directory):
                     return False
@@ -2034,7 +2135,29 @@ class ModelInstallService(ModelInstallServiceBase):
         found_models = search.search(self._app_config.models_path)
         self._logger.info(f"{len(found_models)} new models registered")
 
-    def _probe(self, model_path: Path, config: Optional[ModelRecordChanges] = None):
+    def _precomputed_download_hash(self, job: ModelInstallJob) -> Optional[str]:
+        """Return the stream-computed BLAKE3 hash for a freshly downloaded single-file model, if eligible."""
+        if self._app_config.hashing_algorithm not in ("blake3_single", "blake3_multi"):
+            return None
+        if job.config_in.hash:
+            return None
+        if job.local_path is None or not Path(job.local_path).is_file():
+            return None
+        if len(job.download_parts) != 1:
+            return None
+        part = next(iter(job.download_parts))
+        if part.computed_hash is None or part.download_path is None:
+            return None
+        if Path(part.download_path).resolve() != Path(job.local_path).resolve():
+            return None
+        return part.computed_hash
+
+    def _probe(
+        self,
+        model_path: Path,
+        config: Optional[ModelRecordChanges] = None,
+        precomputed_hash: Optional[str] = None,
+    ):
         config = config or ModelRecordChanges()
         # A caller may name the key it wants, and the key names a directory under `models_path` and a file under
         # `model_images`. `ModelRecordChanges` deliberately does not validate it (it is the update body too, and is
@@ -2044,6 +2167,8 @@ class ModelInstallService(ModelInstallServiceBase):
             raise InvalidModelConfigException(f"Invalid model key {config.key!r}: it must be a plain filename")
         hash_algo = self._app_config.hashing_algorithm
         fields = config.model_dump()
+        if precomputed_hash and not fields.get("hash"):
+            fields["hash"] = precomputed_hash
 
         result = ModelConfigFactory.from_model_on_disk(
             mod=model_path,

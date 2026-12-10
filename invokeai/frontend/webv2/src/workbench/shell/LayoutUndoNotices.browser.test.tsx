@@ -111,21 +111,16 @@ describe('LayoutUndoNotices', () => {
     expect(activeProject().widgetRegions[region].instanceIds).toContain('gallery');
   });
 
-  it('reports a preset switch as a toast only, saying where Invoke now runs when the switch moved it', async () => {
+  it('stays quiet on a preset switch while keeping the switch undoable', async () => {
     expect(activeProject().invocation.sourceId).not.toBe('workflow');
 
     await act(() => store().commands.layout.applyPreset('automate'));
-    const toast = await openToast('Switched to Workflow');
 
     expect(activeProject().invocation.sourceId).toBe('workflow');
-    expect(toast.textContent).toContain('Invoke now runs Workflow');
-    expect(
-      store()
-        .getSnapshot()
-        .notifications.map(({ title }) => title)
-    ).not.toContain('Switched to Workflow');
+    expect(document.querySelectorAll('[data-scope="toast"][data-part="root"]')).toHaveLength(0);
+    expect(store().getSnapshot().notifications).toHaveLength(0);
 
-    await act(() => toast.querySelector<HTMLButtonElement>('button:not([data-part="close-trigger"])')!.click());
+    await act(() => store().commands.layout.undo());
     expect(activeProject().layout.presetId).toBe('compose');
   });
 

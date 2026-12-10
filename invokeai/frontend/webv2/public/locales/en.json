@@ -2855,8 +2855,7 @@
       "removedWidget": "{{label}} removed",
       "removedWidgetHint": "Add it again any time from Widgets.",
       "reverted": "Reverted to the saved {{preset}} layout",
-      "routeChanged": "Invoke now runs {{source}} and sends results to {{destination}}.",
-      "switchedPreset": "Switched to {{preset}}"
+      "routeChanged": "Invoke now runs {{source}} and sends results to {{destination}}."
     },
     "widgets": {
       "add": "Add",

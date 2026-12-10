@@ -40,11 +40,9 @@ export const describeLayoutUndoNotice = (
         source: t(ROUTE_LABEL_KEYS[project.invocation.sourceId]),
       });
   const title =
-    notice.kind === 'switchPreset'
-      ? t('shell.layoutUndo.switchedPreset', { preset })
-      : notice.kind === 'revert'
-        ? t('shell.layoutUndo.reverted', { preset })
-        : t('shell.layoutUndo.discardedCopy', { preset });
+    notice.kind === 'revert'
+      ? t('shell.layoutUndo.reverted', { preset })
+      : t('shell.layoutUndo.discardedCopy', { preset });
 
   return routeMessage === undefined ? { title } : { message: routeMessage, title };
 };
@@ -105,7 +103,6 @@ export const LayoutUndoNotices = () => {
           onUndo: () => layout.undo(projectId, entryId),
           projectId,
           supersedes: `layout:${projectId}`,
-          transient: top.notice.kind === 'switchPreset',
         });
         shownSteps.set(projectId, entryId);
       }

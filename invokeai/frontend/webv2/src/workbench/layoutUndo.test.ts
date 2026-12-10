@@ -22,7 +22,7 @@ describe('layout undo', () => {
     let state = run(createInitialWorkbenchState(), { presetId: 'compose', type: 'applyPreset' });
     state = run(state, { presetId: 'edit', type: 'applyPreset' });
 
-    expect(topStep(state)?.notice).toEqual({ kind: 'switchPreset', presetId: 'edit' });
+    expect(topStep(state)?.notice).toBeUndefined();
 
     state = run(state, { type: 'patchWidgetValues', values: { positivePrompt: 'typed after' }, widgetId: 'generate' });
     state = run(state, { type: 'undoProjectChange' });

@@ -77,6 +77,7 @@ from invokeai.backend.rectified_flow.rectified_flow_inpaint_extension import Rec
 from invokeai.backend.stable_diffusion.diffusers_pipeline import PipelineIntermediateState
 from invokeai.backend.stable_diffusion.diffusion.conditioning_data import FLUXConditioningInfo
 from invokeai.backend.util.devices import TorchDevice
+from invokeai.backend.util.first_block_cache import first_block_cache_scope
 from invokeai.backend.util.sage_attention import sage_attention_scope
 
 
@@ -587,7 +588,7 @@ class FluxDenoiseInvocation(BaseInvocation, WithMetadata):
             else:
                 context.logger.debug(f"DyPE disabled: resolution={self.width}x{self.height}, preset={self.dype_preset}")
 
-            with sage_attention_scope():
+            with sage_attention_scope(), first_block_cache_scope() as fbcache:
                 x = denoise(
                     model=transformer,
                     img=x,
@@ -611,6 +612,12 @@ class FluxDenoiseInvocation(BaseInvocation, WithMetadata):
                     # comes from the global RNG and the same seed gives a different image each run.
                     # XOR keeps the step noise decorrelated from the initial noise (as in ERNIE-Image).
                     generator=torch.Generator(device="cpu").manual_seed(self.seed ^ 0xFFFFFFFF),
+                )
+            if fbcache is not None and fbcache.steps_skipped > 0:
+                total_evals = fbcache.steps_computed + fbcache.steps_skipped
+                context.logger.info(
+                    f"First-Block Cache: skipped {fbcache.steps_skipped}/{total_evals} "
+                    f"transformer evaluations (threshold={fbcache.threshold:.3f})"
                 )
 
         x = unpack(x.float(), self.height, self.width)

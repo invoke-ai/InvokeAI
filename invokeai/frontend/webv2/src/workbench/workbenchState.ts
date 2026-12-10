@@ -3064,7 +3064,7 @@ const updateActiveProjectLayoutPreset = (
 
 const switchActiveProjectLayoutPreset = (state: WorkbenchState, preset: LayoutPreset): WorkbenchState =>
   updateActiveProject(state, (project) => {
-    const nextProject = pushUndo(project, 'Update layout', { notice: { kind: 'switchPreset', presetId: preset.id } });
+    const nextProject = pushUndo(project, 'Update layout');
     const workingArrangement = findLayoutPresetWorkingCopy(project.presetWorkingLayouts, preset.id);
     const nextLayoutProject = applyLayoutPresetToProject(
       nextProject,
