@@ -1,28 +1,35 @@
 ---
 // An interactive miniature of the app's Gallery widget in its stacked layout, for the home page tour. It follows
-// `invokeai/frontend/webv2/src/features/gallery/ui/`: the widget header with its board breadcrumb
-// (`GalleryWidgetChrome.tsx`), the board search and the board list grouped into the open project and the Library
-// (`GalleryBoardsPanel.tsx`, `galleryBoardGroups.ts`), the Media and Uploads tabs with the starred filter, sort and item
-// search (`GalleryStackedLayout.tsx`), and the grid with its pinned Starred strip (`GalleryImageGrid.tsx`).
+// `invokeai/frontend/webv2/src/features/gallery/ui/`: the widget header with its board breadcrumb and the "Saving to"
+// menu (`GalleryWidgetChrome.tsx`), the board search and the board list grouped into the open project and the Library
+// (`GalleryBoardsPanel.tsx`, `galleryBoardGroups.ts`), the Media and Uploads tabs with the starred filter, the filter
+// and sort menu and item search (`GalleryStackedLayout.tsx`), the grid with its pinned Starred strip
+// (`GalleryImageGrid.tsx`), and the selection bar (`GallerySelectionBar.tsx`).
 //
 // The page renders the initial state, which is what shows without JavaScript; the script below applies the rules in
-// `gallery-demo.mjs` to every change. Controls the demo does not model (board filters, uploads, the media filter,
-// semantic search, settings) are drawn but are not focusable.
+// `gallery-demo.mjs` to every change. Controls the demo does not model (board filters, uploads, semantic search,
+// moving, downloading and deleting, settings) are drawn but are not focusable.
 import type { ImageMetadata } from 'astro';
 import { Image } from 'astro:assets';
+import Check from '@lucide/astro/icons/check';
 import ChevronDown from '@lucide/astro/icons/chevron-down';
 import ChevronRight from '@lucide/astro/icons/chevron-right';
 import ChevronsDownUp from '@lucide/astro/icons/chevrons-down-up';
 import ChevronsUpDown from '@lucide/astro/icons/chevrons-up-down';
 import CircleQuestionMark from '@lucide/astro/icons/circle-question-mark';
+import Download from '@lucide/astro/icons/download';
+import FolderInput from '@lucide/astro/icons/folder-input';
 import ImageIcon from '@lucide/astro/icons/image';
-import Layers from '@lucide/astro/icons/layers';
+import Inbox from '@lucide/astro/icons/inbox';
+import LibraryBig from '@lucide/astro/icons/library-big';
 import Plus from '@lucide/astro/icons/plus';
 import Search from '@lucide/astro/icons/search';
+import SearchSparkles from '@lucide/astro/icons/search-sparkles';
 import Settings from '@lucide/astro/icons/settings';
 import SlidersHorizontal from '@lucide/astro/icons/sliders-horizontal';
-import Sparkles from '@lucide/astro/icons/sparkles';
+import SquareArrowDown from '@lucide/astro/icons/square-arrow-down';
 import Star from '@lucide/astro/icons/star';
+import Trash from '@lucide/astro/icons/trash';
 import Upload from '@lucide/astro/icons/upload';
 import X from '@lucide/astro/icons/x';
 
@@ -43,6 +50,7 @@ import GalleryDemoBoardRow from './GalleryDemoBoardRow.astro';
 import GalleryDemoTile from './GalleryDemoTile.astro';
 import {
   GALLERY_DEMO_BOARDS,
+  GALLERY_DEMO_DEFAULT_DESTINATION_ID,
   GALLERY_DEMO_INITIAL_BOARD_ID,
   GALLERY_DEMO_ITEMS,
   GALLERY_DEMO_PROJECT,
@@ -81,13 +89,47 @@ const selectedCounts = getBoardCounts(GALLERY_DEMO_ITEMS, selectedBoard.id);
 const { starred, listing } = getGridSections(GALLERY_DEMO_ITEMS, {
   boardId: selectedBoard.id,
   view: 'images',
+  media: 'all',
   starredOnly: false,
   searchTerm: '',
+  searchAllBoards: false,
   order: 'DESC',
 });
+const destination = GALLERY_DEMO_BOARDS.find((board) => board.id === GALLERY_DEMO_DEFAULT_DESTINATION_ID)!;
+// The destination menu lists Uncategorized last, after the Library's boards.
+const destinationGroups = [
+  { tier: 'project', label: GALLERY_DEMO_PROJECT.name, boards: groups.projectBoards },
+  {
+    tier: 'library',
+    label: 'Library',
+    boards: [
+      ...groups.libraryBoards.filter((board) => board.kind === 'board'),
+      ...groups.libraryBoards.filter((board) => board.kind === 'uncategorized'),
+    ],
+  },
+];
+const filterGroups = [
+  {
+    setting: 'media',
+    label: 'Show',
+    options: [
+      { value: 'all', label: 'Both' },
+      { value: 'image', label: 'Images only' },
+      { value: 'video', label: 'Videos only' },
+    ],
+  },
+  {
+    setting: 'order',
+    label: 'Sort by',
+    options: [
+      { value: 'DESC', label: 'Newest' },
+      { value: 'ASC', label: 'Oldest' },
+    ],
+  },
+];
 const listedIds = new Set(listing.map((entry) => entry.id));
 // Every item has a tile in the listing, hidden until its board, view and the filters show it; the listed ones first,
-// in order. The Starred strip shows copies of the listing's starred tiles.
+// in order. The Starred strip shows copies of the starred tiles.
 const pool = [...listing, ...GALLERY_DEMO_ITEMS.filter((entry) => !listedIds.has(entry.id))];
 const tabStopId = (starred[0] ?? listing[0])?.id;
 const ids = {
@@ -96,6 +138,8 @@ const ids = {
   library: `${id}-library`,
   strip: `${id}-starred`,
   panel: `${id}-panel`,
+  destinationMenu: `${id}-destination`,
+  filterMenu: `${id}-filter`,
   tab: (view: string) => `${id}-tab-${view}`,
 };
 ---
@@ -132,7 +176,59 @@ const ids = {
       <ChevronsDownUp size={12} class="gd-crumb-open" aria-hidden="true" />
       <ChevronsUpDown size={12} class="gd-crumb-closed" aria-hidden="true" />
     </button>
-    <span class="gd-icon-button gd-icon-button--sm gd-header-action" aria-hidden="true"><Settings size={14} /></span>
+    <div class="gd-menu-anchor gd-destination">
+      <button
+        type="button"
+        class="gd-destination-trigger"
+        data-menu-trigger="destination"
+        aria-haspopup="menu"
+        aria-expanded="false"
+        aria-controls={ids.destinationMenu}
+        aria-label={`Saving to ${destination.name}. Change where new results go`}
+      >
+        <SquareArrowDown size={14} aria-hidden="true" />
+        <span class="gd-crumb-name" data-destination-name>{destination.name}</span>
+        <ChevronDown size={12} aria-hidden="true" />
+      </button>
+      <div class="gd-menu gd-scroll" role="menu" id={ids.destinationMenu} data-menu="destination" aria-label="Saving to" hidden>
+        <button type="button" role="menuitemcheckbox" class="gd-menu-item" data-follow aria-checked="false" tabindex="-1">
+          <Check size={14} class="gd-check" aria-hidden="true" />
+          Follow the selected board
+        </button>
+        <hr />
+        {
+          destinationGroups.map(({ tier, label, boards }) => (
+            <div role="group" aria-label={label} data-destination-group={tier}>
+              <div class="gd-menu-label" aria-hidden="true">{label}</div>
+              {boards.map((board) => (
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  class="gd-menu-item"
+                  data-destination={board.id}
+                  aria-checked={String(board.id === destination.id)}
+                  tabindex="-1"
+                >
+                  <Check size={14} class="gd-check" aria-hidden="true" />
+                  <span class="gd-cover">
+                    {board.cover ? (
+                      <Image src={IMAGES[board.cover]} alt="" width={40} height={40} loading="lazy" decoding="async" />
+                    ) : board.isInbox ? (
+                      <Inbox size={12} aria-hidden="true" />
+                    ) : (
+                      <ImageIcon size={12} aria-hidden="true" />
+                    )}
+                  </span>
+                  <span class="gd-menu-text" data-destination-label>{board.name}</span>
+                  {board.id === destination.id && <span class="gd-menu-hint">Default</span>}
+                </button>
+              ))}
+            </div>
+          ))
+        }
+      </div>
+    </div>
+    <span class="gd-icon-button gd-icon-button--sm" aria-hidden="true"><Settings size={14} /></span>
   </header>
 
   <div class="gd-body">
@@ -149,7 +245,7 @@ const ids = {
             autocomplete="off"
             spellcheck="false"
           />
-          <button type="button" class="gd-icon-button gd-icon-button--sm gd-clear" data-clear-board-search aria-label="Clear search" hidden>
+          <button type="button" class="gd-icon-button gd-icon-button--inset gd-clear" data-clear-board-search aria-label="Clear search" hidden>
             <X size={14} aria-hidden="true" />
           </button>
         </div>
@@ -180,6 +276,7 @@ const ids = {
                     cover={board.cover ? IMAGES[board.cover] : undefined}
                     counts={getBoardCounts(GALLERY_DEMO_ITEMS, board.id)}
                     selected={board.id === selectedBoard.id}
+                    destination={board.id === destination.id}
                   />
                 ))}
                 <div class="gd-row" data-create-row={tier} hidden>
@@ -228,11 +325,45 @@ const ids = {
           <button type="button" class="gd-icon-button gd-toggle" data-starred-only aria-pressed="false" aria-label="Starred only">
             <Star size={14} aria-hidden="true" />
           </button>
-          <span class="gd-icon-button" aria-hidden="true"><Layers size={14} /></span>
-          <button type="button" class="gd-sort" data-sort aria-label="Image sort: Newest">
-            <span data-sort-label>Newest</span>
-            <ChevronDown size={12} aria-hidden="true" />
-          </button>
+          <div class="gd-menu-anchor">
+            <button
+              type="button"
+              class="gd-icon-button"
+              data-menu-trigger="filter"
+              aria-haspopup="menu"
+              aria-expanded="false"
+              aria-controls={ids.filterMenu}
+              aria-label="Filter & sort media: Both, Newest"
+            >
+              <SlidersHorizontal size={14} aria-hidden="true" />
+            </button>
+            <div class="gd-menu" role="menu" id={ids.filterMenu} data-menu="filter" aria-label="Filter & sort media" hidden>
+              {
+                filterGroups.map(({ setting, label, options }, index) => (
+                  <>
+                    {index > 0 && <hr />}
+                    <div role="group" aria-label={label}>
+                      <div class="gd-menu-label" aria-hidden="true">{label}</div>
+                      {options.map((option, optionIndex) => (
+                        <button
+                          type="button"
+                          role="menuitemradio"
+                          class="gd-menu-item"
+                          data-setting={setting}
+                          data-value={option.value}
+                          aria-checked={String(optionIndex === 0)}
+                          tabindex="-1"
+                        >
+                          <Check size={14} class="gd-check" aria-hidden="true" />
+                          <span class="gd-menu-text">{option.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                ))
+              }
+            </div>
+          </div>
           <span class="gd-icon-button" aria-hidden="true"><Upload size={14} /></span>
         </div>
       </div>
@@ -248,11 +379,14 @@ const ids = {
           spellcheck="false"
         />
         <span class="gd-input-end">
-          <button type="button" class="gd-icon-button gd-icon-button--sm" data-clear-item-search aria-label="Clear search" hidden>
+          <button type="button" class="gd-icon-button gd-icon-button--inset" data-search-scope aria-pressed="false" aria-label="All boards" hidden>
+            <LibraryBig size={14} aria-hidden="true" />
+          </button>
+          <span class="gd-icon-button gd-icon-button--inset" aria-hidden="true"><SearchSparkles size={14} /></span>
+          <button type="button" class="gd-icon-button gd-icon-button--inset" data-clear-item-search aria-label="Clear search" hidden>
             <X size={14} aria-hidden="true" />
           </button>
-          <span class="gd-icon-button gd-icon-button--sm" aria-hidden="true"><Sparkles size={14} /></span>
-          <span class="gd-icon-button gd-icon-button--sm gd-subtle" aria-hidden="true"><CircleQuestionMark size={14} /></span>
+          <span class="gd-icon-button gd-icon-button--inset" aria-hidden="true"><CircleQuestionMark size={14} /></span>
         </span>
       </div>
     </div>
@@ -283,7 +417,10 @@ const ids = {
           ))
         }
       </div>
-      <p class="gd-empty" data-empty hidden></p>
+      <div class="gd-empty" data-empty hidden>
+        <span data-empty-text></span>
+        <button type="button" class="gd-outline-button" data-show-all-media>Show all media</button>
+      </div>
       <div class="gd-dropzone" data-dropzone hidden>
         <Upload size={16} aria-hidden="true" />
         <span>Drop media here or click to upload</span>
@@ -291,6 +428,26 @@ const ids = {
     </div>
   </div>
 
+  <div class="gd-selection" role="toolbar" aria-label="Selection actions" data-selection hidden>
+    <button type="button" class="gd-icon-button gd-icon-button--sm" data-clear-selection aria-label="Clear gallery selection">
+      <X size={14} aria-hidden="true" />
+    </button>
+    <span class="gd-selection-count">1 selected</span>
+    <button type="button" class="gd-icon-button gd-icon-button--sm" data-star-selection aria-label="Star selection">
+      <Star size={14} aria-hidden="true" />
+    </button>
+    <span class="gd-icon-button gd-icon-button--sm" aria-hidden="true"><FolderInput size={14} /></span>
+    <span class="gd-icon-button gd-icon-button--sm" aria-hidden="true"><Download size={14} /></span>
+    <span class="gd-icon-button gd-icon-button--sm gd-danger" aria-hidden="true"><Trash size={14} /></span>
+  </div>
+
+  <template data-new-destination>
+    <button type="button" role="menuitemradio" class="gd-menu-item" aria-checked="false" tabindex="-1">
+      <Check size={14} class="gd-check" aria-hidden="true" />
+      <span class="gd-cover"><ImageIcon size={12} aria-hidden="true" /></span>
+      <span class="gd-menu-text" data-destination-label></span>
+    </button>
+  </template>
   <template data-new-row>
     <GalleryDemoBoardRow
       board={{ id: '', name: '', kind: 'board', projectId: null, cover: null }}
@@ -303,6 +460,7 @@ const ids = {
   import {
     createBoard,
     GALLERY_DEMO_BOARDS,
+    GALLERY_DEMO_DEFAULT_DESTINATION_ID,
     GALLERY_DEMO_ITEMS,
     getBoardCounts,
     getBoardGroups,
@@ -325,9 +483,13 @@ const ids = {
       items: [...GALLERY_DEMO_ITEMS],
       boardId: root.dataset.selectedBoard!,
       boardSearch: '',
+      destinationId: GALLERY_DEMO_DEFAULT_DESTINATION_ID,
+      followSelectedBoard: false,
       view: 'images' as 'images' | 'assets',
+      media: 'all' as 'all' | 'image' | 'video',
       starredOnly: false,
       itemSearch: '',
+      searchAllBoards: false,
       order: 'DESC' as 'DESC' | 'ASC',
       selectedItemId: null as string | null,
     };
@@ -371,6 +533,20 @@ const ids = {
       $('[data-clear-board-search]').hidden = state.boardSearch === '';
     };
 
+    const renderDestination = () => {
+      const destinationId = state.followSelectedBoard ? state.boardId : state.destinationId;
+      const { name } = state.boards.find((board) => board.id === destinationId)!;
+      $('[data-destination-name]').textContent = name;
+      $('[data-menu-trigger="destination"]').setAttribute('aria-label', `Saving to ${name}. Change where new results go`);
+      $('[data-follow]').setAttribute('aria-checked', String(state.followSelectedBoard));
+      for (const item of $$('[data-destination]')) {
+        item.setAttribute('aria-checked', String(!state.followSelectedBoard && item.dataset.destination === destinationId));
+      }
+      for (const row of $$('[data-board-row]')) {
+        row.querySelector<HTMLElement>('[data-destination-marker]')!.hidden = row.dataset.boardRow !== destinationId;
+      }
+    };
+
     const renderHeader = () => {
       const board = state.boards.find((entry) => entry.id === state.boardId)!;
       $('[data-crumb-name]').textContent = board.name;
@@ -391,8 +567,10 @@ const ids = {
       // As in the app, picking a board ends the board search.
       state.boardSearch = '';
       boardSearch.value = '';
+      state.selectedItemId = null;
       activeTile = null;
       renderBoards();
+      renderDestination();
       renderHeader();
       renderGrid();
       grid.scrollTop = 0;
@@ -408,6 +586,11 @@ const ids = {
       row.dataset.boardRow = board.id;
       row.querySelector('[data-board-label]')!.textContent = board.name;
       $(`[data-create-row="${tier}"]`).before(row);
+      const choice = $<HTMLTemplateElement>('template[data-new-destination]').content.firstElementChild!.cloneNode(true) as HTMLElement;
+      choice.dataset.destination = board.id;
+      choice.querySelector('[data-destination-label]')!.textContent = board.name;
+      const uncategorized = tier === 'library' ? $('[data-destination="uncategorized"]') : null;
+      $(`[data-destination-group="${tier}"]`).insertBefore(choice, uncategorized);
       selectBoard(board.id);
       row.querySelector('button')!.focus();
     };
@@ -435,7 +618,7 @@ const ids = {
           : null;
       const active = activeTile ? { id: activeTile.dataset.itemId!, section: sectionOf(activeTile) } : null;
 
-      const filter = { boardId: state.boardId, view: state.view, starredOnly: state.starredOnly, searchTerm: state.itemSearch, order: state.order };
+      const filter = { ...state, searchTerm: state.itemSearch };
       const sections = getGridSections(state.items, filter);
       const listed = new Set(sections.listing.map((entry) => entry.id));
 
@@ -443,8 +626,6 @@ const ids = {
         const tile = poolTiles.get(entry.id)!;
         tile.hidden = !listed.has(entry.id);
         tile.toggleAttribute('data-starred', entry.starred);
-        tile.toggleAttribute('data-selected', entry.id === state.selectedItemId);
-        tile.querySelector('[data-tile-select]')!.setAttribute('aria-pressed', String(entry.id === state.selectedItemId));
         tile.querySelector('[data-tile-star]')!.setAttribute('aria-label', `${entry.starred ? 'Unstar' : 'Star'} ${entry.name}`);
       }
       // Moving a node drops its focus, so the listing is reordered only when its order changed.
@@ -452,22 +633,31 @@ const ids = {
       const current = [...listing.children].filter((tile) => !(tile as HTMLElement).hidden);
       if (order.some((tile, index) => current[index] !== tile)) listing.prepend(...order);
 
-      stripList.replaceChildren(...sections.starred.map((entry) => poolTiles.get(entry.id)!.cloneNode(true) as HTMLElement));
+      stripList.replaceChildren(
+        ...sections.starred.map((entry) => {
+          const tile = poolTiles.get(entry.id)!.cloneNode(true) as HTMLElement;
+          tile.hidden = false;
+          return tile;
+        })
+      );
+      renderSelection();
       strip.hidden = sections.starred.length === 0;
       $('[data-strip-count]').textContent = String(sections.starred.length);
 
-      const empty = getGridEmptyState(sections.listing.length, filter);
-      const message = $('[data-empty]');
-      message.hidden = empty?.kind !== 'message';
-      message.textContent = empty?.kind === 'message' ? empty.text : '';
-      $('[data-dropzone]').hidden = empty?.kind !== 'upload';
+      const empty = getGridEmptyState(sections.starred.length + sections.listing.length, filter);
+      const isUpload = empty?.kind === 'upload';
+      $('[data-dropzone]').hidden = !isUpload;
+      $('[data-empty]').hidden = empty === null || isUpload;
+      $('[data-empty-text]').textContent = empty?.text ?? '';
+      $('[data-show-all-media]').hidden = empty?.kind !== 'media';
 
       const find = (id: string, section: Section) =>
         visibleTiles().find((tile) => tile.dataset.itemId === id && sectionOf(tile) === section) ??
         visibleTiles().find((tile) => tile.dataset.itemId === id) ??
         null;
       setTabStop((active && find(active.id, active.section)) ?? visibleTiles()[0] ?? null);
-      if (restore && !grid.contains(document.activeElement)) {
+      // Starring moves the focused tile between the strip and the listing.
+      if (restore && !visibleTiles().some((tile) => tile.contains(document.activeElement))) {
         const tile = find(restore.id, restore.section) ?? activeTile;
         tile?.querySelector<HTMLElement>(restore.part)?.focus();
       }
@@ -478,13 +668,54 @@ const ids = {
       renderGrid();
     };
 
-    const selectItem = (itemId: string) => {
-      state.selectedItemId = itemId;
+    const renderSelection = () => {
       for (const tile of $$('[data-item-id]', grid)) {
-        const isSelected = tile.dataset.itemId === itemId;
+        const isSelected = tile.dataset.itemId === state.selectedItemId;
         tile.toggleAttribute('data-selected', isSelected);
         tile.querySelector('[data-tile-select]')!.setAttribute('aria-pressed', String(isSelected));
       }
+      const selected = state.items.find((entry) => entry.id === state.selectedItemId);
+      $('[data-selection]').hidden = !selected;
+      const star = $('[data-star-selection]');
+      star.toggleAttribute('data-starred', selected?.starred ?? false);
+      star.setAttribute('aria-label', selected?.starred ? 'Unstar selection' : 'Star selection');
+    };
+
+    const selectItem = (itemId: string | null) => {
+      state.selectedItemId = itemId;
+      renderSelection();
+    };
+
+    const renderFilterMenu = () => {
+      const names: string[] = [];
+      for (const item of $$('[data-setting]')) {
+        const isChecked = state[item.dataset.setting as 'media' | 'order'] === item.dataset.value;
+        item.setAttribute('aria-checked', String(isChecked));
+        if (isChecked) names.push(item.textContent!.trim());
+      }
+      const trigger = $('[data-menu-trigger="filter"]');
+      trigger.setAttribute('aria-label', `Filter & sort media: ${names.join(', ')}`);
+      trigger.toggleAttribute('data-filtered', state.media !== 'all');
+    };
+
+    // Menus
+
+    const menuOf = (trigger: HTMLElement) => $(`[data-menu="${trigger.dataset.menuTrigger}"]`);
+    const openTrigger = () => root.querySelector<HTMLElement>('[data-menu-trigger][aria-expanded="true"]');
+    const closeMenu = (restoreFocus = false) => {
+      const trigger = openTrigger();
+      if (!trigger) return;
+      trigger.setAttribute('aria-expanded', 'false');
+      menuOf(trigger).hidden = true;
+      if (restoreFocus) trigger.focus();
+    };
+    const openMenu = (trigger: HTMLElement) => {
+      closeMenu();
+      trigger.setAttribute('aria-expanded', 'true');
+      const menu = menuOf(trigger);
+      menu.hidden = false;
+      menu.scrollTop = 0;
+      menu.querySelector<HTMLElement>('[role^="menuitem"]')!.focus({ preventScroll: true });
     };
 
     /** The nearest visible tile in an arrow's direction, by layout rather than DOM order; null at an edge. */
@@ -534,6 +765,7 @@ const ids = {
     itemSearch.addEventListener('input', () => {
       state.itemSearch = itemSearch.value;
       $('[data-clear-item-search]').hidden = state.itemSearch === '';
+      $('[data-search-scope]').hidden = state.itemSearch.trim() === '';
       renderGrid();
     });
     itemSearch.addEventListener('keydown', (event) => {
@@ -549,6 +781,27 @@ const ids = {
       const control = target.closest<HTMLElement>('button');
       if (!control || !root.contains(control)) return;
 
+      if (control.matches('[data-menu-trigger]')) {
+        if (control === openTrigger()) closeMenu(true);
+        else openMenu(control);
+        return;
+      }
+      if (control.matches('[data-follow], [data-destination]')) {
+        if (control.dataset.destination) state.destinationId = control.dataset.destination;
+        state.followSelectedBoard = control.matches('[data-follow]') && !state.followSelectedBoard;
+        renderDestination();
+        closeMenu(true);
+        return;
+      }
+      if (control.matches('[data-setting]')) {
+        // Stays open, as in the app, so both groups can be set in one visit.
+        if (control.dataset.setting === 'media') state.media = control.dataset.value as typeof state.media;
+        else state.order = control.dataset.value as typeof state.order;
+        renderFilterMenu();
+        renderGrid();
+        return;
+      }
+
       const boardRow = control.closest<HTMLElement>('[data-board-row]');
       const createRow = control.closest<HTMLElement>('[data-create-row]');
       const tile = control.closest<HTMLElement>('[data-item-id]');
@@ -562,6 +815,7 @@ const ids = {
         selectItem(tile.dataset.itemId!);
       } else if (control.matches('[role="tab"]')) {
         state.view = control.dataset.view as 'images' | 'assets';
+        state.selectedItemId = null;
         activeTile = null;
         renderHeader();
         renderGrid();
@@ -569,12 +823,22 @@ const ids = {
         state.starredOnly = !state.starredOnly;
         control.setAttribute('aria-pressed', String(state.starredOnly));
         renderGrid();
-      } else if (control.matches('[data-sort]')) {
-        state.order = state.order === 'DESC' ? 'ASC' : 'DESC';
-        const label = state.order === 'DESC' ? 'Newest' : 'Oldest';
-        $('[data-sort-label]').textContent = label;
-        control.setAttribute('aria-label', `Image sort: ${label}`);
+      } else if (control.matches('[data-search-scope]')) {
+        state.searchAllBoards = !state.searchAllBoards;
+        control.setAttribute('aria-pressed', String(state.searchAllBoards));
         renderGrid();
+      } else if (control.matches('[data-show-all-media]')) {
+        state.media = 'all';
+        renderFilterMenu();
+        renderGrid();
+        $('[data-menu-trigger="filter"]').focus();
+      } else if (control.matches('[data-star-selection]')) {
+        toggleStar(state.selectedItemId!);
+      } else if (control.matches('[data-clear-selection]')) {
+        // The bar leaves with the selection, so focus goes back to the tile.
+        const tile = visibleTiles().find((entry) => entry.hasAttribute('data-selected')) ?? activeTile;
+        selectItem(null);
+        tile?.querySelector<HTMLElement>('[data-tile-select]')!.focus({ preventScroll: true });
       } else if (control.matches('[data-section-trigger], [data-strip-trigger]')) {
         const isOpen = control.getAttribute('aria-expanded') !== 'true';
         control.setAttribute('aria-expanded', String(isOpen));
@@ -596,6 +860,29 @@ const ids = {
         itemSearch.focus();
       }
     });
+
+    document.addEventListener('pointerdown', (event) => {
+      if (!openTrigger()?.parentElement!.contains(event.target as Node)) closeMenu();
+    });
+    for (const menu of $$('[data-menu]')) {
+      menu.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' || event.key === 'Tab') {
+          if (event.key === 'Escape') event.preventDefault();
+          closeMenu(true);
+          return;
+        }
+        const items = $$('[role^="menuitem"]', menu);
+        const index = items.indexOf(document.activeElement as HTMLElement);
+        const next = { ArrowDown: index + 1, ArrowUp: index - 1 + items.length, Home: 0, End: items.length - 1 }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        items[next % items.length]!.focus();
+      });
+      // One highlight: the pointer moves the keyboard's.
+      menu.addEventListener('pointermove', (event) => {
+        (event.target as Element).closest<HTMLElement>('[role^="menuitem"]')?.focus({ preventScroll: true });
+      });
+    }
 
     // The segment tabs' roving focus: arrows cycle, Home and End jump; Enter or Space selects.
     $('[data-tabs]').addEventListener('keydown', (event) => {
@@ -663,7 +950,7 @@ const ids = {
     box-sizing: border-box;
     inline-size: 100%;
     max-inline-size: 28.125rem;
-    block-size: 38.5rem;
+    block-size: 41rem;
     overflow: hidden;
     border: 1px solid var(--docs-border);
     border-radius: var(--docs-radius-container);
@@ -735,11 +1022,22 @@ const ids = {
       width: 1.5rem;
       height: 1.5rem;
     }
-    .gd-subtle {
-      color: var(--gd-fg-subtle);
+    /* Inside a field or row: the target stays 24px while its fill keeps 2px clear of the edge on every side. */
+    .gd-icon-button--inset {
+      width: 1.5rem;
+      height: 1.5rem;
+      border: 2px solid transparent;
+      border-radius: calc(var(--docs-radius) + 1px);
+      background-clip: padding-box;
     }
-    button.gd-icon-button:hover {
-      background: var(--gd-hover);
+    .gd-danger {
+      color: var(--invoke-danger);
+    }
+    button.gd-icon-button:is(:hover, [aria-expanded='true']) {
+      background-color: var(--gd-hover);
+      color: var(--gd-fg);
+    }
+    .gd-icon-button:is([data-filtered], [data-search-scope][aria-pressed='true']) {
       color: var(--gd-fg);
     }
 
@@ -749,10 +1047,10 @@ const ids = {
       align-items: center;
       min-height: 1rem;
       padding: 0 0.25rem;
-      border-radius: var(--docs-radius-xs);
+      border-radius: var(--docs-radius);
       background: var(--gd-fill);
       color: var(--gd-fg);
-      font-size: 0.6875rem;
+      font-size: 0.625rem;
       font-weight: 500;
       line-height: 1rem;
       font-variant-numeric: tabular-nums;
@@ -807,14 +1105,15 @@ const ids = {
       flex: none;
       color: var(--gd-fg-subtle);
     }
-    .gd-crumb {
+    .gd-crumb,
+    .gd-destination-trigger {
       display: inline-flex;
       align-items: center;
-      gap: 0.375rem;
+      gap: 0.25rem;
       min-width: 0;
       max-width: 14rem;
       height: 1.5rem;
-      padding: 0 0.5rem 0 0.125rem;
+      padding: 0 0.5rem;
       border-radius: var(--docs-radius);
       transition: background-color var(--gd-motion-fast);
 
@@ -824,6 +1123,10 @@ const ids = {
       > svg {
         color: var(--gd-fg-subtle);
       }
+    }
+    .gd-crumb {
+      padding-inline-start: 0.125rem;
+
       &[aria-expanded='true'] .gd-crumb-closed,
       &[aria-expanded='false'] .gd-crumb-open {
         display: none;
@@ -835,8 +1138,90 @@ const ids = {
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .gd-header-action {
+    /* The app's cap, so the breadcrumb gives way before the destination does. */
+    .gd-destination {
+      flex: none;
+      max-width: max(6.5rem, 50cqi - 3rem);
       margin-inline-start: auto;
+    }
+    .gd-destination-trigger {
+      max-width: 100%;
+
+      &[aria-expanded='true'] {
+        background: var(--gd-hover);
+      }
+    }
+
+    /* Menus open below their trigger, their ends aligned, and stay inside the panel. */
+    .gd-menu-anchor {
+      position: relative;
+      display: flex;
+    }
+    .gd-menu {
+      position: absolute;
+      z-index: 5;
+      inset-block-start: calc(100% + 0.25rem);
+      inset-inline-end: 0;
+      width: max-content;
+      min-width: 12rem;
+      max-width: 18rem;
+      max-height: 28rem;
+      padding: 0.25rem;
+      border: 1px solid var(--gd-border-emphasized);
+      border-radius: var(--docs-radius-lg);
+      background: var(--invoke-neutral-800);
+      box-shadow: 0 8px 16px rgb(0 0 0 / 0.64);
+
+      hr {
+        height: 1px;
+        margin: 0.25rem -0.25rem;
+        border: 0;
+        background: var(--gd-border);
+      }
+    }
+    .gd-menu-label {
+      padding: 0.25rem 0.5rem;
+      color: var(--gd-fg-subtle);
+      font-size: 0.625rem;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      line-height: 1.25;
+      text-transform: uppercase;
+    }
+    .gd-menu-item {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
+      width: 100%;
+      min-height: 1.5rem;
+      padding: 0.25rem 0.375rem 0.25rem 2rem;
+      border-radius: var(--docs-radius);
+      text-align: start;
+
+      &:focus,
+      &:focus-visible {
+        outline: none;
+        background: var(--gd-hover);
+      }
+      &[aria-checked='false'] .gd-check {
+        display: none;
+      }
+    }
+    .gd-check {
+      position: absolute;
+      inset-inline-start: 0.5rem;
+    }
+    .gd-menu-text {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .gd-menu-hint {
+      color: var(--gd-fg-subtle);
+      font-size: 0.6875rem;
     }
 
     .gd-body {
@@ -905,13 +1290,13 @@ const ids = {
     .gd-clear,
     .gd-input-end {
       position: absolute;
-      inset-inline-end: 0.125rem;
+      inset-inline-end: 2px;
     }
     .gd-input-end {
       display: flex;
     }
     .gd-input-group:has([data-clear-item-search]:not([hidden])) [data-item-search] {
-      padding-inline-end: 5rem;
+      padding-inline-end: 6.5rem;
     }
 
     .gd-scroll {
@@ -988,7 +1373,7 @@ const ids = {
     .gd-row {
       display: flex;
       align-items: center;
-      padding-inline-end: 0.25rem;
+      padding-inline-end: 0.125rem;
       border-radius: var(--docs-radius);
       transition: background-color var(--gd-motion-fast);
 
@@ -1029,6 +1414,9 @@ const ids = {
     .gd-row[data-selected] .gd-row-label,
     .gd-row-label--strong {
       font-weight: 600;
+    }
+    .gd-row-marker {
+      flex: none;
     }
     .gd-row-actions {
       color: inherit;
@@ -1095,23 +1483,6 @@ const ids = {
         color: var(--gd-bg);
       }
     }
-    .gd-sort {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.25rem;
-      height: 1.75rem;
-      padding: 0 0.625rem;
-      border-radius: var(--docs-radius);
-      color: var(--gd-fg-muted);
-      font-weight: 500;
-      transition: background-color var(--gd-motion-fast), color var(--gd-motion-fast);
-
-      &:hover {
-        background: var(--gd-hover);
-        color: var(--gd-fg);
-      }
-    }
-
     /* Grid */
     .gd-grid-scroll {
       flex: 1;
@@ -1127,7 +1498,7 @@ const ids = {
     .gd-strip-head {
       display: flex;
       align-items: center;
-      height: 1.5rem;
+      height: 1.75rem;
       padding: 0 0.25rem;
     }
     .gd-grid {
@@ -1239,6 +1610,22 @@ const ids = {
       color: var(--gd-fg-muted);
       text-align: center;
     }
+    .gd-empty {
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+    .gd-outline-button {
+      height: 1.5rem;
+      padding: 0 0.5rem;
+      border: 1px solid var(--gd-border-emphasized);
+      border-radius: var(--docs-radius);
+      color: var(--gd-fg);
+      font-weight: 500;
+
+      &:hover {
+        background: var(--gd-hover);
+      }
+    }
     .gd-dropzone {
       flex-direction: column;
       gap: 0.25rem;
@@ -1248,6 +1635,28 @@ const ids = {
       svg {
         color: var(--gd-fg-subtle);
       }
+    }
+
+    /* Selection bar */
+    .gd-selection {
+      display: flex;
+      flex: none;
+      align-items: center;
+      gap: 0.25rem;
+      padding: 0.25rem 0.5rem;
+      border-top: 1px solid var(--gd-border);
+
+      .gd-icon-button:not(.gd-danger) {
+        color: var(--gd-fg);
+      }
+      [data-starred] svg {
+        fill: currentColor;
+      }
+    }
+    .gd-selection-count {
+      margin-inline-end: auto;
+      color: var(--gd-fg-muted);
+      font-variant-numeric: tabular-nums;
     }
   }
 </style>
