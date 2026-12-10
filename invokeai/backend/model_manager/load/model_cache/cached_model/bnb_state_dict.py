@@ -3,8 +3,8 @@
 import torch
 
 NF4_SERIALIZED_STATE_SUFFIX = ".quant_state.bitsandbytes__nf4"
-# Nested NF4 serialization creates ~1.2 KiB of tensors per state-dict path (packed marker, 256-entry
-# FP32 codebook clone, reconstructed offset). Reserve 2 KiB per path for those temporary allocations.
+# Nested NF4 serialization creates ~1.2 KiB of tensor payload per path. The 2 KiB scratch estimate
+# approximates this cost. With tensor and dict objects included, measurements reached ~3 KiB per path.
 NF4_SERIALIZER_SCRATCH_BYTES = 2 * 1024
 
 

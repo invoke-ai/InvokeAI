@@ -566,8 +566,7 @@ class ModelLoader(ModelLoaderBase):
                 ram_before = MemorySnapshot.capture().process_ram if log_mem else 0
                 model_path = Path(config.path)
                 size_fs = self.get_size_fs(config, model_path, submodel_type)
-                # The host-peak figure is only ever consumed when the cache applies host admission
-                # (integrated CUDA); estimation can be expensive (metadata parses), so skip it elsewhere.
+                # Only integrated CUDA needs this estimate. Mistral and FLUX loaders may read checkpoint headers.
                 host_bytes_needed = (
                     self._get_host_bytes_needed(config, model_path, submodel_type)
                     if self._ram_cache.host_admission_applies()

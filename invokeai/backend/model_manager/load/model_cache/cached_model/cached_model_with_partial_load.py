@@ -127,8 +127,8 @@ class CachedModelWithPartialLoad:
         self._state_dict_bytes: dict[str, int] = {}
         for key, size in aliases.bytes_by_key.items():
             parent = self._state_dict_key_to_parameter_key.get(key)
-            # BnB clones the nested map for each serialized path. Like the offset, only one
-            # live map exists per distinct nested module slot, not per repeated registration.
+            # BnB clones the nested map per serialized path. Count the live map and offset once per module slot.
+            # Two custom-layer wrappers sharing one Params4bit can overcount that shared state by about 1 KiB.
             if key in self._serialized_marker_keys or (
                 parent in nf4_params and key == f"{parent}.nested_quant_map" and parent not in parameter_offset_bytes
             ):
