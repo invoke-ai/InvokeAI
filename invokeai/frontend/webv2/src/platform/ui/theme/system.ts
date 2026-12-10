@@ -163,6 +163,12 @@ const semanticColors = {
   border: contrastStepRef(600, 300, 300, 500),
   'border.subtle': contrastStepRef(600, 300, 300, 500),
   'border.muted': contrastStepRef(600, 300, 300, 500),
+  // The focused region's edge: the accent held back toward the surface on dark themes, where full strength glares.
+  'border.focusRegion': colorToken((theme) =>
+    theme.colorScheme === 'light'
+      ? theme.colors.accent.solid
+      : `color-mix(in oklab, ${theme.colors.accent.solid} 62%, ${theme.colors.neutral[950]})`
+  ),
   'border.emphasized': contrastStepRef(500, 400, 200, 600),
   'border.error': colorToken(danger),
   'border.image': colorToken((theme) => (theme.colorScheme === 'light' ? 'oklch(0 0 0 / 0.1)' : 'oklch(1 0 0 / 0.1)')),

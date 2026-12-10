@@ -306,11 +306,11 @@ const fade = (property: string) =>
 const STROKES = {
   inside: {
     hidden: { border: '1px solid', borderColor: 'transparent', transition: fade('border-color') },
-    shown: { borderColor: 'accent.solid' },
+    shown: { borderColor: 'border.focusRegion' },
   },
   outside: {
     hidden: { outline: '1px solid', outlineColor: 'transparent', transition: fade('outline-color') },
-    shown: { outlineColor: 'accent.solid' },
+    shown: { outlineColor: 'border.focusRegion' },
   },
 } as const;
 
