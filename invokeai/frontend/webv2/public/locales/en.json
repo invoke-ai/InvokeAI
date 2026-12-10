@@ -5242,7 +5242,6 @@
         "disableTransparencyEffect": "Disable transparent preview",
         "disabled": "Enable the layer before using this action.",
         "duplicate": "Duplicate layer",
-        "duplicateSelected": "Duplicate selected layers",
         "empty": "This layer has no content.",
         "enableAutoNegative": "Enable auto-negative",
         "enableTransparencyEffect": "Enable transparent preview",
@@ -6061,8 +6060,16 @@
         "noise": "Noise {{value}}%"
       },
       "footer": {
-        "filter": "Filter layers",
-        "degraded": "Large document: thumbnails and drag reordering are off."
+        "adjustmentTarget": "Select one unlocked raster layer or raster group.",
+        "degraded": "Large document: thumbnails and drag reordering are off.",
+        "newControlLayer": "New control layer",
+        "newInpaintMask": "New inpaint mask",
+        "newRasterLayer": "New raster layer",
+        "newRegionalGuidance": "New regional guidance"
+      },
+      "nameFilter": {
+        "label": "Filter layers",
+        "clear": "Clear filter"
       },
       "dropRefused": "Can't drop here: {{reason}}",
       "panes": {

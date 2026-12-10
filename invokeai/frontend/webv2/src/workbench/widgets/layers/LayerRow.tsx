@@ -6,16 +6,7 @@ import { useDraggable, useDroppable } from '@dnd-kit/core';
 import { IconButton, Tooltip } from '@platform/ui';
 import { MiddleTruncate } from '@platform/ui/MiddleTruncate';
 import { isGroupNode, isNodeHidden, isOverlayStack } from '@workbench/canvas-engine/api';
-import {
-  ChevronRightIcon,
-  EyeIcon,
-  EyeOffIcon,
-  FolderIcon,
-  FolderOpenIcon,
-  ImageIcon,
-  LockIcon,
-  LockOpenIcon,
-} from 'lucide-react';
+import { ChevronRightIcon, EyeIcon, EyeOffIcon, FolderIcon, FolderOpenIcon, ImageIcon, LockIcon } from 'lucide-react';
 import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -434,8 +425,7 @@ const LayerRowComponent = ({
         {layer?.type === 'control' ? (
           <ControlLayerStatusIcon contributing={vm.contributionEnabled} engine={engine} layer={layer} />
         ) : null}
-        {/* Trailing cluster on the stack header's rhythm: the eye sits left of the lock as an overlay header's eye sits
-            left of its New button, so eyes and locks each form one column at every depth. */}
+        {/* [dot][eye][lock badge]: an unlocked row keeps the lock's slot so each forms one column at every depth. */}
         <HStack flexShrink="0" gap={LAYER_PANEL_CONTROL_GAP} onClick={stopPropagation} onMouseDown={keepRowFocus}>
           {overlay ? (
             // Overlays keep two axes: the dot says whether the layer takes part in generation (off, it is neither drawn
@@ -510,25 +500,29 @@ const LayerRowComponent = ({
               </Tooltip>
             </>
           )}
-          <Tooltip
-            content={
-              lockedByAncestor ? t('widgets.layers.actions.groupLocked') : t('widgets.layers.actions.toggleLock')
-            }
-          >
-            <IconButton
-              aria-label={t('widgets.layers.actions.toggleLock')}
-              color={node.isLocked ? 'fg' : 'fg.muted'}
-              disabled={editingLocked || lockedByAncestor}
-              rounded="xs"
-              size="sm"
-              tabIndex={-1}
-              variant="ghost"
-              onClick={handleToggleLock}
-              onPointerDown={stopPropagation}
+          {vm.effectiveLocked ? (
+            <Tooltip
+              content={
+                lockedByAncestor ? t('widgets.layers.actions.groupLocked') : t('widgets.layers.actions.toggleLock')
+              }
             >
-              {vm.effectiveLocked ? <LockIcon /> : <LockOpenIcon />}
-            </IconButton>
-          </Tooltip>
+              <IconButton
+                aria-label={t('widgets.layers.actions.toggleLock')}
+                color={node.isLocked ? 'fg' : 'fg.muted'}
+                disabled={editingLocked || lockedByAncestor}
+                rounded="xs"
+                size="sm"
+                tabIndex={-1}
+                variant="ghost"
+                onClick={handleToggleLock}
+                onPointerDown={stopPropagation}
+              >
+                <LockIcon />
+              </IconButton>
+            </Tooltip>
+          ) : (
+            <Box aria-hidden flexShrink="0" w="control.sm" />
+          )}
         </HStack>
       </LayerRowSurface>
     </Box>

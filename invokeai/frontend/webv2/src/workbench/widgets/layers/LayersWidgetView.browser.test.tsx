@@ -9,9 +9,11 @@ import { ChakraProvider } from '@chakra-ui/react';
 import { shallowEqual, useExternalStoreSelector } from '@platform/state/selectors';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { system } from '@theme/system';
+import { getDocumentIndex } from '@workbench/canvas-engine/api';
 import { layerContract, stacksFrom } from '@workbench/canvas-engine/document-model/documentFixtures.testStub';
 import { createCanvasEngine } from '@workbench/canvas-operations/createCanvasEngine';
 import { createCanvasProjectMutationPort } from '@workbench/canvasProjectMutationPort';
+import { setLayerPanelFilter } from '@workbench/layerPanelState';
 import { resolveWidgetValues } from '@workbench/widgetState';
 import { createInitialWorkbenchState } from '@workbench/workbenchState';
 import { createWorkbenchStore } from '@workbench/workbenchStore';
@@ -199,6 +201,104 @@ describe('layers panel context menus', () => {
     });
 
     await expect.poll(() => addLayerMenus()).toHaveLength(1);
+  });
+});
+
+describe('layers panel footer and filter', () => {
+  const node = (id: string) => harness.engine!.document.model()!.getNode(id);
+  const adjustmentTypes = (id: string) => {
+    const found = node(id);
+    return found?.type === 'raster' ? (found.adjustments ?? []).map((entry) => entry.type) : null;
+  };
+  const button = (name: string) => page.getByRole('button', { exact: true, name });
+  const selectRow = (name: string) => userEvent.click(page.getByRole('treeitem', { exact: true, name }));
+  const nodeTypes = () =>
+    getDocumentIndex(harness.engine!.document.model()!.document)
+      .nodes.map((entry) => entry.node.type)
+      .sort();
+
+  it('adds a layer of the quick-add button’s type', async () => {
+    await mountPanel();
+
+    await button('New inpaint mask').click();
+
+    await expect.poll(nodeTypes).toEqual(['inpaint_mask', 'raster']);
+  });
+
+  it('locks the selection, shows the row’s lock badge, and unlocks it again', async () => {
+    await mountPanel();
+    const art = page.getByRole('treeitem', { name: /Art/ });
+    const lock = button('Lock selected');
+    await expect.element(art.getByRole('button', { name: 'Toggle lock' })).not.toBeInTheDocument();
+    await expect.element(lock).toBeDisabled();
+
+    await selectRow('Art');
+    await lock.click();
+
+    await expect.element(lock).toHaveAttribute('aria-pressed', 'true');
+    expect(node('art')?.isLocked).toBe(true);
+    await expect.element(art.getByRole('button', { name: 'Toggle lock' })).toBeInTheDocument();
+
+    await lock.click();
+
+    await expect.element(lock).toHaveAttribute('aria-pressed', 'false');
+    expect(node('art')?.isLocked).toBe(false);
+    await expect.element(art.getByRole('button', { name: 'Toggle lock' })).not.toBeInTheDocument();
+  });
+
+  it('reveals the filter from its toggle, filters by name, and hides and clears it on Escape', async () => {
+    await mountPanel({
+      layers: [layerContract('art', 'raster', { name: 'Art' }), layerContract('sky', 'raster', { name: 'Sky' })],
+    });
+    const toggle = button('Filter layers');
+
+    await toggle.click();
+    const input = page.getByRole('textbox', { name: 'Filter layers' });
+    await expect.element(input).toHaveFocus();
+    await userEvent.keyboard('sk');
+
+    await expect.element(page.getByRole('treeitem', { name: /Art/ })).not.toBeInTheDocument();
+    await expect.element(page.getByRole('treeitem', { name: /Sky/ })).toBeVisible();
+    await expect.element(toggle).toHaveAttribute('aria-pressed', 'true');
+
+    await userEvent.keyboard('{Escape}');
+
+    await expect.element(input).not.toBeInTheDocument();
+    await expect.element(page.getByRole('treeitem', { name: /Art/ })).toBeVisible();
+    await expect.element(toggle).toHaveFocus();
+    await expect.element(toggle).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('shows a saved filter without taking focus, and keeps its row once the field is used', async () => {
+    await mountPanel();
+    act(() => setLayerPanelFilter(store().getState().activeProjectId, null, 'Art'));
+    const input = page.getByRole('textbox', { name: 'Filter layers' });
+    await expect.element(input).toHaveValue('Art');
+    await expect.element(input).not.toHaveFocus();
+
+    await userEvent.click(input);
+    await button('Clear filter').click();
+
+    await expect.element(input).toHaveFocus();
+  });
+
+  it('adds an adjustment to the selected raster layer, and is unavailable for a mask', async () => {
+    await mountPanel({
+      layers: [
+        layerContract('art', 'raster', { name: 'Art' }),
+        layerContract('mask', 'inpaint_mask', { name: 'Mask' }),
+      ],
+    });
+    const addAdjustment = button('Add adjustment');
+
+    await selectRow('Mask');
+    await expect.element(addAdjustment).toBeDisabled();
+
+    await selectRow('Art');
+    await addAdjustment.click();
+    await page.getByRole('menuitem', { exact: true, name: 'Exposure' }).click();
+
+    await expect.poll(() => adjustmentTypes('art')).toEqual(['exposure']);
   });
 });
 
