@@ -26,7 +26,9 @@ const MODEL_SWITCH_CHANGE_KINDS: readonly GenerateModelSwitchChangeKind[] = [
  * what happened (`switchChanges`), the confirmation what would happen (`switchModelLines`).
  */
 export const describeModelSwitchChanges = (
-  result: Pick<GenerateModelSelectionResult, 'changes' | 'dimensionsAdjusted' | 'settings'>,
+  // The size line needs the settings; a caller whose switch never adjusts the size passes only the changes.
+  result: Pick<GenerateModelSelectionResult, 'changes'> &
+    Partial<Pick<GenerateModelSelectionResult, 'dimensionsAdjusted' | 'settings'>>,
   t: TFunction,
   locale: string | undefined,
   keyPrefix: 'widgets.generate.switchChanges' | 'widgets.generate.switchModelLines' = 'widgets.generate.switchChanges'
@@ -46,7 +48,7 @@ export const describeModelSwitchChanges = (
     return changes.length > 0 ? [t(`${keyPrefix}.${kind}`, { labels: formatList(changes) })] : [];
   });
 
-  return result.dimensionsAdjusted
+  return result.dimensionsAdjusted && result.settings
     ? [
         ...sentences,
         t('widgets.generate.switchChanges.size', { height: result.settings.height, width: result.settings.width }),

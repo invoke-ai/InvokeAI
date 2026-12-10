@@ -201,6 +201,21 @@ export const getLoadedLoras = (graph: BackendGraphContract) => {
   return [...selectorLoras, ...wanLoaderLoras];
 };
 
+/** What `core_metadata` records of the settings; the rest of a run's identity comes from the graph. */
+export type MetadataSettings = Pick<
+  GenerateSettings,
+  | 'cfgRescaleMultiplier'
+  | 'cfgScale'
+  | 'clipSkip'
+  | 'height'
+  | 'scheduler'
+  | 'seamlessXAxis'
+  | 'seamlessYAxis'
+  | 'steps'
+  | 'vae'
+  | 'width'
+>;
+
 /**
  * The component-model fields of the loader nodes a graph can hold, and the metadata key recall reads each from. A
  * loader field missing here reaches inference unrecorded, so a builder that adds one extends this table.
@@ -311,7 +326,7 @@ export const getRecordedVaePrecision = (graph: BackendGraphContract): { vae_prec
 export const addMetadata = (
   graph: BackendGraphContract,
   outputNode: BackendInvocationContract,
-  settings: GenerateSettings,
+  settings: MetadataSettings,
   model: GenerateModelConfig,
   generationMode: string | null,
   projectSettings: GenerationProjectSettings & { randDevice?: string },

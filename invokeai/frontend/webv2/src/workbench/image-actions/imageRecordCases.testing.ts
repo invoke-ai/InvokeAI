@@ -4,7 +4,13 @@
  * the case rather than to its settings. Call them where the architecture table is seeded.
  */
 
-import type { ComponentModelConfig, GenerateModelConfig, GenerateSettings } from '@features/generation/contracts';
+import type {
+  ComponentModelConfig,
+  GenerateModelConfig,
+  GenerateSettings,
+  MainModelConfig,
+} from '@features/generation/contracts';
+import type { SupportedGenerateBase } from '@features/generation/core/baseGenerationPolicies';
 import type { CanvasCompileMode } from '@features/generation/core/canvas/types';
 
 import { canvasModesFor, compile as compileCanvas } from '@features/generation/core/canvas/compileCanvasGraph.testing';
@@ -15,10 +21,13 @@ import {
   fluxReduxRecallCase,
   generateGraphCases,
   krea2EditRecallCase,
+  type ModelShape,
   recallTunedSettingsFor,
   sdxlRefinerRecallCase,
 } from '@features/generation/core/graphCoverage.testing';
+import { compileEditGraph, type EditGraphInput } from '@features/generation/editGraph';
 import { compileGenerateGraph } from '@features/generation/graph';
+import { getEditValidationIssues, getInstructionEditSupport, isEditBase } from '@features/generation/settings';
 
 export const PROJECT_SETTINGS = { useCpuNoise: true, useNsfwChecker: false, useWatermark: false };
 
@@ -182,4 +191,75 @@ export const compileCanvasRecordCase = (
     bbox: { height, width, x: 0, y: 0 },
     settings,
   });
+};
+
+/**
+ * An Edit step of one family: the family's Generate shape tuned off its recall defaults, compiled with the source at
+ * the settings' size, one further reference, and a mask where `masked` (FLUX.3 also with a box).
+ */
+export interface EditRecordCase extends GenerateRecordCase {
+  /** The shape the case's model has, to build the same family with its required components only. */
+  base: SupportedGenerateBase;
+  masked: boolean;
+  shape: ModelShape;
+}
+
+/** Qwen-Image edits only as its `edit` variant, which no Generate shape is. */
+const QWEN_EDIT_SHAPE: ModelShape = {
+  label: 'diffusers-edit-variant',
+  overrides: { format: 'diffusers', variant: 'edit' },
+};
+
+/** Every Generate shape whose base edits, plus Qwen-Image's `edit` variant. */
+export const editRecordCases = (): EditRecordCase[] =>
+  [...generateGraphCases, { base: 'qwen-image' as const, shape: QWEN_EDIT_SHAPE }].flatMap(({ base, shape }) => {
+    const fixture = recallTunedSettingsFor(base, shape);
+
+    return isEditBase(base) && getInstructionEditSupport(fixture.model) !== null
+      ? [
+          {
+            ...fixture,
+            base,
+            label: `${fixture.label} / edit`,
+            // Not FLUX.2: a masked FLUX.2 step records the Euler it samples with, which would leave its scheduler
+            // recall untested.
+            masked: base !== 'flux2',
+            shape,
+          },
+        ]
+      : [];
+  });
+
+/** The compile input of an Edit case: the source at the settings' size, and one further reference of another size. */
+export const editInputsOf = (
+  { masked, model, settings }: EditRecordCase,
+  withSettings: GenerateSettings = settings
+): EditGraphInput => {
+  const size = { height: withSettings.height, width: withSettings.width };
+
+  return {
+    // FLUX.3 alone reads boxes, so its record carries their table.
+    ...(model.base === 'flux3'
+      ? {
+          boxes: [{ action: 'change' as const, box: [100, 100, 500, 500] as const, description: 'a hat', id: 'box_1' }],
+        }
+      : {}),
+    mask: masked ? { ...size, image_name: 'edit-mask.png' } : null,
+    model: model as MainModelConfig,
+    projectSettings: PROJECT_SETTINGS,
+    referenceImages: [{ height: 256, image_name: 'edit-reference.png', width: 256 }],
+    settings: withSettings,
+    size,
+    source: { ...size, image_name: 'edit-source.png' },
+  };
+};
+
+export const compileEditRecordCase = (testCase: EditRecordCase, withSettings: GenerateSettings = testCase.settings) =>
+  compileEditGraph(editInputsOf(testCase, withSettings));
+
+/** What the Edit compile refuses the settings for; empty where it compiles. */
+export const editIssuesOf = (testCase: EditRecordCase, withSettings: GenerateSettings = testCase.settings) => {
+  const { boxes, mask, model, referenceImages, settings, size, source } = editInputsOf(testCase, withSettings);
+
+  return getEditValidationIssues({ boxes, images: [source, ...referenceImages], mask, model, settings, size });
 };

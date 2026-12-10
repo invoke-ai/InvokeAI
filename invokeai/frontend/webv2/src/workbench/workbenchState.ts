@@ -104,7 +104,9 @@ import { WIDGET_REGIONS } from '@workbench/layoutContracts';
 import { prependProjectEvent, PROJECT_EVENT_LIMIT } from '@workbench/projectEvents';
 import { createProjectId } from '@workbench/projects/ids';
 
+import type { EditRun, EditStepPlan } from './editSubmission';
 import type { InvocationRuntimeInputs } from './invocationContracts';
+import type { ProjectEditTree } from './projectEditTree';
 import type { WorkbenchQueueItem as QueueItem } from './queueHistoryContracts';
 
 import {
@@ -125,7 +127,24 @@ import {
   pickStagedSlotAutoSwitch,
   type CanvasProjectMutation,
 } from './canvasProjectMutations';
+import { withEditRun } from './editSubmission';
+import {
+  abandonEditStep,
+  recordEditVariantItems,
+  reopenEditItemNodes,
+  settleEditTreeFromQueue,
+  settleStaleEditNodes,
+} from './editTreeRouting';
 import { gateProjectCanvases } from './projectCanvasGate';
+import {
+  addEditStep,
+  createEditTree,
+  getEditableEditTree,
+  getEditNode,
+  markEditImageDeleted,
+  readStoredEditTree,
+  selectEditChild,
+} from './projectEditTree';
 import {
   addProjectWorkflow,
   applyProjectWorkflowAction,
@@ -170,7 +189,9 @@ import {
   sanitizeBatchCount,
   sanitizeSampleSeed,
   syncGenerateWidgetValuesWithModels,
+  parseEditBoxes,
 } from '@features/generation/settings';
+import { clearDeletedInstructReferences, createDefaultInstructValues } from '@features/instruct';
 import { getQueueSourceResultSelection, MAX_QUEUE_BATCH_ITEMS } from '@features/queue';
 import {
   getAutoSwitchFollowedLive,
@@ -446,7 +467,14 @@ type WorkbenchReducerAction =
       projectId: string;
       workflowId?: string;
       upscaleSourceMetadata?: UpscaleSourceMetadata;
+      /** The Edit step compiled for an `instruct` route. */
+      editStep?: EditStepPlan;
     } & Partial<ExpandedPositivePrompts>)
+  | { type: 'startEditTree'; projectId: string; source: { imageName: string; width: number; height: number } }
+  | { type: 'selectEditChild'; projectId: string; branchId: string; childId: string }
+  | { type: 'resetEdit'; projectId: string }
+  | { type: 'settleStaleEditNodes'; projectId: string; origin: string }
+  | { type: 'abandonEditStep'; projectId: string; stepId: string }
   | {
       type: 'submitModelOnlyUpscale';
       runtime: Pick<InvocationRuntimeInputs, 'boardDestinationIds'>;
@@ -508,6 +536,7 @@ type WorkbenchReducerAction =
   | { type: 'restoreQueueItemsFromJournal'; projectId: string; items: unknown[] }
   | {
       type: 'reopenQueueItemForRetry';
+      origin?: string;
       projectId: string;
       queueItemId: string;
       retriedItems: { itemId: number; sourceItemId: number }[];
@@ -568,6 +597,12 @@ type WorkbenchReducerAction =
       itemKeys: GalleryItemKey[];
       /** The caller selects a next image in `projectId` right after, so that project's comparison stays open. */
       keepComparisonForSuccessor?: boolean;
+      /**
+       * The removal precedes the server's answer and may be rolled back. The Edit history's placeholders and the
+       * composer's references live in shared project content that rollback does not restore, so they wait for the
+       * confirmed removal.
+       */
+      optimistic?: boolean;
       projectId?: string;
     }
   | {
@@ -1915,6 +1950,8 @@ const defaultWidgetInstanceTypes: Record<WidgetInstanceId, WidgetTypeId> = {
   'gallery:center': 'gallery',
   generate: 'generate',
   'image-map': 'image-map',
+  instruct: 'instruct',
+  'instruct:center': 'instruct',
   upscale: 'upscale',
   video: 'video',
   layers: 'layers',
@@ -2112,6 +2149,10 @@ const getCenterWidgetIdFromViewId = (centerViewId: CenterViewId): WidgetInstance
     return 'workflow:center';
   }
 
+  if (centerViewId === 'instruct') {
+    return 'instruct:center';
+  }
+
   return centerViewId;
 };
 
@@ -2192,6 +2233,7 @@ const assembleWorkbenchProject = (
 ): Project => {
   const { isArriving = true } = options;
   const {
+    editTree: storedEditTree,
     graphHistory: _graphHistory,
     projectGraph: legacyProjectGraph,
     recoveredAt: _recoveredAt,
@@ -2317,9 +2359,13 @@ const assembleWorkbenchProject = (
     (instanceId) => Object.hasOwn(widgetInstances, instanceId)
   );
 
+  // A tree this build cannot read stays as stored, so the next save writes it back instead of erasing it.
+  const editTree = readStoredEditTree(storedEditTree);
+
   return {
     ...persistentProject,
     canvas,
+    ...(editTree === undefined ? {} : { editTree }),
     events: isArriving ? [] : project.events.slice(0, PROJECT_EVENT_LIMIT),
     floatingWidgets: placement.floatingWidgets,
     lastFloatingGeometry: normalizeLastFloatingGeometry(
@@ -2627,7 +2673,7 @@ const cloneLayoutPresetSnapshot = (snapshot: LayoutPresetSnapshot): LayoutPreset
   });
 };
 
-const centerViewIds = new Set<CenterViewId>(['canvas', 'gallery', 'preview', 'workflow']);
+const centerViewIds = new Set<CenterViewId>(['canvas', 'gallery', 'instruct', 'preview', 'workflow']);
 
 const isLayoutPresetWidgetInstance = (instanceId: string, value: unknown): boolean => {
   if (!value || typeof value !== 'object') {
@@ -3474,10 +3520,24 @@ const getLocallyKnownGalleryItemsOnBoard = (
   return items;
 };
 
+/** The "Image N" number of the first removed composer reference that later ones follow; null when none renumbers. */
+const getFirstRenumberedInstructReference = (references: unknown, removed: ReadonlySet<string>): number | null => {
+  if (!Array.isArray(references)) {
+    return null;
+  }
+
+  const names = references.map((entry) => (entry as { image_name?: unknown } | null)?.image_name);
+  const first = names.findIndex((name) => typeof name === 'string' && removed.has(name));
+  const hasLaterKept = names.some((name, index) => index > first && !(typeof name === 'string' && removed.has(name)));
+
+  return first >= 0 && hasLaterKept ? first + 2 : null;
+};
+
 const removeGalleryItemsFromAllProjects = (
   state: WorkbenchState,
   removedItemKeys: ReadonlySet<GalleryItemKey>,
-  successorProjectId: string | null = null
+  successorProjectId: string | null = null,
+  { edit = true }: { edit?: boolean } = {}
 ): WorkbenchState => {
   if (removedItemKeys.size === 0) {
     return state;
@@ -3498,6 +3558,7 @@ const removeGalleryItemsFromAllProjects = (
     })
   );
   let didChange = false;
+  const renumberedReferences: { number: number; projectId: string }[] = [];
   const projects = state.projects.map((project) => {
     const keepComparisonForSuccessor = project.id === successorProjectId;
     const withoutGalleryItems = updateProjectWidgetValues(project, 'gallery', (values) => {
@@ -3557,11 +3618,55 @@ const removeGalleryItemsFromAllProjects = (
       clearDeletedVideoMedia(rawValues, removedImageNames, removedVideoNames)
     );
 
-    didChange ||= withoutVideoMedia !== project;
-    return withoutVideoMedia;
+    // A node whose image is gone stays as a placeholder, with its instruction, settings and children; a reference
+    // image of a step keeps its name (shown as missing), but the composer's extra references drop it.
+    const withoutEditReferences = edit
+      ? updateProjectWidgetValues(withoutVideoMedia, 'instruct', (rawValues) =>
+          clearDeletedInstructReferences(rawValues, removedImageNames)
+        )
+      : withoutVideoMedia;
+    const renumberedFrom = edit
+      ? getFirstRenumberedInstructReference(
+          getProjectWidgetValues(withoutVideoMedia, 'instruct').references,
+          removedImageNames
+        )
+      : null;
+
+    if (renumberedFrom !== null) {
+      renumberedReferences.push({ number: renumberedFrom, projectId: project.id });
+    }
+    const editTree = edit ? getEditableEditTree(withoutEditReferences.editTree) : null;
+    const markedTree = editTree
+      ? [...removedImageNames].reduce((tree, name) => markEditImageDeleted(tree, name), editTree)
+      : editTree;
+    const withEditPlaceholders =
+      markedTree && markedTree !== editTree
+        ? { ...withoutEditReferences, editTree: markedTree }
+        : withoutEditReferences;
+
+    didChange ||= withEditPlaceholders !== project;
+    return withEditPlaceholders;
   });
 
-  return didChange ? { ...state, projects } : state;
+  const next = didChange ? { ...state, projects } : state;
+
+  // Deleting a reference renumbers those after it ("Image 3" becomes "Image 2"), which an instruction may name.
+  return renumberedReferences.reduce(
+    (current, { number, projectId }) =>
+      addNotification(
+        current,
+        createNotification({
+          kind: 'info',
+          message: `Image ${number} was removed from the references; check your instruction.`,
+          messageKey: 'widgets.instruct.referenceRemoved',
+          messageValues: { number },
+          projectId,
+          title: 'Edit references changed',
+          titleKey: 'widgets.instruct.referencesChanged',
+        })
+      ),
+    next
+  );
 };
 
 /** Its own inbox is left out: it exists only with the project and goes with it. */
@@ -3987,6 +4092,8 @@ const enqueueCompiledSnapshot = (
     workflow?: Omit<WorkflowSubmissionPlan, 'graph'>;
     /** The project workflow the graph was compiled from; results and seed advances return to it. */
     projectWorkflowId?: string;
+    /** An Edit step; its nodes are already in the tree. */
+    editStep?: EditStepPlan;
   },
   backendSupportsCancellation: boolean,
   canvasSnapshot?: CanvasStateContractV3,
@@ -4030,7 +4137,8 @@ const enqueueCompiledSnapshot = (
   const libraryWorkflowSource = compiled.projectWorkflowId
     ? project.workflows.entries.find((entry) => entry.document.id === compiled.projectWorkflowId)?.source
     : undefined;
-  const backendSubmission: QueueCompiledSubmission = !backendGraph
+  const { editStep } = compiled;
+  const composedSubmission: QueueCompiledSubmission = !backendGraph
     ? { error: `${route.sourceId} queue item is missing a compiled backend graph.`, kind: 'invalid' }
     : route.sourceId === 'workflow'
       ? !compiled.workflow
@@ -4062,6 +4170,27 @@ const enqueueCompiledSnapshot = (
             seedNodeId: generate?.seedNodeId ?? 'seed',
           }
         : { error: `${route.sourceId} queue item is missing source submission metadata.`, kind: 'invalid' };
+  const backendSubmission: QueueCompiledSubmission =
+    editStep && backendGraph
+      ? {
+          batchCount: editStep.step.variants.length,
+          edit: {
+            nodeIds: editStep.step.variants.map((variant) => variant.id),
+            projectId: project.id,
+            rootNodeId: editStep.rootNodeId,
+            stepId: editStep.step.stepId,
+          },
+          graph: backendGraph,
+          kind: 'generate',
+          negativePrompt: editStep.compiled.negativePrompt ?? '',
+          negativePromptNodeId: editStep.compiled.negativePromptNodeId,
+          positivePrompt: editStep.prompt,
+          positivePromptNodeId: editStep.compiled.positivePromptNodeId,
+          seed: editStep.seed,
+          seedNodeId: editStep.compiled.seedNodeId,
+          seedStep: editStep.seedStep,
+        }
+      : composedSubmission;
   // A workflow compiles every node's board in (Auto included), so its board-less results stay Uncategorized.
   const galleryBoardId =
     route.sourceId === 'workflow'
@@ -4073,8 +4202,9 @@ const enqueueCompiledSnapshot = (
   const generatePresentationSettings = normalizeGenerateSettings(widgetStates.generate?.values);
   const videoPresentationDimensions =
     route.sourceId === 'video' && videoSettings?.model ? getVideoDimensions(videoSettings.model, videoSettings) : null;
-  const presentationDimensions =
-    route.sourceId === 'upscale' && upscaleSettings?.inputImage
+  const presentationDimensions = editStep
+    ? { height: editStep.step.height, width: editStep.step.width }
+    : route.sourceId === 'upscale' && upscaleSettings?.inputImage
       ? getUpscaleOutputDimensions(upscaleSettings.inputImage, upscaleSettings)
       : videoPresentationDimensions
         ? videoPresentationDimensions
@@ -4136,7 +4266,9 @@ const enqueueCompiledSnapshot = (
                   (compiled.workflow?.batchSize ?? 1)
               ),
         height: presentationDimensions.height,
-        ...(effectivePrompts?.positivePrompt ? { positivePrompt: effectivePrompts.positivePrompt } : {}),
+        ...(effectivePrompts?.positivePrompt || editStep
+          ? { positivePrompt: effectivePrompts?.positivePrompt ?? editStep!.instruction }
+          : {}),
         width: presentationDimensions.width,
       },
       sourceId: route.sourceId,
@@ -4266,6 +4398,90 @@ const submitModelOnlyUpscale = (
     false,
     true
   );
+};
+
+/** Adds the step's nodes to the tree and queues its run; the tree is unchanged where either refuses. */
+const submitEditStep = (
+  project: Project,
+  defaults: ScopedDefaults,
+  backendSupportsCancellation: boolean,
+  runtime: InvocationRuntimeInputs,
+  route: ResolvedInvocationRoute,
+  plan: EditStepPlan | undefined,
+  prepend: boolean
+): { failure?: string; project: Project } => {
+  const tree = getEditableEditTree(project.editTree);
+
+  if (!isInvocationRouteValid(route) || !plan) {
+    return { project };
+  }
+
+  if (!tree || tree.rootNodeId !== plan.rootNodeId || getEditNode(tree, plan.parentId)?.status !== 'completed') {
+    return { failure: 'The edit history changed while the step was being prepared, so nothing was queued.', project };
+  }
+
+  let editTree: ProjectEditTree;
+
+  try {
+    editTree = addEditStep(tree, plan.parentId, plan.step);
+  } catch (error) {
+    return { failure: error instanceof Error ? error.message : String(error), project };
+  }
+
+  const widgetStates = getWidgetStatesSnapshot(project.widgetInstances);
+
+  widgetStates.instruct = { ...getWidgetState(project, 'instruct'), graphId: plan.compiled.graph.id };
+
+  const enqueued = enqueueCompiledSnapshot(
+    { ...project, editTree },
+    defaults,
+    route,
+    runtime,
+    { editStep: plan, graph: plan.compiled.graph, widgetStates },
+    backendSupportsCancellation,
+    undefined,
+    prepend,
+    // The shown route is Edit's already; submitting must not move it.
+    true
+  );
+
+  // The instruction goes with the step and the next one continues from the end of the shown branch, unless the user
+  // changed either, or the seed, while the step was being prepared.
+  return {
+    project: updateProjectWidgetValues(enqueued, 'instruct', (values) => ({
+      ...values,
+      ...(!plan.isRun && values.continueFromNodeId === plan.parentId ? { continueFromNodeId: null } : {}),
+      ...(!plan.isRun && typeof values.instruction === 'string' && values.instruction.trim() === plan.instruction
+        ? { instruction: '' }
+        : {}),
+      // The painted area goes with the step too; one painted again meanwhile stays for the next step.
+      ...(!plan.isRun &&
+      plan.step.mask &&
+      typeof values.mask === 'object' &&
+      values.mask !== null &&
+      (values.mask as { image_name?: unknown }).image_name === plan.step.mask.imageName
+        ? { mask: null }
+        : {}),
+      // So do its boxes, unless they were drawn again meanwhile.
+      ...(!plan.isRun &&
+      plan.step.boxes &&
+      JSON.stringify(parseEditBoxes((values.boxes as { boxes?: unknown } | null | undefined)?.boxes)) ===
+        JSON.stringify(plan.step.boxes)
+        ? { boxes: null }
+        : {}),
+      ...(plan.nextSeed !== null && values.seed === plan.seed ? { seed: plan.nextSeed } : {}),
+    })),
+  };
+};
+
+/** A step's boxes as the draft they were drawn in: over the image of the step's parent. */
+const getEditStepBoxesDraft = (project: Project, plan: EditStepPlan): EditRun['boxes'] => {
+  const tree = getEditableEditTree(project.editTree);
+  const parentImageName = tree ? (getEditNode(tree, plan.parentId)?.imageName ?? null) : null;
+
+  return plan.step.boxes?.length && parentImageName
+    ? { boxes: plan.step.boxes, sourceImageName: parentImageName }
+    : null;
 };
 
 const submitInvocationSnapshot = (
@@ -4414,12 +4630,74 @@ const isSamePlacement = (left: Project, right: Project): boolean =>
     ]
   );
 
+const addEditFailureNotification = (
+  state: WorkbenchState,
+  projectId: string,
+  message: string,
+  messageKey?: string
+): WorkbenchState =>
+  addNotification(
+    state,
+    createNotification({
+      category: 'enqueue',
+      kind: 'error',
+      message,
+      ...(messageKey ? { messageKey } : {}),
+      projectId,
+      title: 'The edit history was not updated',
+      titleKey: 'widgets.instruct.historyNotUpdated',
+    })
+  );
+
+const applyEditSettle = (
+  state: WorkbenchState,
+  projectId: string,
+  settle: (project: Project) => { failure?: string; project: Project }
+): WorkbenchState => {
+  let failure: string | undefined;
+  const next = updateProjectById(state, projectId, (project) => {
+    const result = settle(project);
+
+    failure = result.failure;
+
+    return result.project;
+  });
+
+  return failure ? addEditFailureNotification(next, projectId, failure) : next;
+};
+
+/** Actions after which a queue item may have ended; the Edit tree settles its pending nodes from the new state. */
+const EDIT_SETTLING_ACTIONS: ReadonlySet<WorkbenchReducerAction['type']> = new Set([
+  'cancelQueueItem',
+  'cancelUnsubmittedQueueItems',
+  'markQueueItemBackendCancelled',
+  'reopenQueueItemForRetry',
+  'routeQueueItemResults',
+  'setQueueItemStatus',
+]);
+
+const settleEditTrees = (previous: WorkbenchState, next: WorkbenchState): WorkbenchState => {
+  const previousById = new Map(previous.projects.map((project) => [project.id, project]));
+
+  return next.projects.reduce(
+    (state, project) =>
+      previousById.get(project.id)?.queue === project.queue
+        ? state
+        : applyEditSettle(state, project.id, settleEditTreeFromQueue),
+    next
+  );
+};
+
 export const __workbenchReducerInternal = (
   state: WorkbenchState,
   action: WorkbenchReducerAction,
   context: WorkbenchReducerContext
 ): WorkbenchState => {
-  const next = reconcileCanvasStagingFollow(state, reduceWorkbenchAction(state, action, context));
+  const reduced = reduceWorkbenchAction(state, action, context);
+  const next = reconcileCanvasStagingFollow(
+    state,
+    EDIT_SETTLING_ACTIONS.has(action.type) ? settleEditTrees(state, reduced) : reduced
+  );
   const describeStep = RECORDED_LAYOUT_ACTIONS[action.type];
 
   if (!describeStep || next === state || next.projects === state.projects) {
@@ -5448,6 +5726,47 @@ const reduceWorkbenchAction = (
     }
     case 'submitResolvedInvocationSnapshot': {
       const target = state.projects.find((project) => project.id === action.projectId);
+
+      if (target && action.route.sourceId === 'instruct') {
+        let failure: string | undefined;
+        const next = withEnqueueNotification(
+          state,
+          updateProjectById(state, action.projectId, (project) => {
+            const result = submitEditStep(
+              project,
+              state.scopedDefaults,
+              action.backendSupportsCancellation,
+              action.runtime,
+              resolveInvocationRoute(
+                // The step validates against what it was built from, which is not always what the composer holds.
+                action.editStep
+                  ? withEditRun(project, {
+                      instruction: action.editStep.instruction,
+                      mask: null,
+                      // The instruction cites the step's boxes, so they go with it.
+                      boxes: getEditStepBoxesDraft(project, action.editStep),
+                      parentId: action.editStep.parentId,
+                      references: [],
+                    })
+                  : project,
+                'global',
+                action.route,
+                action.models
+              ),
+              action.editStep,
+              action.prepend === true
+            );
+
+            failure = result.failure;
+
+            return result.project;
+          }),
+          action.projectId
+        );
+
+        return failure ? addEditFailureNotification(next, action.projectId, failure) : next;
+      }
+
       const workflow =
         target && action.route.sourceId === 'workflow'
           ? action.workflowId
@@ -5534,6 +5853,72 @@ const reduceWorkbenchAction = (
         action.projectId
       );
     }
+    case 'startEditTree': {
+      let failure: string | undefined;
+      let failureKey: string | undefined;
+      const next = updateProjectById(state, action.projectId, (project) => {
+        // A history this build cannot read is a newer build's data (projects/README.md): never replaced, from any entry.
+        if (project.editTree && !getEditableEditTree(project.editTree)) {
+          failure = 'This project has an edit history this version cannot read, so it was not replaced.';
+          failureKey = 'widgets.instruct.historyUnreadableNotReplaced';
+
+          return project;
+        }
+
+        try {
+          return updateProjectWidgetValues(
+            { ...project, editTree: createEditTree(action.source, now()) },
+            'instruct',
+            (values) => ({ ...values, continueFromNodeId: null, references: [], sizeMode: 'auto' })
+          );
+        } catch (error) {
+          failure = error instanceof Error ? error.message : String(error);
+
+          return project;
+        }
+      });
+
+      return failure ? addEditFailureNotification(next, action.projectId, failure, failureKey) : next;
+    }
+    case 'resetEdit': {
+      let unreadable = false;
+      const next = updateProjectById(state, action.projectId, (project) => {
+        // A history this build cannot read is a newer build's data (projects/README.md): reset never drops it.
+        if (project.editTree && !getEditableEditTree(project.editTree)) {
+          unreadable = true;
+
+          return project;
+        }
+
+        const { editTree: _history, ...rest } = project;
+
+        // Stored without a model, as a fresh project's values are; the catalog sync shows the default edit model.
+        return updateProjectWidgetValues(rest, 'instruct', () => ({ ...createDefaultInstructValues() }));
+      });
+
+      return unreadable
+        ? addEditFailureNotification(
+            next,
+            action.projectId,
+            'This project has an edit history this version cannot read, so it was not reset.',
+            'widgets.instruct.historyUnreadableNotReset'
+          )
+        : next;
+    }
+    case 'selectEditChild': {
+      return updateProjectById(state, action.projectId, (project) => {
+        const tree = getEditableEditTree(project.editTree);
+        const next = tree ? selectEditChild(tree, action.branchId, action.childId) : null;
+
+        return tree && next && next !== tree ? { ...project, editTree: next } : project;
+      });
+    }
+    case 'abandonEditStep': {
+      return applyEditSettle(state, action.projectId, (project) => abandonEditStep(project, action.stepId));
+    }
+    case 'settleStaleEditNodes': {
+      return applyEditSettle(state, action.projectId, (project) => settleStaleEditNodes(project, action.origin));
+    }
     case 'submitModelOnlyUpscale': {
       return withEnqueueNotification(
         state,
@@ -5565,7 +5950,10 @@ const reduceWorkbenchAction = (
               };
         });
 
-        return clampCanvasStagingSelection(nextProject, previousSelectedSlot);
+        return recordEditVariantItems(
+          clampCanvasStagingSelection(nextProject, previousSelectedSlot),
+          action.queueItemId
+        );
       });
     }
     case 'recordQueueItemSubmissionRetry': {
@@ -5750,13 +6138,16 @@ const reduceWorkbenchAction = (
       });
     }
     case 'reopenQueueItemForRetry': {
-      return updateProjectById(state, action.projectId, (project) => {
+      const reopenedState = updateProjectById(state, action.projectId, (project) => {
         const reopened = reopenQueueItemForRetry(project, action.queueItemId, action.retriedItems);
 
         return reopened === project
           ? project
           : clampCanvasStagingSelection(reopened, getSelectedCanvasStagingSlot(project));
       });
+      return applyEditSettle(reopenedState, action.projectId, (project) =>
+        reopenEditItemNodes(project, action.queueItemId, action.retriedItems, action.origin)
+      );
     }
     case 'stageRetriedCanvasResults': {
       return updateProjectById(state, action.projectId, (project) =>
@@ -6119,7 +6510,8 @@ const reduceWorkbenchAction = (
       return removeGalleryItemsFromAllProjects(
         state,
         new Set(action.itemKeys),
-        action.keepComparisonForSuccessor ? (action.projectId ?? state.activeProjectId) : null
+        action.keepComparisonForSuccessor ? (action.projectId ?? state.activeProjectId) : null,
+        { edit: action.optimistic !== true }
       );
     }
     case 'reconcileDeletedGalleryBoard': {
@@ -6340,12 +6732,16 @@ const reduceWorkbenchAction = (
             queue: localProject.queue,
           }
         : normalizedServerProject;
-      return {
-        ...state,
-        projects: localProject
-          ? state.projects.map((project) => (project.id === action.projectId ? serverProject : project))
-          : [...state.projects, serverProject],
-      };
+      return applyEditSettle(
+        {
+          ...state,
+          projects: localProject
+            ? state.projects.map((project) => (project.id === action.projectId ? serverProject : project))
+            : [...state.projects, serverProject],
+        },
+        action.projectId,
+        settleEditTreeFromQueue
+      );
     }
     case 'retargetProject': {
       const liveProject = state.projects.find((candidate) => candidate.id === action.projectId);
