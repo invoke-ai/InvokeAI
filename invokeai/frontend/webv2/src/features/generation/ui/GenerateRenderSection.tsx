@@ -16,6 +16,7 @@ import {
   getGuidanceSliderMax,
   getSchedulerOptions,
 } from '@features/generation/core/baseGenerationPolicies';
+import { getExternalSamplingControl, getExternalSamplingReason } from '@features/generation/core/externalProvider';
 import { getEffectivePrompts } from '@features/generation/core/promptTemplates';
 import {
   DEFAULT_FLUX_DYPE_EXPONENT,
@@ -635,6 +636,13 @@ export const GenerateRenderSection = ({
   const modelDefaults = selectedModel ? getDefaultGenerateSettings(selectedModel) : null;
   const uiPolicy = getGenerationUiPolicy(selectedModel);
   const familyBase = selectedModel && selectedModel.type !== 'external_image_generator' ? selectedModel.base : null;
+  // A hosted model shows only the controls it supports, within the ranges its panel schema gives.
+  const isExternal = selectedModel?.type === 'external_image_generator';
+  const externalSteps = getExternalSamplingControl(selectedModel, 'steps');
+  const externalGuidance = getExternalSamplingControl(selectedModel, 'guidance');
+  const hasStrength = !isExternal || getExternalSamplingControl(selectedModel, 'strength') !== null;
+  const stepsVisible = !isExternal || externalSteps !== null;
+  const guidanceVisible = !isExternal || externalGuidance !== null;
   const isIdeogram4 = familyBase === 'ideogram-4';
   const sampling = isIdeogram4
     ? getEffectiveIdeogram4Sampling(settings)
@@ -642,10 +650,23 @@ export const GenerateRenderSection = ({
   const guidanceLabel = isIdeogram4 ? t('widgets.generate.ideogram4GuidanceScale') : uiPolicy.guidanceLabel;
 
   // Cap both input and track at the architecture ceiling without crossing the floor.
-  const guidanceInputMax = getGuidanceInputMax(uiPolicy.guidanceMax);
-  const guidanceSliderMax = getGuidanceSliderMax(uiPolicy.guidanceMin, uiPolicy.guidanceMax);
+  const guidanceMin = externalGuidance?.min ?? uiPolicy.guidanceMin;
+  const guidanceMax = externalGuidance ? externalGuidance.max : uiPolicy.guidanceMax;
+  const guidanceInputMax = getGuidanceInputMax(guidanceMax);
+  const guidanceSliderMax = Math.min(
+    guidanceInputMax,
+    externalGuidance?.sliderMax ?? getGuidanceSliderMax(guidanceMin, guidanceMax)
+  );
+  const stepsMin = externalSteps?.min ?? 1;
+  const stepsInputMax = externalSteps?.max ?? Number.MAX_SAFE_INTEGER;
+  const stepsSliderMax = Math.max(stepsMin, Math.min(stepsInputMax, externalSteps?.sliderMax ?? STEPS_SLIDER_MAX));
   // Validate recalled/persisted values inline because they bypass model-selection clamps.
-  const guidanceError = selectedModel ? getGuidanceBoundReason(selectedModel, settings.cfgScale) : null;
+  const guidanceError = !selectedModel
+    ? null
+    : isExternal
+      ? getExternalSamplingReason(selectedModel, 'guidance', settings.cfgScale)
+      : getGuidanceBoundReason(selectedModel, settings.cfgScale);
+  const stepsError = isExternal ? getExternalSamplingReason(selectedModel, 'steps', settings.steps) : null;
 
   const commitNumber = (key: 'cfgScale' | 'steps', value: number) => {
     if (!Number.isFinite(value)) {
@@ -669,8 +690,8 @@ export const GenerateRenderSection = ({
   // The model-governed values this section shows, as the header's reset-all restores them.
   const modelDefaultsPatch: Partial<GenerateSettings> | null = modelDefaults
     ? {
-        cfgScale: modelDefaults.cfgScale,
-        steps: modelDefaults.steps,
+        ...(guidanceVisible ? { cfgScale: modelDefaults.cfgScale } : {}),
+        ...(stepsVisible ? { steps: modelDefaults.steps } : {}),
         ...(uiPolicy.schedulerVisible ? { scheduler: modelDefaults.scheduler } : {}),
       }
     : null;
@@ -679,9 +700,11 @@ export const GenerateRenderSection = ({
     Object.entries(modelDefaultsPatch).every(([key, value]) => settings[key as keyof typeof settings] === value);
   const resetLabel = (setting: 'scheduler' | 'steps' | 'cfgScale') =>
     getFieldResetLabel(setting, selectedModel, models.getBaseLabel, t);
-  const sectionSettings: ('scheduler' | 'steps' | 'cfgScale')[] = uiPolicy.schedulerVisible
-    ? ['steps', 'cfgScale', 'scheduler']
-    : ['steps', 'cfgScale'];
+  const sectionSettings: ('scheduler' | 'steps' | 'cfgScale')[] = [
+    ...(stepsVisible ? (['steps'] as const) : []),
+    ...(guidanceVisible ? (['cfgScale'] as const) : []),
+    ...(uiPolicy.schedulerVisible ? (['scheduler'] as const) : []),
+  ];
   const sectionSource = selectedModel ? getDefaultSource(selectedModel, sectionSettings) : 'base';
   const baseLabel = selectedModel?.type === 'main' ? models.getBaseLabel(selectedModel.base) : null;
   // An external model's fallbacks belong to no base, so they are plain defaults.
@@ -696,28 +719,31 @@ export const GenerateRenderSection = ({
 
   const renderFields = (strengthField: ReactNode) => (
     <>
-      {!isIdeogram4 ? (
+      {!isIdeogram4 && stepsVisible ? (
+        <GenerateFieldContextMenu
+          fieldLabel={t('widgets.generate.steps')}
+          copyValue={() => String(settings.steps)}
+          isAtDefault={modelDefaults !== null && settings.steps === modelDefaults.steps}
+          resetLabel={resetLabel('steps')}
+          onReset={modelDefaults ? () => onCommit({ steps: modelDefaults.steps }) : undefined}
+        >
+          <ScrubberField
+            defaultValue={modelDefaults?.steps}
+            error={stepsError}
+            hint="steps"
+            inputMax={stepsInputMax}
+            label={t('widgets.generate.steps')}
+            marks={modelDefaults ? [modelDefaults.steps] : undefined}
+            max={stepsSliderMax}
+            min={stepsMin}
+            step={1}
+            value={settings.steps}
+            onChange={(steps) => commitNumber('steps', steps)}
+          />
+        </GenerateFieldContextMenu>
+      ) : null}
+      {!isIdeogram4 && guidanceVisible ? (
         <>
-          <GenerateFieldContextMenu
-            fieldLabel={t('widgets.generate.steps')}
-            copyValue={() => String(settings.steps)}
-            isAtDefault={modelDefaults !== null && settings.steps === modelDefaults.steps}
-            resetLabel={resetLabel('steps')}
-            onReset={modelDefaults ? () => onCommit({ steps: modelDefaults.steps }) : undefined}
-          >
-            <ScrubberField
-              defaultValue={modelDefaults?.steps}
-              hint="steps"
-              inputMax={Number.MAX_SAFE_INTEGER}
-              label={t('widgets.generate.steps')}
-              marks={modelDefaults ? [modelDefaults.steps] : undefined}
-              max={STEPS_SLIDER_MAX}
-              min={1}
-              step={1}
-              value={settings.steps}
-              onChange={(steps) => commitNumber('steps', steps)}
-            />
-          </GenerateFieldContextMenu>
           <GenerateFieldContextMenu
             fieldLabel={uiPolicy.guidanceLabel}
             copyValue={() => String(settings.cfgScale)}
@@ -733,8 +759,8 @@ export const GenerateRenderSection = ({
               label={uiPolicy.guidanceLabel}
               marks={modelDefaults ? [modelDefaults.cfgScale] : undefined}
               max={guidanceSliderMax}
-              min={uiPolicy.guidanceMin}
-              step={0.5}
+              min={guidanceMin}
+              step={externalGuidance?.step ?? 0.5}
               value={settings.cfgScale}
               onChange={(cfgScale) => commitNumber('cfgScale', cfgScale)}
             />
@@ -802,7 +828,12 @@ export const GenerateRenderSection = ({
       defaultOpen={false}
       isChanged={modelDefaultsPatch !== null && !isAtModelDefaults}
       sectionId="render"
-      summary={[sampling.steps, `${guidanceLabel} ${sampling.guidanceScale}`, canvas?.summary, seedSummary]}
+      summary={[
+        stepsVisible ? sampling.steps : null,
+        guidanceVisible ? `${guidanceLabel} ${sampling.guidanceScale}` : null,
+        canvas?.summary,
+        seedSummary,
+      ]}
       onReset={modelDefaultsPatch ? () => onCommit(modelDefaultsPatch) : undefined}
       // The seed, strength and family fields keep their values: only these have model defaults to return to.
       resetLabel={sectionResetLabel}
@@ -814,9 +845,16 @@ export const GenerateRenderSection = ({
     </GenerateCollapsibleSection>
   );
 
+  const isCanvas = project.invocationSourceId === 'canvas';
+
+  // A hosted model without sampling controls, seed or canvas strength has nothing to show here.
+  if (!stepsVisible && !guidanceVisible && !uiPolicy.seedVisible && !(isCanvas && hasStrength)) {
+    return null;
+  }
+
   // Switching source remounts the section's subtree, as the Size section does. A hosted provider edits the canvas
-  // composite at its own strength, so the canvas adds none for it.
-  return project.invocationSourceId === 'canvas' && selectedModel?.type !== 'external_image_generator' ? (
+  // composite at the strength only models that declare it take.
+  return isCanvas && hasStrength ? (
     <CanvasDenoisingStrengthSlot>{renderSection}</CanvasDenoisingStrengthSlot>
   ) : (
     renderSection(null)

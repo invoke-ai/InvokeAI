@@ -86,10 +86,13 @@ import { MAX_DIMENSION, MIN_DIMENSION } from './dimensionLimits';
 import { DEFAULT_DYNAMIC_PROMPTS_SETTINGS } from './dynamicPrompts';
 import { reconcileExternalOptions } from './externalOptions';
 import {
+  clampToExternalSamplingControl,
   getExternalAspectRatioSizes,
   getExternalReferenceImages,
   getExternalResolutionPresets,
   getExternalMaxTotalImages,
+  getExternalSamplingControl,
+  getExternalSamplingReason,
   resolveExternalCanvasRequestSize,
   resolveExternalImageSize,
 } from './externalProvider';
@@ -308,16 +311,20 @@ const getRecordGuidanceValue = (
 export const getGenerationDefaults = (model: GenerateModelConfig | undefined) => {
   const config = getBaseGenerationConfig(model);
   const defaults = model?.default_settings as GenerateDefaultSettings;
+  // A hosted model's panel ranges bound its defaults, and a control it lacks keeps the fallback it never sends.
+  const externalSteps = getExternalSamplingControl(model, 'steps');
+  const externalGuidance = getExternalSamplingControl(model, 'guidance');
+  const cfgScale = getNumber(getRecordGuidanceValue(defaults, config.guidanceLabel), config.defaults.cfgScale);
+  const steps = Math.max(1, Math.round(getNumber(defaults?.steps, config.defaults.steps)));
 
   return {
     cfgRescaleMultiplier: getNumber(defaults?.cfg_rescale_multiplier, 0),
     // Clamp editable model defaults so reset cannot restore blocked values.
-    cfgScale: clampGuidance(
-      getNumber(getRecordGuidanceValue(defaults, config.guidanceLabel), config.defaults.cfgScale),
-      config.guidance
-    ),
+    cfgScale: externalGuidance
+      ? clampToExternalSamplingControl(externalGuidance, cfgScale)
+      : clampGuidance(cfgScale, config.guidance),
     scheduler: defaults?.scheduler ?? config.defaults.scheduler,
-    steps: Math.max(1, Math.round(getNumber(defaults?.steps, config.defaults.steps))),
+    steps: externalSteps ? Math.round(clampToExternalSamplingControl(externalSteps, steps)) : steps,
     vaePrecision: defaults?.vae_precision === 'fp16' ? ('fp16' as const) : ('fp32' as const),
   };
 };
@@ -792,6 +799,7 @@ export type GenerateModelSwitchSubject =
   | 'colorCompensation'
   | 'concepts'
   | 'guidance'
+  | 'steps'
   | 'hiDiffusion'
   | 'referenceImages'
   | 'seamless'
@@ -2798,11 +2806,27 @@ const getSettingsWithCompatibleModelSelections = (
   }
 
   // Clamp and report during selection; validation remains the backstop for other write paths.
-  const clampedGuidance = clampGuidance(nextSettings.cfgScale, getBaseGenerationConfig(model).guidance);
+  const externalSteps = getExternalSamplingControl(model, 'steps');
+  const externalGuidance = getExternalSamplingControl(model, 'guidance');
+  const clampedGuidance =
+    model.type === 'external_image_generator'
+      ? externalGuidance
+        ? clampToExternalSamplingControl(externalGuidance, nextSettings.cfgScale)
+        : nextSettings.cfgScale
+      : clampGuidance(nextSettings.cfgScale, getBaseGenerationConfig(model).guidance);
 
   if (clampedGuidance !== nextSettings.cfgScale) {
     nextSettings.cfgScale = clampedGuidance;
     change('guidance', 'adjusted');
+  }
+
+  if (externalSteps) {
+    const clampedSteps = Math.round(clampToExternalSamplingControl(externalSteps, nextSettings.steps));
+
+    if (clampedSteps !== nextSettings.steps) {
+      nextSettings.steps = clampedSteps;
+      change('steps', 'adjusted');
+    }
   }
 
   if (!uiPolicy.clipSkipMax && nextSettings.clipSkip !== 0) {
@@ -3570,7 +3594,9 @@ const FLUX_FILL_MODE_REASON =
 export const getGenerationValidationIssues = (
   model: GenerateModelConfig,
   settings: GenerateSettings,
-  mode: GenerationValidationMode = 'txt2img'
+  mode: GenerationValidationMode = 'txt2img',
+  /** Canvas readiness cannot see the frame's content, which may be the init image a hosted edit model needs. */
+  { frameContentUnknown = false }: { frameContentUnknown?: boolean } = {}
 ): GenerationIssue[] => {
   if (!hasArchitectureCapabilities()) {
     // Keep core independent of the load-state store; failures direct callers to retry.
@@ -3624,18 +3650,71 @@ export const getGenerationValidationIssues = (
   }
 
   if (model.type === 'external_image_generator') {
-    // Canvas compiles reject outpainting themselves, and readiness asks providers by their own modes.
-    const providerMode: ExternalGenerationMode = mode === 'outpaint' || mode === 'canvasFrame' ? 'txt2img' : mode;
+    // Outpaint is a provider inpaint, whose mask the Canvas builds; readiness asks providers by their own modes.
+    const providerMode: ExternalGenerationMode =
+      mode === 'outpaint' ? 'inpaint' : mode === 'canvasFrame' ? 'txt2img' : mode;
     const modeReason = getExternalModeReason(model, providerMode);
 
     if (modeReason) {
       issues.push(createUntranslatedGenerationIssue(modeReason, MODEL_TARGET));
     }
 
+    for (const name of ['steps', 'guidance'] as const) {
+      const reason = getExternalSamplingReason(model, name, name === 'steps' ? settings.steps : settings.cfgScale);
+
+      if (reason) {
+        issues.push(
+          createUntranslatedGenerationIssue(reason, {
+            field: name === 'steps' ? 'steps' : 'cfgScale',
+            section: 'render',
+          })
+        );
+      }
+    }
+
+    const minInputImages = model.capabilities?.min_input_images ?? null;
+    const referenceCount = getExternalReferenceImages(settings, model).length;
+
+    if (
+      minInputImages !== null &&
+      !frameContentUnknown &&
+      referenceCount + (providerMode === 'txt2img' ? 0 : 1) < minInputImages
+    ) {
+      issues.push(
+        createUntranslatedGenerationIssue(
+          minInputImages === 1
+            ? `${model.name} needs at least one reference image.`
+            : `${model.name} needs at least ${minInputImages} reference images.`,
+          REFERENCE_IMAGES_TARGET
+        )
+      );
+    }
+
+    // The model's input limit counts the init image of an edit together with the reference images. More references
+    // than the limit are reported by the shared reference check.
+    const maxInputImages = model.capabilities?.max_reference_images ?? null;
+    const inputImages = referenceCount + (providerMode === 'txt2img' ? 0 : 1);
+
+    const exceedsInputLimit =
+      maxInputImages !== null &&
+      !frameContentUnknown &&
+      referenceCount <= maxInputImages &&
+      inputImages > maxInputImages;
+
+    if (exceedsInputLimit) {
+      issues.push(
+        createUntranslatedGenerationIssue(
+          `${model.name} takes at most ${maxInputImages} input images, the image being edited included: turn off a reference image.`,
+          REFERENCE_IMAGES_TARGET
+        )
+      );
+    }
+
     // Every request emits one output, and the Canvas edit modes add the composite as one init image.
     const maxTotalImages = getExternalMaxTotalImages(model);
 
-    if (maxTotalImages !== null) {
+    // The same overflow is named once, by the input limit.
+    if (maxTotalImages !== null && !exceedsInputLimit) {
       const totalImages = getExternalReferenceImages(settings, model).length + (providerMode === 'txt2img' ? 0 : 1) + 1;
 
       if (totalImages > maxTotalImages) {
@@ -3727,7 +3806,8 @@ export const getGenerateInvocationIssues = (
           : 'img2img'
         : canvasFrame
           ? 'canvasFrame'
-          : 'txt2img'
+          : 'txt2img',
+      { frameContentUnknown: providerModes !== null }
     ),
     ...(models ? getGenerationModelAvailabilityIssues(model, values, models) : []),
   ];

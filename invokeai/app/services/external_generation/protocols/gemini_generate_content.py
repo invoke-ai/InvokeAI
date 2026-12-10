@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from PIL.Image import Image as PILImageType
+
 from invokeai.app.services.external_generation.errors import (
     ExternalProviderRateLimitError,
     ExternalProviderRequestError,
@@ -12,6 +14,14 @@ from invokeai.app.services.external_generation.external_generation_common import
 from invokeai.app.services.external_generation.external_options import write_request_options
 from invokeai.app.services.external_generation.image_utils import decode_image_base64, encode_image_base64
 from invokeai.app.services.external_generation.protocols.base import ExternalProtocol
+
+
+def _image_part(image: PILImageType, reference_type: str | None = None) -> dict[str, object]:
+    """An inline PNG part; with `reference_type` (`BASE_IMAGE` or `MASK`) it is tagged for mask editing."""
+    part: dict[str, object] = {"inlineData": {"mimeType": "image/png", "data": encode_image_base64(image)}}
+    if reference_type is not None:
+        part["imageMetadata"] = {"referenceType": reference_type}
+    return part
 
 
 class GeminiGenerateContentProtocol(ExternalProtocol):
@@ -34,27 +44,18 @@ class GeminiGenerateContentProtocol(ExternalProtocol):
 
         request_parts: list[dict[str, object]] = []
 
+        # A model with a `binary` mask format edits under a mask: the base image and the mask are tagged, and the
+        # service has already converted the mask (white = regenerate).
+        masked = request.mask_image is not None and request.model.capabilities.mask_format == "binary"
         if request.init_image is not None:
-            request_parts.append(
-                {
-                    "inlineData": {
-                        "mimeType": "image/png",
-                        "data": encode_image_base64(request.init_image),
-                    }
-                }
-            )
+            request_parts.append(_image_part(request.init_image, "BASE_IMAGE" if masked else None))
+        if masked and request.mask_image is not None:
+            request_parts.append(_image_part(request.mask_image, "MASK"))
 
         request_parts.append({"text": request.prompt})
 
         for reference in request.reference_images:
-            request_parts.append(
-                {
-                    "inlineData": {
-                        "mimeType": "image/png",
-                        "data": encode_image_base64(reference.image),
-                    }
-                }
-            )
+            request_parts.append(_image_part(reference.image))
 
         generation_config: dict[str, object] = {
             "candidateCount": request.num_images,

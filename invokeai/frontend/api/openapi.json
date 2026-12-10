@@ -19988,7 +19988,7 @@
               }
             ],
             "default": null,
-            "description": "Mask image for inpaint",
+            "description": "Mask image for inpaint: black marks the area to regenerate, white the area to keep (the canvas mask convention).",
             "field_kind": "input",
             "input": "any",
             "orig_default": null,
@@ -38225,6 +38225,43 @@
               }
             ],
             "title": "Num Images"
+          },
+          "steps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Steps"
+          },
+          "guidance": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guidance"
+          },
+          "strength": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strength"
           }
         },
         "additionalProperties": false,
@@ -38743,7 +38780,7 @@
               }
             ],
             "default": null,
-            "description": "Mask image for inpaint",
+            "description": "Mask image for inpaint: black marks the area to regenerate, white the area to keep (the canvas mask convention).",
             "field_kind": "input",
             "input": "any",
             "orig_default": null,
@@ -38761,6 +38798,74 @@
             "orig_required": false,
             "title": "Reference Images",
             "type": "array"
+          },
+          "negative_prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What the image should not show. Dropped for a model that takes none.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Negative Prompt"
+          },
+          "steps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Number of denoising steps. Dropped for a model that takes none.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Steps"
+          },
+          "guidance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Guidance scale. Dropped for a model that takes none.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Guidance"
+          },
+          "strength": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Denoising strength of img2img and inpaint. Dropped for a model that takes none, and when there is no init image.",
+            "field_kind": "input",
+            "input": "any",
+            "orig_default": null,
+            "orig_required": false,
+            "title": "Strength"
           },
           "provider_options": {
             "additionalProperties": true,
@@ -38786,7 +38891,7 @@
         "tags": ["external", "generation"],
         "title": "External Image Generation",
         "type": "object",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "output": {
           "$ref": "#/components/schemas/ImageCollectionOutput"
         }
@@ -38827,7 +38932,7 @@
           "supports_negative_prompt": {
             "type": "boolean",
             "title": "Supports Negative Prompt",
-            "default": true
+            "default": false
           },
           "supports_seed": {
             "type": "boolean",
@@ -38842,6 +38947,12 @@
           "supports_steps": {
             "type": "boolean",
             "title": "Supports Steps",
+            "default": false
+          },
+          "supports_strength": {
+            "type": "boolean",
+            "title": "Supports Strength",
+            "description": "The model takes a denoising strength for img2img and inpaint",
             "default": false
           },
           "max_images_per_request": {
@@ -38918,7 +39029,21 @@
                 "type": "null"
               }
             ],
-            "title": "Max Reference Images"
+            "title": "Max Reference Images",
+            "description": "Most input images a request may carry: the init image and the reference images together"
+          },
+          "min_input_images": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Input Images",
+            "description": "Fewest input images (init image and reference images together) a request must carry in every mode; set on models that only edit"
           },
           "mask_format": {
             "type": "string",
@@ -39219,7 +39344,7 @@
         "properties": {
           "name": {
             "type": "string",
-            "enum": ["reference_images", "dimensions", "seed"],
+            "enum": ["reference_images", "dimensions", "seed", "steps", "guidance", "strength"],
             "title": "Name"
           },
           "slider_min": {

@@ -32,15 +32,17 @@ Reinicie Invoke después de editar el archivo a mano. [Usar modelos externos](/u
 
 | Modelo | Modos | Imágenes de referencia | Lote | Tamaño nativo |
 | --- | --- | --- | --- | --- |
+| **Seedream 5.5** | txt2img, img2img | hasta 10 | 1 | 2K |
+| **Seedream 5.0 Pro** | txt2img, img2img | hasta 10 | 1 | 2K |
+| **Seedream 5.0 Flash** | txt2img, img2img | hasta 10 | 1 | 2K |
 | **Seedream 5.0** | txt2img, img2img | hasta 14 | hasta 15 | 2K |
-| **Seedream 5.0 Lite** | txt2img, img2img | hasta 14 | hasta 15 | 2K |
 | **Seedream 4.5** | txt2img, img2img | hasta 14 | hasta 15 | 2K |
-| **Seedream 4.0** | txt2img, img2img | hasta 14 | hasta 15 | 2K |
+| **Seedream 4.0** (dos versiones con fecha) | txt2img, img2img | hasta 14 | hasta 15 | 2K |
 
-Los modelos 4.x / 5.x admiten lotes y aceptan hasta 14 imágenes de referencia por solicitud.
+Seedream 5.0, 4.5 y 4.0 admiten lotes y aceptan hasta 14 imágenes de referencia por solicitud. 5.5, 5.0 Pro y 5.0 Flash generan una imagen por solicitud (no admiten generación secuencial) y aceptan hasta 10 imágenes de referencia. Seedream 5.0 Lite ya no figura en la lista del proveedor ni en la de Invoke.
 
 :::note[ID de modelo]
-BytePlus usa ID de modelo con fecha (p. ej., `seedream-5-0-260128`). Cuando BytePlus publica una nueva revisión con fecha, hay que actualizar los ID de los modelos iniciales en Invoke. BytePlus dejó obsoleto Seedream 3.0 T2I (`seedream-3-0-t2i-250415`) y lo sustituyó por Seedream 4.0.
+BytePlus usa IDs de modelo con fecha (p. ej. `seedream-5-0-260128`). Cuando BytePlus publica una nueva revisión con fecha, el catálogo recibe una nueva entrada. Seedream 3.0 T2I (`seedream-3-0-t2i-250415`) fue declarado obsoleto por BytePlus y sustituido por Seedream 4.0.
 :::
 
 ### Relaciones de aspecto compatibles
@@ -64,12 +66,12 @@ La familia 4.x / 5.x no acepta **seed** ni **guidance scale**.
 
 ## Imágenes de referencia
 
-Los modelos Seedream 4.x y 5.x aceptan hasta 14 imágenes de referencia junto con el prompt. Se usa el panel estándar de imágenes de referencia de Invoke: arrastra las imágenes y se envían a la API como PNG en base64.
+Los modelos Seedream 4.x y 5.x aceptan imágenes de referencia junto con el prompt (hasta 14, o hasta 10 en 5.5, 5.0 Pro y 5.0 Flash). La imagen inicial cuenta como una. Se usa el panel estándar de imágenes de referencia de Invoke: arrastra las imágenes y se envían a la API como PNG en base64.
 
 ## Consejos
 
 <Steps>
 1. Para la composición con varias imágenes (p. ej., personaje + producto), Seedream 4.5 es una buena opción predeterminada.
-2. Al ejecutar lotes grandes (`num_images > 1` en 4.x / 5.x), Invoke usa el indicador de API `sequential_image_generation`: cada imagen se devuelve en cuanto se completa.
+2. Al ejecutar lotes grandes (`num_images > 1` en 4.0, 4.5 y 5.0), Invoke usa el indicador de API `sequential_image_generation`: cada imagen se devuelve en cuanto se completa.
 3. Configura `external_seedream_base_url` si necesitas enrutar a través de un endpoint de Ark de una región concreta.
 </Steps>

@@ -32,11 +32,17 @@ Reinicie Invoke después de editar el archivo a mano. [Usar modelos externos](/u
 
 | Modelo | Modos | Imágenes de referencia | Notas |
 | --- | --- | --- | --- |
-| **Gemini 2.5 Flash Image** | txt2img | Sí | 10 relaciones de aspecto, resoluciones fijas por relación. |
-| **Gemini 3 Pro Image Preview** | txt2img | Hasta 14 (6 de objeto + 5 de personaje) | Presets de resolución 1K / 2K / 4K. |
-| **Gemini 3.1 Flash Image Preview** | txt2img | Hasta 14 (10 de objeto + 4 de personaje) | Presets de resolución 512 / 1K / 2K / 4K. |
+| **Gemini Nano Banana 3** | txt2img, img2img, inpaint | Hasta 14 | Preajustes 1K / 2K / 4K, relaciones de 1:8 a 8:1. Edita bajo una máscara. |
+| **Gemini Nano Banana 2.1** | txt2img, img2img | Hasta 14 | Preajustes 1K / 2K / 4K, relaciones de 1:8 a 8:1. |
+| **Gemini 3 Pro Image** | txt2img, img2img | Hasta 14 (6 objetos + 5 personajes) | Preajustes de resolución 1K / 2K / 4K. |
+| **Gemini 3.1 Flash Image** | txt2img, img2img | Hasta 14 (10 objetos + 4 personajes) | Preajustes 512 / 1K / 2K / 4K, relaciones de 1:8 a 8:1. |
+| **Gemini 3.1 Flash Lite Image** | txt2img, img2img | Sí | Resoluciones fijas por relación de aspecto. |
+| **Gemini 2.5 Flash Image** | txt2img, img2img | Sí | 10 relaciones de aspecto, resoluciones fijas por relación. |
+| **Gemini 3 Pro Image Preview**, **Gemini 3.1 Flash Image Preview** | txt2img, img2img | Hasta 14 | Obsoletos según Google, sustituidos por los dos modelos anteriores. Aún responden. |
 
-La entrada de imágenes de referencia se usa para condicionar la generación, pero cuenta como txt2img: Gemini no admite img2img (intensidad de eliminación de ruido) ni inpaint (máscara).
+Gemini edita una imagen inicial siguiendo el prompt como instrucción. No hay intensidad de eliminación de ruido.
+
+**Gemini Nano Banana 3** también edita bajo una máscara, lo que hace posibles el inpaint y el outpaint en el Canvas. Invoke envía la imagen inicial y la máscara como partes etiquetadas de la solicitud; la máscara es un PNG del tamaño de la imagen inicial, blanco donde el modelo regenera. La imagen inicial debe medir al menos 512×512 con una relación de como máximo 8:1. El tamaño 8K no se ofrece.
 
 Todos los modelos Gemini generan una sola imagen por solicitud: el tamaño de lote está fijado en 1. Para generar varias variaciones, pon en cola varias invocaciones.
 
@@ -51,7 +57,7 @@ Los modelos Gemini 3 muestran sus presets de resolución en **Provider size**, d
 
 ## Lienzo
 
-Los modelos Gemini generan solo a partir de texto, así que en el Canvas el cuadro delimitador no debe contener contenido ráster: oculta las capas ráster o saca su contenido del cuadro para generar. Invoke solicita el tamaño cuya relación de aspecto se acerque más a la del cuadro delimitador; en Gemini 3 es el tamaño con nombre más pequeño que cubre el cuadro con esa relación, como `2K` para un cuadro de 2000×2000. El resultado se escala para cubrir el cuadro delimitador y se recorta a él desde el centro, de modo que nunca se estira.
+Los modelos Gemini generan desde el Canvas: un cuadro delimitador vacío ejecuta texto a imagen y uno con contenido envía el cuadro delimitador compuesto como imagen inicial que se edita. Nano Banana 3 también puede hacer inpaint y outpaint (véase arriba). Invoke solicita el tamaño cuya relación de aspecto es la más cercana a la del cuadro delimitador; en Gemini 3 es el menor tamaño con nombre que cubre el cuadro con esa relación, por ejemplo `2K` para un cuadro de 2000×2000. Un resultado de texto a imagen se escala para cubrir el cuadro delimitador y se recorta desde el centro, por lo que nunca se estira.
 
 ## Consejos
 

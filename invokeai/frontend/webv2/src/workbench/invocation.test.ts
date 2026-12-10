@@ -303,7 +303,7 @@ describe('resolveInvocationRoute — canvas source', () => {
       capabilities: {
         modes: ['txt2img', 'img2img'],
         supports_reference_images: true,
-        max_reference_images: 14,
+        max_reference_images: 15,
         max_total_images: 15,
       },
     };

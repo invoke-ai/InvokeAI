@@ -12,10 +12,11 @@ External models appear in the model picker alongside locally installed models. G
 
 ## Supported Providers
 
-- [Google Gemini](/users-guide/models/external-models/gemini/) — Gemini 2.5 Flash Image, Gemini 3 Pro Image Preview, Gemini 3.1 Flash Image Preview
-- [OpenAI](/users-guide/models/external-models/openai/) — GPT Image 1 / 1.5 / 1-mini, DALL·E 3
-- [BytePlus Seedream](/users-guide/models/external-models/seedream/) — Seedream 5.0, 5.0 Lite, 4.5, 4.0
-- [Alibaba Cloud DashScope](/users-guide/models/external-models/alibabacloud/) — Qwen Image 2.0 / 2.0 Pro / Max, Wan 2.6 T2I
+- [Google Gemini](/users-guide/models/external-models/gemini/) — Nano Banana 3 and 2.1, Gemini 3 Pro Image, Gemini 3.1 Flash Image and Flash Lite Image, Gemini 2.5 Flash Image
+- [OpenAI](/users-guide/models/external-models/openai/) — GPT Image 2, 2.5 and 2.6
+- [BytePlus Seedream](/users-guide/models/external-models/seedream/) — Seedream 5.5, 5.0 Pro, 5.0 Flash, 5.0, 4.5, 4.0
+- [Alibaba Cloud DashScope](/users-guide/models/external-models/alibabacloud/) — Qwen Image 3.0 / 2.0 (and Pro), Wan 2.6 / 2.7 Image, Wan 2.6 T2I
+- Atlas Cloud — FLUX, Qwen Image, Nano Banana 2 and other image and edit models
 
 ## Configuring API Keys
 
@@ -175,12 +176,28 @@ Once installed, external models show up everywhere a model can be selected. Choo
 
 Each external model declares its own **capabilities** — for example:
 
-- Which generation modes it supports (`txt2img`, `img2img`). Inpainting is not currently supported by any external provider.
-- Whether it accepts reference images, and how many.
+- Which generation modes it supports (`txt2img`, `img2img`, `inpaint`).
+- Whether it accepts reference images, and how many input images (init image and reference images together) it takes at most and at least.
 - Which aspect ratios and resolutions it allows.
-- Whether it supports a negative prompt, seed, or batch size > 1.
+- Whether it supports a negative prompt, seed, steps, guidance, a denoising strength, or batch size > 1.
 
-Invoke uses these capabilities to drive the UI: only the settings a given model actually supports will be shown in the parameters panel. If a field you expect is missing, it's because the selected model does not support it.
+Invoke uses these capabilities to drive the UI: only the settings a given model actually supports will be shown in the parameters panel. If a field you expect is missing, it's because the selected model does not support it. A value a workflow sends for a setting the model does not support is ignored, and a value outside the model's range is refused before anything is sent to the provider.
+
+### Negative prompt, steps, guidance and strength
+
+Models that take them show a **Negative prompt** field and **Steps**, **Guidance** and **Strength** sliders, each with the range the provider accepts. Strength applies to image-to-image and inpaint only. Providers that do not take a field never receive it. In the workflow editor the **External Image Generation** node has the same four inputs, which stay empty unless you set them.
+
+### Edit models and reference images
+
+Some models only edit images, such as the Atlas Cloud `/edit` models and Wan 2.6 / 2.7 Image. They need at least one input image: add an init image or reference images, or the run fails before anything is sent. The init image counts toward the model's limit on input images, and is sent first. Atlas Cloud hands some models the images as a link to its own storage; Invoke uploads each image to Atlas Cloud for those, and only to Atlas Cloud.
+
+### Inpaint and outpaint
+
+Models whose modes include `inpaint` can fill a masked area on the Canvas, and extend an image beyond its edges (outpaint). The mask follows the Canvas convention: black marks what is regenerated, white what is kept. Invoke converts it to the form the provider takes (an alpha channel for OpenAI, a black-and-white image for Gemini Nano Banana 3), at the size of the init image. Edges of a soft mask become hard, and a mask that regenerates nothing is refused. For outpaint, the transparent area of the Canvas is filled with the infill method you chose before the image goes to the provider, and the result is pasted back like any inpaint.
+
+### Models that no longer exist
+
+Providers shut models down. The catalog has dropped DALL·E 3, GPT Image 1, 1 Mini and 1.5, Qwen Image Max, HiDream O1 and Seedream 5.0 Lite; their replacements are listed on each provider's page. An installed model that the catalog no longer defines is shown as **Definition missing** and cannot generate; delete it from the Model Manager.
 
 ## Costs and Rate Limits
 

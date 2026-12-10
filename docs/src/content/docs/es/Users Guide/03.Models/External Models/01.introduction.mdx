@@ -12,10 +12,11 @@ Los modelos externos aparecen en el selector de modelos junto a los modelos inst
 
 ## Proveedores compatibles
 
-- [Google Gemini](/users-guide/models/external-models/gemini/) — Gemini 2.5 Flash Image, Gemini 3 Pro Image Preview, Gemini 3.1 Flash Image Preview
-- [OpenAI](/users-guide/models/external-models/openai/) — GPT Image 1 / 1.5 / 1-mini, DALL·E 3
-- [BytePlus Seedream](/users-guide/models/external-models/seedream/) — Seedream 5.0, 5.0 Lite, 4.5, 4.0
-- [Alibaba Cloud DashScope](/users-guide/models/external-models/alibabacloud/) — Qwen Image 2.0 / 2.0 Pro / Max, Wan 2.6 T2I
+- [Google Gemini](/users-guide/models/external-models/gemini/) — Nano Banana 3 and 2.1, Gemini 3 Pro Image, Gemini 3.1 Flash Image and Flash Lite Image, Gemini 2.5 Flash Image
+- [OpenAI](/users-guide/models/external-models/openai/) — GPT Image 2, 2.5 and 2.6
+- [BytePlus Seedream](/users-guide/models/external-models/seedream/) — Seedream 5.5, 5.0 Pro, 5.0 Flash, 5.0, 4.5, 4.0
+- [Alibaba Cloud DashScope](/users-guide/models/external-models/alibabacloud/) — Qwen Image 3.0 / 2.0 (and Pro), Wan 2.6 / 2.7 Image, Wan 2.6 T2I
+- Atlas Cloud — FLUX, Qwen Image, Nano Banana 2 and other image and edit models
 
 ## Configurar las claves de API
 
@@ -175,12 +176,28 @@ Una vez instalados, los modelos externos aparecen en todos los lugares donde se 
 
 Cada modelo externo declara sus propias **capacidades**, por ejemplo:
 
-- Qué modos de generación admite (`txt2img`, `img2img`). Actualmente ningún proveedor externo admite inpainting.
-- Si acepta imágenes de referencia, y cuántas.
+- Qué modos de generación admite (`txt2img`, `img2img`, `inpaint`).
+- Si acepta imágenes de referencia, y cuántas imágenes de entrada (imagen inicial e imágenes de referencia juntas) admite como máximo y exige como mínimo.
 - Qué relaciones de aspecto y resoluciones permite.
-- Si admite un prompt negativo, una semilla o un tamaño de lote > 1.
+- Si admite un prompt negativo, semilla, pasos, guidance, una intensidad de eliminación de ruido o un tamaño de lote > 1.
 
-Invoke usa estas capacidades para adaptar la interfaz: en el panel de parámetros solo se muestran los ajustes que el modelo admite realmente. Si falta un campo que esperabas, es porque el modelo seleccionado no lo admite.
+Invoke usa estas capacidades para controlar la interfaz: en el panel de parámetros solo se muestran los ajustes que el modelo seleccionado realmente admite. Si falta un campo que esperabas, es porque el modelo seleccionado no lo admite. Un valor que un flujo de trabajo envía para un ajuste que el modelo no admite se ignora, y un valor fuera del rango del modelo se rechaza antes de enviar nada al proveedor.
+
+### Prompt negativo, pasos, guidance y strength
+
+Los modelos que los admiten muestran un campo **Negative prompt** y los controles **Steps**, **Guidance** y **Strength**, cada uno con el rango que acepta el proveedor. Strength solo se aplica a imagen a imagen e inpaint. Los proveedores que no admiten un campo nunca lo reciben. En el editor de flujos de trabajo, el nodo **External Image Generation** tiene las mismas cuatro entradas, que quedan vacías mientras no las definas.
+
+### Modelos de edición e imágenes de referencia
+
+Algunos modelos solo editan imágenes, como los modelos `/edit` de Atlas Cloud y Wan 2.6 / 2.7 Image. Necesitan al menos una imagen de entrada: añade una imagen inicial o imágenes de referencia, o la ejecución falla antes de enviar nada. La imagen inicial cuenta para el límite de imágenes de entrada del modelo y se envía primero. En algunos modelos, Atlas Cloud espera un enlace a su propio almacenamiento; para ellos Invoke sube cada imagen a Atlas Cloud, y solo allí.
+
+### Inpaint y outpaint
+
+Los modelos cuyos modos incluyen `inpaint` pueden rellenar un área enmascarada en el Canvas y ampliar una imagen más allá de sus bordes (outpaint). La máscara sigue la convención del Canvas: el negro marca lo que se regenera y el blanco lo que se conserva. Invoke la convierte a la forma que usa el proveedor (un canal alfa en OpenAI, una imagen en blanco y negro en Gemini Nano Banana 3), con el tamaño de la imagen inicial. Los bordes suaves de una máscara se vuelven duros, y una máscara que no regenera nada se rechaza. En outpaint, el área transparente del Canvas se rellena con el método de relleno elegido antes de enviar la imagen, y el resultado se pega de nuevo como en cualquier inpaint.
+
+### Modelos que ya no existen
+
+Los proveedores retiran modelos. El catálogo ha eliminado DALL·E 3, GPT Image 1, 1 Mini y 1.5, Qwen Image Max, HiDream O1 y Seedream 5.0 Lite; sus sustitutos figuran en la página de cada proveedor. Un modelo instalado que el catálogo ya no define aparece como **Definition missing** y no puede generar; elimínalo en el Gestor de modelos.
 
 ## Costos y límites de uso
 

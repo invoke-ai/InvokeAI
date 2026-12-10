@@ -12,10 +12,11 @@ Externe Modelle erscheinen in der Modellauswahl neben lokal installierten Modell
 
 ## Unterstützte Anbieter
 
-- [Google Gemini](/users-guide/models/external-models/gemini/) — Gemini 2.5 Flash Image, Gemini 3 Pro Image Preview, Gemini 3.1 Flash Image Preview
-- [OpenAI](/users-guide/models/external-models/openai/) — GPT Image 1 / 1.5 / 1-mini, DALL·E 3
-- [BytePlus Seedream](/users-guide/models/external-models/seedream/) — Seedream 5.0, 5.0 Lite, 4.5, 4.0
-- [Alibaba Cloud DashScope](/users-guide/models/external-models/alibabacloud/) — Qwen Image 2.0 / 2.0 Pro / Max, Wan 2.6 T2I
+- [Google Gemini](/users-guide/models/external-models/gemini/) — Nano Banana 3 and 2.1, Gemini 3 Pro Image, Gemini 3.1 Flash Image and Flash Lite Image, Gemini 2.5 Flash Image
+- [OpenAI](/users-guide/models/external-models/openai/) — GPT Image 2, 2.5 and 2.6
+- [BytePlus Seedream](/users-guide/models/external-models/seedream/) — Seedream 5.5, 5.0 Pro, 5.0 Flash, 5.0, 4.5, 4.0
+- [Alibaba Cloud DashScope](/users-guide/models/external-models/alibabacloud/) — Qwen Image 3.0 / 2.0 (and Pro), Wan 2.6 / 2.7 Image, Wan 2.6 T2I
+- Atlas Cloud — FLUX, Qwen Image, Nano Banana 2 and other image and edit models
 
 ## API-Schlüssel konfigurieren
 
@@ -175,12 +176,28 @@ Nach der Installation erscheinen externe Modelle überall, wo ein Modell ausgew�
 
 Jedes externe Modell deklariert seine eigenen **Fähigkeiten** — zum Beispiel:
 
-- Welche Generierungsmodi es unterstützt (`txt2img`, `img2img`). Inpainting wird derzeit von keinem externen Anbieter unterstützt.
-- Ob es Referenzbilder akzeptiert und wie viele.
+- Welche Generierungsmodi es unterstützt (`txt2img`, `img2img`, `inpaint`).
+- Ob es Referenzbilder akzeptiert, und wie viele Eingabebilder (Ausgangsbild und Referenzbilder zusammen) es höchstens und mindestens verlangt.
 - Welche Seitenverhältnisse und Auflösungen es zulässt.
-- Ob es einen negativen Prompt, einen Seed oder eine Batch-Größe > 1 unterstützt.
+- Ob es einen negativen Prompt, einen Seed, Steps, Guidance, eine Denoising-Stärke oder eine Batch-Größe > 1 unterstützt.
 
-Invoke steuert die Oberfläche anhand dieser Fähigkeiten: Im Parameter-Panel werden nur die Einstellungen angezeigt, die ein bestimmtes Modell tatsächlich unterstützt. Wenn ein erwartetes Feld fehlt, unterstützt das ausgewählte Modell es nicht.
+Invoke steuert die Oberfläche anhand dieser Fähigkeiten: Im Parameter-Panel werden nur die Einstellungen angezeigt, die ein bestimmtes Modell tatsächlich unterstützt. Wenn ein erwartetes Feld fehlt, unterstützt das ausgewählte Modell es nicht. Ein Wert, den ein Workflow für eine nicht unterstützte Einstellung sendet, wird ignoriert, und ein Wert außerhalb des Bereichs des Modells wird abgelehnt, bevor etwas an den Anbieter geht.
+
+### Negativer Prompt, Steps, Guidance und Strength
+
+Modelle, die sie unterstützen, zeigen ein Feld **Negative prompt** und die Regler **Steps**, **Guidance** und **Strength**, jeweils mit dem Bereich, den der Anbieter akzeptiert. Strength gilt nur für Bild-zu-Bild und Inpaint. Anbieter, die ein Feld nicht unterstützen, erhalten es nie. Im Workflow-Editor hat der Node **External Image Generation** dieselben vier Eingaben, die leer bleiben, solange Sie sie nicht setzen.
+
+### Edit-Modelle und Referenzbilder
+
+Manche Modelle bearbeiten nur Bilder, etwa die `/edit`-Modelle von Atlas Cloud und Wan 2.6 / 2.7 Image. Sie brauchen mindestens ein Eingabebild: Fügen Sie ein Ausgangsbild oder Referenzbilder hinzu, sonst schlägt der Lauf fehl, bevor etwas gesendet wird. Das Ausgangsbild zählt zur Grenze des Modells für Eingabebilder und wird zuerst gesendet. Atlas Cloud verlangt bei manchen Modellen einen Link auf den eigenen Speicher; dafür lädt Invoke jedes Bild zu Atlas Cloud hoch, und nur dorthin.
+
+### Inpaint und Outpaint
+
+Modelle, deren Modi `inpaint` enthalten, können auf dem Canvas einen maskierten Bereich füllen und ein Bild über seine Ränder hinaus erweitern (Outpaint). Die Maske folgt der Canvas-Konvention: Schwarz markiert, was neu generiert wird, Weiß, was erhalten bleibt. Invoke wandelt sie in die Form um, die der Anbieter erwartet (ein Alphakanal bei OpenAI, ein Schwarz-Weiß-Bild bei Gemini Nano Banana 3), in der Größe des Ausgangsbilds. Weiche Maskenränder werden hart, und eine Maske, die nichts neu generiert, wird abgelehnt. Beim Outpaint wird der transparente Bereich des Canvas vor dem Senden mit der gewählten Infill-Methode gefüllt, und das Ergebnis wird wie bei jedem Inpaint zurückgesetzt.
+
+### Modelle, die es nicht mehr gibt
+
+Anbieter schalten Modelle ab. Der Katalog hat DALL·E 3, GPT Image 1, 1 Mini und 1.5, Qwen Image Max, HiDream O1 und Seedream 5.0 Lite entfernt; ihre Nachfolger stehen auf der Seite des jeweiligen Anbieters. Ein installiertes Modell, das der Katalog nicht mehr definiert, wird als **Definition missing** angezeigt und kann nicht generieren; löschen Sie es im Modell-Manager.
 
 ## Kosten und Ratenbegrenzungen
 

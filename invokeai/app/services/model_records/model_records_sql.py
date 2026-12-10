@@ -122,19 +122,33 @@ def _changed_value(changes: ModelRecordChanges, field_name: str, record: AnyMode
     return value
 
 
+# What an older Invoke (7.0, `extra="forbid"`) accepts of an external record's fields. The catalog overlays everything
+# else at runtime, so none of it needs storing, and an unknown key (even a null) would make that build drop the record.
+_OLD_PANEL_CONTROLS = frozenset({"reference_images", "dimensions", "seed"})
+_OVERLAID_CAPABILITIES = ("max_total_images", "supports_strength", "min_input_images")
+_OVERLAID_DEFAULT_SETTINGS = ("steps", "guidance", "strength")
+
+
 def _stored_json(config: AnyModelConfig) -> str:
     """The JSON a record is stored as. Empty roles are left out: a config with `extra="forbid"` would make an older
     build, which has no `roles` field, drop the record. An external model's `options` and its definition status
     (`definition_missing`, `definition_error`, `overridden_by`, `locked_version`) are an API overlay from the catalog
-    and are never stored, nor is `capabilities.max_total_images`: they come from the catalog at runtime."""
+    and are never stored, nor are the capability, default setting and panel control fields an older build does not
+    know (`max_total_images`, `supports_strength`, `min_input_images`, `steps`, `guidance`, `strength`): they come from
+    the catalog at runtime."""
     exclude: dict[str, object] = {} if config.roles else {"roles": True}
-    if isinstance(config, ExternalApiModelConfig):
-        exclude["options"] = True
-        exclude.update(
-            dict.fromkeys(("definition_missing", "definition_error", "overridden_by", "locked_version"), True)
-        )
-        exclude["capabilities"] = {"max_total_images": True}
-    return config.model_dump_json(exclude=exclude or None)
+    if not isinstance(config, ExternalApiModelConfig):
+        return config.model_dump_json(exclude=exclude or None)
+    exclude["options"] = True
+    exclude.update(dict.fromkeys(("definition_missing", "definition_error", "overridden_by", "locked_version"), True))
+    exclude["capabilities"] = dict.fromkeys(_OVERLAID_CAPABILITIES, True)
+    exclude["default_settings"] = dict.fromkeys(_OVERLAID_DEFAULT_SETTINGS, True)
+    document = config.model_dump(mode="json", exclude=exclude)
+    panel_schema = document.get("panel_schema")
+    if panel_schema:
+        for section, controls in panel_schema.items():
+            panel_schema[section] = [c for c in controls if c["name"] in _OLD_PANEL_CONTROLS]
+    return json.dumps(document)
 
 
 def _parse(config: str) -> AnyModelConfig:

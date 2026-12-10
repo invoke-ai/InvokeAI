@@ -3874,6 +3874,7 @@
         "referenceImages_one": "{{count}} reference image",
         "referenceImages_other": "{{count}} reference images",
         "seamless": "Seamless tiling",
+        "steps": "Steps",
         "t5EncoderModel": "T5 encoder",
         "vae": "VAE",
         "vaePrecision": "VAE precision",

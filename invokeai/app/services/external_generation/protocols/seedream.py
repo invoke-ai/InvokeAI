@@ -30,6 +30,9 @@ class SeedreamProfile(ExternalProtocolProfile):
     not say follows the model-ID prefix rule below."""
 
     batch: bool | None = None
+    # Whether a batch model takes `sequential_image_generation` (several images from one request). The 5.x models
+    # after 5.0 do not: they make one image per request, and the model's catalog entry limits `num_images` to 1.
+    sequential: bool = True
 
 
 class SeedreamProtocol(ExternalProtocol):
@@ -60,7 +63,7 @@ class SeedreamProtocol(ExternalProtocol):
             payload["seed"] = request.seed
 
         # Batch generation for 4.x/5.x models
-        if is_batch_model:
+        if is_batch_model and self._profile(request).sequential:
             if request.num_images > 1:
                 payload["sequential_image_generation"] = "auto"
                 payload["sequential_image_generation_options"] = {"max_images": request.num_images}

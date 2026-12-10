@@ -12,7 +12,7 @@ from invokeai.backend.model_manager.taxonomy import BaseModelType, ModelFormat, 
 
 ExternalGenerationMode = Literal["txt2img", "img2img", "inpaint"]
 ExternalMaskFormat = Literal["alpha", "binary", "none"]
-ExternalPanelControlName = Literal["reference_images", "dimensions", "seed"]
+ExternalPanelControlName = Literal["reference_images", "dimensions", "seed", "steps", "guidance", "strength"]
 
 
 class ExternalImageSize(BaseModel):
@@ -35,16 +35,29 @@ class ExternalResolutionPreset(BaseModel):
 class ExternalModelCapabilities(BaseModel):
     modes: list[ExternalGenerationMode] = Field(default_factory=lambda: ["txt2img"])
     supports_reference_images: bool = Field(default=False)
-    supports_negative_prompt: bool = Field(default=True)
+    supports_negative_prompt: bool = Field(default=False)
     supports_seed: bool = Field(default=False)
     supports_guidance: bool = Field(default=False)
     supports_steps: bool = Field(default=False)
+    supports_strength: bool = Field(
+        default=False, description="The model takes a denoising strength for img2img and inpaint"
+    )
     max_images_per_request: int | None = Field(default=None, gt=0)
     max_image_size: ExternalImageSize | None = Field(default=None)
     allowed_aspect_ratios: list[str] | None = Field(default=None)
     aspect_ratio_sizes: dict[str, ExternalImageSize] | None = Field(default=None)
     resolution_presets: list[ExternalResolutionPreset] | None = Field(default=None)
-    max_reference_images: int | None = Field(default=None, gt=0)
+    max_reference_images: int | None = Field(
+        default=None,
+        gt=0,
+        description="Most input images a request may carry: the init image and the reference images together",
+    )
+    min_input_images: int | None = Field(
+        default=None,
+        gt=0,
+        description="Fewest input images (init image and reference images together) a request must carry in every "
+        "mode; set on models that only edit",
+    )
     mask_format: ExternalMaskFormat = Field(default="none")
     input_image_required_for: list[ExternalGenerationMode] | None = Field(default=None)
     max_total_images: int | None = Field(
@@ -58,6 +71,9 @@ class ExternalApiModelDefaultSettings(BaseModel):
     width: int | None = Field(default=None, gt=0)
     height: int | None = Field(default=None, gt=0)
     num_images: int | None = Field(default=None, gt=0)
+    steps: int | None = Field(default=None, gt=0)
+    guidance: float | None = Field(default=None, ge=0)
+    strength: float | None = Field(default=None, ge=0, le=1)
 
     model_config = ConfigDict(extra="forbid")
 

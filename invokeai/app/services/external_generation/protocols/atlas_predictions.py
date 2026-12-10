@@ -19,10 +19,12 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalGenerationRequest,
     ExternalGenerationResult,
 )
+from invokeai.app.services.external_generation.image_utils import encode_image_base64
 from invokeai.app.services.external_generation.protocols.base import ExternalProtocol, ExternalProtocolProfile
 from invokeai.app.util.ssrf import UnsafeDownloadURLException, build_guarded_session
 
 _REQUEST_TIMEOUT = 30
+_UPLOAD_TIMEOUT = 120
 _POLL_INTERVAL = 3.0
 _POLL_TIMEOUT = 300.0
 _DOWNLOAD_TIMEOUT = 60
@@ -60,6 +62,13 @@ class AtlasPredictionsProfile(ExternalProtocolProfile):
     num_images_field: str | None = "num_images"
     supports_seed: bool = True
     resolution_field: str | None = None
+    # Image inputs. `image_field` is the payload field the init and reference images go into (the init image
+    # first); `single` sends the first image alone, `list` sends all of them. `data_uri` embeds each image in the
+    # request, `upload` first posts each to Atlas Cloud's media storage and sends the URL it returns.
+    # A model without `image_field` takes no images.
+    image_field: str | None = None
+    image_field_style: Literal["single", "list"] = "list"
+    image_transport: Literal["data_uri", "upload"] = "data_uri"
 
 
 class AtlasPredictionsProtocol(ExternalProtocol):
@@ -141,7 +150,56 @@ class AtlasPredictionsProtocol(ExternalProtocol):
         if schema.supports_seed and request.seed is not None:
             payload["seed"] = request.seed
 
+        if request.negative_prompt is not None:
+            payload["negative_prompt"] = request.negative_prompt
+        if request.steps is not None:
+            payload["num_inference_steps"] = request.steps
+        if request.guidance is not None:
+            payload["guidance_scale"] = request.guidance
+        if request.strength is not None:
+            payload["strength"] = request.strength
+
+        self._write_image_inputs(payload, request, schema)
         return payload
+
+    def _write_image_inputs(
+        self, payload: dict[str, object], request: ExternalGenerationRequest, schema: AtlasPredictionsProfile
+    ) -> None:
+        """Add the init image and the reference images to the payload as the profile describes."""
+        images = [request.init_image] if request.init_image is not None else []
+        images.extend(reference.image for reference in request.reference_images)
+        if not images:
+            return
+        if schema.image_field is None:
+            raise ExternalProviderRequestError(f"{request.model.name} takes no input images")
+        if schema.image_field_style == "single" and len(images) > 1:
+            raise ExternalProviderRequestError(f"{request.model.name} takes one input image, got {len(images)}")
+        values = [self._image_value(image, schema.image_transport) for image in images]
+        payload[schema.image_field] = values[0] if schema.image_field_style == "single" else values
+
+    def _image_value(self, image: PILImageType, transport: str) -> str:
+        """The image as a payload value: a data URI, or the URL Atlas Cloud's media storage gave the uploaded PNG."""
+        if transport == "data_uri":
+            return f"data:image/png;base64,{encode_image_base64(image)}"
+        return self._upload_image(image)
+
+    def _upload_image(self, image: PILImageType) -> str:
+        """Upload a PNG to Atlas Cloud's media storage and return the URL it answers with. The URL is only sent back
+        to Atlas Cloud in a prediction payload, never fetched here."""
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        buffer.seek(0)
+        response = self._post(
+            f"{self._base_url()}/api/v1/model/uploadMedia",
+            files={"file": ("image.png", buffer, "image/png")},
+            timeout=_UPLOAD_TIMEOUT,
+        )
+        self._raise_for_error(response, "image upload")
+        uploaded = self._response_data(response, "image upload")
+        url = uploaded.get("download_url") or uploaded.get("url")
+        if not isinstance(url, str) or not url:
+            raise ExternalProviderRequestError("Atlas Cloud image upload response missing the media URL")
+        return url
 
     def _poll_prediction(
         self,
@@ -188,7 +246,7 @@ class AtlasPredictionsProtocol(ExternalProtocol):
                 if result_url.startswith("/"):
                     return f"{base_url}{result_url}"
                 return result_url
-        return f"{base_url}/api/v1/model/result/{prediction_id}"
+        return f"{base_url}/api/v1/model/prediction/{prediction_id}"
 
     @staticmethod
     def _response_data(response: requests.Response, operation: str) -> dict[str, Any]:

@@ -29,10 +29,14 @@ from invokeai.app.services.external_generation.external_generation_common import
     ExternalProviderStatus,
 )
 from invokeai.app.services.external_generation.external_options import resolve_provider_options
+from invokeai.app.services.external_generation.image_utils import mask_to_provider_format
 from invokeai.backend.model_manager.configs.external_api import ExternalImageSize
 
 if TYPE_CHECKING:
     from invokeai.app.services.external_generation.external_catalog import ExternalCatalog, ExternalCatalogModel
+
+
+_MAX_PROVIDER_SEED = 2**31 - 1
 
 
 @dataclasses.dataclass(frozen=True)
@@ -81,8 +85,13 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
         resize_to_original_inpaint_size = _get_resize_target_for_inpaint(request)
         request = self._bucket_request(request)
         request = self._drop_unsupported_capabilities(request)
+        if request.seed is not None and request.seed > _MAX_PROVIDER_SEED:
+            # Providers take an int32 seed; Invoke's random seeds go up to 2^32-1. The reduced value is what is sent and
+            # what the protocols report back, so recalling the image reproduces it.
+            request = dataclasses.replace(request, seed=request.seed % (_MAX_PROVIDER_SEED + 1))
 
         self._validate_request(request)
+        request = self._convert_mask(request)
         declared_options = catalog_model.options
         effective_options = resolve_provider_options(
             declared_options,
@@ -147,11 +156,20 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
         if request.reference_images and not capabilities.supports_reference_images:
             raise ExternalProviderCapabilityError(f"Reference images are not supported by {request.model.name}")
 
-        if capabilities.max_reference_images is not None:
-            if len(request.reference_images) > capabilities.max_reference_images:
-                raise ExternalProviderCapabilityError(
-                    f"{request.model.name} supports at most {capabilities.max_reference_images} reference images"
-                )
+        input_image_count = len(request.reference_images) + (1 if request.init_image is not None else 0)
+        if capabilities.max_reference_images is not None and input_image_count > capabilities.max_reference_images:
+            raise ExternalProviderCapabilityError(
+                f"{request.model.name} supports at most {capabilities.max_reference_images} input images "
+                "(init image and reference images together)"
+            )
+
+        if capabilities.min_input_images is not None and input_image_count < capabilities.min_input_images:
+            raise ExternalProviderCapabilityError(
+                f"{request.model.name} needs at least {capabilities.min_input_images} input image(s): add an init "
+                "image or reference images"
+            )
+
+        self._validate_sampling_ranges(request)
 
         if capabilities.max_images_per_request is not None and request.num_images > capabilities.max_images_per_request:
             raise ExternalProviderCapabilityError(
@@ -177,7 +195,6 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
                     )
 
         if capabilities.max_total_images is not None:
-            input_image_count = len(request.reference_images) + (1 if request.init_image is not None else 0)
             total_images = input_image_count + request.num_images
             if total_images > capabilities.max_total_images:
                 raise ExternalProviderCapabilityError(
@@ -196,6 +213,39 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
                 f"Mode '{request.mode}' requires a mask image for {request.model.name}"
             )
 
+    def _validate_sampling_ranges(self, request: ExternalGenerationRequest) -> None:
+        """Reject a steps, guidance or strength value outside the range the model's panel control declares. A model
+        without a range for the field accepts any value."""
+        panel_schema = request.model.panel_schema
+        controls = {control.name: control for control in panel_schema.generation} if panel_schema else {}
+        for name in ("steps", "guidance", "strength"):
+            value = getattr(request, name)
+            control = controls.get(name)
+            if value is None or control is None:
+                continue
+            low = control.number_input_min if control.number_input_min is not None else control.slider_min
+            high = control.number_input_max if control.number_input_max is not None else control.slider_max
+            if low is not None and value < low:
+                raise ExternalProviderCapabilityError(
+                    f"{request.model.name} takes a {name} of at least {low}, got {value}"
+                )
+            if high is not None and value > high:
+                raise ExternalProviderCapabilityError(
+                    f"{request.model.name} takes a {name} of at most {high}, got {value}"
+                )
+
+    def _convert_mask(self, request: ExternalGenerationRequest) -> ExternalGenerationRequest:
+        """Convert the mask from Invoke's convention to the form the model's `mask_format` takes, once, here, so the
+        protocols send it as it is. A mask that regenerates nothing is an error before any request."""
+        if request.mask_image is None or request.init_image is None:
+            return request
+        mask = mask_to_provider_format(request.mask_image, request.init_image, request.model.capabilities.mask_format)
+        if mask is None:
+            raise ExternalProviderCapabilityError(
+                f"The mask for {request.model.name} marks nothing to regenerate: paint the area to change black"
+            )
+        return dataclasses.replace(request, mask_image=mask)
+
     def _drop_unsupported_capabilities(self, request: ExternalGenerationRequest) -> ExternalGenerationRequest:
         """Silently drop request fields the selected model does not support so workflow-editor runs don't fail
         when users wire them in regardless."""
@@ -208,6 +258,35 @@ class ExternalGenerationService(ExternalGenerationServiceBase):
                 request.model.name,
             )
             updates["seed"] = None
+
+        if request.negative_prompt is not None and (
+            not capabilities.supports_negative_prompt or not request.negative_prompt.strip()
+        ):
+            self._logger.debug("Dropping negative prompt for %s: not supported or empty", request.model.name)
+            updates["negative_prompt"] = None
+        # An init image in `txt2img` (the default mode, which callers that hide it leave in place) means the request
+        # edits it: it runs as `img2img` when the model has that mode, and only otherwise is the image, with the
+        # strength that depends on it, dropped.
+        has_init_image = request.init_image is not None
+        if has_init_image and request.mode == "txt2img":
+            if "img2img" in capabilities.modes:
+                self._logger.debug("Running %s as img2img: the request carries an init image", request.model.name)
+                updates["mode"] = "img2img"
+            else:
+                self._logger.debug("Dropping the init image for %s: it has no img2img mode", request.model.name)
+                updates["init_image"] = None
+                has_init_image = False
+        for name, supported in (
+            ("steps", capabilities.supports_steps),
+            ("guidance", capabilities.supports_guidance),
+            ("strength", capabilities.supports_strength and has_init_image),
+        ):
+            if getattr(request, name) is not None and not supported:
+                self._logger.debug("Dropping %s for %s: not supported here", name, request.model.name)
+                updates[name] = None
+        if request.mask_image is not None and request.mode != "inpaint":
+            self._logger.debug("Dropping the mask for %s: the mode is not inpaint", request.model.name)
+            updates["mask_image"] = None
 
         if updates:
             return dataclasses.replace(request, **updates)

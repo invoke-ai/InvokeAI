@@ -29,10 +29,18 @@ class ExternalGenerationRequest:
     height: int
     image_size: str | None
     init_image: PILImageType | None
+    # By the time a protocol sees it, the service has converted the mask to the model's `mask_format`; callers pass
+    # Invoke's convention (black regenerates, white keeps).
     mask_image: PILImageType | None
     reference_images: list[ExternalReferenceImage]
     metadata: dict[str, Any] | None
     provider_options: dict[str, Any] | None = None
+    # The sampling fields a model may take; the service drops the ones its capabilities do not declare, and rejects
+    # values outside the range its panel schema gives.
+    negative_prompt: str | None = None
+    steps: int | None = None
+    guidance: float | None = None
+    strength: float | None = None
     # Callers that predate declared options (the provider-specific nodes) send options a model may not declare;
     # those are ignored instead of rejected.
     ignore_unknown_options: bool = False

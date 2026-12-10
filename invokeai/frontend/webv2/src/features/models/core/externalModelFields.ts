@@ -67,7 +67,7 @@ export const toExternalModelValues = (model: ExternalModelSettingsModel): Extern
     modeTxt2img: modes.has('txt2img'),
     providerId: model.provider_id ?? '',
     providerModelId: model.provider_model_id ?? '',
-    supportsNegativePrompt: capabilities.supports_negative_prompt ?? true,
+    supportsNegativePrompt: capabilities.supports_negative_prompt === true,
     supportsReferenceImages: capabilities.supports_reference_images === true,
     supportsSeed: capabilities.supports_seed === true,
   };
@@ -98,13 +98,18 @@ export const toExternalModelChanges = (
     supports_reference_images: values.supportsReferenceImages,
     supports_seed: values.supportsSeed,
   };
-  const hasDefaults = values.defaultWidth !== null || values.defaultHeight !== null || values.defaultNumImages !== null;
+  // Steps, guidance and strength have no editor fields, and a PATCH replaces the whole object.
+  const defaults = {
+    ...model.default_settings,
+    height: values.defaultHeight,
+    num_images: values.defaultNumImages,
+    width: values.defaultWidth,
+  };
+  const hasDefaults = Object.values(defaults).some((value) => value !== null && value !== undefined);
 
   return {
     capabilities,
-    default_settings: hasDefaults
-      ? { height: values.defaultHeight, num_images: values.defaultNumImages, width: values.defaultWidth }
-      : null,
+    default_settings: hasDefaults ? defaults : null,
     provider_id: values.providerId.trim(),
     provider_model_id: values.providerModelId.trim(),
   };

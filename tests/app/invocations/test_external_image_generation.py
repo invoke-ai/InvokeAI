@@ -35,7 +35,7 @@ def _build_model() -> ExternalApiModelConfig:
         key="external_test",
         name="External Test",
         provider_id="openai",
-        provider_model_id="gpt-image-1",
+        provider_model_id="gpt-image-2",
         capabilities=ExternalModelCapabilities(
             modes=["txt2img"],
             supports_reference_images=True,
@@ -209,14 +209,14 @@ def test_generic_node_validates_defaults_and_records_the_effective_options() -> 
     provider, metadata = _run_through_service(
         ExternalImageGenerationInvocation,
         "openai",
-        "gpt-image-1",
+        "gpt-image-2",
         provider_options={"quality": "high"},
     )
 
     assert provider.requests[0].provider_options == {"quality": "high", "background": "auto"}
     assert metadata["external_options"] == {"quality": "high", "background": "auto"}
     assert metadata["external_provider"] == "openai"
-    assert metadata["external_model_id"] == "gpt-image-1"
+    assert metadata["external_model_id"] == "gpt-image-2"
     assert "openai_quality" not in metadata
 
 
@@ -229,15 +229,15 @@ def test_generic_node_leaves_unset_nullable_options_out_of_the_metadata() -> Non
 
 
 def test_generic_node_records_no_options_for_a_model_that_declares_none() -> None:
-    _, metadata = _run_through_service(ExternalImageGenerationInvocation, "openai", "dall-e-3")
+    _, metadata = _run_through_service(ExternalImageGenerationInvocation, "alibabacloud", "qwen-image-2.0")
 
     assert "external_options" not in metadata
 
 
 def test_generic_node_rejects_an_option_the_model_does_not_declare() -> None:
-    with pytest.raises(ExternalProviderCapabilityError, match="Unknown option 'quality' for dall-e-3"):
+    with pytest.raises(ExternalProviderCapabilityError, match="Unknown option 'quality' for qwen-image-2.0"):
         _run_through_service(
-            ExternalImageGenerationInvocation, "openai", "dall-e-3", provider_options={"quality": "high"}
+            ExternalImageGenerationInvocation, "alibabacloud", "qwen-image-2.0", provider_options={"quality": "high"}
         )
 
 
@@ -261,31 +261,21 @@ def test_the_openai_node_sends_its_fields_as_options_and_keeps_its_metadata() ->
     provider, metadata = _run_through_service(
         OpenAIImageGenerationInvocation,
         "openai",
-        "gpt-image-1",
+        "gpt-image-2",
         quality="low",
-        background="transparent",
+        background="opaque",
         input_fidelity="high",
         reference_images=[ImageField(image_name="ref.png")],
     )
 
-    assert provider.requests[0].provider_options == {
-        "quality": "low",
-        "background": "transparent",
-        "input_fidelity": "high",
-    }
+    # `gpt-image-2` declares no input fidelity, so the node's value is ignored on the wire but still recorded.
+    assert provider.requests[0].provider_options == {"quality": "low", "background": "opaque"}
     assert (metadata["openai_quality"], metadata["openai_background"], metadata["openai_input_fidelity"]) == (
         "low",
-        "transparent",
+        "opaque",
         "high",
     )
     assert "external_options" not in metadata
-
-
-def test_the_openai_node_still_runs_a_model_without_declared_options() -> None:
-    provider, metadata = _run_through_service(OpenAIImageGenerationInvocation, "openai", "dall-e-3")
-
-    assert provider.requests[0].provider_options == {}
-    assert (metadata["openai_quality"], metadata["openai_background"]) == ("auto", "auto")
 
 
 def test_the_gemini_node_sends_only_the_options_it_was_given() -> None:
@@ -322,15 +312,59 @@ def test_a_provider_node_warns_once_about_options_the_model_does_not_declare(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     with caplog.at_level(logging.WARNING, logger="test"):
-        _run_through_service(OpenAIImageGenerationInvocation, "openai", "dall-e-3", quality="high")
+        _run_through_service(OpenAIImageGenerationInvocation, "openai", "gpt-image-2", input_fidelity="high")
 
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert warnings == ["openai_image_generation: ignoring options that dall-e-3 does not declare: quality, background"]
+    assert warnings == ["openai_image_generation: ignoring options that gpt-image-2 does not declare: input_fidelity"]
     assert "high" not in warnings[0]
 
 
 def test_a_provider_node_does_not_warn_when_the_model_declares_its_options(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.WARNING, logger="test"):
-        _run_through_service(OpenAIImageGenerationInvocation, "openai", "gpt-image-1")
+        _run_through_service(OpenAIImageGenerationInvocation, "openai", "gpt-image-2")
 
     assert [r for r in caplog.records if r.levelno == logging.WARNING] == []
+
+
+def test_the_generic_node_passes_the_sampling_fields_through_the_service() -> None:
+    provider, _ = _run_through_service(
+        ExternalImageGenerationInvocation,
+        "atlascloud",
+        "black-forest-labs/flux-dev",
+        negative_prompt="blurry",
+        steps=30,
+        guidance=4.0,
+    )
+
+    request = provider.requests[0]
+    # Flux dev takes steps and guidance but no negative prompt, which the service drops.
+    assert (request.negative_prompt, request.steps, request.guidance, request.strength) == (None, 30, 4.0, None)
+
+
+def test_the_provider_nodes_have_no_sampling_fields() -> None:
+    for node in (OpenAIImageGenerationInvocation, AtlasCloudImageGenerationInvocation):
+        assert not {"negative_prompt", "steps", "guidance", "strength"} & set(node.model_fields)
+
+
+def test_the_seedream_node_with_an_init_image_reaches_the_protocol_as_img2img() -> None:
+    provider, _ = _run_through_service(
+        SeedreamImageGenerationInvocation,
+        "seedream",
+        "seedream-5-0-260128",
+        init_image=ImageField(image_name="init.png"),
+    )
+
+    request = provider.requests[0]
+    assert request.mode == "img2img"
+    assert request.init_image is not None
+
+
+def test_the_generic_node_with_an_init_image_on_an_edit_only_model_passes_its_minimum() -> None:
+    provider, _ = _run_through_service(
+        ExternalImageGenerationInvocation,
+        "atlascloud",
+        "black-forest-labs/flux-2-pro/edit",
+        init_image=ImageField(image_name="init.png"),
+    )
+
+    assert provider.requests[0].mode == "img2img"

@@ -44,16 +44,16 @@ GRAPHS: dict[str, Any] = {
 }
 
 
-# The Canvas bbox is 640x512; GPT Image 1's size table answers its 5:4 frame with the 3:2 size 1536x1024.
+# The Canvas bbox is 640x512; GPT Image 2's size table answers its 5:4 frame with the 4:3 size 1280x960.
 BBOX = (640, 512)
-PROVIDER_SIZE = (1536, 1024)
+PROVIDER_SIZE = (1280, 960)
 
 
 def _sources(graph: Graph) -> dict[tuple[str, str], EdgeConnection]:
     return {(edge.destination.node_id, edge.destination.field): edge.source for edge in graph.edges}
 
 
-@pytest.mark.parametrize("mode", ["txt2img", "img2img"])
+@pytest.mark.parametrize("mode", ["txt2img", "img2img", "inpaint", "outpaint"])
 def test_hosted_canvas_graph_is_valid_for_the_backend(mode: str) -> None:
     graph = Graph.model_validate(GRAPHS[mode])
     graph.validate_self()
@@ -67,7 +67,8 @@ def test_hosted_canvas_graph_is_valid_for_the_backend(mode: str) -> None:
             assert not unknown, f"{raw['type']} has no field(s) {sorted(unknown)}"
 
     provider = graph.nodes["canvas_processing_output"]
-    assert provider.mode == mode
+    # Outpaint reaches the provider as an inpaint: the mask covers the transparent area.
+    assert provider.mode == ("inpaint" if mode == "outpaint" else mode)
     assert provider.num_images == 1
     assert provider.is_intermediate
     # The provider is asked for a size from its own table, so the backend has nothing to re-bucket.
@@ -85,9 +86,9 @@ def test_text_to_image_covers_then_center_crops_the_provider_image_to_the_bbox()
     assert (output.width, output.height) == BBOX
     cover = graph.nodes[sources[("canvas_output", "image")].node_id]
     assert cover.get_type() == "img_resize"
-    # 1536x1024 scaled by max(640/1536, 512/1024) = 0.5 covers the bbox; the 128 px overflow is split evenly.
-    assert (cover.width, cover.height) == (768, 512)
-    assert (output.x, output.y) == (64, 0)
+    # 1280x960 scaled by max(640/1280, 512/960) = 0.5333 covers the bbox at 683x512; the 43 px overflow is split.
+    assert (cover.width, cover.height) == (683, 512)
+    assert (output.x, output.y) == (21, 0)
     assert sources[(cover.id, "image")] == EdgeConnection(node_id="canvas_provider_image", field="item")
 
 
@@ -122,6 +123,51 @@ def test_canvas_output_retains_the_provider_output_metadata(mode: str) -> None:
     provider_metadata = graph.nodes[sources[("canvas_processing_output", "metadata")].node_id]
     assert provider_metadata.get_type() == "core_metadata"
     assert (provider_metadata.width, provider_metadata.height) == BBOX
+
+
+def _upstream(graph: Graph, node_id: str, field: str) -> list[str]:
+    """The node types along the chain that feeds `field` of `node_id`, nearest first, following each node's
+    `image` / `mask` input."""
+    sources = _sources(graph)
+    chain: list[str] = []
+    source = sources[(node_id, field)]
+    while True:
+        node = graph.nodes[source.node_id]
+        chain.append(node.get_type())
+        following = next((name for name in ("image", "mask") if (node.id, name) in sources), None)
+        if following is None:
+            return chain
+        source = sources[(node.id, following)]
+
+
+@pytest.mark.parametrize("mode", ["inpaint", "outpaint"])
+def test_the_provider_receives_the_keep_mask_and_its_metadata_reaches_the_final_blend(mode: str) -> None:
+    graph = Graph.model_validate(GRAPHS[mode])
+    sources = _sources(graph)
+
+    # The provider's output metadata is what the blended canvas image carries.
+    metadata_reader = graph.nodes[sources[("canvas_output", "metadata")].node_id]
+    assert metadata_reader.get_type() == "metadata_from_image"
+    assert sources[(metadata_reader.id, "image")] == EdgeConnection(node_id="canvas_provider_image", field="item")
+    assert graph.nodes["canvas_output"].get_type() == "invokeai_img_blend"
+
+    # The node takes Invoke's keep-mask (black regenerates): the canvas mask tensor (white = regenerate) is inverted
+    # once on its way, and nothing after the inversion flips it again.
+    mask_chain = _upstream(graph, "canvas_processing_output", "mask_image")
+    assert mask_chain[:3] == ["img_resize", "tensor_mask_to_image", "invert_tensor_mask"]
+    assert mask_chain.count("invert_tensor_mask") == 1
+    # The blend uses that same keep-mask to paste the provider result back.
+    assert sources[("expand_mask", "mask")] == sources[("canvas_resize_mask_to_request", "image")]
+    assert sources[("canvas_output", "mask")] == EdgeConnection(node_id="expand_mask", field="image")
+
+
+def test_outpaint_sends_the_infilled_image_as_the_init_image() -> None:
+    graph = Graph.model_validate(GRAPHS["outpaint"])
+
+    assert _upstream(graph, "canvas_processing_output", "init_image")[:2] == ["img_resize", "infill_lama"]
+    assert "infill_lama" not in _upstream(graph, "canvas_processing_output", "mask_image")
+    # The mask is built from the transparent area, not taken from the infill.
+    assert _upstream(graph, "canvas_processing_output", "mask_image")[-1] == "tomask"
 
 
 PROVIDER_COLORS = [(200, 30, 30), (30, 200, 30)]

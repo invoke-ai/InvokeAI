@@ -263,7 +263,7 @@ def test_openai_generate_txt2img_success(monkeypatch: pytest.MonkeyPatch) -> Non
     api_key = "openai-key"
     config = InvokeAIAppConfig(external_openai_api_key=api_key)
     provider = build_provider("openai", config, logging.getLogger("test"))
-    model = _build_model("openai", "gpt-image-1")
+    model = _build_model("openai", "gpt-image-2")
     request = _build_request(model)
     encoded = encode_image_base64(_make_image("purple"))
     captured: dict[str, object] = {}
@@ -298,7 +298,7 @@ def test_openai_generate_uses_base_url(monkeypatch: pytest.MonkeyPatch) -> None:
         external_openai_base_url="https://proxy.openai/",
     )
     provider = build_provider("openai", config, logging.getLogger("test"))
-    model = _build_model("openai", "gpt-image-1")
+    model = _build_model("openai", "gpt-image-2")
     request = _build_request(model)
     encoded = encode_image_base64(_make_image("purple"))
     captured: dict[str, object] = {}
@@ -318,8 +318,7 @@ def test_openai_generate_uses_base_url(monkeypatch: pytest.MonkeyPatch) -> None:
     ("model_id", "timeout", "image_format_field"),
     [
         ("gpt-image-2", 300, {"output_format": "png"}),
-        ("gpt-image-1", 120, {"output_format": "png"}),
-        ("dall-e-3", 120, {"response_format": "b64_json"}),
+        ("gpt-image-2.5-flare", 300, {"output_format": "png"}),
         # A model the catalog does not list is treated as DALL-E.
         ("some-new-model", 120, {"response_format": "b64_json"}),
     ],
@@ -348,7 +347,7 @@ def test_openai_api_family_and_timeout_follow_the_model_profile(
 def test_openai_generate_txt2img_error_response(monkeypatch: pytest.MonkeyPatch) -> None:
     config = InvokeAIAppConfig(external_openai_api_key="openai-key")
     provider = build_provider("openai", config, logging.getLogger("test"))
-    model = _build_model("openai", "gpt-image-1")
+    model = _build_model("openai", "gpt-image-2")
     request = _build_request(model)
 
     def fake_post(url: str, headers: dict, json: dict, timeout: int, **_: Any) -> DummyResponse:
@@ -363,7 +362,7 @@ def test_openai_generate_txt2img_error_response(monkeypatch: pytest.MonkeyPatch)
 def test_openai_generate_inpaint_uses_edit_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
     config = InvokeAIAppConfig(external_openai_api_key="openai-key")
     provider = build_provider("openai", config, logging.getLogger("test"))
-    model = _build_model("openai", "gpt-image-1")
+    model = _build_model("openai", "gpt-image-2")
     request = _build_request(
         model,
         mode="inpaint",
@@ -410,7 +409,7 @@ def test_openai_generate_inpaint_uses_edit_endpoint(monkeypatch: pytest.MonkeyPa
 def test_openai_generate_txt2img_with_references_uses_edit_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
     config = InvokeAIAppConfig(external_openai_api_key="openai-key")
     provider = build_provider("openai", config, logging.getLogger("test"))
-    model = _build_model("openai", "gpt-image-1")
+    model = _build_model("openai", "gpt-image-2")
     request = _build_request(
         model,
         reference_images=[
@@ -463,7 +462,7 @@ def test_openai_transparent_background_result_keeps_alpha(monkeypatch: pytest.Mo
     config = InvokeAIAppConfig(external_openai_api_key="openai-key")
     provider = build_provider("openai", config, logging.getLogger("test"))
     request = dataclasses.replace(
-        _build_request(_build_model("openai", "gpt-image-1")), provider_options={"background": "transparent"}
+        _build_request(_build_model("openai", "gpt-image-2")), provider_options={"background": "transparent"}
     )
     encoded = encode_image_base64(Image.new("RGBA", (32, 32), (0, 0, 0, 0)))
     captured: dict[str, object] = {}

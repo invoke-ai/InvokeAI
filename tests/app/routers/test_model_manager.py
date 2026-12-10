@@ -53,7 +53,7 @@ def test_model_manager_external_config_round_trip(
         key="external_test",
         name="External Test",
         provider_id="openai",
-        provider_model_id="gpt-image-1",
+        provider_model_id="gpt-image-2",
         capabilities=ExternalModelCapabilities(modes=["txt2img"]),
     )
     mm2_model_manager.store.add_model(config)
@@ -81,13 +81,12 @@ def test_model_manager_external_config_round_trip(
 
     assert get_response.status_code == 200
     model_payload = get_response.json()
-    assert model_payload["provider_model_id"] == "gpt-image-1"
+    assert model_payload["provider_model_id"] == "gpt-image-2"
     assert model_payload["cover_image"] == "https://example.com/models/external_test.png"
     # The catalog's option declarations ride on the response; the stored record has none.
     assert [(option["key"], option["type"], option["request_field"]) for option in model_payload["options"]] == [
         ("quality", "enum", "quality"),
         ("background", "enum", "background"),
-        ("input_fidelity", "enum", "input_fidelity"),
     ]
     assert model_payload["options"][0]["values"] == ["auto", "high", "medium", "low"]
     assert payload["models"][0]["options"] == model_payload["options"]
@@ -136,7 +135,7 @@ def test_model_manager_external_starter_model_applies_panel_schema_overrides(
         key="external_starter_schema",
         name="Starter Schema Test",
         provider_id="openai",
-        provider_model_id="gpt-image-1",
+        provider_model_id="gpt-image-2",
         capabilities=ExternalModelCapabilities(
             modes=["txt2img"],
             supports_reference_images=False,
@@ -1834,6 +1833,54 @@ def test_overlaid_external_fields_are_never_written_to_the_record_store(mm2_mode
     assert updated.capabilities.max_total_images is None
 
 
+def test_fields_an_older_invoke_rejects_are_never_stored_for_an_external_record() -> None:
+    from invokeai.app.services.model_records.model_records_sql import _stored_json
+    from invokeai.backend.model_manager.configs.external_api import (
+        ExternalApiModelDefaultSettings,
+        ExternalModelPanelControl,
+        ExternalModelPanelSchema,
+    )
+
+    config = ExternalApiModelConfig(
+        key="external_new_fields",
+        name="New fields",
+        provider_id="atlascloud",
+        provider_model_id="black-forest-labs/flux-dev",
+        capabilities=ExternalModelCapabilities(modes=["txt2img"], supports_strength=True, min_input_images=1),
+        default_settings=ExternalApiModelDefaultSettings(width=512, steps=28, guidance=3.5, strength=0.5),
+        panel_schema=ExternalModelPanelSchema(
+            prompts=[ExternalModelPanelControl(name="reference_images")],
+            generation=[
+                ExternalModelPanelControl(name="steps", number_input_min=1),
+                ExternalModelPanelControl(name="seed"),
+                ExternalModelPanelControl(name="strength"),
+            ],
+        ),
+    )
+
+    document = json.loads(_stored_json(config))
+
+    # Parse the stored parts with models shaped like 7.0's: the current ones minus the fields added since, strict.
+    from pydantic import ConfigDict, create_model
+
+    def as_in_7_0(model: Any, added: set[str]) -> Any:
+        fields = {name: (field.annotation, field) for name, field in model.model_fields.items() if name not in added}
+        return create_model("Old" + model.__name__, __config__=ConfigDict(extra="forbid"), **fields)
+
+    as_in_7_0(ExternalModelCapabilities, {"supports_strength", "min_input_images"}).model_validate(
+        document["capabilities"]
+    )
+    as_in_7_0(ExternalApiModelDefaultSettings, {"steps", "guidance", "strength"}).model_validate(
+        document["default_settings"]
+    )
+    old_names = {"reference_images", "dimensions", "seed"}
+    assert {c["name"] for section in document["panel_schema"].values() for c in section} <= old_names
+    assert not {"supports_strength", "min_input_images"} & set(document["capabilities"])
+    assert document["default_settings"] == {"width": 512, "height": None, "num_images": None}
+    assert [c["name"] for c in document["panel_schema"]["generation"]] == ["seed"]
+    assert [c["name"] for c in document["panel_schema"]["prompts"]] == ["reference_images"]
+
+
 def _external_services(mm2_model_manager: Any, mm2_app_config: Any) -> Any:
     services = type("Services", (), {})()
     services.model_manager = mm2_model_manager
@@ -1864,21 +1911,21 @@ def _installed_external(key: str, provider_id: str, model_id: str, source: str =
 def test_deleting_an_external_model_remembers_its_source(
     monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any
 ) -> None:
-    mm2_model_manager.store.add_model(_installed_external("ext_a", "openai", "gpt-image-1"))
+    mm2_model_manager.store.add_model(_installed_external("ext_a", "openai", "gpt-image-2"))
     services = _external_services(mm2_model_manager, mm2_app_config)
     _patch_invoker(monkeypatch, services)
 
     response = client.delete("/api/v2/models/i/ext_a")
 
     assert response.status_code == 204
-    assert services.external_generation.dismissals.sources() == {"external://openai/gpt-image-1"}
+    assert services.external_generation.dismissals.sources() == {"external://openai/gpt-image-2"}
 
 
 def test_deleting_an_external_model_with_another_source_remembers_both(
     monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any
 ) -> None:
     mm2_model_manager.store.add_model(
-        _installed_external("ext_b", "openai", "gpt-image-1", source="external://openai/my-alias")
+        _installed_external("ext_b", "openai", "gpt-image-2", source="external://openai/my-alias")
     )
     services = _external_services(mm2_model_manager, mm2_app_config)
     _patch_invoker(monkeypatch, services)
@@ -1887,7 +1934,7 @@ def test_deleting_an_external_model_with_another_source_remembers_both(
 
     assert response.json() == {"deleted": ["ext_b"], "failed": []}
     assert services.external_generation.dismissals.sources() == {
-        "external://openai/gpt-image-1",
+        "external://openai/gpt-image-2",
         "external://openai/my-alias",
     }
 
@@ -1917,23 +1964,25 @@ def test_installing_an_external_model_takes_it_off_the_deleted_list(
     monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any
 ) -> None:
     services = _external_services(mm2_model_manager, mm2_app_config)
-    services.external_generation.dismissals.add({"external://openai/gpt-image-1", "external://openai/gpt-image-2"})
+    services.external_generation.dismissals.add(
+        {"external://openai/gpt-image-2.5-flare", "external://openai/gpt-image-2"}
+    )
     queued: list[str] = []
 
     def heuristic_import(source: str, **_: Any) -> ModelInstallJob:
         queued.append(source)
         return ModelInstallJob(
             id=1,
-            source=ExternalModelSource(provider_id="openai", provider_model_id="gpt-image-1"),
+            source=ExternalModelSource(provider_id="openai", provider_model_id="gpt-image-2.5-flare"),
             local_path=Path("."),
         )
 
     monkeypatch.setattr(mm2_model_manager.install, "heuristic_import", heuristic_import)
     _patch_invoker(monkeypatch, services)
 
-    client.post("/api/v2/models/install", params={"source": "external://openai/gpt-image-1"}, json={})
+    client.post("/api/v2/models/install", params={"source": "external://openai/gpt-image-2.5-flare"}, json={})
 
-    assert queued == ["external://openai/gpt-image-1"]
+    assert queued == ["external://openai/gpt-image-2.5-flare"]
     assert services.external_generation.dismissals.sources() == {"external://openai/gpt-image-2"}
 
 
@@ -1950,14 +1999,14 @@ def test_an_installed_external_model_counts_as_the_starter_with_its_ids_whatever
 
     installed = {m["source"]: m["is_installed"] for m in starters if m["source"].startswith("external://openai/")}
     assert installed["external://openai/gpt-image-2"] is True
-    assert installed["external://openai/gpt-image-1"] is False
+    assert installed["external://openai/gpt-image-2.5-flare"] is False
 
 
 def test_an_installed_external_model_whose_definition_is_gone_is_returned_marked_and_locked(
     monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any
 ) -> None:
     mm2_model_manager.store.add_model(_installed_external("ext_d", "openai", "retired-model"))
-    mm2_model_manager.store.add_model(_installed_external("ext_e", "openai", "gpt-image-1"))
+    mm2_model_manager.store.add_model(_installed_external("ext_e", "openai", "gpt-image-2"))
     _patch_invoker(monkeypatch, _external_services(mm2_model_manager, mm2_app_config))
 
     gone = client.get("/api/v2/models/i/ext_d").json()
@@ -1987,7 +2036,7 @@ def test_the_status_of_a_definition_is_never_stored(mm2_model_manager: Any) -> N
 def test_a_failed_delete_does_not_leave_the_model_remembered_as_deleted(
     monkeypatch: Any, client: TestClient, mm2_model_manager: Any, mm2_app_config: Any
 ) -> None:
-    mm2_model_manager.store.add_model(_installed_external("ext_g", "openai", "gpt-image-1"))
+    mm2_model_manager.store.add_model(_installed_external("ext_g", "openai", "gpt-image-2"))
     services = _external_services(mm2_model_manager, mm2_app_config)
     services.external_generation.dismissals.add({"external://openai/other"})
     seen_during_delete: list[frozenset[str]] = []
@@ -2003,7 +2052,7 @@ def test_a_failed_delete_does_not_leave_the_model_remembered_as_deleted(
 
     assert response.json()["failed"][0]["key"] == "ext_g"
     # The dismissal was recorded before the delete, and taken back when it failed; older entries stay.
-    assert seen_during_delete == [frozenset({"external://openai/other", "external://openai/gpt-image-1"})]
+    assert seen_during_delete == [frozenset({"external://openai/other", "external://openai/gpt-image-2"})]
     assert services.external_generation.dismissals.sources() == {"external://openai/other"}
 
 
@@ -2018,4 +2067,4 @@ def test_an_external_starter_is_never_installed_by_its_name(
     starters = client.get("/api/v2/models/starter_models").json()["starter_models"]
 
     installed = {m["source"]: m["is_installed"] for m in starters if m["source"].startswith("external://openai/")}
-    assert installed["external://openai/gpt-image-1"] is False
+    assert installed["external://openai/gpt-image-2"] is False

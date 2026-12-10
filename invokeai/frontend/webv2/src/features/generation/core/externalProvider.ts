@@ -20,6 +20,79 @@ export const isExternalGenerationMode = (value: unknown): value is ExternalGener
 const getCapabilities = (model: GenerateModelConfig | undefined): ExternalModelCapabilities | null =>
   model?.type === 'external_image_generator' ? (model.capabilities ?? null) : null;
 
+export type ExternalSamplingControlName = 'guidance' | 'steps' | 'strength';
+
+/** The range a model's panel schema gives one numeric control; a missing bound is null, and the UI picks its own. */
+export interface ExternalSamplingControl {
+  min: number | null;
+  max: number | null;
+  sliderMax: number | null;
+  step: number | null;
+  /** The model's default value, if it names one. */
+  defaultValue: number | null;
+}
+
+const SAMPLING_CAPABILITY = {
+  guidance: 'supports_guidance',
+  steps: 'supports_steps',
+  strength: 'supports_strength',
+} as const satisfies Record<ExternalSamplingControlName, keyof ExternalModelCapabilities>;
+
+const finiteOrNull = (value: number | null | undefined): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? value : null;
+
+/** The control's range when the model supports it, else null: the control is hidden and nothing is sent. */
+export const getExternalSamplingControl = (
+  model: GenerateModelConfig | undefined,
+  name: ExternalSamplingControlName
+): ExternalSamplingControl | null => {
+  if (model?.type !== 'external_image_generator' || model.capabilities?.[SAMPLING_CAPABILITY[name]] !== true) {
+    return null;
+  }
+
+  const panel = model.panel_schema?.generation?.find((control) => control.name === name);
+
+  return {
+    defaultValue: finiteOrNull(model.default_settings?.[name]),
+    // The server bounds a value by the input range, else the slider range.
+    max: finiteOrNull(panel?.number_input_max) ?? finiteOrNull(panel?.slider_max),
+    min: finiteOrNull(panel?.number_input_min) ?? finiteOrNull(panel?.slider_min),
+    sliderMax: finiteOrNull(panel?.slider_max),
+    step: finiteOrNull(panel?.fine_step),
+  };
+};
+
+/** Why `value` is outside the model's range for `name`, or null; the server rejects the same values. */
+export const getExternalSamplingReason = (
+  model: GenerateModelConfig | undefined,
+  name: Exclude<ExternalSamplingControlName, 'strength'>,
+  value: number
+): string | null => {
+  const control = getExternalSamplingControl(model, name);
+
+  if (!control || !model) {
+    return null;
+  }
+
+  const label = name === 'steps' ? 'Steps' : 'Guidance';
+
+  if (control.min !== null && value < control.min) {
+    return `${label} must be at least ${control.min} for ${model.name}.`;
+  }
+
+  return control.max !== null && value > control.max
+    ? `${label} must be at most ${control.max} for ${model.name}.`
+    : null;
+};
+
+/** The model's range clamp for a default or a canvas value; unbounded sides stay open. */
+export const clampToExternalSamplingControl = (control: ExternalSamplingControl, value: number): number =>
+  Math.min(control.max ?? Number.POSITIVE_INFINITY, Math.max(control.min ?? Number.NEGATIVE_INFINITY, value));
+
+/** Canvas modes beyond image-to-image need the model's `inpaint` mode (a provider mask). */
+export const supportsExternalInpaint = (model: GenerateModelConfig | undefined): boolean =>
+  getCapabilities(model)?.modes?.includes('inpaint') === true;
+
 /** Init, reference and output images of one request share this total; null when the model sets none. */
 export const getExternalMaxTotalImages = (model: GenerateModelConfig | undefined): number | null =>
   getCapabilities(model)?.max_total_images ?? null;
@@ -163,9 +236,10 @@ export const describeExternalCanvasRefusal = (
   }
 };
 
-/** Image-to-image is the only edit mode Canvas compiles, so inpaint-only models cannot use frame content. */
+/** Canvas edits (image-to-image, inpaint, outpaint) all need the frame content as an init image. */
 export const isExternalTextOnlyCanvasModel = (model: GenerateModelConfig): boolean =>
-  model.type === 'external_image_generator' && !(model.capabilities?.modes ?? ['txt2img']).includes('img2img');
+  model.type === 'external_image_generator' &&
+  !(model.capabilities?.modes ?? ['txt2img']).some((mode) => mode === 'img2img' || mode === 'inpaint');
 
 /** Whether a request has an init image (a Canvas edit mode) or enabled reference images. */
 export const hasExternalImageInputs = (
@@ -173,6 +247,34 @@ export const hasExternalImageInputs = (
   model: GenerateModelConfig,
   mode: ExternalGenerationMode
 ): boolean => mode !== 'txt2img' || getExternalReferenceImages(settings, model).length > 0;
+
+export interface ExternalSamplingFields {
+  steps?: number;
+  guidance?: number;
+  strength?: number;
+}
+
+/**
+ * The generic node's sampling inputs: each only when the model supports it, clamped to its range. Strength is the
+ * canvas strength of an edit and absent for text-to-image, which has no init image to keep.
+ */
+export const getExternalSamplingFields = (
+  settings: Pick<GenerateSettings, 'cfgScale' | 'steps'>,
+  model: GenerateModelConfig,
+  canvasStrength: number | null
+): ExternalSamplingFields => {
+  const steps = getExternalSamplingControl(model, 'steps');
+  const guidance = getExternalSamplingControl(model, 'guidance');
+  const strength = canvasStrength === null ? null : getExternalSamplingControl(model, 'strength');
+
+  return {
+    ...(steps ? { steps: Math.round(clampToExternalSamplingControl(steps, settings.steps)) } : {}),
+    ...(guidance ? { guidance: clampToExternalSamplingControl(guidance, settings.cfgScale) } : {}),
+    ...(strength && canvasStrength !== null
+      ? { strength: clampToExternalSamplingControl(strength, canvasStrength) }
+      : {}),
+  };
+};
 
 /** The `provider_options` of the generic external node: every applicable declared option with its effective value. */
 export const getExternalProviderOptions = (
@@ -186,9 +288,15 @@ export const getExternalProviderOptions = (
 export const getExternalProviderMetadata = (
   settings: GenerateSettings,
   model: GenerateModelConfig,
-  providerOptions: ExternalOptionValues
+  providerOptions: ExternalOptionValues,
+  sampling: ExternalSamplingFields = {}
 ): Record<string, unknown> => {
-  const metadata: Record<string, unknown> = {};
+  // Steps and CFG are recorded only where the request carries them, so a recall never shows a value the model ignored.
+  const metadata: Record<string, unknown> = {
+    cfg_scale: sampling.guidance,
+    steps: sampling.steps,
+    ...(sampling.strength === undefined ? {} : { strength: sampling.strength }),
+  };
   const imageSize = resolveExternalImageSize(settings, model);
 
   if (imageSize !== null) {

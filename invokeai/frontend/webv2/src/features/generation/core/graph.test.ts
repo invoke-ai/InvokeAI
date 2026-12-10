@@ -528,14 +528,62 @@ describe('compileGenerateGraph', () => {
     expect(getEdge(graph, 'canvas_output', 'seed')?.source.node_id).toBe('seed');
   });
 
-  it('wires no negative prompt into the generic external node', () => {
-    const graph = compile({
+  describe('external sampling fields', () => {
+    const samplingModel: GenerateModelConfig = {
       ...externalModel,
-      capabilities: { modes: ['txt2img'], supports_negative_prompt: true, supports_seed: false },
+      capabilities: {
+        modes: ['txt2img'],
+        supports_guidance: true,
+        supports_negative_prompt: true,
+        supports_seed: false,
+        supports_steps: true,
+      },
+      default_settings: { guidance: 3.5, steps: 28 },
+      panel_schema: {
+        generation: [
+          { name: 'steps', number_input_max: 50, number_input_min: 1 },
+          { name: 'guidance', number_input_max: 20, number_input_min: 1 },
+        ],
+      },
+    };
+
+    it('wires the negative prompt, steps and guidance of a model that supports them, and records them', () => {
+      const graph = compile(samplingModel, { negativePrompt: 'blurry', steps: 30, cfgScale: 4 });
+
+      expect(getEdge(graph, 'canvas_output', 'negative_prompt')?.source.node_id).toBe('negative_prompt');
+      expect(graph.nodes.canvas_output).toMatchObject({ guidance: 4, steps: 30 });
+      expect(graph.nodes.canvas_output).not.toHaveProperty('strength');
+      expect(getEdge(graph, 'canvas_output', 'seed')).toBeUndefined();
+      expect(getNodeByType(graph, 'core_metadata')).toMatchObject({ cfg_scale: 4, steps: 30 });
+      expect(getEdge(graph, getNodeByType(graph, 'core_metadata')!.id, 'negative_prompt')?.source.node_id).toBe(
+        'negative_prompt'
+      );
     });
 
-    expect(getEdge(graph, 'canvas_output', 'negative_prompt')).toBeUndefined();
-    expect(getEdge(graph, 'canvas_output', 'seed')).toBeUndefined();
+    it('starts from the model defaults', () => {
+      expect(getDefaultGenerateSettings(samplingModel)).toMatchObject({ cfgScale: 3.5, steps: 28 });
+      expect(compile(samplingModel).nodes.canvas_output).toMatchObject({ guidance: 3.5, steps: 28 });
+    });
+
+    it('sends and records nothing the model does not support, or an empty or disabled negative prompt', () => {
+      const plain = compile(externalModel, { cfgScale: 4, negativePrompt: 'blurry', steps: 30 });
+
+      expect(plain.nodes.canvas_output).not.toHaveProperty('steps');
+      expect(plain.nodes.canvas_output).not.toHaveProperty('guidance');
+      expect(getEdge(plain, 'canvas_output', 'negative_prompt')).toBeUndefined();
+      expect(getNodeByType(plain, 'core_metadata')?.steps).toBeUndefined();
+      expect(getNodeByType(plain, 'core_metadata')?.cfg_scale).toBeUndefined();
+      expect(
+        getEdge(compile(samplingModel, { negativePrompt: '  ' }), 'canvas_output', 'negative_prompt')
+      ).toBeUndefined();
+      expect(
+        getEdge(
+          compile(samplingModel, { negativePrompt: 'blurry', negativePromptEnabled: false }),
+          'canvas_output',
+          'negative_prompt'
+        )
+      ).toBeUndefined();
+    });
   });
 
   describe('external provider options', () => {

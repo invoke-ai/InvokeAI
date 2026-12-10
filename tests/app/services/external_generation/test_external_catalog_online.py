@@ -289,12 +289,12 @@ def test_every_file_has_a_status_against_the_last_check(env: Env) -> None:
 
 
 def test_a_file_with_a_newer_schema_needs_a_newer_invoke_and_offers_no_update(env: Env) -> None:
-    env.server.add_file("alpha.json", env.server.doc("alpha", revision=2), schema_version=2, min_invoke_version="7.5.0")
+    env.server.add_file("alpha.json", env.server.doc("alpha", revision=2), schema_version=3)
     env.check()
 
     row = env.rows()["alpha.json"]
 
-    assert (row.status, row.required_version, row.update_available) == ("needs_newer_invoke", "7.5.0", False)
+    assert (row.status, row.required_version, row.update_available) == ("needs_newer_invoke", None, False)
 
 
 def test_a_file_that_is_up_to_date_or_ahead_of_the_catalog_is_current(env: Env) -> None:

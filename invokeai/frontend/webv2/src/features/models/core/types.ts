@@ -129,6 +129,9 @@ export interface ExternalModelDefaultSettings {
   width?: number | null;
   height?: number | null;
   num_images?: number | null;
+  steps?: number | null;
+  guidance?: number | null;
+  strength?: number | null;
 }
 
 export type AnyModelDefaultSettings = MainModelDefaultSettings &
@@ -154,6 +157,8 @@ export interface ExternalModelCapabilities {
   supports_seed?: boolean;
   supports_guidance?: boolean;
   supports_steps?: boolean;
+  supports_strength?: boolean;
+  min_input_images?: number | null;
   max_images_per_request?: number | null;
   max_image_size?: ExternalImageSize | null;
   max_reference_images?: number | null;
@@ -162,7 +167,7 @@ export interface ExternalModelCapabilities {
   allowed_aspect_ratios?: string[] | null;
   aspect_ratio_sizes?: Record<string, ExternalImageSize> | null;
   resolution_presets?: unknown[] | null;
-  mask_format?: string;
+  mask_format?: 'alpha' | 'binary' | 'none';
   input_image_required_for?: ExternalGenerationMode[] | null;
 }
 
@@ -242,6 +247,8 @@ export interface ModelConfig {
   control_architecture?: 'fun_union' | 'instantx_union';
   /** Spandrel upscalers: native scale (1 = same size); null when installed before it was recorded. */
   scale?: number | null;
+  /** External API models: ranges of the numeric generation controls (steps, guidance, strength). */
+  panel_schema?: components['schemas']['ExternalModelPanelSchema'] | null;
   /** External API models. */
   provider_id?: string;
   provider_model_id?: string;

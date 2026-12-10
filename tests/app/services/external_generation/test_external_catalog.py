@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -110,7 +111,7 @@ def test_providers_use_the_catalog_base_url_unless_the_app_config_overrides_it(
 
 
 def test_a_newer_schema_version_skips_only_that_file(tmp_path: Path) -> None:
-    _write(tmp_path, "atlascloud", schema_version=2, models=[{"anything": "the future format may hold"}])
+    _write(tmp_path, "atlascloud", schema_version=3, models=[{"anything": "the future format may hold"}])
     _write(
         tmp_path, "openai", provider={"id": "openai", "name": "O", "protocol": "openai_images", "base_url": "https://o"}
     )
@@ -895,3 +896,47 @@ def test_a_numeric_spelling_of_a_private_address_is_a_private_host(host: str) ->
     from invokeai.app.services.external_generation.external_catalog_schema import validate_base_url
 
     assert validate_base_url(host) == host
+
+
+def test_a_version_1_file_still_loads_beside_a_version_2_one(tmp_path: Path) -> None:
+    _write(tmp_path, "atlascloud", schema_version=1)
+    _write(
+        tmp_path,
+        "openai",
+        schema_version=2,
+        provider={"id": "openai", "name": "O", "protocol": "openai_images", "base_url": "https://o"},
+        models=[_model("m")],
+    )
+
+    catalog = _load(tmp_path)
+
+    assert catalog.errors == []
+    assert set(catalog.providers) == {"atlascloud", "openai"}
+
+
+@pytest.mark.parametrize(
+    ("capabilities", "message"),
+    [
+        ({"modes": ["txt2img", "inpaint"]}, "needs a mask_format"),
+        ({"modes": ["inpaint"], "mask_format": "none"}, "needs a mask_format"),
+        ({"modes": ["img2img"], "min_input_images": 3, "max_reference_images": 2}, r"min_input_images \(3\)"),
+    ],
+)
+def test_a_model_with_impossible_capabilities_is_refused_by_name(
+    tmp_path: Path, capabilities: dict[str, Any], message: str
+) -> None:
+    _write(tmp_path, "atlascloud", models=[_model("good"), _model("bad", capabilities=capabilities)])
+
+    catalog = _load(tmp_path)
+
+    assert [m.provider_model_id for m in catalog.models] == ["good"]
+    assert len(catalog.errors) == 1
+    assert catalog.errors[0].provider_model_id == "bad"
+    assert re.search(message, catalog.errors[0].message)
+
+
+def test_inpaint_with_a_mask_format_and_a_consistent_input_range_load(tmp_path: Path) -> None:
+    capabilities = {"modes": ["inpaint"], "mask_format": "binary", "min_input_images": 1, "max_reference_images": 1}
+    _write(tmp_path, "atlascloud", models=[_model("ok", capabilities=capabilities)])
+
+    assert _load(tmp_path).errors == []

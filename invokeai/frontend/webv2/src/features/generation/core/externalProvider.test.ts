@@ -6,6 +6,8 @@ import {
   findExternalResolutionPreset,
   getExternalAspectRatioSizes,
   getExternalReferenceImages,
+  getExternalSamplingControl,
+  getExternalSamplingFields,
   resolveExternalCanvasRequestSize,
   resolveExternalImageSize,
 } from './externalProvider';
@@ -13,7 +15,7 @@ import {
 const external = (
   providerId: string,
   capabilities: ExternalImageGeneratorModelConfig['capabilities'],
-  providerModelId = providerId === 'openai' ? 'gpt-image-1' : `${providerId}-model`
+  providerModelId = providerId === 'openai' ? 'gpt-image-2' : `${providerId}-model`
 ): GenerateModelConfig => ({
   base: 'external',
   capabilities,
@@ -213,5 +215,54 @@ describe('Canvas request size', () => {
     expect(
       resolveExternalCanvasRequestSize(external('atlascloud', { modes: ['txt2img'] }), { height: 333, width: 777 })
     ).toEqual({ height: 333, width: 777 });
+  });
+});
+
+describe('external sampling controls', () => {
+  const model = external('atlas', {
+    supports_guidance: true,
+    supports_steps: true,
+  }) as ExternalImageGeneratorModelConfig;
+  const ranged: GenerateModelConfig = {
+    ...model,
+    default_settings: { guidance: 3.5, steps: 28 },
+    panel_schema: {
+      generation: [{ fine_step: 0.1, name: 'guidance', number_input_max: 20, number_input_min: 1, slider_max: 10 }],
+    },
+  };
+
+  it('offers a control only for a supported capability, with the range the panel schema gives', () => {
+    expect(getExternalSamplingControl(ranged, 'guidance')).toEqual({
+      defaultValue: 3.5,
+      max: 20,
+      min: 1,
+      sliderMax: 10,
+      step: 0.1,
+    });
+    expect(getExternalSamplingControl(ranged, 'steps')).toMatchObject({ defaultValue: 28, max: null, min: null });
+    expect(getExternalSamplingControl(ranged, 'strength')).toBeNull();
+    expect(getExternalSamplingControl(external('openai', { supports_steps: false }), 'steps')).toBeNull();
+  });
+
+  it('falls back to the slider range where the panel names no input range, as the server does', () => {
+    const sliderOnly: GenerateModelConfig = {
+      ...ranged,
+      panel_schema: { generation: [{ name: 'guidance', slider_max: 12, slider_min: 2 }] },
+    };
+
+    expect(getExternalSamplingControl(sliderOnly, 'guidance')).toMatchObject({ max: 12, min: 2, sliderMax: 12 });
+  });
+
+  it('sends strength only for an edit and clamps every value to the range', () => {
+    const strengthModel: GenerateModelConfig = {
+      ...ranged,
+      capabilities: { ...ranged.capabilities, supports_strength: true },
+    };
+
+    expect(getExternalSamplingFields({ cfgScale: 99, steps: 12.4 }, strengthModel, null)).toEqual({
+      guidance: 20,
+      steps: 12,
+    });
+    expect(getExternalSamplingFields({ cfgScale: 4, steps: 12 }, strengthModel, 0.6)).toMatchObject({ strength: 0.6 });
   });
 });

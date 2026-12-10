@@ -13,7 +13,7 @@ import socket
 from typing import Any
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from invokeai.backend.model_manager.configs.external_api import (
     ExternalApiModelDefaultSettings,
@@ -21,7 +21,7 @@ from invokeai.backend.model_manager.configs.external_api import (
     ExternalModelPanelSchema,
 )
 
-SUPPORTED_SCHEMA_VERSION = 1
+SUPPORTED_SCHEMA_VERSION = 2
 
 # `http` is for servers on the admin's own machine or network, such as a local OpenAI-compatible server.
 _LOCAL_SUFFIXES = (".lan", ".local", ".internal", ".home.arpa")
@@ -176,6 +176,20 @@ class CatalogModel(BaseModel):
     min_invoke_version: str | None = Field(default=None, description="Oldest Invoke that can use this model")
 
     model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _check_capabilities(self) -> "CatalogModel":
+        """Combinations of capabilities that cannot work. They are checked here, not on `ExternalModelCapabilities`,
+        which stored records parse too."""
+        capabilities = self.capabilities
+        if "inpaint" in capabilities.modes and capabilities.mask_format == "none":
+            raise ValueError("capabilities: a model with the 'inpaint' mode needs a mask_format of 'alpha' or 'binary'")
+        minimum, maximum = capabilities.min_input_images, capabilities.max_reference_images
+        if minimum is not None and maximum is not None and minimum > maximum:
+            raise ValueError(
+                f"capabilities: min_input_images ({minimum}) is more than max_reference_images ({maximum})"
+            )
+        return self
 
 
 class CatalogFile(BaseModel):

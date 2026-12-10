@@ -4,7 +4,7 @@ title: Alibaba Cloud DashScope
 
 import { Steps } from '@astrojs/starlight/components'
 
-Invoke unterstützt den Bildgenerierungsdienst **DashScope** von Alibaba Cloud und bietet damit Zugriff auf die **Qwen Image**-Familie und auf **Wan 2.6** für Text-zu-Bild. Qwen Image ist besonders stark beim zweisprachigen Rendern von Text (Chinesisch / Englisch).
+Invoke unterstützt den Bildgenerierungsdienst **DashScope** von Alibaba Cloud und bietet Zugriff auf die **Qwen-Image**-Familie und die Bildmodelle **Wan 2.6 / 2.7**. Qwen Image ist besonders stark bei der zweisprachigen (Chinesisch / Englisch) Textdarstellung.
 
 ## API-Schlüssel erhalten
 
@@ -37,18 +37,21 @@ DashScope hat getrennte Bereitstellungen für international (`dashscope-intl.ali
 
 | Modell | Modi | Seitenverhältnisse | Batch | Hinweise |
 | --- | --- | --- | --- | --- |
-| **Qwen Image 2.0 Pro** | txt2img | 1:1, 4:3, 3:4, 16:9, 9:16 | bis zu 4 | Beste Qualität, 2K-Ausgabe, hervorragender zweisprachiger Text. |
-| **Qwen Image 2.0** | txt2img | 1:1, 4:3, 3:4, 16:9, 9:16 | bis zu 4 | Schnellere / günstigere 2K-Variante von 2.0 Pro. |
-| **Qwen Image Max** | txt2img | 1:1, 4:3, 3:4, 16:9, 9:16 | bis zu 4 | Hohe Qualität bei einer nativen Größe von ca. 1,3K. |
-| **Wan 2.6 Text-to-Image** | txt2img | 1:1, 4:3, 3:4, 16:9, 9:16 | bis zu 4 | Fotorealistisches T2I bei 1K. |
+| **Qwen Image 3.0 Pro** | txt2img, img2img | 1:1, 4:3, 3:4, 16:9, 9:16 | bis zu 4 | 2K-Ausgabe; bearbeitet bis zu 3 Eingabebilder. |
+| **Qwen Image 3.0** | txt2img, img2img | 1:1, 4:3, 3:4, 16:9, 9:16 | bis zu 4 | Schnelleres / günstigeres Geschwister von 3.0 Pro. |
+| **Qwen Image 2.0 Pro** | txt2img, img2img | 1:1, 4:3, 3:4, 16:9, 9:16 | bis zu 4 | 2K-Ausgabe, hervorragender zweisprachiger Text; bearbeitet bis zu 3 Eingabebilder. |
+| **Qwen Image 2.0** | txt2img, img2img | 1:1, 4:3, 3:4, 16:9, 9:16 | bis zu 4 | Schnelleres / günstigeres 2K-Geschwister von 2.0 Pro. |
+| **Wan 2.7 Image** | txt2img, img2img | 1:1, 4:3, 3:4, 16:9, 9:16 | 1 | Bildbearbeitung; braucht 1 bis 4 Eingabebilder. |
+| **Wan 2.6 Image** | txt2img, img2img | 1:1, 4:3, 3:4, 16:9, 9:16 | 1 | Bildbearbeitung; braucht 1 bis 4 Eingabebilder. |
+| **Wan 2.6 Text-to-Image** | txt2img | 1:1, 4:3, 3:4, 16:9, 9:16 | bis zu 4 | Fotorealistisches T2I in 1K. |
 
-Alle Modelle unterstützen **seed**. Negative Prompts werden derzeit nicht an DashScope weitergeleitet, daher wird die Eingabe für den negativen Prompt bei diesen Anbietern ignoriert. Keines der Alibaba-Cloud-Modelle unterstützt in Invoke derzeit img2img (Bearbeitungen über die Denoising-Stärke) oder Inpaint (maskenbasierte Bearbeitungen).
+Alle Modelle unterstützen **Seed** und einen **negativen Prompt**. Die Qwen-Image-Modelle bearbeiten das Ausgangsbild und die Referenzbilder, die Sie ihnen geben, zusammen bis zu 3 (das Ausgangsbild wird zuerst gesendet). Die Wan-Image-Modelle bearbeiten nur: Fügen Sie mindestens ein Eingabebild hinzu. Qwen Image Max gibt es beim Anbieter und in Invoke nicht mehr. DashScope kennt weder eine Inpaint-Maske noch eine Denoising-Stärke.
 
 ## Tipps
 
 <Steps>
 1. Zweisprachige Prompts. Qwen Image ist ungewöhnlich gut darin, chinesischen Text und gemischtsprachige Prompts zu rendern. Es ist eine gute Wahl, wenn Ihr Prompt oder die gewünschte Ausgabe nicht-lateinische Schrift enthält.
-2. Keines der mitgelieferten Alibaba-Cloud-Modelle nimmt Referenzbilder, Masken oder eine Denoising-Stärke an.
+2. Qwen-Image- und Wan-Image-Modelle nehmen Referenzbilder (und ein Ausgangsbild) an; kein Alibaba-Cloud-Modell nimmt eine Maske oder eine Denoising-Stärke an.
 3. Batches sind auf 4 Bilder pro Anfrage begrenzt. Größere Batches werden auf mehrere API-Aufrufe aufgeteilt.
-4. Die Kosten unterscheiden sich je nach Modell. Qwen Image 2.0 Pro ist das teuerste, Qwen Image 2.0 das günstigste der 2.0-Familie. Prüfen Sie die Preisseite von Alibaba Cloud, bevor Sie große Batches ausführen.
+4. Die Kosten variieren je Modell — die Pro-Modelle sind am teuersten. Prüfen Sie die Preisseite von Alibaba Cloud, bevor Sie große Batches ausführen.
 </Steps>

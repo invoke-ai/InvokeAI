@@ -32,11 +32,17 @@ Restart Invoke after editing the file by hand. [Using external models](/users-gu
 
 | Model | Modes | Reference Images | Notes |
 | --- | --- | --- | --- |
-| **Gemini 2.5 Flash Image** | txt2img | Yes | 10 aspect ratios, fixed per-ratio resolutions. |
-| **Gemini 3 Pro Image Preview** | txt2img | Up to 14 (6 object + 5 character) | 1K / 2K / 4K resolution presets. |
-| **Gemini 3.1 Flash Image Preview** | txt2img | Up to 14 (10 object + 4 character) | 512 / 1K / 2K / 4K resolution presets. |
+| **Gemini Nano Banana 3** | txt2img, img2img, inpaint | Up to 14 | 1K / 2K / 4K presets, ratios from 1:8 to 8:1. Edits under a mask. |
+| **Gemini Nano Banana 2.1** | txt2img, img2img | Up to 14 | 1K / 2K / 4K presets, ratios from 1:8 to 8:1. |
+| **Gemini 3 Pro Image** | txt2img, img2img | Up to 14 (6 object + 5 character) | 1K / 2K / 4K resolution presets. |
+| **Gemini 3.1 Flash Image** | txt2img, img2img | Up to 14 (10 object + 4 character) | 512 / 1K / 2K / 4K presets, ratios from 1:8 to 8:1. |
+| **Gemini 3.1 Flash Lite Image** | txt2img, img2img | Yes | Fixed per-ratio resolutions. |
+| **Gemini 2.5 Flash Image** | txt2img, img2img | Yes | 10 aspect ratios, fixed per-ratio resolutions. |
+| **Gemini 3 Pro Image Preview**, **Gemini 3.1 Flash Image Preview** | txt2img, img2img | Up to 14 | Deprecated by Google, replaced by the two models above. Still answering. |
 
-Reference-image input is used to condition generation but counts as txt2img — neither img2img (denoising strength) nor inpaint (mask) is supported for Gemini.
+Gemini edits an init image by following the prompt as an instruction. There is no denoising strength.
+
+**Gemini Nano Banana 3** also edits under a mask, which makes inpaint and outpaint on the Canvas possible. Invoke sends the init image and the mask as tagged parts of the request; the mask is a PNG the size of the init image, white where the model regenerates. The init image must be at least 512×512 with a ratio of at most 8:1. The 8K size is not offered.
 
 All Gemini models are single-image-per-request — batch size is fixed at 1. To generate multiple variations, queue multiple invocations.
 
@@ -51,7 +57,7 @@ Gemini 3 models list their resolution presets under **Provider size** in the Siz
 
 ## Canvas
 
-Gemini models generate only from text, so on the Canvas the bounding box must be free of raster content: hide raster layers or move their content out of the box to generate. Invoke asks for the size whose aspect ratio is closest to the bounding box's; for Gemini 3 that is the smallest named size covering the box at that ratio, such as `2K` for a 2000×2000 box. The result is scaled to cover the bounding box and cropped to it from the center, so it is never stretched.
+Gemini models generate from the Canvas: an empty bounding box runs text-to-image, and a filled one sends the composited bounding box as the init image to edit. Nano Banana 3 can also inpaint and outpaint (see above). Invoke asks for the size whose aspect ratio is closest to the bounding box's; for Gemini 3 that is the smallest named size covering the box at that ratio, such as `2K` for a 2000×2000 box. A text-to-image result is scaled to cover the bounding box and cropped to it from the center, so it is never stretched.
 
 ## Tips
 

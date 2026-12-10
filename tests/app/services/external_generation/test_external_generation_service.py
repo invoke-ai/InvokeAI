@@ -61,7 +61,7 @@ def _build_model(capabilities: ExternalModelCapabilities) -> ExternalApiModelCon
         key="external_test",
         name="External Test",
         provider_id="openai",
-        provider_model_id="gpt-image-1",
+        provider_model_id="gpt-image-2",
         capabilities=capabilities,
     )
 
@@ -138,7 +138,7 @@ def test_generate_requires_init_image_for_img2img() -> None:
 
 
 def test_generate_requires_mask_for_inpaint() -> None:
-    model = _build_model(ExternalModelCapabilities(modes=["inpaint"]))
+    model = _build_model(ExternalModelCapabilities(modes=["inpaint"], mask_format="alpha"))
     request = _build_request(model=model, mode="inpaint", init_image=_make_image())
     provider = DummyProvider("openai", configured=True, result=ExternalGenerationResult(images=[]))
     service = ExternalGenerationService({"openai": provider}, logging.getLogger("test"), catalog=catalog_for(model))
@@ -233,13 +233,13 @@ GPT_IMAGE_DEFAULTS = {"quality": "auto", "background": "auto"}
 
 
 def _as_sent(request: ExternalGenerationRequest) -> ExternalGenerationRequest:
-    """A gpt-image-1 request as the service hands it to the provider: with the catalog's profile and options, and the
+    """A gpt-image-2 request as the service hands it to the provider: with the catalog's profile and options, and the
     options that need an image input left out when there is none."""
     return dataclasses.replace(
         request,
-        model=request.model.model_copy(update={"options": list(catalog_options("openai", "gpt-image-1"))}),
-        protocol_profile=catalog_profile("openai", "gpt-image-1"),
-        declared_options=catalog_options("openai", "gpt-image-1"),
+        model=request.model.model_copy(update={"options": list(catalog_options("openai", "gpt-image-2"))}),
+        protocol_profile=catalog_profile("openai", "gpt-image-2"),
+        declared_options=catalog_options("openai", "gpt-image-2"),
         provider_options=GPT_IMAGE_DEFAULTS,
     )
 
@@ -258,7 +258,7 @@ def test_generate_happy_path() -> None:
 
 
 def test_generate_resizes_inpaint_result_to_original_init_size() -> None:
-    model = _build_model(ExternalModelCapabilities(modes=["inpaint"]))
+    model = _build_model(ExternalModelCapabilities(modes=["inpaint"], mask_format="alpha"))
     request = _build_request(
         model=model,
         mode="inpaint",
@@ -291,6 +291,11 @@ def test_generate_snaps_unlisted_ratio_when_model_has_no_bucket_sizes() -> None:
 
     assert provider.last_request is not None
     assert (provider.last_request.width, provider.last_request.height) == (1360, 765)
+
+
+def _required_inputs(capabilities: ExternalModelCapabilities) -> list[ExternalReferenceImage]:
+    """The reference images a model that only edits needs before it takes any request."""
+    return [ExternalReferenceImage(image=_make_image())] * (capabilities.min_input_images or 0)
 
 
 def _starter_sizes() -> list[tuple[str, str, int, int, bool]]:
@@ -331,7 +336,9 @@ def test_starter_model_offered_sizes_are_accepted(
     provider = DummyProvider(provider_id, configured=True, result=ExternalGenerationResult(images=[]))
     service = ExternalGenerationService({provider_id: provider}, logging.getLogger("test"), catalog=CATALOG)
 
-    service.generate(_build_request(model=model, width=width, height=height))
+    service.generate(
+        _build_request(model=model, width=width, height=height, reference_images=_required_inputs(starter.capabilities))
+    )
 
     sent = provider.last_request
     assert sent is not None
@@ -404,7 +411,14 @@ def test_starter_model_ratio_request_is_moved_to_its_bucket(source: str, ratio: 
     service = ExternalGenerationService({provider_id: provider}, logging.getLogger("test"), catalog=CATALOG)
     left, right = (int(part) for part in ratio.split(":"))
 
-    service.generate(_build_request(model=model, width=left * 16, height=right * 16))
+    service.generate(
+        _build_request(
+            model=model,
+            width=left * 16,
+            height=right * 16,
+            reference_images=_required_inputs(starter.capabilities),
+        )
+    )
 
     assert provider.last_request is not None
     assert (provider.last_request.width, provider.last_request.height) == (width, height)
@@ -485,7 +499,7 @@ def test_a_model_whose_catalog_entry_failed_to_load_names_the_error(tmp_path: Pa
             {
                 "schema_version": 1,
                 "provider": {"id": "openai", "name": "OpenAI", "protocol": "openai_images", "base_url": "https://x"},
-                "models": [{"provider_model_id": "gpt-image-1", "name": "Broken", "capabilities": {}}],
+                "models": [{"provider_model_id": "gpt-image-2", "name": "Broken", "capabilities": {}}],
             }
         )
     )
@@ -525,7 +539,7 @@ def test_a_reloaded_catalog_replaces_providers_and_definitions_together() -> Non
     new = DummyProvider("openai", configured=True, result=ExternalGenerationResult(images=[]))
     service = ExternalGenerationService({"openai": old}, logging.getLogger("test"), catalog=CATALOG)
 
-    replacement = catalog_for(model.model_copy(update={"provider_model_id": "gpt-image-1"}))
+    replacement = catalog_for(model.model_copy(update={"provider_model_id": "gpt-image-2"}))
     service.reload(replacement, {"openai": new})
     service.generate(_build_request(model=model))
 

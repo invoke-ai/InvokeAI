@@ -24,6 +24,9 @@ class DashScopeProfile(ExternalProtocolProfile):
     the async image-generation endpoint with a flat prompt and task polling. A model without an endpoint is refused."""
 
     endpoint: Literal["sync", "async"] | None = None
+    # Sent as `parameters.enable_interleave` when set. The Wan image models (`wan2.6-image` and later) take it:
+    # `false` selects image editing and generation, `true` interleaved text and image output.
+    enable_interleave: bool | None = None
 
 
 _TASK_POLL_INTERVAL = 5  # seconds
@@ -70,10 +73,12 @@ class DashScopeProtocol(ExternalProtocol):
 
         content: list[dict[str, str]] = []
 
-        # Reference images: DashScope multimodal accepts up to 3 input images for the
-        # qwen-image-edit family; we let the API surface its own limit if exceeded.
-        for ref in request.reference_images:
-            content.append({"image": f"data:image/png;base64,{encode_image_base64(ref.image)}"})
+        # Input images, the init image first. The model's `max_reference_images` bounds them; the API surfaces any
+        # limit the catalog does not know.
+        input_images = [request.init_image] if request.init_image is not None else []
+        input_images.extend(ref.image for ref in request.reference_images)
+        for image in input_images:
+            content.append({"image": f"data:image/png;base64,{encode_image_base64(image)}"})
 
         content.append({"text": request.prompt})
 
@@ -85,6 +90,11 @@ class DashScopeProtocol(ExternalProtocol):
         }
         if request.seed is not None:
             parameters["seed"] = request.seed
+        if request.negative_prompt is not None:
+            parameters["negative_prompt"] = request.negative_prompt
+        enable_interleave = self._profile(request).enable_interleave
+        if enable_interleave is not None:
+            parameters["enable_interleave"] = enable_interleave
 
         payload: dict[str, object] = {
             "model": model_id,
@@ -129,6 +139,8 @@ class DashScopeProtocol(ExternalProtocol):
         }
         if request.seed is not None:
             parameters["seed"] = request.seed
+        if request.negative_prompt is not None:
+            parameters["negative_prompt"] = request.negative_prompt
 
         input_data: dict[str, object] = {"prompt": request.prompt}
 

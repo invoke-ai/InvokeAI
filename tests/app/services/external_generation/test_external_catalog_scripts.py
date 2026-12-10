@@ -127,7 +127,7 @@ def test_the_sync_script_skips_files_for_a_newer_invoke_without_failing_and_stil
 ) -> None:
     online_catalog.add_file("alpha.json", online_catalog.doc("alpha", ("m1", "m2"), revision=2))
     online_catalog.add_file("future.json", online_catalog.doc("future"), min_invoke_version="99.0.0")
-    online_catalog.add_file("format.json", online_catalog.doc("format"), schema_version=2)
+    online_catalog.add_file("format.json", online_catalog.doc("format"), schema_version=3)
 
     assert sync_external_catalog.sync(online_catalog.url, shipped, dry_run=False) is True
 

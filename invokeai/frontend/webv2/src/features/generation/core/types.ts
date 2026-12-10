@@ -52,12 +52,31 @@ export interface ExternalResolutionPreset {
   height: number;
 }
 
+/** A numeric control's range from the model's `panel_schema.generation`; unset bounds fall back to the UI's own. */
+export interface ExternalPanelControl {
+  name: string;
+  slider_min?: number | null;
+  slider_max?: number | null;
+  number_input_min?: number | null;
+  number_input_max?: number | null;
+  fine_step?: number | null;
+  coarse_step?: number | null;
+  marks?: number[] | null;
+}
+
 /** The capability matrix the backend records for an external model (`ExternalModelCapabilities`). */
 export interface ExternalModelCapabilities {
   modes?: string[];
   supports_seed?: boolean;
   supports_negative_prompt?: boolean;
+  supports_steps?: boolean;
+  supports_guidance?: boolean;
+  supports_strength?: boolean;
   supports_reference_images?: boolean;
+  /** Init and reference images a request needs together; an edit-only model sets 1. */
+  min_input_images?: number | null;
+  /** How the provider takes an inpaint mask; `none` for models without inpainting. */
+  mask_format?: 'alpha' | 'binary' | 'none';
   max_reference_images?: number | null;
   /** Init, reference and output images of one request together. */
   max_total_images?: number | null;
@@ -77,10 +96,14 @@ export type ExternalImageGeneratorModelConfig = ModelIdentifierConfig & {
   capabilities?: ExternalModelCapabilities | null;
   /** Catalog-declared request options; null or absent when the model declares none. */
   options?: ExternalModelOption[] | null;
+  panel_schema?: { generation?: ExternalPanelControl[] | null } | null;
   default_settings?: {
     width?: number | null;
     height?: number | null;
     num_images?: number | null;
+    steps?: number | null;
+    guidance?: number | null;
+    strength?: number | null;
   } | null;
 };
 

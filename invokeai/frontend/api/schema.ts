@@ -5223,7 +5223,7 @@ export type components = {
              */
             init_image?: components["schemas"]["ImageField"] | null;
             /**
-             * @description Mask image for inpaint
+             * @description Mask image for inpaint: black marks the area to regenerate, white the area to keep (the canvas mask convention).
              * @default null
              */
             mask_image?: components["schemas"]["ImageField"] | null;
@@ -14370,6 +14370,12 @@ export type components = {
             height?: number | null;
             /** Num Images */
             num_images?: number | null;
+            /** Steps */
+            steps?: number | null;
+            /** Guidance */
+            guidance?: number | null;
+            /** Strength */
+            strength?: number | null;
         };
         /** ExternalCatalogErrorModel */
         ExternalCatalogErrorModel: {
@@ -14617,7 +14623,7 @@ export type components = {
              */
             init_image?: components["schemas"]["ImageField"] | null;
             /**
-             * @description Mask image for inpaint
+             * @description Mask image for inpaint: black marks the area to regenerate, white the area to keep (the canvas mask convention).
              * @default null
              */
             mask_image?: components["schemas"]["ImageField"] | null;
@@ -14627,6 +14633,30 @@ export type components = {
              * @default []
              */
             reference_images?: components["schemas"]["ImageField"][];
+            /**
+             * Negative Prompt
+             * @description What the image should not show. Dropped for a model that takes none.
+             * @default null
+             */
+            negative_prompt?: string | null;
+            /**
+             * Steps
+             * @description Number of denoising steps. Dropped for a model that takes none.
+             * @default null
+             */
+            steps?: number | null;
+            /**
+             * Guidance
+             * @description Guidance scale. Dropped for a model that takes none.
+             * @default null
+             */
+            guidance?: number | null;
+            /**
+             * Strength
+             * @description Denoising strength of img2img and inpaint. Dropped for a model that takes none, and when there is no init image.
+             * @default null
+             */
+            strength?: number | null;
             /**
              * Provider Options
              * @description Values of the model's declared options, keyed by option key; managed by the editor UI.
@@ -14660,7 +14690,7 @@ export type components = {
             supports_reference_images?: boolean;
             /**
              * Supports Negative Prompt
-             * @default true
+             * @default false
              */
             supports_negative_prompt?: boolean;
             /**
@@ -14678,6 +14708,12 @@ export type components = {
              * @default false
              */
             supports_steps?: boolean;
+            /**
+             * Supports Strength
+             * @description The model takes a denoising strength for img2img and inpaint
+             * @default false
+             */
+            supports_strength?: boolean;
             /** Max Images Per Request */
             max_images_per_request?: number | null;
             max_image_size?: components["schemas"]["ExternalImageSize"] | null;
@@ -14689,8 +14725,16 @@ export type components = {
             } | null;
             /** Resolution Presets */
             resolution_presets?: components["schemas"]["ExternalResolutionPreset"][] | null;
-            /** Max Reference Images */
+            /**
+             * Max Reference Images
+             * @description Most input images a request may carry: the init image and the reference images together
+             */
             max_reference_images?: number | null;
+            /**
+             * Min Input Images
+             * @description Fewest input images (init image and reference images together) a request must carry in every mode; set on models that only edit
+             */
+            min_input_images?: number | null;
             /**
              * Mask Format
              * @default none
@@ -14817,7 +14861,7 @@ export type components = {
              * Name
              * @enum {string}
              */
-            name: "reference_images" | "dimensions" | "seed";
+            name: "reference_images" | "dimensions" | "seed" | "steps" | "guidance" | "strength";
             /** Slider Min */
             slider_min?: number | null;
             /** Slider Max */

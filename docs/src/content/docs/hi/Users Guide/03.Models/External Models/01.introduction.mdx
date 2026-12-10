@@ -12,10 +12,11 @@ title: बाहरी models का उपयोग
 
 ## समर्थित Providers
 
-- [Google Gemini](/users-guide/models/external-models/gemini/) — Gemini 2.5 Flash Image, Gemini 3 Pro Image Preview, Gemini 3.1 Flash Image Preview
-- [OpenAI](/users-guide/models/external-models/openai/) — GPT Image 1 / 1.5 / 1-mini, DALL·E 3
-- [BytePlus Seedream](/users-guide/models/external-models/seedream/) — Seedream 5.0, 5.0 Lite, 4.5, 4.0
-- [Alibaba Cloud DashScope](/users-guide/models/external-models/alibabacloud/) — Qwen Image 2.0 / 2.0 Pro / Max, Wan 2.6 T2I
+- [Google Gemini](/users-guide/models/external-models/gemini/) — Nano Banana 3 and 2.1, Gemini 3 Pro Image, Gemini 3.1 Flash Image and Flash Lite Image, Gemini 2.5 Flash Image
+- [OpenAI](/users-guide/models/external-models/openai/) — GPT Image 2, 2.5 and 2.6
+- [BytePlus Seedream](/users-guide/models/external-models/seedream/) — Seedream 5.5, 5.0 Pro, 5.0 Flash, 5.0, 4.5, 4.0
+- [Alibaba Cloud DashScope](/users-guide/models/external-models/alibabacloud/) — Qwen Image 3.0 / 2.0 (and Pro), Wan 2.6 / 2.7 Image, Wan 2.6 T2I
+- Atlas Cloud — FLUX, Qwen Image, Nano Banana 2 and other image and edit models
 
 ## API कुंजियाँ कॉन्फ़िगर करना
 
@@ -175,12 +176,28 @@ Invoke शुरू होते समय और हर बार कुंज�
 
 हर बाहरी model अपनी **capabilities** खुद घोषित करता है — उदाहरण के लिए:
 
-- वह कौन-से जनरेशन modes (`txt2img`, `img2img`) सपोर्ट करता है। अभी कोई भी बाहरी provider inpainting सपोर्ट नहीं करता।
-- क्या वह reference इमेज लेता है, और कितनी।
-- वह कौन-से aspect ratios और resolutions की अनुमति देता है।
-- क्या वह negative prompt, seed, या 1 से बड़ा batch size सपोर्ट करता है।
+- यह कौन-से generation modes सपोर्ट करता है (`txt2img`, `img2img`, `inpaint`)।
+- क्या यह reference इमेज स्वीकार करता है, और कम से कम व अधिक से अधिक कितनी input इमेज (init इमेज और reference इमेज मिलाकर) लेता है।
+- यह कौन-से aspect ratios और resolutions की अनुमति देता है।
+- क्या यह negative prompt, seed, steps, guidance, denoising strength या batch size > 1 सपोर्ट करता है।
 
-Invoke इन capabilities के आधार पर UI चलाता है: parameters पैनल में सिर्फ़ वही सेटिंग्स दिखाई जाएँगी जिन्हें चुना गया model वास्तव में सपोर्ट करता है। अगर कोई फ़ील्ड जिसकी आप उम्मीद करते हैं, गायब है, तो इसका कारण यह है कि चुना गया model उसे सपोर्ट नहीं करता।
+Invoke इन capabilities से UI को चलाता है: parameters panel में केवल वही settings दिखती हैं जो चुना गया मॉडल वास्तव में सपोर्ट करता है। अगर आपकी अपेक्षित कोई field नहीं दिख रही, तो इसका कारण यह है कि चुना गया मॉडल उसे सपोर्ट नहीं करता। जो setting मॉडल सपोर्ट नहीं करता, उसके लिए workflow जो value भेजता है उसे अनदेखा किया जाता है, और मॉडल की range से बाहर की value provider को कुछ भी भेजने से पहले ही अस्वीकार कर दी जाती है।
+
+### Negative prompt, steps, guidance और strength
+
+जो मॉडल इन्हें सपोर्ट करते हैं वे **Negative prompt** field और **Steps**, **Guidance**, **Strength** sliders दिखाते हैं, हर एक provider की स्वीकार की गई range के साथ। Strength केवल image-to-image और inpaint पर लागू होता है। जो provider किसी field को सपोर्ट नहीं करते उन्हें वह कभी नहीं भेजी जाती। workflow editor में **External Image Generation** node में यही चार inputs हैं, जो आपके सेट किए बिना खाली रहते हैं।
+
+### Edit मॉडल और reference इमेज
+
+कुछ मॉडल केवल इमेज edit करते हैं, जैसे Atlas Cloud के `/edit` मॉडल और Wan 2.6 / 2.7 Image। उन्हें कम से कम एक input इमेज चाहिए: init इमेज या reference इमेज जोड़ें, वरना रन कुछ भी भेजे जाने से पहले ही fail हो जाता है। init इमेज मॉडल की input इमेज की सीमा में गिनी जाती है और सबसे पहले भेजी जाती है। कुछ मॉडलों के लिए Atlas Cloud अपनी storage का link माँगता है; ऐसे में Invoke हर इमेज को Atlas Cloud पर upload करता है, और केवल वहीं।
+
+### Inpaint और outpaint
+
+जिन मॉडलों के modes में `inpaint` है, वे Canvas पर masked क्षेत्र भर सकते हैं और इमेज को उसके किनारों से आगे बढ़ा सकते हैं (outpaint)। Mask Canvas की convention का पालन करता है: काला वह है जो दोबारा generate होगा, सफ़ेद वह जो बना रहेगा। Invoke इसे उस रूप में बदलता है जो provider लेता है (OpenAI के लिए alpha channel, Gemini Nano Banana 3 के लिए काली-सफ़ेद इमेज), init इमेज के आकार में। नरम mask के किनारे सख़्त हो जाते हैं, और जो mask कुछ भी दोबारा generate नहीं करता वह अस्वीकार कर दिया जाता है। Outpaint में Canvas के पारदर्शी क्षेत्र को provider को भेजने से पहले चुने गए infill method से भरा जाता है, और नतीजा किसी भी inpaint की तरह वापस चिपकाया जाता है।
+
+### जो मॉडल अब नहीं हैं
+
+Provider मॉडल बंद कर देते हैं। Catalog से DALL·E 3, GPT Image 1, 1 Mini और 1.5, Qwen Image Max, HiDream O1 और Seedream 5.0 Lite हटा दिए गए हैं; उनके विकल्प हर provider के पेज पर सूचीबद्ध हैं। जो installed मॉडल catalog अब define नहीं करता वह **Definition missing** दिखता है और generate नहीं कर सकता; उसे Model Manager से हटा दें।
 
 ## लागत और Rate Limits
 

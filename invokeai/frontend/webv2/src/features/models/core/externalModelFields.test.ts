@@ -47,7 +47,7 @@ describe('external model record mapping', () => {
       modeTxt2img: true,
       providerId: 'gemini',
       providerModelId: 'gemini-3-pro-image-preview',
-      supportsNegativePrompt: true,
+      supportsNegativePrompt: false,
       supportsReferenceImages: true,
       supportsSeed: true,
     });
@@ -58,7 +58,7 @@ describe('external model record mapping', () => {
       maxImagesPerRequest: null,
       modeTxt2img: true,
       providerId: '',
-      supportsNegativePrompt: true,
+      supportsNegativePrompt: false,
       supportsReferenceImages: false,
       supportsSeed: false,
     });
@@ -89,7 +89,7 @@ describe('external model record mapping', () => {
       max_reference_images: null,
       modes: ['txt2img', 'img2img', 'inpaint'],
       resolution_presets: [{ aspect_ratio: '1:1', height: 1024, image_size: '1K', label: '1:1 (1K)', width: 1024 }],
-      supports_negative_prompt: true,
+      supports_negative_prompt: false,
       supports_reference_images: true,
       supports_seed: false,
     });

@@ -14,6 +14,7 @@ import {
 import {
   describeExternalCanvasRefusal,
   isExternalTextOnlyCanvasModel,
+  supportsExternalInpaint,
 } from '@features/generation/core/externalProvider';
 import { buildExternalGraph, getFamilyGraphBuilder } from '@features/generation/core/graph';
 import {
@@ -33,7 +34,7 @@ import { getBaseDenoisingRange } from '@features/generation/core/sdxlRefiner';
 import { MAX_ANIMA_INPAINT_ADAPTER_WEIGHT, MIN_ANIMA_INPAINT_ADAPTER_WEIGHT } from '@features/generation/core/settings';
 import { isFluxFillModel } from '@features/models/architectures';
 
-import type { CanvasInpaintSources } from './addControlLayers';
+import type { CanvasInpaintSources, ImageSource } from './addControlLayers';
 import type {
   CanvasCompositingSettings,
   CanvasInfillMethod,
@@ -113,10 +114,9 @@ export const getCanvasValidationReasons = (input: CompileCanvasGraphInput, proce
     if (mode !== 'txt2img' && isExternalTextOnlyCanvasModel(model)) {
       // Every edit mode comes from raster content in the frame, which names the cause better than the mode does.
       reasons.push(describeExternalCanvasRefusal(model, { kind: 'raster_content' }));
-    } else if (mode === 'inpaint') {
-      // The Canvas keep-mask does not match provider edit-mask contracts, and there is no masked compositing tail.
-      reasons.push(`${model.name} does not support inpainting on the canvas yet. Remove or disable the inpaint mask.`);
-    } else if (mode === 'outpaint') {
+    } else if (mode === 'inpaint' && !supportsExternalInpaint(model)) {
+      reasons.push(`${model.name} does not support inpainting on the canvas. Remove or disable the inpaint mask.`);
+    } else if (mode === 'outpaint' && !supportsExternalInpaint(model)) {
       reasons.push(`${model.name} does not support outpainting on the canvas.`);
     }
     if (input.controlLayers && input.controlLayers.length > 0) {
@@ -171,7 +171,8 @@ export const getCanvasValidationReasons = (input: CompileCanvasGraphInput, proce
 
     // A provider edits at its own strength and FLUX Fill always denoises fully; only other local denoises read this.
     if (
-      model.type !== 'external_image_generator' &&
+      // A provider takes the strength only if it declares it.
+      (model.type !== 'external_image_generator' || model.capabilities?.supports_strength === true) &&
       !isFluxFillModel(model) &&
       (!Number.isFinite(strength) || strength <= 0 || strength > 1)
     ) {
@@ -242,7 +243,7 @@ const resizeCanvasOutputToBbox = (
 /** Results at another aspect ratio are cover-scaled and center-cropped, never stretched; edits resize plainly. */
 const restoreExternalCanvasOutputToBbox = (
   graph: BackendGraphContract,
-  input: Pick<CompileCanvasGraphInput, 'bbox' | 'destination'> & { mode: 'txt2img' | 'img2img' },
+  input: Pick<CompileCanvasGraphInput, 'bbox' | 'destination'> & { mode: 'txt2img' | 'img2img' | 'inpaint' },
   requestSize: CanvasSize
 ): void => {
   const { bbox, destination, mode } = input;
@@ -255,7 +256,7 @@ const restoreExternalCanvasOutputToBbox = (
   addEdge(graph, provider, 'collection', image, 'collection');
   addEdge(graph, image, 'item', metadata, 'image');
 
-  if (mode === 'img2img' || requestSize.width * bbox.height === requestSize.height * bbox.width) {
+  if (mode !== 'txt2img' || requestSize.width * bbox.height === requestSize.height * bbox.width) {
     const resize = addNode(graph, { ...output, height: bbox.height, type: 'img_resize', width: bbox.width });
     addEdge(graph, image, 'item', resize, 'image');
     addEdge(graph, metadata, 'metadata', resize, 'metadata');
@@ -295,6 +296,112 @@ const resizeExternalInitImage = (graph: BackendGraphContract, imageName: string,
     provider,
     'init_image'
   );
+};
+
+/** Feeds `field` of `node` from `source`: an edge from the producing node, or the fixed image field. */
+const feedImageSource = (
+  graph: BackendGraphContract,
+  node: BackendInvocationContract,
+  field: string,
+  source: ImageSource
+): void => {
+  delete node[field];
+
+  if ('node' in source) {
+    addEdge(graph, source.node, source.field, node, field);
+  } else {
+    node[field] = source;
+  }
+};
+
+const resizeImageSource = (
+  graph: BackendGraphContract,
+  id: string,
+  source: ImageSource,
+  size: CanvasSize
+): BackendInvocationContract => {
+  const resize = addNode(graph, {
+    height: size.height,
+    id,
+    is_intermediate: true,
+    type: 'img_resize',
+    width: size.width,
+  });
+  feedImageSource(graph, resize, 'image', source);
+
+  return resize;
+};
+
+/**
+ * White keeps, anything else regenerates: a mask layer's denoise limit is written as gray, which a provider cannot
+ * take and a paste-back would blend by, so both read this one binary mask (as FLUX Fill's do).
+ */
+const addBinaryKeepMask = (graph: BackendGraphContract, source: ImageSource): ImageSource => {
+  const regenerate = addNode(graph, { cutoff: 255, id: 'external_mask_tensor', type: 'image_mask_to_tensor' });
+  feedImageSource(graph, regenerate, 'image', source);
+  const keepTensor = addNode(graph, { id: 'external_keep_tensor', type: 'invert_tensor_mask' });
+  addEdge(graph, regenerate, 'mask', keepTensor, 'mask');
+  const keepMask = addNode(graph, { id: 'external_keep_mask', type: 'tensor_mask_to_image' });
+  addEdge(graph, keepTensor, 'mask', keepMask, 'mask');
+
+  return { field: 'image', node: keepMask };
+};
+
+/**
+ * A hosted provider's inpaint and outpaint. The provider gets the composite (outpaint fills its transparent areas with
+ * the selected infill method first, since providers take RGB) and the Canvas keep mask (white keeps) at its request
+ * size, and its result is restored to the bbox and pasted back over the composite through the faded mask.
+ */
+const graftExternalInpaint = (
+  graph: BackendGraphContract,
+  input: CompileCanvasGraphInput,
+  processingSize: CanvasSize,
+  mode: 'inpaint' | 'outpaint'
+): void => {
+  const { bbox, compositing } = input;
+  const compositeImageName = input.compositeImageName as string;
+  const provider = graph.nodes.canvas_output as BackendInvocationContract;
+  let image: ImageSource = { image_name: compositeImageName };
+  let mask: ImageSource;
+
+  if (mode === 'outpaint') {
+    const infill = addInfillNode(graph, compositing.infillMethod, compositing);
+    feedImageSource(graph, infill, 'image', image);
+    image = { field: 'image', node: infill };
+    mask = addBinaryKeepMask(graph, addOutpaintMask(graph, compositeImageName, input.maskImageName));
+  } else {
+    mask = addBinaryKeepMask(graph, { image_name: input.maskImageName as string });
+  }
+
+  const needsResize = !sizesMatch(bbox, processingSize);
+  feedImageSource(
+    graph,
+    provider,
+    'init_image',
+    needsResize
+      ? { field: 'image', node: resizeImageSource(graph, 'canvas_resize_image_to_request', image, processingSize) }
+      : image
+  );
+  feedImageSource(
+    graph,
+    provider,
+    'mask_image',
+    needsResize
+      ? { field: 'image', node: resizeImageSource(graph, 'canvas_resize_mask_to_request', mask, processingSize) }
+      : mask
+  );
+
+  // The restore ends on `canvas_output` at the bbox size, which the paste-back takes over as the generated image.
+  restoreExternalCanvasOutputToBbox(graph, { bbox, destination: input.destination, mode: 'inpaint' }, processingSize);
+  addCanvasPasteBack(graph, {
+    bbox,
+    compositing,
+    destination: input.destination,
+    initialImageName: compositeImageName,
+    mask,
+    maskSize: bbox,
+    processingSize: bbox,
+  });
 };
 
 const setCanvasMetadataDimensions = (graph: BackendGraphContract, bbox: CompileCanvasGraphInput['bbox']): void => {
@@ -542,7 +649,7 @@ const addAnimaInpaintAdapter = (
  * canvas image. `mask` is black where the model generated; `maskSize` is the size it has.
  */
 const addCanvasPasteBack = (
-  family: FamilyGraph,
+  graph: BackendGraphContract,
   args: {
     bbox: CompileCanvasGraphInput['bbox'];
     compositing: CanvasCompositingSettings;
@@ -554,7 +661,6 @@ const addCanvasPasteBack = (
   }
 ): void => {
   const { bbox, compositing, destination, initialImageName } = args;
-  const { graph } = family;
 
   // The base decoder, until the composited output below takes over canvas_output from it.
   const l2i = graph.nodes.canvas_output;
@@ -676,7 +782,7 @@ const graftMaskTail = (
     });
   }
 
-  addCanvasPasteBack(family, {
+  addCanvasPasteBack(graph, {
     bbox: args.bbox,
     compositing,
     destination,
@@ -786,7 +892,7 @@ const graftFluxFill = (
   addEdge(graph, keepTensor, 'mask', keepMask, 'mask');
   const mask: CanvasInpaintSources['mask'] = { field: 'image', node: keepMask };
 
-  addCanvasPasteBack(family, {
+  addCanvasPasteBack(graph, {
     bbox: input.bbox,
     compositing,
     destination: input.destination,
@@ -1103,23 +1209,29 @@ export const compileCanvasGraph = (input: CompileCanvasGraphInput): CompiledCanv
   };
 
   if (model.type === 'external_image_generator') {
-    // Validation above already named the mode; this narrows the provider inputs to the two modes Canvas compiles.
-    if (mode !== 'txt2img' && mode !== 'img2img') {
-      throw new Error(`${model.name} does not support ${mode}ing on the canvas.`);
-    }
-
-    // The provider's result is restored to the exact bbox footprint; no local denoising strength applies.
+    // The provider's result is restored to the exact bbox footprint; strength goes only to models that declare it.
+    // Outpaint is the provider's inpaint, with a mask built from the composite's transparency.
+    const providerMode = mode === 'outpaint' ? 'inpaint' : mode;
+    const compositeName = compositeImageName as string;
     const backendGraph = buildExternalGraph(
       settings,
       model,
       outputIsIntermediate,
       runtimeProjectSettings,
-      mode === 'txt2img' ? { mode } : { initImageName: compositeImageName as string, mode }
+      providerMode === 'txt2img'
+        ? { mode: providerMode }
+        : providerMode === 'img2img'
+          ? { initImageName: compositeName, mode: providerMode, strength }
+          : { initImageName: compositeName, maskImageName: input.maskImageName ?? null, mode: providerMode, strength }
     );
-    if (mode === 'img2img' && !sizesMatch(processingSize, bbox)) {
-      resizeExternalInitImage(backendGraph, compositeImageName as string, processingSize);
+    if (mode === 'inpaint' || mode === 'outpaint') {
+      graftExternalInpaint(backendGraph, input, processingSize, mode);
+    } else {
+      if (mode === 'img2img' && !sizesMatch(processingSize, bbox)) {
+        resizeExternalInitImage(backendGraph, compositeName, processingSize);
+      }
+      restoreExternalCanvasOutputToBbox(backendGraph, { bbox, destination, mode }, processingSize);
     }
-    restoreExternalCanvasOutputToBbox(backendGraph, { bbox, destination, mode }, processingSize);
     setCanvasMetadataDimensions(backendGraph, bbox);
     recordCanvasInputs(backendGraph, input);
 

@@ -233,7 +233,7 @@ def test_atlascloud_uses_custom_base_url_and_fallback_poll_url(monkeypatch: pyte
 
     assert requested_urls == [
         "https://proxy.atlas.test/api/v1/model/generateImage",
-        "https://proxy.atlas.test/api/v1/model/result/prediction-2",
+        "https://proxy.atlas.test/api/v1/model/prediction/prediction-2",
         "https://cdn.test/image.png",
     ]
 
@@ -325,7 +325,7 @@ def test_atlascloud_starter_models_cover_multiple_models() -> None:
         assert model.type is ModelType.ExternalImageGenerator
         assert model.format is ModelFormat.ExternalApi
         assert model.capabilities is not None
-        assert model.capabilities.modes == ["txt2img"]
+        assert "txt2img" in model.capabilities.modes
 
 
 @pytest.mark.parametrize(
@@ -344,7 +344,6 @@ def test_atlascloud_starter_models_cover_multiple_models() -> None:
         ("ideogram/v4/turbo/text-to-image", 1, {"image_size": "landscape_4_3", "seed": 42}),
         ("ideogram/v4/quality/text-to-image", 1, {"image_size": "landscape_4_3", "seed": 42}),
         ("krea-2-turbo/text-to-image", 2, {"image_size": "landscape_4_3", "num_images": 2, "seed": 42}),
-        ("hidream-o1-1.5/text-to-image", 1, {"image_size": "landscape_4_3"}),
         # "aspect_ratio" string
         ("xai/grok-imagine-image-2.0/text-to-image", 2, {"aspect_ratio": "4:3", "num_images": 2}),
         ("google/nano-banana-2/text-to-image", 1, {"aspect_ratio": "4:3", "resolution": "1k", "seed": 42}),
@@ -494,8 +493,6 @@ def test_atlascloud_mai_requests_fit_upstream_size_limits(
         # `portrait_9_16` and `portrait_16_9` both mean a 9:16 portrait, so the digit
         # order in the preset name must not flip the orientation.
         ("ideogram/v4/turbo/text-to-image", 1080, 1920, "portrait_9_16"),
-        ("hidream-o1-1.5/text-to-image", 1080, 1920, "portrait_16_9"),
-        ("hidream-o1-1.5/text-to-image", 1920, 1080, "landscape_16_9"),
     ],
 )
 def test_atlascloud_selects_closest_size_preset(

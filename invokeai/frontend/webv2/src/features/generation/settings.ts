@@ -105,6 +105,7 @@ export { DEFAULT_COMPONENT_SLOTS, type DefaultComponentSlot, getComponentSlot } 
 export {
   describeExternalCanvasRefusal,
   getExternalResolutionPresets,
+  getExternalSamplingControl,
   isExternalTextOnlyCanvasModel,
   resolveExternalCanvasRequestSize,
 } from './core/externalProvider';
