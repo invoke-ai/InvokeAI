@@ -30,7 +30,8 @@
 
   /*
    * Interaction is neutral: focus, checked chips and chart bars are a bright grey, links are strong text with an
-   * underline. Lime means Invoke: the mark, the home hero glow and primary buttons, as on the app's Invoke button.
+   * underline. Lime means Invoke: the mark, the home hero glow, primary buttons, as on the app's Invoke button, and
+   * highlighted text.
    */
   --docs-accent: var(--invoke-accent);
   --docs-accent-contrast: var(--invoke-accent-contrast);
@@ -167,6 +168,11 @@ body {
 :focus-visible {
   outline: 2px solid var(--docs-accent);
   outline-offset: 2px;
+}
+
+::selection {
+  background: var(--docs-brand);
+  color: var(--docs-brand-contrast);
 }
 
 .text-xs {
