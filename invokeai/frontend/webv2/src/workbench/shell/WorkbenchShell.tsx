@@ -1,4 +1,4 @@
-import { Flex, HStack, Text, VisuallyHidden } from '@chakra-ui/react';
+import { Box, Flex, HStack, Text, VisuallyHidden, type SystemStyleObject } from '@chakra-ui/react';
 import {
   DndContext,
   DragOverlay,
@@ -40,7 +40,7 @@ import { areWidgetPlacementProjectsEqual, getWidgetPlacementProject } from '@wor
 import { createWidgetRegionViewModelFromState, getWidgetRegionItems } from '@workbench/widgetRegionViewModel';
 import { getWidgetById, getWidgetsForRegion, widgetRegistrationFailures } from '@workbench/widgetRegistry';
 import { useActiveProjectId, useActiveProjectSelector, useWorkbenchCommands } from '@workbench/WorkbenchContext';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { BottomPanel } from './BottomPanel';
@@ -63,10 +63,50 @@ import { GraphPreviewInvokeScope, TopBar } from './topbar';
 
 const DND_MODIFIERS = [restrictToWindowEdges];
 
+/** Narrow viewports and touch-phone landscapes overlay one side panel at a time so the center stage stays usable. */
+const COMPACT_WORKBENCH_QUERY = '(max-width: 767px), ((pointer: coarse) and (max-height: 500px))';
+const subscribeCompactWorkbench = (onChange: () => void): (() => void) => {
+  if (typeof globalThis.matchMedia !== 'function') {
+    return () => undefined;
+  }
+
+  const query = globalThis.matchMedia(COMPACT_WORKBENCH_QUERY);
+  query.addEventListener('change', onChange);
+  return () => query.removeEventListener('change', onChange);
+};
+const getCompactWorkbench = (): boolean =>
+  typeof globalThis.matchMedia === 'function' && globalThis.matchMedia(COMPACT_WORKBENCH_QUERY).matches;
+const getCompactWorkbenchServer = (): boolean => false;
+
+const COMPACT_DRAWER_CSS: SystemStyleObject = {
+  bg: 'bg.subtle',
+  bottom: 0,
+  display: 'flex',
+  maxW: 'full',
+  position: 'absolute',
+  shadow: 'lg',
+  top: 0,
+  w: 'min(100%, 24rem)',
+  zIndex: 20,
+  '& > [role="group"]': {
+    h: 'full',
+    w: 'full',
+  },
+  '& [role="separator"]': {
+    display: 'none',
+  },
+};
+
 export const WorkbenchShell = () => {
-  const { notifications, widgets } = useWorkbenchCommands();
+  const { layout, notifications, widgets } = useWorkbenchCommands();
   const { focusFloating, focusRegion } = useWorkbenchFocus();
   const { t } = useTranslation();
+  const isCompactLayout = useSyncExternalStore(
+    subscribeCompactWorkbench,
+    getCompactWorkbench,
+    getCompactWorkbenchServer
+  );
+  const [compactDrawerSide, setCompactDrawerSide] = useState<'left' | 'right' | null>(null);
   const panels = useActiveProjectSelector((project) => project.layout.panels);
   const projectId = useActiveProjectId();
   const projectName = useActiveProjectSelector((project) => project.name);
@@ -125,6 +165,26 @@ export const WorkbenchShell = () => {
   const canShowRightPanel = rightRailItems.some((item) => item.id === rightRegion.activeInstanceId);
   const isLeftPanelShown = panels.isLeftOpen && !leftRegion.isCollapsed && canShowLeftPanel;
   const isRightPanelShown = panels.isRightOpen && !rightRegion.isCollapsed && canShowRightPanel;
+  const activeCompactDrawerSide = isCompactLayout
+    ? isLeftPanelShown && isRightPanelShown
+      ? compactDrawerSide
+      : isLeftPanelShown
+        ? 'left'
+        : isRightPanelShown
+          ? 'right'
+          : null
+    : null;
+  const isLeftDrawerShown = activeCompactDrawerSide === 'left';
+  const isRightDrawerShown = activeCompactDrawerSide === 'right';
+  const closeCompactDrawer = useCallback(() => {
+    if (isLeftPanelShown) {
+      layout.setRegionCollapsed('left', true);
+    }
+    if (isRightPanelShown) {
+      layout.setRegionCollapsed('right', true);
+    }
+    setCompactDrawerSide(null);
+  }, [isLeftPanelShown, isRightPanelShown, layout]);
   const leftDropState = useMemo(
     () => getRegionDropState(placementProject, activeDrag, 'left', getWidgetById),
     [activeDrag, placementProject]
@@ -197,6 +257,24 @@ export const WorkbenchShell = () => {
   // shows nothing, and the move gives up.
   const handleSelect = useCallback(
     (region: WidgetBarGroup['region'], instanceId: string) => {
+      if (isCompactLayout) {
+        const oppositeRegion = region === 'left' ? 'right' : 'left';
+        const oppositeOpen = oppositeRegion === 'left' ? isLeftPanelShown : isRightPanelShown;
+        const currentShown = region === 'left' ? isLeftPanelShown : isRightPanelShown;
+        const currentRegionState = region === 'left' ? leftRegion : rightRegion;
+
+        if (oppositeOpen) {
+          layout.setRegionCollapsed(oppositeRegion, true);
+        }
+        setCompactDrawerSide(region);
+
+        // If both panels were open from a desktop layout, the first tap reveals this drawer instead of collapsing it.
+        if (activeCompactDrawerSide === null && currentShown && currentRegionState.activeInstanceId === instanceId) {
+          focusRegion(region, placementProject.widgetInstances[instanceId]?.typeId);
+          return;
+        }
+      }
+
       const activated = activateRailPlacement({ instanceId, project: placementProject, region, widgets });
 
       if (activated === 'window') {
@@ -205,7 +283,19 @@ export const WorkbenchShell = () => {
         focusRegion(region, placementProject.widgetInstances[instanceId]?.typeId);
       }
     },
-    [focusFloating, focusRegion, placementProject, widgets]
+    [
+      activeCompactDrawerSide,
+      focusFloating,
+      focusRegion,
+      isCompactLayout,
+      isLeftPanelShown,
+      isRightPanelShown,
+      layout,
+      leftRegion,
+      placementProject,
+      rightRegion,
+      widgets,
+    ]
   );
   const handleDock = useCallback(
     (instanceId: string) => {
@@ -266,24 +356,44 @@ export const WorkbenchShell = () => {
   const leftRailGroups = useMemo(
     () => [
       {
-        activeId: panels.isLeftOpen && !leftRegion.isCollapsed ? leftRegion.activeInstanceId : null,
+        activeId: (isCompactLayout ? isLeftDrawerShown : panels.isLeftOpen && !leftRegion.isCollapsed)
+          ? leftRegion.activeInstanceId
+          : null,
         dropState: leftDropState,
         railItems: leftRailItems,
         region: 'left' as const,
       },
     ],
-    [leftDropState, leftRailItems, leftRegion.activeInstanceId, leftRegion.isCollapsed, panels.isLeftOpen]
+    [
+      isCompactLayout,
+      isLeftDrawerShown,
+      leftDropState,
+      leftRailItems,
+      leftRegion.activeInstanceId,
+      leftRegion.isCollapsed,
+      panels.isLeftOpen,
+    ]
   );
   const rightRailGroups = useMemo(
     () => [
       {
-        activeId: panels.isRightOpen && !rightRegion.isCollapsed ? rightRegion.activeInstanceId : null,
+        activeId: (isCompactLayout ? isRightDrawerShown : panels.isRightOpen && !rightRegion.isCollapsed)
+          ? rightRegion.activeInstanceId
+          : null,
         dropState: rightDropState,
         railItems: rightRailItems,
         region: 'right' as const,
       },
     ],
-    [panels.isRightOpen, rightDropState, rightRailItems, rightRegion.activeInstanceId, rightRegion.isCollapsed]
+    [
+      isCompactLayout,
+      isRightDrawerShown,
+      panels.isRightOpen,
+      rightDropState,
+      rightRailItems,
+      rightRegion.activeInstanceId,
+      rightRegion.isCollapsed,
+    ]
   );
 
   return (
@@ -298,7 +408,14 @@ export const WorkbenchShell = () => {
     >
       <GalleryDragScope value>
         <GraphPreviewInvokeScopeContext value={GraphPreviewInvokeScope}>
-          <Flex direction="column" h="100vh" w="100vw">
+          <Flex
+            direction="column"
+            h="100dvh"
+            pb="env(safe-area-inset-bottom, 0px)"
+            pl="env(safe-area-inset-left, 0px)"
+            pr="env(safe-area-inset-right, 0px)"
+            w="full"
+          >
             <WorkbenchNotificationToaster />
             <LayoutUndoNotices />
             <DocumentTitleProgress />
@@ -330,9 +447,33 @@ export const WorkbenchShell = () => {
                   onSelect={handleSelect}
                   onToggle={handleToggleLeft}
                 />
-                {isLeftPanelShown ? <LeftPanel instanceId={leftRegion.activeInstanceId} /> : null}
-                <CenterArea />
-                {isRightPanelShown ? <RightPanel instanceId={rightRegion.activeInstanceId} /> : null}
+                {!isCompactLayout && isLeftPanelShown ? <LeftPanel instanceId={leftRegion.activeInstanceId} /> : null}
+                <Flex flex="1" minH="0" minW="0" overflow="hidden" position="relative">
+                  <CenterArea />
+                  {activeCompactDrawerSide !== null ? (
+                    <Box
+                      aria-hidden="true"
+                      bg="blackAlpha.500"
+                      inset="0"
+                      position="absolute"
+                      zIndex={15}
+                      onClick={closeCompactDrawer}
+                    />
+                  ) : null}
+                  {isLeftDrawerShown ? (
+                    <Box borderEndWidth="1px" css={COMPACT_DRAWER_CSS} data-compact-drawer="left" insetInlineStart="0">
+                      <LeftPanel instanceId={leftRegion.activeInstanceId} />
+                    </Box>
+                  ) : null}
+                  {isRightDrawerShown ? (
+                    <Box borderStartWidth="1px" css={COMPACT_DRAWER_CSS} data-compact-drawer="right" insetInlineEnd="0">
+                      <RightPanel instanceId={rightRegion.activeInstanceId} />
+                    </Box>
+                  ) : null}
+                </Flex>
+                {!isCompactLayout && isRightPanelShown ? (
+                  <RightPanel instanceId={rightRegion.activeInstanceId} />
+                ) : null}
                 <WidgetBar
                   edgeRegion={isRightPanelShown ? 'right' : 'center'}
                   groups={rightRailGroups}

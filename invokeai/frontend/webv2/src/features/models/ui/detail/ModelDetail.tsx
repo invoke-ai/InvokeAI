@@ -12,6 +12,7 @@ import { isSafeUrl } from '@features/models/core/modelSettingsIO';
 import { isLinkableModel } from '@features/models/core/relationships';
 import { isAbsoluteModelPath, resolveModelAbsolutePath } from '@features/models/core/schemas';
 import {
+  canRedownloadModel,
   getModelSourceHref,
   getModelTypeLabel,
   getModelVariantLabel,
@@ -33,7 +34,7 @@ import { useExitPresence } from '@platform/react/useExitRetainedValue';
 import { areArraysEqual } from '@platform/state/selectors';
 import { Button, IconButton, MenuContent } from '@platform/ui';
 import { HuggingFaceIcon } from '@platform/ui/VendoredIcon';
-import { ExternalLinkIcon, MoreHorizontalIcon, PencilIcon } from 'lucide-react';
+import { DownloadIcon, ExternalLinkIcon, MoreHorizontalIcon, PencilIcon } from 'lucide-react';
 import { memo, useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -381,10 +382,17 @@ const ModelDetailActions = ({
   onToggleEditing: () => void;
 }) => {
   const { t } = useTranslation();
+  const { canManageModels } = useModelsUi();
   const [isActionBusy, setIsActionBusy] = useState(false);
 
   return (
     <HStack flexShrink={0} gap="1" justify="flex-end" ms="auto" wrap="wrap">
+      {canManageModels && canRedownloadModel(model) ? (
+        <Button variant="outline" onClick={() => onRequestConfirm({ kind: 'redownload', model })}>
+          <Icon as={DownloadIcon} boxSize="3" />
+          {t('models.redownload')}
+        </Button>
+      ) : null}
       {isConvertibleToDiffusers(model) ? (
         <Button variant="outline" onClick={() => onRequestConfirm({ kind: 'convert', model })}>
           <Icon as={HuggingFaceIcon} boxSize="3" />
@@ -650,8 +658,8 @@ const ModelAttributes = ({ isMissing, model }: { isMissing: boolean; model: Mode
     <>
       <DataList.Root gap="2.5" orientation="horizontal" variant="subtle">
         {attributes.map((attribute) => (
-          <DataList.Item key={attribute.label}>
-            <DataList.ItemLabel color="fg.muted" fontSize="xs" minW="8rem" textTransform="uppercase">
+          <DataList.Item key={attribute.label} flexWrap="wrap" gap="1">
+            <DataList.ItemLabel color="fg.muted" fontSize="xs" minW="7rem" textTransform="uppercase">
               {attribute.label}
             </DataList.ItemLabel>
             <DataList.ItemValue alignItems="center" display="flex" fontSize="xs" gap="1" overflowWrap="anywhere">

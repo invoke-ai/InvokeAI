@@ -55,6 +55,7 @@ export const ModelRowContextMenu = ({
                 <ModelActionMenuItems
                   model={model}
                   showConvertItem
+                  showRedownloadItem
                   onRequestConfirm={(pending) => {
                     setConfirmFocusTarget(() => target?.focusTarget ?? null);
                     setPendingConfirm(pending);

@@ -106,6 +106,10 @@ export const getModelSourceHref = (source: string, sourceType: string): string |
   return null;
 };
 
+/** Remote URL and HuggingFace repo-id models carry enough source info to be re-downloaded directly. */
+export const canRedownloadModel = (model: Pick<ModelConfig, 'source' | 'source_type'>): boolean =>
+  model.source.trim().length > 0 && getModelSourceHref(model.source.trim(), model.source_type) !== null;
+
 export const MODEL_VARIANT_LABELS: Record<string, string> = {
   '5b': 'Wan 2.2 5B LoRA',
   a14b: 'Wan 2.2 A14B LoRA',

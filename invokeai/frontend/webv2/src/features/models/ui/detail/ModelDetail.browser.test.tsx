@@ -210,4 +210,47 @@ describe('ModelDetail', () => {
     await renderDetail(CONTROL_LORA.key);
     expect(hasTriggerPhrases()).toBe(false);
   });
+
+  it('shows the re-download button only for remote sources and requests confirmation', async () => {
+    const onRequestConfirm = vi.fn();
+    const remoteModel = {
+      ...MAIN,
+      key: 'remote-1',
+      source: 'org/repo::model.safetensors',
+      source_type: 'hf_repo_id' as const,
+    };
+    setModelsSnapshotForTests({ models: [MAIN, remoteModel], status: 'loaded' });
+
+    const renderWithConfirm = (modelKey: string) =>
+      act(() =>
+        root.render(
+          <ChakraProvider value={system}>
+            <ModelsUiProvider adapter={MANAGER}>
+              <ModelDetail key={modelKey} modelKey={modelKey} onRequestConfirm={onRequestConfirm} />
+            </ModelsUiProvider>
+          </ChakraProvider>
+        )
+      );
+
+    await renderWithConfirm(MAIN.key);
+    expect([...host.querySelectorAll('button')].some((button) => button.textContent === 'models.redownload')).toBe(
+      false
+    );
+
+    await renderWithConfirm(remoteModel.key);
+    const redownloadButton = [...host.querySelectorAll('button')].find(
+      (button) => button.textContent === 'models.redownload'
+    );
+    expect(redownloadButton).toBeDefined();
+
+    await act(() => {
+      redownloadButton?.click();
+    });
+    expect(onRequestConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'redownload',
+        model: expect.objectContaining({ key: remoteModel.key, source: remoteModel.source }),
+      })
+    );
+  });
 });

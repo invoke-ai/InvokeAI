@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  canRedownloadModel,
   EDITABLE_MODEL_FORMATS,
   getModelSourceHref,
   getModelFormatLabel,
@@ -95,6 +96,15 @@ describe('getModelSourceHref', () => {
     expect(getModelSourceHref('/models/x.safetensors', 'path')).toBeNull();
     expect(getModelSourceHref('C:\\models\\x.safetensors', 'path')).toBeNull();
     expect(getModelSourceHref('some-name', 'unknown')).toBeNull();
+  });
+});
+
+describe('canRedownloadModel', () => {
+  it('allows URL and HuggingFace repo-id sources and rejects local or empty sources', () => {
+    expect(canRedownloadModel({ source: 'https://civitai.com/api/download/models/1', source_type: 'url' })).toBe(true);
+    expect(canRedownloadModel({ source: 'owner/repo::model.safetensors', source_type: 'hf_repo_id' })).toBe(true);
+    expect(canRedownloadModel({ source: '/models/x.safetensors', source_type: 'path' })).toBe(false);
+    expect(canRedownloadModel({ source: '   ', source_type: 'hf_repo_id' })).toBe(false);
   });
 });
 
