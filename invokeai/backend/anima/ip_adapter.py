@@ -28,6 +28,7 @@ from torchvision.transforms.functional import to_tensor
 
 from invokeai.backend.anima.anima_transformer import CosmosAttention, IPAdapterBlockFn
 from invokeai.backend.anima.block_layout import adapter_block_positions
+from invokeai.backend.model_manager.model_on_disk import read_safetensors_header, safetensors_payload_bytes
 from invokeai.backend.patches.model_patch_raw import ModelPatchRaw
 
 if TYPE_CHECKING:
@@ -173,15 +174,23 @@ def anima_ip_adapter_lora(sd: Mapping[str, torch.Tensor]) -> ModelPatchRaw:
     return lora_model_from_anima_state_dict(lora_sd)
 
 
+def _select_anima_ip_adapter_lora(entries: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: entry for key, entry in entries.items() if _CROSS_ATTN_LORA_KEY_RE.match(key)}
+
+
+def estimate_anima_ip_adapter_lora_host_bytes(path: Path) -> int:
+    """Estimate the owned payload read by :func:`load_anima_ip_adapter_lora`."""
+    header = read_safetensors_header(path)
+    return safetensors_payload_bytes(path, _select_anima_ip_adapter_lora(header))
+
+
 def load_anima_ip_adapter_lora(path: Path) -> ModelPatchRaw:
     """Read only the bundled LoRA from an IP-Adapter checkpoint, for the model cache to hold as its own entry: the
     adapter module's partial-load size counts only its state dict, which a LoRA held beside it is not part of."""
     from invokeai.backend.quantization.fp8_scaled import load_safetensors_checkpoint
 
     # Owned: the cache entry keeps these tensors as read, so they must not stay views of the file mapping.
-    sd = load_safetensors_checkpoint(
-        path, select=lambda names: {k: v for k, v in names.items() if _CROSS_ATTN_LORA_KEY_RE.match(k)}, owned=True
-    )
+    sd = load_safetensors_checkpoint(path, select=_select_anima_ip_adapter_lora, owned=True)
     return anima_ip_adapter_lora(sd)
 
 
