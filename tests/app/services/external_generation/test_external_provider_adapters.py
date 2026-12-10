@@ -160,6 +160,29 @@ def test_gemini_generate_error_response(monkeypatch: pytest.MonkeyPatch) -> None
         provider.generate(request)
 
 
+def test_gemini_generate_sends_the_thinking_level_inside_the_generation_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The API rejects a top-level `thinkingConfig` with 400 "Unknown name"; it belongs to `generationConfig`.
+    config = InvokeAIAppConfig(external_gemini_api_key="gemini-key")
+    provider = build_provider("gemini", config, logging.getLogger("test"))
+    model = _build_model("gemini", "gemini-3.1-flash-image-preview")
+    request = dataclasses.replace(_build_request(model), provider_options={"thinking_level": "high"})
+    encoded = encode_image_base64(_make_image("green"))
+    captured: dict[str, dict] = {}
+
+    def fake_post(url: str, params: dict, json: dict, timeout: int) -> DummyResponse:
+        captured["json"] = json
+        return DummyResponse(
+            ok=True, json_data={"candidates": [{"content": {"parts": [{"inlineData": {"data": encoded}}]}}]}
+        )
+
+    monkeypatch.setattr("requests.post", fake_post)
+
+    provider.generate(request)
+
+    assert "thinkingConfig" not in captured["json"]
+    assert captured["json"]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "HIGH"}
+
+
 def test_gemini_generate_uses_base_url(monkeypatch: pytest.MonkeyPatch) -> None:
     config = InvokeAIAppConfig(
         external_gemini_api_key="gemini-key",
