@@ -90,13 +90,14 @@ class GeminiGenerateContentProtocol(ExternalProtocol):
         if not uses_image_config and aspect_ratio is not None:
             system_instruction = f"{system_instruction} Use an aspect ratio of {aspect_ratio}."
 
+        if "thinking_level" in opts:
+            generation_config["thinkingConfig"] = {"thinkingLevel": opts["thinking_level"].upper()}
+
         payload: dict[str, object] = {
             "systemInstruction": {"parts": [{"text": system_instruction}]},
             "contents": [{"role": "user", "parts": request_parts}],
             "generationConfig": generation_config,
         }
-        if "thinking_level" in opts:
-            payload["thinkingConfig"] = {"thinkingLevel": opts["thinking_level"].upper()}
 
         response = requests.post(
             endpoint,
