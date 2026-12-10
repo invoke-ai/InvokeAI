@@ -8246,7 +8246,7 @@ describe('pasteImage', () => {
       mutationPort.dispatch(
         {
           id: 'paint1',
-          source: { bitmap: { height: 10, imageName: 'stroke', width: 10 }, offset: { x: 30, y: 20 }, type: 'paint' },
+          source: { bitmap: { height: 10, imageName: 'stroke', width: 20 }, offset: { x: 30, y: 20 }, type: 'paint' },
           type: 'updateCanvasLayerSource',
         },
         'system'

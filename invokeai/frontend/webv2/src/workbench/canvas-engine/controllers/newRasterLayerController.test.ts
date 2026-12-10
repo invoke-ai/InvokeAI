@@ -223,16 +223,28 @@ describe('NewRasterLayerController: insert', () => {
 });
 
 describe('NewRasterLayerController: pasteImage', () => {
-  it('aligns the pasted pixels to the top-left of the raster content', () => {
-    const h = createHarness({
-      stacks: stacksFrom([imageLayer('a', 20, { x: 30, y: 12 }), imageLayer('b', 10, { scaleX: 2, x: 18, y: 40 })]),
-    });
-    h.controller.pasteImage(imageData(20, 10), 'Pasted', 'Paste');
+  // Content spans (18, 12) to (50, 50).
+  const content = () =>
+    stacksFrom([imageLayer('a', 20, { x: 30, y: 12 }), imageLayer('b', 10, { scaleX: 2, x: 18, y: 40 })]);
+  const bbox: Rect = { height: 100, width: 100, x: 30, y: 50 };
+
+  it('aligns pixels the size of the raster content to it', () => {
+    const h = createHarness({ bbox, stacks: content() });
+    h.controller.pasteImage(imageData(32, 38), 'Pasted', 'Paste');
     expect(createdRaster(h.document(), 'new-1').source).toMatchObject({ offset: { x: 18, y: 12 } });
   });
 
+  it.each([
+    ['only the width matches the raster content', 32, 10, { x: 64, y: 95 }],
+    ['only the height matches the raster content', 20, 38, { x: 70, y: 81 }],
+  ])('centres on the bbox when %s', (_case, width, height, offset) => {
+    const h = createHarness({ bbox, stacks: content() });
+    h.controller.pasteImage(imageData(width, height), 'Pasted', 'Paste');
+    expect(createdRaster(h.document(), 'new-1').source).toMatchObject({ offset });
+  });
+
   it('centres on the bbox when no raster layer has content', () => {
-    const h = createHarness({ bbox: { height: 100, width: 100, x: 30, y: 50 } });
+    const h = createHarness({ bbox });
     h.controller.pasteImage(imageData(20, 10), 'Pasted', 'Paste');
     expect(createdRaster(h.document(), 'new-1').source).toMatchObject({ offset: { x: 70, y: 95 } });
   });

@@ -118,8 +118,8 @@ export class NewRasterLayerController {
   }
 
   /**
-   * Inserts decoded clipboard pixels as a new layer at the top-left of the visible raster content, where the content
-   * composite export starts, so an exported image edited elsewhere pastes back aligned. Centred on the bbox otherwise.
+   * Inserts decoded clipboard pixels as a new layer centred on the bbox. Pixels the size of the visible raster content
+   * go over it instead: they are taken for a content composite export edited elsewhere, which must paste back aligned.
    */
   pasteImage(pixels: ImageData, name: string, label: string): NewRasterLayerResult {
     if (pixels.width <= 0 || pixels.height <= 0) {
@@ -130,10 +130,14 @@ export class NewRasterLayerController {
       return { status: 'missing' };
     }
     const { bbox } = document;
-    const origin = getBaseRasterContentBounds(document) ?? {
-      x: Math.round(bbox.x + (bbox.width - pixels.width) / 2),
-      y: Math.round(bbox.y + (bbox.height - pixels.height) / 2),
-    };
+    const content = getBaseRasterContentBounds(document);
+    const origin =
+      content?.width === pixels.width && content.height === pixels.height
+        ? content
+        : {
+            x: Math.round(bbox.x + (bbox.width - pixels.width) / 2),
+            y: Math.round(bbox.y + (bbox.height - pixels.height) / 2),
+          };
     const surface = this.deps.backend.createSurface(pixels.width, pixels.height);
     surface.ctx.setTransform(1, 0, 0, 1, 0, 0);
     surface.ctx.putImageData(pixels, 0, 0);

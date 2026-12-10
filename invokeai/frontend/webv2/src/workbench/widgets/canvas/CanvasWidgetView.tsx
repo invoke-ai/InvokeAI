@@ -407,7 +407,7 @@ export const CanvasWidgetView = ({ runtime, instance }: WidgetViewProps) => {
     [engine, notifications, t]
   );
 
-  /** Pastes an image off the system clipboard as a new layer aligned to the visible raster content. */
+  /** Pastes an image off the system clipboard as a new layer. */
   const pasteFromClipboard = useCallback(() => {
     const mountedEngine = engine;
     if (!mountedEngine) {
