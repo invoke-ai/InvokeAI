@@ -674,6 +674,25 @@ def test_sidecars_group_under_both_paths_of_shared_child():
     assert grouped["b"] == ["b.weight", "b.weight.absmax"]
 
 
+class _ScriptableModule(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.linear = torch.nn.Linear(2, 2)
+        self.register_buffer("scale", torch.ones(2))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.linear(x) * self.scale
+
+
+def test_torchscript_module_state_dict_keys_are_grouped_by_module():
+    model = torch.jit.script(_ScriptableModule())
+    cached_model = CachedModelWithPartialLoad(model, torch.device("cpu"), keep_ram_copy=False)
+
+    grouped = cached_model._group_state_dict_keys_by_module_prefix(model.state_dict())
+
+    assert grouped == {"": ["scale"], "linear": ["linear.weight", "linear.bias"]}
+
+
 @pytest.fixture
 def model():
     model = DummyModule()
