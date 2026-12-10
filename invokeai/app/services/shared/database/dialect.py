@@ -1,16 +1,30 @@
 """SQL constructs that each backend spells differently, compiled for the backend in use."""
 
+import functools
 import json
 import re
 from collections.abc import Iterable, Sequence
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Optional
 
-from sqlalchemy import Boolean, FromClause, Insert, Integer, Join, String, Table, UniqueConstraint, literal_column
+from sqlalchemy import (
+    Boolean,
+    FromClause,
+    Insert,
+    Integer,
+    Join,
+    String,
+    Table,
+    UniqueConstraint,
+    bindparam,
+    literal_column,
+)
 from sqlalchemy.dialects import mysql, postgresql, sqlite
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.compiler import SQLCompiler
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.functions import FunctionElement
+from sqlalchemy.sql.visitors import InternalTraversal
 from sqlalchemy.types import TypeDecorator
 
 from invokeai.app.services.shared.database.engines import (
@@ -180,12 +194,123 @@ def _compile_json_string_mysql(element: JsonString, compiler: SQLCompiler, **kw:
     return f"CASE WHEN JSON_VALID({document}) THEN {member} END"
 
 
-class CaseInsensitiveLike(FunctionElement[bool]):
-    """`expression LIKE pattern`, ignoring case, with backslash as the escape character in `pattern` (see
-    `like_prefix`).
+def fold_case(text: str) -> str:
+    """`text` with each character mapped to its simple lowercase (`Å` to `å`): what SQLite matches by and what the
+    stored sort keys hold.
 
-    SQLite's own LIKE, which ignores the case of ASCII letters, there; LOWER() on both sides elsewhere, which
-    folds the case of every letter. (Lowering on SQLite would cost as much as the scan it filters.)
+    Character by character: `ß` stays apart from `ss`, the final sigma `ς` from `σ`, and the length never changes. A
+    character whose lowercase is more than one character stays as it is (`İ`).
+
+    The stored keys (`workflow_library.name_key`, `fonts.family_key` and `fonts.label_key`) hold this: changing the
+    function makes them stale, and needs a migration that writes them again.
+
+    A server's LOWER() is not this function: it keeps some characters `fold_case` folds (MariaDB keeps `ẞ`), folds
+    some it keeps (`İ`), and its tables are of another Unicode version (MariaDB's differ from Python's much more than
+    MySQL's: about 740 code points against about 130 below 0x20000, measured). So a server is never given a pattern
+    folded here (see `LikePattern`); only SQLite searches by `fold_case`: exactly for a text with a non-ASCII
+    character, and for an ASCII text but for the KELVIN SIGN in a value.
+    """
+    if text.isascii():
+        # The same, without a call per character: the sorts of whole lists fold every name they hold.
+        return text.lower()
+    return "".join(lowered if len(lowered := character.lower()) == 1 else character for character in text)
+
+
+# Cased characters exist in the first two planes only (`test_dialect` scans every code point to make a new Unicode
+# version fail loudly).
+_CASED_CODE_POINTS = 0x20000
+
+
+def warm_glob_classes() -> None:
+    """Builds the table of the GLOB classes (about 15 ms), so that the first search of a text beyond ASCII does not
+    build it while it holds the SQLite lock."""
+    _preimages()
+
+
+@functools.cache
+def _preimages() -> dict[str, tuple[str, ...]]:
+    # The characters `fold_case` maps to another one, grouped by it: every one, the canonical singletons too (the
+    # KELVIN SIGN folds to `k`). A scan of the cased planes, made on first need and kept.
+    preimages: dict[str, list[str]] = {}
+    for code_point in range(_CASED_CODE_POINTS):
+        if 0xD800 <= code_point <= 0xDFFF:
+            continue
+        character = chr(code_point)
+        folded = character.lower()
+        if len(folded) == 1 and folded != character:
+            preimages.setdefault(folded, []).append(character)
+    return {folded: tuple(characters) for folded, characters in preimages.items()}
+
+
+@dataclass(frozen=True, slots=True)
+class LikePattern:
+    """What a `CaseInsensitiveLike` is matched with: `values`, the parameters to bind (`bind`), and `globs`, the
+    statement shape they need: 0 for a LIKE pattern, else the number of GLOB patterns, any one of which matches
+    (the statement is built with `CaseInsensitiveLike(column, name, pattern.globs)` and takes `pattern.bind(name,
+    globs)` as its parameters).
+
+    On SQLite, a text of ASCII letters (and of characters with no case) is a LIKE pattern of the text in lowercase:
+    SQLite's LIKE ignores the case of ASCII letters, and that is all the text needs. It costs what the plain LIKE
+    did. One exception: a value that holds the KELVIN SIGN (which `fold_case` folds to `k`) is not found by a text
+    with a `k`.
+
+    Any other text is GLOB patterns with a character class for each letter that has other cases, holding every
+    character `fold_case` maps to it: `å` becomes a class of `å`, `Å` and the ANGSTROM SIGN, and the `k` of a text
+    with other letters one of `k`, `K` and the KELVIN SIGN (GLOB is case sensitive, so the capitals of ASCII letters
+    are in it). They match exactly the values whose `fold_case` holds the `fold_case` of the text: no value more,
+    none fewer, and no normalization of the text is needed. SQLite has no escape character for GLOB, so `*`, `?` and
+    `[` are written as classes of their own.
+
+    A pattern that contains the text starts with `*`, and SQLite skips ahead to the next character of a pattern only
+    when that is a literal; after a class it tries every position, several times slower. So when the first letter
+    has a class, there is one pattern per member of it, each starting with the member as a literal (`*å...`, `*Å...`).
+    A prefix pattern does not start with `*` and has one.
+
+    SQLite refuses a pattern of more than 50,000 bytes, and a pattern is larger than its text: a LIKE pattern is the
+    text with `%`, `_` and `\\` escaped (2 bytes each), a GLOB letter with other cases a class of 4 to 10 bytes (about
+    12,000 ASCII letters, or 5,000 of the widest, in one text). A pattern over it is NULL, which matches nothing, so
+    the search answers instead of failing; but a text that long finds nothing on SQLite where a server finds it. That
+    is a limit of SQLite only, for texts of thousands of characters. The API bounds the search texts it takes, so only
+    a text that is stored and unbounded, such as a workflow tag, gets here.
+
+    On a server, `values` is the one LIKE pattern of the text as given, which the statement lowers itself. A server's
+    LOWER() keeps some characters `fold_case` folds (MariaDB keeps `ẞ`) and folds some it keeps (`İ`), so a pattern
+    folded in Python could miss the very value it was taken from there. (MySQL 8.4 lowers `ẞ` to `ß`.)
+    """
+
+    values: tuple[Optional[str], ...]
+    globs: int
+
+    def __post_init__(self) -> None:
+        if len(self.values) != max(self.globs, 1):
+            raise ValueError(f"a pattern of {self.globs} GLOB patterns has {len(self.values)} values")
+
+    def bind(self, name: str, globs: int) -> dict[str, Optional[str]]:
+        """The parameters of `CaseInsensitiveLike(column, name, globs)`. A statement of another shape than the
+        pattern's would drop alternatives of it without an error, so that is an error here."""
+        if globs != self.globs:
+            raise ValueError(f"the statement takes {globs} GLOB patterns of `{name}`, the pattern has {self.globs}")
+        return dict(zip(_bind_names(name, globs), self.values, strict=True))
+
+
+def _bind_names(name: str, globs: int) -> list[str]:
+    """The names of the parameters of `CaseInsensitiveLike(column, name, globs)`: the one of a LIKE pattern, else one
+    for each GLOB pattern. The statement and its parameters both take their names from here."""
+    return [name if index == 0 else f"{name}_{index}" for index in range(max(globs, 1))]
+
+
+def bind_no_pattern(name: str, globs: int) -> dict[str, None]:
+    """The parameters of `CaseInsensitiveLike(column, name, globs)` that match nothing (a NULL pattern)."""
+    return dict.fromkeys(_bind_names(name, globs))
+
+
+class CaseInsensitiveLike(FunctionElement[bool]):
+    """`expression` matches the pattern `name`, ignoring case; see `LikePattern`. `globs` is the pattern's, and part
+    of the statement's shape: bind `pattern.bind(name)`.
+
+    On SQLite, `expression LIKE pattern ESCAPE '\\'` or, for GLOB patterns, `expression GLOB pattern` for each of
+    them, ORed. On a server, `lower(expression) LIKE lower(pattern) ESCAPE '\\'`, with backslash escaping `%` and `_`
+    in the pattern.
     """
 
     inherit_cache = True
@@ -194,9 +319,14 @@ class CaseInsensitiveLike(FunctionElement[bool]):
     # A condition as it stands: otherwise a WHERE clause compares it with 1, which keeps SQLite from turning a
     # LIKE on an index with its collation into a range of that index.
     _is_implicitly_boolean = True
+    _traverse_internals = [
+        *FunctionElement._traverse_internals,
+        ("globs", InternalTraversal.dp_plain_obj),
+    ]
 
-    def __init__(self, expression: ColumnElement[str], pattern: ColumnElement[str]) -> None:
-        super().__init__(expression, pattern)
+    def __init__(self, expression: ColumnElement[str], name: str, globs: int) -> None:
+        super().__init__(expression, *(bindparam(bind_name) for bind_name in _bind_names(name, globs)))
+        self.globs = globs
 
 
 class ContainsText(FunctionElement[bool]):
@@ -229,27 +359,96 @@ def _escape_like(text: str) -> str:
     return escaped.replace("%", _LIKE_ESCAPE + "%").replace("_", _LIKE_ESCAPE + "_")
 
 
-def like_prefix(prefix: str) -> str:
+def _glob_class(character: str) -> list[str]:
+    """The characters that match `character` in a GLOB pattern: it and everything that folds to it."""
+    return [character, *_preimages().get(character, ())]
+
+
+def _glob_literal(character: str) -> str:
+    # `*`, `?` and `[` are the only characters GLOB reads as more than themselves outside a class.
+    return f"[{character}]" if character in "*?[" else character
+
+
+def _glob_character(character: str) -> str:
+    members = _glob_class(character)
+    return "[" + "".join(members) + "]" if len(members) > 1 else _glob_literal(character)
+
+
+# SQLite raises "LIKE or GLOB pattern too complex" for a pattern of more than this many bytes.
+_SQLITE_MAX_PATTERN_BYTES = 50_000
+
+
+def _within_sqlite_limit(value: str) -> Optional[str]:
+    """`value`, or NULL (which matches nothing) when SQLite would refuse it (see `LikePattern`)."""
+    too_long = len(value) > _SQLITE_MAX_PATTERN_BYTES or (
+        len(value) > _SQLITE_MAX_PATTERN_BYTES // 10 and len(value.encode()) > _SQLITE_MAX_PATTERN_BYTES
+    )
+    return None if too_long else value
+
+
+def _like_pattern(text: str, dialect_name: str, prefix: str, suffix: str, *, glob: bool) -> LikePattern:
+    if dialect_name != "sqlite":
+        return LikePattern((prefix + _escape_like(text) + suffix,), 0)
+    pattern = _sqlite_like_pattern(text, prefix, suffix, glob=glob)
+    return LikePattern(tuple(_within_sqlite_limit(value) for value in pattern.values), pattern.globs)
+
+
+def _sqlite_like_pattern(text: str, prefix: str, suffix: str, *, glob: bool) -> LikePattern:
+    if not glob:
+        return LikePattern((prefix + _escape_like(text.lower()) + suffix,), 0)
+    folded = fold_case(text)
+    if not folded:
+        return LikePattern(("*",), 1)
+    rest = "".join(_glob_character(character) for character in folded[1:])
+    if prefix:
+        # Starts with `*`: the first letter is a literal in each pattern, so that SQLite skips ahead to it.
+        values = tuple("*" + _glob_literal(member) + rest + "*" for member in _glob_class(folded[0]))
+    else:
+        values = (_glob_character(folded[0]) + rest + "*",)
+    return LikePattern(values, len(values))
+
+
+def _needs_glob(dialect_name: str, texts: Iterable[str]) -> bool:
+    return dialect_name == "sqlite" and not all(text.isascii() for text in texts)
+
+
+def like_prefix(prefix: str, dialect_name: str) -> LikePattern:
     """The `CaseInsensitiveLike` pattern of the values that start with `prefix`; `%`, `_` and `\\` in it match
     only themselves."""
-    return _escape_like(prefix) + "%"
+    return _like_pattern(prefix, dialect_name, "", "%", glob=_needs_glob(dialect_name, (prefix,)))
 
 
-def like_contains(text: str) -> str:
+def like_contains(text: str, dialect_name: str) -> LikePattern:
     """The `CaseInsensitiveLike` pattern of the values that contain `text`; `%`, `_` and `\\` in it match only
     themselves."""
-    return "%" + _escape_like(text) + "%"
+    return _like_pattern(text, dialect_name, "%", "%", glob=_needs_glob(dialect_name, (text,)))
+
+
+def like_contains_any(texts: Sequence[str], dialect_name: str) -> list[LikePattern]:
+    """The `like_contains` patterns of `texts`, all of one shape (`globs`): the statement that matches them has one,
+    and a statement for each combination would be many. On SQLite one text with a non-ASCII character makes them
+    all GLOB patterns, and one with fewer alternatives has NULL (which matches nothing) for the rest."""
+    glob = _needs_glob(dialect_name, texts)
+    patterns = [_like_pattern(text, dialect_name, "%", "%", glob=glob) for text in texts]
+    width = max((pattern.globs for pattern in patterns), default=0)
+    return [
+        LikePattern((*pattern.values, *[None] * (width - len(pattern.values))), pattern.globs and width)
+        for pattern in patterns
+    ]
 
 
 @compiles(CaseInsensitiveLike, "sqlite")
 def _compile_case_insensitive_like_sqlite(element: CaseInsensitiveLike, compiler: SQLCompiler, **kw: Any) -> str:
-    expression, pattern = (compiler.process(clause, **kw) for clause in element.clauses)
-    return f"{expression} LIKE {pattern} ESCAPE {_literal(compiler, _LIKE_ESCAPE)}"
+    expression, *patterns = (compiler.process(clause, **kw) for clause in element.clauses)
+    if element.globs:
+        matches = " OR ".join(f"{expression} GLOB {pattern}" for pattern in patterns)
+        return f"({matches})" if len(patterns) > 1 else matches
+    return f"{expression} LIKE {patterns[0]} ESCAPE {_literal(compiler, _LIKE_ESCAPE)}"
 
 
 @compiles(CaseInsensitiveLike)
 def _compile_case_insensitive_like(element: CaseInsensitiveLike, compiler: SQLCompiler, **kw: Any) -> str:
-    expression, pattern = (compiler.process(clause, **kw) for clause in element.clauses)
+    expression, pattern, *_ = (compiler.process(clause, **kw) for clause in element.clauses)
     return f"lower({expression}) LIKE lower({pattern}) ESCAPE {_literal(compiler, _LIKE_ESCAPE)}"
 
 
@@ -344,33 +543,6 @@ def _compile_keyset_after_sqlite(element: KeysetAfter, compiler: SQLCompiler, **
 def _compile_keyset_after(element: KeysetAfter, compiler: SQLCompiler, **kw: Any) -> str:
     first, second, first_value, second_value = (compiler.process(clause, **kw) for clause in element.clauses)
     return f"({first} > {first_value} OR ({first} = {first_value} AND {second} > {second_value}))"
-
-
-class CaseInsensitiveOrder(FunctionElement[str]):
-    """`expression` as an ORDER BY key that ignores case.
-
-    SQLite's NOCASE collation there, which folds the case of ASCII letters as its LOWER() does; LOWER() elsewhere,
-    which folds the case of every letter. (LOWER() on SQLite is a function call per row: a fifth of the time it
-    takes to order 500 models, measured.)
-    """
-
-    inherit_cache = True
-    name = "case_insensitive_order"
-
-    def __init__(self, expression: ColumnElement[str]) -> None:
-        super().__init__(expression)
-
-
-@compiles(CaseInsensitiveOrder, "sqlite")
-def _compile_case_insensitive_order_sqlite(element: CaseInsensitiveOrder, compiler: SQLCompiler, **kw: Any) -> str:
-    (expression,) = (compiler.process(clause, **kw) for clause in element.clauses)
-    return f"{expression} COLLATE NOCASE"
-
-
-@compiles(CaseInsensitiveOrder)
-def _compile_case_insensitive_order(element: CaseInsensitiveOrder, compiler: SQLCompiler, **kw: Any) -> str:
-    (expression,) = (compiler.process(clause, **kw) for clause in element.clauses)
-    return f"lower({expression})"
 
 
 class Unindexed(FunctionElement[Any]):

@@ -86,7 +86,6 @@ await i18n.use(initReactI18next).init({
   resources: {
     en: {
       translation: {
-        'widgets.canvas.toolOptions.textFont': 'Font',
         'widgets.canvas.toolOptions.textFontCustomGroup': 'Custom fonts',
         'widgets.canvas.toolOptions.textFontDefaultPreset': 'Default',
         'widgets.canvas.toolOptions.textFontHideAdvancedAxes': 'Hide hidden axes',
@@ -97,6 +96,7 @@ await i18n.use(initReactI18next).init({
         'widgets.canvas.toolOptions.textFontStyleNormal': 'Normal',
         'widgets.canvas.toolOptions.textFontWeight': 'Weight',
         'widgets.properties.groups.font': 'Font',
+        'widgets.properties.rows.family': 'Family',
         'widgets.properties.rows.weight': 'Weight',
         'widgets.properties.target.defaults': 'Defaults',
         'common.loading': 'Loading…',
@@ -271,7 +271,7 @@ describe('custom font controls', () => {
     await act(() => page.getByRole('button', { name: 'Load more fonts' }).click());
     await vi.waitFor(() => expect(pageParams).toContain(100));
 
-    await act(() => page.getByRole('combobox', { name: 'Font' }).click());
+    await act(() => page.getByRole('combobox', { name: 'Family' }).click());
     await expect.element(page.getByRole('option', { name: 'Second Page Sans Regular', exact: true })).toBeVisible();
   });
 
@@ -313,12 +313,12 @@ describe('custom font controls', () => {
     await expect.element(page.getByText('Loading…', { exact: true })).toBeVisible();
     await act(() => rejectInitial?.(new Error('catalog unavailable')));
     await expect.element(page.getByText('Could not load fonts', { exact: true })).toBeVisible();
-    await expect.element(page.getByRole('combobox', { name: 'Font' })).toBeVisible();
+    await expect.element(page.getByRole('combobox', { name: 'Family' })).toBeVisible();
     await expect.element(page.getByRole('button', { name: 'Retry' })).toBeVisible();
 
     await act(() => page.getByRole('button', { name: 'Retry' }).click());
     await expect.element(page.getByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
-    await act(() => page.getByRole('combobox', { name: 'Font' }).click());
+    await act(() => page.getByRole('combobox', { name: 'Family' }).click());
     await expect.element(page.getByRole('option', { name: 'Variable Sans Regular', exact: true })).toBeVisible();
   });
 
@@ -373,12 +373,12 @@ describe('custom font controls', () => {
     await vi.waitFor(() => expect(pageParams).toContain(100));
     await expect.element(page.getByText('Could not load fonts', { exact: true })).toBeVisible();
 
-    await act(() => page.getByRole('combobox', { name: 'Font' }).click());
+    await act(() => page.getByRole('combobox', { name: 'Family' }).click());
     await expect.element(page.getByRole('option', { name: 'Variable Sans Regular', exact: true })).toBeVisible();
     await act(() => userEvent.keyboard('{Escape}'));
 
     await act(() => page.getByRole('button', { name: 'Retry' }).click());
-    await act(() => page.getByRole('combobox', { name: 'Font' }).click());
+    await act(() => page.getByRole('combobox', { name: 'Family' }).click());
     await expect.element(page.getByRole('option', { name: 'Second Page Sans Retry', exact: true })).toBeVisible();
   });
 });

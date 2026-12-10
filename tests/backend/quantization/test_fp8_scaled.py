@@ -67,6 +67,38 @@ def _fp8_weight(out_f: int, in_f: int, per_channel: bool = False):
 
 
 class TestExtract:
+    def test_admits_normalized_weight_and_input_scales_before_extraction(self, monkeypatch):
+        # Two accepted scale spellings, a calibrated scalar, and a multi-element input scale we never use.
+        weights = torch.zeros(16, 32, dtype=FP8_DTYPE)
+        ignored = torch.ones(16, dtype=torch.float16)
+        sd = {
+            "a.weight": weights,
+            "a.scale_weight": torch.ones(16, 4, dtype=torch.float16),
+            "a.scale_input": torch.tensor(0.5, dtype=torch.float16),
+            "b.weight": weights,
+            "b.weight_scale": torch.ones(16, dtype=torch.bfloat16),
+            "b.input_scale": ignored,
+        }
+        need = (16 * 4 + 1 + 16) * 4
+        reserve = mock.Mock(return_value=mock.Mock(ram_headroom_satisfied=False))
+        with pytest.raises(MemoryError, match="Insufficient host memory"):
+            fp8_scaled.admit_fp8_scale_extraction(sd, {}, reserve)
+        reserve.assert_called_once_with(0, host_bytes_needed=need)
+
+        original_float = torch.Tensor.float
+
+        def checked_float(tensor, *args, **kwargs):
+            assert tensor is not ignored, "multi-element input scales must be discarded before conversion"
+            return original_float(tensor, *args, **kwargs)
+
+        monkeypatch.setattr(torch.Tensor, "float", checked_float)
+        layers = extract_fp8_scaled_layers(sd)
+        assert layers["b"].input_scale is None
+        assert (
+            sum(t.nbytes for layer in layers.values() for t in (layer.weight_scale, layer.input_scale) if t is not None)
+            == need
+        )
+
     def test_pops_scales_and_keys_layer_by_path(self):
         q, scale = _fp8_weight(32, 16)
         sd = {"blk.0.lin.weight": q, "blk.0.lin.weight_scale": scale, "blk.0.lin.bias": torch.zeros(32)}

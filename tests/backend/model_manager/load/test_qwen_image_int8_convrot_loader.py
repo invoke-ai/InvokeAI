@@ -127,7 +127,7 @@ def _run(
     import diffusers
 
     checkpoint = tmp_path / filename
-    checkpoint.touch()
+    safetensors.torch.save_file({"_fixture": torch.zeros(1, dtype=torch.int8)}, checkpoint)
     config = Main_Checkpoint_QwenImage_Config.model_construct(
         path=str(checkpoint),
         name=name,

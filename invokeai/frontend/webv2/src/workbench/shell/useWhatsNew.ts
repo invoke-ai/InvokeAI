@@ -10,7 +10,7 @@ export interface WhatsNewState {
   version: string | null;
 }
 
-/** Notes once per server version and account, after preferences load and the beta notice, or on request. */
+/** Notes once per server version and account, after preferences load, or on request. */
 export const useWhatsNew = (): WhatsNewState => {
   const { isDismissed, isRequested, version } = useWhatsNewSnapshot();
   const isUnseen = useWorkbenchSettingsSelector(
@@ -18,7 +18,6 @@ export const useWhatsNew = (): WhatsNewState => {
       !isDismissed &&
       version !== null &&
       snapshot.status === 'ready' &&
-      snapshot.preferences.betaNoticeAcknowledged &&
       snapshot.preferences.whatsNewSeenVersion !== version
   );
 

@@ -9,7 +9,7 @@ First things first:
 ## Quickstart
 
 Choose the command for your GPU. New installations store accounts, images and models in the `invokeai-data` Docker volume. For an existing installation, replace `invokeai-data` with the volume name or absolute host directory that holds your InvokeAI data.
-If your data lives inside the old container, [recover it before replacing the container](https://v7.invoke.ai/configuration/docker/#recover-data-before-replacing-a-container).
+If your data lives inside the old container, [recover it before replacing the container](https://invoke.ai/configuration/docker/#recover-data-before-replacing-a-container).
 
 **CUDA (NVIDIA GPU):**
 
@@ -32,7 +32,7 @@ Open `http://localhost:9090` on the Docker host and create the administrator acc
 
 ## Customize the container
 
-The included `run.sh` script passes build arguments to `docker compose` and checks the data mount before replacing a ROCm container. If you use Compose directly for a ROCm upgrade, [check the old container's data mount](https://v7.invoke.ai/configuration/docker/#recover-data-before-replacing-a-container) before running `up`, `down` or `rm`. Older containers may hold the only copy of your data in their writable layer.
+The included `run.sh` script passes build arguments to `docker compose` and checks the data mount before replacing a ROCm container. If you use Compose directly for a ROCm upgrade, [check the old container's data mount](https://invoke.ai/configuration/docker/#recover-data-before-replacing-a-container) before running `up`, `down` or `rm`. Older containers may hold the only copy of your data in their writable layer.
 
 For a new installation:
 
