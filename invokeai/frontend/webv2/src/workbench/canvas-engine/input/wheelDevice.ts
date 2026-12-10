@@ -32,6 +32,8 @@ export interface WheelSample {
   deltaY: number;
   /** Moved on both axes at once: only a trackpad does that. */
   twoAxis: boolean;
+  /** Within the stream gap of the previous event, so part of the same scroll or pinch. */
+  continuesStream: boolean;
   /** A trackpad pinch: a smooth ctrl+wheel that a held Control key does not explain. */
   pinch: boolean;
 }
@@ -89,6 +91,7 @@ export const createWheelDeviceClassifier = (): ((
     }
 
     return {
+      continuesStream: sameStream,
       deltaX: rawX * scaleX,
       deltaY: rawY * scaleY,
       kind: streamKind,

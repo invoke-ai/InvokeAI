@@ -92,7 +92,10 @@ export const flattenPromptTemplateExpansion = ({
   promptTemplate: null;
   promptTemplateViewMode: false;
 } => ({
-  negativePrompt: applyPromptTemplate(template.negativePrompt, authoredNegativePrompt),
+  // As the merged view does, a template without negative text leaves the negative prompt as typed.
+  negativePrompt: template.negativePrompt
+    ? applyPromptTemplate(template.negativePrompt, authoredNegativePrompt)
+    : authoredNegativePrompt,
   positivePrompt: selectedPositivePrompt,
   promptTemplate: null,
   promptTemplateViewMode: false,

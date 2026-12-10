@@ -9,7 +9,7 @@ body:
     attributes:
       label: Page
       description: The documentation page with the problem. The "Report an issue" link on each page fills this in.
-      placeholder: https://v7.invoke.ai/...
+      placeholder: https://invoke.ai/...
     validations:
       required: true
 

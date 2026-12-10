@@ -13,8 +13,7 @@
 # - diffusers' training script: `transformer.layers.N.attention.to_{q,k,v,out.0}` with the projections split, and
 #   the feed-forward under the same names as above.
 #
-# The detection helpers are shared with ``configs/lora.py`` so the Ideogram 4 probe, the Z-Image probe's exclusion
-# and the conversion agree. This file imports nothing from the config package, which keeps it free of cycles.
+# The detection helpers are shared by Ideogram 4's entry in ``lora_families`` and the conversion, so the two agree.
 
 import re
 from typing import Any

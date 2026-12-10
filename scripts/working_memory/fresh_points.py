@@ -16,7 +16,9 @@ rather than the line, as a check does.
 
 A measuring process that raises -- the operation's own error, or a synchronization or a peak reset that failed
 (`measurement.measure`) -- leaves without a result line. The driving process records that point as `failed`, with the
-last line of the process's stderr, keeps it out of the point file and goes on with the next point.
+last line of the process's stderr, keeps it out of the point file and goes on with the next point. The table keeps
+that one line; the whole stderr, traceback included, is printed to the driving process's stderr, also for a point that
+timed out.
 
 Nothing here imports torch at import time: a measuring process has to configure the allocator first.
 """
@@ -209,18 +211,27 @@ def measure_in_this_process(
 # The driving process: measures each point in a fresh process, appends the lines, prints the table.
 
 
+def _show_stderr(stderr: str | bytes | None) -> None:
+    """A failed point's whole stderr, which names where it failed above the last line the table keeps."""
+    if stderr:
+        text = stderr.decode(errors="replace") if isinstance(stderr, bytes) else stderr
+        print(text, file=sys.stderr, flush=True)
+
+
 def run_point(script: Path, point: Point, alloc_conf: str, force: bool) -> dict[str, Any]:
     """The line of `point`, measured by `script --single` in a fresh process."""
     request = json.dumps({"point": dataclasses.asdict(point), "alloc_conf": alloc_conf, "force": force})
     command = [sys.executable, str(script), "--single", request]
     try:
         done = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=POINT_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as expired:
+        _show_stderr(expired.stderr)
         return failed_line(point, f"no result within {POINT_TIMEOUT_S} s")
     for output in done.stdout.splitlines():
         if output.startswith(RESULT_PREFIX):
             return json.loads(output[len(RESULT_PREFIX) :])
     tail = done.stderr.strip().splitlines()[-1:] or ["no output"]
+    _show_stderr(done.stderr)
     return failed_line(point, f"exit code {done.returncode}: {tail[0]}")
 
 

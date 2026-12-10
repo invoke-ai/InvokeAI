@@ -1,0 +1,175 @@
+---
+title: Z-Image
+description: Z-Image Turbo और Z-Image Base से इमेज जनरेट करें, जिनमें GGUF, NVFP4, int8 और SDNQ builds, ControlNets और regional prompting शामिल हैं।
+lastUpdated: 2026-11-06
+sidebar:
+  order: 13
+---
+
+Z-Image, Tongyi-MAI का 6B-parameter text-to-image परिवार है जो अंग्रेज़ी और चीनी दोनों तरह के
+prompts समझता है। यह prompts को **Qwen3 4B** text encoder से encode करता है और उसी 16-channel VAE से decode करता है जो
+FLUX.1 उपयोग करता है। InvokeAI दो variants को सपोर्ट करता है:
+
+- **Z-Image Turbo** तेज़, कम steps वाले जनरेशन के लिए distilled है, जिसमें **CFG बंद** (CFG Scale `1.0`) रहता है।
+  Starter models यही checkpoint इंस्टॉल करते हैं।
+- **Z-Image Base** undistilled foundation model है। इसे ज़्यादा steps चाहिए, और यह CFG तथा negative
+  prompts को सपोर्ट करता है।
+
+Diffusers pipeline का variant इंस्टॉल के समय पहचाना जाता है। Single-file, GGUF और SDNQ फ़ाइलें
+**Turbo** के रूप में रजिस्टर होती हैं। अगर आप इनमें से किसी format में Base checkpoint इंस्टॉल करते हैं, तो Model Manager में उसका **Variant** बदलकर *Z-Image
+Base* करें, ताकि सही defaults और schedulers लागू हों।
+
+Z-Image, Generate टैब में, Canvas पर (text-to-image, image-to-image, inpainting और
+outpainting) और workflow editor में काम करता है।
+
+## लाइसेंस
+
+Z-Image Turbo, Z-Image (Base) और उनका Qwen3 text encoder **Apache 2.0** के तहत जारी किए गए हैं, जो व्यावसायिक उपयोग की अनुमति देता है। कोई भी डाउनलोड gated नहीं है।
+
+यह एक सारांश है, कानूनी सलाह नहीं। किसी model का व्यावसायिक उपयोग करने से पहले उसके HuggingFace पेज पर पूरा लाइसेंस पढ़ें।
+
+## हार्डवेयर
+
+[सिस्टम आवश्यकताएँ](/start-here/system-requirements/) तालिका देखें। संक्षेप में: Q4_K GGUF या NVFP4
+transformer लगभग 8 GB VRAM में चलता है, जबकि Q8 और full-precision (BF16) builds को 16 GB या उससे ज़्यादा चाहिए।
+पूरी Diffusers pipeline का डाउनलोड लगभग 33 GB है।
+
+ज़्यादा गुंजाइश के लिए आप full-precision Z-Image model पर [FP8 Storage](/configuration/optimization/fp8-storage/)
+सक्षम कर सकते हैं, [SDNQ](/configuration/optimization/sdnq-quantization/) build का उपयोग कर सकते हैं, या
+[Low-VRAM मोड](/configuration/optimization/low-vram-mode/) चालू कर सकते हैं।
+
+## इंस्टॉल करना
+
+सबसे आसान तरीका Model Manager में **Z-Image** bundle है। यह Z-Image Turbo Q4_K GGUF
+transformer, quantized Qwen3 encoder, FLUX VAE और दोनों Z-Image ControlNets इंस्टॉल करता है।
+
+Z-Image को तीन components की ज़रूरत होती है:
+
+| Component             | Diffusers / SDNQ pipeline | GGUF / single-file इंस्टॉल           |
+| --------------------- | ------------------------- | ------------------------------------ |
+| Transformer           | bundled                   | `.gguf` / `.safetensors` फ़ाइल    |
+| Text encoder (Qwen3 4B) | bundled                 | अलग से इंस्टॉल किया जाता है                 |
+| VAE (FLUX.1)          | bundled                   | अलग से इंस्टॉल किया जाता है (कोई भी FLUX VAE)  |
+
+Starter models की सूची:
+
+| Starter                            | Format                      | साइज़    | साथ में यह भी इंस्टॉल करता है                                  |
+| ---------------------------------- | --------------------------- | ------- | ---------------------------------------------- |
+| Z-Image Turbo                      | Diffusers pipeline          | ~33 GB  | कुछ नहीं, सब कुछ bundled है                 |
+| Z-Image Turbo (quantized)          | GGUF Q4_K                   | ~4 GB   | Qwen3 encoder (GGUF Q6_K, ~3.3 GB) + FLUX VAE  |
+| Z-Image Turbo (Q8)                 | GGUF Q8_0                   | ~6.6 GB | Qwen3 encoder (GGUF Q6_K) + FLUX VAE           |
+| Z-Image Turbo (NVFP4)              | Comfy-Org nvfp4 single file | ~4.5 GB | Qwen3 encoder (FP4 mixed, ~3.5 GB) + FLUX VAE  |
+| Z-Image Turbo (fp8)                | Kijai scaled fp8 single file | ~6.2 GB | Qwen3 encoder (FP4 mixed, ~3.5 GB) + FLUX VAE  |
+| Z-Image Turbo (int8)               | Comfy-Org int8 single file  | ~6.2 GB | Qwen3 encoder (FP4 mixed, ~3.5 GB) + FLUX VAE  |
+| Z-Image Turbo (SDNQ uint4 + SVD)   | SDNQ Diffusers pipeline     | ~5 GB   | कुछ नहीं, सब कुछ bundled है                 |
+
+एक full-precision **Z-Image Qwen3 Text Encoder** (~8 GB) और उसका community **int8** build (~4.4 GB डाउनलोड,
+लोड होने पर लगभग 4.4 GB) भी अलग starters के रूप में उपलब्ध हैं। Scaled-fp8 Qwen3 4B encoder फ़ाइल भी,
+जिस GPU में वह समा सके उस पर, memory में fp8 ही रहती है, लगभग 8.0 GB के बजाय लगभग 4.4 GB।
+
+NVFP4 build अपनी quantized layers को memory में packed रखता है और उन्हें तुरंत decode करता है, इसलिए उसे
+full-precision transformer की लगभग एक-तिहाई memory चाहिए। int8 build भी अपनी int8 layers को वैसे ही रखता है, हर सपोर्टेड GPU पर
+लोड होने के बाद लगभग 6.2 GB, और [int8 Compute](/configuration/optimization/int8-compute/) उन्हें
+NVIDIA int8 tensor cores पर चला सकता है।
+
+### Components चुनना
+
+जब चुना गया Z-Image model एक self-contained pipeline नहीं होता, तो model के बगल में **Components** सेक्शन
+तीन slots दिखाता है:
+
+- **Component source**: एक Diffusers (या SDNQ) Z-Image pipeline, जिससे encoder और VAE लिए जाते हैं।
+- **Qwen3 Encoder**: एक standalone Qwen3 4B encoder। केवल 4B encoders सूचीबद्ध होते हैं: FLUX.2 Klein 9B द्वारा उपयोग किया जाने वाला
+  Qwen3 8B encoder, Z-Image के लिए बहुत चौड़ा है। जिस project में अब भी 8B encoder चुना हुआ है, वह उसे
+  slot में एक error के साथ दिखाता है, और जब तक आप 4B encoder नहीं चुनते या slot खाली नहीं करते, Invoke उपलब्ध नहीं रहता। किसी
+  workflow में, **Main Model - Z-Image** चलते समय किसी भी दूसरे Qwen3 encoder को नाम से अस्वीकार कर देता है। Text LLM के रूप में इंस्टॉल किया गया
+  एक पूरा Qwen3 4B फ़ोल्डर (जैसे `Qwen/Qwen3-4B`) भी यहाँ चुना जा सकता है; roles इंस्टॉल या
+  Re-identify के समय दर्ज होते हैं। कोई भी Qwen3 4B fine-tune पेश किया जाता है, और conditioning उसके weights के अनुसार होता है
+  ([विवरण](/users-guide/models/model-format-support/#text-llms))।
+- **VAE**: Z-Image, FLUX VAE से decode करता है, इसलिए यहाँ FLUX-base VAEs सूचीबद्ध होते हैं।
+
+जनरेट करने से पहले आपको या तो एक component source चाहिए, या एक Qwen3 encoder और एक VAE दोनों।
+
+## जनरेशन सेटिंग्स
+
+Z-Image model चुनने पर ये defaults लागू होते हैं:
+
+| Variant       | Steps | CFG Scale | Scheduler | साइज़      |
+| ------------- | ----- | --------- | --------- | --------- |
+| Z-Image Turbo | 9     | 1.0       | Euler     | 1024×1024 |
+| Z-Image Base  | 50    | 4.0       | Euler     | 1024×1024 |
+
+- **CFG Scale**: `1.0` CFG को बंद कर देता है, जिसके लिए Turbo को train किया गया है। `1.0` से कम मान
+  स्वीकार नहीं किए जाते।
+- **Negative prompt**: केवल तब उपयोग होता है जब CFG Scale `1.0` से ज़्यादा हो। `1.0` पर Turbo के साथ इसका कोई असर नहीं होता।
+- **Schedulers**: *Euler* (डिफ़ॉल्ट और अनुशंसित), *Heun (2nd order)* (बेहतर क्वालिटी, लगभग दोगुना
+  धीमा) और *LCM*। LCM केवल Turbo के साथ काम करता है और Z-Image Base के लिए उपलब्ध नहीं है।
+- **Resolution**: चौड़ाई और ऊँचाई 16 के गुणज होने चाहिए।
+- **Prompt weighting**: Compel-style [prompt syntax](/users-guide/image-generation/advanced-prompt-syntax/#attention-weighting)
+  Z-Image पर लागू नहीं होता। Prompts सादी भाषा में लिखें।
+
+- **Shift**: Render सेक्शन का **Shift** override, sampling schedule के timestep shift को तय कर देता है।
+  इसे इमेज साइज़ से गणना करवाने के लिए override को बंद रहने दें, जो अनुशंसित सेटिंग है;
+  override `3` से शुरू होता है। Workflow editor में यही चीज़ **Denoise - Z-Image** का **Shift** इनपुट है।
+
+## ControlNet
+
+दो Z-Image ControlNets starters के रूप में उपलब्ध हैं (दोनों bundle का हिस्सा हैं):
+
+- **Z-Image ControlNet Union**, Canny, HED, Depth, Pose और MLSD control इमेज को संभालता है।
+- **Z-Image ControlNet Tile**, upscaling और डिटेल जोड़ने के लिए उपयोगी है। **Upscale** टूल इसे एक
+  वैकल्पिक anchor के रूप में उपयोग कर सकता है; [Upscaling](/users-guide/image-generation/upscale/) देखें।
+
+alibaba-pai द्वारा प्रकाशित हर Z-Image Turbo Fun-ControlNet को उसकी `.safetensors` फ़ाइल से इंस्टॉल किया जा सकता है:
+पहली Union रिलीज़, Union 2.0, Union और Tile 2.1 builds (8-step, 2601 और 2602 सहित) और 2.1
+Lite builds। Invoke उनके weights से उनमें फ़र्क करता है। Invoke, Z-Image ControlNet के ज़रिए inpaint नहीं करता:
+control layer केवल एक control इमेज लेती है।
+
+Canvas पर, Z-Image model चुने रहते हुए एक **Control Layer** जोड़ें। यह layer एक Z-Image
+ControlNet का उपयोग करती है, जिसका डिफ़ॉल्ट weight `0.75` है। Weight `0` से `2` तक होता है, और `0.65` से `0.80`
+अनुशंसित सीमा है। हर जनरेशन में **केवल एक** Z-Image control layer का उपयोग किया जा सकता है।
+
+पुराने Invoke वर्ज़न Lite और पहले Union builds के hints को गलत layers के बाद रखते थे, और 2.0 तथा 2.1 के refiner hints
+छोड़ देते थे (2.0 अपने control को गलत blocks के ज़रिए refine भी करता था)। जैसे इन्हें train किया गया था वैसे लागू होने पर, ये ControlNets अब उसी weight पर control इमेज का
+ज़्यादा मज़बूती से पालन करते हैं; अगर कोई control इमेज नतीजे को बहुत ज़्यादा बाँधती है, तो weight कम करें।
+
+Workflow editor में, यही चीज़ **Z-Image ControlNet** node है, जो
+**Denoise - Z-Image** के **Control** इनपुट को फ़ीड करता है। उस node का **VAE** इनपुट भी जुड़ा होना चाहिए, जिसका उपयोग वह
+control इमेज को encode करने के लिए करता है।
+
+## अलग-अलग क्षेत्रों के लिए prompt
+
+Z-Image, Canvas पर positive और negative prompts के साथ **Regional Guidance** layers को सपोर्ट करता है, और चाहें तो साथ में
+एक control layer भी। Global positive prompt regions के बाहर के हिस्से को कवर करता है, जबकि global
+negative prompt पूरी इमेज पर लागू होता है। **Auto-Negative**, region के positive prompt को उसके mask के बाहर
+negative के रूप में उपयोग करता है। Regional negatives और auto-negative केवल तब असर करते हैं जब **CFG Scale** 1 से ज़्यादा हो; Turbo का
+डिफ़ॉल्ट CFG 1 उन्हें अनदेखा करता है। Regional reference इमेज सपोर्ट नहीं हैं।
+
+Workflow editor में, **Prompt - Z-Image** एक वैकल्पिक mask लेता है, और **Denoise - Z-Image**
+या तो एक conditioning या उनका एक collection स्वीकार करता है।
+
+## LoRA
+
+Z-Image LoRAs, Kohya, PEFT/Diffusers और LyCORIS formats में सपोर्ट किए जाते हैं। वे
+transformer और Qwen3 encoder दोनों पर लागू होते हैं। Workflow editor में, **Apply LoRA - Z-Image** या **Apply LoRA
+Collection - Z-Image** का उपयोग करें।
+
+DoRA LoRAs अपने magnitudes के साथ `lora_A`/`lora_B` layout (LyCORIS `dora_scale`, PEFT
+`lora_magnitude_vector`, ai-toolkit `.magnitude`) में भी और kohya layout में भी लागू होते हैं। DoRA, GGUF, SDNQ, NVFP4, fp8 और int8 builds पर चलता है, लेकिन bitsandbytes NF4 या LLM.int8 weights पर नहीं।
+
+## Seed Variance Enhancer
+
+Z-Image Turbo अलग-अलग seeds पर भी मिलती-जुलती इमेज बनाने की प्रवृत्ति रखता है। Generate पैनल के Render सेक्शन में seed के बगल में मौजूद
+**Seed variance**, विविधता बढ़ाने के लिए prompt conditioning में reproducible, seed-आधारित noise
+जोड़ता है:
+
+- **Variance strength**: `0` बंद है, `0.1` (डिफ़ॉल्ट) हल्का है, `0.5` तेज़ है।
+- **Randomized channels**: embedding मानों का वह हिस्सा जिसे noise मिलता है (डिफ़ॉल्ट `50%`)।
+
+दोनों सेटिंग्स इमेज metadata में दर्ज होती हैं और Recall All से वापस लागू होती हैं। Workflow editor में यही
+चीज़ **Seed Variance Enhancer - Z-Image** node है, जो **Prompt - Z-Image** और
+denoise node के positive conditioning के बीच जुड़ा होता है।
+
+## PiD डिकोडिंग
+
+Z-Image का अपना कोई PiD decoder नहीं है और यह **FLUX** PiD decoders का उपयोग करता है, क्योंकि यह FLUX.1 का VAE साझा करता है।
+[PiD Decode](/users-guide/image-generation/advanced-topics/pid-decode/) देखें।

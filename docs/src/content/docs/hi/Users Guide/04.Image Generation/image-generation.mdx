@@ -1,0 +1,58 @@
+---
+title: Concepts और शब्दावली
+description: इमेज जनरेट करते समय मिलने वाले विचारों और शब्दों की एक छोटी शब्दावली — models, prompts, steps, CFG, schedulers, seeds, latents, LoRAs, ControlNets और बहुत कुछ — उन guides के links के साथ जो इन्हें विस्तार से बताती हैं।
+lastUpdated: 2026-09-30
+sidebar:
+  order: 6
+---
+
+AI इमेज जनरेशन में नए हैं? यह पेज उन शब्दों को सरल भाषा में समझाता है जो आपको InvokeAI में मिलेंगे, और हर एक को विस्तार से बताने वाली guides की ओर इशारा करता है। तुरंत जनरेट करना शुरू करने के लिए, [Generating and modifying still images](/users-guide/image-generation/introduction/) देखें।
+
+## इमेज कैसे बनती है
+
+InvokeAI में अधिकांश इमेज models **diffusion models** हैं। Diffusion model random noise से शुरू होता है और, **steps** की एक श्रृंखला में, धीरे-धीरे noise हटाता है जब तक कि एक इमेज न बच जाए, और हर step पर आपका prompt उसे दिशा देता है। काम इमेज के एक compressed रूप, **latents**, पर होता है, जिसे अंत में pixels में decode किया जाता है। [Diffusion overview](/users-guide/image-generation/advanced-topics/diffusion/) इस process को अधिक विस्तार से समझाता है।
+
+## शब्दावली
+
+**Model।** Train किया गया network जो इमेज जनरेट करता है। Models परिवारों में आते हैं, जैसे SD 1.5, SDXL, FLUX और Z-Image, जो size, speed, quality और उनके द्वारा स्वीकार किए जाने वाले add-ons में अलग होते हैं। [Managing media generation models](/users-guide/models/introduction/) देखें।
+
+**Prompt।** वह text जो आपकी चाही गई इमेज का वर्णन करता है। कई models एक **negative prompt** भी स्वीकार करते हैं जिसमें वह सूची होती है जो आप नहीं चाहते। [Prompting Guide](/users-guide/image-generation/prompting-guide/) देखें।
+
+**Steps।** Model कितने denoising passes करता है। अधिक steps एक सीमा तक detail को निखारते हैं, जिसके बाद वे बहुत कम बदलाव करते हैं। Standard models आमतौर पर 25 से 50 steps का उपयोग करते हैं; distilled "Turbo" और "Lightning" models 4 से 9 के लिए बनाए गए हैं।
+
+**CFG (classifier-free guidance) या Guidance।** Model prompt का कितनी सख्ती से पालन करता है। ऊँची values इसका अधिक शाब्दिक पालन करती हैं; बहुत ऊँची value कठोर या oversaturated दिखती है। Distilled models आमतौर पर 1 के CFG पर चलते हैं।
+
+**Scheduler।** वह तरीका जो तय करता है कि हर step पर कितना noise हटाना है। अलग-अलग schedulers speed, step count और परिणाम के स्वभाव के बीच अलग संतुलन बनाते हैं। कुछ model परिवार एक निश्चित schedule का उपयोग करते हैं।
+
+**Seed।** वह संख्या जो शुरुआती noise तय करती है। वही model, prompt, seed और सेटिंग्स वही इमेज फिर से बनाते हैं, जिससे यह देखना आसान होता है कि एक अकेला बदलाव क्या करता है।
+
+**Latents।** इमेज का compressed रूप जिस पर diffusion models काम करते हैं। **VAE** (variational autoencoder) latents और pixels के बीच रूपांतरण करता है।
+
+**Text encoder।** Model का वह हिस्सा जो prompt को ऐसी संख्याओं में बदलता है जिन्हें model समझता है। पुराने models CLIP का उपयोग करते हैं; नए models large language models का उपयोग करते हैं, जो लंबे, विस्तृत prompts समझते हैं।
+
+**Image to image।** शुद्ध noise के बजाय किसी मौजूदा इमेज से जनरेट करना। **Denoising strength** तय करती है कि original का कितना हिस्सा रखा जाए।
+
+**Inpainting और outpainting।** इमेज के किसी हिस्से को फिर से जनरेट करना (inpainting) या उसे उसके किनारों से आगे बढ़ाना (outpainting), जो [Canvas](/users-guide/canvas/introduction/) पर किया जाता है।
+
+**LoRA (concept)।** एक छोटा add-on model जो main model को कोई style, character या object सिखाता है। Generate पैनल के Guidance सेक्शन में जोड़ा जाता है। [Adding concepts](/users-guide/image-generation/generate-panel/#adding-concepts) देखें।
+
+**Embedding (textual inversion)।** एक train किया गया शब्द जो किसी style या concept को दर्शाता है, और prompt में `<name>` के रूप में डाला जाता है।
+
+**Trigger phrase।** वह शब्द या वाक्यांश जो किसी LoRA या model को अपना प्रभाव दिखाने के लिए prompt में चाहिए। [Prompt Tools](/users-guide/image-generation/prompt-tools/#prompt-triggers) देखें।
+
+**ControlNet और control layers।** Add-on models जो edges, depth या pose जैसी इमेज से composition को guide करते हैं। [Control layers](/users-guide/canvas/introduction/#control-layers) देखें।
+
+**Reference इमेज (IP-Adapter, Redux)।** एक इमेज जो उदाहरण के रूप में परिणाम को guide करती है, उसकी style, composition या content के लिए। [Adding reference images](/users-guide/image-generation/generate-panel/#adding-reference-images) देखें।
+
+**Distilled model।** एक model जिसे बहुत कम steps में अच्छे परिणाम देने के लिए train किया गया है, आमतौर पर 1 के CFG पर, जो speed के लिए कुछ लचीलापन छोड़ता है। अक्सर इसका नाम *Turbo*, *Lightning* या *Schnell* होता है।
+
+**Quantized model।** कम precision पर स्टोर किया गया model, जैसे GGUF, fp8, int8 या nf4, ताकि quality की थोड़ी कीमत पर memory और disk space बचे। [Checkpoints vs Diffusers formats](/users-guide/models/model-families/#checkpoints-vs-diffusers-formats) देखें।
+
+**Workflow।** Processing steps का एक graph जिसे आप workflow editor में खुद बनाते हैं। [Automating with Workflows](/users-guide/workflows/introduction/) देखें।
+
+## और जानें
+
+- [Generating and modifying still images](/users-guide/image-generation/introduction/) — Generate पैनल, चरण-दर-चरण।
+- [Prompting Guide](/users-guide/image-generation/prompting-guide/) — काम करने वाले prompts लिखना, और उन्हें बढ़ाने वाले tools।
+- [Parameter Selection Guide](/users-guide/image-generation/parameters/) — steps, CFG, schedulers और seeds चुनना।
+- Maintainers में से एक (@lstein) की [यह presentation](https://docs.google.com/presentation/d/1IO78i8oEXFTZ5peuHHYkVF-Y3e2M6iM5tCnc-YBfcCM/edit?usp=sharing) AI इमेज जनरेशन के पीछे के विचारों का परिचय देती है।

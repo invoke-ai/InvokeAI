@@ -17,6 +17,8 @@ from invokeai.backend.patches.layers.lora_layer import LoRALayer
 from invokeai.backend.patches.lora_conversions.ernie_image_lora_constants import (
     ERNIE_IMAGE_LORA_KEY_PREFIXES,
     ERNIE_IMAGE_LORA_TRANSFORMER_PREFIX,
+    ERNIE_IMAGE_NUM_LAYERS,
+    ernie_image_weight_shape,
 )
 from invokeai.backend.patches.lora_conversions.ernie_image_lora_conversion_utils import (
     lora_model_from_ernie_image_state_dict,
@@ -97,6 +99,17 @@ def test_every_published_layer_lands_on_a_module_of_the_released_transformer(
             assert layer.up.shape[0] == module.out_features, key
         else:
             assert layer.get_weight(torch.empty(0)).shape == module.weight.shape, key
+
+
+def test_the_weight_shape_table_matches_the_released_transformer(released_transformer: torch.nn.Module) -> None:
+    """Identification refuses updates that do not fit this table, so it has to be the model's own geometry."""
+    assert ERNIE_IMAGE_NUM_LAYERS == len(released_transformer.layers)
+    linears = {name: m for name, m in released_transformer.named_modules() if isinstance(m, torch.nn.Linear)}
+    assert {name: tuple(m.weight.shape) for name, m in linears.items()} == {
+        name: ernie_image_weight_shape(name) for name in linears
+    }
+    # The one Conv2d is deliberately outside the table (and the module regex): no sidecar pricing exists for it.
+    assert ernie_image_weight_shape("x_embedder.proj") is None
 
 
 def test_alpha_defaults_to_the_rank_and_a_file_alpha_wins() -> None:

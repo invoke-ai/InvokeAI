@@ -1,0 +1,58 @@
+---
+title: बाहरी models का उपयोग
+---
+
+बाहरी models की मदद से आप Invoke में model को लोकल रूप से चलाने के बजाय third-party इमेज जनरेशन APIs को कॉल करके इमेज जनरेट कर सकते हैं। यह तब उपयोगी है जब:
+
+- आपके पास model को लोकल रूप से चलाने के लिए GPU या VRAM नहीं है।
+- आप closed-source models (जैसे GPT Image, Gemini) तक पहुँच चाहते हैं।
+- आपको किसी provider की कोई खास क्षमता चाहिए (बहुत ऊँचे resolution, तेज़ batches, दो भाषाओं में text rendering, आदि)।
+
+बाहरी models, model picker में लोकल रूप से इंस्टॉल किए गए models के साथ दिखते हैं। जनरेशन, provider के API को भेजी जाती हैं, उनका बिल आपके provider अकाउंट पर आता है, और नतीजे में मिली इमेज किसी भी दूसरी जनरेशन की तरह वापस Invoke में import हो जाती हैं।
+
+## समर्थित Providers
+
+- [Google Gemini](/users-guide/models/external-models/gemini/) — Gemini 2.5 Flash Image, Gemini 3 Pro Image Preview, Gemini 3.1 Flash Image Preview
+- [OpenAI](/users-guide/models/external-models/openai/) — GPT Image 1 / 1.5 / 1-mini, DALL·E 3
+- [BytePlus Seedream](/users-guide/models/external-models/seedream/) — Seedream 5.0, 5.0 Lite, 4.5, 4.0
+- [Alibaba Cloud DashScope](/users-guide/models/external-models/alibabacloud/) — Qwen Image 2.0 / 2.0 Pro / Max / Edit Max, Wan 2.6 T2I
+
+## API Keys कॉन्फ़िगर करना
+
+बाहरी provider के credentials एक अलग `api_keys.yaml` फ़ाइल में स्टोर होते हैं, जो आपकी Invoke root डायरेक्टरी में `invokeai.yaml` के साथ रहती है।
+
+```yaml
+# api_keys.yaml
+external_gemini_api_key: "your-gemini-api-key"
+external_openai_api_key: "your-openai-api-key"
+
+# Optional: override the provider base URL (e.g. for a compatible proxy or regional endpoint)
+external_gemini_base_url: "https://generativelanguage.googleapis.com"
+external_openai_base_url: "https://api.openai.com"
+```
+
+`api_keys.yaml` एडिट करने के बाद Invoke को रीस्टार्ट करें, ताकि नए मान लागू हो जाएँ।
+
+!!! warning "अपनी keys को निजी रखें"
+    `api_keys.yaml` में secrets होते हैं। इसे version control में commit न करें और अपनी मशीन के दूसरे users के साथ साझा न करें।
+
+## बाहरी Models इंस्टॉल करना
+
+बाहरी models, starter models dialog में अपने provider के नीचे दिए गए हैं। उन्हें किसी भी दूसरे starter model की तरह इंस्टॉल करें — Invoke एक model reference रिकॉर्ड करता है लेकिन weights डाउनलोड नहीं करता (डाउनलोड करने के लिए कोई weights होते ही नहीं)।
+
+इंस्टॉल होने के बाद, बाहरी models हर उस जगह दिखते हैं जहाँ model चुना जा सकता है। कोई एक चुनें, सामान्य parameters (prompt, आयाम, इमेज की संख्या, आदि) सेट करें, और हमेशा की तरह invoke करें।
+
+## क्षमताएँ और सेटिंग्स का दिखना
+
+हर बाहरी model अपनी **capabilities** खुद घोषित करता है — उदाहरण के लिए:
+
+- वह कौन-से जनरेशन modes (`txt2img`, `img2img`) सपोर्ट करता है। अभी कोई भी बाहरी provider inpainting सपोर्ट नहीं करता।
+- क्या वह reference इमेज लेता है, और कितनी।
+- वह कौन-से aspect ratios और resolutions की अनुमति देता है।
+- क्या वह negative prompt, seed, या 1 से बड़ा batch size सपोर्ट करता है।
+
+Invoke इन capabilities के आधार पर UI चलाता है: parameters पैनल में सिर्फ़ वही सेटिंग्स दिखाई जाएँगी जिन्हें चुना गया model वास्तव में सपोर्ट करता है। अगर कोई फ़ील्ड जिसकी आप उम्मीद करते हैं, गायब है, तो इसका कारण यह है कि चुना गया model उसे सपोर्ट नहीं करता।
+
+## लागत और Rate Limits
+
+बाहरी providers हर request के लिए शुल्क लेते हैं। बड़े batches चलाने से पहले provider का pricing पेज देखें। Provider की ओर से आने वाली rate-limit errors, Invoke में जनरेशन failures के रूप में दिखती हैं — थोड़ी देर रुककर फिर कोशिश करें, या अपना concurrent batch size कम करें।

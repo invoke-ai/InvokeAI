@@ -3,12 +3,14 @@ import type { ComponentModelConfig, GenerateModelConfig, GenerateSettings } from
 
 import { Box, Stack } from '@chakra-ui/react';
 import {
+  getComponentPolicyContext,
   getComponentSectionPolicy,
   getComponentSlotIssue,
   getEmptyComponentSupplier,
   type ComponentPolicyContext,
   type ComponentSlotPolicy,
 } from '@features/generation/core/baseGenerationPolicies';
+import { GENERATE_COMPONENT_VALUE_KEYS } from '@features/generation/core/componentSlots';
 import { describeGenerationIssue } from '@features/generation/core/generationIssues';
 import {
   DEFAULT_ANIMA_INPAINT_ADAPTER_WEIGHT,
@@ -40,61 +42,12 @@ const toComponentModel = (model: ModelConfig | null): ComponentModelConfig | nul
   isModelIdentifierConfig(model) ? model : null;
 
 const selectComponentSettings = pickGenerateSettings([
+  ...GENERATE_COMPONENT_VALUE_KEYS,
   'animaInpaintAdapterEnabled',
-  'animaInpaintAdapterModel',
   'animaInpaintAdapterWeight',
-  'clipEmbedModel',
-  'clipGEmbedModel',
-  'clipLEmbedModel',
-  'componentSourceModel',
   'flux3PromptUpsamplerEnabled',
-  'flux3PromptUpsamplerModel',
-  'gemma2EncoderModel',
-  'ideogram4UnconditionalModel',
-  'mistralEncoderModel',
-  'pidDecoderModel',
   'pidMode',
-  'qwen35EncoderModel',
-  'qwen3EncoderModel',
-  'qwen3VLEncoderModel',
-  'qwen3VLVisionTowerModel',
-  'qwenVLEncoderModel',
-  't5EncoderModel',
-  'vae',
-  'wanLowNoiseModel',
-  'wanT5EncoderModel',
 ]);
-
-type ComponentSettings = ReturnType<typeof selectComponentSettings>;
-
-const getComponentPolicyContext = (
-  model: GenerateModelConfig,
-  settings: ComponentSettings
-): ComponentPolicyContext => ({
-  model,
-  settings,
-  selectedComponents: {
-    clipEmbedModel: settings.clipEmbedModel,
-    clipGEmbedModel: settings.clipGEmbedModel,
-    clipLEmbedModel: settings.clipLEmbedModel,
-    componentSourceModel: settings.componentSourceModel,
-    mistralEncoderModel: settings.mistralEncoderModel,
-    qwen3EncoderModel: settings.qwen3EncoderModel,
-    qwenVLEncoderModel: settings.qwenVLEncoderModel,
-    qwen3VLEncoderModel: settings.qwen3VLEncoderModel,
-    qwen3VLVisionTowerModel: settings.qwen3VLVisionTowerModel,
-    qwen35EncoderModel: settings.qwen35EncoderModel,
-    animaInpaintAdapterModel: settings.animaInpaintAdapterModel,
-    flux3PromptUpsamplerModel: settings.flux3PromptUpsamplerModel,
-    wanT5EncoderModel: settings.wanT5EncoderModel,
-    wanLowNoiseModel: settings.wanLowNoiseModel,
-    ideogram4UnconditionalModel: settings.ideogram4UnconditionalModel,
-    t5EncoderModel: settings.t5EncoderModel,
-    pidDecoderModel: settings.pidDecoderModel,
-    gemma2EncoderModel: settings.gemma2EncoderModel,
-    vae: settings.vae,
-  },
-});
 
 const ComponentPicker = ({
   ctx,

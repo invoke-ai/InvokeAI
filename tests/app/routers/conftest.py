@@ -22,6 +22,7 @@ Existing test files that define their own `enable_multiuser` / `admin_token` / e
 fixtures locally are NOT affected — pytest's local-shadows-conftest rule applies.
 """
 
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -30,8 +31,11 @@ from fastapi.testclient import TestClient
 
 from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api_app import app
+from invokeai.app.services.image_files.image_files_disk import DiskImageFileStorage
 from invokeai.app.services.invoker import Invoker
+from invokeai.app.services.names.names_default import SimpleNameService
 from invokeai.app.services.shared.database.database import Database
+from invokeai.app.services.urls.urls_default import LocalUrlService
 from invokeai.app.services.users.users_common import UserCreateRequest
 
 
@@ -159,3 +163,21 @@ def user1_token(enable_multiuser: Any, mock_invoker: Invoker, client: TestClient
 def user2_token(enable_multiuser: Any, mock_invoker: Invoker, client: TestClient, admin_token: str) -> str:
     _create_user(mock_invoker, "user2@test.com", "User Two")
     return _login(client, "user2@test.com")
+
+
+@pytest.fixture
+def real_images(mock_invoker: Invoker, tmp_path: Path) -> DiskImageFileStorage:
+    """Wire the real image file storage and name service behind the real `ImageService`.
+
+    Deliberately not a MagicMock. What this route has to get right is what happens *to the files*:
+    that the copy is a new file, that the source keeps its own, and that provenance survives. A
+    stubbed service asserts only that the route called something, which is how a copy that
+    consumed its source would pass a full suite.
+    """
+    image_files = DiskImageFileStorage(tmp_path / "images")
+    mock_invoker.services.image_files = image_files
+    mock_invoker.services.names = SimpleNameService()
+    mock_invoker.services.urls = LocalUrlService()
+    image_files.start(mock_invoker)
+    mock_invoker.services.images.start(mock_invoker)
+    return image_files

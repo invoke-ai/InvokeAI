@@ -93,7 +93,7 @@ def test_delete_board_with_images_is_blocked_during_image_move_maintenance(
     mock_deps = MockApiDependencies(mock_invoker)
     mock_invoker.services.image_moves = MagicMock()
     mock_invoker.services.image_moves.is_maintenance_active.return_value = True
-    mock_invoker.services.images.delete_images_on_board = MagicMock()
+    mock_invoker.services.images.delete_many = MagicMock()
     board_id = mock_invoker.services.board_records.save("Board", "system").board_id
     monkeypatch.setattr("invokeai.app.api.routers.boards.ApiDependencies", mock_deps)
     monkeypatch.setattr("invokeai.app.api.routers._access.ApiDependencies", mock_deps)
@@ -104,4 +104,4 @@ def test_delete_board_with_images_is_blocked_during_image_move_maintenance(
 
     assert response.status_code == 409
     assert response.json()["detail"] == "Image storage maintenance is active"
-    mock_invoker.services.images.delete_images_on_board.assert_not_called()
+    mock_invoker.services.images.delete_many.assert_not_called()

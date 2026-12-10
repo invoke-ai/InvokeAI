@@ -8,9 +8,11 @@ import { createViewport } from '@workbench/canvas-engine/viewport';
 import { describe, expect, it, vi } from 'vitest';
 
 interface WheelInit {
+  continueStream?: boolean;
   ctrlKey?: boolean;
   deltaMode?: number;
   deltaX?: number;
+  metaKey?: boolean;
   wheelDeltaY?: number;
 }
 
@@ -53,10 +55,9 @@ const createHarness = (
     },
     viewport,
   });
-  // Each event starts its own stream unless a test says otherwise.
   let timeStamp = 0;
   const wheel = (deltaY: number, init: WheelInit = {}): void => {
-    timeStamp += 1000;
+    timeStamp += init.continueStream ? 16 : 1000;
     input.onWheel({
       clientX: ANCHOR.x,
       clientY: ANCHOR.y,
@@ -64,6 +65,7 @@ const createHarness = (
       deltaMode: init.deltaMode ?? 0,
       deltaX: init.deltaX ?? 0,
       deltaY,
+      metaKey: init.metaKey ?? false,
       preventDefault: vi.fn(),
       timeStamp,
       wheelDeltaY: init.wheelDeltaY ?? 0,
@@ -72,8 +74,10 @@ const createHarness = (
   const notch = (direction: 1 | -1, init: WheelInit = {}) =>
     wheel(100 * direction, { wheelDeltaY: -120 * direction, ...init });
   const smooth = (deltaY: number, init: WheelInit = {}) => wheel(deltaY, { wheelDeltaY: -3 * deltaY, ...init });
+  const smoothStream = (deltas: number[], init: WheelInit = {}) =>
+    deltas.forEach((deltaY, index) => smooth(deltaY, { ...init, continueStream: index > 0 }));
   const wheelZoom = vi.spyOn(viewport, 'wheelZoom');
-  return { detected, input, invalidate, notch, smooth, stepActiveBrushSize, viewport, wheel, wheelZoom };
+  return { detected, input, invalidate, notch, smooth, smoothStream, stepActiveBrushSize, viewport, wheel, wheelZoom };
 };
 
 describe('wheel input: mouse wheel', () => {
@@ -89,15 +93,23 @@ describe('wheel input: mouse wheel', () => {
     expect(h.detected.value).toBe(false);
   });
 
-  it('steps the brush or eraser size on ctrl+wheel, inverted by the preference', () => {
+  it('steps the brush or eraser size once per ctrl+wheel notch, inverted by the preference', () => {
     const brush = createHarness({ scrollInput: 'mouse' });
     brush.notch(-1, { ctrlKey: true });
+    brush.notch(-1, { continueStream: true, ctrlKey: true });
     brush.notch(1, { ctrlKey: true });
-    expect(brush.stepActiveBrushSize.mock.calls).toEqual([[1], [-1]]);
+    expect(brush.stepActiveBrushSize.mock.calls).toEqual([[1], [1], [-1]]);
 
     const inverted = createHarness({ invertBrushSizeScroll: true, scrollInput: 'mouse', tool: 'eraser' });
     inverted.notch(-1, { ctrlKey: true });
     expect(inverted.stepActiveBrushSize).toHaveBeenCalledWith(-1);
+  });
+
+  it('steps the brush size on cmd+wheel, as on macOS', () => {
+    const h = createHarness({ scrollInput: 'mouse' });
+    h.notch(-1, { metaKey: true });
+    expect(h.stepActiveBrushSize).toHaveBeenCalledWith(1);
+    expect(h.wheelZoom).not.toHaveBeenCalled();
   });
 
   it('swallows ctrl+wheel for other tools', () => {
@@ -106,6 +118,14 @@ describe('wheel input: mouse wheel', () => {
     expect(h.stepActiveBrushSize).not.toHaveBeenCalled();
     expect(h.wheelZoom).not.toHaveBeenCalled();
     expect(h.viewport.getState()).toEqual({ pan: { x: 0, y: 0 }, zoom: 1 });
+  });
+
+  it('zooms continuously on a pinch, without snapping or sizing the brush', () => {
+    const h = createHarness({ controlKey: 'up', scrollInput: 'mouse' });
+    h.smooth(-10, { ctrlKey: true });
+    expect(h.viewport.getZoom()).toBeCloseTo(Math.exp(0.1), 10);
+    expect(h.wheelZoom).not.toHaveBeenCalled();
+    expect(h.stepActiveBrushSize).not.toHaveBeenCalled();
   });
 });
 
@@ -118,8 +138,8 @@ describe('wheel input: trackpad', () => {
     expect(h.invalidate).toHaveBeenCalledWith({ view: true });
   });
 
-  it('zooms continuously around the pointer on ctrl+wheel, at most 1.25x per event, without sizing the brush', () => {
-    const h = createHarness({ scrollInput: 'trackpad' });
+  it('zooms continuously around the pointer on a pinch, at most 1.25x per event, without sizing the brush', () => {
+    const h = createHarness({ controlKey: 'up', scrollInput: 'trackpad' });
     const documentUnderPointer = h.viewport.screenToDocument(ANCHOR);
     h.smooth(-10, { ctrlKey: true });
     expect(h.viewport.getZoom()).toBeCloseTo(Math.exp(0.1), 10);
@@ -131,9 +151,41 @@ describe('wheel input: trackpad', () => {
     expect(h.viewport.getZoom()).toBeCloseTo(Math.exp(0.1) / 1.25, 10);
     expect(h.stepActiveBrushSize).not.toHaveBeenCalled();
   });
+
+  it('steps the brush size on ctrl+scroll with Control held or on cmd+scroll, without panning or zooming', () => {
+    const h = createHarness({ controlKey: 'down', scrollInput: 'trackpad' });
+    h.smoothStream([-30, -30], { ctrlKey: true });
+    h.smoothStream([30, 30], { ctrlKey: true, metaKey: true });
+    h.smoothStream([-30, -30], { metaKey: true });
+    expect(h.stepActiveBrushSize.mock.calls).toEqual([[1], [-1], [1]]);
+    expect(h.viewport.getState()).toEqual({ pan: { x: 0, y: 0 }, zoom: 1 });
+  });
+
+  it('zooms on a pinch made with Cmd held', () => {
+    const h = createHarness({ controlKey: 'up', scrollInput: 'trackpad' });
+    h.smooth(-10, { ctrlKey: true, metaKey: true });
+    expect(h.stepActiveBrushSize).not.toHaveBeenCalled();
+    expect(h.viewport.getZoom()).toBeCloseTo(Math.exp(0.1), 10);
+  });
 });
 
 describe('wheel input: auto', () => {
+  it('sizes the brush once per 50px of smooth ctrl+wheel in one stream, after a trackpad was detected', () => {
+    const h = createHarness({ controlKey: 'down', trackpadDetected: true });
+    h.smoothStream(Array<number>(10).fill(-12), { ctrlKey: true });
+    expect(h.stepActiveBrushSize.mock.calls).toEqual([[1], [1]]);
+    expect(h.viewport.getState()).toEqual({ pan: { x: 0, y: 0 }, zoom: 1 });
+  });
+
+  it('drops the smooth brush-size remainder on a direction flip and on a new stream', () => {
+    const h = createHarness({ controlKey: 'down' });
+    h.smoothStream([-45, 20, 40], { ctrlKey: true });
+    expect(h.stepActiveBrushSize.mock.calls).toEqual([[-1]]);
+    h.smoothStream([-45], { ctrlKey: true });
+    h.smoothStream([-45], { ctrlKey: true });
+    expect(h.stepActiveBrushSize).toHaveBeenCalledOnce();
+  });
+
   it('zooms on a notch and sizes the brush on ctrl+notch, even after a trackpad was detected', () => {
     const h = createHarness({ trackpadDetected: true });
     h.notch(-1);
@@ -173,10 +225,10 @@ describe('wheel input: auto', () => {
     }
   );
 
-  it('sizes the brush on a whole-tick ctrl+wheel step while Control is held', () => {
+  it('sizes the brush on whole-tick ctrl+wheel steps while Control is held', () => {
     const h = createHarness({ controlKey: 'down' });
-    h.wheel(-10, { ctrlKey: true, wheelDeltaY: 120 });
-    expect(h.stepActiveBrushSize).toHaveBeenCalledWith(1);
+    h.smoothStream(Array<number>(5).fill(-10), { ctrlKey: true, wheelDeltaY: 120 });
+    expect(h.stepActiveBrushSize.mock.calls).toEqual([[1]]);
     expect(h.detected.value).toBe(false);
   });
 
@@ -206,7 +258,7 @@ describe('wheel input: auto', () => {
   it('sizes the brush on smooth ctrl+wheel while Control may be held', () => {
     for (const controlKey of ['down', 'unknown'] as const) {
       const h = createHarness({ controlKey });
-      h.smooth(-4, { ctrlKey: true });
+      h.smoothStream([-30, -30], { ctrlKey: true });
       expect(h.detected.value).toBe(false);
       expect(h.stepActiveBrushSize).toHaveBeenCalledWith(1);
     }

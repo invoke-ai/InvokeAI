@@ -238,7 +238,7 @@ def convert_flux3_nvfp4_payloads(payloads: Mapping[str, NVFP4Payload]) -> dict[s
     The packed counterpart of :func:`convert_flux3_native_to_diffusers`, for the layers a loader takes out before
     converting: a fused ``qkv`` splits into thirds and the output adaLN swaps its halves, both on whole 128-row bands
     (``split_nvfp4_rows``). The codes stay as stored, and so does the grid, in either of its layouts: a band of
-    ComfyUI's cuBLAS tiles is a band of rows, as it is of ModelOpt's row-major grid, which is therefore re-laid out
+    ComfyUI's cuBLAS tiles is a band of rows, as it is of ModelOpt's row-major grid, which can therefore be re-laid out
     after this as well as before.
     """
     converted: dict[str, NVFP4Payload] = {}
@@ -253,6 +253,7 @@ def convert_flux3_nvfp4_payloads(payloads: Mapping[str, NVFP4Payload]) -> dict[s
                 weight=torch.cat([scale.weight, shift.weight]),
                 weight_scale=grid.view(payload.weight_scale.dtype),
                 weight_scale_2=payload.weight_scale_2,
+                modelopt_layout=payload.modelopt_layout,
             )
         targets = flux3_native_module_to_diffusers(path)
         parts = split_nvfp4_rows(path, payload, len(targets)) if len(targets) > 1 else [payload]

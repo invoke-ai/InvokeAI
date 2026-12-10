@@ -165,14 +165,17 @@ def test_a_measuring_process_reports_its_line_on_the_result_line_and_leaves_with
         assert out.out == fresh_points.RESULT_PREFIX + json.dumps(measure_point(point, True)) + "\n"
 
 
-def test_the_driving_process_reads_the_childs_result_line_or_records_why_there_is_none(tmp_path: Path) -> None:
+def test_the_driving_process_reads_the_childs_result_line_or_records_why_there_is_none(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """The child's other output is not the result; a child that leaves without one is a failed line, with the last
-    line of its stderr."""
+    line of its stderr, and the whole stderr goes to the driving process's own, where the traceback names the cause."""
     child = tmp_path / "child.py"
     child.write_text(
         "import json, sys\n"
         "request = json.loads(sys.argv[2])\n"
         "if request['force']:\n"
+        "    print('Traceback: raised in the forward', file=sys.stderr)\n"
         "    sys.exit('the device is gone')\n"
         "print('a log line')\n"
         f"print({fresh_points.RESULT_PREFIX!r} + json.dumps({{'status': 'point', 'point': request['point']}}))\n",
@@ -186,6 +189,24 @@ def test_the_driving_process_reads_the_childs_result_line_or_records_why_there_i
     assert measured == {"status": "point", "point": dataclasses.asdict(point)}
     assert failed == fresh_points.failed_line(point, "exit code 1: the device is gone")
     assert fresh_points.file_record(failed) is None
+    assert capsys.readouterr().err == "Traceback: raised in the forward\nthe device is gone\n\n"
+
+
+def test_a_child_that_times_out_is_a_failed_line_and_its_stderr_so_far_is_shown(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    child = tmp_path / "child.py"
+    child.write_text(
+        "import sys, time\nprint('stuck in the forward', file=sys.stderr, flush=True)\ntime.sleep(60)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(fresh_points, "POINT_TIMEOUT_S", 3)
+    point = ZPoint("fit", 1024, 512, "bfloat16", 2)
+
+    failed = fresh_points.run_point(child, point, "", force=False)
+
+    assert failed == fresh_points.failed_line(point, "no result within 3 s")
+    assert "stuck in the forward" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -485,7 +506,11 @@ def test_the_scripts_leave_torch_unimported_so_a_measuring_process_can_configure
     # A measuring process runs a script; `apply_rocm_windows_allocator_default` skips with a warning, and
     # `configure_torch_cuda_allocator` raises, once torch is imported.
     program = "import sys\nfrom importlib.util import module_from_spec, spec_from_file_location\n"
-    for name in ("calibrate_z_image_working_memory", "calibrate_flux2_denoise_working_memory"):
+    for name in (
+        "calibrate_z_image_working_memory",
+        "calibrate_flux2_denoise_working_memory",
+        "calibrate_qwen_image_working_memory",
+    ):
         program += (
             f"spec = spec_from_file_location({name!r}, {str(SCRIPTS / f'{name}.py')!r})\n"
             "spec.loader.exec_module(module_from_spec(spec))\n"

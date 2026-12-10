@@ -47,6 +47,16 @@ from typing import Any, TypeVar
 #: takes the first match in *list* order rather than the longest.
 COMFYUI_KEY_PREFIXES = ("model.diffusion_model.", "diffusion_model.")
 
+# Namespaces of encoders and VAEs that can sit beside a FLUX transformer in a single file.
+FLUX_BUNDLED_COMPONENT_PREFIXES = (
+    "text_encoders.",
+    "text_encoder.",
+    "text_encoder_2.",
+    "cond_stage_model.",
+    "first_stage_model.",
+    "vae.",
+)
+
 T = TypeVar("T")
 
 

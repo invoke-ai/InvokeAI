@@ -1,0 +1,94 @@
+---
+title: Face-Tools-Nodes
+---
+
+Die Face-Tools-Nodes erkennen Gesichter mit MediaPipe und bieten Hilfsfunktionen zum Identifizieren, Maskieren und Extrahieren von Gesichtern in Workflows. Die aktuellen Nodes befinden sich in der Kategorie `segmentation` und verwenden die Version `1.2.2`.
+
+## FaceIdentifier
+
+**FaceIdentifier** gibt eine Kopie des Eingabebildes aus, auf der die IDs der erkannten Gesichter auf jedes Gesicht gedruckt sind. Verwenden Sie ihn zuerst, wenn Sie mit FaceMask oder FaceOff ein bestimmtes Gesicht ansprechen möchten.
+
+Gesichts-IDs werden ab `0` nummeriert. Die Erkennungsreihenfolge kann sich ändern, wenn sich das Bild ändert; führen Sie FaceIdentifier daher nach dem Bearbeiten eines Bildes erneut aus.
+
+### Eingänge
+
+| Eingang | Beschreibung |
+| --- | --- |
+| Image | Bild für die Gesichtserkennung. |
+| Minimum Confidence | Minimale Konfidenz für die Gesichtserkennung. Senken Sie den Wert, wenn die Erkennung fehlschlägt. |
+| Chunk | Umgeht die Gesichtserkennung auf dem gesamten Bild und verwendet Chunking. Chunking wird auch automatisch verwendet, wenn im gesamten Bild keine Gesichter gefunden werden. |
+
+### Ausgänge
+
+| Ausgang | Beschreibung |
+| --- | --- |
+| Image | Das Eingabebild mit auf die erkannten Gesichter gezeichneten Gesichts-ID-Nummern. |
+| Width | Breite des Ausgabebildes in Pixeln. |
+| Height | Höhe des Ausgabebildes in Pixeln. |
+
+## FaceMask
+
+**FaceMask** erstellt eine Maske für erkannte Gesichter im Eingabebild.
+
+Lassen Sie **Face IDs** leer, um alle erkannten Gesichter zu maskieren, oder geben Sie eine kommagetrennte Liste wie `0,2,7` an, um bestimmte Gesichter anzusprechen. Verwenden Sie FaceIdentifier, um die IDs zu ermitteln.
+
+Die Maske lässt sich mit X- und Y-Offsets anpassen, wenn die Erkennung etwas zu groß oder zu klein ausfällt. Aktivieren Sie **Invert Mask**, um alles außer den erkannten Gesichtern zu bearbeiten.
+
+### Eingänge
+
+| Eingang | Beschreibung |
+| --- | --- |
+| Image | Bild für die Gesichtserkennung. |
+| Face IDs | Kommagetrennte Liste der zu maskierenden Gesichts-IDs. Leer lassen, um alle erkannten Gesichter zu maskieren. |
+| Minimum Confidence | Minimale Konfidenz für die Gesichtserkennung. Senken Sie den Wert, wenn die Erkennung fehlschlägt. |
+| X Offset | Offset für die X-Achse der Gesichtsmaske. |
+| Y Offset | Offset für die Y-Achse der Gesichtsmaske. |
+| Chunk | Umgeht die Gesichtserkennung auf dem gesamten Bild und verwendet Chunking. Chunking wird auch automatisch verwendet, wenn im gesamten Bild keine Gesichter gefunden werden. |
+| Invert Mask | Schalter zum Invertieren der Maske. |
+
+### Ausgänge
+
+| Ausgang | Beschreibung |
+| --- | --- |
+| Image | Das Originalbild, in RGBA umgewandelt. |
+| Width | Breite des Ausgabebildes in Pixeln. |
+| Height | Höhe des Ausgabebildes in Pixeln. |
+| Mask | Die generierte Gesichtsmaske. |
+
+## FaceOff
+
+**FaceOff** extrahiert ein einzelnes erkanntes Gesicht in ein begrenztes Bild und gibt eine passende Maske sowie Einfügekoordinaten zurück. Verwenden Sie FaceIdentifier, um die Gesichts-ID zu ermitteln, bevor Sie ein bestimmtes Gesicht ansprechen.
+
+Padding erweitert die Bounding Box um das erkannte Gesicht. Das gibt der nachgelagerten Verarbeitung mehr Kontext und vergrößert das begrenzte Bild, während das Gesicht innerhalb des Ausschnitts an seiner Position bleibt.
+
+### Eingänge
+
+| Eingang | Beschreibung |
+| --- | --- |
+| Image | Bild für die Gesichtserkennung. |
+| Face ID | Die zu verarbeitende Gesichts-ID, nummeriert ab `0`. Mehrere Gesichter werden nicht unterstützt. |
+| Minimum Confidence | Minimale Konfidenz für die Gesichtserkennung. Senken Sie den Wert, wenn die Erkennung fehlschlägt. |
+| X Offset | Offset der Maske auf der X-Achse. |
+| Y Offset | Offset der Maske auf der Y-Achse. |
+| Padding | Padding auf allen Achsen um die Maske, in Pixeln. |
+| Chunk | Umgeht die Gesichtserkennung auf dem gesamten Bild und verwendet Chunking. Chunking wird auch automatisch verwendet, wenn im gesamten Bild keine Gesichter gefunden werden. |
+
+### Ausgänge
+
+| Ausgang | Beschreibung |
+| --- | --- |
+| Image | Das begrenzte Gesichtsbild. Wird kein Gesicht gefunden, wird das Originalbild durchgereicht. |
+| Width | Breite des Ausgabebildes in Pixeln. |
+| Height | Höhe des Ausgabebildes in Pixeln. |
+| Mask | Maske, die zum begrenzten Bild passt. |
+| X | X-Koordinate der linken Seite der Bounding Box. |
+| Y | Y-Koordinate der oberen Seite der Bounding Box. |
+
+## Tipps
+
+- Verwenden Sie in FaceIdentifier und dem FaceMask- oder FaceOff-Node, der die IDs verwendet, denselben Wert für **Minimum Confidence**.
+- Aktivieren Sie **Chunk**, wenn nicht alle gewünschten Gesichter erkannt werden. Die Erkennung auf dem gesamten Bild und die Erkennung mit Chunking können unterschiedliche Ergebnisse liefern.
+- Senken Sie **Minimum Confidence**, wenn die Erkennung fehlschlägt, achten Sie aber auf Fehlerkennungen.
+- Passen Sie die X- und Y-Offsets an, wenn die Maske zu groß, zu klein oder verschoben ist.
+- Fügen Sie bei FaceOff Padding hinzu, wenn das extrahierte Gesicht mehr umgebenden Kontext benötigt.
+- Die Gesichtserkennung kann bei starker Gesichtsbemalung, Haaren, die das Gesicht verdecken, extremen Blickwinkeln oder anderen Verdeckungen fehlschlagen.

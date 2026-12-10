@@ -3,11 +3,13 @@ import type { BackendGraphContract } from '@features/generation/core/contracts';
 import { seedArchitectureCapabilities } from '@features/models/core/architectureCapabilities.testing';
 import { describe, expect, it } from 'vitest';
 
-import type { GenerateComponentValueKey, SupportedGenerateBase } from './baseGenerationPolicies';
+import type { SupportedGenerateBase } from './baseGenerationPolicies';
+import type { GenerateComponentValueKey } from './componentSlots';
 import type { MainModelConfig, ModelIdentifierConfig, VaeModelConfig } from './types';
 
 import {
   addReferenceImages,
+  getComponentPolicyContext,
   getComponentSectionPolicy,
   getGenerationValidationReasons,
   isLoraSupported,
@@ -16,7 +18,6 @@ import {
 import { compileCanvasGraph } from './canvas/compileCanvasGraph';
 import { compileGenerateGraph, GRAPH_BUILDERS } from './graph';
 import {
-  buildContext,
   candidatesForSlot,
   generateGraphCases,
   type ModelShape,
@@ -280,7 +281,7 @@ describe('generate graph coverage', () => {
 
       const { slots } = getComponentSectionPolicy(model, settings);
       const vaeSlot = slots.find((slot) => slot.key === 'vae')!;
-      const context = buildContext(model, settings, slots);
+      const context = getComponentPolicyContext(model, settings);
       const offered = new Map<string, ModelIdentifierConfig>();
 
       for (const candidate of candidatesForSlot(vaeSlot)) {

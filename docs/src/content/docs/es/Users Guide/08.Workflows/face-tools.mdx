@@ -1,0 +1,94 @@
+---
+title: Nodos de Face Tools
+---
+
+Los nodos de Face Tools detectan caras con MediaPipe y ofrecen utilidades para identificar, enmascarar y extraer caras en los workflows. Los nodos actuales están en la categoría `segmentation` y usan la versión `1.2.2`.
+
+## FaceIdentifier
+
+**FaceIdentifier** genera una copia de la imagen de entrada con el ID de cada cara detectada impreso sobre ella. Úsalo primero cuando necesites apuntar a una cara concreta con FaceMask o FaceOff.
+
+Los ID de cara se numeran desde `0`. El orden de detección puede cambiar si la imagen cambia, así que vuelve a ejecutar FaceIdentifier después de editar una imagen.
+
+### Entradas
+
+| Entrada | Descripción |
+| --- | --- |
+| Image | Imagen en la que detectar caras. |
+| Minimum Confidence | Confianza mínima para la detección de caras. Redúcela si la detección falla. |
+| Chunk | Omite la detección de caras en la imagen completa y usa la división en fragmentos. La división en fragmentos también se usa automáticamente si no se encuentra ninguna cara en la imagen completa. |
+
+### Salidas
+
+| Salida | Descripción |
+| --- | --- |
+| Image | La imagen de entrada con los números de ID dibujados sobre las caras detectadas. |
+| Width | Ancho de la imagen de salida en píxeles. |
+| Height | Alto de la imagen de salida en píxeles. |
+
+## FaceMask
+
+**FaceMask** crea una máscara para las caras detectadas en la imagen de entrada.
+
+Deja **Face IDs** vacío para enmascarar todas las caras detectadas, o indica una lista separada por comas, como `0,2,7`, para apuntar a caras concretas. Usa FaceIdentifier para encontrar los ID.
+
+La máscara se puede ajustar con desplazamientos en X e Y si la detección queda un poco grande o pequeña. Activa **Invert Mask** para afectar a todo excepto a las caras detectadas.
+
+### Entradas
+
+| Entrada | Descripción |
+| --- | --- |
+| Image | Imagen en la que detectar caras. |
+| Face IDs | Lista separada por comas de los ID de cara que se van a enmascarar. Déjala vacía para enmascarar todas las caras detectadas. |
+| Minimum Confidence | Confianza mínima para la detección de caras. Redúcela si la detección falla. |
+| X Offset | Desplazamiento en el eje X de la máscara de cara. |
+| Y Offset | Desplazamiento en el eje Y de la máscara de cara. |
+| Chunk | Omite la detección de caras en la imagen completa y usa la división en fragmentos. La división en fragmentos también se usa automáticamente si no se encuentra ninguna cara en la imagen completa. |
+| Invert Mask | Activa esta opción para invertir la máscara. |
+
+### Salidas
+
+| Salida | Descripción |
+| --- | --- |
+| Image | La imagen original, convertida a RGBA. |
+| Width | Ancho de la imagen de salida en píxeles. |
+| Height | Alto de la imagen de salida en píxeles. |
+| Mask | La máscara de cara generada. |
+
+## FaceOff
+
+**FaceOff** extrae una sola cara detectada a una imagen delimitada y devuelve una máscara correspondiente junto con las coordenadas para pegarla. Usa FaceIdentifier para encontrar el ID de la cara antes de apuntar a una cara concreta.
+
+El relleno amplía el cuadro delimitador alrededor de la cara detectada. Esto da más contexto al procesamiento posterior y aumenta el tamaño de la imagen delimitada, manteniendo la cara en su sitio dentro del recorte.
+
+### Entradas
+
+| Entrada | Descripción |
+| --- | --- |
+| Image | Imagen para la detección de caras. |
+| Face ID | El ID de la cara que se va a procesar, numerado desde `0`. No se admiten varias caras. |
+| Minimum Confidence | Confianza mínima para la detección de caras. Redúcela si la detección falla. |
+| X Offset | Desplazamiento de la máscara en el eje X. |
+| Y Offset | Desplazamiento de la máscara en el eje Y. |
+| Padding | Relleno en todos los ejes alrededor de la máscara, en píxeles. |
+| Chunk | Omite la detección de caras en la imagen completa y usa la división en fragmentos. La división en fragmentos también se usa automáticamente si no se encuentra ninguna cara en la imagen completa. |
+
+### Salidas
+
+| Salida | Descripción |
+| --- | --- |
+| Image | La imagen de la cara delimitada. Si no se encuentra ninguna cara, se devuelve la imagen original sin cambios. |
+| Width | Ancho de la imagen de salida en píxeles. |
+| Height | Alto de la imagen de salida en píxeles. |
+| Mask | Máscara que corresponde a la imagen delimitada. |
+| X | Coordenada X del lado izquierdo del cuadro delimitador. |
+| Y | Coordenada Y del lado superior del cuadro delimitador. |
+
+## Consejos
+
+- Usa el mismo valor de **Minimum Confidence** en FaceIdentifier y en el nodo FaceMask o FaceOff que consume los ID.
+- Activa **Chunk** si no se detectan todas las caras que buscas. La detección en la imagen completa y la detección por fragmentos pueden dar resultados distintos.
+- Reduce **Minimum Confidence** cuando la detección falle, pero vigila los falsos positivos.
+- Ajusta los desplazamientos en X e Y si la máscara es demasiado grande, demasiado pequeña o está desplazada.
+- Añade relleno a FaceOff cuando la cara extraída necesite más contexto alrededor.
+- La detección de caras puede fallar con maquillaje facial intenso, pelo que cubre la cara, ángulos extremos u otras obstrucciones.

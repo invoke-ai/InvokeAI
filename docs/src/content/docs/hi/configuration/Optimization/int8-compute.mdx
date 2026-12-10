@@ -1,0 +1,127 @@
+---
+title: int8 Compute
+description: ComfyUI के int8 builds को RTX 30-series और नए NVIDIA GPUs के int8 tensor cores पर, दोगुनी तक तेज़ी से चलाएँ।
+lastUpdated: 2026-10-26
+sidebar:
+  order: 6
+---
+
+import BenchmarkChart from '@components/memory/BenchmarkChart.astro';
+import BenchmarkRow from '@components/memory/BenchmarkRow.astro';
+
+ComfyUI के **int8** builds (`int8_tensorwise`, देखें [Model Format Support](/users-guide/models/model-format-support/))
+हर बड़े layer को 8-bit integers के रूप में स्टोर करते हैं। डिफ़ॉल्ट रूप से InvokeAI उन weights को int8 में रखता है और हर
+layer के चलने से ठीक पहले उसे BF16 या FP16 में unpack करता है: आपको memory की बचत मिलती है, लेकिन हर layer, full-precision
+layer की तुलना में 0.75–0.97× की गति से चलता है।
+
+`int8_compute` एक global सेटिंग है जो **गणना** भी int8 में करती है, GPU के int8 tensor cores पर, उन int8 builds के लिए
+जो **convrot से quantize किए गए हों**: हर layer का `comfy_quant` marker `"convrot": true` बताता है, जैसा कि प्रकाशित builds में है। फिर हर
+layer अपने input को per token घुमाता (rotate) और int8 में quantize करता है, और int8 को int8 से गुणा करता है।
+
+<BenchmarkChart title="RTX 4090 पर denoising समय, BF16, int8 convrot builds पूरी तरह VRAM में" setting="int8_compute">
+  <BenchmarkRow label="Z-Image Turbo, 8 steps, 1024²" before={5.04} after={2.93} />
+  <BenchmarkRow label="Z-Image Turbo, 8 steps, 1536²" before={12.78} after={8.95} />
+  <BenchmarkRow label="Z-Image Turbo, 8 steps, 2048²" before={26.62} after={20.71} />
+  <BenchmarkRow label="FLUX.1 dev, 20 steps, 1024²" before={15.25} after={7.85} />
+  <BenchmarkRow label="FLUX.1 dev, 20 steps, 1536²" before={36.2} after={23.88} />
+  <BenchmarkRow label="Krea-2 Turbo, 8 steps, 1024²" before={9.22} after={4.51} />
+  <BenchmarkRow label="Krea-2 Turbo, 8 steps, 1536²" before={21.64} after={12.32} />
+  <BenchmarkRow label="FLUX.3 Klein, 16 steps, 1024²" before={7.01} after={4.07} />
+</BenchmarkChart>
+
+ऊँचे resolutions पर फ़ायदा कम हो जाता है, क्योंकि attention, जिसे `int8_compute` नहीं छूता, हर step का
+बड़ा हिस्सा लेता है।
+
+**आंशिक रूप से लोड किए गए models को सबसे ज़्यादा फ़ायदा होता है।** जो layer अभी भी system RAM में है, वह हर step के लिए int8 के रूप में GPU पर कॉपी होता है, यानी unpack किए गए
+weight के आधे bytes, और उसकी गणना ठीक VRAM में मौजूद layer की तरह होती है। पूरे transformer को stream करने पर
+(`max_cache_vram_gb: 3`, VRAM में 0%), इमेज पूरी तरह VRAM में मौजूद model वाली इमेज से bit-identical थी:
+
+<BenchmarkChart title="RTX 4090 पर denoising समय, BF16, transformer को RAM से stream किया गया" setting="int8_compute">
+  <BenchmarkRow label="Z-Image Turbo, 8 steps, 1024²" before={34.43} after={9.04} />
+</BenchmarkChart>
+
+दूसरी int8 families भी यही layers इस्तेमाल करती हैं, लेकिन उन्हें मापा नहीं गया है। एक convrot int8 text encoder
+(FLUX.2 Klein 9B के साथ `qwen_3_8b_int8_convrot`) भी इसके साथ काम करता है; उसकी गति मापी नहीं गई है।
+
+यह **opt-in** है, क्योंकि inputs को quantize करने से संख्याएँ बदल जाती हैं: `int8_compute` से बनी इमेज, उसी seed पर डिफ़ॉल्ट path से
+pixel-identical नहीं होतीं। ऊपर के Z-Image, FLUX.1 और Krea-2 मापों में वे
+दिखने में बराबर थीं (डिफ़ॉल्ट path के मुकाबले PSNR 30–46dB)। FLUX.3 Klein की तुलना इसके बजाय bf16 से की गई: `int8_compute` के साथ
+औसत PSNR 34.5dB और उसके बिना 33.2dB। हर path एक run से दूसरे run तक bit-identical है, और model का कितना हिस्सा
+VRAM में है, इससे इमेज नहीं बदलती।
+
+## आवश्यकताएँ
+
+- **Compute capability 8.0 या नए वाला NVIDIA GPU**: RTX 30-series, RTX 40-series, RTX 50-series, A100,
+  H100। RTX 4090 पर मापा गया।
+- **Triton।** Windows x64 और Linux पर InvokeAI के NVIDIA इंस्टॉल में यह शामिल है (Windows पर, `triton-windows`
+  package)। `cuda` extra के बिना Windows पर [मैन्युअल इंस्टॉल](/start-here/manual/) में यह नहीं होता: InvokeAI के PyTorch से मेल खाने वाला
+  `triton-windows` संस्करण इंस्टॉल करें, जैसा
+  [SageAttention](/configuration/optimization/sage-attention/#windows) में बताया गया है।
+- **Convrot से quantize किया गया int8 build**, जैसा हर प्रकाशित build है।
+
+बाकी सब कुछ अपने-आप डिफ़ॉल्ट path पर लौट जाता है: AMD (ROCm), Apple silicon (MPS), Intel (XPU), CPU,
+पुराने NVIDIA GPUs, और ARM64 पर Windows, जिसके इंस्टॉल में Triton नहीं होता।
+
+## इसे चालू करना
+
+इसे अपनी [`invokeai.yaml`](/configuration/invokeai-yaml/) में सेट करें और InvokeAI को रीस्टार्ट करें:
+
+```yaml
+int8_compute: true
+```
+
+इसका उपयोग करने वाली पहली जनरेशन, हर GPU के लिए एक बार, यह log करती है:
+
+```
+int8 compute: rotated int8_tensorwise layers on cuda:0 run on the int8 tensor cores.
+```
+
+अगर कोई डिवाइस इसका उपयोग नहीं कर सकता, तो log एक बार इसका कारण बताता है (उदाहरण के लिए कि Triton गायब है:
+`int8_compute is enabled, but not used on <device>: <reason>. int8 layers there dequantize.`), और वह डिवाइस
+डिफ़ॉल्ट path पर ही रहता है। जब कोई model ऐसे layers के साथ लोड होता है जिन्हें यह कवर नहीं करता, तो log उनकी गिनती करता है, उदाहरण के लिए
+`int8_compute: 2 of 264 int8 layer(s) keep dequantizing per forward (2 marked full_precision_matrix_mult, 0 not rotated in groups of 256).`
+
+:::note[पहली इमेज पर रुकावट]
+Kernels हर layer shape और token-count bucket के लिए एक बार tune किए जाते हैं। इसे चालू करने के बाद पहली इमेज में लगभग
+**35 सेकंड** ज़्यादा लगते हैं; बाद का कोई size जो नए token-count bucket में आता है, लगभग 1–5 सेकंड जोड़ता है। Triton
+नतीजों को disk पर cache करता है (`~/.triton/cache`, या `TRITON_CACHE_DIR`), इसलिए रीस्टार्ट के बाद tuning cache से आती है, और उसी bucket के दूसरे
+sizes के लिए यह फिर से नहीं करनी पड़ती।
+:::
+
+## क्या डिफ़ॉल्ट path पर रहता है
+
+`int8_compute` सिर्फ़ यह बदलता है कि rotated int8 layers गुणा कैसे करते हैं। ये layers अपने weights unpack करते रहते हैं:
+
+| Layer | क्यों |
+| --- | --- |
+| Convrot के बिना quantize किए गए | Rotation के बिना, एक outlier channel पूरे token का scale तय कर देता है, और यहीं per-token quantization सबसे ज़्यादा नुकसान करता है। ऐसा कोई build मापा नहीं गया है। |
+| Checkpoint द्वारा full precision के रूप में चिह्नित (`full_precision_matrix_mult`) | Model के लेखक ने इसे संवेदनशील के रूप में चिह्नित किया है। |
+| 256 के अलावा किसी और आकार के groups में rotated | Kernels 256 के लिए बने हैं, जिसका उपयोग हर प्रकाशित build करता है। |
+| FP32 में चलने वाले | Kernels सिर्फ़ BF16 और FP16 में चलते हैं। |
+
+LoRAs हमेशा की तरह काम करते हैं: वे compute precision में int8 layer के साथ लागू होते हैं, कभी quantize नहीं होते, और यह नहीं बदलते
+कि layer कौन-सा path लेता है। DoRA patches भी काम करते हैं, `int8_compute` के साथ या उसके बिना: उन्हें dequantized weight मिलता है। Quantized transformer पर DoRA layers हर step पर अपने weight को फिर से dequantize करते हैं, इसलिए वे सामान्य LoRA layers से धीमे होते हैं: 400-layer वाले DoRA LoRA के साथ, Anima-2.9B int8, 1024² को 30 steps में लगभग 30 s में denoise करता है, जबकि वही LoRA सामान्य LoRA के रूप में 18 s लेता है।
+
+<details>
+<summary>Memory</summary>
+
+एक बार tune होने के बाद, kernels को कभी भी उससे ज़्यादा working memory की ज़रूरत नहीं होती जितनी डिफ़ॉल्ट path किसी layer को unpack करने के लिए पहले से reserve करता है:
+वे input को ज़्यादा से ज़्यादा layer की output width के दोगुने आकार के टुकड़ों में quantize करते हैं, और system RAM में मौजूद layer को
+int8 के रूप में, unpack किए गए weight के आधे आकार में, GPU पर कॉपी करते हैं। हर layer shape और token-count bucket के लिए पहली call को
+थोड़ी देर के लिए थोड़ी ज़्यादा memory चाहिए हो सकती है: tuning, GPU के L2 cache के आकार का एक buffer (RTX 4090 पर 72MB) इस्तेमाल करती है, और उसके बाद
+डिफ़ॉल्ट path के मुकाबले होने वाली जाँच हर path से layer के output की 256 rows रखती है।
+
+</details>
+
+<details>
+<summary>जब कुछ गलत हो जाए</summary>
+
+InvokeAI हर layer shape और token-count bucket के पहले नतीजे को डिफ़ॉल्ट path से जाँचता है। अगर वह मेल नहीं खाता,
+या कोई kernel विफल होता है, तो log एक चेतावनी दिखाता है और वह GPU रीस्टार्ट तक डिफ़ॉल्ट path का उपयोग करता है। आमतौर पर
+जनरेशन जारी रहती है; ऐसी गड़बड़ी जो GPU को उपयोग के लायक नहीं छोड़ती (जैसे illegal memory access), उसे विफल कर देती है, और डिफ़ॉल्ट
+path भी उससे उबर नहीं सकता।
+
+Memory खत्म होने को पकड़ा नहीं जाता: kernels के tune होने के बाद, डिफ़ॉल्ट path भी फ़िट नहीं होता। अगर out-of-memory
+error सिर्फ़ किसी नए size पर पहली इमेज में आता है, तो tuning को कारण के रूप में खारिज करने के लिए `int8_compute: false` सेट करें।
+
+</details>

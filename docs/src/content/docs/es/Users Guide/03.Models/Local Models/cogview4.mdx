@@ -1,0 +1,64 @@
+---
+title: CogView4
+description: Genera imágenes con CogView4-6B, el modelo de texto a imagen de THUDM.
+lastUpdated: 2026-09-30
+sidebar:
+  order: 2
+---
+
+CogView4 es el modelo de texto a imagen de THUDM basado en un diffusion transformer de 6B parámetros. Usa un modelo de
+lenguaje **GLM** como codificador de texto y un VAE de 16 canales. InvokeAI es compatible con el checkpoint base **CogView4-6B**.
+La compatibilidad con CogView4 es básica: la generación simple y la edición de imágenes en el Canvas funcionan, pero los adaptadores y
+controles que ofrecen otras familias no están disponibles.
+
+## Licencia
+
+CogView4-6B se publica bajo **Apache 2.0**, que permite el uso comercial. La descarga no tiene acceso restringido.
+
+Esto es un resumen, no asesoramiento legal. Lee la licencia completa en la página del modelo en HuggingFace antes de usar un modelo con fines comerciales.
+
+## Hardware
+
+La descarga en formato Diffusers ocupa unos **31 GB**, incluidos el codificador de texto GLM y el VAE. Consulta
+[Requisitos del sistema](/start-here/system-requirements/) para recomendaciones generales y la
+[guía de VRAM baja](/configuration/optimization/low-vram-mode/) si te quedas sin memoria.
+
+## Instalación
+
+Instala **CogView4** desde los modelos iniciales del Model Manager. Su origen es `THUDM/CogView4-6B`. Esta
+familia no tiene paquete de inicio.
+
+CogView4 se instala solo en formato **Diffusers**, como una única carpeta que contiene el transformer, el codificador
+de texto GLM, el tokenizador y el VAE. No se necesitan otros modelos, y los componentes no se pueden sustituir
+por separado. Los modelos CogView4 de archivo único y GGUF no se reconocen.
+
+## Ajustes de generación
+
+Al seleccionar CogView4, InvokeAI aplica los valores predeterminados del ejemplo de referencia del modelo:
+
+| Ajuste     | Predeterminado |
+| ---------- | ----------- |
+| Steps      | 50          |
+| CFG Scale  | 3.5         |
+| Resolution | 1024 × 1024 |
+
+- **CFG Scale** aplica una verdadera classifier-free guidance.
+- **Ancho y alto** deben ser múltiplos de **32**.
+- Los **prompts negativos** son compatibles y siempre se usan.
+- **Sin elección de scheduler.** CogView4 usa su propio sampler de flow matching, por lo que el control Scheduler está
+  oculto.
+- La **ponderación de prompts** (sintaxis de Compel) no se aplica a CogView4. Consulta
+  [Sintaxis de prompts](/users-guide/image-generation/advanced-prompt-syntax/#attention-weighting). El codificador GLM lee hasta **1024
+  tokens**, así que los prompts largos y descriptivos no son un problema.
+
+## Canvas
+
+En el Canvas, CogView4 admite texto a imagen, imagen a imagen, inpainting y outpainting. Los LoRA,
+ControlNet, las imágenes de referencia, la guía regional y la decodificación PiD **no** están disponibles para CogView4.
+
+## Editor de workflows
+
+Los nodos de CogView4 son **Main Model - CogView4**, **Prompt - CogView4**, **Denoise - CogView4**,
+**Image to Latents - CogView4** y **Latents to Image - CogView4**. Cada prompt necesita su propio nodo **Prompt -
+CogView4**. Conéctalos a las entradas de conditioning positiva y negativa del nodo de eliminación de ruido. Ambas son
+obligatorias.

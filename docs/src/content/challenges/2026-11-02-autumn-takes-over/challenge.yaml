@@ -1,0 +1,28 @@
+theme: Autumn Takes Over
+brief: >-
+  The days are getting shorter, the leaves are changing colour, and autumn is taking over! From cozy and whimsical to dark, surreal and mysterious, explore the season's many moods and give us your own creative interpretation!
+startDate: 2026-11-02
+endDate: 2026-11-09
+discordUrl: https://discord.com/channels/1020123559063990373/1020355799945580585/1569280581584551946
+winners:
+  - place: 1
+    image: ./1-lontrastella.webp
+    artist: "LontraStella"
+  - place: 2
+    image: ./2-seetruck-2000.webp
+    artist: "SEETRUCK-2000"
+  - place: 2
+    image: ./2-skunkworxdark.webp
+    artist: "SkunkWorxDark"
+  - place: runner-up
+    image: ./runner-up-bob.webp
+    artist: "Bob"
+  - place: runner-up
+    image: ./runner-up-brainslime.webp
+    artist: "Brainslime"
+  - place: runner-up
+    image: ./runner-up-jordack.webp
+    artist: "Jordack"
+  - place: runner-up
+    image: ./runner-up-loveless.webp
+    artist: "Loveless"

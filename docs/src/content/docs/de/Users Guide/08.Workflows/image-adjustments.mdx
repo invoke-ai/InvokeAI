@@ -1,0 +1,30 @@
+---
+title: Nodes für Bilddetails und Kontrast
+description: Clarity, Texture und Contrast Dehaze in Workflows verwenden, mit ihren Steuerelementen und den Grenzen bei Bildformaten.
+sidebar:
+  order: 6
+---
+
+Clarity, Texture und Contrast Dehaze sind Bild-Nodes für Anpassungen lokaler Details oder des großflächigen Kontrasts in einem Workflow. Fügen Sie einen über die Node-Auswahl hinzu und verbinden Sie ein Bild; jeder Node gibt ein bearbeitetes Bild aus.
+
+## Einen Node wählen
+
+| Node | Was er anpasst | Steuerelemente |
+| --- | --- | --- |
+| **Clarity** | Mitteltondetails in größerem Maßstab. Positive Werte betonen lokale Details; negative Werte machen sie weicher. | **Amount:** −200 bis 200, Standard 0. **Size:** 4 bis 1000, Standard 40. |
+| **Texture** | Feine Details. Positive Werte betonen die Textur; negative Werte verringern sie. | **Amount:** −200 bis 200, Standard 0. **Size:** 1 bis 100, Standard 8. |
+| **Contrast Dehaze (approximation)** | Großflächige Helligkeitstrennung und Farbintensität. Positive Werte erhöhen beides; negative Werte verringern beides. | **Amount:** −200 bis 200, Standard 0. |
+
+Bei Clarity und Texture ist **Size** ein Maßstab in Pixeln des Eingabebildes. Er steuert die Größe der betroffenen Detailstrukturen, nicht die Ausgabeabmessungen. Größere Werte wirken auf größere Strukturen; kleinere Werte zielen auf feinere Details. Der Wert ist eine vorzeichenbehaftete Stärkeregelung, keine prozentuale Garantie für eine bestimmte sichtbare Änderung. Die Ergebnisse hängen vom Bild ab.
+
+## Bildformate und Alpha
+
+Diese Nodes akzeptieren 8-Bit-Bilder in RGB, RGBA, Graustufen (`L`) und Graustufen mit Alpha (`LA`). Sie behalten die Abmessungen und den Modus der Eingabe bei. Hat ein Bild einen Alphakanal, bleibt dieser erhalten. Vollständig transparente Pixel behalten ihre ursprünglichen verborgenen Farbwerte; bei der Verarbeitung werden nahe sichtbare Farben verwendet, damit verborgene Farben keine Filterkanten erzeugen.
+
+Ein **Amount** von `0` gibt eine unveränderte Kopie der Eingabe zurück. Das ist nützlich, wenn Sie einen Node in einen Workflow einbinden, bevor Sie ihn feinabstimmen.
+
+## Grenzen von Contrast Dehaze
+
+Contrast Dehaze ist eine ästhetische Anpassung von Kontrast und Chroma. Es schätzt keinen atmosphärischen Dunst, stellt weder Szenentiefe noch verlorene Details wieder her und modelliert nicht die physikalischen Ursachen von Dunst. Es ist kein Dark Channel Prior (DCP) und beansprucht keine Gleichwertigkeit mit proprietären Dehazing-Werkzeugen. Starke Einstellungen können Ton- oder Farbdetails beschneiden, vergleichen Sie daher die Ausgabe mit der Eingabe und verwenden Sie bei Bedarf einen geringeren Wert.
+
+Die Implementierung ist eine Eigenentwicklung und basiert auf dokumentierten Gleichungen der Bildverarbeitung und Standardoperationen. Es wurde keine Patentrecherche und keine qualifizierte Patentfreigabeprüfung durchgeführt; Details finden Sie im [Nachweis zu Herkunft und Lizenzierung der Implementierung](/development/guides/image-manipulation-provenance/).

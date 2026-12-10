@@ -180,10 +180,13 @@ class DiskVideoFileStorage(VideoFileStorageBase):
             shutil.rmtree(staging_dir, ignore_errors=True)
             raise VideoFileDeleteException from e
 
+    def validate_delete_paths(self, video_name: str, video_subfolder: str = "") -> None:
+        self.__delete_candidates(video_name, video_subfolder)
+
     def begin_delete(self, videos: Sequence[tuple[str, str]]) -> _PendingDelete:
         # Resolving each path validates the names before anything is journalled; the paths are re-derived at commit.
         for name, subfolder in videos:
-            self.__delete_candidates(name, subfolder)
+            self.validate_delete_paths(name, subfolder)
         directory = Path(tempfile.mkdtemp(prefix=".delete_", dir=self.__output_folder))
         try:
             with open(directory / "manifest.json", "w", encoding="utf-8") as manifest:
@@ -213,12 +216,19 @@ class DiskVideoFileStorage(VideoFileStorageBase):
     def __commit_pending_delete(self, token: _PendingDelete, video_names: Optional[Collection[str]]) -> None:
         selected = None if video_names is None else set(video_names)
         purged: list[tuple[str, str]] = []
-        try:
-            for name, subfolder in token.videos:
-                if selected is not None and name not in selected:
-                    continue
+        failures: list[str] = []
+        for name, subfolder in token.videos:
+            if selected is not None and name not in selected:
+                continue
+            try:
                 self.__purge_files(name, subfolder)
                 purged.append((name, subfolder))
+            except OSError as error:
+                failures.append(f"{name}: {error}")
+        if failures:
+            # Keep recovery able to retry purges after a transient filesystem error.
+            raise VideoFileDeleteException(f"Failed to purge deleted video files: {'; '.join(failures)}")
+        try:
             self.__persist_purges(purged)
         except OSError as error:
             # A retry must re-check the record before touching the live files.

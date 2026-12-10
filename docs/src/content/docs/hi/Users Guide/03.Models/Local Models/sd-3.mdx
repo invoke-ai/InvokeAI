@@ -1,0 +1,180 @@
+---
+title: Stable Diffusion 3.5
+description: Stability AI के Stable Diffusion 3.5 Medium और Large models से, Diffusers pipelines या GGUF transformers के रूप में, इमेज जनरेट करें, जिसमें LoRAs, text encoder विकल्प और PiD super-resolution decoding शामिल हैं।
+lastUpdated: 2026-10-21
+sidebar:
+  order: 12
+---
+
+Stable Diffusion 3.5, Stability AI की diffusion-transformer वाली text-to-image family है। यह prompts को
+एक साथ तीन text encoders से encode करती है: **CLIP-L**, **CLIP-G** और **T5**। यह 16-channel VAE का उपयोग करती है। InvokeAI
+इन checkpoints को सपोर्ट करता है:
+
+- **SD3.5 Medium**: छोटा model, और वही जिसके लिए InvokeAI की डिफ़ॉल्ट सेटिंग्स tune की गई हैं।
+- **SD3.5 Large**: बड़ा model।
+- **SD3.5 Large Turbo**: कम-steps वाले जनरेशन के लिए distill किया गया Large।
+
+ये सभी InvokeAI में **SD 3.x** base के नीचे दिखते हैं।
+
+## लाइसेंस
+
+SD 3.5 Medium और Large, **Stability AI Community License** के तहत रिलीज़ किए गए हैं: $1M से कम सालाना राजस्व वाले व्यक्तियों और संगठनों के लिए मुफ़्त, इससे ऊपर Enterprise license चाहिए। डाउनलोड gated हैं: model के HuggingFace पेज पर license स्वीकार करें और Model Manager में **API Keys** के नीचे अपना HuggingFace token जोड़ें। यही license community GGUF builds पर भी लागू होता है। वे डाउनलोड gated नहीं हैं, लेकिन SD3 VAE का एकमात्र डाउनलोड gated है, इसलिए GGUF सेटअप के लिए फिर भी license स्वीकार करना ज़रूरी है, जब तक आपके पास पहले से कोई SD3.5 Diffusers model इंस्टॉल न हो (देखें [GGUF transformers](#gguf-transformers))।
+
+यह एक सारांश है, कानूनी सलाह नहीं। किसी model का व्यावसायिक उपयोग करने से पहले model के HuggingFace पेज पर पूरा license पढ़ें।
+
+## हार्डवेयर
+
+Diffusers downloads, text
+encoders और VAE सहित, Medium के लिए लगभग **16 GB** और Large के लिए **28 GB** के हैं। GGUF transformers छोटे हैं, उदाहरण के लिए Q8_0 पर Medium के लिए **2.9 GB** और
+Q4_0 पर Large के लिए **4.8 GB**, साथ में अलग से इंस्टॉल किए गए text encoders और VAE। छोटे cards पर Medium बेहतर
+विकल्प है। सामान्य मार्गदर्शन के लिए [System Requirements](/start-here/system-requirements/) देखें,
+और memory खत्म होने पर [Low VRAM गाइड](/configuration/optimization/low-vram-mode/) देखें।
+
+## इंस्टॉल करना
+
+दोनों Diffusers models, Model Manager में **starter models** हैं। **SD3.5 Medium** या
+**SD3.5 Large** खोजें। इस family का कोई starter bundle नहीं है।
+
+| Starter model | Source                                   | आकार   |
+| ------------- | ---------------------------------------- | ------ |
+| SD3.5 Medium  | `stabilityai/stable-diffusion-3.5-medium` | ~16 GB |
+| SD3.5 Large   | `stabilityai/stable-diffusion-3.5-large`  | ~28 GB |
+
+हर Diffusers फ़ोल्डर में वह सब कुछ है जो model को चाहिए: transformer, दोनों CLIP encoders, T5
+encoder और VAE। SD3 main models [GGUF transformers](#gguf-transformers) के रूप में भी इंस्टॉल होते हैं, जिनमें
+सिर्फ़ transformer होता है। Single-file (safetensors) SD3 main models पहचाने नहीं जाते।
+
+:::note[Gated downloads]
+अगर डाउनलोड permission error के साथ विफल होता है, तो model का HuggingFace पेज खोलें, उसकी license
+शर्तें स्वीकार करें, और Model Manager के API Keys सेक्शन में अपना HuggingFace token जोड़ें। विवरण के लिए
+[Model Manager](/users-guide/models/introduction/#external-models) देखें।
+:::
+
+### वैकल्पिक component overrides
+
+Diffusers model के लिए, हर component डिफ़ॉल्ट रूप से main model से आता है। Model के बगल में **Components**
+सेक्शन में, आप इनमें से किसी को भी अलग से इंस्टॉल किए गए model से बदल सकते हैं:
+
+- **T5 Encoder**
+- **CLIP L**
+- **CLIP G**
+- **VAE**: सिर्फ़ SD3 VAEs दिए जाते हैं
+
+T5 encoder, ComfyUI द्वारा इस्तेमाल की जाने वाली single files में से भी एक हो सकता है: `t5xxl_fp16`, या लगभग आधे VRAM के लिए
+`t5xxl_fp8_e4m3fn_scaled`। CPU पर चलाया गया standalone T5 encoder (single-file, Diffusers फ़ोल्डर या GGUF) float32 में रखा जाता है
+(T5-XXL के लिए लगभग 19 GB RAM, GGUF को छोड़कर, जो quantized ही रहता है); देखें
+[Model Format Support](/users-guide/models/model-format-support/#text-encoders)।
+
+CLIP encoders भी ComfyUI द्वारा इस्तेमाल की जाने वाली single files, `clip_l` और `clip_g`, हो सकते हैं; Diffusers
+model के साथ, SD 3 तब भी main model के tokenizers से ही tokenize करता है।
+
+### GGUF फ़ॉर्मैट में transformer
+
+SD3.5 Medium, Large और Large Turbo के quantized GGUF builds किसी भी दूसरी model फ़ाइल की तरह इंस्टॉल होते हैं:
+उनका URL या path, Model Manager में पेस्ट करें। दो तरह के builds लोड होते हैं:
+
+- **city96 के builds** (`city96/stable-diffusion-3.5-medium-gguf`, `city96/stable-diffusion-3.5-large-gguf`
+  और `city96/stable-diffusion-3.5-large-turbo-gguf`), जिनमें सिर्फ़ transformer होता है।
+- **stable-diffusion.cpp conversions**, जैसे `second-state/stable-diffusion-3.5-medium-GGUF`, जो
+  transformer के साथ VAE भी bundle करते हैं। InvokeAI सिर्फ़ transformer पढ़ता है।
+
+GGUF के साथ कोई text encoders और कोई VAE नहीं आता, और SD3 GGUFs के लिए कोई starter models नहीं हैं, इसलिए सभी
+चार components अलग से इंस्टॉल करें और **Components** सेक्शन में हर एक को चुनें। जब तक चारों सेट न हों, Generate
+disabled रहता है। ये sources, Model Manager में पेस्ट करें:
+
+| Component  | Source                                                                                                                                                         | Gated |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| T5 Encoder | एक T5 starter model: **t5_base_encoder** (bf16), **t5_bnb_int8_quantized_encoder**, या GGUF builds **t5_gguf_q6_k_encoder** और **t5_gguf_q3_k_s_encoder** | नहीं    |
+| CLIP L     | **clip-vit-large-patch14** starter, या `second-state/stable-diffusion-3.5-medium-GGUF::clip_l.safetensors`                                                 | नहीं    |
+| CLIP G     | `second-state/stable-diffusion-3.5-medium-GGUF::clip_g.safetensors`, जिसमें वह `text_projection` शामिल है जिसकी SD 3 को ज़रूरत है                                           | नहीं    |
+| VAE        | `stabilityai/stable-diffusion-3.5-medium::vae`                                                                                                                 | हाँ   |
+
+अगर आपके पास पहले से कोई SD3.5 Diffusers model इंस्टॉल है, तो आप इसके बजाय उसके हिस्सों को दोबारा इस्तेमाल कर सकते हैं: उसके
+`text_encoder` (CLIP L), `text_encoder_2` (CLIP G) और `vae` subfolders को path से इंस्टॉल करें। उसका T5 subfolder,
+`text_encoder_3`, अपने-आप में T5 encoder के रूप में नहीं पहचाना जाता, इसलिए T5 को starter models से लें या
+ComfyUI की single files में से एक, `t5xxl_fp16` या `t5xxl_fp8_e4m3fn_scaled`, इस्तेमाल करें।
+
+कुछ repositories में `clip_g` के साथ आने वाले `t5xxl_*` GGUFs, T5 encoders के रूप में नहीं पहचाने जाते: वे
+transformers के tensor नाम रखते हैं, और InvokeAI किसी T5 GGUF को सिर्फ़ llama.cpp के नामकरण में पढ़ता है, जैसा T5 GGUF
+starter models इस्तेमाल करते हैं। कहीं और से लिया गया single-file SD3 VAE
+भी काम करता है, अगर उसका नाम या फ़ोल्डर SD3 बताता हो (जैसे `sd3_vae.safetensors`); वरना इंस्टॉल करने के बाद
+उसका **Base** बदलकर SD 3.x करें।
+
+GGUF के साथ, हर CLIP encoder अपना tokenizer भी लाता है। CLIP-G, prompt को उसी तरह pad करता है जैसे SD3 का अपना
+CLIP-G tokenizer करता है, इसलिए उसकी conditioning, Diffusers pipeline की conditioning से मेल खाती है।
+
+## जनरेशन सेटिंग्स
+
+जब आप कोई SD3 model चुनते हैं, तो InvokeAI ये डिफ़ॉल्ट्स लागू करता है। जिस model के नाम, या फ़ाइल या फ़ोल्डर
+के नाम में "turbo" हो, उसे Large Turbo कॉलम मिलता है, चाहे वह Diffusers model हो या GGUF:
+
+| सेटिंग    | डिफ़ॉल्ट     | Large Turbo |
+| ---------- | ----------- | ----------- |
+| Steps      | 40          | 4           |
+| CFG Scale  | 4.5         | 1 (बंद)     |
+| Resolution | 1024 × 1024 | 1024 × 1024 |
+
+डिफ़ॉल्ट steps और CFG, SD3.5 Medium model card के उदाहरण का पालन करते हैं; Large Turbo वाले,
+SD3.5 Large Turbo के लिए Stability के step count और guidance का पालन करते हैं। Stability के SD3.5 models, noise
+schedule को 3.0 से shift भी करते हैं, जो InvokeAI का SD3 denoise किसी भी SD3 model के लिए नहीं करता। यह shift न होना सबसे ज़्यादा
+Turbo के 4 steps पर मायने रखता है: इमेज इस्तेमाल लायक होती हैं, लेकिन कहीं-कहीं objects बिखर सकते हैं। अगर Turbo का output
+अधपका लगे, तो steps को लगभग 8 तक बढ़ाएँ, जो हमारे tests में shift के साथ 4 steps जितना ही साफ़ दिखा।
+
+- **CFG Scale** असली classifier-free guidance लागू करता है। SD3.5 Large model card का उदाहरण लगभग
+  **CFG 3.5 पर 28 steps** है। Large को Medium के डिफ़ॉल्ट्स मिलते हैं, इसलिए Large पर जाते समय इसे
+  शुरुआती बिंदु के रूप में इस्तेमाल करें।
+- **Width और height**, **16** के गुणज होने चाहिए।
+- **Negative prompts** सपोर्ट हैं और हमेशा इस्तेमाल होते हैं।
+- **Scheduler चुनने का विकल्प नहीं।** SD3 हमेशा अपने flow-matching sampler का उपयोग करता है, इसलिए Scheduler control
+  छिपा रहता है।
+- **Prompt weighting** (Compel syntax) SD3 पर लागू नहीं होता। देखें [Prompt Syntax](/users-guide/image-generation/advanced-prompt-syntax/#attention-weighting)।
+
+## Canvas
+
+Canvas पर, SD3, text-to-image, image-to-image, inpainting और outpainting सपोर्ट करता है। ControlNet,
+reference इमेज और regional guidance, SD3 के लिए उपलब्ध **नहीं** हैं।
+
+## LoRA
+
+SD 3 और SD 3.5 LoRAs उन layouts में सपोर्ट हैं जिनमें trainers उन्हें प्रकाशित करते हैं: diffusers DreamBooth script (एक फ़ोल्डर
+जिसमें `pytorch_lora_weights.safetensors` हो, या खुद वह फ़ाइल), ai-toolkit, PEFT adapters, SimpleTuner की LyCORIS फ़ाइलें
+(LoKR) और kohya sd-scripts (`lora_unet_joint_blocks_…`, या उन trainers के लिए `lora_unet_transformer_blocks_…` जो
+diffusers के module नाम रखते हैं)। जो LoRA, CLIP-L और CLIP-G text encoders को भी train करता है, वह उन पर भी लागू होता है; LoRA में T5 layers
+एक चेतावनी के साथ छोड़ दिए जाते हैं, क्योंकि T5 encoder कोई LoRA नहीं लेता। DoRA फ़ाइलें, और ऐसी फ़ाइलें जिनके layers
+किसी SD 3 module से मेल नहीं खाते, इंस्टॉल करते समय अस्वीकार कर दी जाती हैं, उसी तरह वे फ़ाइलें भी जो SD 3 Medium और Large की widths मिलाती हैं, model की गहराई से आगे के
+blocks का नाम लेती हैं, या सिर्फ़ ऐसे SD 3 modules का नाम लेती हैं जिनमें size पहचानने के लिए एक भी पूरा layer न हो।
+
+- **Medium और Large।** एक LoRA एक size के लिए train किया जाता है: SD 3 Medium और SD 3.5 Medium एक size साझा करते हैं, SD 3.5 Large (और
+  Large Turbo) दूसरा। Invoke, LoRAs और SD 3 models को इंस्टॉल करते समय उनका size रिकॉर्ड करता है, और concept
+  picker सिर्फ़ वही LoRAs देता है जो चुने गए model में फ़िट होते हैं। पुराने संस्करण से इंस्टॉल किए गए SD 3 models में कोई size नहीं होता;
+  तब picker हर SD 3 LoRA देता है। Size जोड़ने के लिए, Model Manager में model चुनें और **Re-identify** का उपयोग करें
+  (जो model की डिफ़ॉल्ट सेटिंग्स को भी रीसेट करता है)। जो LoRA फ़िट नहीं होता, वह जनरेशन शुरू होने पर अस्वीकार कर दिया जाता है,
+  transformer के GPU पर जाने से पहले। तब तक text-encoder का काम, CLIP LoRAs सहित, चल चुका हो सकता है।
+- **SD 3 Medium पर SD 3.5 Medium LoRAs।** SD 3.5 Medium अपने पहले 13 blocks में एक दूसरा attention जोड़ता है। जो LoRA
+  उसे train करता है, वह SD 3 Medium में फ़िट नहीं होता और वहाँ अस्वीकार कर दिया जाता है।
+- **FP8 Storage और GGUF।** FP8 Storage के साथ, और [GGUF transformer](#gguf-transformers) पर हमेशा, जिसके packed
+  weights में merge नहीं किया जा सकता, LoRA इसके बजाय weights के साथ-साथ लागू किया जाता है; तब यह पूरी
+  जनरेशन के दौरान VRAM में रहता है, और InvokeAI इसके लिए जगह reserve करता है।
+
+पुराने संस्करणों ने कुछ SD 3 LoRAs को Qwen-Image LoRAs के रूप में पहचाना और कुछ को बिल्कुल नहीं पहचाना। ऐसे LoRA को Model
+Manager में चुनें और इसे ठीक करने के लिए **Re-identify** का उपयोग करें। अगर फ़ाइल ऐसी है जिसे Invoke अब अस्वीकार करता है (उदाहरण के लिए ऐसे layers वाला LoRA जो
+किसी SD 3 module से मेल नहीं खाते, या कोई अधूरा layer), तो Re-identify कारण बताता है और model जैसा था वैसा ही रहता है; उसे हटा दें
+या सुधारी गई फ़ाइल इंस्टॉल करें।
+
+## PiD से सुपर-रिज़ॉल्यूशन डिकोडिंग
+
+SD3, **PiD** decoding के साथ काम करता है। PiD, VAE decode की जगह 4× super-resolving pixel diffusion
+pass का उपयोग करता है। दो decoders starter models के रूप में उपलब्ध हैं: **PiD Decoder SD3 (2K)** और **PiD Decoder SD3
+(2K to 4K)**। हर एक लगभग 5 GB का है और साझा Gemma-2 caption encoder को dependency के रूप में इंस्टॉल करता है। देखें
+[PiD Super-Resolution Decode](/users-guide/image-generation/advanced-topics/pid-decode/)।
+
+## Workflow editor
+
+SD3 nodes हैं **Main Model - SD3**, **Prompt - SD3**, **Denoise - SD3**, **Image to Latents - SD3**
+और **Latents to Image - SD3**। **Latents to Image - SD3 + PiD (4x SR)**, VAE के बजाय PiD से decode करता है।
+GGUF main model के साथ, **Main Model - SD3** को अपने चारों component inputs, T5, CLIP L,
+CLIP G और VAE, चाहिए, और यह गायब inputs के नाम बताने वाले संदेश के साथ विफल होता है।
+
+**Prompt - SD3** का **T5Encoder** input वैकल्पिक है। SD3 को text-encoder dropout के साथ train किया गया था, इसलिए
+T5 को न जोड़ने पर भी इमेज बनती हैं और T5 लोड करने का समय और memory बचती है। जब T5 जुड़ा हो, तो यह prompt के ज़्यादा से ज़्यादा **256 tokens**
+पढ़ता है।

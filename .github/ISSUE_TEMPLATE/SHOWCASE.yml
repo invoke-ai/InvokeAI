@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for sharing your work. A maintainer reviews each submission before it appears on the [showcase](https://v7.invoke.ai/showcase/), credited to you.
+        Thanks for sharing your work. A maintainer reviews each submission before it appears on the [showcase](https://invoke.ai/showcase/), credited to you.
 
   - type: textarea
     id: artwork

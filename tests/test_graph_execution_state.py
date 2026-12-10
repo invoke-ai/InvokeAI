@@ -41,7 +41,9 @@ from invokeai.app.invocations.primitives import (
     BooleanOutput,
     IntegerCollectionInvocation,
     StringCollectionInvocation,
+    StringInvocation,
 )
+from invokeai.app.invocations.strings import StringReplaceInvocation
 from invokeai.app.invocations.workflow_return import WorkflowReturnOutput
 from invokeai.app.services.invocation_cache.invocation_cache_memory import MemoryInvocationCache
 from invokeai.app.services.shared.execution_effects import (
@@ -5520,6 +5522,26 @@ def test_if_graph_optimized_behavior_allows_selected_missing_branch_input():
     assert g.results[prepared_selected_output_id].value is None
     assert set(executed_source_ids) == {"condition", "if", "selected_output"}
     assert "true_value" not in executed_source_ids
+
+
+@pytest.mark.parametrize(("use_raw", "expected"), [(True, "original"), (False, "processed")])
+def test_independent_if_skips_unselected_prompt_processor(use_raw: bool, expected: str):
+    graph = Graph()
+    graph.add_node(StringInvocation(id="raw", value="original"))
+    graph.add_node(StringReplaceInvocation(id="process_prompt", search_string="original", replace_string="processed"))
+    graph.add_node(IfInvocation(id="choose_prompt", condition=use_raw))
+    graph.add_node(IfInvocation(id="unrelated", condition=True, true_input="other"))
+    graph.add_edge(create_edge("raw", "value", "choose_prompt", "true_input"))
+    graph.add_edge(create_edge("raw", "value", "process_prompt", "string"))
+    graph.add_edge(create_edge("process_prompt", "value", "choose_prompt", "false_input"))
+
+    state = GraphExecutionState(graph=graph)
+    trace = execute_all_nodes(state)
+
+    assert trace.count("process_prompt") == (0 if use_raw else 1)
+    assert trace.count("unrelated") == 1
+    [choice_id] = state.source_prepared_mapping["choose_prompt"]
+    assert state.results[choice_id].value == expected
 
 
 def test_independent_ifs_eagerly_run_both_branches():

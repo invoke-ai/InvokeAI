@@ -1,0 +1,79 @@
+"""Every LoRA layout in the corpus belongs to one family: one config class claims it, or one refuses it, or none
+does. `Config_Base.CONFIG_CLASSES` is a set, so a second claimant would make the result depend on probe order.
+"""
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+import torch
+
+from invokeai.backend.model_manager.configs import lora as lora_configs
+from invokeai.backend.model_manager.configs.base import Config_Base
+from invokeai.backend.model_manager.configs.identification_utils import InvalidMatchError, NotAMatchError
+from invokeai.backend.model_manager.model_on_disk import ModelOnDisk
+from invokeai.backend.patches.lora_conversions.peft_adapter_utils import normalize_peft_adapter_names
+from tests.backend.model_manager.configs.lora_family_corpus import CASES, Case, Claimed, Refused
+
+LORA_CONFIGS = sorted(
+    (cls for cls in Config_Base.CONFIG_CLASSES if cls.__module__ == lora_configs.__name__), key=lambda c: c.__name__
+)
+_DTYPES = {"BF16": torch.bfloat16, "F16": torch.float16, "F32": torch.float32}
+
+
+class _HeaderOnDisk(ModelOnDisk):
+    """A file, or a diffusers folder holding `pytorch_lora_weights.safetensors`, as identification reads it: the
+    header's shapes as `meta` tensors, PEFT adapter names stripped, and its metadata."""
+
+    def __init__(self, path: Path, keys: dict[str, Any], metadata: dict[str, str]):
+        super().__init__(path)
+        tensors = {}
+        for key, value in keys.items():
+            shape, dtype = value if isinstance(value, tuple) else (value, "F32")
+            tensors[key] = torch.empty(shape, dtype=_DTYPES[dtype], device="meta")
+        self._state_dict = normalize_peft_adapter_names(tensors)
+        self._metadata = metadata
+
+    def load_state_dict(self, path: Path | None = None) -> dict[str, torch.Tensor]:
+        return self._state_dict
+
+    def metadata(self, path: Path | None = None) -> dict[str, Any]:
+        return self._metadata
+
+
+def _probe(cls: type[Config_Base], mod: ModelOnDisk) -> Config_Base | NotAMatchError | InvalidMatchError:
+    path = str(mod.path)
+    fields = {"hash": "h", "path": path, "file_size": 0, "name": "lora", "source": path, "source_type": "path"}
+    try:
+        return cls.from_model_on_disk(mod, fields)
+    except (NotAMatchError, InvalidMatchError) as error:
+        return error
+
+
+@pytest.mark.parametrize("case", CASES, ids=[case.id for case in CASES])
+def test_one_family_decides_a_lora(case: Case, tmp_path: Path) -> None:
+    if case.folder:
+        path = tmp_path / "lora"
+        path.mkdir()
+        (path / "pytorch_lora_weights.safetensors").touch()
+    else:
+        path = tmp_path / "lora.safetensors"
+        path.touch()
+    mod = _HeaderOnDisk(path, case.keys, case.metadata)
+
+    outcomes = {cls: _probe(cls, mod) for cls in LORA_CONFIGS}
+    claimed = {cls.__name__: config for cls, config in outcomes.items() if isinstance(config, Config_Base)}
+    refusals = {cls: str(error) for cls, error in outcomes.items() if isinstance(error, InvalidMatchError)}
+    seen = f"claimed by {list(claimed)}, refused by {[(cls.__name__, msg) for cls, msg in refusals.items()]}"
+
+    if isinstance(case.expected, Claimed):
+        assert len(claimed) == 1 and not refusals, seen
+        (config,) = claimed.values()
+        assert {name: getattr(config, name) for name in case.expected.fields} == case.expected.fields
+    elif isinstance(case.expected, Refused):
+        assert not claimed and len(refusals) == 1, seen
+        ((cls, message),) = refusals.items()
+        assert cls.model_fields["base"].default is case.expected.base, seen
+        assert all(reason in message for reason in case.expected.reasons), message
+    else:
+        assert not claimed and not refusals, seen

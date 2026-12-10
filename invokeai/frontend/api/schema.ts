@@ -192,7 +192,7 @@ export type paths = {
          * @description Set up initial administrator account.
          *
          *     This endpoint can only be called once, when no admin user exists. It creates
-         *     the first admin user for the system.
+         *     the first admin user for the system, who receives the work made in single-user mode.
          *
          *     Args:
          *         request: Admin account details (email, display_name, password)
@@ -205,6 +205,53 @@ export type paths = {
          *         HTTPException: 403 if multiuser mode is disabled
          */
         post: operations["setup_admin_api_v1_auth_setup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/single-user-work": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Single User Work
+         * @description What a transfer would move to the calling administrator from the internal `system` account, by kind. Requires
+         *     admin privileges.
+         */
+        get: operations["get_single_user_work_api_v1_auth_single_user_work_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/single-user-work/transfer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Transfer Single User Work
+         * @description Move the work of single-user mode from the internal `system` account to the calling administrator; what moved,
+         *     and what stayed with `system` because the administrator already uses its key (a wildcard name, say).
+         *
+         *     Nothing moves while a job of `system`'s is running (409): it reads and saves as its owner. Saved interface state
+         *     stays with `system`. Before switching back to single-user mode, `invoke-usermod --email <email>
+         *     --return-to-single-user` returns an account's work to `system`. Repeating it moves only what `system` received
+         *     since. Requires admin privileges.
+         */
+        post: operations["transfer_single_user_work_api_v1_auth_single_user_work_transfer_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1768,7 +1815,7 @@ export type paths = {
          *
          *     The pixels never leave the server, and never leave the disk either: `images.copy` clones the
          *     record and copies the file byte for byte, so the embedded metadata, workflow and graph travel
-         *     without being parsed and rewritten. Category and origin travel; the originating session and
+         *     without being parsed and rewritten. Category, origin and creation time travel; the originating session and
          *     node do not. Starring is not copied — callers that want it use `POST /images/star`, the same
          *     path an import uses.
          *
@@ -1835,6 +1882,28 @@ export type paths = {
         put?: never;
         /** Download Images From List */
         post: operations["download_images_from_list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/images/download/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Claim Orphaned Bulk Downloads
+         * @description Claims the caller's own bulk downloads whose polling client went away, such as ones prepared across a sign-in.
+         *
+         *     Each claimed item must be fetched soon; a second call returns it again only after its lease lapses.
+         */
+        post: operations["claim_orphaned_bulk_downloads"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3359,6 +3428,29 @@ export type paths = {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queue/{queue_id}/active_ids": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Active Queue Item Ids
+         * @description Read all executing ids followed by up to 50 waiting parent ids, independently of recent history.
+         *
+         *     Origin-scoped reads retain all waiting roots of executing children, even if this exceeds 50.
+         *     Executing root ids are returned only for origin-scoped reads; otherwise they are null.
+         */
+        get: operations["get_active_queue_item_ids"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queue/{queue_id}/items_by_ids": {
         parameters: {
             query?: never;
@@ -4789,6 +4881,27 @@ export type paths = {
 export type webhooks = Record<string, never>;
 export type components = {
     schemas: {
+        /**
+         * ActiveItemIdsResult
+         * @description Active hydration ids and the distinct roots actually executing in the same read.
+         */
+        ActiveItemIdsResult: {
+            /**
+             * Item Ids
+             * @description Ordered list of item ids
+             */
+            item_ids: number[];
+            /**
+             * Total Count
+             * @description Number of ids in item_ids. Equals the number of matching items only when no limit is given; use the queue status for totals
+             */
+            total_count: number;
+            /**
+             * Executing Root Item Ids
+             * @description Distinct root iteration ids of in-progress items in an origin-scoped read; null for unscoped lists
+             */
+            executing_root_item_ids: number[] | null;
+        };
         /** AddImagesToBoardResult */
         AddImagesToBoardResult: {
             /**
@@ -21192,7 +21305,7 @@ export type components = {
             guidance_scale?: number | null;
             /**
              * Mu
-             * @description Override the logit-normal schedule mean (resolution-adjusted internally). Empty = use the preset.
+             * @description Override the logit-normal schedule mean (resolution-adjusted internally). Empty or 0 = use the preset (0 cannot be set as an override).
              * @default null
              */
             mu?: number | null;
@@ -21770,6 +21883,10 @@ export type components = {
         /**
          * Multiply Image Channel
          * @description Scale a specific color channel of an image.
+         *
+         *     LAB channels are computed from sRGB in floating point with a D50 white point. A/B are signed (0 is neutral), so
+         *     scaling moves colors toward or away from neutral. Inverting maps L* to 100 - L* and a*\/b* to -1 - value. LAB
+         *     results can differ slightly from versions before 1.2.4, which rounded LAB values to 8 bits before converting back.
          */
         ImageChannelMultiplyInvocation: {
             /**
@@ -21832,6 +21949,10 @@ export type components = {
         /**
          * Offset Image Channel
          * @description Add or subtract a value from a specific color channel of an image.
+         *
+         *     LAB channels are computed from sRGB in floating point with a D50 white point. The Luminosity offset is in 0..255
+         *     units across the full L* range, and A/B offsets are in signed a*\/b* units (0 is neutral). LAB results can differ
+         *     slightly from versions before 1.2.4, which rounded LAB values to 8 bits before converting back.
          */
         ImageChannelOffsetInvocation: {
             /**
@@ -25574,16 +25695,16 @@ export type components = {
          *         profile_graphs: Enable graph profiling using `cProfile`.
          *         profile_prefix: An optional prefix for profile output files.
          *         profiles_dir: Path to profiles output directory.
-         *         max_cache_ram_gb: The maximum amount of CPU RAM to use for model caching in GB. If unset, the limit will be configured based on the available RAM. In most cases, it is recommended to leave this unset.
+         *         max_cache_ram_gb: For separate-memory systems, the maximum amount of CPU RAM to use for model caching in GB. On native integrated-CUDA platforms, this limits the shared host/CUDA memory pool used by the model cache. If unset, the limit will be configured automatically based on available memory. In most cases, it is recommended to leave this unset.
          *         max_cache_vram_gb: The amount of VRAM to use for model caching in GB. If unset, the limit will be configured based on the available VRAM and the device_working_mem_gb. In most cases, it is recommended to leave this unset.
          *         reserve_vram_gb: The amount of VRAM (in GB) to subtract from the model cache's available memory budget. Defaults to 0.
          *         log_memory_usage: If True, a memory snapshot will be captured before and after every model cache operation, and the result will be logged (at debug level). There is a time cost to capturing the memory snapshots, so it is recommended to only enable this feature if you are actively inspecting the model cache's behaviour.
          *         model_cache_keep_alive_min: How long to keep models in cache after last use, in minutes. A value of 0 (the default) means models are kept in cache indefinitely. If no model generations occur within the timeout period, the model cache is cleared using the same logic as the 'Clear Model Cache' button.
          *         device_working_mem_gb: The amount of working memory to keep available on the compute device (in GB). Has no effect if running on CPU. If you are experiencing OOM errors, try increasing this value.
          *         enable_partial_loading: Enable partial loading of models. This enables models to run with reduced VRAM requirements (at the cost of slower speed) by streaming the model from RAM to VRAM as its used. In some edge cases, partial loading can cause models to run more slowly if they were previously being fully loaded into VRAM.
-         *         keep_ram_copy_of_weights: Whether to keep a full RAM copy of a model's weights when the model is loaded in VRAM. Keeping a RAM copy increases average RAM usage, but speeds up model switching and LoRA patching (assuming there is sufficient RAM). Set this to False if RAM pressure is consistently high.
+         *         keep_ram_copy_of_weights: Whether to keep a full RAM copy of a model's weights when the model is loaded in VRAM. If unset, Invoke disables the duplicate copy on integrated CUDA and keeps it on other devices. Keeping a RAM copy increases average RAM usage, but speeds up model switching and LoRA patching.
          *         offload_on_architecture_switch: When a session uses main models of another architecture than the previous one on the same GPU, move every model it does not use from VRAM to RAM before it runs. Models both sessions use stay. Switching back reloads the moved models from RAM, which costs a few seconds per switch when both architectures would have fit in VRAM together; turn this off if you alternate between such models.
-         *         clear_vram_after_session: After every queue item (each image of a batch), move the models held in VRAM to RAM and return the freed memory to the GPU driver. The models stay cached in RAM; the next item reloads them from there, which costs a few seconds (more with keep_ram_copy_of_weights off). Changes nothing where VRAM is system memory (CPU, MPS, integrated GPUs). Turn this on if a generation that runs fine the first time runs out of memory, or slows down sharply because the GPU spills into shared memory, when it is repeated.
+         *         clear_vram_after_session: After every queue item (each image of a batch), move models held in separate VRAM to RAM and return the freed memory to the GPU driver. Integrated CUDA can also unload the duplicate CUDA copy when keep_ram_copy_of_weights is enabled; the physical-memory effect is hardware-dependent and unverified. With no retained copy, or on CPU, MPS and integrated XPU, there is no separate device pool to free. The models stay cached in RAM; the next item reloads them from there, which costs a few seconds (more with keep_ram_copy_of_weights off). Turn this on if a generation that runs fine the first time runs out of memory, or slows down sharply because memory pressure rises when it is repeated.
          *         fp8_compute: Keep ComfyUI 'scaled fp8' checkpoints quantized instead of dequantizing them at load, and run their matmuls on the fp8 tensor cores (requires an Ada/SM 8.9 or newer NVIDIA GPU, or a ROCm GPU that passes an fp8 matmul probe; falls back automatically otherwise). Speeds up denoising and keeps the transformer at fp8 size - FP8 Storage alone also keeps it at that size, without the speedup - but quantizes activations as well, so images will differ from previous versions at the same seed. Reproducibility also requires the model to be FULLY resident in VRAM: a layer whose weights are still in RAM falls back to the dequantized path, and since which layers are resident shifts from run to run, the same seed then yields visibly different images. For repeatable output, ensure the model loads at 100% (e.g. enable_partial_loading=false with enough free VRAM).
          *         fp8_compute_full_precision_hints: Honor the per-layer 'full_precision_matrix_mult' flags that some scaled-fp8 checkpoints ship. Those layers then dequantize on every forward instead of using the fp8 tensor cores, which can cost a large part of the fp8_compute speedup - on checkpoints that mark many layers, most of it. Set to false to run every quantized layer on the fp8 tensor cores, ignoring the producer's instruction; faster, but the marked layers were flagged as numerically sensitive, so quality may suffer. Only has an effect when fp8_compute is enabled.
          *         int8_compute: Run the matmuls of ComfyUI int8 builds quantized with convrot ('int8_tensorwise' with 'convrot') on the int8 tensor cores instead of dequantizing their weights on every forward (requires an NVIDIA GPU with compute capability 8.0 or newer and Triton; falls back automatically otherwise, including on AMD, Apple and Intel GPUs and the CPU). Speeds up denoising with these builds, but quantizes activations per token as well, so images will differ from the dequantized path at the same seed. The kernels are tuned once per layer shape and token-count bucket: about 35 seconds for the first image after enabling it, about 1-5 seconds for a later size in a new token-count bucket, cached on disk across restarts.
@@ -25931,7 +26052,7 @@ export type components = {
             profiles_dir?: string;
             /**
              * Max Cache Ram Gb
-             * @description The maximum amount of CPU RAM to use for model caching in GB. If unset, the limit will be configured based on the available RAM. In most cases, it is recommended to leave this unset.
+             * @description For separate-memory systems, the maximum amount of CPU RAM to use for model caching in GB. On native integrated-CUDA platforms, this limits the shared host/CUDA memory pool used by the model cache. If unset, the limit will be configured automatically based on available memory. In most cases, it is recommended to leave this unset.
              */
             max_cache_ram_gb?: number | null;
             /**
@@ -25971,10 +26092,9 @@ export type components = {
             enable_partial_loading?: boolean;
             /**
              * Keep Ram Copy Of Weights
-             * @description Whether to keep a full RAM copy of a model's weights when the model is loaded in VRAM. Keeping a RAM copy increases average RAM usage, but speeds up model switching and LoRA patching (assuming there is sufficient RAM). Set this to False if RAM pressure is consistently high.
-             * @default true
+             * @description Whether to keep a full RAM copy of a model's weights when the model is loaded in VRAM. If unset, Invoke disables the duplicate copy on integrated CUDA and keeps it on other devices. Keeping a RAM copy increases average RAM usage, but speeds up model switching and LoRA patching.
              */
-            keep_ram_copy_of_weights?: boolean;
+            keep_ram_copy_of_weights?: boolean | null;
             /**
              * Offload On Architecture Switch
              * @description When a session uses main models of another architecture than the previous one on the same GPU, move every model it does not use from VRAM to RAM before it runs. Models both sessions use stay. Switching back reloads the moved models from RAM, which costs a few seconds per switch when both architectures would have fit in VRAM together; turn this off if you alternate between such models.
@@ -25983,7 +26103,7 @@ export type components = {
             offload_on_architecture_switch?: boolean;
             /**
              * Clear Vram After Session
-             * @description After every queue item (each image of a batch), move the models held in VRAM to RAM and return the freed memory to the GPU driver. The models stay cached in RAM; the next item reloads them from there, which costs a few seconds (more with keep_ram_copy_of_weights off). Changes nothing where VRAM is system memory (CPU, MPS, integrated GPUs). Turn this on if a generation that runs fine the first time runs out of memory, or slows down sharply because the GPU spills into shared memory, when it is repeated.
+             * @description After every queue item (each image of a batch), move models held in separate VRAM to RAM and return the freed memory to the GPU driver. Integrated CUDA can also unload the duplicate CUDA copy when keep_ram_copy_of_weights is enabled; the physical-memory effect is hardware-dependent and unverified. With no retained copy, or on CPU, MPS and integrated XPU, there is no separate device pool to free. The models stay cached in RAM; the next item reloads them from there, which costs a few seconds (more with keep_ram_copy_of_weights off). Turn this on if a generation that runs fine the first time runs out of memory, or slows down sharply because memory pressure rises when it is repeated.
              * @default false
              */
             clear_vram_after_session?: boolean;
@@ -44407,6 +44527,14 @@ export type components = {
              */
             type: "openai_image_generation";
         };
+        /** OrphanedBulkDownloads */
+        OrphanedBulkDownloads: {
+            /**
+             * Bulk Download Item Names
+             * @description The caller's bulk download items now claimed for fetching
+             */
+            bulk_download_item_names: string[];
+        };
         /**
          * OrphanedModelInfo
          * @description Information about an orphaned model directory.
@@ -45487,6 +45615,11 @@ export type components = {
              * @description Whether the item is starred
              */
             starred: boolean;
+            /**
+             * Created At
+             * @description When the item was created, in UTC; it orders the gallery. Absent when the stored time is unreadable
+             */
+            created_at?: string | null;
         };
         /**
          * ProjectBoardSnapshotBoardDTO
@@ -45844,8 +45977,9 @@ export type components = {
          * Prompt Template
          * @description Applies a Style Preset template to positive and negative prompts.
          *
-         *     Select a Style Preset and provide positive/negative prompts. The node replaces
-         *     {prompt} placeholders in the template with your input prompts.
+         *     Select a Style Preset and provide positive/negative prompts. As in Generate, the first
+         *     {prompt} placeholder in the template is replaced with your input prompt, and a template
+         *     without one is added after your prompt.
          */
         PromptTemplateInvocation: {
             /**
@@ -45872,13 +46006,13 @@ export type components = {
             style_preset?: components["schemas"]["StylePresetField"] | null;
             /**
              * Positive Prompt
-             * @description The positive prompt to insert into the template's {prompt} placeholder
+             * @description The positive prompt to insert at the template's {prompt} placeholder, or before a template without one
              * @default
              */
             positive_prompt?: string;
             /**
              * Negative Prompt
-             * @description The negative prompt to insert into the template's {prompt} placeholder
+             * @description The negative prompt to insert at the template's {prompt} placeholder, or before a template without one
              * @default
              */
             negative_prompt?: string;
@@ -48196,7 +48330,7 @@ export type components = {
             seed?: number;
             /**
              * Shift
-             * @description Override the sigma schedule shift. When set, uses a fixed shift (e.g. 3.0 for Lightning LoRAs) instead of the default dynamic shifting. Leave unset for the base model's default schedule, which is resolution-dependent up to the area of the scheduler fit's end (about 1448x1448, 2.1 megapixels, for the stock config) and held above it.
+             * @description Override the sigma schedule shift. A positive value uses that fixed shift (e.g. 3.0 for Lightning LoRAs) instead of the default dynamic shifting. Empty, 0 or a negative value uses the base model's default schedule, which is resolution-dependent up to the area of the scheduler fit's end (about 1448x1448, 2.1 megapixels, for the stock config) and held above it.
              * @default null
              */
             shift?: number | null;
@@ -51823,7 +51957,7 @@ export type components = {
             admin_email?: string | null;
             /**
              * Has Single User Work
-             * @description Whether work made in single-user mode exists that new accounts will not see; only during setup
+             * @description Whether work made in single-user mode exists, which the administrator created at setup receives; only during setup
              * @default false
              */
             has_single_user_work?: boolean;
@@ -51954,6 +52088,107 @@ export type components = {
              * @description Whether this model should run on CPU only
              */
             cpu_only: boolean | null;
+        };
+        /**
+         * SingleUserWork
+         * @description Work the internal `system` account owns from single-user mode, by kind: what a transfer to an administrator
+         *     would move, or moved.
+         */
+        SingleUserWork: {
+            /**
+             * Projects
+             * @description Projects
+             * @default 0
+             */
+            projects?: number;
+            /**
+             * Project Workspaces
+             * @description Workspaces in projects
+             * @default 0
+             */
+            project_workspaces?: number;
+            /**
+             * Boards
+             * @description Boards
+             * @default 0
+             */
+            boards?: number;
+            /**
+             * Images
+             * @description Images
+             * @default 0
+             */
+            images?: number;
+            /**
+             * Videos
+             * @description Videos
+             * @default 0
+             */
+            videos?: number;
+            /**
+             * Workflows
+             * @description Library workflows (not the bundled ones)
+             * @default 0
+             */
+            workflows?: number;
+            /**
+             * Style Presets
+             * @description Prompt templates (not the bundled ones)
+             * @default 0
+             */
+            style_presets?: number;
+            /**
+             * System Prompts
+             * @description System prompts (not the bundled ones)
+             * @default 0
+             */
+            system_prompts?: number;
+            /**
+             * Wildcards
+             * @description Wildcards
+             * @default 0
+             */
+            wildcards?: number;
+            /**
+             * Fonts
+             * @description Private uploaded fonts
+             * @default 0
+             */
+            fonts?: number;
+            /**
+             * Queue Items
+             * @description Queue items that are not running
+             * @default 0
+             */
+            queue_items?: number;
+        };
+        /**
+         * SingleUserWorkConflicts
+         * @description Rows a transfer left with the `system` account because the administrator already uses their key.
+         */
+        SingleUserWorkConflicts: {
+            /**
+             * Wildcards
+             * @description Wildcards whose name the administrator already uses
+             * @default 0
+             */
+            wildcards?: number;
+            /**
+             * Fonts
+             * @description Private fonts the administrator already has, by content
+             * @default 0
+             */
+            fonts?: number;
+        };
+        /**
+         * SingleUserWorkTransfer
+         * @description What a transfer of single-user work moved, and what it left with `system` because of a conflict.
+         */
+        SingleUserWorkTransfer: {
+            /** @description What moved to the administrator */
+            moved: components["schemas"]["SingleUserWork"];
+            /** @description What stayed with `system` because of a conflict */
+            skipped: components["schemas"]["SingleUserWorkConflicts"];
         };
         /**
          * Image-to-Image (Autoscale)
@@ -52859,7 +53094,7 @@ export type components = {
         };
         /**
          * String Split
-         * @description Splits string into two strings, based on the first occurance of the delimiter. The delimiter will be removed from the string
+         * @description Splits string into two strings, based on the first occurrence of the delimiter. The delimiter will be removed from the string
          */
         StringSplitInvocation: {
             /**
@@ -52887,7 +53122,7 @@ export type components = {
             string?: string;
             /**
              * Delimiter
-             * @description Delimiter to spilt with. blank will split on the first whitespace
+             * @description Delimiter to split with. blank will split on the first whitespace
              * @default
              */
             delimiter?: string;
@@ -52900,7 +53135,7 @@ export type components = {
         };
         /**
          * String Split Negative
-         * @description Splits string into two strings, inside [] goes into negative string everthing else goes into positive string. Each [ and ] character is replaced with a space
+         * @description Splits string into two strings, inside [] goes into negative string everything else goes into positive string. Each [ and ] character is replaced with a space
          */
         StringSplitNegInvocation: {
             /**
@@ -57275,7 +57510,8 @@ export type components = {
          * @description Model config for Wan 2.2 VAE checkpoint models (AutoencoderKLWan).
          *
          *     Distinguishes A14B (z_dim=16, standard Wan VAE) from TI2V-5B (z_dim=48,
-         *     Wan2.2-VAE) via the input channel count of ``decoder.conv_in.weight``.
+         *     Wan2.2-VAE) via the input channel count of the first decoder convolution, in
+         *     either the diffusers or the original (ComfyUI) layout.
          */
         VAE_Checkpoint_Wan_Config: {
             /**
@@ -61925,7 +62161,7 @@ export type components = {
             vae?: components["schemas"]["VAEField"] | null;
             /**
              * Shift
-             * @description Override the timestep shift for the sigma schedule. Leave blank to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.
+             * @description Override the timestep shift for the sigma schedule. Leave blank or set 0 to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.
              * @default null
              */
             shift?: number | null;
@@ -62063,7 +62299,7 @@ export type components = {
             vae?: components["schemas"]["VAEField"] | null;
             /**
              * Shift
-             * @description Override the timestep shift for the sigma schedule. Leave blank to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.
+             * @description Override the timestep shift for the sigma schedule. Leave blank or set 0 to auto-calculate based on image dimensions (recommended). This is the shift itself, not the mu it is derived from: the auto-calculated value runs from about 1.6 on small frames to 3.16 at one megapixel and above. Lower values keep more of the input image, higher values less.
              * @default null
              */
             shift?: number | null;
@@ -62794,6 +63030,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_single_user_work_api_v1_auth_single_user_work_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SingleUserWork"];
+                };
+            };
+        };
+    };
+    transfer_single_user_work_api_v1_auth_single_user_work_transfer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SingleUserWorkTransfer"];
                 };
             };
         };
@@ -65363,6 +65639,8 @@ export interface operations {
                 project_id?: string | null;
                 /** @description Whether to crop the image */
                 crop_visible?: boolean | null;
+                /** @description When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself above newer media. Times before 1970 are refused, and so is a time on an intermediate upload. */
+                created_at?: string | null;
             };
             header?: never;
             path?: never;
@@ -66063,6 +66341,26 @@ export interface operations {
             };
         };
     };
+    claim_orphaned_bulk_downloads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrphanedBulkDownloads"];
+                };
+            };
+        };
+    };
     get_bulk_download_item: {
         parameters: {
             query?: never;
@@ -66084,8 +66382,15 @@ export interface operations {
                     "application/zip": unknown;
                 };
             };
-            /** @description Image not found */
+            /** @description The bulk download item is not ready yet */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The bulk download item does not exist, failed, or was already fetched */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -66727,6 +67032,8 @@ export interface operations {
                 session_id?: string | null;
                 /** @description The caller's project this upload originates in, if any; recorded for intermediates cleanup */
                 project_id?: string | null;
+                /** @description When the media was created, an ISO 8601 timestamp (a time without a zone is UTC); it sorts the gallery. Defaults to now. A time in the future is clamped to now, so an upload cannot pin itself above newer media. Times before 1970 are refused, and so is a time on an intermediate upload. */
+                created_at?: string | null;
             };
             header?: never;
             path?: never;
@@ -69196,6 +69503,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ItemIdsResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_active_queue_item_ids: {
+        parameters: {
+            query?: {
+                /** @description Only include active items whose origin starts with this prefix; non-admins see only their own */
+                origin_prefix?: string | null;
+            };
+            header?: never;
+            path: {
+                /** @description The queue id to perform the operation on */
+                queue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActiveItemIdsResult"];
                 };
             };
             /** @description Validation Error */

@@ -17,8 +17,8 @@
 # Qwen-Image uses the very same attention names as diffusers' SD 3 (`add_q_proj`, `to_add_out`), so names cannot tell
 # the two apart; widths can. SD 3 Medium and 3.5 Medium are 1536 wide, 3.5 Large 2432; Qwen-Image is 3072.
 #
-# The detection helpers are shared with ``configs/lora.py``, so the SD 3 probe, the other probes' exclusions and the
-# conversion agree. This file imports nothing from the config package, which keeps it free of cycles.
+# The detection helpers are shared by SD 3's entry in ``lora_families``, Qwen-Image's width check and the conversion,
+# so they agree.
 
 import re
 from typing import Any

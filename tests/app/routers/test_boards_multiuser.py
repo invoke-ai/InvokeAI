@@ -3,7 +3,7 @@
 import inspect
 from contextlib import nullcontext
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, create_autospec, patch
 
 import pytest
 from fastapi import status
@@ -13,9 +13,12 @@ from invokeai.app.api.dependencies import ApiDependencies
 from invokeai.app.api.routers.boards import delete_board
 from invokeai.app.api_app import app
 from invokeai.app.services.board_access.board_access_common import BoardViewer
+from invokeai.app.services.images.images_default import ImageService
 from invokeai.app.services.invoker import Invoker
 from invokeai.app.services.shared.database.database import Database
+from invokeai.app.services.shared.media_batch import MediaBatchOutcome
 from invokeai.app.services.users.users_common import UserCreateRequest
+from invokeai.app.services.videos.videos_default import VideoService
 from tests.fixtures.sqlite_database import sqlite_cursor
 
 
@@ -26,6 +29,10 @@ class MockApiDependencies(ApiDependencies):
 
     def __init__(self, invoker: Invoker) -> None:
         self.invoker = invoker
+
+
+def _outcome(done: list[str], failed: list[str] | None = None, vanished: list[str] | None = None) -> MediaBatchOutcome:
+    return MediaBatchOutcome(done=done, vanished=vanished or [], failed=failed or [], affected_boards=[])
 
 
 @pytest.fixture
@@ -91,18 +98,14 @@ def enable_multiuser_for_tests(monkeypatch: Any, mock_invoker: Invoker):
     mock_video_records = MagicMock()
     mock_video_records.get_most_recent_video_for_board.return_value = None
     mock_invoker.services.video_records = mock_video_records
-    mock_invoker.services.videos = MagicMock()
-    # ``delete_videos_by_names`` returns the authoritative ``deleted_videos`` list (only the
-    # videos whose file deletion actually succeeded). Default to an empty list so pydantic
-    # validation on ``DeleteBoardResult`` doesn't reject the MagicMock auto-return.
-    mock_invoker.services.videos.delete_videos_by_names.return_value = ([], [])
-    mock_invoker.services.videos.delete_videos_on_board.return_value = ([], [])
-    # The images service is a real ImageService instance in mock_services; the delete-board
-    # cascade calls ``delete_images_by_names`` on it, which fails without an initialized
-    # invoker. Stub it so the multiuser router tests can assert the cascade args.
-    mock_invoker.services.images = MagicMock()
-    mock_invoker.services.images.delete_images_by_names.return_value = ([], [])
-    mock_invoker.services.images.delete_images_on_board.return_value = ([], [])
+    mock_invoker.services.videos = create_autospec(VideoService, instance=True)
+    # The delete-board cascade reports the service's own outcome; default to an empty one so pydantic validation on
+    # ``DeleteBoardResult`` doesn't reject the MagicMock auto-return.
+    mock_invoker.services.videos.delete_many.return_value = _outcome([])
+    # The images service is a real ImageService instance in mock_services, which fails without an initialized
+    # invoker. Stub it, autospecced so calls must match the real signatures, to assert the cascade args.
+    mock_invoker.services.images = create_autospec(ImageService, instance=True)
+    mock_invoker.services.images.delete_many.return_value = _outcome([])
 
     mock_deps = MockApiDependencies(mock_invoker)
     monkeypatch.setattr("invokeai.app.api.routers.auth.ApiDependencies", mock_deps)
@@ -745,7 +748,7 @@ def test_delete_board_with_include_images_cascades_videos(client: TestClient, mo
     # The cascade returns the names of videos it actually deleted; the router must surface
     # *that* list (not the pre-delete enumeration) so the response can't claim a video was
     # destroyed when its DB record was preserved due to a file-delete failure.
-    mock_invoker.services.videos.delete_videos_by_names.return_value = (["video_a.mp4", "video_b.mp4"], [])
+    mock_invoker.services.videos.delete_many.return_value = _outcome(["video_a.mp4", "video_b.mp4"], [])
 
     response = client.delete(
         f"/api/v1/boards/{board_id}?include_images=true",
@@ -755,14 +758,14 @@ def test_delete_board_with_include_images_cascades_videos(client: TestClient, mo
     body = response.json()
     assert body["board_id"] == board_id
     assert set(body["deleted_videos"]) == {"video_a.mp4", "video_b.mp4"}
-    mock_invoker.services.videos.delete_videos_by_names.assert_called_once_with(["video_a.mp4", "video_b.mp4"])
+    mock_invoker.services.videos.delete_many.assert_called_once_with(["video_a.mp4", "video_b.mp4"])
 
 
 def test_delete_board_with_partial_video_file_delete_failure_reports_only_actual_deletes(
     client: TestClient, mock_invoker: Invoker, user1_token: str
 ):
     """JPPhoto PR #9163 May-22 follow-up: ``delete_board`` previously reported every video
-    that *would have been* deleted, but ``delete_videos_on_board`` now intentionally preserves
+    that *would have been* deleted, but the service intentionally preserves
     records whose backing files failed to delete (so the file isn't orphaned on disk). The
     response must therefore report only the videos that were actually destroyed; preserved
     records cascade to "uncategorized" via the board_videos FK and the frontend must learn
@@ -778,8 +781,9 @@ def test_delete_board_with_partial_video_file_delete_failure_reports_only_actual
     # The service deleted "good.mp4" successfully but preserved "stuck.mp4" because its
     # file delete failed. The router must NOT claim "stuck.mp4" was deleted, and must
     # report the failure from the service's own accounting (not a racy listing diff).
-    mock_invoker.services.images.delete_images_by_names.return_value = (["good.png"], ["stuck.png"])
-    mock_invoker.services.videos.delete_videos_by_names.return_value = (["good.mp4"], ["stuck.mp4"])
+    # "gone" items were deleted by another session after the enumeration: in neither list.
+    mock_invoker.services.images.delete_many.return_value = _outcome(["good.png"], ["stuck.png"], ["gone.png"])
+    mock_invoker.services.videos.delete_many.return_value = _outcome(["good.mp4"], ["stuck.mp4"], ["gone.mp4"])
 
     response = client.delete(
         f"/api/v1/boards/{board_id}?include_images=true",
@@ -791,6 +795,7 @@ def test_delete_board_with_partial_video_file_delete_failure_reports_only_actual
     assert body["failed_images"] == ["stuck.png"]
     assert body["deleted_videos"] == ["good.mp4"]
     assert body["failed_videos"] == ["stuck.mp4"]
+    assert not {"gone.png", "gone.mp4"} & {name for value in body.values() if isinstance(value, list) for name in value}
 
 
 @pytest.mark.parametrize("failure_phase", ["videos", "board"])
@@ -808,10 +813,10 @@ def test_delete_board_reports_partial_cascade_completion(
     )
     assert create.status_code == status.HTTP_201_CREATED
     board_id = create.json()["board_id"]
-    mock_invoker.services.images.delete_images_by_names.return_value = (["deleted.png"], [])
-    mock_invoker.services.videos.delete_videos_by_names.return_value = (["deleted.mp4"], [])
+    mock_invoker.services.images.delete_many.return_value = _outcome(["deleted.png"], [])
+    mock_invoker.services.videos.delete_many.return_value = _outcome(["deleted.mp4"], [])
     if failure_phase == "videos":
-        mock_invoker.services.videos.delete_videos_by_names.side_effect = RuntimeError("video delete failed")
+        mock_invoker.services.videos.delete_many.side_effect = RuntimeError("video delete failed")
 
     board_delete_patch = (
         patch.object(
@@ -833,8 +838,8 @@ def test_delete_board_reports_partial_cascade_completion(
         # Nothing was touched: the media deletion never ran.
         assert detail["deleted_images"] == []
         assert detail["deleted_videos"] == []
-        mock_invoker.services.images.delete_images_by_names.assert_not_called()
-        mock_invoker.services.videos.delete_videos_by_names.assert_not_called()
+        mock_invoker.services.images.delete_many.assert_not_called()
+        mock_invoker.services.videos.delete_many.assert_not_called()
     else:
         assert detail["board_deleted"] is True
         assert detail["deleted_images"] == ["deleted.png"]
@@ -918,8 +923,8 @@ def test_an_admin_deleting_their_own_board_with_its_media_deletes_only_their_own
     # What the admin's own enumeration finds: a member's "theirs.png" is not among it.
     mock_invoker.services.board_images.get_all_board_image_names_for_board.return_value = ["mine.png"]
     mock_invoker.services.board_video_records.get_all_board_video_names_for_board.return_value = ["mine.mp4"]
-    mock_invoker.services.images.delete_images_by_names.return_value = (["mine.png"], [])
-    mock_invoker.services.videos.delete_videos_by_names.return_value = (["mine.mp4"], [])
+    mock_invoker.services.images.delete_many.return_value = _outcome(["mine.png"], [])
+    mock_invoker.services.videos.delete_many.return_value = _outcome(["mine.mp4"], [])
 
     response = client.delete(
         f"/api/v1/boards/{board_id}?include_images=true",
@@ -931,8 +936,8 @@ def test_an_admin_deleting_their_own_board_with_its_media_deletes_only_their_own
     videos_call = mock_invoker.services.board_video_records.get_all_board_video_names_for_board.call_args
     assert images_call.kwargs.get("user_id") == admin.user_id
     assert videos_call.kwargs.get("user_id") == admin.user_id
-    mock_invoker.services.images.delete_images_by_names.assert_called_once_with(["mine.png"])
-    mock_invoker.services.videos.delete_videos_by_names.assert_called_once_with(["mine.mp4"])
+    mock_invoker.services.images.delete_many.assert_called_once_with(["mine.png"])
+    mock_invoker.services.videos.delete_many.assert_called_once_with(["mine.mp4"])
     body = response.json()
     assert (body["deleted_images"], body["failed_images"]) == (["mine.png"], [])
     assert (body["deleted_videos"], body["failed_videos"]) == (["mine.mp4"], [])
@@ -962,8 +967,8 @@ def test_delete_board_without_include_images_lists_uncategorized_videos(
     assert response.status_code == status.HTTP_200_OK
     body = response.json()
     assert body["deleted_board_videos"] == ["v1.mp4"]
-    # delete_videos_on_board MUST NOT be invoked when include_images is false.
-    mock_invoker.services.videos.delete_videos_on_board.assert_not_called()
+    # Without include_images no media is deleted.
+    mock_invoker.services.videos.delete_many.assert_not_called()
 
 
 def test_delete_board_is_offloaded_by_fastapi() -> None:
@@ -1108,7 +1113,7 @@ def test_a_member_board_deletes_like_any_other(
         headers={"Authorization": f"Bearer {user1_token}"},
     ).json()
     mock_invoker.services.board_images.get_all_board_image_names_for_board.return_value = ["member.png"]
-    mock_invoker.services.images.delete_images_by_names.return_value = (["member.png"], [])
+    mock_invoker.services.images.delete_many.return_value = _outcome(["member.png"], [])
 
     response = client.delete(
         f"/api/v1/boards/{member['board_id']}?include_images={'true' if include_images else 'false'}",
@@ -1117,10 +1122,10 @@ def test_a_member_board_deletes_like_any_other(
 
     assert response.status_code == status.HTTP_200_OK
     if include_images:
-        mock_invoker.services.images.delete_images_by_names.assert_called_once_with(["member.png"])
+        mock_invoker.services.images.delete_many.assert_called_once_with(["member.png"])
         assert response.json()["deleted_images"] == ["member.png"]
     else:
-        mock_invoker.services.images.delete_images_by_names.assert_not_called()
+        mock_invoker.services.images.delete_many.assert_not_called()
         assert response.json()["deleted_board_images"] == ["member.png"]
     assert (
         client.get(f"/api/v1/boards/{inbox_id}", headers={"Authorization": f"Bearer {user1_token}"}).status_code
@@ -1145,8 +1150,8 @@ def test_generic_deletion_of_a_project_board_is_refused_without_touching_media(
         )
         assert response.status_code == status.HTTP_409_CONFLICT
 
-    mock_invoker.services.images.delete_images_by_names.assert_not_called()
-    mock_invoker.services.videos.delete_videos_by_names.assert_not_called()
+    mock_invoker.services.images.delete_many.assert_not_called()
+    mock_invoker.services.videos.delete_many.assert_not_called()
     # The board is still there.
     assert (
         client.get(f"/api/v1/boards/{board_id}", headers={"Authorization": f"Bearer {user1_token}"}).status_code
