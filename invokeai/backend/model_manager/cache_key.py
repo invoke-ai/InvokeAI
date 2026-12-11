@@ -8,10 +8,14 @@ from invokeai.backend.model_manager.taxonomy import ModelType, SubModelType
 
 # CPU execution may need its own record even when the accelerator also uses float32.
 CPU_FLOAT32_STORAGE_VARIANT = "full-float32-cpu"
+WAN_FOLDER_STORAGE_PREFIX = "wan-folder-"
 
 _SUBMODEL_TYPES = frozenset(submodel.value for submodel in SubModelType)
 _ROLE_SUFFIXES = frozenset(f"as_{model_type.value}" for model_type in ModelType)
 _STORAGE_VARIANT = re.compile(r"(?:fp8-|full-)?(?:float16|bfloat16|float32)(?:-layerwise)?")
+_WAN_FOLDER_STORAGE_VARIANTS = frozenset(
+    f"{WAN_FOLDER_STORAGE_PREFIX}{suffix}" for suffix in ("cpu", "float32", "bfloat16", "tokenizer")
+)
 _LEGACY_T5_SUBMODELS = frozenset({SubModelType.TextEncoder2.value, SubModelType.TextEncoder3.value})
 
 
@@ -48,7 +52,11 @@ def model_key_from_cache_key(cache_key: str) -> str:
     if (
         separator
         and tail.startswith("storage=")
-        and (variant == CPU_FLOAT32_STORAGE_VARIANT or _STORAGE_VARIANT.fullmatch(variant))
+        and (
+            variant == CPU_FLOAT32_STORAGE_VARIANT
+            or variant in _WAN_FOLDER_STORAGE_VARIANTS
+            or _STORAGE_VARIANT.fullmatch(variant)
+        )
     ):
         cache_key = head
         model_and_submodel, role_separator, role = head.rpartition(":")

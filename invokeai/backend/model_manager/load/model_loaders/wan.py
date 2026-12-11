@@ -12,13 +12,16 @@ Currently covers:
 - VAE: handled in ``vae.py`` (registered for type=VAE generically).
 """
 
+import json
 from itertools import chain
+from math import prod
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Optional
+from zipfile import is_zipfile
 
 import torch
 
-from invokeai.backend.model_manager.cache_key import CPU_FLOAT32_STORAGE_VARIANT
+from invokeai.backend.model_manager.cache_key import CPU_FLOAT32_STORAGE_VARIANT, WAN_FOLDER_STORAGE_PREFIX
 from invokeai.backend.model_manager.checkpoint_prefix import CheckpointPrefix
 from invokeai.backend.model_manager.configs.base import Checkpoint_Config_Base, Diffusers_Config_Base
 from invokeai.backend.model_manager.configs.factory import AnyModelConfig
@@ -32,9 +35,7 @@ from invokeai.backend.model_manager.configs.wan_t5_encoder import WanT5Encoder_G
 from invokeai.backend.model_manager.load.load_default import ModelLoader, _model_declared_skip_patterns
 from invokeai.backend.model_manager.load.model_loader_registry import ModelLoaderRegistry
 from invokeai.backend.model_manager.load.model_loaders.generic_diffusers import GenericDiffusersLoader
-from invokeai.backend.model_manager.load.model_util import (
-    calc_tokenizer_size_by_fs,
-)
+from invokeai.backend.model_manager.load.model_util import calc_tokenizer_size_by_fs
 from invokeai.backend.model_manager.model_on_disk import (
     read_safetensors_header,
     safetensors_meta_state_dict,
@@ -827,74 +828,7 @@ class WanCheckpointModel(ModelLoader):
         return self._apply_fp8_layerwise_casting(model, config, SubModelType.Transformer)
 
 
-@ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.WanT5Encoder, format=ModelFormat.WanT5Encoder)
-class WanT5EncoderLoader(ModelLoader):
-    """Loader for the standalone Wan UMT5-XXL encoder.
-
-    Accepts two on-disk layouts:
-    1. Parent dir with ``text_encoder/`` (and typically ``tokenizer/``) subdirs —
-       what ``Wan-AI/Wan2.2-T2V-A14B::text_encoder+tokenizer`` produces.
-    2. A flat ``text_encoder/`` folder with ``config.json`` declaring
-       ``model_type: umt5`` directly at the root. In this case the tokenizer
-       is loaded from the same folder.
-    """
-
-    def get_size_fs(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int:
-        if submodel_type is SubModelType.Tokenizer:
-            return _wan_t5_tokenizer_size_at(_wan_t5_tokenizer_path(model_path), cold=False)
-        return super().get_size_fs(config, model_path, submodel_type)
-
-    def _get_host_bytes_needed(
-        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
-    ) -> int | None:
-        if submodel_type is SubModelType.Tokenizer:
-            return _wan_t5_tokenizer_size_at(_wan_t5_tokenizer_path(model_path), cold=True)
-        return super()._get_host_bytes_needed(config, model_path, submodel_type)
-
-    def _load_model(
-        self,
-        config: AnyModelConfig,
-        submodel_type: Optional[SubModelType] = None,
-    ) -> AnyModel:
-        if submodel_type is None:
-            raise ValueError("A submodel type (Tokenizer or TextEncoder) must be provided.")
-
-        root = Path(config.path)
-        nested_text_encoder = root / SubModelType.TextEncoder.value
-
-        if submodel_type == SubModelType.TextEncoder:
-            from transformers import UMT5EncoderModel
-
-            target = nested_text_encoder if nested_text_encoder.exists() else root
-            return UMT5EncoderModel.from_pretrained(
-                str(target),
-                torch_dtype=torch.bfloat16,
-                local_files_only=True,
-            )
-        if submodel_type == SubModelType.Tokenizer:
-            from invokeai.backend.wan.tokenizer import load_wan_tokenizer
-
-            return load_wan_tokenizer(_wan_t5_tokenizer_path(root))
-
-        raise ValueError(
-            f"Unsupported submodel type for WanT5Encoder: {submodel_type.value if submodel_type else 'None'}"
-        )
-
-
-@ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.WanT5Encoder, format=ModelFormat.GGUFQuantized)
-class WanT5EncoderGGUFLoader(ModelLoader):
-    """Loader for a UMT5-XXL encoder in one llama.cpp GGUF file (``city96/umt5-xxl-encoder-gguf``).
-
-    Quantized Linear weights stay packed ``GGMLTensor``s, which the model cache's GGUF-aware layers
-    dequantize per forward. Unpacked once at load is what a module cannot read packed -- the token
-    embedding and every block's relative attention bias (``nn.Embedding`` indexes its weight; UMT5 has
-    a bias per block where T5 v1.1 has one), and the RMS norms -- and Linear weights the file stores
-    unquantized (F32/F16/BF16), which otherwise would be converted on every forward. The tokenizer is
-    built from the file's metadata.
-    """
-
+class _WanT5EncoderLoaderBase(ModelLoader):
     def _get_execution_device(
         self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None
     ) -> Optional[torch.device]:
@@ -909,9 +843,171 @@ class WanT5EncoderGGUFLoader(ModelLoader):
         if submodel_type is not SubModelType.TextEncoder:
             return super()._select_model_dtype(config, submodel_type, device)
         # UMT5's feed-forward activations overflow float16. Transformers protects a float16 load
-        # by keeping ``wo`` in float32, which a packed ``wo`` cannot be.
+        # by keeping ``wo`` in float32, which a packed GGUF ``wo`` cannot be.
         dtype = t5_dtype_for_device(device)
         return torch.float32 if dtype == torch.float16 else dtype
+
+
+@ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.WanT5Encoder, format=ModelFormat.WanT5Encoder)
+class WanT5EncoderLoader(_WanT5EncoderLoaderBase):
+    """Load the standalone UMT5 encoder from a flat or nested Diffusers folder."""
+
+    def _select_model_dtype(
+        self, config: AnyModelConfig, submodel_type: Optional[SubModelType], device: torch.device
+    ) -> torch.dtype:
+        if submodel_type is not SubModelType.TextEncoder or device.type == "cpu":
+            return super()._select_model_dtype(config, submodel_type, device)
+        # A cache-key lookup can precede load_model(), which starts a new load decision.
+        decisions: dict[torch.device, torch.dtype] = self.__dict__.setdefault("_wan_dtype_decisions", {})
+        if device not in decisions:
+            decisions[device] = super()._select_model_dtype(config, submodel_type, device)
+        return decisions[device]
+
+    def _cache_key_variant(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> str:
+        if submodel_type is SubModelType.Tokenizer:
+            return f"{WAN_FOLDER_STORAGE_PREFIX}tokenizer"
+        if submodel_type is not SubModelType.TextEncoder:
+            return ""
+        decision = self._decision(config, submodel_type)
+        # A pinned encoder can survive a format or CPU placement change for the same model ID.
+        target = "cpu" if decision.device.type == "cpu" else str(decision.dtype).removeprefix("torch.")
+        return f"{WAN_FOLDER_STORAGE_PREFIX}{target}"
+
+    @staticmethod
+    def _encoder_folder(root: Path) -> Path:
+        nested = root / "text_encoder"
+        return nested if nested.exists() else root
+
+    @staticmethod
+    def _encoder_config(folder: Path) -> dict | None:
+        path = folder / "config.json"
+        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+    @staticmethod
+    def _has_quantization_or_fusion(model_config: dict) -> bool:
+        return any(model_config.get(key) is not None for key in ("quantization_config", "fusion_config"))
+
+    @staticmethod
+    def _uses_adapter(folder: Path) -> bool:
+        if not (folder / "adapter_config.json").is_file():
+            return False
+        from transformers.utils import is_peft_available
+
+        return is_peft_available()
+
+    def get_size_fs(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int:
+        if submodel_type is SubModelType.Tokenizer:
+            return _wan_t5_tokenizer_size_at(_wan_t5_tokenizer_path(model_path), cold=False)
+        if submodel_type is SubModelType.TextEncoder:
+            size = self._dense_encoder_size(config, model_path)
+            if size is not None:
+                return size
+        return super().get_size_fs(config, model_path, submodel_type)
+
+    def _dense_encoder_size(
+        self, config: AnyModelConfig, model_path: Path, *, include_binary_staging: bool = False
+    ) -> int | None:
+        folder = self._encoder_folder(model_path)
+        model_config = self._encoder_config(folder)
+        if model_config is None or self._has_quantization_or_fusion(model_config) or self._uses_adapter(folder):
+            return None
+        explicit = model_config.get("transformers_weights")
+        names = (
+            "model.safetensors",
+            "model.safetensors.index.json",
+            "pytorch_model.bin",
+            "pytorch_model.bin.index.json",
+        )
+        source = (
+            folder / explicit
+            if explicit
+            else next((folder / name for name in names if (folder / name).is_file()), None)
+        )
+        if source is None:
+            return None
+        if source.name.endswith(".index.json"):
+            index = json.loads(source.read_text(encoding="utf-8"))
+            files = [folder / name for name in sorted(set(index["weight_map"].values()))]
+        else:
+            files = [source]
+        # Transformers opens every shard as safetensors when the first is safe;
+        # otherwise it dispatches each shard separately by its filename.
+        all_safe = bool(files) and files[0].name.endswith(".safetensors")
+        if include_binary_staging and all_safe:
+            return None  # The superclass uses the retained estimate for host admission.
+
+        dtype = self._decision(config, SubModelType.TextEncoder).dtype
+        total = 0
+        for file in files:
+            if all_safe or file.name.endswith(".safetensors"):
+                total += sum(prod(info["shape"]) for info in read_safetensors_header(file).values()) * dtype.itemsize
+            else:
+                # Assume 16-bit stored weights for admission without opening the binary payload.
+                # This can overestimate a checkpoint already stored in float32.
+                file_size = file.stat().st_size
+                total += file_size * dtype.itemsize // torch.bfloat16.itemsize
+                # Transformers mmaps ZIP binaries. Other binary shards stay in the
+                # merged state dict during conversion, so allow their file sizes.
+                if include_binary_staging and not is_zipfile(file):
+                    total += file_size
+        return total
+
+    def _get_host_bytes_needed(
+        self, config: AnyModelConfig, model_path: Path, submodel_type: Optional[SubModelType] = None
+    ) -> int | None:
+        if submodel_type is SubModelType.Tokenizer:
+            return _wan_t5_tokenizer_size_at(_wan_t5_tokenizer_path(model_path), cold=True)
+        if submodel_type is SubModelType.TextEncoder:
+            size = self._dense_encoder_size(config, model_path, include_binary_staging=True)
+            if size is not None:
+                return size
+        return super()._get_host_bytes_needed(config, model_path, submodel_type)
+
+    def _load_model(
+        self,
+        config: AnyModelConfig,
+        submodel_type: Optional[SubModelType] = None,
+    ) -> AnyModel:
+        if submodel_type is None:
+            raise ValueError("A submodel type (Tokenizer or TextEncoder) must be provided.")
+
+        root = Path(config.path)
+
+        if submodel_type == SubModelType.TextEncoder:
+            from transformers import UMT5EncoderModel
+
+            target = self._encoder_folder(root)
+            model_config = self._encoder_config(target)
+            # Preserve the existing path for quantized/fused and adapter-only folders.
+            dtype = (
+                torch.bfloat16
+                if model_config is None or self._has_quantization_or_fusion(model_config) or self._uses_adapter(target)
+                else self._decision(config, submodel_type).dtype
+            )
+            return UMT5EncoderModel.from_pretrained(str(target), dtype=dtype, local_files_only=True)
+        if submodel_type == SubModelType.Tokenizer:
+            from invokeai.backend.wan.tokenizer import load_wan_tokenizer
+
+            return load_wan_tokenizer(_wan_t5_tokenizer_path(root))
+
+        raise ValueError(
+            f"Unsupported submodel type for WanT5Encoder: {submodel_type.value if submodel_type else 'None'}"
+        )
+
+
+@ModelLoaderRegistry.register(base=BaseModelType.Any, type=ModelType.WanT5Encoder, format=ModelFormat.GGUFQuantized)
+class WanT5EncoderGGUFLoader(_WanT5EncoderLoaderBase):
+    """Loader for a UMT5-XXL encoder in one llama.cpp GGUF file (``city96/umt5-xxl-encoder-gguf``).
+
+    Quantized Linear weights stay packed ``GGMLTensor``s, which the model cache's GGUF-aware layers
+    dequantize per forward. Unpacked once at load is what a module cannot read packed -- the token
+    embedding and every block's relative attention bias (``nn.Embedding`` indexes its weight; UMT5 has
+    a bias per block where T5 v1.1 has one), and the RMS norms -- and Linear weights the file stores
+    unquantized (F32/F16/BF16), which otherwise would be converted on every forward. The tokenizer is
+    built from the file's metadata.
+    """
 
     def _cache_key_variant(self, config: AnyModelConfig, submodel_type: Optional[SubModelType] = None) -> str:
         if submodel_type is not SubModelType.TextEncoder:
