@@ -82,7 +82,7 @@ export const SeedField = ({
 };
 
 /**
- * A section title's badge while the seed field will repeat its image, so a folded section still says so; null when it
+ * A section title's badge while the seed field will repeat its result, so a folded section still says so; null when it
  * will not. `seedMode` is null when the model reads no seed.
  */
 export const useIdenticalIterationsStatus = (batchCount: number, seedMode: SeedMode | null): ReactNode => {

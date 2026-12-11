@@ -309,7 +309,7 @@
     "seedNextBatch": "Next batch: {{seed}}",
     "seedNextBatchRange": "Next batch: {{first}} → {{last}}",
     "seedIdenticalIterations": "Fixed seed: all {{count}} iterations will be identical.",
-    "seedIdenticalIterationsStatus": "Identical images",
+    "seedIdenticalIterationsStatus": "Identical results",
     "seedUseIncrement": "Use Increment",
     "decreaseValue": "Decrease value",
     "increaseValue": "Increase value",
