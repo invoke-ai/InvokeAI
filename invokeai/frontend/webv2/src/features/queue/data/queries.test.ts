@@ -2,7 +2,7 @@ import type { QueueBackendPort, QueueCounts, QueueItemReadModel, QueueReadModel 
 
 import { getCurrentBatchItems } from '@features/queue/core/queueTabs';
 import { accountLifecycle } from '@platform/state/accountLifecycle';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { queueBackend } from './httpRealtimeQueueBackend';
@@ -15,6 +15,7 @@ import {
   queueKeys,
   queueReadModelOptions,
   queueStatusOptions,
+  removeDeletedQueueResultImages,
 } from './queries';
 import { createQueueItemDTO, createQueueServer } from './queueServer.testing';
 
@@ -460,6 +461,107 @@ describe('refreshes after events and guesses', () => {
     // The read replaced the guess, so there is nothing left to put back.
     expect(guess.revert()).toBe(false);
     expect(client.getQueryData<QueueReadModel>(queueKeys.readModel({}))?.items[0]?.status).toBe('in_progress');
+  });
+});
+
+describe('deleted result images', () => {
+  const project = { originPrefix: 'webv2:p:one:q:' };
+  const key = queueKeys.readModel({});
+  const resultsOf = (client: QueryClient, scope = {}) =>
+    client.getQueryData<QueueReadModel>(queueKeys.readModel(scope))?.items[0]?.resultImageNames;
+  // The server keeps answering with the result: a read from before the delete, or an item the refresh never reads again.
+  const readFinishedItem = async () => {
+    accountLifecycle.activate('queue-deleted-results');
+    const server = createQueueServer([
+      createQueueItemDTO(1, {
+        origin: `${project.originPrefix}run`,
+        session: { results: { output: { image: { image_name: 'done.png' } } } },
+      }),
+    ]);
+    const reads = { failing: false, held: null as Promise<void> | null };
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      await reads.held;
+      init?.signal?.throwIfAborted();
+      return reads.failing ? new Response('{}', { status: 500 }) : server.fetch(input, init);
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const options = queueReadModelOptions(queueBackend, {});
+
+    await client.fetchQuery(options);
+    await client.fetchQuery(queueReadModelOptions(queueBackend, project));
+
+    return {
+      client,
+      holdReads: () => {
+        let release = () => {};
+        reads.held = new Promise((resolve) => {
+          release = resolve;
+        });
+        return release;
+      },
+      options,
+      reads,
+    };
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    accountLifecycle.invalidate();
+  });
+
+  it('drops a deleted image from a finished item in every loaded read model, and a refresh does not restore it', async () => {
+    const { client, options } = await readFinishedItem();
+    const state = client.getQueryState(key);
+
+    removeDeletedQueueResultImages(client, ['other.png']);
+    expect(client.getQueryState(key)).toBe(state);
+
+    removeDeletedQueueResultImages(client, ['done.png']);
+
+    expect([resultsOf(client), resultsOf(client, project)]).toEqual([[], []]);
+    await invalidateQueueQueries(client);
+    await client.fetchQuery(options);
+    expect(resultsOf(client)).toEqual([]);
+  });
+
+  it('stays dropped when a read that was in flight during the delete lands', async () => {
+    const { client, holdReads, options } = await readFinishedItem();
+    await invalidateQueueQueries(client);
+    const release = holdReads();
+    const reading = client.fetchQuery(options);
+
+    removeDeletedQueueResultImages(client, ['done.png']);
+    release();
+    await reading;
+
+    expect(resultsOf(client)).toEqual([]);
+  });
+
+  it('stays dropped when that read is cancelled instead, as its last observer leaving does', async () => {
+    const { client, holdReads, options } = await readFinishedItem();
+    const release = holdReads();
+    const leave = new QueryObserver(client, options).subscribe(() => undefined);
+    // Refetches the observed read model, which waits on the held reads.
+    void invalidateQueueQueries(client);
+
+    removeDeletedQueueResultImages(client, ['done.png']);
+    leave();
+    release();
+
+    await vi.waitFor(() => expect(resultsOf(client)).toEqual([]));
+  });
+
+  it('changes the data alone: a query whose refresh failed keeps its error and stays due a read', async () => {
+    const { client, options, reads } = await readFinishedItem();
+    reads.failing = true;
+    await invalidateQueueQueries(client);
+    await client.fetchQuery(options).catch(() => undefined);
+    const { dataUpdatedAt, error } = client.getQueryState(key)!;
+
+    removeDeletedQueueResultImages(client, ['done.png']);
+
+    expect(resultsOf(client)).toEqual([]);
+    expect(client.getQueryState(key)).toMatchObject({ dataUpdatedAt, error, isInvalidated: true, status: 'error' });
   });
 });
 

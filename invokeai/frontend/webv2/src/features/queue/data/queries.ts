@@ -43,10 +43,10 @@ export const queueStatusOptions = (backend: QueueBackendPort, scope: QueueQueryS
 
 /**
  * Reads `itemIds` in full, in that order, keeping what `known` already holds of them: an item the server read in full
- * once finished never changes (ids are never reused), and an unfinished one is read again only when its summary shows a
- * new status. An item whose status an event or a guess wrote is read in full once: an event carries no results or
- * other fields (it may be the only thing that named the item), and a guess can be wrong. Ids the server no longer has
- * are left out.
+ * once finished changes only by losing results whose media was deleted, which `removeDeletedQueueResultImages` applies
+ * (ids are never reused), and an unfinished one is read again only when its summary shows a new status. An item whose
+ * status an event or a guess wrote is read in full once: an event carries no results or other fields (it may be the
+ * only thing that named the item), and a guess can be wrong. Ids the server no longer has are left out.
  */
 export const readItemsKeepingKnown = async (
   backend: Pick<QueueBackendPort, 'readItemSummaries' | 'readItemsById'>,
@@ -107,6 +107,112 @@ export const readItemsKeepingKnown = async (
   });
 };
 
+const withoutResults = (item: QueueItemReadModel, deleted: ReadonlySet<string>): QueueItemReadModel =>
+  item.resultImageNames.some((name) => deleted.has(name))
+    ? { ...item, resultImageNames: item.resultImageNames.filter((name) => !deleted.has(name)) }
+    : item;
+
+/** The same model when none of its items lists a deleted name, so an unrelated delete notifies no one. */
+const withoutDeletedResults = (model: QueueReadModel, deleted: ReadonlySet<string>): QueueReadModel => {
+  const current = model.current && withoutResults(model.current, deleted);
+  const next = model.next && withoutResults(model.next, deleted);
+  const items = model.items.map((item) => withoutResults(item, deleted));
+
+  return current === model.current && next === model.next && items.every((item, index) => item === model.items[index])
+    ? model
+    : { ...model, current, items, next };
+};
+
+/** The Queue widget's list (`queueList.ts`), as far as a deleted result concerns it. */
+interface QueueItemsById {
+  items: Record<number, QueueItemReadModel>;
+}
+
+export const withoutDeletedItemResults = <List extends QueueItemsById>(
+  list: List,
+  deleted: ReadonlySet<string>
+): List => {
+  let changed = false;
+  const items = Object.fromEntries(
+    Object.entries(list.items).map(([id, item]) => {
+      const stripped = withoutResults(item, deleted);
+
+      changed ||= stripped !== item;
+
+      return [id, stripped];
+    })
+  );
+
+  return changed ? { ...list, items } : list;
+};
+
+/**
+ * Changes the data alone (`setQueryData` would also mark the query read just now, without error and not invalidated):
+ * a failed refresh stays shown, and a query due a read still gets it.
+ */
+const removeCachedResults = (queryClient: QueryClient, deleted: ReadonlySet<string>): void => {
+  const apply = <T>(kind: 'list' | 'read-model', strip: (data: T, deleted: ReadonlySet<string>) => T): void => {
+    for (const query of queryClient.getQueryCache().findAll({ queryKey: [...queueKeys.all, kind] })) {
+      const data = query.state.data as T | undefined;
+      const stripped = data === undefined ? data : strip(data, deleted);
+
+      if (stripped !== data) {
+        query.setState({ data: stripped });
+      }
+    }
+  };
+
+  apply<QueueReadModel>('read-model', withoutDeletedResults);
+  apply<QueueItemsById>('list', withoutDeletedItemResults);
+};
+
+/** Per client, each read in flight with the results deleted since it started. */
+const deletedDuringReads = new WeakMap<QueryClient, Set<ReadonlySet<string>[]>>();
+
+/**
+ * `read`'s result without the results deleted while it ran: it may have read an item before the delete, or kept one it
+ * knew from before. Once it settles they are removed from the cache again: a read cancelled meanwhile (its last
+ * observer left) put back the data from before it started.
+ */
+export const readWithoutDeletedResults = <T>(
+  client: QueryClient,
+  strip: (data: T, deleted: ReadonlySet<string>) => T,
+  read: () => Promise<T>
+): Promise<T> => {
+  const reads = deletedDuringReads.get(client) ?? new Set();
+  const deletions: ReadonlySet<string>[] = [];
+
+  deletedDuringReads.set(client, reads);
+  reads.add(deletions);
+
+  return read()
+    .then((data) => deletions.reduce((stripped, deleted) => strip(stripped, deleted), data))
+    .finally(() => {
+      reads.delete(deletions);
+      for (const deleted of deletions) {
+        removeCachedResults(client, deleted);
+      }
+    });
+};
+
+/**
+ * Drops images the server confirmed deleted from the results of every cached item, as the server's own read does
+ * (`strip_missing_image_results`), so no item is read again. Reads in flight drop them from what they return. A query
+ * that lists none of them is left as it is.
+ */
+export const removeDeletedQueueResultImages = (queryClient: QueryClient, imageNames: Iterable<string>): void => {
+  const deleted = new Set(imageNames);
+
+  if (deleted.size === 0) {
+    return;
+  }
+
+  for (const deletions of deletedDuringReads.get(queryClient) ?? []) {
+    deletions.push(deleted);
+  }
+  removeCachedResults(queryClient, deleted);
+};
+
 const knownItems = (model: QueueReadModel | undefined): Map<number, QueueItemReadModel> =>
   new Map(
     (model ? [model.current, model.next, ...model.items] : []).flatMap((item) => (item ? [[item.id, item]] : []))
@@ -122,27 +228,30 @@ export const queueReadModelOptions = (
 
     return queryOptions({
       queryFn: async ({ client, signal }): Promise<QueueReadModel> => {
-        const requestSignal = AbortSignal.any([signal, owner.signal]);
-        const previous = client.getQueryData<QueueReadModel>(queueKeys.readModel(scope));
-        const [status, current, next, idsResult, activeIds] = await Promise.all([
-          backend.readStatus(scope, requestSignal),
-          backend.readCurrent(scope, requestSignal),
-          backend.readNext(scope, requestSignal),
-          backend.readItemIds('desc', scope, requestSignal, QUEUE_RECENT_WINDOW),
-          // A second GPU can still run an old job after 50 newer ones enter the queue.
-          backend.readActiveItemIds(scope, requestSignal),
-        ]);
+        const model = await readWithoutDeletedResults(client, withoutDeletedResults, async () => {
+          const requestSignal = AbortSignal.any([signal, owner.signal]);
+          const previous = client.getQueryData<QueueReadModel>(queueKeys.readModel(scope));
+          const [status, current, next, idsResult, activeIds] = await Promise.all([
+            backend.readStatus(scope, requestSignal),
+            backend.readCurrent(scope, requestSignal),
+            backend.readNext(scope, requestSignal),
+            backend.readItemIds('desc', scope, requestSignal, QUEUE_RECENT_WINDOW),
+            // A second GPU can still run an old job after 50 newer ones enter the queue.
+            backend.readActiveItemIds(scope, requestSignal),
+          ]);
 
-        assertAccountScopeCurrent(owner);
-        requestSignal.throwIfAborted();
-        // Preserve the server's recent order (including enqueue order within a batch).
-        // Append only active ids outside that window; the endpoint bounds waiting parents separately.
-        const itemIds = [...new Set([...idsResult.itemIds.slice(0, QUEUE_RECENT_WINDOW), ...activeIds.itemIds])];
-        const items = await readItemsKeepingKnown(backend, itemIds, knownItems(previous), requestSignal);
+          assertAccountScopeCurrent(owner);
+          requestSignal.throwIfAborted();
+          // Preserve the server's recent order (including enqueue order within a batch).
+          // Append only active ids outside that window; the endpoint bounds waiting parents separately.
+          const itemIds = [...new Set([...idsResult.itemIds.slice(0, QUEUE_RECENT_WINDOW), ...activeIds.itemIds])];
+          const items = await readItemsKeepingKnown(backend, itemIds, knownItems(previous), requestSignal);
 
-        assertAccountScopeCurrent(owner);
-        requestSignal.throwIfAborted();
-        const model = { current, items, next, scope, status };
+          assertAccountScopeCurrent(owner);
+          requestSignal.throwIfAborted();
+
+          return { current, items, next, scope, status };
+        });
 
         onRead?.(model);
 

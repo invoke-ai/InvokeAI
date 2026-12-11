@@ -2,7 +2,7 @@ import type { QueueItemStatus } from '@features/queue/core/types';
 
 export interface QueueStatusMeta {
   labelKey: string;
-  /** A row's visible text when the label is too long for a narrow widget; the label stays its accessible name. */
+  /** A row's visible text when the label is too long for a narrow widget; its status dot is still named by the label. */
   shortLabelKey?: string;
   colorPalette: string;
   dotColor: string;

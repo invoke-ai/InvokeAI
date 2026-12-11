@@ -6,6 +6,8 @@ import type { ReactNode } from 'react';
 import { getGalleryAutoAddBoardId, getGallerySettings, isLegacyFollowAutoAdd } from '@features/gallery/contracts';
 import { GalleryUiProvider } from '@features/gallery/react';
 import { useAuthSession } from '@features/identity';
+import { removeDeletedQueueResultImages } from '@features/queue';
+import { queryClient } from '@platform/query/client';
 import { useMountEffect } from '@platform/react/useMountEffect';
 import { captureAccountScope, isAccountScopeCurrent } from '@platform/state/accountLifecycle';
 import { ApiError } from '@platform/transport/http';
@@ -125,6 +127,10 @@ export const GalleryUiAdapterProvider = ({ children }: { children: ReactNode }) 
       exportProject,
       gallery: {
         ...gallery,
+        reconcileDeletedBoardOutcome: (outcome) => {
+          gallery.reconcileDeletedBoardOutcome(outcome);
+          removeDeletedQueueResultImages(queryClient, outcome.deletedImageNames);
+        },
         selectItem: (item, selectionPage) =>
           selectionPage === undefined ? gallery.selectItem(item) : gallery.selectItem(item, undefined, selectionPage),
         setItemMultiSelection: (itemKeys, primaryItem, selectionPage) =>

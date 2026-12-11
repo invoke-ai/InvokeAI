@@ -6,13 +6,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { QueueServerItemDTO } from './serverTypes';
 
 import { queueBackend } from './httpRealtimeQueueBackend';
-import { queueKeys, queueReadModelOptions } from './queries';
+import { queueKeys, queueReadModelOptions, removeDeletedQueueResultImages } from './queries';
 import {
   getQueueListing,
   hasPendingQueueListRequest,
   queueListOptions,
   readQueueListExtension,
   requestQueueListPage,
+  showQueueListRows,
   type QueueListExtension,
 } from './queueList';
 import { createQueueItemDTO, createQueueServer } from './queueServer.testing';
@@ -123,5 +124,67 @@ describe('queue list', () => {
     expect(list()?.shown.all).toBe(2 * QUEUE_TAB_PAGE);
     expect(hasPendingQueueListRequest(list())).toBe(false);
     unsubscribe();
+  });
+
+  /** The widget's list over `items`, observed as the open widget does. */
+  const openList = async (items: QueueServerItemDTO[], onFullRead?: (ids: number[]) => void) => {
+    accountLifecycle.activate('queue-list-open');
+    const server = createQueueServer(items);
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('items_by_ids')) {
+        onFullRead?.((JSON.parse(String(init?.body)) as { item_ids: number[] }).item_ids);
+      }
+      return server.fetch(input, init);
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const options = queueListOptions(queueBackend, {}, queueReadModelOptions(queueBackend, {}));
+    const close = new QueryObserver(client, options).subscribe(() => undefined);
+    await vi.waitFor(() => expect(client.getQueryData(options.queryKey)).toBeDefined());
+
+    return { client, close, list: () => client.getQueryData<QueueListExtension>(options.queryKey)! };
+  };
+
+  it('stops listing a deleted result on items past the read model, deleted while they were read or after', async () => {
+    // The server keeps answering with the results, as a read from before the delete does.
+    const items = Array.from({ length: 60 }, (_, index) =>
+      createQueueItemDTO(index + 1, {
+        session: { results: { output: { image: { image_name: `${String(index + 1)}.png` } } } },
+      })
+    );
+    let client: QueryClient | undefined;
+    const opened = await openList(items, (ids) => {
+      if (client && ids.includes(5)) {
+        removeDeletedQueueResultImages(client, ['5.png']);
+      }
+    });
+    client = opened.client;
+
+    await requestQueueListPage(client, {}, 'all', false);
+    removeDeletedQueueResultImages(client, ['6.png']);
+
+    const resultsOf = (id: number) => opened.list().items[id]?.resultImageNames;
+    expect([resultsOf(5), resultsOf(6), resultsOf(7)]).toEqual([[], [], ['7.png']]);
+    opened.close();
+  });
+
+  it('covers further on the first visit to a tab whose items are all older than the covered ids', async () => {
+    const { client, close, list } = await openList(
+      Array.from({ length: 65 }, (_, index) =>
+        createQueueItemDTO(index + 1, { status: index < 5 ? 'failed' : 'completed' })
+      )
+    );
+    const failedRows = () =>
+      getQueueTabRows(
+        getQueueListing(client.getQueryData(queueReadModelOptions(queueBackend, {}).queryKey)!, list()),
+        'failed',
+        QUEUE_TAB_PAGE,
+        0
+      ).rest.map(({ id }) => id);
+
+    expect(failedRows()).toEqual([]);
+    await showQueueListRows(client, {}, 'failed', QUEUE_TAB_PAGE);
+
+    expect(failedRows()).toEqual([5, 4, 3, 2, 1]);
+    close();
   });
 });

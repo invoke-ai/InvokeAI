@@ -44,6 +44,7 @@ import {
   getArchitectureCapabilitiesSnapshot,
   subscribeArchitectureCapabilities,
 } from '@features/models/architecturesStore';
+import { removeDeletedQueueResultImages } from '@features/queue';
 import { submitUtilityGraph, type UtilityGraphSubmission, UtilityQueueError } from '@features/queue/utility';
 import { copyImage } from '@platform/browser/clipboard';
 import { downloadBlob } from '@platform/browser/downloadBlob';
@@ -499,6 +500,11 @@ export const useImageActions = ({
             return;
           }
 
+          const deletedImageNames = result.succeeded.filter((item) => item.kind === 'image').map((item) => item.name);
+
+          // Before the successor is looked up: the queue must not name a deleted image for that request's duration.
+          removeDeletedQueueResultImages(queryClient, deletedImageNames);
+
           let successor: GalleryItem | null = null;
           const primaryKey = deletionContext?.selectedItemKey ?? null;
           const succeededKeys = new Set(result.succeeded.map(toGalleryItemKey));
@@ -561,7 +567,7 @@ export const useImageActions = ({
               gallery.selectItem(successor, projectId, selectionPage, true);
             }
           }
-          onImagesDeleted?.(result.succeeded.filter((item) => item.kind === 'image').map((item) => item.name));
+          onImagesDeleted?.(deletedImageNames);
         },
         mutate: async (signal) => {
           if (

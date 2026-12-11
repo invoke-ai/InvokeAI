@@ -2,9 +2,15 @@ import type { QueueFilterId, QueueListing } from '@features/queue/core/queueTabs
 import type { QueueBackendPort, QueueItemReadModel, QueueQueryScope, QueueReadModel } from '@features/queue/core/types';
 import type { QueryClient } from '@tanstack/react-query';
 
-import { getQueueTabSequence, isOpenQueueStatus, QUEUE_TAB_PAGE } from '@features/queue/core/queueTabs';
+import { getFilterCount, getQueueTabSequence, isOpenQueueStatus, QUEUE_TAB_PAGE } from '@features/queue/core/queueTabs';
 import { isTerminalBackendStatus } from '@features/queue/data/events';
-import { QUEUE_RECENT_WINDOW, queueKeys, type queueReadModelOptions } from '@features/queue/data/queries';
+import {
+  QUEUE_RECENT_WINDOW,
+  queueKeys,
+  readWithoutDeletedResults,
+  withoutDeletedItemResults,
+  type queueReadModelOptions,
+} from '@features/queue/data/queries';
 import { assertAccountScopeCurrent, captureAccountScope } from '@platform/state/accountLifecycle';
 import { queryOptions } from '@tanstack/react-query';
 
@@ -161,7 +167,7 @@ export const readQueueListExtension = async (
 
     for (const id of ids.slice(from, to)) {
       const known = previous?.items[id];
-      // A finished item never changes; an open one is kept between reconciliations.
+      // A finished item is kept (a deleted result leaves it without a read); an open one between reconciliations.
       const keep = known && (isTerminalBackendStatus(known.status) || !reconcile);
 
       if (baseIds.has(id)) {
@@ -288,45 +294,46 @@ export const queueListOptions = (
     return queryOptions({
       // Dropped once the widget closes or its scope changes, and with it everything loaded past the read model.
       gcTime: 0,
-      queryFn: async ({ client, signal }): Promise<QueueListExtension> => {
-        const requestSignal = AbortSignal.any([signal, owner.signal]);
-        let extension: QueueListExtension | undefined;
+      queryFn: ({ client, signal }): Promise<QueueListExtension> =>
+        readWithoutDeletedResults(client, withoutDeletedItemResults, async () => {
+          const requestSignal = AbortSignal.any([signal, owner.signal]);
+          let extension: QueueListExtension | undefined;
 
-        // Refreshes join a read in flight rather than restart it, so the read goes again when the read model moved on
-        // or a request arrived while it ran.
-        for (let pass = 1; ; pass += 1) {
-          const base = await client.fetchQuery(baseOptions);
-          const baseRead = client.getQueryState(baseOptions.queryKey)?.dataUpdatedAt;
-          const cached = client.getQueryData<QueueListExtension>(key);
+          // Refreshes join a read in flight rather than restart it, so the read goes again when the read model moved on
+          // or a request arrived while it ran.
+          for (let pass = 1; ; pass += 1) {
+            const base = await client.fetchQuery(baseOptions);
+            const baseRead = client.getQueryState(baseOptions.queryKey)?.dataUpdatedAt;
+            const cached = client.getQueryData<QueueListExtension>(key);
 
-          assertAccountScopeCurrent(owner);
-          requestSignal.throwIfAborted();
-          extension = await readQueueListExtension(
-            backend,
-            scope,
-            base,
-            withRequests(extension, cached) ?? cached,
-            requestSignal
-          );
-          assertAccountScopeCurrent(owner);
-          requestSignal.throwIfAborted();
+            assertAccountScopeCurrent(owner);
+            requestSignal.throwIfAborted();
+            extension = await readQueueListExtension(
+              backend,
+              scope,
+              base,
+              withRequests(extension, cached) ?? cached,
+              requestSignal
+            );
+            assertAccountScopeCurrent(owner);
+            requestSignal.throwIfAborted();
 
-          const baseState = client.getQueryState(baseOptions.queryKey);
-          const latest = client.getQueryData<QueueListExtension>(key);
-          const moved =
-            baseState?.isInvalidated === true ||
-            baseState?.fetchStatus === 'fetching' ||
-            baseState?.dataUpdatedAt !== baseRead;
-          const asked =
-            latest !== undefined &&
-            (latest.wantShown !== cached?.wantShown || latest.wantCovered !== cached?.wantCovered);
+            const baseState = client.getQueryState(baseOptions.queryKey);
+            const latest = client.getQueryData<QueueListExtension>(key);
+            const moved =
+              baseState?.isInvalidated === true ||
+              baseState?.fetchStatus === 'fetching' ||
+              baseState?.dataUpdatedAt !== baseRead;
+            const asked =
+              latest !== undefined &&
+              (latest.wantShown !== cached?.wantShown || latest.wantCovered !== cached?.wantCovered);
 
-          if (pass >= MAX_PASSES || !(moved || asked)) {
-            // A request this read had no pass left for stays pending for the next.
-            return asked ? withRequests(extension, latest)! : extension;
+            if (pass >= MAX_PASSES || !(moved || asked)) {
+              // A request this read had no pass left for stays pending for the next.
+              return asked ? withRequests(extension, latest)! : extension;
+            }
           }
-        }
-      },
+        }),
       queryKey: key,
       staleTime: 5_000,
     });
@@ -384,7 +391,10 @@ export const requestQueueListPage = async (
   await settleQueueListRequests(client, scope);
 };
 
-/** Shows at least `count` of `filter`'s rows (a page for a tab just visited), reading them in full. */
+/**
+ * Shows at least `count` of `filter`'s rows (a page for a tab just visited), reading them in full, and first covers the
+ * newest 1,000 ids when the tab counts a first page it does not list.
+ */
 export const showQueueListRows = async (
   client: QueryClient,
   scope: QueueQueryScope,
@@ -393,13 +403,23 @@ export const showQueueListRows = async (
 ): Promise<void> => {
   const key = queueKeys.list(scope);
   const extension = client.getQueryData<QueueListExtension>(key);
+  const base = client.getQueryData<QueueReadModel>(queueKeys.readModel(scope));
 
-  if (!extension || Math.max(extension.shown[filter] ?? 0, extension.wantShown[filter] ?? 0) >= count) {
+  if (!extension || !base || Math.max(extension.shown[filter] ?? 0, extension.wantShown[filter] ?? 0) >= count) {
     return;
   }
 
+  // A tab whose items are older than the covered ids opens on its count and no rows. Unasked, it covers only as far as
+  // the limited id read: past it a read returns every id of the scope, which waits for Show more.
+  const listing = getQueueListing(base, extension);
+  const { currentBatch, rest } = getQueueTabSequence(listing, filter);
+  const firstPage = Math.min(QUEUE_TAB_PAGE, getFilterCount(listing.counts, filter, 0));
+  const needsCoverage =
+    !listing.complete && extension.covered < LIMITED_ID_READ_MAX && currentBatch.length + rest.length < firstPage;
+
   client.setQueryData<QueueListExtension>(key, {
     ...extension,
+    wantCovered: needsCoverage ? Math.max(LIMITED_ID_READ_MAX, extension.wantCovered) : extension.wantCovered,
     wantShown: { ...extension.wantShown, [filter]: count },
   });
   await settleQueueListRequests(client, scope);
