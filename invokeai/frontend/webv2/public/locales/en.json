@@ -7706,8 +7706,7 @@
         "drag": "Drag",
         "scroll": "Scroll",
         "point": "Click point",
-        "handleDrag": "Drag handle",
-        "middleOrRightDrag": "Middle or right drag"
+        "handleDrag": "Drag handle"
       },
       "actions": {
         "pan": "Pan",

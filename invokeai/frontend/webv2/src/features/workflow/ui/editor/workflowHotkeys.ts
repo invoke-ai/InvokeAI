@@ -3,7 +3,7 @@
  * each `titleKey`; the defaults mirror the Workbench hotkey catalog, which the parity test holds them to.
  */
 export const WORKFLOW_HOTKEYS = [
-  { defaultKeys: ['shift+a', 'space'], id: 'workflows.addNode', titleKey: 'widgets.workflow.commands.addNode' },
+  { defaultKeys: ['shift+a'], id: 'workflows.addNode', titleKey: 'widgets.workflow.commands.addNode' },
   { defaultKeys: ['mod+c'], id: 'workflows.copySelection', titleKey: 'widgets.workflow.commands.copySelection' },
   { defaultKeys: ['mod+v'], id: 'workflows.pasteSelection', titleKey: 'widgets.workflow.commands.pasteSelection' },
   {

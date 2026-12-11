@@ -494,6 +494,32 @@ describe('WorkflowEditorView fit selection', () => {
     await userEvent.click(host.querySelector<HTMLElement>('button[aria-label="widgets.workflow.toolbar.fitView"]')!);
     await expect.poll(getFullyVisibleNodes).toEqual(nodeIds);
   });
+
+  it('pans on a Space-held drag that starts on a node, instead of box-selecting or moving it', async () => {
+    const adapter = await renderEditor(root, createProjectStore(graph));
+    await expect
+      .poll(() => getWorkflowViewport(getWorkflowViewportKey(PROJECT_ID, graph.id, INSTANCE_ID)))
+      .not.toBeNull();
+    await userEvent.click(host.querySelector<HTMLElement>('button[aria-label="widgets.workflow.toolbar.boxSelect"]')!);
+    const node = getNode('node-a');
+    const before = getWorkflowFlowInstance()!.getViewport();
+
+    await userEvent.hover(node);
+    await userEvent.keyboard('[Space>]');
+    // From a point on the node: while Space is held the node lets the drag through to the pane.
+    const pane = host.querySelector<HTMLElement>('.react-flow__pane')!;
+    const paneRect = pane.getBoundingClientRect();
+    const nodeRect = node.getBoundingClientRect();
+    await userEvent.dragAndDrop(pane, pane, {
+      sourcePosition: { x: nodeRect.left - paneRect.left + 8, y: nodeRect.top - paneRect.top + 8 },
+      targetPosition: { x: 40, y: 400 },
+    });
+    await userEvent.keyboard('[/Space]');
+
+    await expect.poll(() => getWorkflowFlowInstance()!.getViewport().y).not.toBe(before.y);
+    expect(getSelectedNodes()).toEqual([]);
+    expect(adapter.commands.editGraph).not.toHaveBeenCalled();
+  });
 });
 
 describe('WorkflowEditorView context menus', () => {

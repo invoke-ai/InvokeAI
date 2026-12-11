@@ -225,7 +225,7 @@ export const firstPartyHotkeyCatalog: HotkeyDefinition[] = [
   hotkey('canvas', 'setZoomTo200Percent', ['mod+2'], { title: 'Zoom to 200%' }),
   hotkey('canvas', 'setZoomTo400Percent', ['mod+3'], { title: 'Zoom to 400%' }),
   hotkey('canvas', 'setZoomTo800Percent', ['mod+4'], { title: 'Zoom to 800%' }),
-  hotkey('workflows', 'addNode', ['shift+a', 'space']),
+  hotkey('workflows', 'addNode', ['shift+a']),
   hotkey('workflows', 'copySelection', ['mod+c']),
   hotkey('workflows', 'pasteSelection', ['mod+v']),
   hotkey('workflows', 'pasteSelectionWithEdges', ['mod+shift+v']),
