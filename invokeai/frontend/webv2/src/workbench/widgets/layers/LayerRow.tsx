@@ -425,8 +425,28 @@ const LayerRowComponent = ({
         {layer?.type === 'control' ? (
           <ControlLayerStatusIcon contributing={vm.contributionEnabled} engine={engine} layer={layer} />
         ) : null}
-        {/* [dot][eye][lock badge]: an unlocked row keeps the lock's slot so each forms one column at every depth. */}
+        {/* [lock badge][dot][eye]: the eye ends the row, so dot and eye form one column at every depth. */}
         <HStack flexShrink="0" gap={LAYER_PANEL_CONTROL_GAP} onClick={stopPropagation} onMouseDown={keepRowFocus}>
+          {vm.effectiveLocked ? (
+            <Tooltip
+              content={
+                lockedByAncestor ? t('widgets.layers.actions.groupLocked') : t('widgets.layers.actions.toggleLock')
+              }
+            >
+              <IconButton
+                {...INSET_BUTTON_PROPS}
+                aria-label={t('widgets.layers.actions.toggleLock')}
+                color={node.isLocked ? 'fg' : 'fg.muted'}
+                disabled={editingLocked || lockedByAncestor}
+                tabIndex={-1}
+                variant="ghost"
+                onClick={handleToggleLock}
+                onPointerDown={stopPropagation}
+              >
+                <LockIcon />
+              </IconButton>
+            </Tooltip>
+          ) : null}
           {overlay ? (
             // Overlays keep two axes: the dot says whether the layer takes part in generation (off, it is neither drawn
             // nor generated) and the eye only whether it is drawn, so a mask can be out of view yet still used.
@@ -497,28 +517,6 @@ const LayerRowComponent = ({
                 </IconButton>
               </Tooltip>
             </>
-          )}
-          {vm.effectiveLocked ? (
-            <Tooltip
-              content={
-                lockedByAncestor ? t('widgets.layers.actions.groupLocked') : t('widgets.layers.actions.toggleLock')
-              }
-            >
-              <IconButton
-                {...INSET_BUTTON_PROPS}
-                aria-label={t('widgets.layers.actions.toggleLock')}
-                color={node.isLocked ? 'fg' : 'fg.muted'}
-                disabled={editingLocked || lockedByAncestor}
-                tabIndex={-1}
-                variant="ghost"
-                onClick={handleToggleLock}
-                onPointerDown={stopPropagation}
-              >
-                <LockIcon />
-              </IconButton>
-            </Tooltip>
-          ) : (
-            <Box aria-hidden flexShrink="0" w="control.sm" />
           )}
         </HStack>
       </LayerRowSurface>

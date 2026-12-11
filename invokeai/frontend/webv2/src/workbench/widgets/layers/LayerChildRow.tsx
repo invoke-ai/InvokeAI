@@ -308,8 +308,7 @@ const LayerChildRowComponent = ({
             {detail}
           </Text>
         ) : null}
-        {/* The layer rows' trailing cluster: the eye shares their eye column, and the blank slot holds the lock column
-            a child row has no use for. */}
+        {/* The eye ends the row, sharing the layer rows' eye column. */}
         <HStack flexShrink="0" gap={LAYER_PANEL_CONTROL_GAP} onClick={stopPropagation} onMouseDown={keepRowFocus}>
           <Tooltip
             content={
@@ -334,7 +333,6 @@ const LayerChildRowComponent = ({
               {child.isEnabled ? <EyeIcon /> : <EyeOffIcon />}
             </IconButton>
           </Tooltip>
-          <Box boxSize="6" flexShrink={0} />
         </HStack>
       </LayerRowSurface>
     </Box>
