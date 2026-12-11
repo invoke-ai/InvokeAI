@@ -49,7 +49,7 @@ vi.mock('react-i18next', () => ({
         'widgets.gallery.deleteInUse.summaryOne': 'Still in use:',
         'widgets.gallery.deleteInUse.surface.canvasRaster': 'Canvas raster layers',
         'widgets.gallery.downloadBoard': 'Download board',
-        'widgets.gallery.downloadBoardWithOmission': `Download board (${String(values?.count)} video omitted)`,
+        'widgets.gallery.downloadBoardImages': 'Download images',
         'widgets.gallery.imageCount': `${String(values?.count)} images`,
         'widgets.gallery.mediaCountsThree': `${String(values?.first)}, ${String(values?.second)} and ${String(
           values?.third
@@ -492,7 +492,7 @@ const ALL_ACTIONS: GalleryBoardAction[] = [
 it('offers a viewer only what they may do, and says whose board it is and whom to ask', async () => {
   await renderMenuFor(withAccess('viewer', ['read']), { boardSharing: true });
 
-  expect(menuItemLabels()).toEqual(['Download board (1 video omitted)']);
+  expect(menuItemLabels()).toEqual(['Download images']);
   expect(document.body.textContent).toContain('widgets.gallery.boardAccess.header.viewer');
   expect(document.body.textContent).toContain('widgets.gallery.boardAccess.askToAdd');
 });
@@ -504,7 +504,7 @@ it('lets an editor rename and archive someone else’s board, but not move, shar
 
   expect(menuItemLabels()).toEqual([
     'widgets.gallery.autoAddToBoard',
-    'Download board (1 video omitted)',
+    'Download images',
     'widgets.gallery.renameBoard',
     'widgets.gallery.archiveBoard',
   ]);

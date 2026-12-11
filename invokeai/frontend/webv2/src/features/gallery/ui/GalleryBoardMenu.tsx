@@ -613,11 +613,8 @@ const BoardDownloadMenuItem = ({ board }: { board: GalleryBoard }) => {
   return (
     <BoardMenuItem
       icon={DownloadIcon}
-      label={
-        board.videoCount > 0
-          ? t('widgets.gallery.downloadBoardWithOmission', { count: board.videoCount })
-          : t('widgets.gallery.downloadBoard')
-      }
+      // Archives hold images only; the toast that starts one counts the videos left out.
+      label={board.videoCount > 0 ? t('widgets.gallery.downloadBoardImages') : t('widgets.gallery.downloadBoard')}
       value="download-board"
       onClick={handleClick}
     />

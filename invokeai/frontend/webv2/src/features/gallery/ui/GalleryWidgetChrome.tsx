@@ -218,8 +218,8 @@ export const GalleryWidgetHeaderActions = () => {
               value="follow-selected-board"
               onCheckedChange={toggleFollow}
             >
-              <Menu.ItemText>{t('widgets.gallery.followSelectedBoard')}</Menu.ItemText>
               <Menu.ItemIndicator />
+              <Menu.ItemText>{t('widgets.gallery.followSelectedBoard')}</Menu.ItemText>
             </Menu.CheckboxItem>
             <Menu.Separator />
             <DestinationChoices boards={boards} projectBoardId={projectBoardId} settings={settings} />

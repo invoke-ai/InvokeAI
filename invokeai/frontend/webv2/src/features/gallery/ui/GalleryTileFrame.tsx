@@ -10,11 +10,21 @@ import { useMemo } from 'react';
 
 /**
  * Hover tints the whole square cell; the media box keeps the border, selection and focus ring. Overlays stay on the
- * cell's corners, on solid badge fills that read over the tint as well as over the image.
+ * cell's corners, on the scrim below.
  */
 const TILE_CSS: SystemStyleObject = {
   _hover: { bg: 'bg.hover' },
   '&:hover .gallery-thumb-overlay, &:focus-within .gallery-thumb-overlay': { opacity: 1 },
+};
+
+/**
+ * Overlays sit on media of any colour, in either theme: a dark scrim with white text reads over all of it without the
+ * glare of a light chip on every tile. No backdrop blur: the grid shows hundreds of these while it scrolls.
+ */
+export const GALLERY_OVERLAY_CSS: SystemStyleObject = {
+  bg: 'blackAlpha.700',
+  color: 'white',
+  _hover: { bg: 'blackAlpha.800' },
 };
 
 /** The box drawn around the media's own rect, inside the square cell. */
@@ -129,6 +139,7 @@ export const GalleryTileFrame = ({
         <Badge
           bottom="1"
           className="gallery-thumb-overlay"
+          css={GALLERY_OVERLAY_CSS}
           insetInlineStart="1"
           opacity={alwaysShowDimensions ? 1 : 0}
           pointerEvents="none"
@@ -143,6 +154,7 @@ export const GalleryTileFrame = ({
       {duration !== null ? (
         <Badge
           bottom="1"
+          css={GALLERY_OVERLAY_CSS}
           display="flex"
           fontVariantNumeric="tabular-nums"
           gap="1"

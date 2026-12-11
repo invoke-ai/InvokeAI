@@ -4,7 +4,7 @@ import { HStack, Icon, Input, Menu } from '@chakra-ui/react';
 import { DEFAULT_GALLERY_SETTINGS } from '@features/gallery/core/settings';
 import { CloseButton, INSET_BUTTON_PROPS } from '@platform/ui/Button';
 import { InputShell } from '@platform/ui/InputShell';
-import { ArchiveIcon, CalendarIcon, CheckIcon, FolderIcon, SearchIcon, type LucideIcon } from 'lucide-react';
+import { SearchIcon } from 'lucide-react';
 import { useCallback, useMemo, type ChangeEvent, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -104,21 +104,18 @@ export const GalleryBoardFilters = ({
         <Menu.ItemGroup>
           <Menu.ItemGroupLabel>{t('widgets.gallery.boardVisibility')}</Menu.ItemGroupLabel>
           <BoardVisibilityItem
-            icon={CalendarIcon}
             isChecked={showDateBoards}
             label={t('widgets.gallery.dateBoards')}
             value="date-boards"
             onSelect={handleToggleDateBoards}
           />
           <BoardVisibilityItem
-            icon={ArchiveIcon}
             isChecked={showArchivedBoards}
             label={t('widgets.gallery.archivedBoards')}
             value="archived-boards"
             onSelect={handleToggleArchivedBoards}
           />
           <BoardVisibilityItem
-            icon={FolderIcon}
             isChecked={showOtherProjectBoards}
             label={t('widgets.gallery.otherProjectBoards')}
             value="other-project-boards"
@@ -157,23 +154,20 @@ export const GalleryBoardFilters = ({
   );
 };
 
-/** Independent toggles use a reserved check gutter rather than mutually exclusive radio items. */
+/** Independent toggles: the check sits in the same gutter as the sort choices' radio indicator. */
 const BoardVisibilityItem = ({
-  icon,
   isChecked,
   label,
   onSelect,
   value,
 }: {
-  icon: LucideIcon;
   isChecked: boolean;
   label: string;
   onSelect: () => void;
   value: string;
 }) => (
-  <Menu.Item aria-checked={isChecked} closeOnSelect={false} role="menuitemcheckbox" value={value} onClick={onSelect}>
-    <Icon as={CheckIcon} boxSize="3" color="fg" opacity={isChecked ? 1 : 0} />
-    <Icon as={icon} boxSize="3.5" color="fg.subtle" />
+  <Menu.CheckboxItem checked={isChecked} closeOnSelect={false} value={value} onCheckedChange={onSelect}>
+    <Menu.ItemIndicator />
     <Menu.ItemText>{label}</Menu.ItemText>
-  </Menu.Item>
+  </Menu.CheckboxItem>
 );
