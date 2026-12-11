@@ -174,20 +174,27 @@ const movesPrimaryOntoComparison = (previous: Record<string, unknown>, next: Rec
   );
 };
 
-/** Every write that grows the selection passes here; past the bound it keeps the first keys and the primary. */
-const boundGallerySelection = (values: Record<string, unknown>): Record<string, unknown> => {
-  if (!Array.isArray(values.selectedImageNames) || values.selectedImageNames.length <= GALLERY_SELECTION_MAX_ITEMS) {
-    return values;
-  }
+/** What a selection past the bound keeps: its first keys and the primary. */
+export const trimGallerySelection = (
+  itemKeys: readonly GalleryItemKey[],
+  primaryKey: GalleryItemKey | null
+): GalleryItemKey[] => {
+  const kept = itemKeys.slice(0, GALLERY_SELECTION_MAX_ITEMS);
 
-  const primaryKey = getPrimaryGalleryItemKey(values);
-  const kept = getPersistedSelectedGalleryItemKeys(values).slice(0, GALLERY_SELECTION_MAX_ITEMS);
-
-  return {
-    ...values,
-    selectedImageNames: primaryKey === null || kept.includes(primaryKey) ? kept : [...kept.slice(0, -1), primaryKey],
-  };
+  return primaryKey === null || kept.includes(primaryKey) ? kept : [...kept.slice(0, -1), primaryKey];
 };
+
+/** Every write that grows the selection passes here. */
+const boundGallerySelection = (values: Record<string, unknown>): Record<string, unknown> =>
+  Array.isArray(values.selectedImageNames) && values.selectedImageNames.length > GALLERY_SELECTION_MAX_ITEMS
+    ? {
+        ...values,
+        selectedImageNames: trimGallerySelection(
+          getPersistedSelectedGalleryItemKeys(values),
+          getPrimaryGalleryItemKey(values)
+        ),
+      }
+    : values;
 
 /**
  * Every write settles the search scope, ends a comparison its selection lands on, and drops a selection left in place

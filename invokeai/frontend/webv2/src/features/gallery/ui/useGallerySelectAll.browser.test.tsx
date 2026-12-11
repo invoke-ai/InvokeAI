@@ -48,6 +48,9 @@ const createItem = (name: string): GalleryItem => ({
 const toRefs = (...itemNames: string[]): GalleryItemRef[] => itemNames.map((name) => ({ kind: 'image', name }));
 
 const boardFilter: GalleryItemsFilter = { boardId: 'dogs', galleryView: 'images', searchTerm: '', starred: false };
+const starredOnly = { filter: { ...boardFilter, starred: true }, showsStarredStrip: false };
+const firstView = { filter: boardFilter };
+const otherView = { filter: { ...boardFilter, searchTerm: 'cat' } };
 const rawActions = {
   clearSelection: vi.fn(),
   selectItem: vi.fn(),
@@ -58,8 +61,10 @@ const notifications = { add: vi.fn(), reportError: vi.fn() };
 let hook: { actions: GalleryActions; selectAll: GallerySelectAll } | null = null;
 let props = {
   filter: boardFilter,
+  grid: true,
   loadedItems: [createItem('b.png'), createItem('c.png')],
   primaryItemKey: 'image:c.png' as GalleryItemKey | null,
+  showsStarredStrip: true,
 };
 
 const getSelectionPage = (item: GalleryItem) => (item.name === 'c.png' ? 3 : 0);
@@ -70,7 +75,7 @@ const publish = (value: typeof hook) => {
 // Stands in for the grid, which commits what a landing run reads.
 const Grid = ({ sync }: { sync: GallerySelectAll['syncCommitted'] }) => <div ref={sync} />;
 
-const Probe = (current: typeof props) => {
+const Probe = ({ grid, ...current }: typeof props) => {
   const { actions, selectAll } = useGallerySelectAll({
     actions: rawActions as unknown as GalleryActions,
     getSelectionPage,
@@ -80,7 +85,7 @@ const Probe = (current: typeof props) => {
   });
   publish({ actions, selectAll });
 
-  return <Grid sync={selectAll.syncCommitted} />;
+  return grid ? <Grid sync={selectAll.syncCommitted} /> : null;
 };
 
 let host: HTMLDivElement | null = null;
@@ -98,6 +103,12 @@ const render = (next: Partial<typeof props> = {}) => {
       </QueryClientProvider>
     )
   );
+};
+
+const leaveAndReturn = async (away: Partial<typeof props>) => {
+  await render(away);
+  await render({ ...firstView, grid: true });
+  expect(hook?.selectAll.pending).toBe(false);
 };
 
 const run = () => act(() => hook?.selectAll.run());
@@ -120,8 +131,10 @@ beforeEach(async () => {
   vi.clearAllMocks();
   props = {
     filter: boardFilter,
+    grid: true,
     loadedItems: [createItem('b.png'), createItem('c.png')],
     primaryItemKey: 'image:c.png',
+    showsStarredStrip: true,
   };
   host = document.createElement('div');
   document.body.append(host);
@@ -156,6 +169,19 @@ describe('useGallerySelectAll', () => {
     expect(notifications.add).not.toHaveBeenCalled();
   });
 
+  it('lists no starred item where the view shows no starred strip', async () => {
+    await render({ showsStarredStrip: false });
+    await run();
+    await answer(false, { items: toRefs('a.png', 'b.png'), total: 2 });
+
+    expect(names.pending.has(true)).toBe(false);
+    expect(rawActions.selectItemRange).toHaveBeenCalledExactlyOnceWith(
+      toRefs('a.png', 'b.png', 'c.png'),
+      props.loadedItems[1],
+      3
+    );
+  });
+
   it('lands over a result Auto-switch selected meanwhile, which stays primary', async () => {
     const landed = createItem('new.png');
     await run();
@@ -166,13 +192,17 @@ describe('useGallerySelectAll', () => {
     expect(rawActions.selectItemRange).toHaveBeenCalledExactlyOnceWith(toRefs('b.png', 'c.png', 'new.png'), landed, 0);
   });
 
-  it('says when the view holds more than a selection may', async () => {
+  it('stops at the most a selection may hold, the primary included, and says so', async () => {
     const listed = Array.from({ length: GALLERY_SELECTION_MAX_ITEMS + 1 }, (_, index) => `${index}.png`);
-    await render({ filter: { ...boardFilter, starred: true } });
+    await render(starredOnly);
 
     await run();
     await answer(true, { items: toRefs(...listed), total: listed.length });
 
+    // The loaded primary sits past the limit, so it takes the last place.
+    expect(rawActions.selectItemRange.mock.calls[0]?.[0]).toEqual(
+      toRefs(...listed.slice(0, GALLERY_SELECTION_MAX_ITEMS - 1), 'c.png')
+    );
     expect(notifications.add).toHaveBeenCalledWith(
       expect.objectContaining({ title: 'widgets.gallery.selectAllCapped' })
     );
@@ -182,7 +212,7 @@ describe('useGallerySelectAll', () => {
     ['the names cannot be read', new Error('offline'), [createItem('b.png')]],
     ['no page holds an item to lead the selection', { items: toRefs('b.png'), total: 1 }, []],
   ])('leaves the selection unchanged and says so when %s', async (_, result, loadedItems) => {
-    await render({ filter: { ...boardFilter, starred: true }, loadedItems, primaryItemKey: null });
+    await render({ ...starredOnly, loadedItems, primaryItemKey: null });
     await run();
     await answer(true, result);
 
@@ -194,7 +224,14 @@ describe('useGallerySelectAll', () => {
   });
 
   it.each([
-    ['the view changes', 0, () => render({ filter: { ...boardFilter, searchTerm: 'cat' } })],
+    ['the view changes, though it changes back', 0, () => leaveAndReturn(otherView)],
+    ['the view drops its starred strip', 0, () => render({ showsStarredStrip: false })],
+    ['the view changes where no grid shows it', 0, () => render({ ...otherView, grid: false })],
+    [
+      'the view changes where no grid shows it, though it changes back',
+      0,
+      () => leaveAndReturn({ ...otherView, grid: false }),
+    ],
     ['the user selects an item', 0, () => act(() => hook?.actions.selectItem(createItem('b.png')))],
     ['the user clears the selection', 0, () => act(() => hook?.actions.clearSelection())],
     ['the account changes', 0, () => act(() => accountLifecycle.activate('other-account'))],

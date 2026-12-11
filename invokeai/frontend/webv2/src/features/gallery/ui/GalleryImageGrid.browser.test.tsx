@@ -1132,6 +1132,8 @@ describe('GalleryImageGrid mixed item cells', () => {
     registeredCommands.get('gallery.starImage')?.();
 
     expect(selectAll.run).toHaveBeenCalledOnce();
+    // A run lands only on what the grid's node committed.
+    expect(selectAll.syncCommitted).toHaveBeenCalledWith(expect.any(HTMLElement));
     expect(actionMocks.selectItemRange).not.toHaveBeenCalled();
     expect(imageActionMocks.deleteItems).toHaveBeenCalledWith(
       [

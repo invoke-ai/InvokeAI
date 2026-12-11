@@ -12,30 +12,30 @@ import { useTranslation } from 'react-i18next';
 import type { GalleryNotificationsPort } from './GalleryUiContext';
 import type { GalleryActions } from './GalleryWidgetContext';
 
+import { trimGallerySelection } from './galleryStateView';
+
 export interface GallerySelectAll {
   /** A run for the view on screen has not landed yet. */
   pending: boolean;
   run: () => void;
-  /** Callback ref for the grid, so a run that lands reads the view and items of the latest commit. */
+  /** Callback ref for the grid: a run lands only while a grid shows its view, on the items of the latest commit. */
   syncCommitted: (node: HTMLElement | null) => void;
 }
 
 interface CommittedView {
+  epoch: number;
   getSelectionPage: (item: GalleryItem) => number;
-  identity: string;
   loadedItems: readonly GalleryItem[];
   primaryItemKey: GalleryItemKey | null;
 }
 
-/** The listings the view shows, in its order: a grid that leaves starred items to the strip lists them first. */
-const getViewFilters = (filter: GalleryItemsFilter): GalleryItemsFilter[] =>
-  filter.semanticQuery === undefined && filter.starred === false ? [{ ...filter, starred: true }, filter] : [filter];
-
 /**
  * Selects every item the view lists, loaded or not: the server's ordered names, plus anything loaded since they were
- * read. The user's own selection actions (the returned `actions`), a later run, and a change of view, project or
- * account end a run; a result Auto-switch selects meanwhile does not, and stays primary. A run never ends unseen: a
- * failure leaves the selection as it was and says so.
+ * read. Starred items are listed, first, only where the view shows its starred strip; elsewhere the listing is all the
+ * view holds. The user's own selection actions (the returned `actions`), a later run, and a change of view (listing,
+ * starred strip, project) or account end a run for good: the view coming back does not revive it. A result Auto-switch
+ * selects meanwhile does not end it, and stays primary. A run never ends unseen: a failure leaves the selection as it
+ * was and says so.
  */
 export const useGallerySelectAll = ({
   actions,
@@ -45,6 +45,7 @@ export const useGallerySelectAll = ({
   notifications,
   primaryItemKey,
   projectId,
+  showsStarredStrip,
 }: {
   actions: GalleryActions;
   filter: GalleryItemsFilter;
@@ -53,21 +54,33 @@ export const useGallerySelectAll = ({
   notifications: GalleryNotificationsPort;
   primaryItemKey: GalleryItemKey | null;
   projectId: string;
+  /** The grid leaves starred items to the strip above it. */
+  showsStarredStrip: boolean;
 }): { actions: GalleryActions; selectAll: GallerySelectAll } => {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const runTokenRef = useRef(0);
-  const [pendingRun, setPendingRun] = useState<{ identity: string; token: number } | null>(null);
-  const identity = useMemo(() => JSON.stringify([projectId, filter]), [filter, projectId]);
-  const committedRef = useRef<CommittedView>({ getSelectionPage, identity, loadedItems, primaryItemKey });
+  const identity = useMemo(
+    () => JSON.stringify([projectId, filter, showsStarredStrip]),
+    [filter, projectId, showsStarredStrip]
+  );
+  const [view, setView] = useState({ epoch: 0, identity });
+
+  // Counted here, not where the grid commits, so a change no grid showed still ends the run; a view that comes back
+  // has a new epoch.
+  if (view.identity !== identity) {
+    setView({ epoch: view.epoch + 1, identity });
+  }
+
+  const { epoch } = view;
+  const [pendingRun, setPendingRun] = useState<{ epoch: number; token: number } | null>(null);
+  const committedRef = useRef<CommittedView | null>(null);
 
   const syncCommitted = useCallback(
     (node: HTMLElement | null) => {
-      if (node) {
-        committedRef.current = { getSelectionPage, identity, loadedItems, primaryItemKey };
-      }
+      committedRef.current = node ? { epoch, getSelectionPage, loadedItems, primaryItemKey } : null;
     },
-    [getSelectionPage, identity, loadedItems, primaryItemKey]
+    [epoch, getSelectionPage, loadedItems, primaryItemKey]
   );
 
   const cancel = useCallback(() => {
@@ -78,26 +91,31 @@ export const useGallerySelectAll = ({
   const run = useCallback(() => {
     const owner = captureAccountScope();
     const token = ++runTokenRef.current;
-    const isCurrent = () =>
-      isAccountScopeCurrent(owner) && token === runTokenRef.current && committedRef.current.identity === identity;
+    const getCommittedView = () => {
+      const committed = committedRef.current;
+
+      return isAccountScopeCurrent(owner) && token === runTokenRef.current && committed?.epoch === epoch
+        ? committed
+        : null;
+    };
     const reportFailure = () =>
       notifications.reportError({
         area: 'gallery-select-all',
         message: t('widgets.gallery.selectAllFailed'),
         namespace: 'gallery',
       });
+    const viewFilters = showsStarredStrip ? [{ ...filter, starred: true }, filter] : [filter];
 
-    setPendingRun({ identity, token });
-    void Promise.all(
-      getViewFilters(filter).map((viewFilter) => queryClient.fetchQuery(galleryItemNamesOptions(viewFilter)))
-    )
+    setPendingRun({ epoch, token });
+    void Promise.all(viewFilters.map((viewFilter) => queryClient.fetchQuery(galleryItemNamesOptions(viewFilter))))
       .then(
         (listings) => {
-          if (!isCurrent()) {
+          const committed = getCommittedView();
+
+          if (!committed) {
             return;
           }
 
-          const committed = committedRef.current;
           const loadedKeys = committed.loadedItems.map(toGalleryItemKey);
           const itemKeys = [
             ...new Set([...listings.flatMap((listing) => listing.items.map(toGalleryItemKey)), ...loadedKeys]),
@@ -116,13 +134,17 @@ export const useGallerySelectAll = ({
             return;
           }
 
+          // Cut here to what the selection's writer would keep, so no more is parsed, dispatched and persisted.
+          const isCapped = itemKeys.length > GALLERY_SELECTION_MAX_ITEMS;
+          const selectedKeys = isCapped ? trimGallerySelection(itemKeys, toGalleryItemKey(primaryItem)) : itemKeys;
+
           actions.selectItemRange(
-            itemKeys.map(parseGalleryItemKey),
+            selectedKeys.map(parseGalleryItemKey),
             primaryItem,
             committed.getSelectionPage(primaryItem)
           );
 
-          if (itemKeys.length > GALLERY_SELECTION_MAX_ITEMS) {
+          if (isCapped) {
             notifications.add({
               kind: 'info',
               message: t('widgets.gallery.selectAllCappedMessage'),
@@ -131,19 +153,15 @@ export const useGallerySelectAll = ({
           }
         },
         () => {
-          if (isCurrent()) {
+          if (getCommittedView()) {
             reportFailure();
           }
         }
       )
-      .finally(() => {
-        if (token === runTokenRef.current) {
-          setPendingRun(null);
-        }
-      });
-  }, [actions, filter, identity, notifications, queryClient, t]);
+      .finally(() => setPendingRun((current) => (current?.token === token ? null : current)));
+  }, [actions, epoch, filter, notifications, queryClient, showsStarredStrip, t]);
 
-  const pending = pendingRun !== null && pendingRun.identity === identity;
+  const pending = pendingRun?.epoch === epoch;
   const selectAll = useMemo(() => ({ pending, run, syncCommitted }), [pending, run, syncCommitted]);
   const userActions = useMemo<GalleryActions>(
     () => ({

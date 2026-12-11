@@ -131,11 +131,10 @@ export const GalleryWidgetView = ({ presentation, region, runtime }: GalleryWidg
 
   const { loadMore, selectedBoardId, total } = data;
   // No strip under a ranked result (no starred filter applies), under the starred-only listing (it would repeat the
-  // grid), or in a window anchored mid-board (the banner promises a slice, not the top of the board).
-  const starredStrip = useGalleryStarredStrip({
-    enabled: semanticQuery === null && !starredOnly && getGalleryAnchoredWindowPage(galleryValues) === 0,
-    filter: data.filter,
-  });
+  // grid), or in a window anchored mid-board (the banner promises a slice, not the top of the board). Select all reads
+  // the same answer, so it never selects starred items the view leaves out.
+  const showsStarredStrip = semanticQuery === null && !starredOnly && getGalleryAnchoredWindowPage(galleryValues) === 0;
+  const starredStrip = useGalleryStarredStrip({ enabled: showsStarredStrip, filter: data.filter });
   const gallery = useMemo(
     () => getGalleryStateView(galleryValues, data.boards, data.items, starredStrip.items),
     [data.boards, data.items, galleryValues, starredStrip.items]
@@ -208,6 +207,7 @@ export const GalleryWidgetView = ({ presentation, region, runtime }: GalleryWidg
     notifications,
     primaryItemKey: gallery.primarySelectedItemKey,
     projectId,
+    showsStarredStrip,
   });
 
   // Publish fetched totals for footer pagination. React only to this instance's total; reacting to shared totals can
