@@ -20,6 +20,7 @@ import torch
 from invokeai.backend.model_manager.load.load_base import LoadedModelWithoutConfig
 from invokeai.backend.model_manager.load.model_cache import model_cache as model_cache_module
 from invokeai.backend.model_manager.load.model_cache.cache_stats import CacheStats
+from invokeai.backend.model_manager.load.model_cache.cached_model.bnb_state_dict import NF4_SERIALIZER_SCRATCH_BYTES
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_only_full_load import (
     CachedModelOnlyFullLoad,
 )
@@ -29,6 +30,7 @@ from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_w
 )
 from invokeai.backend.model_manager.load.model_cache.model_cache import (
     GB,
+    MB,
     MODEL_LOAD_LOCK,
     ModelCache,
     cuda_device_allocation_lock,
@@ -1400,7 +1402,7 @@ def test_integrated_cuda_partial_nf4_shadow_unload_admits_nested_quant_offset(
             assert marker_key in cpu_shadow
 
             expected_bytes = cached_model.total_bytes()
-            expected_host_bytes = 2048
+            expected_host_bytes = NF4_SERIALIZER_SCRATCH_BYTES
             host_bytes = expected_host_bytes + host_bytes_delta
             cpu_state_dict = model.state_dict()
             offload_state_dict = {
@@ -1929,6 +1931,123 @@ def test_integrated_cuda_pressure_unloads_what_is_left_on_the_device_before_drop
         # The first stage asks for the shortfall and no more; the rest goes only once that proved too little.
         asked_of_idle = [call.args[1] for call in cache._move_model_to_ram.call_args_list if call.args[0] is entry]
         assert asked_of_idle == [request, size - request]
+    finally:
+        cache.shutdown()
+
+
+def headroom(cache: ModelCache, pool_bytes: int) -> int:
+    held = sum(e.cached_model.total_bytes() + e.cached_model.cur_vram_bytes() for e in cache._cached_models.values())
+    return pool_bytes - held
+
+
+def _scripted_integrated_pressure_cache(
+    mock_logger: MagicMock,
+) -> tuple[ModelCache, dict[str, int], list[tuple[str, int]]]:
+    """An integrated cache holding one large and one small idle shadowed entry, inserted largest
+    first (insertion order is the opposite of size order), with scripted byte counts and moves.
+
+    Returns `(cache, device_bytes, asked)`: `device_bytes` tracks each entry's resident bytes and
+    `asked` records every unload the walk performs, as `(key, bytes_asked)` in order.
+    """
+    big_bytes, small_bytes = 8 * MB, 2 * MB
+    cache = _make_cuda_cache(mock_logger, keep_ram_copy=True)
+    with _patch_integrated_cuda():
+        cache.put("big", DummyModule())
+        cache.put("small", DummyModule())
+    device_bytes = {"big": big_bytes, "small": small_bytes}
+    for key, total in (("big", big_bytes), ("small", small_bytes)):
+        entry = _entry(cache, key)
+        entry.awaiting_first_use = False
+        entry.cached_model._is_in_vram = True
+        entry.cached_model.total_bytes = lambda t=total: t  # type: ignore[method-assign]
+        entry.cached_model.cur_vram_bytes = lambda k=key: device_bytes[k]  # type: ignore[method-assign]
+        entry.cached_model.cpu_state_dict_bytes = lambda t=total // 2: t  # type: ignore[method-assign]
+
+    asked: list[tuple[str, int]] = []
+
+    def unload(cache_entry, vram_bytes_to_free, keep_required_weights_in_vram=None):
+        asked.append((cache_entry.key, vram_bytes_to_free))
+        freed = min(vram_bytes_to_free, device_bytes[cache_entry.key])
+        device_bytes[cache_entry.key] -= freed
+        return freed
+
+    cache._move_model_to_ram = MagicMock(side_effect=unload)  # type: ignore[method-assign]
+    return cache, device_bytes, asked
+
+
+def test_integrated_cuda_offload_walks_smallest_entry_first_regardless_of_insertion_order(mock_logger: MagicMock):
+    """The offload walk sorts candidates by size before every stage, whatever order they were put
+    in: the largest entry put first is the last dropped, and the first stage asks the smallest
+    shadowed entry the whole shortfall, then the next entry the remainder the first one left."""
+    pool_bytes = 20 * MB
+    cache, _device_bytes, asked = _scripted_integrated_pressure_cache(mock_logger)
+    try:
+        with (
+            _patch_integrated_cuda(),
+            patch.object(model_cache_module, "expandable_segments_enabled", return_value=False),
+            patch.object(TorchDevice, "empty_cache", return_value=EmptyCacheOutcome.RAN),
+            patch.object(
+                cache,
+                "_integrated_cuda_budget_limits",
+                side_effect=lambda _wm, _capped, trim_credit=0: (
+                    headroom(cache, pool_bytes) + trim_credit,
+                    sys.maxsize,
+                ),
+            ),
+        ):
+            assert headroom(cache, pool_bytes) == 0
+            freed = cache._offload_unlocked_models(12 * MB, honor_cap=False)
+
+        assert asked == [("small", 12 * MB), ("big", 10 * MB)]
+        assert freed == 10 * MB
+        # The smaller entry went first; the larger survives with its shadow and no device weights.
+        assert set(cache._cached_models) == {"big"}
+        survivor = _entry(cache, "big")
+        assert not survivor.detached
+        assert survivor.cached_model.cur_vram_bytes() == 0
+        assert survivor.cached_model.get_cpu_state_dict() is not None
+    finally:
+        cache.shutdown()
+
+
+def test_integrated_cuda_dropped_model_kept_across_samples_does_not_shield_the_next_request(mock_logger: MagicMock):
+    """A dropped entry leaves the cache's books even while its model object is still alive: the
+    retained model is never sampled or asked about again, and a later request beyond what the
+    survivor can return fails on the measured headroom and leaves the survivor cached."""
+    pool_bytes = 20 * MB
+    small_bytes = 2 * MB
+    cache, _device_bytes, asked = _scripted_integrated_pressure_cache(mock_logger)
+    try:
+        retained_model = _entry(cache, "small").cached_model
+        with (
+            _patch_integrated_cuda(),
+            patch.object(model_cache_module, "expandable_segments_enabled", return_value=False),
+            patch.object(TorchDevice, "empty_cache", return_value=EmptyCacheOutcome.RAN),
+            patch.object(
+                cache,
+                "_integrated_cuda_budget_limits",
+                side_effect=lambda _wm, _capped, trim_credit=0: (
+                    headroom(cache, pool_bytes) + trim_credit,
+                    sys.maxsize,
+                ),
+            ),
+        ):
+            assert headroom(cache, pool_bytes) == 0
+            # Drops "small" and unloads both device copies: 8 + 2MB of device bytes come back.
+            cache._offload_unlocked_models(12 * MB, honor_cap=False)
+            assert asked == [("small", 12 * MB), ("big", 10 * MB)]
+            assert set(cache._cached_models) == {"big"}
+            # The retained model is not sampled again: the pool now holds only the survivor.
+            assert headroom(cache, pool_bytes) == pool_bytes - 8 * MB
+            # A request beyond everything the survivor can return fails on the measured headroom:
+            # the walk asks the survivor's device bytes once, then the whole-entry ceiling says
+            # dropping everything still cannot cover it, and nothing is dropped.
+            cache._offload_unlocked_models(30 * MB, honor_cap=False, all_or_nothing=True)
+
+        assert retained_model.total_bytes() == small_bytes
+        assert set(cache._cached_models) == {"big"}
+        assert asked == [("small", 12 * MB), ("big", 10 * MB), ("big", 18 * MB)]
+        assert headroom(cache, pool_bytes) < 30 * MB
     finally:
         cache.shutdown()
 

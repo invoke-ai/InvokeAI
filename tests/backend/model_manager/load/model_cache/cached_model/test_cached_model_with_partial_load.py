@@ -4,7 +4,10 @@ from unittest.mock import MagicMock, patch
 import pytest
 import torch
 
-from invokeai.backend.model_manager.load.model_cache.cached_model.bnb_state_dict import NF4_SERIALIZED_STATE_SUFFIX
+from invokeai.backend.model_manager.load.model_cache.cached_model.bnb_state_dict import (
+    NF4_SERIALIZED_STATE_SUFFIX,
+    NF4_SERIALIZER_SCRATCH_BYTES,
+)
 from invokeai.backend.model_manager.load.model_cache.cached_model.cached_model_with_partial_load import (
     CachedModelWithPartialLoad,
     HostMemoryAdmissionError,
@@ -122,7 +125,7 @@ def test_real_nf4_flat_marker_admission_precedes_state_dict(
     keep_ram_copy: bool, fits: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     model, layer, cached_model, cpu_state_dict = _real_nf4_cached_model(keep_ram_copy, compress_statistics=False)
-    host_bytes_needed = 2048 + (0 if keep_ram_copy else cached_model.total_bytes())
+    host_bytes_needed = NF4_SERIALIZER_SCRATCH_BYTES + (0 if keep_ram_copy else cached_model.total_bytes())
     assert cached_model.partial_load_to_vram(cached_model.total_bytes()) == cached_model.total_bytes()
 
     real_state_dict = model.state_dict
@@ -301,7 +304,7 @@ def test_real_nf4_nested_offset_and_marker_admission(
     offset = layer.weight.quant_state.offset
     assert offset is not None and offset.device.type == "cpu" and offset.nbytes == 4
     expected_bytes = sum(tensor.nbytes for key, tensor in cpu_state_dict.items() if key != marker_key) + offset.nbytes
-    unload_host_bytes = 2048
+    unload_host_bytes = NF4_SERIALIZER_SCRATCH_BYTES
     if not keep_ram_copy:
         unload_host_bytes += expected_bytes
 
@@ -390,7 +393,7 @@ def test_real_nf4_nested_offset_is_admitted_when_owner_stays_on_cpu(monkeypatch:
     cached_model = CachedModelWithPartialLoad(model, torch.device("meta"), keep_ram_copy=False)
 
     selected_bytes = nested_absmax_bytes + nested_map_bytes
-    host_bytes_needed = 2048 + selected_bytes
+    host_bytes_needed = NF4_SERIALIZER_SCRATCH_BYTES + selected_bytes
     real_state_dict = model.state_dict
     state_dict_calls = 0
 
@@ -436,7 +439,7 @@ def test_real_nf4_unselected_meta_owner_reconstruction_is_admitted(fits: bool, m
 
     marker_key = "nf4.weight.quant_state.bitsandbytes__nf4"
     dense_bytes = cached_model._state_dict_bytes["dense.weight"]
-    host_bytes_needed = 2048 + dense_bytes
+    host_bytes_needed = NF4_SERIALIZER_SCRATCH_BYTES + dense_bytes
     offload_state_dict = {
         key: tensor if key == marker_key else torch.empty(tensor.shape, dtype=tensor.dtype, device="meta")
         for key, tensor in initial_state_dict.items()
@@ -506,7 +509,7 @@ def test_real_nf4_aliased_nested_offsets_reconstruct_per_module(
     assert cached_model.cur_vram_bytes() == projected_total_bytes
 
     # Serialization visits both registration paths even when there is only one live slot.
-    host_bytes_needed = 2 * 2048 + projected_total_bytes
+    host_bytes_needed = 2 * NF4_SERIALIZER_SCRATCH_BYTES + projected_total_bytes
     marker_keys = {key for key in initial_state_dict if key.endswith(NF4_SERIALIZED_STATE_SUFFIX)}
     offload_state_dict = {
         key: tensor if key in marker_keys else torch.empty(tensor.shape, dtype=tensor.dtype, device="meta")
@@ -563,7 +566,7 @@ def test_real_nf4_serializer_scratch_is_admitted_before_state_dict(
     nested_map = initial_state_dict["nf4.weight.nested_quant_map"]
     offset = nf4.weight.quant_state.offset
     assert offset is not None
-    serializer_bytes = 2048
+    serializer_bytes = NF4_SERIALIZER_SCRATCH_BYTES
     assert marker.nbytes + nested_map.nbytes + 2 * offset.nbytes < serializer_bytes
     selected_bytes = model.dense.weight.nbytes
     host_transfer_bytes = selected_bytes if not keep_ram_copy else 0
@@ -639,7 +642,7 @@ def test_nf4_quant_state_sidecars_move_with_weight(keep_ram_copy: bool):
     assert (
         cached_model.partial_unload_from_vram(
             cached_model.total_bytes(),
-            host_bytes_available=2048 + (0 if keep_ram_copy else cached_model.total_bytes()),
+            host_bytes_available=NF4_SERIALIZER_SCRATCH_BYTES + (0 if keep_ram_copy else cached_model.total_bytes()),
         )
         == resident_bytes
     )
@@ -1343,7 +1346,7 @@ def test_real_nf4_resident_marker_does_not_reconstruct_weight(keep_ram_copy: boo
     assert cached.cur_vram_bytes() == total
     if keep_ram_copy:
         # The real flat NF4 serializer and the retained CPU shadow can complete the return leg from meta.
-        assert cached.partial_unload_from_vram(total, host_bytes_available=2048) == total
+        assert cached.partial_unload_from_vram(total, host_bytes_available=NF4_SERIALIZER_SCRATCH_BYTES) == total
         assert cached.cur_vram_bytes() == 0
         assert layer.weight.device.type == "cpu"
         torch.testing.assert_close(layer.weight.data, cpu_state_dict["linear.weight"])
