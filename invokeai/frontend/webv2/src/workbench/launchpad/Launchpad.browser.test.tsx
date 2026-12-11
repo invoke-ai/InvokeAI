@@ -71,7 +71,6 @@ vi.mock('@features/models/data/relationshipsApi', () => ({
   removeModelRelationship: pending,
 }));
 vi.mock('@workbench/settings/launchpad', () => ({ PreferencesPage: () => null }));
-vi.mock('@workbench/palette/LaunchpadCommandPalette', () => ({ LaunchpadCommandPalette: () => null }));
 vi.mock('./LaunchpadTopBar', () => ({ LaunchpadTopBar: () => <div style={{ flexShrink: 0, height: 48 }} /> }));
 vi.mock('./pages/HomePage', () => ({ HomePage: () => null }));
 vi.mock('./pages/ProjectsPage', () => ({ ProjectsPage: () => null }));
