@@ -198,6 +198,67 @@ def test_integrated_cuda_lock_refuses_when_required_weights_exceed_the_free_pool
             cache.shutdown()
 
 
+def _drive_integrated_lock_residency(mock_logger: MagicMock, *, repay: bool) -> tuple[bool, int, int]:
+    """Lock one no-RAM-copy partial-load entry from 4.5 MB of free pool and report (settled,
+    resident bytes, total bytes).
+
+    The move spy stands in for the driver-less device and models the storage class the funding must
+    tell apart without torch being able to: `repay=True` is an owned entry, whose CPU tensors are
+    freed as they land so the pool gives the bytes back (the sample does not fall); `repay=False` is
+    a file-mapped entry, whose move repays nothing, so the sample falls by exactly the landed bytes.
+    """
+    with _integrated_cuda():
+        model = torch.nn.Sequential(_linear(1024), _linear(512))  # ~5.25 MB, all streamable
+        cache = _make_cache(mock_logger)
+        try:
+            cache.put("m", model)
+            entry = cache._cached_models["m"]
+            cached = entry.cached_model
+            assert isinstance(cached, CachedModelWithPartialLoad)
+            total = cached.total_bytes()
+            state = {"free": int(4.5 * MB)}
+            assert state["free"] < total
+            cache._get_vram_available = MagicMock(side_effect=lambda *_a, **_k: state["free"])  # type: ignore[method-assign]
+
+            def move(_entry, budget, _max_bytes=None, working_mem_bytes=None):
+                landed = min(budget, total - cached.cur_vram_bytes())
+                state["free"] += landed if repay else -landed
+                cached._cur_vram_bytes = (cached._cur_vram_bytes or 0) + landed
+                return landed, False
+
+            cache._move_model_to_vram = MagicMock(side_effect=move)  # type: ignore[method-assign]
+            cache._release_allocator_blocks_for_reserve = MagicMock()  # type: ignore[method-assign]
+            settled = cache.lock(entry, None)
+            residency = cached.cur_vram_bytes()
+            cache.unlock(entry)
+            return settled, residency, total
+        finally:
+            cache.shutdown()
+
+
+def test_integrated_cuda_owned_move_is_funded_to_full_residency_while_mapped_stops_partial(
+    mock_logger: MagicMock,
+):
+    """Two locks from identical headroom: an owned-weights entry's move repays the pool behind it, so
+    the funded re-sampling keeps admitting the next move and it converges to full residency; a
+    file-mapped entry's move repays nothing, the sample drains, and it stops at a partial load rather
+    than overselling the pool. The funding re-samples the pool as bytes land, so the owned repayment
+    is captured and the mapped drain is never handed a budget above the live sample."""
+    owned_settled, owned_resident, owned_total = _drive_integrated_lock_residency(mock_logger, repay=True)
+    mapped_settled, mapped_resident, mapped_total = _drive_integrated_lock_residency(mock_logger, repay=False)
+
+    assert owned_settled
+    assert owned_resident == owned_total, (
+        f"owned weights settled at {owned_resident / MB:.2f}MB of {owned_total / MB:.2f}MB: "
+        "the move repays the pool but the budget was not re-sampled, so it stopped at the first sample"
+    )
+    assert mapped_settled
+    assert 0 < mapped_resident < mapped_total, (
+        f"mapped weights settled at {mapped_resident / MB:.2f}MB of {mapped_total / MB:.2f}MB: "
+        "expected a partial load (the rest streams), not full or empty residency"
+    )
+
+
 def test_integrated_cuda_refuses_before_copying_non_persistent_buffers(mock_logger: MagicMock):
     with _integrated_cuda():
         model = torch.nn.Sequential(_linear(4))

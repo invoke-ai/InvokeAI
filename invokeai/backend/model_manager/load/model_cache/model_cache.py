@@ -2451,9 +2451,18 @@ class ModelCache:
         # We add 1 MB to the available VRAM to account for small errors in memory tracking (e.g. off-by-one). A fully
         # loaded model is much faster than a 95% loaded model.
         move_budget = max(vram_available, 0) if integrated_cuda else vram_available + MB
-        model_bytes_loaded, truncated = self._move_model_to_vram(
-            cache_entry, move_budget, max_move_bytes, working_mem_bytes=working_mem_bytes
-        )
+        if integrated_cuda and isinstance(cache_entry.cached_model, CachedModelWithPartialLoad):
+            # Fund the move in re-sampled passes (#10436): an owned entry's move repays the pool behind
+            # it, so a fresh sample keeps admitting the next pass and the model converges to full
+            # residency; a file-mapped entry's move repays nothing, the sample drains, and the passes
+            # stop at a partial load. Whole-model admission for CachedModelOnlyFullLoad is unchanged.
+            model_bytes_loaded, truncated = self._move_model_to_vram_funded(
+                cache_entry, move_budget, max_move_bytes, streaming_reserve, working_mem_bytes=working_mem_bytes
+            )
+        else:
+            model_bytes_loaded, truncated = self._move_model_to_vram(
+                cache_entry, move_budget, max_move_bytes, working_mem_bytes=working_mem_bytes
+            )
         if self._cached_models.get(cache_entry.key) is not cache_entry:
             # A record dropped earlier (see `lock`): no later drop reports the weights this put on the device.
             probe.dropped(self, cache_entry)
@@ -2812,6 +2821,46 @@ class ModelCache:
             # If an exception occurs, the model could be left in a bad state, so we delete it from the cache entirely.
             self._delete_cache_entry(cache_entry)
             raise
+
+    def _move_model_to_vram_funded(
+        self,
+        cache_entry: CacheRecord,
+        initial_budget: int,
+        max_move_bytes: Optional[int],
+        streaming_reserve: int,
+        *,
+        working_mem_bytes: Optional[int] = None,
+    ) -> tuple[int, bool]:
+        """Move an integrated-CUDA partial-load model in funded passes, re-sampling the pool after each.
+
+        An owned entry's move repays the pool behind it (its CPU tensors are freed as they land), so a
+        fresh sample keeps admitting the next pass and the model converges to full residency. A file-mapped
+        entry's move repays nothing, the sample drains, and the passes stop at a partial load. Re-sampling
+        is what tells the two apart without torch being able to: the owned repayment raises the next budget,
+        the mapped drain does not. ``max_move_bytes`` bounds the total this call moves (the caller's pacing);
+        a pass that reaches it with weights still to move reports truncated so the caller continues.
+        """
+        total_moved = 0
+        truncated = False
+        budget = initial_budget
+        # The first pass always runs, even at a zero budget: a settled lock reports its state (and the
+        # autocast wrappers / buffers settle) whether or not a byte moves. Later passes re-sample.
+        while True:
+            if max_move_bytes is not None and total_moved >= max_move_bytes:
+                truncated = True
+                break
+            moved, _ = self._move_model_to_vram(
+                cache_entry, budget, max_move_bytes, working_mem_bytes=working_mem_bytes
+            )
+            total_moved += moved
+            if moved <= 0:
+                break
+            if cache_entry.cached_model.cur_vram_bytes() >= cache_entry.cached_model.total_bytes():
+                break
+            budget = max(self._get_vram_available(working_mem_bytes) - streaming_reserve, 0)
+            if budget <= 0:
+                break
+        return total_moved, truncated
 
     def _move_model_to_ram(
         self,
