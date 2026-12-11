@@ -32,6 +32,7 @@ from invokeai.backend.model_manager.load.model_cache.model_cache import (
 from invokeai.backend.model_manager.load.model_cache.ram_budget import RamBudget
 from invokeai.backend.model_manager.load.model_cache.shared_cpu_weights import SharedCpuWeightsStore
 from invokeai.backend.util.calc_tensor_size import calc_tensor_size
+from invokeai.backend.util.devices import EmptyCacheOutcome, TorchDevice
 from tests.backend.model_manager.load.model_cache.cached_model.utils import DummyModule
 
 # Persistent state-dict bytes of one DummyModule (what the shared store accounts for a shared model).
@@ -302,6 +303,35 @@ def test_budget_reconcile_eviction_notifies_observers_and_updates_stats(mock_log
     assert kwargs["models_cleared"] == 1
     assert kwargs["bytes_requested"] == 0
     assert kwargs["bytes_freed"] > 0
+
+
+def test_budget_reconcile_dropped_wrapper_is_reclaimable_at_the_trim(mock_logger, monkeypatch):
+    """The shared-budget reconcile must actually free what it dropped: the last dropped entry's
+    wrapper outliving the drop loop (a loop local) keeps its pages mapped past the reconcile's
+    gc.collect()/empty_cache(), so the trim samples bytes the driver still holds. Release the
+    wrapper before collection so reclaimability holds at the trim. One idle model and a reconcile
+    its eviction satisfies: the wrapper must be reclaimable when the trim runs."""
+    store = SharedCpuWeightsStore()
+    budget = RamBudget(max_bytes=int(S * 1.4), shared_store=store)
+    cache = _make_cache(store, budget, mock_logger)
+    try:
+        cache.put("m", DummyModule())
+        _use_and_release(cache, "m")
+        model_ref = weakref.ref(cache._cached_models["m"].cached_model)
+        reclaimed_at_trim: list[bool] = []
+
+        def observe_trim() -> EmptyCacheOutcome:
+            reclaimed_at_trim.append(model_ref() is None)
+            return EmptyCacheOutcome.RAN
+
+        monkeypatch.setattr(TorchDevice, "empty_cache", classmethod(lambda _cls, **_kw: observe_trim()))
+        budget.add_non_shared(S, cache=cache)
+        cache.request_budget_reconcile()
+        assert _wait_until(lambda: bool(reclaimed_at_trim)), "the reconcile never reached its trim after dropping"
+        assert "m" not in cache._cached_models
+        assert all(reclaimed_at_trim), "the last dropped wrapper outlived the reconcile's collection/trim"
+    finally:
+        cache.shutdown()
 
 
 def test_shutdown_retains_locked_records_with_their_accounting(mock_logger):

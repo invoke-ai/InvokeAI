@@ -4125,6 +4125,11 @@ class ModelCache:
                         f"({(cache_entry.cached_model.total_bytes() / MB):.2f}MB)."
                     )
                     bytes_freed += self._delete_cache_entry(cache_entry)
+                    # Keep only the key past the drop: the loop local would otherwise hold the last
+                    # dropped wrapper through the reconcile's gc.collect()/empty_cache(), keeping its
+                    # pages mapped past the trim sample (the same loop-local lifetime the eviction
+                    # sweeps release with a del).
+                    del cache_entry
                     models_cleared += 1
             finally:
                 self._lock.release()
